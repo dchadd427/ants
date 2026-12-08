@@ -357,7 +357,12 @@ int Application::countdown_probe(int what) const noexcept {
 
 void Application::pump_network(float dt, double gap_seconds) {
     room_chat_.end_of_frame();                                   // (the text event of the T that opened the chat input has been dealt with: it came in the same batch of events)
-    if (menu_enabled_) update_start_menu(dt);                    // the start menu's clock, what it asked for and its connection (application_menu.cpp)
+    if (menu_enabled_) {
+        update_start_menu(dt);                                   // the start menu's clock, what it asked for and its connection (application_menu.cpp)
+    } else if (menu_conn_.stage != MenuConnection::Stage::None) {
+        menu_conn_.elapsed_ms += static_cast<double>(dt) * 1000.0;
+        pump_menu_connection();
+    }
     if (state_ == AppState::MapSelect && use_ui_3d()) {
         const ui_3d::MapSelect3DAction pending = map_select_3d_.take_pending_action();
         if (pending.kind != ui_3d::MapSelect3DActionKind::None) apply_map_select_3d_action(pending);

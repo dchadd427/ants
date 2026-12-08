@@ -29,8 +29,10 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
       mute: true,
       soundVolume: 80,
       musicVolume: 40,
+      weatherVolume: 60,
       cantGoVolume: 35,
       displayMode: 'windowed',
+      monitor: 2,
       resolution: '1600x900',
       fullscreen: false,
       aspect: '21:9',
@@ -52,8 +54,10 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(saved.mute, true);
     assert.equal(saved.soundVolume, 80);
     assert.equal(saved.musicVolume, 40);
+    assert.equal(saved.weatherVolume, 60);
     assert.equal(saved.cantGoVolume, 35);
     assert.equal(saved.displayMode, 'windowed');
+    assert.equal(saved.monitor, 2);
     assert.equal(saved.resolution, '1600x900');
     assert.equal(saved.fullscreen, false);
     assert.equal(saved.aspect, '21:9');
@@ -77,8 +81,10 @@ test('saves and reloads settings.ini while preserving unknown keys', () => {
     assert.equal(parsed.get('name'), 'Commander');
     assert.equal(parsed.get('Sound Volume'), '80');
     assert.equal(parsed.get('Music Volume'), '40');
+    assert.equal(parsed.get('weather_volume'), '60');
     assert.equal(parsed.get('cant_go_volume'), '35');
     assert.equal(parsed.get('display_mode'), 'windowed');
+    assert.equal(parsed.get('monitor'), '2');
     assert.equal(parsed.get('resolution'), '1600x900');
     assert.equal(parsed.get('Scroll Speed'), '70');
     assert.equal(parsed.get('chat_filter'), 'team');
@@ -129,19 +135,23 @@ test('volume sliders round-trip 0..100 without 100->99 downgrade while scroll/cu
       master: 100,
       soundVolume: 100,
       musicVolume: 100,
+      weatherVolume: 100,
       cantGoVolume: 100,
       scrollSpeed: 100,
       cursorSize: 100,
       displayMode: 'fullscreen',
+      monitor: 1,
       resolution: '2560x1440',
     });
     assert.equal(saved.master, 100);
     assert.equal(saved.soundVolume, 100);
     assert.equal(saved.musicVolume, 100);
+    assert.equal(saved.weatherVolume, 100);
     assert.equal(saved.cantGoVolume, 100);
     assert.equal(saved.scrollSpeed, 99);
     assert.equal(saved.cursorSize, 99);
     assert.equal(saved.displayMode, 'fullscreen');
+    assert.equal(saved.monitor, 1);
     assert.equal(saved.fullscreen, true);
     assert.equal(saved.resolution, '2560x1440');
 
@@ -149,22 +159,26 @@ test('volume sliders round-trip 0..100 without 100->99 downgrade while scroll/cu
     assert.equal(parsed.get('master'), '100');
     assert.equal(parsed.get('Sound Volume'), '100');
     assert.equal(parsed.get('Music Volume'), '100');
+    assert.equal(parsed.get('weather_volume'), '100');
     assert.equal(parsed.get('cant_go_volume'), '100');
     assert.equal(parsed.get('display_mode'), 'fullscreen');
+    assert.equal(parsed.get('monitor'), '1');
     assert.equal(parsed.get('fullscreen'), 'on');
     assert.equal(parsed.get('resolution'), '2560x1440');
 
-    // Out-of-range 101 falls back to defaults; legacy fullscreen=off falls back to windowed
+    // Out-of-range 101 falls back to defaults; out-of-range monitor=16 falls back to 0; legacy fullscreen=off falls back to windowed
     fs.writeFileSync(
       iniPath,
-      'master=101\nSound Volume=101\nMusic Volume=101\ncant_go_volume=101\nfullscreen=off\nresolution=bad\n',
+      'master=101\nSound Volume=101\nMusic Volume=101\nweather_volume=101\ncant_go_volume=101\nmonitor=16\nfullscreen=off\nresolution=bad\n',
       'utf8'
     );
     const fallback = loadGameSettingsIni(iniPath);
     assert.equal(fallback.master, 100);
     assert.equal(fallback.soundVolume, 100);
     assert.equal(fallback.musicVolume, 65);
+    assert.equal(fallback.weatherVolume, 100);
     assert.equal(fallback.cantGoVolume, 50);
+    assert.equal(fallback.monitor, 0);
     assert.equal(fallback.displayMode, 'windowed');
     assert.equal(fallback.fullscreen, false);
     assert.equal(fallback.resolution, '');
@@ -228,6 +242,37 @@ test('chat_filter round-trips all/team and falls back safely on invalid values',
     saveGameSettingsIni(iniPath, { chatFilter: 'team' });
     saved = saveGameSettingsIni(iniPath, { chatFilter: 'invalid' });
     assert.equal(saved.chatFilter, 'team');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('weather_volume and monitor round-trip, clamp cleanly, and fall back on invalid INI values', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-weather-mon-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    let saved = saveGameSettingsIni(iniPath, { weatherVolume: 0, monitor: 3 });
+    assert.equal(saved.weatherVolume, 0);
+    assert.equal(saved.monitor, 3);
+    let parsed = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(parsed.get('weather_volume'), '0');
+    assert.equal(parsed.get('monitor'), '3');
+    assert.equal(loadGameSettingsIni(iniPath).weatherVolume, 0);
+    assert.equal(loadGameSettingsIni(iniPath).monitor, 3);
+
+    // Patch clamping
+    saved = saveGameSettingsIni(iniPath, { weatherVolume: 150, monitor: 99 });
+    assert.equal(saved.weatherVolume, 100);
+    assert.equal(saved.monitor, 15);
+    saved = saveGameSettingsIni(iniPath, { weatherVolume: -20, monitor: -3 });
+    assert.equal(saved.weatherVolume, 0);
+    assert.equal(saved.monitor, 0);
+
+    // Corrupt INI falls back safely to defaults (weatherVolume=100, monitor=0)
+    fs.writeFileSync(iniPath, 'weather_volume=loud\nmonitor=-1\n', 'utf8');
+    const loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.weatherVolume, 100);
+    assert.equal(loaded.monitor, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

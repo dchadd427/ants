@@ -1,9 +1,13 @@
 // The start and the end of a match in the application (application.hpp): the map that loads, the computer players of a game on this computer and of a room, the teams, the way back to the setup screen.
 
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
 
 #include "ants_app/application.hpp"
+#include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
 #include "ants_ai/team_up.hpp"
@@ -75,6 +79,36 @@ private:
 };
 
 constexpr uint8_t seat_bit(uint8_t seat) noexcept { return static_cast<uint8_t>(1u << seat); }
+
+#if !defined(__EMSCRIPTEN__)
+bool launched_from_external_lobby() noexcept {
+    const char* raw = std::getenv("ANTS_EXTERNAL_LOBBY");
+    return raw != nullptr && raw[0] != '\0' && std::strcmp(raw, "0") != 0;
+}
+
+ServerAddress server_address_from_target(const net::JoinTarget& target, const ServerAddress& fallback) {
+    ServerAddress srv = fallback;
+    std::string why;
+    if (!target.url.empty() && parse_server(target.url, srv, why)) {
+        return srv;
+    }
+    if (!target.address.empty()) {
+        const std::string spec = "tcp://" + target.address +
+            (target.port != 0 ? (":" + std::to_string(target.port)) : std::string());
+        if (parse_server(spec, srv, why)) {
+            return srv;
+        }
+        srv = ServerAddress{};
+        srv.host = target.address;
+        srv.port = target.port != 0 ? target.port : kLocalServerPort;
+        srv.tcp = true;
+        srv.tls = false;
+        srv.path.clear();
+        return srv;
+    }
+    return fallback;
+}
+#endif
 
 } // anonymous namespace
 
@@ -184,6 +218,21 @@ void Application::enter_match(bool rejoin) {
     local_countdown_ms_ = -1;                                                // (so does start_game, for a game on this computer)
     countdown_status_shown_ = -1;
     scorecard_.hide();
+#if !defined(__EMSCRIPTEN__)
+    if (on_back_to_room_ && on_back_to_hub_) {
+        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+    } else if (launched_from_external_lobby()) {
+        scorecard_.set_room_choice_labels("Back to Lobby", "Back to Ants & Uncles");
+    } else if (menu_enabled_) {
+        scorecard_.set_room_choice_labels("Back to Lobby", network_active() ? "Leave Room" : "Main Menu");
+    } else if (config_.start_in_map_select) {
+        scorecard_.set_room_choice_labels("Back to Lobby", "Leave Game");
+    } else {
+        scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+    }
+#else
+    scorecard_.set_room_choice_labels("Back to the room", "Back to Ants & Uncles");
+#endif
     match_over_handled_ = false;
     local_match_reported_ = network_active();                               // (a game on this computer tells the page at its first tick: once; a match of a room never does, also when it is left before the page is gone)
     state_ = AppState::Playing;
@@ -411,16 +460,198 @@ void Application::leave_network_match() {
 }
 
 bool Application::room_choice_applies() const noexcept {
+#if !defined(__EMSCRIPTEN__)
+    if (!on_back_to_room_ && !on_back_to_hub_ && !replay_mode_ &&
+        config_.view_mode == ApplicationConfig::ViewMode::View3D) {
+        if (launched_from_external_lobby()) return true;
+        if (menu_enabled_) return true;
+        if (!config_.headless && config_.start_in_map_select) return true;
+    }
+#endif
     return on_back_to_room_ && on_back_to_hub_ && network_active() && !net_->join_target().room.empty() && net_->my_seat() < sim::MAX_PLAYERS;
 }
 
 void Application::back_to_room() {
     if (on_back_to_room_ && on_back_to_room_()) return;        // (the page took the tab to the room: the seat is kept there for the rematch)
+#if !defined(__EMSCRIPTEN__)
+    if (!on_back_to_room_ && !on_back_to_hub_) {
+        if (launched_from_external_lobby()) {
+            std::cerr << "[ANTS_EXIT_ACTION] back_to_lobby\n" << std::flush;
+            leave_network_match();
+            is_running_ = false;
+            return;
+        }
+        if (network_active()) {
+            const bool was_host = net_->is_host();
+            const uint16_t prev_listen_port = net_->listen_port();
+            const net::JoinTarget target = net_->join_target();
+            const net::RoomMsg prev_room = net_->room();
+            const bool was_lobby = prev_room.lobby();
+            const bool was_public = prev_room.is_public();
+            const std::string room_code = !current_room_code_.empty() ? current_room_code_ : target.room;
+            const std::string saved_name = !player_name_.empty() ? player_name_ : local_player_name_;
+            const CustomTeamColors saved_colors = config_.custom_team_colors;
+            const uint8_t prev_mode = prev_room.mode;
+            const bool prev_fog = prev_room.fog;
+            const LocalTeams prev_teams = was_lobby ? prev_room.teams() : net_->effective_teams();
+            const std::string prev_map = !prev_room.map_name.empty()
+                ? prev_room.map_name
+                : std::filesystem::path(config_.default_map_path).filename().string();
+            net::FillPlan prev_fill{};
+            if (was_lobby) {
+                for (size_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+                    prev_fill.level[s] = net::plan_fill_level(prev_room.plan[s]);
+                }
+            } else {
+                prev_fill = config_.fill_bots;
+            }
+            const std::vector<ai::BotSpec> saved_bots = config_.bots;
+
+            stop_bots();
+            net_end_session(std::string());
+            net_.reset();
+            net_notice_.clear();
+            scorecard_.hide();
+            hud_.close_quit_dialog();
+            hud_.close_quick_help();
+            hud_.release_input();
+            hud_.set_menu_latched(false);
+            if (menu_panel_) menu_panel_->close();
+            game_menu_open_ = false;
+            game_menu_closing_ = false;
+            wheel_.reset();
+
+            config_.game_mode = prev_mode;
+            map_select_.set_fog_of_war(prev_fog);
+            set_fill_bots(prev_fill);
+            set_start_teams(was_lobby ? LocalTeams{} : prev_teams);
+            apply_custom_team_colors(saved_colors, false);
+            apply_player_name(saved_name);
+
+            if (!room_code.empty()) {
+                const ServerAddress srv = server_address_from_target(target, start_menu_.server());
+                net::CreateBlock block{};
+                block.map_name = net::valid_map_name(prev_map) ? prev_map : std::string();
+                block.seats = 4;
+                block.flags = was_lobby
+                    ? static_cast<uint8_t>(net::kCreateLeaderStarts | net::kCreateLobby)
+                    : (prev_room.leader_starts() ? net::kCreateLeaderStarts : uint8_t{0});
+                block.set_teams(prev_teams);
+                block.room_title = was_lobby ? net::sanitize_room_title(prev_room.room_title) : std::string();
+
+                abort_menu_connection();
+                menu_conn_ = MenuConnection{};
+                menu_conn_.stage = MenuConnection::Stage::Lookup;
+                menu_conn_.hosting = false;
+                menu_conn_.lobby_bootstrap = was_lobby;
+                menu_conn_.from_online_lobbies = menu_enabled_ && use_ui_3d();
+                menu_conn_.want_public = was_public;
+                menu_conn_.host_slot = std::max(0, parse_room_slot(room_code));
+                menu_conn_.host_retries = 0;
+                menu_conn_.room = room_code;
+                menu_conn_.name = effective_online_player_name(saved_name);
+                menu_conn_.server = srv;
+                menu_conn_.label = server_display(srv);
+                menu_conn_.players = 4;
+                menu_conn_.create = block;
+                menu_conn_.initial_fill = prev_fill;
+                menu_conn_.initial_teams = prev_teams;
+                menu_conn_.initial_title = block.room_title;
+                retarget_map_fetcher_for_server(srv);
+
+                if (menu_conn_.from_online_lobbies) {
+                    enter_online_lobbies("Returning to Lobby " + room_code + "...");
+                } else {
+                    enter_map_select();
+                    show_setup_notice("Returning to room " + room_code + "...");
+                }
+                if (background_stepping_) pending_music_ = PendingMusic::Intro;
+                else start_intro_music();
+
+                if (!target.resolved.empty()) {
+                    menu_conn_.resolved_address = target.resolved;
+                    if (was_lobby) start_bootstrap_connect();
+                } else {
+                    host_lookup_.start(srv.host, config_.host_resolver, config_.host_launcher);
+                }
+                return;
+            }
+
+            if (was_host) {
+                net_ = std::make_unique<net::NetGame>(sim_);
+                if (config_.net_link_maker) net_->set_link_maker_for_test(config_.net_link_maker);
+                net_->set_discovery(config_.lan_port, config_.net_loopback_only);
+                net_->set_game_version(std::string(VERSION_STRING));
+                if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
+                const uint16_t host_port = config_.net_port != 0 ? config_.net_port : prev_listen_port;
+                bool hosted = net_->host(host_port, saved_name, config_.net_loopback_only);
+                if (!hosted && host_port != config_.net_port) {
+                    hosted = net_->host(config_.net_port, saved_name, config_.net_loopback_only);
+                }
+                if (hosted) {
+                    for (const ai::BotSpec& bot : saved_bots) {
+                        (void)net_->add_bot(bot.seat, ai::bot_display_name(bot));
+                    }
+                    attach_net();
+                    net_->set_mode(prev_mode);
+                    net_->set_fog(prev_fog);
+                    if (!prev_map.empty()) net_->set_map(prev_map);
+                    enter_map_select();
+                    sync_room_view();
+                } else {
+                    net_.reset();
+                    enter_map_select();
+                    show_setup_notice("Could not reopen the LAN room.");
+                }
+                if (background_stepping_) pending_music_ = PendingMusic::Intro;
+                else start_intro_music();
+                return;
+            }
+
+            if (!target.address.empty()) {
+                net_ = std::make_unique<net::NetGame>(sim_);
+                if (config_.net_link_maker) net_->set_link_maker_for_test(config_.net_link_maker);
+                if (config_.net_platform != 0) net_->set_platform(config_.net_platform);
+                if (net_->join(target.address, target.port, saved_name, config_.net_seat)) {
+                    attach_net();
+                    enter_map_select();
+                    sync_room_view();
+                } else {
+                    net_.reset();
+                    enter_map_select();
+                    show_setup_notice("Could not reconnect to the host.");
+                }
+                if (background_stepping_) pending_music_ = PendingMusic::Intro;
+                else start_intro_music();
+                return;
+            }
+        }
+        if (menu_enabled_ || config_.start_in_map_select) {
+            return_to_map_select();
+            return;
+        }
+    }
+#endif
     back_to_hub();                                             // (no seat is kept for this player: the way out is the front page, as the results' Leave Game went before the choice)
 }
 
 void Application::back_to_hub() {
     leave_network_match();
+#if !defined(__EMSCRIPTEN__)
+    if (!on_back_to_room_ && !on_back_to_hub_) {
+        if (launched_from_external_lobby()) {
+            std::cerr << "[ANTS_EXIT_ACTION] back_to_hub\n" << std::flush;
+            is_running_ = false;
+            return;
+        }
+        if (menu_enabled_) {
+            return_to_start_menu(std::string());
+            return;
+        }
+        is_running_ = false;
+        return;
+    }
+#endif
     if (on_back_to_hub_) on_back_to_hub_();
 }
 
@@ -459,7 +690,8 @@ void Application::quit() {
     // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving
     // a match or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT)
     // exits the entire application. Headless 2D CLI / regression runs keep legacy direct-exit behavior.
-    const bool lobby_available = (!config_.headless || config_.view_mode == ApplicationConfig::ViewMode::View3D) &&
+    const bool lobby_available = !launched_from_external_lobby() &&
+                                 (!config_.headless || config_.view_mode == ApplicationConfig::ViewMode::View3D) &&
                                  (menu_enabled_ || config_.start_in_map_select);
     if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
         return_to_map_select();

@@ -281,12 +281,14 @@ GlModelAsset::GlModelAsset(GlModelAsset&& other) noexcept
       spark_radius_(other.spark_radius_),
       has_blend_(other.has_blend_),
       is_jello_(other.is_jello_),
+      eyelid_closed_angle_(other.eyelid_closed_angle_),
       vram_bytes_(other.vram_bytes_) {
     other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
     other.pose_rows_ = 0u;
     other.opaque_index_count_ = 0u;
     other.has_fire_emitter_ = false;
     other.has_spark_emitter_ = false;
+    other.eyelid_closed_angle_ = 0.0f;
     other.vram_bytes_ = 0u;
 }
 
@@ -312,12 +314,14 @@ GlModelAsset& GlModelAsset::operator=(GlModelAsset&& other) noexcept {
         spark_radius_ = other.spark_radius_;
         has_blend_ = other.has_blend_;
         is_jello_ = other.is_jello_;
+        eyelid_closed_angle_ = other.eyelid_closed_angle_;
         vram_bytes_ = other.vram_bytes_;
         other.vao_ = other.vbo_ = other.ibo_ = other.pose_tex_ = 0u;
         other.pose_rows_ = 0u;
         other.opaque_index_count_ = 0u;
         other.has_fire_emitter_ = false;
         other.has_spark_emitter_ = false;
+        other.eyelid_closed_angle_ = 0.0f;
         other.vram_bytes_ = 0u;
     }
     return *this;
@@ -458,6 +462,7 @@ bool GlModelAsset::upload(const BakedGltfCpu& cpu, TextureLibrary3D& tex_lib, gl
     spark_radius_ = cpu.spark_radius;
     has_blend_ = cpu.has_blend;
     is_jello_ = cpu.is_jello;
+    eyelid_closed_angle_ = cpu.eyelid_closed_angle;
     vram_bytes_ = vbo_bytes + ibo_bytes + sizeof(MaterialBlockUbo) + pose_bytes;
     return true;
 }
@@ -479,6 +484,7 @@ void GlModelAsset::destroy() noexcept {
     has_spark_emitter_ = false;
     has_blend_ = false;
     is_jello_ = false;
+    eyelid_closed_angle_ = 0.0f;
     vram_bytes_ = 0u;
 }
 

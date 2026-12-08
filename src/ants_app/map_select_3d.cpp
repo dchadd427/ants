@@ -199,12 +199,13 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
     lay.btn_fog_on = LayoutRect{ctrl_x + fog_w + 4, ry + 1, ctrl_w - fog_w - 4, rule_h - 2};
     ry += rule_h + rule_gap;
 
-    // Lighting: local 3D world lighting preset dropdown (Daylight .. Rain Storm)
+    // Ambience: local 3D world lighting & weather preset dropdown (Daylight .. Snow Storm)
     lay.rule_lighting_row = LayoutRect{right_x + rpad, ry, inner_w, rule_h};
     lay.btn_lighting = LayoutRect{ctrl_x, ry + 1, ctrl_w, rule_h - 2};
-    const int32_t lrow_h = 22;
+    const int32_t lrow_h = (canvas_h < 500) ? 20 : 22;
     const int32_t lmenu_h = static_cast<int32_t>(lay.lighting_menu_rows.size()) * lrow_h + 6;
-    const int32_t lmenu_y = std::max(pad, lay.btn_lighting.y - lmenu_h - 2);
+    const int32_t lmenu_max_y = std::max(pad, canvas_h - lmenu_h - pad);
+    const int32_t lmenu_y = std::clamp(lay.btn_lighting.y - lmenu_h - 2, pad, lmenu_max_y);
     lay.lighting_menu_card = LayoutRect{ctrl_x, lmenu_y, ctrl_w, lmenu_h};
     for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
         lay.lighting_menu_rows[i] = LayoutRect{ctrl_x + 3, lmenu_y + 3 + static_cast<int32_t>(i) * lrow_h, ctrl_w - 6, lrow_h};
@@ -714,6 +715,9 @@ void MapSelect3D::on_mouse_move(int32_t x, int32_t y, int32_t canvas_w, int32_t 
     const MapSelect3DLayout lay = current_layout(canvas_w, canvas_h);
     last_list_h_ = lay.map_list.h;
     last_row_h_ = lay.map_row_h;
+    if (handle_color_popover_mouse_move(x, y, lay)) {
+        return;
+    }
     hovered_ = hit_test(x, y, lay);
     if (hub_enabled_ && !is_color_popover_open()) {
         hub_chat_.on_pill_mouse_move(x, y, compute_header_discord_pill(lay));
@@ -842,6 +846,9 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
     pressed_ = HitTarget{};
     const HitTarget now = hit_test(x, y, lay);
     hovered_ = now;
+    if (handle_color_popover_drag_end(was, x, y, lay, act)) {
+        return act;
+    }
     if (was.kind == HitKind::None || was != now) return act;
 
     if (handle_color_popover_mouse_up(now, act)) {

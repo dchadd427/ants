@@ -20,9 +20,11 @@ public:
         values[gm::kMaster] = 100;
         values[gm::kMusic] = 65;
         values[gm::kEffects] = 100;
+        values[gm::kWeatherVolume] = 100;
         values[gm::kCantGoVolume] = 50;
         values[gm::kMute] = 0;
         values[gm::kDisplayMode] = 0;
+        values[gm::kMonitor] = 0;
         values[gm::kResolution] = 0;
         values[gm::kAntHealth] = 0;
         values[gm::kHealthStyle] = 0;
@@ -55,11 +57,13 @@ public:
     bool fullscreen() override { return full; }
     std::string version() override { return "v9.9.9"; }
     std::vector<std::string> choices(int id) override {
-        if (id == gm::kResolution) return {"1920 x 1080", "1600 x 900", "1280 x 720"};
+        if (id == gm::kResolution) return res_choices;
+        if (id == gm::kMonitor) return monitor_choices;
         return {};
     }
     bool enabled(int id) override {
         if (id == gm::kResolution) return values[gm::kDisplayMode] != static_cast<int>(gm::DisplayMode::Borderless);
+        if (id == gm::kMonitor) return monitor_choices.size() > 1u;
         return true;
     }
 
@@ -68,6 +72,8 @@ public:
         bool save;
     };
     std::map<int, int> values;
+    std::vector<std::string> res_choices{"3840 x 2160", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1366 x 768", "1280 x 720", "960 x 540"};
+    std::vector<std::string> monitor_choices{"1: Primary Retina", "2: External 4K"};
     std::vector<Set> sets;
     std::vector<int> acts;
     int leave_kind{static_cast<int>(gm::LeaveKind::EndsMatch)};
@@ -204,8 +210,25 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> list = rig.items();
         const Item* master = find_item(list, Part::Slider, gm::kMaster);
         const Item* music = find_item(list, Part::Slider, gm::kMusic);
+        const Item* weather = find_item(list, Part::Slider, gm::kWeatherVolume);
         const Item* cant_go = find_item(list, Part::Slider, gm::kCantGoVolume);
-        check(master != nullptr && music != nullptr && cant_go != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: four sliders (including Ant can't-go volume) and Mute's two words");
+        check(master != nullptr && music != nullptr && weather != nullptr && cant_go != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: five sliders (including Weather volume and Ant can't-go volume) and Mute's two words");
+        if (weather != nullptr) {
+            const double unit = rig.panel.scale().f;
+            const auto at_share_w = [&](double share) { return weather->rect.x + static_cast<int32_t>(std::lround(24.0 * unit + share * (weather->rect.w - 49.0 * unit))); };
+            rig.host.sets.clear();
+            const LayoutPoint wpt = middle(weather->rect);
+            rig.panel.on_mouse_down(wpt.x, wpt.y, kLeft);
+            check(!rig.host.sets.empty() && rig.host.sets.back().id == gm::kWeatherVolume && !rig.host.sets.back().save,
+                  "Weather volume acts live while dragged (save=false)");
+            rig.panel.on_mouse_move(at_share_w(0.35), wpt.y);
+            check(rig.host.sets.back().id == gm::kWeatherVolume && !rig.host.sets.back().save && rig.host.sets.back().value >= 30 && rig.host.sets.back().value <= 40,
+                  "Weather volume drag tracks pointer live");
+            rig.panel.on_mouse_up(at_share_w(0.35), wpt.y, kLeft);
+            check(rig.host.sets.back().id == gm::kWeatherVolume && rig.host.sets.back().save,
+                  "Weather volume release persists (save=true)");
+            rig.host.sets.clear();
+        }
         if (master != nullptr && music != nullptr) {
             // the thumb is 49 units wide and the pointer is its middle: the value 0 is 24 units in from the track's left end, the value 100 is 25 in from its right end
             const double unit = rig.panel.scale().f;
@@ -287,28 +310,89 @@ int test_menu_panel(int& checks) {
               "Video: Graphics quality and Shadows are present");
         check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
               "Video: browser-only Fullscreen, Picture shape and Fullscreen mouse are absent on desktop");
-        // Resolution Kind::Cycle stepper works in Windowed mode and dims/disables in Borderless
-        const Item* res_next = find_item(vlist, Part::StepNext, gm::kResolution);
-        const Item* res_prev = find_item(vlist, Part::StepPrev, gm::kResolution);
-        check(res_next != nullptr && res_prev != nullptr, "Video: Resolution stepper < and > are clickable in Windowed mode");
-        if (res_next != nullptr && res_prev != nullptr) {
+        // Monitor & Resolution Kind::Cycle dropdown selectors (floating list, click/keyboard/wheel, Esc/outside close, Borderless disable)
+        const Item* mon_dd = find_item(vlist, Part::Dropdown, gm::kMonitor);
+        const Item* res_dd = find_item(vlist, Part::Dropdown, gm::kResolution);
+        check(mon_dd != nullptr && res_dd != nullptr, "Video: Monitor and Resolution dropdown triggers are clickable");
+        if (mon_dd != nullptr) {
             rig.host.sets.clear();
-            click(rig.panel, res_next->rect);
-            check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kResolution && rig.host.sets[0].value == 1 && rig.host.sets[0].save,
-                  "clicking > steps Resolution forward to index 1");
-            click(rig.panel, res_prev->rect);
-            check(rig.host.sets.back().id == gm::kResolution && rig.host.sets.back().value == 0, "clicking < steps Resolution back to index 0");
-            click(rig.panel, res_prev->rect);
-            check(rig.host.sets.back().id == gm::kResolution && rig.host.sets.back().value == 2, "clicking < at 0 wraps to last resolution");
+            click(rig.panel, mon_dd->rect);
+            check(rig.panel.open_dropdown_row() == gm::kMonitor, "clicking Monitor dropdown opens its floating list");
+            const LayoutRect list_r = rig.panel.dropdown_list_rect();
+            const LayoutRect pr = rig.panel.panel_rect();
+            check(list_r.w > 0 && list_r.h > 0 && list_r.x >= pr.x && list_r.y >= pr.y && list_r.right() <= pr.right() && list_r.bottom() <= pr.bottom(),
+                  "Monitor dropdown popup fits cleanly inside panel bounds");
+            const std::vector<Item> open_items = rig.items();
+            const Item* mon1 = find_item(open_items, Part::DropdownItem, gm::kMonitor, 1);
+            check(mon1 != nullptr, "Monitor dropdown lists second display option");
+            if (mon1 != nullptr) {
+                click(rig.panel, mon1->rect);
+                check(rig.host.sets.size() == 1 && rig.host.sets[0].id == gm::kMonitor && rig.host.sets[0].value == 1 && rig.host.sets[0].save &&
+                          rig.panel.open_dropdown_row() == -1,
+                      "clicking Monitor option 1 selects Monitor 2, saves, and closes dropdown");
+            }
+            // Single-monitor host dims & disables Monitor dropdown
+            rig.host.monitor_choices = {"1: Primary Retina"};
+            check(find_item(rig.items(), Part::Dropdown, gm::kMonitor) == nullptr,
+                  "Monitor dropdown is disabled when only 1 monitor is connected");
+            rig.host.monitor_choices = {"1: Primary Retina", "2: External 4K"};
         }
-        // Switching Display mode to Borderless (word 1) disables Resolution stepper
-        const Item* borderless = find_item(vlist, Part::Word, gm::kDisplayMode, 1);
+        if (res_dd != nullptr) {
+            rig.host.sets.clear();
+            click(rig.panel, res_dd->rect);
+            check(rig.panel.open_dropdown_row() == gm::kResolution, "clicking Resolution dropdown opens its floating list");
+            // Wheel scrolling inside long Resolution dropdown list
+            const int sc_before = rig.panel.dropdown_scroll();
+            rig.panel.on_wheel(-2);
+            check(rig.panel.dropdown_scroll() > sc_before, "mouse wheel scrolls long Resolution dropdown list");
+            rig.panel.on_wheel(4);
+            check(rig.panel.dropdown_scroll() == 0, "scrolling back up clamps dropdown scroll to 0");
+            // Keyboard Down + Enter commits highlighted resolution without closing Settings
+            rig.panel.on_key(SDLK_DOWN, false);
+            check(rig.panel.dropdown_highlight() == 1, "Down arrow advances dropdown highlight to index 1");
+            rig.panel.on_key(SDLK_RETURN, false);
+            check(rig.panel.is_open() && rig.panel.open_dropdown_row() == -1 &&
+                      !rig.host.sets.empty() && rig.host.sets.back().id == gm::kResolution && rig.host.sets.back().value == 1 && rig.host.sets.back().save,
+                  "Enter commits highlighted Resolution option and closes dropdown only");
+            // Re-open and press Esc: closes dropdown WITHOUT closing the Settings panel
+            click(rig.panel, find_item(rig.items(), Part::Dropdown, gm::kResolution)->rect);
+            check(rig.panel.open_dropdown_row() == gm::kResolution, "Resolution dropdown re-opens");
+            rig.panel.on_key(SDLK_ESCAPE, false);
+            check(rig.panel.is_open() && rig.panel.open_dropdown_row() == -1,
+                  "Esc closes open dropdown without closing the Settings panel");
+            // Re-open and click outside dropdown inside panel: closes dropdown without closing Settings
+            click(rig.panel, find_item(rig.items(), Part::Dropdown, gm::kResolution)->rect);
+            check(rig.panel.open_dropdown_row() == gm::kResolution, "Resolution dropdown opens for outside-click test");
+            const LayoutRect pr = rig.panel.panel_rect();
+            rig.panel.on_mouse_down(pr.x + 8, pr.y + 8, kLeft);
+            rig.panel.on_mouse_up(pr.x + 8, pr.y + 8, kLeft);
+            check(rig.panel.is_open() && rig.panel.open_dropdown_row() == -1,
+                  "clicking outside dropdown closes dropdown without closing Settings");
+            // 3D style + compact 640x480 containment check
+            Rig small3d(false, 640, 480, 1.0);
+            small3d.panel.set_style_3d(true);
+            small3d.tab(1);
+            const std::vector<Item> s_items = small3d.items();
+            const Item* sres = find_item(s_items, Part::Dropdown, gm::kResolution);
+            check(sres != nullptr, "3D 640x480 Video tab has Resolution dropdown");
+            if (sres != nullptr) {
+                click(small3d.panel, sres->rect);
+                const LayoutRect lr = small3d.panel.dropdown_list_rect();
+                const LayoutRect spr = small3d.panel.panel_rect();
+                check(small3d.panel.open_dropdown_row() == gm::kResolution && lr.w > 0 && lr.h > 0 &&
+                          lr.x >= spr.x && lr.y >= spr.y && lr.right() <= spr.right() && lr.bottom() <= spr.bottom(),
+                      "3D Resolution dropdown popup clamps cleanly inside 640x480 panel");
+            }
+        }
+        // Switching Display mode to Borderless (word 1) disables Resolution dropdown
+        const std::vector<Item> vlist2 = rig.items();
+        const Item* borderless = find_item(vlist2, Part::Word, gm::kDisplayMode, 1);
         if (borderless != nullptr) {
             click(rig.panel, borderless->rect);
             check(rig.host.values[gm::kDisplayMode] == 1, "clicking Borderless sets Display mode to 1");
             const std::vector<Item> after = rig.items();
-            check(find_item(after, Part::StepNext, gm::kResolution) == nullptr && find_item(after, Part::StepPrev, gm::kResolution) == nullptr,
-                  "Resolution stepper is disabled in Borderless mode");
+            check(find_item(after, Part::Dropdown, gm::kResolution) == nullptr,
+                  "Resolution dropdown is disabled in Borderless mode");
         }
 
         // Interface tab (index 2): holds HUD, health, overlays, and camera rows
@@ -448,8 +532,9 @@ int test_menu_panel(int& checks) {
         check(rig.panel.scroll() == 0, "a wheel up at the top stays at the top");
         for (int i = 0; i < 32; ++i) rig.panel.on_wheel(-1);
         const int bottom = rig.panel.scroll();
-        const Item* chat_team = find_item(rig.items(), Part::Word, gm::kChatFilter, 1);
-        check(bottom > 0 && find_item(rig.items(), Part::Slider, gm::kCursorSize) != nullptr && chat_team != nullptr,
+        const std::vector<Item> bot_items = rig.items();
+        const Item* chat_team = find_item(bot_items, Part::Word, gm::kChatFilter, 1);
+        check(bottom > 0 && find_item(bot_items, Part::Slider, gm::kCursorSize) != nullptr && chat_team != nullptr,
               "scrolled to the end: Cursor size and Match chat are there");
         if (chat_team != nullptr) {
             rig.host.sets.clear();

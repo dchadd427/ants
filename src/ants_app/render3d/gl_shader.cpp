@@ -89,6 +89,9 @@ std::string preprocess_glsl(const char* body, ShaderStage stage, bool es300, con
         out += "#define ANTS_WEBGL 1\n";
     } else {
         out += "#version 330 core\n";
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+        out += "#define ANTS_MACOS_GL 1\n";
+#endif
     }
     if (defines != nullptr && defines[0] != '\0') {
         out += defines;

@@ -1034,9 +1034,9 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                   hovered_.kind == HitKind::FogOn, pressed_.kind == HitKind::FogOn,
                   can_change_rules(), kEmeraldRim, FontSize::Px12);
 
-    // Row 5: Lighting (local 3D atmosphere selector: Daylight .. Rain Storm)
+    // Row 5: Ambience (local 3D atmosphere selector: Daylight .. Snow Storm)
     const int32_t l_ty = lay.rule_lighting_row.y + (lay.rule_lighting_row.h - font_cell_height(FontSize::Px12)) / 2;
-    renderer.draw_text("Lighting", lay.rule_lighting_row.x, l_ty, kTextSecondary, FontSize::Px12);
+    renderer.draw_text("Ambience", lay.rule_lighting_row.x, l_ty, kTextSecondary, FontSize::Px12);
     {
         const LayoutRect& lb = lay.btn_lighting;
         const bool lhov = hovered_.kind == HitKind::LightingBtn;
@@ -1101,7 +1101,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     draw_emerald_start_btn(renderer, lay.btn_start, start_lbl, start_glow_,
                            pressed_.kind == HitKind::StartMatch, can_start_match(), pulse);
 
-    // 7. Lighting dropdown popover (Preview 12) and Custom Colony Color Popover overlay when active
+    // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
     if (lighting_menu_open_) {
         draw_glass_card(renderer, lay.lighting_menu_card, ColorRGBA{12, 17, 24, 246}, kGold);
         for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {

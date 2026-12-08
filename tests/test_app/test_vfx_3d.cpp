@@ -479,11 +479,104 @@ void run_cpu_tests() {
         ASSERT_TRUE(fogged.alpha_billboards.empty());
         ASSERT_TRUE(fogged.alpha_discs.empty());
 
-        // 3. GLSL 330 Core and WebGL2 / GLSL ES 3.00 preprocessing checks for all storm-aware shaders
-        const char* sources[3] = {
+        // 2b. Zoom-stable world-space rain: zoomed-in [10,22] vs wider [4,28] produce BIT-IDENTICAL drop & splash
+        // coordinates inside the shared interior [10,22] (zero teleporting/jumping on zoom!) and steady density.
+        VfxFrameData zoomed_rain{};
+        collect_storm_rain_vfx(10.0f, 22.0f, 10.0f, 22.0f, 32.0f, 32.0f, 3.25f, 2, 0.25f, nullptr, zoomed_rain);
+        ASSERT_GT(zoomed_rain.counts.rain_drops, 40u);
+        ASSERT_LT(zoomed_rain.counts.rain_drops, high.counts.rain_drops);
+        {
+            auto extract_interior = [](const std::vector<VfxBillboard3D>& v) {
+                std::vector<std::array<int32_t, 3>> pts;
+                for (const auto& b : v) {
+                    if (b.x >= 10.0f && b.x <= 22.0f && b.z >= 10.0f && b.z <= 22.0f) {
+                        pts.push_back({static_cast<int32_t>(std::lround(b.x * 1000.0f)),
+                                       static_cast<int32_t>(std::lround(b.y * 1000.0f)),
+                                       static_cast<int32_t>(std::lround(b.z * 1000.0f))});
+                    }
+                }
+                std::sort(pts.begin(), pts.end());
+                return pts;
+            };
+            const auto in_zoom = extract_interior(zoomed_rain.alpha_billboards);
+            const auto in_wide = extract_interior(high.alpha_billboards);
+            ASSERT_GT(in_zoom.size(), 30u);
+            ASSERT_TRUE(in_zoom == in_wide);
+
+            auto extract_discs = [](const std::vector<VfxGroundDisc3D>& v) {
+                std::vector<std::array<int32_t, 2>> pts;
+                for (const auto& d : v) {
+                    if (d.x >= 10.0f && d.x <= 22.0f && d.z >= 10.0f && d.z <= 22.0f) {
+                        pts.push_back({static_cast<int32_t>(std::lround(d.x * 1000.0f)),
+                                       static_cast<int32_t>(std::lround(d.z * 1000.0f))});
+                    }
+                }
+                std::sort(pts.begin(), pts.end());
+                return pts;
+            };
+            const auto sp_zoom = extract_discs(zoomed_rain.alpha_discs);
+            const auto sp_wide = extract_discs(high.alpha_discs);
+            ASSERT_GT(sp_zoom.size(), 5u);
+            ASSERT_TRUE(sp_zoom == sp_wide);
+        }
+
+        // 2c. Snow Storm 3D snowflakes & ground snow puffs: quality scaling, kind==6, zoom-stability, and strict Fog-of-War
+        VfxFrameData slow{}, smed{}, shigh{};
+        collect_snow_storm_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 0, 0.35f, nullptr, slow);
+        collect_snow_storm_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 1, 0.35f, nullptr, smed);
+        collect_snow_storm_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 2, 0.35f, nullptr, shigh);
+        ASSERT_GT(slow.counts.snow_flakes, 60u);
+        ASSERT_GT(smed.counts.snow_flakes, slow.counts.snow_flakes);
+        ASSERT_GT(shigh.counts.snow_flakes, smed.counts.snow_flakes);
+        ASSERT_GT(shigh.counts.snow_puffs, 10u);
+        ASSERT_EQ(shigh.counts.rain_drops, 0u);
+        ASSERT_EQ(shigh.alpha_billboards.size(), static_cast<size_t>(shigh.counts.snow_flakes));
+        ASSERT_EQ(shigh.alpha_discs.size(), static_cast<size_t>(shigh.counts.snow_puffs));
+        for (const VfxBillboard3D& b : shigh.alpha_billboards) {
+            ASSERT_NEAR(b.kind, 6.0f, 1e-4f);
+            ASSERT_GT(b.y, 0.0f);
+        }
+        for (const VfxGroundDisc3D& d : shigh.alpha_discs) {
+            ASSERT_NEAR(d.kind, 6.0f, 1e-4f);
+            ASSERT_NEAR(d.y, 0.035f, 1e-4f);
+        }
+
+        VfxFrameData zoomed_snow{};
+        collect_snow_storm_vfx(10.0f, 22.0f, 10.0f, 22.0f, 32.0f, 32.0f, 3.25f, 2, 0.35f, nullptr, zoomed_snow);
+        ASSERT_GT(zoomed_snow.counts.snow_flakes, 30u);
+        ASSERT_LT(zoomed_snow.counts.snow_flakes, shigh.counts.snow_flakes);
+        {
+            auto extract_flakes = [](const std::vector<VfxBillboard3D>& v) {
+                std::vector<std::array<int32_t, 3>> pts;
+                for (const auto& b : v) {
+                    if (b.x >= 10.0f && b.x <= 22.0f && b.z >= 10.0f && b.z <= 22.0f) {
+                        pts.push_back({static_cast<int32_t>(std::lround(b.x * 1000.0f)),
+                                       static_cast<int32_t>(std::lround(b.y * 1000.0f)),
+                                       static_cast<int32_t>(std::lround(b.z * 1000.0f))});
+                    }
+                }
+                std::sort(pts.begin(), pts.end());
+                return pts;
+            };
+            const auto fl_zoom = extract_flakes(zoomed_snow.alpha_billboards);
+            const auto fl_wide = extract_flakes(shigh.alpha_billboards);
+            ASSERT_GT(fl_zoom.size(), 25u);
+            ASSERT_TRUE(fl_zoom == fl_wide);
+        }
+
+        VfxFrameData snow_fogged{};
+        collect_snow_storm_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 3.25f, 2, 0.5f, &shrouded, snow_fogged);
+        ASSERT_EQ(snow_fogged.counts.snow_flakes, 0u);
+        ASSERT_EQ(snow_fogged.counts.snow_puffs, 0u);
+        ASSERT_TRUE(snow_fogged.alpha_billboards.empty());
+        ASSERT_TRUE(snow_fogged.alpha_discs.empty());
+
+        // 3. GLSL 330 Core and WebGL2 / GLSL ES 3.00 preprocessing checks for all weather-aware shaders
+        const char* sources[4] = {
             TerrainRenderer3D::ground_fs_source(),
             Renderer3D::pbr_fs_source(),
             VfxRenderer3D::billboard_fs_source(),
+            VfxRenderer3D::disc_fs_source(),
         };
         for (const char* src : sources) {
             ASSERT_TRUE(src != nullptr);

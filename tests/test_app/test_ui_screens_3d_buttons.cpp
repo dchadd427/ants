@@ -797,12 +797,61 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_TRUE(rec.has_text("Classic (Green)"));
         ASSERT_TRUE(rec.has_text("Reset to Green"));
 
-        // Click Royal Purple (#9B59B6) swatch (index 0).
+        // Click Royal Purple (#9B59B6) swatch (index 0) and verify HSV sync.
         const auto pop0 = ms.compute_color_popover_layout(lay, 0);
+        ASSERT_GT(pop0.sv_box.w, 60);
+        ASSERT_GT(pop0.sv_box.h, 60);
+        ASSERT_GT(pop0.hue_bar.w, 60);
+        ASSERT_GT(pop0.hue_bar.h, 8);
+        ASSERT_TRUE(pop0.card.x >= 0 && pop0.card.y >= 0 && pop0.card.right() <= 1280 && pop0.card.bottom() <= 720);
+        // Also verify popover clamps cleanly inside compact 960x540 canvas!
+        const auto lay_960 = ms.current_layout(960, 540);
+        for (uint8_t s = 0; s < 4u; ++s) {
+            const auto pop_s = ms.compute_color_popover_layout(lay_960, s);
+            ASSERT_TRUE(pop_s.card.x >= 0 && pop_s.card.y >= 0 && pop_s.card.right() <= 960 && pop_s.card.bottom() <= 540);
+        }
         ASSERT_TRUE(ms.on_mouse_down(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720));
         const auto sw0 = ms.on_mouse_up(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720);
         ASSERT_EQ(sw0.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
         ASSERT_TRUE(ms.custom_colors()[0].has_value());
+        ASSERT_EQ(ms.custom_colors()[0]->r, uint8_t{0x9B});
+        ASSERT_EQ(ms.custom_colors()[0]->g, uint8_t{0x59});
+        ASSERT_EQ(ms.custom_colors()[0]->b, uint8_t{0xB6});
+        ASSERT_GT(ms.color_picker_hue(), 260.0f);
+        ASSERT_LT(ms.color_picker_hue(), 300.0f);
+        ASSERT_GT(ms.color_picker_sat(), 0.40f);
+        ASSERT_GT(ms.color_picker_val(), 0.65f);
+
+        // Interactive HSV picker drag: drag Hue bar to ~120 deg (green) and SV box to top-right (high S, high V)
+        const int32_t hue_green_x = pop0.hue_bar.x + pop0.hue_bar.w / 3;
+        const int32_t hue_mid_y = pop0.hue_bar.y + pop0.hue_bar.h / 2;
+        ASSERT_TRUE(ms.on_mouse_down(pop0.hue_bar.x + 2, hue_mid_y, SDL_BUTTON_LEFT, 1280, 720));
+        ms.on_mouse_move(hue_green_x, hue_mid_y, 1280, 720);
+        ASSERT_GT(ms.color_picker_hue(), 100.0f);
+        ASSERT_LT(ms.color_picker_hue(), 140.0f);
+        const auto hue_act = ms.on_mouse_up(hue_green_x, hue_mid_y, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(hue_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_TRUE(ms.custom_colors()[0].has_value());
+        ASSERT_GT(ms.custom_colors()[0]->g, ms.custom_colors()[0]->r);
+        ASSERT_GT(ms.custom_colors()[0]->g, ms.custom_colors()[0]->b);
+
+        // Drag inside SV box from bottom-left (dark/desaturated) to top-right (vivid bright)
+        ASSERT_TRUE(ms.on_mouse_down(pop0.sv_box.x + 4, pop0.sv_box.bottom() - 4, SDL_BUTTON_LEFT, 1280, 720));
+        ASSERT_LT(ms.color_picker_val(), 0.25f);
+        ms.on_mouse_move(pop0.sv_box.right() - 2, pop0.sv_box.y + 2, 1280, 720);
+        ASSERT_GT(ms.color_picker_sat(), 0.90f);
+        ASSERT_GT(ms.color_picker_val(), 0.90f);
+        const std::string live_hex = ms.color_hex_input();
+        ASSERT_EQ(live_hex.size(), size_t{7});
+        ASSERT_EQ(live_hex[0], '#');
+        const auto sv_act = ms.on_mouse_up(pop0.sv_box.right() - 2, pop0.sv_box.y + 2, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(sv_act.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
+        ASSERT_GT(ms.custom_colors()[0]->g, uint8_t{220});
+
+        // Re-apply Royal Purple swatch so downstream summary assertions ("Purple + Coral") match cleanly!
+        ASSERT_TRUE(ms.on_mouse_down(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto sw0_again = ms.on_mouse_up(pop0.swatches[0].x + 8, pop0.swatches[0].y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(sw0_again.kind, ants::app::ui_3d::MapSelect3DActionKind::CustomColorsChanged);
         ASSERT_EQ(ms.custom_colors()[0]->r, uint8_t{0x9B});
         ASSERT_EQ(ms.custom_colors()[0]->g, uint8_t{0x59});
         ASSERT_EQ(ms.custom_colors()[0]->b, uint8_t{0xB6});
@@ -831,7 +880,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_TRUE(rec.has_text("P + C"));
         ASSERT_TRUE(rec.has_text("2v1v1 active: Team 1 (Purple + Coral) vs Blue vs Black"));
 
-        // Ctrl+V clipboard paste applies Cyan (#06B6D4) cleanly.
+        // Ctrl+V clipboard paste applies Cyan (#06B6D4) cleanly and syncs HSV hue (~189 deg).
         ms.set_clipboard_getter([]() { return std::string("06b6d4"); });
         ASSERT_TRUE(ms.on_mouse_down(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         (void)ms.on_mouse_up(pop1.hex_input.x + 10, pop1.hex_input.y + 8, SDL_BUTTON_LEFT, 1280, 720);
@@ -840,6 +889,9 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_EQ(ms.custom_colors()[1]->r, uint8_t{0x06});
         ASSERT_EQ(ms.custom_colors()[1]->g, uint8_t{0xB6});
         ASSERT_EQ(ms.custom_colors()[1]->b, uint8_t{0xD4});
+        ASSERT_GT(ms.color_picker_hue(), 175.0f);
+        ASSERT_LT(ms.color_picker_hue(), 205.0f);
+        ASSERT_GT(ms.color_picker_sat(), 0.90f);
 
         // Reset to Red clears override, emits CustomColorsChanged, and closes popover.
         ASSERT_TRUE(ms.on_mouse_down(pop1.btn_reset.x + 12, pop1.btn_reset.y + 8, SDL_BUTTON_LEFT, 1280, 720));
@@ -914,7 +966,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_EQ(app.hud().custom_team_colors()[2]->g, uint8_t{0x59});
     } TEST_END();
 
-    TEST_CASE("MapSelect3D Lighting selector fits all resolutions, selects Rain Storm, dismisses on Esc, and syncs live to Application") {
+    TEST_CASE("MapSelect3D Ambience selector fits all resolutions, selects Rain Storm & Snow Storm, dismisses on Esc, and syncs live to Application") {
         ants::assets::AssetArchive dummy_archive;
         ants::app::ui_3d::MapSelect3D ms;
         ms.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps");
@@ -922,18 +974,24 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_EQ(ms.lighting_preset(), ants::app::render3d::LightingPreset::Day);
         ASSERT_FALSE(ms.is_lighting_menu_open());
 
-        // Fits cleanly above notice_box across 960x540, 1280x720, and 2560x1440 even with 2/2 Teams expanded!
+        // Fits cleanly above notice_box across 960x540, 1280x720, and 2560x1440 even with 2/2 Teams expanded and 7 presets!
         for (const auto& dim : std::array<std::pair<int32_t, int32_t>, 3>{{{960, 540}, {1280, 720}, {2560, 1440}}}) {
             const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second, true, true, true);
             ASSERT_GT(l.rule_lighting_row.h, 0);
             ASSERT_EQ(l.rule_lighting_row.y, l.rule_fog_row.bottom() + 4);
             ASSERT_LE(l.rule_lighting_row.bottom(), l.notice_box.y);
             ASSERT_GT(l.btn_lighting.w, 80);
-            ASSERT_GT(l.lighting_menu_card.h, 100);
-            ASSERT_LE(l.lighting_menu_card.bottom(), l.btn_lighting.y);
+            ASSERT_GT(l.lighting_menu_card.h, 120);
+            ASSERT_GE(l.lighting_menu_card.y, 0);
+            ASSERT_LE(l.lighting_menu_card.bottom(), dim.second);
+            ASSERT_EQ(l.lighting_menu_rows.size(), size_t{7});
+            for (size_t i = 0; i < l.lighting_menu_rows.size(); ++i) {
+                ASSERT_GE(l.lighting_menu_rows[i].y, l.lighting_menu_card.y);
+                ASSERT_LE(l.lighting_menu_rows[i].bottom(), l.lighting_menu_card.bottom());
+            }
         }
 
-        // Open Lighting dropdown, verify all 6 presets render including "Rain Storm", then select Rain Storm (index 5).
+        // Open Ambience dropdown, verify all 7 presets render including "Rain Storm" and "Snow Storm", then select Rain Storm (index 5) and Snow Storm (index 6).
         const auto lay = ms.current_layout(1280, 720);
         ASSERT_TRUE(ms.on_mouse_down(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         ASSERT_EQ(ms.on_mouse_up(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720).kind,
@@ -942,9 +1000,10 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
 
         ButtonRecordingRenderer rec;
         ms.render(rec, dummy_archive, 1280, 720, true);
-        ASSERT_TRUE(rec.has_text("Lighting"));
+        ASSERT_TRUE(rec.has_text("Ambience"));
         ASSERT_TRUE(rec.has_text("Daylight"));
         ASSERT_TRUE(rec.has_text("Rain Storm"));
+        ASSERT_TRUE(rec.has_text("Snow Storm"));
 
         const auto& storm_row = lay.lighting_menu_rows[5];
         ASSERT_TRUE(ms.on_mouse_down(storm_row.x + 16, storm_row.y + 8, SDL_BUTTON_LEFT, 1280, 720));
@@ -955,6 +1014,19 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_EQ(ms.lighting_preset(), ants::app::render3d::LightingPreset::Storm);
         ASSERT_FALSE(ms.is_lighting_menu_open());
 
+        // Re-open and select Snow Storm (index 6).
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        (void)ms.on_mouse_up(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_TRUE(ms.is_lighting_menu_open());
+        const auto& snow_row = lay.lighting_menu_rows[6];
+        ASSERT_TRUE(ms.on_mouse_down(snow_row.x + 16, snow_row.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto pick_snow = ms.on_mouse_up(snow_row.x + 16, snow_row.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(pick_snow.kind, ants::app::ui_3d::MapSelect3DActionKind::LightingChanged);
+        ASSERT_EQ(pick_snow.text, "snow");
+        ASSERT_EQ(pick_snow.value, static_cast<uint8_t>(ants::app::render3d::LightingPreset::Snow));
+        ASSERT_EQ(ms.lighting_preset(), ants::app::render3d::LightingPreset::Snow);
+        ASSERT_FALSE(ms.is_lighting_menu_open());
+
         // Re-open and verify Escape dismisses dropdown without leaving MapSelect.
         ASSERT_TRUE(ms.on_mouse_down(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720));
         (void)ms.on_mouse_up(lay.btn_lighting.x + 12, lay.btn_lighting.y + 8, SDL_BUTTON_LEFT, 1280, 720);
@@ -963,7 +1035,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_EQ(esc.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
         ASSERT_FALSE(ms.is_lighting_menu_open());
 
-        // End-to-end Application wiring: LightingChanged updates Renderer lighting preset live.
+        // End-to-end Application wiring: LightingChanged updates Renderer lighting preset live for both Storm and Snow.
         ants::app::ApplicationConfig cfg;
         cfg.headless = true;
         cfg.start_in_map_select = true;
@@ -980,6 +1052,10 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         light_act.text = "storm";
         app.apply_map_select_3d_action(light_act);
         ASSERT_EQ(app.renderer().lighting_preset_3d(), ants::app::render3d::LightingPreset::Storm);
+        light_act.value = static_cast<uint8_t>(ants::app::render3d::LightingPreset::Snow);
+        light_act.text = "snow";
+        app.apply_map_select_3d_action(light_act);
+        ASSERT_EQ(app.renderer().lighting_preset_3d(), ants::app::render3d::LightingPreset::Snow);
     } TEST_END();
 }
 

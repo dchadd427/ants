@@ -143,7 +143,7 @@ class TheScript(unittest.TestCase):
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 23)
+        self.assertEqual(len(keys), 25)
         own = {"touchkeys"}        # (the one row that the page adds to the game's table: the hotkey buttons' Touch buttons, web/touch_keys.js; it needs no game and is not in the table)
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:
@@ -440,9 +440,9 @@ class TheTable(unittest.TestCase):
 
     def test_the_new_rows_are_tagged_and_only_they(self):
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter"])
         self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "lockmouse"])
-        self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "cursor_size"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "weather_volume", "cursor_size"])
 
     def test_the_game_asks_for_the_menu_through_the_pages_function(self):
         glue = read(GLUE)

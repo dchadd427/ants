@@ -2792,14 +2792,14 @@
             var q = null;
             try { q = new URLSearchParams(window.location.search); } catch (e) { /* no address to read */ }
             var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
-            var rawLighting = q ? String(q.get('lighting') || '').trim().toLowerCase() : '';
+            var rawLighting = q ? String(q.get('lighting') || q.get('ambience') || '').trim().toLowerCase() : '';
             var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
             var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
             var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
             var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
             var view = rawView === '2d' ? '2d' : '3d';
             ANTS_ARGS.push('--view', view);
-            if (/^(day|sunset|night|twilight|overcast|storm)$/.test(rawLighting)) {
+            if (/^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
                 ANTS_ARGS.push('--lighting', rawLighting);
             }
             if (/^(low|medium|high)$/.test(rawQuality)) {

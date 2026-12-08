@@ -403,6 +403,14 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
 
 void Application::choose_fullscreen() {
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+    if (config_.display_index >= 0) {
+        target_display_index_ = config_.display_index;
+    } else if (config_store_.has("monitor")) {
+        target_display_index_ = config_store_.get_int("monitor", 0, 0, 16);
+    } else {
+        target_display_index_ = 0;
+    }
+    refresh_display_monitors();
     resolution_w_ = 0;
     resolution_h_ = 0;
     if (config_.has_window_size) {
@@ -468,6 +476,18 @@ void Application::apply_match_fullscreen(bool enter) {
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     if (enter) {
         if (fixed_window || !match_fullscreen_wanted_ || sdl_fullscreen || os_fullscreen(window_)) return;
+        const int display = effective_display_index();
+        const int cur_display = SDL_GetWindowDisplayIndex(window_);
+        if (cur_display >= 0 && cur_display != display) {
+            SDL_Rect db{0, 0, 0, 0};
+            if (SDL_GetDisplayBounds(display, &db) == 0) {
+                int ww = 0;
+                int wh = 0;
+                SDL_GetWindowSize(window_, &ww, &wh);
+                SDL_SetWindowPosition(window_, db.x + std::max(0, (db.w - ww) / 2), db.y + std::max(0, (db.h - wh) / 2));
+            }
+            refresh_display_resolutions();
+        }
         SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
         config_.fullscreen = true;
         display_mode_ = game_menu::DisplayMode::Borderless;
@@ -503,6 +523,78 @@ game_menu::DisplayMode Application::current_display_mode() const noexcept {
 #endif
 }
 
+void Application::refresh_display_monitors() {
+    display_monitors_.clear();
+#if !defined(__EMSCRIPTEN__)
+    if (!config_.headless) {
+        const int num = SDL_GetNumVideoDisplays();
+        const int capped = std::min(num, 16);
+        for (int i = 0; i < capped; ++i) {
+            SDL_Rect bounds{0, 0, 0, 0};
+            if (SDL_GetDisplayBounds(i, &bounds) != 0) {
+                bounds = SDL_Rect{0, 0, 0, 0};
+            }
+            const char* raw_name = SDL_GetDisplayName(i);
+            std::string name;
+            if (raw_name != nullptr) {
+                for (const char* p = raw_name; *p != '\0'; ++p) {
+                    const unsigned char c = static_cast<unsigned char>(*p);
+                    if (c >= 0x20u && c <= 0x7Eu) name.push_back(static_cast<char>(c));
+                }
+                while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+                while (!name.empty() && name.back() == ' ') name.pop_back();
+            }
+            if (name.empty() || name == "0" || name == "dummy") {
+                name = (i == 0) ? "Primary Display" : ("Display " + std::to_string(i + 1));
+            }
+            constexpr size_t kMaxNameLen = 16u;
+            if (name.size() > kMaxNameLen) {
+                name.resize(kMaxNameLen - 3u);
+                while (!name.empty() && name.back() == ' ') name.pop_back();
+                name += "...";
+            }
+            std::string label = std::to_string(i + 1) + ": " + name;
+            display_monitors_.push_back(DisplayMonitor{i, std::move(label), bounds});
+        }
+    }
+#endif
+    if (display_monitors_.empty()) {
+        SDL_Rect bounds{0, 0, 0, 0};
+#if !defined(__EMSCRIPTEN__)
+        (void)SDL_GetDisplayBounds(0, &bounds);
+#endif
+        display_monitors_.push_back(DisplayMonitor{0, "1: Primary Display", bounds});
+    }
+    target_display_index_ = std::clamp<int32_t>(
+        target_display_index_,
+        0,
+        static_cast<int32_t>(display_monitors_.size()) - 1);
+}
+
+int Application::effective_display_index() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return 0;
+#else
+    if (!display_monitors_.empty()) {
+        const int32_t clamped = std::clamp<int32_t>(
+            target_display_index_,
+            0,
+            static_cast<int32_t>(display_monitors_.size()) - 1);
+        return display_monitors_[static_cast<size_t>(clamped)].index;
+    }
+    const int num = SDL_GetNumVideoDisplays();
+    if (num > 0) {
+        return std::clamp<int>(static_cast<int>(target_display_index_), 0, num - 1);
+    }
+    return 0;
+#endif
+}
+
+int Application::current_monitor_index() const {
+    if (display_monitors_.empty()) return 0;
+    return std::clamp<int>(static_cast<int>(target_display_index_), 0, static_cast<int>(display_monitors_.size()) - 1);
+}
+
 void Application::refresh_display_resolutions() {
     display_resolutions_.clear();
     auto add_mode = [&](int32_t w, int32_t h, int32_t hz) {
@@ -516,8 +608,7 @@ void Application::refresh_display_resolutions() {
         display_resolutions_.push_back(DisplayResolution{w, h, hz});
     };
 #if !defined(__EMSCRIPTEN__)
-    int display = (window_ != nullptr) ? SDL_GetWindowDisplayIndex(window_) : config_.display_index;
-    if (display < 0) display = 0;
+    const int display = effective_display_index();
     SDL_DisplayMode desktop{};
     if (SDL_GetDesktopDisplayMode(display, &desktop) == 0) {
         add_mode(desktop.w, desktop.h, desktop.refresh_rate);
@@ -553,8 +644,7 @@ int Application::current_resolution_index() const {
     int32_t target_h = resolution_h_;
 #if !defined(__EMSCRIPTEN__)
     if (current_display_mode() == game_menu::DisplayMode::Borderless && !config_.headless && window_ != nullptr) {
-        int display = SDL_GetWindowDisplayIndex(window_);
-        if (display < 0) display = std::max(0, config_.display_index);
+        const int display = effective_display_index();
         SDL_DisplayMode desktop{};
         if (SDL_GetDesktopDisplayMode(display, &desktop) == 0 && desktop.w >= 640 && desktop.h >= 480) {
             target_w = desktop.w;
@@ -625,30 +715,51 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
         return true;                                     // macOS fullscreen Space: left via OS controls
     }
 
-    int display = SDL_GetWindowDisplayIndex(window_);
-    if (display < 0) display = std::max(0, config_.display_index);
+    const int display = effective_display_index();
+    const int cur_display = SDL_GetWindowDisplayIndex(window_);
+    const bool display_changed = (cur_display >= 0 && cur_display != display);
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
+
+    auto move_window_to_display = [&](bool use_usable, int32_t w_hint = 0, int32_t h_hint = 0) {
+        SDL_Rect area{0, 0, 0, 0};
+        const bool ok = use_usable
+            ? (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0)
+            : (SDL_GetDisplayBounds(display, &area) == 0 || SDL_GetDisplayUsableBounds(display, &area) == 0);
+        if (!ok) return;
+        int ww = w_hint;
+        int wh = h_hint;
+        if (ww <= 0 || wh <= 0) SDL_GetWindowSize(window_, &ww, &wh);
+        const int32_t cx = area.x + std::max(0, (area.w - ww) / 2);
+        const int32_t cy = area.y + std::max(0, (area.h - wh) / 2);
+        SDL_SetWindowPosition(window_, cx, cy);
+    };
 
     if (mode == game_menu::DisplayMode::Windowed) {
         if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+        refresh_display_resolutions();
         if (resolution_w_ >= 640 && resolution_h_ >= 480) {
             SDL_SetWindowSize(window_, resolution_w_, resolution_h_);
-            if (!config_.has_window_pos && !in_grid) {
-                SDL_Rect area{0, 0, 0, 0};
-                if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
-                    const int32_t cx = area.x + std::max(0, (area.w - resolution_w_) / 2);
-                    const int32_t cy = area.y + std::max(0, (area.h - resolution_h_) / 2);
-                    SDL_SetWindowPosition(window_, cx, cy);
-                }
+            if ((!config_.has_window_pos && !in_grid) || display_changed) {
+                move_window_to_display(true, resolution_w_, resolution_h_);
             }
+        } else if (display_changed) {
+            move_window_to_display(true);
         }
     } else if (mode == game_menu::DisplayMode::Borderless) {
-        if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP) {
+        if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP || display_changed) {
             if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+            if (display_changed || cur_display < 0) {
+                move_window_to_display(false);
+            }
+            refresh_display_resolutions();
             SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
         }
     } else {
         if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
+        if (display_changed || cur_display < 0) {
+            move_window_to_display(false);
+        }
+        refresh_display_resolutions();
         if (resolution_w_ >= 640 && resolution_h_ >= 480) {
             SDL_DisplayMode desired{}, closest{};
             desired.w = resolution_w_;
@@ -671,6 +782,35 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
     if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();
     return true;
+#endif
+}
+
+bool Application::relocate_window_to_target_monitor() {
+#if defined(__EMSCRIPTEN__)
+    return false;
+#else
+    refresh_display_resolutions();
+    if (window_ == nullptr || config_.headless) return true;
+    const bool was_explicit = display_mode_explicit_;
+    const bool was_match_fs = match_fullscreen_wanted_;
+    const bool was_auto_fs = auto_fullscreen_active_;
+    const game_menu::DisplayMode saved_mode = display_mode_;
+    const game_menu::DisplayMode saved_last_fs = last_fullscreen_mode_;
+    const bool saved_cfg_fs = config_.fullscreen;
+    const game_menu::DisplayMode saved_menu_mode = menu_settings_.display_mode;
+    const bool saved_menu_explicit = menu_settings_.display_mode_explicit;
+    const bool ok = apply_display_mode(current_display_mode(), resolution_w_, resolution_h_, false);
+    if (!was_explicit) {
+        display_mode_explicit_ = false;
+        match_fullscreen_wanted_ = was_match_fs;
+        auto_fullscreen_active_ = was_auto_fs;
+        display_mode_ = saved_mode;
+        last_fullscreen_mode_ = saved_last_fs;
+        config_.fullscreen = saved_cfg_fs;
+        menu_settings_.display_mode = saved_menu_mode;
+        menu_settings_.display_mode_explicit = saved_menu_explicit;
+    }
+    return ok;
 #endif
 }
 
@@ -750,12 +890,13 @@ WindowRect Application::window_rect() const {
 // created at the config's 4:3 and cut to their cell once they existed, so that a 4:3 window was there at the start, for good on a system that does not apply the cut at once. Fullscreen (the
 // config's size, the way back is sized by apply_window_layout) and the web build, whose window is the page's canvas, are as they always were.
 WindowRect Application::initial_window_rect() const {
-    WindowRect r{SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, config_.window_width, config_.window_height};
 #if !defined(__EMSCRIPTEN__)
+    const int display = effective_display_index();
+    const int32_t centered = static_cast<int32_t>(SDL_WINDOWPOS_CENTERED_DISPLAY(static_cast<uint32_t>(std::max(0, display))));
+    WindowRect r{centered, centered, config_.window_width, config_.window_height};
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
     if (in_grid && !config_.fullscreen) {                    // (as in apply_window_layout the cell wins over --window-size and --window-pos)
         SDL_Rect area{0, 0, 0, 0};
-        const int display = std::max(0, config_.display_index);
         if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
             r = grid_cell_window(WindowRect{area.x, area.y, area.w, area.h}, config_.grid_cols, config_.grid_rows, config_.grid_cell, 28, 0, 0, 0, canvas_width_of(aspect_), canvas_height_of(aspect_));
         } else if (aspect_ != Aspect::Classic4x3) {          // (the display cannot be asked: the canvas at 1x, never the config's 4:3)
@@ -773,7 +914,6 @@ WindowRect Application::initial_window_rect() const {
             r.h = resolution_h_;
         } else if (aspect_ != Aspect::Classic4x3) {
             SDL_Rect area{0, 0, 0, 0};
-            const int display = std::max(0, config_.display_index);
             if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
                 r = default_canvas_window(WindowRect{area.x, area.y, area.w, area.h}, canvas_width_of(aspect_), canvas_height_of(aspect_), config_.headless ? 0 : 28, 0, 0, 0);
             } else {
@@ -786,6 +926,8 @@ WindowRect Application::initial_window_rect() const {
         r.x = config_.window_x;
         r.y = config_.window_y;
     }
+#else
+    WindowRect r{SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, config_.window_width, config_.window_height};
 #endif
     return r;
 }
@@ -795,9 +937,8 @@ WindowRect Application::initial_window_rect() const {
 void Application::apply_window_layout() {
 #if !defined(__EMSCRIPTEN__)
     if (window_ == nullptr) return;
+    const int display = effective_display_index();
     if (config_.grid_cols > 0 && config_.grid_rows > 0) {
-        int display = config_.display_index >= 0 ? config_.display_index : SDL_GetWindowDisplayIndex(window_);
-        if (display < 0) display = 0;
         SDL_Rect area{0, 0, 0, 0};
         if (SDL_GetDisplayUsableBounds(display, &area) != 0 && SDL_GetDisplayBounds(display, &area) != 0) return;
         int top = 0;
@@ -819,8 +960,6 @@ void Application::apply_window_layout() {
     } else if (resolution_w_ >= 640 && resolution_h_ >= 480) {
         SDL_SetWindowSize(window_, resolution_w_, resolution_h_);
         if (!config_.has_window_pos) {
-            int display = config_.display_index >= 0 ? config_.display_index : SDL_GetWindowDisplayIndex(window_);
-            if (display < 0) display = 0;
             SDL_Rect area{0, 0, 0, 0};
             if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
                 SDL_SetWindowPosition(window_, area.x + std::max(0, (area.w - resolution_w_) / 2),
@@ -830,8 +969,6 @@ void Application::apply_window_layout() {
     } else if (aspect_ != Aspect::Classic4x3) {
         // a game of another aspect opens at the largest scale in steps of 0.5 of its canvas that fits the usable area of the display (at least 1x), centred (window_layout.hpp). A game that
         // starts in fullscreen gets the same size: it is the window that Alt+Enter (or the macOS fullscreen button) gives back, and it has the canvas's shape, not the config's 4:3 one
-        int display = config_.display_index >= 0 ? config_.display_index : SDL_GetWindowDisplayIndex(window_);
-        if (display < 0) display = 0;
         SDL_Rect area{0, 0, 0, 0};
         if (SDL_GetDisplayUsableBounds(display, &area) == 0 || SDL_GetDisplayBounds(display, &area) == 0) {
             int top = 0;

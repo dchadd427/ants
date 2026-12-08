@@ -540,13 +540,29 @@ void main() {
         return;
     }
 
-    // 5: Crisp slanted 3D falling rain streak (silky silver-blue core + soft trailing tail)
-    float along = v_uv.y * 0.5 + 0.5;
-    float lenMask = smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.18, along);
-    float coreW = exp(-v_uv.x * v_uv.x * mix(11.0, 5.8, 1.0 - along));
-    float a = clamp(coreW * lenMask * v_color.a, 0.0, 0.85) * fogVis;
+    if (kind < 5.5) {
+        // 5: Crisp slanted 3D falling rain streak (silky silver-blue core + soft trailing tail)
+        float along = v_uv.y * 0.5 + 0.5;
+        float lenMask = smoothstep(0.0, 0.15, along) * smoothstep(1.0, 0.18, along);
+        float coreW = exp(-v_uv.x * v_uv.x * mix(11.0, 5.8, 1.0 - along));
+        float a = clamp(coreW * lenMask * v_color.a, 0.0, 0.85) * fogVis;
+        if (a < 0.01) discard;
+        vec3 col = mix(v_color.rgb, vec3(0.94, 0.98, 1.00), clamp(coreW * (1.0 - along) * 0.48, 0.0, 1.0));
+        fragColor = vec4(col, a);
+        return;
+    }
+
+    // 6: Crisp soft 3D snowflake (powdery radial core + delicate 6-fold crystalline shimmer)
+    if (r > 1.0) discard;
+    float ang = atan(v_uv.y, v_uv.x);
+    float crystal = 0.5 + 0.5 * cos(ang * 6.0 + seed * 6.28318);
+    float starMask = mix(1.0, 0.72 + 0.28 * pow(crystal, 2.5), smoothstep(0.18, 0.75, r));
+    float softDisc = exp(-r * r * 3.8) * starMask;
+    float crispCore = exp(-r * r * 14.0);
+    float edgeFade = 1.0 - smoothstep(0.72, 1.0, r);
+    float a = clamp((softDisc * 0.86 + crispCore * 0.34) * edgeFade * v_color.a, 0.0, 0.92) * fogVis;
     if (a < 0.01) discard;
-    vec3 col = mix(v_color.rgb, vec3(0.94, 0.98, 1.00), clamp(coreW * (1.0 - along) * 0.48, 0.0, 1.0));
+    vec3 col = mix(v_color.rgb, vec3(1.0, 1.0, 1.0), clamp(crispCore * 0.65, 0.0, 1.0));
     fragColor = vec4(col, a);
 }
 )GLSL";
@@ -684,12 +700,23 @@ void main() {
         return;
     }
 
-    // 5: Golden morph / nectar drop floor halo
-    float ring = exp(-pow((r - 0.68) / thick, 2.0));
-    float fill = exp(-r * r * 2.8) * 0.52;
-    float a = clamp((ring + fill) * v_color.a, 0.0, 0.96) * fogVis;
+    if (kind < 5.5) {
+        // 5: Golden morph / nectar drop floor halo
+        float ring = exp(-pow((r - 0.68) / thick, 2.0));
+        float fill = exp(-r * r * 2.8) * 0.52;
+        float a = clamp((ring + fill) * v_color.a, 0.0, 0.96) * fogVis;
+        if (a < 0.01) discard;
+        fragColor = vec4(mix(v_color.rgb, vec3(1.0, 0.99, 0.86), clamp(ring * 0.6 + fill * 0.4, 0.0, 1.0)), a);
+        return;
+    }
+
+    // 6: Gentle wind-swept ground snow drift puff / powdery landing wisp
+    float n1 = gdNoise(v_uv * 2.8 + vec2(seed * 7.3 + age * 1.4, seed * 4.1));
+    float rr = r + (n1 - 0.5) * 0.34;
+    float wisp = smoothstep(0.96, 0.14, rr) * (0.65 + 0.35 * n1);
+    float a = clamp(wisp * v_color.a, 0.0, 0.58) * fogVis;
     if (a < 0.01) discard;
-    fragColor = vec4(mix(v_color.rgb, vec3(1.0, 0.99, 0.86), clamp(ring * 0.6 + fill * 0.4, 0.0, 1.0)), a);
+    fragColor = vec4(mix(v_color.rgb, vec3(0.96, 0.99, 1.0), clamp((1.0 - r) * 0.45, 0.0, 1.0)), a);
 }
 )GLSL";
 

@@ -52,9 +52,11 @@ const DEFAULT_GAME_SETTINGS = {
   mute: false,
   soundVolume: 100,
   musicVolume: 65,
+  weatherVolume: 100,
   cantGoVolume: 50,
   // Video
   displayMode: 'borderless',
+  monitor: 0,
   resolution: '',
   fullscreen: true,
   aspect: '16:9',
@@ -171,6 +173,7 @@ function mapToGameSettings(map) {
 
   const soundVolume = getIniInt(map, 'Sound Volume', DEFAULT_GAME_SETTINGS.soundVolume, 0, 101);
   const musicVolume = getIniInt(map, 'Music Volume', DEFAULT_GAME_SETTINGS.musicVolume, 0, 101);
+  const weatherVolume = getIniInt(map, 'weather_volume', DEFAULT_GAME_SETTINGS.weatherVolume, 0, 101);
   const cantGoVolume = getIniInt(map, 'cant_go_volume', DEFAULT_GAME_SETTINGS.cantGoVolume, 0, 101);
 
   const legacyFullscreen = map.has('fullscreen') ? map.get('fullscreen') !== 'off' : DEFAULT_GAME_SETTINGS.fullscreen;
@@ -179,6 +182,7 @@ function mapToGameSettings(map) {
     displayMode = normalizeDisplayMode(map.get('display_mode'), displayMode);
   }
   const fullscreen = displayMode !== 'windowed';
+  const monitor = getIniInt(map, 'monitor', DEFAULT_GAME_SETTINGS.monitor, 0, 16);
   const resolution = normalizeResolution(map.get('resolution'), DEFAULT_GAME_SETTINGS.resolution);
   const chatFilter = normalizeChatFilter(map.get('chat_filter'), DEFAULT_GAME_SETTINGS.chatFilter);
 
@@ -187,8 +191,10 @@ function mapToGameSettings(map) {
     mute: map.get('mute') === 'on',
     soundVolume,
     musicVolume,
+    weatherVolume,
     cantGoVolume,
     displayMode,
+    monitor,
     resolution,
     fullscreen,
     aspect,
@@ -217,6 +223,9 @@ function applyGameSettingsToMap(map, patch) {
   if (patch.musicVolume !== undefined) {
     map.set('Music Volume', String(clampInt(patch.musicVolume, 65, 0, 100)));
   }
+  if (patch.weatherVolume !== undefined) {
+    map.set('weather_volume', String(clampInt(patch.weatherVolume, 100, 0, 100)));
+  }
   if (patch.cantGoVolume !== undefined) {
     map.set('cant_go_volume', String(clampInt(patch.cantGoVolume, 50, 0, 100)));
   }
@@ -232,6 +241,9 @@ function applyGameSettingsToMap(map, patch) {
       const cur = normalizeDisplayMode(map.get('display_mode'), 'borderless');
       map.set('display_mode', patch.fullscreen ? (cur === 'windowed' ? 'borderless' : cur) : 'windowed');
     }
+  }
+  if (patch.monitor !== undefined) {
+    map.set('monitor', String(clampInt(patch.monitor, 0, 0, 15)));
   }
   if (patch.resolution !== undefined) {
     if (patch.resolution === '') {

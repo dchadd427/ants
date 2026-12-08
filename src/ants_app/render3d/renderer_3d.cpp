@@ -192,6 +192,28 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) no
             p.rim_boost = 1.28f;
             return p;
         }
+        case LightingPreset::Snow: {
+            // Crisp arctic winter snow storm: bright pale glacial blue-white key, cool winter sky fill, soft blue shadows
+            const float az = -112.0f + 44.0f * u;
+            const float el = 44.0f + 7.0f * std::sin(u * 3.14159265f);
+            dir_from_az_el_deg(az, el, p.terrain.key_dir);
+            sync_fill_and_rim_from_key(p, az, 48.0f, 32.0f);
+            set3(p.terrain.key_color, 2.78f, 3.04f, 3.48f);
+            set3(p.terrain.fill_color, 0.46f, 0.64f, 0.94f);
+            set3(p.terrain.sky_color, 0.68f, 0.84f, 1.12f);
+            set3(p.terrain.ground_color, 0.30f, 0.36f, 0.44f);
+            set4(p.terrain.light_mix, 0.98f, 1.00f, 1.02f, 0.0f);
+            set4(p.light_mix, 0.98f, 1.00f, 1.02f, 0.0f);
+            set3(p.terrain.grid_color, 0.18f, 0.25f, 0.35f);
+            p.terrain.shadow_strength = 0.48f;
+            p.terrain.shadow_softness = 2.60f;
+            set3(p.rim_color, 0.96f, 1.16f, 1.48f);
+            set3(p.env_key_tint, 0.96f, 1.08f, 1.24f);
+            set3(p.env_fill_tint, 0.52f, 0.70f, 1.02f);
+            set3(p.env_rim_tint, 0.94f, 1.14f, 1.44f);
+            p.rim_boost = 1.14f;
+            return p;
+        }
     }
     return p;
 }
@@ -326,6 +348,7 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.set_int("u_shadowMap", 3);
     pbr_prog_.set_int("u_poseTex", 4);
     pbr_prog_.set_int("u_fogTex", 5);
+    pbr_prog_.set_float("u_blinkAngle", 0.0f);
 
     shadow_prog_.use();
     shadow_prog_.set_int("u_poseTex", 4);
@@ -424,6 +447,7 @@ void Renderer3D::shutdown() noexcept {
     terrain_.shutdown();
     tex_lib_.shutdown();
     destroy_shadow_target();
+    destroy_scene_fbo();
     pbr_prog_.destroy();
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
@@ -492,6 +516,9 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
                    + instance_vbo_cap_ * sizeof(InstanceData3D);
     if (shadow_tex_ != 0u) {
         total += static_cast<uint64_t>(shadow_map_size_) * static_cast<uint64_t>(shadow_map_size_) * 4u;
+    }
+    if (scene_fbo_ != 0u && scene_fbo_w_ > 0 && scene_fbo_h_ > 0) {
+        total += static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
     }
     return total;
 }
@@ -603,6 +630,85 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_pose_hash_ = 0u;
 }
 
+bool Renderer3D::ensure_scene_fbo(int32_t width, int32_t height) {
+    if (width <= 0 || height <= 0 || !gl::loaded()) return false;
+    if (scene_fbo_ != 0u && scene_color_tex_ != 0u && scene_depth_rbo_ != 0u &&
+        scene_fbo_w_ == width && scene_fbo_h_ == height) {
+        return true;
+    }
+    if (scene_fbo_failed_ && failed_scene_fbo_w_ == width && failed_scene_fbo_h_ == height) {
+        return false;
+    }
+
+    destroy_scene_fbo();
+    const gl::GLsizei w = static_cast<gl::GLsizei>(width);
+    const gl::GLsizei h = static_cast<gl::GLsizei>(height);
+
+    gl::gen_textures(1, &scene_color_tex_);
+    gl::gen_renderbuffers(1, &scene_depth_rbo_);
+    gl::gen_framebuffers(1, &scene_fbo_);
+    if (scene_color_tex_ == 0u || scene_depth_rbo_ == 0u || scene_fbo_ == 0u) {
+        destroy_scene_fbo();
+        scene_fbo_failed_ = true;
+        failed_scene_fbo_w_ = width;
+        failed_scene_fbo_h_ = height;
+        return false;
+    }
+
+    gl::bind_texture(gl::kTexture2D, scene_color_tex_);
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), w, h, 0,
+                     gl::kRgba, gl::kUnsignedByte, nullptr);
+    gl::bind_texture(gl::kTexture2D, 0u);
+
+    gl::bind_renderbuffer(gl::kRenderbuffer, scene_depth_rbo_);
+    gl::renderbuffer_storage(gl::kRenderbuffer, gl::kDepthComponent24, w, h);
+    gl::bind_renderbuffer(gl::kRenderbuffer, 0u);
+
+    gl::bind_framebuffer(gl::kFramebuffer, scene_fbo_);
+    gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, scene_color_tex_, 0);
+    gl::framebuffer_renderbuffer(gl::kFramebuffer, gl::kDepthAttachment, gl::kRenderbuffer, scene_depth_rbo_);
+    const gl::GLenum color_buf = gl::kColorAttachment0;
+    gl::draw_buffers(1, &color_buf);
+    gl::read_buffer(gl::kColorAttachment0);
+    const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+
+    if (status != gl::kFramebufferComplete) {
+        destroy_scene_fbo();
+        scene_fbo_failed_ = true;
+        failed_scene_fbo_w_ = width;
+        failed_scene_fbo_h_ = height;
+        return false;
+    }
+
+    scene_fbo_w_ = width;
+    scene_fbo_h_ = height;
+    scene_fbo_failed_ = false;
+    failed_scene_fbo_w_ = 0;
+    failed_scene_fbo_h_ = 0;
+    return true;
+}
+
+void Renderer3D::destroy_scene_fbo() noexcept {
+    if (gl::loaded()) {
+        if (scene_fbo_ != 0u) gl::delete_framebuffers(1, &scene_fbo_);
+        if (scene_color_tex_ != 0u) gl::delete_textures(1, &scene_color_tex_);
+        if (scene_depth_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_depth_rbo_);
+    }
+    scene_fbo_ = 0u;
+    scene_color_tex_ = 0u;
+    scene_depth_rbo_ = 0u;
+    scene_fbo_w_ = 0;
+    scene_fbo_h_ = 0;
+    scene_fbo_failed_ = false;
+    failed_scene_fbo_w_ = 0;
+    failed_scene_fbo_h_ = 0;
+}
+
 void Renderer3D::upload_instances(size_t& items_offset_out) {
     const auto& unit_inst = units_.instances();
     const auto& item_inst = items_.instances();
@@ -663,6 +769,7 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
     asset.material_ubo().bind_base(kMaterialUboBinding);
     const uint32_t pose_rows = asset.pose_rows();
     pbr_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
+    pbr_prog_.set_float("u_blinkAngle", asset.eyelid_closed_angle());
     if (is_jello) {
         const float w = time_sec * 4.2f;
         const float sx = std::sin(w) * 0.042f + std::sin(w * 2.13f + 0.7f) * 0.015f;
@@ -891,14 +998,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
     const bool is_gameplay_storm = !flyover && (view.lighting_preset == LightingPreset::Storm);
+    const bool is_gameplay_snow = !flyover && (view.lighting_preset == LightingPreset::Snow);
     const StormLightningSample storm_lightning = is_gameplay_storm
         ? evaluate_storm_lightning(view.time_sec, view.storm_seed)
         : StormLightningSample{};
+    const float snow_wind_gust = is_gameplay_snow
+        ? std::clamp(0.5f + 0.5f * std::sin(view.time_sec * 0.43f + static_cast<float>(view.storm_seed & 255u) * 0.11f) *
+                                   std::cos(view.time_sec * 0.19f + 0.7f), 0.0f, 1.0f)
+        : 0.0f;
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
-                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_, !is_gameplay_storm);
+                      &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_,
+                      !is_gameplay_storm && !is_gameplay_snow);
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_);
+    } else if (is_gameplay_snow) {
+        collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
+                               static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
     }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
@@ -960,6 +1076,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             preset.terrain.light_mix[2] += fl * 0.10f;
             preset.light_mix[2] += fl * 0.10f;
             set4(preset.terrain.storm_params, 1.0f, fl, view.time_sec, is_gameplay_storm ? 1.0f : 0.65f);
+        } else if (view.lighting_preset == LightingPreset::Snow) {
+            set4(preset.terrain.snow_params, 1.0f, snow_wind_gust, view.time_sec, is_gameplay_snow ? 1.0f : 0.0f);
         }
     }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
@@ -1053,13 +1171,49 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
 
-    // 3. Configure main viewport & hard GL scissor to full 3D map viewport, clear depth within scissor
-    gl::bind_framebuffer(gl::kFramebuffer, 0u);
-    gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
-    gl::enable(gl::kScissorTest);
-    gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-    gl::clear_depth(1.0f);
-    gl::clear(gl::kDepthBufferBit);
+    // 3. Configure main viewport & hard GL scissor (or lazy macOS Retina offscreen 3D scene FBO when over pixel budget)
+    bool use_scene_fbo = false;
+    int32_t scene_render_w = gl_vp_w;
+    int32_t scene_render_h = gl_vp_h;
+#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+    {
+        const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
+        int64_t pixel_budget = 2400000;
+        switch (view.graphics_quality) {
+            case GraphicsQuality::Low:    pixel_budget = 1200000; break;
+            case GraphicsQuality::Medium: pixel_budget = 1750000; break;
+            case GraphicsQuality::High:   pixel_budget = 2400000; break;
+        }
+        if (vp_pixels > pixel_budget) {
+            const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
+            const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
+            const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
+            if (ensure_scene_fbo(target_w, target_h)) {
+                use_scene_fbo = true;
+                scene_render_w = target_w;
+                scene_render_h = target_h;
+            }
+        }
+    }
+#endif
+    if (use_scene_fbo) {
+        gl::bind_framebuffer(gl::kFramebuffer, scene_fbo_);
+        gl::viewport(0, 0, scene_render_w, scene_render_h);
+        gl::enable(gl::kScissorTest);
+        gl::scissor(0, 0, scene_render_w, scene_render_h);
+        gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+        gl::depth_mask(gl::kTrue);
+        gl::clear_color(0.0f, 0.0f, 0.0f, 1.0f);
+        gl::clear_depth(1.0f);
+        gl::clear(gl::kColorBufferBit | gl::kDepthBufferBit);
+    } else {
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        gl::enable(gl::kScissorTest);
+        gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
+        gl::clear_depth(1.0f);
+        gl::clear(gl::kDepthBufferBit);
+    }
 
     gl::enable(gl::kDepthTest);
     gl::depth_mask(gl::kTrue);
@@ -1138,6 +1292,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         apron_prog_.set_vec3("u_fillColor", preset.terrain.fill_color);
         apron_prog_.set_vec3("u_skyColor", preset.terrain.sky_color);
         apron_prog_.set_vec4("u_lightMix", preset.terrain.light_mix);
+        apron_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 24);
         ++stats_.terrain_draw_calls;
@@ -1207,6 +1362,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec4("u_flyoverFog", fly_fog4);
         pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
         pbr_prog_.set_vec4("u_stormParams", preset.terrain.storm_params);
+        pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -1372,6 +1528,21 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     stats_.vfx_draw_calls = vfx_.draw(
         vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
         &stats_.fire_spark_draw_calls);
+
+    // 9b. When rendering into the lazy macOS Retina scene FBO, linearly upscale color into FBO 0 within the 3D scissor
+    if (use_scene_fbo) {
+        gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+        gl::disable(gl::kBlend);
+        gl::bind_framebuffer(gl::kReadFramebuffer, scene_fbo_);
+        gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+        gl::enable(gl::kScissorTest);
+        gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
+        gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                             gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
+                             gl::kColorBufferBit, gl::kLinear);
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+    }
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);

@@ -331,6 +331,7 @@ bool Application::init(const ApplicationConfig& config) {
         std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
         return false;
     }
+    refresh_display_monitors();
     refresh_display_resolutions();
 
     renderer_->set_canvas_size(canvas_width_of(aspect_), canvas_height_of(aspect_));         // SDL's logical size: the picture that the window shows
@@ -689,6 +690,7 @@ void Application::shutdown() {
 
     midi_player_.shutdown();
     audio_mixer_.set_storm_ambience(false);
+    audio_mixer_.set_snow_ambience(false);
     audio_mixer_.shutdown_sdl_audio();
     menu_backdrop_3d_.deactivate();
 
@@ -811,16 +813,18 @@ void Application::run_frame() {
 }
 
 void Application::update_storm_atmosphere(float dt) {
-    const bool storm_active =
+    const bool gameplay_3d =
         (state_ == AppState::Playing) &&
         !scorecard_.is_open() &&
         !catch_up_screen_active() &&
         !is_paused_ &&
         !music_held_ &&
         renderer_ != nullptr &&
-        renderer_->is_view_3d_active() &&
-        renderer_->lighting_preset_3d() == render3d::LightingPreset::Storm;
+        renderer_->is_view_3d_active();
+    const bool storm_active = gameplay_3d && renderer_->lighting_preset_3d() == render3d::LightingPreset::Storm;
+    const bool snow_active = gameplay_3d && renderer_->lighting_preset_3d() == render3d::LightingPreset::Snow;
     audio_mixer_.set_storm_ambience(storm_active);
+    audio_mixer_.set_snow_ambience(snow_active);
     if (!storm_active) {
         storm_was_active_ = false;
         storm_thunder_delay_sec_ = -1.0f;

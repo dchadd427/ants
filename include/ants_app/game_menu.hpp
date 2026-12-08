@@ -42,6 +42,8 @@ enum RowId : int {
     kDisplayMode = 30,      // Desktop display mode (Windowed, Borderless, Fullscreen; default Borderless), desktop-only, remembered
     kResolution = 31,       // Desktop window / exclusive fullscreen resolution stepper (enumerated from SDL_GetDisplayMode, dimmed in Borderless), desktop-only, remembered
     kChatFilter = 32,       // Match chat display filter (All chat, Team only; default All chat; News Flashes always stay visible), hidden in Watch/Replay, remembered; live-updating
+    kWeatherVolume = 33,    // Weather ambience volume slider (0..100, default 100; 0 mutes rain, snow wind, and thunder independently from SFX), remembered; live-updating
+    kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
 };
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
@@ -157,6 +159,7 @@ bool needs_answer(bool modal_open, bool catch_up, bool networked, bool vote_open
 struct MenuSettings {
     static constexpr int kMasterMax = 100;
     int32_t master{100};        // 0 .. 100, 100 is every sound and the music as they are
+    int32_t weather_volume{100}; // 0 .. 100 (default 100; 0 mutes rain, snow wind, and thunder ambience independently from SFX)
     int32_t cant_go_volume{50}; // 0 .. 100 (default 50; 0 mutes all ant CantGo, 1..100 ducks per-unit repeats within 3.5s)
     bool mute{false};
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose
@@ -169,6 +172,7 @@ struct MenuSettings {
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
+    int32_t monitor{0};                                 // desktop target monitor index (0 .. 15, clamped to connected displays)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
 

@@ -10,7 +10,7 @@ layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec4 a_color;
-layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=matIdx, w=flags (bit0=hasUv)
+layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=matIdx, w=flags (bit0=hasUv, bit1=eyelid)
 layout(location = 5) in vec4 i_posYaw;    // xyz=worldPos, w=yawRad
 layout(location = 6) in vec4 i_animScale; // x=poseRowFloat, y=clipMaxRow, z=scale, w=jelloTopH
 layout(location = 7) in vec4 i_teamMeta;  // x=teamId (0..3), y=allowUnderwater, z=fogExempt, w=phase
@@ -18,6 +18,7 @@ layout(location = 7) in vec4 i_teamMeta;  // x=teamId (0..3), y=allowUnderwater,
 uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
+uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
 uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0)
 
 out vec3 v_worldPos;
@@ -34,6 +35,16 @@ out float v_fogExempt;
 void main() {
     vec3 lp = a_pos;
     vec3 ln = a_normal;
+    // Exact analytical local +X eyelid hinge rotation (zero 3x4 matrix-lerp collapse across 166-deg blinks,
+    // works smoothly on Idle, Walk, Carry, Portraits, and Podium without freezing body breathing).
+    if ((a_meta.w & 2u) != 0u && u_blinkAngle > 0.001 &&
+        i_teamMeta.z >= -0.5 && i_teamMeta.z <= 1.5 && i_teamMeta.w > 0.001) {
+        float ba = clamp(i_teamMeta.w, 0.0, 1.0) * u_blinkAngle;
+        float cb = cos(ba);
+        float sb = sin(ba);
+        lp = vec3(lp.x, lp.y * cb - lp.z * sb, lp.y * sb + lp.z * cb);
+        ln = vec3(ln.x, ln.y * cb - ln.z * sb, ln.y * sb + ln.z * cb);
+    }
     if (u_jelloWobble.w > 0.01 && i_animScale.w > 0.01) {
         float topH = i_animScale.w;
         float h = clamp(lp.y / topH, 0.0, 1.0);
@@ -163,6 +174,7 @@ uniform vec2 u_mapSize;
 uniform vec4 u_flyoverFog;
 uniform vec3 u_flyoverFogDist;
 uniform vec4 u_stormParams;
+uniform vec4 u_snowParams;
 uniform mat4 u_lightViewProj;
 uniform sampler2DArray u_baseArray;
 uniform sampler2DArray u_normalArray;
@@ -469,6 +481,22 @@ void main() {
         rough = mix(rough, max(0.14, rough * 0.72), wetUp * 0.75);
         coatW = max(coatW, wetUp * 0.36);
         coatR = min(coatR, 0.16);
+    }
+    if (u_snowParams.x > 0.001 && v_teamSlot == 0u && matKind != 2 && alpha >= 0.95) {
+        // Crisp winter frost dusting strictly on upward-facing non-team prop surfaces (zero washout on ant team chitin)
+        float upGeo = normalize(v_worldNormal).y;
+        if (upGeo > 0.55) {
+            float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+            float frostN = vnoise3(v_worldPos * 6.5 + vec3(2.3, 1.1, 4.7));
+            float snowCap = smoothstep(0.55, 0.86, upGeo + (frostN - 0.5) * 0.18) *
+                            smoothstep(0.18, 0.82, frostN + 0.24) * sCov;
+            vec3 frostCol = mix(vec3(0.68, 0.78, 0.90), vec3(0.88, 0.93, 0.98), frostN);
+            albedo = mix(albedo, frostCol, snowCap * 0.72);
+            rough = mix(rough, 0.62, snowCap * 0.75);
+            met = mix(met, 0.0, snowCap * 0.85);
+            coatW = max(coatW, snowCap * 0.16);
+            coatR = mix(coatR, 0.28, snowCap * 0.60);
+        }
     }
     float keyCoat = matKind == 2 ? 0.10 * (1.0 - smoothstep(0.45, 0.80, rough)) : coatW;
     vec3 coatTint = matKind == 2 ? mix(vec3(1.0), clamp(albedo * 1.9 + vec3(0.24), 0.0, 1.0), 0.38) : vec3(1.0);

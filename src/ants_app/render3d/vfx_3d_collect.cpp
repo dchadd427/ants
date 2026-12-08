@@ -1149,6 +1149,25 @@ void collect_vfx_frame(const SceneList& scene,
     }
 }
 
+namespace {
+
+uint32_t weather_cell_seed(int32_t cx, int32_t cz, uint32_t idx, uint32_t salt) noexcept {
+    const uint32_t ux = static_cast<uint32_t>(cx);
+    const uint32_t uz = static_cast<uint32_t>(cz);
+    return (ux * 73856093u) ^ (uz * 19349663u) ^ (idx * 83492791u) ^ salt;
+}
+
+void clamp_cell_range(int32_t& c0, int32_t& c1, int32_t max_span) noexcept {
+    if (c1 - c0 > max_span) {
+        const int32_t mid = c0 + (c1 - c0) / 2;
+        const int32_t half = max_span / 2;
+        c0 = mid - half;
+        c1 = c0 + max_span;
+    }
+}
+
+}  // namespace
+
 void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float min_tz, float max_tz,
                             float map_w, float map_h,
@@ -1158,78 +1177,312 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out) {
     const int32_t q = std::clamp(quality, 0, 2);
-    const int drop_count = (q == 0) ? 180 : ((q == 1) ? 320 : 520);
-    const int splash_count = (q == 0) ? 32 : ((q == 1) ? 54 : 84);
+    const int drops_per_cell = (q == 0) ? 6 : ((q == 1) ? 11 : 18);
+    const int max_drops = (q == 0) ? 320 : ((q == 1) ? 580 : 960);
+    const int splashes_per_cell = (q == 0) ? 2 : ((q == 1) ? 3 : 5);
+    const int max_splashes = (q == 0) ? 56 : ((q == 1) ? 96 : 150);
     const float flash = clamp01(lightning_flash);
     const float t = std::isfinite(time_sec) ? time_sec : 0.0f;
 
-    const float cx = 0.5f * (min_tx + max_tx);
-    const float cz = 0.5f * (min_tz + max_tz);
-    const float box_w = std::clamp((max_tx - min_tx) + 6.0f, 12.0f, 52.0f);
-    const float box_d = std::clamp((max_tz - min_tz) + 6.0f, 12.0f, 52.0f);
-    constexpr float kBoxH = 10.5f;
-    const float x0 = cx - box_w * 0.5f;
-    const float z0 = cz - box_d * 0.5f;
-    auto wrap_into = [](float val, float origin, float span) noexcept -> float {
-        float d = std::fmod(val - origin, span);
-        if (d < 0.0f) d += span;
-        return origin + d;
-    };
+    const float lo_x = std::min(min_tx, max_tx);
+    const float hi_x = std::max(min_tx, max_tx);
+    const float lo_z = std::min(min_tz, max_tz);
+    const float hi_z = std::max(min_tz, max_tz);
 
-    out.alpha_billboards.reserve(out.alpha_billboards.size() + static_cast<size_t>(drop_count));
-    for (int i = 0; i < drop_count; ++i) {
-        const uint32_t s = 0x52A10001u + static_cast<uint32_t>(i) * 37u;
-        const float h0 = hash01(s + 1u);
-        const float h1 = hash01(s + 7u);
-        const float h2 = hash01(s + 13u);
-        const float h3 = hash01(s + 19u);
-        const float h4 = hash01(s + 29u);
-        const float vy = -(13.5f + 4.5f * h3);
-        const float vx = -(3.5f + 0.9f * h3);
-        const float vz = 0.65f + 0.25f * h3;
-        const float py = wrap_into(h1 * kBoxH + vy * t, 0.0f, kBoxH);
-        const float wx = wrap_into(h0 * box_w + vx * t, x0, box_w);
-        const float wz = wrap_into(h2 * box_d + vz * t, z0, box_d);
-        if (!tile_visible(world_fog_guard, wx, wz)) continue;
-        const float h_fade = smooth01(py / 0.85f) * smooth01((kBoxH - py) / 1.40f);
-        if (h_fade < 0.03f) continue;
-        const float alpha = (0.28f + 0.22f * h4 + 0.12f * flash) * h_fade;
-        out.alpha_billboards.push_back(VfxBillboard3D{
-            wx, py, wz, 0.020f + 0.011f * h4,
-            0.0f, 22.0f + 12.0f * h3, -0.34f - 0.04f * h4, h0,
-            0.76f + 0.18f * flash, 0.87f + 0.11f * flash, 0.99f, alpha,
-            5.0f, 0.0f, 0.0f, 0.0f
-        });
-        ++out.counts.rain_drops;
+    // Fixed world-space grid cells: zooming in/out keeps steady world density and zero drop jumping/teleporting.
+    constexpr float kCell = 6.0f;
+    constexpr float kBoxH = 10.5f;
+    const float vx0 = lo_x - 2.0f;
+    const float vx1 = hi_x + 2.0f;
+    const float vz0 = lo_z - 2.0f;
+    const float vz1 = hi_z + 4.5f;
+
+    const float vis_area = std::max(1.0f, (vx1 - vx0) * (vz1 - vz0));
+    const float est_drops = (vis_area / (kCell * kCell)) * static_cast<float>(drops_per_cell);
+    const float drop_keep = (est_drops > static_cast<float>(max_drops))
+        ? (static_cast<float>(max_drops) / est_drops)
+        : 1.0f;
+    const uint32_t drop_hard_cap = static_cast<uint32_t>(max_drops + max_drops / 4);
+
+    // Pad upwind cell bounds (+X for vx < 0, -Z for vz > 0) so ballistic drops drifting into view never clip at borders.
+    int32_t cx0 = static_cast<int32_t>(std::floor(vx0 / kCell));
+    int32_t cx1 = static_cast<int32_t>(std::floor((vx1 + 4.0f) / kCell));
+    int32_t cz0 = static_cast<int32_t>(std::floor((vz0 - 1.5f) / kCell));
+    int32_t cz1 = static_cast<int32_t>(std::floor(vz1 / kCell));
+    clamp_cell_range(cx0, cx1, 44);
+    clamp_cell_range(cz0, cz1, 44);
+
+    const size_t reserve_drops = static_cast<size_t>(
+        std::min<float>(static_cast<float>(drop_hard_cap), std::ceil(est_drops)));
+    out.alpha_billboards.reserve(out.alpha_billboards.size() + reserve_drops);
+
+    for (int32_t cz = cz0; cz <= cz1; ++cz) {
+        for (int32_t cx = cx0; cx <= cx1; ++cx) {
+            for (int k = 0; k < drops_per_cell; ++k) {
+                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(k), 0x52A10001u);
+                if (drop_keep < 0.999f && hash01(base_s + 43u) > drop_keep) continue;
+
+                const float h1 = hash01(base_s + 7u);
+                const float h3 = hash01(base_s + 19u);
+                const float h4 = hash01(base_s + 29u);
+                const float vy = -(13.5f + 4.5f * h3);
+                const float vx = -(3.5f + 0.9f * h3);
+                const float vz = 0.65f + 0.25f * h3;
+                const float fall_dur = kBoxH / (-vy);
+
+                const float raw_cyc = t / fall_dur + h1;
+                const float fl_cyc = std::floor(raw_cyc);
+                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
+                const float u = raw_cyc - fl_cyc;
+                const float py = kBoxH * (1.0f - u);
+                const float h_fade = smooth01(py / 0.85f) * smooth01((kBoxH - py) / 1.40f);
+                if (h_fade < 0.03f) continue;
+
+                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
+                const float h0 = hash01(cs + 1u);
+                const float h2 = hash01(cs + 13u);
+                const float travel_t = u * fall_dur;
+                const float wx = (static_cast<float>(cx) + h0) * kCell + vx * travel_t;
+                const float wz = (static_cast<float>(cz) + h2) * kCell + vz * travel_t;
+                if (wx < vx0 || wx > vx1 || wz < vz0 || wz > vz1) continue;
+                if (!tile_visible(world_fog_guard, wx, wz)) continue;
+                if (out.counts.rain_drops >= drop_hard_cap) continue;
+
+                const float alpha = (0.28f + 0.22f * h4 + 0.12f * flash) * h_fade;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    wx, py, wz, 0.020f + 0.011f * h4,
+                    0.0f, 22.0f + 12.0f * h3, -0.34f - 0.04f * h4, h0,
+                    0.76f + 0.18f * flash, 0.87f + 0.11f * flash, 0.99f, alpha,
+                    5.0f, 0.0f, 0.0f, 0.0f
+                });
+                ++out.counts.rain_drops;
+            }
+        }
     }
 
     const float mw = std::max(1.0f, map_w);
     const float mh = std::max(1.0f, map_h);
-    out.alpha_discs.reserve(out.alpha_discs.size() + static_cast<size_t>(splash_count));
-    for (int j = 0; j < splash_count; ++j) {
-        const uint32_t s = 0x52B70003u + static_cast<uint32_t>(j) * 53u;
-        const float per = 0.44f + 0.28f * hash01(s + 3u);
-        const float ph = hash01(s + 11u);
-        const float raw_cyc = t / per + ph;
-        const uint32_t cyc_id = static_cast<uint32_t>(std::max(0.0f, std::floor(raw_cyc)));
-        const float u = raw_cyc - std::floor(raw_cyc);
-        if (u >= 0.78f) continue;
-        const float su = u / 0.78f;
-        const uint32_t cs = s ^ (cyc_id * 0x9E3779B9u);
-        const float sx = wrap_into(hash01(cs + 5u) * box_w, x0, box_w);
-        const float sz = wrap_into(hash01(cs + 17u) * box_d, z0, box_d);
-        if (sx < 0.25f || sz < 0.25f || sx > mw - 0.25f || sz > mh - 0.25f) continue;
-        if (!tile_visible(world_fog_guard, sx, sz)) continue;
-        const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
-        if (env < 0.03f) continue;
-        const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
-        out.alpha_discs.push_back(VfxGroundDisc3D{
-            sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
-            su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
-            0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
-            4.0f, 0.0f, 0.0f, 0.0f
-        });
-        ++out.counts.rain_splashes;
+    const float sx0 = std::max(0.25f, lo_x - 1.0f);
+    const float sx1 = std::min(mw - 0.25f, hi_x + 1.0f);
+    const float sz0 = std::max(0.25f, lo_z - 1.0f);
+    const float sz1 = std::min(mh - 0.25f, hi_z + 1.0f);
+    if (sx1 <= sx0 || sz1 <= sz0) return;
+
+    const float splash_area = (sx1 - sx0) * (sz1 - sz0);
+    const float est_splashes = (splash_area / (kCell * kCell)) * static_cast<float>(splashes_per_cell);
+    const float splash_keep = (est_splashes > static_cast<float>(max_splashes))
+        ? (static_cast<float>(max_splashes) / est_splashes)
+        : 1.0f;
+    const uint32_t splash_hard_cap = static_cast<uint32_t>(max_splashes + max_splashes / 4);
+
+    int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
+    int32_t scx1 = static_cast<int32_t>(std::floor(sx1 / kCell));
+    int32_t scz0 = static_cast<int32_t>(std::floor(sz0 / kCell));
+    int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
+    clamp_cell_range(scx0, scx1, 44);
+    clamp_cell_range(scz0, scz1, 44);
+
+    const size_t reserve_splashes = static_cast<size_t>(
+        std::min<float>(static_cast<float>(splash_hard_cap), std::ceil(est_splashes)));
+    out.alpha_discs.reserve(out.alpha_discs.size() + reserve_splashes);
+
+    for (int32_t cz = scz0; cz <= scz1; ++cz) {
+        for (int32_t cx = scx0; cx <= scx1; ++cx) {
+            for (int j = 0; j < splashes_per_cell; ++j) {
+                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x52B70003u);
+                if (splash_keep < 0.999f && hash01(base_s + 47u) > splash_keep) continue;
+
+                const float per = 0.44f + 0.28f * hash01(base_s + 3u);
+                const float ph = hash01(base_s + 11u);
+                const float raw_cyc = t / per + ph;
+                const float fl_cyc = std::floor(raw_cyc);
+                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
+                const float u = raw_cyc - fl_cyc;
+                if (u >= 0.78f) continue;
+                const float su = u / 0.78f;
+
+                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
+                const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell;
+                const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell;
+                if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
+                if (!tile_visible(world_fog_guard, sx, sz)) continue;
+                const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
+                if (env < 0.03f) continue;
+                if (out.counts.rain_splashes >= splash_hard_cap) continue;
+
+                const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
+                out.alpha_discs.push_back(VfxGroundDisc3D{
+                    sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
+                    su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
+                    0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
+                    4.0f, 0.0f, 0.0f, 0.0f
+                });
+                ++out.counts.rain_splashes;
+            }
+        }
+    }
+}
+
+void collect_snow_storm_vfx(float min_tx, float max_tx,
+                            float min_tz, float max_tz,
+                            float map_w, float map_h,
+                            float time_sec,
+                            int32_t quality,
+                            float wind_gust,
+                            const ants::sim::WorldState* world_fog_guard,
+                            VfxFrameData& out) {
+    const int32_t q = std::clamp(quality, 0, 2);
+    const int flakes_per_cell = (q == 0) ? 5 : ((q == 1) ? 10 : 17);
+    const int max_flakes = (q == 0) ? 280 : ((q == 1) ? 520 : 880);
+    const int puffs_per_cell = (q == 0) ? 1 : ((q == 1) ? 2 : 3);
+    const int max_puffs = (q == 0) ? 36 : ((q == 1) ? 64 : 108);
+    const float gust = clamp01(wind_gust);
+    const float t = std::isfinite(time_sec) ? time_sec : 0.0f;
+
+    const float lo_x = std::min(min_tx, max_tx);
+    const float hi_x = std::max(min_tx, max_tx);
+    const float lo_z = std::min(min_tz, max_tz);
+    const float hi_z = std::max(min_tz, max_tz);
+
+    // Fixed world-space grid cells: zooming in/out preserves steady snow density and zero flake teleporting.
+    constexpr float kCell = 6.0f;
+    constexpr float kBoxH = 10.5f;
+    const float vx0 = lo_x - 2.0f;
+    const float vx1 = hi_x + 2.0f;
+    const float vz0 = lo_z - 2.0f;
+    const float vz1 = hi_z + 4.5f;
+
+    const float vis_area = std::max(1.0f, (vx1 - vx0) * (vz1 - vz0));
+    const float est_flakes = (vis_area / (kCell * kCell)) * static_cast<float>(flakes_per_cell);
+    const float flake_keep = (est_flakes > static_cast<float>(max_flakes))
+        ? (static_cast<float>(max_flakes) / est_flakes)
+        : 1.0f;
+    const uint32_t flake_hard_cap = static_cast<uint32_t>(max_flakes + max_flakes / 4);
+
+    // Pad upwind cell bounds to cover slow drifting flakes + sinusoidal wind flutter entering the viewport.
+    int32_t cx0 = static_cast<int32_t>(std::floor((vx0 - 1.5f) / kCell));
+    int32_t cx1 = static_cast<int32_t>(std::floor((vx1 + 10.8f) / kCell));
+    int32_t cz0 = static_cast<int32_t>(std::floor((vz0 - 4.8f) / kCell));
+    int32_t cz1 = static_cast<int32_t>(std::floor((vz1 + 1.5f) / kCell));
+    clamp_cell_range(cx0, cx1, 48);
+    clamp_cell_range(cz0, cz1, 48);
+
+    const size_t reserve_flakes = static_cast<size_t>(
+        std::min<float>(static_cast<float>(flake_hard_cap), std::ceil(est_flakes)));
+    out.alpha_billboards.reserve(out.alpha_billboards.size() + reserve_flakes);
+
+    const float swirl_amp = 0.44f + 0.32f * gust;
+    for (int32_t cz = cz0; cz <= cz1; ++cz) {
+        for (int32_t cx = cx0; cx <= cx1; ++cx) {
+            for (int k = 0; k < flakes_per_cell; ++k) {
+                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(k), 0x534E0001u);
+                if (flake_keep < 0.999f && hash01(base_s + 53u) > flake_keep) continue;
+
+                const float h1 = hash01(base_s + 7u);
+                const float h3 = hash01(base_s + 19u);
+                const float h4 = hash01(base_s + 29u);
+                const float h5 = hash01(base_s + 37u);
+                const float vy = -(1.55f + 1.05f * h3);
+                const float vx = -(0.95f + 0.35f * h3);
+                const float vz = 0.32f + 0.18f * h4;
+                const float fall_dur = kBoxH / (-vy);
+
+                const float raw_cyc = t / fall_dur + h1;
+                const float fl_cyc = std::floor(raw_cyc);
+                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
+                const float u = raw_cyc - fl_cyc;
+                const float py = kBoxH * (1.0f - u);
+                const float h_fade = smooth01(py / 0.70f) * smooth01((kBoxH - py) / 1.40f);
+                if (h_fade < 0.03f) continue;
+
+                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
+                const float h0 = hash01(cs + 1u);
+                const float h2 = hash01(cs + 13u);
+                const float travel_t = u * fall_dur;
+                const float swirl_x = std::sin(t * (1.25f + 1.10f * h4) + h0 * kTwoPi) * swirl_amp
+                                    - gust * 0.55f * (1.0f - u);
+                const float swirl_z = std::cos(t * (1.05f + 0.95f * h5) + h2 * kTwoPi) * (swirl_amp * 0.78f)
+                                    + gust * 0.22f * (1.0f - u);
+                const float wx = (static_cast<float>(cx) + h0) * kCell + vx * travel_t + swirl_x;
+                const float wz = (static_cast<float>(cz) + h2) * kCell + vz * travel_t + swirl_z;
+                if (wx < vx0 || wx > vx1 || wz < vz0 || wz > vz1) continue;
+                if (!tile_visible(world_fog_guard, wx, wz)) continue;
+                if (out.counts.snow_flakes >= flake_hard_cap) continue;
+
+                const float size = 0.055f + 0.068f * (h4 * h4);
+                const float spin = t * (0.75f + 1.25f * h5) * (((k & 1) != 0) ? 1.0f : -1.0f) + h0 * kTwoPi;
+                const float alpha = (0.44f + 0.38f * h4) * h_fade;
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    wx, py, wz, size,
+                    0.0f, 1.0f, spin, h0,
+                    0.88f + 0.10f * h5, 0.94f + 0.05f * h5, 1.00f, alpha,
+                    6.0f, 0.0f, 0.0f, 0.0f
+                });
+                ++out.counts.snow_flakes;
+            }
+        }
+    }
+
+    const float mw = std::max(1.0f, map_w);
+    const float mh = std::max(1.0f, map_h);
+    const float sx0 = std::max(0.25f, lo_x - 1.0f);
+    const float sx1 = std::min(mw - 0.25f, hi_x + 1.0f);
+    const float sz0 = std::max(0.25f, lo_z - 1.0f);
+    const float sz1 = std::min(mh - 0.25f, hi_z + 1.0f);
+    if (sx1 <= sx0 || sz1 <= sz0) return;
+
+    const float puff_area = (sx1 - sx0) * (sz1 - sz0);
+    const float est_puffs = (puff_area / (kCell * kCell)) * static_cast<float>(puffs_per_cell);
+    const float puff_keep = (est_puffs > static_cast<float>(max_puffs))
+        ? (static_cast<float>(max_puffs) / est_puffs)
+        : 1.0f;
+    const uint32_t puff_hard_cap = static_cast<uint32_t>(max_puffs + max_puffs / 4);
+
+    int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
+    int32_t scx1 = static_cast<int32_t>(std::floor((sx1 + 1.2f) / kCell));
+    int32_t scz0 = static_cast<int32_t>(std::floor((sz0 - 0.6f) / kCell));
+    int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
+    clamp_cell_range(scx0, scx1, 44);
+    clamp_cell_range(scz0, scz1, 44);
+
+    const size_t reserve_puffs = static_cast<size_t>(
+        std::min<float>(static_cast<float>(puff_hard_cap), std::ceil(est_puffs)));
+    out.alpha_discs.reserve(out.alpha_discs.size() + reserve_puffs);
+
+    for (int32_t cz = scz0; cz <= scz1; ++cz) {
+        for (int32_t cx = scx0; cx <= scx1; ++cx) {
+            for (int j = 0; j < puffs_per_cell; ++j) {
+                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x53500003u);
+                if (puff_keep < 0.999f && hash01(base_s + 59u) > puff_keep) continue;
+
+                const float per = 1.80f + 1.30f * hash01(base_s + 3u);
+                const float ph = hash01(base_s + 11u);
+                const float raw_cyc = t / per + ph;
+                const float fl_cyc = std::floor(raw_cyc);
+                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
+                const float u = raw_cyc - fl_cyc;
+                if (u >= 0.84f) continue;
+                const float su = u / 0.84f;
+
+                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
+                const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell - (0.35f + 0.45f * gust) * su;
+                const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell + (0.14f + 0.18f * gust) * su;
+                if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
+                if (!tile_visible(world_fog_guard, sx, sz)) continue;
+                const float env = smooth01(su / 0.28f) * (1.0f - smooth01((su - 0.32f) / 0.68f));
+                if (env < 0.03f) continue;
+                if (out.counts.snow_puffs >= puff_hard_cap) continue;
+
+                const float max_r = 0.44f + 0.24f * hash01(cs + 23u);
+                out.alpha_discs.push_back(VfxGroundDisc3D{
+                    sx, 0.035f, sz, lerpf(0.16f, max_r, std::pow(su, 0.70f)),
+                    su, hash01(cs + 31u) * kTwoPi, 0.24f, hash01(cs + 37u),
+                    0.86f, 0.93f, 1.00f, env * (0.20f + 0.14f * gust),
+                    6.0f, 0.0f, 0.0f, 0.0f
+                });
+                ++out.counts.snow_puffs;
+            }
+        }
     }
 }
 

@@ -117,6 +117,9 @@ public:
     /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
     void set_cant_go_volume(int32_t volume);
     int32_t cant_go_volume() const;
+    /// Weather ambience volume (0..100, default 100): scales rain, thunder, and snow-wind ambience independently from SFX volume (0 mutes weather completely), while still obeying Master volume and Mute.
+    void set_weather_volume(int32_t volume);
+    int32_t weather_volume() const;
     /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
     uint64_t sample_clock() const;
     /// The gains of a playing channel (inspection)
@@ -144,10 +147,12 @@ public:
     void fade_out_music(float duration_sec);
     void update_music(float dt);
 
-    // Procedural Storm Ambience (pure-atmosphere Rain Storm preset; mixed into SFX bus pre-limiter)
+    // Procedural Weather Ambience (Rain Storm & Snow Storm presets; scaled by weather_volume_, mixed pre-limiter)
     void set_storm_ambience(bool enabled);
     bool storm_ambience_enabled() const;
     void trigger_storm_thunder(float intensity = 0.75f);
+    void set_snow_ambience(bool enabled);
+    bool snow_ambience_enabled() const;
 
     // Headless / Mock Mode
     void set_headless_mode(bool headless) noexcept { headless_mode_ = headless; }
@@ -186,6 +191,7 @@ private:
     float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
     float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
     int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
+    int32_t weather_volume_{100};                 // Weather ambience volume, 0 .. 100 (0 = mute rain/snow/thunder)
     int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
     uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
     std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
@@ -199,9 +205,13 @@ private:
     struct StormSynthState {
         bool enabled{false};
         float gain_now{0.0f};
-        float sfx_gain_now{1.0f};
+        bool snow_enabled{false};
+        float snow_gain_now{0.0f};
+        float weather_gain_now{1.0f};
         uint32_t rng_l{0x5A17C0DEu};
         uint32_t rng_r{0xB4D105E7u};
+        uint32_t snow_rng_l{0x3C79A5E1u};
+        uint32_t snow_rng_r{0x9F24D8B3u};
         float pink_l[3]{0.0f, 0.0f, 0.0f};
         float pink_r[3]{0.0f, 0.0f, 0.0f};
         float hp_l{0.0f}, hp_r{0.0f};
@@ -209,6 +219,18 @@ private:
         float drop_y1_l{0.0f}, drop_y2_l{0.0f};
         float drop_y1_r{0.0f}, drop_y2_r{0.0f};
         float gust_phase{0.0f};
+        float snow_pink_l[3]{0.0f, 0.0f, 0.0f};
+        float snow_pink_r[3]{0.0f, 0.0f, 0.0f};
+        float snow_hp_l{0.0f}, snow_hp_r{0.0f};
+        float snow_lp1_l{0.0f}, snow_lp2_l{0.0f};
+        float snow_lp1_r{0.0f}, snow_lp2_r{0.0f};
+        float snow_svf_lp_l{0.0f}, snow_svf_bp_l{0.0f};
+        float snow_svf_lp_r{0.0f}, snow_svf_bp_r{0.0f};
+        float snow_air_hp_l{0.0f}, snow_air_lp_l{0.0f};
+        float snow_air_hp_r{0.0f}, snow_air_lp_r{0.0f};
+        float snow_gust_phase_a{0.0f};
+        float snow_gust_phase_b{1.7f};
+        float snow_whistle_phase{0.4f};
         bool thunder_active{false};
         float thunder_time{0.0f};
         float thunder_dur{4.2f};

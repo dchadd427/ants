@@ -98,17 +98,18 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.start_sky_phase_given = true;
                 }
             }
-        } else if (std::strcmp(argv[i], "--lighting") == 0) {
+        } else if (std::strcmp(argv[i], "--lighting") == 0 || std::strcmp(argv[i], "--ambience") == 0) {
+            const char* flag_name = argv[i];
             if (i + 1 >= argc) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight, overcast or storm";
+                if (cfg.startup_error.empty()) cfg.startup_error = std::string(flag_name) + " needs day, sunset, night, twilight, overcast, storm or snow";
             } else {
                 std::string preset_text = argv[++i];
                 for (char& ch : preset_text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
                 render3d::LightingPreset parsed_preset{};
                 if (!Renderer::parse_lighting_preset(preset_text, parsed_preset)) {
-                    if (cfg.startup_error.empty()) cfg.startup_error = "--lighting needs day, sunset, night, twilight, overcast or storm, not \"" + std::string(argv[i]) + "\"";
+                    if (cfg.startup_error.empty()) cfg.startup_error = std::string(flag_name) + " needs day, sunset, night, twilight, overcast, storm or snow, not \"" + std::string(argv[i]) + "\"";
                 } else {
-                    cfg.lighting_preset = preset_text;
+                    cfg.lighting_preset = Renderer::lighting_preset_id(parsed_preset);
                 }
             }
         } else if (std::strcmp(argv[i], "--quality") == 0) {

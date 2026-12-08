@@ -171,23 +171,32 @@ void sample_model_clip(const GlModelAsset& model,
     clip_max_out = static_cast<float>(clip->start_row + clip->frame_count - 1u);
 }
 
-// Maps an active 0.18 s blink trigger (blink_u in [0, 1]) directly onto the actual eyelid
-// close/reopen window [2.38 s, 2.56 s] inside every ant GLB's 3.00 s "Blink" clip.
-void sample_blink_clip(const GlModelAsset& model,
-                       float blink_u,
-                       float& pose_row_out,
-                       float& clip_max_out) noexcept {
-    pose_row_out = 0.0f;
-    clip_max_out = 0.0f;
-    const BakedClip* clip = model.find_clip("blink");
-    if (clip == nullptr || clip->frame_count <= 1u || clip->duration <= 1e-4f) return;
-    const float bu = std::clamp(blink_u, 0.0f, 1.0f);
-    const float local_t = (clip->duration >= 2.60f)
-        ? (2.38f + bu * 0.18f)
-        : (bu * clip->duration);
-    const float u = std::clamp(local_t / clip->duration, 0.0f, 1.0f);
-    pose_row_out = static_cast<float>(clip->start_row) + u * static_cast<float>(clip->frame_count - 1u);
-    clip_max_out = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+// Smooth, collapse-free analytical eyelid blink closure weight in [0, 1] for podium ants & portraits
+// (50 ms close, 130 ms crisp full-closed hold, 60 ms reopen, plus occasional alternating double-blink beat).
+float eval_showcase_blink_envelope(float u) noexcept {
+    const float c = std::clamp(u, 0.0f, 1.0f);
+    if (c < 0.21f) {
+        const float t = c / 0.21f;
+        return t * t * (3.0f - 2.0f * t);
+    }
+    if (c <= 0.75f) return 1.0f;
+    const float t = (c - 0.75f) / 0.25f;
+    return 1.0f - t * t * (3.0f - 2.0f * t);
+}
+
+float eval_showcase_blink(float time_sec, float phase_offset, float period_sec) noexcept {
+    constexpr float kBlinkWindowSec = 0.24f;
+    const float period = std::max(1.0f, period_sec);
+    const float shifted = std::max(0.0f, time_sec + phase_offset);
+    const float cyc = std::fmod(shifted, period);
+    if (cyc < kBlinkWindowSec) {
+        return eval_showcase_blink_envelope(cyc / kBlinkWindowSec);
+    }
+    const uint32_t cyc_idx = static_cast<uint32_t>(std::floor(shifted / period));
+    if ((cyc_idx & 1u) == 1u && cyc >= 0.42f && cyc < (0.42f + 0.22f)) {
+        return eval_showcase_blink_envelope((cyc - 0.42f) / 0.22f);
+    }
+    return 0.0f;
 }
 
 void restore_gl_state_after_showcase() noexcept {
@@ -341,12 +350,10 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         const char* clip_name = (params.victory && !params.waiting) ? ap.victory_clip : "idle";
         float pose_row = 0.0f;
         float clip_max = 0.0f;
-        const float blink_cycle = std::fmod(std::max(0.0f, t + ap.phase * 1.7f), 4.4f);
-        if (blink_cycle < 0.18f && model->find_clip("blink") != nullptr) {
-            sample_blink_clip(*model, blink_cycle / 0.18f, pose_row, clip_max);
-        } else {
-            sample_model_clip(*model, clip_name, "idle", t, ap.phase, pose_row, clip_max);
-        }
+        sample_model_clip(*model, clip_name, "idle", t, ap.phase, pose_row, clip_max);
+        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
+            ? eval_showcase_blink(t, ap.phase * 1.7f, 4.4f)
+            : 0.0f;
 
         const float bob = (params.victory && !params.waiting)
             ? std::max(0.0f, std::sin(t * 3.1f + ap.phase * 2.3f)) * 0.035f
@@ -364,7 +371,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         inst.team_id = static_cast<float>(ap.team & 3u);
         inst.allow_underwater = 0.0f;
         inst.flags = 1.0f;  // fog_exempt
-        inst.phase = ap.phase;
+        inst.phase = blink_w;  // [0..1] analytical local +X eyelid blink closure in vertex shader
         push_single(model, inst, false);
     }
     const uint32_t ant_instance_count = static_cast<uint32_t>(instances.size());
@@ -389,7 +396,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         inst.team_id = static_cast<float>(team_id & 3u);
         inst.allow_underwater = 0.0f;
         inst.flags = 1.0f;
-        inst.phase = phase;
+        inst.phase = 0.0f;
         push_single(hill, inst, false);
     };
 
@@ -514,6 +521,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         apron_prog_.set_vec3("u_fillColor", lit.fill_color);
         apron_prog_.set_vec3("u_skyColor", lit.sky_color);
         apron_prog_.set_vec4("u_lightMix", lit.light_mix);
+        apron_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 24);
         gl::bind_vertex_array(0u);
@@ -576,6 +584,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             pbr_prog_.set_vec4("u_flyoverFog", no_fog);
             pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
             pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
+            pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
             units_.team_ubo().bind_base(kTeamUboBinding);
             gl::active_texture(gl::kTexture0);
@@ -671,12 +680,10 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
         const char* primary = (req.ant_type == ants::sim::AntType::Thief) ? "idlelookout" : "idle";
         float pose_row = 0.0f;
         float clip_max = 0.0f;
-        const float blink = std::fmod(std::max(0.0f, req.time_sec + req.phase_offset * 1.9f), 4.2f);
-        if (blink < 0.18f && model->find_clip("blink") != nullptr) {
-            sample_blink_clip(*model, blink / 0.18f, pose_row, clip_max);
-        } else {
-            sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
-        }
+        sample_model_clip(*model, primary, "idle", req.time_sec, req.phase_offset, pose_row, clip_max);
+        const float blink_w = (model->eyelid_closed_angle() > 0.01f)
+            ? eval_showcase_blink(req.time_sec, req.phase_offset * 1.9f, 4.2f)
+            : 0.0f;
 
         const float yaw_sway = std::sin(req.time_sec * 1.35f + req.phase_offset) * 0.14f;
         InstanceData3D inst{};
@@ -690,7 +697,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
         inst.team_id = static_cast<float>(req.team_id & 3u);
         inst.allow_underwater = 0.0f;
         inst.flags = 1.0f;
-        inst.phase = req.phase_offset;
+        inst.phase = blink_w;  // [0..1] analytical local +X eyelid blink closure in vertex shader
 
         PreparedPortrait pp{};
         pp.model = model;
@@ -759,6 +766,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
     pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
+    pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);
@@ -949,6 +957,7 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     pbr_prog_.set_vec4("u_flyoverFog", no_fog);
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
     pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
+    pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);

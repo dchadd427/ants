@@ -53,83 +53,186 @@ void draw_glass_panel(IRenderer& renderer, const LayoutRect& r, ColorRGBA fill =
     }
 }
 
-/// Rasterizes a crisp 4x4 supersampled 8-tooth machined mechanical cogwheel (16x16 RGBA)
-/// with flat-topped trapezoidal teeth, thick solid gear ring, clean circular axle bore,
-/// subtle top-lit metallic bevel, and soft 1px drop shadow (zero 1998 sprites, zero spiky dots).
-const std::array<uint8_t, 16u * 16u * 4u>& gear_icon_rgba(int state_idx, ColorRGBA fg) noexcept {
-    struct Entry {
-        bool ready{false};
-        ColorRGBA fg{};
-        std::array<uint8_t, 16u * 16u * 4u> px{};
-    };
-    static std::array<Entry, 4> cache{};
+constexpr uint32_t kSlotGearIcon = 900u;  // 4 cached state slots: 900..903
+
+struct GearIconBitmap {
+    bool ready{false};
+    ColorRGBA fg{};
+    uint64_t revision{0u};
+    std::array<uint8_t, 64u * 64u * 4u> px{};
+};
+
+inline float gear_smoothstep(float e0, float e1, float x) noexcept {
+    const float denom = e1 - e0;
+    const float t = std::clamp((x - e0) / (std::fabs(denom) > 1e-6f ? denom : 1.0f), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+/// Rasterizes a crisp 64x64 4x4-supersampled machined 8-tooth metallic cogwheel RGBA texture
+/// with beveled outer rim, recessed machined flange, inner axle bore highlight, anti-aliased
+/// flat-topped trapezoidal teeth, and soft drop shadow (zero 1998 sprite reuse).
+const GearIconBitmap& gear_icon_rgba(int state_idx, ColorRGBA fg) noexcept {
+    static std::array<GearIconBitmap, 4> cache{};
+    static uint64_t next_revision = 1u;
     const size_t slot = static_cast<size_t>(std::clamp(state_idx, 0, 3));
-    Entry& e = cache[slot];
+    GearIconBitmap& e = cache[slot];
     if (e.ready && e.fg.r == fg.r && e.fg.g == fg.g && e.fg.b == fg.b && e.fg.a == fg.a) {
-        return e.px;
+        return e;
     }
 
-    constexpr int kSz = 16;
-    constexpr float kCx = 7.5f;
-    constexpr float kCy = 7.5f;
+    constexpr int kSz = 64;
+    constexpr float kCx = 32.0f;
+    constexpr float kCy = 32.0f;
     constexpr float kPi = 3.14159265358979323846f;
     constexpr float kTwoPi = 2.0f * kPi;
     constexpr float kSector = kTwoPi / 8.0f;  // 8 evenly-spaced mechanical teeth
+    constexpr float kTipR = 27.6f;
+    constexpr float kBodyR = 19.6f;
+    constexpr float kBoreR = 8.4f;
+    constexpr float kChamfer = 0.9f;
+    // Outward unit normal for the sloped trapezoid flank from (19.0, 4.6) to (27.6, 3.3).
+    constexpr float kSideNx = 0.149464f;
+    constexpr float kSideNy = 0.988767f;
 
-    auto inside_gear = [](float dx, float dy) noexcept -> bool {
+    auto smin = [](float a, float b, float k) noexcept -> float {
+        const float h = std::max(k - std::fabs(a - b), 0.0f) / k;
+        return std::min(a, b) - h * h * k * 0.25f;
+    };
+
+    auto sd_gear_outer = [&](float dx, float dy) noexcept -> float {
         const float r = std::sqrt(dx * dx + dy * dy);
-        // Clean circular center axle cutout
-        if (r < 2.25f) return false;
-        // Thick, solid circular cog body ring
-        if (r <= 4.85f) return true;
-        if (r > 6.95f) return false;
-        // 8 chunky flat-topped trapezoidal teeth seamlessly joined to the body ring
+        const float d_body = r - kBodyR;
         float ang = std::atan2(dy, dx);
         if (ang < 0.0f) ang += kTwoPi;
-        const float rel = std::fmod(ang + kSector * 0.5f, kSector) - kSector * 0.5f;
-        const float u = std::clamp((r - 4.85f) / (6.95f - 4.85f), 0.0f, 1.0f);
-        // Wide root tapering slightly to a crisp machined flat tip
-        const float half_w = 0.255f - 0.075f * u;
-        return std::fabs(rel) <= half_w;
+        const float rel = std::fabs(std::fmod(ang + kSector * 0.5f, kSector) - kSector * 0.5f);
+        const float tx = r * std::cos(rel);
+        const float ty = r * std::sin(rel);
+        const float d_side = (tx - 19.0f) * kSideNx + (ty - 4.6f) * kSideNy + kChamfer;
+        const float d_tip = (tx - kTipR) + kChamfer;
+        const float ox = std::max(d_tip, 0.0f);
+        const float oy = std::max(d_side, 0.0f);
+        const float d_tooth = std::sqrt(ox * ox + oy * oy) + std::min(std::max(d_tip, d_side), 0.0f) - kChamfer;
+        const float d_tooth_clamped = std::max(d_tooth, 12.0f - tx);
+        return smin(d_body, d_tooth_clamped, 1.4f);
     };
+
+    auto sd_gear = [&](float dx, float dy) noexcept -> float {
+        const float r = std::sqrt(dx * dx + dy * dy);
+        return std::max(sd_gear_outer(dx, dy), kBoreR - r);
+    };
+
+    constexpr float kInv255 = 1.0f / 255.0f;
+    const float base_r = static_cast<float>(fg.r) * kInv255;
+    const float base_g = static_cast<float>(fg.g) * kInv255;
+    const float base_b = static_cast<float>(fg.b) * kInv255;
+    const float base_a = static_cast<float>(fg.a) * kInv255;
 
     for (int py = 0; py < kSz; ++py) {
         for (int px_i = 0; px_i < kSz; ++px_i) {
-            int hits = 0;
-            int sh_hits = 0;
+            float acc_r = 0.0f;
+            float acc_g = 0.0f;
+            float acc_b = 0.0f;
+            float acc_a = 0.0f;
             for (int sy = 0; sy < 4; ++sy) {
+                const float fy = static_cast<float>(py) + (static_cast<float>(sy) + 0.5f) * 0.25f - kCy;
                 for (int sx = 0; sx < 4; ++sx) {
                     const float fx = static_cast<float>(px_i) + (static_cast<float>(sx) + 0.5f) * 0.25f - kCx;
-                    const float fy = static_cast<float>(py) + (static_cast<float>(sy) + 0.5f) * 0.25f - kCy;
-                    if (inside_gear(fx, fy)) ++hits;
-                    if (inside_gear(fx, fy - 0.85f)) ++sh_hits;
+                    const float r = std::sqrt(fx * fx + fy * fy);
+                    const float d_outer = sd_gear_outer(fx, fy);
+                    const float d_bore = kBoreR - r;
+                    const float d = std::max(d_outer, d_bore);
+
+                    float sr = 0.0f;
+                    float sg = 0.0f;
+                    float sb = 0.0f;
+                    float sa = 0.0f;
+
+                    // Soft grounded drop shadow behind the cogwheel.
+                    const float d_sh = sd_gear(fx - 0.55f, fy - 2.65f);
+                    const float sh_a = gear_smoothstep(2.4f, -0.5f, d_sh) * 0.58f * base_a;
+                    if (sh_a > 1e-4f) {
+                        sr = (4.0f * kInv255) * sh_a;
+                        sg = (7.0f * kInv255) * sh_a;
+                        sb = (11.0f * kInv255) * sh_a;
+                        sa = sh_a;
+                    }
+
+                    if (d < 0.0f) {
+                        // Top-left studio metallic face gradient.
+                        float shade = 1.08f - 0.20f * ((fy + kTipR) / (2.0f * kTipR)) - 0.04f * (fx / kTipR);
+
+                        // Subtle machined concentric flange recess between bore collar and tooth root ring.
+                        const float groove_in = gear_smoothstep(11.4f, 12.6f, r);
+                        const float groove_out = 1.0f - gear_smoothstep(15.2f, 16.4f, r);
+                        const float groove = groove_in * groove_out;
+                        shade -= 0.075f * groove;
+                        // Crisp bright chamfer lip along the machined flange ridge.
+                        const float flange_lip = std::exp(-((r - 16.2f) * (r - 16.2f)) / 1.4f);
+                        const float inv_r = (r > 1e-4f) ? (1.0f / r) : 0.0f;
+                        const float top_dot = (-fx * 0.35f - fy * 0.937f) * inv_r;
+                        shade += flange_lip * (0.04f + 0.07f * top_dot);
+
+                        // Clean beveled outer rim along teeth & cog body perimeter.
+                        const float edge_d = -d_outer;
+                        if (edge_d < 2.8f) {
+                            constexpr float kEps = 0.45f;
+                            const float gx_d = sd_gear_outer(fx + kEps, fy) - sd_gear_outer(fx - kEps, fy);
+                            const float gy_d = sd_gear_outer(fx, fy + kEps) - sd_gear_outer(fx, fy - kEps);
+                            const float glen = std::sqrt(gx_d * gx_d + gy_d * gy_d);
+                            const float nx = (glen > 1e-5f) ? (gx_d / glen) : (fx * inv_r);
+                            const float ny = (glen > 1e-5f) ? (gy_d / glen) : (fy * inv_r);
+                            const float rim_dot = -nx * 0.35f - ny * 0.937f;
+                            const float rim_w = 1.0f - edge_d / 2.8f;
+                            shade += rim_w * (rim_dot >= 0.0f ? 0.17f * rim_dot : 0.20f * rim_dot);
+                        }
+
+                        // Crisp inner axle bore highlight (bottom-right inner wall catches top-left key light).
+                        const float bore_d = r - kBoreR;
+                        if (bore_d < 3.0f) {
+                            const float bore_w = 1.0f - bore_d / 3.0f;
+                            const float bore_dot = (fx * 0.35f + fy * 0.937f) * inv_r;
+                            shade += bore_w * (bore_dot >= 0.0f ? 0.22f * bore_dot : 0.16f * bore_dot);
+                        }
+
+                        const float spec = std::clamp((shade - 1.10f) * 0.45f, 0.0f, 0.22f);
+                        const float cr = std::clamp(base_r * shade + spec, 0.0f, 1.0f);
+                        const float cg = std::clamp(base_g * shade + spec, 0.0f, 1.0f);
+                        const float cb = std::clamp(base_b * shade + spec, 0.0f, 1.0f);
+                        const float inv = 1.0f - base_a;
+                        sr = cr * base_a + sr * inv;
+                        sg = cg * base_a + sg * inv;
+                        sb = cb * base_a + sb * inv;
+                        sa = base_a + sa * inv;
+                    }
+
+                    acc_r += sr;
+                    acc_g += sg;
+                    acc_b += sb;
+                    acc_a += sa;
                 }
             }
-            const float cov = static_cast<float>(hits) / 16.0f;
-            const float sh_cov = static_cast<float>(sh_hits) / 16.0f * (1.0f - cov);
-            // Gentle top-to-bottom metallic bevel shading across the gear face
-            const float grad = std::clamp(1.09f - 0.18f * (static_cast<float>(py) / 15.0f), 0.88f, 1.12f);
-            const float r_fg = std::min(255.0f, static_cast<float>(fg.r) * grad);
-            const float g_fg = std::min(255.0f, static_cast<float>(fg.g) * grad);
-            const float b_fg = std::min(255.0f, static_cast<float>(fg.b) * grad);
-            const float a_fg = cov * (static_cast<float>(fg.a) / 255.0f);
-            const float a_sh = sh_cov * 0.62f;
-            const float a_out = a_fg + a_sh * (1.0f - a_fg);
+            constexpr float kInv16 = 1.0f / 16.0f;
+            const float pr = acc_r * kInv16;
+            const float pg = acc_g * kInv16;
+            const float pb = acc_b * kInv16;
+            const float pa = acc_a * kInv16;
             const size_t off = static_cast<size_t>((py * kSz + px_i) * 4);
-            if (a_out > 1e-4f) {
-                const float inv = 1.0f / a_out;
-                e.px[off + 0] = static_cast<uint8_t>(std::clamp(std::lround((r_fg * a_fg + 5.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
-                e.px[off + 1] = static_cast<uint8_t>(std::clamp(std::lround((g_fg * a_fg + 8.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
-                e.px[off + 2] = static_cast<uint8_t>(std::clamp(std::lround((b_fg * a_fg + 12.0f * a_sh * (1.0f - a_fg)) * inv), 0L, 255L));
-                e.px[off + 3] = static_cast<uint8_t>(std::clamp(std::lround(a_out * 255.0f), 0L, 255L));
+            if (pa > 1e-4f) {
+                const float scale = 255.0f / pa;
+                e.px[off + 0] = static_cast<uint8_t>(std::clamp(std::lround(pr * scale), 0L, 255L));
+                e.px[off + 1] = static_cast<uint8_t>(std::clamp(std::lround(pg * scale), 0L, 255L));
+                e.px[off + 2] = static_cast<uint8_t>(std::clamp(std::lround(pb * scale), 0L, 255L));
+                e.px[off + 3] = static_cast<uint8_t>(std::clamp(std::lround(pa * 255.0f), 0L, 255L));
             } else {
                 e.px[off + 0] = e.px[off + 1] = e.px[off + 2] = e.px[off + 3] = 0u;
             }
         }
     }
     e.fg = fg;
+    e.revision = next_revision++;
+    if (e.revision == 0u) e.revision = next_revision++;
     e.ready = true;
-    return e.px;
+    return e;
 }
 
 /// Draws a crisp 100% procedural 8-tooth machined Gear icon button (zero 1998 sprites) that opens the Escape / Game Menu.
@@ -165,8 +268,9 @@ void draw_gear_button(IRenderer& renderer, const LayoutRect& r, bool hovered, bo
 
     const int32_t gx = r.x + (r.w - 16) / 2;
     const int32_t gy = r.y + (r.h - 16) / 2 + (pressed ? 1 : 0);
-    const auto& rgba = gear_icon_rgba(state_idx, fg);
-    renderer.draw_rgba_blended(gx, gy, 16, 16, rgba.data());
+    const GearIconBitmap& icon = gear_icon_rgba(state_idx, fg);
+    renderer.draw_rgba_scaled_blended(gx, gy, 16, 16, 64, 64, icon.px.data(),
+                                      icon.revision, kSlotGearIcon + static_cast<uint32_t>(state_idx));
 }
 
 /// Draws the unobtrusive translucent corner chip shown while 3D chat is auto-hidden.

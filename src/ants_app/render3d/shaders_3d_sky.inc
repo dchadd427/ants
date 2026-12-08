@@ -1101,6 +1101,7 @@ uniform vec3 u_keyColor;
 uniform vec3 u_fillColor;
 uniform vec3 u_skyColor;
 uniform vec4 u_lightMix;
+uniform vec4 u_snowParams;
 out vec4 fragColor;
 
 float maHash(vec2 p) {
@@ -1181,6 +1182,12 @@ void main() {
     albedo = mix(albedo, vec3(0.075, 0.054, 0.038), furrow * 0.84);
     albedo *= (1.0 - innerAo * 0.24);
     albedo *= (1.0 + outerLip * 0.10);
+    if (u_snowParams.x > 0.001) {
+        float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+        float snowDrift = smoothstep(0.22, 0.76, macro * 0.56 + clump * 0.32 + tuft * 0.12) * sCov;
+        vec3 snowTurf = mix(vec3(0.50, 0.62, 0.80), vec3(0.84, 0.90, 0.97), clamp(macro * 0.6 + sweep * 0.4, 0.0, 1.0));
+        albedo = mix(albedo * vec3(0.76, 0.82, 0.92), snowTurf, snowDrift * 0.84);
+    }
 
     // Synchronized rotated drifting sunlit cloud shadows & warm sunbeams matching playable terrain
     vec2 cloudP = r1 * (p * 0.046) - vec2(u_time * 0.030, u_time * 0.017);

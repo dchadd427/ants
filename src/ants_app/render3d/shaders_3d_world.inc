@@ -147,6 +147,7 @@ uniform vec3 u_groundColor;
 uniform vec3 u_gridColor;
 uniform vec4 u_lightMix;
 uniform vec4 u_stormParams;
+uniform vec4 u_snowParams;
 uniform vec4 u_glows[8];
 uniform vec3 u_glowColors[8];
 uniform int u_glowCount;
@@ -180,12 +181,12 @@ vec2 tgHash2(vec2 p) {
     return fract((p3.xx + p3.yz) * p3.zy);
 }
 
-// Fast smooth C1 value noise: single-tap hardware bilinear LUT on WebGL2, procedural hash on desktop.
+// Fast smooth C1 value noise: single-tap hardware bilinear LUT on WebGL2 & macOS OpenGL, procedural hash elsewhere.
 float tgNoise(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
     vec2 u = f * f * (3.0 - 2.0 * f);
-#ifdef ANTS_WEBGL
+#if defined(ANTS_WEBGL) || defined(ANTS_MACOS_GL)
     return texture(u_noiseTex, (i + u + 0.5) * (1.0 / 256.0)).r;
 #else
     return mix(mix(tgHash(i), tgHash(i + vec2(1.0, 0.0)), u.x),
@@ -666,6 +667,10 @@ void main() {
     float optD = mix(0.45, 2.55, bedDepth);
     vec3 trans = exp(-vec3(1.22, 0.42, 0.24) * optD);
     vec3 scatterAlbedo = mix(vec3(0.012, 0.125, 0.155), vec3(0.004, 0.052, 0.118), bedDepth);
+    if (u_snowParams.x > 0.001) {
+        vec3 winterScatter = mix(vec3(0.010, 0.088, 0.168), vec3(0.004, 0.036, 0.126), bedDepth);
+        scatterAlbedo = mix(scatterAlbedo, winterScatter, clamp(u_snowParams.x, 0.0, 1.0) * 0.72);
+    }
     vec3 scatterLight = u_keyColor * (0.16 * mix(0.50, 1.0, bedSh) * (0.48 + 0.52 * sunUp)) +
                         u_skyColor * 0.30 * u_lightMix.x + u_fillColor * 0.14;
     vec3 bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
@@ -758,6 +763,13 @@ void main() {
     vec3 midTint = vec3(0.004, 0.052, 0.104);
     vec3 deepTint = vec3(0.002, 0.024, 0.078);
     vec3 waterBody = mix(mix(shallowTint, midTint, smoothstep(0.0, 0.52, wDeep)), deepTint, smoothstep(0.42, 1.0, wDeep));
+    if (u_snowParams.x > 0.001) {
+        vec3 iceShallow = vec3(0.016, 0.082, 0.152);
+        vec3 iceMid = vec3(0.008, 0.046, 0.132);
+        vec3 iceDeep = vec3(0.004, 0.022, 0.098);
+        vec3 winterBody = mix(mix(iceShallow, iceMid, smoothstep(0.0, 0.52, wDeep)), iceDeep, smoothstep(0.42, 1.0, wDeep));
+        waterBody = mix(waterBody, winterBody, clamp(u_snowParams.x, 0.0, 1.0) * 0.85);
+    }
     waterBody *= (0.86 + 0.28 * wave.z);
 
     float NoL = max(dot(N, u_keyDir), 0.0);
@@ -774,15 +786,17 @@ void main() {
     vec3 skyHorizon = u_skyColor * 1.14 + u_keyColor * 0.34;
     vec3 reflSky = mix(skyHorizon, skyZenith, pow(rElev, 0.52));
     float sunRefl = max(dot(R, u_keyDir), 0.0);
-    float stormOvercast = 1.0 - clamp(u_stormParams.x, 0.0, 1.0) * 0.65;
-    reflSky += u_keyColor * (pow(sunRefl, 5.0) * 0.24 + pow(sunRefl, 20.0) * 0.42) * sh * stormOvercast;
+    float stormOvercast = 1.0 - clamp(u_stormParams.x, 0.0, 1.0) * 0.65 - clamp(u_snowParams.x, 0.0, 1.0) * 0.40;
+    reflSky += u_keyColor * (pow(sunRefl, 5.0) * 0.24 + pow(sunRefl, 20.0) * 0.42) * sh * max(stormOvercast, 0.15);
     reflSky *= mix(0.46, 1.0, sh);
 
     vec3 H = normalize(u_keyDir + V);
     float NoH = max(dot(N, H), 0.0);
     float specTight = tgDggx(NoH, 0.052) * 0.085 * sh * (0.55 + 0.45 * aaPeb);
     float specBroad = tgDggx(NoH, 0.160) * 0.052 * sh;
-    float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) * mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0));
+    float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) *
+                      mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0)) *
+                      mix(1.0, 0.68, clamp(u_snowParams.x, 0.0, 1.0));
 
     float shShade = mix(1.0 - u_shadowStrength * 0.80, 1.0, sh);
     vec3 bodyLit = waterBody * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * shShade * 0.28 +
@@ -792,6 +806,15 @@ void main() {
     surfaceLit += (u_skyColor * 0.45 * u_lightMix.x + u_keyColor * (0.20 * sh)) * wakeSheen * 0.58;
     if (u_stormParams.w > 0.001) {
         surfaceLit += (u_skyColor * (0.48 + 0.55 * u_stormParams.y) + vec3(0.18, 0.24, 0.30)) * wakeSheen * 0.44;
+    }
+    if (u_snowParams.x > 0.001) {
+        float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+        float rimN = tgNoise(p * 2.6 + vec2(4.1, 9.3)) * 0.65 + tgNoise(p * 6.4 + vec2(1.7, 3.2)) * 0.35;
+        float iceRim = smoothstep(0.45, 0.52, waterW) * (1.0 - smoothstep(0.56, 0.72 + rimN * 0.12, waterW));
+        iceRim *= smoothstep(0.24, 0.72, rimN) * sCov;
+        vec3 frostRimLit = vec3(0.76, 0.88, 0.98) * (u_keyColor * (0.22 * mix(0.62, 1.0, sh)) + u_skyColor * (0.34 * u_lightMix.x));
+        surfaceLit = mix(surfaceLit, frostRimLit, iceRim * 0.78);
+        wakeSheen = max(wakeSheen, iceRim * 0.48);
     }
 
     if (u_glowCount > 0) {
@@ -858,6 +881,7 @@ void main() {
     float wS = 0.0;
     float stormPuddle = 0.0;
     float stormPuddleRing = 0.0;
+    float snowMask = 0.0;
     if (u_pbrFloor != 0) {
         float wM0 = m0.r, wS0 = m0.g, wL0 = m0.b;
         float wG0 = max(0.0, 1.0 - wM0 - wS0 - wL0 - waterW);
@@ -1153,6 +1177,36 @@ void main() {
                 stormPuddleRing = pRip.z;
             }
         }
+
+        // Snow Storm: natural powdery white-blue frost & drifted snow patches preserving dark mud & water readability
+        if (u_snowParams.x > 0.001) {
+            float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+            vec2 sp = mat2(0.86, 0.51, -0.51, 0.86) * p;
+            float driftBroad = tgNoise(sp * vec2(0.24, 0.38) + vec2(4.2, 11.7));
+            float driftMed = tgNoise(sp * vec2(0.78, 1.15) + vec2(driftBroad * 1.1, 6.3));
+            float driftFine = tgNoise(p * 3.4 + vec2(driftMed * 0.8, 2.9));
+            float driftField = driftBroad * 0.52 + driftMed * 0.34 + driftFine * 0.14;
+
+            float snowDirt = smoothstep(0.18, 0.72, driftField + 0.16) * 0.88;
+            float snowSand = smoothstep(0.28, 0.78, driftField + 0.08 - (dune - 0.5) * 0.18) * 0.68;
+            float snowMudBank = (1.0 - smoothstep(0.20, 0.70, mudWet)) * smoothstep(0.36, 0.80, driftField) * 0.34;
+            float snowSlate = (smoothstep(0.32, 0.76, driftField) * 0.54 + max(slateFiss, crack) * 0.42) * (1.0 - ledgeFace * 0.82);
+            float baseSnow = snowDirt * wG + snowSand * wS + snowMudBank * wM + snowSlate * wL;
+
+            float iceShore = smoothstep(0.12, 0.46, waterW) * smoothstep(0.26, 0.70, driftMed * 0.6 + driftFine * 0.4) * (1.0 - wM * 0.65);
+            float fireMelt = (scorchFlag > 0.5) ? smoothstep(0.68, 0.22, length(localUv - vec2(0.5))) : 0.0;
+            snowMask = clamp(max(baseSnow, iceShore * 0.84) * (1.0 - fireMelt) * sCov, 0.0, 0.94);
+
+            vec3 snowCol = mix(vec3(0.52, 0.64, 0.82), vec3(0.84, 0.90, 0.97),
+                               clamp(driftBroad * 0.55 + driftMed * 0.30 + driftFine * 0.15, 0.0, 1.0));
+            snowCol = mix(snowCol, vec3(0.70, 0.84, 0.96), iceShore * 0.55);
+            albedo = mix(albedo, snowCol, snowMask);
+            rough = mix(rough, mix(0.68, 0.28, iceShore * 0.75), snowMask);
+            specBoost = mix(specBoost, mix(0.10, 0.24, iceShore * 0.75), snowMask);
+            vec3 driftN = normalize(vec3((driftMed - 0.5) * 0.20 + (driftBroad - 0.5) * 0.12, 1.0,
+                                         (driftFine - 0.5) * 0.14 - (driftMed - 0.5) * 0.14));
+            N = normalize(mix(N, driftN, snowMask * 0.62));
+        }
     } else {
         vec2 pxUv = clamp(localUv, vec2(0.5 / 64.0), vec2(63.5 / 64.0));
         vec3 texSrgb = texture(u_atlasTex, (vec2(aCol, aRow) + pxUv) / u_atlasGrid).rgb;
@@ -1178,6 +1232,11 @@ void main() {
         float sWet = clamp(u_stormParams.x, 0.0, 1.0);
         dappleSun = mix(dappleSun, 0.94, sWet);
         dappleTint = mix(dappleTint, vec3(0.95, 0.98, 1.05), sWet);
+    }
+    if (u_snowParams.x > 0.001) {
+        float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+        dappleSun = mix(dappleSun, mix(0.90, 1.06, canopy), sCov);
+        dappleTint = mix(dappleTint, vec3(0.94, 0.98, 1.05), sCov);
     }
 
     float NoL = max(dot(N, u_keyDir), 0.0);
@@ -1218,6 +1277,17 @@ void main() {
             lit += (wetSkyRefl * (mix(0.05, 0.34, stormPuddle) * sWet * (0.55 + 0.45 * sh)) +
                     (u_skyColor * 0.22 + u_keyColor * (0.04 + 0.09 * sFlash)) * (stormPuddleRing * 0.48) +
                     u_keyColor * (wetGlint * sWet)) * u_lightMix.x;
+        }
+        if (u_snowParams.x > 0.001 && snowMask > 0.06) {
+            float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+            float nh2w = NoH * NoH;
+            float nh4w = nh2w * nh2w;
+            float nh16w = nh4w * nh4w * nh4w * nh4w;
+            float glintN = tgNoise(p * 48.0 + vec2(7.3, 13.9));
+            float glintCell = smoothstep(0.82, 0.96, glintN);
+            float snowGlint = glintCell * (nh16w * nh4w) * NoL * sh * snowMask * sCov * (0.48 * aaPeb + 0.14);
+            float snowSheen = fres * snowMask * sCov * 0.075 * (0.45 + 0.55 * sh);
+            lit += u_keyColor * vec3(0.92, 0.97, 1.05) * snowGlint + u_skyColor * snowSheen * u_lightMix.x;
         }
     }
 
@@ -1283,6 +1353,7 @@ uniform vec3 u_keyColor;
 uniform vec3 u_fillColor;
 uniform vec3 u_skyColor;
 uniform vec4 u_lightMix;
+uniform vec4 u_snowParams;
 out vec4 fragColor;
 
 vec3 pbAces(vec3 x) {
@@ -1324,6 +1395,11 @@ void main() {
     vec3 subShelf = mix(vec3(0.050, 0.048, 0.039), vec3(0.076, 0.070, 0.054), pebVar) * siltVar;
     vec3 subFloor = mix(vec3(0.042, 0.062, 0.060), vec3(0.072, 0.088, 0.078), pebVar) * siltVar;
     vec3 bankAlbedo = mix(mix(rimEarth, subShelf, smoothstep(0.04, 0.40, yDepth)), subFloor, smoothstep(0.48, 1.00, yDepth));
+    if (u_snowParams.x > 0.001) {
+        float sCov = clamp(u_snowParams.x, 0.0, 1.0);
+        float rimFrost = smoothstep(0.32, 0.0, yDepth) * smoothstep(0.18, 0.78, N.y) * smoothstep(0.30, 0.78, pebVar) * sCov;
+        bankAlbedo = mix(bankAlbedo, vec3(0.66, 0.78, 0.92), rimFrost * 0.72);
+    }
 
     // 3D-projected organic cellular caustics (shifted along y so zero vertical stretching on steep bank walls!)
     float upFace = smoothstep(0.38, 0.92, N.y);
@@ -1383,6 +1459,10 @@ void main() {
     float optD = mix(0.22, 1.52, yDepth);
     vec3 trans = exp(-vec3(1.22, 0.42, 0.24) * optD);
     vec3 scatterAlbedo = mix(vec3(0.008, 0.082, 0.108), vec3(0.008, 0.088, 0.132), yDepth);
+    if (u_snowParams.x > 0.001) {
+        vec3 winterBankScatter = mix(vec3(0.010, 0.078, 0.148), vec3(0.006, 0.056, 0.146), yDepth);
+        scatterAlbedo = mix(scatterAlbedo, winterBankScatter, clamp(u_snowParams.x, 0.0, 1.0) * 0.72);
+    }
     vec3 scatterLight = u_keyColor * (0.14 * (0.48 + 0.52 * sunUp)) + u_skyColor * 0.27 * u_lightMix.x + u_fillColor * 0.12;
     vec3 lit = bankLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
     vec3 outCol = pbToSrgb(pbAces(lit * 1.08 * u_lightMix.z));

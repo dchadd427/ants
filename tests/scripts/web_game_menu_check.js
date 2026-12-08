@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100 },
         describes: 0, saves: [],
     };
     g.module = {
@@ -343,7 +343,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
     expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
     expect('the Sound section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
-    expect('the NEW tags are on Master volume, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true]);
+    expect('the NEW tags are on Master volume, Weather volume, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true, true]);
     expect('the hints are the table\'s', p.rows().map((r) => r.hint), MATCH_ROWS.filter((r) => r.sec === 'sound').map((r) => r.hint));
     expect('the note says that the game runs', p.q('.gm-note').textContent, 'The game keeps running while this menu is open.');
     expect('Resume and Leave game', p.qa('.gm-btns button').map((b) => b.textContent), ['Resume', 'Leave game']);
@@ -470,19 +470,20 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     {
         const clamp = makePage().ready();
         clamp.game.values[1] = 150;
+        clamp.game.values[33] = 120;
         clamp.game.values[29] = -5;
         clamp.open();
-        expect('slider values past the ends are held to the table\'s range', clamp.qa('.gm-panel input').map((s) => s.value), ['100', '65', '100', '0']);
+        expect('slider values past the ends are held to the table\'s range', clamp.qa('.gm-panel input').map((s) => s.value), ['100', '65', '100', '100', '0']);
         clamp.menu.close();
     }
     const p = makePage().ready();
     p.open();
     const sliders = p.qa('.gm-panel input');
-    expect('four sliders in Sound, each with the table\'s 0..100 range', sliders.map((s) => [s.type, s.min, s.max, s.step]), [['range', '0', '100', '1'], ['range', '0', '100', '1'], ['range', '0', '100', '1'], ['range', '0', '100', '1']]);
-    expect('they show what the game says', sliders.map((s) => s.value), ['100', '65', '100', '50']);
-    expect('...and the number beside each', p.qa('.gm-val').map((v) => v.textContent), ['100', '65', '100', '50']);
-    const master = sliders[0], music = sliders[1], sfx = sliders[2], cantGo = sliders[3];
-    expect('the track is green up to the thumb, as drawn (--f is the share of the range)', sliders.map((s) => s.getAttribute('style')), ['--f:100%', '--f:65%', '--f:100%', '--f:50%']);
+    expect('five sliders in Sound, each with the table\'s 0..100 range', sliders.map((s) => [s.type, s.min, s.max, s.step]), [['range', '0', '100', '1'], ['range', '0', '100', '1'], ['range', '0', '100', '1'], ['range', '0', '100', '1'], ['range', '0', '100', '1']]);
+    expect('they show what the game says', sliders.map((s) => s.value), ['100', '65', '100', '100', '50']);
+    expect('...and the number beside each', p.qa('.gm-val').map((v) => v.textContent), ['100', '65', '100', '100', '50']);
+    const master = sliders[0], music = sliders[1], sfx = sliders[2], weather = sliders[3], cantGo = sliders[4];
+    expect('the track is green up to the thumb, as drawn (--f is the share of the range)', sliders.map((s) => s.getAttribute('style')), ['--f:100%', '--f:65%', '--f:100%', '--f:100%', '--f:50%']);
     master.value = '40';
     master.fire('input', {});
     expect('...and the green follows the thumb while it is dragged', master.getAttribute('style'), '--f:40%');
@@ -493,6 +494,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('...and at the release', p.game.calls.filter((c) => c[0] === 'set').length, 2);
     expect('...it is written (the flag is 1)', p.game.saves[1], [1, 40, 1]);
     p.game.calls.length = 0;
+    p.game.saves.length = 0;
     music.value = '30';
     music.fire('input', {});
     expect('the original\'s sliders do not act while dragged (the music would restart at every step)', [p.game.calls.length, p.qa('.gm-val')[1].textContent], [0, '30']);
@@ -501,11 +503,16 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     sfx.value = '77';
     sfx.fire('change', {});
     expect('Sound effects volume is row 3', p.game.calls[1], ['set', 3, 77]);
+    weather.value = '60';
+    weather.fire('input', {});
+    expect('Weather volume acts live while dragged (row 33, save=0)', [p.game.calls[2], p.game.saves[2], p.qa('.gm-val')[3].textContent], [['set', 33, 60], [33, 60, 0], '60']);
+    weather.fire('change', {});
+    expect('Weather volume saves at release (row 33, save=1)', p.game.saves[3], [33, 60, 1]);
     cantGo.value = '25';
     cantGo.fire('input', {});
-    expect('Ant can\'t-go volume does not act while dragged', [p.game.calls.length, p.qa('.gm-val')[3].textContent], [2, '25']);
+    expect('Ant can\'t-go volume does not act while dragged', [p.game.calls.length, p.qa('.gm-val')[4].textContent], [4, '25']);
     cantGo.fire('change', {});
-    expect('Ant can\'t-go volume is row 29 and acts at release', p.game.calls[2], ['set', 29, 25]);
+    expect('Ant can\'t-go volume is row 29 and acts at release', p.game.calls[4], ['set', 29, 25]);
     p.game.calls.length = 0;
     const mute = p.qa('[role=radiogroup]')[0];
     expect('Mute everything is an Off / On pair, Off chosen', [mute.children.map((b) => b.textContent), mute.children.map((b) => b.getAttribute('aria-checked'))], [['Off', 'On'], ['true', 'false']]);
@@ -513,7 +520,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('On mutes (value 1 of row 4) and is shown pressed in', [p.game.calls, mute.children.map((b) => b.getAttribute('aria-checked')), mute.children[1].className.indexOf(' on') > 0], [[['set', 4, 1]], ['false', 'true'], true]);
     mute.children[0].click();
     expect('Off unmutes', [p.game.calls[1], mute.children.map((b) => b.getAttribute('aria-checked'))], [['set', 4, 0], ['true', 'false']]);
-    ok('a pair is a radio group named by its row, its buttons radios', mute.getAttribute('role') === 'radiogroup' && mute.getAttribute('aria-labelledby') === p.qa('.gm-name')[4].id && mute.children.every((b) => b.getAttribute('role') === 'radio'));
+    ok('a pair is a radio group named by its row, its buttons radios', mute.getAttribute('role') === 'radiogroup' && mute.getAttribute('aria-labelledby') === p.qa('.gm-name')[5].id && mute.children.every((b) => b.getAttribute('role') === 'radio'));
     ok('a slider is named by its row', sliders.every((s, i) => s.getAttribute('aria-labelledby') === p.qa('.gm-name')[i].id));
 
     p.game.calls.length = 0;

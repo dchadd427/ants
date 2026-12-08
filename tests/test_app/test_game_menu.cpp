@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 23, "twenty-three rows");
+    check(count == 25, "twenty-five rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -150,19 +150,45 @@ void test_table() {
               "the picture row has one word for each row of the shape table, in its order, and the web's default shape as its default");
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(33) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
-    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Can't-Go 50)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
-    {   // Display mode & Resolution: desktop-only rows at the top of Video
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(35) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
+    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Weather 100, Can't-Go 50, Monitor 0)");
+    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
+    {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
         check(dm != nullptr && std::string(dm->key) == "display_mode" && dm->section == gm::Section::Video && dm->kind == gm::Kind::Choice &&
                   dm->min == 0 && dm->max == 2 && dm->def == static_cast<int>(gm::DisplayMode::Borderless) && std::string(dm->words) == "Windowed|Borderless|Fullscreen" &&
                   (dm->show & gm::kShowDesktop) && !(dm->show & gm::kShowWeb) && (dm->show & gm::kShowWatch) && (dm->show & gm::kShowNew),
               "Display mode row: desktop-only 3-way choice in Video");
+        const gm::Row* mon = gm::find_row(gm::kMonitor);
+        check(mon != nullptr && std::string(mon->key) == "monitor" && std::string(mon->label) == "Monitor" &&
+                  mon->section == gm::Section::Video && mon->kind == gm::Kind::Cycle &&
+                  mon->min == 0 && mon->max == 0 && mon->def == 0 &&
+                  (mon->show & gm::kShowDesktop) && !(mon->show & gm::kShowWeb) && (mon->show & gm::kShowWatch) && (mon->show & gm::kShowNew),
+              "Monitor row: desktop-only Cycle selector in Video");
         const gm::Row* res = gm::find_row(gm::kResolution);
         check(res != nullptr && std::string(res->key) == "resolution" && res->section == gm::Section::Video && res->kind == gm::Kind::Cycle &&
                   (res->show & gm::kShowDesktop) && !(res->show & gm::kShowWeb) && (res->show & gm::kShowWatch) && (res->show & gm::kShowNew),
-              "Resolution row: desktop-only Cycle stepper in Video");
+              "Resolution row: desktop-only Cycle selector in Video");
+        size_t n_vrows = 0;
+        const gm::Row* vall = gm::rows(n_vrows);
+        size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;
+        for (size_t i = 0; i < n_vrows; ++i) {
+            if (vall[i].id == gm::kDisplayMode) dm_at = i;
+            if (vall[i].id == gm::kMonitor) mon_at = i;
+            if (vall[i].id == gm::kResolution) res_at = i;
+            if (vall[i].id == gm::kEffects) eff_at = i;
+            if (vall[i].id == gm::kWeatherVolume) wv_at = i;
+            if (vall[i].id == gm::kCantGoVolume) cg_at = i;
+        }
+        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1, "Monitor sits right after Display mode and before Resolution");
+        check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Weather volume sits right after Sound effects and before Ant can't-go volume");
+        const gm::Row* wv = gm::find_row(gm::kWeatherVolume);
+        check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Weather volume" &&
+                  wv->section == gm::Section::Sound && wv->kind == gm::Kind::Slider &&
+                  wv->min == 0 && wv->max == 100 && wv->def == 100 &&
+                  (wv->show & gm::kShowDesktop) && (wv->show & gm::kShowWeb) && (wv->show & gm::kShowWatch) &&
+                  (wv->show & gm::kShowLive) && (wv->show & gm::kShowNew),
+              "Weather volume row: 0..100 live slider in Sound, default 100, in both skins and watch mode");
         const gm::Row* cg = gm::find_row(gm::kCantGoVolume);
         check(cg != nullptr && std::string(cg->key) == "cant_go_volume" && cg->section == gm::Section::Sound && cg->kind == gm::Kind::Slider &&
                   cg->min == 0 && cg->max == 100 && cg->def == 50 &&
@@ -272,7 +298,7 @@ void test_table() {
             const std::string json = gm::describe_json(watching, web);
             Json reader(json);
             check(reader.valid(), std::string("the JSON is valid (watching ") + (watching ? "yes" : "no") + ", " + (web ? "web" : "desktop") + ")");
-            check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"cant_go_volume\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && !has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound, video and interface rows are there");
+            check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"weather_volume\"") && has(json, "\"key\":\"cant_go_volume\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && !has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound, video and interface rows are there");
             check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":1"
                                 : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":2"),
                   "Graphics quality JSON default is Medium (1) on web and High (2) on desktop");
@@ -284,13 +310,13 @@ void test_table() {
             check(has(json, "\"id\":\"controls\"") && has(json, "\"id\":\"sound\"") && has(json, "\"id\":\"video\"") && has(json, "\"id\":\"interface\""), "the Sound, Video, Interface and Controls sections are there");
             check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") == !watching && has(json, "\"key\":\"version\"") == !watching, "the Game section is in a match and not in a recording");
             check(has(json, "\"key\":\"picture\"") == web && has(json, "\"key\":\"lockmouse\"") == web && has(json, "\"key\":\"fullscreen\"") == web, "Fullscreen, picture shape and fullscreen mouse are browser-only rows");
-            check(has(json, "\"key\":\"display_mode\"") == !web && has(json, "\"key\":\"resolution\"") == !web, "Display mode and Resolution are desktop-only rows");
+            check(has(json, "\"key\":\"display_mode\"") == !web && has(json, "\"key\":\"monitor\"") == !web && has(json, "\"key\":\"resolution\"") == !web, "Display mode, Monitor and Resolution are desktop-only rows");
             check(has(json, "Forfeit and leave?") && has(json, "You will drop out.") && has(json, "This match ends. Your game is not saved.") && has(json, "Back to the matches") && has(json, "Watching a replay"), "the words of Leave game are in it");
         }
     }
     const std::string match = gm::describe_json(false, true);
     check(has(match, "\"key\":\"master\",\"sec\":\"sound\",\"kind\":\"slider\",\"label\":\"Master volume\""), "Master volume is the first row of the Sound section");
-    check(match.find("\"key\":\"master\"") < match.find("\"key\":\"music\"") && match.find("\"key\":\"music\"") < match.find("\"key\":\"effects\"") && match.find("\"key\":\"effects\"") < match.find("\"key\":\"cant_go_volume\"") && match.find("\"key\":\"cant_go_volume\"") < match.find("\"key\":\"mute\""), "the Sound section is in the order of the picture");
+    check(match.find("\"key\":\"master\"") < match.find("\"key\":\"music\"") && match.find("\"key\":\"music\"") < match.find("\"key\":\"effects\"") && match.find("\"key\":\"effects\"") < match.find("\"key\":\"weather_volume\"") && match.find("\"key\":\"weather_volume\"") < match.find("\"key\":\"cant_go_volume\"") && match.find("\"key\":\"cant_go_volume\"") < match.find("\"key\":\"mute\""), "the Sound section is in the order of the picture");
     check(has(match, "\"hint\":\"The original's \\\"Music Volume\\\"\""), "a quote in a text is escaped");
 }
 
@@ -616,6 +642,46 @@ void test_settings() {
         m.load(parsed);
         check(m.chat_filter == gm::ChatFilter::All, "invalid chat_filter falls back to All");
     }
+    {   // weather_volume & monitor persistence: defaults, round-trips, range validation, and invalid fallbacks
+        check(defaults.weather_volume == 100 && defaults.monitor == 0, "defaults: weather_volume 100, monitor 0");
+        check(std::string(gm::MenuSettings::key(gm::kWeatherVolume)) == "weather_volume" &&
+                  std::string(gm::MenuSettings::key(gm::kMonitor)) == "monitor",
+              "keys for weather_volume and monitor");
+        for (const int32_t wv : {0, 42, 100}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.weather_volume = wv;
+            out.write(each, gm::kWeatherVolume);
+            check(each.get_string("weather_volume", "", 8) == std::to_string(wv), "writes weather_volume=" + std::to_string(wv));
+            gm::MenuSettings in;
+            in.weather_volume = (wv == 0) ? 55 : 0;
+            in.load(each);
+            check(in.weather_volume == wv, "round-trips weather_volume=" + std::to_string(wv));
+        }
+        for (const int32_t mon : {0, 1, 15}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.monitor = mon;
+            out.write(each, gm::kMonitor);
+            check(each.get_string("monitor", "", 8) == std::to_string(mon), "writes monitor=" + std::to_string(mon));
+            gm::MenuSettings in;
+            in.monitor = (mon == 0) ? 3 : 0;
+            in.load(each);
+            check(in.monitor == mon, "round-trips monitor=" + std::to_string(mon));
+        }
+        ConfigStore bad_wm;
+        bad_wm.set_string("weather_volume", "105");
+        bad_wm.set_string("monitor", "16");
+        gm::MenuSettings m_bad;
+        m_bad.weather_volume = 12;
+        m_bad.monitor = 2;
+        m_bad.load(bad_wm);
+        check(m_bad.weather_volume == 100 && m_bad.monitor == 0, "out-of-range weather_volume=105 and monitor=16 fall back to defaults");
+        bad_wm.set_string("weather_volume", "-1");
+        bad_wm.set_string("monitor", "-2");
+        m_bad.load(bad_wm);
+        check(m_bad.weather_volume == 100 && m_bad.monitor == 0, "negative weather_volume and monitor fall back to defaults");
+    }
 }
 
 // ---- the application -------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -737,6 +803,30 @@ void test_values() {
                       starts.size() == 1 && starts[0].sound_id == sim::SoundID::CantGo && has(read_file(file), "cant_go_volume=35\n"),
                   "cant_go_volume release (save=true, >0) persists and plays preview SoundID::CantGo");
             app.audio_mixer().set_start_log(nullptr);
+        }
+        {   // Weather volume: 0..100 live drag + save persistence, independent from Sound Volume (SFX), reaches AudioMixer
+            check(app.game_menu_get(gm::kWeatherVolume) == 100 && app.audio_mixer().weather_volume() == 100,
+                  "AudioMixer starts with weather_volume 100");
+            check(app.game_menu_set(gm::kWeatherVolume, 25, false) && app.game_menu_get(gm::kWeatherVolume) == 25 &&
+                      app.audio_mixer().weather_volume() == 25 && !has(read_file(file), "weather_volume=25"),
+                  "weather_volume live drag (save=false) updates mixer immediately without writing settings.ini yet");
+            check(app.game_menu_set(gm::kWeatherVolume, 0, true) && app.game_menu_get(gm::kWeatherVolume) == 0 &&
+                      app.audio_mixer().weather_volume() == 0 && has(read_file(file), "weather_volume=0\n"),
+                  "weather_volume=0 reaches AudioMixer and persists");
+            check(app.game_menu_set(gm::kWeatherVolume, 62, true) && app.game_menu_get(gm::kWeatherVolume) == 62 &&
+                      app.audio_mixer().weather_volume() == 62 && has(read_file(file), "weather_volume=62\n"),
+                  "weather_volume=62 reaches AudioMixer and persists");
+        }
+        {   // Monitor selector: enumerates fallback primary display under dummy driver, disabled with single monitor, persists monitor=0
+            const std::vector<std::string> mon_choices = app.game_menu_choices(gm::kMonitor);
+            check(!mon_choices.empty() && mon_choices[0].find("1:") == 0u,
+                  "Monitor enumerates at least fallback primary display label under dummy driver");
+            if (mon_choices.size() <= 1u) {
+                check(!app.game_menu_enabled(gm::kMonitor), "Monitor selector is dimmed/disabled when only 1 display is connected");
+            }
+            check(app.game_menu_get(gm::kMonitor) == 0, "Monitor defaults to primary display index 0");
+            check(!app.game_menu_set(gm::kMonitor, -1) && !app.game_menu_set(gm::kMonitor, static_cast<int>(mon_choices.size())),
+                  "out-of-range monitor indices are refused");
         }
         {   // Display mode & Resolution: choices, Borderless dimming/lock, Windowed/Fullscreen switching and persistence
             const std::vector<std::string> res_choices = app.game_menu_choices(gm::kResolution);
@@ -862,6 +952,7 @@ void test_values() {
             check(app.game_menu_get(gm::kShowPing) == 1 && app.menu_settings().show_ping, "...and Show ping");
             check(app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
             check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "...and Shadows Off comes back into the renderer");
+            check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Weather volume comes back into AudioMixer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");
             check(app.game_menu_get(gm::kChatFilter) == 1 && app.hud().chat_filter() == gm::ChatFilter::TeamOnly, "...and Match chat filter comes back into HUD");
             check(app.game_menu_get(gm::kDisplayMode) == static_cast<int>(gm::DisplayMode::Windowed), "...and Display mode comes back");
@@ -882,17 +973,17 @@ void test_values() {
                   app.game_menu_get(gm::kResolution) == 1 && app.menu_settings().display_mode_explicit,
               "Display mode + Resolution reload cleanly from settings.ini when --window-size is not passed");
     }
-    {   // Volume 100 reload round-trip across kMaster, kMusic, kEffects, kCantGoVolume
+    {   // Volume 100 reload round-trip across kMaster, kMusic, kEffects, kWeatherVolume, kCantGoVolume
         const std::filesystem::path f100 = std::filesystem::temp_directory_path() / ("ants_vol100_" + std::to_string(static_cast<long long>(SDL_GetTicks())) + ".ini");
         {
             AppRig rig(Aspect::Wide16x9, 1.0f, false, f100.string(), true, true);
-            check(rig.ok && rig.app.game_menu_set(gm::kMaster, 100) && rig.app.game_menu_set(gm::kMusic, 100) && rig.app.game_menu_set(gm::kEffects, 100) && rig.app.game_menu_set(gm::kCantGoVolume, 100),
+            check(rig.ok && rig.app.game_menu_set(gm::kMaster, 100) && rig.app.game_menu_set(gm::kMusic, 100) && rig.app.game_menu_set(gm::kEffects, 100) && rig.app.game_menu_set(gm::kWeatherVolume, 100) && rig.app.game_menu_set(gm::kCantGoVolume, 100),
                   "volume sliders save 100");
         }
         {
             AppRig again(Aspect::Wide16x9, 1.0f, false, f100.string(), true, true);
-            check(again.ok && again.app.game_menu_get(gm::kMaster) == 100 && again.app.game_menu_get(gm::kMusic) == 100 && again.app.game_menu_get(gm::kEffects) == 100 && again.app.game_menu_get(gm::kCantGoVolume) == 100,
-                  "all four volume sliders reload as 100 without falling back or truncating to 99");
+            check(again.ok && again.app.game_menu_get(gm::kMaster) == 100 && again.app.game_menu_get(gm::kMusic) == 100 && again.app.game_menu_get(gm::kEffects) == 100 && again.app.game_menu_get(gm::kWeatherVolume) == 100 && again.app.game_menu_get(gm::kCantGoVolume) == 100,
+                  "all five volume sliders reload as 100 without falling back or truncating to 99");
         }
         std::error_code ig;
         std::filesystem::remove(f100, ig);

@@ -34,13 +34,15 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 23> kRows = {{
+constexpr std::array<Row, 25> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
+    {kWeatherVolume, "weather_volume", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Weather volume", "Rain, snow wind, and thunder ambience (0 mutes)", ""},
     {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowNew, "Ant can't-go volume", "Volume when a single unit says can't go multiple times in a row (0 mutes)", ""},
     {kMute, "mute", Section::Sound, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Mute everything", "One switch; your volumes stay as they are", "Off|On"},
     {kDisplayMode, "display_mode", Section::Video, Kind::Choice, 0, 2, static_cast<int>(DisplayMode::Borderless), kShowDesktop | kShowWatch | kShowNew, "Display mode", "Windowed, borderless, or fullscreen", "Windowed|Borderless|Fullscreen"},
+    {kMonitor, "monitor", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Monitor", "Display used for fullscreen and window placement", ""},
     {kResolution, "resolution", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Resolution", "Window / display size (Native in Borderless)", ""},
     {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
@@ -368,9 +370,11 @@ const char* chat_filter_word(ChatFilter filter) noexcept {
 const char* MenuSettings::key(int row_id) noexcept {
     switch (row_id) {
         case kMaster:          return "master";
+        case kWeatherVolume:   return "weather_volume";
         case kCantGoVolume:    return "cant_go_volume";
         case kMute:            return "mute";
         case kDisplayMode:     return "display_mode";
+        case kMonitor:         return "monitor";
         case kResolution:      return "resolution";
         case kAntHealth:       return "ant_health";
         case kHealthStyle:     return "ant_health_style";
@@ -388,6 +392,7 @@ const char* MenuSettings::key(int row_id) noexcept {
 
 void MenuSettings::load(const ConfigStore& store) {
     master = store.get_int(key(kMaster), 100, 0, kMasterMax + 1);                         // (0 .. 100: the original's reader takes [min, max), so max is one more)
+    weather_volume = store.get_int(key(kWeatherVolume), 100, 0, 101);                     // (0 .. 100: default 100)
     cant_go_volume = store.get_int(key(kCantGoVolume), 50, 0, 101);                       // (0 .. 100: default 50)
     mute = store.get_string(key(kMute), "off", 8) == "on";
     display_mode = DisplayMode::Borderless;
@@ -401,6 +406,7 @@ void MenuSettings::load(const ConfigStore& store) {
     } else if (store.has("fullscreen")) {
         display_mode = store.get_string("fullscreen", "on", 8) == "off" ? DisplayMode::Windowed : DisplayMode::Borderless;
     }
+    monitor = store.get_int(key(kMonitor), 0, 0, 16);                                     // (0 .. 15: default 0)
     resolution.clear();
     if (store.has(key(kResolution))) {
         int32_t rw = 0;
@@ -446,12 +452,14 @@ void MenuSettings::load(const ConfigStore& store) {
 void MenuSettings::write(ConfigStore& store, int row_id) const {
     switch (row_id) {
         case kMaster:          store.set_int(key(kMaster), master); break;
+        case kWeatherVolume:   store.set_int(key(kWeatherVolume), std::clamp<int32_t>(weather_volume, 0, 100)); break;
         case kCantGoVolume:    store.set_int(key(kCantGoVolume), std::clamp<int32_t>(cant_go_volume, 0, 100)); break;
         case kMute:            store.set_string(key(kMute), mute ? "on" : "off"); break;
         case kDisplayMode:
             store.set_string(key(kDisplayMode), display_mode_word(display_mode));
             store.set_string("fullscreen", display_mode == DisplayMode::Windowed ? "off" : "on");
             break;
+        case kMonitor:         store.set_int(key(kMonitor), std::clamp<int32_t>(monitor, 0, 15)); break;
         case kResolution:
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;

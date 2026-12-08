@@ -93,16 +93,32 @@ std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* gl
     return rows;
 }
 
-constexpr float kBlinkWindowSec = 0.18f;
-constexpr float kBlinkClipStartSec = 2.38f;
+constexpr float kBlinkWindowSec = 0.24f;
+constexpr float kBlinkClipOpenRow = 72.0f;  // Exact open-eyelid row (t = 2.400s) inside the 3.00s "Blink" clip
 
-// Deterministic staggered idle blink window (0.18 s every 3.80..4.40 s per ant_id).
+// Smooth, collapse-free blink closure weight in [0, 1] over normalized u in [0, 1]:
+// 50 ms smooth close, 130 ms crisp full-closed hold (unmistakable at 40-60 FPS), 60 ms smooth reopen.
+float eval_blink_envelope(float u) noexcept {
+    const float c = clamp01(u);
+    if (c < 0.21f) return smooth01(c / 0.21f);
+    if (c <= 0.75f) return 1.0f;
+    return 1.0f - smooth01((c - 0.75f) / 0.25f);
+}
+
+// Deterministic staggered blink schedule (0.24 s primary blink every 3.80..4.40 s per ant_id,
+// plus a natural occasional double-blink beat at +0.42 s on alternating cycles).
 bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexcept {
     const float period = 3.80f + static_cast<float>(ant_id % 7u) * 0.10f;
     const float offset = std::fmod(static_cast<float>(ant_id) * 1.37f, period);
-    const float cyc = std::fmod(std::max(0.0f, time_sec + offset), period);
+    const float shifted = std::max(0.0f, time_sec + offset);
+    const float cyc = std::fmod(shifted, period);
     if (cyc < kBlinkWindowSec) {
         blink_u_out = clamp01(cyc / kBlinkWindowSec);
+        return true;
+    }
+    const uint32_t cyc_idx = static_cast<uint32_t>(std::floor(shifted / period));
+    if (((cyc_idx + ant_id) & 1u) == 1u && cyc >= 0.42f && cyc < (0.42f + 0.22f)) {
+        blink_u_out = clamp01((cyc - 0.42f) / 0.22f);
         return true;
     }
     blink_u_out = 0.0f;
@@ -864,16 +880,23 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
         float clip_u = 0.0f;
+        float analytical_blink = 0.0f;
+        bool pose_row_set = false;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
             if (is_walk_clip) {
                 clip_u = walk_phase;
             } else if (is_blink_clip) {
-                // Every 3D ant GLB's 3.00s "Blink" clip closes eyelids strictly across t = 2.400..2.535 s;
-                // map the active 0.18s blink window directly onto [2.38 s, 2.56 s] so every blink closes cleanly.
-                const float local_t = (clip->duration >= 2.60f)
-                    ? (kBlinkClipStartSec + blink_u * kBlinkWindowSec)
-                    : (blink_u * clip->duration);
-                clip_u = clamp01(local_t / clip->duration);
+                // Anchor on exact open-eyelid row 72 (t = 2.400s) and drive analytical local +X eyelid
+                // hinge rotation in the vertex shader so 166-deg blinks never suffer 3x4 matrix-lerp collapse.
+                if (clip->duration >= 2.60f && clip->frame_count > 72u && model.eyelid_closed_angle() > 0.01f) {
+                    pose_row = static_cast<float>(clip->start_row) + kBlinkClipOpenRow;
+                    clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+                    analytical_blink = eval_blink_envelope(blink_u);
+                    pose_row_set = true;
+                } else {
+                    const float local_t = blink_u * clip->duration;
+                    clip_u = clamp01(local_t / clip->duration);
+                }
             } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
@@ -908,8 +931,26 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 clip_u = std::clamp(approx_sec / std::max(0.05f, sim_dur), 0.0f, 1.0f);
             }
-            pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
-            clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+            if (!pose_row_set) {
+                pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
+                clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
+            }
+        }
+
+        // Also blink naturally while walking, carrying, or keeping lookout (never during hit/fire squints or death).
+        if (analytical_blink <= 0.0f && model.eyelid_closed_angle() > 0.01f && !is_blink_clip &&
+            !is_land_death && !is_burn_overlay && !is_drowning) {
+            const bool calm_state =
+                (ant.state == ants::sim::UnitState::Idle ||
+                 ant.state == ants::sim::UnitState::GuardIdle ||
+                 ant.state == ants::sim::UnitState::Walking ||
+                 ant.state == ants::sim::UnitState::Swimming);
+            if (calm_state) {
+                float ov_u = 0.0f;
+                if (eval_idle_blink(ant.id, time_sec, ov_u)) {
+                    analytical_blink = eval_blink_envelope(ov_u);
+                }
+            }
         }
 
         using S = ants::sim::UnitState;
@@ -1154,6 +1195,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const float y_base = -model.bbox_min()[1] * ant_scale +
                              ((in_water_pose || submerged) ? water_y_offset : hill_y);
 
+        const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         InstanceData3D inst{};
         inst.x = render_wx;
         inst.y = y_base;
@@ -1166,12 +1208,12 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.team_id = static_cast<float>(ant.player_id & 3u);
         inst.allow_underwater = (in_water_pose || submerged) ? 1.0f : 0.0f;
         inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
-        inst.phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
+        inst.phase = analytical_blink;  // [0..1] analytical local +X eyelid blink closure in vertex shader
         buckets_[cls_idx].push_back(inst);
 
         if (water_wake && ripples_out.size() < 32u) {
             const float strength = (ant.state == S::Drowning) ? 1.05f : (0.88f + 0.22f * idle_peek);
-            ripples_out.push_back(WaterRipple{water_cx, water_cz, inst.phase, strength});
+            ripples_out.push_back(WaterRipple{water_cx, water_cz, wake_phase, strength});
         }
 
         // Hide lunchbox smoothly before the ant pitches head-first into the dark crater throat

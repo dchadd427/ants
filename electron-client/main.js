@@ -1208,20 +1208,45 @@ async function launchGame(options) {
       ? opts.autoMinimize
       : settings.autoMinimizeOnLaunch !== false;
 
+  const launchKind = isReplayLaunch ? 'replay' : isOnlineLaunch ? 'online' : 'local';
+  const launchRoom = isOnlineLaunch && typeof opts.room === 'string' ? opts.room.trim() : '';
+
   let child;
   let stderrChunks = '';
+  let stderrLineBuf = '';
+  let exitAction = '';
+  const parseExitActionLine = (rawLine) => {
+    const line = String(rawLine || '').trim();
+    const match = /^\[ANTS_EXIT_ACTION\]\s+(back_to_lobby|back_to_hub)\s*$/i.exec(line);
+    if (match) {
+      exitAction = match[1].toLowerCase();
+      return true;
+    }
+    return false;
+  };
   try {
     const launchCwd = IS_PACKAGED ? app.getPath('userData') : REPO_ROOT;
     child = spawn(binaryPath, args, {
       cwd: launchCwd,
+      env: {
+        ...process.env,
+        ANTS_EXTERNAL_LOBBY: isReplayLaunch ? '0' : '1',
+      },
       detached: false,
       stdio: ['ignore', 'ignore', 'pipe'],
       windowsHide: false,
     });
     if (child.stderr) {
       child.stderr.on('data', (chunk) => {
+        const text = String(chunk);
+        stderrLineBuf += text;
+        const parts = stderrLineBuf.split(/\r?\n/);
+        stderrLineBuf = parts.pop() || '';
+        for (const part of parts) {
+          parseExitActionLine(part);
+        }
         if (stderrChunks.length < 4096) {
-          stderrChunks += String(chunk);
+          stderrChunks += text;
         }
       });
     }
@@ -1275,7 +1300,7 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
-    restoreMainWindow();
+    restoreMainWindow('game-error');
     sendGameStatus({
       state: 'error',
       error: err && err.message ? err.message : String(err),
@@ -1285,14 +1310,23 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
-    restoreMainWindow();
+    if (stderrLineBuf) {
+      parseExitActionLine(stderrLineBuf);
+      stderrLineBuf = '';
+    }
+    restoreMainWindow('game-exit');
     const exitCode = code === null ? 0 : code;
     let errorDetail = '';
     if (exitCode !== 0 && stderrChunks.trim()) {
       const lines = stderrChunks
         .split(/\r?\n/)
         .map((line) => line.trim())
-        .filter((line) => line && !/^Failed to initialize Ants Application$/i.test(line));
+        .filter(
+          (line) =>
+            line &&
+            !/^Failed to initialize Ants Application$/i.test(line) &&
+            !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line),
+        );
       errorDetail = lines.length > 0 ? lines[0] : stderrChunks.trim().slice(0, 240);
     }
     sendGameStatus({
@@ -1300,6 +1334,9 @@ async function launchGame(options) {
       code: exitCode,
       signal: signal || null,
       error: errorDetail,
+      exitAction,
+      launchKind,
+      room: launchRoom,
     });
   });
 

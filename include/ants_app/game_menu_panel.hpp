@@ -46,12 +46,12 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
 class GameMenuPanel {
 public:
     /// What the panel draws and tests: one place of the panel's picture that does something
-    enum class Part : uint8_t { Tab, Word, Slider, Button, StepPrev, StepNext, Resume, Leave, Stay, Go, Close };
+    enum class Part : uint8_t { Tab, Word, Slider, Button, Dropdown, DropdownItem, Resume, Leave, Stay, Go, Close };
     struct Item {
         Part part{Part::Tab};
         LayoutRect rect;                  // canvas pixels (the track for a slider)
         int row{-1};                      // the row's id (game_menu::RowId) or the section's number for a tab
-        int word{0};                      // a Word's index in the row's words
+        int word{0};                      // a Word's index in the row's words, or a DropdownItem's choice index
     };
 
     explicit GameMenuPanel(GameMenuHost& host) : host_(host) {}
@@ -86,6 +86,10 @@ public:
     int tab() const noexcept { return tab_; }
     int scroll() const noexcept { return scroll_; }
     bool asking() const noexcept { return asking_; }
+    int open_dropdown_row() const noexcept { return dropdown_row_; }
+    int dropdown_scroll() const noexcept { return dropdown_scroll_; }
+    int dropdown_highlight() const noexcept { return dropdown_highlight_; }
+    LayoutRect dropdown_list_rect() const noexcept { return dropdown_list_rect_; }
     std::vector<Item> items();                                          // the places that do something, as the last layout put them
     const GameMenuScale& scale() const noexcept { return scale_; }
     LayoutRect panel_rect() const noexcept { return scale_.rect(0, 0, kMenuPanelW, kMenuPanelH); }
@@ -93,6 +97,8 @@ public:
 private:
     void build_sections();
     void select_tab(int index);
+    void close_dropdown() noexcept;
+    void clamp_dropdown_scroll() noexcept;
     /// Walks the panel once: collects the places that do something (`items`) and, when there is a renderer, draws them. One walk for both, so that what is drawn is what is clicked
     void paint(IRenderer* renderer, std::vector<Item>* items);
     void paint_3d(IRenderer* renderer, std::vector<Item>* items);
@@ -113,6 +119,13 @@ private:
     int scroll_{0};                        // units
     bool asking_{false};                   // the question of Leave game is up
     int ask_kind_{0};
+    int dropdown_row_{-1};                 // open Kind::Cycle row id (-1 when closed)
+    int dropdown_scroll_{0};               // scroll offset inside open dropdown list, in units
+    int dropdown_highlight_{-1};           // keyboard/hover highlighted choice index inside open dropdown
+    int dropdown_content_h_{0};            // total options height of open dropdown, in units
+    int dropdown_view_h_{0};               // visible height of open dropdown list, in units
+    bool dropdown_snap_visible_{false};    // scroll open dropdown so dropdown_highlight_ is visible on next walk
+    LayoutRect dropdown_list_rect_{};      // canvas-pixel bounds of the open floating dropdown popup
     int32_t picture_w_{960};
     int32_t picture_h_{540};
     double output_{1.0};

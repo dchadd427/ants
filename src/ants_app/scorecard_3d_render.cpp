@@ -829,16 +829,19 @@ void render_scorecard_3d(IRenderer& renderer,
         }
     }
 
-    // Action buttons (top-right): All stats <-> Back to results, Back to Ants & Uncles, Back to the room / Leave Game
+    // Action buttons (top-right): All stats <-> Back to results, Back to Ants & Uncles / Main Menu, Back to Lobby / Leave Game
     if (layout.link_btn.w > 0) {
         const std::string lbl = stats_page ? "< Back to results" : "All stats >";
         draw_action_button(renderer, layout.link_btn, lbl, modal.link_look(), false, true);
     }
     if (layout.hub_btn.w > 0) {
-        draw_action_button(renderer, layout.hub_btn, "Back to Ants & Uncles", modal.hub_look(), false, false);
+        const std::string hub_lbl = modal.hub_label().empty() ? std::string("Back to Ants & Uncles") : modal.hub_label();
+        draw_action_button(renderer, layout.hub_btn, hub_lbl, modal.hub_look(), false, false);
     }
     if (layout.leave_btn.w > 0) {
-        const std::string lbl = modal.room_choice() ? "Back to the room" : "Leave Game";
+        const std::string lbl = modal.room_choice()
+            ? (modal.room_label().empty() ? std::string("Back to the room") : modal.room_label())
+            : std::string("Leave Game");
         draw_action_button(renderer, layout.leave_btn, lbl, modal.leave_look(), true, false);
     }
 

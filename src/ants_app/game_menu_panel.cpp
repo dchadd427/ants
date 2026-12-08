@@ -19,15 +19,16 @@ constexpr int32_t kInX = 44, kInY = 38, kInR = kMenuPanelW - 44, kInB = kMenuPan
 constexpr int32_t kTabW = 118, kTabH = 26, kTabPitch = 34, kTabTop = kInY + 52;
 constexpr int32_t kWellX = kInX + 140, kWellY = kInY + 52, kWellW = kInR - kWellX, kWellH = 306;
 constexpr int32_t kRowH = 46, kRowPad = 14, kHintLine = 12;
-constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 180, kButtonH = 26;
+constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 196, kButtonH = 26;
 constexpr int32_t kFootY = kInB - 26;
+constexpr int32_t kDropRowH = 26, kDropPadY = 4, kDropMaxVisible = 7;
 
 // Frosted dark-glass 3D UI layout constants (720 x 484 logical units, matching StartMenu3D / MapSelect3D / Hud3D / Scorecard3D)
 constexpr int32_t kHeadH3D = 50;
 constexpr int32_t kSideX3D = 18, kSideY3D = 64, kSideW3D = 148, kTabH3D = 34, kTabPitch3D = 40;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522, kWellH3D = 352;
 constexpr int32_t kFootTop3D = 428, kFootBtnH3D = 30, kFootBtnY3D = 441;
-constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 178, kBtnH3D = 26;
+constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 196, kBtnH3D = 26;
 
 constexpr ColorRGBA kVeil3D{6, 10, 14, 156};
 constexpr ColorRGBA kGlassCard3D{14, 19, 24, 224};
@@ -177,6 +178,217 @@ std::vector<std::string> wrap_hint(const Tools& t, const std::string& hint, int3
     return lines;
 }
 
+/// Clips a label cleanly to `max_units` logical units with "..." ellipsis (UTF-8 safe).
+std::string fit_unit_text(const Tools& t, std::string text, int32_t max_units, double em) {
+    if (text.empty() || max_units <= 8) return {};
+    const double max_px = static_cast<double>(max_units) * t.s.f;
+    if (static_cast<double>(t.width(text, em)) <= max_px) return text;
+    while (!text.empty() && static_cast<double>(t.width(text + "...", em)) > max_px) {
+        while (!text.empty()) {
+            const unsigned char ch = static_cast<unsigned char>(text.back());
+            text.pop_back();
+            if ((ch & 0xC0u) != 0x80u) break;
+        }
+    }
+    while (!text.empty() && text.back() == ' ') text.pop_back();
+    return text.empty() ? std::string("...") : (text + "...");
+}
+
+/// Crisp symmetrical 8x4 logical-unit chevron (down when `!up`, up when `up`), centered around `(cx, cy)`.
+void draw_chevron(const Tools& t, int32_t cx, int32_t cy, bool up, ColorRGBA col) {
+    const int32_t x0 = cx - 4;
+    const int32_t y0 = cy - 2;
+    for (int32_t k = 0; k < 4; ++k) {
+        const int32_t dy = up ? (3 - k) : k;
+        t.fill(x0 + k, y0 + dy, 2, 1, col);
+        t.fill(x0 + 6 - k, y0 + dy, 2, 1, col);
+    }
+}
+
+/// Crisp geometric checkmark centered around `(cx, cy)` for the active dropdown option.
+void draw_checkmark(const Tools& t, int32_t cx, int32_t cy, ColorRGBA col) {
+    t.fill(cx - 3, cy, 2, 1, col);
+    t.fill(cx - 2, cy + 1, 2, 1, col);
+    t.fill(cx - 1, cy + 2, 2, 1, col);
+    t.fill(cx, cy + 1, 2, 1, col);
+    t.fill(cx + 1, cy, 2, 1, col);
+    t.fill(cx + 2, cy - 1, 2, 1, col);
+    t.fill(cx + 3, cy - 2, 2, 1, col);
+}
+
+LayoutRect clip_layout_rect(const LayoutRect& a, const LayoutRect& b) noexcept {
+    const int32_t x0 = std::max(a.x, b.x);
+    const int32_t y0 = std::max(a.y, b.y);
+    const int32_t x1 = std::min(a.right(), b.right());
+    const int32_t y1 = std::min(a.bottom(), b.bottom());
+    if (x1 <= x0 || y1 <= y0) return LayoutRect{};
+    return LayoutRect{x0, y0, x1 - x0, y1 - y0};
+}
+
+struct OpenDropdownInfo {
+    bool valid{false};
+    int row{-1};
+    int active_idx{0};
+    int32_t ux{0};
+    int32_t uy{0};
+    int32_t uw{0};
+    int32_t uh{0};
+    std::vector<std::string> opts;
+};
+
+struct DropdownOverlayState {
+    int& scroll;
+    int& highlight;
+    int& content_h;
+    int& view_h;
+    bool& snap_visible;
+    LayoutRect& list_rect;
+    int32_t pointer_x;
+    int32_t pointer_y;
+    bool pressing;
+    GameMenuPanel::Item pressed;
+};
+
+void draw_and_collect_dropdown(const Tools& t,
+                               const OpenDropdownInfo& info,
+                               bool style_3d,
+                               bool question,
+                               DropdownOverlayState& st,
+                               std::vector<GameMenuPanel::Item>* items) {
+    const GameMenuScale& s = t.s;
+    const int n = static_cast<int>(info.opts.size());
+    const int32_t total_h = n * kDropRowH;
+    const int32_t ideal_rows = std::min<int32_t>(n, kDropMaxVisible);
+    const int32_t ideal_h = ideal_rows * kDropRowH + kDropPadY * 2;
+    const int32_t top_limit = style_3d ? (kHeadH3D + 6) : (kInY + 6);
+    const int32_t bot_limit = kMenuPanelH - 8;
+    const int32_t avail_below = bot_limit - (info.uy + info.uh + 2);
+    const int32_t avail_above = (info.uy - 2) - top_limit;
+    const int32_t min_list_h = kDropRowH + kDropPadY * 2;
+
+    int32_t list_h = ideal_h;
+    int32_t list_y = info.uy + info.uh + 2;
+    if (avail_below >= std::min(ideal_h, 3 * kDropRowH + kDropPadY * 2) || avail_below >= avail_above) {
+        list_h = std::min(ideal_h, std::max(min_list_h, avail_below));
+        list_y = info.uy + info.uh + 2;
+    } else {
+        list_h = std::min(ideal_h, std::max(min_list_h, avail_above));
+        list_y = info.uy - 2 - list_h;
+    }
+    if (list_y < top_limit) {
+        list_y = top_limit;
+        list_h = std::min(list_h, std::max(min_list_h, bot_limit - list_y));
+    }
+    if (list_y + list_h > bot_limit) {
+        list_y = std::max(top_limit, bot_limit - list_h);
+        list_h = std::min(list_h, std::max(min_list_h, bot_limit - list_y));
+    }
+
+    const int32_t list_w = std::min<int32_t>(kMenuPanelW - 16, std::max<int32_t>(info.uw, 212));
+    const int32_t list_x = std::clamp(info.ux + info.uw - list_w, 8, kMenuPanelW - 8 - list_w);
+
+    const int32_t view_h = std::max<int32_t>(kDropRowH, list_h - kDropPadY * 2);
+    st.content_h = total_h;
+    st.view_h = view_h;
+    if (st.highlight < 0 || st.highlight >= n) {
+        st.highlight = std::clamp(info.active_idx, 0, std::max(0, n - 1));
+    }
+    if (st.snap_visible && st.highlight >= 0) {
+        const int32_t item_top = st.highlight * kDropRowH;
+        const int32_t item_bot = item_top + kDropRowH;
+        if (item_top < st.scroll) st.scroll = item_top;
+        else if (item_bot > st.scroll + view_h) st.scroll = item_bot - view_h;
+        st.snap_visible = false;
+    }
+    const int max_scroll = std::max(0, total_h - view_h);
+    st.scroll = std::clamp(st.scroll, 0, max_scroll);
+
+    st.list_rect = s.rect(list_x, list_y, list_w, list_h);
+    const bool has_scroll = total_h > view_h;
+    const int32_t item_w = list_w - (has_scroll ? 12 : 6);
+    const LayoutRect list_pane = s.rect(list_x + 1, list_y + kDropPadY, list_w - 2, view_h);
+
+    if (t.draw != nullptr) {
+        if (style_3d) {
+            t.fill(list_x - 3, list_y - 2, list_w + 6, list_h + 6, ColorRGBA{2, 5, 8, 205});
+            t.fill(list_x, list_y, list_w, list_h, ColorRGBA{11, 17, 24, 248});
+            t.outline(list_x, list_y, list_w, list_h, ColorRGBA{240, 188, 86, 200});
+            t.fill(list_x + 1, list_y + 1, list_w - 2, 1, kGlassGlint3D);
+        } else {
+            t.fill(list_x - 2, list_y - 2, list_w + 4, list_h + 4, ColorRGBA{0, 0, 0, 190});
+            t.fill(list_x, list_y, list_w, list_h, kGround);
+            t.outline(list_x, list_y, list_w, list_h, kGold);
+        }
+        t.draw->set_clip_rect(list_pane.x, list_pane.y, list_pane.w, list_pane.h);
+    }
+
+    for (int i = 0; i < n; ++i) {
+        const int32_t iy = list_y + kDropPadY + i * kDropRowH - st.scroll;
+        const LayoutRect raw_ir = s.rect(list_x + 3, iy + 1, item_w, kDropRowH - 2);
+        const LayoutRect hit_ir = clip_layout_rect(raw_ir, list_pane);
+        if (hit_ir.w <= 0 || hit_ir.h <= 0) continue;
+        if (items != nullptr) {
+            items->push_back(GameMenuPanel::Item{GameMenuPanel::Part::DropdownItem, hit_ir, info.row, i});
+        }
+        if (t.draw == nullptr) continue;
+
+        const bool active = (i == info.active_idx);
+        const bool hov = !question && hit_ir.contains(st.pointer_x, st.pointer_y);
+        const bool focus = !question && (i == st.highlight);
+        const bool hi = hov || focus;
+        const bool prs = st.pressing && st.pressed.part == GameMenuPanel::Part::DropdownItem &&
+                         st.pressed.row == info.row && st.pressed.word == i;
+
+        if (style_3d) {
+            if (prs) {
+                t.fill(list_x + 3, iy + 1, item_w, kDropRowH - 2, kBtnPress3D);
+                t.outline(list_x + 3, iy + 1, item_w, kDropRowH - 2, kGold3D);
+            } else if (active) {
+                t.fill(list_x + 3, iy + 1, item_w, kDropRowH - 2, hi ? ColorRGBA{28, 88, 58, 244} : kEmeraldActiveBg3D);
+                t.outline(list_x + 3, iy + 1, item_w, kDropRowH - 2, ColorRGBA{240, 188, 86, 185});
+                t.fill(list_x + 4, iy + 2, 3, kDropRowH - 4, kGold3D);
+            } else if (hi) {
+                t.fill(list_x + 3, iy + 1, item_w, kDropRowH - 2, ColorRGBA{32, 46, 62, 242});
+                t.outline(list_x + 3, iy + 1, item_w, kDropRowH - 2, ColorRGBA{240, 188, 86, 125});
+            }
+            const int32_t text_x = list_x + (active ? 13 : 11);
+            const int32_t text_max_w = item_w - (active ? 28 : 14);
+            const std::string lbl = fit_unit_text(t, info.opts[static_cast<size_t>(i)], text_max_w, 12.0);
+            const ColorRGBA fg = prs ? kGold3D : (active ? kGold3D : (hi ? ColorRGBA{255, 255, 255, 255} : kTextPrimary3D));
+            t.text(lbl, text_x, iy + 17, fg, 12.0, 0);
+            if (active) {
+                draw_checkmark(t, list_x + 3 + item_w - 11, iy + kDropRowH / 2, kGold3D);
+            }
+        } else {
+            if (prs || active) {
+                t.fill(list_x + 3, iy + 1, item_w, kDropRowH - 2, ColorRGBA{23, 56, 47, 255});
+                t.outline(list_x + 3, iy + 1, item_w, kDropRowH - 2, kGold);
+            } else if (hi) {
+                t.fill(list_x + 3, iy + 1, item_w, kDropRowH - 2, ColorRGBA{46, 98, 86, 255});
+            }
+            const int32_t text_max_w = item_w - (active ? 24 : 12);
+            const std::string lbl = fit_unit_text(t, info.opts[static_cast<size_t>(i)], text_max_w, 12.0);
+            t.text(lbl, list_x + 10, iy + 17, active ? kGold : kCream, 12.0, 0);
+            if (active) {
+                draw_checkmark(t, list_x + 3 + item_w - 10, iy + kDropRowH / 2, kGold);
+            }
+        }
+    }
+
+    if (t.draw != nullptr) {
+        t.draw->clear_clip_rect();
+        if (has_scroll) {
+            const int32_t track_x = list_x + list_w - 6;
+            const int32_t track_y = list_y + kDropPadY;
+            const int32_t track_h = view_h;
+            t.fill(track_x, track_y, 3, track_h, style_3d ? ColorRGBA{160, 178, 198, 32} : kRule);
+            const int32_t thumb_h = std::max<int32_t>(18, (track_h * view_h) / std::max<int32_t>(1, total_h));
+            const int32_t thumb_y = track_y + ((track_h - thumb_h) * st.scroll) / std::max<int32_t>(1, max_scroll);
+            t.fill(track_x, thumb_y, 3, thumb_h, style_3d ? ColorRGBA{240, 188, 86, 190} : kGold);
+        }
+    }
+}
+
 }  // namespace
 
 // ---- the scale ------------------------------------------------------------------------------------------------------------------------------------------------
@@ -215,6 +427,7 @@ void GameMenuPanel::open(bool watching) {
     tab_ = 0;
     scroll_ = 0;
     asking_ = false;
+    close_dropdown();
     pressing_ = false;
     dragging_ = false;
     outside_press_ = false;
@@ -223,6 +436,7 @@ void GameMenuPanel::open(bool watching) {
 void GameMenuPanel::close() {
     if (!open_) return;
     open_ = false;
+    close_dropdown();
     pressing_ = false;
     dragging_ = false;
     asking_ = false;
@@ -240,6 +454,22 @@ void GameMenuPanel::select_tab(int index) {
     if (index < 0 || static_cast<size_t>(index) >= sections_.size()) return;
     tab_ = index;
     scroll_ = 0;
+    close_dropdown();
+}
+
+void GameMenuPanel::close_dropdown() noexcept {
+    dropdown_row_ = -1;
+    dropdown_scroll_ = 0;
+    dropdown_highlight_ = -1;
+    dropdown_content_h_ = 0;
+    dropdown_view_h_ = 0;
+    dropdown_snap_visible_ = false;
+    dropdown_list_rect_ = LayoutRect{};
+}
+
+void GameMenuPanel::clamp_dropdown_scroll() noexcept {
+    const int max_scroll = std::max(0, dropdown_content_h_ - dropdown_view_h_);
+    dropdown_scroll_ = std::clamp(dropdown_scroll_, 0, max_scroll);
 }
 
 void GameMenuPanel::clamp_scroll() {
@@ -275,11 +505,14 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
         t.text("Esc closes", kInR, kInY + 26, ColorRGBA{31, 23, 51, 255}, 11.0, 2);
     }
     // the sections, one steel button each
+    const bool question = asking_;
+    const bool drop_open = dropdown_row_ >= 0 && !question;
+    const bool hover_blocked = question || drop_open;
     for (size_t i = 0; i < sections_.size(); ++i) {
         const int32_t uy = kTabTop + static_cast<int32_t>(i) * kTabPitch;
         const LayoutRect r = s.rect(kInX, uy, kTabW, kTabH);
         add(Part::Tab, r, static_cast<int>(i), 0);
-        const int state = static_cast<int>(i) == tab_ ? 2 : (over(r) && !asking_ ? 1 : 0);
+        const int state = static_cast<int>(i) == tab_ ? 2 : (over(r) && !hover_blocked ? 1 : 0);
         t.strip(kInX, uy, kTabW, sections_[i].label, state);
     }
     // the section: its rows (or the list of the controls) in a well, scrolled
@@ -291,6 +524,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     const auto visible = [&](const LayoutRect& r) { return r.y < pane.bottom() && r.bottom() > pane.y; };
     const game_menu::Section section = sections_.empty() ? game_menu::Section::Sound : sections_[static_cast<size_t>(tab_)].section;
     int32_t content = 0;
+    OpenDropdownInfo open_drop{};
     if (section == game_menu::Section::Controls) {
         const auto group = [&](const char* title, game_menu::ControlGroup g, bool keys) {
             t.text(title, left, y + 14, kGold, 11.0);
@@ -410,7 +644,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                         add(Part::Word, on_rect, id, 1);
                     }
                     if (renderer != nullptr && shown) {
-                        const int hover = asking_ ? 0 : over(off_rect) ? 1 : over(on_rect) ? 2 : 0;
+                        const int hover = hover_blocked ? 0 : over(off_rect) ? 1 : over(on_rect) ? 2 : 0;
                         const int down = is_pressed(Part::Word, id, 0) ? 1 : is_pressed(Part::Word, id, 1) ? 2 : 0;
                         t.onoff(sx, cy, on, hover, down);
                     }
@@ -423,7 +657,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                         x -= word_w[i];
                         const LayoutRect r = s.rect(x, cy, word_w[i], kButtonH);
                         if (shown) add(Part::Word, r, id, static_cast<int>(i));
-                        if (renderer != nullptr && shown) t.strip(x, cy, word_w[i], words[i], static_cast<int>(i) == now ? 2 : (over(r) && !asking_ ? 1 : 0), 13.0);
+                        if (renderer != nullptr && shown) t.strip(x, cy, word_w[i], words[i], static_cast<int>(i) == now ? 2 : (over(r) && !hover_blocked ? 1 : 0), 13.0);
                         x -= 6;
                     }
                     break;
@@ -431,20 +665,30 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                 case game_menu::Kind::Cycle: {
                     const std::vector<std::string> opts = host_.choices(id);
                     const bool on = host_.enabled(id);
+                    const bool interactive = on && opts.size() > 1;
                     const int idx = opts.empty() ? 0 : std::clamp(host_.get(id), 0, static_cast<int>(opts.size()) - 1);
                     const std::string cur = opts.empty() ? "Auto" : opts[static_cast<size_t>(idx)];
                     const int32_t cx = right - kCycleW;
-                    const LayoutRect prev_r = s.rect(cx, cy, 28, kButtonH), next_r = s.rect(cx + kCycleW - 28, cy, 28, kButtonH);
-                    if (shown && on && opts.size() > 1) {
-                        add(Part::StepPrev, prev_r, id, 0);
-                        add(Part::StepNext, next_r, id, 1);
+                    const LayoutRect trig_r = clip_layout_rect(s.rect(cx, cy, kCycleW, kButtonH), pane);
+                    const bool is_open = (dropdown_row_ == id) && interactive && shown && !asking_;
+                    if (shown && interactive && trig_r.w > 0 && trig_r.h > 0) {
+                        add(Part::Dropdown, trig_r, id, 0);
+                    }
+                    if (is_open) {
+                        open_drop = OpenDropdownInfo{true, id, idx, cx, cy, kCycleW, kButtonH, opts};
                     }
                     if (renderer != nullptr && shown) {
-                        t.fill(cx + 28, cy, kCycleW - 56, kButtonH, ColorRGBA{12, 20, 24, 255});
-                        t.outline(cx + 28, cy, kCycleW - 56, kButtonH, on ? kFrame : kRule);
-                        t.strip(cx, cy, 28, "<", on ? (is_pressed(Part::StepPrev, id, 0) ? 2 : (over(prev_r) && !asking_ ? 1 : 0)) : 2, 13.0);
-                        t.strip(cx + kCycleW - 28, cy, 28, ">", on ? (is_pressed(Part::StepNext, id, 1) ? 2 : (over(next_r) && !asking_ ? 1 : 0)) : 2, 13.0);
-                        t.text(cur, cx + kCycleW / 2, cy + 17, on ? kCream : kDim, 12.0, 1);
+                        const bool hov = interactive && !asking_ && (!drop_open || is_open) && over(trig_r);
+                        const bool prs = interactive && is_pressed(Part::Dropdown, id, 0);
+                        const ColorRGBA bg = !interactive ? ColorRGBA{12, 20, 24, 255}
+                                           : (prs || is_open ? ColorRGBA{23, 56, 47, 255}
+                                           : (hov ? ColorRGBA{58, 130, 112, 255} : kSteel));
+                        const ColorRGBA bd = is_open || prs ? kGold : (interactive ? ColorRGBA{8, 20, 16, 255} : kRule);
+                        t.fill(cx, cy, kCycleW, kButtonH, bg);
+                        t.outline(cx, cy, kCycleW, kButtonH, bd);
+                        const std::string lbl = fit_unit_text(t, cur, kCycleW - 34, 12.0);
+                        t.text(lbl, cx + 10, cy + 17, interactive ? (is_open ? kGold : kCream) : kDim, 12.0, 0);
+                        draw_chevron(t, cx + kCycleW - 14, cy + kButtonH / 2, is_open, interactive ? (is_open ? kGold : kCream) : kDim);
                     }
                     break;
                 }
@@ -455,7 +699,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     const int32_t w = std::max<int32_t>(110, static_cast<int32_t>(t.face_width(word, 13.0) / s.f) + 28);
                     const LayoutRect r = s.rect(right - w, cy, w, kButtonH);
                     if (shown) add(Part::Button, r, id, 0);
-                    if (renderer != nullptr && shown) t.strip(right - w, cy, w, word, is_pressed(Part::Button, id, 0) ? 2 : (over(r) && !asking_ ? 1 : 0), 13.0);
+                    if (renderer != nullptr && shown) t.strip(right - w, cy, w, word, is_pressed(Part::Button, id, 0) ? 2 : (over(r) && !hover_blocked ? 1 : 0), 13.0);
                     break;
                 }
                 case game_menu::Kind::Info:
@@ -469,14 +713,22 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     if (renderer != nullptr) renderer->clear_clip_rect();
     content_h_ = content;
     // the foot: the note and the two buttons
-    const bool question = asking_;
     const LayoutRect resume = s.rect(kInR - 118 - 8 - 128, kFootY, 118, kButtonH), leave = s.rect(kInR - 128, kFootY, 128, kButtonH);
     add(Part::Resume, resume, 0, 0);
     add(Part::Leave, leave, 0, 0);
     if (renderer != nullptr) {
         t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.", kInX, kInB - 8, ColorRGBA{31, 23, 51, 255}, 12.0);
-        t.strip(kInR - 118 - 8 - 128, kFootY, 118, "Resume", is_pressed(Part::Resume, 0, 0) ? 2 : (over(resume) && !question ? 1 : 0), 15.0);
-        t.strip(kInR - 128, kFootY, 128, "Leave game", is_pressed(Part::Leave, 0, 0) ? 2 : (over(leave) && !question ? 1 : 0), 15.0);
+        t.strip(kInR - 118 - 8 - 128, kFootY, 118, "Resume", is_pressed(Part::Resume, 0, 0) ? 2 : (over(resume) && !hover_blocked ? 1 : 0), 15.0);
+        t.strip(kInR - 128, kFootY, 128, "Leave game", is_pressed(Part::Leave, 0, 0) ? 2 : (over(leave) && !hover_blocked ? 1 : 0), 15.0);
+    }
+    if (dropdown_row_ >= 0 && !question) {
+        if (!open_drop.valid) {
+            close_dropdown();
+        } else {
+            DropdownOverlayState ds{dropdown_scroll_, dropdown_highlight_, dropdown_content_h_, dropdown_view_h_,
+                                    dropdown_snap_visible_, dropdown_list_rect_, pointer_x_, pointer_y_, pressing_, pressed_};
+            draw_and_collect_dropdown(t, open_drop, false, question, ds, items);
+        }
     }
     // the question of Leave game, in a card of its own
     if (question) {
@@ -562,6 +814,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     };
 
     const bool question = asking_;
+    const bool drop_open = dropdown_row_ >= 0 && !question;
+    const bool hover_blocked = question || drop_open;
 
     // 1. Backdrop veil & frosted dark-glass modal card
     if (renderer != nullptr) {
@@ -598,7 +852,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     const LayoutRect close_r = s.rect(kMenuPanelW - 44, 13, 26, 26);
     add(Part::Close, close_r, 0, 0);
     if (renderer != nullptr) {
-        const bool hov = over(close_r) && !question;
+        const bool hov = over(close_r) && !hover_blocked;
         const bool prs = is_pressed(Part::Close, 0, 0);
         draw_glass_btn(kMenuPanelW - 44, 13, 26, 26, "X", false, hov, prs, false, hov || prs, 12.0);
     }
@@ -610,7 +864,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         add(Part::Tab, r, static_cast<int>(i), 0);
         if (renderer != nullptr) {
             const bool active = static_cast<int>(i) == tab_;
-            const bool hov = over(r) && !question;
+            const bool hov = over(r) && !hover_blocked;
             const ColorRGBA bg = active ? ColorRGBA{24, 34, 46, 238}
                                : (hov ? kBtnHover3D : ColorRGBA{16, 22, 30, 196});
             const ColorRGBA bd = active ? ColorRGBA{240, 188, 86, 175}
@@ -648,6 +902,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     const auto visible = [&](const LayoutRect& r) { return r.y < pane.bottom() && r.bottom() > pane.y; };
     const game_menu::Section section = sections_.empty() ? game_menu::Section::Sound : sections_[static_cast<size_t>(tab_)].section;
     int32_t content = 0;
+    OpenDropdownInfo open_drop{};
 
     if (section == game_menu::Section::Controls) {
         const auto group = [&](const char* title, game_menu::ControlGroup g, bool keys) {
@@ -772,7 +1027,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                         const int32_t thumb_x = tx + static_cast<int32_t>(std::lround((kSliderW3D - kThumbW3D) * frac));
                         const int32_t fill_w = std::clamp(thumb_x - tx + kThumbW3D / 2, 0, kSliderW3D);
                         const bool held = dragging_ && pressed_.row == id;
-                        const bool hov = !question && (held || over(track));
+                        const bool hov = !hover_blocked && (held || over(track));
 
                         t.fill(tx, ty + 7, kSliderW3D, 6, ColorRGBA{20, 30, 40, 240});
                         if (fill_w > 0) {
@@ -802,8 +1057,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     if (renderer != nullptr && shown) {
                         t.fill(sx, cy, kSwitchW3D, kBtnH3D, ColorRGBA{12, 18, 24, 236});
                         t.outline(sx, cy, kSwitchW3D, kBtnH3D, kGlassBorder3D);
-                        const bool off_hov = !question && over(off_rect);
-                        const bool on_hov = !question && over(on_rect);
+                        const bool off_hov = !hover_blocked && over(off_rect);
+                        const bool on_hov = !hover_blocked && over(on_rect);
                         const bool off_prs = is_pressed(Part::Word, id, 0);
                         const bool on_prs = is_pressed(Part::Word, id, 1);
 
@@ -833,7 +1088,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                         if (shown) add(Part::Word, r, id, static_cast<int>(i));
                         if (renderer != nullptr && shown) {
                             const bool active = static_cast<int>(i) == now;
-                            const bool hov = over(r) && !question;
+                            const bool hov = over(r) && !hover_blocked;
                             const bool prs = is_pressed(Part::Word, id, static_cast<int>(i));
                             draw_glass_btn(x, cy, word_w[i], kBtnH3D, words[i], active, hov, prs, false, false, 12.0);
                         }
@@ -844,25 +1099,43 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                 case game_menu::Kind::Cycle: {
                     const std::vector<std::string> opts = host_.choices(id);
                     const bool on = host_.enabled(id);
+                    const bool interactive = on && opts.size() > 1;
                     const int idx = opts.empty() ? 0 : std::clamp(host_.get(id), 0, static_cast<int>(opts.size()) - 1);
                     const std::string cur = opts.empty() ? "Auto" : opts[static_cast<size_t>(idx)];
                     const int32_t cx = right - kCycleW3D;
-                    const LayoutRect prev_r = s.rect(cx, cy, 28, kBtnH3D), next_r = s.rect(cx + kCycleW3D - 28, cy, 28, kBtnH3D);
-                    if (shown && on && opts.size() > 1) {
-                        add(Part::StepPrev, prev_r, id, 0);
-                        add(Part::StepNext, next_r, id, 1);
+                    const LayoutRect trig_r = clip_layout_rect(s.rect(cx, cy, kCycleW3D, kBtnH3D), pane);
+                    const bool is_open = (dropdown_row_ == id) && interactive && shown && !question;
+                    if (shown && interactive && trig_r.w > 0 && trig_r.h > 0) {
+                        add(Part::Dropdown, trig_r, id, 0);
+                    }
+                    if (is_open) {
+                        open_drop = OpenDropdownInfo{true, id, idx, cx, cy, kCycleW3D, kBtnH3D, opts};
                     }
                     if (renderer != nullptr && shown) {
-                        t.fill(cx, cy, kCycleW3D, kBtnH3D, on ? ColorRGBA{12, 18, 24, 236} : ColorRGBA{12, 18, 24, 148});
-                        t.outline(cx, cy, kCycleW3D, kBtnH3D, on ? kGlassBorder3D : ColorRGBA{120, 134, 150, 44});
-                        if (on) {
-                            draw_glass_btn(cx, cy, 28, kBtnH3D, "<", false, over(prev_r) && !question, is_pressed(Part::StepPrev, id, 0), false, false, 12.0);
-                            draw_glass_btn(cx + kCycleW3D - 28, cy, 28, kBtnH3D, ">", false, over(next_r) && !question, is_pressed(Part::StepNext, id, 1), false, false, 12.0);
-                        } else {
-                            t.text("<", cx + 14, cy + 17, ColorRGBA{132, 146, 162, 110}, 12.0, 1);
-                            t.text(">", cx + kCycleW3D - 14, cy + 17, ColorRGBA{132, 146, 162, 110}, 12.0, 1);
+                        const bool hov = interactive && !question && (!drop_open || is_open) && over(trig_r);
+                        const bool prs = interactive && is_pressed(Part::Dropdown, id, 0);
+                        const ColorRGBA bg = !interactive ? ColorRGBA{12, 18, 24, 148}
+                                           : (prs ? kBtnPress3D
+                                           : (is_open ? ColorRGBA{20, 30, 42, 246}
+                                           : (hov ? kBtnHover3D : ColorRGBA{14, 21, 30, 236})));
+                        const ColorRGBA bd = !interactive ? ColorRGBA{120, 134, 150, 44}
+                                           : (is_open || prs ? kGold3D
+                                           : (hov ? ColorRGBA{240, 188, 86, 190} : kGlassBorder3D));
+                        const ColorRGBA fg = !interactive ? kTextMuted3D
+                                           : (is_open || prs ? kGold3D
+                                           : (hov ? ColorRGBA{255, 255, 255, 255} : kTextPrimary3D));
+                        const ColorRGBA chev_col = !interactive ? ColorRGBA{132, 146, 162, 110}
+                                                 : (is_open || hov || prs ? kGold3D : kTextSecondary3D);
+                        t.fill(cx, cy, kCycleW3D, kBtnH3D, bg);
+                        t.outline(cx, cy, kCycleW3D, kBtnH3D, bd);
+                        if (interactive && !prs) {
+                            t.fill(cx + 1, cy + 1, kCycleW3D - 2, 1, ColorRGBA{255, 255, 255, hov || is_open ? uint8_t{36} : uint8_t{18}});
                         }
-                        t.text(cur, cx + kCycleW3D / 2, cy + 17, on ? kTextPrimary3D : kTextMuted3D, 12.0, 1);
+                        t.fill(cx + kCycleW3D - 26, cy + 5, 1, kBtnH3D - 10,
+                               interactive ? (is_open ? ColorRGBA{240, 188, 86, 120} : kDivider3D) : ColorRGBA{120, 134, 150, 36});
+                        const std::string lbl = fit_unit_text(t, cur, kCycleW3D - 38, 12.0);
+                        t.text(lbl, cx + 10, cy + 17 + (prs ? 1 : 0), fg, 12.0, 0);
+                        draw_chevron(t, cx + kCycleW3D - 13, cy + kBtnH3D / 2 + (prs ? 1 : 0), is_open, chev_col);
                     }
                     break;
                 }
@@ -876,7 +1149,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     const LayoutRect r = s.rect(right - w, cy, w, kBtnH3D);
                     if (shown) add(Part::Button, r, id, 0);
                     if (renderer != nullptr && shown) {
-                        const bool hov = over(r) && !question;
+                        const bool hov = over(r) && !hover_blocked;
                         const bool prs = is_pressed(Part::Button, id, 0);
                         draw_glass_btn(right - w, cy, w, kBtnH3D, word, false, hov, prs, false, false, 12.0);
                     }
@@ -919,7 +1192,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         if (renderer != nullptr) {
             t.text("Changes are saved automatically.", 22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
             draw_glass_btn(kMenuPanelW - 18 - 128, kFootBtnY3D, 128, kFootBtnH3D, "Done",
-                           false, over(done_r) && !question, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
+                           false, over(done_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
         }
     } else {
         const int32_t leave_x = kMenuPanelW - 18 - 128;
@@ -932,9 +1205,20 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.",
                    22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
             draw_glass_btn(resume_x, kFootBtnY3D, 118, kFootBtnH3D, "Resume",
-                           false, over(resume_r) && !question, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
+                           false, over(resume_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
             draw_glass_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, "Leave game",
-                           false, over(leave_r) && !question, is_pressed(Part::Leave, 0, 0), false, true, 13.0);
+                           false, over(leave_r) && !hover_blocked, is_pressed(Part::Leave, 0, 0), false, true, 13.0);
+        }
+    }
+
+    // 4b. Floating dropdown overlay for open Kind::Cycle row (rendered ON TOP of rows and footer)
+    if (dropdown_row_ >= 0 && !question) {
+        if (!open_drop.valid) {
+            close_dropdown();
+        } else {
+            DropdownOverlayState ds{dropdown_scroll_, dropdown_highlight_, dropdown_content_h_, dropdown_view_h_,
+                                    dropdown_snap_visible_, dropdown_list_rect_, pointer_x_, pointer_y_, pressing_, pressed_};
+            draw_and_collect_dropdown(t, open_drop, true, question, ds, items);
         }
     }
 
@@ -990,7 +1274,7 @@ std::vector<GameMenuPanel::Item> GameMenuPanel::items() {
 // ---- the input ----------------------------------------------------------------------------------------------------------------------------------------------------
 
 int GameMenuPanel::item_at(const std::vector<Item>& list, int32_t x, int32_t y) const {
-    for (size_t i = 0; i < list.size(); ++i) {
+    for (size_t i = list.size(); i-- > 0;) {
         if (list[i].rect.contains(x, y)) return static_cast<int>(i);
     }
     return -1;
@@ -1009,6 +1293,7 @@ void GameMenuPanel::slide_to(const Item& item, int32_t x, bool save) {
 }
 
 void GameMenuPanel::ask_leave() {
+    close_dropdown();
     ask_kind_ = host_.get(game_menu::kFactLeave);
     if (ask_kind_ < 0) ask_kind_ = static_cast<int>(game_menu::LeaveKind::EndsMatch);
     if (!game_menu::leave_needs_confirm(static_cast<game_menu::LeaveKind>(ask_kind_))) {
@@ -1036,15 +1321,36 @@ void GameMenuPanel::fire(const Item& item) {
                 host_.act(game_menu::kActFullscreen);
             }
             break;
-        case Part::StepPrev:
-        case Part::StepNext: {
-            if (!host_.enabled(item.row)) break;
+        case Part::Dropdown: {
+            if (dropdown_row_ == item.row) {
+                close_dropdown();
+                break;
+            }
+            if (!host_.enabled(item.row)) {
+                close_dropdown();
+                break;
+            }
             const std::vector<std::string> opts = host_.choices(item.row);
-            if (opts.size() <= 1) break;
+            if (opts.size() <= 1) {
+                close_dropdown();
+                break;
+            }
             const int n = static_cast<int>(opts.size());
-            const int cur = std::clamp(host_.get(item.row), 0, n - 1);
-            const int next = item.part == Part::StepPrev ? (cur + n - 1) % n : (cur + 1) % n;
-            host_.set(item.row, next, true);
+            dropdown_row_ = item.row;
+            dropdown_highlight_ = std::clamp(host_.get(item.row), 0, n - 1);
+            dropdown_scroll_ = 0;
+            dropdown_snap_visible_ = true;
+            paint(nullptr, nullptr);
+            break;
+        }
+        case Part::DropdownItem: {
+            if (host_.enabled(item.row)) {
+                const std::vector<std::string> opts = host_.choices(item.row);
+                if (item.word >= 0 && static_cast<size_t>(item.word) < opts.size()) {
+                    host_.set(item.row, item.word, true);
+                }
+            }
+            close_dropdown();
             break;
         }
         case Part::Resume:
@@ -1071,6 +1377,14 @@ bool GameMenuPanel::on_mouse_move(int32_t x, int32_t y) {
     pointer_x_ = x;
     pointer_y_ = y;
     if (dragging_ && pressing_) slide_to(pressed_, x, false);
+    if (dropdown_row_ >= 0 && !asking_ && dropdown_list_rect_.contains(x, y)) {
+        const std::vector<Item> list = items();
+        const int at = item_at(list, x, y);
+        if (at >= 0 && list[static_cast<size_t>(at)].part == Part::DropdownItem &&
+            list[static_cast<size_t>(at)].row == dropdown_row_) {
+            dropdown_highlight_ = list[static_cast<size_t>(at)].word;
+        }
+    }
     return true;
 }
 
@@ -1081,6 +1395,24 @@ bool GameMenuPanel::on_mouse_down(int32_t x, int32_t y, uint8_t button) {
     if (button != 1) return true;                                       // (SDL_BUTTON_LEFT: only the left button acts)
     const std::vector<Item> list = items();
     const int at = item_at(list, x, y);
+    if (dropdown_row_ >= 0 && !asking_) {
+        pressing_ = false;
+        dragging_ = false;
+        outside_press_ = false;
+        if (at >= 0) {
+            const Item& hit = list[static_cast<size_t>(at)];
+            if (hit.part == Part::DropdownItem || (hit.part == Part::Dropdown && hit.row == dropdown_row_)) {
+                pressed_ = hit;
+                pressing_ = true;
+                return true;
+            }
+        }
+        if (dropdown_list_rect_.contains(x, y)) {
+            return true;                                                // padding or scrollbar inside popup: stay open
+        }
+        close_dropdown();                                               // click outside closes dropdown without closing Settings
+        return true;
+    }
     outside_press_ = !asking_ && !panel_rect().contains(x, y);
     pressing_ = false;
     dragging_ = false;
@@ -1133,6 +1465,15 @@ void GameMenuPanel::cancel_press() {
 
 bool GameMenuPanel::on_wheel(int32_t dy) {
     if (!open_ || asking_) return open_;
+    if (dropdown_row_ >= 0) {
+        if (dropdown_view_h_ <= 0) paint(nullptr, nullptr);
+        if (dropdown_row_ >= 0) {
+            dropdown_scroll_ -= dy * kDropRowH;
+            dropdown_snap_visible_ = false;
+            clamp_dropdown_scroll();
+        }
+        return true;
+    }
     scroll_ -= dy * 24;
     clamp_scroll();
     return true;
@@ -1144,11 +1485,41 @@ bool GameMenuPanel::on_key(int32_t key, bool repeat) {
     if (key == kEsc) {
         if (repeat) return true;                                          // (a held Esc does not close it)
         if (asking_) asking_ = false;
+        else if (dropdown_row_ >= 0) close_dropdown();                    // Esc closes an open dropdown without closing Settings
         else close();
         return true;
     }
     if (asking_) {
         if ((key == kEnter || key == kKpEnter) && !repeat) asking_ = false;                // Stay is the default
+        return true;
+    }
+    if (dropdown_row_ >= 0) {
+        const std::vector<std::string> opts = host_.choices(dropdown_row_);
+        if (!host_.enabled(dropdown_row_) || opts.size() <= 1) {
+            close_dropdown();
+            return true;
+        }
+        const int n = static_cast<int>(opts.size());
+        if (key == kUp) {
+            if (dropdown_highlight_ < 0) dropdown_highlight_ = std::clamp(host_.get(dropdown_row_), 0, n - 1);
+            else if (dropdown_highlight_ > 0) --dropdown_highlight_;
+            dropdown_snap_visible_ = true;
+            paint(nullptr, nullptr);
+            return true;
+        }
+        if (key == kDown) {
+            if (dropdown_highlight_ < 0) dropdown_highlight_ = std::clamp(host_.get(dropdown_row_), 0, n - 1);
+            else if (dropdown_highlight_ + 1 < n) ++dropdown_highlight_;
+            dropdown_snap_visible_ = true;
+            paint(nullptr, nullptr);
+            return true;
+        }
+        if ((key == kEnter || key == kKpEnter) && !repeat) {
+            const int pick = std::clamp(dropdown_highlight_ >= 0 ? dropdown_highlight_ : host_.get(dropdown_row_), 0, n - 1);
+            host_.set(dropdown_row_, pick, true);
+            close_dropdown();
+            return true;
+        }
         return true;
     }
     if ((key == kEnter || key == kKpEnter) && !repeat) {

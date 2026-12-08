@@ -125,7 +125,7 @@ struct ApplicationConfig {
     enum class ViewMode : uint8_t { View2D, View3D };
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
-    std::string lighting_preset{"day"};               // --lighting day|sunset|night|twilight|overcast|storm (3D world lighting preset)
+    std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
     /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
@@ -472,6 +472,7 @@ public:
     std::vector<std::string> game_menu_choices(int id);
     bool game_menu_enabled(int id) const;
     game_menu::DisplayMode current_display_mode() const noexcept;
+    int current_monitor_index() const;
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
@@ -1183,11 +1184,19 @@ private:
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
     void choose_fullscreen();                             // --display-mode / --fullscreen / --borderless / --windowed, else settings `display_mode` / legacy `fullscreen`
     void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless display_mode was explicitly set or windowed) and restores windowed menus on return
+    void refresh_display_monitors();                      // enumerates connected displays via SDL_GetNumVideoDisplays(), with headless/dummy fallback
+    int effective_display_index() const noexcept;         // resolves target_display_index_ clamped to connected displays
     void refresh_display_resolutions();                   // enumerates unique SDL display modes (>= 640x480) sorted descending, with fallback presets when headless/dummy
     int current_resolution_index() const;                 // index into display_resolutions_ for kResolution
     bool apply_display_mode(game_menu::DisplayMode mode, int32_t w, int32_t h, bool persist);
+    bool relocate_window_to_target_monitor();             // moves window onto target_display_index_ preserving current mode and implicit/explicit state
     bool active_match_windowed_grab() const noexcept;     // true when an interactive non-grid match is actively playing with no menu/modal open (confines mouse in windowed mode)
     void update_mouse_grab();                             // fullscreen or active windowed match: SDL keeps the pointer in the window while focused (native builds)
+    struct DisplayMonitor {
+        int index{0};
+        std::string label;
+        SDL_Rect bounds{0, 0, 0, 0};
+    };
     struct DisplayResolution {
         int32_t w{0};
         int32_t h{0};
@@ -1198,8 +1207,10 @@ private:
     game_menu::DisplayMode display_mode_{game_menu::DisplayMode::Borderless};
     game_menu::DisplayMode last_fullscreen_mode_{game_menu::DisplayMode::Borderless};
     bool display_mode_explicit_{false};                   // true once display_mode was explicitly set (settings.ini or Settings menu or CLI): applies to both menus and matches
+    int32_t target_display_index_{0};                     // selected monitor index (0 .. display_monitors_.size()-1; overridden by --display if given)
     int32_t resolution_w_{0};
     int32_t resolution_h_{0};
+    std::vector<DisplayMonitor> display_monitors_;
     std::vector<DisplayResolution> display_resolutions_;
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
@@ -1226,7 +1237,7 @@ private:
     void start_intro_music();
     void close_music();
     void hold_music(bool hold);               // --audio-focus: pause / continue the music with the window's focus
-    void update_storm_atmosphere(float dt);   // syncs Rain Storm stereo ambience & delayed thunder rumble to active 3D gameplay
+    void update_storm_atmosphere(float dt);   // syncs Rain Storm & Snow Storm stereo ambience & delayed thunder rumble to active 3D gameplay
     void play_startup_sound();
     void render_loading_screen();
     void render_quick_help_screen();

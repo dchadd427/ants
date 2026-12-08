@@ -3,6 +3,8 @@
 // non-zero ant & item instancing, LOD0/LOD1 zoom switching, fog-of-war gating, and frame timing / VRAM metrics.
 // Under SDL_VIDEODRIVER=dummy (without --require-gl), runs the fallback checks and cleanly skips the GL block.
 
+#include "ants_app/game_menu.hpp"
+#include "ants_app/game_menu_panel.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/png_encode.hpp"
@@ -59,10 +61,13 @@ uint32_t smoke_clock_ms() { return g_smoke_clock_ms; }
 
 int main(int argc, char* argv[]) {
     bool require_gl = false;
+    bool bench_retina = false;
     std::string dump_dir;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--require-gl") == 0) {
             require_gl = true;
+        } else if (std::strcmp(argv[i], "--bench-retina") == 0) {
+            bench_retina = true;
         } else if (std::strcmp(argv[i], "--dump-screenshots") == 0 && i + 1 < argc) {
             dump_dir = argv[++i];
         }
@@ -806,7 +811,33 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
-                // Switching back to Daylight restores 0 rain VFX and exact Day pixels
+                // Switching to Snow Storm preset: active falling snowflakes, 0 rain drops, crisp winter frost look, <= 150 draws
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Snow);
+                renderer.pin_animation_clock(1200u);
+                renderer.begin_frame();
+                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                std::vector<uint8_t> snow_px(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, snow_px.data(), sw * 4));
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/snow_storm_live.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().snow_flakes, 60u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
+
+                // Snow Storm frame must be dramatically distinct from Daylight across the playfield
+                size_t snow_diff_px = 0u;
+                for (size_t i = 0u; i + 3u < snow_px.size(); i += 16u) {
+                    const int d = std::abs(static_cast<int>(snow_px[i]) - static_cast<int>(day_px_1[i])) +
+                                  std::abs(static_cast<int>(snow_px[i + 1u]) - static_cast<int>(day_px_1[i + 1u])) +
+                                  std::abs(static_cast<int>(snow_px[i + 2u]) - static_cast<int>(day_px_1[i + 2u]));
+                    if (d > 24) ++snow_diff_px;
+                }
+                ASSERT_GT(snow_diff_px, 5000u);
+
+                // Switching back to Daylight restores 0 rain & 0 snow VFX and exact Day pixels
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
                 renderer.pin_animation_clock(1200u);
                 renderer.begin_frame();
@@ -817,6 +848,8 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_drops, 0u);
                 ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().rain_splashes, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().snow_flakes, 0u);
+                ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().snow_puffs, 0u);
                 ASSERT_TRUE(day_px_1 == day_px_2);
             }
 
@@ -851,6 +884,61 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+
+            // Capture 3D Settings Menu Video tab with the new scrollable Resolution dropdown open
+            if (!dump_dir.empty()) {
+                struct DemoMenuHost final : ants::app::GameMenuHost {
+                    int get(int id) override {
+                        using namespace ants::app::game_menu;
+                        if (id == kDisplayMode) return 0;  // Windowed so Resolution dropdown is active
+                        if (id == kMonitor) return 0;
+                        if (id == kResolution) return 2;
+                        if (id == kGraphicsQuality) return 2;
+                        if (id == kShadows) return 1;
+                        return 100;
+                    }
+                    bool set(int, int, bool) override { return true; }
+                    bool act(int) override { return true; }
+                    bool fullscreen() override { return false; }
+                    std::string version() override { return "v0.24.3"; }
+                    std::vector<std::string> choices(int id) override {
+                        using namespace ants::app::game_menu;
+                        if (id == kMonitor) return {"1: Built-in Retina Display", "2: Studio Display"};
+                        if (id == kResolution) return {"3024 x 1964", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1280 x 720"};
+                        return {};
+                    }
+                } demo_host;
+                ants::app::GameMenuPanel panel(demo_host);
+                panel.set_style_3d(true);
+                panel.set_picture(960, 540, renderer.output_scale());
+                panel.open(false);
+                // Switch to Video tab (index 1) and open Resolution dropdown
+                for (const auto& it : panel.items()) {
+                    if (it.part == ants::app::GameMenuPanel::Part::Tab && it.row == 1) {
+                        const int32_t cx = it.rect.x + it.rect.w / 2;
+                        const int32_t cy = it.rect.y + it.rect.h / 2;
+                        panel.on_mouse_down(cx, cy, SDL_BUTTON_LEFT);
+                        panel.on_mouse_up(cx, cy, SDL_BUTTON_LEFT);
+                        break;
+                    }
+                }
+                for (const auto& it : panel.items()) {
+                    if (it.part == ants::app::GameMenuPanel::Part::Dropdown && it.row == ants::app::game_menu::kResolution) {
+                        const int32_t cx = it.rect.x + it.rect.w / 2;
+                        const int32_t cy = it.rect.y + it.rect.h / 2;
+                        panel.on_mouse_down(cx, cy, SDL_BUTTON_LEFT);
+                        panel.on_mouse_up(cx, cy, SDL_BUTTON_LEFT);
+                        break;
+                    }
+                }
+                renderer.begin_frame();
+                renderer.render_world(live_isl, g_isl, sel_ant, {}, false, false, -1, -1, 0, 0.0f);
+                hud3d.render(renderer, archive, live_isl, renderer.camera());
+                panel.render(renderer, 1400u);
+                renderer.request_screenshot(dump_dir + "/settings_video_dropdown.png");
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            }
         }
 
         // Verify TINY.LVL seamless world-space slate rendering (0 GL errors, optional screenshot dump)
@@ -1001,24 +1089,26 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(std_cnt, 0u);
             ASSERT_EQ(cbt_cnt, 0u);
 
-            // Verify 3D idle blinking across all 6 ant classes:
-            // At ant.id = 0, time_sec = 0.09 s -> blink_u = 0.50 -> maps directly onto closed-eyelid
-            // window t = 2.47 s (~rows 72..76 of 3.00 s "Blink"), then returns cleanly to "Idle" at 0.30 s.
+            // Verify 3D analytical ant eye blinking across all 6 ant classes (Idle, Walking, Carrying):
+            // eyelid_closed_angle() > 0 drives collapse-free local +X eyelid hinge rotation via inst.phase in [0, 1].
             for (uint32_t cls = 0u; cls < static_cast<uint32_t>(UnitsRenderer3D::kAntClassCount); ++cls) {
                 const auto atype = static_cast<ants::sim::AntType>(cls);
                 const GlModelAsset* amodel = units_chk.model(atype, 0u);
                 ASSERT_TRUE(amodel != nullptr);
+                ASSERT_GT(amodel->eyelid_closed_angle(), 0.5f);
                 const BakedClip* bclip = amodel->find_clip("blink");
                 const BakedClip* iclip = amodel->find_clip("idle");
+                const BakedClip* wclip = amodel->find_clip("walk");
                 ASSERT_TRUE(bclip != nullptr);
                 ASSERT_TRUE(iclip != nullptr);
+                ASSERT_TRUE(wclip != nullptr);
                 ASSERT_GE(bclip->duration, 2.60f);
 
                 ants::app::SceneList bsc{};
                 bsc.map_width = 32u;
                 bsc.map_height = 32u;
                 ants::app::SceneAnt ba{};
-                ba.id = 0u;  // offset = 0 -> blink active on [0.00, 0.18 s], mid-blink at 0.09 s
+                ba.id = 0u;  // offset = 0 -> primary blink active on [0.00, 0.24 s], full closed hold on [0.0504, 0.18 s]
                 ba.player_id = static_cast<uint8_t>(cls & 3u);
                 ba.type = atype;
                 ba.state = ants::sim::UnitState::Idle;
@@ -1033,21 +1123,47 @@ int main(int argc, char* argv[]) {
                 std::vector<WaterRipple> rip;
                 std::vector<InstanceData3D> boxes;
                 units_chk.reset_flight_tracks();
+
+                // Smooth close ramp (t = 0.025 s -> 0 < phase < 1)
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.025f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                ASSERT_GT(units_chk.instances()[0].phase, 0.10f);
+                ASSERT_LT(units_chk.instances()[0].phase, 0.95f);
+
+                // Full closed hold at mid-blink (t = 0.09 s -> anchored on open row 72, inst.phase == 1.0)
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
                 const float mid_row = units_chk.instances()[0].pose_row;
                 const float rel_row = mid_row - static_cast<float>(bclip->start_row);
-                ASSERT_GE(rel_row, 72.0f);
-                ASSERT_LE(rel_row, 76.0f);
+                ASSERT_GE(rel_row, 71.9f);
+                ASSERT_LE(rel_row, 72.1f);
+                ASSERT_NEAR(units_chk.instances()[0].phase, 1.0f, 1e-4f);
 
-                // After 0.18 s blink window ends (t = 0.30 s), ant returns cleanly to Idle clip
+                // Smooth reopen ramp (t = 0.21 s -> 0 < phase < 1)
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.21f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                ASSERT_GT(units_chk.instances()[0].phase, 0.05f);
+                ASSERT_LT(units_chk.instances()[0].phase, 0.95f);
+
+                // After 0.24 s blink window ends (t = 0.30 s), ant returns cleanly to Idle clip with open eyes (phase == 0)
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.30f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
                 const float idle_row = units_chk.instances()[0].pose_row;
                 ASSERT_GE(idle_row, static_cast<float>(iclip->start_row));
                 ASSERT_LE(idle_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
+                ASSERT_NEAR(units_chk.instances()[0].phase, 0.0f, 1e-5f);
 
-                // Carrying a lunchbox keeps carryidle (never drops arms for blink)
+                // Walking ant blinks smoothly via inst.phase while keeping its Walk clip!
+                bsc.ants[0].state = ants::sim::UnitState::Walking;
+                units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                ASSERT_EQ(units_chk.instances().size(), 1u);
+                const float walk_row = units_chk.instances()[0].pose_row;
+                ASSERT_GE(walk_row, static_cast<float>(wclip->start_row));
+                ASSERT_LE(walk_row, static_cast<float>(wclip->start_row + wclip->frame_count - 1u));
+                ASSERT_NEAR(units_chk.instances()[0].phase, 1.0f, 1e-4f);
+                bsc.ants[0].state = ants::sim::UnitState::Idle;
+
+                // Carrying a lunchbox keeps carryidle (never drops arms) AND still blinks analytically via inst.phase!
                 const BakedClip* cclip = amodel->find_clip("carryidle");
                 if (cclip != nullptr) {
                     bsc.ants[0].is_holding = true;
@@ -1056,6 +1172,7 @@ int main(int argc, char* argv[]) {
                     const float carry_row = units_chk.instances()[0].pose_row;
                     ASSERT_GE(carry_row, static_cast<float>(cclip->start_row));
                     ASSERT_LE(carry_row, static_cast<float>(cclip->start_row + cclip->frame_count - 1u));
+                    ASSERT_NEAR(units_chk.instances()[0].phase, 1.0f, 1e-4f);
                 }
             }
 
@@ -1896,6 +2013,98 @@ int main(int argc, char* argv[]) {
         SDL_DestroyWindow(win);
         SDL_Quit();
     } TEST_END();
+
+    if (bench_retina) {
+        TEST_CASE("Retina HiDPI (1512x982 logical) 3D frame-time benchmark across High/Medium/Low & Day/Storm/Snow") {
+            ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
+            ants::assets::AssetArchive archive;
+            ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+            ants::assets::LevelData level;
+            ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
+            ants::sim::SimulationEngine sim;
+            sim.init(level, 42u);
+            for (int t = 0; t < 20; ++t) sim.tick();
+
+            ants::app::Gl2dBackend::configure_gl_attributes();
+            SDL_Window* win = SDL_CreateWindow("ants_retina_bench",
+                                               SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
+                                               1512, 982,
+                                               SDL_WINDOW_HIDDEN | SDL_WINDOW_OPENGL | SDL_WINDOW_ALLOW_HIGHDPI);
+            ASSERT_TRUE(win != nullptr);
+            if (win != nullptr) {
+                int dw = 0, dh = 0;
+                SDL_GL_GetDrawableSize(win, &dw, &dh);
+                ants::app::Renderer renderer;
+                ASSERT_TRUE(renderer.init(win, archive, ants::app::BackendKind::Gl2d));
+                SDL_GL_SetSwapInterval(0);
+                renderer.set_canvas_size(1512, 982);
+                const ants::app::ScreenLayout full = ants::app::ScreenLayout::full_bleed_size(1512, 982);
+                renderer.set_layout(full);
+                renderer.set_level(level);
+                std::string err3d;
+                ASSERT_TRUE(renderer.enable_view_3d(models_dir, &err3d));
+
+                const auto& snap = sim.get_world_state();
+                renderer.camera().set_zoom(1.0f, full.view().w / 2, full.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(static_cast<int32_t>(level.width / 2u) * 32,
+                                            static_cast<int32_t>(level.height / 2u) * 32,
+                                            level.width, level.height);
+
+                ants::app::HUD hud;
+                hud.set_text_metrics(&renderer);
+                hud.set_layout(full);
+                hud.set_modern_3d_hud(true);
+                hud.set_map_name("ISLANDS.LVL");
+                hud.init(0);
+                hud.set_sim_query(&sim);
+                hud.update(snap, 1);
+
+                std::cout << "\n    [RETINA WINDOW] logical=1512x982 drawable=" << dw << "x" << dh << "\n";
+                struct BenchCase {
+                    const char* label;
+                    ants::app::render3d::GraphicsQuality q;
+                    ants::app::render3d::LightingPreset preset;
+                };
+                static constexpr BenchCase kCases[] = {
+                    {"High / Day",   ants::app::render3d::GraphicsQuality::High,   ants::app::render3d::LightingPreset::Day},
+                    {"Medium / Day", ants::app::render3d::GraphicsQuality::Medium, ants::app::render3d::LightingPreset::Day},
+                    {"Low / Day",    ants::app::render3d::GraphicsQuality::Low,    ants::app::render3d::LightingPreset::Day},
+                    {"High / Storm", ants::app::render3d::GraphicsQuality::High,   ants::app::render3d::LightingPreset::Storm},
+                    {"High / Snow",  ants::app::render3d::GraphicsQuality::High,   ants::app::render3d::LightingPreset::Snow},
+                    {"Med / Snow",   ants::app::render3d::GraphicsQuality::Medium, ants::app::render3d::LightingPreset::Snow},
+                };
+                for (const BenchCase& bc : kCases) {
+                    renderer.set_graphics_quality_3d(bc.q);
+                    renderer.set_lighting_preset_3d(bc.preset);
+                    for (int w = 0; w < 12; ++w) {
+                        renderer.pin_animation_clock(static_cast<uint32_t>(1000 + w * 16));
+                        renderer.begin_frame();
+                        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                        hud.render(renderer, archive, snap, renderer.camera());
+                        renderer.end_frame();
+                    }
+                    const auto t0 = std::chrono::steady_clock::now();
+                    constexpr int kFrames = 60;
+                    for (int f = 0; f < kFrames; ++f) {
+                        renderer.pin_animation_clock(static_cast<uint32_t>(2000 + f * 16));
+                        renderer.begin_frame();
+                        renderer.render_world(snap, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                        hud.render(renderer, archive, snap, renderer.camera());
+                        renderer.end_frame();
+                    }
+                    const auto t1 = std::chrono::steady_clock::now();
+                    const double avg_ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / static_cast<double>(kFrames);
+                    const double fps = avg_ms > 0.0 ? (1000.0 / avg_ms) : 0.0;
+                    std::cout << "    [RETINA BENCH " << bc.label << "] avg_ms=" << avg_ms
+                              << " fps=" << fps << " dc=" << renderer.renderer_3d()->last_stats().draw_calls << "\n";
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                }
+                renderer.shutdown();
+                SDL_DestroyWindow(win);
+            }
+            SDL_Quit();
+        } TEST_END();
+    }
 
     std::cout << "test_gl3d_smoke: " << g_test_count << " tests, " << g_assert_count
               << " assertions, " << g_test_failures << " failures\n";

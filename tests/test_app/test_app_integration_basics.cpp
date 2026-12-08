@@ -462,18 +462,30 @@ void run_suite_4_audio_mixer() {
         }
     } TEST_END();
 
-    TEST_CASE("4.0b Procedural Rain Storm Stereo Ambience, Thunder & CLI Preset Parsing") {
-        // 1. CLI & Renderer lighting preset parsing for canonical "storm" ("Rain Storm")
+    TEST_CASE("4.0b Procedural Rain & Snow Storm Stereo Ambience, Weather Volume, Thunder & CLI Preset Parsing") {
+        // 1. CLI & Renderer ambience/lighting preset parsing for all 7 presets including "storm" & "snow"
+        ASSERT_EQ(render3d::kLightingPresetCount, 7u);
         render3d::LightingPreset parsed = render3d::LightingPreset::Day;
         ASSERT_TRUE(Renderer::parse_lighting_preset("storm", parsed));
         ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
         ASSERT_TRUE(Renderer::parse_lighting_preset("STORM", parsed));
         ASSERT_EQ(parsed, render3d::LightingPreset::Storm);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("snow", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Snow);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("winter", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Snow);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("snowstorm", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Snow);
+        ASSERT_TRUE(Renderer::parse_lighting_preset("snow_storm", parsed));
+        ASSERT_EQ(parsed, render3d::LightingPreset::Snow);
         ASSERT_FALSE(Renderer::parse_lighting_preset("tornado", parsed));
         ASSERT_EQ(std::string(Renderer::lighting_preset_id(render3d::LightingPreset::Storm)), "storm");
         ASSERT_EQ(std::string(Renderer::lighting_preset_label(render3d::LightingPreset::Storm)), "Rain Storm");
+        ASSERT_EQ(std::string(Renderer::lighting_preset_id(render3d::LightingPreset::Snow)), "snow");
+        ASSERT_EQ(std::string(Renderer::lighting_preset_label(render3d::LightingPreset::Snow)), "Snow Storm");
 
         char a0[] = "ants", a1[] = "--lighting", a2[] = "storm", a3[] = "STORM", a4[] = "blizzard";
+        char a5[] = "--ambience", a6[] = "snow", a7[] = "winter";
         char* argv_ok[] = {a0, a1, a2};
         const ApplicationConfig cfg_ok = Application::parse_arguments(3, argv_ok);
         ASSERT_TRUE(cfg_ok.startup_error.empty());
@@ -482,15 +494,26 @@ void run_suite_4_audio_mixer() {
         const ApplicationConfig cfg_uc = Application::parse_arguments(3, argv_uc);
         ASSERT_TRUE(cfg_uc.startup_error.empty());
         ASSERT_EQ(cfg_uc.lighting_preset, "storm");
+        char* argv_snow[] = {a0, a1, a6};
+        const ApplicationConfig cfg_snow = Application::parse_arguments(3, argv_snow);
+        ASSERT_TRUE(cfg_snow.startup_error.empty());
+        ASSERT_EQ(cfg_snow.lighting_preset, "snow");
+        char* argv_amb[] = {a0, a5, a7};
+        const ApplicationConfig cfg_amb = Application::parse_arguments(3, argv_amb);
+        ASSERT_TRUE(cfg_amb.startup_error.empty());
+        ASSERT_EQ(cfg_amb.lighting_preset, "snow");
         char* argv_bad[] = {a0, a1, a4};
         const ApplicationConfig cfg_bad = Application::parse_arguments(3, argv_bad);
         ASSERT_FALSE(cfg_bad.startup_error.empty());
         ASSERT_TRUE(cfg_bad.startup_error.find("storm") != std::string::npos);
+        ASSERT_TRUE(cfg_bad.startup_error.find("snow") != std::string::npos);
 
         // 2. AudioMixer procedural stereo rain bed & distant thunder (zero CHD assets, zero SFX channel slots)
         AudioMixer mixer;
         mixer.set_headless_mode(true);
+        ASSERT_EQ(mixer.weather_volume(), 100);
         ASSERT_FALSE(mixer.storm_ambience_enabled());
+        ASSERT_FALSE(mixer.snow_ambience_enabled());
         for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
 
         mixer.set_storm_ambience(true);
@@ -528,18 +551,76 @@ void run_suite_4_audio_mixer() {
         ASSERT_GT(th_peak, rain_peak);
         ASSERT_LT(th_peak, 30000);
 
-        // Strictly obeys SFX volume slider, master/mute output gain, and smooth fade-out on disable
+        // Weather volume is completely independent from Sound effects volume (SFX = 0 keeps rain audible!)
         mixer.set_sound_volume(0);
-        (void)mixer.render_frames(1024u);  // allow 10 ms SFX gain smoothing ramp to reach 0
-        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
-        mixer.set_sound_volume(100);
         (void)mixer.render_frames(1024u);
+        double sfx0_rms = 0.0; int32_t sfx0_peak = 0; size_t sfx0_diff = 0u;
+        measure(8192u, sfx0_rms, sfx0_peak, sfx0_diff);
+        ASSERT_GT(sfx0_rms, 100.0);
+        mixer.set_sound_volume(100);
+
+        // Weather volume 0 mutes rain & thunder completely; intermediate volume attenuates smoothly
+        mixer.set_weather_volume(50);
+        ASSERT_EQ(mixer.weather_volume(), 50);
+        (void)mixer.render_frames(2048u);
+        double half_rms = 0.0; int32_t half_peak = 0; size_t half_diff = 0u;
+        measure(8192u, half_rms, half_peak, half_diff);
+        ASSERT_GT(half_rms, 15.0);
+        ASSERT_LT(half_rms, rain_rms * 0.55);
+
+        mixer.set_weather_volume(0);
+        ASSERT_EQ(mixer.weather_volume(), 0);
+        (void)mixer.render_frames(1024u);  // allow weather gain smoothing ramp to reach 0
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_weather_volume(100);
+        (void)mixer.render_frames(1024u);
+
+        // Strictly obeys Master / Mute output gain, and smooth fade-out on disable
         mixer.set_output_gain(0.0f);
-        (void)mixer.render_frames(1024u);  // allow 10 ms output-gain smoothing ramp to reach 0
+        (void)mixer.render_frames(1024u);  // allow output-gain smoothing ramp to reach 0
         for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
         mixer.set_output_gain(1.0f);
         mixer.set_storm_ambience(false);
         ASSERT_FALSE(mixer.storm_ambience_enabled());
+        (void)mixer.render_frames(35000u);  // > 0.60 s fade-out
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+
+        // 3. Procedural Snow Storm winter wind stereo ambience (click-free, independent of SFX, obeys weather & master)
+        mixer.set_snow_ambience(true);
+        ASSERT_TRUE(mixer.snow_ambience_enabled());
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        const std::vector<int16_t> snow_onset = mixer.render_frames(29400u);  // ~0.67 s fade-in
+        ASSERT_LT(std::abs(static_cast<int32_t>(snow_onset[0])), 64);
+        ASSERT_LT(std::abs(static_cast<int32_t>(snow_onset[1])), 64);
+
+        double snow_rms = 0.0; int32_t snow_peak = 0; size_t snow_diff_lr = 0u;
+        measure(16384u, snow_rms, snow_peak, snow_diff_lr);
+        ASSERT_GT(snow_rms, 40.0);
+        ASSERT_LT(snow_peak, 20000);
+        ASSERT_GT(snow_diff_lr, 12000u);  // stereo whistling breeze
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+
+        // SFX = 0 keeps snow wind audible; weather_volume = 0 silences snow wind; Master/Mute = 0 silences snow wind
+        mixer.set_sound_volume(0);
+        (void)mixer.render_frames(1024u);
+        double snow_sfx0_rms = 0.0; int32_t snow_sfx0_peak = 0; size_t snow_sfx0_diff = 0u;
+        measure(8192u, snow_sfx0_rms, snow_sfx0_peak, snow_sfx0_diff);
+        ASSERT_GT(snow_sfx0_rms, 30.0);
+        mixer.set_sound_volume(100);
+
+        mixer.set_weather_volume(0);
+        (void)mixer.render_frames(1024u);
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_weather_volume(100);
+        (void)mixer.render_frames(1024u);
+
+        mixer.set_output_gain(0.0f);
+        (void)mixer.render_frames(1024u);
+        for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        mixer.set_output_gain(1.0f);
+
+        mixer.set_snow_ambience(false);
+        ASSERT_FALSE(mixer.snow_ambience_enabled());
         (void)mixer.render_frames(35000u);  // > 0.60 s fade-out
         for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
     } TEST_END();

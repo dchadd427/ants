@@ -108,6 +108,7 @@ AudioMixer::AudioMixer(AudioMixer&& other) noexcept {
     output_gain_now_ = other.output_gain_now_;
     limiter_env_ = other.limiter_env_;
     sound_volume_ = other.sound_volume_;
+    weather_volume_ = other.weather_volume_;
     cant_go_volume_ = other.cant_go_volume_;
     sample_clock_ = other.sample_clock_;
     cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
@@ -152,6 +153,7 @@ AudioMixer& AudioMixer::operator=(AudioMixer&& other) noexcept {
         output_gain_now_ = other.output_gain_now_;
         limiter_env_ = other.limiter_env_;
         sound_volume_ = other.sound_volume_;
+        weather_volume_ = other.weather_volume_;
         cant_go_volume_ = other.cant_go_volume_;
         sample_clock_ = other.sample_clock_;
         cant_go_last_sample_by_owner_ = std::move(other.cant_go_last_sample_by_owner_);
@@ -182,7 +184,7 @@ bool AudioMixer::init(const ants::assets::AssetArchive& archive, uint32_t output
     sample_clock_ = 0;
     cant_go_last_sample_by_owner_.clear();
     storm_ = StormSynthState{};
-    storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     for (auto& ch : channels_) {
         ch.active = false;
         ch.clip = nullptr;
@@ -437,7 +439,7 @@ bool AudioMixer::init_from_directory(const std::string& sfx_dir, uint32_t output
     sample_clock_ = 0;
     cant_go_last_sample_by_owner_.clear();
     storm_ = StormSynthState{};
-    storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     return true;
 }
 
@@ -702,12 +704,23 @@ void AudioMixer::calculate_spatial_pan(int32_t world_x, int32_t world_y, float b
 void AudioMixer::set_sound_volume(int32_t sound_volume) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     sound_volume_ = std::clamp<int32_t>(sound_volume, 0, 100);
-    if (!storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active) {
-        storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
-    }
     for (auto& ch : channels_) {
         if (ch.active) apply_law(ch);
     }
+}
+
+void AudioMixer::set_weather_volume(int32_t volume) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    weather_volume_ = std::clamp<int32_t>(volume, 0, 100);
+    if (!storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active &&
+        !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f) {
+        storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
+    }
+}
+
+int32_t AudioMixer::weather_volume() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return weather_volume_;
 }
 
 void AudioMixer::set_output_gain(float gain) {
@@ -1057,8 +1070,9 @@ void AudioMixer::update_music(float dt) {
 
 void AudioMixer::set_storm_ambience(bool enabled) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (enabled && !storm_.enabled && storm_.gain_now <= 1e-5f) {
-        storm_.sfx_gain_now = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    if (enabled && !storm_.enabled && storm_.gain_now <= 1e-5f &&
+        !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f && !storm_.thunder_active) {
+        storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     }
     storm_.enabled = enabled;
 }
@@ -1066,6 +1080,20 @@ void AudioMixer::set_storm_ambience(bool enabled) {
 bool AudioMixer::storm_ambience_enabled() const {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     return storm_.enabled;
+}
+
+void AudioMixer::set_snow_ambience(bool enabled) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    if (enabled && !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f &&
+        !storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active) {
+        storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
+    }
+    storm_.snow_enabled = enabled;
+}
+
+bool AudioMixer::snow_ambience_enabled() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return storm_.snow_enabled;
 }
 
 void AudioMixer::trigger_storm_thunder(float intensity) {
@@ -1149,13 +1177,20 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     const double sr = std::max<double>(1.0, static_cast<double>(output_sample_rate_));
     const float atk_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.001 * sr)));
     const float rel_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.120 * sr)));
-    const bool storm_running = storm_.enabled || storm_.gain_now > 1e-5f || storm_.thunder_active;
+    const bool rain_running = storm_.enabled || storm_.gain_now > 1e-5f || storm_.thunder_active;
+    const bool snow_running = storm_.snow_enabled || storm_.snow_gain_now > 1e-5f;
+    const bool weather_running = rain_running || snow_running;
     const float storm_fade_step = 1.0f / std::max(1.0f, 0.60f * static_cast<float>(sr));
-    const float storm_sfx_target = gain_from_centibels(attenuation_centibels(sound_volume_, 100));
+    const float weather_target = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     const float storm_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 220.0 / sr));
     const float storm_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 3400.0 / sr));
     const float storm_th_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 140.0 / sr));
+    const float snow_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 180.0 / sr));
+    const float snow_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 920.0 / sr));
+    const float snow_air_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 2400.0 / sr));
+    const float snow_air_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 5200.0 / sr));
     const float storm_dt = 1.0f / static_cast<float>(sr);
+    const float snow_two_pi_dt = 6.2831853f * storm_dt;
     const float drop_r = static_cast<float>(std::exp(-3.14159265 * 420.0 / sr));
     const float drop_c1 = 2.0f * drop_r * static_cast<float>(std::cos(6.2831853 * 2400.0 / sr));
     const float drop_c2 = -(drop_r * drop_r);
@@ -1225,70 +1260,137 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                     ch.active = false;
                 }
             }
-            if (storm_running) {
-                const float target_g = storm_.enabled ? 1.0f : 0.0f;
-                storm_.gain_now += std::clamp(target_g - storm_.gain_now, -storm_fade_step, storm_fade_step);
-                storm_.sfx_gain_now += std::clamp(storm_sfx_target - storm_.sfx_gain_now, -ramp_step, ramp_step);
-                storm_.gust_phase += storm_dt * 0.68f;
-                if (storm_.gust_phase > 6.2831853f) storm_.gust_phase -= 6.2831853f;
-                const float wl = storm_white(storm_.rng_l);
-                const float wr = storm_white(storm_.rng_r);
+            if (weather_running) {
+                storm_.weather_gain_now += std::clamp(weather_target - storm_.weather_gain_now, -ramp_step, ramp_step);
                 float sl = 0.0f;
                 float sr_out = 0.0f;
-                if (storm_.gain_now > 1e-6f) {
-                    storm_.pink_l[0] = 0.99765f * storm_.pink_l[0] + wl * 0.0990460f;
-                    storm_.pink_l[1] = 0.96300f * storm_.pink_l[1] + wl * 0.2965164f;
-                    storm_.pink_l[2] = 0.57000f * storm_.pink_l[2] + wl * 1.0526913f;
-                    const float rl = (storm_.pink_l[0] + storm_.pink_l[1] + storm_.pink_l[2] + wl * 0.1848f) * 0.14f;
-                    storm_.hp_l += storm_hp_a * (rl - storm_.hp_l);
-                    storm_.lp_l += storm_lp_a * ((rl - storm_.hp_l) - storm_.lp_l);
-                    const float imp_l = ((storm_.rng_l & 0xFFFFu) < 42u) ? (wl * 0.24f) : 0.0f;
-                    const float d_l = imp_l + drop_c1 * storm_.drop_y1_l + drop_c2 * storm_.drop_y2_l;
-                    storm_.drop_y2_l = storm_.drop_y1_l;
-                    storm_.drop_y1_l = d_l;
+                if (rain_running) {
+                    const float target_g = storm_.enabled ? 1.0f : 0.0f;
+                    storm_.gain_now += std::clamp(target_g - storm_.gain_now, -storm_fade_step, storm_fade_step);
+                    storm_.gust_phase += storm_dt * 0.68f;
+                    if (storm_.gust_phase > 6.2831853f) storm_.gust_phase -= 6.2831853f;
+                    const float wl = storm_white(storm_.rng_l);
+                    const float wr = storm_white(storm_.rng_r);
+                    if (storm_.gain_now > 1e-6f) {
+                        storm_.pink_l[0] = 0.99765f * storm_.pink_l[0] + wl * 0.0990460f;
+                        storm_.pink_l[1] = 0.96300f * storm_.pink_l[1] + wl * 0.2965164f;
+                        storm_.pink_l[2] = 0.57000f * storm_.pink_l[2] + wl * 1.0526913f;
+                        const float rl = (storm_.pink_l[0] + storm_.pink_l[1] + storm_.pink_l[2] + wl * 0.1848f) * 0.14f;
+                        storm_.hp_l += storm_hp_a * (rl - storm_.hp_l);
+                        storm_.lp_l += storm_lp_a * ((rl - storm_.hp_l) - storm_.lp_l);
+                        const float imp_l = ((storm_.rng_l & 0xFFFFu) < 42u) ? (wl * 0.24f) : 0.0f;
+                        const float d_l = imp_l + drop_c1 * storm_.drop_y1_l + drop_c2 * storm_.drop_y2_l;
+                        storm_.drop_y2_l = storm_.drop_y1_l;
+                        storm_.drop_y1_l = d_l;
 
-                    storm_.pink_r[0] = 0.99765f * storm_.pink_r[0] + wr * 0.0990460f;
-                    storm_.pink_r[1] = 0.96300f * storm_.pink_r[1] + wr * 0.2965164f;
-                    storm_.pink_r[2] = 0.57000f * storm_.pink_r[2] + wr * 1.0526913f;
-                    const float rr = (storm_.pink_r[0] + storm_.pink_r[1] + storm_.pink_r[2] + wr * 0.1848f) * 0.14f;
-                    storm_.hp_r += storm_hp_a * (rr - storm_.hp_r);
-                    storm_.lp_r += storm_lp_a * ((rr - storm_.hp_r) - storm_.lp_r);
-                    const float imp_r = ((storm_.rng_r & 0xFFFFu) < 42u) ? (wr * 0.24f) : 0.0f;
-                    const float d_r = imp_r + drop_c1 * storm_.drop_y1_r + drop_c2 * storm_.drop_y2_r;
-                    storm_.drop_y2_r = storm_.drop_y1_r;
-                    storm_.drop_y1_r = d_r;
+                        storm_.pink_r[0] = 0.99765f * storm_.pink_r[0] + wr * 0.0990460f;
+                        storm_.pink_r[1] = 0.96300f * storm_.pink_r[1] + wr * 0.2965164f;
+                        storm_.pink_r[2] = 0.57000f * storm_.pink_r[2] + wr * 1.0526913f;
+                        const float rr = (storm_.pink_r[0] + storm_.pink_r[1] + storm_.pink_r[2] + wr * 0.1848f) * 0.14f;
+                        storm_.hp_r += storm_hp_a * (rr - storm_.hp_r);
+                        storm_.lp_r += storm_lp_a * ((rr - storm_.hp_r) - storm_.lp_r);
+                        const float imp_r = ((storm_.rng_r & 0xFFFFu) < 42u) ? (wr * 0.24f) : 0.0f;
+                        const float d_r = imp_r + drop_c1 * storm_.drop_y1_r + drop_c2 * storm_.drop_y2_r;
+                        storm_.drop_y2_r = storm_.drop_y1_r;
+                        storm_.drop_y1_r = d_r;
 
-                    const float gust_l = 0.94f + 0.10f * std::sin(storm_.gust_phase);
-                    const float gust_r = 0.94f + 0.10f * std::cos(storm_.gust_phase * 0.77f + 1.1f);
-                    sl += (storm_.lp_l * 0.22f + d_l * 0.06f) * gust_l * storm_.gain_now;
-                    sr_out += (storm_.lp_r * 0.22f + d_r * 0.06f) * gust_r * storm_.gain_now;
-                }
-                if (storm_.thunder_active) {
-                    if (!storm_.enabled && storm_.gain_now <= 1e-6f) {
-                        storm_.thunder_active = false;
-                    } else {
-                        storm_.thunder_time += storm_dt;
-                        if (storm_.thunder_time >= storm_.thunder_dur) {
+                        const float gust_l = 0.94f + 0.10f * std::sin(storm_.gust_phase);
+                        const float gust_r = 0.94f + 0.10f * std::cos(storm_.gust_phase * 0.77f + 1.1f);
+                        sl += (storm_.lp_l * 0.22f + d_l * 0.06f) * gust_l * storm_.gain_now;
+                        sr_out += (storm_.lp_r * 0.22f + d_r * 0.06f) * gust_r * storm_.gain_now;
+                    }
+                    if (storm_.thunder_active) {
+                        if (!storm_.enabled && storm_.gain_now <= 1e-6f) {
                             storm_.thunder_active = false;
                         } else {
-                            const float tt = storm_.thunder_time;
-                            const float u = tt / storm_.thunder_dur;
-                            const float atk = std::clamp(tt / 0.18f, 0.0f, 1.0f);
-                            const float dec = std::exp(-tt * 0.68f);
-                            const float roll = 0.52f + 0.48f * (0.5f + 0.5f * std::sin(tt * 4.8f + storm_.thunder_phase) * std::cos(tt * 2.1f));
-                            const float tail = 1.0f - std::clamp((u - 0.78f) / 0.22f, 0.0f, 1.0f);
-                            const float env = atk * dec * roll * tail * storm_.thunder_amp * storm_.gain_now;
-                            storm_.th_lp1_l += storm_th_a * (wl - storm_.th_lp1_l);
-                            storm_.th_lp2_l += storm_th_a * (storm_.th_lp1_l - storm_.th_lp2_l);
-                            storm_.th_lp1_r += storm_th_a * (wr - storm_.th_lp1_r);
-                            storm_.th_lp2_r += storm_th_a * (storm_.th_lp1_r - storm_.th_lp2_r);
-                            sl += std::tanh(storm_.th_lp2_l * 16.0f) * (0.56f * env * storm_.thunder_pan_l);
-                            sr_out += std::tanh(storm_.th_lp2_r * 16.0f) * (0.56f * env * storm_.thunder_pan_r);
+                            storm_.thunder_time += storm_dt;
+                            if (storm_.thunder_time >= storm_.thunder_dur) {
+                                storm_.thunder_active = false;
+                            } else {
+                                const float tt = storm_.thunder_time;
+                                const float u = tt / storm_.thunder_dur;
+                                const float atk = std::clamp(tt / 0.18f, 0.0f, 1.0f);
+                                const float dec = std::exp(-tt * 0.68f);
+                                const float roll = 0.52f + 0.48f * (0.5f + 0.5f * std::sin(tt * 4.8f + storm_.thunder_phase) * std::cos(tt * 2.1f));
+                                const float tail = 1.0f - std::clamp((u - 0.78f) / 0.22f, 0.0f, 1.0f);
+                                const float env = atk * dec * roll * tail * storm_.thunder_amp * storm_.gain_now;
+                                storm_.th_lp1_l += storm_th_a * (wl - storm_.th_lp1_l);
+                                storm_.th_lp2_l += storm_th_a * (storm_.th_lp1_l - storm_.th_lp2_l);
+                                storm_.th_lp1_r += storm_th_a * (wr - storm_.th_lp1_r);
+                                storm_.th_lp2_r += storm_th_a * (storm_.th_lp1_r - storm_.th_lp2_r);
+                                sl += std::tanh(storm_.th_lp2_l * 16.0f) * (0.56f * env * storm_.thunder_pan_l);
+                                sr_out += std::tanh(storm_.th_lp2_r * 16.0f) * (0.56f * env * storm_.thunder_pan_r);
+                            }
                         }
                     }
                 }
-                mix_l += sl * storm_.sfx_gain_now;
-                mix_r += sr_out * storm_.sfx_gain_now;
+                if (snow_running) {
+                    const float snow_target = storm_.snow_enabled ? 1.0f : 0.0f;
+                    storm_.snow_gain_now += std::clamp(snow_target - storm_.snow_gain_now, -storm_fade_step, storm_fade_step);
+                    if (storm_.snow_gain_now > 1e-6f) {
+                        storm_.snow_gust_phase_a += storm_dt * 0.58f;
+                        if (storm_.snow_gust_phase_a > 6.2831853f) storm_.snow_gust_phase_a -= 6.2831853f;
+                        storm_.snow_gust_phase_b += storm_dt * 0.37f;
+                        if (storm_.snow_gust_phase_b > 6.2831853f) storm_.snow_gust_phase_b -= 6.2831853f;
+                        storm_.snow_whistle_phase += storm_dt * 0.82f;
+                        if (storm_.snow_whistle_phase > 6.2831853f) storm_.snow_whistle_phase -= 6.2831853f;
+
+                        const float swl = storm_white(storm_.snow_rng_l);
+                        const float swr = storm_white(storm_.snow_rng_r);
+
+                        // Decorrelated stereo pink noise bed (gentle winter breeze, zero harsh white static)
+                        storm_.snow_pink_l[0] = 0.99765f * storm_.snow_pink_l[0] + swl * 0.0990460f;
+                        storm_.snow_pink_l[1] = 0.96300f * storm_.snow_pink_l[1] + swl * 0.2965164f;
+                        storm_.snow_pink_l[2] = 0.57000f * storm_.snow_pink_l[2] + swl * 1.0526913f;
+                        const float spl = (storm_.snow_pink_l[0] + storm_.snow_pink_l[1] + storm_.snow_pink_l[2] + swl * 0.1848f) * 0.14f;
+
+                        storm_.snow_pink_r[0] = 0.99765f * storm_.snow_pink_r[0] + swr * 0.0990460f;
+                        storm_.snow_pink_r[1] = 0.96300f * storm_.snow_pink_r[1] + swr * 0.2965164f;
+                        storm_.snow_pink_r[2] = 0.57000f * storm_.snow_pink_r[2] + swr * 1.0526913f;
+                        const float spr = (storm_.snow_pink_r[0] + storm_.snow_pink_r[1] + storm_.snow_pink_r[2] + swr * 0.1848f) * 0.14f;
+
+                        // Airy cold-wind body (180..920 Hz two-pole bandpass)
+                        storm_.snow_hp_l += snow_hp_a * (spl - storm_.snow_hp_l);
+                        const float sbl = spl - storm_.snow_hp_l;
+                        storm_.snow_lp1_l += snow_lp_a * (sbl - storm_.snow_lp1_l);
+                        storm_.snow_lp2_l += snow_lp_a * (storm_.snow_lp1_l - storm_.snow_lp2_l);
+
+                        storm_.snow_hp_r += snow_hp_a * (spr - storm_.snow_hp_r);
+                        const float sbr = spr - storm_.snow_hp_r;
+                        storm_.snow_lp1_r += snow_lp_a * (sbr - storm_.snow_lp1_r);
+                        storm_.snow_lp2_r += snow_lp_a * (storm_.snow_lp1_r - storm_.snow_lp2_r);
+
+                        // Slow stereo gust swell + gentle sweeping SVF wind whistle (Q ~ 4.5, breathy & soft)
+                        const float gust_l = 0.74f + 0.20f * std::sin(storm_.snow_gust_phase_a) + 0.10f * std::cos(storm_.snow_gust_phase_b);
+                        const float gust_r = 0.74f + 0.20f * std::cos(storm_.snow_gust_phase_a * 0.85f + 1.2f) + 0.10f * std::sin(storm_.snow_gust_phase_b * 1.15f);
+                        const float fc_l = 410.0f + 115.0f * std::sin(storm_.snow_whistle_phase) + 55.0f * std::sin(storm_.snow_gust_phase_a);
+                        const float fc_r = 465.0f + 115.0f * std::cos(storm_.snow_whistle_phase * 0.87f + 0.9f) + 55.0f * std::cos(storm_.snow_gust_phase_b);
+                        const float svf_f_l = std::clamp(fc_l * snow_two_pi_dt, 0.002f, 0.45f);
+                        const float svf_f_r = std::clamp(fc_r * snow_two_pi_dt, 0.002f, 0.45f);
+                        constexpr float kSnowSvfDamp = 0.22f;
+
+                        storm_.snow_svf_lp_l += svf_f_l * storm_.snow_svf_bp_l;
+                        const float svf_hp_l = sbl - storm_.snow_svf_lp_l - kSnowSvfDamp * storm_.snow_svf_bp_l;
+                        storm_.snow_svf_bp_l += svf_f_l * svf_hp_l;
+
+                        storm_.snow_svf_lp_r += svf_f_r * storm_.snow_svf_bp_r;
+                        const float svf_hp_r = sbr - storm_.snow_svf_lp_r - kSnowSvfDamp * storm_.snow_svf_bp_r;
+                        storm_.snow_svf_bp_r += svf_f_r * svf_hp_r;
+
+                        // Subtle crisp cold-air snow shimmer (2.4..5.2 kHz soft filtered whisper)
+                        storm_.snow_air_hp_l += snow_air_hp_a * (spl - storm_.snow_air_hp_l);
+                        storm_.snow_air_lp_l += snow_air_lp_a * ((spl - storm_.snow_air_hp_l) - storm_.snow_air_lp_l);
+                        storm_.snow_air_hp_r += snow_air_hp_a * (spr - storm_.snow_air_hp_r);
+                        storm_.snow_air_lp_r += snow_air_lp_a * ((spr - storm_.snow_air_hp_r) - storm_.snow_air_lp_r);
+
+                        const float whistle_l = 0.055f + 0.035f * std::max(0.0f, gust_l - 0.65f);
+                        const float whistle_r = 0.055f + 0.035f * std::max(0.0f, gust_r - 0.65f);
+                        sl += (storm_.snow_lp2_l * 0.24f + storm_.snow_svf_bp_l * whistle_l + storm_.snow_air_lp_l * 0.055f) * gust_l * storm_.snow_gain_now;
+                        sr_out += (storm_.snow_lp2_r * 0.24f + storm_.snow_svf_bp_r * whistle_r + storm_.snow_air_lp_r * 0.055f) * gust_r * storm_.snow_gain_now;
+                    }
+                }
+                mix_l += sl * storm_.weather_gain_now;
+                mix_r += sr_out * storm_.weather_gain_now;
             }
             mix_l *= sfx_gain;
             mix_r *= sfx_gain;

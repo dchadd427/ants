@@ -31,6 +31,7 @@ struct TerrainLighting {
     float shadow_softness{1.0f};
     float grid_alpha{0.0f};
     float storm_params[4]{0.0f, 0.0f, 0.0f, 0.0f};  // (wetness, lightningFlash, timeSec, rippleStrength); 0 for non-Storm
+    float snow_params[4]{0.0f, 0.0f, 0.0f, 0.0f};   // (snowCover, windGust, timeSec, gameplayActive); 0 for non-Snow
 };
 
 struct TerrainGlow {

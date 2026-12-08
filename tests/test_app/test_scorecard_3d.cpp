@@ -4,6 +4,7 @@
 //   - Full interaction & callback coverage (on_quit, on_back_to_room, on_back_to_hub, on_watch, All stats <-> Back)
 //   - Ties, quitters, 250 ms waiting phase, allied teams, 187 mode, and live OpenGL .glb screenshot capture.
 
+#include "ants_app/application.hpp"
 #include "ants_app/gl_api.hpp"
 #include "ants_app/match_report.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
@@ -478,6 +479,15 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(hub_hits, 1);
         sc.leave();  // Hotkey Enter/C/Q/X goes back to room when room_choice is active
         ASSERT_EQ(room_hits, 2);
+
+        // 2g. Custom post-match Back to Lobby labels on 3D Scorecard
+        sc.set_room_choice_labels("Back to Lobby", "Leave Game");
+        ASSERT_EQ(sc.room_label(), "Back to Lobby");
+        ASSERT_EQ(sc.hub_label(), "Leave Game");
+        rec.clear();
+        sc.render(rec, dummy_archive);
+        ASSERT_TRUE(rec.has_substr("Back to Lobby"));
+        ASSERT_TRUE(rec.has_substr("Leave Game"));
     } TEST_END();
 
     // 3. Live OpenGL 3.3 Core Visual Verification & 6 Screenshot Captures using REAL .glb models
@@ -621,6 +631,65 @@ int main(int argc, char* argv[]) {
 
         renderer.shutdown();
         SDL_DestroyWindow(win);
+        SDL_Quit();
+    } TEST_END();
+
+    // 4. End-to-end Standalone Local & External-Lobby Post-Match "Back to Lobby" Flow (dummy driver after GL pass)
+    TEST_CASE("Post-match Back to Lobby returns standalone local 3D match to MapSelect preserving settings, and honors ANTS_EXTERNAL_LOBBY") {
+        SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
+        SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+        SDL_Init(SDL_INIT_VIDEO);
+
+        // (a) Standalone local 3D match launched from menus: room_choice_applies() is true;
+        // back_to_room() returns cleanly to AppState::MapSelect preserving custom colors & ambience preset.
+        {
+            ants::app::ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.skip_intro = true;
+            cfg.start_menu = true;
+            cfg.start_in_map_select = true;
+            cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
+            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+            cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+            cfg.lighting_preset = "snow";
+            cfg.custom_team_colors[0] = ants::assets::ColorRGBA{0x9B, 0x59, 0xB6, 255};
+            cfg.screenshot_path = "never_written.png";
+            cfg.screenshot_frames = 1 << 30;
+            ants::app::Application app;
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_TRUE(app.room_choice_applies());
+            app.back_to_room();
+            ASSERT_EQ(app.state(), ants::app::AppState::MapSelect);
+            ASSERT_TRUE(app.is_running());
+            ASSERT_EQ(app.renderer().lighting_preset_3d(), r3d::LightingPreset::Snow);
+            ASSERT_TRUE(app.renderer().custom_team_colors()[0].has_value());
+            ASSERT_EQ(app.renderer().custom_team_colors()[0]->r, uint8_t{0x9B});
+            app.back_to_hub();
+            ASSERT_EQ(app.state(), ants::app::AppState::StartMenu);
+            ASSERT_TRUE(app.is_running());
+        }
+
+        // (b) Launched from Electron client (ANTS_EXTERNAL_LOBBY=1): room_choice_applies() is true,
+        // and back_to_room() exits cleanly (is_running() == false) instead of trapping inside native MapSelect.
+        {
+            SDL_setenv("ANTS_EXTERNAL_LOBBY", "1", 1);
+            ants::app::ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.skip_intro = true;
+            cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
+            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+            cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+            cfg.screenshot_path = "never_written.png";
+            cfg.screenshot_frames = 1 << 30;
+            ants::app::Application app;
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_TRUE(app.room_choice_applies());
+            app.back_to_room();
+            ASSERT_FALSE(app.is_running());
+            SDL_setenv("ANTS_EXTERNAL_LOBBY", "0", 1);
+        }
         SDL_Quit();
     } TEST_END();
 

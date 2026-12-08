@@ -211,7 +211,7 @@ test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online 
 });
 
 test('buildGameArgs passes --lighting preset for both online and offline launches and ignores invalid values', () => {
-  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm'];
+  const presets = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
   for (const preset of presets) {
     const onlineArgs = buildGameArgs(
       {
@@ -481,7 +481,7 @@ test('buildGameArgs emits 3-way display mode flags (windowed, borderless, fullsc
   assert.equal(explicitOpt[explicitOpt.indexOf('--display-mode') + 1], 'borderless');
 });
 
-test('web platform bridge forwards storm lighting preset in play URL and ignores unknown lighting', async () => {
+test('web platform bridge forwards storm and snow ambience presets in play URL and ignores unknown values', async () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const vm = require('node:vm');
@@ -512,13 +512,22 @@ test('web platform bridge forwards storm lighting preset in play URL and ignores
   assert.equal(resStorm.ok, true);
   assert.equal(new URL(resStorm.url).searchParams.get('lighting'), 'storm');
 
+  const resSnow = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'SNOW' });
+  assert.equal(resSnow.ok, true);
+  assert.equal(new URL(resSnow.url).searchParams.get('lighting'), 'snow');
+
   const resReplay = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'storm' });
   assert.equal(resReplay.ok, true);
   assert.equal(new URL(resReplay.url).searchParams.get('lighting'), 'storm');
 
+  const resReplaySnow = await win.AntsPlatform.launchGame({ replayFile: 'match.antsrep', lighting: 'snow' });
+  assert.equal(resReplaySnow.ok, true);
+  assert.equal(new URL(resReplaySnow.url).searchParams.get('lighting'), 'snow');
+
   const resBad = await win.AntsPlatform.launchGame({ map: 'TREASURE.LVL', lighting: 'blizzard' });
   assert.equal(resBad.ok, true);
   assert.equal(new URL(resBad.url).searchParams.get('lighting'), null);
-  assert.equal(openedUrls.length, 1);
+  assert.equal(openedUrls.length, 2);
   assert.equal(new URL(openedUrls[0]).searchParams.get('lighting'), 'storm');
+  assert.equal(new URL(openedUrls[1]).searchParams.get('lighting'), 'snow');
 });

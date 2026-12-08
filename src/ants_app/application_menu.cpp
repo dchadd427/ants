@@ -323,10 +323,10 @@ void Application::update_start_menu(float dt) {
         if (request.type != MenuRequest::Type::None) process_menu_request(request);
     } else if (state_ == AppState::OnlineLobbies) {
         online_lobbies_3d_.update(dt);
-    } else {
+    } else if (state_ != AppState::MapSelect || menu_conn_.stage == MenuConnection::Stage::None) {
         return;
     }
-    if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies) &&
+    if ((state_ == AppState::StartMenu || state_ == AppState::OnlineLobbies || state_ == AppState::MapSelect) &&
         menu_conn_.stage != MenuConnection::Stage::None) {
         menu_conn_.elapsed_ms += static_cast<double>(dt) * 1000.0;
         pump_menu_connection();
@@ -561,6 +561,10 @@ void Application::menu_connection_failed(const std::string& message) {
         online_lobbies_3d_.set_status_notice(text);
         return;
     }
+    if (state_ == AppState::MapSelect && !menu_enabled_) {
+        show_setup_notice(text);
+        return;
+    }
     start_menu_.connection_failed(text);
     start_menu_.set_rejoin(rejoin_offer());                                  // (a refusal of a rejoin may have let go of the key: the first panel offers what is left)
 }
@@ -596,14 +600,16 @@ void Application::pump_menu_connection() {
         case Stage::None:
             break;
         case Stage::Lookup: {
-            const HostLookup::State state = host_lookup_.poll();
-            if (state == HostLookup::State::Pending) break;
-            if (state != HostLookup::State::Done) {
-                if (host_lookup_.start_failed()) menu_connection_failed("Could not start the lookup of " + menu_conn_.server.host + " (the system has no thread to spare). Please try again.");
-                else menu_connection_failed("Cannot find " + menu_conn_.server.host + ": the name is not known. Check the server's name and your connection.");
-                break;
+            if (menu_conn_.resolved_address.empty()) {
+                const HostLookup::State state = host_lookup_.poll();
+                if (state == HostLookup::State::Pending) break;
+                if (state != HostLookup::State::Done) {
+                    if (host_lookup_.start_failed()) menu_connection_failed("Could not start the lookup of " + menu_conn_.server.host + " (the system has no thread to spare). Please try again.");
+                    else menu_connection_failed("Cannot find " + menu_conn_.server.host + ": the name is not known. Check the server's name and your connection.");
+                    break;
+                }
+                menu_conn_.resolved_address = host_lookup_.address();
             }
-            menu_conn_.resolved_address = host_lookup_.address();
             if (menu_conn_.lobby_bootstrap) {
                 start_bootstrap_connect();
                 break;
@@ -629,6 +635,13 @@ void Application::pump_menu_connection() {
         }
         case Stage::BootstrapJoining: {
             if (!menu_conn_.bootstrap_net) {
+                // Delayed retry when returning to an existing lobby room whose match just ended.
+                if (!menu_conn_.hosting && menu_conn_.host_retries > 0) {
+                    if (menu_conn_.elapsed_ms >= static_cast<double>(menu_conn_.host_retries) * 700.0) {
+                        start_bootstrap_connect();
+                    }
+                    break;
+                }
                 menu_connection_failed("The connection to " + menu_conn_.label + " failed.");
                 break;
             }
@@ -652,11 +665,15 @@ void Application::pump_menu_connection() {
             };
             switch (menu_conn_.bootstrap_net->phase()) {
                 case net::NetGame::Phase::Room: {
-                    if (!menu_conn_.bootstrap_net->created()) {
+                    const bool created = menu_conn_.bootstrap_net->created();
+                    if (menu_conn_.hosting && !created) {
                         retry_next_slot();
                         break;
                     }
-                    // Hand over the newly created lobby seat cleanly: keep bootstrap_net open until kClientGame takes over.
+                    // When returning to an existing room code (hosting == false), only push initial plan/visibility
+                    // in TakeoverJoining if our Hello actually recreated the ended room.
+                    menu_conn_.hosting = created;
+                    // Hand over the lobby seat cleanly: keep bootstrap_net open until kClientGame takes over.
                     const uint8_t seat = menu_conn_.bootstrap_net->my_seat();
                     const net::SeatKey key = menu_conn_.bootstrap_net->seat_key();
                     start_takeover_connect(seat, key);
@@ -665,6 +682,23 @@ void Application::pump_menu_connection() {
                 case net::NetGame::Phase::Failed: {
                     const net::NetGame::FailReason fr = menu_conn_.bootstrap_net->fail_reason();
                     const net::RejectReason rr = menu_conn_.bootstrap_net->reject_reason();
+                    if (!menu_conn_.hosting) {
+                        if (fr == net::NetGame::FailReason::Rejected && rr == net::RejectReason::MatchRunning &&
+                            menu_conn_.host_retries < 4) {
+                            menu_conn_.bootstrap_net->leave();
+                            menu_conn_.bootstrap_net.reset();
+                            ++menu_conn_.host_retries;
+                            const std::string wait_msg = "Waiting for room " + menu_conn_.room + " to reopen...";
+                            if (menu_conn_.from_online_lobbies) {
+                                online_lobbies_3d_.set_status_notice(wait_msg);
+                            } else if (state_ == AppState::MapSelect) {
+                                show_setup_notice(wait_msg);
+                            }
+                            break;
+                        }
+                        menu_connection_failed(menu_failure_text(menu_conn_.bootstrap_net.get()));
+                        break;
+                    }
                     if (fr == net::NetGame::FailReason::Rejected &&
                         (rr == net::RejectReason::Full || rr == net::RejectReason::MatchRunning)) {
                         retry_next_slot();
@@ -721,10 +755,16 @@ void Application::pump_menu_connection() {
             switch (net_->phase()) {
                 case net::NetGame::Phase::Room: {
                     menu_conn_.bootstrap_net.reset();
-                    send_initial_lobby_plan_and_visibility();
+                    if (menu_conn_.hosting) send_initial_lobby_plan_and_visibility();
                     current_room_code_ = menu_conn_.room;
                     apply_player_name(menu_conn_.name);
                     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
+                    const bool has_custom_colors = std::any_of(
+                        config_.custom_team_colors.begin(), config_.custom_team_colors.end(),
+                        [](const auto& c) { return c.has_value(); });
+                    if (has_custom_colors && net_->is_leader()) {
+                        apply_custom_team_colors(config_.custom_team_colors, true);
+                    }
                     menu_conn_ = MenuConnection{};
                     show_opening_screens();
 #if !defined(__EMSCRIPTEN__)
@@ -798,7 +838,9 @@ void Application::menu_connected() {
         return;
     }
     current_room_code_ = menu_conn_.room;
-    apply_custom_team_colors(CustomTeamColors{}, false);
+    if (!(!menu_conn_.hosting && menu_conn_.create.has_value())) {
+        apply_custom_team_colors(CustomTeamColors{}, false);
+    }
     apply_player_name(menu_conn_.name);
     set_window_title((config_.title.empty() ? std::string("Ants") : config_.title) + " - room " + menu_conn_.room);
     if (menu_conn_.hosting && !use_ui_3d()) {
@@ -906,6 +948,9 @@ void Application::return_to_start_menu(const std::string& notice_in) {
     if (net_) {
         net_end_session(std::string());                                      // (it stops the bots of the room)
         net_.reset();
+    } else {
+        stop_bots();
+        finish_recording();
     }
     net_notice_.clear();
     set_fill_bots(net::FillPlan{});
@@ -915,6 +960,14 @@ void Application::return_to_start_menu(const std::string& notice_in) {
     last_public_refresh_ms_ = 0u;
     menu_conn_ = MenuConnection{};                                           // (a match that began while the room's code was on the screen left its attempt at InRoom; no lookup runs then)
     scorecard_.hide();
+    hud_.close_quit_dialog();
+    hud_.close_quick_help();
+    hud_.release_input();
+    hud_.set_menu_latched(false);
+    if (menu_panel_) menu_panel_->close();
+    game_menu_open_ = false;
+    game_menu_closing_ = false;
+    wheel_.reset();
     apply_player_name(local_player_name_);
     set_local_player(config_.local_player_id < 4 ? config_.local_player_id : uint8_t{0});      // (the HUD's init closes the quit dialog, the quick help and the options, and forgets the match's chat and selection)
     set_window_title(config_.title);

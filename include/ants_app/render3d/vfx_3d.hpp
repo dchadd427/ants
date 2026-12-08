@@ -58,7 +58,7 @@ struct alignas(16) SparkEmitter3D {
 static_assert(sizeof(SparkEmitter3D) == 32u, "SparkEmitter3D must be 32 bytes");
 
 /// 64-byte instanced 3D volumetric billboard particle (4 x vec4, divisor = 1).
-/// kind: 0=fbm_fire, 1=volumetric_smoke_dust, 2=flash_star, 3=streak_droplet, 4=getpow_cocoon
+/// kind: 0=fbm_fire, 1=volumetric_smoke_dust, 2=flash_star, 3=streak_droplet, 4=getpow_cocoon, 5=rain_streak, 6=snow_flake
 struct alignas(16) VfxBillboard3D {
     float x{0.0f}, y{0.0f}, z{0.0f}, size{0.5f};
     float age{0.0f}, aspect{1.0f}, spin{0.0f}, seed{0.0f};
@@ -68,7 +68,7 @@ struct alignas(16) VfxBillboard3D {
 static_assert(sizeof(VfxBillboard3D) == 64u, "VfxBillboard3D must be 64 bytes");
 
 /// 64-byte instanced ground-plane VFX disc/ring/reticle (4 x vec4, divisor = 1).
-/// kind: 0=scorch_crater, 1=shockwave, 2=xmarks_target, 3=powerup_ring, 4=splash_ring, 5=golden_halo
+/// kind: 0=scorch_crater, 1=shockwave, 2=xmarks_target, 3=powerup_ring, 4=splash_ring, 5=golden_halo, 6=snow_puff
 struct alignas(16) VfxGroundDisc3D {
     float x{0.0f}, y{0.02f}, z{0.0f}, radius{0.6f};
     float age{0.0f}, spin{0.0f}, thickness{0.15f}, seed{0.0f};
@@ -99,6 +99,8 @@ struct VfxFrameStats {
     uint32_t fire_preignitions{0};
     uint32_t rain_drops{0};
     uint32_t rain_splashes{0};
+    uint32_t snow_flakes{0};
+    uint32_t snow_puffs{0};
 };
 
 /// Pure-CPU per-frame collected 3D VFX data (zero GL dependencies).
@@ -130,7 +132,7 @@ void collect_vfx_frame(const SceneList& scene,
                        VfxFrameData& out,
                        bool include_pollen = true);
 
-/// Appends camera-centered 3D slanted falling rain streaks & ground/water splash rings for LightingPreset::Storm.
+/// Appends zoom-stable world-space 3D slanted falling rain streaks & ground/water splash rings for LightingPreset::Storm.
 /// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).
 void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float min_tz, float max_tz,
@@ -138,6 +140,17 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float time_sec,
                             int32_t quality,
                             float lightning_flash,
+                            const ants::sim::WorldState* world_fog_guard,
+                            VfxFrameData& out);
+
+/// Appends zoom-stable world-space gently swirling 3D soft snowflakes & subtle ground snow puffs for LightingPreset::Snow.
+/// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).
+void collect_snow_storm_vfx(float min_tx, float max_tx,
+                            float min_tz, float max_tz,
+                            float map_w, float map_h,
+                            float time_sec,
+                            int32_t quality,
+                            float wind_gust,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out);
 
@@ -172,6 +185,7 @@ public:
 
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* billboard_fs_source() noexcept;
+    static const char* disc_fs_source() noexcept;
 
 private:
     struct IndexRange {

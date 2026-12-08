@@ -4,7 +4,7 @@ const path = require('path');
 const { isLoopbackUrl, isPinnedOriginUrl } = require('./server_policy');
 const { validMapName } = require('./map_cache');
 
-const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast', 'storm']);
+const VALID_LIGHTING_PRESETS = new Set(['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow']);
 const VALID_GAME_MODES = new Set(['highest-score', '187']);
 const NAME_PASS_RE = /^[1-9][0-9]{0,11}\.[0-9a-f]{32}$/;
 const ROOM_CODE_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/;

@@ -50,10 +50,11 @@ enum class LightingPreset : uint8_t {
     Night = 2,
     Twilight = 3,
     Overcast = 4,
-    Storm = 5
+    Storm = 5,
+    Snow = 6
 };
 
-inline constexpr uint8_t kLightingPresetCount = 6u;
+inline constexpr uint8_t kLightingPresetCount = 7u;
 
 /// Deterministic sheet-lightning flash envelope & synced thunder scheduling sample for LightingPreset::Storm.
 struct StormLightningSample {
@@ -234,6 +235,8 @@ private:
     bool init_shadow_target(int32_t size, std::string* error_out);
     bool init_shadow_fallback();
     void destroy_shadow_target() noexcept;
+    bool ensure_scene_fbo(int32_t width, int32_t height);
+    void destroy_scene_fbo() noexcept;
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void draw_model_pass(const GlModelAsset& asset,
@@ -293,6 +296,16 @@ private:
     bool shadow_valid_{false};
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};
+
+    // Lazy offscreen 3D scene FBO for crisp macOS Retina resolution-budget scaling (2D HUD stays native Retina)
+    gl::GLuint scene_fbo_{0};
+    gl::GLuint scene_color_tex_{0};
+    gl::GLuint scene_depth_rbo_{0};
+    int32_t scene_fbo_w_{0};
+    int32_t scene_fbo_h_{0};
+    bool scene_fbo_failed_{false};
+    int32_t failed_scene_fbo_w_{0};
+    int32_t failed_scene_fbo_h_{0};
 
     std::vector<TerrainGlow> glows_;
     std::vector<WaterRipple> ripples_;

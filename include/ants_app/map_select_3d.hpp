@@ -148,6 +148,8 @@ inline constexpr std::array<CustomColorSwatch, 8> kCustomColorSwatches = {{
 struct ColorPopoverLayout {
     LayoutRect card{};
     LayoutRect btn_close{};
+    LayoutRect sv_box{};
+    LayoutRect hue_bar{};
     std::array<LayoutRect, 8> swatches{};
     LayoutRect preview_swatch{};
     LayoutRect hex_input{};
@@ -221,7 +223,7 @@ struct MapSelect3DLayout {
     LayoutRect rule_lighting_row{};
     LayoutRect btn_lighting{};
     LayoutRect lighting_menu_card{};
-    std::array<LayoutRect, 6> lighting_menu_rows{};
+    std::array<LayoutRect, render3d::kLightingPresetCount> lighting_menu_rows{};
     LayoutRect notice_box{};
     LayoutRect btn_start{};
 
@@ -298,6 +300,9 @@ public:
     bool is_color_popover_open() const noexcept { return color_popover_seat_ >= 0 && color_popover_seat_ < 4; }
     bool is_color_hex_focused() const noexcept { return focus_ == Focus::ColorHex && is_color_popover_open(); }
     const std::string& color_hex_input() const noexcept { return color_hex_input_; }
+    float color_picker_hue() const noexcept { return picker_hue_; }
+    float color_picker_sat() const noexcept { return picker_sat_; }
+    float color_picker_val() const noexcept { return picker_val_; }
     void close_color_popover() noexcept;
     void set_clipboard_getter(std::function<std::string()> getter) { clipboard_get_ = std::move(getter); }
     MapSelect3DLayout current_layout(int32_t canvas_w, int32_t canvas_h) const noexcept;
@@ -420,6 +425,8 @@ private:
         StartMatch,
         PopoverBody,
         PopoverClose,
+        PopoverSvBox,
+        PopoverHueBar,
         PopoverSwatch,
         PopoverHexInput,
         PopoverReset
@@ -462,9 +469,16 @@ private:
                                   IRenderer& renderer, const assets::AssetArchive& archive);
     unsigned team_member_count(uint8_t team_id) const noexcept;
     void open_color_popover(uint8_t seat);
+    void sync_picker_hsv_from_color(assets::ColorRGBA color, bool keep_hue_if_gray) noexcept;
+    void sync_picker_hsv_from_seat(uint8_t seat, bool keep_hue_if_gray) noexcept;
+    void apply_picker_sv_at(int32_t x, int32_t y, const ColorPopoverLayout& pop);
+    void apply_picker_hue_at(int32_t x, const ColorPopoverLayout& pop);
     bool apply_popover_hex_text(bool strict_commit, bool& changed_out);
     HitTarget hit_test_color_popover(int32_t x, int32_t y, const MapSelect3DLayout& lay) const noexcept;
+    bool handle_color_popover_mouse_move(int32_t x, int32_t y, const MapSelect3DLayout& lay);
     bool handle_color_popover_mouse_down(int32_t x, int32_t y, const MapSelect3DLayout& lay);
+    bool handle_color_popover_drag_end(const HitTarget& was, int32_t x, int32_t y,
+                                       const MapSelect3DLayout& lay, MapSelect3DAction& out_act);
     bool handle_color_popover_mouse_up(const HitTarget& now, MapSelect3DAction& out_act);
     bool handle_color_popover_key(SDL_Keycode key, uint16_t modifiers, bool repeat, MapSelect3DAction& out_act);
     bool handle_color_popover_text(const std::string& text);
@@ -507,6 +521,10 @@ private:
     bool color_hex_select_all_{false};
     bool color_hex_invalid_{false};
     bool custom_colors_dirty_{false};
+    float picker_hue_{0.0f};
+    float picker_sat_{1.0f};
+    float picker_val_{1.0f};
+    bool picker_drag_changed_{false};
     std::function<std::string()> clipboard_get_;
     std::string room_title_input_;
     bool room_title_dirty_{false};

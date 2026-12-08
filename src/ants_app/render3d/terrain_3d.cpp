@@ -1021,6 +1021,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     prog.set_vec3("u_skyColor", lighting.sky_color);   prog.set_vec3("u_groundColor", lighting.ground_color);
     prog.set_vec3("u_gridColor", lighting.grid_color); prog.set_vec4("u_lightMix", lighting.light_mix);
     prog.set_vec4("u_stormParams", lighting.storm_params);
+    prog.set_vec4("u_snowParams", lighting.snow_params);
 
     if (pass != 1) {
         float glw_data[32] = {}, glw_col[24] = {};
@@ -1066,6 +1067,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
         bank_prog_.set_vec3("u_keyDir", lighting.key_dir);     bank_prog_.set_vec3("u_fillDir", lighting.fill_dir);
         bank_prog_.set_vec3("u_keyColor", lighting.key_color); bank_prog_.set_vec3("u_fillColor", lighting.fill_color);
         bank_prog_.set_vec3("u_skyColor", lighting.sky_color); bank_prog_.set_vec4("u_lightMix", lighting.light_mix);
+        bank_prog_.set_vec4("u_snowParams", lighting.snow_params);
         gl::bind_vertex_array(bank_vao_);
         gl::draw_elements(gl::kTriangles, static_cast<gl::GLsizei>(bank_index_count_), gl::kUnsignedInt, nullptr);
         ++draws;

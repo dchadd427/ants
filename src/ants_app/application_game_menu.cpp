@@ -49,12 +49,16 @@ void Application::load_game_menu_settings() {
         menu_settings_.display_mode = display_mode_;
         menu_settings_.display_mode_explicit = true;
     }
+    if (config_.display_index >= 0) {
+        menu_settings_.monitor = std::clamp<int32_t>(config_.display_index, 0, 15);
+    }
     if (config_.has_window_size && resolution_w_ >= 640 && resolution_h_ >= 480) {
         menu_settings_.resolution = std::to_string(resolution_w_) + "x" + std::to_string(resolution_h_);
     }
     hud_.set_ant_health(menu_settings_.ant_health);
     hud_.set_chat_filter(menu_settings_.chat_filter);
     audio_mixer_.set_output_gain(menu_settings_.gain());
+    audio_mixer_.set_weather_volume(menu_settings_.weather_volume);
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
     apply_graphics_settings();
@@ -150,6 +154,7 @@ void Application::make_game_menu_panel() {
 
 void Application::open_game_menu_panel() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
+    refresh_display_monitors();
     refresh_display_resolutions();
     menu_panel_from_start_menu_ = false;
     menu_panel_->set_style_3d(use_ui_3d());
@@ -161,6 +166,7 @@ void Application::open_game_menu_panel() {
 
 void Application::open_start_menu_options() {
     if (!menu_panel_ || menu_panel_->is_open()) return;
+    refresh_display_monitors();
     refresh_display_resolutions();
     menu_panel_from_start_menu_ = true;
     menu_panel_->set_style_3d(use_ui_3d());
@@ -296,9 +302,13 @@ int Application::game_menu_get(int what) {
         case gm::kMaster:          return menu_settings_.master;
         case gm::kMusic:           return hud_.get_music_volume();
         case gm::kEffects:         return hud_.get_sound_volume();
+        case gm::kWeatherVolume:   return menu_settings_.weather_volume;
         case gm::kCantGoVolume:    return menu_settings_.cant_go_volume;
         case gm::kMute:            return menu_settings_.mute ? 1 : 0;
         case gm::kDisplayMode:     return static_cast<int>(current_display_mode());
+        case gm::kMonitor:
+            if (display_monitors_.empty()) refresh_display_monitors();
+            return current_monitor_index();
         case gm::kResolution:
             if (display_resolutions_.empty()) refresh_display_resolutions();
             return current_resolution_index();
@@ -327,6 +337,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (save) menu_settings_.write(config_store_, id);
             audio_mixer_.set_output_gain(menu_settings_.gain());
             return true;
+        case gm::kWeatherVolume:
+            menu_settings_.weather_volume = std::clamp(value, 0, 100);
+            if (save) menu_settings_.write(config_store_, id);
+            audio_mixer_.set_weather_volume(menu_settings_.weather_volume);
+            return true;
         case gm::kCantGoVolume:
             menu_settings_.cant_go_volume = std::clamp(value, 0, 100);
             if (save) menu_settings_.write(config_store_, id);
@@ -343,6 +358,14 @@ bool Application::game_menu_set(int id, int value, bool save) {
         case gm::kDisplayMode:
             if (value < 0 || value > 2) return false;
             return apply_display_mode(static_cast<gm::DisplayMode>(value), resolution_w_, resolution_h_, save);
+        case gm::kMonitor: {
+            if (display_monitors_.empty()) refresh_display_monitors();
+            if (value < 0 || static_cast<size_t>(value) >= display_monitors_.size()) return false;
+            target_display_index_ = value;
+            menu_settings_.monitor = value;
+            if (save) menu_settings_.write(config_store_, id);
+            return relocate_window_to_target_monitor();
+        }
         case gm::kResolution: {
             if (display_resolutions_.empty()) refresh_display_resolutions();
             if (value < 0 || static_cast<size_t>(value) >= display_resolutions_.size()) return false;
@@ -453,17 +476,31 @@ const std::string& Application::game_menu_describe() {
 }
 
 std::vector<std::string> Application::game_menu_choices(int id) {
-    if (id != game_menu::kResolution) return {};
-    if (display_resolutions_.empty()) refresh_display_resolutions();
-    std::vector<std::string> out;
-    out.reserve(display_resolutions_.size());
-    for (const auto& dr : display_resolutions_) {
-        out.push_back(std::to_string(dr.w) + " x " + std::to_string(dr.h));
+    if (id == game_menu::kMonitor) {
+        if (display_monitors_.empty()) refresh_display_monitors();
+        std::vector<std::string> out;
+        out.reserve(display_monitors_.size());
+        for (const auto& mon : display_monitors_) {
+            out.push_back(mon.label);
+        }
+        return out;
     }
-    return out;
+    if (id == game_menu::kResolution) {
+        if (display_resolutions_.empty()) refresh_display_resolutions();
+        std::vector<std::string> out;
+        out.reserve(display_resolutions_.size());
+        for (const auto& dr : display_resolutions_) {
+            out.push_back(std::to_string(dr.w) + " x " + std::to_string(dr.h));
+        }
+        return out;
+    }
+    return {};
 }
 
 bool Application::game_menu_enabled(int id) const {
+    if (id == game_menu::kMonitor) {
+        return display_monitors_.size() > 1u;
+    }
     if (id == game_menu::kResolution) {
         return current_display_mode() != game_menu::DisplayMode::Borderless;
     }

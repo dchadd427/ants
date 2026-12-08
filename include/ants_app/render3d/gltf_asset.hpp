@@ -104,6 +104,7 @@ struct BakedGltfCpu {
     float spark_radius{0.06f};
     bool has_blend{false};
     bool is_jello{false};
+    float eyelid_closed_angle{0.0f};  // Max local +X eyelid closure radians extracted from "Blink" clip
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
 };
@@ -203,6 +204,7 @@ public:
     float spark_radius() const noexcept { return spark_radius_; }
     bool has_blend() const noexcept { return has_blend_; }
     bool is_jello() const noexcept { return is_jello_; }
+    float eyelid_closed_angle() const noexcept { return eyelid_closed_angle_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
     const BakedClip* find_clip(std::string_view lower_name) const noexcept;
@@ -227,6 +229,7 @@ private:
     float spark_radius_{0.06f};
     bool has_blend_{false};
     bool is_jello_{false};
+    float eyelid_closed_angle_{0.0f};
     uint64_t vram_bytes_{0};
 };
 

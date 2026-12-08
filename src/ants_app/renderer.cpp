@@ -416,6 +416,10 @@ bool Renderer::parse_lighting_preset(const std::string& name, render3d::Lighting
         out = render3d::LightingPreset::Storm;
         return true;
     }
+    if (iequals("snow") || iequals("winter") || iequals("snowstorm") || iequals("snow_storm")) {
+        out = render3d::LightingPreset::Snow;
+        return true;
+    }
     return false;
 }
 
@@ -427,6 +431,7 @@ const char* Renderer::lighting_preset_id(render3d::LightingPreset preset) noexce
         case render3d::LightingPreset::Twilight: return "twilight";
         case render3d::LightingPreset::Overcast: return "overcast";
         case render3d::LightingPreset::Storm:    return "storm";
+        case render3d::LightingPreset::Snow:     return "snow";
     }
     return "day";
 }
@@ -439,6 +444,7 @@ const char* Renderer::lighting_preset_label(render3d::LightingPreset preset) noe
         case render3d::LightingPreset::Twilight: return "Dusk & Twilight";
         case render3d::LightingPreset::Overcast: return "Overcast Morning";
         case render3d::LightingPreset::Storm:    return "Rain Storm";
+        case render3d::LightingPreset::Snow:     return "Snow Storm";
     }
     return "Daylight";
 }

@@ -466,5 +466,6 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
 }
 
 const char* VfxRenderer3D::billboard_fs_source() noexcept { return kVfxBillboardFs; }
+const char* VfxRenderer3D::disc_fs_source() noexcept { return kVfxGroundFs; }
 
 }  // namespace ants::app::render3d

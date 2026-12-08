@@ -617,7 +617,10 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             const bool include_in_bounds = sx_len > 0.01f;
 
             const uint8_t team_slot = mat_infos[ref.mat_idx].team_slot;
-            const uint8_t flags = (acc_uv != nullptr) ? 1u : 0u;
+            const char* node_nm = (ref.node_idx < data->nodes_count && data->nodes[ref.node_idx].name != nullptr)
+                ? data->nodes[ref.node_idx].name : "";
+            const bool is_eyelid_node = starts_with(lower_ascii(node_nm), "eyelid_");
+            const uint8_t flags = static_cast<uint8_t>((acc_uv != nullptr ? 1u : 0u) | (is_eyelid_node ? 2u : 0u));
             for (size_t v = 0; v < v_count; ++v) {
                 RigidVertex rv{};
                 float p3[3] = {0.0f, 0.0f, 0.0f};
@@ -746,6 +749,21 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             cs.values.resize(out_count * dim, 0.0f);
             for (size_t k = 0; k < out_count; ++k) {
                 cgltf_accessor_read_float(ch.sampler->output, k, cs.values.data() + k * dim, dim);
+            }
+            if (pc.meta.key_lower == "blink" && cs.path == cgltf_animation_path_type_rotation) {
+                const char* tnm = (ch.target_node->name != nullptr) ? ch.target_node->name : "";
+                if (starts_with(lower_ascii(tnm), "eyelid_")) {
+                    const bool cubic_k = (cs.interp == cgltf_interpolation_type_cubic_spline);
+                    for (size_t k = 0; k < key_count; ++k) {
+                        const size_t ko = (cubic_k ? (k * 3u + 1u) : k) * 4u;
+                        if (ko + 3u < cs.values.size()) {
+                            const float qx = std::fabs(cs.values[ko + 0u]);
+                            const float qw = std::fabs(cs.values[ko + 3u]);
+                            const float ang = 2.0f * std::atan2(qx, std::max(qw, 1e-6f));
+                            if (ang > out.eyelid_closed_angle) out.eyelid_closed_angle = ang;
+                        }
+                    }
+                }
             }
             pc.channels.push_back(std::move(cs));
         }

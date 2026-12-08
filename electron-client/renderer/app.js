@@ -76,6 +76,7 @@
     twilight: 'Dusk & Twilight',
     overcast: 'Overcast Morning',
     storm: 'Rain Storm',
+    snow: 'Snow Storm',
   };
 
   function createDefaultSeats() {
@@ -376,6 +377,8 @@
       starting: false,
       wasEverPublic: false,
       fromExternal: false,
+      lastMatchReturn: null,
+      returnRetryTimer: null,
     },
     colorPopover: { seatIdx: -1, el: null, anchor: null, onOutside: null, onKey: null, broadcastTimer: null },
     lobbyClient: null,
@@ -2216,8 +2219,37 @@
   }
 
   // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
+  function clearLobbyReturnRetryTimer() {
+    if (state.lobby.returnRetryTimer) {
+      clearTimeout(state.lobby.returnRetryTimer);
+      state.lobby.returnRetryTimer = null;
+    }
+  }
+
+  function captureLobbyReturnSnapshot(mode, codeOverride) {
+    return {
+      mode,
+      code: codeOverride || state.lobby.roomCode || '',
+      slotNumber: state.lobby.slotNumber,
+      visibility: state.lobby.visibility || 'public',
+      wasLeader: Boolean(state.lobby.isLeader),
+      map: state.lobby.selectedMapName || 'TREASURE.LVL',
+      title: state.lobby.roomTitle || '',
+      gameMode: state.lobby.gameMode || 'highest-score',
+      seatTeams: state.lobby.seatTeams || 0,
+      seats: Array.isArray(state.lobby.seats)
+        ? state.lobby.seats.map((s) => ({ ...s }))
+        : createDefaultSeats(),
+      customColors: Array.isArray(state.lobby.customColors)
+        ? state.lobby.customColors.slice(0, 4)
+        : ['', '', '', ''],
+      lighting: state.lobby.lighting || 'day',
+    };
+  }
+
   function disconnectLobbyClient(mode) {
     state.lobbyConnectSeq++;
+    clearLobbyReturnRetryTimer();
     stopLobbyPassRefreshTimer();
     if (state.planSyncTimer) {
       clearTimeout(state.planSyncTimer);
@@ -2386,13 +2418,21 @@
       : Boolean(activeSeats.length >= 3 && (state.lobby.seatTeams !== 0 || (state.lobby.isLeader && state.lobby.teamsExpanded)));
   }
 
-  async function connectLobbyClient({ code, visibility, isJoining }) {
+  async function connectLobbyClient({
+    code,
+    visibility,
+    isJoining,
+    returningFromMatch = false,
+    allowRetry = false,
+    returnRetryCount = 0,
+  }) {
     const NET = window.AntsLobbyNet;
     if (!NET) return;
 
     const wsUrl = toGameWsUrl(state.settings.serverUrl);
     if (!wsUrl) return;
 
+    clearLobbyReturnRetryTimer();
     const connectSeq = ++state.lobbyConnectSeq;
     state.lobby.connecting = true;
     if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
@@ -2555,6 +2595,9 @@
       const launchLighting = state.lobby.lighting;
       const launchTeamColors = state.lobby.customColors.slice();
 
+      // Save lobby snapshot so post-match "Back to Lobby" returns cleanly to this room.
+      state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online', roomCode);
+
       // Quiet disconnect so ants_server holds the reserved seat for our key.
       closeColorPopover();
       closeMapPickerModal();
@@ -2609,6 +2652,37 @@
       if (client !== state.lobbyClient) return;
       const reason = ev && typeof ev.reason === 'number' ? ev.reason : 0;
       disconnectLobbyClient('drop');
+
+      if (returningFromMatch && reason === NET.REJECT.MatchRunning) {
+        if (allowRetry && returnRetryCount < 3) {
+          const nextAttempt = returnRetryCount + 1;
+          state.lobby.returnRetryTimer = setTimeout(() => {
+            state.lobby.returnRetryTimer = null;
+            if (state.activeView !== 'lobby' || state.lobbyClient || state.gameRunning) return;
+            connectLobbyClient({
+              code,
+              visibility,
+              isJoining: false,
+              returningFromMatch: true,
+              allowRetry: true,
+              returnRetryCount: nextAttempt,
+            });
+          }, 900);
+          if (state.activeView === 'lobby') {
+            $('roomChatSub').textContent = `Room ${code} \u00b7 Reconnecting...`;
+            renderLobbyView();
+          }
+        } else {
+          appendRoomChatLine(
+            'System',
+            `Match in "${code}" is still finishing on the server. Stay in the lobby or click Leave Lobby to return to the hub.`,
+            'sys'
+          );
+          if (state.activeView === 'lobby') renderLobbyView();
+        }
+        sendHubPresence(true);
+        return;
+      }
 
       if (isJoining && reason === NET.REJECT.MatchRunning) {
         const fromExternal = Boolean(state.lobby.fromExternal);
@@ -2699,6 +2773,8 @@
 
     closeColorPopover();
     closeMapPickerModal();
+    clearLobbyReturnRetryTimer();
+    state.lobby.lastMatchReturn = null;
     disconnectLobbyClient('leave');
 
     const layout = state.hub.layout || computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
@@ -2759,6 +2835,8 @@
     const stayOnCurrentView = Boolean(opts && opts.stayOnCurrentView && state.activeView !== 'lobby');
     closeColorPopover();
     closeMapPickerModal();
+    clearLobbyReturnRetryTimer();
+    state.lobby.lastMatchReturn = null;
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
     if (state.lobby.titleDebounceTimer) {
@@ -4207,7 +4285,7 @@
       if (!state.gameRunning) {
         $('launchStatusBadge').textContent = waitingNames.length
           ? `Waiting for Ready: ${waitingNames.join(', ')}`
-          : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to hub on exit');
+          : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
       }
     }
   }
@@ -4254,6 +4332,7 @@
 
       // Single player with no bots/opponents: leave the online room and run a solo practice match locally.
       const launchTeamColors = state.lobby.customColors.slice();
+      state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online-solo', state.lobby.roomCode);
       closeColorPopover();
       disconnectLobbyClient('leave');
       sendCustomPresence({ at: 'play', map: state.lobby.selectedMapName, slot: state.lobby.slotNumber, pub: false });
@@ -4276,6 +4355,7 @@
     }
 
     // Offline local solo / bots fallback
+    state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('local', state.lobby.roomCode);
     closeColorPopover();
     const teamsApi = getTeamsApi();
     const activeForLaunch = getActiveSeatIndices();
@@ -5997,19 +6077,91 @@
         sendHubPresence(true);
       } else if (payload.state === 'exited') {
         state.gameRunning = false;
-        $('launchStatusBadge').textContent = 'Returns to hub on exit';
-        if (state.activeView === 'lobby' && !state.lobbyClient) {
-          state.lobby.roomCode = '';
-          state.lobby.slotNumber = null;
-          setActiveView('hub');
+        state.lobby.starting = false;
+        $('launchStatusBadge').textContent = 'Returns to lobby on exit';
+
+        const exitAction = typeof payload.exitAction === 'string' ? payload.exitAction : '';
+        const launchKind = typeof payload.launchKind === 'string' ? payload.launchKind : '';
+        const unexpectedError = Boolean(payload.code && payload.code !== 0 && !exitAction);
+
+        if (launchKind === 'replay') {
+          if (unexpectedError) {
+            showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+          } else {
+            showToast('Returned to Ants & Uncles hub.');
+          }
+        } else if (exitAction === 'back_to_hub') {
+          clearLobbyReturnRetryTimer();
+          state.lobby.lastMatchReturn = null;
+          if (state.activeView === 'lobby' || state.lobbyClient || state.lobby.roomCode) {
+            leaveLobby();
+          } else if (state.activeView !== 'hub') {
+            setActiveView('hub');
+          }
+          if (unexpectedError) {
+            showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+          } else {
+            showToast('Returned to Ants & Uncles hub.');
+          }
+        } else if (state.activeView === 'lobby' || state.lobby.lastMatchReturn) {
+          const snap = state.lobby.lastMatchReturn;
+          if (
+            snap &&
+            (snap.mode === 'online' || snap.mode === 'online-solo') &&
+            snap.code &&
+            window.AntsLobbyNet &&
+            !state.lobbyClient
+          ) {
+            state.lobby.roomCode = snap.code;
+            state.lobby.slotNumber = snap.slotNumber;
+            state.lobby.visibility = snap.visibility || 'public';
+            state.lobby.selectedMapName = snap.map || state.lobby.selectedMapName;
+            state.lobby.roomTitle = snap.title || '';
+            state.lobby.gameMode = snap.gameMode || 'highest-score';
+            state.lobby.seatTeams = snap.seatTeams || 0;
+            state.lobby.seats = Array.isArray(snap.seats)
+              ? snap.seats.map((s) => ({ ...s }))
+              : createDefaultSeats();
+            state.lobby.customColors = Array.isArray(snap.customColors)
+              ? snap.customColors.slice(0, 4)
+              : ['', '', '', ''];
+            state.lobby.lighting = snap.lighting || 'day';
+            state.lobby.starting = false;
+            state.lobby.connected = false;
+            state.lobby.ready = false;
+            state.lobby.isLeader = Boolean(snap.wasLeader);
+
+            if (state.activeView !== 'lobby') setActiveView('lobby');
+            else renderLobbyView();
+
+            connectLobbyClient({
+              code: snap.code,
+              visibility: state.lobby.visibility,
+              isJoining: false,
+              returningFromMatch: true,
+              allowRetry: exitAction === 'back_to_lobby',
+              returnRetryCount: 0,
+            });
+          } else {
+            if (state.activeView !== 'lobby') setActiveView('lobby');
+            else renderLobbyView();
+          }
+
+          if (unexpectedError) {
+            showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+          } else {
+            showToast('Returned to game lobby.');
+          }
+        } else {
+          if (unexpectedError) {
+            showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
+          } else {
+            showToast('Returned to Ants & Uncles hub.');
+          }
         }
+
         sendHubPresence(true);
         pollHubState();
-        if (payload.code && payload.code !== 0) {
-          showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
-        } else {
-          showToast('Returned to Ants & Uncles hub.');
-        }
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
       } else if (payload.state === 'error') {
