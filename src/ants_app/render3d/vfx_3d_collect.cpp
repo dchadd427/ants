@@ -887,6 +887,7 @@ void VfxFrameData::clear() noexcept {
     spark_emitters.clear();
     alpha_billboards.clear();
     additive_billboards.clear();
+    lightning_beams.clear();
     alpha_discs.clear();
     additive_discs.clear();
     overlay_discs.clear();
@@ -1166,6 +1167,472 @@ void clamp_cell_range(int32_t& c0, int32_t& c1, int32_t max_span) noexcept {
     }
 }
 
+bool is_water_tile(const ants::sim::WorldState* world, float wx, float wz) noexcept {
+    if (world == nullptr || world->width == 0u || world->height == 0u || world->cells.empty()) return false;
+    const int32_t tx = static_cast<int32_t>(std::floor(wx));
+    const int32_t tz = static_cast<int32_t>(std::floor(wz));
+    if (tx < 0 || tz < 0 ||
+        static_cast<uint32_t>(tx) >= world->width ||
+        static_cast<uint32_t>(tz) >= world->height) {
+        return false;
+    }
+    const size_t idx = static_cast<size_t>(tz) * static_cast<size_t>(world->width) + static_cast<size_t>(tx);
+    if (idx >= world->cells.size()) return false;
+    const auto& cell = world->cells[idx];
+    return (cell.terrain_type == ants::sim::TERRAIN_WATER || cell.surface_type == ants::sim::SurfaceType::Water) &&
+           !cell.has_any_bridge();
+}
+
+void emit_storm_ground_lightning(float lo_x, float hi_x,
+                                 float lo_z, float hi_z,
+                                 float map_w, float map_h,
+                                 int32_t quality,
+                                 const StormLightningSample& strike,
+                                 const ants::sim::WorldState* world_fog_guard,
+                                 VfxFrameData& out) {
+    if (!strike.is_ground_strike) return;
+    const float age = strike.strike_age_sec;
+    if (!std::isfinite(age) || age < 0.0f || age >= 1.45f) return;
+
+    const float mw = std::max(1.0f, map_w);
+    const float mh = std::max(1.0f, map_h);
+    if (std::min(hi_x, mw) <= std::max(lo_x, 0.0f) || std::min(hi_z, mh) <= std::max(lo_z, 0.0f)) return;
+
+    const float half_w = std::max(1.0f, 0.5f * (hi_x - lo_x));
+    const float half_h = std::max(1.0f, 0.5f * (hi_z - lo_z));
+    const float cam_cx = 0.5f * (lo_x + hi_x);
+    const float cam_cz = 0.5f * (lo_z + hi_z);
+    const uint32_t seed = (strike.strike_seed != 0u) ? strike.strike_seed : 0x51A7BEEFu;
+    const float bolt_int = clamp01(strike.bolt_intensity);
+
+    const float pad_x = std::min(1.5f, mw * 0.15f);
+    const float pad_z = std::min(1.5f, mh * 0.15f);
+    const float vis_x0 = std::max(lo_x + half_w * 0.16f, pad_x);
+    const float vis_x1 = std::min(hi_x - half_w * 0.16f, mw - pad_x);
+    // Keep ground contact below the top strip of the viewport so the full jagged bolt sweeps visibly from sky to earth.
+    const float vis_z0 = std::max(lo_z + half_h * 0.24f, pad_z);
+    const float vis_z1 = std::min(hi_z - half_h * 0.16f, mh - pad_z);
+    const float bx0 = (vis_x0 <= vis_x1) ? vis_x0 : std::clamp(cam_cx, pad_x, mw - pad_x);
+    const float bx1 = (vis_x0 <= vis_x1) ? vis_x1 : bx0;
+    const float bz0 = (vis_z0 <= vis_z1) ? vis_z0 : std::clamp(cam_cz, pad_z, mh - pad_z);
+    const float bz1 = (vis_z0 <= vis_z1) ? vis_z1 : bz0;
+
+    // Choose a deterministic off-center strike position (15%-45% of view extent), preferring solid ground & FoW-visible tiles.
+    const float ang0 = clamp01(strike.strike_u) * kTwoPi;
+    const float r0 = 0.30f + 0.36f * clamp01(strike.strike_v);
+    float sx = cam_cx;
+    float sz = cam_cz;
+    bool found_land = false;
+    bool found_any = false;
+    bool landed_on_water = false;
+    for (uint32_t attempt = 0u; attempt < 10u; ++attempt) {
+        const float ang = (attempt == 0u) ? ang0 : (ang0 + static_cast<float>(attempt) * 2.39996323f);
+        const float r_frac = (attempt == 0u) ? r0 : (0.24f + 0.44f * hash01(seed + attempt * 37u + 11u));
+        const float cand_x = std::clamp(cam_cx + std::cos(ang) * half_w * r_frac, bx0, bx1);
+        const float cand_z = std::clamp(cam_cz + std::sin(ang) * half_h * r_frac + half_h * 0.08f, bz0, bz1);
+        if (!tile_visible(world_fog_guard, cand_x, cand_z)) continue;
+        const bool water = is_water_tile(world_fog_guard, cand_x, cand_z);
+        if (!found_any) {
+            sx = cand_x;
+            sz = cand_z;
+            found_any = true;
+            landed_on_water = water;
+        }
+        if (!water) {
+            sx = cand_x;
+            sz = cand_z;
+            found_land = true;
+            landed_on_water = false;
+            break;
+        }
+    }
+    if (!found_any) return;
+    (void)found_land;
+
+    ++out.counts.lightning_strikes;
+    const float ground_y = landed_on_water ? 0.006f : 0.0f;
+    const float view_scale = std::clamp(half_h / 10.5f, 0.68f, 1.85f);
+
+    // 1. Towering 3D Jagged Cloud-to-Ground Bolt + 2-4 Secondary Forks (0..0.48 s)
+    if (age < 0.48f && bolt_int > 0.015f) {
+        struct Pt3 {
+            float x{0.0f};
+            float y{0.0f};
+            float z{0.0f};
+        };
+        const float depth_r = std::max(half_h * kCosTheta + 16.0f, 32.0f);
+        const float dz_ctr = sz - cam_cz;
+        const float lean_sign = (hash01(seed + 13u) >= 0.5f) ? 1.0f : -1.0f;
+        const float lean_x = lean_sign * (1.8f + 3.0f * hash01(seed + 17u)) * std::clamp(view_scale, 0.75f, 1.55f);
+        const float lean_z = -(1.4f + 2.4f * hash01(seed + 19u));
+        const float needed_y = (1.16f * half_h + dz_ctr + lean_z) / kLift;
+        const float max_safe_y = (0.90f * depth_r - std::max(0.0f, (sz + lean_z) - cam_cz) * kCosTheta) / kSinTheta;
+        const float base_h = 18.5f + 5.5f * hash01(seed + 23u);
+        const float bolt_h = std::clamp(std::max(base_h, needed_y), 18.0f, std::max(18.5f, std::min(31.0f, max_safe_y)));
+
+        constexpr size_t kMaxPts = 17u;
+        std::array<Pt3, kMaxPts> trunk{};
+        const size_t n_seg = (quality <= 0) ? 8u : 16u;
+        trunk[0] = Pt3{sx + lean_x, ground_y + bolt_h, sz + lean_z};
+        trunk[n_seg] = Pt3{sx, ground_y, sz};
+
+        const float disp_scale = std::clamp(bolt_h / 20.0f, 0.85f, 1.45f) * std::clamp(view_scale, 0.75f, 1.45f);
+        float amp_x = 2.05f * disp_scale;
+        float amp_z = 0.85f * disp_scale;
+        uint32_t disp_salt = 101u;
+        for (size_t step = n_seg; step >= 2u; step /= 2u) {
+            const size_t half_step = step / 2u;
+            for (size_t i = 0u; i < n_seg; i += step) {
+                const size_t mid = i + half_step;
+                const Pt3& a = trunk[i];
+                const Pt3& b = trunk[i + step];
+                const float jx = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 19u) * 2.0f - 1.0f) * amp_x;
+                const float jz = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 31u + 7u) * 2.0f - 1.0f) * amp_z;
+                const float jy = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 43u + 13u) - 0.5f) * (amp_z * 0.28f);
+                trunk[mid] = Pt3{
+                    0.5f * (a.x + b.x) + jx,
+                    std::max(ground_y + 0.14f, 0.5f * (a.y + b.y) + jy),
+                    0.5f * (a.z + b.z) + jz
+                };
+            }
+            amp_x *= 0.54f;
+            amp_z *= 0.54f;
+            disp_salt += 137u;
+        }
+
+        const size_t reserve_beams = (quality <= 0) ? 20u : ((quality == 1) ? 64u : 84u);
+        out.lightning_beams.reserve(out.lightning_beams.size() + reserve_beams);
+
+        auto emit_bolt_seg = [&](const Pt3& p0, const Pt3& p1,
+                                 float core_w0, float core_w1,
+                                 float halo_w0, float halo_w1,
+                                 float intensity,
+                                 bool is_fork) {
+            if (intensity < 0.015f) return;
+            // Layer 1: Wide soft electric cyan-violet atmospheric corona halo
+            out.lightning_beams.push_back(VfxLightningBeam3D{
+                p0.x, p0.y, p0.z, halo_w0,
+                p1.x, p1.y, p1.z, halo_w1,
+                is_fork ? 0.44f : 0.34f,
+                is_fork ? 0.58f : 0.70f,
+                1.00f,
+                clamp01(intensity * (is_fork ? 0.44f : 0.56f)),
+                2.35f, sx, sz, 0.0f
+            });
+            // Layer 2: Thin blazing incandescent white-blue plasma core
+            out.lightning_beams.push_back(VfxLightningBeam3D{
+                p0.x, p0.y, p0.z, core_w0,
+                p1.x, p1.y, p1.z, core_w1,
+                is_fork ? 0.80f : 0.92f,
+                is_fork ? 0.90f : 0.97f,
+                1.00f,
+                clamp01(intensity * (is_fork ? 0.84f : 1.00f)),
+                is_fork ? 9.5f : 11.5f, sx, sz, 0.0f
+            });
+            out.counts.lightning_beams += 2u;
+        };
+
+        // Main jagged sky-to-ground trunk (gentle taper near ground contact)
+        for (size_t i = 0u; i < n_seg; ++i) {
+            const float u0 = static_cast<float>(i) / static_cast<float>(n_seg);
+            const float u1 = static_cast<float>(i + 1u) / static_cast<float>(n_seg);
+            const float core_w0 = lerpf(0.155f, 0.112f, u0) * view_scale;
+            const float core_w1 = lerpf(0.155f, 0.112f, u1) * view_scale;
+            const float halo_w0 = lerpf(0.58f, 0.44f, u0) * view_scale;
+            const float halo_w1 = lerpf(0.58f, 0.44f, u1) * view_scale;
+            emit_bolt_seg(trunk[i], trunk[i + 1u], core_w0, core_w1, halo_w0, halo_w1, bolt_int, false);
+        }
+
+        // Secondary downward fork branches (Medium: 3 forks, High: 4 forks + 2 fine sub-twigs)
+        if (quality >= 1) {
+            const float fork_fade = 1.0f - smooth01((age - 0.24f) / 0.18f);
+            const float fork_base_int = bolt_int * fork_fade;
+            if (fork_base_int > 0.02f) {
+                const float y_vis_top = std::clamp((half_h * 0.94f + dz_ctr) / kLift, 6.0f, bolt_h * 0.88f);
+                const size_t fork_count = (quality >= 2) ? 4u : 3u;
+                static constexpr float kForkFracY[4] = {0.74f, 0.54f, 0.36f, 0.88f};
+                std::array<size_t, 4> used_nodes{};
+                size_t used_count = 0u;
+                const float fork_scale = std::clamp(y_vis_top / 12.0f, 0.72f, 1.48f);
+
+                for (size_t f = 0u; f < fork_count; ++f) {
+                    const uint32_t fseed = seed + 701u + static_cast<uint32_t>(f) * 97u;
+                    const float target_y = ground_y + y_vis_top * std::clamp(kForkFracY[f] + (hash01(fseed) - 0.5f) * 0.08f, 0.24f, 0.92f);
+                    size_t best_idx = 2u;
+                    float best_err = 1e9f;
+                    for (size_t idx = 2u; idx + 2u < n_seg; ++idx) {
+                        bool taken = false;
+                        for (size_t u = 0u; u < used_count; ++u) {
+                            if (used_nodes[u] == idx) { taken = true; break; }
+                        }
+                        if (taken) continue;
+                        const float err = std::fabs(trunk[idx].y - target_y);
+                        if (err < best_err) {
+                            best_err = err;
+                            best_idx = idx;
+                        }
+                    }
+                    used_nodes[used_count++] = best_idx;
+
+                    const Pt3 root = trunk[best_idx];
+                    const float side = (((f & 1u) == 0u) ? -1.0f : 1.0f) * lean_sign;
+                    const float reach_x = side * (2.1f + 2.6f * hash01(fseed + 11u)) * fork_scale;
+                    const float drop_y = (2.6f + 3.2f * hash01(fseed + 19u)) * fork_scale;
+                    const float reach_z = (hash01(fseed + 29u) * 2.0f - 1.0f) * 1.4f * fork_scale;
+                    const Pt3 tip{
+                        root.x + reach_x,
+                        std::max(ground_y + 0.55f, root.y - drop_y),
+                        root.z + reach_z
+                    };
+
+                    std::array<Pt3, 5> fpts{};
+                    fpts[0] = root;
+                    fpts[4] = tip;
+                    float famp_x = 0.72f * fork_scale;
+                    float famp_z = 0.36f * fork_scale;
+                    uint32_t fsalt = 31u;
+                    for (size_t step = 4u; step >= 2u; step /= 2u) {
+                        const size_t hstep = step / 2u;
+                        for (size_t i = 0u; i < 4u; i += step) {
+                            const size_t mid = i + hstep;
+                            const float jx = (hash01(fseed + fsalt + static_cast<uint32_t>(mid) * 17u) * 2.0f - 1.0f) * famp_x;
+                            const float jz = (hash01(fseed + fsalt + static_cast<uint32_t>(mid) * 23u + 5u) * 2.0f - 1.0f) * famp_z;
+                            fpts[mid] = Pt3{
+                                0.5f * (fpts[i].x + fpts[i + step].x) + jx,
+                                std::max(ground_y + 0.45f, 0.5f * (fpts[i].y + fpts[i + step].y)),
+                                0.5f * (fpts[i].z + fpts[i + step].z) + jz
+                            };
+                        }
+                        famp_x *= 0.52f;
+                        famp_z *= 0.52f;
+                        fsalt += 67u;
+                    }
+
+                    const float fi = fork_base_int * (0.68f + 0.22f * hash01(fseed + 41u));
+                    for (size_t i = 0u; i < 4u; ++i) {
+                        const float u0 = static_cast<float>(i) * 0.25f;
+                        const float u1 = static_cast<float>(i + 1u) * 0.25f;
+                        const float cw0 = lerpf(0.090f, 0.024f, u0) * view_scale;
+                        const float cw1 = lerpf(0.090f, 0.024f, u1) * view_scale;
+                        const float hw0 = lerpf(0.32f, 0.095f, u0) * view_scale;
+                        const float hw1 = lerpf(0.32f, 0.095f, u1) * view_scale;
+                        emit_bolt_seg(fpts[i], fpts[i + 1u], cw0, cw1, hw0, hw1, fi * lerpf(1.0f, 0.55f, u0), true);
+                    }
+
+                    // High quality: delicate 2-segment sub-twig splitting off the first 2 main forks
+                    if (quality >= 2 && f < 2u) {
+                        const Pt3 sroot = fpts[2];
+                        const Pt3 stip{
+                            sroot.x + side * (1.0f + 1.1f * hash01(fseed + 59u)) * fork_scale,
+                            std::max(ground_y + 0.50f, sroot.y - (1.4f + 1.2f * hash01(fseed + 67u)) * fork_scale),
+                            sroot.z + (hash01(fseed + 73u) * 2.0f - 1.0f) * 0.65f * fork_scale
+                        };
+                        const Pt3 smid{
+                            0.5f * (sroot.x + stip.x) + (hash01(fseed + 79u) * 2.0f - 1.0f) * 0.34f * fork_scale,
+                            std::max(ground_y + 0.45f, 0.5f * (sroot.y + stip.y)),
+                            0.5f * (sroot.z + stip.z) + (hash01(fseed + 83u) * 2.0f - 1.0f) * 0.18f * fork_scale
+                        };
+                        const float sfi = fi * 0.68f;
+                        emit_bolt_seg(sroot, smid, 0.048f * view_scale, 0.030f * view_scale,
+                                      0.18f * view_scale, 0.11f * view_scale, sfi, true);
+                        emit_bolt_seg(smid, stip, 0.030f * view_scale, 0.016f * view_scale,
+                                      0.11f * view_scale, 0.06f * view_scale, sfi * 0.65f, true);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Ground Impact Core Bloom right at bolt-ground contact (0..0.38 s)
+    if (age < 0.38f) {
+        const float bu = clamp01(age / 0.38f);
+        const float b_env = smooth01(age / 0.015f) * (1.0f - std::pow(bu, 1.35f)) * (0.45f + 0.55f * bolt_int);
+        if (b_env > 0.02f) {
+            const float b_scale = std::clamp(view_scale, 0.80f, 1.35f);
+            const float outer_sz = lerpf(0.95f, 2.05f, smooth01(bu / 0.14f)) * (1.0f - 0.48f * bu) * b_scale;
+            out.additive_billboards.push_back(VfxBillboard3D{
+                sx, ground_y + 0.24f, sz, outer_sz,
+                bu, 1.0f, bu * 2.4f, hash01(seed + 151u),
+                0.48f, 0.84f, 1.00f, clamp01(b_env * 0.96f),
+                2.0f, 8.0f, 0.36f, 0.0f
+            });
+            out.additive_billboards.push_back(VfxBillboard3D{
+                sx, ground_y + 0.26f, sz, outer_sz * 0.56f,
+                bu, 1.0f, -bu * 3.1f, hash01(seed + 167u),
+                0.92f, 0.97f, 1.00f, clamp01(b_env * 0.98f),
+                2.0f, 6.0f, 0.60f, 0.0f
+            });
+            if (quality >= 1) {
+                out.additive_discs.push_back(VfxGroundDisc3D{
+                    sx, ground_y + 0.045f, sz,
+                    lerpf(0.55f, 1.65f, smooth01(bu / 0.16f)) * (1.0f - 0.32f * bu),
+                    bu, bu * 1.8f, 0.20f, hash01(seed + 179u),
+                    0.44f, 0.84f, 1.00f, clamp01(b_env * 0.86f),
+                    5.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+    }
+
+    // 3. Expanding Horizontal Electric Shockwave / Plasma Ring hugging terrain (0..0.52 s)
+    if (age < 0.52f) {
+        const float ru = clamp01(age / 0.52f);
+        const float ra = smooth01(ru / 0.07f) * std::pow(1.0f - smooth01((ru - 0.22f) / 0.78f), 1.25f);
+        if (ra > 0.02f) {
+            out.additive_discs.push_back(VfxGroundDisc3D{
+                sx, ground_y + 0.12f, sz, lerpf(0.38f, 3.15f, std::pow(ru, 0.56f)),
+                ru, -ru * 1.6f, lerpf(0.18f, 0.065f, ru), hash01(seed + 193u),
+                0.50f, 0.88f, 1.00f, clamp01(ra * 0.94f),
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+            if (quality >= 1 && age < 0.44f) {
+                const float ru2 = clamp01(age / 0.44f);
+                const float ra2 = smooth01(ru2 / 0.08f) * std::pow(1.0f - smooth01((ru2 - 0.18f) / 0.82f), 1.30f);
+                if (ra2 > 0.02f) {
+                    out.additive_discs.push_back(VfxGroundDisc3D{
+                        sx, ground_y + 0.115f, sz, lerpf(0.24f, 2.25f, std::pow(ru2, 0.64f)),
+                        ru2, ru2 * 2.1f, lerpf(0.15f, 0.055f, ru2), hash01(seed + 211u),
+                        0.76f, 0.92f, 1.00f, clamp01(ra2 * 0.76f),
+                        4.0f, 0.0f, 0.0f, 0.0f
+                    });
+                }
+            }
+        }
+    }
+
+    // 4. Deterministic Radial Upward Electric Sparks / Hot Embers under gravity (0..0.65 s, Medium/High)
+    if (quality >= 1 && age < 0.65f) {
+        const uint32_t spark_count = (quality >= 2) ? 18u : 12u;
+        const float su = clamp01(age / 0.65f);
+        const float dt_s = age;
+        const float drag_t = (1.0f - std::exp(-dt_s * 1.55f)) / 1.55f;
+        const float drag_v = std::exp(-dt_s * 1.55f);
+        const float spark_fade = smooth01(su / 0.06f) * (1.0f - std::pow(su, 1.35f));
+        if (spark_fade > 0.02f) {
+            for (uint32_t i = 0u; i < spark_count; ++i) {
+                const uint32_t ss = seed + 313u + i * 23u;
+                const float ang = (static_cast<float>(i) / static_cast<float>(spark_count)) * kTwoPi +
+                                  (hash01(ss) - 0.5f) * 0.36f;
+                const float spd_h = 2.6f + 3.4f * hash01(ss + 1u);
+                const float spd_y = 3.8f + 3.8f * hash01(ss + 2u);
+                const float rh = 0.14f + spd_h * drag_t;
+                float py = ground_y + 0.14f + spd_y * dt_s - 6.25f * dt_s * dt_s;
+                float vy = spd_y - 12.5f * dt_s;
+                if (py < ground_y + 0.05f) {
+                    py = ground_y + 0.05f + std::fabs(py - (ground_y + 0.05f)) * 0.32f;
+                    vy = std::fabs(vy) * 0.32f;
+                }
+                const float vh = spd_h * drag_v;
+                const float vx = std::cos(ang) * vh;
+                const float vz = std::sin(ang) * vh;
+                const float vel_r = vx;
+                const float vel_u = vy * kCosTheta - vz * kSinTheta;
+                const float spin = std::atan2(-vel_r, vel_u);
+                const bool pale_violet = ((i % 3u) == 0u);
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    sx + std::cos(ang) * rh, py, sz + std::sin(ang) * rh,
+                    (0.085f + 0.035f * hash01(ss + 3u)) * (0.45f + 0.55f * spark_fade),
+                    su, 2.75f, spin, hash01(ss + 5u),
+                    pale_violet ? 0.84f : 0.56f,
+                    pale_violet ? 0.90f : 0.90f,
+                    1.00f,
+                    clamp01(spark_fade * 0.94f),
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+        // High quality: brief electric crackle pop glints right around the ground contact point
+        if (quality >= 2 && age < 0.28f) {
+            const float cu = clamp01(age / 0.28f);
+            for (uint32_t i = 0u; i < 3u; ++i) {
+                const uint32_t cs = seed + 521u + i * 29u;
+                const float ang = hash01(cs) * kTwoPi + cu * 1.4f;
+                const float rad = lerpf(0.32f, 1.05f, hash01(cs + 3u)) * (0.45f + 0.55f * cu);
+                const float pop = std::sin(clamp01((cu - static_cast<float>(i) * 0.14f) / 0.65f) * kPi);
+                if (pop < 0.05f) continue;
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    sx + std::cos(ang) * rad, ground_y + 0.18f + hash01(cs + 7u) * 0.36f, sz + std::sin(ang) * rad,
+                    0.22f * pop, cu, 1.0f, ang * 2.0f, hash01(cs + 11u),
+                    0.66f, 0.90f, 1.00f, clamp01(pop * 0.86f),
+                    2.0f, 5.0f, 0.55f, 0.0f
+                });
+            }
+        }
+    }
+
+    // 5. Residual Ground Scorch / Hot Ember Glow + Subtle Sizzling Steam Wisps (0..1.44 s, Medium/High)
+    if (quality >= 1) {
+        const float sc_in = smooth01(age / 0.07f);
+        const float sc_out = 1.0f - smooth01((age - 0.55f) / 0.87f);
+        const float sc_a = sc_in * sc_out;
+        if (sc_a > 0.02f) {
+            const float ember = (age < 1.15f) ? (1.0f - smooth01(age / 1.15f)) : 0.0f;
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                sx, ground_y + 0.020f, sz, lerpf(0.58f, 1.38f, smooth01(age / 0.20f)),
+                clamp01(age / 1.42f), hash01(seed + 601u) * kTwoPi, 0.22f, hash01(seed + 607u),
+                0.04f, 0.045f, 0.06f, clamp01(sc_a * (landed_on_water ? 0.22f : 0.72f)),
+                0.0f, ember * (landed_on_water ? 0.35f : 1.25f), 0.0f, 0.0f
+            });
+        }
+        if (age < 1.15f) {
+            const float gu = clamp01(age / 1.15f);
+            const float ga = smooth01(age / 0.05f) * (1.0f - smooth01((age - 0.15f) / 1.00f));
+            if (ga > 0.02f) {
+                out.additive_discs.push_back(VfxGroundDisc3D{
+                    sx, ground_y + 0.032f, sz, lerpf(1.40f, 0.75f, gu),
+                    gu, gu * 1.5f, 0.22f, hash01(seed + 613u),
+                    0.36f, 0.78f, 1.00f, clamp01(ga * 0.54f),
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+        if (age >= 0.06f && age < 1.18f) {
+            const uint32_t wisp_count = (quality >= 2) ? 4u : 3u;
+            const float wu = clamp01((age - 0.06f) / 1.12f);
+            const float w_env = smooth01(wu / 0.20f) * (1.0f - smooth01((wu - 0.35f) / 0.65f));
+            if (w_env > 0.03f) {
+                for (uint32_t i = 0u; i < wisp_count; ++i) {
+                    const uint32_t ws = seed + 641u + i * 19u;
+                    const float ang = (static_cast<float>(i) / static_cast<float>(wisp_count)) * kTwoPi +
+                                      hash01(ws) * 0.7f;
+                    const float rad = lerpf(0.14f, 0.78f, std::pow(wu, 0.70f));
+                    const float py = ground_y + lerpf(0.18f, 1.35f + hash01(ws + 3u) * 0.45f, std::pow(wu, 0.76f));
+                    out.alpha_billboards.push_back(VfxBillboard3D{
+                        sx + std::cos(ang) * rad, py, sz + std::sin(ang) * rad,
+                        lerpf(0.28f, 0.64f, wu), wu, 1.05f,
+                        (((i & 1u) == 0u) ? 1.0f : -1.0f) * wu * 1.1f, hash01(ws + 7u),
+                        0.58f, 0.70f, 0.84f, clamp01(w_env * 0.28f),
+                        1.0f, 0.0f, 0.0f, 0.0f
+                    });
+                }
+            }
+        }
+    }
+
+    // 6. Localized Dynamic Radial Ground Illumination (TerrainGlow) + Water Strike Ripple
+    if (age < 0.48f || bolt_int > 0.02f) {
+        const float flash_g = std::max(bolt_int * 2.75f,
+                                       (age < 0.45f) ? ((1.0f - age / 0.45f) * 1.45f) : 0.0f);
+        if (flash_g > 0.03f) {
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{sx, sz, lerpf(6.8f, 4.4f, clamp01(age / 0.48f)), flash_g, 1.35f, 1.98f, 3.15f},
+                200.0f
+            });
+        }
+    } else if (age < 1.40f) {
+        const float ember_g = (1.0f - smooth01((age - 0.48f) / 0.92f)) * 0.72f;
+        if (ember_g > 0.03f) {
+            out.glows.push_back(VfxGlowCandidate{
+                TerrainGlow{sx, sz, 2.3f, ember_g, 0.92f, 1.42f, 2.10f},
+                95.0f
+            });
+        }
+    }
+    if (landed_on_water && age < 0.65f && out.ripples.size() < 16u) {
+        out.ripples.push_back(WaterRipple{sx, sz, clamp01(age / 0.65f) * 0.65f, 1.85f});
+    }
+}
+
 }  // namespace
 
 void collect_storm_rain_vfx(float min_tx, float max_tx,
@@ -1175,7 +1642,8 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             int32_t quality,
                             float lightning_flash,
                             const ants::sim::WorldState* world_fog_guard,
-                            VfxFrameData& out) {
+                            VfxFrameData& out,
+                            const StormLightningSample* lightning_strike) {
     const int32_t q = std::clamp(quality, 0, 2);
     const int drops_per_cell = (q == 0) ? 6 : ((q == 1) ? 11 : 18);
     const int max_drops = (q == 0) ? 320 : ((q == 1) ? 580 : 960);
@@ -1320,6 +1788,10 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                 ++out.counts.rain_splashes;
             }
         }
+    }
+
+    if (lightning_strike != nullptr && lightning_strike->is_ground_strike) {
+        emit_storm_ground_lightning(lo_x, hi_x, lo_z, hi_z, map_w, map_h, q, *lightning_strike, world_fog_guard, out);
     }
 }
 

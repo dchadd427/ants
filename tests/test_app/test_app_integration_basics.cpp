@@ -625,6 +625,301 @@ void run_suite_4_audio_mixer() {
         for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
     } TEST_END();
 
+    TEST_CASE("4.0c Procedural 5-Preset Backyard Nature Ambience & Live 3D Application Routing") {
+        // 1. Default state & out-of-range sanitization
+        {
+            AudioMixer probe;
+            probe.set_headless_mode(true);
+            ASSERT_EQ(probe.nature_ambience(), NatureAmbience::None);
+            for (int16_t s : probe.render_frames(512u)) ASSERT_EQ(s, 0);
+            probe.set_nature_ambience(static_cast<NatureAmbience>(99));
+            ASSERT_EQ(probe.nature_ambience(), NatureAmbience::None);
+            for (int16_t s : probe.render_frames(512u)) ASSERT_EQ(s, 0);
+        }
+
+        // 2. All 5 NatureAmbience modes: click-free onset, finite non-clipping decorrelated stereo,
+        //    independent of SFX volume, exact mute on weather_volume==0 & Master/Mute==0, smooth fade-out,
+        //    and pairwise distinct soundscapes.
+        constexpr std::array<NatureAmbience, 5> kModes = {
+            NatureAmbience::Day,
+            NatureAmbience::Sunset,
+            NatureAmbience::Night,
+            NatureAmbience::Twilight,
+            NatureAmbience::Overcast,
+        };
+        std::array<std::vector<int16_t>, 5> steady_buffers{};
+
+        auto analyze_pcm = [](const std::vector<int16_t>& pcm, double& rms_out, int32_t& peak_out, int32_t& max_step_out, size_t& diff_lr_out) {
+            const size_t frames = pcm.size() / 2u;
+            double sum_sq = 0.0;
+            peak_out = 0;
+            max_step_out = 0;
+            diff_lr_out = 0u;
+            int32_t prev_l = 0;
+            int32_t prev_r = 0;
+            for (size_t i = 0; i < frames; ++i) {
+                const int32_t l = pcm[i * 2u + 0u];
+                const int32_t r = pcm[i * 2u + 1u];
+                peak_out = std::max(peak_out, std::max(std::abs(l), std::abs(r)));
+                if (i > 0u) {
+                    max_step_out = std::max(max_step_out, std::max(std::abs(l - prev_l), std::abs(r - prev_r)));
+                }
+                prev_l = l;
+                prev_r = r;
+                sum_sq += static_cast<double>(l) * l + static_cast<double>(r) * r;
+                if (l != r) ++diff_lr_out;
+            }
+            rms_out = (frames > 0u) ? std::sqrt(sum_sq / static_cast<double>(frames * 2u)) : 0.0;
+        };
+
+        for (size_t idx = 0u; idx < kModes.size(); ++idx) {
+            const NatureAmbience mode = kModes[idx];
+            AudioMixer mixer;
+            mixer.set_headless_mode(true);
+            ASSERT_EQ(mixer.weather_volume(), 100);
+            ASSERT_EQ(mixer.nature_ambience(), NatureAmbience::None);
+
+            mixer.set_nature_ambience(mode);
+            ASSERT_EQ(mixer.nature_ambience(), mode);
+            ASSERT_EQ(mixer.active_channel_count(), 0u);
+
+            // Click-free 0.60 s fade-in (~0.67 s rendered)
+            const std::vector<int16_t> onset = mixer.render_frames(29400u);
+            ASSERT_LT(std::abs(static_cast<int32_t>(onset[0])), 64);
+            ASSERT_LT(std::abs(static_cast<int32_t>(onset[1])), 64);
+            double onset_rms = 0.0;
+            int32_t onset_peak = 0;
+            int32_t onset_step = 0;
+            size_t onset_diff = 0u;
+            analyze_pcm(onset, onset_rms, onset_peak, onset_step, onset_diff);
+            ASSERT_TRUE(std::isfinite(onset_rms));
+            ASSERT_LT(onset_peak, 18000);
+            ASSERT_LT(onset_step, 6000);
+
+            // Steady-state 1.0 s stereo window (total ~1.67 s: breeze + early chirps/crickets/cicadas)
+            steady_buffers[idx] = mixer.render_frames(44100u);
+            double rms = 0.0;
+            int32_t peak = 0;
+            int32_t max_step = 0;
+            size_t diff_lr = 0u;
+            analyze_pcm(steady_buffers[idx], rms, peak, max_step, diff_lr);
+            ASSERT_TRUE(std::isfinite(rms));
+            ASSERT_GT(rms, 5.0);
+            ASSERT_GT(peak, 20);
+            ASSERT_LT(peak, 18000);        // subtle headroom, zero clipping
+            ASSERT_LT(max_step, 6000);     // no glitches or discontinuities
+            ASSERT_GT(diff_lr, 15000u);    // decorrelated stereo soundscape
+            ASSERT_EQ(mixer.active_channel_count(), 0u);
+
+            // Independent of SFX volume (sound_volume == 0 leaves nature ambience audible)
+            mixer.set_sound_volume(0);
+            (void)mixer.render_frames(1024u);
+            double sfx0_rms = 0.0;
+            int32_t sfx0_peak = 0;
+            int32_t sfx0_step = 0;
+            size_t sfx0_diff = 0u;
+            analyze_pcm(mixer.render_frames(8192u), sfx0_rms, sfx0_peak, sfx0_step, sfx0_diff);
+            ASSERT_GT(sfx0_rms, 5.0);
+            ASSERT_GT(sfx0_peak, 15);
+            mixer.set_sound_volume(100);
+
+            // Ambient sound slider at 0 (weather_volume == 0) completely mutes every nature mode
+            mixer.set_weather_volume(0);
+            ASSERT_EQ(mixer.weather_volume(), 0);
+            (void)mixer.render_frames(1024u);  // allow gain smoothing ramp to reach 0
+            for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+            mixer.set_weather_volume(100);
+            (void)mixer.render_frames(1024u);
+
+            // Master volume / Mute (set_output_gain(0.0f)) silences nature ambience
+            mixer.set_output_gain(0.0f);
+            (void)mixer.render_frames(1024u);  // allow output-gain smoothing ramp to reach 0
+            for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+            mixer.set_output_gain(1.0f);
+            (void)mixer.render_frames(1024u);
+
+            // Clean fade-out on disable without spikes, reaching exact silence
+            mixer.set_nature_ambience(NatureAmbience::None);
+            ASSERT_EQ(mixer.nature_ambience(), NatureAmbience::None);
+            const std::vector<int16_t> fade = mixer.render_frames(35000u);  // > 0.60 s fade-out
+            double fade_rms = 0.0;
+            int32_t fade_peak = 0;
+            int32_t fade_step = 0;
+            size_t fade_diff = 0u;
+            analyze_pcm(fade, fade_rms, fade_peak, fade_step, fade_diff);
+            ASSERT_TRUE(std::isfinite(fade_rms));
+            ASSERT_LT(fade_peak, 18000);
+            ASSERT_LT(fade_step, 6000);
+            for (int16_t s : mixer.render_frames(512u)) ASSERT_EQ(s, 0);
+        }
+
+        // All 5 nature modes must produce mutually distinct stereo waveforms
+        for (size_t a = 0u; a < kModes.size(); ++a) {
+            for (size_t b = a + 1u; b < kModes.size(); ++b) {
+                const auto& va = steady_buffers[a];
+                const auto& vb = steady_buffers[b];
+                ASSERT_EQ(va.size(), vb.size());
+                size_t diff_samples = 0u;
+                int32_t max_diff = 0;
+                for (size_t i = 0u; i < va.size(); ++i) {
+                    const int32_t d = std::abs(static_cast<int32_t>(va[i]) - static_cast<int32_t>(vb[i]));
+                    if (d > 4) ++diff_samples;
+                    if (d > max_diff) max_diff = d;
+                }
+                ASSERT_GT(diff_samples, 15000u);
+                ASSERT_GT(max_diff, 15);
+            }
+        }
+
+        // Smooth crossfades between nature modes never clip or spike and settle to exact silence on None
+        {
+            AudioMixer xfade;
+            xfade.set_headless_mode(true);
+            for (const NatureAmbience mode : kModes) {
+                xfade.set_nature_ambience(mode);
+                const std::vector<int16_t> seg = xfade.render_frames(16384u);
+                double rms = 0.0;
+                int32_t peak = 0;
+                int32_t max_step = 0;
+                size_t diff_lr = 0u;
+                analyze_pcm(seg, rms, peak, max_step, diff_lr);
+                ASSERT_TRUE(std::isfinite(rms));
+                ASSERT_GT(rms, 3.0);
+                ASSERT_LT(peak, 18000);
+                ASSERT_LT(max_step, 6000);
+            }
+            xfade.set_nature_ambience(NatureAmbience::None);
+            (void)xfade.render_frames(35000u);
+            for (int16_t s : xfade.render_frames(512u)) ASSERT_EQ(s, 0);
+        }
+
+        // 3. Live 3D Application routes all 7 LightingPresets during gameplay and silences on pause/scorecard/Start Menu
+        {
+            const char* prev_audio = std::getenv("SDL_AUDIODRIVER");
+            const std::string saved_audio = (prev_audio != nullptr) ? std::string(prev_audio) : std::string();
+            const bool had_audio = (prev_audio != nullptr);
+            SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+
+            const std::filesystem::path tmp_ini = temp_path_of_this_run("ants_nature_ambience_3d").replace_extension(".ini");
+            std::error_code ec;
+            std::filesystem::remove(tmp_ini, ec);
+
+            ApplicationConfig cfg;
+            cfg.headless = false;
+            cfg.gl_backend = true;
+            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
+            cfg.view_mode_given = true;
+            cfg.start_menu = true;
+            cfg.start_in_map_select = true;
+            cfg.skip_intro = true;
+            cfg.fullscreen = false;
+            cfg.has_window_size = true;
+            cfg.window_w = 640;
+            cfg.window_h = 360;
+            cfg.lan_port = 0;
+            cfg.settings_path = tmp_ini.string();
+            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+            cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+
+            Application app;
+            ASSERT_TRUE(app.init(cfg));
+
+            const char* vd = std::getenv("SDL_VIDEODRIVER");
+            const bool dummy_video = (vd != nullptr && std::string(vd) == "dummy");
+            if (!dummy_video) {
+                ASSERT_TRUE(app.renderer().is_view_3d_active());
+            }
+
+            if (app.renderer().is_view_3d_active()) {
+                // Start Menu must have all ambience off
+                ASSERT_EQ(app.state(), AppState::StartMenu);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+                ASSERT_FALSE(app.audio_mixer().storm_ambience_enabled());
+                ASSERT_FALSE(app.audio_mixer().snow_ambience_enabled());
+
+                // Enter active 3D gameplay
+                ASSERT_TRUE(app.start_game(cfg.default_map_path));
+                ASSERT_EQ(app.state(), AppState::Playing);
+
+                // Every non-storm preset maps to its matching NatureAmbience (with storm & snow off)
+                const std::array<std::pair<render3d::LightingPreset, NatureAmbience>, 5> kMap = {{
+                    {render3d::LightingPreset::Day,      NatureAmbience::Day},
+                    {render3d::LightingPreset::Sunset,   NatureAmbience::Sunset},
+                    {render3d::LightingPreset::Night,    NatureAmbience::Night},
+                    {render3d::LightingPreset::Twilight, NatureAmbience::Twilight},
+                    {render3d::LightingPreset::Overcast, NatureAmbience::Overcast},
+                }};
+                for (const auto& entry : kMap) {
+                    app.renderer().set_lighting_preset_3d(entry.first);
+                    app.run_frame_with_delta(0.016f);
+                    ASSERT_EQ(app.audio_mixer().nature_ambience(), entry.second);
+                    ASSERT_FALSE(app.audio_mixer().storm_ambience_enabled());
+                    ASSERT_FALSE(app.audio_mixer().snow_ambience_enabled());
+                }
+
+                // Storm and Snow presets turn nature ambience off and activate their respective weather audio
+                app.renderer().set_lighting_preset_3d(render3d::LightingPreset::Storm);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_TRUE(app.audio_mixer().storm_ambience_enabled());
+                ASSERT_FALSE(app.audio_mixer().snow_ambience_enabled());
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+
+                app.renderer().set_lighting_preset_3d(render3d::LightingPreset::Snow);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_FALSE(app.audio_mixer().storm_ambience_enabled());
+                ASSERT_TRUE(app.audio_mixer().snow_ambience_enabled());
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+
+                // Back to Day, then verify Pause turns ambience off and Unpause restores it
+                app.renderer().set_lighting_preset_3d(render3d::LightingPreset::Day);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::Day);
+
+                SDL_WindowEvent pause_ev{};
+                pause_ev.type = SDL_WINDOWEVENT;
+                pause_ev.event = SDL_WINDOWEVENT_MINIMIZED;
+                app.handle_window_event(pause_ev);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+
+                SDL_WindowEvent resume_ev{};
+                resume_ev.type = SDL_WINDOWEVENT;
+                resume_ev.event = SDL_WINDOWEVENT_RESTORED;
+                app.handle_window_event(resume_ev);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::Day);
+
+                // Scorecard turns ambience off, hiding scorecard restores it
+                app.scorecard().show(app.sim().get_world_state().match_result, 0);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+
+                app.scorecard().hide();
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::Day);
+
+                // Returning to Start Menu turns ambience off
+                app.back_to_hub();
+                ASSERT_EQ(app.state(), AppState::StartMenu);
+                app.run_frame_with_delta(0.016f);
+                ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+            }
+
+            app.shutdown();
+            ASSERT_EQ(app.audio_mixer().nature_ambience(), NatureAmbience::None);
+            std::filesystem::remove(tmp_ini, ec);
+            if (had_audio) {
+                SDL_setenv("SDL_AUDIODRIVER", saved_audio.c_str(), 1);
+            } else {
+#if !defined(_WIN32)
+                unsetenv("SDL_AUDIODRIVER");
+#endif
+            }
+        }
+    } TEST_END();
+
     AssetArchive archive;
     std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
     bool loaded = archive.load_chd(chd_path);

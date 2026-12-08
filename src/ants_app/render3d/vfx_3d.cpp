@@ -16,6 +16,87 @@ float lerpf(float a, float b, float u) noexcept {
     return a + (b - a) * u;
 }
 
+constexpr const char* kVfxLightningVs = R"GLSL(
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 i_p0w0;   // xyz=p0, w=w0
+layout(location = 2) in vec4 i_p1w1;   // xyz=p1, w=w1
+layout(location = 3) in vec4 i_color;  // rgba
+layout(location = 4) in vec4 i_meta;   // x=coreSharp, y=strikeX, z=strikeZ, w=fogExempt
+
+uniform mat4 u_viewProj;
+uniform vec3 u_camRight;
+uniform vec3 u_camUp;
+
+out vec2 v_localPos;
+out vec2 v_segMeta;
+out vec4 v_color;
+out vec4 v_meta;
+
+void main() {
+    vec3 p0 = i_p0w0.xyz;
+    vec3 p1 = i_p1w1.xyz;
+    float w0 = max(i_p0w0.w, 0.005);
+    float w1 = max(i_p1w1.w, 0.005);
+    vec3 d = p1 - p0;
+    vec2 d2 = vec2(dot(d, u_camRight), dot(d, u_camUp));
+    float len2 = length(d2);
+    vec2 dir2 = (len2 > 1e-4) ? (d2 / len2) : vec2(0.0, -1.0);
+    vec2 perp2 = vec2(-dir2.y, dir2.x);
+
+    float t = a_corner.y * 0.5 + 0.5;
+    float w = mix(w0, w1, t);
+    float endCap = max(w0, w1);
+    vec3 axisCam = u_camRight * dir2.x + u_camUp * dir2.y;
+    vec3 sideCam = u_camRight * perp2.x + u_camUp * perp2.y;
+
+    vec3 wPos = mix(p0, p1, t) + axisCam * (a_corner.y * endCap) + sideCam * (a_corner.x * w);
+    gl_Position = u_viewProj * vec4(wPos, 1.0);
+
+    v_localPos = vec2(a_corner.x * w, a_corner.y * (0.5 * len2 + endCap));
+    v_segMeta = vec2(0.5 * len2, w);
+    v_color = i_color;
+    v_meta = i_meta;
+}
+)GLSL";
+
+constexpr const char* kVfxLightningFs = R"GLSL(
+in vec2 v_localPos;
+in vec2 v_segMeta;
+in vec4 v_color;
+in vec4 v_meta;
+
+uniform sampler2D u_fogTex;
+uniform vec2 u_mapSize;
+uniform int u_fogEnabled;
+out vec4 fragColor;
+
+void main() {
+    float fogVis = 1.0;
+    if (u_fogEnabled != 0 && v_meta.w < 0.5) {
+        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_meta.yz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        if (fogVis < 0.01) discard;
+    }
+
+    float halfLen = v_segMeta.x;
+    float w = max(v_segMeta.y, 1e-4);
+    float cy = clamp(v_localPos.y, -halfLen, halfLen);
+    float d = length(vec2(v_localPos.x, v_localPos.y - cy)) / w;
+    if (d >= 1.0) discard;
+
+    float capOver = max(0.0, abs(v_localPos.y) - halfLen) / w;
+    float capWeld = mix(1.0, 0.58, smoothstep(0.0, 0.85, capOver));
+
+    float sharp = max(v_meta.x, 1.5);
+    float edge = 1.0 - smoothstep(0.62, 1.0, d);
+    float beam = exp(-d * d * sharp) * edge;
+    float hotCore = exp(-d * d * (sharp * 2.4));
+    float a = clamp(beam * capWeld * v_color.a, 0.0, 1.0) * fogVis;
+    if (a < 0.008) discard;
+    vec3 col = mix(v_color.rgb, vec3(1.0, 1.0, 1.0), clamp(hotCore * 0.88, 0.0, 1.0));
+    fragColor = vec4(col, a);
+}
+)GLSL";
+
 }  // namespace
 
 VfxRenderer3D::~VfxRenderer3D() {
@@ -32,7 +113,8 @@ bool VfxRenderer3D::init(std::string* error_out) {
     if (!fire_prog_.compile("vfx_fire_instanced", kFireInstancedVs, kFireInstancedFs, error_out) ||
         !spark_prog_.compile("vfx_spark_instanced", kSparkInstancedVs, kSparkInstancedFs, error_out) ||
         !billboard_prog_.compile("vfx_billboard", kVfxBillboardVs, kVfxBillboardFs, error_out) ||
-        !disc_prog_.compile("vfx_ground_disc", kVfxGroundVs, kVfxGroundFs, error_out)) {
+        !disc_prog_.compile("vfx_ground_disc", kVfxGroundVs, kVfxGroundFs, error_out) ||
+        !lightning_prog_.compile("vfx_lightning_beam", kVfxLightningVs, kVfxLightningFs, error_out)) {
         shutdown();
         return false;
     }
@@ -45,6 +127,8 @@ bool VfxRenderer3D::init(std::string* error_out) {
     billboard_prog_.set_int("u_fogTex", 0);
     disc_prog_.use();
     disc_prog_.set_int("u_fogTex", 0);
+    lightning_prog_.use();
+    lightning_prog_.set_int("u_fogTex", 0);
     gl::use_program(0u);
 
     if (!build_fire_mesh() || !build_spark_mesh() || !build_quad_meshes()) {
@@ -70,18 +154,21 @@ void VfxRenderer3D::shutdown() noexcept {
         if (spark_vao_ != 0u) gl::delete_vertex_arrays(1, &spark_vao_);
         if (bb_inst_vbo_ != 0u) gl::delete_buffers(1, &bb_inst_vbo_);
         if (disc_inst_vbo_ != 0u) gl::delete_buffers(1, &disc_inst_vbo_);
+        if (lightning_inst_vbo_ != 0u) gl::delete_buffers(1, &lightning_inst_vbo_);
         if (quad_vbo_ != 0u) gl::delete_buffers(1, &quad_vbo_);
         if (bb_vao_ != 0u) gl::delete_vertex_arrays(1, &bb_vao_);
         if (disc_vao_ != 0u) gl::delete_vertex_arrays(1, &disc_vao_);
+        if (lightning_vao_ != 0u) gl::delete_vertex_arrays(1, &lightning_vao_);
     }
     fire_vao_ = fire_vbo_ = fire_ibo_ = fire_inst_vbo_ = 0u;
     spark_vao_ = spark_vbo_ = spark_ibo_ = spark_inst_vbo_ = 0u;
-    bb_vao_ = disc_vao_ = quad_vbo_ = bb_inst_vbo_ = disc_inst_vbo_ = 0u;
-    fire_inst_cap_ = spark_inst_cap_ = bb_inst_cap_ = disc_inst_cap_ = 0u;
+    bb_vao_ = disc_vao_ = lightning_vao_ = quad_vbo_ = bb_inst_vbo_ = disc_inst_vbo_ = lightning_inst_vbo_ = 0u;
+    fire_inst_cap_ = spark_inst_cap_ = bb_inst_cap_ = disc_inst_cap_ = lightning_inst_cap_ = 0u;
     fire_prog_.destroy();
     spark_prog_.destroy();
     billboard_prog_.destroy();
     disc_prog_.destroy();
+    lightning_prog_.destroy();
     vram_bytes_ = 0u;
 }
 
@@ -272,13 +359,17 @@ bool VfxRenderer3D::build_quad_meshes() {
     gl::gen_buffers(1, &bb_inst_vbo_);
     gl::gen_vertex_arrays(1, &disc_vao_);
     gl::gen_buffers(1, &disc_inst_vbo_);
-    if (quad_vbo_ == 0u || bb_vao_ == 0u || bb_inst_vbo_ == 0u || disc_vao_ == 0u || disc_inst_vbo_ == 0u) return false;
+    gl::gen_vertex_arrays(1, &lightning_vao_);
+    gl::gen_buffers(1, &lightning_inst_vbo_);
+    if (quad_vbo_ == 0u || bb_vao_ == 0u || bb_inst_vbo_ == 0u ||
+        disc_vao_ == 0u || disc_inst_vbo_ == 0u ||
+        lightning_vao_ == 0u || lightning_inst_vbo_ == 0u) return false;
 
     gl::bind_buffer(gl::kArrayBuffer, quad_vbo_);
     gl::buffer_data(gl::kArrayBuffer, sizeof(kQuadVerts), kQuadVerts, gl::kStaticDraw);
 
-    auto setup_inst_vao = [&](gl::GLuint vao, gl::GLuint inst_vbo, size_t& cap, size_t stride) {
-        cap = 256u * stride;
+    auto setup_inst_vao = [&](gl::GLuint vao, gl::GLuint inst_vbo, size_t& cap, size_t stride, size_t init_count) {
+        cap = init_count * stride;
         gl::bind_vertex_array(vao);
         gl::bind_buffer(gl::kArrayBuffer, quad_vbo_);
         gl::enable_vertex_attrib_array(0);
@@ -294,11 +385,12 @@ bool VfxRenderer3D::build_quad_meshes() {
         }
         gl::bind_vertex_array(0u);
     };
-    setup_inst_vao(bb_vao_, bb_inst_vbo_, bb_inst_cap_, sizeof(VfxBillboard3D));
-    setup_inst_vao(disc_vao_, disc_inst_vbo_, disc_inst_cap_, sizeof(VfxGroundDisc3D));
+    setup_inst_vao(bb_vao_, bb_inst_vbo_, bb_inst_cap_, sizeof(VfxBillboard3D), 256u);
+    setup_inst_vao(disc_vao_, disc_inst_vbo_, disc_inst_cap_, sizeof(VfxGroundDisc3D), 256u);
+    setup_inst_vao(lightning_vao_, lightning_inst_vbo_, lightning_inst_cap_, sizeof(VfxLightningBeam3D), 96u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 
-    vram_bytes_ += sizeof(kQuadVerts) + bb_inst_cap_ + disc_inst_cap_;
+    vram_bytes_ += sizeof(kQuadVerts) + bb_inst_cap_ + disc_inst_cap_ + lightning_inst_cap_;
     return true;
 }
 
@@ -326,6 +418,7 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
     const bool any_vfx = !data.fire_emitters.empty() || !data.spark_emitters.empty() ||
                          !data.alpha_discs.empty() || !data.additive_discs.empty() ||
                          !data.alpha_billboards.empty() || !data.additive_billboards.empty() ||
+                         !data.lightning_beams.empty() ||
                          !data.overlay_discs.empty();
     if (!any_vfx) {
         if (fire_spark_draws_out != nullptr) *fire_spark_draws_out = 0u;
@@ -442,6 +535,22 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
         }
     }
 
+    // 4b. Instanced 3D Storm Cloud-to-Ground Lightning Bolts (additive capsule beams; 0 draws unless bolt active)
+    if (!data.lightning_beams.empty()) {
+        lightning_prog_.use();
+        lightning_prog_.set_mat4("u_viewProj", view_proj);
+        lightning_prog_.set_vec3("u_camRight", cam_right);
+        lightning_prog_.set_vec3("u_camUp", cam_up);
+        lightning_prog_.set_vec2("u_mapSize", map_w, map_h);
+        lightning_prog_.set_int("u_fogEnabled", fog_enabled ? 1 : 0);
+        gl::bind_vertex_array(lightning_vao_);
+        stream_vbo(lightning_inst_vbo_, lightning_inst_cap_, data.lightning_beams.data(),
+                   data.lightning_beams.size() * sizeof(VfxLightningBeam3D));
+        gl::blend_func_separate(gl::kSrcAlpha, gl::kOne, gl::kOne, gl::kOneMinusSrcAlpha);
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(data.lightning_beams.size()));
+        ++draws;
+    }
+
     // 5. Topmost depth-disabled overlay discs (e.g. xmarks click indicator, always unoccluded above items/ants/VFX)
     if (!data.overlay_discs.empty()) {
         gl::disable(gl::kDepthTest);
@@ -467,5 +576,6 @@ uint32_t VfxRenderer3D::draw(const VfxFrameData& data,
 
 const char* VfxRenderer3D::billboard_fs_source() noexcept { return kVfxBillboardFs; }
 const char* VfxRenderer3D::disc_fs_source() noexcept { return kVfxGroundFs; }
+const char* VfxRenderer3D::lightning_fs_source() noexcept { return kVfxLightningFs; }
 
 }  // namespace ants::app::render3d

@@ -38,7 +38,7 @@ constexpr std::array<Row, 25> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
-    {kWeatherVolume, "weather_volume", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Weather volume", "Rain, snow wind, and thunder ambience (0 mutes)", ""},
+    {kWeatherVolume, "weather_volume", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Ambient sound", "Nature, rain, snow wind, and thunder ambience (0 mutes)", ""},
     {kCantGoVolume, "cant_go_volume", Section::Sound, Kind::Slider, 0, 100, 50, kBoth | kShowWatch | kShowNew, "Ant can't-go volume", "Volume when a single unit says can't go multiple times in a row (0 mutes)", ""},
     {kMute, "mute", Section::Sound, Kind::Switch, 0, 1, 0, kBoth | kShowWatch | kShowNew, "Mute everything", "One switch; your volumes stay as they are", "Off|On"},
     {kDisplayMode, "display_mode", Section::Video, Kind::Choice, 0, 2, static_cast<int>(DisplayMode::Borderless), kShowDesktop | kShowWatch | kShowNew, "Display mode", "Windowed, borderless, or fullscreen", "Windowed|Borderless|Fullscreen"},

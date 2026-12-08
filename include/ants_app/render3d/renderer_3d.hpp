@@ -56,15 +56,8 @@ enum class LightingPreset : uint8_t {
 
 inline constexpr uint8_t kLightingPresetCount = 7u;
 
-/// Deterministic sheet-lightning flash envelope & synced thunder scheduling sample for LightingPreset::Storm.
-struct StormLightningSample {
-    float flash{0.0f};               // [0, 1] smooth double-flicker sheet-lightning intensity
-    uint32_t strike_index{0u};       // monotonically increments when each flash strike begins
-    float thunder_delay_sec{0.95f};  // deterministic per-strike delay in [0.65, 1.35] s
-    float thunder_intensity{0.68f};  // deterministic per-strike thunder loudness in [0.45, 0.90]
-};
-
-/// Evaluates the gentle periodic double-flicker sheet-lightning envelope (~9-15 s spacing, zero random jitter).
+/// Evaluates the deterministic storm lightning schedule (~7-11 s flash spacing, occasional ~1-in-3
+/// cloud-to-ground strikes never on consecutive cycles, synced close/distant thunder, stateless & replay-safe).
 StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed = 0u) noexcept;
 
 enum class GraphicsQuality : uint8_t {

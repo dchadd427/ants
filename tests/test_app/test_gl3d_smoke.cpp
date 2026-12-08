@@ -811,6 +811,61 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
 
+                // Advance into an active 3D cloud-to-ground lightning strike (seed 42 -> cycle 2 at 22.090 s primary peak
+                // & 22.230 s return-stroke peak): bolt + impact shockwave + sparks render cleanly without shadow busts!
+                {
+                    const auto gs_peak = ants::app::render3d::evaluate_storm_lightning(22.090f, 42u);
+                    const auto gs_ret = ants::app::render3d::evaluate_storm_lightning(22.230f, 42u);
+                    ASSERT_TRUE(gs_peak.is_ground_strike);
+                    ASSERT_GT(gs_peak.bolt_intensity, 0.85f);
+                    ASSERT_TRUE(gs_ret.is_ground_strike);
+                    ASSERT_GT(gs_ret.bolt_intensity, 0.75f);
+
+                    // Warm shadow cache right before strike, then step into primary peak (22090 ms)
+                    renderer.pin_animation_clock(21950u);
+                    renderer.begin_frame();
+                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.end_frame();
+
+                    renderer.pin_animation_clock(22090u);
+                    renderer.begin_frame();
+                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/rain_storm_ground_strike_peak.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
+                    ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().lightning_beams, 15u);
+
+                    // Return-stroke peak (22230 ms): forked bolt + expanding shockwave ring + upward sparks visible together
+                    renderer.pin_animation_clock(22230u);
+                    renderer.begin_frame();
+                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    std::vector<uint8_t> strike_px(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
+                    ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, strike_px.data(), sw * 4));
+                    if (!dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/rain_storm_ground_strike.png");
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                    ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().lightning_strikes, 1u);
+                    ASSERT_GT(renderer.renderer_3d()->last_vfx_stats().lightning_beams, 15u);
+
+                    size_t strike_diff_px = 0u;
+                    for (size_t i = 0u; i + 3u < strike_px.size(); i += 16u) {
+                        const int d = std::abs(static_cast<int>(strike_px[i]) - static_cast<int>(storm_px[i])) +
+                                      std::abs(static_cast<int>(strike_px[i + 1u]) - static_cast<int>(storm_px[i + 1u])) +
+                                      std::abs(static_cast<int>(strike_px[i + 2u]) - static_cast<int>(storm_px[i + 2u]));
+                        if (d > 24) ++strike_diff_px;
+                    }
+                    ASSERT_GT(strike_diff_px, 2000u);
+                }
+
                 // Switching to Snow Storm preset: active falling snowflakes, 0 rain drops, crisp winter frost look, <= 150 draws
                 renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Snow);
                 renderer.pin_animation_clock(1200u);

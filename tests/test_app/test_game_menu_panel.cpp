@@ -212,7 +212,7 @@ int test_menu_panel(int& checks) {
         const Item* music = find_item(list, Part::Slider, gm::kMusic);
         const Item* weather = find_item(list, Part::Slider, gm::kWeatherVolume);
         const Item* cant_go = find_item(list, Part::Slider, gm::kCantGoVolume);
-        check(master != nullptr && music != nullptr && weather != nullptr && cant_go != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: five sliders (including Weather volume and Ant can't-go volume) and Mute's two words");
+        check(master != nullptr && music != nullptr && weather != nullptr && cant_go != nullptr && find_item(list, Part::Word, gm::kMute, 0) != nullptr && find_item(list, Part::Word, gm::kMute, 1) != nullptr, "Sound: five sliders (including Ambient sound and Ant can't-go volume) and Mute's two words");
         if (weather != nullptr) {
             const double unit = rig.panel.scale().f;
             const auto at_share_w = [&](double share) { return weather->rect.x + static_cast<int32_t>(std::lround(24.0 * unit + share * (weather->rect.w - 49.0 * unit))); };
@@ -220,13 +220,13 @@ int test_menu_panel(int& checks) {
             const LayoutPoint wpt = middle(weather->rect);
             rig.panel.on_mouse_down(wpt.x, wpt.y, kLeft);
             check(!rig.host.sets.empty() && rig.host.sets.back().id == gm::kWeatherVolume && !rig.host.sets.back().save,
-                  "Weather volume acts live while dragged (save=false)");
+                  "Ambient sound acts live while dragged (save=false)");
             rig.panel.on_mouse_move(at_share_w(0.35), wpt.y);
             check(rig.host.sets.back().id == gm::kWeatherVolume && !rig.host.sets.back().save && rig.host.sets.back().value >= 30 && rig.host.sets.back().value <= 40,
-                  "Weather volume drag tracks pointer live");
+                  "Ambient sound drag tracks pointer live");
             rig.panel.on_mouse_up(at_share_w(0.35), wpt.y, kLeft);
             check(rig.host.sets.back().id == gm::kWeatherVolume && rig.host.sets.back().save,
-                  "Weather volume release persists (save=true)");
+                  "Ambient sound release persists (save=true)");
             rig.host.sets.clear();
         }
         if (master != nullptr && music != nullptr) {

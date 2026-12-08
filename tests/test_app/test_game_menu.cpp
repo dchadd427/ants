@@ -151,7 +151,7 @@ void test_table() {
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
     check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(35) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
-    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Weather 100, Can't-Go 50, Monitor 0)");
+    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 100, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
@@ -181,14 +181,15 @@ void test_table() {
             if (vall[i].id == gm::kCantGoVolume) cg_at = i;
         }
         check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1, "Monitor sits right after Display mode and before Resolution");
-        check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Weather volume sits right after Sound effects and before Ant can't-go volume");
+        check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Ambient sound sits right after Sound effects and before Ant can't-go volume");
         const gm::Row* wv = gm::find_row(gm::kWeatherVolume);
-        check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Weather volume" &&
+        check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Ambient sound" &&
+                  std::string(wv->hint) == "Nature, rain, snow wind, and thunder ambience (0 mutes)" &&
                   wv->section == gm::Section::Sound && wv->kind == gm::Kind::Slider &&
                   wv->min == 0 && wv->max == 100 && wv->def == 100 &&
                   (wv->show & gm::kShowDesktop) && (wv->show & gm::kShowWeb) && (wv->show & gm::kShowWatch) &&
                   (wv->show & gm::kShowLive) && (wv->show & gm::kShowNew),
-              "Weather volume row: 0..100 live slider in Sound, default 100, in both skins and watch mode");
+              "Ambient sound row: 0..100 live slider in Sound, default 100, in both skins and watch mode");
         const gm::Row* cg = gm::find_row(gm::kCantGoVolume);
         check(cg != nullptr && std::string(cg->key) == "cant_go_volume" && cg->section == gm::Section::Sound && cg->kind == gm::Kind::Slider &&
                   cg->min == 0 && cg->max == 100 && cg->def == 50 &&
@@ -952,7 +953,7 @@ void test_values() {
             check(app.game_menu_get(gm::kShowPing) == 1 && app.menu_settings().show_ping, "...and Show ping");
             check(app.game_menu_get(gm::kGraphicsQuality) == 0 && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low, "...and Graphics quality comes back into the renderer");
             check(app.game_menu_get(gm::kShadows) == 0 && !app.renderer().shadows_3d(), "...and Shadows Off comes back into the renderer");
-            check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Weather volume comes back into AudioMixer");
+            check(app.game_menu_get(gm::kWeatherVolume) == 62 && app.audio_mixer().weather_volume() == 62, "...and Ambient sound comes back into AudioMixer");
             check(app.game_menu_get(gm::kCantGoVolume) == 35 && app.audio_mixer().cant_go_volume() == 35, "...and Ant can't-go volume comes back into AudioMixer");
             check(app.game_menu_get(gm::kChatFilter) == 1 && app.hud().chat_filter() == gm::ChatFilter::TeamOnly, "...and Match chat filter comes back into HUD");
             check(app.game_menu_get(gm::kDisplayMode) == static_cast<int>(gm::DisplayMode::Windowed), "...and Display mode comes back");

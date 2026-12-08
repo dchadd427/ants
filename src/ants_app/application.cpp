@@ -691,6 +691,7 @@ void Application::shutdown() {
     midi_player_.shutdown();
     audio_mixer_.set_storm_ambience(false);
     audio_mixer_.set_snow_ambience(false);
+    audio_mixer_.set_nature_ambience(NatureAmbience::None);
     audio_mixer_.shutdown_sdl_audio();
     menu_backdrop_3d_.deactivate();
 
@@ -821,10 +822,23 @@ void Application::update_storm_atmosphere(float dt) {
         !music_held_ &&
         renderer_ != nullptr &&
         renderer_->is_view_3d_active();
-    const bool storm_active = gameplay_3d && renderer_->lighting_preset_3d() == render3d::LightingPreset::Storm;
-    const bool snow_active = gameplay_3d && renderer_->lighting_preset_3d() == render3d::LightingPreset::Snow;
+    bool storm_active = false;
+    bool snow_active = false;
+    NatureAmbience nature_mode = NatureAmbience::None;
+    if (gameplay_3d) {
+        switch (renderer_->lighting_preset_3d()) {
+            case render3d::LightingPreset::Day:      nature_mode = NatureAmbience::Day; break;
+            case render3d::LightingPreset::Sunset:   nature_mode = NatureAmbience::Sunset; break;
+            case render3d::LightingPreset::Night:    nature_mode = NatureAmbience::Night; break;
+            case render3d::LightingPreset::Twilight: nature_mode = NatureAmbience::Twilight; break;
+            case render3d::LightingPreset::Overcast: nature_mode = NatureAmbience::Overcast; break;
+            case render3d::LightingPreset::Storm:    storm_active = true; break;
+            case render3d::LightingPreset::Snow:     snow_active = true; break;
+        }
+    }
     audio_mixer_.set_storm_ambience(storm_active);
     audio_mixer_.set_snow_ambience(snow_active);
+    audio_mixer_.set_nature_ambience(nature_mode);
     if (!storm_active) {
         storm_was_active_ = false;
         storm_thunder_delay_sec_ = -1.0f;

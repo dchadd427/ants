@@ -709,11 +709,22 @@ void AudioMixer::set_sound_volume(int32_t sound_volume) {
     }
 }
 
+bool AudioMixer::any_ambience_active_locked() const noexcept {
+    if (storm_.enabled || storm_.gain_now > 1e-5f || storm_.thunder_active ||
+        storm_.snow_enabled || storm_.snow_gain_now > 1e-5f ||
+        storm_.nature.target_mode != NatureAmbience::None) {
+        return true;
+    }
+    for (float g : storm_.nature.mode_gain) {
+        if (g > 1e-6f) return true;
+    }
+    return false;
+}
+
 void AudioMixer::set_weather_volume(int32_t volume) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     weather_volume_ = std::clamp<int32_t>(volume, 0, 100);
-    if (!storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active &&
-        !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f) {
+    if (!any_ambience_active_locked()) {
         storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     }
 }
@@ -1070,8 +1081,7 @@ void AudioMixer::update_music(float dt) {
 
 void AudioMixer::set_storm_ambience(bool enabled) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (enabled && !storm_.enabled && storm_.gain_now <= 1e-5f &&
-        !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f && !storm_.thunder_active) {
+    if (enabled && !any_ambience_active_locked()) {
         storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     }
     storm_.enabled = enabled;
@@ -1084,8 +1094,7 @@ bool AudioMixer::storm_ambience_enabled() const {
 
 void AudioMixer::set_snow_ambience(bool enabled) {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
-    if (enabled && !storm_.snow_enabled && storm_.snow_gain_now <= 1e-5f &&
-        !storm_.enabled && storm_.gain_now <= 1e-5f && !storm_.thunder_active) {
+    if (enabled && !any_ambience_active_locked()) {
         storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     }
     storm_.snow_enabled = enabled;
@@ -1094,6 +1103,21 @@ void AudioMixer::set_snow_ambience(bool enabled) {
 bool AudioMixer::snow_ambience_enabled() const {
     std::lock_guard<std::mutex> lock(mixer_mutex_);
     return storm_.snow_enabled;
+}
+
+void AudioMixer::set_nature_ambience(NatureAmbience mode) {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    const uint8_t raw = static_cast<uint8_t>(mode);
+    const NatureAmbience sanitized = (raw <= static_cast<uint8_t>(NatureAmbience::Overcast)) ? mode : NatureAmbience::None;
+    if (sanitized != NatureAmbience::None && !any_ambience_active_locked()) {
+        storm_.weather_gain_now = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
+    }
+    storm_.nature.target_mode = sanitized;
+}
+
+NatureAmbience AudioMixer::nature_ambience() const {
+    std::lock_guard<std::mutex> lock(mixer_mutex_);
+    return storm_.nature.target_mode;
 }
 
 void AudioMixer::trigger_storm_thunder(float intensity) {
@@ -1179,7 +1203,14 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     const float rel_coeff = static_cast<float>(1.0 - std::exp(-1.0 / (0.120 * sr)));
     const bool rain_running = storm_.enabled || storm_.gain_now > 1e-5f || storm_.thunder_active;
     const bool snow_running = storm_.snow_enabled || storm_.snow_gain_now > 1e-5f;
-    const bool weather_running = rain_running || snow_running;
+    bool nature_running = (storm_.nature.target_mode != NatureAmbience::None);
+    for (float g : storm_.nature.mode_gain) {
+        if (g > 1e-6f) {
+            nature_running = true;
+            break;
+        }
+    }
+    const bool weather_running = rain_running || snow_running || nature_running;
     const float storm_fade_step = 1.0f / std::max(1.0f, 0.60f * static_cast<float>(sr));
     const float weather_target = (weather_volume_ <= 0) ? 0.0f : gain_from_centibels(attenuation_centibels(weather_volume_, 100));
     const float storm_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 220.0 / sr));
@@ -1189,6 +1220,32 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
     const float snow_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 920.0 / sr));
     const float snow_air_hp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 2400.0 / sr));
     const float snow_air_lp_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 5200.0 / sr));
+    static constexpr float kTwoPi = 6.283185307179586f;
+    static constexpr float kPi = 3.141592653589793f;
+    static constexpr float kInvTwoPi = 1.0f / kTwoPi;
+    struct CricketSpec {
+        float base_hz;
+        float cycle_sec;
+        uint32_t pulses;
+        float pulse_period;
+        float pulse_on;
+        float drift_rate;
+        float pan_l;
+        float pan_r;
+        float gain;
+    };
+    static constexpr std::array<CricketSpec, 3> kCrickets = {{
+        {4120.0f, 0.68f, 3u, 0.036f, 0.022f, 0.82f, 0.78f, 0.30f, 0.017f},
+        {4480.0f, 0.89f, 4u, 0.034f, 0.020f, 0.63f, 0.28f, 0.78f, 0.015f},
+        {4290.0f, 1.17f, 3u, 0.038f, 0.022f, 0.47f, 0.44f, 0.56f, 0.0085f},
+    }};
+    const float nyquist_safe_hz = 0.45f * static_cast<float>(sr);
+    const float nat_hp140_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 140.0 / sr));
+    const float nat_lp520_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 520.0 / sr));
+    const float nat_lp1900_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 1900.0 / sr));
+    const float nat_lp3800_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 3800.0 / sr));
+    const float bird_lp_clear_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 4400.0 / sr));
+    const float bird_lp_muted_a = static_cast<float>(1.0 - std::exp(-6.2831853 * 2400.0 / sr));
     const float storm_dt = 1.0f / static_cast<float>(sr);
     const float snow_two_pi_dt = 6.2831853f * storm_dt;
     const float drop_r = static_cast<float>(std::exp(-3.14159265 * 420.0 / sr));
@@ -1199,6 +1256,22 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
         x ^= x << 13; x ^= x >> 17; x ^= x << 5;
         s = (x != 0u) ? x : 0x6D2B79F5u;
         return static_cast<float>(static_cast<int32_t>(s)) * (1.0f / 2147483648.0f);
+    };
+    const auto wrap_phase = [](float& p) noexcept {
+        if (p >= kTwoPi) {
+            p -= kTwoPi * std::floor(p * kInvTwoPi);
+        }
+    };
+    const auto rand_u32 = [](uint32_t& s) noexcept -> uint32_t {
+        uint32_t x = s;
+        x ^= x << 13u;
+        x ^= x >> 17u;
+        x ^= x << 5u;
+        s = (x != 0u) ? x : 0x6D2B79F5u;
+        return s;
+    };
+    const auto rand01 = [&](uint32_t& s) noexcept -> float {
+        return static_cast<float>(rand_u32(s) & 0xFFFFFFu) * (1.0f / 16777215.0f);
     };
     const auto soft_catch = [](float x) noexcept -> float {
         const float ax = std::fabs(x);
@@ -1389,8 +1462,341 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         sr_out += (storm_.snow_lp2_r * 0.24f + storm_.snow_svf_bp_r * whistle_r + storm_.snow_air_lp_r * 0.055f) * gust_r * storm_.snow_gain_now;
                     }
                 }
-                mix_l += sl * storm_.weather_gain_now;
-                mix_r += sr_out * storm_.weather_gain_now;
+                if (nature_running) {
+                    auto& nat = storm_.nature;
+                    const uint8_t target_raw = static_cast<uint8_t>(nat.target_mode);
+                    float g_total = 0.0f;
+                    for (size_t m = 0u; m < nat.mode_gain.size(); ++m) {
+                        const float m_target = (target_raw == static_cast<uint8_t>(m + 1u)) ? 1.0f : 0.0f;
+                        nat.mode_gain[m] += std::clamp(m_target - nat.mode_gain[m], -storm_fade_step, storm_fade_step);
+                        g_total += nat.mode_gain[m];
+                    }
+                    if (g_total > 1e-6f) {
+                        const float g_day = nat.mode_gain[0];
+                        const float g_sunset = nat.mode_gain[1];
+                        const float g_night = nat.mode_gain[2];
+                        const float g_twilight = nat.mode_gain[3];
+                        const float g_overcast = nat.mode_gain[4];
+
+                        // 1. Decorrelated 3-band stereo backyard breeze / foliage air bed
+                        nat.gust_phase_a += storm_dt * 0.42f;
+                        wrap_phase(nat.gust_phase_a);
+                        nat.gust_phase_b += storm_dt * 0.71f;
+                        wrap_phase(nat.gust_phase_b);
+
+                        const float nwl = storm_white(nat.rng_l);
+                        const float nwr = storm_white(nat.rng_r);
+
+                        nat.pink_l[0] = 0.99765f * nat.pink_l[0] + nwl * 0.0990460f;
+                        nat.pink_l[1] = 0.96300f * nat.pink_l[1] + nwl * 0.2965164f;
+                        nat.pink_l[2] = 0.57000f * nat.pink_l[2] + nwl * 1.0526913f;
+                        const float npl = (nat.pink_l[0] + nat.pink_l[1] + nat.pink_l[2] + nwl * 0.1848f) * 0.14f;
+
+                        nat.pink_r[0] = 0.99765f * nat.pink_r[0] + nwr * 0.0990460f;
+                        nat.pink_r[1] = 0.96300f * nat.pink_r[1] + nwr * 0.2965164f;
+                        nat.pink_r[2] = 0.57000f * nat.pink_r[2] + nwr * 1.0526913f;
+                        const float npr = (nat.pink_r[0] + nat.pink_r[1] + nat.pink_r[2] + nwr * 0.1848f) * 0.14f;
+
+                        nat.hp140_l += nat_hp140_a * (npl - nat.hp140_l);
+                        const float clean_l = npl - nat.hp140_l;
+                        nat.lp520_l += nat_lp520_a * (clean_l - nat.lp520_l);
+                        const float mid_src_l = clean_l - nat.lp520_l;
+                        nat.lp1900_l += nat_lp1900_a * (mid_src_l - nat.lp1900_l);
+                        const float hi_src_l = mid_src_l - nat.lp1900_l;
+                        nat.lp3800_l += nat_lp3800_a * (hi_src_l - nat.lp3800_l);
+
+                        nat.hp140_r += nat_hp140_a * (npr - nat.hp140_r);
+                        const float clean_r = npr - nat.hp140_r;
+                        nat.lp520_r += nat_lp520_a * (clean_r - nat.lp520_r);
+                        const float mid_src_r = clean_r - nat.lp520_r;
+                        nat.lp1900_r += nat_lp1900_a * (mid_src_r - nat.lp1900_r);
+                        const float hi_src_r = mid_src_r - nat.lp1900_r;
+                        nat.lp3800_r += nat_lp3800_a * (hi_src_r - nat.lp3800_r);
+
+                        const float b1_w = g_day * 0.054f + g_sunset * 0.072f + g_night * 0.028f + g_twilight * 0.044f + g_overcast * 0.042f;
+                        const float b2_w = g_day * 0.068f + g_sunset * 0.028f + g_night * 0.012f + g_twilight * 0.032f + g_overcast * 0.032f;
+                        const float b3_w = g_day * 0.016f + g_sunset * 0.006f + g_night * 0.012f + g_twilight * 0.018f + g_overcast * 0.046f;
+                        const float calm_frac = std::clamp((g_overcast + g_night) / std::max(g_total, 1e-4f), 0.0f, 1.0f);
+                        const float gust_depth = 1.0f - 0.55f * calm_frac;
+                        const float gust_base = 0.78f + 0.08f * calm_frac;
+                        const float nat_gust_l = gust_base + gust_depth * (0.16f * std::sin(nat.gust_phase_a) + 0.08f * std::cos(nat.gust_phase_b));
+                        const float nat_gust_r = gust_base + gust_depth * (0.16f * std::cos(nat.gust_phase_a * 0.83f + 1.3f) + 0.08f * std::sin(nat.gust_phase_b * 1.11f + 0.5f));
+
+                        sl += (nat.lp520_l * b1_w + nat.lp1900_l * b2_w + nat.lp3800_l * b3_w) * nat_gust_l;
+                        sr_out += (nat.lp520_r * b1_w + nat.lp1900_r * b2_w + nat.lp3800_r * b3_w) * nat_gust_r;
+
+                        // 2. Organic distant songbirds (Day chirps/trills, Sunset mellow calls, Twilight soft chirp, Overcast muted morning birdsong)
+                        const float bird_presence = std::clamp(g_day + g_sunset + g_twilight + g_overcast, 0.0f, 1.0f);
+                        if (bird_presence > 1e-5f) {
+                            uint8_t dom_mood = 0u;
+                            float dom_w = g_day;
+                            if (g_sunset > dom_w)   { dom_w = g_sunset;   dom_mood = 1u; }
+                            if (g_twilight > dom_w) { dom_w = g_twilight; dom_mood = 2u; }
+                            if (g_overcast > dom_w) { dom_w = g_overcast; dom_mood = 3u; }
+
+                            for (auto& bv : nat.birds) {
+                                float raw = 0.0f;
+                                if (!bv.active) {
+                                    if (dom_w > 0.05f) {
+                                        bv.timer_sec -= storm_dt;
+                                        if (bv.timer_sec <= 0.0f) {
+                                            const float r0 = rand01(nat.rng_ev);
+                                            const float r1 = rand01(nat.rng_ev);
+                                            const float r2 = rand01(nat.rng_ev);
+                                            const float r3 = rand01(nat.rng_ev);
+                                            const float pan = rand01(nat.rng_ev);
+                                            bv.active = true;
+                                            bv.in_gap = false;
+                                            bv.note_index = 0u;
+                                            bv.note_time = 0.0f;
+                                            bv.phase = 0.0f;
+                                            bv.vib_phase = r0 * kTwoPi;
+                                            bv.mood = dom_mood;
+                                            bv.pan_l = 0.30f + 0.56f * (1.0f - pan);
+                                            bv.pan_r = 0.30f + 0.56f * pan;
+
+                                            if (dom_mood == 0u) {
+                                                // Day: cheerful distant songbirds
+                                                bv.style = static_cast<uint8_t>((r0 < 0.34f) ? 0u : ((r0 < 0.70f) ? 1u : 2u));
+                                                bv.notes_total = static_cast<uint8_t>((bv.style == 0u) ? 1u : ((bv.style == 1u) ? 2u : 3u));
+                                                bv.base_freq = 2400.0f + 1050.0f * r1;
+                                                bv.end_freq = bv.base_freq * (1.14f + 0.16f * r2);
+                                                bv.note_dur = (bv.style == 2u) ? (0.068f + 0.022f * r3) : (0.085f + 0.035f * r3);
+                                                bv.gap_dur = 0.040f + 0.024f * r2;
+                                                bv.vibrato_rate = 26.0f + 8.0f * r1;
+                                                bv.vibrato_depth = 0.022f;
+                                                bv.amp = 0.026f + 0.011f * r3;
+                                                bv.timer_sec = 5.6f + 5.2f * rand01(nat.rng_ev);
+                                            } else if (dom_mood == 1u) {
+                                                // Sunset: mellow winding-down birds
+                                                bv.style = static_cast<uint8_t>((r0 < 0.55f) ? 3u : 1u);
+                                                bv.notes_total = static_cast<uint8_t>((bv.style == 1u) ? 2u : 1u);
+                                                bv.base_freq = 1780.0f + 780.0f * r1;
+                                                bv.end_freq = bv.base_freq * (0.83f + 0.13f * r2);
+                                                bv.note_dur = 0.120f + 0.055f * r3;
+                                                bv.gap_dur = 0.055f + 0.025f * r2;
+                                                bv.vibrato_rate = 18.0f + 5.0f * r1;
+                                                bv.vibrato_depth = 0.015f;
+                                                bv.amp = 0.018f + 0.008f * r3;
+                                                bv.timer_sec = 7.4f + 6.4f * rand01(nat.rng_ev);
+                                            } else if (dom_mood == 2u) {
+                                                // Twilight: occasional soft dusk bird chirp
+                                                bv.style = 3u;
+                                                bv.notes_total = static_cast<uint8_t>((r0 < 0.45f) ? 2u : 1u);
+                                                bv.base_freq = 1900.0f + 720.0f * r1;
+                                                bv.end_freq = bv.base_freq * (0.87f + 0.11f * r2);
+                                                bv.note_dur = 0.110f + 0.045f * r3;
+                                                bv.gap_dur = 0.060f + 0.025f * r2;
+                                                bv.vibrato_rate = 15.0f + 4.0f * r1;
+                                                bv.vibrato_depth = 0.012f;
+                                                bv.amp = 0.014f + 0.006f * r3;
+                                                bv.timer_sec = 10.2f + 8.0f * rand01(nat.rng_ev);
+                                            } else {
+                                                // Overcast: soft muted distant morning birdsong
+                                                bv.style = static_cast<uint8_t>((r0 < 0.60f) ? 1u : 2u);
+                                                bv.notes_total = static_cast<uint8_t>((bv.style == 2u) ? 3u : 2u);
+                                                bv.base_freq = 1880.0f + 860.0f * r1;
+                                                bv.end_freq = bv.base_freq * (1.09f + 0.10f * r2);
+                                                bv.note_dur = 0.095f + 0.035f * r3;
+                                                bv.gap_dur = 0.048f + 0.022f * r2;
+                                                bv.vibrato_rate = 21.0f + 5.0f * r1;
+                                                bv.vibrato_depth = 0.016f;
+                                                bv.amp = 0.018f + 0.007f * r3;
+                                                bv.timer_sec = 6.8f + 5.8f * rand01(nat.rng_ev);
+                                            }
+                                        }
+                                    }
+                                } else if (bv.in_gap) {
+                                    bv.note_time += storm_dt;
+                                    if (bv.note_time >= bv.gap_dur) {
+                                        bv.in_gap = false;
+                                        bv.note_time = 0.0f;
+                                        ++bv.note_index;
+                                        if (bv.note_index == 1u) {
+                                            bv.base_freq *= 1.08f;
+                                            bv.end_freq = bv.base_freq * 0.89f;
+                                        } else {
+                                            bv.base_freq *= 0.96f;
+                                            bv.end_freq = bv.base_freq * 1.07f;
+                                        }
+                                    }
+                                } else {
+                                    bv.note_time += storm_dt;
+                                    if (bv.note_time >= bv.note_dur) {
+                                        if (static_cast<uint32_t>(bv.note_index) + 1u < static_cast<uint32_t>(bv.notes_total)) {
+                                            bv.in_gap = true;
+                                            bv.note_time = 0.0f;
+                                        } else {
+                                            bv.active = false;
+                                        }
+                                    } else {
+                                        const float u = bv.note_time / std::max(1e-4f, bv.note_dur);
+                                        const float sin_u = std::sin(kPi * u);
+                                        float freq = bv.base_freq;
+                                        if (bv.style == 3u) {
+                                            const float sm = u * u * (3.0f - 2.0f * u);
+                                            freq = bv.base_freq + (bv.end_freq - bv.base_freq) * sm + 0.055f * bv.base_freq * sin_u;
+                                        } else {
+                                            const float ease = 1.0f - (1.0f - u) * (1.0f - u);
+                                            freq = bv.base_freq + (bv.end_freq - bv.base_freq) * ease;
+                                        }
+                                        bv.vib_phase += kTwoPi * bv.vibrato_rate * storm_dt;
+                                        wrap_phase(bv.vib_phase);
+                                        freq *= (1.0f + bv.vibrato_depth * std::sin(bv.vib_phase) * sin_u);
+                                        if (freq < nyquist_safe_hz) {
+                                            bv.phase += kTwoPi * freq * storm_dt;
+                                            wrap_phase(bv.phase);
+                                            const float env = sin_u * sin_u * (1.25f - 0.35f * u);
+                                            const float h2 = (bv.mood == 0u) ? 0.12f : ((bv.mood == 1u) ? 0.07f : 0.04f);
+                                            const float harmonic = (freq * 2.0f < nyquist_safe_hz) ? (h2 * std::sin(bv.phase * 2.0f)) : 0.0f;
+                                            raw = (std::sin(bv.phase) + harmonic) * env * bv.amp;
+                                        }
+                                    }
+                                }
+                                if (bv.active || std::fabs(bv.lpf_l) > 1e-7f || std::fabs(bv.lpf_r) > 1e-7f) {
+                                    const float lpf_a = (bv.mood >= 2u) ? bird_lp_muted_a : bird_lp_clear_a;
+                                    bv.lpf_l += lpf_a * (raw * bv.pan_l - bv.lpf_l);
+                                    bv.lpf_r += lpf_a * (raw * bv.pan_r - bv.lpf_r);
+                                    if (!bv.active && std::fabs(bv.lpf_l) <= 1e-7f) bv.lpf_l = 0.0f;
+                                    if (!bv.active && std::fabs(bv.lpf_r) <= 1e-7f) bv.lpf_r = 0.0f;
+                                    sl += bv.lpf_l * bird_presence;
+                                    sr_out += bv.lpf_r * bird_presence;
+                                }
+                            }
+                        } else {
+                            for (auto& bv : nat.birds) {
+                                bv.active = false;
+                                bv.lpf_l = 0.0f;
+                                bv.lpf_r = 0.0f;
+                            }
+                        }
+
+                        // 3. Rhythmic stereo nocturnal crickets (clean pulse-train AM ~4.1..4.5 kHz, staggered L/R)
+                        const float cricket_mix = std::clamp(g_night + 0.44f * g_twilight + 0.24f * g_sunset, 0.0f, 1.0f);
+                        if (cricket_mix > 1e-5f) {
+                            for (size_t k = 0u; k < kCrickets.size(); ++k) {
+                                const auto& spec = kCrickets[k];
+                                auto& cv = nat.crickets[k];
+                                cv.cycle_t += storm_dt;
+                                if (cv.cycle_t >= spec.cycle_sec) {
+                                    cv.cycle_t -= spec.cycle_sec * std::floor(cv.cycle_t / spec.cycle_sec);
+                                }
+                                cv.drift_phase += storm_dt * spec.drift_rate;
+                                wrap_phase(cv.drift_phase);
+                                const float burst_dur = static_cast<float>(spec.pulses) * spec.pulse_period;
+                                if (cv.cycle_t < burst_dur && spec.base_hz < nyquist_safe_hz) {
+                                    const float p_idx = std::floor(cv.cycle_t / spec.pulse_period);
+                                    const float in_pulse = cv.cycle_t - p_idx * spec.pulse_period;
+                                    if (in_pulse < spec.pulse_on) {
+                                        const float pu = in_pulse / spec.pulse_on;
+                                        const float pe = std::sin(kPi * pu);
+                                        const float bu = cv.cycle_t / burst_dur;
+                                        const float burst_env = 0.75f + 0.25f * std::sin(kPi * bu);
+                                        const float freq = spec.base_hz + 22.0f * std::sin(cv.drift_phase);
+                                        const float amp_mod = 0.85f + 0.15f * std::sin(cv.drift_phase * 0.73f + 0.9f);
+                                        cv.carrier_phase += kTwoPi * freq * storm_dt;
+                                        wrap_phase(cv.carrier_phase);
+                                        const float cs = std::sin(cv.carrier_phase) * (pe * pe) * burst_env * amp_mod * spec.gain * cricket_mix;
+                                        sl += cs * spec.pan_l;
+                                        sr_out += cs * spec.pan_r;
+                                    }
+                                }
+                            }
+                        }
+
+                        // 4. Subtle warm golden-hour evening cicada shimmer (Sunset & faint dusk blend in Twilight)
+                        const float cicada_mix = std::clamp(g_sunset + 0.22f * g_twilight, 0.0f, 1.0f);
+                        if (cicada_mix > 1e-5f && 3890.0f < nyquist_safe_hz) {
+                            nat.cicada_phase_l1 += kTwoPi * 3380.0f * storm_dt;
+                            nat.cicada_phase_l2 += kTwoPi * 3720.0f * storm_dt;
+                            nat.cicada_phase_r1 += kTwoPi * 3510.0f * storm_dt;
+                            nat.cicada_phase_r2 += kTwoPi * 3890.0f * storm_dt;
+                            nat.cicada_flutter_l += kTwoPi * 18.5f * storm_dt;
+                            nat.cicada_flutter_r += kTwoPi * 21.3f * storm_dt;
+                            nat.cicada_swell_l += kTwoPi * 0.19f * storm_dt;
+                            nat.cicada_swell_r += kTwoPi * 0.14f * storm_dt;
+                            wrap_phase(nat.cicada_phase_l1);
+                            wrap_phase(nat.cicada_phase_l2);
+                            wrap_phase(nat.cicada_phase_r1);
+                            wrap_phase(nat.cicada_phase_r2);
+                            wrap_phase(nat.cicada_flutter_l);
+                            wrap_phase(nat.cicada_flutter_r);
+                            wrap_phase(nat.cicada_swell_l);
+                            wrap_phase(nat.cicada_swell_r);
+
+                            const float fl_l = 0.78f + 0.22f * std::sin(nat.cicada_flutter_l);
+                            const float fl_r = 0.78f + 0.22f * std::sin(nat.cicada_flutter_r);
+                            const float sw_l = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(nat.cicada_swell_l));
+                            const float sw_r = 0.45f + 0.55f * (0.5f + 0.5f * std::cos(nat.cicada_swell_r));
+                            const float c_l = (0.58f * std::sin(nat.cicada_phase_l1) + 0.42f * std::sin(nat.cicada_phase_l2)) * fl_l * sw_l;
+                            const float c_r = (0.58f * std::sin(nat.cicada_phase_r1) + 0.42f * std::sin(nat.cicada_phase_r2)) * fl_r * sw_r;
+                            sl += c_l * (0.0068f * cicada_mix);
+                            sr_out += c_r * (0.0068f * cicada_mix);
+                        }
+
+                        // 5. Occasional gentle distant low owl hoot (~370 Hz -> 310 Hz two-note hoot every ~14-22 s, Night only)
+                        if (g_night > 1e-5f) {
+                            if (!nat.owl_active) {
+                                if (g_night > 0.05f) {
+                                    nat.owl_timer_sec -= storm_dt;
+                                    if (nat.owl_timer_sec <= 0.0f) {
+                                        nat.owl_active = true;
+                                        nat.owl_time = 0.0f;
+                                        nat.owl_phase = 0.0f;
+                                        nat.owl_vib_phase = 0.0f;
+                                        const float pan = rand01(nat.rng_ev);
+                                        nat.owl_pan_l = 0.34f + 0.44f * (1.0f - pan);
+                                        nat.owl_pan_r = 0.34f + 0.44f * pan;
+                                        nat.owl_timer_sec = 14.0f + 8.0f * rand01(nat.rng_ev);
+                                    }
+                                }
+                            }
+                            if (nat.owl_active) {
+                                nat.owl_time += storm_dt;
+                                float owl_env = 0.0f;
+                                float owl_freq = 330.0f;
+                                if (nat.owl_time < 0.24f) {
+                                    const float u = nat.owl_time / 0.24f;
+                                    const float su = std::sin(kPi * u);
+                                    owl_freq = 372.0f - 14.0f * u + 8.0f * su;
+                                    owl_env = su * su * 0.72f;
+                                } else if (nat.owl_time < 0.42f) {
+                                    owl_env = 0.0f;
+                                } else if (nat.owl_time < 1.12f) {
+                                    const float u = (nat.owl_time - 0.42f) / 0.70f;
+                                    const float sm = u * u * (3.0f - 2.0f * u);
+                                    const float su = std::sin(kPi * u);
+                                    nat.owl_vib_phase += kTwoPi * 4.6f * storm_dt;
+                                    wrap_phase(nat.owl_vib_phase);
+                                    owl_freq = 344.0f - 36.0f * sm + 2.2f * std::sin(nat.owl_vib_phase);
+                                    owl_env = su * su * (1.22f - 0.34f * u);
+                                } else {
+                                    nat.owl_active = false;
+                                }
+                                if (owl_env > 1e-6f && owl_freq < nyquist_safe_hz) {
+                                    nat.owl_phase += kTwoPi * owl_freq * storm_dt;
+                                    wrap_phase(nat.owl_phase);
+                                    const float owl_s = (0.95f * std::sin(nat.owl_phase) + 0.05f * std::sin(nat.owl_phase * 2.0f)) * owl_env * 0.032f * g_night;
+                                    sl += owl_s * nat.owl_pan_l;
+                                    sr_out += owl_s * nat.owl_pan_r;
+                                }
+                            }
+                        } else {
+                            nat.owl_active = false;
+                        }
+                    } else if (nat.target_mode == NatureAmbience::None) {
+                        for (auto& bv : nat.birds) {
+                            bv.active = false;
+                            bv.lpf_l = 0.0f;
+                            bv.lpf_r = 0.0f;
+                        }
+                        nat.owl_active = false;
+                    }
+                }
+                if (storm_.weather_gain_now > 0.0f) {
+                    mix_l += sl * storm_.weather_gain_now;
+                    mix_r += sr_out * storm_.weather_gain_now;
+                }
             }
             mix_l *= sfx_gain;
             mix_r *= sfx_gain;

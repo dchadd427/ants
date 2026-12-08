@@ -42,7 +42,7 @@ enum RowId : int {
     kDisplayMode = 30,      // Desktop display mode (Windowed, Borderless, Fullscreen; default Borderless), desktop-only, remembered
     kResolution = 31,       // Desktop window / exclusive fullscreen resolution stepper (enumerated from SDL_GetDisplayMode, dimmed in Borderless), desktop-only, remembered
     kChatFilter = 32,       // Match chat display filter (All chat, Team only; default All chat; News Flashes always stay visible), hidden in Watch/Replay, remembered; live-updating
-    kWeatherVolume = 33,    // Weather ambience volume slider (0..100, default 100; 0 mutes rain, snow wind, and thunder independently from SFX), remembered; live-updating
+    kWeatherVolume = 33,    // Ambient sound volume slider (0..100, default 100; 0 mutes nature, rain, snow wind, and thunder independently from SFX), remembered; live-updating
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
 };
 #if defined(__EMSCRIPTEN__)
@@ -159,7 +159,7 @@ bool needs_answer(bool modal_open, bool catch_up, bool networked, bool vote_open
 struct MenuSettings {
     static constexpr int kMasterMax = 100;
     int32_t master{100};        // 0 .. 100, 100 is every sound and the music as they are
-    int32_t weather_volume{100}; // 0 .. 100 (default 100; 0 mutes rain, snow wind, and thunder ambience independently from SFX)
+    int32_t weather_volume{100}; // 0 .. 100 (default 100; 0 mutes nature, rain, snow wind, and thunder ambience independently from SFX)
     int32_t cant_go_volume{50}; // 0 .. 100 (default 50; 0 mutes all ant CantGo, 1..100 ducks per-unit repeats within 3.5s)
     bool mute{false};
     health::Setting ant_health{};   // which ants wear a mark and how: hurt ants, a bar, for everybody until they choose

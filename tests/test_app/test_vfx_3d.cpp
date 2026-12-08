@@ -416,32 +416,82 @@ void run_cpu_tests() {
     } TEST_END();
 
     TEST_CASE("Rain Storm lightning cadence, 3D rain curtain scaling/FoW gating, and GLSL 330/ES300 preprocessing") {
-        // 1. Deterministic sheet-lightning envelope: bounded [0,1], 9-15 s strike spacing, synced thunder delay
+        // 1. Deterministic lightning envelope: bounded [0,1], 7-11 s strike spacing, occasional ground strikes
+        //    (never consecutive cycles, guaranteed early strike in cycle 1/2), closer/stronger thunder on ground strikes.
         uint32_t last_strike = 0u;
         std::vector<float> strike_times;
-        for (int step = 0; step <= 720; ++step) {
-            const float t = static_cast<float>(step) * 0.1f;  // 0..72 s
+        std::vector<uint32_t> ground_strike_indices;
+        bool saw_sheet = false;
+        bool saw_ground = false;
+        for (int step = 0; step <= 1200; ++step) {
+            const float t = static_cast<float>(step) * 0.1f;  // 0..120 s
             const StormLightningSample a = evaluate_storm_lightning(t, 1337u);
             const StormLightningSample b = evaluate_storm_lightning(t, 1337u);
             ASSERT_NEAR(a.flash, b.flash, 1e-6f);
             ASSERT_EQ(a.strike_index, b.strike_index);
+            ASSERT_EQ(a.is_ground_strike, b.is_ground_strike);
+            ASSERT_NEAR(a.bolt_intensity, b.bolt_intensity, 1e-6f);
+            ASSERT_NEAR(a.strike_age_sec, b.strike_age_sec, 1e-6f);
+            ASSERT_EQ(a.strike_seed, b.strike_seed);
+            ASSERT_NEAR(a.strike_u, b.strike_u, 1e-6f);
+            ASSERT_NEAR(a.strike_v, b.strike_v, 1e-6f);
             ASSERT_GE(a.flash, 0.0f);
             ASSERT_LE(a.flash, 1.0f);
-            ASSERT_GE(a.thunder_delay_sec, 0.65f);
-            ASSERT_LE(a.thunder_delay_sec, 1.35f);
-            ASSERT_GE(a.thunder_intensity, 0.45f);
-            ASSERT_LE(a.thunder_intensity, 0.90f);
+            ASSERT_GE(a.bolt_intensity, 0.0f);
+            ASSERT_LE(a.bolt_intensity, 1.0f);
+            if (a.is_ground_strike) {
+                saw_ground = true;
+                ASSERT_GE(a.strike_age_sec, 0.0f);
+                ASSERT_LT(a.strike_age_sec, 1.55f);
+                ASSERT_GE(a.thunder_delay_sec, 0.25f);
+                ASSERT_LE(a.thunder_delay_sec, 0.55f);
+                ASSERT_GE(a.thunder_intensity, 0.85f);
+                ASSERT_LE(a.thunder_intensity, 1.00f);
+            } else {
+                ASSERT_NEAR(a.bolt_intensity, 0.0f, 1e-6f);
+                ASSERT_LT(a.strike_age_sec, 0.0f);
+                ASSERT_GE(a.thunder_delay_sec, 0.25f);
+                ASSERT_LE(a.thunder_delay_sec, 1.40f);
+                ASSERT_GE(a.thunder_intensity, 0.45f);
+                ASSERT_LE(a.thunder_intensity, 1.00f);
+            }
             if (a.strike_index > last_strike) {
                 ASSERT_EQ(a.strike_index, last_strike + 1u);
                 strike_times.push_back(t);
+                if (a.is_ground_strike) {
+                    ground_strike_indices.push_back(a.strike_index);
+                    ASSERT_GE(a.thunder_delay_sec, 0.25f);
+                    ASSERT_LE(a.thunder_delay_sec, 0.55f);
+                    ASSERT_GE(a.thunder_intensity, 0.85f);
+                    ASSERT_LE(a.thunder_intensity, 1.00f);
+                } else {
+                    saw_sheet = true;
+                    ASSERT_GE(a.thunder_delay_sec, 0.75f);
+                    ASSERT_LE(a.thunder_delay_sec, 1.40f);
+                    ASSERT_GE(a.thunder_intensity, 0.45f);
+                    ASSERT_LE(a.thunder_intensity, 0.72f);
+                }
                 last_strike = a.strike_index;
             }
         }
-        ASSERT_GE(strike_times.size(), 5u);
+        ASSERT_TRUE(saw_sheet);
+        ASSERT_TRUE(saw_ground);
+        ASSERT_GE(strike_times.size(), 11u);
         for (size_t i = 1; i < strike_times.size(); ++i) {
             const float gap = strike_times[i] - strike_times[i - 1u];
-            ASSERT_GE(gap, 8.9f);
-            ASSERT_LE(gap, 15.1f);
+            ASSERT_GE(gap, 6.9f);
+            ASSERT_LE(gap, 11.1f);
+        }
+        // Cycle 0 (strike_index == 1) is always sheet lightning; early ground strike arrives on cycle 1 or 2;
+        // never consecutive cycles (gap >= 2), ~1 in 3 cycles average.
+        ASSERT_GE(ground_strike_indices.size(), 3u);
+        ASSERT_LE(ground_strike_indices.size(), 6u);
+        ASSERT_GT(ground_strike_indices[0], 1u);
+        ASSERT_LE(ground_strike_indices[0], 3u);
+        for (size_t i = 1; i < ground_strike_indices.size(); ++i) {
+            const uint32_t cycle_gap = ground_strike_indices[i] - ground_strike_indices[i - 1u];
+            ASSERT_GE(cycle_gap, 2u);
+            ASSERT_LE(cycle_gap, 4u);
         }
 
         // 2. Slanted 3D rain curtain & ground splash rings scale by quality and respect strict Fog-of-War
@@ -571,12 +621,62 @@ void run_cpu_tests() {
         ASSERT_TRUE(snow_fogged.alpha_billboards.empty());
         ASSERT_TRUE(snow_fogged.alpha_discs.empty());
 
+        // 2d. 3D cloud-to-ground lightning bolt & ground-impact VFX: quality scaling, non-strike idle, and strict FoW gating
+        {
+            const StormLightningSample peak = evaluate_storm_lightning(22.090f, 42u);
+            const StormLightningSample ret = evaluate_storm_lightning(22.230f, 42u);
+            const StormLightningSample idle = evaluate_storm_lightning(1.200f, 42u);
+            ASSERT_TRUE(peak.is_ground_strike);
+            ASSERT_GT(peak.bolt_intensity, 0.85f);
+            ASSERT_GT(peak.flash, 0.80f);
+            ASSERT_TRUE(ret.is_ground_strike);
+            ASSERT_GT(ret.bolt_intensity, 0.75f);
+            ASSERT_FALSE(idle.is_ground_strike);
+
+            VfxFrameData low_strike{}, high_strike{}, ret_strike{}, idle_vfx{}, fog_strike{};
+            collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 22.090f, 0, peak.flash, nullptr, low_strike, &peak);
+            collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 22.090f, 2, peak.flash, nullptr, high_strike, &peak);
+            collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 22.230f, 2, ret.flash, nullptr, ret_strike, &ret);
+            collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 1.200f, 2, idle.flash, nullptr, idle_vfx, &idle);
+            collect_storm_rain_vfx(4.0f, 28.0f, 4.0f, 28.0f, 32.0f, 32.0f, 22.090f, 2, peak.flash, &shrouded, fog_strike, &peak);
+
+            ASSERT_EQ(low_strike.counts.lightning_strikes, 1u);
+            ASSERT_GT(low_strike.counts.lightning_beams, 8u);
+            ASSERT_EQ(high_strike.counts.lightning_strikes, 1u);
+            ASSERT_GT(high_strike.counts.lightning_beams, low_strike.counts.lightning_beams);
+            ASSERT_EQ(high_strike.lightning_beams.size(), static_cast<size_t>(high_strike.counts.lightning_beams));
+            ASSERT_LE(high_strike.lightning_beams.size() + high_strike.additive_billboards.size() + high_strike.additive_discs.size(), 220u);
+            ASSERT_FALSE(high_strike.additive_billboards.empty());
+            ASSERT_FALSE(high_strike.additive_discs.empty());
+            ASSERT_FALSE(high_strike.glows.empty());
+
+            // Return-stroke peak (~0.185 s) still has active forked bolt + shockwave + airborne sparks
+            ASSERT_EQ(ret_strike.counts.lightning_strikes, 1u);
+            ASSERT_GT(ret_strike.counts.lightning_beams, 20u);
+            ASSERT_FALSE(ret_strike.additive_billboards.empty());
+            ASSERT_FALSE(ret_strike.additive_discs.empty());
+
+            // Non-strike sample emits 0 lightning primitives
+            ASSERT_EQ(idle_vfx.counts.lightning_strikes, 0u);
+            ASSERT_EQ(idle_vfx.counts.lightning_beams, 0u);
+            ASSERT_TRUE(idle_vfx.lightning_beams.empty());
+
+            // Shrouded FoW viewport emits 0 lightning primitives
+            ASSERT_EQ(fog_strike.counts.lightning_strikes, 0u);
+            ASSERT_EQ(fog_strike.counts.lightning_beams, 0u);
+            ASSERT_TRUE(fog_strike.lightning_beams.empty());
+            ASSERT_TRUE(fog_strike.additive_billboards.empty());
+            ASSERT_TRUE(fog_strike.additive_discs.empty());
+            ASSERT_TRUE(fog_strike.glows.empty());
+        }
+
         // 3. GLSL 330 Core and WebGL2 / GLSL ES 3.00 preprocessing checks for all weather-aware shaders
-        const char* sources[4] = {
+        const char* sources[5] = {
             TerrainRenderer3D::ground_fs_source(),
             Renderer3D::pbr_fs_source(),
             VfxRenderer3D::billboard_fs_source(),
             VfxRenderer3D::disc_fs_source(),
+            VfxRenderer3D::lightning_fs_source(),
         };
         for (const char* src : sources) {
             ASSERT_TRUE(src != nullptr);

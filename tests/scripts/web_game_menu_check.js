@@ -343,7 +343,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     expect('five sections in a tab list', p.qa('[role=tab]').map((t) => t.textContent), ['Sound', 'Video', 'Interface', 'Controls', 'Game']);
     expect('the first is chosen, and the only one in the tab order', p.qa('[role=tab]').map((t) => [t.getAttribute('aria-selected'), t.getAttribute('tabindex')]), [['true', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
     expect('the Sound section: the table\'s rows in the table\'s order', p.rows().map((r) => r.name), names(MATCH_ROWS, 'sound'));
-    expect('the NEW tags are on Master volume, Weather volume, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true, true]);
+    expect('the NEW tags are on Master volume, Ambient sound, Ant can\'t-go volume and Mute only', p.rows().map((r) => r.fresh), [true, false, false, true, true, true]);
     expect('the hints are the table\'s', p.rows().map((r) => r.hint), MATCH_ROWS.filter((r) => r.sec === 'sound').map((r) => r.hint));
     expect('the note says that the game runs', p.q('.gm-note').textContent, 'The game keeps running while this menu is open.');
     expect('Resume and Leave game', p.qa('.gm-btns button').map((b) => b.textContent), ['Resume', 'Leave game']);
@@ -505,9 +505,9 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Sound effects volume is row 3', p.game.calls[1], ['set', 3, 77]);
     weather.value = '60';
     weather.fire('input', {});
-    expect('Weather volume acts live while dragged (row 33, save=0)', [p.game.calls[2], p.game.saves[2], p.qa('.gm-val')[3].textContent], [['set', 33, 60], [33, 60, 0], '60']);
+    expect('Ambient sound acts live while dragged (row 33, save=0)', [p.game.calls[2], p.game.saves[2], p.qa('.gm-val')[3].textContent], [['set', 33, 60], [33, 60, 0], '60']);
     weather.fire('change', {});
-    expect('Weather volume saves at release (row 33, save=1)', p.game.saves[3], [33, 60, 1]);
+    expect('Ambient sound saves at release (row 33, save=1)', p.game.saves[3], [33, 60, 1]);
     cantGo.value = '25';
     cantGo.fire('input', {});
     expect('Ant can\'t-go volume does not act while dragged', [p.game.calls.length, p.qa('.gm-val')[4].textContent], [4, '25']);

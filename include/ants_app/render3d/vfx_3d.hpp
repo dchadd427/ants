@@ -77,6 +77,29 @@ struct alignas(16) VfxGroundDisc3D {
 };
 static_assert(sizeof(VfxGroundDisc3D) == 64u, "VfxGroundDisc3D must be 64 bytes");
 
+/// Deterministic sheet-lightning & occasional cloud-to-ground strike sample for LightingPreset::Storm.
+struct StormLightningSample {
+    float flash{0.0f};               // [0, 1] smooth double-flicker atmospheric lightning intensity
+    uint32_t strike_index{0u};       // monotonically increments when each flash strike begins
+    float thunder_delay_sec{0.95f};  // deterministic per-strike delay (~0.25-0.55 s ground, ~0.75-1.40 s sheet)
+    float thunder_intensity{0.68f};  // deterministic per-strike thunder loudness (~0.85-1.00 ground, ~0.45-0.72 sheet)
+    bool is_ground_strike{false};    // true while an occasional cloud-to-ground strike is active (strike_age_sec in [0, 1.50))
+    float bolt_intensity{0.0f};      // [0, 1] rapid double-flicker 3D bolt luminosity over [0, 0.48) s
+    float strike_age_sec{-1.0f};     // seconds elapsed since ground strike impact in [0.0, 1.50), or -1.0 when inactive
+    uint32_t strike_seed{0u};        // deterministic per-strike PRNG seed for bolt shape & placement
+    float strike_u{0.5f};            // deterministic [0, 1) angular placement parameter
+    float strike_v{0.5f};            // deterministic [0, 1) radial placement parameter
+};
+
+/// 64-byte instanced 3D camera-facing capsule beam segment for storm lightning bolts (4 x vec4, divisor = 1).
+struct alignas(16) VfxLightningBeam3D {
+    float x0{0.0f}, y0{0.0f}, z0{0.0f}, w0{0.12f};
+    float x1{0.0f}, y1{0.0f}, z1{0.0f}, w1{0.12f};
+    float r{0.88f}, g{0.96f}, b{1.00f}, a{1.0f};
+    float core_sharp{9.0f}, strike_x{0.0f}, strike_z{0.0f}, fog_exempt{0.0f};
+};
+static_assert(sizeof(VfxLightningBeam3D) == 64u, "VfxLightningBeam3D must be 64 bytes");
+
 struct VfxGlowCandidate {
     TerrainGlow glow{};
     float priority{0.0f};
@@ -99,6 +122,8 @@ struct VfxFrameStats {
     uint32_t fire_preignitions{0};
     uint32_t rain_drops{0};
     uint32_t rain_splashes{0};
+    uint32_t lightning_strikes{0};
+    uint32_t lightning_beams{0};
     uint32_t snow_flakes{0};
     uint32_t snow_puffs{0};
 };
@@ -109,6 +134,7 @@ struct VfxFrameData {
     std::vector<SparkEmitter3D> spark_emitters;
     std::vector<VfxBillboard3D> alpha_billboards;
     std::vector<VfxBillboard3D> additive_billboards;
+    std::vector<VfxLightningBeam3D> lightning_beams;
     std::vector<VfxGroundDisc3D> alpha_discs;
     std::vector<VfxGroundDisc3D> additive_discs;
     std::vector<VfxGroundDisc3D> overlay_discs;
@@ -132,8 +158,9 @@ void collect_vfx_frame(const SceneList& scene,
                        VfxFrameData& out,
                        bool include_pollen = true);
 
-/// Appends zoom-stable world-space 3D slanted falling rain streaks & ground/water splash rings for LightingPreset::Storm.
-/// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).
+/// Appends zoom-stable world-space 3D slanted falling rain streaks, ground/water splash rings, and optional
+/// occasional cloud-to-ground 3D lightning bolts + ground-impact VFX for LightingPreset::Storm.
+/// Batched directly into `out` (zero extra draw calls when no ground bolt is active; +1 instanced draw during a bolt).
 void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float min_tz, float max_tz,
                             float map_w, float map_h,
@@ -141,7 +168,8 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             int32_t quality,
                             float lightning_flash,
                             const ants::sim::WorldState* world_fog_guard,
-                            VfxFrameData& out);
+                            VfxFrameData& out,
+                            const StormLightningSample* lightning_strike = nullptr);
 
 /// Appends zoom-stable world-space gently swirling 3D soft snowflakes & subtle ground snow puffs for LightingPreset::Snow.
 /// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).
@@ -186,6 +214,7 @@ public:
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* billboard_fs_source() noexcept;
     static const char* disc_fs_source() noexcept;
+    static const char* lightning_fs_source() noexcept;
 
 private:
     struct IndexRange {
@@ -202,6 +231,7 @@ private:
     GlShaderProgram spark_prog_;
     GlShaderProgram billboard_prog_;
     GlShaderProgram disc_prog_;
+    GlShaderProgram lightning_prog_;
 
     // Fire particle template mesh + instanced emitters VBO
     gl::GLuint fire_vao_{0};
@@ -231,6 +261,11 @@ private:
     gl::GLuint disc_vao_{0};
     gl::GLuint disc_inst_vbo_{0};
     size_t disc_inst_cap_{0};
+
+    // Instanced 3D camera-facing lightning bolt capsule-beam VAO/VBO
+    gl::GLuint lightning_vao_{0};
+    gl::GLuint lightning_inst_vbo_{0};
+    size_t lightning_inst_cap_{0};
 
     uint64_t vram_bytes_{0};
     bool initialized_{false};

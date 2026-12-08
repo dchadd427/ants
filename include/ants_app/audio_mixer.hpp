@@ -53,6 +53,18 @@ struct MixerChannel {
 };
 
 /**
+ * @brief Non-storm backyard nature ambience presets synthesized procedurally by AudioMixer.
+ */
+enum class NatureAmbience : uint8_t {
+    None = 0,
+    Day = 1,
+    Sunset = 2,
+    Night = 3,
+    Twilight = 4,
+    Overcast = 5
+};
+
+/**
  * @brief 32-channel real-time software PCM audio mixer.
  *
  * Ingests 8-bit unsigned mono PCM clips (11025/22050 Hz) from AssetArchive,
@@ -117,7 +129,7 @@ public:
     /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
     void set_cant_go_volume(int32_t volume);
     int32_t cant_go_volume() const;
-    /// Weather ambience volume (0..100, default 100): scales rain, thunder, and snow-wind ambience independently from SFX volume (0 mutes weather completely), while still obeying Master volume and Mute.
+    /// Ambient sound volume (0..100, default 100): scales nature, rain, snow wind, and thunder ambience independently from SFX volume (0 mutes ambience completely), while still obeying Master volume and Mute.
     void set_weather_volume(int32_t volume);
     int32_t weather_volume() const;
     /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
@@ -147,12 +159,14 @@ public:
     void fade_out_music(float duration_sec);
     void update_music(float dt);
 
-    // Procedural Weather Ambience (Rain Storm & Snow Storm presets; scaled by weather_volume_, mixed pre-limiter)
+    // Procedural Weather & Nature Ambience (Rain Storm, Snow Storm, and 5 backyard nature presets; scaled by weather_volume_, mixed pre-limiter)
     void set_storm_ambience(bool enabled);
     bool storm_ambience_enabled() const;
     void trigger_storm_thunder(float intensity = 0.75f);
     void set_snow_ambience(bool enabled);
     bool snow_ambience_enabled() const;
+    void set_nature_ambience(NatureAmbience mode);
+    NatureAmbience nature_ambience() const;
 
     // Headless / Mock Mode
     void set_headless_mode(bool headless) noexcept { headless_mode_ = headless; }
@@ -173,6 +187,7 @@ private:
     const ants::assets::SoundClip* lookup_clip(uint32_t sound_id) const noexcept;
     void init_synth_ping_clips();
     void apply_law(MixerChannel& ch, bool snap = true) const;       // the caller holds the mutex; `snap`: the mixed gains take the law's at once (a sound's start, the option), else they ramp there
+    bool any_ambience_active_locked() const noexcept;               // caller holds mixer_mutex_
     std::shared_ptr<const std::vector<uint8_t>> load_music_bytes(const std::string& filepath, std::string* resolved_path = nullptr);
     void stop_music_preload() noexcept;
 
@@ -191,7 +206,7 @@ private:
     float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
     float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
     int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
-    int32_t weather_volume_{100};                 // Weather ambience volume, 0 .. 100 (0 = mute rain/snow/thunder)
+    int32_t weather_volume_{100};                 // Ambient sound volume, 0 .. 100 (0 = mute nature/rain/snow/thunder)
     int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
     uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
     std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
@@ -240,6 +255,75 @@ private:
         float thunder_phase{0.0f};
         float th_lp1_l{0.0f}, th_lp2_l{0.0f};
         float th_lp1_r{0.0f}, th_lp2_r{0.0f};
+
+        struct NatureBirdVoice {
+            bool active{false};
+            bool in_gap{false};
+            uint8_t notes_total{1u};
+            uint8_t note_index{0u};
+            uint8_t style{0u};
+            uint8_t mood{0u};
+            float timer_sec{1.0f};
+            float note_time{0.0f};
+            float note_dur{0.10f};
+            float gap_dur{0.05f};
+            float base_freq{2800.0f};
+            float end_freq{3300.0f};
+            float vibrato_rate{28.0f};
+            float vibrato_depth{0.02f};
+            float phase{0.0f};
+            float vib_phase{0.0f};
+            float amp{0.024f};
+            float pan_l{0.65f};
+            float pan_r{0.45f};
+            float lpf_l{0.0f};
+            float lpf_r{0.0f};
+        };
+        struct NatureCricketVoice {
+            float carrier_phase{0.0f};
+            float drift_phase{0.0f};
+            float cycle_t{0.0f};
+        };
+        struct NatureSynthState {
+            NatureAmbience target_mode{NatureAmbience::None};
+            std::array<float, 5> mode_gain{};
+            uint32_t rng_l{0x71E5A9C3u};
+            uint32_t rng_r{0xD24F8B17u};
+            uint32_t rng_ev{0x4A9C2E61u};
+            float pink_l[3]{0.0f, 0.0f, 0.0f};
+            float pink_r[3]{0.0f, 0.0f, 0.0f};
+            float hp140_l{0.0f}, hp140_r{0.0f};
+            float lp520_l{0.0f}, lp520_r{0.0f};
+            float lp1900_l{0.0f}, lp1900_r{0.0f};
+            float lp3800_l{0.0f}, lp3800_r{0.0f};
+            float gust_phase_a{0.35f};
+            float gust_phase_b{1.90f};
+            std::array<NatureBirdVoice, 2> birds{};
+            std::array<NatureCricketVoice, 3> crickets{};
+            float cicada_phase_l1{0.0f}, cicada_phase_l2{0.7f};
+            float cicada_phase_r1{0.4f}, cicada_phase_r2{1.1f};
+            float cicada_flutter_l{0.0f}, cicada_flutter_r{1.5f};
+            float cicada_swell_l{0.6f}, cicada_swell_r{2.2f};
+            bool owl_active{false};
+            float owl_timer_sec{11.5f};
+            float owl_time{0.0f};
+            float owl_phase{0.0f};
+            float owl_vib_phase{0.0f};
+            float owl_pan_l{0.62f};
+            float owl_pan_r{0.42f};
+
+            NatureSynthState() noexcept {
+                birds[0].timer_sec = 0.95f;
+                birds[1].timer_sec = 3.85f;
+                crickets[0].cycle_t = 0.04f;
+                crickets[0].drift_phase = 0.20f;
+                crickets[1].cycle_t = 0.44f;
+                crickets[1].drift_phase = 1.90f;
+                crickets[2].cycle_t = 0.72f;
+                crickets[2].drift_phase = 3.70f;
+            }
+        };
+        NatureSynthState nature{};
     };
     StormSynthState storm_{};
 

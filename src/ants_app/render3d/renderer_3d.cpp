@@ -218,11 +218,27 @@ PbrLightingPreset make_lighting_preset(LightingPreset preset, float progress) no
     return p;
 }
 
-float storm_hash01(uint32_t s) noexcept {
+uint32_t storm_hash_u32(uint32_t s) noexcept {
     s += 0x6D2B79F5u;
     s = (s ^ (s >> 15)) * (1u | s);
     s = (s + ((s ^ (s >> 7)) * (61u | s))) ^ s;
-    return static_cast<float>(s ^ (s >> 14)) / 4294967296.0f;
+    return s ^ (s >> 14);
+}
+
+float storm_hash01(uint32_t s) noexcept {
+    return static_cast<float>(storm_hash_u32(s)) / 4294967296.0f;
+}
+
+bool is_storm_ground_strike_cycle(uint32_t cycle, uint32_t session_seed) noexcept {
+    // Partition cycles into 3-cycle blocks, placing exactly 1 ground strike at local offset 1 or 2 (never 0).
+    // Guarantees: cycle 0 is sheet lightning; first ground strike lands on cycle 1 or 2 (~12-23 s);
+    // ~1-in-3 average (~27 s mean); gaps strictly in {2, 3, 4} cycles (never two consecutive cycles).
+    const uint32_t block = cycle / 3u;
+    const uint32_t rem = cycle % 3u;
+    if (rem == 0u) return false;
+    const uint32_t block_key = session_seed ^ (block * 0x85EBCA6Bu + 0xC2B2AE35u);
+    const uint32_t slot = 1u + (storm_hash_u32(block_key) & 1u);
+    return rem == slot;
 }
 
 void cross3(const float a[3], const float b[3], float out[3]) noexcept {
@@ -278,25 +294,63 @@ const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
 StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed) noexcept {
     StormLightningSample out{};
     if (!std::isfinite(time_sec) || time_sec <= 0.0f) return out;
-    constexpr float kWindowSec = 12.0f;
-    const uint32_t cycle = static_cast<uint32_t>(std::floor(time_sec / kWindowSec));
+    constexpr float kWindowSec = 9.0f;
+    const double raw_cycle = std::floor(static_cast<double>(time_sec) / static_cast<double>(kWindowSec));
+    const uint32_t cycle = static_cast<uint32_t>(std::clamp(raw_cycle, 0.0, 400000000.0));
     const uint32_t key = session_seed ^ (cycle * 0x9E3779B9u + 0x51F7A23Bu);
     const float h_time = storm_hash01(key);
     const float h_amp = storm_hash01(key + 17u);
     const float h_delay = storm_hash01(key + 41u);
-    // Strike lands in [12k + 4, 12k + 7] -> inter-strike interval strictly in [9.0, 15.0] s, first strike ~4-7 s.
-    const float strike_t = static_cast<float>(cycle) * kWindowSec + 4.0f + 3.0f * h_time;
+    // Strike lands in [9k + 3, 9k + 5] -> inter-strike interval strictly in [7.0, 11.0] s, first strike ~3-5 s.
+    // Full 1.50 s ground-strike lifetime ends by 9k + 6.50 s, safely before the next cycle boundary.
+    const float strike_t = static_cast<float>(cycle) * kWindowSec + 3.0f + 2.0f * h_time;
     const float dt = time_sec - strike_t;
     out.strike_index = (dt >= 0.0f) ? (cycle + 1u) : cycle;
-    out.thunder_delay_sec = 0.65f + 0.70f * h_delay;
-    out.thunder_intensity = 0.48f + 0.42f * h_amp;
-    if (dt > 0.0f && dt < 0.68f) {
-        const float onset = std::clamp(dt / 0.03f, 0.0f, 1.0f);
-        const float p1 = (dt < 0.04f) ? (dt / 0.04f) : std::exp(-(dt - 0.04f) / 0.095f);
-        const float d2 = (dt - 0.22f) / 0.055f;
-        const float p2 = 0.56f * std::exp(-d2 * d2);
-        const float tail = 1.0f - std::clamp((dt - 0.52f) / 0.16f, 0.0f, 1.0f);
-        out.flash = std::clamp(std::max(p1, p2) * onset * tail, 0.0f, 1.0f) * (0.72f + 0.28f * h_amp);
+
+    const bool cycle_is_ground = is_storm_ground_strike_cycle(cycle, session_seed);
+    if (cycle_is_ground) {
+        out.thunder_delay_sec = 0.25f + 0.30f * h_delay;
+        out.thunder_intensity = 0.85f + 0.15f * h_amp;
+        if (dt >= 0.0f && dt < 1.50f) {
+            out.is_ground_strike = true;
+            out.strike_age_sec = dt;
+            const uint32_t raw_seed = key ^ 0xA3C59AC3u;
+            out.strike_seed = (raw_seed != 0u) ? raw_seed : 1u;
+            out.strike_u = storm_hash01(key + 73u);
+            out.strike_v = storm_hash01(key + 109u);
+            if (dt < 0.78f) {
+                const float onset = std::clamp(dt / 0.015f, 0.0f, 1.0f);
+                const float p1 = (dt < 0.055f) ? 1.0f : std::exp(-(dt - 0.055f) / 0.085f);
+                const float d2 = (dt - 0.185f) / 0.048f;
+                const float p2 = 0.88f * std::exp(-d2 * d2);
+                const float d3 = (dt - 0.340f) / 0.045f;
+                const float p3 = 0.34f * std::exp(-d3 * d3);
+                const float tail = 1.0f - std::clamp((dt - 0.580f) / 0.200f, 0.0f, 1.0f);
+                const float env = std::max(p1, std::max(p2, p3));
+                out.flash = std::clamp(env * onset * tail * (0.92f + 0.08f * h_amp), 0.0f, 1.0f);
+            }
+            if (dt < 0.48f) {
+                const float onset = std::clamp(dt / 0.012f, 0.0f, 1.0f);
+                const float s1 = (dt < 0.055f) ? 1.0f : std::exp(-(dt - 0.055f) / 0.068f);
+                const float ds2 = (dt - 0.185f) / 0.042f;
+                const float s2 = 0.92f * std::exp(-ds2 * ds2);
+                const float ds3 = (dt - 0.310f) / 0.036f;
+                const float s3 = 0.38f * std::exp(-ds3 * ds3);
+                const float cutoff = 1.0f - std::clamp((dt - 0.380f) / 0.100f, 0.0f, 1.0f);
+                out.bolt_intensity = std::clamp(std::max(s1, std::max(s2, s3)) * onset * cutoff, 0.0f, 1.0f);
+            }
+        }
+    } else {
+        out.thunder_delay_sec = 0.75f + 0.65f * h_delay;
+        out.thunder_intensity = 0.45f + 0.27f * h_amp;
+        if (dt > 0.0f && dt < 0.68f) {
+            const float onset = std::clamp(dt / 0.020f, 0.0f, 1.0f);
+            const float p1 = (dt < 0.050f) ? 1.0f : std::exp(-(dt - 0.050f) / 0.100f);
+            const float d2 = (dt - 0.220f) / 0.055f;
+            const float p2 = 0.56f * std::exp(-d2 * d2);
+            const float tail = 1.0f - std::clamp((dt - 0.520f) / 0.160f, 0.0f, 1.0f);
+            out.flash = std::clamp(std::max(p1, p2) * onset * tail * (0.75f + 0.18f * h_amp), 0.0f, 1.0f);
+        }
     }
     return out;
 }
@@ -1011,7 +1065,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                       !is_gameplay_storm && !is_gameplay_snow);
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
-                               static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_);
+                               static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,
+                               &storm_lightning);
     } else if (is_gameplay_snow) {
         collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
@@ -1064,18 +1119,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     } else {
         preset = make_lighting_preset(view.lighting_preset, solar_progress);
         if (view.lighting_preset == LightingPreset::Storm) {
-            // Sheet-lightning modulates ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
+            // Sheet-lightning & ground-strike flashes modulate ONLY color/rim/ambient uniforms (never key_dir -> zero 4K shadow map busts!).
             const float fl = is_gameplay_storm ? storm_lightning.flash : 0.0f;
-            preset.terrain.key_color[0] += fl * 0.48f; preset.terrain.key_color[1] += fl * 0.60f; preset.terrain.key_color[2] += fl * 0.85f;
-            preset.terrain.fill_color[0] += fl * 0.36f; preset.terrain.fill_color[1] += fl * 0.46f; preset.terrain.fill_color[2] += fl * 0.68f;
-            preset.terrain.sky_color[0] += fl * 0.46f; preset.terrain.sky_color[1] += fl * 0.58f; preset.terrain.sky_color[2] += fl * 0.84f;
-            preset.rim_color[0] += fl * 0.85f; preset.rim_color[1] += fl * 1.05f; preset.rim_color[2] += fl * 1.45f;
-            preset.env_rim_tint[0] += fl * 0.65f; preset.env_rim_tint[1] += fl * 0.80f; preset.env_rim_tint[2] += fl * 1.15f;
-            preset.env_key_tint[0] += fl * 0.30f; preset.env_key_tint[1] += fl * 0.38f; preset.env_key_tint[2] += fl * 0.55f;
-            preset.rim_boost += fl * 0.48f;
-            preset.terrain.light_mix[2] += fl * 0.10f;
-            preset.light_mix[2] += fl * 0.10f;
-            set4(preset.terrain.storm_params, 1.0f, fl, view.time_sec, is_gameplay_storm ? 1.0f : 0.65f);
+            const float gs_boost = (is_gameplay_storm && storm_lightning.is_ground_strike)
+                ? (storm_lightning.bolt_intensity * 0.28f)
+                : 0.0f;
+            const float fl_eff = std::clamp(fl * 1.18f + gs_boost, 0.0f, 1.38f);
+            const float fl_wet = std::clamp(fl * 1.12f + gs_boost * 0.65f, 0.0f, 1.0f);
+            preset.terrain.key_color[0] += fl_eff * 0.56f; preset.terrain.key_color[1] += fl_eff * 0.70f; preset.terrain.key_color[2] += fl_eff * 1.00f;
+            preset.terrain.fill_color[0] += fl_eff * 0.44f; preset.terrain.fill_color[1] += fl_eff * 0.56f; preset.terrain.fill_color[2] += fl_eff * 0.84f;
+            preset.terrain.sky_color[0] += fl_eff * 0.58f; preset.terrain.sky_color[1] += fl_eff * 0.74f; preset.terrain.sky_color[2] += fl_eff * 1.06f;
+            preset.rim_color[0] += fl_eff * 0.96f; preset.rim_color[1] += fl_eff * 1.20f; preset.rim_color[2] += fl_eff * 1.66f;
+            preset.env_rim_tint[0] += fl_eff * 0.76f; preset.env_rim_tint[1] += fl_eff * 0.94f; preset.env_rim_tint[2] += fl_eff * 1.34f;
+            preset.env_key_tint[0] += fl_eff * 0.36f; preset.env_key_tint[1] += fl_eff * 0.46f; preset.env_key_tint[2] += fl_eff * 0.68f;
+            preset.rim_boost += fl_eff * 0.56f;
+            preset.terrain.light_mix[2] += fl_eff * 0.13f;
+            preset.light_mix[2] += fl_eff * 0.13f;
+            set4(preset.terrain.storm_params, 1.0f, fl_wet, view.time_sec, is_gameplay_storm ? 1.0f : 0.65f);
         } else if (view.lighting_preset == LightingPreset::Snow) {
             set4(preset.terrain.snow_params, 1.0f, snow_wind_gust, view.time_sec, is_gameplay_snow ? 1.0f : 0.0f);
         }
