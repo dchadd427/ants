@@ -141,6 +141,7 @@ void Application::enter_start_menu(const std::string& notice) {
 }
 
 void Application::enter_online_lobbies(const std::string& notice) {
+    config_.alone = false;
     state_ = AppState::OnlineLobbies;
     opening_fly_in_.reset();
     scorecard_vignette_.reset();
@@ -931,9 +932,12 @@ std::string Application::menu_failure_text(const net::NetGame* source) const {
 void Application::menu_start_single(const MenuRequest& request) {
     config_.bots = request.bots;
     config_.teams = request.teams;
+    if (use_ui_3d()) {
+        config_.alone = config_.bots.empty();
+    }
     apply_custom_team_colors(CustomTeamColors{}, false);
     const uint8_t own = local_player_id_ < 4 ? local_player_id_ : uint8_t{0};
-    local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(own);
+    local_roster_ = (config_.bots.empty() && !game_for_one()) ? uint8_t{0x0F} : bot_roster(own);
     if (const std::string why = bot_setup_problem(own, false); !why.empty()) {
         std::cerr << "[Application] " << why << std::endl;
         start_menu_.show_main(why);
@@ -956,6 +960,7 @@ void Application::return_to_start_menu(const std::string& notice_in) {
         finish_recording();
     }
     net_notice_.clear();
+    config_.alone = false;
     set_fill_bots(net::FillPlan{});
     set_start_teams(LocalTeams{});
     current_room_code_.clear();
@@ -1347,7 +1352,8 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                     else if (seats[s] == SeatChoice::Hard) lvl = ai::Level::Hard;
                     config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
                 }
-                local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(own);
+                config_.alone = config_.bots.empty();
+                local_roster_ = bot_roster(own);
                 set_start_teams(LocalTeams::from_seat_teams(map_select_3d_.seat_teams()));
                 apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
             }
@@ -1387,7 +1393,8 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                 else if (seats[s] == SeatChoice::Hard) lvl = ai::Level::Hard;
                 config_.bots.push_back(ai::BotSpec{s, "standard", lvl});
             }
-            local_roster_ = config_.bots.empty() ? uint8_t{0x0F} : bot_roster(to);
+            config_.alone = config_.bots.empty();
+            local_roster_ = bot_roster(to);
             apply_team_names(config_.bots.empty() ? config_.team_names : local_team_names(), uint8_t{0x0F});
             start_menu_.set_own_seat(to);
             break;

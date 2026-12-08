@@ -447,6 +447,7 @@ void Application::poll_map_catalog_services() {
             if (net_host && network_active() && net_->is_host()) {
                 net_start_from_setup(path);
             } else if (!network_active()) {
+                config_.alone = config_.bots.empty();
                 start_game(path);
             }
             return;
@@ -489,6 +490,7 @@ void Application::start_map_select_3d_match(const std::string& map_path_or_name)
         if (network_active() && net_->is_host()) {
             net_start_from_setup(local_path);
         } else {
+            config_.alone = config_.bots.empty();
             start_game(local_path);
         }
         return;

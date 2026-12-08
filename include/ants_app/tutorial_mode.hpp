@@ -75,26 +75,27 @@ enum class TutorialLessonId : uint8_t {
     SwimmerAnt = 6,
     ThiefHeist = 7,
 
-    // Advanced Tech Track (7 pro 1998 drills: 8..14)
+    // Advanced Tech Track (8 pro 1998 drills: 8..15)
     AdvWalkOverPowerUp = 8,
     AdvStandOnPowerUp = 9,
     AdvGuideEating = 10,
     AdvLunchboxDup = 11,
     AdvBombJumpFood = 12,
-    AdvCombatTech = 13,
-    AdvFireEnemyBase = 14,
+    AdvWorkerPingPong = 13,
+    AdvMudHumping = 14,
+    AdvFireEnemyBase = 15,
 
-    // Free-Practice Sandbox & Graduation hub (15)
-    GraduationSandbox = 15,
-    Count = 16
+    // Free-Practice Sandbox & Graduation hub (16)
+    GraduationSandbox = 16,
+    Count = 17
 };
 
 inline constexpr uint8_t kTutorialLessonCount = static_cast<uint8_t>(TutorialLessonId::Count);
 inline constexpr uint8_t kBasicLessonCount = 8u;
 inline constexpr uint8_t kAdvancedFirstIndex = 8u;
-inline constexpr uint8_t kAdvancedLessonCount = 7u;
+inline constexpr uint8_t kAdvancedLessonCount = 8u;
 inline constexpr uint16_t kBasicCompleteMask = 0x00FFu;     // bits 0..7
-inline constexpr uint16_t kAdvancedCompleteMask = 0x7F00u;  // bits 8..14
+inline constexpr uint16_t kAdvancedCompleteMask = 0xFF00u;  // bits 8..15
 
 struct TutorialLessonMeta {
     TutorialLessonId id{TutorialLessonId::SelectAndMove};
@@ -271,23 +272,25 @@ private:
     void tick_lesson_8(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
     void tick_lesson_9_sandbox(sim::SimulationEngine& sim, float dt_seconds);
 
-    // Advanced Tech Track (6 pro 1998 drills — implemented in tutorial_mode_advanced.cpp)
+    // Advanced Tech Track (8 pro 1998 drills — implemented in tutorial_mode_advanced.cpp)
     void setup_adv_current_step(sim::SimulationEngine& sim);
     void setup_adv_1_walk_over(sim::SimulationEngine& sim);
     void setup_adv_2_stand_on(sim::SimulationEngine& sim);
     void setup_adv_3_guide_eating(sim::SimulationEngine& sim);
     void setup_adv_4_lunchbox_dup(sim::SimulationEngine& sim);
     void setup_adv_5_bomb_jump(sim::SimulationEngine& sim);
-    void setup_adv_6_combat_tech(sim::SimulationEngine& sim);
-    void setup_adv_7_fire_base(sim::SimulationEngine& sim);
+    void setup_adv_6_ping_pong(sim::SimulationEngine& sim);
+    void setup_adv_7_mud_humping(sim::SimulationEngine& sim);
+    void setup_adv_8_fire_base(sim::SimulationEngine& sim);
 
     void tick_adv_1_walk_over(sim::SimulationEngine& sim, float dt_seconds);
     void tick_adv_2_stand_on(sim::SimulationEngine& sim, float dt_seconds);
     void tick_adv_3_guide_eating(sim::SimulationEngine& sim, float dt_seconds);
     void tick_adv_4_lunchbox_dup(sim::SimulationEngine& sim, float dt_seconds);
     void tick_adv_5_bomb_jump(sim::SimulationEngine& sim, float dt_seconds);
-    void tick_adv_6_combat_tech(sim::SimulationEngine& sim, float dt_seconds);
-    void tick_adv_7_fire_base(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_6_ping_pong(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_7_mud_humping(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_8_fire_base(sim::SimulationEngine& sim, float dt_seconds);
 
     TutorialHintFormatter hints_{};
     bool active_{false};
@@ -326,7 +329,9 @@ private:
     bool adv3_warned_ring_{false};
     float adv3_warn_cooldown_{0.0f};
     bool adv3_race_started_{false};
-    bool adv3_blue_lead_rejoined_{false};
+    uint32_t adv3_blue_active_entrant_{0};
+    std::array<uint32_t, 3> adv3_blue_slot_owner_{{0u, 0u, 0u}};
+    float adv3_blue_enter_cooldown_{0.0f};
     int32_t adv3_green_score_{0};
     int32_t adv3_blue_score_{0};
     bool adv5_bomb_planted_{false};

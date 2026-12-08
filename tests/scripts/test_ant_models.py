@@ -2141,7 +2141,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             "weather_team_patch": TEAM_SLOT_PRIMARY,
         }
         head_hood_classes = {"worker", "bomber", "thief", "combat"}
-        winter_head_hood_classes = {"worker", "bomber", "thief"}
+        winter_head_hood_classes = {"worker", "bomber", "thief", "swimmer"}
 
         for lod_name in ("lod0", "lod1"):
             for cls_name in ANT_CLASSES:

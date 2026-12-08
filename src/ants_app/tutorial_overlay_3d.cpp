@@ -13,12 +13,15 @@ namespace {
 using assets::ColorRGBA;
 
 // Translucent obsidian-glass + brushed gold / cyan / emerald palette matching Hud3D & StartMenu3D (zero 1998 sprites).
-constexpr ColorRGBA kObsidianFill{10, 15, 24, 218};
-constexpr ColorRGBA kObsidianDeep{7, 11, 18, 232};
-constexpr ColorRGBA kObsidianHeader{15, 22, 34, 232};
+constexpr ColorRGBA kBarFill{10, 15, 24, 128};
+constexpr ColorRGBA kBarFillFade{10, 15, 24, 72};
+constexpr ColorRGBA kBarHeaderFill{14, 21, 33, 162};
+constexpr ColorRGBA kBarHeaderFade{14, 21, 33, 108};
+constexpr ColorRGBA kObsidianDeep{7, 11, 18, 224};
 constexpr ColorRGBA kGlassBorder{160, 178, 198, 72};
-constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 26};
-constexpr ColorRGBA kGlassShadow{3, 6, 11, 165};
+constexpr ColorRGBA kGlassTopGlint{255, 255, 255, 32};
+constexpr ColorRGBA kGlassShadow{3, 6, 11, 95};
+constexpr ColorRGBA kTextShadow{0, 0, 0, 210};
 
 constexpr ColorRGBA kGoldAccent{238, 190, 86, 255};
 constexpr ColorRGBA kGoldBright{252, 220, 126, 255};
@@ -350,10 +353,15 @@ void TutorialOverlay3D::reset() noexcept {
 }
 
 bool TutorialOverlay3D::shields_point(int32_t x, int32_t y) const noexcept {
-    if (card_rect_.w > 0 && card_rect_.h > 0 && card_rect_.contains(x, y)) return true;
     if (drawer_open_ && drawer_rect_.w > 0 && drawer_rect_.h > 0 && drawer_rect_.contains(x, y)) return true;
     if (offscreen_pill_.w > 0 && offscreen_pill_.h > 0 && offscreen_pill_.contains(x, y)) return true;
-    return false;
+    if (collapsed_ && card_rect_.w > 0 && card_rect_.h > 0 && card_rect_.contains(x, y)) return true;
+    // Expanded slim bottom-center bar keeps the translucent text body 100% click-through:
+    // ONLY interactive action pills & graduation CTAs intercept pointer clicks.
+    const auto hit = [&](const LayoutRect& r) noexcept { return r.w > 0 && r.h > 0 && r.contains(x, y); };
+    return hit(btn_lessons_) || hit(btn_collapse_) || hit(btn_focus_) || hit(btn_restart_) ||
+           hit(btn_restart_tutorial_) || hit(btn_skip_) || hit(btn_practice_187_) ||
+           hit(btn_continue_advanced_) || hit(btn_back_to_basic_) || hit(btn_exit_);
 }
 
 void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
@@ -387,25 +395,33 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
         return;
     }
 
-    const int32_t x = viewport.x + 8;
-    const int32_t y = viewport.y + 8;
+    // Safe bottom-center horizontal corridor clearing Chat [Enter] (bottom-left) and Tactical Map (bottom-right).
+    int32_t left_safe = viewport.x + ((viewport.w >= 640) ? std::clamp((viewport.w * 13) / 100, 108, 152) : 8);
+    int32_t right_safe = viewport.right() - ((viewport.w >= 640) ? std::clamp((viewport.w * 20) / 100, 168, 236) : 8);
+    if (right_safe - left_safe < 300) {
+        left_safe = viewport.x + 8;
+        right_safe = viewport.right() - 8;
+    }
 
     if (collapsed_) {
         const int32_t cw = std::clamp(viewport.w / 4, 196, 224);
         const int32_t ch = 24;
-        card_rect_ = LayoutRect{x, y, cw, ch};
+        const int32_t cx = std::clamp(viewport.x + (viewport.w - cw) / 2, left_safe, std::max(left_safe, right_safe - cw));
+        const int32_t cy = std::max(viewport.y + 8, viewport.bottom() - ch - 10);
+        card_rect_ = LayoutRect{cx, cy, cw, ch};
         const int32_t bw_exp = 20;
         const int32_t bw_les = 22;
-        btn_collapse_ = LayoutRect{card_rect_.right() - bw_exp - 4, y + 3, bw_exp, 18};
-        btn_lessons_ = LayoutRect{btn_collapse_.x - bw_les - 3, y + 3, bw_les, 18};
+        btn_collapse_ = LayoutRect{card_rect_.right() - bw_exp - 4, cy + 3, bw_exp, 18};
+        btn_lessons_ = LayoutRect{btn_collapse_.x - bw_les - 3, cy + 3, bw_les, 18};
     } else {
-        const int32_t cw = std::clamp((viewport.w * 29) / 100, 256, 294);
+        const int32_t avail_w = std::max(280, right_safe - left_safe);
+        const int32_t cw = std::min(avail_w, std::clamp((viewport.w * 52) / 100, 416, 560));
         const int32_t pad = 8;
         const int32_t inner_w = cw - pad * 2;
         if (metrics != nullptr) {
-            wrapped_objective_ = wrap_label_fitted(*metrics, snap.objective, inner_w, FontSize::Px12, 3);
+            wrapped_objective_ = wrap_label_fitted(*metrics, snap.objective, inner_w, FontSize::Px12, 2);
             if (!snap.tip.empty()) {
-                wrapped_tip_ = wrap_label_fitted(*metrics, snap.tip, inner_w - 10, FontSize::Px10, 2);
+                wrapped_tip_ = wrap_label_fitted(*metrics, snap.tip, inner_w, FontSize::Px10, 1);
             }
         } else {
             if (!snap.objective.empty()) wrapped_objective_.push_back(snap.objective);
@@ -416,72 +432,58 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
         const bool adv_grad = snap.is_sandbox && snap.graduation_mode == TutorialGraduationMode::AdvancedComplete;
 
         const int32_t header_h = 22;
-        const int32_t bar_h = 6;
+        const int32_t bar_h = 5;
+        const int32_t cta_h = (basic_grad || adv_grad || snap.is_sandbox) ? 23 : 0;
         const int32_t obj_h = static_cast<int32_t>(std::max<size_t>(1u, wrapped_objective_.size())) * tight_line_h(FontSize::Px12) + 4;
-        const int32_t tip_h = wrapped_tip_.empty()
-            ? 0
-            : (static_cast<int32_t>(wrapped_tip_.size()) * tight_line_h(FontSize::Px10) + 8);
-        const int32_t chip_count = static_cast<int32_t>(std::min<size_t>(snap.chips.size(), 2u));
-        const int32_t chips_h = (chip_count == 0) ? 0 : (chip_count * 18 + 3);
-        const int32_t cta_h = basic_grad ? 48 : (snap.is_sandbox ? 24 : 0);
-        const int32_t footer_h = 24;
+        const int32_t tip_row_h = (!snap.chips.empty() || !wrapped_tip_.empty()) ? 19 : 0;
 
-        const int32_t ch = std::min(viewport.h - 32,
-                                    header_h + bar_h + obj_h + tip_h + chips_h + cta_h + footer_h + 4);
+        const int32_t ch = std::min(viewport.h - 32, header_h + bar_h + cta_h + obj_h + tip_row_h + 5);
+        const int32_t x = std::clamp(viewport.x + (viewport.w - cw) / 2, left_safe, std::max(left_safe, right_safe - cw));
+        const int32_t y = std::max(viewport.y + 8, viewport.bottom() - ch - 10);
         card_rect_ = LayoutRect{x, y, cw, ch};
 
-        const int32_t col_w = 18;
-        const int32_t les_w = 50;
-        btn_collapse_ = LayoutRect{card_rect_.right() - col_w - 5, y + 3, col_w, 16};
-        btn_lessons_ = LayoutRect{btn_collapse_.x - les_w - 4, y + 3, les_w, 16};
-
-        const int32_t fh = 19;
-        const int32_t fy = card_rect_.bottom() - fh - 4;
-        const int32_t gap = 4;
+        // Compact inline Row-1 controls right-aligned in the slim 22px header strip (zero bottom button bar!).
+        const int32_t bh = 16;
+        const int32_t by = y + 3;
+        const int32_t gap = 3;
+        int32_t rx = card_rect_.right() - 6;
+        auto push_right = [&](int32_t w) -> LayoutRect {
+            rx -= w;
+            LayoutRect r{rx, by, w, bh};
+            rx -= gap;
+            return r;
+        };
+        btn_collapse_ = push_right(16);
+        btn_exit_ = push_right(30);
+        btn_lessons_ = push_right(42);
         if (basic_grad) {
-            btn_continue_advanced_ = LayoutRect{x + pad, fy - 48, inner_w, 20};
-            btn_practice_187_ = LayoutRect{x + pad, fy - 24, inner_w, 20};
-            const int32_t bw_sandbox = 56;
-            const int32_t bw_restart_all = 68;
-            const int32_t bw_focus = 50;
-            const int32_t bw_exit = std::max(40, inner_w - bw_sandbox - bw_restart_all - bw_focus - gap * 3);
-            btn_restart_ = LayoutRect{x + pad, fy, bw_sandbox, fh};
-            btn_restart_tutorial_ = LayoutRect{btn_restart_.right() + gap, fy, bw_restart_all, fh};
-            btn_focus_ = LayoutRect{btn_restart_tutorial_.right() + gap, fy, bw_focus, fh};
-            btn_exit_ = LayoutRect{btn_focus_.right() + gap, fy, bw_exit, fh};
+            btn_focus_ = push_right(40);
+            btn_restart_tutorial_ = push_right(60);
+            btn_restart_ = push_right(48);
+            const int32_t cta_y = y + header_h + bar_h + 1;
+            const int32_t half_w = (inner_w - 4) / 2;
+            btn_continue_advanced_ = LayoutRect{x + pad, cta_y, half_w, 19};
+            btn_practice_187_ = LayoutRect{btn_continue_advanced_.right() + 4, cta_y, inner_w - half_w - 4, 19};
         } else if (adv_grad) {
-            btn_practice_187_ = LayoutRect{x + pad, fy - 24, inner_w, 20};
-            const int32_t bw_sandbox = 56;
-            const int32_t bw_basic = 56;
-            const int32_t bw_restart_all = 68;
-            const int32_t bw_exit = std::max(40, inner_w - bw_sandbox - bw_basic - bw_restart_all - gap * 3);
-            btn_restart_ = LayoutRect{x + pad, fy, bw_sandbox, fh};
-            btn_back_to_basic_ = LayoutRect{btn_restart_.right() + gap, fy, bw_basic, fh};
-            btn_restart_tutorial_ = LayoutRect{btn_back_to_basic_.right() + gap, fy, bw_restart_all, fh};
-            btn_exit_ = LayoutRect{btn_restart_tutorial_.right() + gap, fy, bw_exit, fh};
+            btn_restart_tutorial_ = push_right(60);
+            btn_back_to_basic_ = push_right(36);
+            btn_restart_ = push_right(48);
+            const int32_t cta_y = y + header_h + bar_h + 1;
+            btn_practice_187_ = LayoutRect{x + pad, cta_y, inner_w, 19};
         } else if (snap.is_sandbox) {
-            btn_practice_187_ = LayoutRect{x + pad, fy - 24, inner_w, 20};
-            const int32_t bw_reset = 50;
-            const int32_t bw_restart_all = 68;
-            const int32_t bw_focus = 52;
-            const int32_t bw_exit = std::max(40, inner_w - bw_reset - bw_restart_all - bw_focus - gap * 3);
-            btn_restart_ = LayoutRect{x + pad, fy, bw_reset, fh};
-            btn_restart_tutorial_ = LayoutRect{btn_restart_.right() + gap, fy, bw_restart_all, fh};
-            btn_focus_ = LayoutRect{btn_restart_tutorial_.right() + gap, fy, bw_focus, fh};
-            btn_exit_ = LayoutRect{btn_focus_.right() + gap, fy, bw_exit, fh};
+            btn_focus_ = push_right(40);
+            btn_restart_tutorial_ = push_right(60);
+            btn_restart_ = push_right(36);
+            const int32_t cta_y = y + header_h + bar_h + 1;
+            btn_practice_187_ = LayoutRect{x + pad, cta_y, inner_w, 19};
         } else {
-            const int32_t bw_focus = 52;
-            const int32_t bw_restart = 54;
-            const int32_t bw_skip = 52;
-            const int32_t bw_exit = std::max(44, inner_w - bw_focus - bw_restart - bw_skip - gap * 3);
-            btn_focus_ = LayoutRect{x + pad, fy, bw_focus, fh};
-            btn_restart_ = LayoutRect{btn_focus_.right() + gap, fy, bw_restart, fh};
-            btn_skip_ = LayoutRect{btn_restart_.right() + gap, fy, bw_skip, fh};
-            btn_exit_ = LayoutRect{btn_skip_.right() + gap, fy, bw_exit, fh};
+            btn_skip_ = push_right(snap.celebrating ? 42 : 34);
+            btn_restart_ = push_right(36);
+            btn_focus_ = push_right(38);
         }
     }
 
-    // Two-track Jump-to-Lesson drawer right below Coach Card when open
+    // Two-track Jump-to-Lesson drawer opens UPWARD cleanly above the bottom-center bar.
     if (drawer_open_) {
         const auto& catalog = tutorial_lesson_catalog();
         const TutorialTrack active_tab = (drawer_track_ == TutorialTrack::Advanced)
@@ -491,14 +493,15 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
                 drawer_row_lessons_.push_back(meta.id);
             }
         }
-        const int32_t dw = std::max(card_rect_.w, 256);
+        const int32_t dw = std::clamp(276, 256, std::max(256, card_rect_.w));
         const int32_t pad = 6;
         const int32_t tab_h = 20;
         const int32_t row_h = 20;
         const int32_t foot_h = 44;  // Free-Practice Sandbox row + 187 Fight CTA
         const int32_t dh = pad + tab_h + 5 + static_cast<int32_t>(drawer_row_lessons_.size()) * row_h + 5 + foot_h + pad;
-        const int32_t dy = std::min(card_rect_.bottom() + 4, std::max(viewport.y + 8, viewport.bottom() - dh - 8));
-        drawer_rect_ = LayoutRect{card_rect_.x, dy, dw, dh};
+        const int32_t dx = std::clamp(btn_lessons_.right() - dw, viewport.x + 8, viewport.right() - dw - 8);
+        const int32_t dy = std::max(viewport.y + 8, card_rect_.y - dh - 5);
+        drawer_rect_ = LayoutRect{dx, dy, dw, dh};
 
         const int32_t tab_gap = 4;
         const int32_t tab_w = (dw - pad * 2 - tab_gap) / 2;
@@ -521,13 +524,15 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
         drawer_187_ = LayoutRect{drawer_rect_.x + pad, foot_y + 23, foot_w, 20};
     }
 
-    // Slim transient feedback toast pill right below Coach Card (or below drawer when open)
+    // Slim transient feedback toast pill floats cleanly ABOVE the bottom-center bar (or drawer when open).
     if (snap.toast_alpha > 0.02f && !snap.toast_text.empty()) {
-        const int32_t ty = (drawer_open_ ? drawer_rect_.bottom() : card_rect_.bottom()) + 4;
-        const int32_t tw = std::clamp(measure_text(metrics, snap.toast_text, FontSize::Px10) + 22, 160, std::max(card_rect_.w, 294));
+        const int32_t top_ref = (drawer_open_ && drawer_rect_.h > 0) ? drawer_rect_.y : card_rect_.y;
+        const int32_t tw = std::clamp(measure_text(metrics, snap.toast_text, FontSize::Px10) + 22, 160, std::max(card_rect_.w, 340));
         const int32_t th = 22;
-        if (ty + th < viewport.bottom() - 10) {
-            toast_rect_ = LayoutRect{card_rect_.x, ty, tw, th};
+        const int32_t ty = top_ref - th - 5;
+        const int32_t tx = std::clamp(card_rect_.x + (card_rect_.w - tw) / 2, viewport.x + 8, viewport.right() - tw - 8);
+        if (ty > viewport.y + 8) {
+            toast_rect_ = LayoutRect{tx, ty, tw, th};
         }
     }
 }
@@ -575,7 +580,7 @@ bool TutorialOverlay3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, cons
     pointer_y_ = y;
     pointer_captured_ = false;
     if (!snap.active) return false;
-    if (drawer_open_ && !drawer_rect_.contains(x, y) && !card_rect_.contains(x, y)) {
+    if (drawer_open_ && !drawer_rect_.contains(x, y) && !btn_lessons_.contains(x, y)) {
         drawer_open_ = false;
         pressed_ = ControlId::None;
         pointer_captured_ = true;
@@ -705,6 +710,10 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
     offscreen_pill_ = LayoutRect{};
     const float bob = std::sin(time_sec * 3.8f) * 2.5f;
 
+    // Unobstructive box-free floating world labels tucked cleanly BELOW ground rings with overlap suppression
+    // so ants' bodies, heads, and health bars stay 100% unobstructed.
+    std::vector<LayoutRect> placed_labels;
+    placed_labels.reserve(snap.beacons.size());
     for (const auto& b : snap.beacons) {
         if (b.label.empty() && b.step_number == 0u) continue;
         const int32_t wx = static_cast<int32_t>(std::lround(b.tile_x * 32.0f));
@@ -712,33 +721,46 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
         int32_t sx = 0, sy = 0;
         camera.world_to_screen(wx, wy, sx, sy);
         if (sx < viewport.x + 12 || sx > viewport.right() - 12 ||
-            sy < viewport.y + 24 || sy > viewport.bottom() - 12) {
+            sy < viewport.y + 18 || sy > viewport.bottom() - 18) {
             continue;
         }
         std::string text;
         if (b.step_number > 0u) {
             text = std::to_string(static_cast<int>(b.step_number));
-            if (!b.label.empty()) text += " - " + b.label;
+            if (!b.label.empty()) text += " " + b.label;
         } else {
             text = b.label;
         }
-        const int32_t tw = renderer.get_text_width(text, FontSize::Px10);
-        const int32_t pw = std::clamp(tw + 12, 22, 136);
-        const int32_t ph = 16;
+        const int32_t tw = std::min(108, renderer.get_text_width(text, FontSize::Px10));
+        const int32_t th = renderer.get_text_height(FontSize::Px10);
+        const int32_t pw = tw + 4;
+        const int32_t ph = th + 2;
         const int32_t px = std::clamp(sx - pw / 2, viewport.x + 6, viewport.right() - pw - 6);
-        const int32_t py = std::clamp(sy - 28 + static_cast<int32_t>(std::lround(bob)), viewport.y + 6, viewport.bottom() - ph - 6);
-        const LayoutRect pill{px, py, pw, ph};
-        if (card_rect_.contains(pill.x + pill.w / 2, pill.y + pill.h / 2) ||
-            (drawer_open_ && drawer_rect_.contains(pill.x + pill.w / 2, pill.y + pill.h / 2))) {
-            continue;
+        int32_t py = std::clamp(sy + 20 + static_cast<int32_t>(std::lround(bob * 0.45f)),
+                                viewport.y + 8, viewport.bottom() - ph - 8);
+        LayoutRect lbl_rect{px, py, pw, ph};
+        auto hits_existing = [&](const LayoutRect& r) {
+            if (rects_overlap(r, card_rect_) || (drawer_open_ && rects_overlap(r, drawer_rect_))) return true;
+            for (const auto& prev : placed_labels) {
+                if (rects_overlap(r, prev)) return true;
+            }
+            return false;
+        };
+        if (hits_existing(lbl_rect)) {
+            lbl_rect.y = std::clamp(py + ph + 2, viewport.y + 8, viewport.bottom() - ph - 8);
+            if (hits_existing(lbl_rect)) continue;
         }
+        placed_labels.push_back(lbl_rect);
         const ColorRGBA col = beacon_color(b.style);
-        renderer.fill_rect(pill.x - 1, pill.y - 1, pill.w + 2, pill.h + 2, kGlassShadow);
-        renderer.fill_rect(pill.x, pill.y, pill.w, pill.h, kObsidianDeep);
-        renderer.draw_rect(pill.x, pill.y, pill.w, pill.h, with_alpha(col, 205));
-        renderer.fill_rect(pill.x + 1, pill.y + 1, 2, pill.h - 2, col);
-        const int32_t ty = pill.y + (pill.h - renderer.get_text_height(FontSize::Px10)) / 2;
-        renderer.draw_text_squeezed(text, pill.x + 6, ty, kTextPrimary, FontSize::Px10, pill.w - 9);
+        const ColorRGBA bright_fg{
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.r) + 32)),
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.g) + 32)),
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.b) + 32)),
+            245
+        };
+        renderer.draw_text_squeezed(text, lbl_rect.x + 3, lbl_rect.y + 2, kTextShadow, FontSize::Px10, tw);
+        renderer.draw_text_squeezed(text, lbl_rect.x + 1, lbl_rect.y + 2, kTextShadow, FontSize::Px10, tw);
+        renderer.draw_text_squeezed(text, lbl_rect.x + 2, lbl_rect.y + 1, bright_fg, FontSize::Px10, tw);
     }
 
     if (!snap.has_primary_beacon) return;
@@ -787,12 +809,12 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
         blocker = LayoutRect{bx0, by0, bx1 - bx0, by1 - by0};
     }
     if (rects_overlap(offscreen_pill_, blocker)) {
-        if (std::abs(uy) >= std::abs(ux) && blocker.right() + 10 + pw <= viewport.right() - 12) {
-            offscreen_pill_.x = blocker.right() + 10;
-        } else if (blocker.bottom() + 10 + ph <= viewport.bottom() - 20) {
-            offscreen_pill_.y = blocker.bottom() + 10;
+        if (blocker.y - ph - 10 >= viewport.y + 38) {
+            offscreen_pill_.y = blocker.y - ph - 10;
         } else if (blocker.right() + 10 + pw <= viewport.right() - 12) {
             offscreen_pill_.x = blocker.right() + 10;
+        } else if (blocker.x - 10 - pw >= viewport.x + 12) {
+            offscreen_pill_.x = blocker.x - 10 - pw;
         }
     }
 
@@ -861,10 +883,16 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         ? kEmeraldRim
         : (is_adv ? kCyanAccent : kGoldAccent);
     const ColorRGBA title_col = snap.is_sandbox ? kEmeraldRim : (is_adv ? kCyanBright : kGoldBright);
+    const bool body_hover_fade = !collapsed_ && !drawer_open_ && hovered_ == ControlId::None &&
+                                 card_rect_.contains(pointer_x_, pointer_y_);
+    const ColorRGBA bar_bg = body_hover_fade ? kBarFillFade : kBarFill;
+    const ColorRGBA hdr_bg = body_hover_fade ? kBarHeaderFade : kBarHeaderFill;
+    const uint8_t border_a = body_hover_fade ? uint8_t{110} : uint8_t{160};
 
-    renderer.fill_rect(card_rect_.x - 2, card_rect_.y - 1, card_rect_.w + 4, card_rect_.h + 4, kGlassShadow);
-    renderer.fill_rect(card_rect_.x, card_rect_.y, card_rect_.w, card_rect_.h, kObsidianFill);
-    renderer.draw_rect(card_rect_.x, card_rect_.y, card_rect_.w, card_rect_.h, with_alpha(trim, 195));
+    renderer.fill_rect(card_rect_.x - 2, card_rect_.y - 1, card_rect_.w + 4, card_rect_.h + 3,
+                       with_alpha(kGlassShadow, body_hover_fade ? uint8_t{48} : kGlassShadow.a));
+    renderer.fill_rect(card_rect_.x, card_rect_.y, card_rect_.w, card_rect_.h, bar_bg);
+    renderer.draw_rect(card_rect_.x, card_rect_.y, card_rect_.w, card_rect_.h, with_alpha(trim, border_a));
     renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, card_rect_.w - 2, 1, kGlassTopGlint);
 
     const std::string hdr = header_label_for(snap);
@@ -873,9 +901,11 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, 2, card_rect_.h - 2, trim);
         const int32_t right_lim = btn_lessons_.x - 5;
         const int32_t ty = card_rect_.y + (card_rect_.h - renderer.get_text_height(FontSize::Px10)) / 2;
+        renderer.draw_text_squeezed(hdr, card_rect_.x + 8, ty + 1, kTextShadow,
+                                    FontSize::Px10, std::max(28, right_lim - card_rect_.x - 8));
         renderer.draw_text_squeezed(hdr, card_rect_.x + 7, ty, title_col,
                                     FontSize::Px10, std::max(28, right_lim - card_rect_.x - 7));
-        draw_glass_button(renderer, btn_lessons_, drawer_open_ ? "^" : "v",
+        draw_glass_button(renderer, btn_lessons_, drawer_open_ ? "v" : "^",
                           hovered_ == ControlId::LessonsToggle, pressed_ == ControlId::LessonsToggle,
                           false, false, drawer_open_ && !is_adv, FontSize::Px10, drawer_open_ && is_adv);
         draw_glass_button(renderer, btn_collapse_, "+",
@@ -884,33 +914,80 @@ void TutorialOverlay3D::render(IRenderer& renderer,
     } else {
         const int32_t pad = 8;
         const int32_t inner_w = card_rect_.w - pad * 2;
+        const bool basic_grad = snap.is_sandbox && snap.graduation_mode == TutorialGraduationMode::BasicComplete;
+        const bool adv_grad = snap.is_sandbox && snap.graduation_mode == TutorialGraduationMode::AdvancedComplete;
 
-        renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, card_rect_.w - 2, 21, kObsidianHeader);
-        renderer.draw_gradient_h(card_rect_.x + 1, card_rect_.y + 1, 118, 21, with_alpha(trim, 26), false);
-        renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, card_rect_.w - 2, 1, trim);
+        renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, card_rect_.w - 2, 21, hdr_bg);
+        renderer.draw_gradient_h(card_rect_.x + 1, card_rect_.y + 1, 130, 21, with_alpha(trim, 22), false);
+        renderer.fill_rect(card_rect_.x + 1, card_rect_.y + 1, card_rect_.w - 2, 1, with_alpha(trim, 210));
 
-        int32_t hdr_right = btn_lessons_.x - 5;
+        // Find leftmost active Row-1 button so the title & step counter never collide with inline controls.
+        int32_t left_btn_x = btn_lessons_.x;
+        auto clamp_left = [&](const LayoutRect& r) {
+            if (r.w > 0 && r.x < left_btn_x) left_btn_x = r.x;
+        };
+        clamp_left(btn_focus_);
+        clamp_left(btn_restart_);
+        clamp_left(btn_restart_tutorial_);
+        clamp_left(btn_back_to_basic_);
+        clamp_left(btn_skip_);
+        clamp_left(btn_exit_);
+
+        int32_t hdr_right = left_btn_x - 6;
         if (!snap.is_sandbox) {
             const std::string step_s = std::to_string(static_cast<int>(snap.step_index) + 1) + "/" +
                                        std::to_string(static_cast<int>(std::max<uint8_t>(1u, snap.step_count)));
             const int32_t sw = std::min(28, renderer.get_text_width(step_s, FontSize::Px10));
             const int32_t sy = card_rect_.y + (22 - renderer.get_text_height(FontSize::Px10)) / 2;
-            renderer.draw_text_squeezed(step_s, hdr_right - sw, sy, kTextMuted, FontSize::Px10, 28);
+            renderer.draw_text_squeezed(step_s, hdr_right - sw, sy, kTextSecondary, FontSize::Px10, 28);
             hdr_right -= (sw + 6);
         }
         const int32_t hy = card_rect_.y + (22 - renderer.get_text_height(FontSize::Px12)) / 2;
-        renderer.draw_text_squeezed(hdr, card_rect_.x + pad, hy, title_col,
-                                    FontSize::Px12, std::max(40, hdr_right - card_rect_.x - pad));
+        const int32_t hdr_max_w = std::max(40, hdr_right - card_rect_.x - pad);
+        renderer.draw_text_squeezed(hdr, card_rect_.x + pad + 1, hy + 1, kTextShadow, FontSize::Px12, hdr_max_w);
+        renderer.draw_text_squeezed(hdr, card_rect_.x + pad, hy, title_col, FontSize::Px12, hdr_max_w);
 
-        draw_glass_button(renderer, btn_lessons_, drawer_open_ ? "List ^" : "List v",
+        // Draw compact Row-1 buttons inline!
+        if (basic_grad) {
+            draw_glass_button(renderer, btn_restart_, "Sandbox",
+                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
+            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
+                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
+            draw_glass_button(renderer, btn_focus_, "Center",
+                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, false);
+        } else if (adv_grad) {
+            draw_glass_button(renderer, btn_restart_, "Sandbox",
+                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
+            draw_glass_button(renderer, btn_back_to_basic_, "Basic",
+                              hovered_ == ControlId::BackToBasic, pressed_ == ControlId::BackToBasic, false, false, false);
+            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
+                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
+        } else if (snap.is_sandbox) {
+            draw_glass_button(renderer, btn_restart_, "Reset",
+                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
+            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
+                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
+            draw_glass_button(renderer, btn_focus_, "Center",
+                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, false);
+        } else {
+            draw_glass_button(renderer, btn_focus_, "Focus",
+                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, !is_adv, FontSize::Px10, is_adv);
+            draw_glass_button(renderer, btn_restart_, "Reset",
+                              hovered_ == ControlId::Restart, pressed_ == ControlId::Restart, false, false, false);
+            draw_glass_button(renderer, btn_skip_, snap.celebrating ? "Next >" : "Skip",
+                              hovered_ == ControlId::Skip, pressed_ == ControlId::Skip, snap.celebrating, false, false);
+        }
+        draw_glass_button(renderer, btn_lessons_, drawer_open_ ? "List v" : "List ^",
                           hovered_ == ControlId::LessonsToggle, pressed_ == ControlId::LessonsToggle,
                           false, false, drawer_open_ && !is_adv, FontSize::Px10, drawer_open_ && is_adv);
+        draw_glass_button(renderer, btn_exit_, "Exit",
+                          hovered_ == ControlId::ExitTutorial, pressed_ == ControlId::ExitTutorial, false, true, false);
         draw_glass_button(renderer, btn_collapse_, "-",
                           hovered_ == ControlId::CollapseToggle, pressed_ == ControlId::CollapseToggle,
                           false, false, false);
 
-        // Track-scoped 3 px segmented progress bar directly under header
-        int32_t cy = card_rect_.y + 23;
+        // Track-scoped 2 px segmented progress bar directly under slim header
+        int32_t cy = card_rect_.y + 22;
         const int32_t pip_base = is_adv ? static_cast<int32_t>(kAdvancedFirstIndex) : 0;
         const int32_t pip_count = is_adv ? static_cast<int32_t>(kAdvancedLessonCount) : static_cast<int32_t>(kBasicLessonCount);
         const int32_t pip_gap = 3;
@@ -918,51 +995,13 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         for (int32_t i = 0; i < pip_count; ++i) {
             const bool done = (snap.completed_mask & (1u << static_cast<unsigned>(pip_base + i))) != 0u;
             const bool cur = (!snap.is_sandbox && static_cast<int32_t>(snap.track_lesson_index) == i);
-            const ColorRGBA col = done ? kEmeraldFill : (cur ? trim : ColorRGBA{38, 50, 66, 185});
+            const ColorRGBA col = done ? kEmeraldFill : (cur ? trim : ColorRGBA{38, 50, 66, 150});
             const int32_t px = card_rect_.x + pad + i * (pip_w + pip_gap);
-            renderer.fill_rect(px, cy, pip_w, 3, col);
+            renderer.fill_rect(px, cy + 1, pip_w, 2, col);
         }
-        cy += 6;
+        cy += 5;
 
-        for (const std::string& line : wrapped_objective_) {
-            renderer.draw_text_squeezed(line, card_rect_.x + pad, cy, kTextPrimary, FontSize::Px12, inner_w);
-            cy += tight_line_h(FontSize::Px12);
-        }
-        cy += 3;
-
-        if (!wrapped_tip_.empty()) {
-            const int32_t th = static_cast<int32_t>(wrapped_tip_.size()) * tight_line_h(FontSize::Px10) + 5;
-            const ColorRGBA tip_bg = is_adv ? ColorRGBA{14, 28, 36, 208} : ColorRGBA{28, 24, 14, 200};
-            const ColorRGBA tip_bar = is_adv ? kCyanAccent : kGoldAccent;
-            const ColorRGBA tip_fg = is_adv ? kCyanBright : kGoldBright;
-            renderer.fill_rect(card_rect_.x + pad, cy, inner_w, th, tip_bg);
-            renderer.fill_rect(card_rect_.x + pad, cy, 2, th, tip_bar);
-            int32_t ty = cy + 2;
-            for (const std::string& line : wrapped_tip_) {
-                renderer.draw_text_squeezed(line, card_rect_.x + pad + 6, ty, tip_fg, FontSize::Px10, inner_w - 10);
-                ty += tight_line_h(FontSize::Px10);
-            }
-            cy += th + 3;
-        }
-
-        const size_t max_chips = std::min<size_t>(snap.chips.size(), 2u);
-        for (size_t i = 0; i < max_chips; ++i) {
-            const auto& chip = snap.chips[i];
-            const int32_t kw = std::clamp(renderer.get_text_width(chip.key_badge, FontSize::Px10) + 10, 38, 134);
-            const LayoutRect kr{card_rect_.x + pad, cy, kw, 15};
-            renderer.fill_rect(kr.x, kr.y, kr.w, kr.h, ColorRGBA{22, 32, 46, 236});
-            renderer.draw_rect(kr.x, kr.y, kr.w, kr.h, with_alpha(trim, 165));
-            const int32_t ktw = std::min(kr.w - 6, renderer.get_text_width(chip.key_badge, FontSize::Px10));
-            const int32_t kty = kr.y + (kr.h - renderer.get_text_height(FontSize::Px10)) / 2;
-            renderer.draw_text_squeezed(chip.key_badge, kr.x + (kr.w - ktw) / 2, kty, title_col, FontSize::Px10, kr.w - 6);
-            const int32_t ax = kr.right() + 6;
-            const int32_t aw = std::max(20, card_rect_.right() - pad - ax);
-            renderer.draw_text_squeezed(chip.action_text, ax, kty, kTextSecondary, FontSize::Px10, aw);
-            cy += 18;
-        }
-
-        const bool basic_grad = snap.is_sandbox && snap.graduation_mode == TutorialGraduationMode::BasicComplete;
-        const bool adv_grad = snap.is_sandbox && snap.graduation_mode == TutorialGraduationMode::AdvancedComplete;
+        // Optional 1-row Graduation / Sandbox CTA strip right below progress bar
         if (basic_grad) {
             draw_glass_button(renderer, btn_continue_advanced_, "Continue to Advanced Tech",
                               hovered_ == ControlId::ContinueAdvanced, pressed_ == ControlId::ContinueAdvanced,
@@ -970,55 +1009,51 @@ void TutorialOverlay3D::render(IRenderer& renderer,
             draw_glass_button(renderer, btn_practice_187_, "187 Fight vs Easy Bots",
                               hovered_ == ControlId::StartPractice187, pressed_ == ControlId::StartPractice187,
                               false, false, true, FontSize::Px10);
-            renderer.fill_rect(card_rect_.x + pad, btn_restart_.y - 3, inner_w, 1, ColorRGBA{160, 178, 198, 42});
-            draw_glass_button(renderer, btn_restart_, "Sandbox",
-                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
-            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
-                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
-            draw_glass_button(renderer, btn_focus_, "Center",
-                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, false);
-            draw_glass_button(renderer, btn_exit_, "Exit",
-                              hovered_ == ControlId::ExitTutorial, pressed_ == ControlId::ExitTutorial, false, true, false);
-        } else if (adv_grad) {
+            cy += 23;
+        } else if (adv_grad || snap.is_sandbox) {
             draw_glass_button(renderer, btn_practice_187_, "187 Fight vs Easy Bots",
                               hovered_ == ControlId::StartPractice187, pressed_ == ControlId::StartPractice187,
                               true, false, false, FontSize::Px10);
-            renderer.fill_rect(card_rect_.x + pad, btn_restart_.y - 3, inner_w, 1, ColorRGBA{160, 178, 198, 42});
-            draw_glass_button(renderer, btn_restart_, "Sandbox",
-                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
-            draw_glass_button(renderer, btn_back_to_basic_, "Basic",
-                              hovered_ == ControlId::BackToBasic, pressed_ == ControlId::BackToBasic, false, false, false);
-            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
-                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
-            draw_glass_button(renderer, btn_exit_, "Exit",
-                              hovered_ == ControlId::ExitTutorial, pressed_ == ControlId::ExitTutorial, false, true, false);
-        } else if (snap.is_sandbox) {
-            draw_glass_button(renderer, btn_practice_187_, "187 Fight vs Easy Bots",
-                              hovered_ == ControlId::StartPractice187, pressed_ == ControlId::StartPractice187,
-                              true, false, false, FontSize::Px10);
-            renderer.fill_rect(card_rect_.x + pad, btn_restart_.y - 3, inner_w, 1, ColorRGBA{160, 178, 198, 42});
-            draw_glass_button(renderer, btn_restart_, "Reset",
-                              hovered_ == ControlId::ResetSandbox, pressed_ == ControlId::ResetSandbox, false, false, false);
-            draw_glass_button(renderer, btn_restart_tutorial_, "Restart All",
-                              hovered_ == ControlId::RestartTutorial, pressed_ == ControlId::RestartTutorial, false, false, true);
-            draw_glass_button(renderer, btn_focus_, "Center",
-                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, false);
-            draw_glass_button(renderer, btn_exit_, "Exit",
-                              hovered_ == ControlId::ExitTutorial, pressed_ == ControlId::ExitTutorial, false, true, false);
-        } else {
-            renderer.fill_rect(card_rect_.x + pad, btn_focus_.y - 3, inner_w, 1, ColorRGBA{160, 178, 198, 42});
-            draw_glass_button(renderer, btn_focus_, "Focus",
-                              hovered_ == ControlId::Focus, pressed_ == ControlId::Focus, false, false, !is_adv, FontSize::Px10, is_adv);
-            draw_glass_button(renderer, btn_restart_, "Reset",
-                              hovered_ == ControlId::Restart, pressed_ == ControlId::Restart, false, false, false);
-            draw_glass_button(renderer, btn_skip_, snap.celebrating ? "Next >" : "Skip",
-                              hovered_ == ControlId::Skip, pressed_ == ControlId::Skip, snap.celebrating, false, false);
-            draw_glass_button(renderer, btn_exit_, "Exit",
-                              hovered_ == ControlId::ExitTutorial, pressed_ == ControlId::ExitTutorial, false, true, false);
+            cy += 23;
+        }
+
+        // Crisp drop-shadowed Objective text (click-through translucent body!)
+        for (const std::string& line : wrapped_objective_) {
+            renderer.draw_text_squeezed(line, card_rect_.x + pad + 1, cy + 1, kTextShadow, FontSize::Px12, inner_w);
+            renderer.draw_text_squeezed(line, card_rect_.x + pad, cy, kTextPrimary, FontSize::Px12, inner_w);
+            cy += tight_line_h(FontSize::Px12);
+        }
+        cy += 3;
+
+        // Single concise inline row: keybind chip + action/tip text (zero chunky stacked boxes!)
+        if (!snap.chips.empty() || !wrapped_tip_.empty()) {
+            int32_t tx = card_rect_.x + pad;
+            const int32_t kty = cy + (15 - renderer.get_text_height(FontSize::Px10)) / 2;
+            std::string inline_tail;
+            if (!snap.chips.empty()) {
+                const auto& chip = snap.chips.front();
+                const int32_t kw = std::clamp(renderer.get_text_width(chip.key_badge, FontSize::Px10) + 10, 38, 128);
+                const LayoutRect kr{tx, cy, kw, 15};
+                renderer.fill_rect(kr.x, kr.y, kr.w, kr.h, ColorRGBA{16, 24, 36, body_hover_fade ? uint8_t{118} : uint8_t{178}});
+                renderer.draw_rect(kr.x, kr.y, kr.w, kr.h, with_alpha(trim, 165));
+                const int32_t ktw = std::min(kr.w - 6, renderer.get_text_width(chip.key_badge, FontSize::Px10));
+                renderer.draw_text_squeezed(chip.key_badge, kr.x + (kr.w - ktw) / 2, kty, title_col, FontSize::Px10, kr.w - 6);
+                tx = kr.right() + 6;
+                inline_tail = chip.action_text;
+                if (!snap.tip.empty()) {
+                    inline_tail += "  |  " + snap.tip;
+                }
+            } else {
+                inline_tail = wrapped_tip_.front();
+            }
+            const int32_t tail_w = std::max(20, card_rect_.right() - pad - tx);
+            const ColorRGBA tip_col = is_adv ? kCyanBright : kTextSecondary;
+            renderer.draw_text_squeezed(inline_tail, tx + 1, kty + 1, kTextShadow, FontSize::Px10, tail_w);
+            renderer.draw_text_squeezed(inline_tail, tx, kty, tip_col, FontSize::Px10, tail_w);
         }
     }
 
-    // 2. Two-Track Jump-to-Lesson Drawer (Basic (8) | Advanced (7) tabs + Sandbox / Restart / 187 Practice)
+    // 2. Two-Track Jump-to-Lesson Drawer (Basic (8) | Advanced (8) tabs + Sandbox / Restart / 187 Practice)
     if (drawer_open_ && drawer_rect_.w > 0 && drawer_rect_.h > 0) {
         const bool adv_tab = (drawer_track_ == TutorialTrack::Advanced);
         const ColorRGBA drawer_accent = adv_tab ? kCyanAccent : kGoldAccent;
@@ -1029,7 +1064,7 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         draw_glass_button(renderer, drawer_tab_basic_, "Basic (8)",
                           hovered_ == ControlId::DrawerTabBasic, pressed_ == ControlId::DrawerTabBasic,
                           false, false, !adv_tab, FontSize::Px10, false);
-        draw_glass_button(renderer, drawer_tab_advanced_, "Advanced (7)",
+        draw_glass_button(renderer, drawer_tab_advanced_, "Advanced (8)",
                           hovered_ == ControlId::DrawerTabAdvanced, pressed_ == ControlId::DrawerTabAdvanced,
                           false, false, false, FontSize::Px10, adv_tab);
 

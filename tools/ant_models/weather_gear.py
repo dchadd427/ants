@@ -354,11 +354,12 @@ _PROFILES: Dict[str, _ClassProfile] = {
         hood_clear=0.017, hood_left_notch_bandana=True,
     ),
     "swimmer": _ClassProfile(
-        ant_class="swimmer", y_bot_frac=0.15, y_top_frac=0.96, n_baffles=4, jacket_clear=0.023, baffle_puff=0.027,
-        rear_recess_angle_deg=134.0, rear_recess_max_add=0.005, tucked_hood_scale=0.92, collar_y_boost=0.004,
-        has_winter_head_hood=False, poncho_y_bot_frac=0.16, poncho_shoulder_add=0.028, poncho_hem_flare=0.064,
+        ant_class="swimmer", y_bot_frac=0.15, y_top_frac=0.96, n_baffles=4, jacket_clear=0.026, baffle_puff=0.030,
+        rear_recess_angle_deg=134.0, rear_recess_max_add=0.005, tucked_hood_scale=0.92, collar_y_boost=0.008,
+        has_winter_head_hood=True, poncho_y_bot_frac=0.16, poncho_shoulder_add=0.028, poncho_hem_flare=0.064,
         poncho_folds=8, poncho_fold_amp=0.011, poncho_rear_cut_angle_deg=132.0, poncho_rear_cut_lift=0.082,
-        has_head_hood=False,
+        has_head_hood=False, hood_front_z_cut=0.026, hood_top_z_peak=0.118, hood_clear=0.017,
+        hood_left_notch_bandana=True, hood_clear_goggles=True,
     ),
 }
 
@@ -913,6 +914,13 @@ def _sample_head_hood_surface(
             _node_tris_in_frame(
                 scene, "goggles", "head",
                 part_names=("goggle_strap", "goggle_rear_buckle", "goggle_clasp_left", "goggle_clasp_right"),
+            )
+        )
+    if prof.hood_clear_goggles and "scuba_mask" in scene.nodes:
+        tri_chunks.append(
+            _node_tris_in_frame(
+                scene, "scuba_mask", "head",
+                part_names=("scuba_strap", "scuba_rear_pad", "scuba_rear_clip", "scuba_buckle_l", "scuba_buckle_r"),
             )
         )
     surf_tris = np.vstack([t for t in tri_chunks if len(t) > 0])

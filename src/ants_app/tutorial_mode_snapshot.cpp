@@ -398,18 +398,18 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             s.step_count = 1u;
             s.title = "Guide Ants to Eat";
             const int32_t goal = tmap::kAdv3RaceTargetScore;
-            s.objective = "Race Blue to " + std::to_string(goal) + "! You: " +
+            s.objective = "3v3 Race to " + std::to_string(goal) + "! You: " +
                           std::to_string(adv3_green_score_) + "/" + std::to_string(goal) +
                           " vs Blue: " + std::to_string(adv3_blue_score_) + "/" + std::to_string(goal) +
                           " — stage loaded ants at your doorstep & click them in as Green Hill clears!";
-            s.tip = "Autopilot hits the slow waiting ring and loses to Blue — guide loaded ants at (4,3)/(6,3) to overtake Blue!";
-            s.chips.push_back({hints_.harvest_order(), "Stage doorstep -> click clear hill"});
+            s.tip = "Blue guides at its doorstep so autopilot loses — park extra carriers at (4,3)/(6,3) & slip them in faster!";
+            s.chips.push_back({hints_.harvest_order(), "Stage doorstep -> enter clear hill"});
             const float fx = static_cast<float>(tmap::kLesson2FoodAnchor.x);
             const float fy = static_cast<float>(tmap::kLesson2FoodAnchor.y);
-            s.beacons.push_back(make_beacon_at(fx, fy, TutorialBeaconStyle::PrimaryGold, 1.28f, !adv3_race_started_, 1u, "Your Food"));
-            s.beacons.push_back(make_beacon(tmap::kAdv3DoorstepTiles[0], TutorialBeaconStyle::ChainCyan, 0.65f, false, 2u, "Doorstep"));
-            s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.05f, adv3_race_started_, 3u, "Enter Clear"));
-            s.beacons.push_back(make_beacon(tmap::kAdv3WaitingRingTile, TutorialBeaconStyle::AlertCrimson, 0.58f, false, 0u, "Slow Ring"));
+            s.beacons.push_back(make_beacon_at(fx, fy, TutorialBeaconStyle::PrimaryGold, 1.28f, !adv3_race_started_, 1u, "Food"));
+            s.beacons.push_back(make_beacon(tmap::kAdv3DoorstepTiles[0], TutorialBeaconStyle::ChainCyan, 0.62f, false, 2u, "Stage"));
+            s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.02f, adv3_race_started_, 3u, "Enter"));
+            s.beacons.push_back(make_beacon(tmap::kAdv3WaitingRingTile, TutorialBeaconStyle::AlertCrimson, 0.56f, false, 0u, "Slow Ring"));
             set_primary(tmap::kAdv3CameraCenter, "Fast-Eat Race");
             break;
         }
@@ -542,39 +542,42 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             break;
         }
 
-        case TutorialLessonId::AdvCombatTech: {
-            s.step_count = 2u;
-            s.title = "Ping-Pong & Mud Hump";
-            if (step_ == 0u) {
-                tmap::TilePos ep = tmap::kAdv6aRedSpawn;
-                int32_t cur_hp = 10;
-                if (const auto* e = find_ant(world, target_enemy_id_)) {
-                    if (ant_alive(e)) {
-                        ep = tmap::TilePos{e->tile_x, e->tile_y};
-                        cur_hp = static_cast<int32_t>(e->hp);
-                    }
+        case TutorialLessonId::AdvWorkerPingPong: {
+            s.step_count = 1u;
+            s.title = "2v1 Worker Ping-Pong";
+            tmap::TilePos ep = tmap::kAdv6aRedSpawn;
+            int32_t cur_hp = 10;
+            if (const auto* e = find_ant(world, target_enemy_id_)) {
+                if (ant_alive(e)) {
+                    ep = tmap::TilePos{e->tile_x, e->tile_y};
+                    cur_hp = static_cast<int32_t>(e->hp);
                 }
-                const int32_t dmg = std::clamp(10 - cur_hp, 0, 10);
-                s.objective = "2v1 Worker Ping-Pong! Alternate attacking Red with Worker A & Worker B to bounce it 1 tile back & forth to KO (" +
-                              std::to_string(dmg) + "/10 dmg)!";
-                s.tip = "Regular Workers knock 1 tile (1 HP) with zero auto-engage — click the partner as Red lands (finish the 1-HP flee!).";
-                s.chips.push_back({hints_.attack_order(), "Alternate Worker A <-> B"});
-                s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.68f, true, 1u, "Bounce Red"));
-                s.beacons.push_back(make_beacon(tmap::kAdv6aWorkerBSpawn, TutorialBeaconStyle::ChainCyan, 0.60f, false, 2u, "Worker B"));
-                set_primary(ep);
-            } else {
-                s.objective = "Thief Mud Humping! Catch the fleeing Red Worker before dry ground — alternate clicking 2 tiles ahead on each new mud tile!";
-                s.tip = "Re-clicking the same tile is ignored; alternating tiles snaps your Thief ~37% faster through mud!";
-                s.chips.push_back({"Alternate 2 Tiles", "Click each new mud step"});
-                tmap::TilePos ep = tmap::kAdv6bRedFleeSpawn;
-                if (const auto* e = find_ant(world, target_enemy_id_)) {
-                    if (ant_alive(e)) ep = tmap::TilePos{e->tile_x, e->tile_y};
-                }
-                s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.70f, true, 1u, "Catch Red!"));
-                s.beacons.push_back(make_beacon(tmap::kAdv6bFinishTile, TutorialBeaconStyle::PrimaryGold, 0.64f, false, 0u, "Alt Click 1"));
-                s.beacons.push_back(make_beacon(tmap::kAdv6bAltClickTile, TutorialBeaconStyle::ChainCyan, 0.64f, false, 0u, "Alt Click 2"));
-                set_primary(ep);
             }
+            const int32_t dmg = std::clamp(10 - cur_hp, 0, 10);
+            s.objective = "Alternate attacking Red with Worker A & Worker B to bounce it 1 tile back & forth to KO (" +
+                          std::to_string(dmg) + "/10 dmg)!";
+            s.tip = "Regular Workers knock 1 tile (1 HP) with zero auto-engage — click the partner as Red lands (finish the 1-HP flee!).";
+            s.chips.push_back({hints_.attack_order(), "Alternate Worker A <-> B"});
+            s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.62f, false, 0u, "Bounce"));
+            s.beacons.push_back(make_beacon(tmap::kAdv6aWorkerBSpawn, TutorialBeaconStyle::ChainCyan, 0.54f, false, 0u, "B"));
+            set_primary(ep);
+            break;
+        }
+
+        case TutorialLessonId::AdvMudHumping: {
+            s.step_count = 1u;
+            s.title = "Mud Humping";
+            s.objective = "Catch the fleeing Red Worker before dry ground — alternate clicking 2 tiles ahead on each new mud tile!";
+            s.tip = "Re-clicking the same tile is ignored; alternating tiles snaps your Thief ~37% faster through mud!";
+            s.chips.push_back({"Alternate 2 Tiles", "Click each new mud step"});
+            tmap::TilePos ep = tmap::kAdv6bRedFleeSpawn;
+            if (const auto* e = find_ant(world, target_enemy_id_)) {
+                if (ant_alive(e)) ep = tmap::TilePos{e->tile_x, e->tile_y};
+            }
+            s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.64f, false, 0u, "Catch!"));
+            s.beacons.push_back(make_beacon(tmap::kAdv6bFinishTile, TutorialBeaconStyle::PrimaryGold, 0.58f, false, 0u, "Click 1"));
+            s.beacons.push_back(make_beacon(tmap::kAdv6bAltClickTile, TutorialBeaconStyle::ChainCyan, 0.58f, false, 0u, "Click 2"));
+            set_primary(ep);
             break;
         }
 
@@ -616,12 +619,12 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             s.step_count = 1u;
             if (graduation_mode_ == TutorialGraduationMode::BasicComplete) {
                 s.title = "Basic Training Complete!";
-                s.objective = "All 8 Basic lessons cleared! Level up with 7 Pro 1998 Tech drills, fight Easy Bots, or test on the Immortal Dummy.";
-                s.tip = "Click Continue to Advanced Tech below to master Walk-Over, Guiding, Duplication, Bomb-Jumps, Mud Humping & Base Firing!";
+                s.objective = "All 8 Basic lessons cleared! Level up with 8 Pro 1998 Tech drills, fight Easy Bots, or test on the Immortal Dummy.";
+                s.tip = "Click Continue to Advanced Tech to master Walk-Over, Guiding, Duplication, Bomb-Jumps, Ping-Pong, Mud Humping & Base Firing!";
             } else if (graduation_mode_ == TutorialGraduationMode::AdvancedComplete) {
                 s.title = "Advanced Tech Complete!";
-                s.objective = "All 7 Pro 1998 Tech drills mastered! Test your skills in a 187 Fight vs Easy Bots or practice on the Immortal Dummy.";
-                s.tip = "Launch a live offline 187 skirmish on TINY.LVL below, or replay any drill from List.";
+                s.objective = "All 8 Pro 1998 Tech drills mastered! Test your skills in a 187 Fight vs Easy Bots or practice on the Immortal Dummy.";
+                s.tip = "Launch a live offline 187 skirmish on TINY.LVL, or replay any drill from List.";
             } else {
                 s.title = s.graduated ? "Training Complete!" : "Free-Practice Sandbox";
                 s.objective = "All 6 ant classes + an Immortal Practice Dummy ready! Practice combos, jump to Advanced Tech, or fight 187 vs Easy Bots.";

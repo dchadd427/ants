@@ -107,9 +107,9 @@ inline constexpr TilePos kLesson1SquadRally    {13, 12};
 inline constexpr int32_t kLesson1RallyRadius   = 2;
 inline constexpr TilePos kLesson1CameraCenter  { 9,  8};
 
-inline constexpr TilePos kLesson2FoodAnchor    {12,  6}; // Occupies (11..12, 5..6)
+inline constexpr TilePos kLesson2FoodAnchor    {15,  6}; // Occupies (14..15, 5..6) — spacious ~9-tile run from Green Hill (5,5)
 inline constexpr int32_t kLesson2TargetScore   = 200;
-inline constexpr TilePos kLesson2CameraCenter  { 9,  7};
+inline constexpr TilePos kLesson2CameraCenter  {10,  7};
 inline constexpr TilePos kBasicHealAntSpawn    {10,  8}; // Lesson 2c: open dry grass near Green Anthill (5,5) for 1-HP auto-return & heal
 
 // -----------------------------------------------------------------------------
@@ -217,28 +217,32 @@ inline constexpr TilePos  kSandboxEnemySpawn    {15, 19};
 inline constexpr TilePos  kSandboxCameraCenter  {12, 18};
 
 // -----------------------------------------------------------------------------
-// Advanced 3: Guiding Ants to Eat Faster — Side-by-Side Race vs Autopilot Blue
+// Advanced 3: Guiding Ants to Eat Faster — 3v3 Side-by-Side Race vs Guided Blue
 // -----------------------------------------------------------------------------
 inline constexpr TilePos  kAdv3EnteringWorkerSpawn { 5,  3}; // Legacy helper spawn
 inline constexpr std::array<TilePos, 3> kAdv3DoorstepTiles {{
-    TilePos{4, 3}, TilePos{6, 3}, TilePos{5, 2}              // Doorstep horseshoe leaving (5,3) open as exit lane from ramp (5,4)
+    TilePos{4, 3}, TilePos{6, 3}, TilePos{5, 2}              // Green doorstep horseshoe leaving (5,3) open as exit lane from ramp (5,4)
+}};
+inline constexpr std::array<TilePos, 3> kAdv3BlueDoorstepTiles {{
+    TilePos{4, 12}, TilePos{6, 12}, TilePos{5, 11}           // Mirrored Blue doorstep horseshoe leaving (5,12) open for ramp (5,13)
 }};
 inline constexpr TilePos  kAdv3WaitingRingTile     { 3,  7}; // Original ANTHILLQ waiting ring (origin + (-1, 3))
 inline constexpr std::array<TilePos, 3> kAdv3CarrierSpawns {{
     TilePos{9, 3}, TilePos{10, 3}, TilePos{10, 4}            // Legacy 3-carrier spawns
 }};
-inline constexpr TilePos  kAdv3BlueFoodAnchor      {12, 15}; // Mirrored 2x2 Pretzel (11..12, 14..15), exact (+8,+2) offset from Blue Hill (4,13)
-inline constexpr std::array<TilePos, 5> kAdv3GreenSpawns {{
-    TilePos{8, 5}, TilePos{9, 5}, TilePos{10, 5}, TilePos{9, 6}, TilePos{10, 6}
+inline constexpr TilePos  kAdv3BlueFoodAnchor      {15, 15}; // Mirrored 2x2 Pretzel (14..15, 14..15), exact (+11,+2) offset from Blue Hill (4,13)
+inline constexpr std::array<TilePos, 3> kAdv3GreenSpawns {{
+    TilePos{9, 5}, TilePos{10, 5}, TilePos{10, 6}
 }};
-inline constexpr std::array<TilePos, 5> kAdv3BlueSpawns {{
-    TilePos{8, 14}, TilePos{9, 14}, TilePos{10, 14}, TilePos{9, 15}, TilePos{10, 15}
+inline constexpr std::array<TilePos, 3> kAdv3BlueSpawns {{
+    TilePos{9, 14}, TilePos{10, 14}, TilePos{10, 15}
 }};
 inline constexpr int32_t  kAdv3CarrierPoints       = 50;
-inline constexpr int32_t  kAdv3TargetDeposits      = 5;
-inline constexpr int32_t  kAdv3RaceTargetScore     = 250;    // 5 deposits x 50 pts
-inline constexpr int32_t  kAdv3BlueHeadStartTicks  = 10;     // 0.5 s Blue head-start so autopilot Green loses and restarts
-inline constexpr TilePos  kAdv3CameraCenter        {10, 10}; // Frames BOTH Green (4,4) and Blue (4,13) hills + Pretzels simultaneously
+inline constexpr int32_t  kAdv3TargetDeposits      = 6;
+inline constexpr int32_t  kAdv3RaceTargetScore     = 300;    // 6 deposits x 50 pts (2 clean round-trips per ant in 3v3)
+inline constexpr int32_t  kAdv3BlueHeadStartTicks  = 10;     // Used by headless sim race comparison test
+inline constexpr float    kAdv3BlueGuideCadenceSec = 0.85f;  // Calm human-beatable reaction cadence for Blue doorstep guiding
+inline constexpr TilePos  kAdv3CameraCenter        {10, 10}; // Frames BOTH Green (4,4)->(15,6) and Blue (4,13)->(15,15) simultaneously
 
 // -----------------------------------------------------------------------------
 // Advanced 4: Lunchbox Duplication (Unaligned Line-Up -> Simultaneous Harvest)

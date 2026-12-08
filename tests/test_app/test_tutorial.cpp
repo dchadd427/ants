@@ -319,11 +319,16 @@ void test_overlay_3d_layout_and_interaction() {
     ASSERT_TRUE(mock.texts > 5);
 
     const LayoutRect card = overlay.card_rect();
-    // Sleek compact Coach Card stays small & unobtrusive in the top-left corner.
-    ASSERT_TRUE(card.w >= 256 && card.w <= 310);
-    ASSERT_TRUE(card.h >= 88 && card.h <= 170);
-    ASSERT_TRUE(overlay.shields_point(card.x + 10, card.y + 10));
-    ASSERT_TRUE(overlay.shields_edge_scroll(card.x + 10, card.y + 10));
+    // Slim translucent bottom-center bar clears Green Anthill (top-left), Chat (bottom-left), and Tactical Map (bottom-right).
+    ASSERT_TRUE(card.w >= 380 && card.w <= 560);
+    ASSERT_TRUE(card.h >= 58 && card.h <= 96);
+    ASSERT_TRUE(card.y > viewport.h / 2);
+    // Translucent text body is click-through; interactive Row-1 buttons & off-screen arrow shield clicks!
+    ASSERT_FALSE(overlay.shields_point(card.x + 12, card.bottom() - 12));
+    ASSERT_FALSE(overlay.shields_edge_scroll(card.x + 12, card.bottom() - 12));
+    const LayoutRect bf_chk = overlay.btn_focus_rect();
+    ASSERT_TRUE(bf_chk.w > 0 && bf_chk.h > 0);
+    ASSERT_TRUE(overlay.shields_point(bf_chk.x + bf_chk.w / 2, bf_chk.y + bf_chk.h / 2));
     ASSERT_FALSE(overlay.shields_point(viewport.w - 40, viewport.h - 40));
 
     // Off-screen directional arrow pill clamps cleanly inside viewport, avoids Coach Card, and clicks to FocusCamera.
@@ -361,16 +366,17 @@ void test_overlay_3d_layout_and_interaction() {
     ASSERT_TRUE(overlay.drawer_sandbox_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_restart_tutorial_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_187_rect().w > 0);
+    ASSERT_LE(overlay.drawer_rect().bottom(), overlay.card_rect().y);
     ASSERT_TRUE(overlay.shields_point(overlay.drawer_rect().x + 12, overlay.drawer_rect().y + 12));
 
-    // Switch drawer tab to Advanced (7 rows) and jump to AdvFireEnemyBase (index 6 in Advanced tab).
+    // Switch drawer tab to Advanced (8 rows: Ping-Pong and Mud Humping split!) and jump to AdvFireEnemyBase (index 7).
     ASSERT_EQ(click_btn(overlay.drawer_tab_advanced_rect()).kind, TutorialOverlayActionKind::None);
     ASSERT_TRUE(overlay.is_drawer_open());
     ASSERT_EQ(overlay.drawer_track(), TutorialTrack::Advanced);
     overlay.compute_layout(viewport, snap, &mock);
     ASSERT_EQ(overlay.drawer_row_rects().size(), static_cast<size_t>(kAdvancedLessonCount));
-    ASSERT_EQ(kAdvancedLessonCount, 7u);
-    const TutorialOverlayAction adv_jump = click_btn(overlay.drawer_row_rects()[6]);
+    ASSERT_EQ(kAdvancedLessonCount, 8u);
+    const TutorialOverlayAction adv_jump = click_btn(overlay.drawer_row_rects()[7]);
     ASSERT_EQ(adv_jump.kind, TutorialOverlayActionKind::JumpToLesson);
     ASSERT_EQ(adv_jump.target_lesson, TutorialLessonId::AdvFireEnemyBase);
     ASSERT_FALSE(overlay.is_drawer_open());
@@ -412,7 +418,7 @@ void test_overlay_3d_layout_and_interaction() {
 
     ASSERT_EQ(click_btn(overlay.btn_collapse_rect()).kind, TutorialOverlayActionKind::None);
     ASSERT_FALSE(overlay.is_collapsed());
-    ASSERT_TRUE(overlay.card_rect().h >= 88);
+    ASSERT_TRUE(overlay.card_rect().h >= 58);
 
     // Focus, Restart, Skip, Exit buttons emit exact actions.
     ASSERT_EQ(click_btn(overlay.btn_focus_rect()).kind, TutorialOverlayActionKind::FocusCamera);
@@ -843,12 +849,13 @@ void test_director_advanced_track_7_drills_and_graduation() {
     // Part A: Pure autopilot Green (single click onto Pretzel) loses to Autopilot Blue and cleanly restarts the race!
     std::vector<uint32_t> racers = collect_green_racers();
     ASSERT_EQ(racers.size(), tmap::kAdv3GreenSpawns.size());
+    // Part A: Group-click autopilot Green -> Guided Blue reaches 300 first & cleanly restarts!
     sim.issue_group_move_order(racers, sim::TileCoord{tmap::kLesson2FoodAnchor.x, tmap::kLesson2FoodAnchor.y});
     bool saw_blue_win_restart = false;
-    for (int t = 0; t < 620; ++t) {
+    for (int t = 0; t < 1100; ++t) {
         tick_sim(sim, dir, sel, 1);
         if (dir.snapshot().toast_tone == TutorialToastTone::WarnCrimson &&
-            dir.snapshot().toast_text.find("Blue Autopilot beat you") != std::string::npos) {
+            dir.snapshot().toast_text.find("Blue out-guided you") != std::string::npos) {
             saw_blue_win_restart = true;
             break;
         }
@@ -858,21 +865,39 @@ void test_director_advanced_track_7_drills_and_graduation() {
     ASSERT_EQ(sim.get_player_score(tmap::kPlayerTeam), 0);
     ASSERT_EQ(sim.get_player_score(tmap::kBlueTeam), 0);
 
-    // Part B: Doorstep-guided Green (4 staging slots so none slip to far waiting ring) beats Autopilot Blue to 250!
+    // Part B: Even staggered casual autopilot clicks (no guiding!) still lose to Guided Blue & reset!
+    racers = collect_green_racers();
+    ASSERT_EQ(racers.size(), tmap::kAdv3GreenSpawns.size());
+    for (size_t i = 0; i < racers.size(); ++i) {
+        sim.issue_group_move_order({racers[i]}, sim::TileCoord{tmap::kLesson2FoodAnchor.x, tmap::kLesson2FoodAnchor.y});
+        if (i + 1u < racers.size()) tick_sim(sim, dir, sel, 6);
+    }
+    bool saw_staggered_lose_restart = false;
+    for (int t = 0; t < 1100; ++t) {
+        tick_sim(sim, dir, sel, 1);
+        if (dir.snapshot().toast_tone == TutorialToastTone::WarnCrimson &&
+            dir.snapshot().toast_text.find("Blue out-guided you") != std::string::npos) {
+            saw_staggered_lose_restart = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(saw_staggered_lose_restart);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) == 0u);
+
+    // Part C: Doorstep-guided 3-ant Green beats calmly Guided Blue to 300 cleanly!
     racers = collect_green_racers();
     ASSERT_EQ(racers.size(), tmap::kAdv3GreenSpawns.size());
     sim.issue_group_move_order(racers, sim::TileCoord{tmap::kLesson2FoodAnchor.x, tmap::kLesson2FoodAnchor.y});
     const sim::TileCoord hill_ent{tmap::kGreenHillEntrance.x, tmap::kGreenHillEntrance.y};
     const sim::TileCoord hill_ramp{tmap::kGreenHillEntrance.x, tmap::kGreenHillEntrance.y - 1};
-    const std::array<sim::TileCoord, 4> doorstep_slots{{
+    const std::array<sim::TileCoord, 3> doorstep_slots{{
         sim::TileCoord{tmap::kAdv3DoorstepTiles[0].x, tmap::kAdv3DoorstepTiles[0].y},
         sim::TileCoord{tmap::kAdv3DoorstepTiles[1].x, tmap::kAdv3DoorstepTiles[1].y},
-        sim::TileCoord{tmap::kAdv3DoorstepTiles[2].x, tmap::kAdv3DoorstepTiles[2].y},
-        sim::TileCoord{7, 3}
+        sim::TileCoord{tmap::kAdv3DoorstepTiles[2].x, tmap::kAdv3DoorstepTiles[2].y}
     }};
     uint32_t active_entrant = 0u;
-    std::array<uint32_t, 4> slot_owner{{0u, 0u, 0u, 0u}};
-    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 10u)) == 0u; ++t) {
+    std::array<uint32_t, 3> slot_owner{{0u, 0u, 0u}};
+    for (int t = 0; t < 1100 && (dir.completed_mask() & (1u << 10u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         if ((dir.completed_mask() & (1u << 10u)) != 0u) break;
         const bool entrance_clear = (sim.get_active_depositing_ant(tmap::kPlayerTeam) == 0u) &&
@@ -887,6 +912,13 @@ void test_director_advanced_track_7_drills_and_graduation() {
         for (uint32_t& owner : slot_owner) {
             if (owner != 0u && (!sim.get_unit(owner).is_holding() || owner == active_entrant)) {
                 owner = 0u;
+            }
+        }
+        for (uint32_t gid : racers) {
+            const auto& a = sim.get_unit(gid);
+            if (!a.is_holding() && a.state == sim::UnitState::Idle &&
+                a.loco_action == sim::AntUnit::kActionIdle && !sim.has_pending_path(gid)) {
+                sim.issue_group_move_order({gid}, sim::TileCoord{tmap::kLesson2FoodAnchor.x, tmap::kLesson2FoodAnchor.y});
             }
         }
         if (active_entrant == 0u && entrance_clear) {
@@ -1093,9 +1125,9 @@ void test_director_advanced_track_7_drills_and_graduation() {
     }
     ASSERT_TRUE((dir.completed_mask() & (1u << 12u)) != 0u);
 
-    // Adv 6: Combat Tech (6a Full 10-Hit 2v1 Regular Worker Ping-Pong KO -> 6b Thief 23-Tile Mud Humping Chase) -> advances to Adv 7!
+    // Adv 6: Standalone 2v1 Regular Worker Ping-Pong KO -> advances cleanly to standalone Adv 7 (Mud Humping)!
     tick_sim(sim, dir, sel, 40);
-    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvCombatTech);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvWorkerPingPong);
     ASSERT_EQ(dir.current_step(), 0u);
 
     uint32_t worker_a = 0u;
@@ -1112,15 +1144,15 @@ void test_director_advanced_track_7_drills_and_graduation() {
     ASSERT_TRUE(worker_a != 0u && worker_b != 0u && red_6a != 0u);
     ASSERT_EQ(sim.get_unit(red_6a).hp, 10u);
 
-    bool saw_mid_pingpong_still_step0 = false;
+    bool saw_mid_pingpong_still_active = false;
     int hit9_flight_ticks = 0;
     bool hit10_queued = false;
     sim.issue_group_attack_order({worker_a}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
-    for (int t = 0; t < 650 && dir.current_step() == 0u; ++t) {
+    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         const auto& r = sim.get_unit(red_6a);
         if (r.removed) continue;
-        if (r.hp == 5u && dir.current_step() == 0u) saw_mid_pingpong_still_step0 = true;
+        if (r.hp == 5u && (dir.completed_mask() & (1u << 13u)) == 0u) saw_mid_pingpong_still_active = true;
         // On Hit #9 (1 HP flying East onto {32,34}), pre-time Worker B right as aggh901 finishes before 1-HP flee!
         if (r.hp == 1u && r.loco_action == sim::AntUnit::kActionHit &&
             r.pos.x == tmap::kAdv6aRedBounceEastTile.x && r.pos.y == tmap::kAdv6aRedBounceEastTile.y) {
@@ -1144,12 +1176,17 @@ void test_director_advanced_track_7_drills_and_graduation() {
             sim.issue_group_attack_order({worker_b}, r.pos);
         }
     }
-    ASSERT_TRUE(saw_mid_pingpong_still_step0);
+    ASSERT_TRUE(saw_mid_pingpong_still_active);
     ASSERT_TRUE(sim.get_unit(red_6a).removed);
     ASSERT_EQ(sim.get_unit(red_6a).death_status, sim::DeathStatus::CombatKilled);
-    ASSERT_EQ(dir.current_step(), 1u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
 
-    // 6b: Thief 23-Tile 2-Wide East-Bound Mud Humping Chase vs strictly single-move Red Worker!
+    // Adv 7: Standalone Thief 23-Tile 2-Wide East-Bound Mud Humping Chase!
+    // Verify Reset inside Mud Humping stays strictly in Mud Humping (never replaying Ping-Pong!).
+    tick_sim(sim, dir, sel, 40);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvMudHumping);
+    dir.restart_lesson(sim);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvMudHumping);
     const uint32_t mud_thief = dir.take_auto_select_ant_id();
     ASSERT_TRUE(mud_thief != 0u);
     ASSERT_EQ(sim.get_unit(mud_thief).type, sim::AntType::Thief);
@@ -1164,7 +1201,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
     sim.issue_group_move_order({mud_thief}, finish);
     int32_t last_gx = tmap::kAdv6bChaserSpawn.x;
     bool use_alt = true;
-    for (int t = 0; t < 480 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
+    for (int t = 0; t < 480 && (dir.completed_mask() & (1u << 14u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         const auto& g = sim.get_unit(mud_thief);
         const auto& r = sim.get_unit(mud_red);
@@ -1178,10 +1215,10 @@ void test_director_advanced_track_7_drills_and_graduation() {
             }
         }
     }
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) != 0u);
     ASSERT_FALSE(dir.is_advanced_graduated());
 
-    // Adv 7: Firing In Enemy Base (8-tile gate ring around Red Anthill {38,16}: 5 pre-lit + ignite final 3 incl. SW corner!)
+    // Adv 8: Firing In Enemy Base (8-tile gate ring around Red Anthill {38,16}: 5 pre-lit + ignite final 3 incl. SW corner!)
     tick_sim(sim, dir, sel, 40);
     ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvFireEnemyBase);
     const uint32_t fire_ant = dir.take_auto_select_ant_id();
@@ -1210,7 +1247,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
         ASSERT_TRUE(sim.grid().has_fire_at(tc));
     }
     tick_sim(sim, dir, sel, 2);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 15u)) != 0u);
     ASSERT_EQ(dir.completed_mask() & kAdvancedCompleteMask, kAdvancedCompleteMask);
     ASSERT_TRUE(dir.is_advanced_graduated());
     ASSERT_EQ(dir.take_pending_sfx(), TutorialSfx::TrackGraduated);

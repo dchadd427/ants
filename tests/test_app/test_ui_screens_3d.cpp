@@ -813,6 +813,34 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(app.sim().grid().find_anthill(0) != nullptr);
         ASSERT_TRUE(app.sim().grid().find_anthill(1) == nullptr);
         app.shutdown();
+
+        // End-to-end Solo Offline with 0 bots (all opponent seats Empty) spawns ONLY your own colony (0 ghost opponents!).
+        {
+            ants::app::ApplicationConfig solo_cfg;
+            solo_cfg.headless = true;
+            solo_cfg.start_in_map_select = true;
+            solo_cfg.skip_intro = true;
+            solo_cfg.local_player_id = 0;
+            solo_cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            solo_cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
+            ants::app::Application solo_app;
+            ASSERT_TRUE(solo_app.init(solo_cfg));
+            solo_app.sync_map_select_3d_settings();
+            ants::app::ui_3d::MapSelect3DAction start_act{};
+            start_act.kind = ants::app::ui_3d::MapSelect3DActionKind::StartMatch;
+            start_act.text = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
+            solo_app.apply_map_select_3d_action(start_act);
+            ASSERT_EQ(solo_app.state(), ants::app::AppState::Playing);
+            ASSERT_EQ(solo_app.sim().roster_mask(), uint8_t{1u << 0});
+            ASSERT_TRUE(solo_app.sim().grid().find_anthill(0) != nullptr);
+            ASSERT_TRUE(solo_app.sim().grid().find_anthill(1) == nullptr);
+            ASSERT_TRUE(solo_app.sim().grid().find_anthill(2) == nullptr);
+            ASSERT_TRUE(solo_app.sim().grid().find_anthill(3) == nullptr);
+            for (const auto& a : solo_app.sim().get_world_state().ants) {
+                ASSERT_EQ(a.player_id, uint8_t{0});
+            }
+            solo_app.shutdown();
+        }
     } TEST_END();
 
     // 4c. Standalone 3D metadata-only crash regression & procedural/pre-rendered 3D map previews (zero ants.chd dependency)

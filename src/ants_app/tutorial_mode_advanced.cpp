@@ -100,44 +100,14 @@ void TutorialDirector::setup_adv_current_step(sim::SimulationEngine& sim) {
             }
             break;
         }
-        case TutorialLessonId::AdvCombatTech: {
-            if (step_ == 0u) {
-                if (target_enemy_id_ != 0u) sim.remove_unit_silent(target_enemy_id_);
-                if (hero_ant_id_ == 0u || !sim.reset_unit_for_scenario(hero_ant_id_, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerASpawn))) {
-                    hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerASpawn), false);
-                }
-                if (partner_ant_id_ == 0u || !sim.reset_unit_for_scenario(partner_ant_id_, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn))) {
-                    partner_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn), false);
-                }
-                target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aRedSpawn), false);
-                adv6_last_enemy_x_ = tmap::kAdv6aRedSpawn.x;
-                adv6_last_volley_dir_ = 0;
-                adv6_volley_hits_ = 0u;
-                adv6_last_enemy_hp_ = 10u;
-                pending_select_ant_id_ = hero_ant_id_;
-            } else {
-                // Step 6b: Thief 23-Tile 2-Wide East-Bound Mud Humping Chase!
-                // Thief (100 ms idle frame-0 -> +37% faster mud-hump, zero auto-engage) vs smooth single-move Red Worker.
-                if (partner_ant_id_ != 0u) {
-                    sim.remove_unit_silent(partner_ant_id_);
-                    partner_ant_id_ = 0u;
-                }
-                if (target_enemy_id_ != 0u) sim.remove_unit_silent(target_enemy_id_);
-                if (hero_ant_id_ == 0u || !sim.reset_unit_for_scenario(hero_ant_id_, sim::AntType::Thief, to_coord(tmap::kAdv6bChaserSpawn))) {
-                    hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Thief, to_coord(tmap::kAdv6bChaserSpawn), false);
-                }
-                target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kAdv6bRedFleeSpawn), false);
-                adv6_last_enemy_hp_ = 10u;
-                adv6_mud_order_issued_ = false;
-                pending_select_ant_id_ = hero_ant_id_;
-                pending_camera_ = TutorialCameraRequest{true,
-                    static_cast<float>(tmap::kAdv6bCameraCenter.x) + 0.5f,
-                    static_cast<float>(tmap::kAdv6bCameraCenter.y) + 0.5f, false};
-            }
+        case TutorialLessonId::AdvWorkerPingPong:
+            setup_adv_6_ping_pong(sim);
             break;
-        }
+        case TutorialLessonId::AdvMudHumping:
+            setup_adv_7_mud_humping(sim);
+            break;
         case TutorialLessonId::AdvFireEnemyBase:
-            setup_adv_7_fire_base(sim);
+            setup_adv_8_fire_base(sim);
             break;
         default:
             break;
@@ -182,20 +152,17 @@ void TutorialDirector::setup_adv_3_guide_eating(sim::SimulationEngine& sim) {
     adv3_warned_ring_ = false;
     adv3_warn_cooldown_ = 0.0f;
     adv3_race_started_ = false;
-    adv3_blue_lead_rejoined_ = false;
+    adv3_blue_active_entrant_ = 0u;
+    adv3_blue_slot_owner_ = {{0u, 0u, 0u}};
+    adv3_blue_enter_cooldown_ = 0.0f;
 
-    // 5 Green Workers (Top Hill {4,4} -> Pretzel {12,6}) vs 5 mirrored Blue Workers (Bottom Hill {4,13} -> Pretzel {12,15}).
-    // Blue stays completely idle while the player reads the card; once Green starts, Blue's lead Worker starts holding 50-pt
-    // food (giving Blue a ~2 s autopilot head-start so unguided autopilot Green loses & restarts, while doorstep guiding wins!).
+    // 3 Green Workers (Top Hill {4,4} -> Pretzel {15,6}) vs 3 mirrored Blue Workers (Bottom Hill {4,13} -> Pretzel {15,15}).
+    // Both start 0 vs 0 empty-handed; Blue stays idle while you read, then runs real doorstep guiding at a calm human-beatable cadence!
     for (const auto& sp : tmap::kAdv3GreenSpawns) {
         squad_ant_ids_.push_back(sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(sp), false));
     }
-    for (size_t i = 0; i < tmap::kAdv3BlueSpawns.size(); ++i) {
-        const uint32_t bid = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Worker, to_coord(tmap::kAdv3BlueSpawns[i]), false);
-        if (i == 0u) {
-            sim.set_unit_holding_for_scenario(bid, tmap::kAdv3CarrierPoints);
-        }
-        adv3_blue_ids_.push_back(bid);
+    for (const auto& sp : tmap::kAdv3BlueSpawns) {
+        adv3_blue_ids_.push_back(sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Worker, to_coord(sp), false));
     }
     hero_ant_id_ = squad_ant_ids_.empty() ? 0u : squad_ant_ids_.front();
     pending_clear_selection_ = true;
@@ -222,19 +189,40 @@ void TutorialDirector::setup_adv_5_bomb_jump(sim::SimulationEngine& sim) {
     pending_select_ant_id_ = hero_ant_id_;
 }
 
-void TutorialDirector::setup_adv_6_combat_tech(sim::SimulationEngine& sim) {
-    hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerASpawn), false);
-    partner_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn), false);
+void TutorialDirector::setup_adv_6_ping_pong(sim::SimulationEngine& sim) {
+    if (target_enemy_id_ != 0u) sim.remove_unit_silent(target_enemy_id_);
+    if (hero_ant_id_ == 0u || !sim.reset_unit_for_scenario(hero_ant_id_, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerASpawn))) {
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerASpawn), false);
+    }
+    if (partner_ant_id_ == 0u || !sim.reset_unit_for_scenario(partner_ant_id_, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn))) {
+        partner_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn), false);
+    }
     target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aRedSpawn), false);
     adv6_last_enemy_x_ = tmap::kAdv6aRedSpawn.x;
     adv6_last_volley_dir_ = 0;
     adv6_volley_hits_ = 0u;
     adv6_last_enemy_hp_ = 10u;
+    pending_select_ant_id_ = hero_ant_id_;
+}
+
+void TutorialDirector::setup_adv_7_mud_humping(sim::SimulationEngine& sim) {
+    // Standalone Thief 23-Tile 2-Wide East-Bound Mud Humping Chase!
+    // Thief (100 ms idle frame-0 -> +37% faster mud-hump, zero auto-engage) vs smooth single-move Red Worker.
+    if (partner_ant_id_ != 0u) {
+        sim.remove_unit_silent(partner_ant_id_);
+        partner_ant_id_ = 0u;
+    }
+    if (target_enemy_id_ != 0u) sim.remove_unit_silent(target_enemy_id_);
+    if (hero_ant_id_ == 0u || !sim.reset_unit_for_scenario(hero_ant_id_, sim::AntType::Thief, to_coord(tmap::kAdv6bChaserSpawn))) {
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Thief, to_coord(tmap::kAdv6bChaserSpawn), false);
+    }
+    target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kAdv6bRedFleeSpawn), false);
+    adv6_last_enemy_hp_ = 10u;
     adv6_mud_order_issued_ = false;
     pending_select_ant_id_ = hero_ant_id_;
 }
 
-void TutorialDirector::setup_adv_7_fire_base(sim::SimulationEngine& sim) {
+void TutorialDirector::setup_adv_8_fire_base(sim::SimulationEngine& sim) {
     for (const auto& p : tmap::kAdv7AllRingFireTiles) {
         sim.clear_cell_interactive_silent(to_coord(p));
     }
@@ -375,25 +363,101 @@ void TutorialDirector::tick_adv_3_guide_eating(sim::SimulationEngine& sim, float
 
     if (!adv3_race_started_ && green_active) {
         adv3_race_started_ = true;
-        if (!adv3_blue_ids_.empty()) {
-            sim.issue_scenario_move(adv3_blue_ids_[0], to_coord(tmap::kBlueHillEntrance));
-            std::vector<uint32_t> harvesters(adv3_blue_ids_.begin() + 1, adv3_blue_ids_.end());
-            if (!harvesters.empty()) {
-                sim.issue_group_move_order(harvesters, to_coord(tmap::kAdv3BlueFoodAnchor));
-            }
+        adv3_blue_active_entrant_ = 0u;
+        adv3_blue_slot_owner_ = {{0u, 0u, 0u}};
+        adv3_blue_enter_cooldown_ = 0.0f;
+        for (uint32_t bid : adv3_blue_ids_) {
+            sim.issue_scenario_move(bid, to_coord(tmap::kAdv3BlueFoodAnchor));
         }
-        show_toast("Race on! Stage loaded Green ants at your doorstep & click them in to beat Autopilot Blue!",
+        show_toast("Race on! Watch Blue guide at its doorstep — stage your 3 ants & beat Blue to 300!",
                    TutorialToastTone::InfoGold, 3.0f);
     }
 
-    // Rejoin Blue's lead Worker onto Blue's Pretzel once it finishes its opening deposit & steps out.
-    if (adv3_race_started_ && !adv3_blue_lead_rejoined_ && !adv3_blue_ids_.empty()) {
-        const uint32_t lead_id = adv3_blue_ids_[0];
-        const auto* lead = find_ant(world, lead_id);
-        if (ant_alive(lead) && !lead->is_holding &&
-            lead->state == sim::UnitState::Idle && !sim.has_pending_path(lead_id)) {
-            sim.issue_scenario_move(lead_id, to_coord(tmap::kAdv3BlueFoodAnchor));
-            adv3_blue_lead_rejoined_ = true;
+    // Blue's doorstep-guiding controller: demonstrates authentic doorstep staging at a calm, human-beatable cadence
+    // so unguided autopilot Green (which loops into the slow waiting ring) always loses while active guiding wins!
+    if (adv3_race_started_) {
+        const sim::TileCoord blue_ent = to_coord(tmap::kBlueHillEntrance);
+        const sim::TileCoord blue_ramp{blue_ent.x, blue_ent.y - 1};
+        const sim::TileCoord blue_food = to_coord(tmap::kAdv3BlueFoodAnchor);
+        const bool blue_clear = (sim.get_active_depositing_ant(tmap::kBlueTeam) == 0u) &&
+                                !sim.has_living_ant_at(blue_ent) &&
+                                !sim.has_living_ant_at(blue_ramp);
+
+        if (adv3_blue_active_entrant_ != 0u) {
+            const auto& u = sim.get_unit(adv3_blue_active_entrant_);
+            if ((!u.is_holding() && blue_clear) || u.home_state == 1u || u.home_state == 2u) {
+                if (!u.is_holding()) {
+                    adv3_blue_enter_cooldown_ = tmap::kAdv3BlueGuideCadenceSec;
+                }
+                adv3_blue_active_entrant_ = 0u;
+            }
+        }
+        for (uint32_t& owner : adv3_blue_slot_owner_) {
+            if (owner != 0u && (!sim.get_unit(owner).is_holding() || owner == adv3_blue_active_entrant_)) {
+                owner = 0u;
+            }
+        }
+
+        // Send any idle empty Blue Worker right back to Blue's Pretzel.
+        for (uint32_t bid : adv3_blue_ids_) {
+            const auto* b = find_ant(world, bid);
+            if (!ant_alive(b) || b->is_holding) continue;
+            if (b->state == sim::UnitState::Idle && b->action == sim::AntUnit::kActionIdle && !sim.has_pending_path(bid)) {
+                sim.issue_scenario_move(bid, blue_food);
+            }
+        }
+
+        // Admit the closest holding Blue Worker into Blue Hill after the relaxed cadence pause.
+        if (adv3_blue_active_entrant_ == 0u && blue_clear) {
+            if (adv3_blue_enter_cooldown_ > 0.0f) {
+                adv3_blue_enter_cooldown_ = std::max(0.0f, adv3_blue_enter_cooldown_ - dt_seconds);
+            }
+            if (adv3_blue_enter_cooldown_ <= 0.0f) {
+                uint32_t best = 0u;
+                int32_t best_dist = 9999;
+                for (uint32_t bid : adv3_blue_ids_) {
+                    const auto& u = sim.get_unit(bid);
+                    if (!u.is_holding() || u.home_state == 2u) continue;
+                    const int32_t d = u.pos.chebyshev_dist(blue_ent);
+                    if (d < best_dist) {
+                        best_dist = d;
+                        best = bid;
+                    }
+                }
+                if (best != 0u) {
+                    adv3_blue_active_entrant_ = best;
+                    for (uint32_t& owner : adv3_blue_slot_owner_) {
+                        if (owner == best) owner = 0u;
+                    }
+                    sim.issue_scenario_move(best, blue_ent);
+                }
+            }
+        }
+
+        // Stage all other loaded Blue Workers on Blue's doorstep slots (never hitting the slow waiting ring!).
+        for (uint32_t bid : adv3_blue_ids_) {
+            if (bid == adv3_blue_active_entrant_) continue;
+            const auto& u = sim.get_unit(bid);
+            if (!u.is_holding()) continue;
+            size_t slot_idx = adv3_blue_slot_owner_.size();
+            for (size_t s = 0; s < adv3_blue_slot_owner_.size(); ++s) {
+                if (adv3_blue_slot_owner_[s] == bid) {
+                    slot_idx = s;
+                    break;
+                }
+            }
+            if (slot_idx >= adv3_blue_slot_owner_.size()) {
+                for (size_t s = 0; s < adv3_blue_slot_owner_.size(); ++s) {
+                    if (adv3_blue_slot_owner_[s] == 0u) {
+                        adv3_blue_slot_owner_[s] = bid;
+                        sim.issue_scenario_move(bid, to_coord(tmap::kAdv3BlueDoorstepTiles[s]));
+                        slot_idx = s;
+                        break;
+                    }
+                }
+            } else if (u.home_state == 1u || u.home_state == 2u) {
+                sim.issue_scenario_move(bid, to_coord(tmap::kAdv3BlueDoorstepTiles[slot_idx]));
+            }
         }
     }
 
@@ -411,11 +475,11 @@ void TutorialDirector::tick_adv_3_guide_eating(sim::SimulationEngine& sim, float
     // Tie goes to Blue: unguided autopilot loses & cleanly restarts the race!
     if (adv3_blue_score_ >= tmap::kAdv3RaceTargetScore) {
         setup_current_step(sim, true,
-                           "Blue Autopilot beat you! Stage loaded ants on your doorstep and click them in one-by-one as the entrance clears — race restarted!");
+                           "Blue out-guided you! Stage loaded ants at your doorstep and click them in as Green Hill clears — race restarted!");
         return;
     }
     if (adv3_green_score_ >= tmap::kAdv3RaceTargetScore) {
-        show_toast("You beat Autopilot Blue (" + std::to_string(adv3_green_score_) + " vs " +
+        show_toast("You out-guided Blue (" + std::to_string(adv3_green_score_) + " vs " +
                    std::to_string(adv3_blue_score_) + ")! Doorstep guiding mastered!",
                    TutorialToastTone::SuccessEmerald, 3.4f);
         complete_lesson(sim);
@@ -585,64 +649,67 @@ void TutorialDirector::tick_adv_5_bomb_jump(sim::SimulationEngine& sim, float dt
     }
 }
 
-void TutorialDirector::tick_adv_6_combat_tech(sim::SimulationEngine& sim, float dt_seconds) {
+void TutorialDirector::tick_adv_6_ping_pong(sim::SimulationEngine& sim, float dt_seconds) {
+    (void)dt_seconds;
+    const auto& world = sim.get_world_state();
+    const auto* hero = find_ant(world, hero_ant_id_);
+    const auto* partner = find_ant(world, partner_ant_id_);
+    const auto* enemy = find_ant(world, target_enemy_id_);
+
+    if (!ant_alive(hero) || !ant_alive(partner)) {
+        setup_current_step(sim, true, "Respawning your two regular Workers for Ping-Pong volley.");
+        return;
+    }
+    if (ant_alive(enemy)) {
+        // Soft-lock guard: if 1-HP Red escaped North toward Red Hill or healed back up, reset promptly.
+        if (enemy->tile_y < 29 || (adv6_last_enemy_hp_ <= 2u && enemy->hp >= 8u)) {
+            setup_current_step(sim, true, "1-HP Red escaped! Tip: click Worker B right as Red lands on hit 9 to finish the KO!");
+            return;
+        }
+        const int32_t dx = enemy->tile_x - adv6_last_enemy_x_;
+        const bool hp_dropped = (enemy->hp < adv6_last_enemy_hp_);
+        const bool in_knock = (enemy->action == sim::AntUnit::kActionHit || enemy->action == sim::AntUnit::kActionBlown);
+        int8_t dir = 0;
+        if (dx >= 1 && (in_knock || hp_dropped)) dir = 1;
+        else if (dx <= -1 && (in_knock || hp_dropped)) dir = -1;
+        if (dir != 0 && dir != adv6_last_volley_dir_) {
+            adv6_last_volley_dir_ = dir;
+            ++adv6_volley_hits_;
+            if (enemy->hp <= 1u) {
+                emit_sfx(TutorialSfx::StepComplete);
+                show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
+            } else if (adv6_volley_hits_ <= 9u) {
+                emit_sfx(TutorialSfx::StepComplete);
+                show_toast("Volley " + std::to_string(static_cast<int>(adv6_volley_hits_)) +
+                           "! Bounce Red " + (dir > 0 ? "West with Worker B!" : "East with Worker A!"),
+                           TutorialToastTone::SuccessEmerald, 2.2f);
+            }
+        } else if (hp_dropped && enemy->hp <= 1u) {
+            emit_sfx(TutorialSfx::StepComplete);
+            show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
+        }
+        if (dx != 0) adv6_last_enemy_x_ = enemy->tile_x;
+        if (hp_dropped) adv6_last_enemy_hp_ = static_cast<uint8_t>(enemy->hp);
+        return;
+    }
+    if (enemy != nullptr) {
+        return;  // Let the 0-HP knockback flight & KO death animation finish cleanly.
+    }
+    // Enemy KO'd from full 10 HP -> 0 HP!
+    if (adv6_volley_hits_ >= 3u) {
+        show_toast("10-Hit Worker Ping-Pong KO! Volley mastery complete!", TutorialToastTone::SuccessEmerald, 3.0f);
+        complete_lesson(sim);
+    } else {
+        setup_current_step(sim, true, "Use BOTH Workers! Alternate attacks between A and B to bounce Red back and forth!");
+    }
+}
+
+void TutorialDirector::tick_adv_7_mud_humping(sim::SimulationEngine& sim, float dt_seconds) {
     (void)dt_seconds;
     const auto& world = sim.get_world_state();
     const auto* hero = find_ant(world, hero_ant_id_);
     const auto* enemy = find_ant(world, target_enemy_id_);
 
-    if (step_ == 0u) {
-        // 6a: 2v1 Regular Worker Ant Ping-Pong Volley (Full 10 HP; 1-tile knockback, 1 HP/hit, zero auto-engage!)
-        const auto* partner = find_ant(world, partner_ant_id_);
-        if (!ant_alive(hero) || !ant_alive(partner)) {
-            setup_current_step(sim, true, "Respawning your two regular Workers for Ping-Pong volley.");
-            return;
-        }
-        if (ant_alive(enemy)) {
-            // Soft-lock guard: if 1-HP Red escaped North toward Red Hill or healed back up, reset promptly.
-            if (enemy->tile_y < 29 || (adv6_last_enemy_hp_ <= 2u && enemy->hp >= 8u)) {
-                setup_current_step(sim, true, "1-HP Red escaped! Tip: click Worker B right as Red lands on hit 9 to finish the KO!");
-                return;
-            }
-            const int32_t dx = enemy->tile_x - adv6_last_enemy_x_;
-            const bool hp_dropped = (enemy->hp < adv6_last_enemy_hp_);
-            const bool in_knock = (enemy->action == sim::AntUnit::kActionHit || enemy->action == sim::AntUnit::kActionBlown);
-            int8_t dir = 0;
-            if (dx >= 1 && (in_knock || hp_dropped)) dir = 1;
-            else if (dx <= -1 && (in_knock || hp_dropped)) dir = -1;
-            if (dir != 0 && dir != adv6_last_volley_dir_) {
-                adv6_last_volley_dir_ = dir;
-                ++adv6_volley_hits_;
-                if (enemy->hp <= 1u) {
-                    emit_sfx(TutorialSfx::StepComplete);
-                    show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
-                } else if (adv6_volley_hits_ <= 9u) {
-                    emit_sfx(TutorialSfx::StepComplete);
-                    show_toast("Volley " + std::to_string(static_cast<int>(adv6_volley_hits_)) +
-                               "! Bounce Red " + (dir > 0 ? "West with Worker B!" : "East with Worker A!"),
-                               TutorialToastTone::SuccessEmerald, 2.2f);
-                }
-            } else if (hp_dropped && enemy->hp <= 1u) {
-                emit_sfx(TutorialSfx::StepComplete);
-                show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
-            }
-            if (dx != 0) adv6_last_enemy_x_ = enemy->tile_x;
-            if (hp_dropped) adv6_last_enemy_hp_ = static_cast<uint8_t>(enemy->hp);
-            return;
-        }
-        if (enemy != nullptr) {
-            return;  // Let the 0-HP knockback flight & KO death animation finish before gliding to Step 6b.
-        }
-        // Enemy KO'd from full 10 HP -> 0 HP!
-        if (adv6_volley_hits_ >= 3u) {
-            advance_step(sim, "10-Hit Worker Ping-Pong KO! Next drill: Thief Mud Humping chase!");
-        } else {
-            setup_current_step(sim, true, "Use BOTH Workers! Alternate attacks between A and B to bounce Red back and forth!");
-        }
-        return;
-    }
-
-    // 6b: Thief 23-Tile 2-Wide East-Bound Mud Humping Chase!
     if (!ant_alive(hero)) {
         setup_current_step(sim, true, "Respawning Thief Ant in the mud lane.");
         return;
@@ -668,7 +735,7 @@ void TutorialDirector::tick_adv_6_combat_tech(sim::SimulationEngine& sim, float 
     }
 }
 
-void TutorialDirector::tick_adv_7_fire_base(sim::SimulationEngine& sim, float dt_seconds) {
+void TutorialDirector::tick_adv_8_fire_base(sim::SimulationEngine& sim, float dt_seconds) {
     (void)dt_seconds;
     const auto& world = sim.get_world_state();
     const auto* hero = find_ant(world, hero_ant_id_);

@@ -147,14 +147,15 @@ const std::array<TutorialLessonMeta, kTutorialLessonCount>& tutorial_lesson_cata
         {TutorialLessonId::FireAnt,           TutorialTrack::Basic,    5u, "6. Fire Ant",             "Ignite & extinguish firewalls"},
         {TutorialLessonId::SwimmerAnt,        TutorialTrack::Basic,    6u, "7. Swimmer Rescue",       "Swim, bridge, rescue island ants"},
         {TutorialLessonId::ThiefHeist,        TutorialTrack::Basic,    7u, "8. Thief Heist",          "Raid enemy anthill for +50 pts"},
-        // Advanced Tech Track (7 pro 1998 drills)
+        // Advanced Tech Track (8 pro 1998 drills)
         {TutorialLessonId::AdvWalkOverPowerUp,TutorialTrack::Advanced, 0u, "1. Walk Over Power-Ups",  "Chain clicks across 3 mud PUs"},
         {TutorialLessonId::AdvStandOnPowerUp, TutorialTrack::Advanced, 1u, "2. Stand On Power-Up",    "Lock a PU via unreachable click"},
-        {TutorialLessonId::AdvGuideEating,    TutorialTrack::Advanced, 2u, "3. Guide Ants to Eat",    "Race Autopilot Blue to 250"},
-        {TutorialLessonId::AdvLunchboxDup,    TutorialTrack::Advanced, 3u, "4. Lunchbox Duplication", "4 ants grab 1 lunchbox together"},
+        {TutorialLessonId::AdvGuideEating,    TutorialTrack::Advanced, 2u, "3. Guide Ants to Eat",    "3v3 doorstep-guiding race to 300"},
+        {TutorialLessonId::AdvLunchboxDup,    TutorialTrack::Advanced, 3u, "4. Lunchbox Duplication", "Line up 4 ants & grab together"},
         {TutorialLessonId::AdvBombJumpFood,   TutorialTrack::Advanced, 4u, "5. Islands Bomb-Jump",    "Shift-Drag food round-trip & duds"},
-        {TutorialLessonId::AdvCombatTech,     TutorialTrack::Advanced, 5u, "6. Ping-Pong & Mud Hump", "10-hit 2v1 Worker KO & Mud Hump"},
-        {TutorialLessonId::AdvFireEnemyBase,  TutorialTrack::Advanced, 6u, "7. Fire In Enemy Base",   "Seal 8-tile gate ring + SW corner"},
+        {TutorialLessonId::AdvWorkerPingPong, TutorialTrack::Advanced, 5u, "6. 2v1 Worker Ping-Pong", "10-hit bounce volley KO"},
+        {TutorialLessonId::AdvMudHumping,     TutorialTrack::Advanced, 6u, "7. Mud Humping",          "Thief alternating-click mud chase"},
+        {TutorialLessonId::AdvFireEnemyBase,  TutorialTrack::Advanced, 7u, "8. Fire In Enemy Base",   "Seal 8-tile gate ring + SW corner"},
         // Free-Practice Sandbox
         {TutorialLessonId::GraduationSandbox, TutorialTrack::Sandbox,  0u, "Free-Practice Sandbox",   "All 6 classes + Immortal Dummy"},
     }};
@@ -285,9 +286,8 @@ void TutorialDirector::request_focus_camera() {
         case TutorialLessonId::AdvBombJumpFood:
             target = (step_ == 2u && saw_lesson4_mid_punch_) ? tmap::kGreenHillEntrance : tmap::kAdv5CameraCenter;
             break;
-        case TutorialLessonId::AdvCombatTech:
-            target = (step_ == 0u) ? tmap::kAdv6aCameraCenter : tmap::kAdv6bCameraCenter;
-            break;
+        case TutorialLessonId::AdvWorkerPingPong: target = tmap::kAdv6aCameraCenter; break;
+        case TutorialLessonId::AdvMudHumping:     target = tmap::kAdv6bCameraCenter; break;
         case TutorialLessonId::AdvFireEnemyBase:  target = tmap::kAdv7CameraCenter; break;
         case TutorialLessonId::GraduationSandbox: target = tmap::kSandboxCameraCenter; break;
         case TutorialLessonId::Count:             break;
@@ -472,7 +472,9 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
     adv3_warned_ring_ = false;
     adv3_warn_cooldown_ = 0.0f;
     adv3_race_started_ = false;
-    adv3_blue_lead_rejoined_ = false;
+    adv3_blue_active_entrant_ = 0u;
+    adv3_blue_slot_owner_ = {{0u, 0u, 0u}};
+    adv3_blue_enter_cooldown_ = 0.0f;
     adv3_green_score_ = 0;
     adv3_blue_score_ = 0;
     adv5_bomb_planted_ = false;
@@ -503,8 +505,9 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
         case TutorialLessonId::AdvGuideEating:     setup_adv_3_guide_eating(sim); break;
         case TutorialLessonId::AdvLunchboxDup:     setup_adv_4_lunchbox_dup(sim); break;
         case TutorialLessonId::AdvBombJumpFood:    setup_adv_5_bomb_jump(sim); break;
-        case TutorialLessonId::AdvCombatTech:      setup_adv_6_combat_tech(sim); break;
-        case TutorialLessonId::AdvFireEnemyBase:   setup_adv_7_fire_base(sim); break;
+        case TutorialLessonId::AdvWorkerPingPong:  setup_adv_6_ping_pong(sim); break;
+        case TutorialLessonId::AdvMudHumping:      setup_adv_7_mud_humping(sim); break;
+        case TutorialLessonId::AdvFireEnemyBase:   setup_adv_8_fire_base(sim); break;
         case TutorialLessonId::GraduationSandbox:  setup_lesson_9_sandbox(sim); break;
         case TutorialLessonId::Count:              break;
     }
@@ -887,8 +890,9 @@ void TutorialDirector::update(sim::SimulationEngine& sim,
         case TutorialLessonId::AdvGuideEating:     tick_adv_3_guide_eating(sim, dt); break;
         case TutorialLessonId::AdvLunchboxDup:     tick_adv_4_lunchbox_dup(sim, dt); break;
         case TutorialLessonId::AdvBombJumpFood:    tick_adv_5_bomb_jump(sim, dt); break;
-        case TutorialLessonId::AdvCombatTech:      tick_adv_6_combat_tech(sim, dt); break;
-        case TutorialLessonId::AdvFireEnemyBase:   tick_adv_7_fire_base(sim, dt); break;
+        case TutorialLessonId::AdvWorkerPingPong:  tick_adv_6_ping_pong(sim, dt); break;
+        case TutorialLessonId::AdvMudHumping:      tick_adv_7_mud_humping(sim, dt); break;
+        case TutorialLessonId::AdvFireEnemyBase:   tick_adv_8_fire_base(sim, dt); break;
         case TutorialLessonId::GraduationSandbox:  tick_lesson_9_sandbox(sim, dt); break;
         case TutorialLessonId::Count:              break;
     }

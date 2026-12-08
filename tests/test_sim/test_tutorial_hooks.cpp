@@ -761,7 +761,7 @@ void test_adv3_guiding_ants_to_eat_faster() {
         for (int t = 0; t < tmap::kAdv3BlueHeadStartTicks; ++t) engine.tick();
         ASSERT_TRUE(engine.apply_command(make_group_cmd(CommandType::GroupMove, tmap::kPlayerTeam, green_ants, tc(tmap::kLesson2FoodAnchor))).accepted());
 
-        tick_until(engine, 750, [&]() {
+        tick_until(engine, 1200, [&]() {
             return engine.get_player_score(tmap::kBlueTeam) >= tmap::kAdv3RaceTargetScore ||
                    engine.get_player_score(tmap::kPlayerTeam) >= tmap::kAdv3RaceTargetScore;
         });
@@ -782,20 +782,26 @@ void test_adv3_guiding_ants_to_eat_faster() {
 
         const TileCoord hill_ent = tc(tmap::kGreenHillEntrance);
         const TileCoord hill_ramp{hill_ent.x, hill_ent.y - 1};
-        const std::array<TileCoord, 4> stage_slots {{
+        const std::array<TileCoord, 3> stage_slots {{
             tc(tmap::kAdv3DoorstepTiles[0]),
             tc(tmap::kAdv3DoorstepTiles[1]),
-            tc(tmap::kAdv3DoorstepTiles[2]),
-            TileCoord{7, 3}
+            tc(tmap::kAdv3DoorstepTiles[2])
         }};
         uint32_t active_entrant = 0u;
-        std::array<uint32_t, 4> slot_owner{{0u, 0u, 0u, 0u}};
+        std::array<uint32_t, 3> slot_owner{{0u, 0u, 0u}};
 
-        for (int tick = 0; tick < 750; ++tick) {
+        for (int tick = 0; tick < 1200; ++tick) {
             engine.tick();
             if (engine.get_player_score(tmap::kPlayerTeam) >= tmap::kAdv3RaceTargetScore ||
                 engine.get_player_score(tmap::kBlueTeam) >= tmap::kAdv3RaceTargetScore) {
                 break;
+            }
+            for (uint32_t gid : green_ants) {
+                const AntUnit& a = engine.get_unit(gid);
+                if (!a.is_holding() && a.state == UnitState::Idle &&
+                    a.loco_action == AntUnit::kActionIdle && !engine.has_pending_path(gid)) {
+                    engine.apply_command(make_group_cmd(CommandType::GroupMove, tmap::kPlayerTeam, {gid}, tc(tmap::kLesson2FoodAnchor)));
+                }
             }
             if (active_entrant != 0u) {
                 const AntUnit& a = engine.get_unit(active_entrant);
