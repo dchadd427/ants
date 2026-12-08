@@ -468,36 +468,43 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
 bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
     const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
     const bool shift = (mod & KMOD_SHIFT) != 0;
+    const bool alt = (mod & KMOD_ALT) != 0;
     const bool can_edit = options_.chat && (!modern_3d_hud_ || hud_3d_.chat_input_open());
-    if (can_edit && !ctrl && key == SDLK_BACKSPACE) {
+    if (can_edit && !ctrl && !alt && key == SDLK_BACKSPACE) {
         if (!chat_input_.empty()) chat_input_.pop_back();
         return true;
     }
-    switch (key) {
-        case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
-            if (!modern_3d_hud_ && !repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        if (!repeat || !modern_3d_hud_) send_chat_message(shift);
+        return true;
+    }
+    if (key == SDLK_ESCAPE) {
+        if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
+            chat_input_.clear();
+            hud_3d_.close_chat_input(clock_ms());
+            sync_hud_3d_layout();
             return true;
-        case SDLK_RETURN: case SDLK_KP_ENTER:
-            if (!repeat || !modern_3d_hud_) send_chat_message(shift);
-            return true;
-        case SDLK_ESCAPE:
-            if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
-                chat_input_.clear();
-                hud_3d_.close_chat_input(clock_ms());
-                sync_hud_3d_layout();
-                return true;
-            }
+        }
+        if (!repeat && on_menu_request_) on_menu_request_();
+        return true;
+    }
+    const bool typing_printable = can_edit && !ctrl && !alt && key >= 32 && key <= 126;
+    if (!typing_printable) {
+        const HotkeyMap& hk = active_hotkeys();
+        if (hk.matches(HotkeyAction::OpenSettings, key, mod)) {
             if (!repeat && on_menu_request_) on_menu_request_();
             return true;
-        case 'o': case 'O':
-            if (ctrl && !repeat && on_menu_request_) on_menu_request_();
+        }
+        if (hk.matches(HotkeyAction::QuitDialog, key, mod)) {
+            open_quit_dialog();
             return true;
-        case 'q': case 'Q':
-            if (ctrl) open_quit_dialog();
-            return true;
-        default:
-            return true;
+        }
     }
+    if (!modern_3d_hud_ && key >= SDLK_F9 && key <= SDLK_F12) {
+        if (!repeat && options_.chat) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+        return true;
+    }
+    return true;
 }
 
 // The countdown card (protocol 21, countdown_card.hpp): the "Get ready to play!" dialog of every match, bigger while the host holds the first turn for 30 s. The colors are the original's: the clay

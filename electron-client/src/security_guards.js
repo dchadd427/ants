@@ -20,6 +20,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'autoMinimizeOnLaunch',
   'closeAction',
   'startCardSeconds',
+  'hideTutorialBanner',
 ]);
 
 const ALLOWED_CLOSE_ACTIONS = new Set(['ask', 'tray', 'quit']);
@@ -146,6 +147,10 @@ function sanitizeSettingsPatch(patch) {
       if (normalized) {
         out.closeAction = normalized;
       }
+      continue;
+    }
+    if (key === 'hideTutorialBanner') {
+      out.hideTutorialBanner = Boolean(patch[key]);
       continue;
     }
     out[key] = patch[key];

@@ -31,6 +31,7 @@ endif()
 
 add_library(ants_app STATIC
     audio_mixer.cpp
+    audio_mixer_synth.cpp
     config_store.cpp
     data_root.cpp
     rejoin_store.cpp
@@ -51,6 +52,7 @@ add_library(ants_app STATIC
     render3d/vfx_3d_collect.cpp
     render3d/vfx_3d_weather.cpp
     render3d/vfx_3d.cpp
+    render3d/tutorial_beacons_3d.cpp
     render3d/renderer_3d.cpp
     render3d/renderer_3d_showcase.cpp
     render3d/start_backdrop_mood.cpp
@@ -101,7 +103,9 @@ add_library(ants_app STATIC
     map_select_3d_preview.cpp
     map_select_3d_render.cpp
     options_state.cpp
+    hotkeys.cpp
     game_menu_panel.cpp
+    game_menu_panel_controls.cpp
     text_layout.cpp
     latency_corner.cpp
     connections_overlay.cpp
@@ -142,6 +146,11 @@ add_library(ants_app STATIC
     application_touch.cpp
     application_view.cpp
     application_net.cpp
+    tutorial_mode.cpp
+    tutorial_mode_advanced.cpp
+    tutorial_mode_snapshot.cpp
+    tutorial_overlay_3d.cpp
+    application_tutorial.cpp
 )
 
 if(NOT EMSCRIPTEN)
@@ -236,6 +245,6 @@ if(EMSCRIPTEN)
     set_target_properties(ants PROPERTIES
         OUTPUT_NAME "index"
         SUFFIX ".html"
-        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString'] --preload-file ${CMAKE_SOURCE_DIR}/assets/maps@assets/maps --preload-file ${CMAKE_SOURCE_DIR}/assets/audio@assets/audio --preload-file ${CMAKE_SOURCE_DIR}/assets/fonts@assets/fonts --preload-file ${CMAKE_SOURCE_DIR}/assets/metadata/anim_meta.bin@assets/metadata/anim_meta.bin --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/cursors@assets/ui_3d/cursors --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/ants_logo.png@assets/ui_3d/ants_logo.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/app_icon_3d.png@assets/ui_3d/app_icon_3d.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_icons.png@assets/ui_3d/btn_icons.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_idle.png@assets/ui_3d/btn_primary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_hover.png@assets/ui_3d/btn_primary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_idle.png@assets/ui_3d/btn_secondary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_hover.png@assets/ui_3d/btn_secondary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_rejoin_idle.png@assets/ui_3d/btn_rejoin_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/manifest_3d.json@assets/models_3d/manifest_3d.json --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/textures_3d.pack@assets/models_3d/textures_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/ants_3d.pack@assets/models_3d/ants_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/items_3d.pack@assets/models_3d/items_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/terrain_3d.pack@assets/models_3d/terrain_3d.pack --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
+        LINK_FLAGS "-sUSE_SDL=2 -sUSE_SDL_TTF=2 ${ANTS_WEBGL_FLAGS} -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString','stringToUTF8','lengthBytesUTF8','stackSave','stackRestore','stackAlloc','ccall'] --preload-file ${CMAKE_SOURCE_DIR}/assets/maps@assets/maps --preload-file ${CMAKE_SOURCE_DIR}/assets/tutorial@assets/tutorial --preload-file ${CMAKE_SOURCE_DIR}/assets/audio@assets/audio --preload-file ${CMAKE_SOURCE_DIR}/assets/fonts@assets/fonts --preload-file ${CMAKE_SOURCE_DIR}/assets/metadata/anim_meta.bin@assets/metadata/anim_meta.bin --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/cursors@assets/ui_3d/cursors --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/ants_logo.png@assets/ui_3d/ants_logo.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/app_icon_3d.png@assets/ui_3d/app_icon_3d.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_icons.png@assets/ui_3d/btn_icons.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_idle.png@assets/ui_3d/btn_primary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_primary_hover.png@assets/ui_3d/btn_primary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_idle.png@assets/ui_3d/btn_secondary_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_secondary_hover.png@assets/ui_3d/btn_secondary_hover.png --preload-file ${CMAKE_SOURCE_DIR}/assets/ui_3d/btn_rejoin_idle.png@assets/ui_3d/btn_rejoin_idle.png --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/manifest_3d.json@assets/models_3d/manifest_3d.json --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/textures_3d.pack@assets/models_3d/textures_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/ants_3d.pack@assets/models_3d/ants_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/items_3d.pack@assets/models_3d/items_3d.pack --preload-file ${CMAKE_SOURCE_DIR}/assets/models_3d/terrain_3d.pack@assets/models_3d/terrain_3d.pack --shell-file ${CMAKE_SOURCE_DIR}/web/shell.html"
     )
 endif()

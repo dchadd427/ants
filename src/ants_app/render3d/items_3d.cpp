@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <unordered_set>
+#include <utility>
 
 namespace ants::app::render3d {
 
@@ -52,12 +53,18 @@ bool ItemsRenderer3D::init(const ModelPackBundle& bundle,
     skip_shadow_.assign(n, 0u);
     is_grass_.assign(n, 0u);
     is_powerup_.assign(n, 0u);
+    is_canopy_.assign(n, 0u);
     for (size_t i = 0; i < n; ++i) {
         const ItemMetric& m = bundle.item_metrics()[i];
         if (m.chd_id == kPowerupChdId[1] || m.chd_id == kPowerupChdId[2] ||
             m.chd_id == kPowerupChdId[3] || m.chd_id == kPowerupChdId[4] ||
             m.chd_id == kPowerupChdId[5]) {
             is_powerup_[i] = 1u;
+        }
+        if (starts_with(m.key_lower, "flower") ||
+            starts_with(m.key_lower, "dflower") ||
+            starts_with(m.key_lower, "clover")) {
+            is_canopy_[i] = 1u;
         }
         if (starts_with(m.key_lower, "grass")) {
             is_grass_[i] = 1u;
@@ -80,6 +87,7 @@ void ItemsRenderer3D::shutdown() noexcept {
     skip_shadow_.clear();
     is_grass_.clear();
     is_powerup_.clear();
+    is_canopy_.clear();
     buckets_.clear();
     active_item_order_.clear();
     flat_instances_.clear();
@@ -273,7 +281,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                          bool loop_clip = true,
                          float max_clip_sec = -1.0f,
                          float fire_grow = 1.0f,
-                         uint8_t team_id = 0u) {
+                         uint8_t team_id = 0u,
+                         bool emit_sparks = true) {
         const GlModelAsset* asset = ensure_loaded(item_idx, bundle, tex_lib, shared_instance_vbo);
         if (asset == nullptr) return;
         const size_t uidx = static_cast<size_t>(item_idx);
@@ -316,7 +325,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             fire_emitters_.push_back(FireEmitter3D{fcx, fminy, fcz, sc * fg_xz, fhx, fhspan, fhz, clip_time});
         }
 
-        if (asset->has_spark_emitter()) {
+        if (emit_sparks && asset->has_spark_emitter()) {
             const auto& sc_pt = asset->spark_center();
             const float cs = std::cos(yaw);
             const float sn = std::sin(yaw);
@@ -364,6 +373,23 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 }
             }
         }
+    }
+
+    // Collect active visible Bombers defusing adjacent ground bombs so the real 3D bomb squashes
+    // and sinks smoothly into the earth while the fuse spark snuffs at cue 74 (u >= 0.56).
+    std::vector<std::pair<uint64_t, float>> defusing_bombs;
+    for (const SceneAnt& ant : scene.ants) {
+        if (ant.frozen || ant.state != ants::sim::UnitState::DefusingBomb) continue;
+        const uint8_t dir = ant.facing & 7u;
+        const int32_t tc = ant.tile_x + kFacingDx[dir];
+        const int32_t tr = ant.tile_y + kFacingDz[dir];
+        if (tc < 0 || tr < 0 ||
+            static_cast<uint32_t>(tc) >= scene.map_width ||
+            static_cast<uint32_t>(tr) >= scene.map_height) {
+            continue;
+        }
+        const float du = clamp01(static_cast<float>(ant.clip_elapsed_ms) / 1100.0f);
+        defusing_bombs.emplace_back(pack_cell_key(tc, tr), du);
     }
 
     // 1. Layer-2 structures & runtime items strictly from SceneList (single source of truth for fog + quirks)
@@ -458,15 +484,35 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
                 const int32_t item_idx = bundle.find_item_index_by_chd_id(kBombChdId[bteam]);
                 if (item_idx >= 0) {
                     const uint64_t bkey = pack_cell_key(s.anchor_col, s.anchor_row);
+                    float defuse_u = -1.0f;
+                    for (const auto& db : defusing_bombs) {
+                        if (db.first == bkey) {
+                            defuse_u = std::max(defuse_u, db.second);
+                        }
+                    }
+                    if (defuse_u >= 0.95f) break;
                     const float age = std::max(0.0f, time_sec - bomb_spawn_time_[bkey]);
                     const float settle = (age < 0.26f)
                         ? (1.0f + 0.09f * std::exp(-age * 14.0f) * std::sin(age * 28.0f))
                         : 1.0f;
+                    float y_off = 0.0f;
+                    float defuse_sc = 1.0f;
+                    bool keep_sparks = true;
+                    if (defuse_u >= 0.0f) {
+                        // Beat 2 (0.22..0.56): braced push-down compression quiver;
+                        // Beat 3 (0.45..0.95): smooth push-into-earth squash & sink as steam erupts.
+                        const float push_w = smooth01((defuse_u - 0.20f) / 0.16f) *
+                                             (1.0f - smooth01((defuse_u - 0.56f) / 0.12f));
+                        const float sink_u = smooth01((defuse_u - 0.45f) / 0.50f);
+                        y_off = -0.045f * push_w - 0.40f * sink_u;
+                        defuse_sc = (1.0f - 0.08f * push_w) * lerpf(1.0f, 0.22f, sink_u);
+                        keep_sparks = (defuse_u < 0.56f);
+                    }
                     // Subtle +24% readability scale (~0.46 tiles wide, cleanly within 1 tile) so team color pops at gameplay zoom
-                    const float bomb_scale = 1.24f * settle;
+                    const float bomb_scale = 1.24f * settle * defuse_sc;
                     const float phase = std::fmod(static_cast<float>(s.anchor_col * 3 + s.anchor_row * 7) * 0.43f, 1.5f);
-                    emit_item(item_idx, ac, ar, 0.0f, 0.0f, bomb_scale, "idle", time_sec + phase, true,
-                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));
+                    emit_item(item_idx, ac, ar, 0.0f, y_off, bomb_scale, "idle", time_sec + phase, true,
+                              true, -1.0f, 1.0f, static_cast<uint8_t>(bteam), keep_sparks);
                 }
                 break;
             }
@@ -554,7 +600,11 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const int32_t item_idx = resolve_item_index(spr.anim_id, bundle, archive);
         if (item_idx >= 0) {
             const float phase = std::fmod(static_cast<float>(cell_c * 9 + cell_r * 5) * 0.37f, 2.0f);
-            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, 1.0f, "idle", time_sec + phase, false);
+            // Subtle deterministic per-cell scale stagger (roots stay grounded at Y = 0) to prevent coplanar
+            // petal z-fighting when a community map places identical flowers side-by-side.
+            const int32_t stagger_idx = ((cell_c * 3 + cell_r * 5) & 3);
+            const float canopy_scale = 0.985f + 0.012f * static_cast<float>(stagger_idx);
+            emit_item(item_idx, tx - 0.5f, tz - 0.5f, 0.0f, 0.0f, canopy_scale, "idle", time_sec + phase, false);
         }
     }
 
@@ -594,7 +644,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             skip_shadow_[static_cast<size_t>(item_idx)] != 0u,
             is_grass_[static_cast<size_t>(item_idx)] != 0u,
             asset->is_jello(),
-            is_powerup_[static_cast<size_t>(item_idx)] != 0u
+            is_powerup_[static_cast<size_t>(item_idx)] != 0u,
+            is_canopy_[static_cast<size_t>(item_idx)] != 0u
         });
     }
 }

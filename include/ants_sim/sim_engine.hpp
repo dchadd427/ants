@@ -694,6 +694,24 @@ public:
 
     void record_player_stat(uint8_t player_id, StatType stat, uint32_t value);
 
+    // Scenario-only hooks (Interactive Tutorial Mode; never invoked by tick() or apply_command())
+    /// Silently removes a live ant (no news, no power-up/lunchbox drop, no stats change, no free CheckNoAnts hatch).
+    bool remove_unit_silent(uint32_t ant_id);
+    /// Resets a live ant's type, tile position, HP, and idle locomotion state cleanly for a scenario step reset.
+    bool reset_unit_for_scenario(uint32_t ant_id, AntType type, TileCoord pos);
+    /// Sets a live ant's hit points clamped to [1, max_hp] for scenario setups and dud-recovery safety nets.
+    bool set_unit_hp_for_scenario(uint32_t ant_id, int32_t hp);
+    /// Sets a live ant's carried food points (or clears inventory when <= 0) and refreshes its idle holding clip.
+    bool set_unit_holding_for_scenario(uint32_t ant_id, int32_t carried_points);
+    /// Clears any non-anthill interactive overlay on a dry passable cell and drops a lunchbox worth `points`.
+    bool drop_lunchbox_for_scenario(TileCoord pos, int32_t points);
+    /// Issues a player-style GoTo move order for a scenario actor (e.g. fleeing enemy dummy or entering worker).
+    bool issue_scenario_move(uint32_t ant_id, TileCoord target);
+    /// Clears a non-anthill cell's layer-2 interactive state (power-up, bomb, fire, bridge, lunchbox, reserved) and solid bit (preserving row 0).
+    void clear_cell_interactive_silent(TileCoord pos);
+    /// Marks the cached WorldState dirty after direct grid_mut() scenario edits.
+    void mark_world_state_dirty();
+
 private:
     friend struct SimulationEngineTestAccess;   // (defined by tests/test_sim/test_engine_event_heal.cpp only: it reaches the heap of the next timed events of an engine)
     uint32_t group_order(const std::vector<uint32_t>& ant_ids, TileCoord target, bool special, uint32_t* needed);

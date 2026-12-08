@@ -180,11 +180,17 @@ std::string ConfigStore::get_string(const std::string& key, const std::string& d
     return out;
 }
 
-void ConfigStore::set_string(const std::string& key, const std::string& value) {
+void ConfigStore::set_string(const std::string& key, const std::string& value, bool save_now) {
     std::string clean;
     for (char c : value) if (printable(c)) clean.push_back(c);
     values_[key] = clean;
-    save();
+    if (save_now) save();
+}
+
+bool ConfigStore::erase(const std::string& key, bool save_now) {
+    const bool removed = values_.erase(key) > 0u;
+    if (removed && save_now) save();
+    return removed;
 }
 
 }  // namespace ants::app

@@ -256,6 +256,9 @@ void Application::handle_menu_event(const SDL_Event& event) {
                 menu_start_single(req);
                 break;
             }
+            case ui_3d::StartMenuAction::StartTutorial:
+                start_tutorial();
+                break;
             case ui_3d::StartMenuAction::OpenOnlineLobbies:
                 enter_online_lobbies();
                 break;

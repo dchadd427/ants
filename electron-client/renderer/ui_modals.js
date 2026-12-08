@@ -76,8 +76,11 @@
     { w: 1024, h: 768, tag: '' },
     { w: 1280, h: 720, tag: 'HD' },
     { w: 1600, h: 900, tag: 'HD+' },
+    { w: 1680, h: 1050, tag: 'WSXGA+' },
     { w: 1920, h: 1080, tag: 'Full HD' },
+    { w: 1920, h: 1200, tag: 'WUXGA' },
     { w: 2560, h: 1440, tag: 'QHD' },
+    { w: 2560, h: 1600, tag: 'WQXGA' },
     { w: 3840, h: 2160, tag: '4K UHD' },
   ];
 
@@ -163,6 +166,8 @@
     let settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS };
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
     let savedThemeBeforeOpen = null;
+    let resetConfirmOpen = false;
+    let resetConfirmBusy = false;
     let hostPromptSlot = null;
     let guestWelcomeOpen = false;
     let guestWelcomeShownThisSession = false;
@@ -170,6 +175,18 @@
     let guestWelcomeDiscordBusy = false;
     let closePromptOpen = false;
     let closePromptBusy = false;
+
+    const hotkeysCtrl =
+      root.AntsHotkeysUI && typeof root.AntsHotkeysUI.createHotkeysController === 'function'
+        ? root.AntsHotkeysUI.createHotkeysController({
+            document: root.document || document,
+            $,
+            getHotkeys: () => gameSettingsDraft.hotkeys,
+            setHotkeys: (nextMap) => {
+              gameSettingsDraft.hotkeys = { ...nextMap };
+            },
+          })
+        : null;
 
     function getStorageSafe() {
       if (ctx && typeof ctx.getStorage === 'function') {
@@ -230,8 +247,11 @@
     }
 
     function setSettingsTab(tab) {
-      const valid = ['appearance', 'audio', 'video', 'interface', 'gameplay', 'account', 'credits'];
+      const valid = ['appearance', 'audio', 'video', 'interface', 'controls', 'gameplay', 'account', 'credits'];
       settingsTab = valid.includes(tab) ? tab : 'appearance';
+      if (hotkeysCtrl && settingsTab !== 'controls') {
+        hotkeysCtrl.cancelCapture();
+      }
       $('settingsNav').querySelectorAll('.s-nav-item').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.stab === settingsTab);
       });
@@ -239,9 +259,13 @@
       $('stabAudio').classList.toggle('hidden', settingsTab !== 'audio');
       $('stabVideo').classList.toggle('hidden', settingsTab !== 'video');
       if ($('stabInterface')) $('stabInterface').classList.toggle('hidden', settingsTab !== 'interface');
+      if ($('stabControls')) $('stabControls').classList.toggle('hidden', settingsTab !== 'controls');
       $('stabGameplay').classList.toggle('hidden', settingsTab !== 'gameplay');
       $('stabAccount').classList.toggle('hidden', settingsTab !== 'account');
       $('stabCredits').classList.toggle('hidden', settingsTab !== 'credits');
+      if (settingsTab === 'controls' && hotkeysCtrl) {
+        hotkeysCtrl.render();
+      }
     }
 
     function renderThemeGrid() {
@@ -405,6 +429,11 @@
       $('valSoundVol').textContent = `${g.soundVolume}%`;
       $('sliderMusicVol').value = String(g.musicVolume);
       $('valMusicVol').textContent = `${g.musicVolume}%`;
+      if ($('sliderWeatherVol')) {
+        const weatherVol = g.weatherVolume !== undefined ? g.weatherVolume : 50;
+        $('sliderWeatherVol').value = String(weatherVol);
+        if ($('valWeatherVol')) $('valWeatherVol').textContent = `${weatherVol}%`;
+      }
       if ($('sliderCantGoVol')) {
         const cantGo = g.cantGoVolume !== undefined ? g.cantGoVolume : 50;
         $('sliderCantGoVol').value = String(cantGo);
@@ -450,7 +479,7 @@
       if ($('lblResolution')) {
         $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
       }
-      $('setAspectRatio').value = g.aspect || '16:9';
+      $('setAspectRatio').value = g.aspect || 'auto';
 
       const gfxQuality = String(
         g.graphicsQuality || s.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality || 'high'
@@ -480,7 +509,19 @@
       syncChatFilterVisual(
         g.chatFilter !== undefined ? g.chatFilter : ctx.platform.DEFAULT_GAME_SETTINGS.chatFilter
       );
+      const showTutorialBtn = $('toggleShowTutorialBanner');
+      if (showTutorialBtn) {
+        const hideBanner = Boolean(
+          g.hideTutorialBanner !== undefined ? g.hideTutorialBanner : s.hideTutorialBanner
+        );
+        setSwitchVisual(showTutorialBtn, !hideBanner);
+      }
       setSwitchVisual($('toggleInGameChat'), g.chat !== false);
+
+      // Controls / Hotkeys
+      if (hotkeysCtrl) {
+        hotkeysCtrl.render();
+      }
 
       // Profile & Updates
       const customPlayerName = cleanCustomGuestName(s.playerName);
@@ -515,8 +556,19 @@
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
       settingsDraft.showFps = Boolean(gameSettingsDraft.showFps);
       settingsDraft.showPing = Boolean(gameSettingsDraft.showPing);
+      const hideBanner = Boolean(
+        gameSettingsDraft.hideTutorialBanner !== undefined
+          ? gameSettingsDraft.hideTutorialBanner
+          : settingsDraft.hideTutorialBanner
+      );
+      settingsDraft.hideTutorialBanner = hideBanner;
+      gameSettingsDraft.hideTutorialBanner = hideBanner;
       settingsDraft.closeAction = normalizeCloseAction(settingsDraft.closeAction);
 
+      if (hotkeysCtrl) {
+        hotkeysCtrl.cancelCapture();
+        hotkeysCtrl.setStatus('', 'muted');
+      }
       setSettingsTab(initialTab || 'appearance');
       populateSettingsForm();
       $('settingsOverlay').classList.remove('hidden');
@@ -524,7 +576,93 @@
       if (settingsTrigger) settingsTrigger.classList.add('active');
     }
 
+    function openResetConfirm() {
+      const overlay = $('resetConfirmOverlay');
+      if (!overlay) return false;
+      if (hotkeysCtrl) hotkeysCtrl.cancelCapture();
+      resetConfirmOpen = true;
+      resetConfirmBusy = false;
+      for (const id of ['btnConfirmResetAll', 'btnCancelResetAll', 'btnCloseResetConfirm']) {
+        const btn = $(id);
+        if (btn) btn.disabled = false;
+      }
+      overlay.classList.remove('hidden');
+      const cancelBtn = $('btnCancelResetAll');
+      if (cancelBtn && typeof cancelBtn.focus === 'function') cancelBtn.focus();
+      return true;
+    }
+
+    function closeResetConfirm() {
+      resetConfirmOpen = false;
+      resetConfirmBusy = false;
+      const overlay = $('resetConfirmOverlay');
+      if (overlay) overlay.classList.add('hidden');
+    }
+
+    async function performMasterResetAll() {
+      if (resetConfirmBusy) return;
+      resetConfirmBusy = true;
+      for (const id of ['btnConfirmResetAll', 'btnCancelResetAll', 'btnCloseResetConfirm']) {
+        const btn = $(id);
+        if (btn) btn.disabled = true;
+      }
+      if (hotkeysCtrl) hotkeysCtrl.cancelCapture();
+
+      const keptName = cleanCustomGuestName(settingsDraft.playerName);
+      let resetClient = {
+        ...ctx.platform.DEFAULT_SETTINGS,
+        theme: normalizeThemeId(ctx.platform.DEFAULT_SETTINGS.theme),
+        playerName: keptName,
+        usernameConfigured: Boolean(keptName || settingsDraft.usernameConfigured),
+      };
+      let resetGame = {
+        ...ctx.platform.DEFAULT_GAME_SETTINGS,
+        hotkeys: ctx.platform.DEFAULT_GAME_SETTINGS.hotkeys
+          ? { ...ctx.platform.DEFAULT_GAME_SETTINGS.hotkeys }
+          : undefined,
+      };
+
+      try {
+        if (ctx.platform && typeof ctx.platform.resetAllSettings === 'function') {
+          const res = await ctx.platform.resetAllSettings();
+          if (res && res.settings) resetClient = { ...resetClient, ...res.settings };
+          if (res && res.gameSettings) resetGame = { ...resetGame, ...res.gameSettings };
+        } else {
+          if (ctx.platform && typeof ctx.platform.saveGameSettings === 'function') {
+            await ctx.platform.saveGameSettings(resetGame);
+          }
+          if (ctx.platform && typeof ctx.platform.saveSettings === 'function') {
+            const saved = await ctx.platform.saveSettings(resetClient);
+            if (saved) resetClient = { ...resetClient, ...saved };
+          }
+        }
+      } finally {
+        resetConfirmBusy = false;
+        closeResetConfirm();
+      }
+
+      settingsDraft = { ...resetClient, theme: normalizeThemeId(resetClient.theme) };
+      gameSettingsDraft = {
+        ...resetGame,
+        hotkeys: resetGame.hotkeys ? { ...resetGame.hotkeys } : undefined,
+      };
+      savedThemeBeforeOpen = settingsDraft.theme;
+      previewTheme(settingsDraft.theme);
+      if (hotkeysCtrl) hotkeysCtrl.setStatus('All hotkeys reset to defaults.', 'ok');
+      populateSettingsForm();
+      if (ctx && typeof ctx.onAllSettingsReset === 'function') {
+        ctx.onAllSettingsReset({ settings: settingsDraft, gameSettings: gameSettingsDraft });
+      } else if (ctx && typeof ctx.onSettingsSaved === 'function') {
+        ctx.onSettingsSaved(settingsDraft);
+      }
+      if (ctx && typeof ctx.showToast === 'function') {
+        ctx.showToast('All settings reset to factory defaults.');
+      }
+    }
+
     function closeSettingsModal(opts) {
+      if (hotkeysCtrl) hotkeysCtrl.cancelCapture();
+      closeResetConfirm();
       const keepTheme = Boolean(opts && opts.keepTheme);
       if (!keepTheme && savedThemeBeforeOpen) {
         previewTheme(savedThemeBeforeOpen);
@@ -555,11 +693,15 @@
         mute: Boolean(gameSettingsDraft.mute),
         soundVolume: Number($('sliderSoundVol').value),
         musicVolume: Number($('sliderMusicVol').value),
+        weatherVolume: $('sliderWeatherVol')
+          ? Number($('sliderWeatherVol').value)
+          : (gameSettingsDraft.weatherVolume !== undefined ? gameSettingsDraft.weatherVolume : 50),
         cantGoVolume: $('sliderCantGoVol') ? Number($('sliderCantGoVol').value) : 50,
         displayMode: dispMode,
-        resolution: chosenRes,
+        monitor: Number($('setMonitor').value) || 0,
+        resolution: dispMode === 'borderless' ? '' : chosenRes,
         fullscreen: isFullscreen,
-        aspect: $('setAspectRatio').value,
+        aspect: $('setAspectRatio').value || 'auto',
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
         shadows: gameSettingsDraft.shadows !== false,
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
@@ -571,7 +713,9 @@
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
+        hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         chat: Boolean(gameSettingsDraft.chat),
+        hotkeys: gameSettingsDraft.hotkeys ? { ...gameSettingsDraft.hotkeys } : undefined,
         name: activeGameName,
       };
 
@@ -586,6 +730,7 @@
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
         showPing: Boolean(gameSettingsDraft.showPing),
+        hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         closeAction: normalizeCloseAction(settingsDraft.closeAction),
         playerName: customPlayerName,
         usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
@@ -684,6 +829,8 @@
       const online = ctx.isHubOnline();
       $('btnHostPublic').disabled = !online;
       $('btnHostPrivate').disabled = !online;
+      const tutBtn = $('btnHostTutorial');
+      if (tutBtn) tutBtn.disabled = false;
       const titleInput = $('hostRoomTitleInput');
       if (titleInput) titleInput.value = '';
       $('hostPromptOverlay').classList.remove('hidden');
@@ -769,16 +916,44 @@
         });
       }
       $('btnResetSettings').addEventListener('click', () => {
+        if ($('resetConfirmOverlay')) {
+          openResetConfirm();
+          return;
+        }
         settingsDraft = {
           ...ctx.platform.DEFAULT_SETTINGS,
           theme: normalizeThemeId(ctx.platform.DEFAULT_SETTINGS.theme),
           playerName: cleanCustomGuestName(settingsDraft.playerName),
           usernameConfigured: Boolean(cleanCustomGuestName(settingsDraft.playerName)),
         };
-        gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
+        gameSettingsDraft = {
+          ...ctx.platform.DEFAULT_GAME_SETTINGS,
+          hotkeys: ctx.platform.DEFAULT_GAME_SETTINGS.hotkeys
+            ? { ...ctx.platform.DEFAULT_GAME_SETTINGS.hotkeys }
+            : undefined,
+        };
         previewTheme(settingsDraft.theme);
         populateSettingsForm();
       });
+      if ($('btnConfirmResetAll')) {
+        $('btnConfirmResetAll').addEventListener('click', () => {
+          performMasterResetAll();
+        });
+      }
+      if ($('btnCancelResetAll')) {
+        $('btnCancelResetAll').addEventListener('click', closeResetConfirm);
+      }
+      if ($('btnCloseResetConfirm')) {
+        $('btnCloseResetConfirm').addEventListener('click', closeResetConfirm);
+      }
+      if ($('resetConfirmOverlay')) {
+        $('resetConfirmOverlay').addEventListener('click', (ev) => {
+          if (ev.target === $('resetConfirmOverlay')) closeResetConfirm();
+        });
+      }
+      if (hotkeysCtrl) {
+        hotkeysCtrl.wireEvents();
+      }
       $('settingsOverlay').addEventListener('click', (ev) => {
         if (ev.target === $('settingsOverlay')) closeSettingsModal();
       });
@@ -803,6 +978,12 @@
         gameSettingsDraft.musicVolume = Number(ev.target.value);
         $('valMusicVol').textContent = `${gameSettingsDraft.musicVolume}%`;
       });
+      if ($('sliderWeatherVol')) {
+        $('sliderWeatherVol').addEventListener('input', (ev) => {
+          gameSettingsDraft.weatherVolume = Number(ev.target.value);
+          if ($('valWeatherVol')) $('valWeatherVol').textContent = `${gameSettingsDraft.weatherVolume}%`;
+        });
+      }
       if ($('sliderCantGoVol')) {
         $('sliderCantGoVol').addEventListener('input', (ev) => {
           gameSettingsDraft.cantGoVolume = Number(ev.target.value);
@@ -811,11 +992,24 @@
       }
 
       // Video controls
+      const resetAspectDraftToAuto = () => {
+        gameSettingsDraft.aspect = 'auto';
+        const aspectEl = $('setAspectRatio');
+        if (aspectEl) aspectEl.value = 'auto';
+      };
+      const aspectSelectEl = $('setAspectRatio');
+      if (aspectSelectEl) {
+        aspectSelectEl.addEventListener('change', (ev) => {
+          const nextAspect = String(ev && ev.target ? ev.target.value : aspectSelectEl.value || '').trim();
+          if (nextAspect) gameSettingsDraft.aspect = nextAspect;
+        });
+      }
       $('setDisplayModeGroup').querySelectorAll('.seg-btn').forEach((btn) => {
         btn.addEventListener('click', () => {
           settingsDraft.displayMode = btn.dataset.value;
           gameSettingsDraft.displayMode = btn.dataset.value;
           gameSettingsDraft.fullscreen = btn.dataset.value !== 'windowed';
+          resetAspectDraftToAuto();
           populateSettingsForm();
         });
       });
@@ -824,6 +1018,8 @@
         monSelectEl.addEventListener('change', (ev) => {
           const nextIdx = Number(ev && ev.target ? ev.target.value : monSelectEl.value) || 0;
           settingsDraft.displayIndex = nextIdx;
+          gameSettingsDraft.monitor = nextIdx;
+          resetAspectDraftToAuto();
           const knownDisplays = getKnownDisplays();
           const chosenDisplay = knownDisplays.find((d) => Number(d.index) === nextIdx) || knownDisplays[0] || null;
           const resSelect = $('setResolution');
@@ -839,6 +1035,7 @@
             settingsDraft.resolution = nextRes;
             gameSettingsDraft.resolution = nextRes;
           }
+          resetAspectDraftToAuto();
         });
       }
       const gfxGroup = $('setGraphicsQualityGroup');
@@ -915,6 +1112,15 @@
           });
         });
       }
+      const toggleTutorialBanner = $('toggleShowTutorialBanner');
+      if (toggleTutorialBanner) {
+        toggleTutorialBanner.addEventListener('click', () => {
+          const nextHidden = !Boolean(settingsDraft.hideTutorialBanner);
+          settingsDraft.hideTutorialBanner = nextHidden;
+          gameSettingsDraft.hideTutorialBanner = nextHidden;
+          setSwitchVisual(toggleTutorialBanner, !nextHidden);
+        });
+      }
       $('toggleInGameChat').addEventListener('click', () => {
         gameSettingsDraft.chat = !gameSettingsDraft.chat;
         setSwitchVisual($('toggleInGameChat'), gameSettingsDraft.chat);
@@ -947,7 +1153,15 @@
       if (gwSetNameBtn) {
         gwSetNameBtn.addEventListener('click', () => {
           closeGuestWelcome({ markSeen: true, restoreFocus: false });
-          if (ctx && typeof ctx.openNameSheet === 'function') ctx.openNameSheet();
+          if (ctx && typeof ctx.openNameSheet === 'function') ctx.openNameSheet({ firstTime: true });
+        });
+      }
+
+      const gwTutorialBtn = $('btnGuestWelcomeTutorial');
+      if (gwTutorialBtn) {
+        gwTutorialBtn.addEventListener('click', () => {
+          closeGuestWelcome({ markSeen: true, restoreFocus: false });
+          if (ctx && typeof ctx.launchTutorial === 'function') ctx.launchTutorial();
         });
       }
 
@@ -986,6 +1200,13 @@
         closeHostPrompt();
         ctx.openUnifiedLobby({ visibility: 'invite', slotNumber: slot, title });
       });
+      const hostTutorialBtn = $('btnHostTutorial');
+      if (hostTutorialBtn) {
+        hostTutorialBtn.addEventListener('click', () => {
+          closeHostPrompt();
+          if (ctx && typeof ctx.launchTutorial === 'function') ctx.launchTutorial();
+        });
+      }
 
       // Close window prompt modal (Preview 13)
       const btnCloseTray = $('btnClosePromptTray');
@@ -1022,7 +1243,16 @@
       }
 
       window.addEventListener('keydown', (ev) => {
+        if (settingsOpen && hotkeysCtrl && hotkeysCtrl.isCapturing()) {
+          if (hotkeysCtrl.handleKeyDown(ev)) return;
+        }
         if (ev.key === 'Escape') {
+          if (resetConfirmOpen) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+            closeResetConfirm();
+            return;
+          }
           if (closePromptOpen) {
             if (typeof ev.preventDefault === 'function') ev.preventDefault();
             if (typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
@@ -1065,7 +1295,7 @@
           return;
         }
         if (ev.key === 'Tab' && guestWelcomeOpen) {
-          const focusables = ['btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeContinue']
+          const focusables = ['btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeTutorial', 'btnGuestWelcomeContinue']
             .map((id) => $(id))
             .filter((node) => node && !node.disabled);
           if (!focusables.length) return;
@@ -1103,6 +1333,11 @@
       closeClosePrompt,
       submitClosePrompt,
       isClosePromptOpen: () => closePromptOpen,
+      openResetConfirm,
+      closeResetConfirm,
+      performMasterResetAll,
+      isResetConfirmOpen: () => resetConfirmOpen,
+      getHotkeysController: () => hotkeysCtrl,
     };
   }
 

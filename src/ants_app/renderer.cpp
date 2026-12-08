@@ -175,6 +175,7 @@ bool Renderer::init(SDL_Window* window,
                     const ants::assets::AssetArchive& archive,
                     BackendKind backend_kind) {
     shutdown();
+    sdl_window_ = window;
     archive_ = &archive;
 
     if (backend_kind == BackendKind::Gl2d) {
@@ -308,6 +309,7 @@ void Renderer::shutdown() {
     }
     particle_atlas_tex_ = TextureHandle{};
     particle_atlas_blend_ = BlendMode::Blend;
+    sdl_window_ = nullptr;
     drop_cursors_3d();
     drop_art_textures();
     for (PassTexture& t : pass_levels_) destroy_texture(t);
@@ -691,6 +693,7 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.shadows_enabled = shadows_enabled_3d_;
         vp.storm_seed = storm_seed_3d_;
         vp.flyover = flyover_camera_;
+        vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
 
         renderer_3d_->render_world(world, grid, archive_, scene_cache_, scene_list_, vp);
 

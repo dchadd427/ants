@@ -277,3 +277,28 @@ test('weather_volume and monitor round-trip, clamp cleanly, and fall back on inv
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('aspect defaults to auto, round-trips auto and explicit ratios, and falls back to auto on invalid values', () => {
+  assert.equal(DEFAULT_GAME_SETTINGS.aspect, 'auto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-aspect-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    let saved = saveGameSettingsIni(iniPath, { aspect: 'auto' });
+    assert.equal(saved.aspect, 'auto');
+    assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).get('aspect'), 'auto');
+    assert.equal(loadGameSettingsIni(iniPath).aspect, 'auto');
+
+    saved = saveGameSettingsIni(iniPath, { aspect: '16:10' });
+    assert.equal(saved.aspect, '16:10');
+    assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).get('aspect'), '16:10');
+    assert.equal(loadGameSettingsIni(iniPath).aspect, '16:10');
+
+    // Case-insensitive AUTO and invalid value fallback
+    fs.writeFileSync(iniPath, 'aspect=AUTO\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).aspect, 'auto');
+    fs.writeFileSync(iniPath, 'aspect=nonsense\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).aspect, 'auto');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -489,10 +489,14 @@ void main() {
     vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
     vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
 
+    bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
+    bool isWinterShearling = isWinterFurJacket && (matPbr.y > 0.93);
+    bool isRainPoncho = ((v_flags & 8u) != 0u) && (matKind != 0);
+
     float coatW = matKind == 1 ? 0.46 * (1.0 - smoothstep(0.16, 0.46, rough))
                 : (matKind == 2 ? 0.31 : (matKind == 3 ? 0.14 : (matKind == 6 ? 0.68 : 0.0)));
     float coatR = matKind == 2 ? 0.21 : (matKind == 3 ? 0.36 : (matKind == 6 ? 0.085 : 0.13));
-    if (u_stormParams.x > 0.001) {
+    if (u_stormParams.x > 0.001 && !isRainPoncho) {
         float wetUp = smoothstep(-0.10, 0.65, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
         rough = mix(rough, max(0.14, rough * 0.72), wetUp * 0.75);
         coatW = max(coatW, wetUp * 0.36);
@@ -519,13 +523,20 @@ void main() {
         coatW = max(coatW, 0.24 * metalPol);
         coatR = min(coatR, 0.18);
     }
-    if ((v_flags & 8u) != 0u) {
-        // Sleek waterproof rain-slicker vinyl sheen in Storm mode
-        coatW = max(coatW, 0.48);
-        coatR = min(coatR, 0.13);
-    } else if ((v_flags & 4u) != 0u) {
-        // Keep quilted puffer fabric and fluffy shearling fur softly matte in Snow mode
-        coatW = min(coatW, 0.08);
+    if (isRainPoncho) {
+        // Classic fisherman's matte-satin waterproof rain poncho (gentle damp sheen only, zero vinyl glare)
+        float rainWetUp = smoothstep(0.05, 0.75, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
+        rough = clamp(mix(0.62, 0.74, mrSample.g) - 0.04 * rainWetUp, 0.58, 0.76);
+        met = 0.0;
+        coatW = 0.04 + 0.06 * rainWetUp;
+        coatR = 0.46;
+    } else if (isWinterFurJacket) {
+        // Cozy ultra-matte warm fur jacket & plush shearling collar/trim (zero plastic/wet sheen)
+        rough = isWinterShearling
+            ? clamp(mix(0.94, 0.98, mrSample.g), 0.94, 0.98)
+            : clamp(mix(0.88, 0.95, mrSample.g), 0.88, 0.96);
+        met = 0.0;
+        coatW = 0.0;
     }
     float keyCoat = matKind == 2 ? 0.36 * (1.0 - smoothstep(0.55, 0.88, rough)) : coatW;
     vec3 coatTint = matKind == 2
@@ -536,7 +547,10 @@ void main() {
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
     float keyShadowMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.92), 1.0, shadowVis);
-    vec3 F0 = mix(vec3(0.045), albedo, met);
+    vec3 baseF0 = isWinterShearling ? vec3(0.010)
+                : (isWinterFurJacket ? vec3(0.014)
+                : (isRainPoncho ? vec3(0.024) : vec3(0.045)));
+    vec3 F0 = mix(baseF0, albedo, met);
     vec3 specAcc = vec3(0.0);
     vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
 #ifdef ANTS_WEBGL
@@ -557,7 +571,7 @@ void main() {
         float glintMask = smoothstep(0.82, 0.96, vnoise3(v_worldPos * 105.0));
         Lo += u_keyColor * pow(max(dot(N, Hk), 0.0), 112.0) * glintMask * 0.28;
     }
-
+)GLSL" R"GLSL(
     vec3 bakedAo = vec3(vMax);
     vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
     vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
@@ -581,7 +595,8 @@ void main() {
     float envAtten = (1.0 - rough) * (1.0 - rough);
     vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
     float metalEnvBoost = mix(1.0, 1.38, metalPol);
-    vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * specOccl * geoAo * u_lightMix.y;
+    float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
+    vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
     vec3 envCoat = vec3(0.0);
     if (coatW > 0.005) {
         envCoat = studioEnv(R, coatR) * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
@@ -603,7 +618,10 @@ void main() {
         float wrapSoft = clamp((rawKeyN + 0.36) / 1.36, 0.0, 1.0);
         float velvet = pow(1.0 - NoV, 3.4) * rough * 0.15;
         vec3 warmSss = albedo * vec3(1.28, 1.06, 0.80) + vec3(0.014, 0.007, 0.003);
-        sssBounce = (warmSss * (wrapSoft * (1.0 - keyDot * 0.86)) * 0.24 * u_keyColor * 0.28 + (albedo * 0.72 + vec3(0.16)) * velvet) * aoEff * geoAo * min(u_lightMix.x, 1.2);
+        vec3 velvetTerm = isWinterFurJacket
+            ? (albedo * (isWinterShearling ? 0.34 : 0.28) * 0.48 * velvet)
+            : ((albedo * 0.72 + vec3(0.16)) * velvet);
+        sssBounce = (warmSss * (wrapSoft * (1.0 - keyDot * 0.86)) * 0.24 * u_keyColor * 0.28 + velvetTerm) * aoEff * geoAo * min(u_lightMix.x, 1.2);
     } else if (matKind == 6) {
         float wrapWet = clamp((rawKeyN + 0.44) / 1.44, 0.0, 1.0);
         float rimTrans = pow(1.0 - NoV, 2.2) * 0.38;
@@ -613,9 +631,14 @@ void main() {
 
     float fresnelRim = pow(1.0 - NoV, 2.6) * smoothstep(-0.22, 0.65, N.y);
     float rimMask = mix(0.18, 1.0, smoothstep(-0.20, 0.85, dot(N, u_rimDir)));
-    float rimAlbMix = (v_teamSlot != 0u) ? 0.32 : ((matKind == 2 || matKind == 3 || matKind == 6) ? 0.48 : mix(0.22, 0.62, metalPol));
+    float rimAlbMix = isWinterFurJacket ? 0.80
+                    : (isRainPoncho ? 0.65
+                    : ((v_teamSlot != 0u) ? 0.32 : ((matKind == 2 || matKind == 3 || matKind == 6) ? 0.48 : mix(0.22, 0.62, metalPol))));
     vec3 rimTint = mix(u_envRimTint, albedo * 1.35 + u_envRimTint * 0.34, rimAlbMix);
-    float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol)))));
+    float rimStr = isWinterShearling ? 0.03
+                 : (isWinterFurJacket ? 0.04
+                 : (isRainPoncho ? 0.08
+                 : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
     vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
     vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));

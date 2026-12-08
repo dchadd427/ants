@@ -85,9 +85,10 @@ COPY third_party/cgltf/ ./third_party/cgltf/
 
 # The stubs of what only the link reads (CMake checks the format of VERSION, and the stub is a number that no release has, so that the guard below can tell it from the real one; emcc wants {{{ SCRIPT }}} in the template)
 RUN echo 999.999.999 > VERSION && \
-    mkdir -p web assets/maps assets/audio assets/fonts assets/metadata assets/ui_3d/cursors assets/models_3d && \
+    mkdir -p web assets/maps assets/tutorial assets/audio assets/fonts assets/metadata assets/ui_3d/cursors assets/models_3d && \
     echo '{{{ SCRIPT }}}' > web/shell.html && \
     echo stub > assets/maps/stub.txt && \
+    echo stub > assets/tutorial/TUTORIAL.LVL && \
     echo stub > assets/audio/stub.txt && \
     echo stub > assets/fonts/stub.txt && \
     echo stub > assets/metadata/anim_meta.bin && \
@@ -111,6 +112,7 @@ RUN rm -rf VERSION web assets
 COPY VERSION ./VERSION
 COPY web/shell.html ./web/shell.html
 COPY assets/maps/ ./assets/maps/
+COPY assets/tutorial/ ./assets/tutorial/
 COPY assets/audio/ ./assets/audio/
 COPY assets/fonts/ ./assets/fonts/
 COPY assets/metadata/ ./assets/metadata/
@@ -274,8 +276,8 @@ COPY web/app/ /usr/share/nginx/html/app/
 # The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
 COPY electron-client/renderer/index.html /usr/share/nginx/html/lobby.html
 COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css /usr/share/nginx/html/
-COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/ui_modals.js /usr/share/nginx/html/
-COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js /usr/share/nginx/html/src/
+COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js /usr/share/nginx/html/
+COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
 COPY assets/ui_3d/map_previews_3d/ /usr/share/nginx/html/assets/ui_3d/map_previews_3d/

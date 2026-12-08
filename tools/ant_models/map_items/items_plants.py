@@ -821,12 +821,14 @@ def _build_daisy_base(
     sc: SceneBuilder,
     *,
     petal_count: int = 12,
-    tilt_deg: float = 30.0,
+    tilt_deg: float = 15.0,
+    stem_h: float = 0.54,
     with_leaves: bool = True,
 ) -> Tuple[float, float, float]:
     """Build shared 1998 Oxeye daisy stem, compact ovate leaves, calyx cup, and ring of long slender strap petals."""
+    s_scale = stem_h / 0.54
     stem = curved_tube(
-        [(0.0, 0.00, -0.02), (0.008, 0.18, -0.016), (-0.006, 0.36, -0.006), (0.0, 0.54, +0.01)],
+        [(0.0, 0.00, -0.02), (0.008, 0.18 * s_scale, -0.016), (-0.006, 0.36 * s_scale, -0.006), (0.0, stem_h, +0.01)],
         [0.015, 0.013, 0.012, 0.013],
         samples_per_seg=5,
         radial_segs=10,
@@ -841,7 +843,7 @@ def _build_daisy_base(
         sc.add("flower", _build_daisy_stem_leaf("daisy_leaf_l", length=0.195, width=0.132, side=-1.0, curve=0.014, pitch=0.16, yaw_mag=1.40, face_tilt=0.76).translate(0.0, 0.135, -0.014))
         sc.add("flower", _build_daisy_stem_leaf("daisy_leaf_r", length=0.235, width=0.158, side=+1.0, curve=0.018, pitch=0.10, yaw_mag=1.34, face_tilt=0.74).translate(0.0, 0.175, -0.010))
 
-    head_ctr = (0.0, 0.56, +0.015)
+    head_ctr = (0.0, stem_h + 0.02, +0.015)
     head_parts: List[MeshPart] = []
 
     calyx = superellipsoid(0.068, 0.038, 0.068, e1=0.80, e2=0.95, u_segs=20, v_segs=10, name="daisy_calyx", material="item_stem_green").translate(0.0, -0.020, 0.0)
@@ -850,10 +852,10 @@ def _build_daisy_base(
     # 12 long slender separated strap petals with broad rounded blunt tips & crisp airy gaps (`flower1a_f0`, `flower1b_f0`)!
     for k in range(petal_count):
         ang = 2.0 * math.pi * k / petal_count + 0.04 * math.sin(k * 1.9)
-        droop = 0.09 + 0.05 * math.sin(k * 2.5)
+        droop = 0.04 + 0.025 * math.sin(k * 2.5)
         plen = 0.275 + 0.016 * math.cos(k * 2.7)
         pet = (
-            _sculpt_daisy_petal(f"daisy_petal_{k}", length=plen, half_width=0.031, thickness=0.007, arch=0.011, droop_tip=0.022)
+            _sculpt_daisy_petal(f"daisy_petal_{k}", length=plen, half_width=0.031, thickness=0.007, arch=0.011, droop_tip=0.014)
             .rotate_xyz(rx=droop, ry=ang)
             .translate(0.054 * math.sin(ang), 0.003 * (k % 2), 0.054 * math.cos(ang))
         )
@@ -868,14 +870,14 @@ def build_flower1a() -> SceneBuilder:
     """Authentic 1998 Oxeye Daisy with 12 slender strap petals, compact golden pollen disc & ovate stem leaves (`410:flower1a`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_flower1a")
-    hx, hy, hz = _build_daisy_base(sc, petal_count=12, tilt_deg=30.0)
+    hx, hy, hz = _build_daisy_base(sc, petal_count=12, tilt_deg=7.0, stem_h=0.45)
 
     # Compact domed golden-yellow pollen disc with warm amber inner ring (`flower1a_f0`!).
     pollen = tint_part(
         superellipsoid(0.076, 0.038, 0.076, e1=0.78, e2=0.98, u_segs=26, v_segs=14, name="daisy_pollen", material="item_pollen_gold")
         .deform(lambda p: p + 0.0035 * np.sin(p * 78.0) * np.cos(np.roll(p, 1, axis=1) * 72.0))
         .translate(0.0, 0.014, 0.0)
-        .rotate_xyz(rx=30.0, degrees=True)
+        .rotate_xyz(rx=7.0, degrees=True)
         .translate(hx, hy, hz),
         lambda pos, _n: np.clip(
             np.column_stack([
@@ -900,8 +902,8 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     # World angles (+th, +th/2, 0, -th/2, -th) -> local (+th, -th/2, -th/2, -th/2, -th/2) + top (+th) guarantee:
     #   (1) root, leaf node, and flower neck stay 100% PINNED IN PLACE at X=0,
     #   (2) max joint bend is only th/2 (~22 deg) so the stem forms a silky-smooth rubbery `(` curve with zero elbow kinks!
-    lo_seg_h = 0.050  # 5 * 0.050 = 0.250 lower stem below leaves (`593`/`596`/`599`)
-    up_seg_h = 0.088  # 5 * 0.088 = 0.440 upper stem above leaves (`591`/`595`/`598`)
+    lo_seg_h = 0.080  # 5 * 0.080 = 0.400 lower stem below leaves (`593`/`596`/`599`)
+    up_seg_h = 0.160  # 5 * 0.160 = 0.800 upper stem above leaves -> upper canopy tier cleanly between flower2a & flower2b!
 
     def _stem_link(mesh_name: str, seg_h: float, r0: float, r1: float) -> MeshPart:
         return curved_tube(
@@ -942,9 +944,10 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     sc.set_node_transform("dflower_neck", translation=(0.0, up_seg_h, +0.022))
 
     # Pivoted flower bloom + Groucho disguise node (`dflower_head` parented cleanly to `dflower_neck`!)
-    # Tilted cleanly upward (`rx=42 deg`, facing ~48 deg skyward toward Game View) matching 1998 `flower1`/`dflower1`!
+    # Tilted to overhead canopy angle (`rx=5 deg`, clearly facing Game View while never dipping into lower petals!)
+    # Scale head 1.24x relative to canopy stem so Groucho's iconic sunglasses/mustache stay full 1998 size!
     sc.set_node_parent("dflower_head", "dflower_neck")
-    sc.set_node_transform("dflower_head", translation=(0.0, 0.095, +0.018), rotation=quat_from_euler_xyz(rx=42.0, degrees=True))
+    sc.set_node_transform("dflower_head", translation=(0.0, 0.095, +0.018), rotation=quat_from_euler_xyz(rx=5.0, degrees=True), scale=(1.24, 1.24, 1.24))
 
     head_parts: List[MeshPart] = []
     calyx = superellipsoid(0.068, 0.036, 0.068, e1=0.80, e2=0.95, u_segs=20, v_segs=10, name="dflower_calyx", material="item_stem_green").translate(0.0, -0.020, 0.0)
@@ -954,7 +957,7 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
     petal_sweeps = (0.018, -0.024, +0.022, -0.020, +0.026, -0.022, +0.020, -0.018)
     for k in range(8):
         ang = 2.0 * math.pi * k / 8.0
-        droop = 0.10 + 0.04 * math.sin(k * 2.1)
+        droop = 0.025 + 0.015 * math.sin(k * 2.1)
         plen = 0.282 + 0.012 * math.cos(k * 2.0)
         pet = (
             _sculpt_daisy_petal(
@@ -962,8 +965,8 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
                 length=plen,
                 half_width=0.039,
                 thickness=0.0085,
-                arch=0.036,
-                droop_tip=0.068,
+                arch=0.016,
+                droop_tip=0.018,
                 side_curve=petal_sweeps[k],
             )
             .rotate_xyz(rx=droop, ry=ang)
@@ -1058,13 +1061,13 @@ def _build_groucho_daisy(name: str, *, animated: bool) -> SceneBuilder:
         # Musical head-bobbing groove pinned cleanly atop the stem neck:
         #   1/7: jaunty UP-LEFT (`+16 deg`), 3/7: level, 4/7: upbeat lift, 5/7: BIG DOWN-RIGHT BOB (`-18 deg` + nod), 6/7: upbeat!
         head_poses = _wrap([
-            (38.0, -7.0, +16.0),  # f0 (1/7, sprite_0590)
-            (40.5, -4.0, +11.0),  # f1 (2/7, sprite_0594)
-            (43.5, +0.0, +2.0),   # f2 (3/7, sprite_0597)
-            (36.0, +4.0, -7.0),   # f3 (4/7, sprite_0600): upbeat lift
-            (56.0, +10.0, -19.0), # f4 (5/7, sprite_0601): BIG DOWN-RIGHT HEAD BOB TO THE BEAT!
-            (37.0, +4.0, -6.0),   # f5 (6/7, sprite_0600): bouncy upbeat pop
-            (42.5, -1.0, +3.0),   # f6 (7/7, sprite_0597)
+            (7.5, -7.0, +16.0),  # f0 (1/7, sprite_0590)
+            (8.5, -4.0, +11.0),  # f1 (2/7, sprite_0594)
+            (10.0, +0.0, +2.0),  # f2 (3/7, sprite_0597)
+            (6.0, +4.0, -7.0),   # f3 (4/7, sprite_0600): upbeat lift
+            (15.0, +10.0, -19.0),# f4 (5/7, sprite_0601): BIG DOWN-RIGHT HEAD BOB TO THE BEAT!
+            (7.0, +4.0, -6.0),   # f5 (6/7, sprite_0600): bouncy upbeat pop
+            (9.5, -1.0, +3.0),   # f6 (7/7, sprite_0597)
         ])
         head_trans = _wrap([
             (0.000, 0.095, +0.018),  # f0 (1/7)

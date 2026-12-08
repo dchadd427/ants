@@ -9,7 +9,13 @@ const { pathToFileURL } = require('url');
 const { spawn } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, powerMonitor, screen, session, shell, Tray } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
-const { loadGameSettingsIni, saveGameSettingsIni, normalizeGraphicsQuality, parseIniText } = require('./src/settings_ini');
+const {
+  loadGameSettingsIni,
+  saveGameSettingsIni,
+  resetGameSettingsIni,
+  normalizeGraphicsQuality,
+  parseIniText,
+} = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
@@ -72,17 +78,18 @@ const DEFAULT_SETTINGS = {
   lobbyViewMode: 'tiles',
   theme: DEFAULT_THEME_ID,
   gameBinaryPath: '',
-  displayMode: 'fullscreen',
-  resolution: '1920x1080',
+  displayMode: 'borderless',
+  resolution: '',
   displayIndex: 0,
   graphicsQuality: 'high',
   shadows: true,
   zoomEnabled: true,
   showFps: false,
-  showPing: true,
+  showPing: false,
   autoMinimizeOnLaunch: true,
   closeAction: 'ask',
   startCardSeconds: 10,
+  hideTutorialBanner: false,
 };
 
 function resolveResourcePath(...segments) {
@@ -253,12 +260,23 @@ function loadSettings() {
   merged.shadows = merged.shadows !== false;
   merged.zoomEnabled = merged.zoomEnabled !== false;
   merged.closeAction = normalizeCloseAction(merged.closeAction);
+  merged.hideTutorialBanner = Boolean(merged.hideTutorialBanner);
   try {
     const iniPath = getGameSettingsIniPath();
     if (fs.existsSync(iniPath)) {
       const rawIni = fs.readFileSync(iniPath, 'utf8');
       const iniMap = parseIniText(rawIni);
-      if (iniMap.has('graphics_quality') || iniMap.has('shadows') || iniMap.has('zoom_enabled')) {
+      if (
+        iniMap.has('graphics_quality') ||
+        iniMap.has('shadows') ||
+        iniMap.has('zoom_enabled') ||
+        iniMap.has('hide_tutorial_banner') ||
+        iniMap.has('display_mode') ||
+        iniMap.has('monitor') ||
+        iniMap.has('resolution') ||
+        iniMap.has('show_fps') ||
+        iniMap.has('show_ping')
+      ) {
         const ini = loadGameSettingsIni(iniPath);
         if (iniMap.has('graphics_quality')) {
           merged.graphicsQuality = normalizeGraphicsQuality(ini.graphicsQuality, merged.graphicsQuality);
@@ -268,6 +286,24 @@ function loadSettings() {
         }
         if (iniMap.has('zoom_enabled')) {
           merged.zoomEnabled = ini.zoomEnabled !== false;
+        }
+        if (iniMap.has('hide_tutorial_banner')) {
+          merged.hideTutorialBanner = Boolean(ini.hideTutorialBanner);
+        }
+        if (iniMap.has('display_mode')) {
+          merged.displayMode = ini.displayMode;
+        }
+        if (iniMap.has('monitor')) {
+          merged.displayIndex = ini.monitor;
+        }
+        if (iniMap.has('resolution')) {
+          merged.resolution = ini.resolution;
+        }
+        if (iniMap.has('show_fps')) {
+          merged.showFps = Boolean(ini.showFps);
+        }
+        if (iniMap.has('show_ping')) {
+          merged.showPing = Boolean(ini.showPing);
         }
       }
     }
@@ -294,11 +330,15 @@ function saveSettings(patch) {
   const next = { ...current, ...safePatch };
 
   const toPersist = sanitizeSettingsPatch(next);
+  if (!IS_PACKAGED && typeof current.gameBinaryPath === 'string' && current.gameBinaryPath) {
+    toPersist.gameBinaryPath = current.gameBinaryPath;
+  }
   toPersist.theme = normalizeThemeId(toPersist.theme);
   toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   toPersist.shadows = toPersist.shadows !== false;
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
+  toPersist.hideTutorialBanner = Boolean(toPersist.hideTutorialBanner);
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -308,7 +348,14 @@ function saveSettings(patch) {
   try {
     const iniPatch = {};
     if (typeof safePatch.displayMode === 'string') {
+      iniPatch.displayMode = safePatch.displayMode;
       iniPatch.fullscreen = safePatch.displayMode !== 'windowed';
+    }
+    if (typeof safePatch.resolution === 'string') {
+      iniPatch.resolution = safePatch.resolution;
+    }
+    if (Number.isInteger(safePatch.displayIndex) && safePatch.displayIndex >= 0 && safePatch.displayIndex <= 15) {
+      iniPatch.monitor = safePatch.displayIndex;
     }
     if (safePatch.graphicsQuality !== undefined) {
       const q = normalizeGraphicsQuality(safePatch.graphicsQuality, '');
@@ -318,6 +365,7 @@ function saveSettings(patch) {
     if (typeof safePatch.zoomEnabled === 'boolean') iniPatch.zoomEnabled = safePatch.zoomEnabled;
     if (typeof safePatch.showFps === 'boolean') iniPatch.showFps = safePatch.showFps;
     if (typeof safePatch.showPing === 'boolean') iniPatch.showPing = safePatch.showPing;
+    if (typeof safePatch.hideTutorialBanner === 'boolean') iniPatch.hideTutorialBanner = safePatch.hideTutorialBanner;
     if (typeof safePatch.playerName === 'string' && safePatch.playerName.trim()) {
       iniPatch.name = safePatch.playerName.trim();
     }
@@ -329,6 +377,45 @@ function saveSettings(patch) {
   }
 
   return loadSettings();
+}
+
+function resetAllSettings() {
+  const current = loadSettings();
+  const preservedName = typeof current.playerName === 'string' ? current.playerName : 'Player';
+  const preservedConfigured = Boolean(current.usernameConfigured);
+  const preservedBinary = !IS_PACKAGED && typeof current.gameBinaryPath === 'string' ? current.gameBinaryPath : '';
+
+  const resetClient = {
+    ...DEFAULT_SETTINGS,
+    playerName: preservedName,
+    usernameConfigured: preservedConfigured,
+  };
+  const toPersist = sanitizeSettingsPatch(resetClient);
+  toPersist.theme = normalizeThemeId(DEFAULT_SETTINGS.theme);
+  toPersist.graphicsQuality = normalizeGraphicsQuality(DEFAULT_SETTINGS.graphicsQuality, 'high');
+  toPersist.shadows = true;
+  toPersist.zoomEnabled = true;
+  toPersist.closeAction = 'ask';
+  toPersist.hideTutorialBanner = false;
+  if (preservedBinary) {
+    toPersist.gameBinaryPath = preservedBinary;
+  }
+
+  const filePath = getSettingsPath();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(toPersist, null, 2), 'utf8');
+
+  let gameSettings = null;
+  try {
+    gameSettings = resetGameSettingsIni(getGameSettingsIniPath(), { preserveKeys: ['name', 'server'] });
+  } catch (_err) {
+    gameSettings = loadGameSettingsIni(getGameSettingsIniPath());
+  }
+
+  return {
+    settings: loadSettings(),
+    gameSettings,
+  };
 }
 
 function findGameBinary(configuredPath) {
@@ -1006,6 +1093,26 @@ async function launchGame(options) {
   delete opts.replayLive;
   delete opts.namePass;
 
+  const isTutorialLaunch = opts.tutorial === true;
+  if (isTutorialLaunch) {
+    delete opts.joinUrl;
+    delete opts.server;
+    delete opts.room;
+    delete opts.liveId;
+    delete opts.replayFile;
+    delete opts.map;
+    delete opts.roomMap;
+    delete opts.prefetchMap;
+    delete opts.bots;
+    delete opts.fillBots;
+    delete opts.teams;
+    delete opts.roomTeams;
+    delete opts.teamColors;
+    delete opts.mapServer;
+    delete opts.mapCache;
+    delete opts.fromDeepLink;
+  }
+
   const baseUrl = getActiveServerUrl();
   if (IS_PACKAGED) {
     if (
@@ -1117,13 +1224,16 @@ async function launchGame(options) {
     delete opts.room;
   }
 
-  // Always pass map server & persistent cache dir to native ants on all launch modes.
-  opts.mapServer = baseUrl;
-  opts.mapCache = mapsCacheDir;
+  // Always pass map server & persistent cache dir to native ants on non-tutorial launch modes.
+  if (!isTutorialLaunch) {
+    opts.mapServer = baseUrl;
+    opts.mapCache = mapsCacheDir;
+  }
 
   // Pre-fetch community/server maps into maps-cache before spawning native ants.
-  const isReplayLaunch = Boolean(tempReplayPath && opts.replay === tempReplayPath);
+  const isReplayLaunch = !isTutorialLaunch && Boolean(tempReplayPath && opts.replay === tempReplayPath);
   const isOnlineLaunch =
+    !isTutorialLaunch &&
     !isReplayLaunch &&
     ((typeof opts.joinUrl === 'string' && opts.joinUrl.trim().length > 0) ||
       (typeof opts.server === 'string' &&
@@ -1131,7 +1241,9 @@ async function launchGame(options) {
         typeof opts.room === 'string' &&
         opts.room.trim().length > 0));
 
-  if (isReplayLaunch) {
+  if (isTutorialLaunch) {
+    // Offline interactive tutorial uses bundled assets/tutorial/TUTORIAL.LVL and zero server connections.
+  } else if (isReplayLaunch) {
     const replayInfo = extractReplayMapInfo(stagedReplayBuffer || tempReplayPath);
     if (replayInfo && replayInfo.name) {
       await ensureMapAvailable(replayInfo.name, baseUrl, {
@@ -1194,7 +1306,7 @@ async function launchGame(options) {
     }
   }
 
-  if (IS_DEV_SERVER && !isReplayLaunch && !isOnlineLaunch && !opts.server) {
+  if (!isTutorialLaunch && IS_DEV_SERVER && !isReplayLaunch && !isOnlineLaunch && !opts.server) {
     opts.server = baseUrl;
   }
 
@@ -1208,8 +1320,15 @@ async function launchGame(options) {
       ? opts.autoMinimize
       : settings.autoMinimizeOnLaunch !== false;
 
-  const launchKind = isReplayLaunch ? 'replay' : isOnlineLaunch ? 'online' : 'local';
+  const launchKind = isTutorialLaunch ? 'tutorial' : isReplayLaunch ? 'replay' : isOnlineLaunch ? 'online' : 'local';
   const launchRoom = isOnlineLaunch && typeof opts.room === 'string' ? opts.room.trim() : '';
+  const iniPathForSync = getGameSettingsIniPath();
+  let iniRawBeforeGame = null;
+  try {
+    if (fs.existsSync(iniPathForSync)) {
+      iniRawBeforeGame = fs.readFileSync(iniPathForSync, 'utf8');
+    }
+  } catch (_err) {}
 
   let child;
   let stderrChunks = '';
@@ -1314,6 +1433,39 @@ async function launchGame(options) {
       parseExitActionLine(stderrLineBuf);
       stderrLineBuf = '';
     }
+    try {
+      const iniRawAfterGame = fs.existsSync(iniPathForSync) ? fs.readFileSync(iniPathForSync, 'utf8') : null;
+      if (iniRawAfterGame !== iniRawBeforeGame) {
+        const ini = loadGameSettingsIni(iniPathForSync);
+        let stored = {};
+        const settingsPath = getSettingsPath();
+        try {
+          if (fs.existsSync(settingsPath)) {
+            const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+            if (parsed && typeof parsed === 'object') stored = parsed;
+          }
+        } catch (_err) {}
+        const synced = sanitizeSettingsPatch({
+          ...DEFAULT_SETTINGS,
+          ...stored,
+          displayMode: ini.displayMode,
+          displayIndex: ini.monitor,
+          resolution: ini.resolution,
+          graphicsQuality: normalizeGraphicsQuality(ini.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality),
+          shadows: ini.shadows !== false,
+          zoomEnabled: ini.zoomEnabled !== false,
+          showFps: Boolean(ini.showFps),
+          showPing: Boolean(ini.showPing),
+          hideTutorialBanner: Boolean(ini.hideTutorialBanner),
+        });
+        if (!IS_PACKAGED && typeof stored.gameBinaryPath === 'string' && stored.gameBinaryPath) {
+          synced.gameBinaryPath = stored.gameBinaryPath;
+        }
+        writeFileAtomic(settingsPath, `${JSON.stringify(synced, null, 2)}\n`);
+      }
+    } catch (_err) {
+      // Non-fatal if settings sync fails on exit.
+    }
     restoreMainWindow('game-exit');
     const exitCode = code === null ? 0 : code;
     let errorDetail = '';
@@ -1343,6 +1495,58 @@ async function launchGame(options) {
   return { ok: true, pid: child.pid, binaryPath, args: safeArgs };
 }
 
+// Standard physical display resolutions used to correct fractional Windows/Linux DPI rounding
+// (e.g. 2560x1600 at 150% reports 1707x1067 DIPs -> 1707*1.5 = 2561, 1067*1.5 = 1601).
+const KNOWN_PHYSICAL_RESOLUTIONS = [
+  [1280, 720], [1280, 800], [1366, 768], [1440, 900],
+  [1600, 900], [1600, 1000], [1680, 1050],
+  [1920, 1080], [1920, 1200], [2048, 1280], [2256, 1504],
+  [2560, 1080], [2560, 1440], [2560, 1600],
+  [2880, 1620], [2880, 1800], [3000, 2000], [3072, 1920],
+  [3200, 1800], [3200, 2000], [3440, 1440],
+  [3840, 1600], [3840, 2160], [3840, 2400],
+  [5120, 1440], [5120, 2160], [5120, 2880], [6016, 3384],
+];
+
+function resolveNativeDisplayResolution(rawW, rawH, scaleFactor, platform) {
+  const sf =
+    typeof scaleFactor === 'number' && Number.isFinite(scaleFactor) && scaleFactor > 0
+      ? scaleFactor
+      : 1;
+  // Match SDL2 SDL_GetDesktopDisplayMode() on each platform:
+  // macOS reports logical display points; Windows/Linux report physical pixel modes.
+  if (platform === 'darwin') {
+    return { width: Math.round(rawW), height: Math.round(rawH) };
+  }
+  const exactW = rawW * sf;
+  const exactH = rawH * sf;
+  let width = Math.round(exactW);
+  let height = Math.round(exactH);
+  if (Math.abs(sf - 1) > 1e-6) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const [kw, kh] of KNOWN_PHYSICAL_RESOLUTIONS) {
+      for (const [candW, candH] of [[kw, kh], [kh, kw]]) {
+        const dw = Math.abs(width - candW);
+        const dh = Math.abs(height - candH);
+        if (dw <= 2 && dh <= 2) {
+          const dist = dw + dh;
+          if (dist < bestDist) {
+            bestDist = dist;
+            best = { width: candW, height: candH };
+          }
+        }
+      }
+    }
+    if (best) return best;
+    if (Math.abs(sf - Math.round(sf)) > 1e-6) {
+      if (width % 2 !== 0) width = Math.round(exactW / 2) * 2;
+      if (height % 2 !== 0) height = Math.round(exactH / 2) * 2;
+    }
+  }
+  return { width, height };
+}
+
 async function getPlatformInfo() {
   const settings = loadSettings();
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -1353,10 +1557,12 @@ async function getPlatformInfo() {
         : 1;
     const rawW = (d.size && d.size.width) || (d.bounds && d.bounds.width) || 0;
     const rawH = (d.size && d.size.height) || (d.bounds && d.bounds.height) || 0;
-    // Match SDL2 SDL_GetDesktopDisplayMode() on each platform:
-    // macOS reports logical display points; Windows/Linux report physical pixel modes.
-    const nativeWidth = process.platform === 'darwin' ? Math.round(rawW) : Math.round(rawW * sf);
-    const nativeHeight = process.platform === 'darwin' ? Math.round(rawH) : Math.round(rawH * sf);
+    const { width: nativeWidth, height: nativeHeight } = resolveNativeDisplayResolution(
+      rawW,
+      rawH,
+      sf,
+      process.platform
+    );
     return {
       index,
       id: d.id,
@@ -2165,6 +2371,10 @@ function registerIpcHandlers() {
   ipcMain.handle('gameSettings:save', (event, patch) => {
     assertAuthorizedIpc(event);
     return saveGameSettingsIni(getGameSettingsIniPath(), patch);
+  });
+  ipcMain.handle('settings:resetAll', (event) => {
+    assertAuthorizedIpc(event);
+    return resetAllSettings();
   });
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);

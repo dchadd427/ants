@@ -987,7 +987,8 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                                  active_seat, clickable, sw_hov, sw_prs, accent, &MapSelect3D::draw_lock_icon);
             }
 
-            const int32_t right_x = swatches[3].right() + 6;
+            const int32_t right_x = std::max({swatches[0].right(), swatches[1].right(),
+                                              swatches[2].right(), swatches[3].right()}) + 6;
             const int32_t right_avail = row.right() - right_x - 4;
             if (right_avail >= 24) {
                 const std::string right_txt = !pair_abbr.empty() ? pair_abbr : "Optional";

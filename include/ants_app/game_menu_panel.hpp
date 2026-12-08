@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ants_app/game_menu.hpp"
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/screen_layout.hpp"
 
@@ -27,6 +28,17 @@ public:
     virtual std::string version() = 0;                                 // the game's version, for the Version row
     virtual std::vector<std::string> choices(int id) { (void)id; return {}; }  // dynamic labels for Kind::Cycle rows (e.g. kResolution)
     virtual bool enabled(int id) { (void)id; return true; }            // false dims and disables a row (e.g. kResolution in Borderless)
+    /// Customizable 11-action keyboard hotkeys (defaulted so minimal test hosts compile unchanged)
+    virtual std::string hotkey_get(int id) {
+        const HotkeyMeta* meta = hotkey_meta_by_id(id);
+        return meta != nullptr ? std::string(meta->default_chord) : std::string();
+    }
+    virtual int hotkey_set(int id, const std::string& chord, std::string* swapped_label = nullptr) {
+        (void)id; (void)chord; (void)swapped_label;
+        return 0;
+    }
+    virtual bool hotkey_reset(int id) { (void)id; return false; }
+    virtual bool hotkey_reset_all() { return act(game_menu::kActResetHotkeys); }
 };
 
 /// The panel's size and place: a unit is `f` canvas pixels. The panel is 720 x 484 units in the middle of the picture; a unit is the
@@ -46,7 +58,12 @@ GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double outpu
 class GameMenuPanel {
 public:
     /// What the panel draws and tests: one place of the panel's picture that does something
-    enum class Part : uint8_t { Tab, Word, Slider, Button, Dropdown, DropdownItem, Resume, Leave, Stay, Go, Close };
+    enum class Part : uint8_t {
+        Tab, Word, Slider, Button, Dropdown, DropdownItem,
+        Resume, Leave, RestartLesson, RestartTutorial, Stay, Go, Close,
+        HotkeyBind, HotkeyReset, ResetHotkeys,
+        ResetAll, ResetAllCancel, ResetAllConfirm
+    };
     struct Item {
         Part part{Part::Tab};
         LayoutRect rect;                  // canvas pixels (the track for a slider)
@@ -76,7 +93,7 @@ public:
     bool on_mouse_up(int32_t x, int32_t y, uint8_t button);
     bool on_mouse_move(int32_t x, int32_t y);
     bool on_wheel(int32_t dy);                                          // a notch up is positive
-    bool on_key(int32_t key, bool repeat);                              // an SDL key code: Esc, Enter, Up, Down
+    bool on_key(int32_t key, bool repeat, uint16_t mod = 0);            // an SDL key code (+ optional SDL_Keymod for hotkey capture)
     void cancel_press();                                                // the window lost the pointer: a slider's drag ends where it is, nothing is pressed
 
     /// Draws the panel (nothing when it is closed): the dim, the panel, the section's rows, the footer and, when it is up, the question of Leave game.
@@ -86,6 +103,9 @@ public:
     int tab() const noexcept { return tab_; }
     int scroll() const noexcept { return scroll_; }
     bool asking() const noexcept { return asking_; }
+    bool asking_reset_all() const noexcept { return asking_reset_all_; }
+    int capturing_hotkey() const noexcept { return capturing_hotkey_; }
+    const std::string& hotkey_notice() const noexcept { return hotkey_notice_; }
     int open_dropdown_row() const noexcept { return dropdown_row_; }
     int dropdown_scroll() const noexcept { return dropdown_scroll_; }
     int dropdown_highlight() const noexcept { return dropdown_highlight_; }
@@ -102,6 +122,25 @@ private:
     /// Walks the panel once: collects the places that do something (`items`) and, when there is a renderer, draws them. One walk for both, so that what is drawn is what is clicked
     void paint(IRenderer* renderer, std::vector<Item>* items);
     void paint_3d(IRenderer* renderer, std::vector<Item>* items);
+    int32_t paint_controls_section_2d(IRenderer* renderer, const IRenderer* metrics,
+                                      const LayoutRect& pane, bool hover_blocked,
+                                      std::vector<Item>* items);
+    int32_t paint_controls_section_3d(IRenderer* renderer, const IRenderer* metrics,
+                                      const LayoutRect& pane, bool hover_blocked,
+                                      std::vector<Item>* items);
+    int32_t paint_reset_all_row_2d(IRenderer* renderer, const IRenderer* metrics,
+                                   const LayoutRect& pane, int32_t y, bool hover_blocked,
+                                   std::vector<Item>* items);
+    int32_t paint_reset_all_row_3d(IRenderer* renderer, const IRenderer* metrics,
+                                   const LayoutRect& pane, int32_t y, bool hover_blocked,
+                                   std::vector<Item>* items);
+    void paint_reset_all_modal_2d(IRenderer* renderer, const IRenderer* metrics,
+                                  std::vector<Item>* items);
+    void paint_reset_all_modal_3d(IRenderer* renderer, const IRenderer* metrics,
+                                  std::vector<Item>* items);
+    bool handle_hotkey_capture_key(int32_t key, bool repeat, uint16_t mod);
+    void cancel_hotkey_capture() noexcept;
+    void fire_controls_or_reset(const Item& item);
     void clamp_scroll();
     int item_at(const std::vector<Item>& items, int32_t x, int32_t y) const;
     void fire(const Item& item);
@@ -119,6 +158,10 @@ private:
     int scroll_{0};                        // units
     bool asking_{false};                   // the question of Leave game is up
     int ask_kind_{0};
+    bool asking_reset_all_{false};         // Master Reset All Settings confirmation card is up
+    int capturing_hotkey_{-1};             // action id (0..10) currently waiting for a key chord, or -1
+    std::string hotkey_notice_;            // inline status text on Controls tab (bound / swapped / reserved)
+    bool hotkey_notice_error_{false};      // true -> warning accent; false -> info/success accent
     int dropdown_row_{-1};                 // open Kind::Cycle row id (-1 when closed)
     int dropdown_scroll_{0};               // scroll offset inside open dropdown list, in units
     int dropdown_highlight_{-1};           // keyboard/hover highlighted choice index inside open dropdown

@@ -430,6 +430,8 @@
 
     let isOpen = false;
     let mode = 'guest'; // 'signed' | 'guest'
+    let firstTimeMode = false;
+    let pendingStartTutorial = false;
     let baselineNick = '';
     let baselineTag = '';
     let baselineHasNick = false;
@@ -517,6 +519,7 @@
     function hasChanges() {
       const { normNick, normTag } = getCurrentInputs();
       if (mode === 'guest') {
+        if (firstTimeMode) return Boolean(normNick);
         return Boolean(normNick) && normNick !== baselineNick;
       }
       if (!baselineHasNick) {
@@ -588,6 +591,8 @@
       if (saveBtn) {
         if (saveInFlight) {
           saveBtn.textContent = 'Saving...';
+        } else if (firstTimeMode) {
+          saveBtn.textContent = 'Save & Enter Lobby';
         } else if (mode === 'guest') {
           saveBtn.textContent = 'Save Name';
         } else if (locked) {
@@ -595,6 +600,11 @@
         } else {
           saveBtn.textContent = 'Save Name & Tag';
         }
+      }
+      const tutSaveBtn = $('btnSaveNameSheetTutorial');
+      if (tutSaveBtn) {
+        tutSaveBtn.classList.toggle('hidden', !firstTimeMode);
+        tutSaveBtn.textContent = saveInFlight && pendingStartTutorial ? 'Starting...' : 'Save & Start Tutorial';
       }
       if (locked) {
         lastNickOk = true;
@@ -761,19 +771,26 @@
       }
 
       const saveBtn = $('btnSaveNameSheet');
+      const canSave =
+        !saveInFlight &&
+        !checkInFlight &&
+        !debounceTimer &&
+        lastCheckOk &&
+        hasChanges() &&
+        (mode === 'guest' || (ctx && typeof ctx.isWsOpen === 'function' && ctx.isWsOpen()));
       if (saveBtn) {
-        const canSave =
-          !saveInFlight &&
-          !checkInFlight &&
-          !debounceTimer &&
-          lastCheckOk &&
-          hasChanges() &&
-          (mode === 'guest' || (ctx && typeof ctx.isWsOpen === 'function' && ctx.isWsOpen()));
         saveBtn.disabled = !canSave;
         if (saveInFlight) saveBtn.textContent = 'Saving...';
+        else if (firstTimeMode) saveBtn.textContent = 'Save & Enter Lobby';
         else if (mode === 'guest') saveBtn.textContent = 'Save Name';
         else if (locked) saveBtn.textContent = 'Save Tag';
         else saveBtn.textContent = 'Save Name & Tag';
+      }
+      const tutSaveBtn = $('btnSaveNameSheetTutorial');
+      if (tutSaveBtn) {
+        tutSaveBtn.classList.toggle('hidden', !firstTimeMode);
+        tutSaveBtn.disabled = !canSave;
+        tutSaveBtn.textContent = saveInFlight && pendingStartTutorial ? 'Starting...' : 'Save & Start Tutorial';
       }
     }
 
@@ -915,7 +932,7 @@
       }, debounceMs);
     }
 
-    function triggerSave() {
+    function triggerSave(saveOpts) {
       if (!isOpen || saveInFlight) return;
       if (debounceTimer) {
         // Flush pending check first instead of saving unvalidated text.
@@ -924,6 +941,7 @@
       }
       if (checkInFlight || !lastCheckOk || !hasChanges()) return;
 
+      const startTutorial = Boolean(saveOpts && typeof saveOpts === 'object' && saveOpts.startTutorial === true);
       const { rawNick, rawTag, normNick } = getCurrentInputs();
       if (mode === 'guest') {
         const finalGuest = normNick;
@@ -935,6 +953,9 @@
         close();
         if (ctx && typeof ctx.showToast === 'function') {
           ctx.showToast(`Name updated to ${formatGuestName(finalGuest)}.`);
+        }
+        if (startTutorial && ctx && typeof ctx.onStartTutorial === 'function') {
+          ctx.onStartTutorial();
         }
         return;
       }
@@ -948,6 +969,7 @@
 
       const reqId = ++seq;
       pendingSaveSeq = reqId;
+      pendingStartTutorial = startTutorial;
       saveInFlight = true;
       bannerMsg = '';
       renderCountersAndStatus();
@@ -958,6 +980,7 @@
       if (!sent) {
         saveInFlight = false;
         pendingSaveSeq = 0;
+        pendingStartTutorial = false;
         bannerMsg = 'Could not send save request \u2014 check your connection.';
         renderCountersAndStatus();
       }
@@ -980,6 +1003,7 @@
       const now = nowSec();
       // Top-level refusal (rate | banned | busy)
       if (!msg.ok && typeof msg.why === 'string' && msg.why) {
+        if (isSaveReply) pendingStartTutorial = false;
         lastCheckOk = false;
         bannerMsg = describeNameRefusal(msg.why, 'top', null, now);
         renderPreview();
@@ -1048,6 +1072,8 @@
 
       if (isSaveReply && msg.saved === true) {
         const savedShown = lastShown || formatShownName(normNick, normTag);
+        const shouldStartTutorial = pendingStartTutorial;
+        pendingStartTutorial = false;
         if (ctx && typeof ctx.onSavedSignedIn === 'function') {
           ctx.onSavedSignedIn(savedShown, normNick, normTag);
         }
@@ -1055,7 +1081,13 @@
         if (ctx && typeof ctx.showToast === 'function') {
           ctx.showToast(savedShown ? `Saved as ${savedShown}.` : 'Name & Clan Tag saved.');
         }
+        if (shouldStartTutorial && ctx && typeof ctx.onStartTutorial === 'function') {
+          ctx.onStartTutorial();
+        }
         return;
+      }
+      if (isSaveReply) {
+        pendingStartTutorial = false;
       }
 
       renderPreview();
@@ -1095,11 +1127,15 @@
       }
     }
 
-    function open() {
+    function open(options) {
       const overlay = $('nameSheetOverlay');
       if (!overlay) return;
       clearTimers();
       stopCooldownTicker();
+
+      const openOpts = options && typeof options === 'object' ? options : {};
+      firstTimeMode = openOpts.firstTime === true;
+      pendingStartTutorial = false;
 
       const user = readUser();
       mode = user.signedIn ? 'signed' : 'guest';
@@ -1196,11 +1232,15 @@
       clearTimers();
       stopCooldownTicker();
       isOpen = false;
+      firstTimeMode = false;
+      pendingStartTutorial = false;
       checkInFlight = false;
       saveInFlight = false;
       pendingSaveSeq = 0;
       const overlay = $('nameSheetOverlay');
       if (overlay) overlay.classList.add('hidden');
+      const tutSaveBtn = $('btnSaveNameSheetTutorial');
+      if (tutSaveBtn) tutSaveBtn.classList.add('hidden');
       const pill = $('profilePill');
       if (pill) pill.classList.remove('active');
     }
@@ -1214,7 +1254,9 @@
       const cancelBtn = $('btnCancelNameSheet');
       if (cancelBtn) cancelBtn.addEventListener('click', close);
       const saveBtn = $('btnSaveNameSheet');
-      if (saveBtn) saveBtn.addEventListener('click', triggerSave);
+      if (saveBtn) saveBtn.addEventListener('click', () => triggerSave({ startTutorial: false }));
+      const tutSaveBtn = $('btnSaveNameSheetTutorial');
+      if (tutSaveBtn) tutSaveBtn.addEventListener('click', () => triggerSave({ startTutorial: true }));
 
       const overlay = $('nameSheetOverlay');
       if (overlay) {
@@ -1292,6 +1334,7 @@
       getState: () => ({
         isOpen,
         mode,
+        firstTimeMode,
         baselineNick,
         baselineTag,
         baselineHasNick,

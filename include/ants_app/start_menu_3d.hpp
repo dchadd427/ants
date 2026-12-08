@@ -44,6 +44,7 @@ inline constexpr int32_t kBtnIconSlotSize = 64;
 enum class StartMenuAction : uint8_t {
     None = 0,
     EnterSingleMapSelect,
+    StartTutorial,
     OpenOnlineLobbies,
     OpenOptions,
     Quit,
@@ -58,6 +59,7 @@ enum class StartMenuAction : uint8_t {
 enum class MainButtonId : uint8_t {
     Rejoin = 0,
     SinglePlayer,
+    InteractiveTutorial,
     OnlineLobbies,
     HostOnline,
     JoinWithCode,
@@ -69,8 +71,9 @@ enum class MainButtonId : uint8_t {
 /// Maps a Start Menu button id to its 64x64 horizontal slot index in assets/ui_3d/btn_icons.png.
 inline constexpr int32_t main_button_icon_slot(MainButtonId id) noexcept {
     switch (id) {
-        case MainButtonId::SinglePlayer:  return 0;
-        case MainButtonId::OnlineLobbies: return 1;
+        case MainButtonId::SinglePlayer:        return 0;
+        case MainButtonId::InteractiveTutorial: return -1;
+        case MainButtonId::OnlineLobbies:       return 1;
         case MainButtonId::HostOnline:    return 1;
         case MainButtonId::JoinWithCode:  return 2;
         case MainButtonId::Options:       return 3;

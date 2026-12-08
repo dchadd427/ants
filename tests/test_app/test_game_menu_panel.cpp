@@ -26,6 +26,7 @@ public:
         values[gm::kDisplayMode] = 0;
         values[gm::kMonitor] = 0;
         values[gm::kResolution] = 0;
+        values[gm::kDesktopAspect] = 0;
         values[gm::kAntHealth] = 0;
         values[gm::kHealthStyle] = 0;
         values[gm::kHealthChanges] = 1;
@@ -59,6 +60,7 @@ public:
     std::vector<std::string> choices(int id) override {
         if (id == gm::kResolution) return res_choices;
         if (id == gm::kMonitor) return monitor_choices;
+        if (id == gm::kDesktopAspect) return aspect_choices;
         return {};
     }
     bool enabled(int id) override {
@@ -74,6 +76,7 @@ public:
     std::map<int, int> values;
     std::vector<std::string> res_choices{"3840 x 2160", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1366 x 768", "1280 x 720", "960 x 540"};
     std::vector<std::string> monitor_choices{"1: Primary Retina", "2: External 4K"};
+    std::vector<std::string> aspect_choices{"Auto (Match Display)", "16:9", "16:10", "4:3"};
     std::vector<Set> sets;
     std::vector<int> acts;
     int leave_kind{static_cast<int>(gm::LeaveKind::EndsMatch)};
@@ -306,8 +309,18 @@ int test_menu_panel(int& checks) {
         const std::vector<Item> vlist = rig.items();
         check(find_item(vlist, Part::Word, gm::kDisplayMode, 0) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 1) != nullptr && find_item(vlist, Part::Word, gm::kDisplayMode, 2) != nullptr,
               "Video: Display mode has Windowed, Borderless, Fullscreen");
-        check(find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr && find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr,
-              "Video: Graphics quality and Shadows are present");
+        check(find_item(vlist, Part::Dropdown, gm::kDesktopAspect) != nullptr,
+              "Video: Desktop Aspect ratio dropdown is present");
+        bool saw_quality = find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr;
+        bool saw_shadows = find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr;
+        for (int step = 0; step < 6 && (!saw_quality || !saw_shadows); ++step) {
+            rig.panel.on_wheel(-1);
+            const std::vector<Item> scrolled = rig.items();
+            if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 0) != nullptr) saw_quality = true;
+            if (find_item(scrolled, Part::Word, gm::kShadows, 0) != nullptr) saw_shadows = true;
+        }
+        rig.panel.on_wheel(100);
+        check(saw_quality && saw_shadows, "Video: Graphics quality and Shadows are present");
         check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
               "Video: browser-only Fullscreen, Picture shape and Fullscreen mouse are absent on desktop");
         // Monitor & Resolution Kind::Cycle dropdown selectors (floating list, click/keyboard/wheel, Esc/outside close, Borderless disable)
@@ -457,8 +470,9 @@ int test_menu_panel(int& checks) {
         check(find_item(rig.items(), Part::Slider) == nullptr && find_item(rig.items(), Part::Word) == nullptr && rig.panel.tab() == 3, "Controls: a list to read, nothing to press but the tabs");
         rig.tab(4);
         const std::vector<Item> list = rig.items();
-        check(find_item(list, Part::Word, gm::kChat, 0) != nullptr && find_item(list, Part::Button) == nullptr,
-              "Game: Participate in chat switch only");
+        check(find_item(list, Part::Word, gm::kChat, 0) != nullptr &&
+              find_item(list, Part::Button, gm::kInteractiveTutorial, 0) != nullptr,
+              "Game: Participate in chat switch and Interactive Tutorial button");
     }
 
     // ---- the keys: Esc closes (not a held one), Enter is Resume, Up and Down walk the sections

@@ -30,9 +30,9 @@ TEAM_SLOT_DARK = 2
 
 def material_team_slot(name: str) -> int:
     """Return 2-bit instancing team_slot (0=fixed, 1=primary team, 2=dark team)."""
-    if name in ("chitin_team", "winter_jacket_team", "rain_poncho_team"):
+    if name in ("chitin_team", "weather_team_patch"):
         return TEAM_SLOT_PRIMARY
-    if name in ("chitin_dark", "winter_jacket_accent"):
+    if name == "chitin_dark":
         return TEAM_SLOT_DARK
     return TEAM_SLOT_FIXED
 
@@ -263,45 +263,54 @@ _SPECS: Tuple[MaterialSpec, ...] = (
     ),
     MaterialSpec(
         name="winter_jacket_team",
-        base_color=(0.30, 0.62, 0.42, 1.0),
-        metallic=0.02,
-        roughness=0.68,
-        texture_family="cloth",
-        normal_scale=0.32,
+        base_color=(0.48, 0.29, 0.16, 1.0),
+        metallic=0.0,
+        roughness=0.90,
+        texture_family="fur",
+        normal_scale=0.56,
     ),
     MaterialSpec(
         name="winter_jacket_accent",
-        base_color=(0.14, 0.30, 0.20, 1.0),
-        metallic=0.02,
-        roughness=0.72,
-        texture_family="cloth",
-        normal_scale=0.30,
+        base_color=(0.29, 0.17, 0.10, 1.0),
+        metallic=0.0,
+        roughness=0.92,
+        texture_family="fur",
+        normal_scale=0.50,
     ),
     MaterialSpec(
         name="winter_jacket_fur",
-        base_color=(0.95, 0.94, 0.90, 1.0),
+        base_color=(0.94, 0.88, 0.76, 1.0),
         metallic=0.0,
-        roughness=0.92,
-        texture_family="cloth",
-        normal_scale=0.45,
+        roughness=0.96,
+        texture_family="fur",
+        normal_scale=0.62,
     ),
     MaterialSpec(
         name="rain_poncho_team",
-        base_color=(0.30, 0.62, 0.42, 1.0),
-        metallic=0.04,
-        roughness=0.18,
+        base_color=(0.90, 0.70, 0.14, 1.0),
+        metallic=0.0,
+        roughness=0.64,
+        double_sided=True,
+        texture_family="rubber",
+        normal_scale=0.22,
+    ),
+    MaterialSpec(
+        name="rain_poncho_trim",
+        base_color=(0.13, 0.18, 0.26, 1.0),
+        metallic=0.0,
+        roughness=0.68,
         double_sided=True,
         texture_family="rubber",
         normal_scale=0.18,
     ),
     MaterialSpec(
-        name="rain_poncho_trim",
-        base_color=(0.96, 0.80, 0.16, 1.0),
-        metallic=0.02,
-        roughness=0.22,
+        name="weather_team_patch",
+        base_color=(0.30, 0.62, 0.42, 1.0),
+        metallic=0.0,
+        roughness=0.82,
         double_sided=True,
-        texture_family="rubber",
-        normal_scale=0.15,
+        texture_family="cloth",
+        normal_scale=0.38,
     ),
 )
 

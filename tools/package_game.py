@@ -71,6 +71,7 @@ DATA = (
     ("Original-Ants", ("ants.chd", "*.MID", "*.mp3", "LibreFranklin-*.ttf", "LibreFranklin-OFL.txt")),
     ("Original-Ants/Maps", ("*.LVL",)),
     ("assets/fonts", ("LibreBaskerville-*",)),
+    ("assets/tutorial", ("TUTORIAL.LVL",)),
     ("assets/ui_3d", ("*.png",)),
 )
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")

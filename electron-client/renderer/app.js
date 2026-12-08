@@ -1280,6 +1280,9 @@
           if (nameSheetCtrl) nameSheetCtrl.close();
           handleDiscordLogin();
         },
+        onStartTutorial: () => {
+          launchTutorial();
+        },
         showToast,
       })
     : null;
@@ -1312,7 +1315,8 @@
       return true;
     },
     openUnifiedLobby: (opts) => openUnifiedLobby(opts),
-    openNameSheet: () => { if (nameSheetCtrl) nameSheetCtrl.open(); },
+    openNameSheet: (opts) => { if (nameSheetCtrl) nameSheetCtrl.open(opts); },
+    launchTutorial: () => { launchTutorial(); },
     triggerDiscordLogin: () => handleDiscordLogin(),
     onCloseActionRemembered: (action) => {
       if (action === 'tray' || action === 'quit' || action === 'ask') {
@@ -1334,6 +1338,29 @@
       }
       updateProfileHeader();
       updateLaunchSummary();
+      syncTutorialNavBanner();
+      if (state.activeView === 'lobby') renderLobbyView();
+    },
+    onAllSettingsReset: (res) => {
+      const nextSettings = res && res.settings ? res.settings : platform.DEFAULT_SETTINGS;
+      const nextGame = res && res.gameSettings ? res.gameSettings : platform.DEFAULT_GAME_SETTINGS;
+      state.settings = { ...platform.DEFAULT_SETTINGS, ...nextSettings };
+      state.gameSettings = { ...platform.DEFAULT_GAME_SETTINGS, ...nextGame };
+      state.settings.theme = applyTheme(state.settings.theme);
+      state.chatChimeMuted = false;
+      syncChatChimeButton();
+      const sidebarEl = $('sidebar');
+      if (sidebarEl && sidebarEl.style) {
+        sidebarEl.style.width = '';
+        sidebarEl.style.flexBasis = '';
+      }
+      const chatDockEl = $('chatDock');
+      if (chatDockEl && chatDockEl.style) {
+        chatDockEl.style.height = '';
+      }
+      updateProfileHeader();
+      updateLaunchSummary();
+      syncTutorialNavBanner();
       if (state.activeView === 'lobby') renderLobbyView();
     },
   });
@@ -1428,6 +1455,22 @@
     } else {
       badge.classList.add('hidden');
     }
+  }
+
+  function syncTutorialNavBanner() {
+    const pill = $('tutorialNavPill');
+    if (!pill) return;
+    pill.classList.toggle('hidden', Boolean(state.settings.hideTutorialBanner));
+  }
+
+  function hideTutorialNavBanner() {
+    state.settings.hideTutorialBanner = true;
+    syncTutorialNavBanner();
+    platform.saveSettings({ hideTutorialBanner: true }).catch(() => {});
+    if (typeof platform.saveGameSettings === 'function') {
+      platform.saveGameSettings({ hideTutorialBanner: true }).catch(() => {});
+    }
+    showToast('Tutorial button hidden. Re-enable anytime in Settings \u2192 Interface.');
   }
 
   function applyLobbyViewMode(mode, persist) {
@@ -3121,7 +3164,7 @@
       main.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
 
       const swWrap = el('div', 'team-selector-swatches');
-      for (let c = 0; c < 4; c++) {
+      for (const c of [0, 3, 1, 2]) {
         const isActiveSeat = active.includes(c);
         const curTeam = api.seatTeamAt(packed, c);
         const selected = curTeam === def.id;
@@ -4428,6 +4471,24 @@
     }
   }
 
+  async function launchTutorial() {
+    if (state.gameRunning) {
+      showToast('A game instance is already running.', true);
+      return;
+    }
+    closeColorPopover();
+    const res = await platform.launchGame({
+      ...buildCommonDisplayLaunchOpts(),
+      tutorial: true,
+      userInitiated: true,
+    });
+    if (!res || !res.ok) {
+      showToast((res && res.error) || 'Failed to launch Interactive Tutorial.', true);
+    } else if (platform.isElectron) {
+      showToast('Interactive Tutorial launched!');
+    }
+  }
+
   // ==================== GLOBAL CHAT & ONLINE PLAYERS ====================
   function buildHubWsUrl() {
     return platform.normalizeServerUrl(state.settings.serverUrl).replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/hub/ws';
@@ -5603,6 +5664,14 @@
       if (state.activeView === 'lobby' && state.lobby.roomCode) return;
       modalsCtrl.openHostPrompt(null);
     });
+    const navTutorialBtn = $('btnNavTutorial');
+    if (navTutorialBtn) {
+      navTutorialBtn.addEventListener('click', () => launchTutorial());
+    }
+    const hideNavTutorialBtn = $('btnHideNavTutorial');
+    if (hideNavTutorialBtn) {
+      hideNavTutorialBtn.addEventListener('click', () => hideTutorialNavBanner());
+    }
     const activeRoomReturnBtn = $('btnActiveRoomReturn');
     if (activeRoomReturnBtn) {
       activeRoomReturnBtn.addEventListener('click', () => setActiveView('lobby'));
@@ -6080,11 +6149,29 @@
         state.lobby.starting = false;
         $('launchStatusBadge').textContent = 'Returns to lobby on exit';
 
+        if (platform.isElectron && typeof platform.loadSettings === 'function') {
+          platform.loadSettings().then((reloaded) => {
+            if (!reloaded || typeof reloaded !== 'object') return;
+            state.settings = { ...state.settings, ...reloaded };
+            state.gameSettings = {
+              ...state.gameSettings,
+              hideTutorialBanner: Boolean(reloaded.hideTutorialBanner),
+            };
+            syncTutorialNavBanner();
+          }).catch(() => {});
+          if (typeof platform.loadGameSettings === 'function') {
+            platform.loadGameSettings().then((reloadedGame) => {
+              if (!reloadedGame || typeof reloadedGame !== 'object') return;
+              state.gameSettings = { ...state.gameSettings, ...reloadedGame };
+            }).catch(() => {});
+          }
+        }
+
         const exitAction = typeof payload.exitAction === 'string' ? payload.exitAction : '';
         const launchKind = typeof payload.launchKind === 'string' ? payload.launchKind : '';
         const unexpectedError = Boolean(payload.code && payload.code !== 0 && !exitAction);
 
-        if (launchKind === 'replay') {
+        if (launchKind === 'replay' || launchKind === 'tutorial') {
           if (unexpectedError) {
             showToast(payload.error || `Game exited unexpectedly (code ${payload.code}).`, true);
           } else {
@@ -6272,6 +6359,7 @@
     }
 
     updateDevBadge();
+    syncTutorialNavBanner();
     applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
     updateProfileHeader();
     renderGlobalChat();

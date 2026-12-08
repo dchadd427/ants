@@ -1259,8 +1259,10 @@ def bake_scene_ao(scene: Any, *, grid_res: int = 56) -> Any:
                 floor_ao = 0.78
             elif p.material == "winter_jacket_fur":
                 floor_ao = 0.74
+            elif p.material == "rain_poncho_team":
+                floor_ao = 0.70
             elif p.material == "rain_poncho_trim":
-                floor_ao = 0.68
+                floor_ao = 0.64
             elif p.name.startswith("mandible_"):
                 floor_ao = 0.76
             else:

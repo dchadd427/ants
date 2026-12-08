@@ -38,7 +38,7 @@ SPLIT_PENDING = frozenset({
 # The rule: the measured size plus about 10%, rounded up (to 50,000 from 1,000,000, to 5,000 from 100,000, to 500 from 10,000, else to 100). A raise is a one-number edit with
 # its reason in the commit message; no story is kept here.
 WAKE_LOCK_BUDGET, WAKE_LOCK_GZIP_BUDGET = 8_100, 2_900   # the screen lock of a match and a replay (web/wake_lock.js)
-TOUCH_KEYS_BUDGET, TOUCH_KEYS_GZIP_BUDGET = 35_700, 11_200   # the hotkey buttons of a touch screen, with the Shift button (web/touch_keys.js and web/touch_keys.css together)
+TOUCH_KEYS_BUDGET, TOUCH_KEYS_GZIP_BUDGET = 41_500, 13_000   # the hotkey buttons of a touch screen, with the Shift button and custom hotkey bindings (web/touch_keys.js and web/touch_keys.css together)
 # the script that asks for the name of the person who plays (web/front/player_name.js)
 SCRIPT_BUDGET, SCRIPT_GZIP_BUDGET = 17_000, 5_600
 # the installable web app (web/app/, web/manifest.webmanifest): the four Cycles 3D icons together (measured 372,491 bytes) and the manifest

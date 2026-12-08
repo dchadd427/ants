@@ -119,31 +119,38 @@ class TheScript(unittest.TestCase):
     def test_it_reads_and_writes_the_game_only_through_the_five_exports(self):
         used = set(re.findall(r"_ants_menu_(\w+)", self.script))
         self.assertEqual(used, {"describe", "get", "set", "do", "open"})
+        hotkeys_used = set(re.findall(r"_ants_hotkey_(\w+)", self.script))
+        self.assertEqual(hotkeys_used, {"get", "set"})
         glue = read(GLUE)
         for name in used:
             self.assertRegex(glue, r'EMSCRIPTEN_KEEPALIVE [^\n]*ants_menu_%s\(' % name)
+        for name in hotkeys_used:
+            self.assertRegex(glue, r'EMSCRIPTEN_KEEPALIVE [^\n]*ants_hotkey_%s\(' % name)
         self.assertNotIn("_ants_probe", self.script, "the menu has its own export; it does not read the probes of the browser checks")
 
     def test_the_numbers_of_the_facts_and_acts_are_the_games(self):
         header = read(HEADER)
         facts = dict((k, int(v)) for k, v in re.findall(r"kFact(\w+) = (\d+)", header))
-        self.assertEqual(facts, {"Where": 100, "NeedsAnswer": 101, "Leave": 102})
+        self.assertEqual(facts, {"Where": 100, "NeedsAnswer": 101, "Leave": 102, "Tutorial": 103})
         self.assertIn("function where() { return get(100); }", self.script)
         self.assertIn("function answered() { return get(101) === 0; }", self.script)
         self.assertEqual(len(re.findall(r"get\(102\)", self.script)), 2, "what Leave game would do: the question and its follow-up")
         acts = dict((k, int(v)) for k, v in re.findall(r"kAct(\w+) = (\d+)", header))
-        self.assertEqual(acts, {"Leave": 1, "Fullscreen": 3})
+        self.assertEqual(acts, {"Leave": 1, "Fullscreen": 3, "StartTutorial": 4, "RestartLesson": 5, "ResetAllSettings": 6, "ResetHotkeys": 7, "RestartTutorial": 8})
         self.assertIn("call('_ants_menu_do', 1)", self.script)
+        self.assertIn("call('_ants_menu_do', 6)", self.script)
+        self.assertIn("call('_ants_menu_do', 7)", self.script)
         self.assertNotIn("call('_ants_menu_do', 2)", self.script, "Quick help is removed from the settings menu")
         self.assertNotIn("call('_ants_menu_do', 3)", self.script, "the window's Fullscreen is the page's own (its button and the browser's permission), never an act of the game")
         self.assertNotIn("kind === 3", self.script, "what asks nothing is the table's word (asks), not a number of the page's")
         self.assertIn("!found.asks", self.script)
         self.assertRegex(header, r"Held = 3,")
         self.assertRegex(header, r"Watch = 4,")
+        self.assertRegex(header, r"Tutorial = 5,")
 
     def test_the_rows_that_it_handles_by_name_are_rows_of_the_table(self):
         keys = set(table_keys())
-        self.assertEqual(len(keys), 25)
+        self.assertEqual(len(keys), 28)
         own = {"touchkeys"}        # (the one row that the page adds to the game's table: the hotkey buttons' Touch buttons, web/touch_keys.js; it needs no game and is not in the table)
         for name in re.findall(r"^\s{12}(\w+): \{$", self.script, re.M):
             if name not in own:
@@ -435,6 +442,7 @@ class TheTable(unittest.TestCase):
             self.assertEqual("chat" in keys, not watching)
             self.assertEqual("chat_filter" in keys, not watching)
             self.assertTrue(all(r["sec"] in [s["id"] for s in data["sections"]] for r in data["rows"]))
+            self.assertEqual(len(data["hotkeys"]), 11)
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
         self.assertEqual([r["key"] for r in match["rows"]], table_keys(web_only=True), "a match shows every web row, in the order of the table")
 

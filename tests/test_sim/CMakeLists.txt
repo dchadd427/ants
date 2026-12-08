@@ -498,3 +498,21 @@ target_include_directories(test_out_of_ants PRIVATE
 target_link_libraries(test_out_of_ants PRIVATE ants_test_paths)
 
 add_test(NAME test_out_of_ants COMMAND test_out_of_ants)
+
+# Interactive Tutorial Mode scenario-only sim hooks and end-to-end TUTORIAL.LVL drill mechanics (linked against ants_sim_shadow to verify derived lookup invariants)
+add_executable(test_tutorial_hooks
+    test_tutorial_hooks.cpp
+)
+
+target_link_libraries(test_tutorial_hooks PRIVATE
+    ants_sim_shadow
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_tutorial_hooks PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}/../..
+)
+
+add_test(NAME test_tutorial_hooks COMMAND test_tutorial_hooks)

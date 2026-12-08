@@ -246,11 +246,13 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     if (cols_ == 0u || rows_ == 0u || map_rgba_.size() < static_cast<size_t>(cols_) * static_cast<size_t>(rows_) * 4u) return;
 
     bool any_water = false;
-    for (uint32_t r = 0u; r < rows_ && !any_water; ++r) {
+    std::vector<uint8_t> tile_row_water(rows_, 0u);
+    for (uint32_t r = 0u; r < rows_; ++r) {
         for (uint32_t c = 0u; c < cols_; ++c) {
             const uint8_t tid = map_rgba_[(static_cast<size_t>(r) * cols_ + c) * 4u];
             if (tid <= 7u || (tid >= 45u && tid <= 53u) || grid.get_cell(c, r).terrain_type == ants::sim::TERRAIN_WATER) {
                 any_water = true;
+                tile_row_water[r] = 1u;
                 break;
             }
         }
@@ -271,33 +273,48 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
         return (grid.get_cell(tc, tr).terrain_type == ants::sim::TERRAIN_WATER) ? 1.0f : 0.0f;
     };
 
-    // Continuous 0.5-tile water field + separable [0.18, 0.64, 0.18] blur matching GPU kMaskBlurFs water contour.
-    const int32_t sw = cols_i * 2 + 1, sh = rows_i * 2 + 1;
+    // Continuous 0.25-tile (4x) water field + GPU-matched 3-tap Gaussian [0.0724, 0.8552, 0.0724]
+    // (sigma = 2.70 / 24 = 0.1125 tiles = 0.45 cells) + smoothstep(0.22, 0.78) so Pass 1 concave
+    // pond corners match Pass 0's kChunkPpt=24 land cutout with zero exposed 45-degree corner triangles.
+    const int32_t sw = cols_i * 4 + 1, sh = rows_i * 4 + 1;
     const size_t sw_sz = static_cast<size_t>(sw), gcount = sw_sz * static_cast<size_t>(sh);
+    std::vector<uint8_t> gz_active(static_cast<size_t>(sh), 0u);
+    for (int32_t tr = 0; tr < rows_i; ++tr) {
+        if (tile_row_water[static_cast<size_t>(tr)] == 0u) continue;
+        const int32_t g0 = std::max(0, tr * 4 - 2);
+        const int32_t g1 = std::min(sh - 1, (tr + 1) * 4 + 2);
+        for (int32_t gz = g0; gz <= g1; ++gz) gz_active[static_cast<size_t>(gz)] = 1u;
+    }
+
     std::vector<float> field(gcount, 0.0f), tmp(gcount, 0.0f), sm(gcount, 0.0f);
     for (int32_t gz = 0; gz < sh; ++gz) {
+        if (gz_active[static_cast<size_t>(gz)] == 0u) continue;
         const size_t ro = static_cast<size_t>(gz) * sw_sz;
         for (int32_t gx = 0; gx < sw; ++gx) {
             field[ro + static_cast<size_t>(gx)] = 0.25f * (
-                sample_raw4(gx * 2 - 1, gz * 2 - 1) + sample_raw4(gx * 2, gz * 2 - 1) +
-                sample_raw4(gx * 2 - 1, gz * 2)     + sample_raw4(gx * 2, gz * 2));
+                sample_raw4(gx - 1, gz - 1) + sample_raw4(gx, gz - 1) +
+                sample_raw4(gx - 1, gz)     + sample_raw4(gx, gz));
         }
     }
     for (int32_t gz = 0; gz < sh; ++gz) {
+        if (gz_active[static_cast<size_t>(gz)] == 0u) continue;
         const size_t ro = static_cast<size_t>(gz) * sw_sz;
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t xl = static_cast<size_t>(std::max(0, gx - 1)), xc = static_cast<size_t>(gx);
             const size_t xr = static_cast<size_t>(std::min(sw - 1, gx + 1));
-            tmp[ro + xc] = 0.18f * field[ro + xl] + 0.64f * field[ro + xc] + 0.18f * field[ro + xr];
+            tmp[ro + xc] = 0.0724f * field[ro + xl] + 0.8552f * field[ro + xc] + 0.0724f * field[ro + xr];
         }
     }
     for (int32_t gz = 0; gz < sh; ++gz) {
+        if (gz_active[static_cast<size_t>(gz)] == 0u) continue;
         const size_t yu = static_cast<size_t>(std::max(0, gz - 1)) * sw_sz;
         const size_t yc = static_cast<size_t>(gz) * sw_sz;
         const size_t yd = static_cast<size_t>(std::min(sh - 1, gz + 1)) * sw_sz;
         for (int32_t gx = 0; gx < sw; ++gx) {
             const size_t x = static_cast<size_t>(gx);
-            sm[yc + x] = 0.18f * tmp[yu + x] + 0.64f * tmp[yc + x] + 0.18f * tmp[yd + x];
+            const float s = 0.0724f * tmp[yu + x] + 0.8552f * tmp[yc + x] + 0.0724f * tmp[yd + x];
+            const float u = std::clamp((s - 0.22f) * (1.0f / 0.56f), 0.0f, 1.0f);
+            sm[yc + x] = u * u * (3.0f - 2.0f * u);
         }
     }
 
@@ -319,7 +336,7 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     const float max_x = static_cast<float>(cols_), max_z = static_cast<float>(rows_);
     const float sw_max = static_cast<float>(sw - 1) - 1e-4f, sh_max = static_cast<float>(sh - 1) - 1e-4f;
     auto sample_sm = [&](float wx, float wz) -> float {
-        const float fx = std::clamp(wx * 2.0f, 0.0f, sw_max), fz = std::clamp(wz * 2.0f, 0.0f, sh_max);
+        const float fx = std::clamp(wx * 4.0f, 0.0f, sw_max), fz = std::clamp(wz * 4.0f, 0.0f, sh_max);
         const int32_t ix = static_cast<int32_t>(fx), iz = static_cast<int32_t>(fz);
         const float tx = fx - static_cast<float>(ix), tz = fz - static_cast<float>(iz);
         const size_t r0 = static_cast<size_t>(iz) * sw_sz + static_cast<size_t>(ix), r1 = r0 + sw_sz;
@@ -327,14 +344,14 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
                (sm[r1] * (1.0f - tx) + sm[r1 + 1u] * tx) * tz;
     };
     auto inward_dir = [&](float wx, float wz, float fb_x, float fb_z, float& ox, float& oz) {
-        const float gx = sample_sm(wx + 0.25f, wz) - sample_sm(wx - 0.25f, wz);
-        const float gz = sample_sm(wx, wz + 0.25f) - sample_sm(wx, wz - 0.25f);
+        const float gx = sample_sm(wx + 0.125f, wz) - sample_sm(wx - 0.125f, wz);
+        const float gz = sample_sm(wx, wz + 0.125f) - sample_sm(wx, wz - 0.125f);
         const float len = std::sqrt(gx * gx + gz * gz);
         ox = (len > 1e-4f) ? (gx / len) : fb_x;
         oz = (len > 1e-4f) ? (gz / len) : fb_z;
     };
 
-    constexpr uint32_t kMaxSegs = 48000u;
+    constexpr uint32_t kMaxSegs = 96000u;
     constexpr float kIso = 0.519f;
     std::vector<BankVert> verts;
     std::vector<uint32_t> indices;
@@ -370,21 +387,22 @@ void TerrainRenderer3D::rebuild_pond_banks(const ants::sim::Grid& grid) {
     };
 
     for (int32_t gz = 0; gz < sh - 1 && seg_count < kMaxSegs; ++gz) {
+        if (gz_active[static_cast<size_t>(gz)] == 0u && gz_active[static_cast<size_t>(gz + 1)] == 0u) continue;
         const size_t row0 = static_cast<size_t>(gz) * sw_sz, row1 = row0 + sw_sz;
-        const float z0 = static_cast<float>(gz) * 0.5f, z1 = z0 + 0.5f;
+        const float z0 = static_cast<float>(gz) * 0.25f, z1 = z0 + 0.25f;
         for (int32_t gx = 0; gx < sw - 1 && seg_count < kMaxSegs; ++gx) {
             const size_t x = static_cast<size_t>(gx);
             const float v00 = sm[row0 + x], v10 = sm[row0 + x + 1u], v11 = sm[row1 + x + 1u], v01 = sm[row1 + x];
             const int m = (v00 >= kIso ? 1 : 0) | (v10 >= kIso ? 2 : 0) | (v11 >= kIso ? 4 : 0) | (v01 >= kIso ? 8 : 0);
             if (m == 0 || m == 15) continue;
-            const float x0 = static_cast<float>(gx) * 0.5f, x1 = x0 + 0.5f;
+            const float x0 = static_cast<float>(gx) * 0.25f, x1 = x0 + 0.25f;
             auto emit_edges = [&](int ea, int eb) {
                 auto ep = [&](int e, float& ox, float& oz) {
                     auto t = [](float a, float b) { return std::fabs(b - a) < 1e-6f ? 0.5f : std::clamp((kIso - a) / (b - a), 0.02f, 0.98f); };
-                    if (e == 0) { ox = x0 + 0.5f * t(v00, v10); oz = z0; }
-                    else if (e == 1) { ox = x1; oz = z0 + 0.5f * t(v10, v11); }
-                    else if (e == 2) { ox = x0 + 0.5f * t(v01, v11); oz = z1; }
-                    else { ox = x0; oz = z0 + 0.5f * t(v00, v01); }
+                    if (e == 0) { ox = x0 + 0.25f * t(v00, v10); oz = z0; }
+                    else if (e == 1) { ox = x1; oz = z0 + 0.25f * t(v10, v11); }
+                    else if (e == 2) { ox = x0 + 0.25f * t(v01, v11); oz = z1; }
+                    else { ox = x0; oz = z0 + 0.25f * t(v00, v01); }
                 };
                 float ax = 0.0f, az = 0.0f, bx = 0.0f, bz = 0.0f;
                 ep(ea, ax, az); ep(eb, bx, bz);

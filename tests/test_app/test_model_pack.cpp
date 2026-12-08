@@ -403,19 +403,22 @@ int main(int argc, char* argv[]) {
         json += "],";
         json += "\"materials\":[";
         json += "{\"name\":\"chitin_team\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.2,0.7,0.2,1.0]}},";
-        json += "{\"name\":\"winter_jacket_team\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,0.6,0.4,1.0],\"roughnessFactor\":0.68}},";
-        json += "{\"name\":\"winter_jacket_accent\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.14,0.3,0.2,1.0],\"roughnessFactor\":0.72}},";
-        json += "{\"name\":\"winter_jacket_fur\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.95,0.94,0.90,1.0],\"roughnessFactor\":0.92}},";
-        json += "{\"name\":\"rain_poncho_team\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,0.6,0.4,1.0],\"roughnessFactor\":0.18}},";
-        json += "{\"name\":\"rain_poncho_trim\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.96,0.80,0.16,1.0],\"roughnessFactor\":0.22}}";
+        json += "{\"name\":\"winter_jacket_team\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.48,0.29,0.16,1.0],\"roughnessFactor\":0.90}},";
+        json += "{\"name\":\"winter_jacket_accent\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.29,0.17,0.10,1.0],\"roughnessFactor\":0.92}},";
+        json += "{\"name\":\"winter_jacket_fur\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.94,0.88,0.76,1.0],\"roughnessFactor\":0.96}},";
+        json += "{\"name\":\"rain_poncho_team\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.90,0.70,0.14,1.0],\"roughnessFactor\":0.64}},";
+        json += "{\"name\":\"rain_poncho_trim\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.13,0.18,0.26,1.0],\"roughnessFactor\":0.68}},";
+        json += "{\"name\":\"weather_team_patch\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.30,0.62,0.42,1.0],\"roughnessFactor\":0.82},\"extras\":{\"team_slot\":1}}";
         json += "],";
         json += "\"meshes\":[";
         json += "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":3},\"indices\":4,\"material\":0}]},";
         json += "{\"primitives\":[{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":1},"
-                "{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":2}]},";
+                "{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":2},"
+                "{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":6}]},";
         json += "{\"primitives\":[{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":3}]},";
         json += "{\"primitives\":[{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":4},"
-                "{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":5}]}";
+                "{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":5},"
+                "{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":6}]}";
         json += "],";
         json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
         json += "\"bufferViews\":[";
@@ -450,7 +453,7 @@ int main(int argc, char* argv[]) {
         BakedGltfCpu baked{};
         std::string err;
         ASSERT_TRUE(bake_glb_cpu(glb.data(), glb.size(), true, baked, &err));
-        ASSERT_EQ(baked.material_count, 6u);
+        ASSERT_EQ(baked.material_count, 7u);
 
         // Clean base bbox MUST exclude both oversized weather_winter_* and weather_rain_* meshes
         ASSERT_NEAR(baked.bbox_min[0], 0.0f, 1e-4f);
@@ -458,12 +461,13 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(baked.bbox_max[0], 1.0f, 1e-4f);
         ASSERT_NEAR(baked.bbox_max[1], 1.0f, 1e-4f);
 
-        // Verify matKind classification: cloth/fur (4.0) for winter_jacket_*, glossy waterproof (1.0) for rain_poncho_*
+        // Verify matKind classification: cloth/fur (4.0) for winter_jacket_* & weather_team_patch, glossy waterproof (1.0) for rain_poncho_*
         ASSERT_NEAR(baked.material_ubo.pbr[1][3], 4.0f, 1e-4f);
         ASSERT_NEAR(baked.material_ubo.pbr[2][3], 4.0f, 1e-4f);
         ASSERT_NEAR(baked.material_ubo.pbr[3][3], 4.0f, 1e-4f);
         ASSERT_NEAR(baked.material_ubo.pbr[4][3], 1.0f, 1e-4f);
         ASSERT_NEAR(baked.material_ubo.pbr[5][3], 1.0f, 1e-4f);
+        ASSERT_NEAR(baked.material_ubo.pbr[6][3], 4.0f, 1e-4f);
 
         size_t base_v = 0u, winter_v = 0u, rain_v = 0u;
         bool winter_slot1 = false, winter_slot2 = false, winter_slot0 = false;
@@ -486,10 +490,10 @@ int main(int argc, char* argv[]) {
             }
         }
         ASSERT_EQ(base_v, 3u);
-        ASSERT_EQ(winter_v, 9u);  // includes child "cuff_sub" inheriting weather_winter_* from parent
-        ASSERT_EQ(rain_v, 6u);
-        ASSERT_TRUE(winter_slot1 && winter_slot2 && winter_slot0);
-        ASSERT_TRUE(rain_slot1 && rain_slot0);
+        ASSERT_EQ(winter_v, 12u);  // includes weather_team_patch + child "cuff_sub" inheriting weather_winter_* from parent
+        ASSERT_EQ(rain_v, 9u);
+        ASSERT_TRUE(winter_slot0 && winter_slot1 && !winter_slot2);
+        ASSERT_TRUE(rain_slot0 && rain_slot1);
     } TEST_END();
 
     const std::string local_dir = discover_models_3d_dir({}, {});
@@ -570,10 +574,10 @@ int main(int argc, char* argv[]) {
                     ASSERT_GT(winter_verts, 100u);
                     ASSERT_GT(rain_verts, 100u);
                     ASSERT_TRUE(winter_slot0);
-                    ASSERT_TRUE(winter_slot1);
-                    ASSERT_TRUE(winter_slot2);
+                    ASSERT_TRUE(winter_slot1);   // Part F9: team-colored weather_team_patch back emblem & hood accents
+                    ASSERT_FALSE(winter_slot2);
                     ASSERT_TRUE(rain_slot0);
-                    ASSERT_TRUE(rain_slot1);
+                    ASSERT_TRUE(rain_slot1);     // Part F9: team-colored weather_team_patch back emblem & hood accents
                     ASSERT_TRUE(saw_base_bound);
 
                     // Clean base bbox_min/bbox_max must match base-only geometry identically (weather excluded!)

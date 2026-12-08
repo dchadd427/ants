@@ -5022,6 +5022,7 @@ async function main() {
       p === '/map_picker.js' ||
       p === '/chat_plus.js' ||
       p === '/chat_images.js' ||
+      p === '/hotkeys_ui.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
@@ -5062,6 +5063,7 @@ async function main() {
     }
     if (
       p === '/src/themes.js' ||
+      p === '/src/settings_ini.js' ||
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
       p === '/src/map_catalog.js' ||

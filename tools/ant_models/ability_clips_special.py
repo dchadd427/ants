@@ -778,58 +778,69 @@ def _add_bomber_plant_bomb(scene: SceneBuilder, bomb_node: str, hide_origin: Vec
 
 
 def _add_bomber_defuse_bomb(scene: SceneBuilder, bomb_node: str, puff_node: str, hide_origin: Vec3) -> AnimationClip:
-    """Attach Bomber's authentic 1998 1.10s (`abdb`, 12f) bomb-defusal `"DefuseBomb"` clip."""
-    # Exact 1998 abdb 12-frame total duration = 1.10 s:
-    # f0-f2 (0.00-0.22s) cautious lean & goggle peer -> f3-f5 (0.32-0.62s) crouch & pinch/snuff fuse
-    # while squinting -> f6-f8 (0.70-0.90s) safe puff fizzle & startled recoil -> f9-f11 (0.98-1.10s) brow wipe & rest!
-    times = [0.00, 0.06, 0.16, 0.28, 0.44, 0.58, 0.68, 0.78, 0.88, 0.98, 1.04, 1.10]
+    """Attach Bomber's punchy 1.10s (`abdb`, 12f) Push-Down & Fuse-Snuff `"DefuseBomb"` clip.
+
+    Synced directly to 1998 audio cues 73 (220 ms) & 74 (620 ms) and the live 3D ground bomb:
+    - Beat 1 (0.00-0.22s): brisk forward lunge reaching onto the adjacent ground bomb tile
+    - Beat 2 (0.22-0.58s): deep braced two-handed downward push & twist-cram smothering the sparking fuse
+    - Beat 3 (0.62-0.86s): startled snuff-out recoil hop backward right as cue 74 steam/disarm VFX erupts
+    - Beat 4 (0.86-1.10s): relieved right-hand brow-wipe & upright settle
+    """
+    times = [0.00, 0.08, 0.16, 0.22, 0.34, 0.46, 0.56, 0.64, 0.74, 0.86, 0.98, 1.10]
     bx, by, bz = rest_t(scene, "upper_body")
 
     ub_d: List[Vec3] = [
         (0.0,  0.000,  0.000),  # 0.00 rest
-        (0.0, -0.012, +0.010),  # 0.06 cautious lean forward
-        (0.0, -0.022, +0.016),  # 0.16 tilt & peer at fuse
-        (0.0, -0.044, +0.026),  # 0.28 crouch over ground bomb
-        (0.0, -0.048, +0.022),  # 0.44 pinching fuse cautiously (leaning back slightly!)
-        (0.0, -0.046, +0.020),  # 0.58 snuffing spark!
-        (0.0, -0.018, -0.014),  # 0.68 POOF! startled recoil back!
-        (0.0, -0.012, -0.018),  # 0.78 holding breath as smoke clears
-        (0.0, -0.006, -0.008),  # 0.88 phew! safe!
-        (0.0, +0.004,  0.000),  # 0.98 relieved brow wipe
-        (0.0, +0.002,  0.000),  # 1.04 settle
+        (0.0, -0.018, +0.048),  # 0.08 brisk lean-in start
+        (0.0, -0.042, +0.115),  # 0.16 lunging onto bomb tile
+        (0.0, -0.068, +0.165),  # 0.22 cue 73: hands contact bomb top!
+        (0.0, -0.105, +0.235),  # 0.34 deep braced push-down #1!
+        (0.0, -0.112, +0.255),  # 0.46 twist-cram smothering fuse!
+        (0.0, -0.106, +0.245),  # 0.56 final hard downward press!
+        (0.0, +0.022, -0.055),  # 0.64 cue 74: POOF! startled recoil back!
+        (0.0, +0.014, -0.042),  # 0.74 catching breath as steam clears
+        (0.0, +0.004, -0.012),  # 0.86 phew! safe!
+        (0.0, +0.006,  0.000),  # 0.98 proud brow wipe
         (0.0,  0.000,  0.000),  # 1.10 exact rest wrap
     ]
     ub_eulers: List[Vec3] = [
         ( 0.00,  0.00,  0.00),
-        (+0.22,  0.00, +0.12),
-        (+0.34,  0.00, -0.14),
-        (+0.58,  0.00,  0.00),
-        (+0.50,  0.00, +0.05),
-        (+0.46,  0.00, -0.04),
-        (-0.16,  0.00,  0.00),
-        (-0.12,  0.00, +0.06),
-        (+0.04,  0.00, -0.04),
-        (-0.04, +0.08, +0.06),
-        (-0.02,  0.00,  0.00),
+        (+0.22,  0.00, +0.06),
+        (+0.38,  0.00, -0.04),
+        (+0.50,  0.00,  0.00),
+        (+0.68, +0.16, +0.08),  # rhythmic braced push-twist right
+        (+0.72, -0.16, -0.08),  # rhythmic braced push-twist left
+        (+0.68, +0.12, +0.05),  # final downward cram
+        (-0.26,  0.00,  0.00),  # snappy startled lean-back!
+        (-0.18,  0.00, +0.05),
+        (+0.02,  0.00, -0.04),
+        (-0.05, +0.08, +0.06),
         ( 0.00,  0.00,  0.00),
     ]
     head_eulers: List[Vec3] = [
         ( 0.00,  0.00,  0.00),
-        (+0.18, +0.10, +0.18),
-        (+0.24, -0.10, -0.18),
-        (+0.22,  0.00,  0.00),
-        (+0.12, -0.12, +0.10),  # leaning head slightly back while pinching!
-        (+0.08, +0.10, -0.08),
-        (-0.22,  0.00,  0.00),  # jolt back on puff!
-        (-0.14,  0.00,  0.08),
-        (+0.06, +0.14, -0.08),  # relieved sigh shake
-        (-0.06, -0.14, +0.08),  # brow wipe
-        (-0.02,  0.00,  0.00),
+        (+0.14, +0.06, +0.10),
+        (+0.18, -0.06, -0.10),
+        (+0.14,  0.00,  0.00),
+        (-0.06, -0.14, +0.10),  # bracing chin slightly up while watching fuse
+        (-0.08, +0.14, -0.10),
+        (-0.10, -0.08, +0.06),
+        (-0.24,  0.00,  0.00),  # startled jolt back on steam hiss!
+        (-0.14,  0.00, +0.08),
+        (+0.06, +0.16, -0.08),  # relieved sigh shake
+        (-0.06, -0.16, +0.08),  # brow wipe
         ( 0.00,  0.00,  0.00),
     ]
-    gaster_rx = [0.00, -0.10, -0.16, -0.28, -0.24, -0.22, +0.14, +0.10, -0.02, +0.04, 0.00, 0.00]
+    gaster_rx = [0.00, -0.10, -0.18, -0.26, -0.34, -0.36, -0.32, +0.20, +0.14, -0.02, +0.04, 0.00]
+
+    # Crisp recoil hop on root at cue 74 (0.64-0.74s) keeping feet strictly >= Y=0.0 across all frames!
+    root_t: List[Vec3] = [(0.0, 0.0, 0.0)] * len(times)
+    root_t[7] = (0.0, 0.065, -0.032)
+    root_t[8] = (0.0, 0.024, -0.020)
+    root_t[9] = (0.0, 0.000, -0.006)
 
     channels: List[AnimationChannel] = [
+        AnimationChannel("root", "translation", list(times), root_t),
         AnimationChannel("upper_body", "translation", list(times), [(bx + dx, by + dy, bz + dz) for dx, dy, dz in ub_d]),
         AnimationChannel("upper_body", "rotation", list(times), quat_track(rest_r(scene, "upper_body"), ub_eulers)),
         AnimationChannel("head_group", "rotation", list(times), quat_track(rest_r(scene, "head_group"), head_eulers)),
@@ -839,66 +850,95 @@ def _add_bomber_defuse_bomb(scene: SceneBuilder, bomb_node: str, puff_node: str,
             AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx]))
         )
 
-    # Cautious two-handed fuse-pinching arms -> recoil wide on puff -> relieved right-hand brow wipe!
+    # Bold overhead-readable two-handed push-down & twist -> wide recoil fling -> triumphant brow-wipe!
     arm_left_d = [
         ( 0.00,  0.00,  0.00),
-        (-0.16, +0.14, +0.14),
-        (-0.22, +0.20, +0.12),
-        (-0.28, +0.34, -0.06),  # hands converging on bomb fuse
-        (-0.30, +0.38, -0.08),  # pinching fuse!
-        (-0.32, +0.40, -0.10),  # snuffing spark!
-        (-0.44, -0.34, +0.62),  # startled fling wide!
-        (-0.32, -0.24, +0.44),
-        (-0.14, -0.08, +0.18),
+        (-0.34, -0.14, +0.08),  # reach forward toward bomb
+        (-0.56, -0.22, +0.04),  # hands extending onto bomb top
+        (-0.68, -0.26, -0.04),  # cue 73: pressing down on bomb!
+        (-0.78, -0.30, -0.10),  # deep push-down #1
+        (-0.82, -0.24, -0.06),  # push-twist cram
+        (-0.76, -0.28, -0.10),  # final snuff press
+        (-0.56, +0.34, +0.76),  # startled wide fling!
+        (-0.38, +0.24, +0.52),
+        (-0.16, +0.08, +0.20),
         (-0.08,  0.00, +0.10),
-        (-0.03,  0.00, +0.04),
         ( 0.00,  0.00,  0.00),
     ]
     arm_right_d = [
         ( 0.00,  0.00,  0.00),
-        (-0.16, -0.14, -0.14),
-        (-0.22, -0.20, -0.12),
-        (-0.28, -0.34, +0.06),
-        (-0.30, -0.38, +0.08),
-        (-0.32, -0.40, +0.10),
-        (-0.44, +0.34, -0.62),
-        (-0.32, +0.24, -0.44),
-        (-0.68, -0.26, -0.24),  # raise hand to wipe forehead!
-        (-0.74, -0.12, -0.36),  # brow-wipe sweep!
-        (-0.22, -0.06, -0.10),
+        (-0.34, +0.14, -0.08),
+        (-0.56, +0.22, -0.04),
+        (-0.68, +0.26, +0.04),
+        (-0.78, +0.24, +0.06),
+        (-0.82, +0.30, +0.10),
+        (-0.76, +0.28, +0.10),
+        (-0.56, -0.34, -0.76),  # startled wide fling!
+        (-0.38, -0.24, -0.52),
+        (-0.74, -0.26, -0.24),  # raise right hand to wipe goggles!
+        (-0.80, -0.10, -0.38),  # triumphant brow-wipe sweep!
         ( 0.00,  0.00,  0.00),
     ]
-    if "arm_left" in scene.nodes:
-        channels.append(AnimationChannel("arm_left", "rotation", list(times), quat_track(rest_r(scene, "arm_left"), arm_left_d)))
-    if "arm_right" in scene.nodes:
-        channels.append(AnimationChannel("arm_right", "rotation", list(times), quat_track(rest_r(scene, "arm_right"), arm_right_d)))
+    fore_left_d = [
+        ( 0.00,  0.00,  0.00),
+        (+0.12, -0.04,  0.00),
+        (+0.24, -0.08,  0.00),
+        (+0.34, -0.10,  0.00),
+        (+0.42, -0.12,  0.00),
+        (+0.46, -0.08,  0.00),
+        (+0.40, -0.10,  0.00),
+        (-0.36,  0.00,  0.00),
+        (-0.22,  0.00,  0.00),
+        (-0.08,  0.00,  0.00),
+        (-0.04,  0.00,  0.00),
+        ( 0.00,  0.00,  0.00),
+    ]
+    fore_right_d = [
+        ( 0.00,  0.00,  0.00),
+        (+0.12, +0.04,  0.00),
+        (+0.24, +0.08,  0.00),
+        (+0.34, +0.10,  0.00),
+        (+0.42, +0.08,  0.00),
+        (+0.46, +0.12,  0.00),
+        (+0.40, +0.10,  0.00),
+        (-0.36,  0.00,  0.00),
+        (-0.22,  0.00,  0.00),
+        (-0.54, +0.10,  0.00),  # bend forearm crisply for brow wipe
+        (-0.62, +0.16,  0.00),
+        ( 0.00,  0.00,  0.00),
+    ]
+    for node_n, track in (
+        ("arm_left", arm_left_d),
+        ("arm_right", arm_right_d),
+        ("forearm_left", fore_left_d),
+        ("forearm_right", fore_right_d),
+    ):
+        if node_n in scene.nodes:
+            channels.append(AnimationChannel(node_n, "rotation", list(times), quat_track(rest_r(scene, node_n), track)))
 
-    # Nervous squinting eyelids during fuse pinch & puff (f3-f7), reopening cleanly!
+    # Tight nervous squinting eyelids during push-down & snuff recoil (f3-f8), reopening cleanly!
     for lid_n in ("eyelid_left", "eyelid_right"):
         if lid_n in scene.nodes:
             r0_lid = rest_r(scene, lid_n)
-            squints = [0.0, 0.0, 0.18, 0.55, 0.78, 0.86, 0.98, 0.65, 0.15, 0.0, 0.0, 0.0]
+            squints = [0.0, 0.0, 0.20, 0.62, 0.88, 0.96, 0.94, 0.98, 0.62, 0.16, 0.0, 0.0]
             q_lid = [quat_mul(r0_lid, quat_from_axis_angle((1.0, 0.0, 0.0), sq)) for sq in squints]
             q_lid[-1] = q_lid[0]
             channels.append(AnimationChannel(lid_n, "rotation", list(times), q_lid))
 
     for node_n, side in (("antenna_left", +1.0), ("antenna_right", -1.0)):
         if node_n in scene.nodes and scene.get_node(node_n):
-            ant_del = [(-0.20 * urx, 0.0, side * 0.12 * hrz) for (urx, _, _), (_, _, hrz) in zip(ub_eulers, head_eulers)]
+            ant_del = [(-0.22 * urx, 0.0, side * 0.14 * hrz) for (urx, _, _), (_, _, hrz) in zip(ub_eulers, head_eulers)]
             channels.append(AnimationChannel(node_n, "rotation", list(times), quat_track(rest_r(scene, node_n), ant_del)))
 
-    # Armed ground bomb sits at (0, 0, +0.32) for f0-f5, fizzles away cleanly at f6 as the defuse puff pops!
-    b_gnd: Vec3 = (0.0, 0.0, +0.32)
-    bomb_pos = [hide_origin, b_gnd, b_gnd, b_gnd, b_gnd, b_gnd, hide_origin, hide_origin, hide_origin, hide_origin, hide_origin, hide_origin]
-    bomb_sc = [_TINY, _ONE, _ONE, _ONE, _ONE, (0.94, 0.94, 0.94), _TINY, _TINY, _TINY, _TINY, _TINY, _TINY]
-    channels.append(AnimationChannel(bomb_node, "translation", list(times), bomb_pos))
-    channels.append(AnimationChannel(bomb_node, "scale", list(times), bomb_sc))
-
-    p_loc: Vec3 = (0.0, 0.22, +0.32)
-    puff_pos = [hide_origin, hide_origin, hide_origin, hide_origin, hide_origin, hide_origin, p_loc, (0.0, 0.27, +0.33), (0.0, 0.31, +0.34), hide_origin, hide_origin, hide_origin]
-    puff_sc = [_TINY, _TINY, _TINY, _TINY, _TINY, _TINY, (1.15, 1.15, 1.15), (1.42, 1.32, 1.42), (0.55, 0.55, 0.55), _TINY, _TINY, _TINY]
-    channels.append(AnimationChannel(puff_node, "translation", list(times), puff_pos))
-    channels.append(AnimationChannel(puff_node, "scale", list(times), puff_sc))
+    # Keep duplicate fake ground bomb & static opaque sphere puff permanently hidden during DefuseBomb:
+    # the live 3D ground bomb on the adjacent tile squashes/sinks in items_3d.cpp while vfx_3d_collect.cpp
+    # drives the choking fuse sparks, steam hiss cloud, and safe-disarm ring directly on the real bomb!
+    hidden_pos = [hide_origin] * len(times)
+    hidden_sc = [_TINY] * len(times)
+    channels.append(AnimationChannel(bomb_node, "translation", list(times), hidden_pos))
+    channels.append(AnimationChannel(bomb_node, "scale", list(times), hidden_sc))
+    channels.append(AnimationChannel(puff_node, "translation", list(times), hidden_pos))
+    channels.append(AnimationChannel(puff_node, "scale", list(times), hidden_sc))
 
     clip = scene.add_animation("DefuseBomb", channels, replace=True)
     sync_leg_flex_to_clip(scene, "DefuseBomb", knee_bow=1.05, splay=0.25, swivel=0.0)

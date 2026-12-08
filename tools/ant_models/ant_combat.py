@@ -824,17 +824,17 @@ def _build_bandoliers(
     # Strap 0: draped wide & proud OVER TOP of left shoulder/pauldron (+X) -> front X-center
     # -> right waist (-X) cleanly ABOVE the thickened leg thighs -> rear X-center -> left shoulder.
     strap0_ctrl = [
-        (+0.305, 0.858, -0.024),  # wide & proud ON TOP OF left shoulder/pauldron (zero arm clip!)
-        (+0.278, 0.726, +0.154),  # draping boldly down front-left shoulder cap
+        (+0.278, 0.868, -0.024),  # tucked cleanly inward over left shoulder/pauldron (clears swinging deltoid!)
+        (+0.268, 0.728, +0.154),  # draping boldly down front-left shoulder cap
         (+0.150, 0.624, +0.252),  # diagonal across left pectoral toward front X-center
         ( 0.000, 0.550, +0.274),  # FRONT X-JUNCTION CENTER on mid-chest
-        (-0.154, 0.528, +0.204),  # diagonal down across lower-right ribs (clears mid thigh!)
-        (-0.228, 0.520, +0.068),  # wrapping right waist cleanly ABOVE mid-hip & thigh
-        (-0.230, 0.520, -0.098),  # right flank cleanly ABOVE rear-hip & thigh
-        (-0.158, 0.528, -0.254),  # lower-right back rising diagonally
+        (-0.154, 0.506, +0.204),  # diagonal down across lower-right ribs (clears bicep & thigh!)
+        (-0.224, 0.478, +0.068),  # wrapping right waist cleanly BELOW deltoid/bicep arc & ABOVE thigh
+        (-0.226, 0.478, -0.098),  # right flank cleanly BELOW deltoid/bicep arc & ABOVE rear-hip thigh
+        (-0.158, 0.506, -0.254),  # lower-right back rising diagonally
         ( 0.000, 0.568, -0.332),  # REAR X-JUNCTION CENTER on mid-back
         (+0.160, 0.678, -0.278),  # diagonal up across upper-left back
-        (+0.268, 0.782, -0.178),  # sweeping proudly up onto rear-left shoulder top
+        (+0.254, 0.788, -0.178),  # sweeping proudly up onto rear-left shoulder top
     ]
     strap1_ctrl = [(-x, y, z) for (x, y, z) in strap0_ctrl]
     pivot = np.array([0.0, 0.555, -0.028])
@@ -846,7 +846,7 @@ def _build_bandoliers(
     belt_segs = 8 if lod != "lod1" else 6
     ribbon_hw = 0.092
     ribbon_ht = 0.014
-    belt_clear = 0.018 if lod == "lod1" else 0.008
+    belt_clear = 0.029 if lod == "lod1" else 0.008
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         full_pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)

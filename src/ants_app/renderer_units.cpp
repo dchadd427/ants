@@ -395,7 +395,16 @@ void Renderer::ensure_cursors_3d_loaded() {
         int32_t out_w = 0, out_h = 0, win_w = 0, win_h = 0;
         backend_->get_output_size(out_w, out_h);
         backend_->get_window_size(win_w, win_h);
-        const double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
+        double dpi = (win_w > 0 && out_w > 0) ? (static_cast<double>(out_w) / static_cast<double>(win_w)) : 1.0;
+#if defined(_WIN32)
+        if (dpi <= 1.01 && sdl_window_ != nullptr) {
+            const int display = std::max(0, SDL_GetWindowDisplayIndex(sdl_window_));
+            float ddpi = 0.0f;
+            if (SDL_GetDisplayDPI(display, &ddpi, nullptr, nullptr) == 0 && ddpi > 96.0f) {
+                dpi = static_cast<double>(ddpi) / 96.0;
+            }
+        }
+#endif
         target_px = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base_px) * std::clamp(dpi, 1.0, 2.0))), 16, 128);
 #endif
     }

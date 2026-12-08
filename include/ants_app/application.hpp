@@ -43,6 +43,7 @@
 #include "ants_app/fps_overlay.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_app/live_match_stats.hpp"
 #include "ants_app/connections_overlay.hpp"
@@ -73,6 +74,11 @@
 #include "ants_app/window_layout.hpp"
 
 namespace ants::app {
+
+class TutorialDirector;
+class TutorialOverlay3D;
+enum class TutorialLessonId : uint8_t;
+struct TutorialCameraRequest;
 
 enum class AppState {
     Loading,
@@ -162,6 +168,7 @@ struct ApplicationConfig {
     /// setup screen after a match is the setup screen), and only for a game of this machine without the start menu: --host, --join, --join-url and the menu leave it alone. parse_arguments
     /// gives a game that names its map with --map the setup screen's way (start_in_map_select).
     bool play_at_once{false};
+    bool tutorial{false};  // --tutorial: launch offline 3D Interactive Tutorial on assets/tutorial/TUTORIAL.LVL
     /// --start-card-seconds N (0 - 60, default 0): a game on this computer opens the countdown card (the card of a room, see docs/MATCH_COUNTDOWN.md) for N seconds, counted in the 50 ms steps of
     /// the "Get ready" dialog, instead of that dialog's 5 s; the simulation waits for it as it waits for the dialog. 0 keeps the dialog. Only a game that starts a match here (a game of a room,
     /// a rejoin and a recording have no such start).
@@ -409,6 +416,7 @@ public:
     /// `layout()`, the whole canvas of its aspect, and so is every other screen: in the 960 x 540 canvas each is composed for it (its own wide version), in the 640 x 480 canvas each is
     /// the original's own page; a canvas of the other wide shapes (16:10, 21:9) shows the 960 x 540 page centred in it (CanvasLayout::page)
     Aspect aspect() const noexcept { return aspect_; }
+    bool aspect_auto() const noexcept { return aspect_auto_; }
     CanvasLayout canvas() const noexcept { return renderer_ ? CanvasLayout{renderer_->canvas_w(), renderer_->canvas_h()} : CanvasLayout::of(aspect_); }
     const LayoutRect& picture() const noexcept { return picture_; }
     /// THE ZOOM OF THE MAP VIEW (view_zoom.hpp, Renderer::zoomed): a level from the map's limit up to 2, four to a doubling (2, 1.68, 1.41, 1.19, 1 (the original's picture), 0.84, 0.71, 0.59, 0.5 ...),
@@ -491,6 +499,14 @@ public:
     void game_menu_set_open(bool open);
     bool game_menu_is_open() const noexcept { return game_menu_open_; }
     const std::string& game_menu_describe();
+    /// Customizable 11-action keyboard hotkeys (hotkeys.hpp) & Master Reset All Settings (application_game_menu.cpp)
+    const HotkeyMap& hotkeys() const noexcept { return hotkeys_; }
+    HotkeyMap& hotkeys() noexcept { return hotkeys_; }
+    const std::string& game_menu_hotkey_get(int action_id);
+    int game_menu_hotkey_set(int action_id, const std::string& chord, std::string* swapped_label = nullptr);
+    bool game_menu_hotkey_reset(int action_id);
+    bool game_menu_hotkey_reset_all();
+    void reset_all_settings();
     /// The desktop's drawn panel (game_menu_panel.hpp): it opens with Esc, Ctrl+O and the Options button where the browser has the page's own; the same rules say when it may open and when it closes
     GameMenuPanel& game_menu_panel() noexcept { return *menu_panel_; }
     void open_game_menu_panel();
@@ -533,6 +549,13 @@ public:
     /// (SDL scales the new canvas into it with bars). False when the game has no renderer yet; true for the shape that it already has (nothing happens).
     bool set_aspect(Aspect aspect);
     HUD& hud() noexcept { return hud_; }
+    bool tutorial_active() const noexcept;
+    bool start_tutorial();
+    bool start_tutorial_187_practice();
+    void exit_tutorial();
+    void restart_tutorial_lesson();
+    void restart_tutorial();
+    void jump_to_tutorial_lesson(TutorialLessonId id);
     ScorecardModal& scorecard() noexcept { return scorecard_; }
     MidiPlayer& midi_player() noexcept { return midi_player_; }
     AudioMixer& audio_mixer() noexcept { return audio_mixer_; }
@@ -864,6 +887,8 @@ private:
     health::ChangeTracker health_changes_;                // the damage and heal numbers (health_changes.hpp): read from the confirmed engine after every tick, drawn by the renderer; view only
     double health_clock_ms_{0.0};                         // ... their clock: real milliseconds that pass while the match runs (it stops while a match or a replay is paused)
     game_menu::MenuSettings menu_settings_;               // Master volume, Mute and the hit point numbers (application_game_menu.cpp)
+    HotkeyMap hotkeys_{};                                 // Active 11-action keyboard bindings (settings.ini `hotkey_*`)
+    std::string hotkey_export_buf_;                       // Stable UTF-8 buffer returned by Emscripten ants_hotkey_get()
     std::function<void()> on_game_menu_{nullptr};
     std::string game_menu_json_;                          // what ants_menu_describe hands to the page (it stays until the next call)
     bool game_menu_open_{false};                          // the page's settings panel is up: the game takes no input
@@ -1192,7 +1217,8 @@ private:
     void update_picture();                                // the screen changed (a match starts, the results open, the setup screen is back): the picture and the pointer's coordinates follow
     WindowRect initial_window_rect() const;                // what the window is created as: the picture's shape (see the definition)
     void apply_window_layout();                           // --grid / --cell, --window-pos, --window-size, the aspect's first size (native builds)
-    void choose_aspect();                                 // --aspect, else the settings' key `aspect`, else the config's (the platform's default from parse_arguments: 16:9, on a desktop and in the web build)
+    void choose_aspect();                                 // --aspect, else settings `aspect` ("auto" matches display on interactive desktop), else platform default
+    void sync_auto_aspect_for_current_display();          // when aspect_auto_ is active on interactive desktop, matches canvas shape to active display/resolution
     void choose_zoom();                                   // --zoom, else the settings' key `zoom`, else 1: the level that a match starts with when it is offered
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
@@ -1223,6 +1249,7 @@ private:
     game_menu::DisplayMode display_mode_{game_menu::DisplayMode::Borderless};
     game_menu::DisplayMode last_fullscreen_mode_{game_menu::DisplayMode::Borderless};
     bool display_mode_explicit_{false};                   // true once display_mode was explicitly set (settings.ini or Settings menu or CLI): applies to both menus and matches
+    bool aspect_auto_{false};                             // true on interactive desktop when aspect=auto (or unset with no --aspect): matches display/resolution shape automatically
     int32_t target_display_index_{0};                     // selected monitor index (0 .. display_monitors_.size()-1; overridden by --display if given)
     int32_t resolution_w_{0};
     int32_t resolution_h_{0};
@@ -1247,6 +1274,18 @@ private:
     void update_opening_fly_in(float dt);
     void interrupt_opening_fly_in();                      // immediately cancels fly-in and snaps camera to live control on click/wheel/drag/key
     void open_start_menu_options();                       // opens GameMenuPanel over the 3D Start Menu
+    std::string resolve_tutorial_map_path() const;
+    std::string resolve_tutorial_187_map_path() const;
+    bool tutorial_shields_point(int32_t x, int32_t y) const noexcept;
+    void tutorial_cancel_camera_glide() noexcept;
+    void tutorial_apply_camera_request(const TutorialCameraRequest& req);
+    void on_tutorial_sim_events(const std::vector<sim::AudioEvent>& audio_events,
+                                const std::vector<sim::NewsEvent>& news_events);
+    void update_tutorial(float dt);
+    void render_tutorial_overlay();
+    bool handle_tutorial_mouse_motion(int32_t x, int32_t y);
+    bool handle_tutorial_mouse_button(const SDL_MouseButtonEvent& button);
+    bool handle_tutorial_escape();
     std::string menu_showcase_map_path() const;
     void enter_map_select();                              // the setup screen is created (again): its labels stay empty until its refresh
 
@@ -1294,6 +1333,20 @@ private:
     float storm_thunder_delay_sec_{-1.0f};
     float storm_pending_thunder_intensity_{0.68f};
     bool storm_was_active_{false};
+
+    // Offline 3D Interactive Tutorial state
+    std::unique_ptr<TutorialDirector> tutorial_;
+    std::unique_ptr<TutorialOverlay3D> tutorial_overlay_;
+    struct TutorialCameraGlide {
+        bool active{false};
+        double start_x{0.0};
+        double start_y{0.0};
+        double target_x{0.0};
+        double target_y{0.0};
+        float elapsed_sec{0.0f};
+        float duration_sec{0.48f};
+    };
+    TutorialCameraGlide tutorial_cam_glide_{};
 
     // Smoothed FPS Display and Frametime Sparkline
     static constexpr size_t SPARKLINE_SAMPLES = 36;

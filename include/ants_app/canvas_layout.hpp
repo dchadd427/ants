@@ -146,6 +146,33 @@ inline bool parse_aspect(const std::string& text, Aspect& out, std::string& why)
     return false;
 }
 
+/// True when `text` is "auto" (case-insensitive) for settings.ini `aspect=auto`.
+inline bool is_auto_aspect_word(const std::string& text) noexcept {
+    if (text.size() != 4u) return false;
+    const auto lc = [](char c) noexcept -> char {
+        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+    };
+    return lc(text[0]) == 'a' && lc(text[1]) == 'u' && lc(text[2]) == 't' && lc(text[3]) == 'o';
+}
+
+/// Nearest shape of kAspectTable to a landscape window/display of w x h (mirrors web/shapes.js closest()).
+/// Ties go to the narrower shape; invalid or portrait sizes fall back to kPlatformDefaultAspect.
+inline Aspect best_aspect_for(int32_t w, int32_t h) noexcept {
+    if (w <= 0 || h <= 0 || w < h) return kPlatformDefaultAspect;
+    const double ratio = static_cast<double>(w) / static_cast<double>(h);
+    Aspect best = kAspectTable[0].aspect;
+    double best_off = 1e9;
+    for (const AspectRow& row : kAspectTable) {
+        const double shape = static_cast<double>(row.width) / static_cast<double>(row.height);
+        const double off = std::max(shape / ratio, ratio / shape) - 1.0;
+        if (off < best_off) {
+            best_off = off;
+            best = row.aspect;
+        }
+    }
+    return best;
+}
+
 /// How a canvas is shown in a window of out_w x out_h pixels
 struct CanvasFit {
     int32_t out_w{0};

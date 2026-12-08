@@ -11,6 +11,7 @@
 #include "ants_app/application.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/tutorial_mode.hpp"
 #include "ants_app/version.hpp"
 
 #if defined(__EMSCRIPTEN__)
@@ -40,6 +41,8 @@ namespace ants::app {
 // The new settings come back from the settings file; the ant health marks are the HUD's (hurt ants with a bar, until a player chooses otherwise)
 void Application::load_game_menu_settings() {
     menu_settings_.load(config_store_);
+    hotkeys_.load(config_store_);
+    hud_.set_hotkeys(&hotkeys_);
     if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping says it for this run; the settings file is not changed by it)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
     if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
@@ -134,6 +137,12 @@ public:
     std::string version() override { return std::string("v") + std::string(ants::VERSION_STRING); }
     std::vector<std::string> choices(int id) override { return app_.game_menu_choices(id); }
     bool enabled(int id) override { return app_.game_menu_enabled(id); }
+    std::string hotkey_get(int id) override { return app_.game_menu_hotkey_get(id); }
+    int hotkey_set(int id, const std::string& chord, std::string* swapped_label) override {
+        return app_.game_menu_hotkey_set(id, chord, swapped_label);
+    }
+    bool hotkey_reset(int id) override { return app_.game_menu_hotkey_reset(id); }
+    bool hotkey_reset_all() override { return app_.game_menu_hotkey_reset_all(); }
 
 private:
     Application& app_;
@@ -193,7 +202,7 @@ bool Application::feed_game_menu_panel(const SDL_Event& event) {
     menu_panel_->set_picture(picture_.w, picture_.h, renderer_ ? renderer_->output_scale() : 1.0);
     switch (event.type) {
         case SDL_KEYDOWN:
-            menu_panel_->on_key(event.key.keysym.sym, event.key.repeat != 0);
+            menu_panel_->on_key(event.key.keysym.sym, event.key.repeat != 0, static_cast<uint16_t>(event.key.keysym.mod));
             return true;
         case SDL_TEXTINPUT:
             return true;
@@ -255,6 +264,7 @@ bool Application::match_held() const {
 
 // What Leave game would do (the rules of confirm_quit, in the same order)
 int Application::game_menu_leave_kind() const {
+    if (tutorial_active()) return static_cast<int>(game_menu::LeaveKind::Tutorial);
     const bool running = state_ == AppState::Playing && !sim_.is_match_over();
     return static_cast<int>(game_menu::leave_kind(replay_mode_, match_held(), network_active(), sim_.other_sides(local_player_id_), running));
 }
@@ -302,6 +312,7 @@ int Application::game_menu_get(int what) {
         case gm::kFactWhere:       return game_menu_where();
         case gm::kFactNeedsAnswer: return game_menu_needs_answer() ? 1 : 0;
         case gm::kFactLeave:       return game_menu_leave_kind();
+        case gm::kFactTutorial:    return tutorial_active() ? 1 : 0;
         case gm::kMaster:          return menu_settings_.master;
         case gm::kMusic:           return hud_.get_music_volume();
         case gm::kEffects:         return hud_.get_sound_volume();
@@ -315,6 +326,8 @@ int Application::game_menu_get(int what) {
         case gm::kResolution:
             if (display_resolutions_.empty()) refresh_display_resolutions();
             return current_resolution_index();
+        case gm::kDesktopAspect:
+            return aspect_auto_ ? 0 : (aspect_place(aspect_) + 1);
         case gm::kAntHealth:       return static_cast<int>(hud_.ant_health().when);
         case gm::kHealthStyle:     return static_cast<int>(hud_.ant_health().style);
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
@@ -325,6 +338,7 @@ int Application::game_menu_get(int what) {
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kChatFilter:      return static_cast<int>(menu_settings_.chat_filter);
+        case gm::kTutorialBanner:  return menu_settings_.hide_tutorial_banner ? 0 : 1;
         case gm::kScroll:          return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
@@ -360,6 +374,13 @@ bool Application::game_menu_set(int id, int value, bool save) {
             return true;
         case gm::kDisplayMode:
             if (value < 0 || value > 2) return false;
+#if !defined(__EMSCRIPTEN__)
+            if (!config_.headless) {
+                aspect_auto_ = true;
+                menu_settings_.aspect = "auto";
+                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
+            }
+#endif
             return apply_display_mode(static_cast<gm::DisplayMode>(value), resolution_w_, resolution_h_, save);
         case gm::kMonitor: {
             if (display_monitors_.empty()) refresh_display_monitors();
@@ -367,6 +388,13 @@ bool Application::game_menu_set(int id, int value, bool save) {
             target_display_index_ = value;
             menu_settings_.monitor = value;
             if (save) menu_settings_.write(config_store_, id);
+#if !defined(__EMSCRIPTEN__)
+            if (!config_.headless) {
+                aspect_auto_ = true;
+                menu_settings_.aspect = "auto";
+                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
+            }
+#endif
             return relocate_window_to_target_monitor();
         }
         case gm::kResolution: {
@@ -374,7 +402,36 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (value < 0 || static_cast<size_t>(value) >= display_resolutions_.size()) return false;
             if (current_display_mode() == gm::DisplayMode::Borderless) return false;
             const DisplayResolution res = display_resolutions_[static_cast<size_t>(value)];
+#if !defined(__EMSCRIPTEN__)
+            if (!config_.headless) {
+                aspect_auto_ = true;
+                menu_settings_.aspect = "auto";
+                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
+            }
+#endif
             return apply_display_mode(current_display_mode(), res.w, res.h, save);
+        }
+        case gm::kDesktopAspect: {
+            if (value < 0 || value > static_cast<int>(kAspectTable.size())) return false;
+            if (value == 0) {
+#if !defined(__EMSCRIPTEN__)
+                aspect_auto_ = !config_.headless;
+#else
+                aspect_auto_ = false;
+#endif
+                menu_settings_.aspect = "auto";
+                if (save) menu_settings_.write(config_store_, id);
+                sync_auto_aspect_for_current_display();
+                return true;
+            }
+            Aspect chosen = Aspect::Wide16x9;
+            if (!aspect_at_place(value - 1, chosen)) return false;
+            aspect_auto_ = false;
+            menu_settings_.aspect = aspect_name(chosen);
+            if (save) menu_settings_.write(config_store_, id);
+            if (renderer_) set_aspect(chosen);
+            else aspect_ = chosen;
+            return true;
         }
         case gm::kHealthChanges:
             if (value != 0 && value != 1) return false;                                  // (an On / Off word that the row does not have)
@@ -425,6 +482,11 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (save) menu_settings_.write(config_store_, id);
             hud_.set_chat_filter(menu_settings_.chat_filter);
             return true;
+        case gm::kTutorialBanner:
+            if (value != 0 && value != 1) return false;
+            menu_settings_.hide_tutorial_banner = (value == 0);
+            if (save) menu_settings_.write(config_store_, id);
+            return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
             const gm::Row* row = gm::find_row(id);
@@ -457,11 +519,50 @@ bool Application::game_menu_do(int action) {
         return true;
 #endif
     }
+    if (action == gm::kActStartTutorial) {
+        const bool from_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+        if ((!from_start_menu && game_menu_where() != 0) || network_active() || replay_mode_ || tutorial_active()) return false;
+        game_menu_open_ = false;
+        game_menu_closing_ = false;
+        hud_.set_menu_latched(false);
+        return start_tutorial();
+    }
+    if (action == gm::kActResetAllSettings) {
+        const bool from_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+        if (!from_start_menu && game_menu_where() < 0) return false;
+        reset_all_settings();
+        return true;
+    }
+    if (action == gm::kActResetHotkeys) {
+        const bool from_start_menu = menu_panel_from_start_menu_ && state_ == AppState::StartMenu && use_ui_3d();
+        if (!from_start_menu && game_menu_where() < 0) return false;
+        return game_menu_hotkey_reset_all();
+    }
     if (game_menu_where() < 0) return false;
+    if (action == gm::kActRestartLesson) {
+        if (!tutorial_active()) return false;
+        game_menu_open_ = false;
+        game_menu_closing_ = false;
+        hud_.set_menu_latched(false);
+        restart_tutorial_lesson();
+        return true;
+    }
+    if (action == gm::kActRestartTutorial) {
+        if (!tutorial_active()) return false;
+        game_menu_open_ = false;
+        game_menu_closing_ = false;
+        hud_.set_menu_latched(false);
+        restart_tutorial();
+        return true;
+    }
     if (action == gm::kActLeave) {
         game_menu_open_ = false;
         game_menu_closing_ = false;
         hud_.set_menu_latched(false);
+        if (tutorial_active()) {
+            exit_tutorial();
+            return true;
+        }
         confirm_quit();
         return true;
     }
@@ -474,8 +575,95 @@ const std::string& Application::game_menu_describe() {
 #else
     constexpr bool kWeb = false;
 #endif
-    game_menu_json_ = game_menu::describe_json(replay_mode_, kWeb);
+    game_menu_json_ = game_menu::describe_json(replay_mode_, kWeb, &hotkeys_);
     return game_menu_json_;
+}
+
+const std::string& Application::game_menu_hotkey_get(int action_id) {
+    if (action_id < 0 || static_cast<size_t>(action_id) >= kHotkeyActionCount) {
+        hotkey_export_buf_.clear();
+        return hotkey_export_buf_;
+    }
+    hotkey_export_buf_ = hotkeys_.formatted(static_cast<HotkeyAction>(action_id));
+    return hotkey_export_buf_;
+}
+
+int Application::game_menu_hotkey_set(int action_id, const std::string& chord, std::string* swapped_label) {
+    if (action_id < 0 || static_cast<size_t>(action_id) >= kHotkeyActionCount) return 0;
+    const HotkeyBindResult res = hotkeys_.set_from_string(static_cast<HotkeyAction>(action_id), chord);
+    if (res.status == HotkeyBindStatus::Invalid) return 0;
+    hotkeys_.save(config_store_);
+    if (tutorial_) tutorial_->set_hotkeys(&hotkeys_);
+    if (res.status == HotkeyBindStatus::Swapped && swapped_label != nullptr) {
+        const HotkeyMeta* other = hotkey_meta(res.swapped_with);
+        if (other != nullptr) *swapped_label = other->label;
+    }
+    return static_cast<int>(res.status);
+}
+
+bool Application::game_menu_hotkey_reset(int action_id) {
+    if (action_id < 0 || static_cast<size_t>(action_id) >= kHotkeyActionCount) return false;
+    const HotkeyBindResult res = hotkeys_.reset_one(static_cast<HotkeyAction>(action_id));
+    if (res.status == HotkeyBindStatus::Invalid) return false;
+    hotkeys_.save(config_store_);
+    if (tutorial_) tutorial_->set_hotkeys(&hotkeys_);
+    return true;
+}
+
+bool Application::game_menu_hotkey_reset_all() {
+    hotkeys_.reset_all();
+    HotkeyMap::erase_all(config_store_, true);
+    if (tutorial_) tutorial_->set_hotkeys(&hotkeys_);
+    return true;
+}
+
+void Application::reset_all_settings() {
+    menu_settings_.reset_all_to_defaults(config_store_);
+    hotkeys_.reset_all();
+    hud_.options().load(config_store_);
+    hud_.set_ant_health(menu_settings_.ant_health);
+    hud_.set_chat_filter(menu_settings_.chat_filter);
+    hud_.set_hotkeys(&hotkeys_);
+    health_changes_.reset();
+    connections_open_ = false;
+    connections_press_ = false;
+
+    audio_mixer_.set_sound_volume(hud_.get_sound_volume());
+    const float music_vol = static_cast<float>((std::clamp(hud_.get_music_volume(), 0, 100) * 0xffff) / 100) / 65535.0f;
+    audio_mixer_.set_music_volume(music_vol);
+    midi_player_.set_volume(music_vol);
+    audio_mixer_.set_output_gain(menu_settings_.gain());
+    audio_mixer_.set_weather_volume(menu_settings_.weather_volume);
+    audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
+
+    if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    apply_graphics_settings();
+
+    const bool default_3d = (config_.view_mode == ApplicationConfig::ViewMode::View3D);
+    zoom_wanted_ = default_3d ? zoom::series(-2) : zoom::kNormal;
+    apply_zoom_preference();
+
+    display_mode_explicit_ = false;
+    menu_settings_.display_mode_explicit = false;
+    match_fullscreen_wanted_ = true;
+    target_display_index_ = 0;
+    resolution_w_ = 0;
+    resolution_h_ = 0;
+    display_mode_ = game_menu::DisplayMode::Borderless;
+#if !defined(__EMSCRIPTEN__)
+    aspect_auto_ = !config_.headless;
+    if (!config_.headless && window_ != nullptr) {
+        if (state_ == AppState::Playing) {
+            apply_display_mode(game_menu::DisplayMode::Borderless, 0, 0, false);
+            display_mode_explicit_ = false;
+            menu_settings_.display_mode_explicit = false;
+        } else {
+            apply_match_fullscreen(false);
+            sync_auto_aspect_for_current_display();
+        }
+    }
+#endif
+    if (tutorial_) tutorial_->set_hotkeys(&hotkeys_);
 }
 
 std::vector<std::string> Application::game_menu_choices(int id) {
@@ -499,6 +687,15 @@ std::vector<std::string> Application::game_menu_choices(int id) {
         }
         return out;
     }
+    if (id == game_menu::kDesktopAspect) {
+        std::vector<std::string> out;
+        out.reserve(kAspectTable.size() + 1u);
+        out.emplace_back("Auto");
+        for (const AspectRow& row : kAspectTable) {
+            out.emplace_back(row.label);
+        }
+        return out;
+    }
     return {};
 }
 
@@ -508,6 +705,9 @@ bool Application::game_menu_enabled(int id) const {
     }
     if (id == game_menu::kResolution) {
         return current_display_mode() != game_menu::DisplayMode::Borderless;
+    }
+    if (id == game_menu::kInteractiveTutorial) {
+        return !network_active() && !replay_mode_ && !tutorial_active();
     }
     return true;
 }
@@ -548,5 +748,22 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ants_menu_open(int open) {
 // without altering CSS layout size or breaking pointer coordinate mapping.
 extern "C" EMSCRIPTEN_KEEPALIVE void ants_apply_canvas_size(int width, int height) {
     if (g_web_app != nullptr) g_web_app->apply_web_backing_size(width, height);
+}
+
+// Active hotkey chord (UTF-8 C string) for action id 0..10 ("" for invalid id or no game); read with UTF8ToString.
+extern "C" EMSCRIPTEN_KEEPALIVE const char* ants_hotkey_get(int id) {
+    static const std::string none;
+    return g_web_app == nullptr ? none.c_str() : g_web_app->game_menu_hotkey_get(id).c_str();
+}
+
+// Rebinds action id 0..10 to `chord` (e.g. "Ctrl+S", "G", "F2"). Returns 0 = invalid/reserved, 1 = bound, 2 = swapped.
+extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_set(int id, const char* chord) {
+    if (g_web_app == nullptr || chord == nullptr) return 0;
+    return g_web_app->game_menu_hotkey_set(id, std::string(chord));
+}
+
+// Resets a single hotkey action id 0..10 back to its factory default; returns 1 on success.
+extern "C" EMSCRIPTEN_KEEPALIVE int ants_hotkey_reset(int id) {
+    return (g_web_app != nullptr && g_web_app->game_menu_hotkey_reset(id)) ? 1 : 0;
 }
 #endif

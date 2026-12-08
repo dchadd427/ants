@@ -114,13 +114,14 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
     if (show_match_start_modal_) return handle_countdown_key(key, mod, repeat);          // (protocol 21: the countdown card takes the keys of the chat)
 
     const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
+    const bool alt = (mod & KMOD_ALT) != 0;
     const bool shift = (mod & KMOD_SHIFT) != 0;
     const auto& world = world_of(sim);
-    if (view_only_ && ctrl && (key == 'a' || key == 'A' || key == 'h' || key == 'H' || key == 'n' || key == 'N' || key == 'p' || key == 'P' || key == 's' || key == 'S')) return true;     // (a replay picks nothing)
+    const HotkeyMap& hk = active_hotkeys();
 
     // In 2D Classic the chat edit control is always active while chat is on; in 3D Modern HUD it is toggled via Enter / Shift+Enter.
     const bool chat_accepts_typing = chat_writable() && (!modern_3d_hud_ || hud_3d_.chat_input_open());
-    if (chat_accepts_typing && !ctrl) {
+    if (chat_accepts_typing && !ctrl && !alt) {
         if (key >= 32 && key <= 126) {
             if (chat_input_.size() < kChatInputMax) chat_input_.push_back(static_cast<char>(key));
             return true;
@@ -131,16 +132,8 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
         }
     }
 
-    // Keys of any modifier state
+    // Reserved keys (never rebindable): Enter / KP Enter / Escape
     switch (key) {
-        case SDLK_F1:                                          // quick help (page 0; legacy 2D Classic only)
-            if (modern_3d_hud_) return false;
-            open_quick_help();
-            return true;
-        case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_F12:
-            if (modern_3d_hud_) return false;
-            if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
-            return true;
         case SDLK_RETURN: case SDLK_KP_ENTER:                  // 2D: FUN_010103eb; 3D: LoL-style open/send/close toggle (Shift+Enter: All)
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);
             return true;
@@ -161,69 +154,90 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
             break;
     }
 
-    if (!ctrl) return false;
-    switch (key) {
-        case 'a': case 'A':                                    // select all own ants, panel 3 or 4, the voice of the first
-            select_all_friendly(world);
-            return true;
-        case 'h': case 'H':                                    // the home hill (panel 2); no hatch, no scrolling
+    // Rebindable hotkeys (active in both 2D and 3D; view_only replays swallow play-only actions without selecting/ordering)
+    if (hk.matches(HotkeyAction::HealthMarks, key, mod)) {
+        set_ant_health({health_.when == health::When::Off ? health_resume_ : health::When::Off, health_.style});
+        return true;
+    }
+    if (hk.matches(HotkeyAction::OpenSettings, key, mod)) {
+        if (on_menu_request_) on_menu_request_();
+        return true;
+    }
+    if (hk.matches(HotkeyAction::QuitDialog, key, mod)) {
+        open_quit_dialog();
+        return true;
+    }
+    if (hk.matches(HotkeyAction::SelectAll, key, mod)) {
+        if (!view_only_) select_all_friendly(world);
+        return true;
+    }
+    if (hk.matches(HotkeyAction::HomeHill, key, mod)) {
+        if (!view_only_) {
             clear_selection();
             unlatch_pedestals();
             select_base(local_player_id_);
-            return true;
-        case 'l': case 'L':                                    // the ant health marks: off, or on as they were before
-            set_ant_health({health_.when == health::When::Off ? health_resume_ : health::When::Off, health_.style});
-            return true;
-        case 'o': case 'O':
-            if (on_menu_request_) on_menu_request_();                 // Ctrl+O: the settings menu (the original's options window is gone: its settings are the menu's)
-            return true;
-        case 'q': case 'Q':
-            open_quit_dialog();
-            return true;
-        case 's': case 'S': {                                  // the stop order, without flash, lock or deselect (panels 3 and 4)
+        }
+        return true;
+    }
+    if (hk.matches(HotkeyAction::Stop, key, mod)) {
+        if (!view_only_) {
             const PanelMode panel = panel_mode(world);
             // (a held key is not a stream of orders: a Stop of a big selection is up to 48 commands, and 20 repeats a second of it would fill the sequencer's carry and cost the player its seat)
             if (!repeat && (panel == PanelMode::OneAnt || panel == PanelMode::Ants)) stop_selected(sim);
-            return true;
         }
-        case 'n': case 'N': case 'p': case 'P': {
-            // Next / previous own ant (FUN_0102609a 0x1026330): the search starts at the lowest selected slot (nothing selected: the last one), steps
-            // by one in the direction, the selection is replaced (panel 3, no voice) and the view scrolls just far enough to show the +-128 px square
-            std::vector<const sim::AntSnapshot*> mine;
-            for (const auto& a : world.ants) {
-                if (a.player_id == local_player_id_) mine.push_back(&a);
-            }
-            if (mine.empty()) return true;
-            const int64_t count = static_cast<int64_t>(mine.size());
-            int64_t start = count - 1;
-            for (int64_t i = 0; i < count; ++i) {
-                if (is_ant_selected(mine[static_cast<size_t>(i)]->id)) { start = i; break; }
-            }
-            const int64_t dir = (key == 'n' || key == 'N') ? 1 : -1;
-            const sim::AntSnapshot* ant = mine[static_cast<size_t>((start + count + dir) % count)];
-            select_ant(ant->id, false);
-            unlatch_pedestals();
-            const int32_t map_w = static_cast<int32_t>(world.width) * 32;
-            const int32_t map_h = static_cast<int32_t>(world.height) * 32;
-            int32_t dx = 0;
-            int32_t dy = 0;
-            // (at a zoom the view shows view / zoom world pixels, and its origin may lie half a pixel inside a world pixel: the scroll counts from the whole part, so the left / top edge of
-            // the square, a margin around the ant, may end up half a world pixel = one screen pixel outside the view)
-            const bool plain = camera.zoom == zoom::kNormal;
-            const int32_t ox = plain ? camera.world_x : static_cast<int32_t>(std::floor(camera.x));
-            const int32_t oy = plain ? camera.world_y : static_cast<int32_t>(std::floor(camera.y));
-            detail::scroll_to_show(std::max(ant->px - 128, 0), std::max(ant->py - 128, 0), std::min(ant->px + 128, map_w), std::min(ant->py + 128, map_h),
-                                   ox, oy, dx, dy, zoom::visible(layout_.view().w, camera.zoom), zoom::visible(layout_.view().h, camera.zoom));
-            if (plain) {
-                camera.x = static_cast<float>(camera.world_x);          // (both fields describe the same origin)
-                camera.y = static_cast<float>(camera.world_y);
-            }
-            camera.scroll_pixels(dx, dy, world.width, world.height);
-            return true;
-        }
-        default:
-            return false;                                      // Ctrl+B / C / F / M / T ... do nothing in the original
+        return true;
     }
+    const bool want_next = hk.matches(HotkeyAction::NextAnt, key, mod);
+    const bool want_prev = !want_next && hk.matches(HotkeyAction::PrevAnt, key, mod);
+    if (want_next || want_prev) {
+        if (view_only_) return true;
+        // Next / previous own ant (FUN_0102609a 0x1026330): the search starts at the lowest selected slot (nothing selected: the last one), steps
+        // by one in the direction, the selection is replaced (panel 3, no voice) and the view scrolls just far enough to show the +-128 px square
+        std::vector<const sim::AntSnapshot*> mine;
+        for (const auto& a : world.ants) {
+            if (a.player_id == local_player_id_) mine.push_back(&a);
+        }
+        if (mine.empty()) return true;
+        const int64_t count = static_cast<int64_t>(mine.size());
+        int64_t start = count - 1;
+        for (int64_t i = 0; i < count; ++i) {
+            if (is_ant_selected(mine[static_cast<size_t>(i)]->id)) { start = i; break; }
+        }
+        const int64_t dir = want_next ? 1 : -1;
+        const sim::AntSnapshot* ant = mine[static_cast<size_t>((start + count + dir) % count)];
+        select_ant(ant->id, false);
+        unlatch_pedestals();
+        const int32_t map_w = static_cast<int32_t>(world.width) * 32;
+        const int32_t map_h = static_cast<int32_t>(world.height) * 32;
+        int32_t dx = 0;
+        int32_t dy = 0;
+        // (at a zoom the view shows view / zoom world pixels, and its origin may lie half a pixel inside a world pixel: the scroll counts from the whole part, so the left / top edge of
+        // the square, a margin around the ant, may end up half a world pixel = one screen pixel outside the view)
+        const bool plain = camera.zoom == zoom::kNormal;
+        const int32_t ox = plain ? camera.world_x : static_cast<int32_t>(std::floor(camera.x));
+        const int32_t oy = plain ? camera.world_y : static_cast<int32_t>(std::floor(camera.y));
+        detail::scroll_to_show(std::max(ant->px - 128, 0), std::max(ant->py - 128, 0), std::min(ant->px + 128, map_w), std::min(ant->py + 128, map_h),
+                               ox, oy, dx, dy, zoom::visible(layout_.view().w, camera.zoom), zoom::visible(layout_.view().h, camera.zoom));
+        if (plain) {
+            camera.x = static_cast<float>(camera.world_x);          // (both fields describe the same origin)
+            camera.y = static_cast<float>(camera.world_y);
+        }
+        camera.scroll_pixels(dx, dy, world.width, world.height);
+        return true;
+    }
+
+    // Legacy 2D Classic only: F1 quick help and F9-F12 quick chat (disabled in 3D mode)
+    if (!modern_3d_hud_) {
+        if (key == SDLK_F1) {
+            open_quick_help();
+            return true;
+        }
+        if (key >= SDLK_F9 && key <= SDLK_F12) {
+            if (!repeat && chat_writable()) trigger_quick_chat(static_cast<size_t>(key - SDLK_F9));
+            return true;
+        }
+    }
+    return false;
 }
 
 void HUD::handle_text_input(const std::string& text) {

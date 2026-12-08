@@ -41,6 +41,26 @@
             try { return m[name](a, b, c); } catch (e) { return -1; }
         }
         function get(what) { return call('_ants_menu_get', what); }
+        function hasHk() { var m = mod(); return !!(info && info.hotkeys && info.hotkeys.length && m && typeof m._ants_hotkey_set === 'function'); }
+        function getHk(id, fb) { var m = mod(); try { var p = m && m._ants_hotkey_get && m._ants_hotkey_get(id); return (p && m.UTF8ToString && m.UTF8ToString(p)) || fb || ''; } catch (e) { return fb || ''; } }
+        function setHk(id, s) {
+            var m = mod();
+            if (!m || typeof m._ants_hotkey_set !== 'function') return 0;
+            try {
+                if (m.ccall) return m.ccall('ants_hotkey_set', 'number', ['number', 'string'], [id, s]);
+                if (m._malloc && m._free && m.stringToUTF8) { var n = (m.lengthBytesUTF8 ? m.lengthBytesUTF8(s) : s.length * 4) + 1, p = m._malloc(n); try { m.stringToUTF8(s, p, n); return m._ants_hotkey_set(id, p); } finally { m._free(p); } }
+                return m._ants_hotkey_set(id, s);
+            } catch (e) { return 0; }
+        }
+        function evChord(e) {
+            var k = (e.key || '').trim(), c = (e.code || '').trim(), kl = k.toLowerCase(), cl = c.toLowerCase();
+            if (kl === 'escape' || cl === 'escape') return { r: 'cancel' };
+            if (MODIFIER.test(k) || /^(Control|Shift|Alt|Meta|OS)/.test(c)) return { r: 'mod' };
+            if (/^(enter|return|numpadenter|backspace|printscreen|capslock|numlock|scrolllock|pause)$/.test(kl)) return { r: 'no' };
+            var b = /^Key[A-Z]$/.test(c) ? c.slice(3) : /^Digit[0-9]$/.test(c) ? c.slice(5) : /^F([1-9]|1[0-2])$/i.test(c) ? c.toUpperCase() : /^Arrow(Up|Down|Left|Right)$/.test(c) ? c.slice(5) : /^(Space|Tab|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Insert|Delete|Home|End|PageUp|PageDown)$/.test(c) ? c : /^[a-z0-9]$/i.test(k) ? k.toUpperCase() : '';
+            if (!b || (e.altKey && b === 'F4') || ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && b === 'Delete')) return { r: 'no' };
+            return { ok: true, c: (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + b };
+        }
         function describe() {
             var m = mod();
             if (!m || typeof m._ants_menu_describe !== 'function' || typeof m.UTF8ToString !== 'function') return null;
@@ -242,8 +262,28 @@
             }
             if (touch) group('TOUCH', watching ? c.touchWatch : c.touch, false);
             else group('MOUSE', watching ? c.mouseWatch : c.mouse, false);
-            group('KEYS', c.keys, true);
-            box.appendChild(el('p', 'gm-fine', 'View only. ' + (c.note || '')));
+            if (hasHk()) {
+                var hr = el('div', 'gm-hkh'), ra = el('button', 'btn gm-hk-reset-all', 'Reset Hotkeys');
+                ra.type = 'button';
+                ra.addEventListener('click', function () { state.cap = -1; state.hm = 'Hotkeys reset.'; call('_ants_menu_do', 7); info = describe() || info; if (page.onHotkeysChanged) page.onHotkeysChanged(); fillPane('controls'); });
+                hr.appendChild(el('h3', 'gm-gh', 'KEYS')); hr.appendChild(ra); box.appendChild(hr);
+                if (state.hm) box.appendChild(el('p', 'gm-hkm', state.hm));
+                var hg = el('div', 'gm-kgrid'); box.appendChild(hg);
+                info.hotkeys.forEach(function (hk) {
+                    if (watching && hk.playOnly) return;
+                    var ch = getHk(hk.id, hk.chord || hk.def), cap = state.cap === hk.id, ln = el('div', 'gm-row gm-krow'), ctl = el('div', 'gm-ctl gm-hkc');
+                    var kb = el('button', 'btn gm-hk-btn' + (cap ? ' on' : ''), cap ? 'Press a key...' : ch);
+                    kb.type = 'button';
+                    kb.addEventListener('click', function () { state.cap = cap ? -1 : hk.id; state.hm = cap ? 'Canceled.' : 'Press key (Esc cancels).'; fillPane('controls'); });
+                    var rs = el('button', 'btn gm-hk-reset', '\u21ba'); rs.type = 'button'; rs.disabled = !hk.def || ch === hk.def;
+                    rs.addEventListener('click', function () { state.cap = -1; setHk(hk.id, hk.def); info = describe() || info; if (page.onHotkeysChanged) page.onHotkeysChanged(); state.hm = 'Reset to ' + hk.def; fillPane('controls'); });
+                    ctl.appendChild(kb); ctl.appendChild(rs); ln.appendChild(el('div', 'gm-lab', hk.label)); ln.appendChild(ctl); hg.appendChild(ln);
+                });
+                box.appendChild(el('p', 'gm-fine', 'Click a key to rebind. ' + (c.note || '')));
+            } else {
+                group('KEYS', c.keys, true);
+                box.appendChild(el('p', 'gm-fine', 'View only. ' + (c.note || '')));
+            }
             return box;
         }
 
@@ -253,12 +293,19 @@
             dropPicker();
             pane.textContent = '';
             state.fsButton = null;
+            state.tab = id;
             if (id === 'controls') { pane.appendChild(controlsList(watching)); return; }
             var n = 0;
             info.rows.forEach(function (row) { if (row.sec === id) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); } });
+            if (id === 'game' && hasHk()) {
+                var bar = el('div', 'gm-rb'), rb = el('button', 'btn gm-reset-all', 'Reset All Settings');
+                rb.type = 'button'; rb.addEventListener('click', function () { showAsk(true, true); });
+                bar.appendChild(rb); pane.appendChild(bar);
+            }
         }
 
         function selectTab(id, focus) {
+            if (state && id !== 'controls') { state.cap = -1; state.hm = ''; }
             state.tabs.forEach(function (t) {
                 var on = t.section === id;
                 t.button.setAttribute('aria-selected', on ? 'true' : 'false');
@@ -293,7 +340,7 @@
         function build(lite) {
             var w = info.words, watching = where() === 1;
             if (lite) watching = false;
-            state = { small: !!lite, watching: watching, tabs: [], pane: null, fsButton: null, fsWords: ['', ''] };
+            state = { small: !!lite, watching: watching, tabs: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
             scrim = el('div', 'gm-scrim');
             scrim.id = 'game-menu';
             panel = el('div', 'gm-panel' + (lite ? ' gm-small' : ''));
@@ -356,9 +403,10 @@
         // ---- Leave game ----
         function leaveNow() { close({ relock: false }); call('_ants_menu_do', 1); }
         // the table says which kinds ask ("asks") and in what words; a kind that asks nothing leaves when Leave game is clicked, and a poll never leaves: a question that is up stays as it is (or is drawn again) when the kind changes
-        function showAsk(clicked) {
-            var kind = get(102), words = info.words, found = null;
-            words.ask.forEach(function (a) { if (a.kind === kind) found = a; });
+        function showAsk(clicked, isReset) {
+            if (!clicked && shown.askKind === -2) return;
+            var kind = isReset ? -2 : get(102), words = info.words, found = isReset ? { asks: 1, title: 'Reset all settings?', body: 'Resets sound, video, interface, game, and hotkeys to defaults. Your player name is kept.', go: 'Reset all' } : null;
+            if (!isReset) words.ask.forEach(function (a) { if (a.kind === kind) found = a; });
             if (!found || !found.asks) { if (clicked) leaveNow(); return; }
             hideAsk(true);
             shown.askKind = kind;
@@ -373,11 +421,11 @@
             clock.setAttribute('aria-hidden', 'true');
             n.appendChild(clock);
             n.appendChild(el('span', '', words.deciding));
-            var row = el('div', 'gm-ask-btns'), stay = el('button', 'btn gm-stay', words.stay), go = el('button', 'btn gm-leave', found.go);
+            var row = el('div', 'gm-ask-btns'), stay = el('button', 'btn gm-stay', isReset ? 'Cancel' : words.stay), go = el('button', 'btn gm-leave', found.go);
             stay.type = 'button';
             go.type = 'button';
             stay.addEventListener('click', function () { hideAsk(); });
-            go.addEventListener('click', leaveNow);
+            go.addEventListener('click', isReset ? function () { hideAsk(true); call('_ants_menu_do', 6); if (page.resetPagePrefs) page.resetPagePrefs(); if (page.onHotkeysChanged) page.onHotkeysChanged(); info = describe() || info; if (state && state.tab) fillPane(state.tab); say('All settings reset to defaults.'); } : leaveNow);
             row.appendChild(stay);
             row.appendChild(go);
             [t, b, n, row].forEach(function (c) { ask.appendChild(c); });
@@ -458,6 +506,20 @@
                 if (!state) return;
             }
             if (!state) return;
+            if (state.cap >= 0 && !ask) {
+                keep(e); e.preventDefault(); e.stopPropagation();
+                if (e.repeat) return;
+                var p = evChord(e);
+                if (p.r === 'mod') return;
+                if (p.r === 'cancel') { state.cap = -1; state.hm = 'Canceled.'; fillPane('controls'); return; }
+                if (!p.ok) { state.hm = 'Reserved key (Esc cancels).'; fillPane('controls'); return; }
+                var rc = setHk(state.cap, p.c);
+                state.cap = -1;
+                if (rc) { info = describe() || info; if (page.onHotkeysChanged) page.onHotkeysChanged(); state.hm = rc === 2 ? 'Bound ' + p.c + ' (swapped).' : 'Bound ' + p.c + '.'; }
+                else state.hm = 'Could not bind.';
+                fillPane('controls');
+                return;
+            }
             if (key === 'Escape') {
                 keep(e);
                 e.preventDefault();

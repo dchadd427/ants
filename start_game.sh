@@ -43,7 +43,7 @@ done
 if [ "$GIVEN" -eq 0 ] && [ "${#PASS[@]}" -gt 0 ]; then
     for arg in "${PASS[@]}"; do
         case "$arg" in
-            --host|--join|--bot|--lan-list|--headless|--screenshot|--map) PLAYERS=1 ;;
+            --host|--join|--bot|--lan-list|--headless|--screenshot|--map|--tutorial) PLAYERS=1 ;;
         esac
     done
 fi
@@ -55,6 +55,10 @@ if [ "$PLAYERS" -gt 1 ] && [ "${#PASS[@]}" -gt 0 ]; then
     for arg in "${PASS[@]}"; do
         if [ "$arg" = "--bot" ]; then
             echo "[LAUNCHER] --bot cannot be combined with --players: the extra windows are guests and a guest runs no bots. Use ./start_game.sh --bot 1:medium for a game against a bot, or --host --bot 2:medium to let others join." >&2
+            exit 2
+        fi
+        if [ "$arg" = "--tutorial" ]; then
+            echo "[LAUNCHER] --tutorial is an offline single-player experience and cannot be combined with --players." >&2
             exit 2
         fi
     done
@@ -161,7 +165,7 @@ if [ "$PLAYERS" -eq 1 ]; then
     elif [ "${#PASS[@]}" -gt 0 ]; then
         for arg in "${PASS[@]}"; do
             case "$arg" in
-                --server|--join-url|--host|--join|--headless) LOCAL_DEV_SKIP=1 ;;
+                --server|--join-url|--host|--join|--headless|--tutorial) LOCAL_DEV_SKIP=1 ;;
             esac
         done
     fi

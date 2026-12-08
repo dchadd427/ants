@@ -124,6 +124,7 @@ class MaterialsContract(unittest.TestCase):
         "winter_jacket_fur",
         "rain_poncho_team",
         "rain_poncho_trim",
+        "weather_team_patch",
     )
 
     def test_all_canonical_materials_present(self):
@@ -1533,21 +1534,30 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         self.assertEqual(material_team_slot("chitin_team"), TEAM_SLOT_PRIMARY)
         self.assertEqual(material_team_slot("chitin_dark"), TEAM_SLOT_DARK)
-        self.assertEqual(material_team_slot("winter_jacket_team"), TEAM_SLOT_PRIMARY)
-        self.assertEqual(material_team_slot("winter_jacket_accent"), TEAM_SLOT_DARK)
-        self.assertEqual(material_team_slot("rain_poncho_team"), TEAM_SLOT_PRIMARY)
-        for fixed_mat in ("gear_gold", "gear_dark", "eye_white", "prop_brown", "glass_tinted", "winter_jacket_fur", "rain_poncho_trim"):
+        self.assertEqual(material_team_slot("weather_team_patch"), TEAM_SLOT_PRIMARY)
+        weather_mats = (
+            "winter_jacket_team",
+            "winter_jacket_accent",
+            "winter_jacket_fur",
+            "rain_poncho_team",
+            "rain_poncho_trim",
+        )
+        for fixed_mat in ("gear_gold", "gear_dark", "eye_white", "prop_brown", "glass_tinted", *weather_mats):
             self.assertEqual(material_team_slot(fixed_mat), TEAM_SLOT_FIXED, fixed_mat)
         for team in ("green", "red", "blue", "black"):
-            self.assertEqual(materials.material_color("winter_jacket_team", team), materials.material_color("chitin_team", team))
-            self.assertEqual(materials.material_color("rain_poncho_team", team), materials.material_color("chitin_team", team))
-            self.assertEqual(materials.material_color("winter_jacket_accent", team), materials.material_color("chitin_dark", team))
+            for wmat in weather_mats:
+                self.assertEqual(materials.material_color(wmat, team), get_material(wmat).base_color)
+            self.assertEqual(
+                materials.material_color("weather_team_patch", team),
+                materials.material_color("chitin_team", team),
+            )
 
         # Default showcase export omits extras; game-pack export tags extras.team_slot cleanly.
         spec = get_material("chitin_team")
         self.assertNotIn("extras", spec.to_gltf_dict())
         tagged = spec.to_gltf_dict(include_team_slot=True)
         self.assertEqual(tagged["extras"]["team_slot"], TEAM_SLOT_PRIMARY)
+        self.assertEqual(get_material("weather_team_patch").to_gltf_dict(include_team_slot=True)["extras"]["team_slot"], TEAM_SLOT_PRIMARY)
         self.assertEqual(get_material("chitin_dark").to_gltf_dict(include_team_slot=True)["extras"]["team_slot"], TEAM_SLOT_DARK)
         self.assertEqual(get_material("gear_gold").to_gltf_dict(include_team_slot=True)["extras"]["team_slot"], TEAM_SLOT_FIXED)
 
@@ -2120,14 +2130,15 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         import copy
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
         from tools.ant_models.gltf_writer import parse_glb, scene_to_glb_bytes, validate_glb
-        from tools.ant_models.materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
+        from tools.ant_models.materials import TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
 
         expected_mat_slots = {
-            "winter_jacket_team": TEAM_SLOT_PRIMARY,
-            "winter_jacket_accent": TEAM_SLOT_DARK,
+            "winter_jacket_team": TEAM_SLOT_FIXED,
+            "winter_jacket_accent": TEAM_SLOT_FIXED,
             "winter_jacket_fur": TEAM_SLOT_FIXED,
-            "rain_poncho_team": TEAM_SLOT_PRIMARY,
+            "rain_poncho_team": TEAM_SLOT_FIXED,
             "rain_poncho_trim": TEAM_SLOT_FIXED,
+            "weather_team_patch": TEAM_SLOT_PRIMARY,
         }
         head_hood_classes = {"worker", "bomber", "thief", "combat"}
         winter_head_hood_classes = {"worker", "bomber", "thief"}
@@ -2180,7 +2191,17 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                         dots = np.sum(face_n[non_degen] * avg_vn[non_degen], axis=1)
                         self.assertGreater(float(np.mean(dots > 0.0)), 0.92, f"{cls_name} {lod_name} {p.name} inverted normals")
 
-                # Verify GLB serialization, <= 32 materials, and exact team_slot extras on all 5 weather materials.
+                # Verify both Snow and Rain weather outfits include team-colored emblem/accent geometry (`weather_team_patch`).
+                winter_mats = {p.material for n in req_parents if n.startswith("weather_winter_") for p in sc.get_node(n)}
+                rain_mats = {p.material for n in req_parents if n.startswith("weather_rain_") for p in sc.get_node(n)}
+                self.assertIn("weather_team_patch", winter_mats, f"{cls_name} {lod_name} missing winter weather_team_patch")
+                self.assertIn("weather_team_patch", rain_mats, f"{cls_name} {lod_name} missing rain weather_team_patch")
+                if "weather_winter_head" in req_parents:
+                    self.assertIn("weather_team_patch", {p.material for p in sc.get_node("weather_winter_head")})
+                if "weather_rain_head" in req_parents:
+                    self.assertIn("weather_team_patch", {p.material for p in sc.get_node("weather_rain_head")})
+
+                # Verify GLB serialization, <= 32 materials, and exact team_slot extras on all 6 weather materials.
                 glb = scene_to_glb_bytes(sc, embed_textures=False, tag_team_slot=True, snap_float_precision=True)
                 validate_glb(glb)
                 doc, _ = parse_glb(glb)
@@ -2202,6 +2223,79 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
             c_with = next(p for p in sc_with.all_parts() if p.name == pname).colors
             c_bare = next(p for p in sc_bare.all_parts() if p.name == pname).colors
             self.assertTrue(np.allclose(c_with, c_bare, atol=1e-5), f"weather gear altered Day-mode AO on {pname}")
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_flower_canopies_stratified_zero_petal_collisions(self):
+        """All 9 flowers sit above ground power-ups & ants with zero 3D blossom AABB collisions on MEDIUM/GAUNTLET/ISLANDS."""
+        repo_root = Path(REPO)
+        tools_dir = str(repo_root / "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import repair_maps as rm
+        from tools.ant_models import build_game_pack as bgp
+        from tools.ant_models.gltf_writer import parse_glb, scene_to_glb_bytes, validate_glb
+        from tools.ant_models.map_items import SPECS_BY_ID, resolve_builder
+        from tools.ant_models.mesh_core import lod_profile
+
+        flower_names = ("flower3a", "flower3b", "flower1a", "flower3c", "flower1b", "flower2a", "flower2b", "flower1", "dflower1")
+        specs = [SPECS_BY_ID[n] for n in flower_names]
+        tex_reg, glbs, sizes, projs = {}, {}, {}, {}
+        with lod_profile("item_game"):
+            for sp in specs:
+                glb = scene_to_glb_bytes(resolve_builder(sp)(), embed_textures=False, texture_registry=tex_reg, tag_team_slot=True, snap_float_precision=True)
+                info = validate_glb(glb, texture_registry=tex_reg)
+                glbs[sp.id], sizes[sp.id], projs[sp.id] = glb, [float(v) for v in info["dimensions"]], bgp._glb_projected_bounds(glb, k_lift=bgp.K_LIFT)
+        t4, sdims = bgp._load_metadata_entries(repo_root)
+        metrics = bgp.compute_item_metrics(t4, specs, sizes, sprites_dir=None, sprite_dims=sdims, k_lift=bgp.K_LIFT, item_proj=projs)["items"]
+        local_bounds = {}
+        for name in flower_names:
+            doc, bdat = parse_glb(glbs[name])
+            nodes, parents = doc["nodes"], {}
+            for ni, nd in enumerate(nodes):
+                for ch in nd.get("children", []): parents[ch] = ni
+            def _wm(ni):
+                nd, m = nodes[ni], np.eye(4)
+                if "matrix" in nd: m = np.array(nd["matrix"], dtype=np.float64).reshape(4, 4).T
+                else:
+                    qx, qy, qz, qw = nd.get("rotation", [0, 0, 0, 1])
+                    R = np.array([[1-2*(qy*qy+qz*qz), 2*(qx*qy-qz*qw), 2*(qx*qz+qy*qw)], [2*(qx*qy+qz*qw), 1-2*(qx*qx+qz*qz), 2*(qy*qz-qx*qw)], [2*(qx*qz-qy*qw), 2*(qy*qz+qx*qw), 1-2*(qx*qx+qy*qy)]])
+                    m[:3, :3], m[:3, 3] = R * np.array(nd.get("scale", [1, 1, 1]))[None, :], nd.get("translation", [0, 0, 0])
+                return _wm(parents[ni]) @ m if ni in parents else m
+            all_p, pet_p = [], []
+            for ni, nd in enumerate(nodes):
+                if "mesh" not in nd: continue
+                wm = _wm(ni)
+                for prm in doc["meshes"][nd["mesh"]]["primitives"]:
+                    acc = doc["accessors"][prm["attributes"]["POSITION"]]
+                    bv = doc["bufferViews"][acc["bufferView"]]
+                    arr = np.frombuffer(bdat, dtype=np.float32, count=acc["count"] * 3, offset=bv.get("byteOffset", 0) + acc.get("byteOffset", 0)).reshape(-1, 3)
+                    wp = arr.astype(np.float64) @ wm[:3, :3].T + wm[:3, 3]
+                    all_p.append(wp)
+                    mn = doc["materials"][prm["material"]]["name"] if "material" in prm else ""
+                    if any(k in mn for k in ("petal", "pollen", "groucho", "dark_stitch", "tongue", "eye_")): pet_p.append(wp)
+            min_y, pet = float(np.vstack(all_p)[:, 1].min()), np.vstack(pet_p)
+            local_bounds[name] = (pet.min(0), pet.max(0), min_y)
+            self.assertGreater((pet[:, 1].min() - min_y) * metrics[name]["scale"], 1.40, f"{name} canopy sits too low for ants/powerups")
+        for lvl_name in ("MEDIUM.LVL", "GAUNTLET.LVL", "ISLANDS.LVL"):
+            d = (repo_root / "Original-Ants" / "Maps" / lvl_name).read_bytes()
+            lay = rm.layout(d)
+            placed = []
+            for i in range(lay.b1_count):
+                b = lay.b1 + 2 + 6 * i
+                tid, rr, cc = rm.u16(d, b), rm.u16(d, b + 2), rm.u16(d, b + 4)
+                nm = lay.names[tid].lower() if tid < len(lay.names) else ""
+                if nm in local_bounds:
+                    pmin, pmax, min_y = local_bounds[nm]
+                    it = metrics[nm]
+                    sc = it["scale"] * (0.985 + 0.012 * ((cc * 3 + rr * 5) & 3))
+                    off = np.array([cc + it["ox"], -min_y * sc, rr + it["oz"]])
+                    placed.append((cc, rr, nm, pmin * sc + off, pmax * sc + off))
+            for i in range(len(placed)):
+                for j in range(i + 1, len(placed)):
+                    c1, r1, n1, mn1, mx1 = placed[i]
+                    c2, r2, n2, mn2, mx2 = placed[j]
+                    if np.all(np.minimum(mx1, mx2) > np.maximum(mn1, mn2)):
+                        self.fail(f"{lvl_name}: blossom AABB overlap between ({c1},{r1}) {n1} and ({c2},{r2}) {n2}")
 
 
 if __name__ == "__main__":

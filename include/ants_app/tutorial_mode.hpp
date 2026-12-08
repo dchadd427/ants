@@ -1,0 +1,363 @@
+#pragma once
+
+// Headless Interactive Tutorial Mode director & Authentic 1998 control hint formatter.
+// Drives the two-track offline curriculum on assets/tutorial/TUTORIAL.LVL:
+//   * Basic Track (8 core lessons: Select/Move, Food/Hatching, Power-Ups, Combat + Dropped Lunchboxes,
+//     Bomber, Fire, Swimmer Island Rescue, Thief Heist)
+//   * Advanced Tech Track (6 authentic 1998 pro drills: Walk Over PUs, Stand On PU, Guiding Ants to Eat
+//     Faster, Lunchbox Duplication, Islands Bomb-Jump Food Round-Trip & 20% Duds, 2v1 Combat Ping-Pong &
+//     Mud Humping Chase)
+//   * Graduation Sandbox & 187 Fight vs Easy Bots practice
+// Uses SimulationEngine's scenario-only tutorial hooks (zero changes to normal match rules,
+// zero network calls, zero SDL/GL dependencies — 100% unit-testable headless).
+
+#include "ants_app/render3d/tutorial_beacons_3d.hpp"
+#include "ants_sim/ant_unit.hpp"
+#include "ants_sim/sim_engine.hpp"
+
+#include <array>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ants::app {
+
+class HotkeyMap;
+
+/// Control scheme identifier for Coach Card hints (extensible for future schemes).
+enum class TutorialControlScheme : uint8_t {
+    Authentic1998 = 0
+};
+
+/// Formats mouse/keyboard hint tokens for the active control scheme and live hotkey bindings.
+class TutorialHintFormatter {
+public:
+    explicit TutorialHintFormatter(TutorialControlScheme scheme = TutorialControlScheme::Authentic1998,
+                                   const HotkeyMap* hotkeys = nullptr) noexcept
+        : scheme_(scheme), hotkeys_(hotkeys) {}
+
+    TutorialControlScheme scheme() const noexcept { return scheme_; }
+    void set_scheme(TutorialControlScheme scheme) noexcept { scheme_ = scheme; }
+    void set_hotkeys(const HotkeyMap* hotkeys) noexcept { hotkeys_ = hotkeys; }
+    const HotkeyMap* hotkeys() const noexcept { return hotkeys_; }
+
+    const char* select_unit() const noexcept;
+    const char* box_select() const noexcept;
+    const char* move_order() const noexcept;
+    const char* harvest_order() const noexcept;
+    const char* attack_order() const noexcept;
+    const char* special_order() const noexcept;
+    std::string home_hill_key() const;
+    std::string select_hill() const;
+    std::string stop_order() const;
+    std::string health_marks_key() const;
+    const char* deselect_key() const noexcept;
+
+private:
+    TutorialControlScheme scheme_{TutorialControlScheme::Authentic1998};
+    const HotkeyMap* hotkeys_{nullptr};
+};
+
+enum class TutorialTrack : uint8_t {
+    Basic = 0,
+    Advanced = 1,
+    Sandbox = 2
+};
+
+enum class TutorialLessonId : uint8_t {
+    // Basic Track (8 core lessons: 0..7)
+    SelectAndMove = 0,
+    FoodAndHatching = 1,
+    PowerUpMastery = 2,
+    CombatShowcase = 3,
+    BomberAnt = 4,
+    FireAnt = 5,
+    SwimmerAnt = 6,
+    ThiefHeist = 7,
+
+    // Advanced Tech Track (7 pro 1998 drills: 8..14)
+    AdvWalkOverPowerUp = 8,
+    AdvStandOnPowerUp = 9,
+    AdvGuideEating = 10,
+    AdvLunchboxDup = 11,
+    AdvBombJumpFood = 12,
+    AdvCombatTech = 13,
+    AdvFireEnemyBase = 14,
+
+    // Free-Practice Sandbox & Graduation hub (15)
+    GraduationSandbox = 15,
+    Count = 16
+};
+
+inline constexpr uint8_t kTutorialLessonCount = static_cast<uint8_t>(TutorialLessonId::Count);
+inline constexpr uint8_t kBasicLessonCount = 8u;
+inline constexpr uint8_t kAdvancedFirstIndex = 8u;
+inline constexpr uint8_t kAdvancedLessonCount = 7u;
+inline constexpr uint16_t kBasicCompleteMask = 0x00FFu;     // bits 0..7
+inline constexpr uint16_t kAdvancedCompleteMask = 0x7F00u;  // bits 8..14
+
+struct TutorialLessonMeta {
+    TutorialLessonId id{TutorialLessonId::SelectAndMove};
+    TutorialTrack track{TutorialTrack::Basic};
+    uint8_t track_index{0};
+    const char* short_title{""};
+    const char* subtitle{""};
+};
+
+const std::array<TutorialLessonMeta, kTutorialLessonCount>& tutorial_lesson_catalog() noexcept;
+TutorialTrack tutorial_lesson_track(TutorialLessonId id) noexcept;
+
+struct TutorialControlChip {
+    std::string key_badge;
+    std::string action_text;
+};
+
+enum class TutorialToastTone : uint8_t {
+    InfoGold = 0,
+    SuccessEmerald = 1,
+    WarnCrimson = 2
+};
+
+enum class TutorialSfx : uint8_t {
+    None = 0,
+    StepComplete = 1,
+    LessonComplete = 2,
+    ToastWarn = 3,
+    CantGoLock = 4,
+    TrackGraduated = 5
+};
+
+enum class TutorialGraduationMode : uint8_t {
+    None = 0,
+    BasicComplete = 1,
+    AdvancedComplete = 2
+};
+
+struct TutorialCameraRequest {
+    bool requested{false};
+    float target_tile_x{0.0f};
+    float target_tile_y{0.0f};
+    bool snap{false};
+};
+
+struct TutorialMarqueeGuide {
+    bool active{false};
+    int32_t min_tile_x{0};
+    int32_t min_tile_y{0};
+    int32_t max_tile_x{0};
+    int32_t max_tile_y{0};
+    std::string caption;
+};
+
+/// Immutable snapshot of tutorial state consumed by TutorialOverlay3D and Renderer3D.
+struct TutorialHudSnapshot {
+    bool active{false};
+    TutorialLessonId lesson{TutorialLessonId::SelectAndMove};
+    TutorialTrack track{TutorialTrack::Basic};
+    uint8_t lesson_index{0};
+    uint8_t lesson_count{kTutorialLessonCount};
+    uint8_t track_lesson_index{0};
+    uint8_t track_lesson_count{kBasicLessonCount};
+    uint8_t step_index{0};
+    uint8_t step_count{1};
+    uint16_t completed_mask{0};
+    bool is_sandbox{false};
+    bool basic_graduated{false};
+    bool advanced_graduated{false};
+    bool graduated{false};
+    TutorialGraduationMode graduation_mode{TutorialGraduationMode::None};
+    bool celebrating{false};
+    std::string title;
+    std::string objective;
+    std::string tip;
+    std::vector<TutorialControlChip> chips;
+    std::string toast_text;
+    TutorialToastTone toast_tone{TutorialToastTone::InfoGold};
+    float toast_alpha{0.0f};
+    bool has_primary_beacon{false};
+    float primary_beacon_tx{0.0f};
+    float primary_beacon_ty{0.0f};
+    std::string primary_beacon_label;
+    TutorialMarqueeGuide marquee_guide{};
+    std::vector<render3d::TutorialBeacon3D> beacons;
+};
+
+/// Selection & HUD signals observed by TutorialDirector on each frame/tick.
+struct TutorialSelectionView {
+    std::vector<uint32_t> selected_ant_ids;
+    int32_t selected_base_team_id{-1};
+    bool is_multi_select{false};
+};
+
+/// Pure headless state machine orchestrating Basic (8), Advanced (6), and Graduation Sandbox.
+class TutorialDirector {
+public:
+    TutorialDirector() = default;
+
+    /// Initializes the tutorial on an already-loaded TUTORIAL.LVL simulation and starts Basic Lesson 1.
+    void start(sim::SimulationEngine& sim,
+               TutorialControlScheme scheme = TutorialControlScheme::Authentic1998,
+               const HotkeyMap* hotkeys = nullptr);
+    void set_hotkeys(const HotkeyMap* hotkeys) noexcept { hints_.set_hotkeys(hotkeys); }
+    void stop() noexcept;
+
+    bool is_active() const noexcept { return active_; }
+    TutorialLessonId current_lesson() const noexcept { return lesson_; }
+    TutorialTrack current_track() const noexcept { return tutorial_lesson_track(lesson_); }
+    uint8_t current_step() const noexcept { return step_; }
+    uint16_t completed_mask() const noexcept { return completed_mask_; }
+    bool is_sandbox() const noexcept { return lesson_ == TutorialLessonId::GraduationSandbox; }
+    bool is_basic_graduated() const noexcept { return (completed_mask_ & kBasicCompleteMask) == kBasicCompleteMask; }
+    bool is_advanced_graduated() const noexcept { return (completed_mask_ & kAdvancedCompleteMask) == kAdvancedCompleteMask; }
+    TutorialGraduationMode graduation_mode() const noexcept { return graduation_mode_; }
+
+    /// Navigates cleanly to any lesson (0..15) or restarts the active lesson / full tutorial / sandbox.
+    void jump_to_lesson(sim::SimulationEngine& sim, TutorialLessonId id, bool snap_camera = false);
+    void restart_lesson(sim::SimulationEngine& sim);
+    void restart_tutorial(sim::SimulationEngine& sim);
+    void skip_lesson(sim::SimulationEngine& sim);
+    void request_focus_camera();
+
+    /// Feeds drained simulation events from the most recent tick (called by Application::post_tick).
+    void observe_audio_events(const std::vector<sim::AudioEvent>& events);
+    void observe_news_events(const std::vector<sim::NewsEvent>& events);
+    void observe_cant_go_feedback(uint32_t ant_id, sim::TileCoord pos);
+
+    /// Advances lesson timers, checks step completion & soft-lock safety nets, and refreshes snapshot.
+    void update(sim::SimulationEngine& sim,
+                const TutorialSelectionView& selection,
+                float dt_seconds);
+
+    /// Consumes pending one-shot camera & SFX requests.
+    TutorialCameraRequest take_camera_request() noexcept;
+    TutorialSfx take_pending_sfx() noexcept;
+    /// Optional ant ID to auto-select after a lesson setup/reset (0 = no change).
+    uint32_t take_auto_select_ant_id() noexcept;
+    bool take_clear_selection_request() noexcept;
+
+    const TutorialHudSnapshot& snapshot() const noexcept { return snapshot_; }
+    const std::vector<render3d::TutorialBeacon3D>& beacons() const noexcept { return snapshot_.beacons; }
+    const TutorialHintFormatter& hints() const noexcept { return hints_; }
+
+private:
+    void setup_lesson(sim::SimulationEngine& sim, TutorialLessonId id, bool snap_camera);
+    void setup_current_step(sim::SimulationEngine& sim, bool show_reset_toast, const char* reset_msg);
+    void clear_training_units_and_props(sim::SimulationEngine& sim);
+    void ensure_anchor_and_clock(sim::SimulationEngine& sim);
+    void advance_step(sim::SimulationEngine& sim, const char* toast_msg);
+    void complete_lesson(sim::SimulationEngine& sim);
+    void show_toast(std::string text, TutorialToastTone tone, float duration_sec = 3.2f);
+    void emit_sfx(TutorialSfx sfx) noexcept;
+    void rebuild_snapshot(const sim::WorldState& world);
+
+    // Basic Track (8 lessons) + Sandbox (implemented in tutorial_mode.cpp)
+    void setup_lesson_1_select_move(sim::SimulationEngine& sim);
+    void setup_lesson_2_food_hatching(sim::SimulationEngine& sim);
+    void setup_lesson_3_powerups(sim::SimulationEngine& sim);
+    void setup_lesson_4_combat(sim::SimulationEngine& sim);
+    void setup_lesson_5_bomber(sim::SimulationEngine& sim);
+    void setup_lesson_6_fire(sim::SimulationEngine& sim);
+    void setup_lesson_7_swimmer(sim::SimulationEngine& sim);
+    void setup_lesson_8_thief(sim::SimulationEngine& sim);
+    void setup_lesson_9_sandbox(sim::SimulationEngine& sim);
+
+    void tick_lesson_1(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_2(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_3(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_4(sim::SimulationEngine& sim, const TutorialSelectionView& sel, float dt_seconds);
+    void tick_lesson_5(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_6(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_7(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_8(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
+    void tick_lesson_9_sandbox(sim::SimulationEngine& sim, float dt_seconds);
+
+    // Advanced Tech Track (6 pro 1998 drills — implemented in tutorial_mode_advanced.cpp)
+    void setup_adv_current_step(sim::SimulationEngine& sim);
+    void setup_adv_1_walk_over(sim::SimulationEngine& sim);
+    void setup_adv_2_stand_on(sim::SimulationEngine& sim);
+    void setup_adv_3_guide_eating(sim::SimulationEngine& sim);
+    void setup_adv_4_lunchbox_dup(sim::SimulationEngine& sim);
+    void setup_adv_5_bomb_jump(sim::SimulationEngine& sim);
+    void setup_adv_6_combat_tech(sim::SimulationEngine& sim);
+    void setup_adv_7_fire_base(sim::SimulationEngine& sim);
+
+    void tick_adv_1_walk_over(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_2_stand_on(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_3_guide_eating(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_4_lunchbox_dup(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_5_bomb_jump(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_6_combat_tech(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_adv_7_fire_base(sim::SimulationEngine& sim, float dt_seconds);
+
+    TutorialHintFormatter hints_{};
+    bool active_{false};
+    TutorialLessonId lesson_{TutorialLessonId::SelectAndMove};
+    TutorialGraduationMode graduation_mode_{TutorialGraduationMode::None};
+    uint8_t step_{0};
+    uint16_t completed_mask_{0};
+
+    // Tracked actor IDs for current lesson
+    uint32_t anchor_red_id_{0};
+    uint32_t anchor_blue_id_{0};
+    uint32_t hero_ant_id_{0};
+    uint32_t partner_ant_id_{0};        // Second Green Worker in Adv 6a Ping-Pong
+    std::vector<uint32_t> squad_ant_ids_;
+    std::vector<uint32_t> adv3_blue_ids_;
+    uint32_t target_enemy_id_{0};
+
+    // Per-step baseline counters & latched event flags
+    uint32_t baseline_eggs_{0};
+    uint32_t baseline_green_ants_{0};
+    uint32_t baseline_green_score_{0};
+    uint32_t baseline_bombs_defused_{0};
+    bool saw_cant_go_on_hero_{false};
+    bool saw_lesson4_mid_punch_{false};
+    bool saw_lunchbox_dropped_{false};
+    sim::TileCoord dropped_lunchbox_tile_{0, 0};
+    bool saw_enemy_drowned_{false};
+    bool saw_bomb_detonated_{false};
+    bool saw_bomb_defused_{false};
+    bool saw_bridge_completed_{false};
+    bool saw_thief_stole_{false};
+    sim::TileCoord lesson7_bridge_tile_{0, 0};
+    uint8_t bridge_chain_progress_{0};  // 0..3 for Walk-Over PU1->PU2->PU3
+
+    // Advanced drill tracking state
+    bool adv3_warned_ring_{false};
+    float adv3_warn_cooldown_{0.0f};
+    bool adv3_race_started_{false};
+    bool adv3_blue_lead_rejoined_{false};
+    int32_t adv3_green_score_{0};
+    int32_t adv3_blue_score_{0};
+    bool adv5_bomb_planted_{false};
+    bool adv5_return_bomb_planted_{false};
+    int32_t adv6_last_enemy_x_{0};
+    int8_t adv6_last_volley_dir_{0};    // +1 East (from A), -1 West (from B)
+    uint8_t adv6_volley_hits_{0};       // alternating hit count
+    uint8_t adv6_last_enemy_hp_{10};
+    bool adv6_mud_order_issued_{false};
+    uint8_t adv7_lit_mask_{0};          // bitmask over kAdv7AllRingFireTiles (0..7)
+
+    float step_elapsed_sec_{0.0f};
+    float step_dwell_timer_sec_{0.0f};  // sub-step beat (e.g. 2.5s pier drown watch in Lesson 4a)
+    float celebrate_timer_sec_{0.0f};
+    float softlock_delay_sec_{0.0f};
+    float sandbox_respawn_sec_{0.0f};
+
+    // Toast state
+    std::string toast_text_;
+    TutorialToastTone toast_tone_{TutorialToastTone::InfoGold};
+    float toast_timer_sec_{0.0f};
+    float toast_duration_sec_{3.2f};
+
+    // Pending one-shot requests for Application
+    TutorialCameraRequest pending_camera_{};
+    TutorialSfx pending_sfx_{TutorialSfx::None};
+    uint32_t pending_select_ant_id_{0};
+    bool pending_clear_selection_{false};
+
+    TutorialSelectionView last_selection_{};
+    TutorialHudSnapshot snapshot_{};
+};
+
+}  // namespace ants::app

@@ -1817,3 +1817,89 @@ endif()
 
 add_test(NAME test_map_catalog_cache COMMAND test_map_catalog_cache)
 set_tests_properties(test_map_catalog_cache PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Offline 3D Interactive Tutorial Mode: CLI flags, hide_tutorial_banner settings/GameMenu/StartMenu3D, 3D beacons, Coach Card overlay, and 9-lesson TutorialDirector curriculum
+add_executable(test_tutorial
+    test_tutorial.cpp
+)
+
+target_include_directories(test_tutorial PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_tutorial PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_tutorial PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_tutorial PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_tutorial POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_tutorial>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_tutorial POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_tutorial>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_tutorial COMMAND test_tutorial)
+set_tests_properties(test_tutorial PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Customizable 11-action keyboard hotkeys, conflict swap, ConfigStore/Master Reset All Settings, TutorialHintFormatter, HUD single-key 3D dispatch & GameMenuPanel Controls/Reset UI
+add_executable(test_hotkeys
+    test_hotkeys.cpp
+)
+
+target_include_directories(test_hotkeys PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_hotkeys PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_hotkeys PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_hotkeys PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_hotkeys POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_hotkeys>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_hotkeys POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_hotkeys>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_hotkeys COMMAND test_hotkeys)
+set_tests_properties(test_hotkeys PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

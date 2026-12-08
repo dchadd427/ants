@@ -209,6 +209,7 @@ bool Application::set_zoom(float level, int32_t anchor_x, int32_t anchor_y) {
     const int32_t dx = std::clamp(anchor_x - view.x, 0, std::max(0, view.w - 1));
     const int32_t dy = std::clamp(anchor_y - view.y, 0, std::max(0, view.h - 1));
     camera.set_zoom(target, dx, dy, current_level_.width(), current_level_.height());
+    tutorial_cancel_camera_glide();
     if (menu_settings_.zoom_enabled) {
         zoom_wanted_ = target;                                                // remembered: the next match starts with it
         if (config_.headless) {
@@ -240,7 +241,7 @@ bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y);
+    return menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
 }
 
 // SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
@@ -315,15 +316,43 @@ void Application::handle_camera_panning(float dt) {
     if (state_ == AppState::MapSelect || scorecard_.is_open() || opening_fly_in_.active()) return;
     if (renderer_ && renderer_->is_view_3d_active() && !config_.headless) {
         input_accumulator_ = 0.0f;
+#if !defined(__EMSCRIPTEN__)
+        // In focused, grabbed fullscreen on Windows, keep edge-panning responsive even when pinned to y = 0 / H - 1
+        // or over letterbox bars where WM_MOUSEMOTION may pause or a spurious WM_MOUSELEAVE could fire.
+        if (window_ != nullptr && state_ == AppState::Playing && mouse_has_moved_ && !catch_up_screen_active() && !game_menu_open_) {
+            const uint32_t wf = SDL_GetWindowFlags(window_);
+            const bool fs_grabbed = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0 &&
+                                    (wf & SDL_WINDOW_INPUT_FOCUS) != 0 &&
+                                    (wf & SDL_WINDOW_MOUSE_GRABBED) != 0;
+            if (fs_grabbed) {
+                int mx = 0, my = 0;
+                SDL_GetMouseState(&mx, &my);
+                float lx = static_cast<float>(mx);
+                float ly = static_cast<float>(my);
+                if (!renderer_->handles_event_scaling()) {
+                    renderer_->window_to_logical(static_cast<float>(mx), static_cast<float>(my), lx, ly);
+                }
+                const int32_t px = std::clamp(static_cast<int32_t>(std::floor(lx)) - picture_.x, 0, std::max(0, picture_.w - 1));
+                const int32_t py = std::clamp(static_cast<int32_t>(std::floor(ly)) - picture_.y, 0, std::max(0, picture_.h - 1));
+                mouse_screen_x_ = px;
+                mouse_screen_y_ = py;
+                pointer_outside_ = false;
+            }
+        }
+#endif
         if (state_ != AppState::Playing || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) return;
         if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) return;
+        if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) return;
         const float clamped_dt = std::clamp(dt, 0.0f, 0.1f);
         if (clamped_dt <= 0.0f) return;
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
         hud_.input_tick_smooth(camera, current_level_.width(), current_level_.height(), mouse_screen_x_, mouse_screen_y_, clamped_dt);
-        if (replay_mode_ && (camera.x != was_x || camera.y != was_y)) take_camera();
+        if (camera.x != was_x || camera.y != was_y) {
+            tutorial_cancel_camera_glide();
+            if (replay_mode_) take_camera();
+        }
         return;
     }
     input_accumulator_ += dt;
@@ -331,11 +360,15 @@ void Application::handle_camera_panning(float dt) {
         input_accumulator_ -= 0.050f;
         if (state_ != AppState::Playing || !renderer_ || !mouse_has_moved_ || pointer_outside_ || catch_up_screen_active() || game_menu_open_) continue;
         if (mouse_screen_x_ < 0 || mouse_screen_x_ >= layout_.width || mouse_screen_y_ < 0 || mouse_screen_y_ >= layout_.height) continue;
+        if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) continue;
         ViewportCamera& camera = renderer_->camera();
         const float was_x = camera.x;
         const float was_y = camera.y;
         hud_.input_tick(camera, current_level_.width(), current_level_.height(), mouse_screen_x_, mouse_screen_y_);
-        if (replay_mode_ && (camera.x != was_x || camera.y != was_y)) take_camera();            // (the pointer at the edge, or a drag on the minimap, moved the view: it is the viewer's now)
+        if (camera.x != was_x || camera.y != was_y) {
+            tutorial_cancel_camera_glide();
+            if (replay_mode_) take_camera();            // (the pointer at the edge, or a drag on the minimap, moved the view: it is the viewer's now)
+        }
     }
 }
 
@@ -600,13 +633,70 @@ void Application::update_picture() {
 // never stops the game: a value that is no name of the shape table (canvas_layout.hpp) is reported and ignored. The settings of the web build are the browser's local storage (the same key).
 void Application::choose_aspect() {
     aspect_ = config_.aspect;
-    if (!config_.aspect_given && config_store_.has("aspect")) {
-        const std::string text = config_store_.get_string("aspect", "", 16);
-        std::string why;
-        Aspect from_settings = Aspect::Classic4x3;
-        if (parse_aspect(text, from_settings, why)) aspect_ = from_settings;
-        else std::cerr << "[Application] settings: aspect=" << why << " (ignored)" << std::endl;
+    aspect_auto_ = false;
+    if (!config_.aspect_given) {
+        if (config_store_.has("aspect")) {
+            const std::string text = config_store_.get_string("aspect", "", 16);
+            if (is_auto_aspect_word(text)) {
+#if !defined(__EMSCRIPTEN__)
+                aspect_auto_ = !config_.headless;
+#endif
+            } else {
+                std::string why;
+                Aspect from_settings = Aspect::Classic4x3;
+                if (parse_aspect(text, from_settings, why)) {
+                    aspect_ = from_settings;
+                } else {
+                    std::cerr << "[Application] settings: aspect=" << why << " (ignored)" << std::endl;
+                }
+            }
+        } else {
+#if !defined(__EMSCRIPTEN__)
+            // Interactive native desktop without explicit --aspect or settings.ini aspect matches the active display/resolution.
+            // Headless runs keep config_.aspect (16:9 from parse_arguments / 4:3 from manual test configs).
+            if (!config_.headless) aspect_auto_ = true;
+#endif
+        }
     }
+}
+
+void Application::sync_auto_aspect_for_current_display() {
+#if defined(__EMSCRIPTEN__)
+    return;
+#else
+    if (!aspect_auto_ || config_.headless) return;
+    int32_t target_w = 0;
+    int32_t target_h = 0;
+    const game_menu::DisplayMode mode = current_display_mode();
+    if ((mode == game_menu::DisplayMode::Fullscreen ||
+         (window_ == nullptr && mode != game_menu::DisplayMode::Borderless)) &&
+        resolution_w_ >= 640 && resolution_h_ >= 480) {
+        target_w = resolution_w_;
+        target_h = resolution_h_;
+    } else if (window_ != nullptr) {
+        int ww = 0;
+        int wh = 0;
+        SDL_GetWindowSize(window_, &ww, &wh);
+        if (ww >= 640 && wh >= 480) {
+            target_w = ww;
+            target_h = wh;
+        }
+    }
+    if (target_w < 640 || target_h < 480) {
+        SDL_DisplayMode dm{};
+        if (SDL_GetDesktopDisplayMode(effective_display_index(), &dm) == 0 && dm.w >= 640 && dm.h >= 480) {
+            target_w = dm.w;
+            target_h = dm.h;
+        }
+    }
+    if (target_w < 640 || target_h < 480) return;
+    const Aspect want = best_aspect_for(target_w, target_h);
+    if (renderer_ != nullptr) {
+        set_aspect(want);
+    } else {
+        aspect_ = want;
+    }
+#endif
 }
 
 // The text of a switch (a command line option, a settings key): on / off, yes / no, true / false, 1 / 0, in any case

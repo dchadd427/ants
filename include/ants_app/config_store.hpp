@@ -39,7 +39,9 @@ public:
     void set_int(const std::string& key, int32_t value);
     /// The stored text (printable ASCII only, at most `max_chars` characters), else `def`. A stored empty text is a value.
     std::string get_string(const std::string& key, const std::string& def, size_t max_chars) const;
-    void set_string(const std::string& key, const std::string& value);
+    void set_string(const std::string& key, const std::string& value, bool save_now = true);
+    /// Removes a key from the store (returns true if the key existed). Saves immediately when `save_now` is true.
+    bool erase(const std::string& key, bool save_now = true);
 
     bool has(const std::string& key) const { return values_.find(key) != values_.end(); }
     const std::map<std::string, std::string>& values() const noexcept { return values_; }

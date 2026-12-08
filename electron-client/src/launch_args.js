@@ -259,17 +259,20 @@ function buildGameArgs(options, settings, policyOpts) {
   const urlPolicy = { allowLoopback, pinnedOrigin };
   const args = [];
 
-  const safeReplayPath = normalizeSafePathArg(opts.replay, false);
+  const isTutorial = opts.tutorial === true;
+  const safeReplayPath = isTutorial ? '' : normalizeSafePathArg(opts.replay, false);
   const isReplay = safeReplayPath.length > 0;
-  const cleanRoom = normalizeRoomCode(opts.room);
+  const cleanRoom = isTutorial ? '' : normalizeRoomCode(opts.room);
 
-  let joinUrl = typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl, urlPolicy) : '';
-  if (!joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && cleanRoom) {
+  let joinUrl = !isTutorial && typeof opts.joinUrl === 'string' && opts.joinUrl.trim() ? toGameWsUrl(opts.joinUrl, urlPolicy) : '';
+  if (!isTutorial && !joinUrl && !isReplay && typeof opts.server === 'string' && opts.server.trim() && cleanRoom) {
     joinUrl = toGameWsUrl(opts.server, urlPolicy);
   }
-  const isOnline = !isReplay && Boolean(joinUrl);
+  const isOnline = !isTutorial && !isReplay && Boolean(joinUrl);
 
-  if (isReplay) {
+  if (isTutorial) {
+    args.push('--tutorial');
+  } else if (isReplay) {
     args.push('--replay', safeReplayPath);
     if (opts.replayLive === true) args.push('--replay-live');
   } else if (isOnline) {
@@ -384,34 +387,36 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--name', playerName);
   }
 
-  const mapServer = normalizeMapServerUrl(
-    typeof opts.mapServer === 'string' && opts.mapServer.trim()
-      ? opts.mapServer
-      : typeof cfg.mapServer === 'string'
-      ? cfg.mapServer
-      : '',
-    urlPolicy
-  );
-  if (mapServer) {
-    args.push('--map-server', mapServer);
-  }
+  if (!isTutorial) {
+    const mapServer = normalizeMapServerUrl(
+      typeof opts.mapServer === 'string' && opts.mapServer.trim()
+        ? opts.mapServer
+        : typeof cfg.mapServer === 'string'
+        ? cfg.mapServer
+        : '',
+      urlPolicy
+    );
+    if (mapServer) {
+      args.push('--map-server', mapServer);
+    }
 
-  const mapCache = normalizeSafePathArg(
-    typeof opts.mapCache === 'string' && opts.mapCache.trim()
-      ? opts.mapCache
-      : typeof cfg.mapCache === 'string' && cfg.mapCache.trim()
-      ? cfg.mapCache
-      : '',
-    false
-  );
-  if (mapCache) {
-    args.push('--map-cache', mapCache);
+    const mapCache = normalizeSafePathArg(
+      typeof opts.mapCache === 'string' && opts.mapCache.trim()
+        ? opts.mapCache
+        : typeof cfg.mapCache === 'string' && cfg.mapCache.trim()
+        ? cfg.mapCache
+        : '',
+      false
+    );
+    if (mapCache) {
+      args.push('--map-cache', mapCache);
+    }
   }
 
   // Always launch in 3D mode.
   args.push('--view', '3d');
 
-  if (typeof opts.lighting === 'string') {
+  if (!isTutorial && typeof opts.lighting === 'string') {
     const preset = opts.lighting.trim().toLowerCase();
     if (VALID_LIGHTING_PRESETS.has(preset)) {
       args.push('--lighting', preset);
@@ -445,7 +450,7 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--no-zoom');
   }
 
-  const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
+  const teamColorsSpec = isTutorial ? '' : normalizeTeamColorsSpec(opts.teamColors);
   if (teamColorsSpec) {
     args.push('--team-colors', teamColorsSpec);
   }

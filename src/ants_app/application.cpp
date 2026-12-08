@@ -2,6 +2,8 @@
 #include "ants_app/app_icon.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/tutorial_mode.hpp"
+#include "ants_app/tutorial_overlay_3d.hpp"
 #include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_net/address.hpp"
@@ -108,9 +110,18 @@ bool Application::init(const ApplicationConfig& config) {
     if (config_.headless) {
         SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
     }
+#if defined(_WIN32)
+    // Declare Per-Monitor-V2 DPI awareness on Windows before SDL_Init so SDL_GetDesktopDisplayMode
+    // reports true physical resolution (e.g. 2560x1600 instead of 125%-virtualized 2048x1280).
+    if (!config_.headless) {
+        SDL_SetHint(SDL_HINT_WINDOWS_DPI_AWARENESS, "permonitorv2");
+    }
+#endif
 
     // Several games on one screen: the click that activates a window is also a click in it (the first click on a background window is not lost)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
+    // Keep exclusive fullscreen visible when OS overlays (e.g. Windows 11 PrintScreen Snipping Tool) briefly take focus.
+    SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
 
     // A touch screen's fingers are the touch model's (application_touch.cpp): SDL's own emulation, which made the first finger a left mouse button, is off so that nothing reaches the game twice. At
     // SDL's highest priority: an environment variable SDL_TOUCH_MOUSE_EVENTS=1 would beat an ordinary SDL_SetHint, and the fingers would reach the game twice.
@@ -248,6 +259,7 @@ bool Application::init(const ApplicationConfig& config) {
     choose_aspect();
     choose_zoom();
     choose_fullscreen();
+    sync_auto_aspect_for_current_display();
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
@@ -564,8 +576,10 @@ bool Application::init(const ApplicationConfig& config) {
     menu_enabled_ = config_.start_menu && config_.start_in_map_select && !networked;
 #endif
     if (menu_enabled_) init_start_menu();
-    start_online_services_if_needed();
-    init_map_catalog_services();
+    if (!config_.tutorial) {
+        start_online_services_if_needed();
+        init_map_catalog_services();
+    }
     play_pending_ = config_.play_at_once && !networked && !menu_enabled_;      // --play: a game of this machine, without the menu, starts its map at the first visit of the setup screen
 
     // --audio-focus: a window that opened behind the others never receives "focus lost": it starts silent and holds its music until it gets the focus
@@ -580,6 +594,10 @@ bool Application::init(const ApplicationConfig& config) {
         midi_player_.stop();
         config_.label_unnamed_teams = true;                          // (every seat of the match is shown, by its name or its color)
         start_replay();
+    } else if (config_.tutorial) {
+        audio_mixer_.stop_music();
+        midi_player_.stop();
+        if (!start_tutorial()) return false;
     } else if (!config_.start_in_map_select) {
         state_ = AppState::Playing;
         match_started_ = true;
@@ -783,6 +801,7 @@ void Application::run_frame_with_delta(float delta_time) {
     if (!is_paused_) {
         update_simulation(delta_time);
     }
+    update_tutorial(delta_time);
 
     update_mouse_grab();
 

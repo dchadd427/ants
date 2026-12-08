@@ -119,9 +119,11 @@ void Application::render_frame() {
             hud_.set_layout(layout_);
             enforce_zoom_limits();
         }
-        const std::string& map_src = !config_.default_map_path.empty() ? config_.default_map_path : current_level_.description;
-        if (!map_src.empty() && hud_.map_name() != hud_3d::format_map_name(map_src)) {
-            hud_.set_map_name(map_src);
+        if (!tutorial_active()) {
+            const std::string& map_src = !config_.default_map_path.empty() ? config_.default_map_path : current_level_.description;
+            if (!map_src.empty() && hud_.map_name() != hud_3d::format_map_name(map_src)) {
+                hud_.set_map_name(map_src);
+            }
         }
         sync_game_menu_settings();                           // (Ctrl+L flipped the health marks: remembered)
         renderer_->set_health_marks(hud_.ant_health(), hud_.ant_health().when == health::When::Off ? 1.0 : canvas_density().per_css, kPhoneDigits);
@@ -133,6 +135,7 @@ void Application::render_frame() {
                                 tick_accumulator_);
         if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
+        render_tutorial_overlay();
         render_net_overlay();
         render_game_menu_panel();                            // (the desktop's settings menu, over everything of the match)
     }
@@ -179,7 +182,9 @@ void Application::render_frame() {
     render_touch_feedback();                                 // (the ring of a coming hold: over everything of the picture, under the pointer)
     CursorType cur = CursorType::Normal;
     if (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !game_menu_open_) {         // (the catch-up screen has no map to point at, nor has a settings panel)
-        if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
+        if (tutorial_shields_point(mouse_screen_x_, mouse_screen_y_)) {
+            cur = CursorType::Normal;
+        } else if (hud_.is_quick_ping_armed() || hud_.is_ping_wheel_active()) {
             cur = CursorType::Ping;
         } else {
             sim::SimulationEngine& view = view_sim();

@@ -50,6 +50,7 @@ namespace render3d {
 class Renderer3D;
 struct PodiumStageParams;
 struct AntPortraitRequest;
+struct TutorialBeacon3D;
 enum class LightingPreset : uint8_t;
 enum class GraphicsQuality : uint8_t;
 }
@@ -687,6 +688,7 @@ public:
     void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
     void clear_flyover_camera() noexcept { flyover_camera_ = render3d::FlyoverCamera3D{}; }
     const render3d::FlyoverCamera3D& flyover_camera() const noexcept { return flyover_camera_; }
+    void set_tutorial_beacons(const std::vector<render3d::TutorialBeacon3D>* beacons) noexcept { tutorial_beacons_ = beacons; }
     render3d::Renderer3D* renderer_3d() noexcept { return renderer_3d_.get(); }
     const render3d::Renderer3D* renderer_3d() const noexcept { return renderer_3d_.get(); }
     SDL_Renderer* get_sdl_renderer() const noexcept { return backend_ ? backend_->sdl_renderer() : nullptr; }
@@ -1010,6 +1012,7 @@ private:
     bool shadows_enabled_3d_{true};
     CustomTeamColors custom_team_colors_{};
     render3d::FlyoverCamera3D flyover_camera_{};
+    const std::vector<render3d::TutorialBeacon3D>* tutorial_beacons_{nullptr};
     struct CachedPngTexture {
         TextureHandle texture{};
         int32_t w{0};
@@ -1034,6 +1037,7 @@ private:
     TextureHandle ensure_particle_atlas_texture();
     // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
     static constexpr size_t kCursorTypeCount = 15;
+    SDL_Window* sdl_window_{nullptr};
     bool hw_cursor_allowed_{false};
     bool cursors_3d_loaded_{false};
     bool hw_cursors_ready_{false};

@@ -236,7 +236,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ants::app::LayoutRect logo{}, notice{}, ver{};
         std::vector<ants::app::ui_3d::MainButtonLayout> btns;
         sm.compute_main_layout(960, 540, base, logo, btns, notice, ver);
-        ASSERT_EQ(btns.size(), size_t{6});  // Rejoin + 5 main buttons
+        ASSERT_EQ(btns.size(), size_t{7});  // Rejoin + 6 main buttons (incl. Interactive Tutorial)
 
         // Render with PNG assets enabled: all 6 buttons draw plaques + matching 64x64 icon slots + hint pill.
         ButtonRecordingRenderer rec;
@@ -258,7 +258,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         ASSERT_TRUE(has_hint_pill);
 
         // Hover Host Online -> triggers dirt-crumb burst, ramps hover_nudge_px to +5 px, crossfades btn_secondary_hover.png.
-        const auto host_r = btns[2].rect;
+        const auto host_r = btns[3].rect;
         const int32_t idle_host_x = host_r.x;
         ASSERT_EQ(sm.logo_particles().active_burst_count(), size_t{0});
         sm.on_mouse_move(host_r.x + 12, host_r.y + 12, 960, 540, base);
@@ -702,6 +702,13 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
             const auto l = ants::app::ui_3d::MapSelect3DLayout::compute(dim.first, dim.second, true, true, true);
             ASSERT_GT(l.rule_team1_row.h, 0);
             ASSERT_GT(l.rule_team2_row.h, 0);
+            // Visual swatch order: Green (0), Black (3), Red (1), Blue (2)
+            ASSERT_LT(l.team1_swatches[0].x, l.team1_swatches[3].x);
+            ASSERT_LT(l.team1_swatches[3].x, l.team1_swatches[1].x);
+            ASSERT_LT(l.team1_swatches[1].x, l.team1_swatches[2].x);
+            ASSERT_LT(l.team2_swatches[0].x, l.team2_swatches[3].x);
+            ASSERT_LT(l.team2_swatches[3].x, l.team2_swatches[1].x);
+            ASSERT_LT(l.team2_swatches[1].x, l.team2_swatches[2].x);
             ASSERT_LE(l.rule_fog_row.bottom(), l.notice_box.y);
             ASSERT_LE(l.notice_box.bottom(), l.btn_start.y);
             for (size_t s = 0; s < 4; ++s) {

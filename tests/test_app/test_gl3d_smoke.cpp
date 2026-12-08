@@ -2173,6 +2173,161 @@ int main(int argc, char* argv[]) {
                     ASSERT_NE(grp_sum, 0u);
                 }
             }
+
+            // Live-GL MEDIUM.LVL center flower canopy occlusion & zero-petal-phasing QA screenshot:
+            // Verifies overhead Block-1 flowers (Pass 6d) genuinely occlude ground power-ups (Pass 6b)
+            // beneath them instead of letting the bolt depth-punch poke power-ups above the canopy.
+            ants::assets::LevelData med_lvl;
+            if (med_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/MEDIUM.LVL")) {
+                ants::sim::SimulationEngine sim_med;
+                sim_med.init(med_lvl, 19u);
+                sim_med.tick();
+                renderer.set_level(med_lvl);
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, med_lvl.width, med_lvl.height);
+                renderer.camera().center_on(29 * 32 + 8, 27 * 32 + 16, med_lvl.width, med_lvl.height);
+                renderer.pin_animation_clock(800u);
+
+                ants::sim::WorldState med_w = sim_med.get_world_state();
+                med_w.fog_of_war_enabled = false;
+                med_w.match_time_remaining_ms = 600000u;
+                med_w.ants.clear();
+
+                int mw = 0, mh = 0;
+                renderer.backend()->get_output_size(mw, mh);
+                const size_t mnbytes = static_cast<size_t>(mw) * static_cast<size_t>(mh) * 4u;
+                auto capture_med = [&](const ants::sim::Grid& g_ref, std::vector<uint8_t>& out_px, const char* fname) {
+                    renderer.begin_frame();
+                    renderer.render_world(med_w, g_ref, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    out_px.assign(mnbytes, 0u);
+                    ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, out_px.data(), mw * 4));
+                    if (fname != nullptr && !dump_dir.empty()) {
+                        renderer.request_screenshot(dump_dir + "/" + fname);
+                    }
+                    renderer.end_frame();
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                };
+                auto diff_px = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) -> size_t {
+                    size_t n = 0u;
+                    const size_t sz = std::min(a.size(), b.size());
+                    for (size_t i = 0u; i + 3u < sz; i += 4u) {
+                        const int d = std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) +
+                                      std::abs(static_cast<int>(a[i + 1u]) - static_cast<int>(b[i + 1u])) +
+                                      std::abs(static_cast<int>(a[i + 2u]) - static_cast<int>(b[i + 2u]));
+                        if (d > 24) ++n;
+                    }
+                    return n;
+                };
+                auto set_pu = [](ants::sim::Grid& g, uint32_t cx, uint32_t cy, uint16_t tid, uint8_t ptype) {
+                    auto& cell = g.get_cell_mut(cx, cy);
+                    cell.interactive_id = tid;
+                    cell.is_powerup = (ptype != 0u);
+                    cell.powerup_type = ptype;
+                };
+
+                std::vector<uint8_t> med_bare, med_under_canopy, med_open_sand, med_qa;
+                capture_med(sim_med.grid(), med_bare, nullptr);
+
+                // Single Fire power-up dead-center beneath flower1a canopy (28, 28) vs identical Fire power-up on open sand (24, 28)
+                set_pu(sim_med.grid_mut(), 28u, 28u, ants::sim::PU_FIRE, 2u);
+                capture_med(sim_med.grid(), med_under_canopy, nullptr);
+                set_pu(sim_med.grid_mut(), 28u, 28u, ants::sim::TILE_EMPTY, 0u);
+
+                set_pu(sim_med.grid_mut(), 24u, 28u, ants::sim::PU_FIRE, 2u);
+                capture_med(sim_med.grid(), med_open_sand, nullptr);
+
+                const size_t canopy_pu_px = diff_px(med_under_canopy, med_bare);
+                const size_t open_pu_px = diff_px(med_open_sand, med_bare);
+                ASSERT_GT(open_pu_px, 400u);
+                ASSERT_LT(canopy_pu_px * 2u, open_pu_px);
+
+                // Full QA showcase frame: power-ups tucked under flower1a/flower1b canopies + open-sand control
+                set_pu(sim_med.grid_mut(), 28u, 28u, ants::sim::PU_FIRE, 2u);
+                set_pu(sim_med.grid_mut(), 29u, 29u, ants::sim::PU_FIRE, 2u);
+                set_pu(sim_med.grid_mut(), 31u, 27u, ants::sim::PU_THIEF, 3u);
+                capture_med(sim_med.grid(), med_qa, "medium_canopy_powerups.png");
+
+                // F2: Combat Ant sub-tick North walk step refreshes the 4K shadow map in lockstep
+                // even with unchanged match_time_remaining_ms, while stationary frames reuse it.
+                {
+                    ants::sim::AntSnapshot ca{};
+                    ca.id = 9101u;
+                    ca.player_id = 0u;
+                    ca.type = ants::sim::AntType::Combat;
+                    ca.state = ants::sim::UnitState::Walking;
+                    ca.facing = 0u;  // North
+                    ca.tile_x = 24;
+                    ca.tile_y = 28;
+                    ca.px = ca.tile_x * 32 + 16;
+                    ca.py = ca.tile_y * 32 + 16;
+                    ca.hp = 10u;
+                    ca.max_hp = 10u;
+                    med_w.ants.push_back(ca);
+
+                    auto render_step = [&](uint32_t clock_ms) {
+                        renderer.pin_animation_clock(clock_ms);
+                        renderer.begin_frame();
+                        renderer.render_world(med_w, sim_med.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    };
+                    render_step(900u);  // initial ant spawn -> shadow refresh
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    render_step(916u);  // stationary -> cached shadow reused
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    med_w.ants[0].py -= 4;  // sub-tick -4 px (-1/8 tile) North walk step, same match clock
+                    render_step(932u);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    render_step(948u);  // stationary at new position -> cached shadow reused
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                }
+            }
+
+            // F3: Square-pool 4 concave corners & convex island QA capture (4x 0.25-tile marching squares)
+            {
+                ants::assets::LevelData tut_lvl;
+                ASSERT_TRUE(tut_lvl.load_from_file(std::string(ANTS_SOURCE_DIR) + "/assets/tutorial/TUTORIAL.LVL"));
+                ants::sim::SimulationEngine sim_tut;
+                sim_tut.init(tut_lvl, 42u, 0x03u);
+                sim_tut.tick();
+                renderer.set_level(tut_lvl);
+                renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                renderer.camera().set_zoom(1.60f, full_death.view().w / 2, full_death.view().h / 2,
+                                           tut_lvl.width, tut_lvl.height);
+                // Center dead-on Zone 6 8x8 square pond (34..41, 23..30) + 3x3 grass island (35..37, 25..27)
+                renderer.camera().center_on(38 * 32, 27 * 32, tut_lvl.width, tut_lvl.height);
+                renderer.pin_animation_clock(1000u);
+
+                ants::sim::WorldState tut_w = sim_tut.get_world_state();
+                tut_w.fog_of_war_enabled = false;
+                tut_w.match_time_remaining_ms = 600000u;
+                tut_w.ants.clear();
+
+                int tw = 0, th = 0;
+                renderer.backend()->get_output_size(tw, th);
+                std::vector<uint8_t> pool_px(static_cast<size_t>(tw) * static_cast<size_t>(th) * 4u, 0u);
+
+                renderer.begin_frame();
+                renderer.render_world(tut_w, sim_tut.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, pool_px.data(), tw * 4));
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/square_pool_corners.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                size_t water_px = 0u, land_px = 0u;
+                for (size_t i = 0u; i + 3u < pool_px.size(); i += 16u) {
+                    const int r = pool_px[i], g = pool_px[i + 1u], b = pool_px[i + 2u];
+                    if (b > r + 18 && b > 55) ++water_px;
+                    else if (g > 45 || r > 55) ++land_px;
+                }
+                ASSERT_GT(water_px, 500u);
+                ASSERT_GT(land_px, 500u);
+            }
         }
 
         // Smooth all-direction 3D panning regression checks:

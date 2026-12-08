@@ -932,15 +932,15 @@ def build_ivyfront() -> SceneBuilder:
 
 
 def build_flower1b() -> SceneBuilder:
-    """Oxeye Daisy bloom seen in graceful 3/4 side profile (`411:flower1b`)."""
+    """Oxeye Daisy bloom seen in graceful 3/4 canopy profile (`411:flower1b`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_flower1b")
-    hx, hy, hz = _build_daisy_base(sc, petal_count=12, tilt_deg=48.0, with_leaves=False)
+    hx, hy, hz = _build_daisy_base(sc, petal_count=12, tilt_deg=7.0, stem_h=0.66, with_leaves=False)
     pollen = tint_part(
         superellipsoid(0.076, 0.040, 0.076, e1=0.78, e2=0.98, u_segs=26, v_segs=14, name="daisy1b_pollen", material="item_pollen_gold")
         .deform(lambda p: p + 0.0035 * np.sin(p * 78.0) * np.cos(np.roll(p, 1, axis=1) * 72.0))
         .translate(0.0, 0.015, 0.0)
-        .rotate_xyz(rx=48.0, degrees=True)
+        .rotate_xyz(rx=7.0, degrees=True)
         .translate(hx, hy, hz),
         lambda pos, _n: np.clip(
             np.column_stack([
@@ -993,12 +993,22 @@ def _sculpt_star_petal(name: str, *, length: float, width: float, material: str,
     )
 
 
-def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: float, yaw_deg: float) -> SceneBuilder:
+def _build_starflower(
+    name: str,
+    *,
+    petal_mat: str,
+    petal_count: int,
+    tilt_deg: float,
+    yaw_deg: float,
+    stem_h: float = 0.78,
+    petal_len: float = 0.295,
+) -> SceneBuilder:
     """Hot-pink / rose 8-petal cosmos starflower with arching golden stamens & broad ovate stem leaves (`412`, `413`)."""
     register_item_materials()
     sc = SceneBuilder(name=name)
+    s_sc = stem_h / 0.62
     stem = curved_tube(
-        [(0.0, 0.00, -0.04), (0.010, 0.22, -0.02), (-0.008, 0.44, 0.00), (0.0, 0.62, +0.02)],
+        [(0.0, 0.00, -0.04), (0.010, 0.22 * s_sc, -0.02), (-0.008, 0.44 * s_sc, 0.00), (0.0, stem_h, +0.02)],
         [0.018, 0.016, 0.015, 0.016],
         samples_per_seg=5,
         radial_segs=12,
@@ -1014,10 +1024,10 @@ def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: 
     ]
     for k in range(petal_count):
         ang = 2.0 * math.pi * k / petal_count + 0.18
-        plen = 0.325 + 0.022 * math.sin(k * 2.1)
+        plen = petal_len + 0.018 * math.sin(k * 2.1)
         pet = (
-            _sculpt_star_petal(f"{name}_petal_{k}", length=plen, width=0.086, material=petal_mat, curve_x=0.026 * math.sin(k * 1.7 + 0.5))
-            .rotate_xyz(rx=0.12 + 0.07 * (k % 2), ry=ang)
+            _sculpt_star_petal(f"{name}_petal_{k}", length=plen, width=0.084, material=petal_mat, curve_x=0.022 * math.sin(k * 1.7 + 0.5))
+            .rotate_xyz(rx=0.04 + 0.03 * (k % 2), ry=ang)
             .translate(0.032 * math.sin(ang), 0.006, 0.032 * math.cos(ang))
         )
         head_parts.append(pet)
@@ -1025,7 +1035,7 @@ def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: 
     for k in range(7):
         ang = 2.0 * math.pi * k / 7.0 + 0.4
         r_tip = 0.098 if k % 2 else 0.072
-        h_tip = 0.085 if k % 2 else 0.118
+        h_tip = 0.042 if k % 2 else 0.056
         fil = curved_tube(
             [(0.0, 0.020, 0.0), (0.45 * r_tip * math.sin(ang), h_tip * 0.65, 0.45 * r_tip * math.cos(ang)), (r_tip * math.sin(ang), h_tip, r_tip * math.cos(ang))],
             [0.007, 0.005, 0.005],
@@ -1038,7 +1048,7 @@ def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: 
         head_parts.extend([fil, anther])
 
     for p in head_parts:
-        sc.add("flower", p.rotate_xyz(rx=tilt_deg, degrees=True).translate(0.0, 0.62, +0.02))
+        sc.add("flower", p.rotate_xyz(rx=tilt_deg, degrees=True).translate(0.0, stem_h, +0.02))
     if abs(yaw_deg) > 1e-3:
         sc.nodes["flower"] = [p.rotate_xyz(ry=yaw_deg, degrees=True) for p in sc.nodes["flower"]]
     # Attach broad front-facing triangular-ovate stem leaves AFTER yaw so both crisp faces shine like `flowers_sheet.png`!
@@ -1049,12 +1059,12 @@ def _build_starflower(name: str, *, petal_mat: str, petal_count: int, tilt_deg: 
 
 def build_flower2a() -> SceneBuilder:
     """Hot-pink 8-petal Cosmos starflower with arching golden stamens (`412:flower2a`)."""
-    return _build_starflower("item_flower2a", petal_mat="item_petal_pink", petal_count=8, tilt_deg=42.0, yaw_deg=0.0)
+    return _build_starflower("item_flower2a", petal_mat="item_petal_pink", petal_count=8, tilt_deg=3.5, yaw_deg=0.0, stem_h=0.54, petal_len=0.275)
 
 
 def build_flower2b() -> SceneBuilder:
-    """Deep rose-magenta 8-petal starflower variant (`413:flower2b`)."""
-    return _build_starflower("item_flower2b", petal_mat="item_petal_rose", petal_count=8, tilt_deg=46.0, yaw_deg=-22.0)
+    """Deep rose-magenta 8-petal starflower variant (`413:flower2b`, tallest upper canopy)."""
+    return _build_starflower("item_flower2b", petal_mat="item_petal_rose", petal_count=8, tilt_deg=3.5, yaw_deg=-22.0, stem_h=2.05, petal_len=0.440)
 
 
 def _sculpt_lily_petal(name: str, *, length: float, width: float, material: str) -> MeshPart:
@@ -1093,11 +1103,13 @@ def _build_purple_lily_base(
     *,
     petal_mat: str,
     tilt_deg: float,
+    stem_h: float = 0.56,
     with_stamens: bool = True,
 ) -> Tuple[float, float, float]:
     """Build shared 5-petal spotted lavender/purple tiger lily (`flower3a`, `flower3b`, `flower3c`)."""
+    s_sc = stem_h / 0.56
     stem = curved_tube(
-        [(0.0, 0.00, -0.04), (0.014, 0.18, -0.02), (-0.008, 0.38, 0.00), (0.0, 0.56, +0.02)],
+        [(0.0, 0.00, -0.04), (0.014, 0.18 * s_sc, -0.02), (-0.008, 0.38 * s_sc, 0.00), (0.0, stem_h, +0.02)],
         [0.022, 0.018, 0.016, 0.018],
         samples_per_seg=5,
         radial_segs=12,
@@ -1107,7 +1119,7 @@ def _build_purple_lily_base(
     )
     sc.add("flower", stem)
 
-    hx, hy, hz = 0.0, 0.58, +0.02
+    hx, hy, hz = 0.0, stem_h + 0.02, +0.02
     head_parts: List[MeshPart] = [
         # Tucked calyx behind bloom + rich violet throat cushion in front (zero green ball poking between petals!)
         superellipsoid(0.052, 0.032, 0.052, e1=0.80, e2=0.95, u_segs=16, v_segs=8, name="lily_calyx", material="item_stem_green").translate(0.0, -0.036, 0.0),
@@ -1117,7 +1129,7 @@ def _build_purple_lily_base(
         ang = 2.0 * math.pi * k / 5.0 + math.pi
         pet = (
             _sculpt_lily_petal(f"lily_petal_{k}", length=0.340, width=0.175, material=petal_mat)
-            .rotate_xyz(rx=0.18, ry=ang)
+            .rotate_xyz(rx=0.06, ry=ang)
             .translate(0.022 * math.sin(ang), 0.005 * (k % 2), 0.022 * math.cos(ang))
         )
         head_parts.append(pet)
@@ -1145,7 +1157,7 @@ def build_flower3a() -> SceneBuilder:
     """Front-facing spotted lilac 5-petal tiger lily with golden stamens (`414:flower3a`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_flower3a")
-    _build_purple_lily_base(sc, petal_mat="item_petal_lilac", tilt_deg=44.0, with_stamens=True)
+    _build_purple_lily_base(sc, petal_mat="item_petal_lilac", tilt_deg=7.0, stem_h=0.48, with_stamens=True)
     # Prominent crisp pointed lower leaf dropping down-front (`flower3a`!) + small left tuck leaf
     sc.add("flower", _build_daisy_stem_leaf("lily3a_leaf_f", length=0.220, width=0.145, side=+1.0, curve=0.006, pitch=0.95, yaw_mag=0.20, face_tilt=0.10).translate(0.0, 0.195, +0.002))
     sc.add("flower", _build_daisy_stem_leaf("lily3a_leaf_l", length=0.125, width=0.082, side=-1.0, curve=0.010, pitch=0.18, yaw_mag=1.35, face_tilt=0.72).translate(0.0, 0.255, -0.014))
@@ -1153,11 +1165,11 @@ def build_flower3a() -> SceneBuilder:
 
 
 def build_flower3b() -> SceneBuilder:
-    """Deep violet spotted lily angled in side-3/4 profile (`415:flower3b`)."""
+    """Deep violet spotted lily angled in side-3/4 canopy profile (`415:flower3b`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_flower3b")
-    _build_purple_lily_base(sc, petal_mat="item_petal_violet", tilt_deg=56.0, with_stamens=True)
-    sc.nodes["flower"] = [p.rotate_xyz(ry=52.0, degrees=True) for p in sc.nodes["flower"]]
+    _build_purple_lily_base(sc, petal_mat="item_petal_violet", tilt_deg=7.0, stem_h=1.04, with_stamens=True)
+    sc.nodes["flower"] = [p.rotate_xyz(ry=44.0, degrees=True) for p in sc.nodes["flower"]]
     # Crisp pointed leaf fanning left-down in world space matching `415:flower3b`!
     sc.add("flower", _build_daisy_stem_leaf("lily3b_leaf_l", length=0.215, width=0.142, side=-1.0, curve=0.012, pitch=0.22, yaw_mag=1.36, face_tilt=0.80).translate(-0.010, 0.165, -0.015))
     return _finalize_item(sc, target_span=0.94)
@@ -1215,7 +1227,7 @@ def build_flower3c() -> SceneBuilder:
     """Iconic 1998 goofy googly-eyed tiger-striped lavender flower sticking out its smooth coral-red tongue (`416:flower3c`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_flower3c")
-    hx, hy, hz = _build_purple_lily_base(sc, petal_mat="item_petal_googly", tilt_deg=48.0, with_stamens=False)
+    hx, hy, hz = _build_purple_lily_base(sc, petal_mat="item_petal_googly", tilt_deg=7.0, stem_h=0.66, with_stamens=False)
     # Crisp bright-green broad pointed leaf angling UP-RIGHT + tiny left stipule (`416:flower3c`)!
     sc.add("flower", _build_daisy_stem_leaf("lily3c_leaf_r", length=0.235, width=0.148, side=+1.0, curve=-0.014, pitch=-0.42, yaw_mag=1.34, face_tilt=0.82).translate(0.0, 0.115, -0.015))
     sc.add("flower", _build_daisy_stem_leaf("lily3c_leaf_l", length=0.105, width=0.072, side=-1.0, curve=0.008, pitch=0.14, yaw_mag=1.36, face_tilt=0.76).translate(0.0, 0.125, -0.018))
@@ -1241,7 +1253,7 @@ def build_flower3c() -> SceneBuilder:
     face_parts.extend([mouth, tongue])
 
     for p in face_parts:
-        sc.add("flower", p.rotate_xyz(rx=48.0, degrees=True).translate(hx, hy, hz))
+        sc.add("flower", p.rotate_xyz(rx=7.0, degrees=True).translate(hx, hy, hz))
     return _finalize_item(sc, target_span=0.94)
 
 

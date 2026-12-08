@@ -8,11 +8,68 @@
   const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(root.location.hostname || '');
   const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
+  const ANTS_SETTINGS_INI_KEY = 'ants.settings';
+  const RESET_WEB_STORAGE_KEYS = [
+    'ants_chat_chime_muted_v1',
+    'ants_sidebar_width',
+    'ants_chat_height',
+    'ants.chat.animate',
+    'ants.aspect.v3',
+    'ants.pointerlock',
+    'ants.touchkeys',
+    'ants.alerts.v1',
+    'ants.cam',
+    'ants.mapview',
+    'ants.lobby.gameType',
+  ];
   const HAS_ELECTRON_BRIDGE =
     typeof root.antsBridge === 'object' &&
     root.antsBridge !== null &&
     typeof root.antsBridge.getPlatformInfo === 'function';
   const DEFAULT_GRAPHICS_QUALITY = HAS_ELECTRON_BRIDGE ? 'high' : 'medium';
+
+  const FALLBACK_DEFAULT_HOTKEYS = Object.freeze({
+    select_all: 'Ctrl+A',
+    home_hill: 'Ctrl+H',
+    next_ant: 'Ctrl+N',
+    prev_ant: 'Ctrl+P',
+    stop: 'Ctrl+S',
+    health_marks: 'Ctrl+L',
+    quick_ping: 'G',
+    open_settings: 'Ctrl+O',
+    quit_dialog: 'Ctrl+Q',
+    vote_wait: 'F2',
+    vote_continue: 'F3',
+  });
+
+  function cloneDefaultHotkeys() {
+    if (root.AntsSettingsIni && typeof root.AntsSettingsIni.cloneDefaultHotkeys === 'function') {
+      return root.AntsSettingsIni.cloneDefaultHotkeys();
+    }
+    return { ...FALLBACK_DEFAULT_HOTKEYS };
+  }
+
+  function normalizeHotkeys(raw) {
+    if (root.AntsSettingsIni && typeof root.AntsSettingsIni.normalizeHotkeysMap === 'function') {
+      return root.AntsSettingsIni.normalizeHotkeysMap(raw);
+    }
+    const base = cloneDefaultHotkeys();
+    if (raw && typeof raw === 'object') {
+      for (const k of Object.keys(base)) {
+        if (typeof raw[k] === 'string' && raw[k].trim()) base[k] = raw[k].trim();
+      }
+    }
+    return base;
+  }
+
+  function clearUiPreferenceStorage() {
+    try {
+      if (!root.localStorage) return;
+      for (const key of RESET_WEB_STORAGE_KEYS) {
+        root.localStorage.removeItem(key);
+      }
+    } catch (_err) {}
+  }
 
   const DEFAULT_SETTINGS = {
     playerName: 'Player',
@@ -23,16 +80,17 @@
     devMode: false,
     gameBinaryPath: '',
     displayMode: 'borderless',
-    resolution: '1920x1080',
+    resolution: '',
     displayIndex: 0,
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
     zoomEnabled: true,
     showFps: false,
-    showPing: true,
+    showPing: false,
     autoMinimizeOnLaunch: true,
     closeAction: 'ask',
     startCardSeconds: 10,
+    hideTutorialBanner: false,
   };
 
   const DEFAULT_GAME_SETTINGS = {
@@ -40,11 +98,13 @@
     mute: false,
     soundVolume: 100,
     musicVolume: 65,
+    weatherVolume: 50,
     cantGoVolume: 50,
     displayMode: 'borderless',
+    monitor: 0,
     resolution: '',
     fullscreen: true,
-    aspect: '16:9',
+    aspect: 'auto',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
     zoomEnabled: true,
@@ -56,7 +116,9 @@
     antHealthStyle: 'bar',
     healthChanges: true,
     chatFilter: 'all',
+    hideTutorialBanner: false,
     chat: true,
+    hotkeys: cloneDefaultHotkeys(),
   };
 
   const PREVIEW_BASE = IS_HTTP_ORIGIN ? '/web/front/' : '../../web/front/';
@@ -437,6 +499,7 @@
         const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
         s.theme = normalizeTheme(s.theme);
         s.closeAction = normalizeCloseAction(s.closeAction);
+        s.hideTutorialBanner = Boolean(s.hideTutorialBanner);
         s.serverUrl = WEB_SERVER_URL;
         s.devMode = IS_LOCAL_WEB_DEV;
         return s;
@@ -452,19 +515,46 @@
             delete clean.closeAction;
           }
         }
+        if (clean.hideTutorialBanner !== undefined) {
+          clean.hideTutorialBanner = Boolean(clean.hideTutorialBanner);
+        }
         delete clean.serverUrl;
         delete clean.devMode;
         delete clean.gameBinaryPath;
         const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
         saved.theme = normalizeTheme(saved.theme);
         saved.closeAction = normalizeCloseAction(saved.closeAction);
+        saved.hideTutorialBanner = Boolean(saved.hideTutorialBanner);
         saved.serverUrl = WEB_SERVER_URL;
         saved.devMode = IS_LOCAL_WEB_DEV;
         return saved;
       },
       async loadGameSettings() {
-        const loaded = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
+        const jsonStored = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, {
+          ...DEFAULT_GAME_SETTINGS,
+          hotkeys: cloneDefaultHotkeys(),
+        });
+        let loaded = { ...jsonStored };
+        const iniApi = root.AntsSettingsIni;
+        if (iniApi && root.localStorage) {
+          try {
+            const rawIni = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY);
+            if (typeof rawIni === 'string' && rawIni.trim()) {
+              const iniMap = iniApi.parseIniText(rawIni);
+              const fromIni = iniApi.mapToGameSettings(iniMap);
+              loaded = {
+                ...fromIni,
+                graphicsQuality: iniMap.has('graphics_quality')
+                  ? fromIni.graphicsQuality
+                  : (jsonStored.graphicsQuality || DEFAULT_GRAPHICS_QUALITY),
+                hotkeys: normalizeHotkeys(fromIni.hotkeys),
+              };
+            }
+          } catch (_err) {}
+        }
         loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
+        loaded.hideTutorialBanner = Boolean(loaded.hideTutorialBanner);
+        loaded.hotkeys = normalizeHotkeys(loaded.hotkeys);
         return loaded;
       },
       async saveGameSettings(patch) {
@@ -472,7 +562,70 @@
         if (clean.chatFilter !== undefined) {
           clean.chatFilter = String(clean.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
         }
-        return writeJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS, clean);
+        if (clean.hideTutorialBanner !== undefined) {
+          clean.hideTutorialBanner = Boolean(clean.hideTutorialBanner);
+        }
+        if (clean.hotkeys !== undefined) {
+          clean.hotkeys = normalizeHotkeys(clean.hotkeys);
+        }
+        const saved = writeJsonStorage(
+          GAME_SETTINGS_STORAGE_KEY,
+          { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys() },
+          clean
+        );
+        saved.hotkeys = normalizeHotkeys(saved.hotkeys);
+        const iniApi = root.AntsSettingsIni;
+        if (iniApi && root.localStorage) {
+          try {
+            const existingRaw = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '';
+            const iniMap = iniApi.parseIniText(existingRaw);
+            iniApi.applyGameSettingsToMap(iniMap, clean);
+            root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, iniApi.serializeIniMap(iniMap));
+          } catch (_err) {}
+        }
+        return saved;
+      },
+      async resetAllSettings() {
+        const current = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+        const preservedName = typeof current.playerName === 'string' ? current.playerName : 'Player';
+        const preservedConfigured = Boolean(current.usernameConfigured);
+        clearUiPreferenceStorage();
+
+        const resetClient = {
+          ...DEFAULT_SETTINGS,
+          playerName: preservedName,
+          usernameConfigured: preservedConfigured,
+          serverUrl: WEB_SERVER_URL,
+          devMode: IS_LOCAL_WEB_DEV,
+        };
+        const resetGame = {
+          ...DEFAULT_GAME_SETTINGS,
+          hotkeys: cloneDefaultHotkeys(),
+        };
+        try {
+          if (root.localStorage) {
+            root.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(resetClient));
+            root.localStorage.setItem(GAME_SETTINGS_STORAGE_KEY, JSON.stringify(resetGame));
+            const iniApi = root.AntsSettingsIni;
+            const existingIni = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '';
+            if (iniApi && typeof iniApi.resetIniText === 'function') {
+              const res = iniApi.resetIniText(existingIni, { preserveKeys: ['name', 'server'] });
+              if (res.text) root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, res.text);
+              else root.localStorage.removeItem(ANTS_SETTINGS_INI_KEY);
+            } else if (existingIni) {
+              const kept = existingIni
+                .split('\n')
+                .filter((line) => /^(?:name|server)=/.test(line.replace(/\r$/, '')))
+                .join('\n');
+              if (kept) root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, `${kept}\n`);
+              else root.localStorage.removeItem(ANTS_SETTINGS_INI_KEY);
+            }
+          }
+        } catch (_err) {}
+        return {
+          settings: resetClient,
+          gameSettings: resetGame,
+        };
       },
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
@@ -585,6 +738,22 @@
         };
         const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);
         const teamColorsSuffix = teamColorsSpec ? `&team_colors=${encodeURIComponent(teamColorsSpec)}` : '';
+        if (opts.tutorial === true) {
+          const params = new URLSearchParams();
+          params.set('tutorial', '1');
+          if (opts.name) {
+            const cleanName = String(opts.name).trim();
+            if (cleanName) {
+              params.set('name', cleanName);
+              try { if (root.sessionStorage) root.sessionStorage.setItem('ants.joinas', cleanName); } catch (_err) {}
+            }
+          }
+          appendGraphicsParams(params);
+          params.set('view', '3d');
+          const tutorialUrl = `${baseUrl}/play?${params.toString()}`;
+          root.location.href = tutorialUrl;
+          return { ok: true, mode: 'browser', url: tutorialUrl };
+        }
         if (opts.liveId) {
           const params = new URLSearchParams();
           params.set('live', String(opts.liveId));
@@ -950,6 +1119,20 @@
       saveSettings: (patch) => bridge.saveSettings(patch),
       loadGameSettings: () => bridge.loadGameSettings(),
       saveGameSettings: (patch) => bridge.saveGameSettings(patch),
+      async resetAllSettings() {
+        clearUiPreferenceStorage();
+        if (typeof bridge.resetAllSettings === 'function') {
+          return bridge.resetAllSettings();
+        }
+        const savedGame = await bridge.saveGameSettings({
+          ...DEFAULT_GAME_SETTINGS,
+          hotkeys: cloneDefaultHotkeys(),
+        });
+        const savedClient = await bridge.saveSettings({
+          ...DEFAULT_SETTINGS,
+        });
+        return { settings: savedClient, gameSettings: savedGame };
+      },
       fetchHubState: () => bridge.fetchHubState(),
       async fetchHubPlayIdentity() {
         if (typeof bridge.fetchHubPlayIdentity !== 'function') {
@@ -1035,7 +1218,8 @@
   adapter.normalizeCloseAction = normalizeCloseAction;
   adapter.normalizeTeamColorsSpec = normalizeTeamColorsSpec;
   adapter.DEFAULT_SETTINGS = { ...DEFAULT_SETTINGS };
-  adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS };
+  adapter.DEFAULT_GAME_SETTINGS = { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys() };
+  adapter.RESET_WEB_STORAGE_KEYS = RESET_WEB_STORAGE_KEYS.slice();
 
   root.AntsPlatform = adapter;
 })(window);

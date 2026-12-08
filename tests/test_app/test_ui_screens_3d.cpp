@@ -507,7 +507,7 @@ int main(int argc, char* argv[]) {
         ants::app::LayoutRect logo{}, notice{}, ver{};
         std::vector<ants::app::ui_3d::MainButtonLayout> buttons;
         ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
-        ASSERT_EQ(buttons.size(), size_t{5});
+        ASSERT_EQ(buttons.size(), size_t{6});
         ASSERT_TRUE(buttons[0].primary);
         const auto sp_r = buttons[0].rect;
         ui.on_mouse_move(sp_r.x + 12, sp_r.y + 12, 960, 540, base);
@@ -517,14 +517,21 @@ int main(int argc, char* argv[]) {
         const auto sp_act = ui.on_mouse_up(sp_r.x + 12, sp_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base);
         ASSERT_EQ(sp_act, ants::app::ui_3d::StartMenuAction::EnterSingleMapSelect);
 
+        // Click Interactive Tutorial (directly below Play Offline) -> StartTutorial
+        ASSERT_EQ(buttons[1].id, ants::app::ui_3d::MainButtonId::InteractiveTutorial);
+        const auto tut_r = buttons[1].rect;
+        ASSERT_TRUE(ui.on_mouse_down(tut_r.x + 12, tut_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
+        ASSERT_EQ(ui.on_mouse_up(tut_r.x + 12, tut_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base),
+                  ants::app::ui_3d::StartMenuAction::StartTutorial);
+
         // Click Options -> OpenOptions
-        const auto opt_r = buttons[3].rect;
+        const auto opt_r = buttons[4].rect;
         ASSERT_TRUE(ui.on_mouse_down(opt_r.x + 12, opt_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
         ASSERT_EQ(ui.on_mouse_up(opt_r.x + 12, opt_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base),
                   ants::app::ui_3d::StartMenuAction::OpenOptions);
 
         // Click Host Online -> opens StartMenu Host sub-panel and triggers smooth transition!
-        const auto host_r = buttons[1].rect;
+        const auto host_r = buttons[2].rect;
         ASSERT_TRUE(ui.on_mouse_down(host_r.x + 12, host_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base));
         ui.on_mouse_up(host_r.x + 12, host_r.y + 12, SDL_BUTTON_LEFT, 960, 540, base);
         ASSERT_EQ(base.panel(), ants::app::MenuPanel::Host);
@@ -538,7 +545,7 @@ int main(int argc, char* argv[]) {
         // Optional Rejoin button appears when RejoinOffer is present
         base.set_rejoin(ants::app::RejoinOffer{"k7m2xq", 0, ants::app::ServerAddress{}});
         ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
-        ASSERT_EQ(buttons.size(), size_t{6});
+        ASSERT_EQ(buttons.size(), size_t{7});
         ASSERT_EQ(buttons[0].id, ants::app::ui_3d::MainButtonId::Rejoin);
         ASSERT_TRUE(buttons[0].label.find("k7m 2xq") != std::string::npos);
     } TEST_END();
@@ -1898,12 +1905,13 @@ int main(int argc, char* argv[]) {
         ants::app::LayoutRect logo{}, notice{}, ver{};
         std::vector<ants::app::ui_3d::MainButtonLayout> btns;
         sm.compute_main_layout(1280, 720, base, logo, btns, notice, ver);
-        ASSERT_EQ(btns.size(), size_t{6});
+        ASSERT_EQ(btns.size(), size_t{7});
         ASSERT_EQ(btns[0].id, ants::app::ui_3d::MainButtonId::SinglePlayer);
-        ASSERT_EQ(btns[1].id, ants::app::ui_3d::MainButtonId::OnlineLobbies);
-        ASSERT_EQ(btns[1].badge, std::string("3 Open"));
-        ASSERT_TRUE(sm.on_mouse_down(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base));
-        ASSERT_EQ(sm.on_mouse_up(btns[1].rect.x + 12, btns[1].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base),
+        ASSERT_EQ(btns[1].id, ants::app::ui_3d::MainButtonId::InteractiveTutorial);
+        ASSERT_EQ(btns[2].id, ants::app::ui_3d::MainButtonId::OnlineLobbies);
+        ASSERT_EQ(btns[2].badge, std::string("3 Open"));
+        ASSERT_TRUE(sm.on_mouse_down(btns[2].rect.x + 12, btns[2].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base));
+        ASSERT_EQ(sm.on_mouse_up(btns[2].rect.x + 12, btns[2].rect.y + 12, SDL_BUTTON_LEFT, 1280, 720, base),
                   ants::app::ui_3d::StartMenuAction::OpenOnlineLobbies);
 
         RecordingRenderer rec;
@@ -2124,7 +2132,7 @@ int main(int argc, char* argv[]) {
         ants::app::LayoutRect logo{}, notice{}, ver{}, card{};
         std::vector<ants::app::ui_3d::MainButtonLayout> main_btns;
         ui.compute_main_layout(960, 540, base, logo, main_btns, notice, ver);
-        click_rect(ui, base, main_btns[1].rect);  // Host Online
+        click_rect(ui, base, main_btns[2].rect);  // Host Online
         ASSERT_EQ(base.panel(), ants::app::MenuPanel::Host);
         ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::HostVisibility);
         ASSERT_EQ(base.selected(), MenuId::HostVisibility);
@@ -2184,7 +2192,7 @@ int main(int argc, char* argv[]) {
 
         // Signed-in Discord on Join with a code: hides Name, renders "Joining as DChadd", keyboard skips hidden Name
         base.show_main(); ui.update(0.016f, base);
-        click_rect(ui, base, main_btns[2].rect);  // Join with Code
+        click_rect(ui, base, main_btns[3].rect);  // Join with Code
         ASSERT_EQ(base.panel(), ants::app::MenuPanel::Join);
         ASSERT_EQ(ui.selected_subpanel_control(base), MenuId::Code);
         ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
@@ -2207,7 +2215,7 @@ int main(int argc, char* argv[]) {
 
         // Signed out on Join restores Name field; classic 2D StartMenu stays 100% untouched
         base.show_main(); ui.set_signed_in_identity(false, "");
-        click_rect(ui, base, main_btns[2].rect);
+        click_rect(ui, base, main_btns[3].rect);
         ui.compute_subpanel_layout(960, 540, base, card, title, ctrls, hint, server);
         ASSERT_TRUE((interactive_ids(ctrls) == std::vector<MenuId>{
             MenuId::Name, MenuId::Code, MenuId::Join, MenuId::Back}));

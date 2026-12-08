@@ -34,6 +34,7 @@ public:
         bool is_grass{false};
         bool is_jello{false};
         bool is_powerup{false};
+        bool is_canopy{false};
     };
 
     ItemsRenderer3D() = default;
@@ -101,6 +102,7 @@ private:
     std::vector<uint8_t> skip_shadow_;
     std::vector<uint8_t> is_grass_;
     std::vector<uint8_t> is_powerup_;
+    std::vector<uint8_t> is_canopy_;
     std::unordered_map<int32_t, std::vector<InstanceData3D>> buckets_;
     std::vector<int32_t> active_item_order_;
     std::vector<InstanceData3D> flat_instances_;

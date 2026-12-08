@@ -173,17 +173,18 @@ MapSelect3DLayout MapSelect3DLayout::compute(int32_t canvas_w, int32_t canvas_h,
         const int32_t sw_total = 4 * sw_size + 3 * sw_gap;
         const int32_t sw_left = std::max(right_x + rpad + 78, ctrl_x + std::max(0, (ctrl_w - sw_total) / 2) - 10);
 
+        constexpr std::array<size_t, 4> kTeamSwatchOrder{{0u, 3u, 1u, 2u}};  // Visual order: Green, Black, Red, Blue
         lay.rule_team1_row = LayoutRect{right_x + rpad, ry, inner_w, t1_h};
-        for (int c = 0; c < 4; ++c) {
-            lay.team1_swatches[static_cast<size_t>(c)] =
-                LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+        for (int slot = 0; slot < 4; ++slot) {
+            lay.team1_swatches[kTeamSwatchOrder[static_cast<size_t>(slot)]] =
+                LayoutRect{sw_left + slot * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
         }
         ry += t1_h + rule_gap;
 
         lay.rule_team2_row = LayoutRect{right_x + rpad, ry, inner_w, t2_h};
-        for (int c = 0; c < 4; ++c) {
-            lay.team2_swatches[static_cast<size_t>(c)] =
-                LayoutRect{sw_left + c * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
+        for (int slot = 0; slot < 4; ++slot) {
+            lay.team2_swatches[kTeamSwatchOrder[static_cast<size_t>(slot)]] =
+                LayoutRect{sw_left + slot * (sw_size + sw_gap), ry + (rule_h - sw_size) / 2, sw_size, sw_size};
         }
         ry += t2_h + rule_gap;
     }

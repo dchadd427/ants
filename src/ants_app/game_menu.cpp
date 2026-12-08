@@ -6,6 +6,7 @@
 
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/config_store.hpp"
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/window_layout.hpp"
 
 namespace ants::app::game_menu {
@@ -34,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 25> kRows = {{
+constexpr std::array<Row, 28> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -44,6 +45,7 @@ constexpr std::array<Row, 25> kRows = {{
     {kDisplayMode, "display_mode", Section::Video, Kind::Choice, 0, 2, static_cast<int>(DisplayMode::Borderless), kShowDesktop | kShowWatch | kShowNew, "Display mode", "Windowed, borderless, or fullscreen", "Windowed|Borderless|Fullscreen"},
     {kMonitor, "monitor", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Monitor", "Display used for fullscreen and window placement", ""},
     {kResolution, "resolution", Section::Video, Kind::Cycle, 0, 0, 0, kShowDesktop | kShowWatch | kShowNew, "Resolution", "Window / display size (Native in Borderless)", ""},
+    {kDesktopAspect, "desktop_aspect", Section::Video, Kind::Cycle, 0, static_cast<int>(kAspectTable.size()), 0, kShowDesktop | kShowWatch | kShowNew, "Aspect ratio", "Auto matches your display with zero letterboxing", ""},
     {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
@@ -58,7 +60,9 @@ constexpr std::array<Row, 25> kRows = {{
     {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
+    {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kShowDesktop | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
+    {kInteractiveTutorial, "interactive_tutorial", Section::Game, Kind::Button, 0, 0, 0, kShowDesktop | kShowNew, "Interactive tutorial", "Learn controls, power-ups, and all 6 ant classes offline", "Start tutorial"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
 
@@ -187,7 +191,7 @@ LeaveWords leave_words(LeaveKind kind) noexcept {
                       kind == LeaveKind::Forfeit ? "Forfeit" : "Leave game"};
 }
 
-std::string describe_json(bool watching, bool web) {
+std::string describe_json(bool watching, bool web, const HotkeyMap* hotkeys) {
     std::string out = "{\"v\":1,\"sections\":[";
     bool first = true;
     for (const SectionName& s : kSections) {
@@ -252,13 +256,17 @@ std::string describe_json(bool watching, bool web) {
     put_group("keys", ControlGroup::Keys);
     out += ",\"note\":";
     put_string(out, controls_note());
+    // Active rebindable keyboard hotkeys (11 actions shared 1-to-1 with settings.ini, Desktop Controls tab, Electron Lobby, and Web /play)
+    out += "},\"hotkeys\":";
+    const HotkeyMap& active_hotkeys = (hotkeys != nullptr) ? *hotkeys : HotkeyMap::defaults();
+    active_hotkeys.append_json(out);
     // The words that are not a row's: the footer's notes, the tags of a screen that is watched, Resume and Leave, and the question that Leave asks (one entry for each LeaveKind: "asks" says whether it asks, and the words are only there when it does)
-    out += "},\"words\":{\"title\":\"Settings\",\"resume\":\"Resume\",\"leave\":\"Leave game\",\"back\":\"Back to the matches\",\"close\":\"Close the settings\",\"esc\":\"closes\","
+    out += ",\"words\":{\"title\":\"Settings\",\"resume\":\"Resume\",\"leave\":\"Leave game\",\"back\":\"Back to the matches\",\"close\":\"Close the settings\",\"esc\":\"closes\","
            "\"note\":\"The game keeps running while this menu is open.\","
            "\"noteReplay\":\"The replay keeps playing. Pause it with the bar.\",\"noteLive\":\"The match keeps playing.\","
            "\"tagReplay\":\"Watching a replay\",\"tagLive\":\"Watching live\",\"stay\":\"Stay in the game\",\"deciding\":\"The game keeps running while you decide.\","
            "\"ask\":[";
-    constexpr std::array<LeaveKind, 5> kKinds = {LeaveKind::EndsMatch, LeaveKind::DropOut, LeaveKind::Forfeit, LeaveKind::Held, LeaveKind::Watch};
+    constexpr std::array<LeaveKind, 6> kKinds = {LeaveKind::EndsMatch, LeaveKind::DropOut, LeaveKind::Forfeit, LeaveKind::Held, LeaveKind::Watch, LeaveKind::Tutorial};
     first = true;
     for (const LeaveKind kind : kKinds) {
         if (!first) out += ',';
@@ -298,7 +306,7 @@ bool needs_answer(bool modal_open, bool catch_up, bool networked, bool vote_open
 }
 
 bool leave_needs_confirm(LeaveKind kind) noexcept {
-    return kind != LeaveKind::Watch;
+    return kind != LeaveKind::Watch && kind != LeaveKind::Tutorial;
 }
 
 bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept {
@@ -376,6 +384,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kDisplayMode:     return "display_mode";
         case kMonitor:         return "monitor";
         case kResolution:      return "resolution";
+        case kDesktopAspect:   return "aspect";
         case kAntHealth:       return "ant_health";
         case kHealthStyle:     return "ant_health_style";
         case kHealthChanges:   return "health_changes";
@@ -386,6 +395,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kShadows:         return "shadows";
         case kZoomEnabled:     return "zoom_enabled";
         case kChatFilter:      return "chat_filter";
+        case kTutorialBanner:  return "hide_tutorial_banner";
         default:               return "";
     }
 }
@@ -414,6 +424,19 @@ void MenuSettings::load(const ConfigStore& store) {
         std::string why;
         if (parse_window_size(store.get_string(key(kResolution), "", 24), rw, rh, why) && rw >= 640 && rh >= 480) {
             resolution = std::to_string(rw) + "x" + std::to_string(rh);
+        }
+    }
+    aspect = "auto";
+    if (store.has(key(kDesktopAspect))) {
+        const std::string raw = store.get_string(key(kDesktopAspect), "", 16);
+        if (is_auto_aspect_word(raw)) {
+            aspect = "auto";
+        } else {
+            Aspect parsed = Aspect::Wide16x9;
+            std::string why;
+            if (parse_aspect(raw, parsed, why)) {
+                aspect = aspect_name(parsed);
+            }
         }
     }
     ant_health = health::Setting{};
@@ -447,6 +470,9 @@ void MenuSettings::load(const ConfigStore& store) {
             chat_filter = parsed;
         }
     }
+    std::string hide_banner_raw = store.get_string(key(kTutorialBanner), "off", 8);
+    for (char& c : hide_banner_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    hide_tutorial_banner = (hide_banner_raw == "on" || hide_banner_raw == "1" || hide_banner_raw == "true");
 }
 
 void MenuSettings::write(ConfigStore& store, int row_id) const {
@@ -463,6 +489,9 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kResolution:
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;
+        case kDesktopAspect:
+            store.set_string(key(kDesktopAspect), aspect.empty() ? "auto" : aspect);
+            break;
         case kAntHealth:       store.set_string(key(kAntHealth), health::word(ant_health.when)); break;
         case kHealthStyle:     store.set_string(key(kHealthStyle), health::word(ant_health.style)); break;
         case kHealthChanges:   store.set_string(key(kHealthChanges), health_changes ? "on" : "off"); break;
@@ -473,8 +502,30 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kShadows:         store.set_string(key(kShadows), shadows ? "on" : "off"); break;
         case kZoomEnabled:     store.set_string(key(kZoomEnabled), zoom_enabled ? "on" : "off"); break;
         case kChatFilter:      store.set_string(key(kChatFilter), chat_filter_word(chat_filter)); break;
+        case kTutorialBanner:  store.set_string(key(kTutorialBanner), hide_tutorial_banner ? "on" : "off"); break;
         default: break;
     }
+}
+
+void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
+    *this = MenuSettings{};
+    static constexpr const char* kResetKeys[] = {
+        // Audio
+        "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
+        // Video
+        "display_mode", "fullscreen", "monitor", "resolution", "graphics_quality", "shadows", "aspect",
+        // Interface
+        "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
+        "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",
+        // Game
+        "Participate In Chat", "Show Quick Help at Startup",
+        "Quick Chat F9", "Quick Chat F10", "Quick Chat F11", "Quick Chat F12",
+    };
+    for (const char* k : kResetKeys) {
+        store.erase(k, false);
+    }
+    HotkeyMap::erase_all(store, false);
+    store.save();
 }
 
 float MenuSettings::gain() const noexcept {

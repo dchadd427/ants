@@ -105,8 +105,8 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
     if (mat == nullptr) return 0u;
     if (mat->name != nullptr) {
         const std::string_view n(mat->name);
-        if (n == "chitin_team" || n == "winter_jacket_team" || n == "rain_poncho_team") return 1u;
-        if (n == "chitin_dark" || n == "winter_jacket_accent") return 2u;
+        if (n == "chitin_team" || n == "weather_team_patch") return 1u;
+        if (n == "chitin_dark") return 2u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
         // and active in shader ONLY when seat has a custom color override):
         //   slot 3 = vivid waving colony banner flag, cap & primary team accents
@@ -177,7 +177,8 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
     if (starts_with(n, "item_bun") || starts_with(n, "item_chicken") || starts_with(n, "item_corndog") ||
         starts_with(n, "item_beef") || starts_with(n, "item_hotdog") || starts_with(n, "item_mush") ||
         starts_with(n, "item_bear") || starts_with(n, "item_flag") || starts_with(n, "cloth_") ||
-        starts_with(n, "fur_") || starts_with(n, "winter_jacket_") || n == "item_banana_slice" || n == "item_groucho_nose" ||
+        starts_with(n, "fur_") || starts_with(n, "winter_jacket_") || n == "weather_team_patch" ||
+        n == "item_banana_slice" || n == "item_groucho_nose" ||
         n == "item_tongue_pink" || n == "item_cotton_fluff" || n == "item_cheese" ||
         n == "item_doll_skin" || n == "item_frog_green" || starts_with(n, "item_wax_") ||
         starts_with(n, "item_twinkie") || starts_with(n, "item_cracker") || n == "item_cream_white" ||

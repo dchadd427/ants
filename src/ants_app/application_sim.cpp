@@ -162,7 +162,8 @@ void Application::post_tick() {
     } else {
         health_changes_.on_tick(sim_.get_world_state(), static_cast<uint32_t>(sim_.current_tick()), static_cast<int64_t>(health_clock_ms_), local_player_id_);
     }
-    hud_.poll_sim_events(sim_, replayed);                    // (the news are the confirmed engine's: they are told once, whatever was shown before)
+    std::vector<sim::NewsEvent> tutorial_news;
+    hud_.poll_sim_events(sim_, replayed, tutorial_active() ? &tutorial_news : nullptr);      // (the news are the confirmed engine's: they are told once, whatever was shown before)
 
     if (page_hidden_) ++hidden_ticks_;                       // (the console's line about a hidden period says how far the match went)
     if (net_ != nullptr && net_->predicting()) felt_delay_.on_tick_shown();      // (what an order of this frame did is in the picture now: the next frame that is drawn shows it)
@@ -197,6 +198,9 @@ void Application::post_tick() {
             prediction->take_news();
         }
         audio_events = cue_router_.from_confirmed(std::move(audio_events), sim_.current_tick() - 1, owns_in(sim_));
+    }
+    if (tutorial_active()) {
+        on_tutorial_sim_events(audio_events, tutorial_news);
     }
     if (!background_stepping_) {                             // a background step makes no sound: its events are dropped, not saved up
         audio_mixer_.ingest_simulation_events(predicted_cues, local_player_id_);
@@ -272,6 +276,10 @@ void Application::update_results(float dt) {
 // quitter, whose row goes last on every results screen, and the results (with Leave) follow. With more sides left the original sends the drop message and
 // exits; here the player leaves the same way as before (the network announces the departure to the others).
 void Application::confirm_quit() {
+    if (tutorial_active()) {
+        exit_tutorial();
+        return;
+    }
     if (replay_mode_) {                                          // (a recording is not a match to leave: back to the list)
         leave_replay();
         return;

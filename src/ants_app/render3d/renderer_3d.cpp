@@ -1074,6 +1074,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
     }
+    if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
+        collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
+    }
     select_top_terrain_glows(vfx_data_.glows, cx, cz, 8u, glows_);
 
     // Merge splash ripples with active swimmer wakes, keeping the 8 closest to camera center
@@ -1168,8 +1171,26 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
         uint64_t pose_hash = 14695981039346656037ull;
-        if (world.match_time_remaining_ms == 0u) {
+        if (world.match_time_remaining_ms > 0u) {
+            // Hash all real, fog-gated ants directly from SceneList (never ambient mound bugs
+            // and never view-frustum-culled during pans) by quantized sub-tick world position
+            // (2 px = 1/16 tile), facing, and state. Sub-tick 60 FPS walk steps refresh the
+            // shadow map in lockstep (preventing North-walking ants from stepping into their
+            // own stale shadow volume), while idle scenes and static-unit camera pans keep
+            // zero redundant shadow rebuilds.
+            for (const SceneAnt& ant : scene.ants) {
+                const uint64_t qx = static_cast<uint64_t>(ant.draw_x / 2);
+                const uint64_t qz = static_cast<uint64_t>(ant.draw_y / 2);
+                const uint64_t qf = static_cast<uint64_t>(ant.facing) |
+                                    (static_cast<uint64_t>(static_cast<uint8_t>(ant.state)) << 8u);
+                pose_hash ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
+                             (qx * 0x9E3779B97F4A7C15ull) ^ (qz * 0xBF58476D1CE4E5B9ull) ^
+                             (qf * 0x94D049BB133111EBull);
+                pose_hash *= 1099511628211ull;
+            }
+        } else {
             for (const InstanceData3D& inst : units_.instances()) {
+                if (inst.flags > 1.5f) continue;  // skip tiny scurrying ambient mound bugs
                 const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.x * 8.0f)));
                 const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.z * 8.0f)));
                 const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.yaw * 8.0f)));
@@ -1179,6 +1200,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 pose_hash *= 1099511628211ull;
             }
         }
+        const bool units_moved = (pose_hash != last_shadow_pose_hash_);
         const float sun_delta =
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
@@ -1197,15 +1219,16 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
 #if defined(__EMSCRIPTEN__)
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
-            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
+            ? (last_shadow_match_ms_ != UINT32_MAX && !units_moved && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || !units_moved));
 #else
-        // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding.
+        // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
+        // when visible units have not moved, while syncing immediately on unit translation steps.
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX &&
+            ? (last_shadow_match_ms_ != UINT32_MAX && !units_moved &&
                (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
                              : (world.match_time_remaining_ms == last_shadow_match_ms_)))
-            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || pose_hash == last_shadow_pose_hash_));
+            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || !units_moved));
 #endif
         const bool counts_unchanged =
             is_panning || (unit_count == last_shadow_units_ && item_count == last_shadow_items_);
@@ -1456,20 +1479,25 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_func(gl::kLess);
         setup_pbr_program();
 
-        // 6a. Static props & structures (bolts, food, hills, bombs, firewall, lunchboxes)
+        // 6a. Ground/static props & structures (bolts, food, hills, grass, bombs, firewall, lunchboxes)
         bool has_powerups = false;
+        bool has_canopy = false;
         for (const auto& g : items_.draw_groups()) {
             if (g.asset == nullptr) continue;
             if (g.is_powerup) {
                 has_powerups = true;
                 continue;
             }
+            if (g.is_canopy) {
+                has_canopy = true;
+                continue;
+            }
             draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
                             g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
         }
 
-        // 6b. Power-ups: punch a far-plane depth hole over static props, then render at real low depth
-        // so power-ups sit cleanly above bolts/ground props with full 3D self-occlusion and strictly under ants.
+        // 6b. Power-ups: punch a far-plane depth hole strictly over 6a ground props/bolts, then render at real
+        // low depth so power-ups sit cleanly above bolts while remaining strictly under ants and overhead canopies.
         if (has_powerups) {
             gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
             gl::depth_mask(gl::kTrue);
@@ -1501,6 +1529,18 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             for (const auto& g : units_.draw_groups()) {
                 if (g.asset != nullptr) {
                     draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
+                }
+            }
+        }
+
+        // 6d. Tall overhead canopy plants (flowers, clovers) with normal GL_LESS depth so overhead blossoms
+        //     occlude ground power-ups & ants underneath like a true 3D canopy while stems sort naturally.
+        if (has_canopy) {
+            pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
+            for (const auto& g : items_.draw_groups()) {
+                if (g.asset != nullptr && g.is_canopy) {
+                    draw_model_pass(*g.asset, static_cast<uint32_t>(items_offset) + g.base_instance,
+                                    g.instance_count, false, g.is_jello, view.time_sec, stats_.item_draw_calls);
                 }
             }
         }

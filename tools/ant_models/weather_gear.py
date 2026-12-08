@@ -1,10 +1,10 @@
-"""Procedural 3D Snow Winter Jackets (`weather_winter_*`) and Rain Storm Ponchos (`weather_rain_*`).
+"""Procedural 3D Snow Winter Fur Jackets (`weather_winter_*`) and Rain Storm Ponchos (`weather_rain_*`).
 
-Fits bespoke quilted alpine down puffer parkas (with plump snow-white shearling fur collars,
-fur-rimmed tucked hood rolls, front zippers, angled pockets, snow-white fur hems, and
-articulated puffy upper-arm sleeves + fur cuffs) and glossy flared A-line pleated waterproof
-rain ponchos (with bold sunny-yellow reflective hem bands, raglan shoulder piping, front
-snap plackets, and pulled-up or folded-down hoods) onto all 6 ant classes across `showcase`,
+Fits bespoke warm chestnut/espresso shearling fur coats (with thick warm-cream shearling fur
+collars, fur-trimmed tucked hood rolls, front zippers, angled pockets, plush fur hems, and
+articulated puffy fur sleeves + cuffs) and classic matte-satin golden-yellow fisherman's rain
+ponchos (with contrasting deep-navy sealed hem bands, raglan shoulder piping, front snap
+plackets, and pulled-up or folded-down hoods) onto all 6 ant classes across `showcase`,
 `lod0`, and `lod1`.
 
 Rigging invariant:
@@ -39,6 +39,7 @@ try:
         sphere,
         swept_tube,
     )
+    from .weather_emblems import build_body_team_emblems, build_hood_crown_stripe
 except ImportError:
     from mesh_core import (  # type: ignore
         DEFAULT_UV_SCALE,
@@ -53,6 +54,7 @@ except ImportError:
         sphere,
         swept_tube,
     )
+    from weather_emblems import build_body_team_emblems, build_hood_crown_stripe  # type: ignore
 
 
 # ---------------------------------------------------------------------------
@@ -589,16 +591,16 @@ def _build_winter_jacket_body(scene: SceneBuilder, prof: _ClassProfile) -> List[
         )
     )
 
-    # Lush snow-white shearling fur collar (`winter_jacket_fur`, team_slot=0) — HERO READ AT 53 DEG!
+    # Lush warm-cream shearling fur collar (`winter_jacket_fur`, team_slot=0) — HERO READ AT 53 DEG!
     nk_y, nk_z, nk_rx, nk_rz = _neck_ring_info(scene, prof, y_top, float(z_ctr[-1]))
     col_u = 10 if is_lod1 else 18
     col_v = 4 if is_lod1 else 6
     col_thetas = np.linspace(0.0, 2.0 * math.pi, col_u, endpoint=False)
     col_phis = np.linspace(0.0, 2.0 * math.pi, col_v, endpoint=False)
     is_collar_hero = (not prof.is_combat) and (not prof.has_winter_head_hood)  # Fire & Swimmer
-    fur_tube_r = 0.044 if prof.is_combat else (0.032 if is_collar_hero else 0.027)
-    col_maj_rx = nk_rx + (0.028 if prof.is_combat else (0.026 if is_collar_hero else 0.020))
-    col_maj_rz = nk_rz + (0.022 if prof.is_combat else (0.020 if is_collar_hero else 0.016))
+    fur_tube_r = 0.048 if prof.is_combat else (0.036 if is_collar_hero else 0.031)
+    col_maj_rx = nk_rx + (0.030 if prof.is_combat else (0.028 if is_collar_hero else 0.022))
+    col_maj_rz = nk_rz + (0.024 if prof.is_combat else (0.022 if is_collar_hero else 0.018))
 
     col_pts = np.empty((col_v, col_u, 3), dtype=np.float64)
     col_lum = np.ones((col_v, col_u), dtype=np.float64)
@@ -616,7 +618,7 @@ def _build_winter_jacket_body(scene: SceneBuilder, prof: _ClassProfile) -> List[
                 + (0.012 if prof.is_combat else 0.005) * side_w
                 - (0.012 if prof.is_combat else 0.006) * front_w
             )
-            fluff = 1.0 + (0.0 if is_lod1 else 0.12 * math.sin(10.0 * th + 1.3 * phi) + 0.07 * math.cos(6.0 * th - 2.0 * phi))
+            fluff = 1.0 + (0.0 if is_lod1 else 0.15 * math.sin(10.0 * th + 1.3 * phi) + 0.09 * math.cos(6.0 * th - 2.0 * phi))
             tr = fur_tube_r * (1.0 + 0.24 * back_w + 0.12 * side_w - 0.14 * front_w) * fluff
             rx_c = col_maj_rx + tr * cp
             rz_c = col_maj_rz + tr * cp
@@ -683,9 +685,9 @@ def _build_winter_jacket_body(scene: SceneBuilder, prof: _ClassProfile) -> List[
             )
         )
 
-    # Fluffy snow-white shearling bottom hem trim ring (`winter_jacket_fur`)
+    # Fluffy warm-cream shearling bottom hem trim ring (`winter_jacket_fur`)
     hem_pts_ctrl = []
-    hem_r = 0.023 if prof.is_combat else 0.0180
+    hem_r = 0.026 if prof.is_combat else 0.0205
     hem_ring = rings[0]
     for i in range(n_u):
         p = hem_ring[i]
@@ -759,6 +761,10 @@ def _build_winter_jacket_body(scene: SceneBuilder, prof: _ClassProfile) -> List[
                 .translate(float(pos[0]), float(pos[1]), float(pos[2]))
             )
 
+    parts.extend(build_body_team_emblems(
+        rings, z_ctr, ant_class=prof.ant_class, is_combat=prof.is_combat, has_head_hood=prof.has_winter_head_hood,
+        outfit_kind="winter", is_lod1=is_lod1, outward_ref=(0.0, 0.5 * (y_bot + y_top), float(z_ctr[len(z_ctr) // 2])),
+    ))
     return parts
 
 
@@ -855,8 +861,8 @@ def _build_winter_sleeve(
         )
     ]
 
-    # Plump snow-white shearling wrist/elbow cuff (`winter_jacket_fur`)
-    cuff_r_tube = 0.026 if prof.is_combat else 0.0180
+    # Plump warm-cream shearling wrist/elbow cuff (`winter_jacket_fur`)
+    cuff_r_tube = 0.029 if prof.is_combat else 0.0205
     cuff_ring = rings[-1]
     cuff_ctr = t_end * elbow_v
     cuff_ctrl = []
@@ -982,13 +988,13 @@ def _build_winter_hood_head(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
         _make_grid_mesh(rings, closed_u=False, vertex_luma=luma, name="winter_hood_shell", material="winter_jacket_team", outward_ref=hc_tup)
     ]
 
-    # Plush fluffy snow-white shearling fur face-ruff framing the face & crown.
+    # Plush fluffy warm-cream shearling fur face-ruff framing the face & crown.
     ruff_pts = rings[0].copy()
     ruff_rads = []
     for i, u in enumerate(us):
         crown_w = max(0.0, math.cos(u * 0.5 * math.pi)) ** 1.1
-        fluff = 1.0 + (0.0 if is_lod1 else 0.14 * math.sin(11.0 * u) + 0.08 * math.cos(7.0 * u))
-        rr = (0.023 + 0.009 * crown_w) * fluff
+        fluff = 1.0 + (0.0 if is_lod1 else 0.16 * math.sin(11.0 * u) + 0.10 * math.cos(7.0 * u))
+        rr = (0.026 + 0.010 * crown_w) * fluff
         ruff_rads.append((rr, rr * 0.88))
         ruff_pts[i, 2] += 0.010 * crown_w
         ruff_pts[i, 1] += 0.004 * crown_w
@@ -1002,6 +1008,9 @@ def _build_winter_hood_head(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
             material="winter_jacket_fur",
         )
     )
+    parts.extend(build_hood_crown_stripe(
+        rings, us, vs, hc, outfit_kind="winter", ant_class=prof.ant_class, is_combat=prof.is_combat, is_lod1=is_lod1,
+    ))
     return parts
 
 
@@ -1245,13 +1254,13 @@ def _build_rain_poncho_body(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
             )
 
     # 7. Fire & Swimmer: cute folded-down waterproof hood roll + sunny-yellow trim behind neck!
+    fold_ctrl: List[Tuple[float, float, float]] = []
+    fold_rads: List[Tuple[float, float]] = []
     if not prof.has_head_hood:
         nk_y, nk_z, nk_rx, nk_rz = _neck_ring_info(scene, prof, y_top, float(z_ctr_ref[-1]))
         is_swimmer = prof.ant_class == "swimmer"
         arc_n = 7 if is_lod1 else 11
         arc_angs = np.linspace(math.radians(114.0), math.radians(246.0), arc_n)
-        fold_ctrl = []
-        fold_rads = []
         rim_ctrl = []
         z_fwd_pull = 0.018 if is_swimmer else 0.002
         y_drop = 0.004 if is_swimmer else -0.022  # sits cleanly visible below Fire's helmet brim!
@@ -1287,6 +1296,11 @@ def _build_rain_poncho_body(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
             )
         )
 
+    parts.extend(build_body_team_emblems(
+        rings, z_ctr_ref, ant_class=prof.ant_class, is_combat=prof.is_combat, has_head_hood=prof.has_head_hood,
+        outfit_kind="rain", is_lod1=is_lod1, outward_ref=ref_ctr,
+        folded_hood_ctrl=fold_ctrl or None, folded_hood_rads=fold_rads or None,
+    ))
     return parts
 
 
@@ -1422,6 +1436,9 @@ def _build_rain_hood_head(scene: SceneBuilder, prof: _ClassProfile) -> List[Mesh
                     )
                 )
 
+    parts.extend(build_hood_crown_stripe(
+        rings, us, vs, hc, outfit_kind="rain", ant_class=prof.ant_class, is_combat=prof.is_combat, is_lod1=is_lod1,
+    ))
     return parts
 
 

@@ -2,13 +2,17 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const vm = require('node:vm');
 
 const CLIENT_DIR = path.resolve(__dirname, '..');
 const modalsSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'ui_modals.js'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'index.html'), 'utf8');
 const settingsIni = require(path.join(CLIENT_DIR, 'src', 'settings_ini'));
 
 class SelectNode {
@@ -169,7 +173,7 @@ test('buildResolutionOptions marks preset native resolution cleanly without alte
 test('buildResolutionOptions inserts non-preset native resolutions (Retina & ultrawide) in ascending pixel-area order', () => {
   const ctx = mountSettingsModal({ displays: [], iniPath: '' });
 
-  // MacBook Retina 1512x982 -> sits between 1600x900 (1.44M) and 1920x1080 (2.07M)
+  // MacBook Retina 1512x982 -> sits between 1600x900 (1.44M) and 1680x1050 (1.76M)
   const macRes = ctx.AntsModals.buildResolutionOptions(
     { index: 0, width: 1512, height: 982 },
     '1512x982'
@@ -177,21 +181,37 @@ test('buildResolutionOptions inserts non-preset native resolutions (Retina & ult
   assert.equal(macRes.selectedValue, '1512x982');
   const macIdx = macRes.options.findIndex((o) => o.value === '1512x982');
   const hdPlusIdx = macRes.options.findIndex((o) => o.value === '1600x900');
+  const wsxgaIdx = macRes.options.findIndex((o) => o.value === '1680x1050');
   const fhdIdx = macRes.options.findIndex((o) => o.value === '1920x1080');
-  assert.ok(hdPlusIdx >= 0 && macIdx === hdPlusIdx + 1 && fhdIdx === macIdx + 1);
+  assert.ok(hdPlusIdx >= 0 && macIdx === hdPlusIdx + 1 && wsxgaIdx === macIdx + 1 && fhdIdx === wsxgaIdx + 1);
   assert.equal(macRes.options[macIdx].label, '1512 \u00d7 982 (Native)');
+  assert.equal(macRes.options[wsxgaIdx].label, '1680 \u00d7 1050 (WSXGA+)');
   assert.equal(macRes.options[fhdIdx].label, '1920 \u00d7 1080 (Full HD)');
 
-  // Ultrawide 3440x1440 -> sits between 2560x1440 (3.69M) and 3840x2160 (8.29M)
+  // 16:10 presets exist in both buildResolutionOptions and index.html
+  for (const [val, tag] of [['1680x1050', 'WSXGA+'], ['1920x1200', 'WUXGA'], ['2560x1600', 'WQXGA']]) {
+    const opt = macRes.options.find((o) => o.value === val);
+    assert.ok(opt && opt.label.includes(tag), `preset ${val} includes (${tag})`);
+    assert.ok(indexHtml.includes(`value="${val}"`), `index.html #setResolution includes ${val}`);
+  }
+  const qhd1610Native = ctx.AntsModals.buildResolutionOptions(
+    { index: 0, width: 2560, height: 1600 },
+    ''
+  );
+  assert.equal(qhd1610Native.selectedValue, '2560x1600');
+  const wqxgaNative = qhd1610Native.options.find((o) => o.value === '2560x1600');
+  assert.ok(wqxgaNative && wqxgaNative.isNative && wqxgaNative.label === '2560 \u00d7 1600 (Native)');
+
+  // Ultrawide 3440x1440 -> sits between 2560x1600 (4.10M) and 3840x2160 (8.29M)
   const uwRes = ctx.AntsModals.buildResolutionOptions(
     { index: 1, width: 3440, height: 1440 },
     '1512x982'
   );
   assert.equal(uwRes.selectedValue, '1512x982', 'preserves previously selected custom resolution');
   const uwIdx = uwRes.options.findIndex((o) => o.value === '3440x1440');
-  const qhdIdx = uwRes.options.findIndex((o) => o.value === '2560x1440');
+  const wqxgaIdx = uwRes.options.findIndex((o) => o.value === '2560x1600');
   const uhdIdx = uwRes.options.findIndex((o) => o.value === '3840x2160');
-  assert.ok(qhdIdx >= 0 && uwIdx === qhdIdx + 1 && uhdIdx === uwIdx + 1);
+  assert.ok(wqxgaIdx >= 0 && uwIdx === wqxgaIdx + 1 && uhdIdx === uwIdx + 1);
   assert.equal(uwRes.options[uwIdx].label, '3440 \u00d7 1440 (Native)');
   const keptCustom = uwRes.options.find((o) => o.value === '1512x982');
   assert.ok(keptCustom && keptCustom.label === '1512 \u00d7 982' && !keptCustom.isNative);
@@ -267,7 +287,170 @@ test('Settings modal switches (Native) marker live when changing #setMonitor and
     assert.equal(nativeOpts.length, 1);
     assert.equal(nativeOpts[0].value, '1920x1080');
     assert.equal(nativeOpts[0].textContent, '1920 \u00d7 1080 (Native)');
+
+    // Aspect ratio defaults to 'auto' and persists aspect=auto into settings.ini
+    assert.equal(h.$('setAspectRatio').value, 'auto');
+    assert.match(indexHtml, /<select id="setAspectRatio"[^>]*>\s*<option value="auto">Auto \(Match Display\)<\/option>/);
+    await h.$('btnSaveSettings').listeners.click[0]();
+    assert.ok(fs.readFileSync(iniPath, 'utf8').includes('aspect=auto\n'));
+    assert.equal(settingsIni.loadGameSettingsIni(iniPath).aspect, 'auto');
+
+    // Changing Resolution, Display Mode, or Monitor clears any legacy explicit aspect (e.g. 16:9) back to 'auto'
+    settingsIni.saveGameSettingsIni(iniPath, { aspect: '16:9', displayMode: 'windowed', resolution: '1920x1080' });
+    await h.ctrl.openSettingsModal('video');
+    assert.equal(h.$('setAspectRatio').value, '16:9');
+    resSelect.value = '2560x1600';
+    resSelect.dispatch('change');
+    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing resolution resets aspect to auto');
+
+    h.$('setAspectRatio').value = '4:3';
+    h.$('setAspectRatio').dispatch('change');
+    h.$('setDisplayModeGroup').childNodes[1].click(); // Borderless
+    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing display mode resets aspect to auto');
+
+    h.$('setAspectRatio').value = '21:9';
+    h.$('setAspectRatio').dispatch('change');
+    monSelect.value = '1';
+    monSelect.dispatch('change');
+    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing monitor resets aspect to auto');
+
+    await h.$('btnSaveSettings').listeners.click[0]();
+    assert.equal(settingsIni.loadGameSettingsIni(iniPath).aspect, 'auto');
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('main.js platform:info snaps fractional Windows DPI scaling to exact physical resolutions (e.g. 1707x1067 * 1.5 -> 2560x1600)', async () => {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-dpi-snap-test-'));
+  const ipcHandlers = new Map();
+  const appEvents = new EventEmitter();
+  const createdWindows = [];
+  const rendererUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
+
+  class FakeWebContents extends EventEmitter {
+    constructor(url) { super(); this.id = 1; this.mainFrame = { url }; this._url = url; }
+    send() {}
+    setWindowOpenHandler() {}
+    setUserAgent() {}
+    getURL() { return this._url; }
+    isLoadingMainFrame() { return false; }
+    isCrashed() { return false; }
+    isDestroyed() { return false; }
+    reloadIgnoringCache() {}
+  }
+  class FakeBrowserWindow extends EventEmitter {
+    constructor() { super(); this.webContents = new FakeWebContents(rendererUrl); this._destroyed = false; createdWindows.push(this); }
+    loadFile() {}
+    loadURL() { return Promise.resolve(); }
+    isDestroyed() { return this._destroyed; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    minimize() {}
+    restore() {}
+    hide() {}
+    show() {}
+    focus() {}
+    setAlwaysOnTop() {}
+    close() { this._destroyed = true; this.emit('closed'); }
+    destroy() { this._destroyed = true; this.emit('closed'); }
+  }
+  FakeBrowserWindow.getAllWindows = () => createdWindows.filter((w) => !w.isDestroyed());
+
+  const fakeDisplays = [
+    { id: 1, label: '16:10 150% DPI', size: { width: 1707, height: 1067 }, scaleFactor: 1.5 },
+    { id: 2, label: '16:9 QHD 150% DPI', size: { width: 1707, height: 960 }, scaleFactor: 1.5 },
+    { id: 3, label: '16:10 125% DPI', size: { width: 2048, height: 1280 }, scaleFactor: 1.25 },
+    { id: 4, label: '4K 16:10 175% DPI', size: { width: 2194, height: 1371 }, scaleFactor: 1.75 },
+    { id: 5, label: 'Portrait 16:10 150% DPI', size: { width: 1067, height: 1707 }, scaleFactor: 1.5 },
+    { id: 6, label: 'Custom Odd 150% DPI', size: { width: 1601, height: 901 }, scaleFactor: 1.5 },
+  ];
+
+  const fakeElectron = {
+    app: Object.assign(appEvents, {
+      isPackaged: false,
+      userAgentFallback: 'Mozilla/5.0 Chrome/134.0.0.0',
+      requestSingleInstanceLock: () => true,
+      setAsDefaultProtocolClient: () => true,
+      getPath: () => userDataDir,
+      getVersion: () => '0.24.3',
+      isReady: () => true,
+      whenReady: () => Promise.resolve(),
+      relaunch: () => {},
+      quit: () => { appEvents.emit('before-quit'); appEvents.emit('will-quit'); },
+      exit: () => {},
+    }),
+    BrowserWindow: FakeBrowserWindow,
+    ipcMain: { handle: (ch, fn) => ipcHandlers.set(ch, fn) },
+    dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog: async () => ({ canceled: true }) },
+    Menu: { buildFromTemplate: (t) => ({ template: t }) },
+    nativeImage: {
+      createEmpty: () => ({ empty: true, isEmpty: () => true, resize: () => ({ empty: true, isEmpty: () => true }) }),
+      createFromPath: (p) => ({ path: p, empty: false, isEmpty: () => false, resize: () => ({ path: p, empty: false, isEmpty: () => false }) }),
+    },
+    powerMonitor: new EventEmitter(),
+    screen: {
+      getPrimaryDisplay: () => fakeDisplays[0],
+      getAllDisplays: () => fakeDisplays,
+    },
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler: () => {},
+        setPermissionCheckHandler: () => {},
+        cookies: { get: async () => [], remove: async () => {} },
+        webRequest: { onBeforeRequest: () => {}, onHeadersReceived: () => {}, onBeforeSendHeaders: () => {} },
+      },
+    },
+    shell: { openExternal: async () => {} },
+    Tray: class extends EventEmitter { setToolTip() {} setContextMenu() {} isDestroyed() { return false; } destroy() {} },
+  };
+  const fakeUpdater = Object.assign(new EventEmitter(), { autoDownload: false, autoInstallOnAppQuit: false, checkForUpdates: async () => {}, quitAndInstall: () => {} });
+
+  const mainPath = path.join(CLIENT_DIR, 'main.js');
+  const prevNoWatch = process.env.ANTS_NO_WATCH;
+  const origLoad = Module._load;
+  process.env.ANTS_NO_WATCH = '1';
+  delete require.cache[mainPath];
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return fakeElectron;
+    if (request === 'electron-updater') return { autoUpdater: fakeUpdater };
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    require(mainPath);
+    await new Promise((r) => setImmediate(r));
+    const win = createdWindows[0];
+    const ev = { sender: win.webContents, senderFrame: win.webContents.mainFrame };
+    const info = await ipcHandlers.get('platform:info')(ev);
+    if (process.platform === 'darwin') {
+      assert.deepEqual(
+        info.displays.map((d) => [d.width, d.height]),
+        [[1707, 1067], [1707, 960], [2048, 1280], [2194, 1371], [1067, 1707], [1601, 901]]
+      );
+    } else {
+      assert.deepEqual(
+        info.displays.map((d) => [d.width, d.height]),
+        [
+          [2560, 1600],
+          [2560, 1440],
+          [2560, 1600],
+          [3840, 2400],
+          [1600, 2560],
+          [2402, 1352],
+        ]
+      );
+      const modalCtx = mountSettingsModal({ displays: info.displays, iniPath: '' });
+      const resOpts = modalCtx.AntsModals.buildResolutionOptions(info.displays[0], '');
+      assert.equal(resOpts.selectedValue, '2560x1600');
+      assert.equal(resOpts.options.find((o) => o.isNative).label, '2560 \u00d7 1600 (Native)');
+    }
+  } finally {
+    try { appEvents.emit('will-quit'); } catch (_err) {}
+    Module._load = origLoad;
+    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    delete require.cache[mainPath];
+    fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });

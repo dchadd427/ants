@@ -31,6 +31,7 @@
     var KEY = 'ants.touchkeys';
     var POLL_MS = 250;
     var CTRL = { key: 'Control', code: 'ControlLeft', vk: 17, loc: 1 };
+    var ALT = { key: 'Alt', code: 'AltLeft', vk: 18, loc: 1 };
     function letter(c) { return { key: c, code: 'Key' + c.toUpperCase(), vk: c.toUpperCase().charCodeAt(0), loc: 0 }; }
     var ESC = { key: 'Escape', code: 'Escape', vk: 27, loc: 0 };
     var SHIFT = { key: 'Shift', code: 'ShiftLeft', vk: 16, loc: 1 };
@@ -50,12 +51,30 @@
         { id: 'prev', text: 'Previous ant', name: 'Select the previous ant', k: letter('p'), ctrl: true },
         { id: 'health', text: 'Health marks', name: 'Health marks on or off', k: letter('l'), ctrl: true }
     ];
+    var HK_KEY = { all: 'select_all', stop: 'stop', home: 'home_hill', next: 'next_ant', prev: 'prev_ant', health: 'health_marks' };
+    var HK_SPEC = { space: [' ', 'Space', 32], tab: ['Tab', 'Tab', 9], backquote: ['`', 'Backquote', 192], minus: ['-', 'Minus', 189], equal: ['=', 'Equal', 187], bracketleft: ['[', 'BracketLeft', 219], bracketright: [']', 'BracketRight', 221], backslash: ['\\', 'Backslash', 220], semicolon: [';', 'Semicolon', 186], quote: ["'", 'Quote', 222], comma: [',', 'Comma', 188], period: ['.', 'Period', 190], slash: ['/', 'Slash', 191], insert: ['Insert', 'Insert', 45], delete: ['Delete', 'Delete', 46], home: ['Home', 'Home', 36], end: ['End', 'End', 35], pageup: ['PageUp', 'PageUp', 33], pagedown: ['PageDown', 'PageDown', 34], up: ['ArrowUp', 'ArrowUp', 38], down: ['ArrowDown', 'ArrowDown', 40], left: ['ArrowLeft', 'ArrowLeft', 37], right: ['ArrowRight', 'ArrowRight', 39] };
+    function parseHk(t) {
+        if (typeof t !== 'string') return null;
+        var ps = t.trim().split('+'), c = false, a = false, sh = false, k = null, i, p, l, sp;
+        for (i = 0; i < ps.length; i++) {
+            p = ps[i].trim(); l = p.toLowerCase();
+            if (l === 'ctrl' || l === 'cmd' || l === 'meta') c = true;
+            else if (l === 'alt') a = true;
+            else if (l === 'shift') sh = true;
+            else if (/^[a-z]$/i.test(p)) k = letter(l);
+            else if (/^[0-9]$/.test(p)) k = { key: p, code: 'Digit' + p, vk: p.charCodeAt(0), loc: 0 };
+            else if (/^f([1-9]|1[0-2])$/i.test(p)) k = { key: 'F' + p.slice(1), code: 'F' + p.slice(1), vk: 111 + (+p.slice(1)), loc: 0 };
+            else if ((sp = HK_SPEC[l] || HK_SPEC[l.replace(/^arrow/, '')])) k = { key: sp[0], code: sp[1], vk: sp[2], loc: 0 };
+        }
+        return k ? { k: { key: k.key, code: k.code, vk: k.vk, loc: 0, alt: a, sh: sh }, ctrl: c, alt: a, sh: sh } : null;
+    }
 
     // The remembered choice: only "off" turns the buttons off (a missing or other value is on)
     function setting(stored) { return stored !== 'off'; }
 
     // The key events of one press, in order: [type, key, ctrlKey]. `ctrlDown`: a Control key is physically down, so the chord is the letter alone (with ctrlKey true) and no Control of ours goes down or up
     function sequence(def, ctrlDown) {
+        if (def.alt || def.sh) { var q = [], nc = !!def.ctrl && !ctrlDown; if (nc) q.push(['keydown', CTRL, true]); if (def.alt) q.push(['keydown', ALT, !!def.ctrl]); if (def.sh) q.push(['keydown', SHIFT, !!def.ctrl]); q.push(['keydown', def.k, !!def.ctrl], ['keyup', def.k, !!def.ctrl]); if (def.sh) q.push(['keyup', SHIFT, !!def.ctrl]); if (def.alt) q.push(['keyup', ALT, !!def.ctrl]); if (nc) q.push(['keyup', CTRL, false]); return q; }
         if (!def.ctrl) return [['keydown', def.k, false], ['keyup', def.k, false]];
         if (ctrlDown) return [['keydown', def.k, true], ['keyup', def.k, true]];
         return [['keydown', CTRL, true], ['keydown', def.k, true], ['keyup', def.k, true], ['keyup', CTRL, false]];
@@ -66,6 +85,8 @@
 
     function makeEvent(win, type, k, ctrl, shift) {
         var e = new win.KeyboardEvent(type, { bubbles: true, cancelable: true, composed: true, view: win, key: k.key, code: k.code, location: k.loc, ctrlKey: ctrl, shiftKey: !!shift, repeat: false, keyCode: k.vk, which: k.vk, charCode: 0 });
+        if (k.alt) try { Object.defineProperty(e, 'altKey', { get: function () { return true; } }); } catch (err) { e.altKey = true; }
+        if (k.sh) try { Object.defineProperty(e, 'shiftKey', { get: function () { return true; } }); } catch (err) { e.shiftKey = true; }
         if (e.keyCode !== k.vk) { try { Object.defineProperty(e, 'keyCode', { get: function () { return k.vk; } }); } catch (err) { /* read-only: the init's value stays */ } }
         if (e.which !== k.vk) { try { Object.defineProperty(e, 'which', { get: function () { return k.vk; } }); } catch (err) { /* the same */ } }
         return e;
@@ -148,6 +169,11 @@
         win.addEventListener('blur', function () { down = {}; });
         function ctrlDown() { return !!(down.ControlLeft || down.ControlRight); }
         function shiftHeld() { return !!(down.ShiftLeft || down.ShiftRight); }
+        function rb(d) {
+            var hk = HK_KEY[d.id];
+            if (!hk) return d;
+            try { var s = page.store && page.store(), raw = s && s.getItem('ants.settings'); var m = typeof raw === 'string' && new RegExp('(?:^|\\n)hotkey_' + hk + '=([^\\r\\n]+)').exec(raw); return (m && parseHk(m[1])) || d; } catch (e) { return d; }
+        }
 
         function blur(b) { try { if (b && b.blur) b.blur(); } catch (err) { /* nothing to blur */ } }
         function ask(n) { try { return page.ask(n); } catch (err) { return -1; } }
@@ -260,6 +286,7 @@
             if (why()) { refresh(); return false; }
             if (def.id === 'none' && ask(50) === 0) return false;      // (dimmed: nothing is picked; nothing is sent)
             if (open && b.className.indexOf('tk-item') !== -1) toggle(false);
+            def = rb(def);
             if (down[def.k.code]) return false;                           // (the key is down on the keyboard: a keyboard cannot press it again)
             var seq = sequence(def, ctrlDown()), target = page.canvas || doc.body;
             for (var s = 0; s < seq.length; s++) target.dispatchEvent(makeEvent(win, seq[s][0], seq[s][1], seq[s][2], shiftSent || shiftHeld()));

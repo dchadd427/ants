@@ -344,6 +344,43 @@ void draw_start_menu_particles(IRenderer& renderer, const LogoDirtParticles& par
     }
 }
 
+void draw_tutorial_icon_3d(IRenderer& renderer, int32_t x, int32_t y, int32_t sz, float glow) {
+    // 100% procedural sculpted compass-star / tactical beacon medallion (64x64 SSAA RGBA, zero 1998 sprites).
+    static constexpr int32_t kS = 64;
+    static std::vector<uint8_t> rgba;
+    if (rgba.empty()) {
+        rgba.assign(static_cast<size_t>(kS * kS) * 4u, 0u);
+        for (int32_t py = 0; py < kS; ++py) {
+            for (int32_t px = 0; px < kS; ++px) {
+                const float fx = (static_cast<float>(px) + 0.5f - 32.0f) / 28.0f;
+                const float fy = (static_cast<float>(py) + 0.5f - 32.0f) / 28.0f;
+                const float r = std::hypot(fx, fy);
+                const float ring = std::abs(r - 0.80f);
+                const float ax = std::abs(fx);
+                const float ay = std::abs(fy);
+                // 4-point compass needle diamond + cardinal ticks
+                const float star = std::min(ax * 2.4f + ay * 0.58f, ay * 2.4f + ax * 0.58f);
+                float cov = 0.0f;
+                if (ring < 0.14f) cov = std::max(cov, std::clamp((0.14f - ring) / 0.06f, 0.0f, 1.0f));
+                if (star < 0.72f) cov = std::max(cov, std::clamp((0.72f - star) / 0.09f, 0.0f, 1.0f));
+                if (r < 0.24f) cov = std::max(cov, std::clamp((0.24f - r) / 0.06f, 0.0f, 1.0f));
+                if (cov <= 0.001f) continue;
+                const float top_lit = std::clamp(0.68f - fy * 0.34f - fx * 0.14f, 0.35f, 1.05f);
+                const uint8_t cr = static_cast<uint8_t>(std::clamp(std::lround(248.0f * top_lit), 0l, 255l));
+                const uint8_t cg = static_cast<uint8_t>(std::clamp(std::lround(206.0f * top_lit), 0l, 255l));
+                const uint8_t cb = static_cast<uint8_t>(std::clamp(std::lround(108.0f * top_lit), 0l, 255l));
+                const size_t idx = (static_cast<size_t>(py) * static_cast<size_t>(kS) + static_cast<size_t>(px)) * 4u;
+                rgba[idx + 0u] = cr;
+                rgba[idx + 1u] = cg;
+                rgba[idx + 2u] = cb;
+                rgba[idx + 3u] = static_cast<uint8_t>(std::clamp(std::lround(255.0f * cov), 0l, 255l));
+            }
+        }
+    }
+    (void)glow;
+    renderer.draw_rgba_scaled_blended(x, y, sz, sz, kS, kS, rgba.data(), 1u, 0x54555431u);
+}
+
 void draw_sculpted_main_button(IRenderer& renderer,
                                const StartMenu3D& owner,
                                const MainButtonLayout& b,
@@ -458,6 +495,9 @@ void draw_sculpted_main_button(IRenderer& renderer,
             owner.asset_path(kBtnIconsAsset), icon_x, icon_y, icon_sz, icon_sz,
             slot * kBtnIconSlotSize, 0, kBtnIconSlotSize, kBtnIconSlotSize);
         renderer.set_alpha_scale(panel_alpha);
+    } else if (b.id == MainButtonId::InteractiveTutorial) {
+        draw_tutorial_icon_3d(renderer, icon_x, icon_y, icon_sz, glow);
+        drew_icon = true;
     }
 
     // Crisp shadowed label vertically centered in the recessed face with clean spacing after the carved icon.

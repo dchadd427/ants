@@ -47,6 +47,8 @@ void Application::handle_events() {
     };
     bool touch_timers_run = false;                           // the touch model's clock runs once per call, after the events (a finger that rests makes a hold due without any event)
     for (;;) {
+        bool have_raw_btn = false;
+        bool raw_btn_outside = false;
         if (!touch_queue_.empty()) {
             if (!take_touch_event(event)) continue;          // (a pan, a zoom, the end of a press: done there; a mouse event is handled below like any that SDL sends)
         } else if (SDL_PollEvent(&event)) {
@@ -91,6 +93,18 @@ void Application::handle_events() {
                     event.motion.x = static_cast<Sint32>(std::floor(lx));
                     event.motion.y = static_cast<Sint32>(std::floor(ly));
                 } else if (event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
+                    if (event.type == SDL_MOUSEBUTTONUP) {
+                        if (window_ == nullptr || event.button.windowID != SDL_GetWindowID(window_)) {
+                            raw_btn_outside = true;
+                        } else {
+                            int ww = 0;
+                            int wh = 0;
+                            SDL_GetWindowSize(window_, &ww, &wh);
+                            raw_btn_outside = (event.button.x < 0 || event.button.y < 0 ||
+                                               event.button.x >= ww || event.button.y >= wh);
+                        }
+                        have_raw_btn = true;
+                    }
                     float lx = 0.0f;
                     float ly = 0.0f;
                     renderer_->window_to_logical(static_cast<float>(event.button.x), static_cast<float>(event.button.y), lx, ly);
@@ -110,7 +124,9 @@ void Application::handle_events() {
         left_event_ms = left_event ? event.button.timestamp : 0u;
         if (pointer_gone) pointer_outside_ = true;           // ... marked once that event has been handled (its handlers clear the mark)
         update_picture();                                    // (a screen that an earlier event of this frame changed)
-        pointer_gone = pointer_gone_after(event, event.type == SDL_MOUSEBUTTONUP && button_outside_window(event.button));   // the position before the clamp
+        const bool btn_outside = (event.type == SDL_MOUSEBUTTONUP) &&
+                                 (have_raw_btn ? raw_btn_outside : button_outside_window(event.button));
+        pointer_gone = pointer_gone_after(event, btn_outside);   // raw pre-transform window bounds (no lossy floor round-trip)
         clamp_pointer_event(event, picture_);                // a pointer over a black bar of a wide window is the pointer on the edge of the picture (pointer_clamp.hpp); the canvas's
                                                              // position becomes the picture's own (the picture's corner subtracted): the 640 x 480 picture centred in a 960 x 540 canvas
         if (event.type == SDL_QUIT) {
@@ -366,11 +382,31 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         }
     }
     if (we.event == SDL_WINDOWEVENT_LEAVE) {
-        pointer_outside_ = true;                                               // no more motion arrives: the last position must not keep the map scrolling
-        hud_.clear_hover();
-        if (!config_.headless) {
-            if (renderer_) renderer_->restore_default_cursor();
-            SDL_ShowCursor(SDL_ENABLE);
+        bool ignore_spurious_leave = false;
+#if !defined(__EMSCRIPTEN__)
+        if (!config_.headless && window_ != nullptr) {
+            const uint32_t wf = SDL_GetWindowFlags(window_);
+            const bool fs_grabbed = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0 &&
+                                    (wf & SDL_WINDOW_INPUT_FOCUS) != 0 &&
+                                    (wf & SDL_WINDOW_MOUSE_GRABBED) != 0;
+            if (fs_grabbed) {
+                int gx = 0, gy = 0, wx = 0, wy = 0, ww = 0, wh = 0;
+                SDL_GetGlobalMouseState(&gx, &gy);
+                SDL_GetWindowPosition(window_, &wx, &wy);
+                SDL_GetWindowSize(window_, &ww, &wh);
+                if (gx >= wx - 1 && gy >= wy - 1 && gx <= wx + ww && gy <= wy + wh) {
+                    ignore_spurious_leave = true;
+                }
+            }
+        }
+#endif
+        if (!ignore_spurious_leave) {
+            pointer_outside_ = true;                                           // no more motion arrives: the last position must not keep the map scrolling
+            hud_.clear_hover();
+            if (!config_.headless) {
+                if (renderer_) renderer_->restore_default_cursor();
+                SDL_ShowCursor(SDL_ENABLE);
+            }
         }
     }
     if (we.event == SDL_WINDOWEVENT_MINIMIZED || we.event == SDL_WINDOWEVENT_HIDDEN) {
@@ -397,6 +433,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
             } else {
                 display_mode_ = game_menu::DisplayMode::Windowed;
             }
+            if (aspect_auto_) sync_auto_aspect_for_current_display();
             renderer_->refit_canvas();                           // SDL's logical size applied again for the window's size now: the picture is scaled to what fits, centred
         }
         update_mouse_grab();
@@ -494,6 +531,7 @@ void Application::apply_match_fullscreen(bool enter) {
         config_.fullscreen = true;
         display_mode_ = game_menu::DisplayMode::Borderless;
         auto_fullscreen_active_ = true;
+        if (aspect_auto_) sync_auto_aspect_for_current_display();
         if (renderer_) renderer_->refit_canvas();
         update_mouse_grab();
     } else {
@@ -503,6 +541,7 @@ void Application::apply_match_fullscreen(bool enter) {
             SDL_SetWindowFullscreen(window_, 0);
             config_.fullscreen = false;
             display_mode_ = game_menu::DisplayMode::Windowed;
+            if (aspect_auto_) sync_auto_aspect_for_current_display();
             if (renderer_) renderer_->refit_canvas();
             update_mouse_grab();
         }
@@ -663,7 +702,9 @@ void Application::refresh_display_resolutions() {
     }
     if (display_resolutions_.size() <= 1) {
         static constexpr DisplayResolution kPresets[] = {
-            {1920, 1080, 60, false}, {1600, 900, 60, false}, {1280, 720, 60, false}, {1024, 768, 60, false}, {800, 600, 60, false}
+            {2560, 1600, 60, false}, {1920, 1200, 60, false}, {1920, 1080, 60, false},
+            {1680, 1050, 60, false}, {1600, 900, 60, false},  {1280, 720, 60, false},
+            {1024, 768, 60, false},  {800, 600, 60, false}
         };
         for (const auto& p : kPresets) add_mode(p.w, p.h, p.refresh_hz, false);
     }
@@ -826,6 +867,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             display_mode_ = game_menu::DisplayMode::Borderless;
         }
     }
+    if (aspect_auto_) sync_auto_aspect_for_current_display();
     if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();
     return true;
@@ -1056,9 +1098,14 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
         hud_.cancel_ping_wheel();
         return;
     }
+    if (key.keysym.sym == SDLK_ESCAPE && key.repeat == 0 && handle_tutorial_escape()) {
+        return;
+    }
     const bool can_ping = !hud_.view_only() && (!hud_.is_modal_open() || hud_.countdown_takes_camera());
-    if (can_ping && !hud_.chat_takes_text() && !ctrl_or_gui && key.repeat == 0 &&
-        (key.keysym.sym == SDLK_g || key.keysym.sym == 'G')) {
+    const bool alt_down = (key.keysym.mod & KMOD_ALT) != 0;
+    const bool unmodified_printable = !ctrl_or_gui && !alt_down && key.keysym.sym >= 32 && key.keysym.sym <= 126;
+    if (can_ping && !(unmodified_printable && hud_.chat_takes_text()) && key.repeat == 0 &&
+        hotkeys_.matches(HotkeyAction::QuickPing, key.keysym.sym, key.keysym.mod)) {
         hud_.toggle_quick_ping();
         return;
     }
@@ -1068,11 +1115,9 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
         return;
     }
 
-    // Only the original's keys exist (HUD::handle_key_down, FUN_0102609a): there are no screenshot, tile grid, mute, team switch or fullscreen keys.
-
-    // Printable keys reach the always-active chat box as text input events (SDL_TEXTINPUT); the key event only carries the control keys. A dialog
-    // reads the keys itself (Y / N of the quit dialog, C / X of the quick help).
-    if (!ctrl_or_gui && key.keysym.sym >= 32 && key.keysym.sym <= 126 && !hud_.is_modal_open()) {
+    // Printable keys reach an active chat box as text input events (SDL_TEXTINPUT); when chat is closed
+    // (e.g. 3D Modern HUD before pressing Enter), unmodified keys pass through so single-key custom hotkeys fire.
+    if (unmodified_printable && hud_.chat_takes_text()) {
         return;
     }
 
@@ -1093,6 +1138,10 @@ void Application::handle_mouse_motion(const SDL_MouseMotionEvent& motion) {
 
     if (hud_.is_ping_wheel_active()) {
         hud_.update_ping_wheel(motion.x, motion.y);
+        return;
+    }
+
+    if (handle_tutorial_mouse_motion(motion.x, motion.y)) {
         return;
     }
 
@@ -1120,6 +1169,7 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     if (catch_up_screen_active() && !hud_.is_quit_dialog_open()) return;  // (no match is on the screen: a click would give orders to a map that nobody sees)
     if (handle_connections_mouse(button)) return;                        // the corner's ping text opens and closes the list of connections
     if (handle_vote_mouse(button)) return;                               // a press and a release on a button of the vote block are that choice (nothing of it reaches the map)
+    if (handle_tutorial_mouse_button(button)) return;                    // Interactive Tutorial Coach Card & Jump-to-Lesson drawer consume their own pointer events
 
     if (button.button == SDL_BUTTON_MIDDLE) {                            // the original has no use for it; the remake's: back to the zoom 1, towards the pointer (the release is nobody's)
         if (button.type == SDL_MOUSEBUTTONDOWN && view_zoom_allowed(button.x, button.y)) set_zoom(zoom::kNormal, button.x, button.y);
@@ -1219,14 +1269,18 @@ bool Application::handle_way_back_key(const SDL_KeyboardEvent& key) {
     return catching_up;                                                  // (the match is not on the screen: no other key reaches it)
 }
 
-// The vote block's keys: F2 keeps waiting, F3 goes on without the seat. A fresh press of the other key changes the vote (the server counts the last choice of every player). Only while a vote is open
-// on this machine's screen and no dialog is over it; a held key sends once.
+// The vote block's keys (default F2 keep waiting, F3 continue without player; customizable via HotkeyMap).
 bool Application::handle_vote_key(const SDL_KeyboardEvent& key) {
-    if (key.keysym.sym != SDLK_F2 && key.keysym.sym != SDLK_F3) return false;
+    const bool is_wait = hotkeys_.matches(HotkeyAction::VoteWait, key.keysym.sym, key.keysym.mod);
+    const bool is_cont = !is_wait && hotkeys_.matches(HotkeyAction::VoteContinue, key.keysym.sym, key.keysym.mod);
+    if (!is_wait && !is_cont) return false;
     if (state_ != AppState::Playing || scorecard_.is_open() || !network_active()) return false;
     if (hud_.is_modal_open() && !hud_.is_match_start_modal_active()) return false;               // a dialog takes every key
     if (!net_->pause_info().vote_open) return false;
-    if (key.repeat == 0) net_->vote(key.keysym.sym == SDLK_F2);
+    const bool unmodified_printable = (key.keysym.mod & (KMOD_CTRL | KMOD_GUI | KMOD_ALT)) == 0 &&
+                                      key.keysym.sym >= 32 && key.keysym.sym <= 126;
+    if (unmodified_printable && hud_.chat_takes_text()) return false;
+    if (key.repeat == 0) net_->vote(is_wait);
     return true;
 }
 

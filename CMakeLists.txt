@@ -241,6 +241,12 @@ if(NOT EMSCRIPTEN AND ANTS_BUILD_TOOLS)
     #   cmake --build build --target lvl_tool && ./build/lvl_tool check map.lvl   (check, info, rewrite and blank; ./build/lvl_tool --selftest checks the tool itself)
     add_executable(lvl_tool EXCLUDE_FROM_ALL tools/lvl_tool.cpp)
     target_link_libraries(lvl_tool PRIVATE ants_assets ants_test_paths)
+
+    # Tutorial map generator (not part of the normal build): writes assets/tutorial/TUTORIAL.LVL from include/ants_app/tutorial_map_layout.hpp
+    #   cmake --build build --target gen_tutorial_map && ./build/gen_tutorial_map --out assets/tutorial/TUTORIAL.LVL
+    add_executable(gen_tutorial_map EXCLUDE_FROM_ALL tools/gen_tutorial_map.cpp)
+    target_link_libraries(gen_tutorial_map PRIVATE ants_assets ants_test_paths)
+    target_include_directories(gen_tutorial_map PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 endif()
 
 # The map core for the browser (docs/MAP_FORMAT.md, "In the browser"): lvl_core.js + lvl_core.wasm, a module of its own (no SDL, no game code, no file system) that offers the

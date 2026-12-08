@@ -77,6 +77,7 @@ def make_source(root, version="1.2.3"):
         write(os.path.join(root, "Original-Ants", "Maps", name), "map " + name)
     for name in ("LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"):
         write(os.path.join(root, "assets", "fonts", name), made_up_bytes(name))
+    write(os.path.join(root, "assets", "tutorial", "TUTORIAL.LVL"), "map TUTORIAL.LVL")
     for name in ("ants_logo.png", "btn_icons.png"):
         write(os.path.join(root, "assets", "ui_3d", name), made_up_bytes(name))
     for planted in ("Original-Ants/Ants.exe", "Original-Ants/ants.exe.c", "Original-Ants/notes.txt", "Original-Ants/.DS_Store", "Original-Ants/._INTRO.MID", "Original-Ants/Maps/readme.txt",
@@ -104,7 +105,7 @@ def run_tool(*args, env=None):
 EXPECTED_DATA = {
     "Original-Ants/ants.chd", "Original-Ants/INTRO.MID", "Original-Ants/INTRO.mp3", "Original-Ants/LibreFranklin-Medium.ttf", "Original-Ants/LibreFranklin-Black.ttf",
     "Original-Ants/LibreFranklin-OFL.txt", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/TINY.LVL", "assets/fonts/LibreBaskerville-Regular.ttf",
-    "assets/fonts/LibreBaskerville-OFL.txt", "assets/ui_3d/ants_logo.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "assets/fonts/LibreBaskerville-OFL.txt", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
 }
 
 
@@ -323,7 +324,7 @@ class TheDryRun(Folders):
 
 class TheGuards(unittest.TestCase):
     def test_a_file_that_the_game_does_not_read_from_its_data_folders_is_refused(self):
-        pg.check_data_names(["Original-Ants/ants.chd", "Original-Ants/Maps/TINY.LVL", "assets/ui_3d/ants_logo.png", "assets/fonts/LibreBaskerville-Regular.ttf", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
+        pg.check_data_names(["Original-Ants/ants.chd", "Original-Ants/Maps/TINY.LVL", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/fonts/LibreBaskerville-Regular.ttf", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
         for bad in ("Original-Ants/Ants.exe", "ants.EXE", "Ants.app/Contents/Ants.exe", "Original-Ants/notes.txt", "Original-Ants/Maps/sub/TINY.LVL", "assets/other.png", "assets/ui_3d/a.psd"):
             with self.assertRaises(pg.PackageError, msg=bad):
                 pg.check_data_names([bad])

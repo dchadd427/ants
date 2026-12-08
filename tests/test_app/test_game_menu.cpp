@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 25, "twenty-five rows");
+    check(count == 28, "twenty-eight rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -150,9 +150,9 @@ void test_table() {
               "the picture row has one word for each row of the shape table, in its order, and the web's default shape as its default");
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(35) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(38) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
+    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kDesktopAspect)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
         check(dm != nullptr && std::string(dm->key) == "display_mode" && dm->section == gm::Section::Video && dm->kind == gm::Kind::Choice &&
@@ -169,18 +169,23 @@ void test_table() {
         check(res != nullptr && std::string(res->key) == "resolution" && res->section == gm::Section::Video && res->kind == gm::Kind::Cycle &&
                   (res->show & gm::kShowDesktop) && !(res->show & gm::kShowWeb) && (res->show & gm::kShowWatch) && (res->show & gm::kShowNew),
               "Resolution row: desktop-only Cycle selector in Video");
+        const gm::Row* dasp = gm::find_row(gm::kDesktopAspect);
+        check(dasp != nullptr && std::string(dasp->key) == "desktop_aspect" && dasp->section == gm::Section::Video && dasp->kind == gm::Kind::Cycle &&
+                  (dasp->show & gm::kShowDesktop) && !(dasp->show & gm::kShowWeb) && (dasp->show & gm::kShowWatch) && (dasp->show & gm::kShowNew),
+              "Aspect ratio row: desktop-only Cycle selector in Video");
         size_t n_vrows = 0;
         const gm::Row* vall = gm::rows(n_vrows);
-        size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;
+        size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, dasp_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;
         for (size_t i = 0; i < n_vrows; ++i) {
             if (vall[i].id == gm::kDisplayMode) dm_at = i;
             if (vall[i].id == gm::kMonitor) mon_at = i;
             if (vall[i].id == gm::kResolution) res_at = i;
+            if (vall[i].id == gm::kDesktopAspect) dasp_at = i;
             if (vall[i].id == gm::kEffects) eff_at = i;
             if (vall[i].id == gm::kWeatherVolume) wv_at = i;
             if (vall[i].id == gm::kCantGoVolume) cg_at = i;
         }
-        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1, "Monitor sits right after Display mode and before Resolution");
+        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1 && dasp_at == res_at + 1, "Monitor sits right after Display mode, followed by Resolution and Aspect ratio");
         check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Ambient sound sits right after Sound effects and before Ant can't-go volume");
         const gm::Row* wv = gm::find_row(gm::kWeatherVolume);
         check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Ambient sound" &&
@@ -347,14 +352,14 @@ void test_leave() {
     check(gm::leave_kind(false, false, true, 2, true) == K::DropOut && gm::leave_kind(false, false, true, 3, true) == K::DropOut, "two or more opponents in a network match: the player drops out");
     check(gm::leave_kind(false, false, false, 2, true) == K::EndsMatch && gm::leave_kind(false, false, false, 0, true) == K::EndsMatch && gm::leave_kind(false, false, true, 0, true) == K::EndsMatch, "a game at home against several, or alone: the match ends");
     check(gm::leave_kind(false, false, true, 1, false) == K::EndsMatch && gm::leave_kind(false, false, false, 1, false) == K::EndsMatch, "a match that is over is no forfeit");
-    check(gm::leave_needs_confirm(K::EndsMatch) && gm::leave_needs_confirm(K::DropOut) && gm::leave_needs_confirm(K::Forfeit) && gm::leave_needs_confirm(K::Held) && !gm::leave_needs_confirm(K::Watch), "every leave asks except a recording's (nothing is lost): a held match too, as the quit dialog does");
+    check(gm::leave_needs_confirm(K::EndsMatch) && gm::leave_needs_confirm(K::DropOut) && gm::leave_needs_confirm(K::Forfeit) && gm::leave_needs_confirm(K::Held) && !gm::leave_needs_confirm(K::Watch) && !gm::leave_needs_confirm(K::Tutorial), "every leave asks except a recording's or tutorial's (nothing is lost): a held match too, as the quit dialog does");
     check(gm::match_is_held(true, true, false, false) && gm::match_is_held(true, false, true, false) && gm::match_is_held(true, false, false, true), "a network match is held by a pause, the catch-up screen or the countdown card, each alone");
     check(!gm::match_is_held(true, false, false, false) && !gm::match_is_held(false, true, true, true), "...and by nothing else; a game at home is never held");
     check(gm::needs_answer(true, false, false, false, false) && gm::needs_answer(false, true, false, false, false), "a dialog of the match or the catch-up screen needs its answer, at home too");
     check(gm::needs_answer(false, false, true, true, false) && gm::needs_answer(false, false, true, false, true), "a vote or a lost link in a network match needs its answer");
     check(!gm::needs_answer(false, false, true, false, false) && !gm::needs_answer(false, false, false, true, true), "...and nothing else does (no vote or lost link is one at home)");
     const std::string json = gm::describe_json(false, true);
-    check(has(json, "{\"kind\":4,\"asks\":0}"), "a recording says that it asks nothing, and has no words");
+    check(has(json, "{\"kind\":4,\"asks\":0}") && has(json, "{\"kind\":5,\"asks\":0}"), "a recording and tutorial say that they ask nothing, and have no words");
     for (const K kind : {K::EndsMatch, K::DropOut, K::Forfeit, K::Held}) check(has(json, "{\"kind\":" + std::to_string(static_cast<int>(kind)) + ",\"asks\":1,\"title\":"), "...and every kind that asks says so");
 }
 
@@ -1559,7 +1564,7 @@ void test_acts() {
         check(app.game_menu_get(gm::kFactLeave) == static_cast<int>(gm::leave_kind(false, false, false, app.sim().other_sides(app.local_player_id()), true)), "Leave game's kind is the model's, from the match as it is");
         check(!app.game_menu_do(2) && !app.hud().is_quick_help_open(), "removed Quick help act 2 does nothing");
         check(app.game_menu_do(gm::kActFullscreen) && app.game_menu_do(gm::kActFullscreen), "...and Fullscreen goes in and out");
-        check(!app.game_menu_do(7) && !app.game_menu_do(0), "an act that does not exist does nothing");
+        check(!app.game_menu_do(99) && !app.game_menu_do(0), "an act that does not exist does nothing");
         app.game_menu_set_open(true);
         check(app.game_menu_do(gm::kActLeave) && !app.game_menu_is_open(), "Leave game is taken");
         check(!app.is_running() || app.sim().is_match_over(), "...and is the quit dialog's Yes: the program ends, or the match ends for a forfeit");

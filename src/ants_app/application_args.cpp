@@ -524,6 +524,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--alone") == 0) {                     // a game for one: only the local player's seat plays (ApplicationConfig::alone)
             cfg.alone = true;
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--tutorial") == 0) {                  // offline 3D Interactive Tutorial on assets/tutorial/TUTORIAL.LVL
+            cfg.tutorial = true;
+            cfg.start_in_map_select = false;
+            mode_given = direct_match = true;
         }
     }
 #if !defined(__EMSCRIPTEN__)
@@ -537,6 +541,10 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         }
     }
 #endif
+    if (cfg.tutorial && cfg.startup_error.empty() &&
+        (cfg.net_role != ApplicationConfig::NetRole::None || !cfg.net_room.empty() || !cfg.replay_path.empty() || !cfg.bots.empty() || cfg.alone || cfg.play_at_once)) {
+        cfg.startup_error = "--tutorial runs offline solo training: it cannot be combined with --host, --join, --join-url, --room, --replay, --bot, --alone or --play.";
+    }
     if (!cfg.replay_path.empty() && cfg.startup_error.empty() && (cfg.net_role != ApplicationConfig::NetRole::None || !cfg.bots.empty() || cfg.alone || cfg.play_at_once)) {
         cfg.startup_error = "--replay shows a recorded match: it cannot be combined with --host, --join, --join-url, --bot, --alone or --play.";
     }
@@ -554,7 +562,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
 #if !defined(__EMSCRIPTEN__)
     // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
-    if (!cfg.headless && !cfg.start_card_seconds_given && cfg.startup_error.empty()) {
+    if (!cfg.headless && !cfg.start_card_seconds_given && !cfg.tutorial && cfg.startup_error.empty()) {
         cfg.start_card_seconds = 10u;
     }
     if (menu_forced) {

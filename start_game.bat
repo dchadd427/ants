@@ -29,6 +29,7 @@ set "GIVEN=0"
 set "DRYRUN=0"
 set "HAS_ONE_GAME_OPT=0"
 set "HAS_BOT=0"
+set "HAS_TUTORIAL=0"
 set "LOCAL_DEV_SKIP=0"
 set "ARGC=0"
 
@@ -48,6 +49,9 @@ if /i "%~1"=="--headless" set "HAS_ONE_GAME_OPT=1"
 if /i "%~1"=="--headless" set "LOCAL_DEV_SKIP=1"
 if /i "%~1"=="--screenshot" set "HAS_ONE_GAME_OPT=1"
 if /i "%~1"=="--map" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--tutorial" set "HAS_ONE_GAME_OPT=1"
+if /i "%~1"=="--tutorial" set "HAS_TUTORIAL=1"
+if /i "%~1"=="--tutorial" set "LOCAL_DEV_SKIP=1"
 if /i "%~1"=="--server" set "LOCAL_DEV_SKIP=1"
 if /i "%~1"=="--join-url" set "LOCAL_DEV_SKIP=1"
 set /a ARGC+=1
@@ -88,6 +92,10 @@ if not defined PLAYERS_OK (
 )
 if not "!PLAYERS!"=="1" if "!HAS_BOT!"=="1" (
     echo [LAUNCHER] --bot cannot be combined with --players: the extra windows are guests and a guest runs no bots. Use start_game.bat --bot 1:medium for a game against a bot, or --host --bot 2:medium to let others join.
+    exit /b 2
+)
+if not "!PLAYERS!"=="1" if "!HAS_TUTORIAL!"=="1" (
+    echo [LAUNCHER] --tutorial is an offline single-player experience and cannot be combined with --players.
     exit /b 2
 )
 

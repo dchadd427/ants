@@ -8,6 +8,7 @@
 
 namespace ants::app {
 class ConfigStore;
+class HotkeyMap;
 }
 
 namespace ants::app::game_menu {
@@ -44,6 +45,9 @@ enum RowId : int {
     kChatFilter = 32,       // Match chat display filter (All chat, Team only; default All chat; News Flashes always stay visible), hidden in Watch/Replay, remembered; live-updating
     kWeatherVolume = 33,    // Ambient sound volume slider (0..100, default 50; 0 mutes nature, rain, snow wind, and thunder independently from SFX), remembered; live-updating
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
+    kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
+    kInteractiveTutorial = 36,  // Offline Interactive Tutorial launch button in Game section (disabled in online matches / while already in tutorial), desktop-only
+    kDesktopAspect = 37,    // Desktop canvas aspect ratio selector (Auto, Classic 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9), desktop-only, remembered under `aspect`
 };
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
@@ -70,12 +74,20 @@ bool parse_chat_filter(const std::string& text, ChatFilter& out) noexcept;
 /// Canonical settings word ("all", "team") for a match chat filter value.
 const char* chat_filter_word(ChatFilter filter) noexcept;
 
-// What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game and, for the desktop's drawn panel, the window's fullscreen (the page does its own)
-enum Action : int { kActLeave = 1, kActFullscreen = 3 };
+// What the skin may ask of the game besides reading and changing a row (ants_menu_do): Leave game, desktop window fullscreen, Interactive Tutorial actions, Master Reset All Settings, and Reset Hotkeys
+enum Action : int {
+    kActLeave = 1,
+    kActFullscreen = 3,
+    kActStartTutorial = 4,
+    kActRestartLesson = 5,
+    kActResetAllSettings = 6,
+    kActResetHotkeys = 7,
+    kActRestartTutorial = 8,
+};
 
 // What the skin may read besides a row (ants_menu_get): 100 where the menu stands (-1: not now, 0: a match, 1: a recording or a live match that is watched), 101 whether something needs an answer
-// first (a dialog of the match, a vote, a lost link, the results: the menu closes), 102 what Leave game would do (LeaveKind)
-enum Fact : int { kFactWhere = 100, kFactNeedsAnswer = 101, kFactLeave = 102 };
+// first (a dialog of the match, a vote, a lost link, the results: the menu closes), 102 what Leave game would do (LeaveKind), 103 whether Interactive Tutorial mode is active (0/1)
+enum Fact : int { kFactWhere = 100, kFactNeedsAnswer = 101, kFactLeave = 102, kFactTutorial = 103 };
 
 enum class Section : uint8_t { Sound, Video, Interface, Controls, Game };
 enum class Kind : uint8_t { Slider, Switch, Choice, Cycle, Button, Info };
@@ -130,8 +142,8 @@ const char* controls_note() noexcept;
 
 
 /// What the skin of a screen is shown: a match (watching = false) or a recording / live match that is watched. `web` is the build.
-/// One JSON text: {"v":1,"sections":[{"id","label"}],"rows":[{"id","key","sec","kind","label","hint","min","max","def","words":[...],"live","new","page"}], "controls":{...}, "words":{...}} (every text is escaped; no markup)
-std::string describe_json(bool watching, bool web);
+/// One JSON text: {"v":1,"sections":[{"id","label"}],"rows":[...],"controls":{...},"hotkeys":[...],"words":{...}} (every text is escaped; no markup)
+std::string describe_json(bool watching, bool web, const HotkeyMap* hotkeys = nullptr);
 
 /// What Leave game does (the rules of the original's quit question, Application::confirm_quit)
 enum class LeaveKind : int {
@@ -140,6 +152,7 @@ enum class LeaveKind : int {
     Forfeit = 2,        // exactly one other side is left: the player gives the match up, it ends for everybody
     Held = 3,           // the match is held (a seat is missing, the countdown, a lost link): the player leaves for good (as the quit dialog's Yes does), and is asked first like for any leave
     Watch = 4,          // a recording or a live match that is watched: back to the list, nothing is lost and nothing is asked
+    Tutorial = 5,       // Interactive Tutorial mode: exits cleanly with no forfeit or loss confirmation
 };
 LeaveKind leave_kind(bool watching, bool held, bool networked, uint32_t other_sides, bool match_running) noexcept;
 bool leave_needs_confirm(LeaveKind kind) noexcept;
@@ -174,12 +187,16 @@ struct MenuSettings {
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
     int32_t monitor{0};                                 // desktop target monitor index (0 .. 15, clamped to connected displays)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
+    std::string aspect{"auto"};                         // desktop aspect ratio ("auto" or a kAspectTable name like "16:10", "16:9", "4:3")
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
+    bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)
 
     static const char* key(int row_id) noexcept;                        // settings.ini key for MenuSettings rows ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)
     void load(const ConfigStore& store);
     void write(ConfigStore& store, int row_id) const;                   // writes one of the MenuSettings keys
+    /// Resets all engine settings (audio, video, interface, game, hotkeys) to defaults and erases them from `store` while preserving player `name` and `server`.
+    void reset_all_to_defaults(ConfigStore& store);
     /// The gain that master and mute give the whole mix: 0 when muted, else master (0 .. 100) over 100
     float gain() const noexcept;
 };

@@ -12,6 +12,7 @@
 #include "ants_app/render3d/items_3d.hpp"
 #include "ants_app/render3d/model_pack.hpp"
 #include "ants_app/render3d/terrain_3d.hpp"
+#include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
 #include "ants_app/scene_list.hpp"
@@ -94,6 +95,7 @@ struct Render3DViewParams {
     bool shadows_enabled{true};
     uint32_t storm_seed{0u};
     FlyoverCamera3D flyover{};
+    const std::vector<TutorialBeacon3D>* tutorial_beacons{nullptr};
 };
 
 /// Parameters for rendering the live 3D post-match victory/defeat podium stage using real .glb anthill(s) & ants.

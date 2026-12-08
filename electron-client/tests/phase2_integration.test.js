@@ -910,23 +910,35 @@ test('Track 12: Lobby FFA|Teams toggle hides/shows Team 1/2 rows, enforces stric
   assert.equal(ids.btnLobbyTeamsFfa.classList.contains('active'), false);
 
   let team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  const team2Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '2');
   assert.equal(team1Swatches.length, 4);
-  assert.equal(team1Swatches[0].style.background, '#9b59b6', 'Seat 0 swatch must reflect custom Purple hex');
-  assert.equal(team1Swatches[1].style.background, '#ff9977', 'Seat 1 swatch must reflect custom Coral hex');
+  assert.deepEqual(
+    team1Swatches.map((n) => n.dataset.seat),
+    ['0', '3', '1', '2'],
+    'Team 1 swatches must be ordered Green (0), Black (3), Red (1), Blue (2)'
+  );
+  assert.deepEqual(
+    team2Swatches.map((n) => n.dataset.seat),
+    ['0', '3', '1', '2'],
+    'Team 2 swatches must be ordered Green (0), Black (3), Red (1), Blue (2)'
+  );
+  const bySeat = (list, seatId) => list.find((n) => n.dataset.seat === String(seatId));
+  assert.equal(bySeat(team1Swatches, 0).style.background, '#9b59b6', 'Seat 0 swatch must reflect custom Purple hex');
+  assert.equal(bySeat(team1Swatches, 1).style.background, '#ff9977', 'Seat 1 swatch must reflect custom Coral hex');
 
   // Check Purple (0) and Coral (1) on Team 1 -> 2/2 locks Blue (2) and Black (3) with aria-disabled="true" & Max 2 per team hint
-  team1Swatches[0].click();
+  bySeat(team1Swatches, 0).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
-  team1Swatches[1].click();
+  bySeat(team1Swatches, 1).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
 
-  assert.equal(team1Swatches[0].classList.contains('is-selected'), true);
-  assert.equal(team1Swatches[1].classList.contains('is-selected'), true);
-  assert.equal(team1Swatches[2].disabled, true);
-  assert.equal(team1Swatches[2].getAttribute('aria-disabled'), 'true');
-  assert.equal(team1Swatches[2].classList.contains('is-locked'), true);
-  assert.equal(team1Swatches[3].disabled, true);
-  assert.equal(team1Swatches[3].getAttribute('aria-disabled'), 'true');
+  assert.equal(bySeat(team1Swatches, 0).classList.contains('is-selected'), true);
+  assert.equal(bySeat(team1Swatches, 1).classList.contains('is-selected'), true);
+  assert.equal(bySeat(team1Swatches, 2).disabled, true);
+  assert.equal(bySeat(team1Swatches, 2).getAttribute('aria-disabled'), 'true');
+  assert.equal(bySeat(team1Swatches, 2).classList.contains('is-locked'), true);
+  assert.equal(bySeat(team1Swatches, 3).disabled, true);
+  assert.equal(bySeat(team1Swatches, 3).getAttribute('aria-disabled'), 'true');
 
   const team1Row = ids.customTeamsSwatches.childNodes[0];
   const pairLabel = team1Row.findAll((n) => n.classList.contains('team-selector-pair'))[0];
@@ -937,14 +949,14 @@ test('Track 12: Lobby FFA|Teams toggle hides/shows Team 1/2 rows, enforces stric
 
   // Clicking a locked 3rd swatch does NOTHING (even if click handler is invoked directly)
   const packedAtFull = state.lobby.seatTeams;
-  (team1Swatches[2].listeners.click || []).forEach((fn) => fn());
+  (bySeat(team1Swatches, 2).listeners.click || []).forEach((fn) => fn());
   assert.equal(state.lobby.seatTeams, packedAtFull, '3rd swatch click on full 2/2 team must be strictly blocked');
 
   // Unchecking Seat 1 unlocks Seat 2
-  team1Swatches[1].click();
+  bySeat(team1Swatches, 1).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
-  assert.equal(team1Swatches[2].disabled, false, 'Unchecking 1 color must unlock remaining swatches');
-  assert.equal(team1Swatches[2].getAttribute('aria-disabled'), 'false');
+  assert.equal(bySeat(team1Swatches, 2).disabled, false, 'Unchecking 1 color must unlock remaining swatches');
+  assert.equal(bySeat(team1Swatches, 2).getAttribute('aria-disabled'), 'false');
 
   // Clicking FFA hides Team 1/2 rows and syncs seatTeams: 0 to server
   pushedPlans.length = 0;

@@ -20,6 +20,7 @@ add_library(ants_sim STATIC
     pathmgr_rules.cpp
     event_queue.cpp
     order_claims.cpp
+    tutorial_hooks.cpp
 )
 
 target_include_directories(ants_sim PUBLIC

@@ -289,7 +289,7 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     }
 }
 
-void HUD::poll_sim_events(sim::SimulationEngine& sim, bool replayed) {
+void HUD::poll_sim_events(sim::SimulationEngine& sim, bool replayed, std::vector<sim::NewsEvent>* captured_out) {
     auto news = sim.poll_news_events();
     for (const auto& ev : news) {
         if (ev.target_player != 255 && ev.target_player != local_player_id_) continue;
@@ -306,6 +306,7 @@ void HUD::poll_sim_events(sim::SimulationEngine& sim, bool replayed) {
             if (!note.empty()) add_news_flash(ev.timestamp_ms, note);
         }
     }
+    if (captured_out != nullptr) *captured_out = std::move(news);
 }
 
 uint32_t HUD::voice_rand() noexcept {

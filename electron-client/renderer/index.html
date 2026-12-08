@@ -29,6 +29,17 @@
           <span id="btnPlayLabel">PLAY</span>
         </button>
 
+        <div id="tutorialNavPill" class="tutorial-nav-pill" role="group" aria-label="Interactive Tutorial">
+          <button id="btnNavTutorial" class="tutorial-nav-btn" type="button" title="Learn Ants 3D controls, power-ups, and tactics offline">
+            <svg class="tutorial-nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+              <path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"></path>
+            </svg>
+            <span class="tutorial-nav-label">Interactive Tutorial</span>
+          </button>
+          <button id="btnHideNavTutorial" class="tutorial-nav-hide" type="button" title="Hide Interactive Tutorial button (re-enable anytime in Settings)" aria-label="Hide Interactive Tutorial button">&times;</button>
+        </div>
+
         <nav class="nav-tabs" aria-label="Main navigation">
           <button id="tabLobbies" class="nav-tab active" type="button" data-view="hub">Lobbies</button>
           <button id="tabHistory" class="nav-tab" type="button" data-view="history">Match History</button>
@@ -538,6 +549,17 @@
               </svg>
               <span>Interface</span>
             </button>
+            <button class="s-nav-item" type="button" data-stab="controls">
+              <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="6" y1="9" x2="6.01" y2="9"></line>
+                <line x1="10" y1="9" x2="10.01" y2="9"></line>
+                <line x1="14" y1="9" x2="14.01" y2="9"></line>
+                <line x1="18" y1="9" x2="18.01" y2="9"></line>
+                <line x1="7" y1="15" x2="17" y2="15"></line>
+              </svg>
+              <span>Controls</span>
+            </button>
             <button class="s-nav-item" type="button" data-stab="gameplay">
               <svg class="s-nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <line x1="6" y1="12" x2="10" y2="12"></line>
@@ -620,6 +642,13 @@
                 </div>
                 <div class="slider-row">
                   <div class="slider-head">
+                    <label class="rule-label" for="sliderWeatherVol">Weather Volume</label>
+                    <span id="valWeatherVol" class="slider-val">50%</span>
+                  </div>
+                  <input id="sliderWeatherVol" class="ui-range" type="range" min="0" max="100" value="50" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
                     <label class="rule-label" for="sliderCantGoVol">Ant Can&rsquo;t-Go Volume</label>
                     <span id="valCantGoVol" class="slider-val">50%</span>
                   </div>
@@ -651,8 +680,11 @@
                       <option value="1024x768">1024 &times; 768</option>
                       <option value="1280x720">1280 &times; 720 (HD)</option>
                       <option value="1600x900">1600 &times; 900 (HD+)</option>
+                      <option value="1680x1050">1680 &times; 1050 (WSXGA+)</option>
                       <option value="1920x1080">1920 &times; 1080 (Full HD)</option>
+                      <option value="1920x1200">1920 &times; 1200 (WUXGA)</option>
                       <option value="2560x1440">2560 &times; 1440 (QHD)</option>
+                      <option value="2560x1600">2560 &times; 1600 (WQXGA)</option>
                       <option value="3840x2160">3840 &times; 2160 (4K UHD)</option>
                     </select>
                   </div>
@@ -664,6 +696,7 @@
                 <div class="s-field">
                   <label class="rule-label" for="setAspectRatio">Aspect Ratio</label>
                   <select id="setAspectRatio" class="ui-select">
+                    <option value="auto">Auto (Match Display)</option>
                     <option value="16:9">16:9 (Widescreen)</option>
                     <option value="16:10">16:10</option>
                     <option value="3:2">3:2</option>
@@ -797,6 +830,54 @@
                   <button class="seg-btn" type="button" data-value="team" aria-pressed="false">Team only</button>
                 </div>
               </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Tutorial Banner</div>
+                    <div class="s-card-desc">Show or hide the Interactive Tutorial shortcut in the top navigation bar.</div>
+                  </div>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Show Interactive Tutorial button</div>
+                    <div class="toggle-sub">Quick-launch offline training right from the lobby top bar</div>
+                  </div>
+                  <button id="toggleShowTutorialBanner" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Controls / Hotkeys Tab -->
+            <div id="stabControls" class="settings-pane hidden">
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Keyboard Hotkeys</div>
+                    <div class="s-card-desc">Click any shortcut and press a new key combination. Duplicate bindings swap automatically.</div>
+                  </div>
+                  <button id="btnResetHotkeys" class="btn-sm btn-ghost" type="button">Reset Hotkeys to Default</button>
+                </div>
+                <div id="hotkeysStatusBanner" class="hk-status is-muted hidden" role="status" aria-live="polite"></div>
+                <div id="hotkeysListContainer" class="hk-list"></div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Mouse &amp; Fixed Modifiers</div>
+                    <div class="s-card-desc">Core mouse actions and reserved system keys stay consistent across every match.</div>
+                  </div>
+                </div>
+                <div class="hk-ref-grid">
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Left-Click / Drag</span><span class="hk-ref-desc">Select, box-select, or march ants</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Right-Click</span><span class="hk-ref-desc">Class ability / cancel order</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Shift + Click / Drag</span><span class="hk-ref-desc">Multi-select / group-of-1 self-bomb</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Alt + Click</span><span class="hk-ref-desc">Tactical ping wheel</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Enter</span><span class="hk-ref-desc">Open or send match chat</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Esc</span><span class="hk-ref-desc">Deselect ants, then open menu</span></div>
+                </div>
+              </div>
             </div>
 
             <!-- Gameplay Tab -->
@@ -913,11 +994,31 @@
         </div>
 
         <div class="modal-foot">
-          <button id="btnResetSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Reset to Defaults</button>
+          <button id="btnResetSettings" class="btn-sm btn-ghost btn-reset-all modal-foot-btn" type="button">Reset All Settings</button>
           <div class="modal-foot-actions">
             <button id="btnCancelSettings" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
             <button id="btnSaveSettings" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button">Save &amp; Apply</button>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MASTER RESET CONFIRMATION MODAL ==================== -->
+    <div id="resetConfirmOverlay" class="modal-backdrop hidden" role="alertdialog" aria-modal="true" aria-labelledby="resetConfirmTitle" aria-describedby="resetConfirmDesc">
+      <div id="resetConfirmModal" class="reset-confirm-modal" tabindex="-1">
+        <div class="modal-head">
+          <div>
+            <h2 id="resetConfirmTitle">Reset All Settings?</h2>
+            <p class="modal-sub">Restore every client, engine, and hotkey preference to defaults</p>
+          </div>
+          <button id="btnCloseResetConfirm" class="icon-close" type="button" aria-label="Close">&times;</button>
+        </div>
+        <div class="rc-body">
+          <p id="resetConfirmDesc" class="rc-desc">Resets theme, audio, video, interface, gameplay, and all hotkeys to factory defaults. Your account login and player name will be kept.</p>
+        </div>
+        <div class="rc-foot">
+          <button id="btnCancelResetAll" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
+          <button id="btnConfirmResetAll" class="btn-sm btn-danger modal-foot-btn" type="button">Reset Everything</button>
         </div>
       </div>
     </div>
@@ -962,6 +1063,14 @@
               <span>Set a Guest Nickname</span>
             </button>
             <div class="gw-nick-caption">Play as Name (Guest)</div>
+
+            <button id="btnGuestWelcomeTutorial" class="gw-btn gw-btn-tutorial" type="button">
+              <svg class="gw-tutorial-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 10v6M2 10l10-5 10 5-10 5z"></path>
+                <path d="M6 12v5c0 1.7 2.7 3 6 3s6-1.3 6-3v-5"></path>
+              </svg>
+              <span>Start Interactive Tutorial</span>
+            </button>
           </div>
         </div>
 
@@ -1061,6 +1170,7 @@
           <div class="modal-foot-actions">
             <button id="btnCancelNameSheet" class="btn-sm btn-ghost modal-foot-btn" type="button">Cancel</button>
             <button id="btnSaveNameSheet" class="btn-sm btn-emerald modal-foot-btn modal-save-btn" type="button" disabled>Save Name &amp; Tag</button>
+            <button id="btnSaveNameSheetTutorial" class="btn-sm btn-gold-outline modal-foot-btn modal-save-tutorial-btn hidden" type="button" disabled>Save &amp; Start Tutorial</button>
           </div>
         </div>
       </div>
@@ -1087,6 +1197,10 @@
             <button id="btnHostPrivate" class="host-choice-card" type="button">
               <div class="host-choice-title">Private Game</div>
               <div class="host-choice-sub">Invite-only room with a shareable room code.</div>
+            </button>
+            <button id="btnHostTutorial" class="host-choice-card host-choice-tutorial" type="button">
+              <div class="host-choice-title">Try Interactive Tutorial</div>
+              <div class="host-choice-sub">Offline guided training for controls, power-ups, and all 6 ant classes (uses 0 server rooms).</div>
             </button>
           </div>
         </div>
@@ -1177,6 +1291,7 @@
   </div>
 
   <script src="../src/themes.js"></script>
+  <script src="../src/settings_ini.js"></script>
   <script src="../src/lobby_pool.js"></script>
   <script src="../src/lobby_teams.js"></script>
   <script src="../src/map_catalog.js"></script>
@@ -1187,6 +1302,7 @@
   <script src="map_picker.js"></script>
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
+  <script src="hotkeys_ui.js"></script>
   <script src="ui_modals.js"></script>
   <script src="chat_images.js"></script>
   <script src="chat_plus.js"></script>

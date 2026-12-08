@@ -130,6 +130,7 @@ std::vector<MainButtonId> StartMenu3D::visible_main_ids(const StartMenu& menu) c
     ids.reserve(kMainCount);
     if (menu.rejoin().has_value()) ids.push_back(MainButtonId::Rejoin);
     ids.push_back(MainButtonId::SinglePlayer);
+    ids.push_back(MainButtonId::InteractiveTutorial);
     if (online_hub_enabled_) ids.push_back(MainButtonId::OnlineLobbies);
     ids.push_back(MainButtonId::HostOnline);
     ids.push_back(MainButtonId::JoinWithCode);
@@ -182,7 +183,7 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
     const int32_t btn_h = std::clamp(canvas_h / (online_hub_enabled_ ? 15 : 14), 30, 39);
     const int32_t gap = std::clamp(canvas_h / (online_hub_enabled_ ? 64 : 54), 6, 11);
 
-    const int32_t secondary_count = online_hub_enabled_ ? 5 : 4;
+    const int32_t secondary_count = online_hub_enabled_ ? 6 : 5;
     int32_t y = out_logo.bottom() + std::clamp(canvas_h / 28, 12, 24);
     const int32_t total_stack_h = (has_rejoin ? (btn_h + gap) : 0) + primary_h + gap +
                                   secondary_count * (btn_h + gap) - gap;
@@ -201,6 +202,10 @@ void StartMenu3D::compute_main_layout(int32_t canvas_w, int32_t canvas_h, const 
     out_buttons.push_back(MainButtonLayout{MainButtonId::SinglePlayer, LayoutRect{left_x, y, stack_w, primary_h},
                                            "Play Offline", {}, true, false, false, false, {}});
     y += primary_h + gap + 2;
+
+    out_buttons.push_back(MainButtonLayout{MainButtonId::InteractiveTutorial, LayoutRect{left_x, y, stack_w, btn_h},
+                                           "Interactive Tutorial", {}, false, false, false, false, {}});
+    y += btn_h + gap;
 
     if (online_hub_enabled_) {
         const std::string badge = (open_lobby_count_ > 0u)
@@ -768,6 +773,8 @@ StartMenuAction StartMenu3D::activate_main_button(MainButtonId id, StartMenu& me
             return StartMenuAction::None;
         case MainButtonId::SinglePlayer:
             return StartMenuAction::EnterSingleMapSelect;
+        case MainButtonId::InteractiveTutorial:
+            return StartMenuAction::StartTutorial;
         case MainButtonId::OnlineLobbies:
             return StartMenuAction::OpenOnlineLobbies;
         case MainButtonId::HostOnline:

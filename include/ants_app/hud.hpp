@@ -16,6 +16,7 @@
 #include "ants_app/countdown_card.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/health_marks.hpp"
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/edge_scroll.hpp"
 #include "ants_app/options_state.hpp"
@@ -168,7 +169,7 @@ public:
     void update(const sim::WorldState& world, uint32_t delta_ticks);
     /// The engine's news since the last call. `replayed`: they come from a stretch of the match that was run without a picture (a catch-up): the status line is for the moment and says none of it; the
     /// chat log's news flashes are history and are kept.
-    void poll_sim_events(sim::SimulationEngine& sim, bool replayed = false);
+    void poll_sim_events(sim::SimulationEngine& sim, bool replayed = false, std::vector<sim::NewsEvent>* captured_out = nullptr);
     /// A note after the text of a news event: called for every event that this player sees (the engine's own texts are never changed); a text that comes back is added to the chat log as one more
     /// News Flash, with the time of the event, right after the event's own text. The application uses it to say why a bot declined an invitation to team up.
     void set_news_note(std::function<std::string(const sim::NewsEvent&)> note) { news_note_ = std::move(note); }
@@ -322,6 +323,9 @@ public:
     /// Match chat display filter (Settings -> Interface -> Match chat): All chat or Team only. News Flashes always stay visible; stored history is preserved.
     void set_chat_filter(game_menu::ChatFilter filter);
     game_menu::ChatFilter chat_filter() const noexcept { return chat_filter_; }
+    /// Active customizable keyboard hotkey map (null falls back to factory defaults).
+    void set_hotkeys(const HotkeyMap* hotkeys) noexcept { hotkeys_ = hotkeys; }
+    const HotkeyMap& active_hotkeys() const noexcept { return hotkeys_ != nullptr ? *hotkeys_ : HotkeyMap::defaults(); }
 
     // Team state: the [Team] button and the team destination of Enter exist while the local player has an ally
     bool is_on_team() const noexcept { return is_on_team_; }
@@ -939,6 +943,7 @@ private:
     OptionsState options_;
     bool menu_latched_{false};
     ConfigStore* config_store_{nullptr};
+    const HotkeyMap* hotkeys_{nullptr};
     void apply_option(OptionSetting setting);
     uint32_t clock_ms() const noexcept { return ticks_fn_ ? ticks_fn_() : SDL_GetTicks(); }
     uint32_t voice_seed_{0x2545F491u};      // the original's rand() for the choice of a voice; never feeds the simulation

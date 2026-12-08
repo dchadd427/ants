@@ -437,6 +437,10 @@ void GameMenuPanel::open(bool watching) {
     tab_ = 0;
     scroll_ = 0;
     asking_ = false;
+    asking_reset_all_ = false;
+    cancel_hotkey_capture();
+    hotkey_notice_.clear();
+    hotkey_notice_error_ = false;
     close_dropdown();
     pressing_ = false;
     dragging_ = false;
@@ -450,6 +454,8 @@ void GameMenuPanel::close() {
     pressing_ = false;
     dragging_ = false;
     asking_ = false;
+    asking_reset_all_ = false;
+    cancel_hotkey_capture();
     if (on_close_) on_close_();
 }
 
@@ -464,6 +470,7 @@ void GameMenuPanel::select_tab(int index) {
     if (index < 0 || static_cast<size_t>(index) >= sections_.size()) return;
     tab_ = index;
     scroll_ = 0;
+    cancel_hotkey_capture();
     close_dropdown();
 }
 
@@ -515,7 +522,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
         t.text("Esc closes", kInR, kInY + 26, ColorRGBA{31, 23, 51, 255}, 11.0, 2);
     }
     // the sections, one steel button each
-    const bool question = asking_;
+    const bool question = asking_ || asking_reset_all_;
     const bool drop_open = dropdown_row_ >= 0 && !question;
     const bool hover_blocked = question || drop_open;
     for (size_t i = 0; i < sections_.size(); ++i) {
@@ -536,47 +543,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
     int32_t content = 0;
     OpenDropdownInfo open_drop{};
     if (section == game_menu::Section::Controls) {
-        const auto group = [&](const char* title, game_menu::ControlGroup g, bool keys) {
-            t.text(title, left, y + 14, kGold, 11.0);
-            y += 20;
-            size_t n = 0;
-            const game_menu::ControlLine* lines = game_menu::control_lines(g, n);
-            for (size_t i = 0; i < n; ++i) {
-                if (watching_ && lines[i].play_only) continue;
-                if (!keys) {
-                    t.text(lines[i].keys, left, y + 14, kCream, 13.0);
-                } else {
-                    int32_t x = left;
-                    std::string part;
-                    const std::string all = lines[i].keys;
-                    size_t pos = 0;
-                    while (pos <= all.size()) {
-                        size_t bar = all.find('|', pos);
-                        if (bar == std::string::npos) bar = all.size();
-                        part = all.substr(pos, bar - pos);
-                        if (!part.empty() && part[0] == '~') {
-                            t.text(part.substr(1), x + 3, y + 14, kDim, 12.0);
-                            x += static_cast<int32_t>(t.width(part.substr(1), 12.0) / s.f) + 8;
-                        } else {
-                            const int32_t w = static_cast<int32_t>(t.width(part, 12.0) / s.f) + 12;
-                            t.fill(x, y + 2, w, 16, ColorRGBA{22, 34, 44, 255});
-                            t.outline(x, y + 2, w, 16, ColorRGBA{60, 82, 98, 255});
-                            t.text(part, x + w / 2, y + 14, kCream, 12.0, 1);
-                            x += w + 4;
-                        }
-                        pos = bar + 1;
-                    }
-                }
-                t.text(lines[i].what, right, y + 14, kDim, 12.0, 2);
-                y += 22;
-            }
-            y += 6;
-        };
-        group("MOUSE", watching_ ? game_menu::ControlGroup::MouseWatch : game_menu::ControlGroup::Mouse, false);
-        group("KEYS", game_menu::ControlGroup::Keys, true);
-        t.text(std::string(watching_ ? "View only. " : "") + game_menu::controls_note(), left, y + 12, kDim, 11.0);
-        y += 22;
-        content = y - (kWellY + 6 - scroll_);
+        content = paint_controls_section_2d(renderer, metrics, pane, hover_blocked, items);
     } else {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
@@ -680,7 +647,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     const std::string cur = opts.empty() ? "Auto" : opts[static_cast<size_t>(idx)];
                     const int32_t cx = right - kCycleW;
                     const LayoutRect trig_r = clip_layout_rect(s.rect(cx, cy, kCycleW, kButtonH), pane);
-                    const bool is_open = (dropdown_row_ == id) && interactive && shown && !asking_;
+                    const bool is_open = (dropdown_row_ == id) && interactive && shown && !question;
                     if (shown && interactive && trig_r.w > 0 && trig_r.h > 0) {
                         add(Part::Dropdown, trig_r, id, 0);
                     }
@@ -688,7 +655,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                         open_drop = OpenDropdownInfo{true, id, idx, cx, cy, kCycleW, kButtonH, opts};
                     }
                     if (renderer != nullptr && shown) {
-                        const bool hov = interactive && !asking_ && (!drop_open || is_open) && over(trig_r);
+                        const bool hov = interactive && !question && (!drop_open || is_open) && over(trig_r);
                         const bool prs = interactive && is_pressed(Part::Dropdown, id, 0);
                         const ColorRGBA bg = !interactive ? ColorRGBA{12, 20, 24, 255}
                                            : (prs || is_open ? ColorRGBA{23, 56, 47, 255}
@@ -703,13 +670,14 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     break;
                 }
                 case game_menu::Kind::Button: {
+                    const bool on = host_.enabled(id);
                     std::string word = row->words;
                     const size_t bar = word.find('|');
                     if (id == game_menu::kFullscreen && bar != std::string::npos) word = host_.fullscreen() ? word.substr(bar + 1) : word.substr(0, bar);
                     const int32_t w = std::max<int32_t>(110, static_cast<int32_t>(t.face_width(word, 13.0) / s.f) + 28);
                     const LayoutRect r = s.rect(right - w, cy, w, kButtonH);
-                    if (shown) add(Part::Button, r, id, 0);
-                    if (renderer != nullptr && shown) t.strip(right - w, cy, w, word, is_pressed(Part::Button, id, 0) ? 2 : (over(r) && !hover_blocked ? 1 : 0), 13.0);
+                    if (shown && on) add(Part::Button, r, id, 0);
+                    if (renderer != nullptr && shown) t.strip(right - w, cy, w, word, !on ? 0 : (is_pressed(Part::Button, id, 0) ? 2 : (over(r) && !hover_blocked ? 1 : 0)), 13.0);
                     break;
                 }
                 case game_menu::Kind::Info:
@@ -718,18 +686,34 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             }
             y += height;
         }
+        if (section == game_menu::Section::Game) {
+            y += paint_reset_all_row_2d(renderer, metrics, pane, y, hover_blocked, items);
+        }
         content = y - (kWellY + 6 - scroll_) + 6;
     }
     if (renderer != nullptr) renderer->clear_clip_rect();
     content_h_ = content;
-    // the foot: the note and the two buttons
+    // the foot: the note and the action buttons
+    const bool in_tutorial = (host_.get(game_menu::kFactTutorial) == 1);
     const LayoutRect resume = s.rect(kInR - 118 - 8 - 128, kFootY, 118, kButtonH), leave = s.rect(kInR - 128, kFootY, 128, kButtonH);
+    if (in_tutorial) {
+        const LayoutRect restart = s.rect(kInR - 118 - 8 - 128 - 8 - 122, kFootY, 122, kButtonH);
+        const LayoutRect restart_all = s.rect(kInR - 118 - 8 - 128 - 8 - 122 - 8 - 128, kFootY, 128, kButtonH);
+        add(Part::RestartTutorial, restart_all, 0, 0);
+        add(Part::RestartLesson, restart, 0, 0);
+        if (renderer != nullptr) {
+            t.strip(kInR - 118 - 8 - 128 - 8 - 122 - 8 - 128, kFootY, 128, "Restart Tutorial", is_pressed(Part::RestartTutorial, 0, 0) ? 2 : (over(restart_all) && !hover_blocked ? 1 : 0), 12.5);
+            t.strip(kInR - 118 - 8 - 128 - 8 - 122, kFootY, 122, "Restart Lesson", is_pressed(Part::RestartLesson, 0, 0) ? 2 : (over(restart) && !hover_blocked ? 1 : 0), 12.5);
+        }
+    }
     add(Part::Resume, resume, 0, 0);
     add(Part::Leave, leave, 0, 0);
     if (renderer != nullptr) {
-        t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.", kInX, kInB - 8, ColorRGBA{31, 23, 51, 255}, 12.0);
+        if (!in_tutorial) {
+            t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.", kInX, kInB - 8, ColorRGBA{31, 23, 51, 255}, 12.0);
+        }
         t.strip(kInR - 118 - 8 - 128, kFootY, 118, "Resume", is_pressed(Part::Resume, 0, 0) ? 2 : (over(resume) && !hover_blocked ? 1 : 0), 15.0);
-        t.strip(kInR - 128, kFootY, 128, "Leave game", is_pressed(Part::Leave, 0, 0) ? 2 : (over(leave) && !hover_blocked ? 1 : 0), 15.0);
+        t.strip(kInR - 128, kFootY, 128, in_tutorial ? "Exit Tutorial" : "Leave game", is_pressed(Part::Leave, 0, 0) ? 2 : (over(leave) && !hover_blocked ? 1 : 0), 15.0);
     }
     if (dropdown_row_ >= 0 && !question) {
         if (!open_drop.valid) {
@@ -740,8 +724,10 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             draw_and_collect_dropdown(t, open_drop, false, question, ds, items);
         }
     }
-    // the question of Leave game, in a card of its own
-    if (question) {
+    // the question of Leave game, or Master Reset All Settings, in a card of its own
+    if (asking_reset_all_) {
+        paint_reset_all_modal_2d(renderer, metrics, items);
+    } else if (asking_) {
         const int32_t cw = 420, ch = 176, cx = (kMenuPanelW - cw) / 2, cyy = (kMenuPanelH - ch) / 2;
         const game_menu::LeaveWords words = game_menu::leave_words(static_cast<game_menu::LeaveKind>(ask_kind_));
         if (renderer != nullptr) {
@@ -823,7 +809,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         t.text(label, ux + uw / 2, base, fg, em, 1);
     };
 
-    const bool question = asking_;
+    const bool question = asking_ || asking_reset_all_;
     const bool drop_open = dropdown_row_ >= 0 && !question;
     const bool hover_blocked = question || drop_open;
 
@@ -843,12 +829,13 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         t.text("SETTINGS", 24, 33, kGold3D, 20.0, 0);
 
         // Context pill next to title
-        const char* ctx_label = from_start_menu_ ? "MAIN MENU" : (watching_ ? "WATCHING" : "IN MATCH");
-        const ColorRGBA ctx_bg = from_start_menu_ ? ColorRGBA{20, 52, 38, 215}
+        const bool in_tut = !from_start_menu_ && (host_.get(game_menu::kFactTutorial) == 1);
+        const char* ctx_label = from_start_menu_ ? "MAIN MENU" : (in_tut ? "TUTORIAL" : (watching_ ? "WATCHING" : "IN MATCH"));
+        const ColorRGBA ctx_bg = (from_start_menu_ || in_tut) ? ColorRGBA{20, 52, 38, 215}
                                : (watching_ ? ColorRGBA{28, 38, 52, 215} : ColorRGBA{52, 40, 18, 215});
-        const ColorRGBA ctx_bd = from_start_menu_ ? ColorRGBA{112, 244, 168, 150}
+        const ColorRGBA ctx_bd = (from_start_menu_ || in_tut) ? ColorRGBA{112, 244, 168, 150}
                                : (watching_ ? ColorRGBA{160, 178, 198, 140} : ColorRGBA{240, 188, 86, 155});
-        const ColorRGBA ctx_fg = from_start_menu_ ? ColorRGBA{172, 250, 204, 255}
+        const ColorRGBA ctx_fg = (from_start_menu_ || in_tut) ? ColorRGBA{172, 250, 204, 255}
                                : (watching_ ? kTextSecondary3D : kGold3D);
         const int32_t ctx_w = static_cast<int32_t>(t.width(ctx_label, 9.5) / s.f) + 16;
         t.fill(142, 16, ctx_w, 19, ctx_bg);
@@ -915,55 +902,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
     OpenDropdownInfo open_drop{};
 
     if (section == game_menu::Section::Controls) {
-        const auto group = [&](const char* title, game_menu::ControlGroup g, bool keys) {
-            if (renderer != nullptr) {
-                t.text(title, left, y + 13, kGold3D, 11.0);
-                t.fill(left, y + 17, right - left, 1, kDivider3D);
-            }
-            y += 24;
-            size_t n = 0;
-            const game_menu::ControlLine* lines = game_menu::control_lines(g, n);
-            for (size_t i = 0; i < n; ++i) {
-                if (watching_ && lines[i].play_only) continue;
-                if (renderer != nullptr) {
-                    if (!keys) {
-                        t.text(lines[i].keys, left, y + 14, kTextPrimary3D, 12.5);
-                    } else {
-                        int32_t x = left;
-                        const std::string all = lines[i].keys;
-                        size_t pos = 0;
-                        while (pos <= all.size()) {
-                            size_t bar = all.find('|', pos);
-                            if (bar == std::string::npos) bar = all.size();
-                            const std::string part = all.substr(pos, bar - pos);
-                            if (!part.empty() && part[0] == '~') {
-                                const std::string word = part.substr(1);
-                                t.text(word, x + 3, y + 14, kTextMuted3D, 11.5);
-                                x += static_cast<int32_t>(t.width(word, 11.5) / s.f) + 8;
-                            } else {
-                                const int32_t w = static_cast<int32_t>(t.width(part, 11.5) / s.f) + 12;
-                                t.fill(x, y + 1, w, 18, ColorRGBA{22, 34, 46, 240});
-                                t.outline(x, y + 1, w, 18, ColorRGBA{160, 178, 198, 110});
-                                t.fill(x + 1, y + 2, w - 2, 1, ColorRGBA{255, 255, 255, 28});
-                                t.text(part, x + w / 2, y + 14, kTextPrimary3D, 11.5, 1);
-                                x += w + 5;
-                            }
-                            pos = bar + 1;
-                        }
-                    }
-                    t.text(lines[i].what, right, y + 14, kTextSecondary3D, 12.0, 2);
-                }
-                y += 24;
-            }
-            y += 8;
-        };
-        group("MOUSE", watching_ ? game_menu::ControlGroup::MouseWatch : game_menu::ControlGroup::Mouse, false);
-        group("KEYS", game_menu::ControlGroup::Keys, true);
-        if (renderer != nullptr) {
-            t.text(std::string(watching_ ? "View only. " : "") + game_menu::controls_note(), left, y + 12, kTextMuted3D, 11.0);
-        }
-        y += 24;
-        content = y - (kWellY3D + 8 - scroll_);
+        content = paint_controls_section_3d(renderer, metrics, pane, hover_blocked, items);
     } else {
         bool first = true;
         for (const game_menu::Row* row : game_menu::rows_for(section, watching_, false)) {
@@ -1150,6 +1089,7 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     break;
                 }
                 case game_menu::Kind::Button: {
+                    const bool on = host_.enabled(id);
                     std::string word = row->words;
                     const size_t bar = word.find('|');
                     if (id == game_menu::kFullscreen && bar != std::string::npos) {
@@ -1157,11 +1097,17 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     }
                     const int32_t w = std::max<int32_t>(118, static_cast<int32_t>(t.width(word, 12.0) / s.f) + 28);
                     const LayoutRect r = s.rect(right - w, cy, w, kBtnH3D);
-                    if (shown) add(Part::Button, r, id, 0);
+                    if (shown && on) add(Part::Button, r, id, 0);
                     if (renderer != nullptr && shown) {
-                        const bool hov = over(r) && !hover_blocked;
-                        const bool prs = is_pressed(Part::Button, id, 0);
-                        draw_glass_btn(right - w, cy, w, kBtnH3D, word, false, hov, prs, false, false, 12.0);
+                        if (!on) {
+                            t.fill(right - w, cy, w, kBtnH3D, ColorRGBA{12, 18, 24, 148});
+                            t.outline(right - w, cy, w, kBtnH3D, ColorRGBA{120, 134, 150, 44});
+                            t.text(word, right - w / 2, cy + 17, kTextMuted3D, 12.0, 1);
+                        } else {
+                            const bool hov = over(r) && !hover_blocked;
+                            const bool prs = is_pressed(Part::Button, id, 0);
+                            draw_glass_btn(right - w, cy, w, kBtnH3D, word, false, hov, prs, false, false, 12.0);
+                        }
                     }
                     break;
                 }
@@ -1172,6 +1118,9 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     break;
             }
             y += height;
+        }
+        if (section == game_menu::Section::Game) {
+            y += paint_reset_all_row_3d(renderer, metrics, pane, y, hover_blocked, items);
         }
         content = y - (kWellY3D + 8 - scroll_) + 8;
     }
@@ -1205,18 +1154,35 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                            false, over(done_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
         }
     } else {
+        const bool in_tut = (host_.get(game_menu::kFactTutorial) == 1);
         const int32_t leave_x = kMenuPanelW - 18 - 128;
         const int32_t resume_x = leave_x - 10 - 118;
         const LayoutRect resume_r = s.rect(resume_x, kFootBtnY3D, 118, kFootBtnH3D);
         const LayoutRect leave_r = s.rect(leave_x, kFootBtnY3D, 128, kFootBtnH3D);
+        if (in_tut) {
+            const int32_t restart_x = resume_x - 8 - 126;
+            const int32_t restart_all_x = restart_x - 8 - 132;
+            const LayoutRect restart_r = s.rect(restart_x, kFootBtnY3D, 126, kFootBtnH3D);
+            const LayoutRect restart_all_r = s.rect(restart_all_x, kFootBtnY3D, 132, kFootBtnH3D);
+            add(Part::RestartTutorial, restart_all_r, 0, 0);
+            add(Part::RestartLesson, restart_r, 0, 0);
+            if (renderer != nullptr) {
+                draw_glass_btn(restart_all_x, kFootBtnY3D, 132, kFootBtnH3D, "Restart Tutorial",
+                               false, over(restart_all_r) && !hover_blocked, is_pressed(Part::RestartTutorial, 0, 0), false, false, 12.0);
+                draw_glass_btn(restart_x, kFootBtnY3D, 126, kFootBtnH3D, "Restart Lesson",
+                               false, over(restart_r) && !hover_blocked, is_pressed(Part::RestartLesson, 0, 0), false, false, 12.0);
+            }
+        }
         add(Part::Resume, resume_r, 0, 0);
         add(Part::Leave, leave_r, 0, 0);
         if (renderer != nullptr) {
-            t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.",
-                   22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
+            if (!in_tut) {
+                t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.",
+                       22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
+            }
             draw_glass_btn(resume_x, kFootBtnY3D, 118, kFootBtnH3D, "Resume",
                            false, over(resume_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
-            draw_glass_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, "Leave game",
+            draw_glass_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, in_tut ? "Exit Tutorial" : "Leave game",
                            false, over(leave_r) && !hover_blocked, is_pressed(Part::Leave, 0, 0), false, true, 13.0);
         }
     }
@@ -1232,8 +1198,10 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         }
     }
 
-    // 5. Dark-glass crimson-rimmed Leave confirmation modal
-    if (question) {
+    // 5. Dark-glass crimson-rimmed confirmation modal (Leave game or Master Reset All Settings)
+    if (asking_reset_all_) {
+        paint_reset_all_modal_3d(renderer, metrics, items);
+    } else if (asking_) {
         const int32_t cw = 436, ch = 186, cx = (kMenuPanelW - cw) / 2, cyy = (kMenuPanelH - ch) / 2;
         const game_menu::LeaveWords words = game_menu::leave_words(static_cast<game_menu::LeaveKind>(ask_kind_));
         if (renderer != nullptr) {
@@ -1304,6 +1272,8 @@ void GameMenuPanel::slide_to(const Item& item, int32_t x, bool save) {
 
 void GameMenuPanel::ask_leave() {
     close_dropdown();
+    cancel_hotkey_capture();
+    asking_reset_all_ = false;
     ask_kind_ = host_.get(game_menu::kFactLeave);
     if (ask_kind_ < 0) ask_kind_ = static_cast<int>(game_menu::LeaveKind::EndsMatch);
     if (!game_menu::leave_needs_confirm(static_cast<game_menu::LeaveKind>(ask_kind_))) {
@@ -1329,6 +1299,9 @@ void GameMenuPanel::fire(const Item& item) {
         case Part::Button:
             if (item.row == game_menu::kFullscreen) {
                 host_.act(game_menu::kActFullscreen);
+            } else if (item.row == game_menu::kInteractiveTutorial && host_.enabled(item.row)) {
+                close();
+                host_.act(game_menu::kActStartTutorial);
             }
             break;
         case Part::Dropdown: {
@@ -1370,12 +1343,28 @@ void GameMenuPanel::fire(const Item& item) {
         case Part::Leave:
             ask_leave();
             break;
+        case Part::RestartLesson:
+            close();
+            host_.act(game_menu::kActRestartLesson);
+            break;
+        case Part::RestartTutorial:
+            close();
+            host_.act(game_menu::kActRestartTutorial);
+            break;
         case Part::Stay:
             asking_ = false;
             break;
         case Part::Go:
             close();
             host_.act(game_menu::kActLeave);
+            break;
+        case Part::HotkeyBind:
+        case Part::HotkeyReset:
+        case Part::ResetHotkeys:
+        case Part::ResetAll:
+        case Part::ResetAllCancel:
+        case Part::ResetAllConfirm:
+            fire_controls_or_reset(item);
             break;
         case Part::Slider:
             break;
@@ -1387,7 +1376,7 @@ bool GameMenuPanel::on_mouse_move(int32_t x, int32_t y) {
     pointer_x_ = x;
     pointer_y_ = y;
     if (dragging_ && pressing_) slide_to(pressed_, x, false);
-    if (dropdown_row_ >= 0 && !asking_ && dropdown_list_rect_.contains(x, y)) {
+    if (dropdown_row_ >= 0 && !asking_ && !asking_reset_all_ && dropdown_list_rect_.contains(x, y)) {
         const std::vector<Item> list = items();
         const int at = item_at(list, x, y);
         if (at >= 0 && list[static_cast<size_t>(at)].part == Part::DropdownItem &&
@@ -1405,7 +1394,8 @@ bool GameMenuPanel::on_mouse_down(int32_t x, int32_t y, uint8_t button) {
     if (button != 1) return true;                                       // (SDL_BUTTON_LEFT: only the left button acts)
     const std::vector<Item> list = items();
     const int at = item_at(list, x, y);
-    if (dropdown_row_ >= 0 && !asking_) {
+    const bool modal_up = asking_ || asking_reset_all_;
+    if (dropdown_row_ >= 0 && !modal_up) {
         pressing_ = false;
         dragging_ = false;
         outside_press_ = false;
@@ -1423,13 +1413,17 @@ bool GameMenuPanel::on_mouse_down(int32_t x, int32_t y, uint8_t button) {
         close_dropdown();                                               // click outside closes dropdown without closing Settings
         return true;
     }
-    outside_press_ = !asking_ && !panel_rect().contains(x, y);
+    outside_press_ = !modal_up && !panel_rect().contains(x, y);
     pressing_ = false;
     dragging_ = false;
     if (at < 0) {
+        cancel_hotkey_capture();
         return true;
     }
     const Item& item = list[static_cast<size_t>(at)];
+    if (capturing_hotkey_ >= 0 && !(item.part == Part::HotkeyBind && item.row == capturing_hotkey_)) {
+        cancel_hotkey_capture();
+    }
     pressed_ = item;
     pressing_ = true;
     if (item.part == Part::Slider) {
@@ -1446,7 +1440,7 @@ bool GameMenuPanel::on_mouse_up(int32_t x, int32_t y, uint8_t button) {
     if (button != 1) return true;
     if (outside_press_) {
         outside_press_ = false;
-        if (!panel_rect().contains(x, y) && !asking_) close();           // a press and a release on the dim close the panel, as the page's do
+        if (!panel_rect().contains(x, y) && !asking_ && !asking_reset_all_) close(); // a press and a release on the dim close the panel, as the page's do
         return true;
     }
     if (!pressing_) return true;
@@ -1474,7 +1468,7 @@ void GameMenuPanel::cancel_press() {
 }
 
 bool GameMenuPanel::on_wheel(int32_t dy) {
-    if (!open_ || asking_) return open_;
+    if (!open_ || asking_ || asking_reset_all_) return open_;
     if (dropdown_row_ >= 0) {
         if (dropdown_view_h_ <= 0) paint(nullptr, nullptr);
         if (dropdown_row_ >= 0) {
@@ -1489,14 +1483,22 @@ bool GameMenuPanel::on_wheel(int32_t dy) {
     return true;
 }
 
-bool GameMenuPanel::on_key(int32_t key, bool repeat) {
+bool GameMenuPanel::on_key(int32_t key, bool repeat, uint16_t mod) {
     if (!open_) return false;
+    if (capturing_hotkey_ >= 0) {
+        return handle_hotkey_capture_key(key, repeat, mod);
+    }
     constexpr int32_t kEsc = SDLK_ESCAPE, kEnter = SDLK_RETURN, kKpEnter = SDLK_KP_ENTER, kUp = SDLK_UP, kDown = SDLK_DOWN;
     if (key == kEsc) {
         if (repeat) return true;                                          // (a held Esc does not close it)
-        if (asking_) asking_ = false;
+        if (asking_reset_all_) asking_reset_all_ = false;
+        else if (asking_) asking_ = false;
         else if (dropdown_row_ >= 0) close_dropdown();                    // Esc closes an open dropdown without closing Settings
         else close();
+        return true;
+    }
+    if (asking_reset_all_) {
+        if ((key == kEnter || key == kKpEnter) && !repeat) asking_reset_all_ = false;      // Cancel is the default
         return true;
     }
     if (asking_) {

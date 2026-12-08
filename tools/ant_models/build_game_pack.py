@@ -630,6 +630,7 @@ def build_game_packs(
             "fixed": TEAM_SLOT_FIXED,
             "chitin_team": TEAM_SLOT_PRIMARY,
             "chitin_dark": TEAM_SLOT_DARK,
+            "weather_team_patch": TEAM_SLOT_PRIMARY,
         },
         "ants": ant_manifest,
         "packs": packs_meta,

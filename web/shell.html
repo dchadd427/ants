@@ -2564,8 +2564,20 @@
                 return levels;
             }
             function localArguments(search) {
-                var out = { args: [], map: '', file: '', bots: '', teams: '', name: '', test: null, nameless: false }, q;
+                var out = { args: [], map: '', file: '', bots: '', teams: '', name: '', test: null, nameless: false, tutorial: false }, q;
                 try { q = new URLSearchParams(search); } catch (e) { return out; }
+                var rawTutorial = (q.get('tutorial') || '').trim().toLowerCase();
+                if (rawTutorial === '1' || rawTutorial === 'true') {
+                    out.tutorial = true;
+                    out.args.push('--tutorial');
+                    var tutName = q.has('name') ? q.get('name') : '';
+                    tutName = typeof tutName === 'string' ? AntsNameLetters.wireOnly(tutName, 32).trim() : '';
+                    if (tutName) {
+                        out.name = tutName;
+                        out.args.push('--name', tutName);
+                    }
+                    return out;
+                }
                 var map = (q.get('map') || '').toLowerCase();
                 if (Object.prototype.hasOwnProperty.call(LOCAL_MAPS, map)) {
                     out.map = map;
@@ -2605,7 +2617,7 @@
             // address names a map or opens the game's own setup screen (the match is started there with START, the first and every later one); a join of a room (the server holds the wait, and a rejoin or a reload into a
             // running match has no start) and a recording or a live view get none.
             function startCardArguments(args) {
-                return args.indexOf('--join-url') === -1 && args.indexOf('--replay') === -1 ? ['--start-card-seconds', '10'] : [];
+                return args.indexOf('--join-url') === -1 && args.indexOf('--replay') === -1 && args.indexOf('--tutorial') === -1 ? ['--start-card-seconds', '10'] : [];
             }
 
             // Does this address make the page ASK for a name before the game connects? A link that somebody shared does: a join of a room (a door and a room code that joinArguments accepts) with no
@@ -2665,15 +2677,47 @@
             }
 
             // Does the page cancel the browser's own reaction to this key press while the game has the screen (the game still receives every key)? The keys of the game that a browser also uses: Ctrl+A, H, L, N, O, P,
-            // Q and S, F1 (help), F2 and F3 (the vote's keys: F3 is the browser's search) and the keys that scroll the page. Never F5 and F12 (the player's own reload and tools), never Space or a letter (the chat box).
-            function cancelsBrowserKey(e) {
+            // Q and S, F1 (help), F2 and F3 (the vote's keys: F3 is the browser's search) and the keys that scroll the page, plus any custom Ctrl+<key> or F1-F11 hotkey the player bound. Never F5 and F12 (the player's
+            // own reload and tools), never Ctrl+W/T/N/R or Alt+F4, never Space or a letter (the chat box).
+            function cancelsBrowserKey(e, customChords) {
                 var key = (e.key || '').toLowerCase();
                 var ctrlOnly = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey;
                 var gameCtrlKey = ctrlOnly && key.length === 1 && 'ahlnopqs'.indexOf(key) !== -1;
                 var pageScrollKey = !e.ctrlKey && !e.altKey && !e.metaKey &&
                     (key === 'arrowup' || key === 'arrowdown' || key === 'arrowleft' || key === 'arrowright' ||
                      key === 'pageup' || key === 'pagedown' || key === 'home' || key === 'end');
-                return !!(gameCtrlKey || key === 'f1' || key === 'f2' || key === 'f3' || pageScrollKey);
+                if (gameCtrlKey || key === 'f1' || key === 'f2' || key === 'f3' || pageScrollKey) return true;
+                var activeCustom = customChords || (typeof window !== 'undefined' && window.antsCustomChords) || null;
+                if (!activeCustom || !activeCustom.length) return false;
+                if (key === 'f5' || key === 'f12') return false;
+                var code = (e.code || '').toLowerCase();
+                if (e.altKey && (key === 'f4' || code === 'f4')) return false;
+                var hasCtrl = !!(e.ctrlKey || e.metaKey);
+                if (hasCtrl && !e.altKey && !e.shiftKey && 'wtnr'.indexOf(key) !== -1) return false;
+                var base = key === ' ' ? 'space' : key;
+                if (/^key[a-z]$/.test(code)) base = code.slice(3);
+                else if (/^digit[0-9]$/.test(code)) base = code.slice(5);
+                else if (/^arrow(up|down|left|right)$/.test(code)) base = code.slice(5);
+                else if (/^(space|tab|backquote|minus|equal|bracketleft|bracketright|backslash|semicolon|quote|comma|period|slash|insert|delete|home|end|pageup|pagedown)$/.test(code)) base = code;
+                else if (/^arrow(up|down|left|right)$/.test(base)) base = base.slice(5);
+                else if (base === '`') base = 'backquote';
+                else if (base === '-') base = 'minus';
+                else if (base === '=' || base === '+') base = 'equal';
+                else if (base === '[') base = 'bracketleft';
+                else if (base === ']') base = 'bracketright';
+                else if (base === '\\') base = 'backslash';
+                else if (base === ';') base = 'semicolon';
+                else if (base === "'") base = 'quote';
+                else if (base === ',') base = 'comma';
+                else if (base === '.') base = 'period';
+                else if (base === '/') base = 'slash';
+                var want = (hasCtrl ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey ? 'shift+' : '') + base;
+                var browserRisk = hasCtrl || e.altKey || /^f([1-9]|1[01])$/.test(base) || base === 'tab';
+                if (!browserRisk) return false;
+                for (var i = 0; i < activeCustom.length; i++) {
+                    if (activeCustom[i] === want) return true;
+                }
+                return false;
             }
 
             // Is what came back for index.data the data? A captive portal or an error page is served with "200 OK" and a body that is not the package: its type is HTML and it is far
@@ -2726,7 +2770,7 @@
         //          (every start of such a room has them)
         //   start  the front page's card: how many people must be in the room before the leader's game presses START by itself (1 - 4: the game's --start-when; 1 + the card's Friend rows; the same
         //          number in every link of the room, because whoever connects first leads and only the leader's game presses it)
-        var ANTS_ARGS = [], ANTS_LOCAL_FILE = '', ANTS_TEST = null, ANTS_OWN_NAME = false;       // (ANTS_LOCAL_FILE: the file of a map of the players that a game on this computer plays, fetched by the data block below; '' for every other page)
+        var ANTS_ARGS = [], ANTS_LOCAL_FILE = '', ANTS_TEST = null, ANTS_TUTORIAL = false, ANTS_OWN_NAME = false;       // (ANTS_LOCAL_FILE: the file of a map of the players that a game on this computer plays, fetched by the data block below; '' for every other page)
         // Watching a replay: play?replay=<file>, a match that is still being played: play?live=<id>, or a file of your own: play?local=<id> (docs/REPLAYS.md "Watching"). The name of the file and the id are checked by web/replay_page.js (an address
         // with replay= and no valid name is "that replay is gone", one with live= and no valid id is "that match isn't live", one with local= and no record is "choose the file again"; replay= wins over local=, which wins over live=). The game gets nothing else from the address then (no room,
         // no map, no bots, no name): its arguments are the picture's shape (the same choice as a match: ?aspect=, else the remembered one, else the shape nearest to the screen) and --replay (and --replay-live for a live match), which the page's replay block adds once the recording is here.
@@ -2748,7 +2792,7 @@
             var joined = ANTS_PAGE.joinArguments(window.location.search, window.location.protocol === 'https:', window.location.host);
             joined.args.forEach(function (a) { ANTS_ARGS.push(a); });
             if (joined.args.indexOf('--join-url') === -1) {                  // a game on THIS computer (the front page's Play: play?map=...&bots=...): its local parameters, through a whitelist
-                var local = ANTS_PAGE.localArguments(window.location.search); local.args.forEach(function (a) { ANTS_ARGS.push(a); }); ANTS_LOCAL_FILE = local.file; ANTS_TEST = local.test; ANTS_OWN_NAME = local.nameless; ANTS_PAGE.startCardArguments(local.args).forEach(function (a) { ANTS_ARGS.push(a); });
+                var local = ANTS_PAGE.localArguments(window.location.search); local.args.forEach(function (a) { ANTS_ARGS.push(a); }); ANTS_LOCAL_FILE = local.file; ANTS_TEST = local.test; ANTS_TUTORIAL = !!local.tutorial; ANTS_OWN_NAME = local.nameless; ANTS_PAGE.startCardArguments(local.args).forEach(function (a) { ANTS_ARGS.push(a); });
             }
         })();
 
@@ -2797,9 +2841,9 @@
             var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
             var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
             var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
-            var view = rawView === '2d' ? '2d' : '3d';
+            var view = (!ANTS_TUTORIAL && rawView === '2d') ? '2d' : '3d';
             ANTS_ARGS.push('--view', view);
-            if (/^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
+            if (!ANTS_TUTORIAL && /^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
                 ANTS_ARGS.push('--lighting', rawLighting);
             }
             if (/^(low|medium|high)$/.test(rawQuality)) {
@@ -2815,7 +2859,7 @@
             } else if (/^(on|1|true|yes)$/.test(rawZoomEnabled)) {
                 ANTS_ARGS.push('--zoom-enabled', 'on');
             }
-            if (rawTeamColors && /^([0-9a-fA-F]{6})?(,([0-9a-fA-F]{6})?){0,3}$/.test(rawTeamColors) && /[0-9a-fA-F]{6}/.test(rawTeamColors)) {
+            if (!ANTS_TUTORIAL && rawTeamColors && /^([0-9a-fA-F]{6})?(,([0-9a-fA-F]{6})?){0,3}$/.test(rawTeamColors) && /[0-9a-fA-F]{6}/.test(rawTeamColors)) {
                 ANTS_ARGS.push('--team-colors', rawTeamColors);
             }
             if (view === '2d' && document.body && document.body.classList) {
@@ -2940,6 +2984,7 @@
         function antsReportLocalGame() {
             try {
                 if (typeof ANTS_TEST !== 'undefined' && ANTS_TEST) return;
+                if (typeof ANTS_TUTORIAL !== 'undefined' && ANTS_TUTORIAL) return;
                 if (antsSite.localGameReport) antsSite.localGameReport();
             } catch (e) { /* nothing is counted */ }
         }
@@ -4198,11 +4243,51 @@
                 menu: function (what) { try { return Module._ants_menu_get ? Module._ants_menu_get(what) : -1; } catch (err) { return -1; } },
                 isFullscreen: isFullscreen, relayout: function () { relayout(false); }, store: function () { return window.localStorage; } });
         }
+        window.antsCustomChords = [];
+        function antsRefreshCustomChords() {
+            var list = [];
+            try {
+                var raw = window.localStorage.getItem('ants.settings') || '';
+                raw.split('\n').forEach(function (line) {
+                    var clean = line.replace(/\r$/, '');
+                    if (clean.indexOf('hotkey_') !== 0) return;
+                    var eq = clean.indexOf('=');
+                    if (eq <= 0) return;
+                    var val = clean.slice(eq + 1).trim().toLowerCase();
+                    if (val) list.push(val);
+                });
+            } catch (e) { /* private window */ }
+            window.antsCustomChords = list;
+        }
+        antsRefreshCustomChords();
+        function antsResetWebGamePrefs() {
+            try {
+                if (antsLock && antsLock.set) antsLock.set(true);
+                if (antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
+                if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
+                var st = window.localStorage;
+                if (st) {
+                    ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType'].forEach(function (k) {
+                        st.removeItem(k);
+                    });
+                    var rawClient = st.getItem('ants_uncles_settings_v2');
+                    if (rawClient) {
+                        var parsed = JSON.parse(rawClient);
+                        var kept = {};
+                        if (parsed && typeof parsed.playerName === 'string' && parsed.playerName.trim()) kept.playerName = parsed.playerName;
+                        if (parsed && parsed.usernameConfigured !== undefined) kept.usernameConfigured = Boolean(parsed.usernameConfigured);
+                        if (Object.keys(kept).length) st.setItem('ants_uncles_settings_v2', JSON.stringify(kept));
+                        else st.removeItem('ants_uncles_settings_v2');
+                    }
+                }
+            } catch (e) { /* private window */ }
+            antsRefreshCustomChords();
+        }
         // THE SETTINGS MENU (game_menu.js and game_menu.css, docs/GAME_MENU.md): fetched once the game runs (in the frame of a match page too); until it is here, or when it cannot be had (tried twice, then said in the toast), Esc is what it was
         function antsLoadGameMenu(again) {
             var script = document.createElement('script'), toast = document.getElementById('toast');
             script.src = 'game_menu.js?v=' + ANTS_BUILD_VER;
-            script.onload = function () { window.AntsGameMenu.forPage({ doc: document, win: window, shapes: window.AntsShapes, picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }, isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; }, automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape, lock: antsLock, stage: stageElement, canvas: canvas, toast: toast, query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; }, ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE, live: ANTS_LIVE_MODE, version: document.getElementById('game-version').textContent, isFullscreen: isFullscreen, enter: enterFullscreen, leave: leaveFullscreen, isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock, touchKeys: antsTouchKeys, cancelsKey: ANTS_PAGE.cancelsBrowserKey }); };
+            script.onload = function () { window.AntsGameMenu.forPage({ doc: document, win: window, shapes: window.AntsShapes, picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }, isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; }, automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape, lock: antsLock, stage: stageElement, canvas: canvas, toast: toast, query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; }, ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE, live: ANTS_LIVE_MODE, version: document.getElementById('game-version').textContent, isFullscreen: isFullscreen, enter: enterFullscreen, leave: leaveFullscreen, isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock, onHotkeysChanged: antsRefreshCustomChords, resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys, cancelsKey: ANTS_PAGE.cancelsBrowserKey }); };
             script.onerror = function () { script.remove(); if (again) { toast.textContent = 'The settings menu could not load. Open the Menu and press Reload page to try again.'; toast.hidden = false; } else setTimeout(function () { antsLoadGameMenu(true); }, 2500); };
             document.head.appendChild(script);
         }
