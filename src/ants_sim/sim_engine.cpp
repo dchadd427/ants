@@ -899,11 +899,13 @@ const WorldState& SimulationEngine::get_world_state() const {
         for (uint8_t i = 0; i < MAX_PLAYERS; ++i) {
             impl_->world_state_cache_.player_stats[i] = impl_->stats_.get_player_stats(i);
             impl_->world_state_cache_.player_scores[i] = impl_->stats_.get_display_score(i);
+            impl_->world_state_cache_.player_individual_scores[i] = impl_->stats_.get_individual_score(i);
             impl_->world_state_cache_.player_eggs[i] = impl_->stats_.get_egg_count(i);
             impl_->world_state_cache_.player_alliances[i] = impl_->stats_.get_alliance(i);
             const AllianceInvite& invite = impl_->stats_.get_pending_invite(i);
             impl_->world_state_cache_.pending_invite_from[i] = invite.active && invite.from_player < MAX_PLAYERS ? invite.from_player : uint8_t{255};
         }
+        impl_->world_state_cache_.has_individual_scores = true;
 
         impl_->world_state_cache_.anthills = impl_->grid_.anthills();
         impl_->world_state_cache_.plants = impl_->grid_.plants();

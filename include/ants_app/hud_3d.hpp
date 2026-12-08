@@ -97,6 +97,9 @@ struct Layout {
                          uint8_t roster_mask = 0x0Fu,
                          uint8_t dropped_mask = 0u) noexcept;
 
+    /// Bounding rectangle spanning the top-bar score pills strip (x from first pill to last pill right, full top_bar height).
+    LayoutRect scores_strip_rect() const noexcept;
+
     static Layout compute(const ScreenLayout& screen,
                           int32_t map_w,
                           int32_t map_h,
@@ -150,6 +153,7 @@ struct RenderParams {
     bool status_visible{false};
     std::string status_text;
     bool menu_latched{false};
+    bool modal_open{false};
     uint32_t now_ms{0};
 };
 
@@ -253,6 +257,13 @@ public:
 
     bool is_any_button_pressed() const noexcept;
     void cancel_press() noexcept;
+    void clear_hover() noexcept;
+    void clear_score_hover() noexcept {
+        scores_hovered_ = false;
+        hovered_score_group_ = -1;
+    }
+    bool is_scores_hovered() const noexcept { return scores_hovered_; }
+    int8_t hovered_score_group() const noexcept { return hovered_score_group_; }
 
     Action handle_mouse_down(int32_t x,
                              int32_t y,
@@ -299,6 +310,8 @@ private:
     bool chat_target_explicit_{false};
     bool chat_hovered_{false};
     bool chip_hovered_{false};
+    bool scores_hovered_{false};
+    int8_t hovered_score_group_{-1};
     bool chat_activity_initialized_{false};
     bool chat_wake_pending_{false};
     Control hovered_{Control::None};

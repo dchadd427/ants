@@ -343,6 +343,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         if (menu_panel_) menu_panel_->cancel_press();                          // (nor a drag of the settings menu's slider that will never see its release)
+        hud_.clear_hover();
         set_app_active(false);
         if (!config_.headless) {
             if (renderer_) renderer_->restore_default_cursor();
@@ -366,6 +367,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     }
     if (we.event == SDL_WINDOWEVENT_LEAVE) {
         pointer_outside_ = true;                                               // no more motion arrives: the last position must not keep the map scrolling
+        hud_.clear_hover();
         if (!config_.headless) {
             if (renderer_) renderer_->restore_default_cursor();
             SDL_ShowCursor(SDL_ENABLE);

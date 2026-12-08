@@ -502,7 +502,12 @@ public:
     /// A quick chat text (index 0 .. 3: F9 .. F12) from the settings menu: printable ASCII, at most 100 characters, kept and written to the profile
     void set_quick_chat(size_t index, const std::string& text);
     /// The settings menu is drawn over the match (the desktop's panel): the Options button stays down while it is up
-    void set_menu_latched(bool on) noexcept { menu_latched_ = on; }
+    void set_menu_latched(bool on) noexcept {
+        menu_latched_ = on;
+        if (on) hud_3d_.clear_hover();
+    }
+    /// Clears transient 3D HUD hover state (e.g. when the pointer leaves the window or loses focus).
+    void clear_hover() noexcept { hud_3d_.clear_hover(); }
     /// A drag or a held button that began before the settings menu opened is let go without its act
     void release_input() noexcept { cancel_press(); }
     bool has_selection() const noexcept { return selected_ant_id_ != 0 || !selected_ant_ids_.empty() || selected_base_team_id_ >= 0; }

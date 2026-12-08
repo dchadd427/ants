@@ -280,6 +280,7 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     }
     if (modern_3d_hud_) {
         if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
+        if (is_modal_open() || menu_latched_) hud_3d_.clear_score_hover();
         sync_hud_3d_world(world);
         size_t visible_count = 0;
         uint32_t newest_ms = 0;
@@ -827,6 +828,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.status_visible = status_line_.visible() && !status_is_selection_;
     params.status_text = status_line_.text();
     params.menu_latched = menu_latched_;
+    params.modal_open = is_modal_open();
     params.now_ms = clock_ms();
 
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {

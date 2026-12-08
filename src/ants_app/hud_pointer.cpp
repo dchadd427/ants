@@ -524,12 +524,14 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     const LayoutPoint page = open_window_offset();                        // (the windows and the dialogs: see handle_mouse_down)
     const LayoutPoint modal = layout_.modal_offset();
     if (show_quick_help_) {
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         quick_help_return_.on_move(x - page.x, y - page.y);
         return true;
     }
 
     // The dialogs' buttons are the button class too (FUN_01011281): leaving a pressed button cancels its capture for good, coming back only hovers
     if (alliance_dialog_ != AllianceDialog::None) {
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         const int32_t mx = x - modal.x;
         const int32_t my = y - modal.y;
         for (UIButton* b : {&alliance_button_a_, &alliance_button_b_}) {
@@ -541,6 +543,7 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     }
 
     if (show_quit_dialog_) {
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         const int32_t mx = x - modal.x;
         const int32_t my = y - modal.y;
         for (UIButton* b : {&yes_button_, &no_button_}) {
@@ -552,17 +555,20 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     }
 
     if (chat_dragging_) {                          // FUN_01012096
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         move_chat_drag(x, y);
         return true;
     }
 
     if (is_dragging_) {
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         drag_curr_x_ = x;
         drag_curr_y_ = y;
         return true;
     }
 
     if (look_dragging_) {                          // the countdown: the ground follows the pointer (a finger's drag on a phone is this too)
+        if (modern_3d_hud_) hud_3d_.clear_hover();
         const int32_t dx = x - look_x_;
         const int32_t dy = y - look_y_;
         look_x_ = x;
@@ -574,6 +580,7 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
     if (is_radar_dragging_) {
         if (modern_3d_hud_) {
             hud_3d_.handle_mouse_motion(x, y);
+            hud_3d_.clear_score_hover();
             pan_camera_to_minimap(camera, sim.grid().width(), sim.grid().height(), x, y);
         }
         return true;
@@ -586,6 +593,9 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
             on_replay_dock_command_(dock_cmd);
         }
         const bool over_panel = hud_3d_.handle_mouse_motion(x, y);
+        if (show_match_start_modal_ || menu_latched_) {
+            hud_3d_.clear_score_hover();
+        }
         if (hud_3d_pointer_captured_ || over_dock || over_panel) return true;
     }
 

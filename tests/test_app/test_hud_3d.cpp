@@ -864,6 +864,268 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(saw_rgb(rec, team_colors::accent(3u, custom)));
     } TEST_END();
 
+    // 5c. Individual Scores Hover Popover: WorldState individual scores, Hud3D hover tracking, popover content & modal/cancel suppression
+    TEST_CASE("Score bar hover tracks pills cleanly, exposes real WorldState individual scores, and renders esports-glass popover") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        // 5c-1. SimulationEngine::get_world_state() populates distinct player_individual_scores alongside combined player_scores!
+        ants::sim::SimulationEngine sim;
+        sim.init(treasure, 123u);
+        sim.set_player_score(0u, 240);
+        sim.set_player_score(1u, 185);
+        sim.set_player_score(2u, 190);
+        sim.set_player_score(3u, 120);
+        auto ally_pair = [&](uint8_t a, uint8_t b) {
+            ants::sim::Command inv{};
+            inv.type = ants::sim::CommandType::AllianceInvite;
+            inv.issuer = a;
+            inv.other_player = b;
+            sim.apply_command(inv);
+            ants::sim::Command acc{};
+            acc.type = ants::sim::CommandType::AllianceAccept;
+            acc.issuer = b;
+            acc.other_player = a;
+            sim.apply_command(acc);
+        };
+        ally_pair(0u, 1u);
+        ally_pair(2u, 3u);
+        const ants::sim::WorldState& live_ws = sim.get_world_state();
+        ASSERT_TRUE(live_ws.has_individual_scores);
+        ASSERT_EQ(live_ws.player_scores[0], 425);
+        ASSERT_EQ(live_ws.player_scores[1], 425);
+        ASSERT_EQ(live_ws.player_scores[2], 310);
+        ASSERT_EQ(live_ws.player_scores[3], 310);
+        ASSERT_EQ(live_ws.player_individual_scores[0], 240);
+        ASSERT_EQ(live_ws.player_individual_scores[1], 185);
+        ASSERT_EQ(live_ws.player_individual_scores[2], 190);
+        ASSERT_EQ(live_ws.player_individual_scores[3], 120);
+
+        // 5c-2. Hover tracking across 2v2, 2v1v1, and 4p FFA + continuous gap hover + instant clear on leave/cancel/reset
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0u);
+        hud.set_team_names({"Dave", "Sarah", "Alex", "Bot"});
+        hud.set_on_team(true);
+        hud.update(live_ws, 1u);
+
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        // 2v2 pills (0 and 1)
+        const auto l2 = hud.hud_3d().layout();
+        ASSERT_EQ(l2.score_group_count, 2u);
+        for (uint8_t i = 0; i < 2u; ++i) {
+            const LayoutRect& pr = l2.score_pills[i];
+            ASSERT_TRUE(hud.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2, sim, cam));
+            ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+            ASSERT_EQ(hud.hud_3d().hovered_score_group(), static_cast<int8_t>(i));
+        }
+        // 3 px gap between pills inside top_bar stays hovered seamlessly (group == -1, zero flicker)
+        const int32_t gap_x = l2.score_pills[0].right() + 1;
+        ASSERT_TRUE(hud.handle_mouse_motion(gap_x, l2.top_bar.y + l2.top_bar.h / 2, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        // Moving onto timer, Gear button, or open battlefield clears hover immediately
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.timer_rect.x + 10, l2.timer_rect.y + 8, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.btn_options.x + 8, l2.btn_options.y + 8, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        // Hover pill 0 -> popover renders below top_bar, yet battlefield clicks below top_bar remain 100% UNBLOCKED!
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{0});
+        ASSERT_TRUE(hud.over_map(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
+        ASSERT_FALSE(hud.hud_3d().shields_point(l2.top_bar.right() - 40, l2.top_bar.bottom() + 40));
+
+        // RecordingRenderer checks: hovered 2v2 shows header, all 4 player names + "(You)" + individual scores + Team totals
+        RecordingRenderer rec;
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("Dave (You)"));
+        ASSERT_TRUE(rec.has_text("240"));
+        ASSERT_TRUE(rec.has_text("Sarah"));
+        ASSERT_TRUE(rec.has_text("185"));
+        ASSERT_TRUE(rec.has_text("Alex"));
+        ASSERT_TRUE(rec.has_text("190"));
+        ASSERT_TRUE(rec.has_text("Bot"));
+        ASSERT_TRUE(rec.has_text("120"));
+        ASSERT_TRUE(rec.has_text("Team"));
+        ASSERT_TRUE(rec.has_text("425"));
+        ASSERT_TRUE(rec.has_text("310"));
+
+        // Moving onto open battlefield hides popover completely
+        ASSERT_FALSE(hud.handle_mouse_motion(400, 260, sim, cam));
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+        rec.clear();
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_FALSE(rec.has_text("240"));
+        ASSERT_FALSE(rec.has_text("185"));
+        ASSERT_TRUE(rec.has_text("425"));
+        ASSERT_TRUE(rec.has_text("310"));
+
+        // cancel_press(), clear_hover(), set_menu_latched(true), and modal open all clear & suppress popover
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
+        ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+        hud.cancel_press();
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[1].x + 10, l2.score_pills[1].y + 8, sim, cam));
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{1});
+        hud.clear_hover();
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{-1});
+
+        ASSERT_TRUE(hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam));
+        hud.set_menu_latched(true);
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        rec.clear();
+        hud.render(rec, archive, live_ws, cam);
+        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+        hud.set_menu_latched(false);
+
+        // Modal / countdown blocks hover cleanly
+        hud.open_quit_dialog();
+        hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        hud.close_quit_dialog();
+
+        hud.start_match_modal(false);
+        hud.handle_mouse_motion(l2.score_pills[0].x + 10, l2.score_pills[0].y + 8, sim, cam);
+        ASSERT_FALSE(hud.hud_3d().is_scores_hovered());
+        hud.dismiss_match_start_modal();
+
+        // 5c-3. Direct Hud3D test across 2v1v1, 4p FFA, dropped seat, unrostered seat, fallback, spectate, and long names
+        hud_3d::Hud3D direct;
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        w.match_time_remaining_ms = 540000u;
+
+        // 2v1v1 (3 pills)
+        w.player_alliances = {1u, 0u, 4u, 4u};
+        w.player_scores = {425, 425, 190, 120};
+        w.player_individual_scores = {240, 185, 190, 120};
+        w.has_individual_scores = true;
+        direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
+        ASSERT_EQ(direct.layout().score_group_count, 3u);
+        for (uint8_t i = 0; i < 3u; ++i) {
+            const LayoutRect& pr = direct.layout().score_pills[i];
+            ASSERT_TRUE(direct.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2));
+            ASSERT_TRUE(direct.is_scores_hovered());
+            ASSERT_EQ(direct.hovered_score_group(), static_cast<int8_t>(i));
+        }
+
+        // 4p FFA (4 pills) + reset_match_state() clears hover
+        w.player_alliances = {4u, 4u, 4u, 4u};
+        w.player_scores = {240, 185, 160, 120};
+        w.has_individual_scores = false;  // verifies solo fallback to player_scores!
+        direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
+        ASSERT_EQ(direct.layout().score_group_count, 4u);
+        for (uint8_t i = 0; i < 4u; ++i) {
+            const LayoutRect& pr = direct.layout().score_pills[i];
+            ASSERT_TRUE(direct.handle_mouse_motion(pr.x + pr.w / 2, pr.y + pr.h / 2));
+            ASSERT_TRUE(direct.is_scores_hovered());
+            ASSERT_EQ(direct.hovered_score_group(), static_cast<int8_t>(i));
+        }
+        std::array<std::string, 4> ffa_names = {"Dave", "Sarah", "Alex", "Bot"};
+        hud_3d::RenderParams rp{};
+        rp.local_team = 0u;
+        rp.roster_mask = 0x0Fu;
+        rp.team_names = &ffa_names;
+        rp.now_ms = 2000u;
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("Dave (You)"));
+        ASSERT_TRUE(rec.has_text("240"));
+        ASSERT_TRUE(rec.has_text("185"));
+        ASSERT_TRUE(rec.has_text("160"));
+        ASSERT_TRUE(rec.has_text("120"));
+
+        // Unrostered seat 3 skipped & dropped seat 2 shows "Out"
+        w.dropped_mask = static_cast<uint8_t>(1u << 2u);
+        rp.roster_mask = 0x07u;
+        direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x07u);
+        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
+                                               direct.layout().score_pills[0].y + 8));
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_TRUE(rec.has_text("Out"));
+        ASSERT_FALSE(rec.has_text("Bot"));
+
+        // Allied without has_individual_scores -> falls back to "-" individual while showing combined Team total
+        w.dropped_mask = 0u;
+        w.player_alliances = {1u, 0u, 4u, 4u};
+        w.player_scores = {425, 425, 190, 120};
+        w.has_individual_scores = false;
+        rp.roster_mask = 0x0Fu;
+        direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
+        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
+                                               direct.layout().score_pills[0].y + 8));
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_TRUE(rec.has_text("Team"));
+        ASSERT_TRUE(rec.has_text("425"));
+        ASSERT_TRUE(rec.has_text("-"));
+
+        // Spectate mode omits "(You)"
+        hud_3d::ReplayDockState rds{};
+        rds.visible = true;
+        rds.roster_mask = 0x0Fu;
+        direct.set_replay_dock_state(rds);
+        w.has_individual_scores = true;
+        direct.sync_world(full, w, 0u, 0u, {}, -1, false, false, 32, 32, 0x0Fu);
+        ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
+                                               direct.layout().score_pills[0].y + 8));
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_TRUE(rec.has_text("Dave"));
+        ASSERT_FALSE(rec.has_text("Dave (You)"));
+
+        // Long player name with clan tag truncates cleanly with "..." while preserving " (You)"
+        {
+            std::array<std::string, 4> long_names = {
+                "[CLAN] MaximilianTheGreatConquerorOfAllAnts",
+                "[PRO] CommanderSarahOfTheNorthernRidge",
+                "[APEX] TacticalAlex",
+                "[BOT] Hyperion"
+            };
+            hud_3d::ReplayDockState off_dock{};
+            direct.set_replay_dock_state(off_dock);
+            rp.team_names = &long_names;
+            w.has_individual_scores = true;
+            w.player_individual_scores = {7120, 5330, 190, 120};
+            direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
+            ASSERT_TRUE(direct.handle_mouse_motion(direct.layout().score_pills[0].x + 8,
+                                                   direct.layout().score_pills[0].y + 8));
+            rec.clear();
+            direct.render(rec, w, rp, {});
+            ASSERT_TRUE(rec.has_text_substr("... (You)"));
+            ASSERT_TRUE(rec.has_text("7120"));
+            ASSERT_TRUE(rec.has_text("5330"));
+        }
+
+        // reset_match_state() clears hover
+        direct.reset_match_state();
+        ASSERT_FALSE(direct.is_scores_hovered());
+        ASSERT_EQ(direct.hovered_score_group(), int8_t{-1});
+    } TEST_END();
+
     // 6. Redesigned modern 3D tactical minimap palette, Black-team legibility, and strict 1998 fog/bomb fairness
     TEST_CASE("Modern 3D tactical minimap renders sRGB terrain/markers cleanly with strict fog & bomb fairness") {
         using namespace ants::app;
@@ -1283,6 +1545,143 @@ int main(int argc, char* argv[]) {
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             hud.set_custom_team_colors(ants::app::CustomTeamColors{});
+
+            // 5e. Individual Scores Hover Popover: live GL pixel-diff verification + visual captures
+            {
+                auto read_popover_region = [&](std::vector<uint8_t>& out_buf) {
+                    int32_t rw = 0, rh = 0;
+                    renderer.get_output_size(rw, rh);
+                    out_buf.assign(static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u, 0u);
+                    ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, out_buf.data(), rw * 4));
+                };
+
+                // 5e-1. 2v2 allied: unhovered baseline vs hovering Green+Red pill 0 (Dave 240 + Sarah 185 = 425, Alex 190 + Bot 120 = 310)
+                snap_scores.player_alliances = {1u, 0u, 3u, 2u};
+                snap_scores.player_scores = {425, 425, 310, 310};
+                snap_scores.player_individual_scores = {240, 185, 190, 120};
+                snap_scores.has_individual_scores = true;
+                snap_scores.dropped_mask = 0u;
+                hud.set_team_names({"Dave", "Sarah", "Alex", "Bot"});
+                hud.set_custom_team_colors(ants::app::CustomTeamColors{});
+                hud.set_on_team(true);
+                hud.clear_hover();
+                hud.update(snap_scores, 1);
+
+                std::vector<uint8_t> unhovered_rgba;
+                renderer.pin_animation_clock(1700u);
+                renderer.begin_frame();
+                renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap_scores, renderer.camera());
+                read_popover_region(unhovered_rgba);
+                renderer.end_frame();
+
+                const auto& l_2v2 = hud.hud_3d().layout();
+                ASSERT_EQ(l_2v2.score_group_count, 2u);
+                ASSERT_TRUE(hud.handle_mouse_motion(l_2v2.score_pills[0].x + l_2v2.score_pills[0].w / 2,
+                                                    l_2v2.score_pills[0].y + l_2v2.score_pills[0].h / 2,
+                                                    sim_isl, renderer.camera()));
+                ASSERT_TRUE(hud.hud_3d().is_scores_hovered());
+                ASSERT_EQ(hud.hud_3d().hovered_score_group(), int8_t{0});
+
+                std::vector<uint8_t> hovered_rgba;
+                renderer.pin_animation_clock(1700u);
+                renderer.begin_frame();
+                renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap_scores, renderer.camera());
+                read_popover_region(hovered_rgba);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hover_2v2_allied.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // Verify substantial distinct pixels directly below top_bar when hovered vs unhovered!
+                int32_t rw = 0, rh = 0;
+                renderer.get_output_size(rw, rh);
+                const float sx = static_cast<float>(rw) / 960.0f;
+                const float sy = static_cast<float>(rh) / 540.0f;
+                const int32_t px0 = std::clamp(static_cast<int32_t>(static_cast<float>(l_2v2.top_bar.right() - 216) * sx), 0, rw - 1);
+                const int32_t px1 = std::clamp(static_cast<int32_t>(static_cast<float>(l_2v2.top_bar.right()) * sx), 0, rw);
+                const int32_t py0 = std::clamp(static_cast<int32_t>(static_cast<float>(l_2v2.top_bar.bottom() + 6) * sy), 0, rh - 1);
+                const int32_t py1 = std::clamp(static_cast<int32_t>(static_cast<float>(l_2v2.top_bar.bottom() + 150) * sy), 0, rh);
+                size_t popover_diff_px = 0u;
+                for (int32_t y = py0; y < py1; ++y) {
+                    for (int32_t x = px0; x < px1; ++x) {
+                        const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)) * 4u;
+                        const int dr = std::abs(static_cast<int>(hovered_rgba[idx + 0]) - static_cast<int>(unhovered_rgba[idx + 0]));
+                        const int dg = std::abs(static_cast<int>(hovered_rgba[idx + 1]) - static_cast<int>(unhovered_rgba[idx + 1]));
+                        const int db = std::abs(static_cast<int>(hovered_rgba[idx + 2]) - static_cast<int>(unhovered_rgba[idx + 2]));
+                        if (dr + dg + db > 24) ++popover_diff_px;
+                    }
+                }
+                ASSERT_GT(popover_diff_px, 2000u);
+
+                // 5e-2. 2v1v1: Green+Red (425: Dave 240 + Sarah 185) vs Blue (Alex 190) vs Black (Bot 120), hovering pill 0
+                snap_scores.player_alliances = {1u, 0u, 4u, 4u};
+                snap_scores.player_scores = {425, 425, 190, 120};
+                snap_scores.player_individual_scores = {240, 185, 190, 120};
+                hud.set_on_team(true);
+                hud.update(snap_scores, 1);
+                const auto& l_211 = hud.hud_3d().layout();
+                ASSERT_TRUE(hud.handle_mouse_motion(l_211.score_pills[0].x + l_211.score_pills[0].w / 2,
+                                                    l_211.score_pills[0].y + l_211.score_pills[0].h / 2,
+                                                    sim_isl, renderer.camera()));
+                renderer.pin_animation_clock(1750u);
+                renderer.begin_frame();
+                renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap_scores, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hover_2v1v1.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // 5e-3. 4p FFA with custom player names (Dave 240, Sarah 185, Alex 160, Bot 120), hovering pill 1 (Sarah)
+                snap_scores.player_alliances = {4u, 4u, 4u, 4u};
+                snap_scores.player_scores = {240, 185, 160, 120};
+                snap_scores.player_individual_scores = {240, 185, 160, 120};
+                hud.set_on_team(false);
+                hud.update(snap_scores, 1);
+                const auto& l_ffa = hud.hud_3d().layout();
+                ASSERT_TRUE(hud.handle_mouse_motion(l_ffa.score_pills[1].x + l_ffa.score_pills[1].w / 2,
+                                                    l_ffa.score_pills[1].y + l_ffa.score_pills[1].h / 2,
+                                                    sim_isl, renderer.camera()));
+                renderer.pin_animation_clock(1800u);
+                renderer.begin_frame();
+                renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap_scores, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hover_4p_ffa.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                // 5e-4. 2v2 Custom HSV colors + long player names with clan tags!
+                hud.set_custom_team_colors(custom_2v2);
+                hud.set_team_names({"[CLAN] MaximilianTheGreat", "[PRO] CommanderSarah", "[APEX] TacticalAlex99", "[BOT] HyperionHardAI"});
+                snap_scores.player_alliances = {1u, 0u, 3u, 2u};
+                snap_scores.player_scores = {12450, 12450, 9870, 9870};
+                snap_scores.player_individual_scores = {7120, 5330, 5420, 4450};
+                hud.set_on_team(true);
+                hud.update(snap_scores, 1);
+                const auto& l_cust = hud.hud_3d().layout();
+                ASSERT_TRUE(hud.handle_mouse_motion(l_cust.score_pills[0].x + l_cust.score_pills[0].w / 2,
+                                                    l_cust.score_pills[0].y + l_cust.score_pills[0].h / 2,
+                                                    sim_isl, renderer.camera()));
+                renderer.pin_animation_clock(1850u);
+                renderer.begin_frame();
+                renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                hud.render(renderer, archive, snap_scores, renderer.camera());
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/hover_2v2_custom_hsv.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+                hud.clear_hover();
+                hud.set_custom_team_colors(ants::app::CustomTeamColors{});
+                hud.set_team_names({});
+            }
         }
 
         renderer.shutdown();

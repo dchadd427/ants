@@ -137,6 +137,14 @@ void Layout::compute_top_bar(const std::array<uint8_t, 4>* alliances,
     btn_options = LayoutRect{cx, top_bar.y + (kTopH - kGearH) / 2, kGearW, kGearH};
 }
 
+LayoutRect Layout::scores_strip_rect() const noexcept {
+    if (score_group_count == 0u) return LayoutRect{};
+    const int32_t x0 = score_pills[0].x;
+    const int32_t x1 = score_pills[score_group_count - 1u].right();
+    if (x1 <= x0 || top_bar.h <= 0) return LayoutRect{};
+    return LayoutRect{x0, top_bar.y, x1 - x0, top_bar.h};
+}
+
 Layout Layout::compute(const ScreenLayout& screen,
                        int32_t map_w,
                        int32_t map_h,
@@ -294,6 +302,8 @@ void Hud3D::reset_match_state() noexcept {
     chat_target_explicit_ = false;
     chat_hovered_ = false;
     chip_hovered_ = false;
+    scores_hovered_ = false;
+    hovered_score_group_ = -1;
     chat_activity_initialized_ = false;
     chat_wake_pending_ = false;
     hovered_ = Control::None;
@@ -432,6 +442,9 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
                               &score_alliances_, score_roster_mask_, score_dropped_mask_);
+    if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
+        hovered_score_group_ = -1;
+    }
     if (replay_dock_state_.visible) {
         replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
     }
@@ -467,6 +480,9 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
                               &score_alliances_, score_roster_mask_, score_dropped_mask_);
+    if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
+        hovered_score_group_ = -1;
+    }
     if (replay_dock_state_.visible) {
         replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
     }
@@ -536,7 +552,17 @@ bool Hud3D::is_any_button_pressed() const noexcept {
 
 void Hud3D::cancel_press() noexcept {
     pressed_ = Control::None;
+    scores_hovered_ = false;
+    hovered_score_group_ = -1;
     replay_dock_.cancel_press();
+}
+
+void Hud3D::clear_hover() noexcept {
+    hovered_ = Control::None;
+    chat_hovered_ = false;
+    chip_hovered_ = false;
+    scores_hovered_ = false;
+    hovered_score_group_ = -1;
 }
 
 LayoutRect Hud3D::control_rect(Control ctrl) const noexcept {
@@ -683,6 +709,20 @@ bool Hud3D::handle_mouse_motion(int32_t x, int32_t y) noexcept {
         chat_hovered_ = false;
     }
     hovered_ = hit_control(x, y, true, true);
+    const LayoutRect strip = layout_.scores_strip_rect();
+    if (strip.contains(x, y)) {
+        scores_hovered_ = true;
+        hovered_score_group_ = -1;
+        for (uint8_t i = 0; i < layout_.score_group_count; ++i) {
+            if (layout_.score_pills[i].contains(x, y)) {
+                hovered_score_group_ = static_cast<int8_t>(i);
+                break;
+            }
+        }
+    } else {
+        scores_hovered_ = false;
+        hovered_score_group_ = -1;
+    }
     return shields_point(x, y);
 }
 
