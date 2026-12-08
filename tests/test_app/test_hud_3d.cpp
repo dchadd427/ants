@@ -663,6 +663,207 @@ int main(int argc, char* argv[]) {
         g_fake_clock_ms = 1000u;
     } TEST_END();
 
+    // 5b. Grouped Dual-Color Allied Team Score Pills (4p FFA, 2v2, 2v1v1, alliance break, dropped teammate, custom HSV)
+    TEST_CASE("Top-bar score pills group mutually allied teams into dual-color combined pills across FFA/2v2/2v1v1/drop/break/custom") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        auto count_text = [](const RecordingRenderer& rec, const std::string& needle) -> size_t {
+            size_t n = 0u;
+            for (const auto& t : rec.texts) {
+                if (t == needle) ++n;
+            }
+            return n;
+        };
+        auto saw_rgb = [](const RecordingRenderer& rec, ants::assets::ColorRGBA c) -> bool {
+            for (const auto& fc : rec.filled_colors) {
+                if (fc.r == c.r && fc.g == c.g && fc.b == c.b) return true;
+            }
+            return false;
+        };
+
+        const std::array<std::pair<int32_t, int32_t>, 4> sizes = {{
+            {640, 480}, {960, 540}, {1260, 540}, {1920, 540}
+        }};
+        for (const auto& [w, h] : sizes) {
+            const ScreenLayout full = ScreenLayout::full_bleed_size(w, h);
+
+            // 5b-1. 4p FFA -> 4 solo pills
+            const std::array<uint8_t, 4> ffa_allies = {4u, 4u, 4u, 4u};
+            const hud_3d::Layout l_ffa = hud_3d::Layout::compute(
+                full, 60, 60, true, false, false, false, false, &ffa_allies, 0x0Fu, 0u);
+            ASSERT_EQ(l_ffa.score_group_count, 4u);
+            for (uint8_t i = 0; i < 4u; ++i) {
+                ASSERT_EQ(l_ffa.score_groups[i].team_a, i);
+                ASSERT_EQ(l_ffa.score_groups[i].team_b, 255u);
+                ASSERT_FALSE(l_ffa.score_groups[i].is_allied);
+                ASSERT_TRUE(l_ffa.score_groups[i].active);
+                ASSERT_EQ(l_ffa.team_pills[i], l_ffa.score_pills[i]);
+                ASSERT_FALSE(rects_overlap(l_ffa.score_pills[i], l_ffa.timer_rect));
+                ASSERT_FALSE(rects_overlap(l_ffa.score_pills[i], l_ffa.btn_options));
+                if (i > 0u) ASSERT_FALSE(rects_overlap(l_ffa.score_pills[i - 1u], l_ffa.score_pills[i]));
+            }
+
+            // 5b-2. 2v2 (Green+Red vs Blue+Black) -> 2 dual-color combined pills, exact team_a/team_b, zero overlap
+            const std::array<uint8_t, 4> two_v_two = {1u, 0u, 3u, 2u};
+            const hud_3d::Layout l_2v2 = hud_3d::Layout::compute(
+                full, 60, 60, true, false, false, false, false, &two_v_two, 0x0Fu, 0u);
+            ASSERT_EQ(l_2v2.score_group_count, 2u);
+            ASSERT_EQ(l_2v2.score_groups[0].team_a, 0u);
+            ASSERT_EQ(l_2v2.score_groups[0].team_b, 1u);
+            ASSERT_TRUE(l_2v2.score_groups[0].is_allied);
+            ASSERT_TRUE(l_2v2.score_groups[0].active);
+            ASSERT_EQ(l_2v2.score_groups[1].team_a, 2u);
+            ASSERT_EQ(l_2v2.score_groups[1].team_b, 3u);
+            ASSERT_TRUE(l_2v2.score_groups[1].is_allied);
+            ASSERT_TRUE(l_2v2.score_groups[1].active);
+            ASSERT_GT(l_2v2.score_pills[0].w, l_ffa.score_pills[0].w);
+            ASSERT_GT(l_2v2.score_pills[1].w, l_ffa.score_pills[1].w);
+            ASSERT_EQ(l_2v2.team_pills[0], l_2v2.score_pills[0]);
+            ASSERT_EQ(l_2v2.team_pills[1], l_2v2.score_pills[0]);
+            ASSERT_EQ(l_2v2.team_pills[2], l_2v2.score_pills[1]);
+            ASSERT_EQ(l_2v2.team_pills[3], l_2v2.score_pills[1]);
+            ASSERT_FALSE(rects_overlap(l_2v2.score_pills[0], l_2v2.score_pills[1]));
+            ASSERT_FALSE(rects_overlap(l_2v2.score_pills[1], l_2v2.timer_rect));
+            ASSERT_FALSE(rects_overlap(l_2v2.timer_rect, l_2v2.btn_options));
+            // Right-anchored timer & Gear button stay rock-steady when pills contract/expand!
+            ASSERT_EQ(l_2v2.top_bar.right(), l_ffa.top_bar.right());
+            ASSERT_EQ(l_2v2.timer_rect, l_ffa.timer_rect);
+            ASSERT_EQ(l_2v2.btn_options, l_ffa.btn_options);
+            ASSERT_LT(l_2v2.top_bar.w, l_ffa.top_bar.w);
+            ASSERT_GT(l_2v2.top_bar.x, w / 2);
+
+            // 5b-3. 2v1v1 (Green+Red allied, Blue & Black solo) -> 3 pills (1 allied + 2 solo)
+            const std::array<uint8_t, 4> two_v_1v1 = {1u, 0u, 4u, 4u};
+            const hud_3d::Layout l_2v1v1 = hud_3d::Layout::compute(
+                full, 60, 60, true, false, false, false, false, &two_v_1v1, 0x0Fu, 0u);
+            ASSERT_EQ(l_2v1v1.score_group_count, 3u);
+            ASSERT_TRUE(l_2v1v1.score_groups[0].is_allied);
+            ASSERT_EQ(l_2v1v1.score_groups[0].team_a, 0u);
+            ASSERT_EQ(l_2v1v1.score_groups[0].team_b, 1u);
+            ASSERT_FALSE(l_2v1v1.score_groups[1].is_allied);
+            ASSERT_EQ(l_2v1v1.score_groups[1].team_a, 2u);
+            ASSERT_FALSE(l_2v1v1.score_groups[2].is_allied);
+            ASSERT_EQ(l_2v1v1.score_groups[2].team_a, 3u);
+            ASSERT_FALSE(rects_overlap(l_2v1v1.score_pills[0], l_2v1v1.score_pills[1]));
+            ASSERT_FALSE(rects_overlap(l_2v1v1.score_pills[1], l_2v1v1.score_pills[2]));
+            ASSERT_FALSE(rects_overlap(l_2v1v1.score_pills[2], l_2v1v1.timer_rect));
+            ASSERT_EQ(l_2v1v1.team_pills[0], l_2v1v1.score_pills[0]);
+            ASSERT_EQ(l_2v1v1.team_pills[1], l_2v1v1.score_pills[0]);
+            ASSERT_EQ(l_2v1v1.team_pills[2], l_2v1v1.score_pills[1]);
+            ASSERT_EQ(l_2v1v1.team_pills[3], l_2v1v1.score_pills[2]);
+
+            // 5b-4. Cross-seat pairing (Green+Black vs Red+Blue) -> 2 allied pills, non-overlapping
+            const std::array<uint8_t, 4> cross_2v2 = {3u, 2u, 1u, 0u};
+            const hud_3d::Layout l_cross = hud_3d::Layout::compute(
+                full, 60, 60, true, false, false, false, false, &cross_2v2, 0x0Fu, 0u);
+            ASSERT_EQ(l_cross.score_group_count, 2u);
+            ASSERT_EQ(l_cross.score_groups[0].team_a, 0u);
+            ASSERT_EQ(l_cross.score_groups[0].team_b, 3u);
+            ASSERT_EQ(l_cross.score_groups[1].team_a, 1u);
+            ASSERT_EQ(l_cross.score_groups[1].team_b, 2u);
+            ASSERT_EQ(l_cross.team_pills[0], l_cross.score_pills[0]);
+            ASSERT_EQ(l_cross.team_pills[3], l_cross.score_pills[0]);
+            ASSERT_EQ(l_cross.team_pills[1], l_cross.score_pills[1]);
+            ASSERT_EQ(l_cross.team_pills[2], l_cross.score_pills[1]);
+            ASSERT_FALSE(rects_overlap(l_cross.score_pills[1], l_cross.timer_rect));
+
+            // 5b-5. One-sided non-mutual alliance is NOT grouped
+            const std::array<uint8_t, 4> one_sided = {1u, 4u, 4u, 4u};
+            const hud_3d::Layout l_one = hud_3d::Layout::compute(
+                full, 60, 60, true, false, false, false, false, &one_sided, 0x0Fu, 0u);
+            ASSERT_EQ(l_one.score_group_count, 4u);
+            ASSERT_FALSE(l_one.score_groups[0].is_allied);
+        }
+
+        // 5b-6. Live HUD rendering: 2v2 combined score never double-added, dynamic alliance break, dropped teammate, custom HSV
+        const ScreenLayout full = ScreenLayout::full_bleed_size(960, 540);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        ants::sim::WorldState w{};
+        w.width = 32u;
+        w.height = 32u;
+        w.cells.assign(32u * 32u, ants::sim::TileCell{});
+        w.match_time_remaining_ms = 600000u;
+        w.player_alliances = {1u, 0u, 3u, 2u};
+        w.player_scores = {450, 450, 310, 310};
+        w.dropped_mask = 0u;
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0);
+
+        // Render 2v2: combined scores appear ONCE each (NEVER double-added to 900/620 or repeated twice!)
+        RecordingRenderer rec;
+        hud.render(rec, archive, w, cam);
+        ASSERT_EQ(hud.hud_3d().layout().score_group_count, 2u);
+        ASSERT_EQ(count_text(rec, "450"), 1u);
+        ASSERT_EQ(count_text(rec, "310"), 1u);
+        ASSERT_FALSE(rec.has_text("900"));
+        ASSERT_FALSE(rec.has_text("620"));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(0u)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(1u)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(2u)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(3u)));
+
+        // Dropped teammate (Red drops while allied with Green): Green becomes solo, Red shows "-", Blue+Black stay allied!
+        w.dropped_mask = static_cast<uint8_t>(1u << 1u);
+        w.player_scores = {275, 175, 310, 310};
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        ASSERT_EQ(hud.hud_3d().layout().score_group_count, 3u);
+        ASSERT_FALSE(hud.hud_3d().layout().score_groups[0].is_allied);
+        ASSERT_TRUE(hud.hud_3d().layout().score_groups[0].active);
+        ASSERT_EQ(hud.hud_3d().layout().score_groups[0].team_a, 0u);
+        ASSERT_FALSE(hud.hud_3d().layout().score_groups[1].is_allied);
+        ASSERT_FALSE(hud.hud_3d().layout().score_groups[1].active);
+        ASSERT_EQ(hud.hud_3d().layout().score_groups[1].team_a, 1u);
+        ASSERT_TRUE(hud.hud_3d().layout().score_groups[2].is_allied);
+        ASSERT_EQ(hud.hud_3d().layout().score_groups[2].team_a, 2u);
+        ASSERT_EQ(hud.hud_3d().layout().score_groups[2].team_b, 3u);
+        ASSERT_EQ(count_text(rec, "275"), 1u);
+        ASSERT_EQ(count_text(rec, "-"), 1u);
+        ASSERT_EQ(count_text(rec, "310"), 1u);
+
+        // Dynamic alliance break: restore Red and break all alliances -> cleanly expands back to 4 solo pills!
+        w.dropped_mask = 0u;
+        w.player_alliances = {4u, 4u, 4u, 4u};
+        w.player_scores = {275, 175, 190, 120};
+        rec.clear();
+        hud.render(rec, archive, w, cam);
+        ASSERT_EQ(hud.hud_3d().layout().score_group_count, 4u);
+        ASSERT_EQ(count_text(rec, "275"), 1u);
+        ASSERT_EQ(count_text(rec, "175"), 1u);
+        ASSERT_EQ(count_text(rec, "190"), 1u);
+        ASSERT_EQ(count_text(rec, "120"), 1u);
+
+        // Direct Hud3D::render() detects mid-frame alliance change without prior sync_world() -> never stale!
+        hud_3d::Hud3D direct;
+        direct.sync_layout_only(full, 32, 32, 0u, true, false, false, -1, 0x0Fu);
+        ASSERT_EQ(direct.layout().score_group_count, 4u);
+        w.player_alliances = {1u, 0u, 3u, 2u};
+        w.player_scores = {12450, 12450, 9870, 9870};
+        CustomTeamColors custom{};
+        ASSERT_TRUE(team_colors::parse_spec("9b59b6,f5d90b,06b6d4,ec4899", custom));
+        direct.set_custom_team_colors(custom);
+        hud_3d::RenderParams rp{};
+        rp.local_team = 0u;
+        rp.roster_mask = 0x0Fu;
+        rp.now_ms = 2000u;
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_EQ(direct.layout().score_group_count, 2u);
+        ASSERT_EQ(count_text(rec, "12450"), 1u);
+        ASSERT_EQ(count_text(rec, "9870"), 1u);
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(0u, custom)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(1u, custom)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(2u, custom)));
+        ASSERT_TRUE(saw_rgb(rec, team_colors::accent(3u, custom)));
+    } TEST_END();
+
     // 6. Redesigned modern 3D tactical minimap palette, Black-team legibility, and strict 1998 fog/bomb fairness
     TEST_CASE("Modern 3D tactical minimap renders sRGB terrain/markers cleanly with strict fog & bomb fairness") {
         using namespace ants::app;
@@ -1007,6 +1208,82 @@ int main(int argc, char* argv[]) {
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
         g_fake_clock_ms = 1000u;
+
+        // Capture 5: Grouped Dual-Color Allied Score Pills (2v2, 2v1v1, 4p FFA, and 2v2 Custom HSV colors)
+        {
+            auto snap_scores = snap_isl;
+            snap_scores.match_time_remaining_ms = 642000u;  // 10:42
+
+            // 5a. 2v2: Green+Red (425) vs Blue+Black (310)
+            snap_scores.player_alliances = {1u, 0u, 3u, 2u};
+            snap_scores.player_scores = {425, 425, 310, 310};
+            snap_scores.dropped_mask = 0u;
+            hud.set_custom_team_colors(ants::app::CustomTeamColors{});
+            hud.set_on_team(true);
+            hud.update(snap_scores, 1);
+            ASSERT_EQ(hud.hud_3d().layout().score_group_count, 2u);
+            renderer.pin_animation_clock(1300u);
+            renderer.begin_frame();
+            renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, snap_scores, renderer.camera());
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/hud_3d_allied_2v2.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // 5b. 2v1v1: Green+Red (425) vs Blue (185) vs Black (120)
+            snap_scores.player_alliances = {1u, 0u, 4u, 4u};
+            snap_scores.player_scores = {425, 425, 185, 120};
+            hud.set_on_team(true);
+            hud.update(snap_scores, 1);
+            ASSERT_EQ(hud.hud_3d().layout().score_group_count, 3u);
+            renderer.pin_animation_clock(1400u);
+            renderer.begin_frame();
+            renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, snap_scores, renderer.camera());
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/hud_3d_allied_2v1v1.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // 5c. 4p FFA: Green (240) vs Red (185) vs Blue (160) vs Black (120)
+            snap_scores.player_alliances = {4u, 4u, 4u, 4u};
+            snap_scores.player_scores = {240, 185, 160, 120};
+            hud.set_on_team(false);
+            hud.update(snap_scores, 1);
+            ASSERT_EQ(hud.hud_3d().layout().score_group_count, 4u);
+            renderer.pin_animation_clock(1500u);
+            renderer.begin_frame();
+            renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, snap_scores, renderer.camera());
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/hud_3d_allied_4p_ffa.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            // 5d. 2v2 Custom HSV colors (Purple+Gold 12450 vs Cyan+Pink 9870)
+            ants::app::CustomTeamColors custom_2v2{};
+            ASSERT_TRUE(ants::app::team_colors::parse_spec("9b59b6,f5d90b,06b6d4,ec4899", custom_2v2));
+            hud.set_custom_team_colors(custom_2v2);
+            snap_scores.player_alliances = {1u, 0u, 3u, 2u};
+            snap_scores.player_scores = {12450, 12450, 9870, 9870};
+            hud.set_on_team(true);
+            hud.update(snap_scores, 1);
+            ASSERT_EQ(hud.hud_3d().layout().score_group_count, 2u);
+            renderer.pin_animation_clock(1600u);
+            renderer.begin_frame();
+            renderer.render_world(snap_scores, sim_isl.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            hud.render(renderer, archive, snap_scores, renderer.camera());
+            if (!dump_dir.empty()) {
+                renderer.request_screenshot(dump_dir + "/hud_3d_allied_2v2_custom.png");
+            }
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+            hud.set_custom_team_colors(ants::app::CustomTeamColors{});
+        }
 
         renderer.shutdown();
         SDL_DestroyWindow(win);

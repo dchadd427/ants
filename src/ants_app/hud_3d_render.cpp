@@ -28,7 +28,6 @@ constexpr ColorRGBA kTextPrimary{240, 245, 250, 255};
 constexpr ColorRGBA kTextMuted{122, 136, 152, 190};
 
 constexpr ColorRGBA kEmeraldFill{28, 178, 98, 255};
-constexpr ColorRGBA kAllyBadgeBorder{88, 228, 158, 190};
 constexpr ColorRGBA kAllyBadgeText{134, 246, 188, 255};
 
 constexpr ColorRGBA kBtnIdle{22, 30, 38, 210};
@@ -462,6 +461,19 @@ void Hud3D::render(IRenderer& renderer,
     }
     sync_chat_activity(params.now_ms, chat_count, newest_chat_ms, !params.chat_input.empty());
 
+    // Keep top-bar alliance grouping strictly in sync with live world state (never render stale grouping).
+    const uint8_t masked_roster = static_cast<uint8_t>(params.roster_mask & 0x0Fu);
+    if (score_alliances_ != world.player_alliances ||
+        score_roster_mask_ != masked_roster ||
+        score_dropped_mask_ != world.dropped_mask) {
+        score_alliances_ = world.player_alliances;
+        score_roster_mask_ = masked_roster;
+        score_dropped_mask_ = world.dropped_mask;
+        if (layout_.canvas.w > 0) {
+            layout_.compute_top_bar(&score_alliances_, score_roster_mask_, score_dropped_mask_);
+        }
+    }
+
     const bool animating_in = entrance_progress_ < 0.999f;
     const float off = animating_in ? (1.0f - std::clamp(entrance_progress_, 0.0f, 1.0f)) : 0.0f;
     const int32_t hud_alpha = animating_in
@@ -471,53 +483,117 @@ void Hud3D::render(IRenderer& renderer,
         renderer.set_alpha_scale(hud_alpha);
     }
 
-    // 1. Unified Top-Right League-of-Legends-Style Compact Widget (4 Team Scores | Timer | Procedural Gear Button)
+    // 1. Unified Top-Right League-of-Legends-Style Compact Widget (Grouped/Solo Team Scores | Timer | Procedural Gear Button)
     {
         if (animating_in) renderer.set_origin(0, -static_cast<int32_t>(std::lround(24.0f * off)));
         const LayoutRect& tb = layout_.top_bar;
         draw_glass_panel(renderer, tb, ColorRGBA{12, 17, 22, 214}, ColorRGBA{160, 178, 198, 72});
 
-        for (uint8_t t = 0; t < 4; ++t) {
-            const LayoutRect& pr = layout_.team_pills[t];
-            const bool exists = ((params.roster_mask >> t) & 1u) != 0;
-            const bool dropped = ((world.dropped_mask >> t) & 1u) != 0;
-            const bool active_team = exists && !dropped;
-            const bool spectating_dock = replay_dock_state_.visible;
-            const int followed_seat = static_cast<int>(replay_dock_state_.follow_target);
-            const bool is_local = spectating_dock
-                ? (followed_seat >= 0 && followed_seat == static_cast<int>(t))
-                : (t == params.local_team);
-            const bool is_ally = (!spectating_dock && !is_local && local_ally_ < 4 && local_ally_ == t && active_team);
+        const bool spectating_dock = replay_dock_state_.visible;
+        const int followed_seat = static_cast<int>(replay_dock_state_.follow_target);
+        auto seat_is_local = [&](uint8_t seat) noexcept -> bool {
+            return spectating_dock
+                ? (followed_seat >= 0 && followed_seat == static_cast<int>(seat))
+                : (seat == params.local_team);
+        };
 
-            if (is_local) {
-                const ColorRGBA ta = team_colors::accent(t, custom_team_colors_);
-                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{ta.r, ta.g, ta.b, 38});
-                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, with_alpha(kAmber, 215));
-                renderer.fill_rect(pr.x + 1, pr.y + 1, pr.w - 2, 1, ta);
-            } else if (is_ally) {
-                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{24, 52, 42, 160});
-                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, kAllyBadgeBorder);
+        for (uint8_t i = 0; i < layout_.score_group_count; ++i) {
+            const Layout::ScoreGroup& g = layout_.score_groups[i];
+            const LayoutRect& pr = layout_.score_pills[i];
+
+            if (g.is_allied) {
+                const bool is_local = seat_is_local(g.team_a) || seat_is_local(g.team_b);
+                const ColorRGBA col_a = team_colors::accent(g.team_a, custom_team_colors_);
+                const ColorRGBA col_b = team_colors::accent(g.team_b, custom_team_colors_);
+                const int32_t ix = pr.x + 1;
+                const int32_t iy = pr.y + 1;
+                const int32_t iw = std::max(0, pr.w - 2);
+                const int32_t ih = std::max(0, pr.h - 2);
+                const int32_t half_w = iw / 2;
+                const int32_t right_w = iw - half_w;
+
+                // Dark glass base + seamless split dual-color glass fill (left = team_a, right = team_b).
+                // Classic Black (unoverridden seat 3) uses a deeper obsidian-slate wash so it reads as Black rather than pale gray.
+                auto split_wash_color = [&](uint8_t seat, ColorRGBA accent_col) noexcept -> ColorRGBA {
+                    if (seat == 3u && !custom_team_colors_[3].has_value()) {
+                        return ColorRGBA{84, 92, 108, 66};
+                    }
+                    return with_alpha(accent_col, 60u);
+                };
+                renderer.fill_rect(ix, iy, iw, ih, ColorRGBA{10, 14, 19, 222});
+                renderer.fill_rect(ix, iy, half_w, ih, split_wash_color(g.team_a, col_a));
+                renderer.fill_rect(ix + half_w, iy, right_w, ih, split_wash_color(g.team_b, col_b));
+
+                // Crisp 2 px split dual-color top accent stripe + subtle 1 px bottom split accent.
+                if (ih >= 4) {
+                    renderer.fill_rect(ix, iy, half_w, 2, with_alpha(col_a, 240u));
+                    renderer.fill_rect(ix + half_w, iy, right_w, 2, with_alpha(col_b, 240u));
+                    renderer.fill_rect(ix, pr.bottom() - 2, half_w, 1, with_alpha(col_a, 145u));
+                    renderer.fill_rect(ix + half_w, pr.bottom() - 2, right_w, 1, with_alpha(col_b, 145u));
+                }
+
+                // Warm gold highlight for local/followed alliance, clean crisp border for enemy alliances.
+                const ColorRGBA border_col = is_local
+                    ? with_alpha(kAmber, 225u)
+                    : ColorRGBA{175, 196, 218, 120};
+                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, border_col);
+
+                // Paired linked team dots with a crisp 2 px bright link bridge.
+                const int32_t dot_cy = pr.y + pr.h / 2;
+                const int32_t dot_a_x = pr.x + 7;
+                const int32_t dot_b_x = pr.x + 17;
+                draw_team_dot(renderer, dot_a_x, dot_cy, g.team_a, false, custom_team_colors_);
+                draw_team_dot(renderer, dot_b_x, dot_cy, g.team_b, false, custom_team_colors_);
+                const int32_t bridge_x = dot_a_x + 3;
+                const int32_t bridge_w = std::max(2, (dot_b_x - 3) - bridge_x);
+                renderer.fill_rect(bridge_x, dot_cy - 2, bridge_w, 4, ColorRGBA{4, 7, 10, 230});
+                renderer.fill_rect(bridge_x, dot_cy - 1, bridge_w, 2,
+                                   is_local ? ColorRGBA{255, 226, 136, 245} : ColorRGBA{222, 234, 248, 235});
+
+                // world.player_scores[team_a] ALREADY holds the combined allied score (get_display_score; never double-add).
+                const int32_t score = (g.team_a < world.player_scores.size())
+                    ? std::clamp(world.player_scores[g.team_a], 0, 999999) : 0;
+                const std::string score_str = std::to_string(score);
+                const int32_t right_limit = pr.right() - 3;
+                const int32_t text_min_x = dot_b_x + 7;
+                const int32_t avail_w = std::max(10, right_limit - text_min_x);
+                const int32_t sw = std::min(avail_w, renderer.get_text_width(score_str, FontSize::Px12));
+                const int32_t sy = pr.y + (pr.h - font_cell_height(FontSize::Px12)) / 2;
+                renderer.draw_text_squeezed(score_str, right_limit - sw, sy, ColorRGBA{255, 255, 255, 255}, FontSize::Px12, avail_w);
             } else {
-                renderer.fill_rect(pr.x, pr.y, pr.w, pr.h,
-                                   ColorRGBA{9, 13, 18, active_team ? uint8_t{152} : uint8_t{92}});
-                renderer.draw_rect(pr.x, pr.y, pr.w, pr.h,
-                                   ColorRGBA{140, 158, 178, active_team ? uint8_t{40} : uint8_t{20}});
+                const uint8_t t = g.team_a;
+                const bool active_team = g.active;
+                const bool is_local = seat_is_local(t);
+
+                if (is_local) {
+                    const ColorRGBA ta = team_colors::accent(t, custom_team_colors_);
+                    renderer.fill_rect(pr.x, pr.y, pr.w, pr.h, ColorRGBA{ta.r, ta.g, ta.b, 38});
+                    renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, with_alpha(kAmber, 215));
+                    renderer.fill_rect(pr.x + 1, pr.y + 1, pr.w - 2, 1, ta);
+                } else {
+                    renderer.fill_rect(pr.x, pr.y, pr.w, pr.h,
+                                       ColorRGBA{9, 13, 18, active_team ? uint8_t{152} : uint8_t{92}});
+                    renderer.draw_rect(pr.x, pr.y, pr.w, pr.h,
+                                       ColorRGBA{140, 158, 178, active_team ? uint8_t{40} : uint8_t{20}});
+                }
+
+                draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team, custom_team_colors_);
+
+                const int32_t score = (t < world.player_scores.size()) ? std::clamp(world.player_scores[t], 0, 999999) : 0;
+                const std::string score_str = active_team ? std::to_string(score) : "-";
+                const int32_t right_limit = pr.right() - 3;
+                const int32_t avail_w = std::max(10, right_limit - (pr.x + 13));
+                const int32_t sw = std::min(avail_w, renderer.get_text_width(score_str, FontSize::Px12));
+                const int32_t sy = pr.y + (pr.h - font_cell_height(FontSize::Px12)) / 2;
+                const ColorRGBA scol = is_local ? ColorRGBA{255, 255, 255, 255}
+                                                : (active_team ? kTextPrimary : kTextMuted);
+                renderer.draw_text_squeezed(score_str, right_limit - sw, sy, scol, FontSize::Px12, avail_w);
             }
-
-            draw_team_dot(renderer, pr.x + 7, pr.y + pr.h / 2, t, !active_team, custom_team_colors_);
-
-            const int32_t score = (t < world.player_scores.size()) ? std::clamp(world.player_scores[t], 0, 999999) : 0;
-            const std::string score_str = active_team ? std::to_string(score) : "-";
-            const int32_t right_limit = pr.right() - 3;
-            const int32_t avail_w = std::max(10, right_limit - (pr.x + 13));
-            const int32_t sw = std::min(avail_w, renderer.get_text_width(score_str, FontSize::Px12));
-            const int32_t sy = pr.y + (pr.h - font_cell_height(FontSize::Px12)) / 2;
-            const ColorRGBA scol = is_local ? ColorRGBA{255, 255, 255, 255}
-                                            : (active_team ? kTextPrimary : kTextMuted);
-            renderer.draw_text_squeezed(score_str, right_limit - sw, sy, scol, FontSize::Px12, avail_w);
         }
 
-        const int32_t div1_x = layout_.team_pills[3].right() + 4;
+        const int32_t div1_x = (layout_.score_group_count > 0u)
+            ? (layout_.score_pills[layout_.score_group_count - 1u].right() + 4)
+            : (layout_.timer_rect.x - 5);
         renderer.fill_rect(div1_x, tb.y + 5, 1, tb.h - 10, kDivider);
 
         const uint32_t total_sec = world.match_time_remaining_ms / 1000u;

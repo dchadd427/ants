@@ -58,26 +58,47 @@ LayoutRect Layout::fit_radar_rect(const LayoutRect& well, int32_t map_w, int32_t
     return LayoutRect{well.x + (well.w - rw) / 2, well.y, rw, well.h};
 }
 
-Layout Layout::compute(const ScreenLayout& screen,
-                       int32_t map_w,
-                       int32_t map_h,
-                       bool chat_writable,
-                       bool chat_input_open,
-                       bool selection_visible,
-                       bool hatch_visible,
-                       bool replay_dock_visible) noexcept {
-    Layout out;
-    const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
-    const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
-    out.canvas = LayoutRect{0, 0, W, H};
-
-    constexpr int32_t kMargin = 12;
+void Layout::compute_top_bar(const std::array<uint8_t, 4>* alliances,
+                             uint8_t roster_mask,
+                             uint8_t dropped_mask) noexcept {
+    const int32_t W = std::max(canvas.w, ScreenLayout::kClassicWidth);
     constexpr int32_t kTopRightMargin = 6;  // clears the 5px top/right edge-scroll inner strips while staying ultra-compact
-    constexpr int32_t kBottomMargin = 16;   // clears both 12px edge-scroll band and 13px bottom-right FPS/version strip
     const bool compact = (W < 760);
 
+    // Group seats 0..3: mutually allied active pairs combine into ONE dual-color pill;
+    // solo active seats and inactive/dropped seats each get a single-seat pill.
+    auto seat_active = [roster_mask, dropped_mask](uint8_t seat) noexcept -> bool {
+        const bool exists = ((roster_mask >> seat) & 1u) != 0;
+        const bool dropped = ((dropped_mask >> seat) & 1u) != 0;
+        return exists && !dropped;
+    };
+
+    std::array<bool, 4> consumed{false, false, false, false};
+    score_group_count = 0u;
+    score_groups.fill(ScoreGroup{0u, 255u, false, false});
+    for (uint8_t t = 0; t < 4u; ++t) {
+        if (consumed[t]) continue;
+        const bool active_t = seat_active(t);
+        uint8_t ally = 255u;
+        if (active_t && alliances != nullptr) {
+            const uint8_t cand = (*alliances)[t];
+            if (cand < 4u && cand != t && !consumed[cand] &&
+                seat_active(cand) && (*alliances)[cand] == t) {
+                ally = cand;
+            }
+        }
+        if (ally < 4u) {
+            score_groups[score_group_count++] = ScoreGroup{t, ally, true, true};
+            consumed[t] = true;
+            consumed[ally] = true;
+        } else {
+            score_groups[score_group_count++] = ScoreGroup{t, 255u, false, active_t};
+            consumed[t] = true;
+        }
+    }
+
     // 1. Unified Top-Right League-of-Legends-style compact widget:
-    //    [4 Team Color-Dot Score Pills] | [Live Timer] | [Procedural Gear Button]
+    //    [Grouped/Solo Team Score Pills] | [Live Timer] | [Procedural Gear Button]
     //    Top-left and top-center stay 100% open & unobstructed (NO map name, Allies, Help, or Quit buttons).
     constexpr int32_t kTopH = 24;
     constexpr int32_t kPillH = 18;
@@ -85,21 +106,59 @@ Layout Layout::compute(const ScreenLayout& screen,
     constexpr int32_t kDivSpan = 9;   // 4px + 1px divider + 4px
     constexpr int32_t kGearW = 22;
     constexpr int32_t kGearH = 20;
-    const int32_t pill_w = compact ? 40 : 46;
+    const int32_t solo_pill_w = compact ? 40 : 46;
+    const int32_t allied_pill_w = compact ? 56 : 64;
     const int32_t timer_w = compact ? 36 : 38;
-    const int32_t bar_w = 5 + pill_w * 4 + kPillGap * 3 + kDivSpan + timer_w + kDivSpan + kGearW + 2;
-    out.top_bar = LayoutRect{W - kTopRightMargin - bar_w, kTopRightMargin, bar_w, kTopH};
 
-    int32_t cx = out.top_bar.x + 5;
-    const int32_t pill_y = out.top_bar.y + (kTopH - kPillH) / 2;
-    for (uint8_t t = 0; t < 4; ++t) {
-        out.team_pills[t] = LayoutRect{cx, pill_y, pill_w, kPillH};
-        cx += pill_w + (t < 3 ? kPillGap : 0);
+    int32_t pills_total_w = 0;
+    for (uint8_t i = 0; i < score_group_count; ++i) {
+        pills_total_w += score_groups[i].is_allied ? allied_pill_w : solo_pill_w;
+        if (i + 1u < score_group_count) pills_total_w += kPillGap;
+    }
+    const int32_t bar_w = 5 + pills_total_w + kDivSpan + timer_w + kDivSpan + kGearW + 2;
+    top_bar = LayoutRect{W - kTopRightMargin - bar_w, kTopRightMargin, bar_w, kTopH};
+
+    score_pills.fill(LayoutRect{});
+    team_pills.fill(LayoutRect{});
+    int32_t cx = top_bar.x + 5;
+    const int32_t pill_y = top_bar.y + (kTopH - kPillH) / 2;
+    for (uint8_t i = 0; i < score_group_count; ++i) {
+        const ScoreGroup& g = score_groups[i];
+        const int32_t pw = g.is_allied ? allied_pill_w : solo_pill_w;
+        const LayoutRect pr{cx, pill_y, pw, kPillH};
+        score_pills[i] = pr;
+        if (g.team_a < 4u) team_pills[g.team_a] = pr;
+        if (g.is_allied && g.team_b < 4u) team_pills[g.team_b] = pr;
+        cx += pw + (i + 1u < score_group_count ? kPillGap : 0);
     }
     cx += kDivSpan;
-    out.timer_rect = LayoutRect{cx, out.top_bar.y + 2, timer_w, kTopH - 4};
+    timer_rect = LayoutRect{cx, top_bar.y + 2, timer_w, kTopH - 4};
     cx += timer_w + kDivSpan;
-    out.btn_options = LayoutRect{cx, out.top_bar.y + (kTopH - kGearH) / 2, kGearW, kGearH};
+    btn_options = LayoutRect{cx, top_bar.y + (kTopH - kGearH) / 2, kGearW, kGearH};
+}
+
+Layout Layout::compute(const ScreenLayout& screen,
+                       int32_t map_w,
+                       int32_t map_h,
+                       bool chat_writable,
+                       bool chat_input_open,
+                       bool selection_visible,
+                       bool hatch_visible,
+                       bool replay_dock_visible,
+                       const std::array<uint8_t, 4>* alliances,
+                       uint8_t roster_mask,
+                       uint8_t dropped_mask) noexcept {
+    Layout out;
+    const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
+    const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
+    out.canvas = LayoutRect{0, 0, W, H};
+
+    constexpr int32_t kMargin = 12;
+    constexpr int32_t kBottomMargin = 16;   // clears both 12px edge-scroll band and 13px bottom-right FPS/version strip
+    const bool compact = (W < 760);
+
+    // 1. Unified Top-Right League-of-Legends-style compact widget:
+    out.compute_top_bar(alliances, roster_mask, dropped_mask);
 
     // 1b. Ultra-compact Top-Right Carrying Food Badge (6 px below top_bar, flush right; purely informational).
     constexpr int32_t kCarryH = 34;
@@ -239,7 +298,9 @@ void Hud3D::reset_match_state() noexcept {
     chat_wake_pending_ = false;
     hovered_ = Control::None;
     pressed_ = Control::None;
-    local_ally_ = 255;
+    score_alliances_.fill(255u);
+    score_roster_mask_ = 0x0Fu;
+    score_dropped_mask_ = 0u;
     hatch_flash_until_ms_ = 0;
     chat_last_activity_ms_ = 0;
     chat_last_newest_ms_ = 0;
@@ -357,9 +418,11 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
                              bool chat_writable,
                              bool has_chat_entries,
                              bool has_selected_ants,
-                             int32_t selected_base_team_id) noexcept {
+                             int32_t selected_base_team_id,
+                             uint8_t roster_mask) noexcept {
     (void)has_selected_ants;
     local_team_ = local_team;
+    score_roster_mask_ = static_cast<uint8_t>(roster_mask & 0x0Fu);
     const bool own_hill = !replay_dock_state_.visible &&
                           (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
     selection_visible_ = own_hill;
@@ -367,7 +430,8 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
-                              selection_visible_, hatch_visible_, replay_dock_state_.visible);
+                              selection_visible_, hatch_visible_, replay_dock_state_.visible,
+                              &score_alliances_, score_roster_mask_, score_dropped_mask_);
     if (replay_dock_state_.visible) {
         replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
     }
@@ -382,12 +446,14 @@ void Hud3D::sync_world(const ScreenLayout& screen,
                        bool chat_writable,
                        bool has_chat_entries,
                        int32_t map_w,
-                       int32_t map_h) noexcept {
+                       int32_t map_h,
+                       uint8_t roster_mask) noexcept {
     (void)selected_ant_id;
     (void)selected_ant_ids;
     local_team_ = local_team;
-    local_ally_ = (local_team < world.player_alliances.size()) ? world.player_alliances[local_team] : uint8_t{255};
-    if (local_ally_ >= 4 || local_ally_ == local_team) local_ally_ = 255;
+    score_alliances_ = world.player_alliances;
+    score_roster_mask_ = static_cast<uint8_t>(roster_mask & 0x0Fu);
+    score_dropped_mask_ = world.dropped_mask;
 
     const bool own_hill = !replay_dock_state_.visible &&
                           (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
@@ -399,7 +465,8 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     const int32_t mw = map_w > 0 ? map_w : static_cast<int32_t>(world.width);
     const int32_t mh = map_h > 0 ? map_h : static_cast<int32_t>(world.height);
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
-                              selection_visible_, hatch_visible_, replay_dock_state_.visible);
+                              selection_visible_, hatch_visible_, replay_dock_state_.visible,
+                              &score_alliances_, score_roster_mask_, score_dropped_mask_);
     if (replay_dock_state_.visible) {
         replay_dock_.set_bounds(layout_.replay_dock, replay_dock_state_.roster_mask, replay_dock_state_.is_live);
     }
@@ -416,7 +483,8 @@ void Hud3D::set_replay_dock_state(const ReplayDockState& state) noexcept {
     if (visibility_changed && layout_.canvas.w > 0 && layout_.canvas.h > 0) {
         const ScreenLayout screen = ScreenLayout::full_bleed_size(layout_.canvas.w, layout_.canvas.h);
         layout_ = Layout::compute(screen, 0, 0, chat_visible_ && !state.visible, chat_input_open_,
-                                  selection_visible_, hatch_visible_, state.visible);
+                                  selection_visible_, hatch_visible_, state.visible,
+                                  &score_alliances_, score_roster_mask_, score_dropped_mask_);
         if (state.visible) {
             replay_dock_.set_bounds(layout_.replay_dock, state.roster_mask, state.is_live);
         }

@@ -329,7 +329,10 @@ public:
     void set_player_name(std::string name) { player_name_ = std::move(name); }
     /// The names of the four teams (the labels of the other players' scores); an empty name shows the color word. The roster says which teams exist.
     void set_team_names(const std::array<std::string, 4>& names) { team_names_ = names; }
-    void set_roster_mask(uint8_t mask) noexcept { roster_mask_ = static_cast<uint8_t>(mask & 0x0Fu); }
+    void set_roster_mask(uint8_t mask) noexcept {
+        roster_mask_ = static_cast<uint8_t>(mask & 0x0Fu);
+        if (modern_3d_hud_) sync_hud_3d_layout();
+    }
     /// The rules of the match (the application sets it from the simulation before the screen is built): the start news says "Most kills wins." in 187 instead of "Go get that food!"
     void set_game_mode(sim::GameMode mode) noexcept { game_mode_ = mode; }
     sim::GameMode game_mode() const noexcept { return game_mode_; }

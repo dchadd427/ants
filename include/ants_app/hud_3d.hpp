@@ -46,8 +46,24 @@ struct ChatItem {
 struct Layout {
     LayoutRect canvas{};
 
-    // Unified League-of-Legends-style top-right widget: 4 team scores + live timer + procedural Gear icon button.
+    /// One top-bar score pill: either a single solo seat or two mutually allied active seats combined into one score.
+    struct ScoreGroup {
+        uint8_t team_a{0};
+        uint8_t team_b{255};
+        bool is_allied{false};
+        bool active{false};
+    };
+
+    // Unified League-of-Legends-style top-right widget: grouped/solo team scores + live timer + procedural Gear icon button.
     LayoutRect top_bar{};
+    uint8_t score_group_count{4};
+    std::array<ScoreGroup, 4> score_groups{{
+        ScoreGroup{0, 255, false, true},
+        ScoreGroup{1, 255, false, true},
+        ScoreGroup{2, 255, false, true},
+        ScoreGroup{3, 255, false, true},
+    }};
+    std::array<LayoutRect, 4> score_pills{};
     std::array<LayoutRect, 4> team_pills{};
     LayoutRect timer_rect{};
     LayoutRect btn_options{};
@@ -76,6 +92,11 @@ struct Layout {
 
     static LayoutRect fit_radar_rect(const LayoutRect& well, int32_t map_w, int32_t map_h) noexcept;
 
+    /// Recomputes top_bar, score_groups, score_pills, team_pills, timer_rect, and btn_options from current alliances/roster.
+    void compute_top_bar(const std::array<uint8_t, 4>* alliances = nullptr,
+                         uint8_t roster_mask = 0x0Fu,
+                         uint8_t dropped_mask = 0u) noexcept;
+
     static Layout compute(const ScreenLayout& screen,
                           int32_t map_w,
                           int32_t map_h,
@@ -83,7 +104,10 @@ struct Layout {
                           bool chat_input_open,
                           bool selection_visible,
                           bool hatch_visible,
-                          bool replay_dock_visible = false) noexcept;
+                          bool replay_dock_visible = false,
+                          const std::array<uint8_t, 4>* alliances = nullptr,
+                          uint8_t roster_mask = 0x0Fu,
+                          uint8_t dropped_mask = 0u) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,
@@ -180,7 +204,8 @@ public:
                           bool chat_writable,
                           bool has_chat_entries,
                           bool has_selected_ants,
-                          int32_t selected_base_team_id) noexcept;
+                          int32_t selected_base_team_id,
+                          uint8_t roster_mask = 0x0Fu) noexcept;
 
     /// Recomputes exact layout & panel visibility against the live simulation world.
     void sync_world(const ScreenLayout& screen,
@@ -192,7 +217,8 @@ public:
                     bool chat_writable,
                     bool has_chat_entries,
                     int32_t map_w,
-                    int32_t map_h) noexcept;
+                    int32_t map_h,
+                    uint8_t roster_mask = 0x0Fu) noexcept;
 
     const Layout& layout() const noexcept { return layout_; }
     LayoutRect minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w, int32_t map_h) const noexcept;
@@ -278,7 +304,9 @@ private:
     Control hovered_{Control::None};
     Control pressed_{Control::None};
     uint8_t local_team_{0};
-    uint8_t local_ally_{255};
+    std::array<uint8_t, 4> score_alliances_{255, 255, 255, 255};
+    uint8_t score_roster_mask_{0x0Fu};
+    uint8_t score_dropped_mask_{0u};
     uint32_t hatch_flash_until_ms_{0};
     uint32_t chat_last_activity_ms_{0};
     uint32_t chat_last_newest_ms_{0};

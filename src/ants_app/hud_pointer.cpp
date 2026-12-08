@@ -610,7 +610,8 @@ void HUD::sync_hud_3d_layout() noexcept {
     if (!modern_3d_hud_) return;
     hud_3d_.sync_layout_only(layout_, static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
                              local_player_id_, chat_writable(), has_visible_chat_entries(),
-                             selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_);
+                             selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_,
+                             roster_mask_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
     copy_rect(help_button_, LayoutRect{});
@@ -635,7 +636,8 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
     hud_3d_.sync_world(layout_, world, local_player_id_,
                        selected_ant_id_, selected_ant_ids_, selected_base_team_id_,
                        chat_writable(), has_visible_chat_entries(),
-                       static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_));
+                       static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
+                       roster_mask_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
     copy_rect(help_button_, LayoutRect{});
