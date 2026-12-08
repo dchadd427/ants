@@ -858,8 +858,8 @@ def _build_bandoliers(
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         full_pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)
         if lod == "lod1":
-            # Keep 15 uniformly-spaced spline points in lod1 so curved back chords never dive into `body`.
-            sample_ids = np.linspace(0, len(full_pts), 15, endpoint=False).astype(int)
+            # Keep 16 evenly-spaced (symmetric) spline points in lod1 so curved chords never dive into `body`.
+            sample_ids = np.linspace(0, len(full_pts), 16, endpoint=False).astype(int)
             pts = full_pts[sample_ids]
         else:
             pts = full_pts
@@ -1017,7 +1017,8 @@ def _build_right_bicep_cloth(
 
     knot_dir = _normalize(0.56 * out_x - 0.83 * fwd)
     knot_idx = int(np.argmax(band_out @ knot_dir))
-    knot = band_pts[knot_idx] + 0.018 * knot_dir
+    # Anchor tails flush into the bicep band on lod1 where `knot_core` is omitted so tails never float detached.
+    knot = band_pts[knot_idx] + (0.002 if lod == "lod1" else 0.018) * knot_dir
     up_v = _normalize(-t)
     back_dir = _normalize(-fwd)
     if lod != "lod1":

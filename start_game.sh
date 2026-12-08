@@ -110,6 +110,9 @@ if [ "$DRY_RUN" -eq 0 ]; then
         echo "[LAUNCHER] The build made no game at $BIN. Nothing was started." >&2
         exit 1
     fi
+    if [ -f "${SCRIPT_DIR}/tools/build_3d_packs_private.sh" ] && command -v python3 >/dev/null 2>&1 && python3 -c "import numpy, PIL" >/dev/null 2>&1; then
+        bash "${SCRIPT_DIR}/tools/build_3d_packs_private.sh"
+    fi
 
     echo ""
     echo "----------------------------------------------------------------------"
