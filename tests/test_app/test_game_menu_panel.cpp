@@ -368,10 +368,21 @@ int test_menu_panel(int& checks) {
             rig.panel.on_mouse_up(pr.x + 8, pr.y + 8, kLeft);
             check(rig.panel.is_open() && rig.panel.open_dropdown_row() == -1,
                   "clicking outside dropdown closes dropdown without closing Settings");
-            // 3D style + compact 640x480 containment check
+            // 3D style + compact 640x480 containment check + full untruncated "(Native)" label rendering
+            PanelSpy spy3d(arc);
+            spy3d.face_ready = true;
             Rig small3d(false, 640, 480, 1.0);
+            small3d.host.res_choices = {"3840 x 2160 (Native)", "2560 x 1440", "1920 x 1080", "1600 x 900", "1280 x 720"};
             small3d.panel.set_style_3d(true);
             small3d.tab(1);
+            // Closed trigger renders full "3840 x 2160 (Native)" without ellipsis
+            small3d.panel.render(spy3d, 0);
+            bool saw_full_closed = false;
+            for (const auto& ln : spy3d.lines) {
+                if (ln.text == "3840 x 2160 (Native)") saw_full_closed = true;
+            }
+            check(saw_full_closed, "3D closed Resolution dropdown displays full '3840 x 2160 (Native)' without truncation");
+
             const std::vector<Item> s_items = small3d.items();
             const Item* sres = find_item(s_items, Part::Dropdown, gm::kResolution);
             check(sres != nullptr, "3D 640x480 Video tab has Resolution dropdown");
@@ -382,6 +393,14 @@ int test_menu_panel(int& checks) {
                 check(small3d.panel.open_dropdown_row() == gm::kResolution && lr.w > 0 && lr.h > 0 &&
                           lr.x >= spr.x && lr.y >= spr.y && lr.right() <= spr.right() && lr.bottom() <= spr.bottom(),
                       "3D Resolution dropdown popup clamps cleanly inside 640x480 panel");
+
+                spy3d.lines.clear();
+                small3d.panel.render(spy3d, 0);
+                int full_open_count = 0;
+                for (const auto& ln : spy3d.lines) {
+                    if (ln.text == "3840 x 2160 (Native)") ++full_open_count;
+                }
+                check(full_open_count >= 2, "3D open Resolution dropdown displays full '3840 x 2160 (Native)' in both trigger and popup list");
             }
         }
         // Switching Display mode to Borderless (word 1) disables Resolution dropdown

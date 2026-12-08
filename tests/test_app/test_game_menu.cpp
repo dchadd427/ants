@@ -1447,6 +1447,108 @@ void test_countdown_settings() {
     }
 }
 
+void test_native_resolution_marking() {
+    std::printf("[native res] (Native) resolution dropdown marking, monitor switch refresh, and clean settings.ini persistence\n");
+    const std::filesystem::path file = std::filesystem::temp_directory_path() / ("ants_native_res_" + std::to_string(static_cast<long long>(SDL_GetTicks())) + ".ini");
+    {
+        AppRig rig(Aspect::Wide16x9, 1.0f, false, file.string(), true, true);
+        check(rig.ok, "native res: app initialized");
+        if (!rig.ok) return;
+        Application& app = rig.app;
+
+        // 1. Under SDL_VIDEODRIVER=dummy with no probe, fallback presets are NOT falsely tagged (Native)
+        {
+            const std::vector<std::string> dummy_choices = app.game_menu_choices(gm::kResolution);
+            bool any_native = false;
+            for (const std::string& c : dummy_choices) {
+                if (has(c, "(Native)")) any_native = true;
+            }
+            check(dummy_choices.size() >= 5 && !any_native,
+                  "dummy driver fallback presets do not falsely mark an arbitrary resolution as (Native)");
+        }
+
+        // 2. Multi-monitor probe: Retina (1512x982), QHD external (2560x1440), and unknown-desktop monitor (0x0)
+        Application::DisplayModeProbe probe;
+        probe.monitors.push_back(Application::DisplayModeProbe::MonitorInfo{
+            0, "Built-in Retina", SDL_Rect{0, 0, 1512, 982}, 1512, 982, 120,
+            {{1512, 982}, {1280, 720}, {1024, 768}}
+        });
+        probe.monitors.push_back(Application::DisplayModeProbe::MonitorInfo{
+            1, "External QHD", SDL_Rect{1512, 0, 2560, 1440}, 2560, 1440, 144,
+            {{3840, 2160}, {2560, 1440}, {1920, 1080}, {1280, 720}}
+        });
+        probe.monitors.push_back(Application::DisplayModeProbe::MonitorInfo{
+            2, "Unknown Mode", SDL_Rect{4072, 0, 0, 0}, 0, 0, 60, {}
+        });
+        app.set_display_probe_for_test(probe);
+
+        // Monitor 0: 1512 x 982 (Native) is marked; others are unmarked; Borderless points to native
+        const std::vector<std::string> mon0_choices = app.game_menu_choices(gm::kResolution);
+        int mon0_native_idx = -1;
+        int mon0_native_count = 0;
+        for (size_t i = 0; i < mon0_choices.size(); ++i) {
+            if (has(mon0_choices[i], "(Native)")) {
+                ++mon0_native_count;
+                mon0_native_idx = static_cast<int>(i);
+            }
+        }
+        check(mon0_native_count == 1 && mon0_native_idx >= 0 && mon0_choices[static_cast<size_t>(mon0_native_idx)] == "1512 x 982 (Native)",
+              "Monitor 0 marks only 1512 x 982 (Native)");
+        check(app.game_menu_set(gm::kDisplayMode, static_cast<int>(gm::DisplayMode::Borderless)) &&
+                  app.game_menu_get(gm::kResolution) == mon0_native_idx,
+              "Borderless mode selects Monitor 0's native resolution index");
+
+        // Windowed mode: selecting the (Native) entry writes clean "1512x982" without "(Native)" to settings.ini
+        check(app.game_menu_set(gm::kDisplayMode, static_cast<int>(gm::DisplayMode::Windowed)),
+              "Switch to Windowed mode to select native resolution");
+        check(app.game_menu_set(gm::kResolution, mon0_native_idx) &&
+                  app.menu_settings().resolution == "1512x982",
+              "Selecting 1512 x 982 (Native) stores clean 1512x982 in MenuSettings");
+        const std::string ini_mon0 = read_file(file);
+        check(has(ini_mon0, "resolution=1512x982\n") && !has(ini_mon0, "(Native)"),
+              "settings.ini persists strictly resolution=1512x982 without (Native)");
+
+        // 3. Switch to Monitor 1 -> (Native) immediately moves to 2560 x 1440 (Native)
+        check(app.game_menu_set(gm::kMonitor, 1), "Switch to Monitor 1");
+        const std::vector<std::string> mon1_choices = app.game_menu_choices(gm::kResolution);
+        int mon1_native_idx = -1;
+        int mon1_native_count = 0;
+        bool has_4k_plain = false;
+        bool has_1080p_plain = false;
+        for (size_t i = 0; i < mon1_choices.size(); ++i) {
+            if (has(mon1_choices[i], "(Native)")) {
+                ++mon1_native_count;
+                mon1_native_idx = static_cast<int>(i);
+            }
+            if (mon1_choices[i] == "3840 x 2160") has_4k_plain = true;
+            if (mon1_choices[i] == "1920 x 1080") has_1080p_plain = true;
+        }
+        check(mon1_native_count == 1 && mon1_native_idx >= 0 && mon1_choices[static_cast<size_t>(mon1_native_idx)] == "2560 x 1440 (Native)" &&
+                  has_4k_plain && has_1080p_plain,
+              "Switching to Monitor 1 moves (Native) exclusively to 2560 x 1440 (Native)");
+        check(app.game_menu_set(gm::kResolution, mon1_native_idx) &&
+                  app.menu_settings().resolution == "2560x1440",
+              "Selecting Monitor 1's (Native) stores clean 2560x1440");
+        const std::string ini_mon1 = read_file(file);
+        check(has(ini_mon1, "resolution=2560x1440\n") && !has(ini_mon1, "(Native)"),
+              "settings.ini persists strictly resolution=2560x1440 without (Native)");
+
+        // 4. Switch to Monitor 2 (unknown desktop mode 0x0) -> fallback presets have zero (Native) tags
+        check(app.game_menu_set(gm::kMonitor, 2), "Switch to Monitor 2 (unknown desktop mode)");
+        const std::vector<std::string> mon2_choices = app.game_menu_choices(gm::kResolution);
+        bool mon2_any_native = false;
+        for (const std::string& c : mon2_choices) {
+            if (has(c, "(Native)")) mon2_any_native = true;
+        }
+        check(mon2_choices.size() >= 5 && !mon2_any_native,
+              "Monitor with unavailable desktop mode falls back to presets without falsely tagging (Native)");
+
+        app.set_display_probe_for_test(std::nullopt);
+    }
+    std::error_code ignored;
+    std::filesystem::remove(file, ignored);
+}
+
 void test_acts() {
     std::printf("[acts] what the panel asks of the game\n");
     {
@@ -1495,6 +1597,7 @@ int main(int argc, char* argv[]) {
     test_settings();
     test_esc();
     test_values();
+    test_native_resolution_marking();
     test_show_ping_start();
     test_show_fps_start();
     test_graphics_start();

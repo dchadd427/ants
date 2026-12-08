@@ -19,7 +19,7 @@ constexpr int32_t kInX = 44, kInY = 38, kInR = kMenuPanelW - 44, kInB = kMenuPan
 constexpr int32_t kTabW = 118, kTabH = 26, kTabPitch = 34, kTabTop = kInY + 52;
 constexpr int32_t kWellX = kInX + 140, kWellY = kInY + 52, kWellW = kInR - kWellX, kWellH = 306;
 constexpr int32_t kRowH = 46, kRowPad = 14, kHintLine = 12;
-constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 196, kButtonH = 26;
+constexpr int32_t kSwitchW = 100, kSliderW = 160, kCycleW = 224, kButtonH = 26;
 constexpr int32_t kFootY = kInB - 26;
 constexpr int32_t kDropRowH = 26, kDropPadY = 4, kDropMaxVisible = 7;
 
@@ -28,7 +28,7 @@ constexpr int32_t kHeadH3D = 50;
 constexpr int32_t kSideX3D = 18, kSideY3D = 64, kSideW3D = 148, kTabH3D = 34, kTabPitch3D = 40;
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522, kWellH3D = 352;
 constexpr int32_t kFootTop3D = 428, kFootBtnH3D = 30, kFootBtnY3D = 441;
-constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 196, kBtnH3D = 26;
+constexpr int32_t kSliderW3D = 170, kThumbW3D = 14, kSwitchW3D = 104, kCycleW3D = 224, kBtnH3D = 26;
 
 constexpr ColorRGBA kVeil3D{6, 10, 14, 156};
 constexpr ColorRGBA kGlassCard3D{14, 19, 24, 224};
@@ -284,7 +284,17 @@ void draw_and_collect_dropdown(const Tools& t,
         list_h = std::min(list_h, std::max(min_list_h, bot_limit - list_y));
     }
 
-    const int32_t list_w = std::min<int32_t>(kMenuPanelW - 16, std::max<int32_t>(info.uw, 212));
+    int32_t max_opt_u = 0;
+    for (const std::string& opt : info.opts) {
+        const int32_t w_u = (s.f > 0.0)
+            ? static_cast<int32_t>(std::ceil(static_cast<double>(t.width(opt, 12.0)) / s.f))
+            : 0;
+        if (w_u > max_opt_u) max_opt_u = w_u;
+    }
+    const int32_t min_list_w = std::max<int32_t>(info.uw, 224);
+    const int32_t fit_list_w = max_opt_u + 48;
+    const int32_t max_list_w = std::min<int32_t>(kMenuPanelW - 16, 300);
+    const int32_t list_w = std::min<int32_t>(max_list_w, std::max<int32_t>(min_list_w, fit_list_w));
     const int32_t list_x = std::clamp(info.ux + info.uw - list_w, 8, kMenuPanelW - 8 - list_w);
 
     const int32_t view_h = std::max<int32_t>(kDropRowH, list_h - kDropPadY * 2);

@@ -525,41 +525,60 @@ game_menu::DisplayMode Application::current_display_mode() const noexcept {
 #endif
 }
 
+void Application::set_display_probe_for_test(std::optional<DisplayModeProbe> probe) {
+    display_probe_ = std::move(probe);
+    refresh_display_monitors();
+    refresh_display_resolutions();
+}
+
 void Application::refresh_display_monitors() {
     display_monitors_.clear();
-#if !defined(__EMSCRIPTEN__)
-    if (!config_.headless) {
-        const int num = SDL_GetNumVideoDisplays();
-        const int capped = std::min(num, 16);
-        for (int i = 0; i < capped; ++i) {
-            SDL_Rect bounds{0, 0, 0, 0};
-            if (SDL_GetDisplayBounds(i, &bounds) != 0) {
-                bounds = SDL_Rect{0, 0, 0, 0};
+    if (display_probe_.has_value()) {
+        const size_t capped = std::min<size_t>(display_probe_->monitors.size(), 16u);
+        for (size_t i = 0; i < capped; ++i) {
+            const auto& m = display_probe_->monitors[i];
+            std::string name = m.name;
+            if (name.empty()) {
+                name = (i == 0u) ? "Primary Display" : ("Display " + std::to_string(i + 1u));
             }
-            const char* raw_name = SDL_GetDisplayName(i);
-            std::string name;
-            if (raw_name != nullptr) {
-                for (const char* p = raw_name; *p != '\0'; ++p) {
-                    const unsigned char c = static_cast<unsigned char>(*p);
-                    if (c >= 0x20u && c <= 0x7Eu) name.push_back(static_cast<char>(c));
-                }
-                while (!name.empty() && name.front() == ' ') name.erase(name.begin());
-                while (!name.empty() && name.back() == ' ') name.pop_back();
-            }
-            if (name.empty() || name == "0" || name == "dummy") {
-                name = (i == 0) ? "Primary Display" : ("Display " + std::to_string(i + 1));
-            }
-            constexpr size_t kMaxNameLen = 16u;
-            if (name.size() > kMaxNameLen) {
-                name.resize(kMaxNameLen - 3u);
-                while (!name.empty() && name.back() == ' ') name.pop_back();
-                name += "...";
-            }
-            std::string label = std::to_string(i + 1) + ": " + name;
-            display_monitors_.push_back(DisplayMonitor{i, std::move(label), bounds});
+            std::string label = std::to_string(i + 1u) + ": " + name;
+            display_monitors_.push_back(DisplayMonitor{m.index, std::move(label), m.bounds});
         }
-    }
+    } else {
+#if !defined(__EMSCRIPTEN__)
+        if (!config_.headless) {
+            const int num = SDL_GetNumVideoDisplays();
+            const int capped = std::min(num, 16);
+            for (int i = 0; i < capped; ++i) {
+                SDL_Rect bounds{0, 0, 0, 0};
+                if (SDL_GetDisplayBounds(i, &bounds) != 0) {
+                    bounds = SDL_Rect{0, 0, 0, 0};
+                }
+                const char* raw_name = SDL_GetDisplayName(i);
+                std::string name;
+                if (raw_name != nullptr) {
+                    for (const char* p = raw_name; *p != '\0'; ++p) {
+                        const unsigned char c = static_cast<unsigned char>(*p);
+                        if (c >= 0x20u && c <= 0x7Eu) name.push_back(static_cast<char>(c));
+                    }
+                    while (!name.empty() && name.front() == ' ') name.erase(name.begin());
+                    while (!name.empty() && name.back() == ' ') name.pop_back();
+                }
+                if (name.empty() || name == "0" || name == "dummy") {
+                    name = (i == 0) ? "Primary Display" : ("Display " + std::to_string(i + 1));
+                }
+                constexpr size_t kMaxNameLen = 16u;
+                if (name.size() > kMaxNameLen) {
+                    name.resize(kMaxNameLen - 3u);
+                    while (!name.empty() && name.back() == ' ') name.pop_back();
+                    name += "...";
+                }
+                std::string label = std::to_string(i + 1) + ": " + name;
+                display_monitors_.push_back(DisplayMonitor{i, std::move(label), bounds});
+            }
+        }
 #endif
+    }
     if (display_monitors_.empty()) {
         SDL_Rect bounds{0, 0, 0, 0};
 #if !defined(__EMSCRIPTEN__)
@@ -599,38 +618,57 @@ int Application::current_monitor_index() const {
 
 void Application::refresh_display_resolutions() {
     display_resolutions_.clear();
-    auto add_mode = [&](int32_t w, int32_t h, int32_t hz) {
+    auto add_mode = [&](int32_t w, int32_t h, int32_t hz, bool is_native = false) {
         if (w < 640 || h < 480) return;
         for (auto& existing : display_resolutions_) {
             if (existing.w == w && existing.h == h) {
                 if (hz > existing.refresh_hz) existing.refresh_hz = hz;
+                if (is_native) existing.is_native = true;
                 return;
             }
         }
-        display_resolutions_.push_back(DisplayResolution{w, h, hz});
+        display_resolutions_.push_back(DisplayResolution{w, h, hz, is_native});
     };
-#if !defined(__EMSCRIPTEN__)
-    const int display = effective_display_index();
-    SDL_DisplayMode desktop{};
-    if (SDL_GetDesktopDisplayMode(display, &desktop) == 0) {
-        add_mode(desktop.w, desktop.h, desktop.refresh_rate);
-    }
-    const int n = SDL_GetNumDisplayModes(display);
-    for (int i = 0; i < n; ++i) {
-        SDL_DisplayMode mode{};
-        if (SDL_GetDisplayMode(display, i, &mode) == 0) {
-            add_mode(mode.w, mode.h, mode.refresh_rate);
+    if (display_probe_.has_value()) {
+        if (!display_probe_->monitors.empty()) {
+            const size_t idx = static_cast<size_t>(std::clamp<int32_t>(
+                target_display_index_, 0, static_cast<int32_t>(display_probe_->monitors.size()) - 1));
+            const auto& mon = display_probe_->monitors[idx];
+            if (mon.native_w >= 640 && mon.native_h >= 480) {
+                add_mode(mon.native_w, mon.native_h, mon.native_hz, true);
+            }
+            for (const auto& mode : mon.modes) {
+                add_mode(mode.first, mode.second, 60, false);
+            }
         }
-    }
+    } else {
+#if !defined(__EMSCRIPTEN__)
+        const char* driver = SDL_GetCurrentVideoDriver();
+        const bool is_dummy_driver = (driver != nullptr && std::string(driver) == "dummy");
+        if (!is_dummy_driver) {
+            const int display = effective_display_index();
+            SDL_DisplayMode desktop{};
+            if (SDL_GetDesktopDisplayMode(display, &desktop) == 0 && desktop.w >= 640 && desktop.h >= 480) {
+                add_mode(desktop.w, desktop.h, desktop.refresh_rate, true);
+            }
+            const int n = SDL_GetNumDisplayModes(display);
+            for (int i = 0; i < n; ++i) {
+                SDL_DisplayMode mode{};
+                if (SDL_GetDisplayMode(display, i, &mode) == 0) {
+                    add_mode(mode.w, mode.h, mode.refresh_rate, false);
+                }
+            }
+        }
 #endif
+    }
     if (display_resolutions_.size() <= 1) {
         static constexpr DisplayResolution kPresets[] = {
-            {1920, 1080, 60}, {1600, 900, 60}, {1280, 720, 60}, {1024, 768, 60}, {800, 600, 60}
+            {1920, 1080, 60, false}, {1600, 900, 60, false}, {1280, 720, 60, false}, {1024, 768, 60, false}, {800, 600, 60, false}
         };
-        for (const auto& p : kPresets) add_mode(p.w, p.h, p.refresh_hz);
+        for (const auto& p : kPresets) add_mode(p.w, p.h, p.refresh_hz, false);
     }
     if (resolution_w_ >= 640 && resolution_h_ >= 480) {
-        add_mode(resolution_w_, resolution_h_, 60);
+        add_mode(resolution_w_, resolution_h_, 60, false);
     }
     std::sort(display_resolutions_.begin(), display_resolutions_.end(), [](const DisplayResolution& a, const DisplayResolution& b) {
         const int64_t area_a = static_cast<int64_t>(a.w) * static_cast<int64_t>(a.h);
@@ -642,6 +680,13 @@ void Application::refresh_display_resolutions() {
 
 int Application::current_resolution_index() const {
     if (display_resolutions_.empty()) return 0;
+    if (current_display_mode() == game_menu::DisplayMode::Borderless) {
+        for (size_t i = 0; i < display_resolutions_.size(); ++i) {
+            if (display_resolutions_[i].is_native) {
+                return static_cast<int>(i);
+            }
+        }
+    }
     int32_t target_w = resolution_w_;
     int32_t target_h = resolution_h_;
 #if !defined(__EMSCRIPTEN__)

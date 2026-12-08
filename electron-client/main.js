@@ -1346,15 +1346,27 @@ async function launchGame(options) {
 async function getPlatformInfo() {
   const settings = loadSettings();
   const primaryDisplay = screen.getPrimaryDisplay();
-  const displays = screen.getAllDisplays().map((d, index) => ({
-    index,
-    id: d.id,
-    label: d.label || `Display ${index + 1}`,
-    width: d.size.width,
-    height: d.size.height,
-    scaleFactor: d.scaleFactor,
-    primary: d.id === primaryDisplay.id,
-  }));
+  const displays = screen.getAllDisplays().map((d, index) => {
+    const sf =
+      typeof d.scaleFactor === 'number' && Number.isFinite(d.scaleFactor) && d.scaleFactor > 0
+        ? d.scaleFactor
+        : 1;
+    const rawW = (d.size && d.size.width) || (d.bounds && d.bounds.width) || 0;
+    const rawH = (d.size && d.size.height) || (d.bounds && d.bounds.height) || 0;
+    // Match SDL2 SDL_GetDesktopDisplayMode() on each platform:
+    // macOS reports logical display points; Windows/Linux report physical pixel modes.
+    const nativeWidth = process.platform === 'darwin' ? Math.round(rawW) : Math.round(rawW * sf);
+    const nativeHeight = process.platform === 'darwin' ? Math.round(rawH) : Math.round(rawH * sf);
+    return {
+      index,
+      id: d.id,
+      label: d.label || `Display ${index + 1}`,
+      width: nativeWidth,
+      height: nativeHeight,
+      scaleFactor: sf,
+      primary: d.id === primaryDisplay.id,
+    };
+  });
 
   const serverUrl = getActiveServerUrl();
   const devUser = IS_DEV_SERVER ? await getDevAuthUser(serverUrl) : '';

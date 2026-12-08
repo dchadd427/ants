@@ -493,7 +493,9 @@ std::vector<std::string> Application::game_menu_choices(int id) {
         std::vector<std::string> out;
         out.reserve(display_resolutions_.size());
         for (const auto& dr : display_resolutions_) {
-            out.push_back(std::to_string(dr.w) + " x " + std::to_string(dr.h));
+            std::string label = std::to_string(dr.w) + " x " + std::to_string(dr.h);
+            if (dr.is_native) label += " (Native)";
+            out.push_back(std::move(label));
         }
         return out;
     }

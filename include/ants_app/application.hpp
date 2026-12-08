@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <array>
+#include <utility>
 #include <vector>
 
 #if defined(__has_include)
@@ -471,6 +472,20 @@ public:
     bool game_menu_do(int action);
     std::vector<std::string> game_menu_choices(int id);
     bool game_menu_enabled(int id) const;
+    /// Optional deterministic display/mode probe for unit tests (empty in production, where SDL2 is queried directly).
+    struct DisplayModeProbe {
+        struct MonitorInfo {
+            int index{0};
+            std::string name;
+            SDL_Rect bounds{0, 0, 0, 0};
+            int32_t native_w{0};
+            int32_t native_h{0};
+            int32_t native_hz{60};
+            std::vector<std::pair<int32_t, int32_t>> modes;
+        };
+        std::vector<MonitorInfo> monitors;
+    };
+    void set_display_probe_for_test(std::optional<DisplayModeProbe> probe);
     game_menu::DisplayMode current_display_mode() const noexcept;
     int current_monitor_index() const;
     void game_menu_set_open(bool open);
@@ -1201,6 +1216,7 @@ private:
         int32_t w{0};
         int32_t h{0};
         int32_t refresh_hz{0};
+        bool is_native{false};
     };
     bool match_fullscreen_wanted_{true};                  // remembered display preference for matches (persisted under `fullscreen=on|off`)
     bool auto_fullscreen_active_{false};                  // true when fullscreen was entered automatically on match start so returning to menus restores windowed mode
@@ -1212,6 +1228,7 @@ private:
     int32_t resolution_h_{0};
     std::vector<DisplayMonitor> display_monitors_;
     std::vector<DisplayResolution> display_resolutions_;
+    std::optional<DisplayModeProbe> display_probe_;       // test-only override for monitor/mode enumeration (nullopt in production)
     bool page_fullscreen_{false};                         // the browser build: the page's fullscreen, as the page says it (ants_set_page_fullscreen)
 #if defined(__APPLE__)
     bool presentation_hidden_{false};                     // macOS: the game has made the Dock and the menu bar leave the fullscreen Space that the window is in (update_mouse_grab gives them back)

@@ -71,6 +71,86 @@
     ];
   }
 
+  const STANDARD_RESOLUTIONS = [
+    { w: 800, h: 600, tag: '' },
+    { w: 1024, h: 768, tag: '' },
+    { w: 1280, h: 720, tag: 'HD' },
+    { w: 1600, h: 900, tag: 'HD+' },
+    { w: 1920, h: 1080, tag: 'Full HD' },
+    { w: 2560, h: 1440, tag: 'QHD' },
+    { w: 3840, h: 2160, tag: '4K UHD' },
+  ];
+
+  function parseResolutionDims(raw) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
+    const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
+    if (!m) return null;
+    const w = Number(m[1]);
+    const h = Number(m[2]);
+    if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 640 || h < 480 || w > 100000 || h > 100000) {
+      return null;
+    }
+    return { w, h, value: `${w}x${h}` };
+  }
+
+  function buildResolutionOptions(selectedDisplay, currentValue) {
+    const byKey = new Map();
+    for (const p of STANDARD_RESOLUTIONS) {
+      const value = `${p.w}x${p.h}`;
+      byKey.set(value, { w: p.w, h: p.h, value, tag: p.tag, isNative: false });
+    }
+
+    let nativeKey = '';
+    if (selectedDisplay && typeof selectedDisplay === 'object') {
+      const nw = Math.round(Number(selectedDisplay.width) || 0);
+      const nh = Math.round(Number(selectedDisplay.height) || 0);
+      if (Number.isSafeInteger(nw) && Number.isSafeInteger(nh) && nw >= 640 && nh >= 480 && nw <= 100000 && nh <= 100000) {
+        nativeKey = `${nw}x${nh}`;
+        const existing = byKey.get(nativeKey);
+        if (existing) {
+          existing.isNative = true;
+        } else {
+          byKey.set(nativeKey, { w: nw, h: nh, value: nativeKey, tag: '', isNative: true });
+        }
+      }
+    }
+
+    const parsedCurrent = parseResolutionDims(currentValue);
+    let selectedValue = parsedCurrent ? parsedCurrent.value : '';
+    if (parsedCurrent && !byKey.has(parsedCurrent.value)) {
+      byKey.set(parsedCurrent.value, {
+        w: parsedCurrent.w,
+        h: parsedCurrent.h,
+        value: parsedCurrent.value,
+        tag: '',
+        isNative: false,
+      });
+    }
+    if (!selectedValue) {
+      selectedValue = nativeKey || '1920x1080';
+    }
+
+    const options = Array.from(byKey.values())
+      .sort((a, b) => (a.w * a.h) - (b.w * b.h) || a.w - b.w)
+      .map((entry) => {
+        let label = `${entry.w} \u00d7 ${entry.h}`;
+        if (entry.isNative) {
+          label += ' (Native)';
+        } else if (entry.tag) {
+          label += ` (${entry.tag})`;
+        }
+        return {
+          value: entry.value,
+          label,
+          isNative: entry.isNative,
+          w: entry.w,
+          h: entry.h,
+        };
+      });
+
+    return { options, selectedValue };
+  }
+
   function previewTheme(themeId) {
     const id = normalizeThemeId(themeId);
     document.documentElement.dataset.theme = id;
@@ -291,6 +371,25 @@
       });
     }
 
+    function getKnownDisplays() {
+      const info = ctx.getPlatformInfo();
+      return info && Array.isArray(info.displays) && info.displays.length ? info.displays : [];
+    }
+
+    function populateResolutionOptions(selectedDisplay, currentValue) {
+      const resSelect = $('setResolution');
+      if (!resSelect) return;
+      const { options, selectedValue } = buildResolutionOptions(selectedDisplay, currentValue);
+      clearNode(resSelect);
+      for (const item of options) {
+        const opt = el('option', '', item.label);
+        opt.value = item.value;
+        if (item.value === selectedValue) opt.selected = true;
+        resSelect.appendChild(opt);
+      }
+      resSelect.value = selectedValue;
+    }
+
     function populateSettingsForm() {
       const s = settingsDraft;
       const g = gameSettingsDraft;
@@ -319,26 +418,39 @@
       $('setDisplayModeGroup').querySelectorAll('.seg-btn').forEach((b) => {
         b.classList.toggle('active', b.dataset.value === dispMode);
       });
+
+      const monSelect = $('setMonitor');
+      clearNode(monSelect);
+      const info = ctx.getPlatformInfo();
+      const knownDisplays = getKnownDisplays();
+      const displays = knownDisplays.length
+        ? knownDisplays
+        : [{ index: 0, label: 'Display 1', width: 1920, height: 1080, primary: true }];
+      const desiredMonIdx = Number(s.displayIndex);
+      let activeDisplay = displays[0];
+      for (const disp of displays) {
+        const opt = el('option', '', `${disp.label || `Display ${disp.index + 1}`} (${disp.width}\u00d7${disp.height}${disp.primary ? ' \u00b7 Primary' : ''})`);
+        opt.value = String(disp.index);
+        if (desiredMonIdx === disp.index) {
+          opt.selected = true;
+          activeDisplay = disp;
+        }
+        monSelect.appendChild(opt);
+      }
+      if (activeDisplay) {
+        monSelect.value = String(activeDisplay.index);
+        if (monSelect.childNodes && monSelect.childNodes.length && !monSelect.childNodes.some((c) => c.selected)) {
+          monSelect.childNodes[0].selected = true;
+        }
+      }
+
       const resSelect = $('setResolution');
-      resSelect.value = g.resolution || s.resolution || '1920x1080';
+      populateResolutionOptions(knownDisplays.length ? activeDisplay : null, g.resolution || s.resolution || '');
       resSelect.disabled = dispMode === 'borderless';
       if ($('lblResolution')) {
         $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
       }
       $('setAspectRatio').value = g.aspect || '16:9';
-
-      const monSelect = $('setMonitor');
-      clearNode(monSelect);
-      const info = ctx.getPlatformInfo();
-      const displays = info && Array.isArray(info.displays) && info.displays.length
-        ? info.displays
-        : [{ index: 0, label: 'Display 1', width: 1920, height: 1080, primary: true }];
-      for (const disp of displays) {
-        const opt = el('option', '', `${disp.label || `Display ${disp.index + 1}`} (${disp.width}\u00d7${disp.height}${disp.primary ? ' \u00b7 Primary' : ''})`);
-        opt.value = String(disp.index);
-        if (Number(s.displayIndex) === disp.index) opt.selected = true;
-        monSelect.appendChild(opt);
-      }
 
       const gfxQuality = String(
         g.graphicsQuality || s.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality || 'high'
@@ -707,6 +819,28 @@
           populateSettingsForm();
         });
       });
+      const monSelectEl = $('setMonitor');
+      if (monSelectEl) {
+        monSelectEl.addEventListener('change', (ev) => {
+          const nextIdx = Number(ev && ev.target ? ev.target.value : monSelectEl.value) || 0;
+          settingsDraft.displayIndex = nextIdx;
+          const knownDisplays = getKnownDisplays();
+          const chosenDisplay = knownDisplays.find((d) => Number(d.index) === nextIdx) || knownDisplays[0] || null;
+          const resSelect = $('setResolution');
+          const curRes = (resSelect && resSelect.value) || gameSettingsDraft.resolution || settingsDraft.resolution || '';
+          populateResolutionOptions(chosenDisplay, curRes);
+        });
+      }
+      const resSelectEl = $('setResolution');
+      if (resSelectEl) {
+        resSelectEl.addEventListener('change', (ev) => {
+          const nextRes = String(ev && ev.target ? ev.target.value : resSelectEl.value || '').trim();
+          if (nextRes) {
+            settingsDraft.resolution = nextRes;
+            gameSettingsDraft.resolution = nextRes;
+          }
+        });
+      }
       const gfxGroup = $('setGraphicsQualityGroup');
       if (gfxGroup) {
         gfxGroup.querySelectorAll('.seg-btn').forEach((btn) => {
@@ -972,5 +1106,5 @@
     };
   }
 
-  root.AntsModals = { createModalsController };
+  root.AntsModals = { createModalsController, buildResolutionOptions };
 })(window);

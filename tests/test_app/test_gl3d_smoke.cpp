@@ -947,7 +947,7 @@ int main(int argc, char* argv[]) {
                         using namespace ants::app::game_menu;
                         if (id == kDisplayMode) return 0;  // Windowed so Resolution dropdown is active
                         if (id == kMonitor) return 0;
-                        if (id == kResolution) return 2;
+                        if (id == kResolution) return 0;
                         if (id == kGraphicsQuality) return 2;
                         if (id == kShadows) return 1;
                         return 100;
@@ -959,7 +959,7 @@ int main(int argc, char* argv[]) {
                     std::vector<std::string> choices(int id) override {
                         using namespace ants::app::game_menu;
                         if (id == kMonitor) return {"1: Built-in Retina Display", "2: Studio Display"};
-                        if (id == kResolution) return {"3024 x 1964", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1280 x 720"};
+                        if (id == kResolution) return {"3840 x 2160 (Native)", "2560 x 1440", "1920 x 1080", "1600 x 900", "1440 x 900", "1280 x 720"};
                         return {};
                     }
                 } demo_host;
