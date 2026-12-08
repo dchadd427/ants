@@ -323,10 +323,10 @@ def _refit_thief_head(scene: SceneBuilder, anchors: dict) -> MeshPart:
     )
     lod = get_lod()
     for node_name, tag, base_w, local_pts in ant_defs:
-        u_pts = [local_pts[0], local_pts[3], local_pts[6]] if lod == "lod1" else (local_pts if lod == "showcase" else [local_pts[0], local_pts[2], local_pts[4], local_pts[6]])
-        u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else (ant_rads if lod == "showcase" else [ant_rads[0], ant_rads[2], ant_rads[4], ant_rads[6]])
-        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4, name=f"antenna_stalk_{tag}", material="gear_dark")
-        ant_list = [stalk] if lod != "showcase" else [stalk, ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="gear_dark").translate(0.0, -0.004, 0.0)]
+        u_pts = [local_pts[0], local_pts[3], local_pts[6]] if lod == "lod1" else local_pts
+        u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else ant_rads
+        stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4, name=f"antenna_stalk_{tag}", material="chitin_dark")
+        ant_list = [stalk] if lod == "lod1" else [stalk, ellipsoid(0.034, 0.019, 0.034, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").translate(0.0, -0.004, 0.0)]
         scene.nodes[node_name] = ant_list
         rel = np.asarray(base_w, dtype=np.float64) - neck_vec
         scene.set_node_transform(node_name, translation=(float(rel[0]), float(rel[1]), float(rel[2])))
@@ -363,9 +363,7 @@ def _spherical_eye_cap(
 ) -> MeshPart:
     """Closed curved elliptical cap hugging a sphere of `radius` around +Z (zero flat rim poke-out)."""
     lod = get_lod()
-    if lod == "lod0":
-        u_segs, v_segs = min(u_segs, 16), min(v_segs, 4)
-    elif lod == "lod1":
+    if lod == "lod1":
         u_segs, v_segs = min(u_segs, 8), 1
     phis = np.linspace(0.0, 1.0, v_segs + 1)[1:]
     thetas = np.linspace(0.0, 2.0 * math.pi, u_segs, endpoint=False)
@@ -441,10 +439,10 @@ def _build_unified_domino_mask(
 
     lod = get_lod()
     u_outer = 1.18
-    n_side = 12 if lod == "showcase" else (8 if lod == "lod0" else 3)
+    n_side = 3 if lod == "lod1" else 12
     m_ring = 4 * n_side
-    n_rad = 6 if lod == "showcase" else (4 if lod == "lod0" else 1)
-    n_back = 36 if lod == "showcase" else (24 if lod == "lod0" else 12)
+    n_rad = 1 if lod == "lod1" else 6
+    n_back = 12 if lod == "lod1" else 36
 
     # Build ordered CCW perimeter around Left Eye Patch [0, u_outer] x [v_bot(u), v_top(u)].
     perim_u = np.zeros(m_ring, dtype=np.float64)
@@ -625,8 +623,8 @@ def _build_unified_domino_mask(
 
         base_standoff = (0.0205 if lod == "lod1" else 0.0155) - 0.0024 * eye_rim_w
         thick_out = base_standoff + hem_bead + hem_flare + fold_amp
-        # Inner surface clears the cranium cleanly (+2.5 mm) so zero skull Z-fighting occurs from any angle.
-        in_offset = +0.0025 + 0.0030 * outer_hem
+        # Inner surface clears the cranium cleanly (+2.5..4.5 mm) so zero skull Z-fighting occurs from any angle.
+        in_offset = (+0.0045 if lod == "lod0" else +0.0025) + 0.0030 * outer_hem
         pos_out[i] = hc + dirs[i] * (r_bridged[i] + thick_out)
         pos_in[i] = hc + dirs[i] * (r_bridged[i] + in_offset)
 
@@ -650,20 +648,11 @@ def _build_unified_domino_mask(
     boundary_edges = [(e0, e1) for e0, e1 in dir_edges if edge_counts[(e0, e1) if e0 < e1 else (e1, e0)] == 1]
 
     # Build crisp folded-fabric edge ring for every boundary vertex (proud cloth hem, zero eye shrink).
-    if lod != "showcase":
-        if lod == "lod1":
-            all_pos = pos_out.astype(np.float32)
-            all_tris = [(int(a), int(b), int(c)) for a, b, c in t_arr]
-        else:
-            all_pos = np.vstack([pos_out, pos_in]).astype(np.float32)
-            all_tris = [(int(a), int(b), int(c)) for a, b, c in t_arr]
-            all_tris.extend((n_surf + int(a), n_surf + int(c), n_surf + int(b)) for a, b, c in t_arr)
-            for a, b in boundary_edges:
-                all_tris.extend(((a, n_surf + b, b), (a, n_surf + a, n_surf + b)))
+    if lod == "lod1":
+        all_pos = pos_out.astype(np.float32)
+        all_tris = [(int(a), int(b), int(c)) for a, b, c in t_arr]
         indices = np.asarray(all_tris, dtype=np.uint32).reshape(-1)
         mask = MeshPart("bandit_mask", "gear_gold", all_pos, recompute_smooth_normals(all_pos, indices), indices)
-        if lod != "lod1":
-            mask = mask.ensure_outward()
         scene.add("gear_bandana", mask)
         return
     b_verts = sorted({v for e in boundary_edges for v in e})
@@ -719,7 +708,7 @@ def _pleated_cloth_tail(
         mat = np.eye(4, dtype=np.float64)
         mat[:3, 0], mat[:3, 1], mat[:3, 2], mat[:3, 3] = w, np.cross(tg, w), tg, 0.44 * p0 + 0.56 * p1
         return rounded_box(float(max(half_widths)) * 0.72, float(max(half_thicknesses)) * 1.7, t_len * 0.80, bevel=0.0, name=name, material="gear_gold").transform(mat)
-    pts = catmull_rom_spline(control_pts, samples_per_seg=(7 if lod == "showcase" else 1), closed=False)
+    pts = catmull_rom_spline(control_pts, samples_per_seg=7, closed=False)
     n = len(pts)
     u = np.linspace(0.0, 1.0, n)
     w_arr = np.interp(u, np.linspace(0.0, 1.0, len(half_widths)), half_widths)
@@ -727,7 +716,7 @@ def _pleated_cloth_tail(
     twists = np.radians(np.linspace(twist_deg[0], twist_deg[1], n))
     tangents = np.array([_normalize(pts[min(i + 1, n - 1)] - pts[max(i - 1, 0)]) for i in range(n)])
 
-    segs = 16 if lod == "showcase" else (12 if lod == "lod0" else 4)
+    segs = 16
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.72)
     # Subtle longitudinal cloth pleat crease along the broad ribbon faces.
@@ -746,7 +735,7 @@ def _pleated_cloth_tail(
         frames_o.append(o)
         rings.append(pts[i][None, :] + (w_arr[i] * cu)[:, None] * w[None, :] + (t_arr[i] * su)[:, None] * o[None, :])
 
-    caps = 3 if lod == "showcase" else 1
+    caps = 3
     start_r = []
     for k in range(caps - 1, 0, -1):
         ph = (k / caps) * (0.5 * math.pi)
@@ -791,7 +780,7 @@ def _add_knot_and_tails(scene: SceneBuilder, caster: _CraniumCaster) -> None:
         .rotate_xyz(rx=0.10, ry=-0.16, rz=0.22)
         .translate(knot),
     )
-    if get_lod() == "showcase":
+    if get_lod() != "lod1":
         scene.add(
             "gear_bandana",
             torus_arc(0.033, 0.0100, u_segs=18, v_segs=8, plane="xy", name="knot_cinch_fold", material="gear_gold")
@@ -865,7 +854,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
         eye = np.asarray(anchors[f"eye_{side}"], dtype=np.float64)
         yaw = 0.10 * sign
 
-        if lod == "showcase":
+        if lod != "lod1":
             scene.add(
                 "eyes",
                 torus_arc(0.0525, 0.0042, u_segs=26, v_segs=8, plane="xy", name=f"eye_socket_rim_{side}", material="chitin_dark")
@@ -883,7 +872,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
             name=f"pupil_{side}", material="eye_pupil",
         ).rotate_xyz(rx=-0.06)
         ball_parts = [pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             limbal = _spherical_eye_cap(
                 sclera_r, ang_x=0.51, ang_y=0.53, thickness=0.0010, u_segs=26, v_segs=6,
                 name=f"limbal_{side}", material="eye_limbal",
@@ -933,7 +922,7 @@ def _add_shifty_eyes(scene: SceneBuilder, anchors: dict, blink: float, gaze: flo
 def _sculpted_strap_loop(pts: np.ndarray, out_normals: np.ndarray, half_w: float, half_t: float, name: str) -> MeshPart:
     """Sweep a flat beveled closed leather crossbody strap flush to `out_normals`."""
     n = len(pts)
-    segs = 10 if get_lod() == "showcase" else 6
+    segs = 6 if get_lod() == "lod1" else 10
     angs = np.linspace(0.0, 2.0 * math.pi, segs, endpoint=False)
     cu = np.sign(np.cos(angs)) * (np.abs(np.cos(angs)) ** 0.65)
     su = np.sign(np.sin(angs)) * (np.abs(np.sin(angs)) ** 0.65)
@@ -978,7 +967,7 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         scene.add("gear_rogue", ellipsoid(0.050, 0.056, 0.054, u_segs=8, v_segs=6, name="loot_pouch_sack", material="prop_brown").translate(-0.068, 0.394 + dy_c, -0.094))
         return
     pivot = np.array([float(tc[0]), 0.384 + dy_c, float(tc[2])], dtype=np.float64)
-    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=(7 if lod == "showcase" else (5 if lod == "lod0" else 1)), closed=True)
+    raw_pts = catmull_rom_spline(strap_ctrl, samples_per_seg=7, closed=True)
 
     # Ray-cast directly onto `thorax_core` only (never `neck_joint`), keeping the inner face of the
     # strap seated right onto the green chitin carapace (`r_surf + 0.0036` with `half_t = 0.0046`).
@@ -1003,12 +992,9 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
     front_idx = int(np.argmax(pts[:, 2]))
     b_pos = pts[front_idx] + 0.0045 * out_n[front_idx]
     buckle_frame = rounded_box(0.036, 0.032, 0.012, bevel=0.0035, segs=2, name="strap_buckle_frame", material="gear_gold_metal").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
-    if lod == "showcase":
-        buckle_inner = rounded_box(0.020, 0.016, 0.015, bevel=0.0025, segs=2, name="strap_buckle_cut", material="gear_dark").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
-        buckle_pin = rounded_box(0.0065, 0.029, 0.015, bevel=0.0025, segs=2, name="strap_buckle_pin", material="gear_brass_trim").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos + np.array([0.0, 0.0, 0.0025]))
-        scene.add("gear_rogue", [buckle_frame, buckle_inner, buckle_pin])
-    elif lod == "lod0":
-        scene.add("gear_rogue", buckle_frame)
+    buckle_inner = rounded_box(0.020, 0.016, 0.015, bevel=0.0025, segs=2, name="strap_buckle_cut", material="gear_dark").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos)
+    buckle_pin = rounded_box(0.0065, 0.029, 0.015, bevel=0.0025, segs=2, name="strap_buckle_pin", material="gear_brass_trim").rotate_xyz(rx=10.0, rz=-42.0, degrees=True).translate(b_pos + np.array([0.0, 0.0, 0.0025]))
+    scene.add("gear_rogue", [buckle_frame, buckle_inner, buckle_pin])
 
     # Compact cinched canvas/brown loot pouch seated snugly right against the rear-right thorax flank
     # (clear above the crouched gaster & rear leg, tethered by a short taut clasp onto the strap).
@@ -1043,8 +1029,6 @@ def _add_rogue_strap_and_loot_pouch(scene: SceneBuilder, anchors: dict) -> None:
         .translate(pouch_ctr)
     )
     scene.add("gear_rogue", sack)
-    if lod != "showcase":
-        return
 
     # Golden woven drawstring cord cinched around the sack neck + two tiny dangling cord ends.
     neck_local = np.array([0.0, 0.042, 0.0])

@@ -5,8 +5,8 @@ no-op so `/test_3d/` showcase models and existing tests stay 100% bit-identical.
 
 Supported profiles:
   - "showcase"  : full turntable sculpture density (default, unchanged)
-  - "lod0"      : game close-up ant LOD (smooth near-showcase fidelity)
-  - "lod1"      : game distant ant LOD (smooth 1,300 - 2,000 tris/ant)
+  - "lod0"      : game close-up ant LOD (near-showcase sculptural fidelity)
+  - "lod1"      : game distant ant LOD (compact 1,400 - 2,400 tris/ant)
   - "item_game" : game runtime map item LOD (smooth near-showcase fidelity)
 """
 from __future__ import annotations
@@ -63,7 +63,7 @@ def scale_uv(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "item_game":
         return min(u0, _clamp_int(u0 * 0.68, 12, 24)), min(v0, _clamp_int(v0 * 0.68, 8, 14))
     if mode == "lod0":
-        return min(u0, _clamp_int(u0 * 0.62, 12, 22)), min(v0, _clamp_int(v0 * 0.62, 8, 13))
+        return min(u0, _clamp_int(u0 * 0.88, 14, 36)), min(v0, _clamp_int(v0 * 0.88, 10, 26))
     # lod1: smooth curved silhouette (1,300..2,000 tris/ant)
     return min(u0, _clamp_int(u0 * 0.30, 6, 12)), min(v0, _clamp_int(v0 * 0.32, 4, 7))
 
@@ -84,9 +84,9 @@ def scale_tube(
         s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
         return r, s, max(2, min(int(cap_rings), 2))
     if mode == "lod0":
-        r = min(r0, _clamp_int(r0 * 0.65, 8, 14))
-        s = min(int(smooth_subdiv), 2) if smooth_subdiv > 0 else 0
-        return r, s, max(2, min(int(cap_rings), 2))
+        r = min(r0, _clamp_int(r0 * 0.85, 10, 18))
+        s = min(int(smooth_subdiv), 3) if smooth_subdiv > 0 else 0
+        return r, s, max(2, min(int(cap_rings), 3))
     # lod1
     r = min(r0, _clamp_int(r0 * 0.42, 5, 8))
     s = 0
@@ -102,7 +102,7 @@ def scale_lathe(radial_segs: int, profile_len: int) -> Tuple[int, int]:
     if mode == "item_game":
         return min(r0, _clamp_int(r0 * 0.70, 16, 28)), min(profile_len, 24)
     if mode == "lod0":
-        return min(r0, _clamp_int(r0 * 0.65, 14, 24)), min(profile_len, 18)
+        return min(r0, _clamp_int(r0 * 0.85, 16, 28)), min(profile_len, 24)
     # lod1
     return min(r0, _clamp_int(r0 * 0.34, 4, 12)), min(profile_len, 8)
 
@@ -116,7 +116,7 @@ def scale_torus(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "item_game":
         return min(u0, _clamp_int(u0 * 0.70, 14, 24)), min(v0, max(6, min(v0, 8)))
     if mode == "lod0":
-        return min(u0, _clamp_int(u0 * 0.65, 12, 22)), min(v0, max(6, min(v0, 8)))
+        return min(u0, _clamp_int(u0 * 0.85, 16, 26)), min(v0, max(6, min(v0, 10)))
     # lod1
     return min(u0, _clamp_int(u0 * 0.32, 8, 10)), min(v0, 4)
 
@@ -143,7 +143,7 @@ def scale_shell(u_segs: int, v_segs: int) -> Tuple[int, int]:
     if mode == "item_game":
         return min(u0, _clamp_int(u0 * 0.68, 14, 24)), min(v0, _clamp_int(v0 * 0.68, 6, 12))
     if mode == "lod0":
-        return min(u0, _clamp_int(u0 * 0.62, 12, 22)), min(v0, _clamp_int(v0 * 0.62, 5, 10))
+        return min(u0, _clamp_int(u0 * 0.85, 16, 28)), min(v0, _clamp_int(v0 * 0.85, 8, 12))
     # lod1
     return min(u0, _clamp_int(u0 * 0.30, 8, 12)), min(v0, _clamp_int(v0 * 0.30, 3, 4))
 

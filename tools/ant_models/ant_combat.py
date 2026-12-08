@@ -163,7 +163,7 @@ def _sculpted_ribbon_mesh(
     closed: bool = False,
     profile_segs: int = 8,
     name: str = "ribbon",
-    material: str = "gear_dark",
+    material: str = "chitin_dark",
 ) -> MeshPart:
     """Sweep a smooth beveled strap or cloth band oriented flush to `out_normals`."""
     n = len(pts)
@@ -256,20 +256,19 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
         for i, (y, rx, rz, z) in enumerate(((0.394, 0.172, 0.112, 0.068), (0.336, 0.140, 0.094, 0.046))):
             plate = superellipsoid(rx, 0.038, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
             abs_parts.append(plate)
-            if lod == "showcase":
-                seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="gear_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
-                scene.add("body", seam)
+            seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
+            scene.add("body", seam)
         scene.add("body", abs_parts)
 
-    pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="gear_dark").translate(0.0, 0.300, -0.055)
+    pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.055)
     # Thick muscular dark neck tucked snugly between massive squared shoulders (zero thin neck gap).
-    neck = superellipsoid(0.162, 0.112, 0.162, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="gear_dark").rotate_xyz(rx=0.32).translate(0.0, 0.752, 0.094)
+    neck = superellipsoid(0.162, 0.112, 0.162, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.752, 0.094)
     scene.add("body", [pelvis, neck])
-    if lod == "showcase":
-        neck_ring = torus_arc(0.152, 0.014, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="gear_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.768, 0.106)
+    if lod != "lod1":
+        neck_ring = torus_arc(0.152, 0.014, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.768, 0.106)
         scene.add("body", neck_ring)
         sh_socket = (
-            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="gear_dark")
+            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
             .rotate_xyz(rz=-0.24)
             .translate(0.324, 0.672, -0.014)
         )
@@ -289,10 +288,10 @@ def _build_torso(scene: SceneBuilder) -> np.ndarray:
         .translate(0.0, 0.195, -0.345)
     )
     scene.add("gaster", gaster)
-    if lod == "showcase":
+    if lod != "lod1":
         for idx, (s_local, maj_r) in enumerate(((0.125, 0.100), (0.056, 0.064))):
             ring = (
-                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="gear_dark")
+                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
                 .translate(0.0, 0.0, s_local)
                 .scale(1.06, 0.94, 1.0)
                 .rotate_xyz(rx=tilt)
@@ -379,13 +378,10 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     ]
     brow_rads = [(0.028, 0.024), (0.038, 0.029), (0.039, 0.030), (0.032, 0.024), (0.021, 0.017)]
     if lod != "lod1":
-        b_pts = [brow_pts[0], brow_pts[2], brow_pts[4]] if lod == "lod0" else brow_pts
-        b_rads = [brow_rads[0], brow_rads[2], brow_rads[4]] if lod == "lod0" else brow_rads
-        brow = curved_tube(b_pts, b_rads, samples_per_seg=4, radial_segs=12, cap_rings=3, name="brow_ledge", material="chitin_team")
+        brow = curved_tube(brow_pts, brow_rads, samples_per_seg=4, radial_segs=12, cap_rings=3, name="brow_ledge", material="chitin_team")
         scene.add_mirrored("head", brow)
-    if lod == "showcase":
         # Recessed dark center scowl furrow right where the thick V-brows collide above the nose bridge.
-        scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="gear_dark").translate(0.0, hy + 0.024, hz + 0.196))
+        scene.add("head", ellipsoid(0.015, 0.024, 0.016, u_segs=12, v_segs=8, name="brow_furrow", material="chitin_dark").translate(0.0, hy + 0.024, hz + 0.196))
 
     # Living, sparkling 5-part fierce eyes (ivory sclera + dark limbal ring + olive iris + obsidian
     # pupil + dual studio-aligned wet-eye catchlight glints) glaring slightly up from under the brow!
@@ -408,17 +404,17 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             .translate(eye)
         )
         eye_list = [sclera, pupil]
-        if lod == "showcase":
+        if lod != "lod1":
             scene.add(
                 "eyes",
-                torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="gear_dark")
+                torus_arc(0.080, 0.010, u_segs=26, v_segs=8, plane="xy", name=f"orbital_rim_{tag}", material="chitin_dark")
                 .scale(1.02, 0.89, 0.86)
                 .rotate_xyz(rx=-0.08, ry=yaw)
                 .translate(eye + np.array([0.002 * sign, -0.002, 0.004])),
             )
             scene.add(
                 "eyes",
-                ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="gear_dark")
+                ellipsoid(0.082, 0.071, 0.046, u_segs=20, v_segs=12, name=f"orbital_socket_{tag}", material="chitin_dark")
                 .rotate_xyz(rx=-0.08, ry=yaw)
                 .translate(eye + np.array([0.0, 0.0, -0.016])),
             )
@@ -458,17 +454,17 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     scene.add_blink_animation(("eyelid_left", "eyelid_right"), closed_angle=rem, name="Blink")
 
     # Flush tapered V-chin clypeus + dark mouth recess + plump chunky lobster-claw mandibles.
-    if lod == "showcase":
+    if lod != "lod1":
         scene.add(
             "head",
             superellipsoid(0.044, 0.024, 0.032, e1=0.78, e2=0.84, u_segs=16, v_segs=10, name="clypeus", material="chitin_team")
             .rotate_xyz(rx=0.34)
             .translate(0.0, hy - 0.096, hz + 0.146),
         )
-        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="gear_dark").translate(0.0, hy - 0.128, hz + 0.144))
+        scene.add("head", ellipsoid(0.048, 0.028, 0.034, u_segs=14, v_segs=10, name="mouth_cleft", material="chitin_dark").translate(0.0, hy - 0.128, hz + 0.144))
         scene.add_mirrored(
             "head",
-            ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="gear_dark")
+            ellipsoid(0.040, 0.036, 0.034, u_segs=14, v_segs=10, name="mandible_socket", material="chitin_dark")
             .translate(0.092, hy - 0.114, hz + 0.112),
         )
     # Close-together #1 Fat Crusher lobster-claw mandibles (fat bulbous dome curving horizontally inward to a subtle point!).
@@ -482,14 +478,12 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
     jaw_rads = [(0.036, 0.038), (0.050, 0.048), (0.040, 0.038), (0.023, 0.021), (0.0085, 0.0080)]
     if lod == "lod1":
         jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[2], jaw_pts[4]], [jaw_rads[0], jaw_rads[2], jaw_rads[4]]
-    elif lod == "lod0":
-        jaw_pts, jaw_rads = [jaw_pts[0], jaw_pts[1], jaw_pts[3], jaw_pts[4]], [jaw_rads[0], jaw_rads[1], jaw_rads[3], jaw_rads[4]]
     jaw = curved_tube(
         jaw_pts, jaw_rads, samples_per_seg=4, radial_segs=16, cap_rings=4,
-        name="mandible_claw", material="gear_dark",
+        name="mandible_claw", material="chitin_dark",
     )
     scene.add_mirrored("mandibles", jaw)
-    if lod == "showcase":
+    if lod != "lod1":
         for t_idx, (tx, ty, tz, rx, ry, rz, yaw_deg) in enumerate((
             (0.062, hy - 0.116, hz + 0.172, 0.015, 0.014, 0.014, 24.0),
             (0.046, hy - 0.127, hz + 0.194, 0.014, 0.013, 0.014, 10.0),
@@ -502,7 +496,7 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
             )
             scene.add_mirrored("mandibles", tooth)
 
-    # Asymmetric battle-ready dark antennae pivoted cleanly at their bases (`antenna_left`/`antenna_right`).
+    # Asymmetric battle-ready team-tinted dark antennae pivoted cleanly at their bases (`antenna_left`/`antenna_right`).
     ant_specs = (
         ("left",  (+0.118, hy + 0.128, hz + 0.060), (+0.136, hy + 0.194, hz + 0.072), (+0.160, hy + 0.248, hz + 0.088), (+0.188, hy + 0.266, hz + 0.146), (+0.200, hy + 0.228, hz + 0.192), -0.30),
         ("right", (-0.118, hy + 0.128, hz + 0.052), (-0.142, hy + 0.200, hz + 0.036), (-0.176, hy + 0.264, hz + 0.020), (-0.216, hy + 0.286, hz + 0.056), (-0.230, hy + 0.262, hz + 0.104), +0.34),
@@ -511,12 +505,11 @@ def _sculpt_head(scene: SceneBuilder, blink: float) -> None:
         ant_node = f"antenna_{tag}"
         ant_parts: List[MeshPart] = []
         if lod == "lod1":
-            ant_parts.append(swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="gear_dark"))
+            ant_parts.append(swept_tube([base, elbow, club2], [0.026, 0.025, 0.048], radial_segs=12, smooth_subdiv=0, cap_rings=1, name=f"antenna_club_{tag}", material="chitin_dark"))
         else:
-            ant_parts.append(swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="gear_dark"))
-            ant_parts.append(curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="gear_dark"))
-            if lod == "showcase":
-                ant_parts.append(ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="gear_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
+            ant_parts.append(swept_tube([base, mid_a, elbow], [0.026, 0.022, 0.025], radial_segs=12, smooth_subdiv=2, cap_rings=2, name=f"antenna_scape_{tag}", material="chitin_dark"))
+            ant_parts.append(curved_tube([elbow, club1, club2], [0.024, 0.043, 0.052], samples_per_seg=5, radial_segs=14, cap_rings=5, name=f"antenna_club_{tag}", material="chitin_dark"))
+            ant_parts.append(ellipsoid(0.039, 0.021, 0.039, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.20, rz=rz_s).translate(*base))
         bx_a, by_a, bz_a = base
         scene.add(ant_node, [p.translate(-bx_a, -by_a, -bz_a) for p in ant_parts])
         scene.set_node_transform(ant_node, translation=base)
@@ -560,8 +553,8 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, List[MeshP
     u_r_parts: List[MeshPart] = [curved_tube(u_r_pts, u_l_rads, samples_per_seg=5, radial_segs=18, cap_rings=4, name="gorilla_upper_right", material="chitin_team")]
     f_r_parts: List[MeshPart] = [curved_tube(f_r_pts, f_l_rads, samples_per_seg=5, radial_segs=16, cap_rings=4, name="gorilla_forearm_right", material="chitin_dark")]
     if lod != "lod1":
-        u_l_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="gear_dark").translate(el))
-        u_r_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="gear_dark").translate(el_r))
+        u_l_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_left", material="chitin_dark").translate(el))
+        u_r_parts.append(sphere(0.090, u_segs=14, v_segs=10, name="elbow_joint_right", material="chitin_dark").translate(el_r))
 
     def _add_forearm_pair(part: MeshPart) -> None:
         f_l_parts.append(part)
@@ -584,18 +577,18 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, List[MeshP
         _add_forearm_pair(forearm_muscle)
 
     _add_forearm_pair(
-        superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="gear_dark")
+        superellipsoid(0.085, 0.081, 0.094, e1=0.56, e2=0.62, u_segs=20, v_segs=14, name="fist_block", material="chitin_dark")
         .rotate_xyz(rx=0.20, ry=-0.44, rz=0.14)
         .translate(fi + np.array([-0.004, -0.006, 0.022])),
     )
-    if lod == "showcase":
+    if lod != "lod1":
         _add_forearm_pair(
-            superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="gear_dark")
+            superellipsoid(0.058, 0.064, 0.056, e1=0.58, e2=0.64, u_segs=16, v_segs=12, name="fist_knuckle_fold", material="chitin_dark")
             .rotate_xyz(rx=0.22, ry=-0.58, rz=0.12)
             .translate(fi + np.array([-0.036, -0.015, 0.048])),
         )
         _add_forearm_pair(
-            superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="gear_dark")
+            superellipsoid(0.044, 0.035, 0.052, e1=0.64, e2=0.70, u_segs=14, v_segs=10, name="fist_thumb_tuck", material="chitin_dark")
             .rotate_xyz(rx=0.14, ry=-0.72, rz=0.26)
             .translate(fi + np.array([-0.039, 0.030, 0.038])),
         )
@@ -627,7 +620,7 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, List[MeshP
 def _sturdy_foot(name: str) -> MeshPart:
     """Broad armored dark insect claw-foot tapering cleanly to a pointed claw on Y = 0.0."""
     prof = [(0.000, -0.048), (0.042, -0.030), (0.056, 0.004), (0.048, 0.050), (0.025, 0.088), (0.009, 0.104), (0.000, 0.110)]
-    foot = lathe(prof, radial_segs=14, cap_bottom=False, cap_top=False, axis="z", name=name, material="gear_dark").scale(1.10, 0.76, 1.0)
+    foot = lathe(prof, radial_segs=14, cap_bottom=False, cap_top=False, axis="z", name=name, material="chitin_dark").scale(1.10, 0.76, 1.0)
     foot = foot.deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], -0.022), p[:, 2]]))
     return foot.translate(0.0, -float(foot.bounds()[0][1]), 0.0)
 
@@ -649,9 +642,6 @@ def _build_flowing_leg(
     if lod == "lod1":
         fem_pts, fem_rads = [p_hip, p_knee], [(0.064, 0.068), (0.055, 0.060)]
         tib_pts, tib_rads = [p_knee, p_ank, p_ft], [(0.047, 0.051), (0.041, 0.044), (0.043, 0.045)]
-    elif lod == "lod0":
-        fem_pts, fem_rads = [p_hip, p_f1, p_knee], [(0.064, 0.068), (0.068, 0.074), (0.055, 0.060)]
-        tib_pts, tib_rads = [p_knee, p_t1, p_ank, p_ft], [(0.047, 0.051), (0.048, 0.052), (0.041, 0.044), (0.043, 0.045)]
     else:
         fem_pts = [p_hip, p_f1, pre_knee, p_knee]
         fem_rads = [(0.064, 0.068), (0.068, 0.074), (0.058, 0.063), (0.055, 0.060)]
@@ -663,7 +653,7 @@ def _build_flowing_leg(
     ).deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.0), p[:, 2]]))
     tib_tube = curved_tube(
         tib_pts, tib_rads, samples_per_seg=4, radial_segs=16, cap_rings=3,
-        name=f"{node_name}_shin", material="gear_dark",
+        name=f"{node_name}_shin", material="chitin_dark",
     ).deform(lambda p: np.column_stack([p[:, 0], np.maximum(p[:, 1], 0.0), p[:, 2]]))
     yaw_s = side * foot_yaw
     foot_x = float(pts[-1][0])
@@ -797,13 +787,14 @@ def _conform_belt_to_torso(
         return out
 
     margin = half_thickness + clearance
-    raw = needed(pts, 0.060)
+    r_search = 0.095 if get_lod() == "lod1" else 0.060
+    raw = needed(pts, r_search)
     shifts = np.where(np.isnan(raw), 0.0, np.maximum(0.0, raw + margin))
     for _ in range(2):
         smooth_s = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
         shifts = np.maximum(shifts, smooth_s)
     moved = pts + shifts[:, None] * out_normals
-    extra = needed(moved, 0.056)
+    extra = needed(moved, r_search * 0.93)
     shifts += np.where(np.isnan(extra), 0.0, np.maximum(0.0, extra + margin))
     smooth_s = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
     shifts = np.maximum(shifts, smooth_s)
@@ -849,17 +840,17 @@ def _build_bandoliers(
     lod = get_lod()
     front_cross_pts: List[np.ndarray] = []
     back_cross_pts: List[np.ndarray] = []
-    belt_samples = 6 if lod == "showcase" else 4
-    belt_segs = 8 if lod == "showcase" else 6
+    belt_samples = 6 if lod != "lod1" else 4
+    belt_segs = 8 if lod != "lod1" else 6
     ribbon_hw = 0.092
     ribbon_ht = 0.014
-    belt_clear = 0.012 if lod == "lod1" else 0.008
+    belt_clear = 0.018 if lod == "lod1" else 0.008
 
     for s_idx, ctrl in enumerate((strap0_ctrl, strap1_ctrl)):
         full_pts = catmull_rom_spline(np.asarray(ctrl, dtype=np.float64), samples_per_seg=belt_samples, closed=True)
         if lod == "lod1":
-            # Keep 16 evenly-spaced (symmetric) spline points in lod1 so curved chords never dive into `body`.
-            sample_ids = np.linspace(0, len(full_pts), 16, endpoint=False).astype(int)
+            # Keep 20 evenly-spaced (symmetric) spline points in lod1 so curved chords hug shoulders cleanly.
+            sample_ids = np.linspace(0, len(full_pts), 20, endpoint=False).astype(int)
             pts = full_pts[sample_ids]
         else:
             pts = full_pts
@@ -900,44 +891,55 @@ def _build_bandoliers(
         front_cross_pts.append(front_sub[int(np.argmin(np.abs(front_sub[:, 0])))])
         back_cross_pts.append(back_sub[int(np.argmin(np.abs(back_sub[:, 0])))])
 
-        if lod == "lod1":
-            continue
         tangents = np.array([_normalize(pts[(i + 1) % n_pts] - pts[(i - 1) % n_pts]) for i in range(n_pts)])
         surf_n = np.array([_normalize(o - np.dot(o, t) * t) for o, t in zip(out_n, tangents)])
 
-        seg_lens = np.linalg.norm(np.roll(pts, -1, axis=0) - pts, axis=1)
-        cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
-        total = float(cum[-1])
-        count = int(total / (0.092 if lod == "showcase" else 0.24))
-        pouch_offset = ribbon_ht + 0.026
-        for k in range(count):
-            s = (k + 0.5) * total / count
-            i = int(np.searchsorted(cum, s, side="right") - 1) % n_pts
-            j = (i + 1) % n_pts
-            f = (s - cum[i]) / max(1e-8, float(seg_lens[i]))
-            p = (1.0 - f) * pts[i] + f * pts[j]
-            # Leave clean room for the bold front AND rear golden X-junction clasps.
-            if abs(p[0]) < 0.125 and (p[2] > 0.16 or p[2] < -0.20):
-                continue
-            t = _normalize((1.0 - f) * tangents[i] + f * tangents[j])
-            o = _normalize((1.0 - f) * surf_n[i] + f * surf_n[j])
-            w = _normalize(np.cross(o, t))
-            o = np.cross(t, w)
-            if np.dot(w, np.array([1.0 if p[0] >= 0.0 else -1.0, 0.20, 0.0])) < 0.0:
-                w = -w
-                t = -t
-            if lod == "showcase":
-                scene.add("gear_bandolier", _make_tactical_pouch(p + pouch_offset * o, w, o, t, f"x{s_idx}_{k}"))
-            else:
+        if lod == "lod1":
+            pouch_offset = ribbon_ht + 0.016
+            for k in range(0, n_pts, 2):
+                p = pts[k]
+                if abs(p[0]) < 0.135 and (p[2] > 0.14 or p[2] < -0.18):
+                    continue
+                t = tangents[k]
+                o = surf_n[k]
+                w = _normalize(np.cross(o, t))
+                o = np.cross(t, w)
+                if np.dot(w, np.array([1.0 if p[0] >= 0.0 else -1.0, 0.20, 0.0])) < 0.0:
+                    w = -w
+                    t = -t
                 mat = _frame(p + pouch_offset * o, w, o, t)
-                scene.add("gear_bandolier", rounded_box(0.132, 0.036, 0.062, bevel=0.0, segs=1, name=f"tactical_pouch_x{s_idx}_{k}", material="gear_gold_metal").transform(mat))
+                scene.add("gear_bandolier", rounded_box(0.132, 0.024, 0.068, bevel=0.0, segs=1, name=f"tactical_pouch_x{s_idx}_{k}", material="gear_gold_metal").transform(mat))
+        else:
+            seg_lens = np.linalg.norm(np.roll(pts, -1, axis=0) - pts, axis=1)
+            cum = np.concatenate([[0.0], np.cumsum(seg_lens)])
+            total = float(cum[-1])
+            spacing = 0.092 if lod == "showcase" else 0.105
+            count = int(total / spacing)
+            pouch_offset = ribbon_ht + 0.026
+            for k in range(count):
+                s = (k + 0.5) * total / count
+                i = int(np.searchsorted(cum, s, side="right") - 1) % n_pts
+                j = (i + 1) % n_pts
+                f = (s - cum[i]) / max(1e-8, float(seg_lens[i]))
+                p = (1.0 - f) * pts[i] + f * pts[j]
+                # Leave clean room for the bold front AND rear golden X-junction clasps.
+                if abs(p[0]) < 0.125 and (p[2] > 0.16 or p[2] < -0.20):
+                    continue
+                t = _normalize((1.0 - f) * tangents[i] + f * tangents[j])
+                o = _normalize((1.0 - f) * surf_n[i] + f * surf_n[j])
+                w = _normalize(np.cross(o, t))
+                o = np.cross(t, w)
+                if np.dot(w, np.array([1.0 if p[0] >= 0.0 else -1.0, 0.20, 0.0])) < 0.0:
+                    w = -w
+                    t = -t
+                scene.add("gear_bandolier", _make_tactical_pouch(p + pouch_offset * o, w, o, t, f"x{s_idx}_{k}"))
 
     # Bold warm metallic-gold tactical X-junction clasps anchored cleanly proud of outer Strap 1 on front & back.
     front_pos = front_cross_pts[1] + np.array([0.0, 0.0, +(ribbon_ht + 0.021)])
     back_pos = back_cross_pts[1] + np.array([0.0, 0.0, -(ribbon_ht + 0.021)])
     for side_tag, pos, rx_deg, z_sign in (("front", front_pos, 14.0, +1.0), ("back", back_pos, -14.0, -1.0)):
         frame = rounded_box(0.172, 0.172, 0.038, bevel=0.012, segs=2, name=f"buckle_frame_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
-        if lod == "showcase":
+        if lod != "lod1":
             recess = rounded_box(0.104, 0.104, 0.042, bevel=0.008, segs=1, name=f"buckle_recess_{side_tag}", material="gear_brass_trim").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
             boss = superellipsoid(0.044, 0.044, 0.024, e1=0.74, e2=0.74, u_segs=14, v_segs=8, name=f"buckle_boss_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, degrees=True).translate(pos[0], pos[1], pos[2] + z_sign * 0.020)
             scene.add("gear_bandolier", [frame, recess, boss])
@@ -966,8 +968,8 @@ def _build_right_bicep_cloth(
     out_x = _normalize(np.cross(fwd, t))
 
     lod = get_lod()
-    n_ring = 26 if lod == "showcase" else (18 if lod == "lod0" else 10)
-    p_segs = 8 if lod == "showcase" else (6 if lod == "lod0" else 4)
+    n_ring = 26 if lod != "lod1" else 10
+    p_segs = 8 if lod != "lod1" else 4
     angs = np.linspace(0.0, 2.0 * math.pi, n_ring, endpoint=False)
     band_out = np.array([math.cos(a) * out_x + math.sin(a) * fwd for a in angs])
     # Exact ray-triangle radial cast across top/mid/bottom ribbon edges so even coarse lod1 bicep triangles never clip.
@@ -1007,7 +1009,7 @@ def _build_right_bicep_cloth(
         "gear_bow",
         _sculpted_ribbon_mesh(band_pts, band_out, band_w, np.full(n_ring, band_ht), closed=True, profile_segs=p_segs, name="bicep_cloth_band", material=cloth_mat),
     )
-    if lod == "showcase":
+    if lod != "lod1":
         lap_shift = (0.011 * np.sin(angs))[:, None] * t[None, :]
         lap_pts = center[None, :] + (band_r + 0.003)[:, None] * band_out + lap_shift
         scene.add(
@@ -1028,7 +1030,6 @@ def _build_right_bicep_cloth(
             .translate(knot)
         )
         scene.add("gear_bow", knot_core)
-    if lod == "showcase":
         cinch = (
             torus_arc(0.023, 0.009, u_segs=16, v_segs=8, plane="xy", name="cloth_knot_cinch", material=cloth_mat)
             .rotate_xyz(rx=0.35, ry=1.42, rz=-0.25)
@@ -1049,7 +1050,7 @@ def _build_right_bicep_cloth(
         knot + 0.070 * out_x + 0.118 * back_dir - 0.016 * up_v,
         knot + 0.096 * out_x + 0.158 * back_dir - 0.022 * up_v,
     ]
-    tail_s = 4 if lod == "showcase" else 1
+    tail_s = 4 if lod != "lod1" else 1
     for tag, ctrl, widths, face_vec in (
         ("upper_tail", upper_ctrl, [0.013, 0.028, 0.032, 0.009], _normalize(0.82 * out_x + 0.44 * fwd + 0.36 * up_v)),
         ("lower_tail", lower_ctrl, [0.013, 0.027, 0.031, 0.009], _normalize(0.76 * out_x + 0.36 * fwd + 0.54 * up_v)),

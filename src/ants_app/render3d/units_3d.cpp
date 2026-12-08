@@ -105,8 +105,7 @@ float eval_blink_envelope(float u) noexcept {
     return 1.0f - smooth01((c - 0.75f) / 0.25f);
 }
 
-// Deterministic staggered blink schedule (0.24 s primary blink every 3.80..4.40 s per ant_id,
-// plus a natural occasional double-blink beat at +0.42 s on alternating cycles).
+// Deterministic staggered single-blink schedule (one clean 0.24 s blink every 3.80..4.40 s per ant_id).
 bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexcept {
     const float period = 3.80f + static_cast<float>(ant_id % 7u) * 0.10f;
     const float offset = std::fmod(static_cast<float>(ant_id) * 1.37f, period);
@@ -114,11 +113,6 @@ bool eval_idle_blink(uint32_t ant_id, float time_sec, float& blink_u_out) noexce
     const float cyc = std::fmod(shifted, period);
     if (cyc < kBlinkWindowSec) {
         blink_u_out = clamp01(cyc / kBlinkWindowSec);
-        return true;
-    }
-    const uint32_t cyc_idx = static_cast<uint32_t>(std::floor(shifted / period));
-    if (((cyc_idx + ant_id) & 1u) == 1u && cyc >= 0.42f && cyc < (0.42f + 0.22f)) {
-        blink_u_out = clamp01((cyc - 0.42f) / 0.22f);
         return true;
     }
     blink_u_out = 0.0f;

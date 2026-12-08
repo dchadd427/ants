@@ -1,6 +1,6 @@
 #pragma once
 
-// Instanced 3D ant renderer managing all 6 ant classes x 2 LODs (LOD0 zoom >= 0.75, LOD1 zoom < 0.75),
+// Instanced 3D ant renderer managing all 6 ant classes x 2 LODs (LOD0 zoom >= 0.52, LOD1 zoom < 0.52),
 // 8-vec3 team chitin UBO, 8-way compass facings, BlownBack/Hit presentation-only XZ flight ease,
 // underwater swimmer submersion + ripples, getpow 50% class morph swap, carried lunchboxes,
 // and strict fog-of-war gating (health::ant_drawn).
@@ -29,7 +29,7 @@ public:
     static constexpr size_t kLodCount = 2u;
     static constexpr float kAntScale = 1.40f;
     static constexpr float kGroundAnchorZOffset = 0.16f;
-    static constexpr float kLodSwitchZoom = 0.75f;
+    static constexpr float kLodSwitchZoom = 0.52f;
     static constexpr float kSwimmerSwimDepthFrac = -0.78f;
     static constexpr float kSwimmerIdleHoverDepthFrac = -0.86f;
     static constexpr float kSwimmerIdlePeekDepthFrac = -0.68f;

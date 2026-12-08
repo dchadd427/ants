@@ -217,7 +217,7 @@ def _build_aviator_cup(
             )
         )
 
-    if lod == "showcase":
+    if lod != "lod1":
         for b_idx, frac in enumerate((0.24, 0.52, 0.78)):
             bz = z_can_start + frac * (z_rim_start - z_can_start)
             bead_name = f"goggle_mid_band_{tag}" if b_idx == 1 else f"goggle_can_bead_{tag}_{b_idx}"
@@ -240,7 +240,7 @@ def _build_aviator_cup(
     )
     parts.append(lens)
 
-    if lod == "showcase":
+    if lod != "lod1":
         stud_r = r_can_out + 0.0018
         stud_z = z_can_start + 0.65 * (z_rim_start - z_can_start)
         for r_idx, ang_deg in enumerate((-26.0, 4.0, 34.0, 64.0, 94.0, 124.0, 154.0)):
@@ -310,7 +310,7 @@ def _build_goggles(
     )
     scene.add("goggles", bridge)
 
-    if lod == "showcase":
+    if lod != "lod1":
         bridge_stud = (
             cylinder(0.0050, 0.0050, 0.007, radial_segs=14, bevel=0.0016, axis="z", name="goggle_bridge_stud", material="gear_gold_metal")
             .translate(hx, ey + 0.008, bridge_z + 0.011)
@@ -353,7 +353,7 @@ def _build_goggles(
     rx_strap_rear = hrx + 0.020
     rz_back_strap = (hz - head_back_z + 0.019) if head_back_z is not None else (rz_strap + 0.012)
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
+    n_arc = 5 if lod == "lod1" else 28
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -410,21 +410,6 @@ def _build_cup_bomb(
         parts.append(cylinder(0.54 * h, 0.58 * h, 0.44 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.56 * h, 0.0))
         parts.append(cylinder(0.48 * h, 0.42 * h, 1.09 * h, radial_segs=10, bevel=0.0, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.335 * h, 0.0))
         return parts
-    if lod == "lod0":
-        # Cleanly stacked non-overlapping canister + proud team band + magenta charge drum (matched 18 segs).
-        parts.append(cylinder(r_at(0.0), 0.55 * h, 0.98 * h, radial_segs=18, bevel=0.02 * h, axis="y", name=f"{prefix}_cup_bot", material=_BOMB_CUP_TRIM_MAT).translate(0.0, 0.49 * h, 0.0))
-        parts.append(cylinder(r_at(0.30) + 0.070 * h, r_at(0.74) + 0.070 * h, 0.40 * h, radial_segs=18, bevel=0.01 * h, axis="y", name=f"{prefix}_cup_team", material="chitin_team").translate(0.0, 0.54 * h, 0.0))
-        parts.append(cylinder(0.49 * h, 0.43 * h, 0.94 * h, radial_segs=18, bevel=0.03 * h, axis="y", name=f"{prefix}_charge_drum", material=_BOMB_CHARGE_MAT).translate(0.0, 1.455 * h, 0.0))
-        parts.append(cylinder(0.11 * h, 0.10 * h, 0.06 * h, radial_segs=12, bevel=0.008 * h, axis="y", name=f"{prefix}_fuse_socket", material="gear_gold_metal").translate(0.0, 1.92 * h, 0.0))
-        if abs(fuse_curve_x) < 1e-4:
-            f_pts = [(0.0, 1.90 * h, 0.0), (0.04 * h, 2.30 * h, -0.18 * h), (-0.02 * h, 2.70 * h, -0.40 * h), (0.01 * h, 3.08 * h, -0.72 * h)]
-        else:
-            fdir = 1.0 if fuse_curve_x > 0.0 else -1.0
-            fspan = max(0.68 * h, abs(fuse_curve_x) * 2.1)
-            f_pts = [(0.0, 1.90 * h, 0.0), (0.14 * fdir * fspan, 2.30 * h, -0.08 * h), (0.48 * fdir * fspan, 2.70 * h, -0.18 * h), (1.06 * fdir * fspan, 3.08 * h, -0.18 * h)]
-        parts.append(curved_tube(f_pts, [0.056 * h, 0.052 * h, 0.046 * h, 0.040 * h], samples_per_seg=3, radial_segs=10, cap_rings=2, name=f"{prefix}_fuse", material="fuse_white"))
-        parts.append(sphere(0.095 * h if lit else 0.062 * h, u_segs=12, v_segs=8, name=f"{prefix}_fuse_tip", material=("gear_gold" if lit else "gear_dark")).translate(*f_pts[-1]))
-        return parts
 
     foot = (
         cylinder(0.43 * h, 0.41 * h, 0.11 * h, radial_segs=18, bevel=0.025 * h, axis="y", name=f"{prefix}_foot", material="gear_dark")
@@ -466,8 +451,9 @@ def _build_cup_bomb(
         )
         parts.append(hoop)
 
+    well_r = 0.56 * h if lod == "showcase" else 0.53 * h
     interior = (
-        cylinder(0.56 * h, 0.56 * h, 0.10 * h, radial_segs=20, bevel=0.010 * h, axis="y", name=f"{prefix}_cup_well", material="gear_dark")
+        cylinder(well_r, well_r, 0.10 * h, radial_segs=20, bevel=0.010 * h, axis="y", name=f"{prefix}_cup_well", material="gear_dark")
         .translate(0.0, 0.80 * h, 0.0)
     )
     parts.append(interior)
@@ -486,19 +472,35 @@ def _build_cup_bomb(
         )
         parts.append(rv)
 
-    drum = (
-        cylinder(
-            0.55 * h,
-            0.44 * h,
-            1.14 * h,
-            radial_segs=22,
-            bevel=0.042 * h,
-            axis="y",
-            name=f"{prefix}_charge_drum",
-            material=_BOMB_CHARGE_MAT,
+    if lod == "lod0":
+        # Non-overlapping seated magenta charge drum starting cleanly inside the rolled rim (zero coaxial Z-fighting).
+        drum = (
+            cylinder(
+                0.51 * h,
+                0.44 * h,
+                0.94 * h,
+                radial_segs=22,
+                bevel=0.042 * h,
+                axis="y",
+                name=f"{prefix}_charge_drum",
+                material=_BOMB_CHARGE_MAT,
+            )
+            .translate(0.0, 1.42 * h, 0.0)
         )
-        .translate(0.0, 1.32 * h, 0.0)
-    )
+    else:
+        drum = (
+            cylinder(
+                0.55 * h,
+                0.44 * h,
+                1.14 * h,
+                radial_segs=22,
+                bevel=0.042 * h,
+                axis="y",
+                name=f"{prefix}_charge_drum",
+                material=_BOMB_CHARGE_MAT,
+            )
+            .translate(0.0, 1.32 * h, 0.0)
+        )
     parts.append(drum)
 
     socket = (
@@ -620,22 +622,21 @@ def _build_dynamite_pack(
                 ],
                 thorax_core, (tx, ty, tz), offset=0.0135,
             )
-            sh_pts = [upper_pack_anchor, *shoulder_mid] if lod == "showcase" else [upper_pack_anchor, shoulder_mid[1], shoulder_mid[3], shoulder_mid[4]]
+            sh_pts = [upper_pack_anchor, *shoulder_mid]
             scene.add("dynamite_pack", curved_tube(sh_pts, (0.0092, 0.0135), samples_per_seg=4, radial_segs=10, cap_rings=2, name=f"harness_shoulder_{tag}", material="gear_dark"))
 
-            if lod == "showcase":
-                lower_pack_anchor = (side_sign * 0.064, pack_y - 0.050, pack_z - 0.012)
-                side_mid = _snap_pts_to_thorax(
-                    [
-                        (side_sign * 0.056, ty - 0.024, tz + 0.072),
-                        (side_sign * 0.074, ty - 0.022, tz + 0.022),
-                        (side_sign * 0.072, ty - 0.014, tz - 0.038),
-                    ],
-                    thorax_core, (tx, ty, tz), offset=0.0048,
-                )
-                scene.add("dynamite_pack", curved_tube([*side_mid, lower_pack_anchor], (0.0085, 0.0115), samples_per_seg=4, radial_segs=8, cap_rings=2, name=f"harness_side_{tag}", material="gear_dark"))
-                b_pt = shoulder_mid[3]
-                scene.add("dynamite_pack", rounded_box(0.022, 0.026, 0.015, bevel=0.0042, segs=2, name=f"harness_buckle_{tag}", material="gear_gold_metal").rotate_xyz(rx=-0.16, ry=side_sign * 0.28).translate(b_pt[0], b_pt[1] + 0.004, b_pt[2] + 0.005))
+            lower_pack_anchor = (side_sign * 0.064, pack_y - 0.050, pack_z - 0.012)
+            side_mid = _snap_pts_to_thorax(
+                [
+                    (side_sign * 0.056, ty - 0.024, tz + 0.072),
+                    (side_sign * 0.074, ty - 0.022, tz + 0.022),
+                    (side_sign * 0.072, ty - 0.014, tz - 0.038),
+                ],
+                thorax_core, (tx, ty, tz), offset=(0.0048 if lod == "showcase" else 0.0130),
+            )
+            scene.add("dynamite_pack", curved_tube([*side_mid, lower_pack_anchor], (0.0085, 0.0115), samples_per_seg=4, radial_segs=8, cap_rings=2, name=f"harness_side_{tag}", material="gear_dark"))
+            b_pt = shoulder_mid[3]
+            scene.add("dynamite_pack", rounded_box(0.022, 0.026, 0.015, bevel=0.0042, segs=2, name=f"harness_buckle_{tag}", material="gear_gold_metal").rotate_xyz(rx=-0.16, ry=side_sign * 0.28).translate(b_pt[0], b_pt[1] + 0.004, b_pt[2] + 0.005))
 
     if lod != "lod1":
         belt_pts = _snap_pts_to_thorax(
@@ -1146,14 +1147,14 @@ def _scale_bomber_head_and_tall_antennae(
             (bx + side * 0.045, by + 0.160 + 0.95 * h_boost, bz - 0.116 + 1.05 * z_extra),
         ]
         lod = get_lod()
-        u_pts = [pts[0], pts[3], pts[6]] if lod == "lod1" else (pts if lod == "showcase" else [pts[0], pts[2], pts[4], pts[6]])
-        u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else (ant_rads if lod == "showcase" else [ant_rads[0], ant_rads[2], ant_rads[4], ant_rads[6]])
+        u_pts = [pts[0], pts[3], pts[6]] if lod == "lod1" else pts
+        u_rads = [ant_rads[0], ant_rads[3], ant_rads[6]] if lod == "lod1" else ant_rads
         stalk = swept_tube(
             u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=4,
             name=f"antenna_stalk_{tag}", material="chitin_dark",
         )
         ant_list = [stalk.translate(-bx, -by, -bz)]
-        if lod == "showcase":
+        if lod != "lod1":
             sock = (
                 ellipsoid(0.020, 0.010, 0.020, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark")
                 .rotate_xyz(rx=-0.16, rz=-side * 0.14)
@@ -1239,9 +1240,6 @@ def _rebuild_bomber_legs(scene: SceneBuilder, crouch: float) -> None:
         lod = get_lod()
         if lod == "lod1":
             idx_l = (0, 4, 8, 10, 12)
-            leg_pts, leg_rads = [full_pts[i] for i in idx_l], [radii[i] for i in idx_l]
-        elif lod == "lod0":
-            idx_l = (0, 2, 4, 6, 8, 10, 12)
             leg_pts, leg_rads = [full_pts[i] for i in idx_l], [radii[i] for i in idx_l]
         else:
             leg_pts, leg_rads = full_pts, radii

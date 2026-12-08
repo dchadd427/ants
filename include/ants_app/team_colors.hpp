@@ -251,21 +251,28 @@ inline const char* color_name(uint8_t team, const CustomTeamColors& overrides = 
     return "Pink";
 }
 
+/// Linear luminance ratio for custom colony `chitin_dark` (`TEAM_SLOT_DARK = 2`) relative to `chitin_team`.
+/// Tuned to 52% linear luminance (~74% perceptual sRGB) so team-tinted antennae, mandibles, forearms, and legs
+/// read as a lush, clearly recognizable darker shade of the colony color instead of near-black charcoal.
+inline constexpr float kDarkLuminanceFactor = 0.52f;
+
 /// Computes the 8-vec4 linear `TeamColorBlock` UBO payload (`0..3` = `chitin_team`, `4..7` = `chitin_dark`).
 /// The `.w` lane encodes `1.0` when seat `i` has an active custom RGB override and `0.0` when classic,
 /// allowing custom-only structure recoloring (such as anthill flags and mound clay) with zero classic drift.
 inline std::array<std::array<float, 4>, 8> build_ubo_linear(const CustomTeamColors& overrides = {}) noexcept {
+    // Classic `chitin_dark` (4..7) calibrated to ~51–53% linear luminance with boosted hue saturation so
+    // team-tinted antennae, mandibles, forearms, hands, and legs stay unmistakably colony-colored (never flat black),
+    // while Black colony uses crisp dark obsidian-slate that cleanly catches studio clearcoat & Fresnel rim light.
     static constexpr float kDefaultTeamSrgb[8][3] = {
         {0.26f, 0.50f, 0.34f},  // 0: Green chitin_team
         {0.58f, 0.19f, 0.19f},  // 1: Red chitin_team
         {0.20f, 0.38f, 0.66f},  // 2: Blue chitin_team
         {0.25f, 0.25f, 0.26f},  // 3: Black chitin_team
-        {0.13f, 0.26f, 0.18f},  // 4: Green chitin_dark
-        {0.28f, 0.09f, 0.09f},  // 5: Red chitin_dark
-        {0.09f, 0.17f, 0.34f},  // 6: Blue chitin_dark
-        {0.11f, 0.11f, 0.12f}   // 7: Black chitin_dark
+        {0.16f, 0.37f, 0.23f},  // 4: Green chitin_dark (51.6% linear luma, rich emerald)
+        {0.44f, 0.12f, 0.12f},  // 5: Red chitin_dark   (52.2% linear luma, rich crimson)
+        {0.13f, 0.27f, 0.50f},  // 6: Blue chitin_dark  (50.6% linear luma, rich cobalt)
+        {0.17f, 0.18f, 0.20f}   // 7: Black chitin_dark (52.9% linear luma, crisp obsidian-slate)
     };
-    constexpr float kDarkLuminanceFactor = 0.45f;
 
     std::array<std::array<float, 4>, 8> out{};
     for (size_t i = 0; i < 4u; ++i) {

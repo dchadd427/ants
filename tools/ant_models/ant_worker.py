@@ -21,7 +21,7 @@ from typing import List, Optional, Tuple
 import numpy as np
 
 try:
-    from .base_ant import _head_sculpt_fn, _paint_cranium_colors, build_base_ant, sync_leg_flex_to_clip
+    from .base_ant import build_base_ant, sync_leg_flex_to_clip
     from .hit_clips import add_worker_hit
     from .mesh_core import (
         AnimationChannel,
@@ -35,7 +35,7 @@ try:
         swept_tube,
     )
 except ImportError:
-    from base_ant import _head_sculpt_fn, _paint_cranium_colors, build_base_ant, sync_leg_flex_to_clip  # type: ignore
+    from base_ant import build_base_ant, sync_leg_flex_to_clip  # type: ignore
     from hit_clips import add_worker_hit  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
@@ -300,8 +300,8 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
             (side * 0.058, 0.112 + 0.9 * lift, 0.074 + curl_z),
         ]
         lod = get_lod()
-        use_pts = [pts[0], pts[2], pts[4], pts[6]] if lod == "lod1" else (pts if lod == "showcase" else [pts[0], pts[2], pts[3], pts[5], pts[6]])
-        use_rads = [rads[0], rads[2], rads[4], rads[6]] if lod == "lod1" else (rads if lod == "showcase" else [rads[0], rads[2], rads[3], rads[5], rads[6]])
+        use_pts = [pts[0], pts[2], pts[4], pts[6]] if lod == "lod1" else pts
+        use_rads = [rads[0], rads[2], rads[4], rads[6]] if lod == "lod1" else rads
         stalk = swept_tube(
             use_pts,
             use_rads,
@@ -309,10 +309,10 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
             smooth_subdiv=3,
             cap_rings=4,
             name=f"antenna_stalk_{tag}",
-            material="chitin_dark",
+            material="chitin_team",
         )
         ant_parts = [stalk]
-        if lod == "showcase":
+        if lod != "lod1":
             sock = ellipsoid(0.026, 0.013, 0.026, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(
                 rx=0.18, rz=-side * 0.50
             )
@@ -578,15 +578,6 @@ def build_worker(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
         right_arm_pose="idle",
         blink=blink,
     )
-    if get_lod() == "lod0":
-        # Worker has no gear/headwear, so give its bare head smooth extra LOD0 fidelity (~2,200+ tris).
-        hx, hy, hz = anchors["head_center"]
-        with lod_profile("showcase"):
-            hi_cranium = _paint_cranium_colors(
-                superellipsoid(0.224, 0.180, 0.172, e1=0.72, e2=0.76, u_segs=20, v_segs=14, name="cranium", material="chitin_team")
-                .deform(_head_sculpt_fn)
-            ).rotate_xyz(rx=-0.06).translate(hx, hy, hz)
-        scene.nodes["head"] = [hi_cranium if p.name == "cranium" else p for p in scene.get_node("head")]
     _sculpt_worker_head_profile(scene, anchors)
     _slim_worker_torso_and_tail(scene, anchors)
     _add_carapace_details(scene, anchors)

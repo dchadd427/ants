@@ -404,6 +404,27 @@ int main(int argc, char* argv[]) {
                 ASSERT_TRUE(cpu.find_clip("carrywalk") != nullptr);
                 ASSERT_TRUE(cpu.find_clip("carryidle") != nullptr);
                 ASSERT_TRUE(cpu.find_clip("death1") != nullptr);
+                ASSERT_LE(cpu.material_count, kMaxMaterialsPerAsset);
+                if (std::string(name) == "ant_fire_lod0.glb" || std::string(name) == "ant_bomber_lod0.glb") {
+                    // Showcase Fire (18 mats) and Bomber (17 mats) must never silently truncate bomb_charge (>= 16) to team_slot 1.
+                    ASSERT_GT(cpu.material_count, 16u);
+                    bool saw_magenta_fixed = false;
+                    for (uint32_t mi = 16u; mi < cpu.material_count; ++mi) {
+                        const float r = cpu.material_ubo.base_color[mi][0];
+                        const float g = cpu.material_ubo.base_color[mi][1];
+                        const float b = cpu.material_ubo.base_color[mi][2];
+                        if (r > 0.55f && g < 0.05f && b > 0.20f) {
+                            for (const RigidVertex& rv : cpu.vertices) {
+                                if (rv.mat_idx == mi) {
+                                    ASSERT_EQ(rv.team_slot, 0u);
+                                    saw_magenta_fixed = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    ASSERT_TRUE(saw_magenta_fixed);
+                }
                 total_clips += cpu.clips.size();
             }
             ASSERT_EQ(total_clips, 127u);

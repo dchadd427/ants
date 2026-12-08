@@ -189,7 +189,7 @@ def _build_scuba_mask(
         (0.18, +0.032),
         (0.02, +0.022),
         (0.00, +0.006),
-    ] if lod == "showcase" else [(0.00, -0.046), (1.00, -0.038), (0.98, +0.028), (0.00, +0.028)]
+    ] if lod != "lod1" else [(0.00, -0.046), (1.00, -0.038), (0.98, +0.028), (0.00, +0.028)]
     frame = _hollow_oval_housing(
         frame_prof,
         rx_in=rx_in,
@@ -203,7 +203,7 @@ def _build_scuba_mask(
     ).translate(hx, mask_y, visor_z_center)
     scene.add("scuba_mask", frame)
 
-    if lod == "showcase":
+    if lod != "lod1":
         gasket_prof = [
             (-0.04, -0.006),
             (0.10, -0.006),
@@ -231,7 +231,7 @@ def _build_scuba_mask(
             (0.96, -0.082),
             (1.00, -0.042),
             (0.12, -0.042),
-        ] if lod == "showcase" else [(0.06, -0.104), (0.96, -0.082), (1.00, -0.042), (0.12, -0.042)]
+        ]
         skirt_ring = _hollow_oval_housing(
             skirt_prof,
             rx_in=rx_in * 0.97,
@@ -265,7 +265,7 @@ def _build_scuba_mask(
     rx_strap = hrx + 0.022
     rz_strap = hrz + 0.022
     strap_pts: List[Tuple[float, float, float]] = []
-    n_arc = 28 if lod == "showcase" else (18 if lod == "lod0" else 5)
+    n_arc = 5 if lod == "lod1" else 28
     start_ang = math.radians(52.0)
     end_ang = math.radians(308.0)
     for i in range(n_arc + 1):
@@ -289,7 +289,7 @@ def _build_scuba_mask(
         )
         scene.add("scuba_mask", strap)
 
-    if lod == "showcase":
+    if lod != "lod1":
         buckle_z = max(hz + hrz * 0.68, visor_z_center - curve_depth - 0.062)
         for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
             buckle = (
@@ -369,7 +369,7 @@ def _build_snorkel(
     )
     scene.add("snorkel", lower_barrel)
 
-    if lod == "showcase":
+    if lod != "lod1":
         for r_idx in range(6):
             ry = lower_mid_y - 0.088 + r_idx * 0.035
             rib = (
@@ -395,7 +395,7 @@ def _build_snorkel(
     )
     scene.add("snorkel", upper_barrel)
 
-    if lod == "showcase":
+    if lod != "lod1":
         for v_idx, frac in enumerate((0.28, 0.50, 0.72)):
             vy = upper_base_y + frac * upper_h
             slot = (
@@ -423,6 +423,37 @@ def _build_snorkel(
     return (tube_x, upper_top_y, tube_z)
 
 
+def _snap_pts_to_thorax(
+    pts: List[Tuple[float, float, float]],
+    thorax_core: Optional[MeshPart],
+    center: Tuple[float, float, float],
+    offset: float = 0.012,
+) -> List[Tuple[float, float, float]]:
+    """Ray-cast scuba harness points onto `thorax_core` so straps hug Swimmer's chest with zero clipping."""
+    if thorax_core is None:
+        return pts
+    ctr = np.asarray(center, dtype=np.float64)
+    tri = thorax_core.positions.astype(np.float64)[thorax_core.indices.reshape(-1, 3)]
+    v0, e1, e2 = tri[:, 0] - ctr, tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]
+    snapped: List[Tuple[float, float, float]] = []
+    for pt in pts:
+        v = np.asarray(pt, dtype=np.float64) - ctr
+        norm = float(np.linalg.norm(v))
+        if norm < 1e-8:
+            snapped.append(pt)
+            continue
+        d = v / norm
+        h = np.cross(d[None, :], e2)
+        a = np.einsum("ij,ij->i", e1, h)
+        ok = np.abs(a) > 1e-12
+        f = np.where(ok, 1.0 / np.where(ok, a, 1.0), 0.0)
+        u, q = f * np.einsum("ij,ij->i", -v0, h), np.cross(-v0, e1)
+        vv, t = f * (q @ d), f * np.einsum("ij,ij->i", e2, q)
+        hit = ok & (u >= -1e-6) & (vv >= -1e-6) & (u + vv <= 1.0 + 1e-6) & (t > 0.0)
+        snapped.append(tuple(float(c) for c in (ctr + d * (float(np.max(t[hit])) + offset))) if np.any(hit) else pt)
+    return snapped
+
+
 def _build_scuba_tank(
     scene: SceneBuilder,
     back_anchor: Tuple[float, float, float],
@@ -430,7 +461,7 @@ def _build_scuba_tank(
 ) -> None:
     """Build centered brushed-steel scuba backpack tank with brass gauge, valve, and symmetric harness."""
     bx, by, bz = back_anchor
-    _, ty, tz = thorax_center
+    tx, ty, tz = thorax_center
     # Centered squarely on Swimmer's dorsal back (`x = 0.0`), clear above gaster & behind pitched head/strap.
     tank_x = 0.0
     tank_y = by + 0.068
@@ -460,7 +491,6 @@ def _build_scuba_tank(
     if lod != "lod1":
         parts.append(cylinder(0.062, 0.061, 0.038, radial_segs=22, bevel=0.006, axis="y", name="scuba_tank_boot", material="gear_dark").translate(0.0, -0.100, 0.0))
         parts.append(rounded_box(0.044, 0.028, 0.032, bevel=0.006, segs=2, name="scuba_valve_block", material="gear_dark").translate(0.0, +0.172, 0.0))
-    if lod == "showcase":
         for b_idx, by_off in enumerate((-0.028, +0.050)):
             parts.append(cylinder(0.058, 0.058, 0.020, radial_segs=22, bevel=0.004, axis="y", name=f"scuba_tank_band_{b_idx}", material="gear_dark").translate(0.0, by_off, 0.0))
         parts.append(torus_arc(0.055, 0.0058, u_segs=22, v_segs=8, plane="xz", name="scuba_tank_brass_ring", material="gear_gold_metal").translate(0.0, +0.072, 0.0))
@@ -473,18 +503,25 @@ def _build_scuba_tank(
         scene.add("scuba_tank", part.rotate_xyz(rx=-22.0, degrees=True).translate(tank_x, tank_y, tank_z))
 
     if lod != "lod1":
+        thorax_core = next((p for p in scene.get_node("body") if p.name == "thorax_core"), None)
         scene.add("scuba_tank", rounded_box(0.092, 0.120, 0.038, bevel=0.009, segs=3, name="scuba_tank_bracket", material="gear_dark").rotate_xyz(rx=-22.0, degrees=True).translate(bx, tank_y - 0.004, bz - 0.032))
-    if lod == "showcase":
         for side_sign, tag in ((+1.0, "left"), (-1.0, "right")):
-            h_pts = [
-                (side_sign * 0.048, tank_y + 0.032, bz - 0.034),
-                (side_sign * 0.066, ty + 0.106, tz - 0.024),
-                (side_sign * 0.064, ty + 0.092, tz + 0.050),
-                (side_sign * 0.058, ty + 0.022, tz + 0.094),
-                (side_sign * 0.052, ty - 0.026, tz + 0.084),
-            ]
-            scene.add("scuba_tank", curved_tube(h_pts, (0.009, 0.014), samples_per_seg=4, radial_segs=8, cap_rings=2, name=f"scuba_harness_{tag}", material="gear_dark"))
-        scene.add("scuba_tank", curved_tube([(-0.070, ty - 0.020, tz + 0.048), (-0.044, ty - 0.020, tz + 0.094), (0.000, ty - 0.020, tz + 0.102), (0.044, ty - 0.020, tz + 0.094), (0.070, ty - 0.020, tz + 0.048)], (0.011, 0.008), samples_per_seg=4, radial_segs=8, cap_rings=2, name="scuba_harness_belt", material="gear_dark"))
+            tank_anchor = (side_sign * 0.048, tank_y + 0.032, bz - 0.034)
+            chest_pts = _snap_pts_to_thorax(
+                [
+                    (side_sign * 0.066, ty + 0.106, tz - 0.024),
+                    (side_sign * 0.064, ty + 0.092, tz + 0.050),
+                    (side_sign * 0.058, ty + 0.022, tz + 0.094),
+                    (side_sign * 0.052, ty - 0.026, tz + 0.084),
+                ],
+                thorax_core, (tx, ty, tz), offset=0.0148,
+            )
+            scene.add("scuba_tank", curved_tube([tank_anchor, *chest_pts], (0.009, 0.014), samples_per_seg=4, radial_segs=8, cap_rings=2, name=f"scuba_harness_{tag}", material="gear_dark"))
+        belt_pts = _snap_pts_to_thorax(
+            [(-0.070, ty - 0.020, tz + 0.048), (-0.044, ty - 0.020, tz + 0.094), (0.000, ty - 0.020, tz + 0.102), (0.044, ty - 0.020, tz + 0.094), (0.070, ty - 0.020, tz + 0.048)],
+            thorax_core, (tx, ty, tz), offset=0.0125,
+        )
+        scene.add("scuba_tank", curved_tube(belt_pts, (0.011, 0.008), samples_per_seg=4, radial_segs=8, cap_rings=2, name="scuba_harness_belt", material="gear_dark"))
 
 
 def _make_diving_flipper(name: str, length: float = 0.155, blade_w: float = 0.084) -> MeshPart:
@@ -579,9 +616,7 @@ def _subdivided_slab(
 ) -> MeshPart:
     """Build a watertight finely-subdivided rounded slab for smooth wide U-shaped sandbox scoop shaping."""
     lod = get_lod()
-    if lod == "lod0":
-        nx, ny, nz = min(nx, 10), min(ny, 2), min(nz, 10)
-    elif lod == "lod1":
+    if lod == "lod1":
         nx, ny, nz = 2, 1, 2
     else:
         nx, ny, nz = max(2, int(nx)), max(2, int(ny)), max(2, int(nz))
@@ -666,10 +701,8 @@ def _build_shovel(
         (0.0, -0.014, d_front_z),
     ]
     lod = get_lod()
-    d_use_pts = d_loop_pts if lod == "showcase" else [d_loop_pts[0], d_loop_pts[2], d_loop_pts[4], d_loop_pts[5], d_loop_pts[7], d_loop_pts[9]]
     if lod != "lod1":
-        parts.append(curved_tube(d_use_pts, (0.0145, 0.0145), samples_per_seg=3, radial_segs=12, closed=True, name="shovel_d_loop", material="gear_yellow_plastic"))
-    if lod == "showcase":
+        parts.append(curved_tube(d_loop_pts, (0.0145, 0.0145), samples_per_seg=3, radial_segs=12, closed=True, name="shovel_d_loop", material="gear_yellow_plastic"))
         parts.append(cylinder(0.021, 0.019, 0.026, radial_segs=16, bevel=0.005, axis="z", name="shovel_d_boss", material="gear_yellow_plastic").translate(0.0, 0.0, d_front_z + 0.010))
 
     # 2. Short compact molded yellow plastic shaft gripped right through local (0, 0, 0).
@@ -683,7 +716,7 @@ def _build_shovel(
 
     neck_back_z = shaft_front_z - 0.010
     neck_front_z = shaft_front_z + 0.044
-    if lod == "showcase":
+    if lod != "lod1":
         parts.append(cylinder(0.019, 0.030, neck_front_z - neck_back_z, radial_segs=18, bevel=0.005, axis="z", name="shovel_neck", material="gear_yellow_plastic").scale(1.22, 0.78, 1.0).translate(0.0, 0.004, 0.5 * (neck_back_z + neck_front_z)).rotate_xyz(rz=-90.0, degrees=True))
 
     # 3. Wide flat-front square U-shaped sandbox scoop blade (`blade_w = 0.252`, ZERO pointed tip!),
@@ -733,7 +766,7 @@ def _build_shovel(
     )
     parts.append(blade_core)
 
-    if lod == "showcase":
+    if lod != "lod1":
         blade_spine = (
             lathe(
                 [(0.023, 0.000), (0.017, 0.028), (0.010, 0.058), (0.000, 0.080)],
@@ -862,11 +895,11 @@ def _build_clubbed_antennae(
             (bx + side * (1.08 * out_x), by + 0.116 + h_off, bz + 0.124),
         ]
         lod = get_lod()
-        u_pts = [pts[0], pts[3], pts[6]] if lod == "lod1" else (pts if lod == "showcase" else [pts[0], pts[2], pts[4], pts[6]])
-        u_rads = [club_rads[0], club_rads[3], club_rads[6]] if lod == "lod1" else (club_rads if lod == "showcase" else [club_rads[0], club_rads[2], club_rads[4], club_rads[6]])
+        u_pts = [pts[0], pts[3], pts[6]] if lod == "lod1" else pts
+        u_rads = [club_rads[0], club_rads[3], club_rads[6]] if lod == "lod1" else club_rads
         stalk = swept_tube(u_pts, u_rads, radial_segs=14, smooth_subdiv=3, cap_rings=3, name=f"antenna_stalk_{tag}", material="chitin_dark")
         ant_list = [stalk.translate(-bx, -by, -bz)]
-        if lod == "showcase":
+        if lod != "lod1":
             sock = ellipsoid(0.022, 0.011, 0.022, u_segs=12, v_segs=8, name=f"antenna_socket_{tag}", material="chitin_dark").rotate_xyz(rx=0.06, rz=-side * 0.12).translate(*base_p)
             ant_list.append(sock.translate(-bx, -by, -bz))
         scene.nodes[node_name] = ant_list
@@ -1013,7 +1046,7 @@ def _build_snorkel_water_fx(
     local_origin = (tx + hx, ty - 0.018 + hy, tz + hz)
     tiny = (1e-4, 1e-4, 1e-4)
     lod = get_lod()
-    if lod != "showcase":
+    if lod == "lod1":
         for node_name, sz in (("snorkel_water_glob", 0.08), ("snorkel_water_spray_a", 0.12), ("snorkel_water_spray_b", 0.14)):
             scene.add(node_name, rounded_box(sz, sz, sz, bevel=0.0, name=f"{node_name}_proxy", material="glass_tinted"), parent="head_group")
             scene.set_node_transform(node_name, translation=local_origin, scale=tiny)

@@ -1208,6 +1208,16 @@ int main(int argc, char* argv[]) {
                 ASSERT_LE(idle_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
                 ASSERT_NEAR(units_chk.instances()[0].phase, 0.0f, 1e-5f);
 
+                // Single-blink regression check: zero second-beat double-blink at cyc=0.50 s on cycle 0 (0.50 s) or cycle 1 (4.30 s)
+                for (float no_double_t : {0.50f, 4.30f}) {
+                    units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, no_double_t, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float nd_row = units_chk.instances()[0].pose_row;
+                    ASSERT_GE(nd_row, static_cast<float>(iclip->start_row));
+                    ASSERT_LE(nd_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
+                    ASSERT_NEAR(units_chk.instances()[0].phase, 0.0f, 1e-5f);
+                }
+
                 // Walking ant blinks smoothly via inst.phase while keeping its Walk clip!
                 bsc.ants[0].state = ants::sim::UnitState::Walking;
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
@@ -1556,10 +1566,13 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             }
 
-            // Rear-view Walk QA screenshots across all 6 ant classes in BOTH LOD0 (zoom >= 0.75) and LOD1 (zoom < 0.75):
-            //   1. walk_back_all6_lod0.png    — all 6 classes walking North (row 0) & NorthEast (row 1) at zoom 1.95 (LOD0)
-            //   2. walk_back_closeup_lod0.png — tight close-up of Combat, Bomber & Thief rear backs walking N/NE (LOD0)
-            //   3. walk_back_all6_lod1.png    — all 6 classes walking North & NorthEast at zoom 0.70 (LOD1)
+            // Front & Rear-view QA screenshots across all 6 ant classes in BOTH LOD0 (zoom >= 0.52) and LOD1 (zoom < 0.52):
+            //   1. showcase_front_all6_lod0.png    — all 6 classes facing South (row 0) & SouthWest (row 1) across 4 teams at zoom 2.0 (LOD0)
+            //   2. showcase_front_closeup_lod0.png — ultra-closeup front view of Combat, Fire, Swimmer & Bomber (LOD0)
+            //   3. showcase_default_zoom_lod0.png  — default gameplay zoom 0.7071x confirming Showcase-grade LOD0 in-world
+            //   4. walk_back_all6_lod0.png         — all 6 classes walking North (row 0) & NorthEast (row 1) at zoom 1.95 (LOD0)
+            //   5. walk_back_closeup_lod0.png      — tight close-up of Combat, Bomber & Thief rear backs walking N/NE (LOD0)
+            //   6. walk_back_all6_lod1.png         — all 6 classes walking North & NorthEast at zoom 0.48 (LOD1)
             {
                 ants::sim::WorldState rworld = snap;
                 rworld.fog_of_war_enabled = false;
@@ -1567,6 +1580,76 @@ int main(int argc, char* argv[]) {
                 rworld.ants.clear();
 
                 static constexpr ants::sim::AntType kAllSix[6] = {
+                    ants::sim::AntType::Combat,
+                    ants::sim::AntType::Fire,
+                    ants::sim::AntType::Swimmer,
+                    ants::sim::AntType::Bomber,
+                    ants::sim::AntType::Thief,
+                    ants::sim::AntType::Worker
+                };
+
+                // Front lineup across all 6 classes & all 4 team colors (Green, Red, Blue, Black)
+                ants::sim::WorldState fworld = rworld;
+                for (uint32_t row = 0u; row < 2u; ++row) {
+                    const uint8_t face = (row == 0u) ? 4u : 5u;  // 4=South (full front), 5=SouthWest (front 3/4)
+                    for (uint32_t i = 0u; i < 6u; ++i) {
+                        ants::sim::AntSnapshot a{};
+                        a.id = 9100u + row * 10u + i;
+                        a.player_id = static_cast<uint8_t>((i + row * 2u) & 3u);
+                        a.type = kAllSix[i];
+                        a.state = ants::sim::UnitState::Idle;
+                        a.facing = face;
+                        a.tile_x = spot_x + static_cast<int32_t>(i);
+                        a.tile_y = spot_y + static_cast<int32_t>(row * 2u) - 1;
+                        a.px = spot_x * 32 + static_cast<int32_t>(i) * 44 + 16;
+                        a.py = a.tile_y * 32 + 16;
+                        a.hp = 10u;
+                        a.max_hp = 10u;
+                        a.loco_clip = 0x7FFEu;
+                        fworld.ants.push_back(a);
+                    }
+                }
+
+                // (1) Front lineup of all 6 classes across all 4 teams (LOD0)
+                renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(1400u);
+                renderer.begin_frame();
+                renderer.render_world(fworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/showcase_front_all6_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+
+                // (2) Tight front close-up on Combat (Green), Fire (Red), Swimmer (Blue), Bomber (Black)
+                renderer.camera().set_zoom(3.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 82, spot_y * 32 - 12, level.width, level.height);
+                renderer.pin_animation_clock(1400u);
+                renderer.begin_frame();
+                renderer.render_world(fworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/showcase_front_closeup_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+
+                // (3) Default gameplay zoom 0.7071x MUST stay at Showcase-grade LOD0 (>= kLodSwitchZoom 0.52f)
+                renderer.camera().set_zoom(0.7071f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                renderer.pin_animation_clock(1400u);
+                renderer.begin_frame();
+                renderer.render_world(fworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                if (!dump_dir.empty()) {
+                    renderer.request_screenshot(dump_dir + "/showcase_default_zoom_lod0.png");
+                }
+                renderer.end_frame();
+                ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+
+                static constexpr ants::sim::AntType kBackSix[6] = {
                     ants::sim::AntType::Combat,
                     ants::sim::AntType::Bomber,
                     ants::sim::AntType::Thief,
@@ -1580,7 +1663,7 @@ int main(int argc, char* argv[]) {
                         ants::sim::AntSnapshot a{};
                         a.id = 9200u + row * 10u + i;
                         a.player_id = static_cast<uint8_t>((i + row) & 3u);
-                        a.type = kAllSix[i];
+                        a.type = kBackSix[i];
                         a.state = ants::sim::UnitState::Walking;
                         a.facing = face;
                         a.tile_x = spot_x + static_cast<int32_t>(i);
@@ -1594,7 +1677,7 @@ int main(int argc, char* argv[]) {
                     }
                 }
 
-                // (1) All 6 classes rear Walk at LOD0 (zoom 1.95 >= 0.75)
+                // (4) All 6 classes rear Walk at LOD0 (zoom 1.95 >= 0.52)
                 renderer.camera().set_zoom(1.95f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
                 renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
                 renderer.pin_animation_clock(340u);
@@ -1605,9 +1688,10 @@ int main(int argc, char* argv[]) {
                 }
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
 
-                // (2) Close-up Walk stride frame 2 of Combat, Bomber & Thief backs (LOD0)
-                renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                // (5) Close-up Walk stride frame 2 of Combat, Bomber & Thief backs (LOD0)
+                renderer.camera().set_zoom(2.25f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
                 renderer.camera().center_on(spot_x * 32 + 60, spot_y * 32 + 16, level.width, level.height);
                 renderer.pin_animation_clock(540u);
                 renderer.begin_frame();
@@ -1617,9 +1701,10 @@ int main(int argc, char* argv[]) {
                 }
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
 
-                // (3) All 6 classes rear Walk at LOD1 (zoom 0.70 < kLodSwitchZoom 0.75)
-                renderer.camera().set_zoom(0.70f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                // (6) All 6 classes rear Walk at LOD1 (zoom 0.48 < kLodSwitchZoom 0.52)
+                renderer.camera().set_zoom(0.48f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
                 renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
                 renderer.pin_animation_clock(340u);
                 renderer.begin_frame();
@@ -1629,6 +1714,7 @@ int main(int argc, char* argv[]) {
                 }
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 1u);
             }
 
             // Close-up Swimmer shoreline QA screenshots on ISLANDS.LVL:
@@ -2154,6 +2240,96 @@ int main(int argc, char* argv[]) {
                               << " fps=" << fps << " dc=" << renderer.renderer_3d()->last_stats().draw_calls << "\n";
                     ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 }
+
+                // Zoom-level & high-ant-count Showcase LOD0 Retina benchmarks across ISLANDS.LVL & TREASURE.LVL
+                auto run_zoom_bench = [&](const char* map_tag, const ants::assets::LevelData& lv,
+                                          const ants::sim::WorldState& ws, const ants::sim::Grid& gr,
+                                          float zoom, uint32_t expected_lod, const char* label) {
+                    renderer.set_graphics_quality_3d(ants::app::render3d::GraphicsQuality::High);
+                    renderer.set_lighting_preset_3d(ants::app::render3d::LightingPreset::Day);
+                    renderer.camera().set_zoom(zoom, full.view().w / 2, full.view().h / 2, lv.width, lv.height);
+                    renderer.camera().center_on(static_cast<int32_t>(lv.width / 2u) * 32,
+                                                static_cast<int32_t>(lv.height / 2u) * 32,
+                                                lv.width, lv.height);
+                    for (int w = 0; w < 10; ++w) {
+                        renderer.pin_animation_clock(static_cast<uint32_t>(3000 + w * 16));
+                        renderer.begin_frame();
+                        renderer.render_world(ws, gr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        hud.render(renderer, archive, ws, renderer.camera());
+                        renderer.end_frame();
+                    }
+                    const auto t0 = std::chrono::steady_clock::now();
+                    constexpr int kFrames = 60;
+                    for (int f = 0; f < kFrames; ++f) {
+                        renderer.pin_animation_clock(static_cast<uint32_t>(4000 + f * 16));
+                        renderer.begin_frame();
+                        renderer.render_world(ws, gr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        hud.render(renderer, archive, ws, renderer.camera());
+                        renderer.end_frame();
+                    }
+                    const auto t1 = std::chrono::steady_clock::now();
+                    const double avg_ms = std::chrono::duration<double, std::milli>(t1 - t0).count() / static_cast<double>(kFrames);
+                    const double fps = avg_ms > 0.0 ? (1000.0 / avg_ms) : 0.0;
+                    const auto& st = renderer.renderer_3d()->last_stats();
+                    std::cout << "    [RETINA BENCH " << map_tag << " " << label << "] lod=" << st.active_lod
+                              << " ants=" << st.ant_instances
+                              << " dc=" << st.draw_calls
+                              << " avg_ms=" << avg_ms << " fps=" << fps << "\n";
+                    ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                    ASSERT_EQ(st.active_lod, expected_lod);
+                };
+
+                // ISLANDS.LVL zoom sweep (1.0x LOD0, 0.7071x default LOD0, 0.50x LOD1)
+                run_zoom_bench("ISLANDS", level, snap, sim.grid(), 1.0f, 0u, "1.00x");
+                run_zoom_bench("ISLANDS", level, snap, sim.grid(), 0.7071f, 0u, "0.71x default");
+                run_zoom_bench("ISLANDS", level, snap, sim.grid(), 0.50f, 1u, "0.50x");
+
+                // TREASURE.LVL zoom sweep + high-ant-count (60 visible ants of all 6 classes) at 0.7071x default LOD0
+                ants::assets::LevelData tr_lvl;
+                ASSERT_TRUE(tr_lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
+                ants::sim::SimulationEngine sim_tr;
+                sim_tr.init(tr_lvl, 42u);
+                for (int t = 0; t < 20; ++t) sim_tr.tick();
+                renderer.set_level(tr_lvl);
+                hud.set_map_name("TREASURE.LVL");
+                hud.set_sim_query(&sim_tr);
+                const auto& snap_tr = sim_tr.get_world_state();
+                hud.update(snap_tr, 1);
+
+                run_zoom_bench("TREASURE", tr_lvl, snap_tr, sim_tr.grid(), 1.0f, 0u, "1.00x");
+                run_zoom_bench("TREASURE", tr_lvl, snap_tr, sim_tr.grid(), 0.7071f, 0u, "0.71x default");
+                run_zoom_bench("TREASURE", tr_lvl, snap_tr, sim_tr.grid(), 0.50f, 1u, "0.50x");
+
+                // High-ant-count stress test: 60 visible Showcase-grade LOD0 ants (all 6 classes x 4 teams) at 0.7071x Retina
+                ants::sim::WorldState crowd = snap_tr;
+                crowd.fog_of_war_enabled = false;
+                crowd.ants.clear();
+                static constexpr ants::sim::AntType kCrowdTypes[6] = {
+                    ants::sim::AntType::Combat, ants::sim::AntType::Bomber, ants::sim::AntType::Fire,
+                    ants::sim::AntType::Thief, ants::sim::AntType::Swimmer, ants::sim::AntType::Worker
+                };
+                const int32_t mid_x = static_cast<int32_t>(tr_lvl.width / 2u);
+                const int32_t mid_y = static_cast<int32_t>(tr_lvl.height / 2u);
+                for (uint32_t k = 0u; k < 60u; ++k) {
+                    ants::sim::AntSnapshot a{};
+                    a.id = 5000u + k;
+                    a.player_id = static_cast<uint8_t>(k & 3u);
+                    a.type = kCrowdTypes[k % 6u];
+                    a.state = ants::sim::UnitState::Walking;
+                    a.facing = static_cast<uint8_t>(k & 7u);
+                    a.tile_x = mid_x - 5 + static_cast<int32_t>(k % 10u);
+                    a.tile_y = mid_y - 3 + static_cast<int32_t>(k / 10u);
+                    a.px = a.tile_x * 32 + 16;
+                    a.py = a.tile_y * 32 + 16;
+                    a.hp = 10u;
+                    a.max_hp = 10u;
+                    a.loco_clip = 0x7FFEu;
+                    crowd.ants.push_back(a);
+                }
+                run_zoom_bench("TREASURE-60ANTS", tr_lvl, crowd, sim_tr.grid(), 0.7071f, 0u, "0.71x default");
+                run_zoom_bench("TREASURE-60ANTS", tr_lvl, crowd, sim_tr.grid(), 1.0f, 0u, "1.00x");
+                run_zoom_bench("TREASURE-60ANTS", tr_lvl, crowd, sim_tr.grid(), 0.50f, 1u, "0.50x");
+
                 renderer.shutdown();
                 SDL_DestroyWindow(win);
             }

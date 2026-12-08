@@ -411,7 +411,7 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
         }
     }
 
-    // 3. Extract materials into std140 MaterialBlockUbo (up to 16 per GLB).
+    // 3. Extract materials into std140 MaterialBlockUbo (up to 32 per GLB).
     struct MatInfo {
         uint8_t team_slot{0};
         bool is_blend{false};

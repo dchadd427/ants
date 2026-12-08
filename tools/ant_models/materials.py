@@ -115,15 +115,15 @@ _SPECS: Tuple[MaterialSpec, ...] = (
         name="chitin_team",
         base_color=(0.30, 0.62, 0.42, 1.0),
         metallic=0.0,
-        roughness=0.60,
+        roughness=0.42,
         texture_family="chitin",
         normal_scale=0.24,
     ),
     MaterialSpec(
         name="chitin_dark",
-        base_color=(0.15, 0.35, 0.25, 1.0),
+        base_color=(0.19, 0.44, 0.29, 1.0),
         metallic=0.0,
-        roughness=0.64,
+        roughness=0.46,
         texture_family="chitin",
         normal_scale=0.24,
     ),
@@ -149,9 +149,9 @@ _SPECS: Tuple[MaterialSpec, ...] = (
     ),
     MaterialSpec(
         name="gear_gold_metal",
-        base_color=(0.88, 0.68, 0.18, 1.0),
-        metallic=0.82,
-        roughness=0.28,
+        base_color=(0.95, 0.74, 0.22, 1.0),
+        metallic=0.90,
+        roughness=0.22,
         texture_family="metal",
         normal_scale=0.34,
     ),
@@ -239,9 +239,9 @@ _SPECS: Tuple[MaterialSpec, ...] = (
     ),
     MaterialSpec(
         name="gear_brass_trim",
-        base_color=(0.74, 0.38, 0.19, 1.0),
-        metallic=0.56,
-        roughness=0.32,
+        base_color=(0.76, 0.42, 0.20, 1.0),
+        metallic=0.74,
+        roughness=0.28,
         texture_family="metal",
         normal_scale=0.34,
     ),
@@ -277,19 +277,19 @@ def register_extra_material(spec: MaterialSpec) -> MaterialSpec:
 TEAM_COLORS: Dict[str, Dict[str, List[float]]] = {
     "green": {
         "chitin_team": [0.30, 0.62, 0.42, 1.0],
-        "chitin_dark": [0.15, 0.35, 0.25, 1.0],
+        "chitin_dark": [0.19, 0.44, 0.29, 1.0],
     },
     "red": {
         "chitin_team": [0.68, 0.18, 0.20, 1.0],
-        "chitin_dark": [0.32, 0.07, 0.08, 1.0],
+        "chitin_dark": [0.48, 0.11, 0.13, 1.0],
     },
     "blue": {
         "chitin_team": [0.18, 0.44, 0.86, 1.0],
-        "chitin_dark": [0.08, 0.20, 0.48, 1.0],
+        "chitin_dark": [0.12, 0.31, 0.66, 1.0],
     },
     "black": {
         "chitin_team": [0.27, 0.27, 0.28, 1.0],
-        "chitin_dark": [0.12, 0.12, 0.13, 1.0],
+        "chitin_dark": [0.18, 0.18, 0.20, 1.0],
     },
 }
 

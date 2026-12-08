@@ -16,6 +16,7 @@ try:
     from .ability_clips_fire import add_fire_abilities
     from .base_ant import build_base_ant, sync_arm_idle_to_clip, sync_leg_flex_to_clip
     from .hit_clips import add_fire_hit
+    from .lod_profiles import scale_shell
     from .mesh_core import (
         AnimationChannel,
         AnimationClip,
@@ -41,6 +42,7 @@ except ImportError:
     from ability_clips_fire import add_fire_abilities  # type: ignore
     from base_ant import build_base_ant, sync_arm_idle_to_clip, sync_leg_flex_to_clip  # type: ignore
     from hit_clips import add_fire_hit  # type: ignore
+    from lod_profiles import scale_shell  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
         AnimationClip,
@@ -102,7 +104,7 @@ def _subdivided_rounded_box(
 ) -> MeshPart:
     """Build a watertight subdivided rounded box with dense interior face vertices for smooth curving."""
     lod = get_lod()
-    if lod in ("lod0", "item_game"):
+    if lod == "item_game":
         nx, ny, nz = max(2, min(nx, 10)), max(2, min(ny, 8)), max(1, min(nz, 2))
     elif lod == "lod1":
         nx, ny, nz = 2, 2, 1
@@ -325,21 +327,21 @@ def _build_giant_letter_a(
     tilt_deg = 25.0
 
     left_leg = (
-        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_left", material="gear_accent")
+        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_left", material="bomb_charge")
         .rotate_xyz(rz=-tilt_deg, degrees=True)
         .translate(-0.044, y_offset, 0.004)
     )
     right_leg = (
-        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_right", material="gear_accent")
+        _subdivided_rounded_box(stroke_w, leg_len, thickness, bevel=0.004, nx=6, ny=16, nz=4, name="letter_a_right", material="bomb_charge")
         .rotate_xyz(rz=+tilt_deg, degrees=True)
         .translate(+0.044, y_offset, 0.004)
     )
     apex = (
-        _subdivided_rounded_box(0.052, 0.026, thickness, bevel=0.004, nx=8, ny=4, nz=4, name="letter_a_apex", material="gear_accent")
+        _subdivided_rounded_box(0.052, 0.026, thickness, bevel=0.004, nx=8, ny=4, nz=4, name="letter_a_apex", material="bomb_charge")
         .translate(0.0, 0.064 + y_offset, 0.004)
     )
     crossbar = (
-        _subdivided_rounded_box(0.132, 0.028, thickness, bevel=0.004, nx=12, ny=4, nz=4, name="letter_a_bar", material="gear_accent")
+        _subdivided_rounded_box(0.132, 0.028, thickness, bevel=0.004, nx=12, ny=4, nz=4, name="letter_a_bar", material="bomb_charge")
         .translate(0.0, -0.020 + y_offset, 0.004)
     )
     raw_parts = [left_leg, right_leg, apex, crossbar]
@@ -399,9 +401,11 @@ def _build_fire_helmet(
     dome_ry = max(0.214, (head_top[1] - shell_y) + 0.088)
     dome_rz = max(hrz + 0.044, orig_hrz + 0.028)
 
-    # 1. Option 3 deeply-fluted vintage ribbed dome + traditional swept firefighter brim (80x32 high-res!).
+    # 1. Option 3 deeply-fluted vintage ribbed dome + traditional swept firefighter brim (80x32 showcase, 48x20 lod0).
+    # Note: 48 is an exact multiple of 16 so all 8 fluted ridges AND all 8 carved grooves align on exact vertices!
     lod = get_lod()
-    u_segs = 80
+    u_segs = 80 if lod != "lod0" else 48
+    v_segs = 32 if lod != "lod0" else 20
     start_phi = -0.04
     e_dom = 0.92
     y_min_raw = dome_ry * _spow_scalar(math.sin(start_phi), e_dom)
@@ -410,29 +414,48 @@ def _build_fire_helmet(
     def _deform_dome(pos: np.ndarray) -> np.ndarray:
         return _helmet_shell_deform_bounds(pos, y_min_raw, y_max_raw)
 
-    dome = (
-        hemisphere_shell(
-            dome_rx,
-            dome_ry,
-            dome_rz,
-            thickness=0.022,
-            start_phi=start_phi,
-            u_segs=u_segs,
-            v_segs=32,
-            e1=e_dom,
-            e2=e_dom,
-            deform_fn=_deform_dome,
-            name="helmet_dome",
-            material=_HAT_MAT,
+    if lod == "lod0":
+        with lod_profile("showcase"):
+            dome = hemisphere_shell(
+                dome_rx,
+                dome_ry,
+                dome_rz,
+                thickness=0.022,
+                start_phi=start_phi,
+                u_segs=u_segs,
+                v_segs=v_segs,
+                e1=e_dom,
+                e2=e_dom,
+                deform_fn=_deform_dome,
+                name="helmet_dome",
+                material=_HAT_MAT,
+            ).translate(hx, shell_y, shell_z)
+        eff_u = u_segs
+    else:
+        dome = (
+            hemisphere_shell(
+                dome_rx,
+                dome_ry,
+                dome_rz,
+                thickness=0.022,
+                start_phi=start_phi,
+                u_segs=u_segs,
+                v_segs=v_segs,
+                e1=e_dom,
+                e2=e_dom,
+                deform_fn=_deform_dome,
+                name="helmet_dome",
+                material=_HAT_MAT,
+            )
+            .translate(hx, shell_y, shell_z)
         )
-        .translate(hx, shell_y, shell_z)
-    )
+        eff_u, _ = scale_shell(u_segs, v_segs)
     scene.add("fire_helmet", dome)
 
     if lod != "lod1":
-        n_out = (len(dome.positions) - u_segs) // 2
-        rim_mid = 0.5 * (dome.positions[:u_segs] + dome.positions[n_out : n_out + u_segs])
-        rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-u_segs:]
+        n_out = (len(dome.positions) - eff_u) // 2
+        rim_mid = 0.5 * (dome.positions[:eff_u] + dome.positions[n_out : n_out + eff_u])
+        rim_center = 0.88 * rim_mid + 0.12 * dome.positions[-eff_u:]
         lip_pts = [(float(pt[0]), float(pt[1]), float(pt[2])) for pt in rim_center]
         brim_lip = swept_tube(
             lip_pts,
@@ -482,7 +505,7 @@ def _build_fire_helmet(
         )
         scene.add("fire_helmet", crest)
 
-    if lod == "showcase":
+    if lod != "lod1":
         rib_specs = (
             (180.0, 0.24, 0.0135, "back"),
             (90.0, 0.26, 0.0125, "left"),
@@ -590,7 +613,7 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
         .scale(1.0, 1.0, 0.88)
         .translate(0.0, lens_cy, 0.0)
     )
-    if lod == "showcase":
+    if lod != "lod1":
         for z_sign, tag in ((+1.0, "front"), (-1.0, "back")):
             parts.append(
                 torus_arc(lens_r - 0.004, 0.0058, u_segs=30, v_segs=8, plane="xy", name=f"{prefix}_bezel_{tag}", material="gear_brass_trim")
@@ -636,7 +659,7 @@ def _build_fire_belt_and_holster(
 
     # Ray-cast horizontal radial spokes at `belt_y` straight onto `thorax_core` for zero air gap!
     lod = get_lod()
-    n_belt = 28 if lod == "showcase" else (20 if lod == "lod0" else 6)
+    n_belt = 6 if lod == "lod1" else 28
     belt_pts: List[Tuple[float, float, float]] = []
     if thorax_core is not None:
         tri = thorax_core.positions.astype(np.float64)[thorax_core.indices.reshape(-1, 3)]
@@ -682,7 +705,7 @@ def _build_fire_belt_and_holster(
     # Gleaming brass firefighter buckle centered cleanly on the front (+Z) of the waist belt.
     front_pt = max(belt_pts, key=lambda pt: pt[2])
     bx, by, bz = front_pt[0], front_pt[1], front_pt[2] + 0.0065
-    if lod == "showcase":
+    if lod != "lod1":
         scene.add(
             "fire_belt",
             [
@@ -697,7 +720,7 @@ def _build_fire_belt_and_holster(
     # Right-hip (-X) leather holster loop & brass rivet stud anchoring the side-holstered magnifying glass.
     hip_pt = min(belt_pts, key=lambda pt: pt[0] + 0.35 * abs(pt[2] + 0.022))
     hx, hy, hz = hip_pt[0] - 0.005, hip_pt[1], hip_pt[2]
-    if lod == "showcase":
+    if lod != "lod1":
         holster_tab = (
             rounded_box(0.016, 0.030, 0.024, bevel=0.004, segs=2, name="fire_holster_tab", material="gear_dark")
             .translate(hx - 0.004, hy, hz)

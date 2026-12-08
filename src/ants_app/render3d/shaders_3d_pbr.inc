@@ -1,6 +1,6 @@
 // Shared GLSL 330 Core / 300 ES shaders for instanced rigid-node 3D ants and 221 map items,
 // with RGBA32F texelFetch pose lookup (zero float-filtering extensions), 8-vec3 TeamColorBlock UBO,
-// 16-entry MaterialBlock UBO, directional PBR lighting + shadow map, and instanced shadow depth pass.
+// 32-entry MaterialBlock UBO, directional PBR lighting + shadow map, and instanced shadow depth pass.
 // Included strictly by renderer_3d.cpp (never carries a #version line; gl_shader.cpp prepends the platform header).
 
 namespace {
@@ -130,10 +130,10 @@ layout(std140) uniform TeamColorBlock {
 };
 
 layout(std140) uniform MaterialBlock {
-    vec4 u_matBase[16];      // linear rgb + alpha
-    vec4 u_matPbr[16];       // metallic, roughness, normalScale, matKind
-    vec4 u_matEmissive[16];  // linear emissive rgb, hasNormalTex (0/1)
-    vec4 u_matTexLayers[16]; // baseLayer, normalLayer, mrLayer, unused
+    vec4 u_matBase[32];      // linear rgb + alpha
+    vec4 u_matPbr[32];       // metallic, roughness, normalScale, matKind
+    vec4 u_matEmissive[32];  // linear emissive rgb, hasNormalTex (0/1)
+    vec4 u_matTexLayers[32]; // baseLayer, normalLayer, mrLayer, unused
 };
 
 in vec3 v_worldPos;
@@ -373,7 +373,7 @@ void main() {
         }
     }
 
-    int mi = clamp(int(v_matIdx), 0, 15);
+    int mi = clamp(int(v_matIdx), 0, 31);
     vec4 matBase = u_matBase[mi];
     vec4 matPbr = u_matPbr[mi];
     vec4 matEmis = u_matEmissive[mi];
@@ -388,7 +388,7 @@ void main() {
     } else if (v_teamSlot == 2u) {
         vec3 tc = u_teamColors[4 + tid].rgb;
         float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
-        baseCol = mix(vec3(tLuma), tc, 0.84);
+        baseCol = mix(vec3(tLuma), tc, 0.96);
     } else if (v_teamSlot == 3u && u_teamColors[tid].a > 0.5) {
         // Custom-colored anthill waving pennant flag & team trim accents
         vec3 tc = u_teamColors[tid].rgb;
@@ -474,8 +474,8 @@ void main() {
     vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
 
     float coatW = matKind == 1 ? 0.46 * (1.0 - smoothstep(0.16, 0.46, rough))
-                : (matKind == 2 ? 0.08 : (matKind == 3 ? 0.14 : (matKind == 6 ? 0.68 : 0.0)));
-    float coatR = matKind == 2 ? 0.44 : (matKind == 3 ? 0.36 : (matKind == 6 ? 0.085 : 0.13));
+                : (matKind == 2 ? 0.31 : (matKind == 3 ? 0.14 : (matKind == 6 ? 0.68 : 0.0)));
+    float coatR = matKind == 2 ? 0.21 : (matKind == 3 ? 0.36 : (matKind == 6 ? 0.085 : 0.13));
     if (u_stormParams.x > 0.001) {
         float wetUp = smoothstep(-0.10, 0.65, N.y) * clamp(u_stormParams.x, 0.0, 1.0);
         rough = mix(rough, max(0.14, rough * 0.72), wetUp * 0.75);
@@ -498,8 +498,15 @@ void main() {
             coatR = mix(coatR, 0.28, snowCap * 0.60);
         }
     }
-    float keyCoat = matKind == 2 ? 0.10 * (1.0 - smoothstep(0.45, 0.80, rough)) : coatW;
-    vec3 coatTint = matKind == 2 ? mix(vec3(1.0), clamp(albedo * 1.9 + vec3(0.24), 0.0, 1.0), 0.38) : vec3(1.0);
+    float metalPol = (matKind == 0) ? smoothstep(0.50, 0.82, met) * (1.0 - smoothstep(0.26, 0.56, rough)) : 0.0;
+    if (metalPol > 0.001) {
+        coatW = max(coatW, 0.24 * metalPol);
+        coatR = min(coatR, 0.18);
+    }
+    float keyCoat = matKind == 2 ? 0.36 * (1.0 - smoothstep(0.55, 0.88, rough)) : coatW;
+    vec3 coatTint = matKind == 2
+        ? mix(vec3(1.0), clamp(albedo * 1.7 + vec3(0.32), 0.0, 1.0), 0.24)
+        : (metalPol > 0.001 ? mix(vec3(1.0), clamp(albedo * 1.45 + vec3(0.28), 0.0, 1.0), 0.55 * metalPol) : vec3(1.0));
 
     float keyDot = max(dot(N, u_keyDir), 0.0);
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
@@ -549,18 +556,19 @@ void main() {
     vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
     float envAtten = (1.0 - rough) * (1.0 - rough);
     vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
-    vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * specOccl * geoAo * u_lightMix.y;
+    float metalEnvBoost = mix(1.0, 1.38, metalPol);
+    vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * specOccl * geoAo * u_lightMix.y;
     vec3 envCoat = vec3(0.0);
     if (coatW > 0.005) {
         envCoat = studioEnv(R, coatR) * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
-                  (matKind == 2 ? 0.02 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
+                  (matKind == 2 ? 0.20 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
     }
 
     vec3 sssBounce = vec3(0.0);
     float rawKeyN = dot(N, u_keyDir);
     if (matKind == 2) {
-        float wrapKey = clamp((rawKeyN + 0.24) / 1.24, 0.0, 1.0);
-        sssBounce = (albedo * vec3(1.16, 1.08, 0.92) + vec3(0.008, 0.008, 0.006)) * (wrapKey * (1.0 - keyDot)) * 0.16 * aoEff * geoAo * min(u_lightMix.x, 1.15);
+        float wrapKey = clamp((rawKeyN + 0.30) / 1.30, 0.0, 1.0);
+        sssBounce = (albedo * vec3(1.18, 1.08, 0.94) + vec3(0.006, 0.007, 0.008)) * (wrapKey * (1.0 - keyDot)) * 0.22 * aoEff * geoAo * min(u_lightMix.x, 1.15);
     } else if (matKind == 3) {
         float wrapLeaf = clamp((rawKeyN + 0.38) / 1.38, 0.0, 1.0);
         vec3 backH = normalize(u_keyDir + N * 0.42);
@@ -581,9 +589,9 @@ void main() {
 
     float fresnelRim = pow(1.0 - NoV, 2.6) * smoothstep(-0.22, 0.65, N.y);
     float rimMask = mix(0.18, 1.0, smoothstep(-0.20, 0.85, dot(N, u_rimDir)));
-    float rimAlbMix = (v_teamSlot != 0u) ? 0.24 : ((matKind == 2 || matKind == 3 || matKind == 6) ? 0.48 : 0.22);
+    float rimAlbMix = (v_teamSlot != 0u) ? 0.32 : ((matKind == 2 || matKind == 3 || matKind == 6) ? 0.48 : mix(0.22, 0.62, metalPol));
     vec3 rimTint = mix(u_envRimTint, albedo * 1.35 + u_envRimTint * 0.34, rimAlbMix);
-    float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.30 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : 0.18))));
+    float rimStr = matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol)))));
     vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
     vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));

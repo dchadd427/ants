@@ -245,7 +245,7 @@ void sample_model_clip(const GlModelAsset& model,
 }
 
 // Smooth, collapse-free analytical eyelid blink closure weight in [0, 1] for podium ants & portraits
-// (50 ms close, 130 ms crisp full-closed hold, 60 ms reopen, plus occasional alternating double-blink beat).
+// (single natural blink per cycle: 50 ms close, 130 ms crisp full-closed hold, 60 ms reopen).
 float eval_showcase_blink_envelope(float u) noexcept {
     const float c = std::clamp(u, 0.0f, 1.0f);
     if (c < 0.21f) {
@@ -264,10 +264,6 @@ float eval_showcase_blink(float time_sec, float phase_offset, float period_sec) 
     const float cyc = std::fmod(shifted, period);
     if (cyc < kBlinkWindowSec) {
         return eval_showcase_blink_envelope(cyc / kBlinkWindowSec);
-    }
-    const uint32_t cyc_idx = static_cast<uint32_t>(std::floor(shifted / period));
-    if ((cyc_idx & 1u) == 1u && cyc >= 0.42f && cyc < (0.42f + 0.22f)) {
-        return eval_showcase_blink_envelope((cyc - 0.42f) / 0.22f);
     }
     return 0.0f;
 }

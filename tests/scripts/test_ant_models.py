@@ -1594,7 +1594,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_ant_lod0_and_lod1_budgets_grounding_and_127_clips(self):
-        """All 6 ant classes meet smooth near-showcase LOD0 (8,000..22,000 tris) & smooth LOD1 (1,300..2,000 tris) with grounding, team_slot, and 127 clips."""
+        """All 6 ant classes meet Showcase-grade LOD0 (20,000..52,000 tris) & smooth LOD1 (1,300..2,400 tris) with grounding, team_slot, and 127 clips."""
         import json
         import struct
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
@@ -1602,7 +1602,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         showcase_scenes = self._build_all_six()
         reg = {}
-        for lod, lo_tris, hi_tris in (("lod0", 8000, 22000), ("lod1", 1300, 2000)):
+        for lod, lo_tris, hi_tris in (("lod0", 20000, 52000), ("lod1", 1300, 2400)):
             total_clips = 0
             for cls_name in ANT_CLASSES:
                 sc = build_scene_for(cls_name, lod=lod)
@@ -1625,12 +1625,14 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 self.assertEqual(info["animations"], exp_clips, f"{cls_name} {lod} clip mismatch")
                 total_clips += len(info["animations"])
 
-                # Standard glTF 2.0 external URIs, zero custom extensions, and valid team_slot extras on every material.
+                # Standard glTF 2.0 external URIs, zero custom extensions, <= 32 GPU MaterialBlock UBO slots, and valid team_slot extras on every material.
                 jlen = struct.unpack_from("<I", glb, 12)[0]
                 doc = json.loads(glb[20 : 20 + jlen].decode("utf-8"))
                 self.assertNotIn("extensionsUsed", doc)
                 self.assertNotIn("extensionsRequired", doc)
-                for mat in doc.get("materials", []):
+                mats = doc.get("materials", [])
+                self.assertLessEqual(len(mats), 32, f"{cls_name} {lod} material count {len(mats)} exceeds GPU MaterialBlock[32] cap")
+                for mat in mats:
                     self.assertIn("extras", mat, f"{cls_name} {lod} material {mat.get('name')} missing extras")
                     self.assertIn(mat["extras"].get("team_slot"), (0, 1, 2))
             self.assertEqual(total_clips, 127, f"Expected 127 total clips at {lod}, got {total_clips}")
@@ -1823,7 +1825,10 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
         self.assertLess(max(c_black) - min(c_black), 0.05, "black chitin must stay neutral charcoal (no blue cast)")
         chitin = materials.get_material("chitin_team")
         self.assertEqual(chitin.metallic, 0.0)
-        self.assertTrue(0.55 <= chitin.roughness <= 0.70, f"expected organic matte-satin roughness, got {chitin.roughness}")
+        self.assertTrue(0.36 <= chitin.roughness <= 0.50, f"expected Showcase satin-gloss chitin roughness, got {chitin.roughness}")
+        chitin_dark = materials.get_material("chitin_dark")
+        self.assertEqual(chitin_dark.metallic, 0.0)
+        self.assertTrue(0.38 <= chitin_dark.roughness <= 0.54, f"expected Showcase satin-gloss chitin_dark roughness, got {chitin_dark.roughness}")
         for cls_name in ("bomber", "fire", "swimmer"):
             arm_mats = {p.material for p in scenes[cls_name].nodes["arm_left"]}
             self.assertIn("chitin_team", arm_mats, f"{cls_name} arm_left should use chitin_team for top-down readability")
@@ -1937,6 +1942,71 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     float(f_ring[:, 1].max()) - 0.001,
                     f"{cname} {lod_name} proximal shin knee cap not inset inside femur",
                 )
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_showcase_lod0_team_tinted_limbs_fire_emblem_and_combat_pouches(self):
+        """Verify Showcase-grade LOD0: zero neutral-black biological limbs/antennae/mandibles, Swimmer rubber flippers, Fire magenta 'A', and Combat beveled gold pouches + 3-piece X-buckle."""
+        from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
+
+        bio_tokens = (
+            "antenna", "mandible", "arm", "forearm", "hand", "fist", "claw",
+            "leg", "shin", "tarsus", "foot", "thigh", "femur", "deltoid",
+            "bicep", "elbow", "shoulder", "neck", "brow", "mouth", "clypeus",
+            "orbital", "eyelid", "carapace", "thorax", "gaster", "pelvis", "cranium",
+        )
+        # Inorganic parts whose names happen to contain a bio token (e.g. Combat bicep cloth band, Bomber harness_shoulder / pack_bomb_foot, Swimmer snorkel_mouthpiece)
+        inorganic_prefixes = ("bicep_cloth", "cloth_knot", "harness_shoulder", "flipper_", "pack_bomb_", "snorkel_")
+
+        for lod_name in ("showcase", "lod0", "lod1"):
+            for cls_name in ANT_CLASSES:
+                sc = build_scene_for(cls_name, lod=lod_name)
+                for p in sc.world_parts():
+                    if p.material != "gear_dark":
+                        continue
+                    pname = p.name.lower()
+                    if any(pname.startswith(pre) for pre in inorganic_prefixes):
+                        continue
+                    for tok in bio_tokens:
+                        self.assertNotIn(
+                            tok,
+                            pname,
+                            f"{cls_name} {lod_name} biological part '{p.name}' must not use flat neutral gear_dark",
+                        )
+
+            # Swimmer flippers must remain dark rubber (gear_dark) across every LOD.
+            sw = build_scene_for("swimmer", lod=lod_name)
+            flippers = [p for p in sw.world_parts() if p.name.startswith("flipper_")]
+            self.assertGreaterEqual(len(flippers), 4, f"swimmer {lod_name} missing flippers")
+            for fp in flippers:
+                self.assertEqual(fp.material, "gear_dark", f"swimmer {lod_name} {fp.name} must remain dark rubber gear_dark")
+
+            # Fire Ant helmet 'A' emblem must use vibrant reddish-pink/magenta bomb_charge across every LOD.
+            fire = build_scene_for("fire", lod=lod_name)
+            letter_a_parts = [p for p in fire.world_parts() if p.name.startswith("letter_a_")]
+            self.assertEqual(
+                {p.name for p in letter_a_parts},
+                {"letter_a_left", "letter_a_right", "letter_a_apex", "letter_a_bar"},
+                f"fire {lod_name} missing helmet 'A' strokes",
+            )
+            for lp in letter_a_parts:
+                self.assertEqual(lp.material, "bomb_charge", f"fire {lod_name} {lp.name} must use bomb_charge")
+
+        # Combat Ant LOD0 must include full beveled multi-piece tactical pouches + full 3-piece front & back X-buckles.
+        combat_lod0 = build_scene_for("combat", lod="lod0")
+        c_parts = {p.name: p for p in combat_lod0.world_parts()}
+        pouch_bodies = [p for name, p in c_parts.items() if name.startswith("tactical_pouch_")]
+        pouch_flaps = [p for name, p in c_parts.items() if name.startswith("pouch_flap_")]
+        pouch_seams = [p for name, p in c_parts.items() if name.startswith("pouch_seam_")]
+        self.assertGreaterEqual(len(pouch_bodies), 30, f"combat lod0 expected >= 30 tactical pouches, got {len(pouch_bodies)}")
+        self.assertEqual(len(pouch_flaps), len(pouch_bodies), "combat lod0 pouches missing top flaps")
+        self.assertEqual(len(pouch_seams), len(pouch_bodies), "combat lod0 pouches missing seam creases")
+        for pb in pouch_bodies:
+            self.assertEqual(pb.material, "gear_gold_metal", f"combat lod0 {pb.name} must be gleaming gear_gold_metal")
+        for req_buckle in (
+            "buckle_frame_front", "buckle_recess_front", "buckle_boss_front",
+            "buckle_frame_back", "buckle_recess_back", "buckle_boss_back",
+        ):
+            self.assertIn(req_buckle, c_parts, f"combat lod0 missing 3-piece X-buckle part {req_buckle}")
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_anthill_round_bottlecap_hatch_zero_occlusion_and_ground_seat(self):

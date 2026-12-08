@@ -1159,7 +1159,7 @@ int main(int argc, char* argv[]) {
             ASSERT_FALSE(cfg.startup_error.empty());
         }
 
-        // 9d. UnitsRenderer3D linear TeamColorBlock UBO derivation (chitin_team 0..3 & chitin_dark 4..7 at 45% linear luminance)
+        // 9d. UnitsRenderer3D linear TeamColorBlock UBO derivation (chitin_team 0..3 & chitin_dark 4..7 at kDarkLuminanceFactor linear luminance)
         const auto default_ubo = render3d::UnitsRenderer3D::compute_team_ubo_data(CustomTeamColors{});
         CustomTeamColors partial{};
         ASSERT_TRUE(team_colors::parse_spec("9b59b6,,06b6d4,", partial));
@@ -1171,15 +1171,15 @@ int main(int argc, char* argv[]) {
             ASSERT_NEAR(custom_ubo[3][c], default_ubo[3][c], 1e-6f);
             ASSERT_NEAR(custom_ubo[7][c], default_ubo[7][c], 1e-6f);
         }
-        // Seat 0 (#9b59b6) linear conversion, custom-flag (.w == 1), & 45% dark crevice contrast
+        // Seat 0 (#9b59b6) linear conversion, custom-flag (.w == 1), & kDarkLuminanceFactor dark limb/crevice contrast
         ASSERT_NEAR(custom_ubo[0][0], team_colors::srgb_to_linear(0x9B / 255.0f), 1e-5f);
         ASSERT_NEAR(custom_ubo[0][1], team_colors::srgb_to_linear(0x59 / 255.0f), 1e-5f);
         ASSERT_NEAR(custom_ubo[0][2], team_colors::srgb_to_linear(0xB6 / 255.0f), 1e-5f);
         ASSERT_NEAR(custom_ubo[0][3], 1.0f, 1e-6f);
         ASSERT_NEAR(custom_ubo[1][3], 0.0f, 1e-6f);
-        ASSERT_NEAR(custom_ubo[4][0], custom_ubo[0][0] * 0.45f, 1e-5f);
-        ASSERT_NEAR(custom_ubo[4][1], custom_ubo[0][1] * 0.45f, 1e-5f);
-        ASSERT_NEAR(custom_ubo[4][2], custom_ubo[0][2] * 0.45f, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][0], custom_ubo[0][0] * team_colors::kDarkLuminanceFactor, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][1], custom_ubo[0][1] * team_colors::kDarkLuminanceFactor, 1e-5f);
+        ASSERT_NEAR(custom_ubo[4][2], custom_ubo[0][2] * team_colors::kDarkLuminanceFactor, 1e-5f);
         ASSERT_NEAR(custom_ubo[4][3], 1.0f, 1e-6f);
         // Dynamic human color names follow custom overrides instead of stale classic slot names
         ASSERT_EQ(std::string(team_colors::color_name(0, partial)), "Purple");
