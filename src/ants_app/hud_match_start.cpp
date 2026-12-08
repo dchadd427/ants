@@ -1,6 +1,6 @@
 // The dialog of a match's start on the match screen (hud.hpp): the original's "Get ready to play!" dialog (Ants.exe 0x1017127) and, for a match of a room with two or more people (network protocol 21),
 // the COUNTDOWN CARD (countdown_card.hpp, docs/VIEW_AND_HUD.md "The countdown card") that takes its place while the host holds the first turn: the card, the keys and the clicks that it lets through
-// (the chat's, Quit and Fullscreen), everything else stays out of the match.
+// (the chat's, Settings, Quit and Fullscreen), everything else stays out of the match.
 #include "ants_app/hud.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/text_layout.hpp"
@@ -461,10 +461,10 @@ void HUD::render_match_start_modal(IRenderer& renderer, const assets::AssetArchi
     draw_label(renderer, "Waiting for others...", mx + 30, my + 190, 240, ColorRGBA{31, 23, 51, 255}, FontSize::Px24, true);
 }
 
-// The keys of the chat while the countdown card is up (protocol 21): the chat's own keys and nothing of the match. Backspace edits the line, Enter sends it (to the team when the player has an ally, as
-// in the match), F9 - F12 send the quick chat texts, Ctrl+Q asks to quit as it does in the match; every other key is swallowed, as the dialog of every match swallows them. The printable keys are
-// swallowed too: the characters of a line come as text input (handle_text_input: SDL_TEXTINPUT, which the application hands over whatever dialog is up, and a phone's keyboard through the page), and
-// a key event beside it would type every letter twice (the application does not hand a printable key to the HUD when no dialog is up; with the card up it does).
+// The keys of the chat while the countdown card is up (protocol 21): the chat's own keys, Settings (Esc when chat input is not open, Ctrl+O), and Ctrl+Q to quit; nothing of the match. Backspace edits
+// the line, Enter sends it (to the team when the player has an ally, as in the match), F9 - F12 send the quick chat texts; every other key is swallowed, as the dialog of every match swallows them. The
+// printable keys are swallowed too: the characters of a line come as text input (handle_text_input: SDL_TEXTINPUT, which the application hands over whatever dialog is up, and a phone's keyboard through
+// the page), and a key event beside it would type every letter twice (the application does not hand a printable key to the HUD when no dialog is up; with the card up it does).
 bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
     const bool ctrl = (mod & KMOD_CTRL) != 0 || (mod & KMOD_GUI) != 0;
     const bool shift = (mod & KMOD_SHIFT) != 0;
@@ -485,7 +485,12 @@ bool HUD::handle_countdown_key(int32_t key, uint16_t mod, bool repeat) {
                 chat_input_.clear();
                 hud_3d_.close_chat_input(clock_ms());
                 sync_hud_3d_layout();
+                return true;
             }
+            if (!repeat && on_menu_request_) on_menu_request_();
+            return true;
+        case 'o': case 'O':
+            if (ctrl && !repeat && on_menu_request_) on_menu_request_();
             return true;
         case 'q': case 'Q':
             if (ctrl) open_quit_dialog();
@@ -594,16 +599,26 @@ CountdownCard HUD::countdown_card_now() const noexcept {
     return countdown_card(layout_.view(), countdown_card_scale(layout_.view(), layout_.height, card_output_scale_), rows);
 }
 
-// A press while the card is up (protocol 21): nothing of the match is in reach (a press on the map takes hold of the ground, on the minimap moves the view), the chat's buttons, Quit and Fullscreen are. The
-// press only captures the button; the release acts on it.
+// A press while the card is up (protocol 21): nothing of the match is in reach (a press on the map takes hold of the ground, on the minimap moves the view), the chat's buttons, Options / Settings,
+// Quit and Fullscreen are. The press only captures the button; the release acts on it.
 bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera) {
     if (button != SDL_BUTTON_LEFT) return true;
     if (radar_map_w_ == 0 && radar_map_h_ == 0 && sim.grid().width() > 0 && sim.grid().height() > 0) {
         radar_map_w_ = sim.grid().width();
         radar_map_h_ = sim.grid().height();
     }
+    if (modern_3d_hud_) {
+        sync_hud_3d_world(world_of(sim));
+    }
     if (quit_button_.contains(x, y)) {
         quit_button_.is_pressed = true;
+        play_sfx(sim::SoundID::ButtonClick);
+    } else if (options_button_.contains(x, y)) {
+        options_button_.is_pressed = true;
+        if (modern_3d_hud_) {
+            (void)hud_3d_.handle_mouse_down(x, y, button, chat_writable(), is_on_team_, 0u, clock_ms());
+            hud_3d_pointer_captured_ = true;
+        }
         play_sfx(sim::SoundID::ButtonClick);
     } else if (options_.chat && send_to_button_.contains(x, y)) {
         send_to_button_.is_pressed = true;
@@ -630,11 +645,17 @@ bool HUD::handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim:
 }
 
 // A release while the card is up: what a press captured acts at the release, on the button (`fire_*` are the release's own decisions, handle_mouse_up)
-bool HUD::handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_quit, bool fire_all, bool fire_team) {
+bool HUD::handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_options, bool fire_quit, bool fire_all, bool fire_team) {
     const bool fire_fullscreen = left_release && countdown_button_pressed_ && countdown_button_rect().contains(x, y);
     countdown_button_pressed_ = false;
+    if (modern_3d_hud_) {
+        hud_3d_pointer_captured_ = false;
+        hud_3d_.cancel_press();
+    }
     if (fire_quit) open_quit_dialog();
-    else if (fire_all) send_chat(false);
+    else if (fire_options) {
+        if (on_menu_request_) on_menu_request_();
+    } else if (fire_all) send_chat(false);
     else if (fire_team) send_chat(true);
     else if (fire_fullscreen && on_fullscreen_) on_fullscreen_();
     return true;

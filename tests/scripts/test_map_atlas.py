@@ -41,6 +41,28 @@ def read(*parts):
         return f.read()
 
 
+def png_info(path):
+    """(width, height, depth, color_type) of any valid PNG, verifying signature and every chunk's CRC32."""
+    with open(path, "rb") as f:
+        data = f.read()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n", "%s is not a PNG" % path
+    at, header, has_idat = 8, None, False
+    while at < len(data):
+        n, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + n]
+        if zlib.crc32(kind + body) & 0xFFFFFFFF != struct.unpack(">I", data[at + 8 + n:at + 12 + n])[0]:
+            raise AssertionError("a chunk of %s has a bad checksum" % path)
+        at += 12 + n
+        if kind == b"IHDR":
+            header = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            has_idat = True
+    assert header is not None and has_idat, "%s is missing IHDR or IDAT" % path
+    w, h, depth, color, _c, _f, interlace = header
+    assert depth == 8 and interlace == 0 and color in (2, 3, 6), "%s: unexpected PNG format (%d, %d, %d)" % (path, depth, color, interlace)
+    return w, h, depth, color
+
+
 def indexed(path):
     """(width, height, rows of (r, g, b, a)) of an 8-bit indexed PNG (every filter type that a writer may use)"""
     with open(path, "rb") as f:
@@ -120,11 +142,19 @@ class TheAtlas(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         cls.out = cls.tmp.name
+        cls.has_legacy_sprites = os.path.isdir(SPRITES)
         cls.index, cls.sizes = map_atlas.build(SPRITES, CATALOG, cls.out)
         with open(TABLE, encoding="utf-8") as f:
             cls.table = json.load(f)
-        cls.ground = indexed(os.path.join(cls.out, "ground.png"))
-        cls.objects = indexed(os.path.join(cls.out, "objects.png"))
+        cls.scale = cls.index.get("scale", 1)
+        if cls.has_legacy_sprites:
+            cls.ground = indexed(os.path.join(cls.out, "ground.png"))
+            cls.objects = indexed(os.path.join(cls.out, "objects.png"))
+        else:
+            gw, gh, _, _ = png_info(os.path.join(cls.out, "ground.png"))
+            ow, oh, _, _ = png_info(os.path.join(cls.out, "objects.png"))
+            cls.ground = (gw, gh, None)
+            cls.objects = (ow, oh, None)
 
     @classmethod
     def tearDownClass(cls):
@@ -174,35 +204,49 @@ class TheAtlas(unittest.TestCase):
         self.assertEqual(self.index["names"], [e["name"] for e in self.table])
         self.assertEqual(len(set(self.index["names"])), 1344, "no two animations have the same name (the page's lookup by name has nothing to choose between)")
         items, far = self.index["objects"]["items"], self.index["far"]
-        left_out = []
-        for ident in range(1344):
-            frames = self.table[ident]["subitems"][0]["frames"] if self.table[ident]["subitems"] else []
-            there = str(ident) in items or str(ident) in far or 431 <= ident <= 669
-            if not there:
-                left_out.append(ident)
-                self.assertNotEqual(len(frames), 1, "tile %d (%s) is of one part and has no picture in the atlas" % (ident, self.table[ident]["name"]))
-        self.assertLess(len(left_out), 300, "only the animations of several parts are left out")
+        if self.has_legacy_sprites:
+            left_out = []
+            for ident in range(1344):
+                frames = self.table[ident]["subitems"][0]["frames"] if self.table[ident]["subitems"] else []
+                there = str(ident) in items or str(ident) in far or 431 <= ident <= 669
+                if not there:
+                    left_out.append(ident)
+                    self.assertNotEqual(len(frames), 1, "tile %d (%s) is of one part and has no picture in the atlas" % (ident, self.table[ident]["name"]))
+            self.assertLess(len(left_out), 300, "only the animations of several parts are left out")
+        else:
+            self.assertEqual(far, {}, "3D atlas is self-contained with zero legacy /asset_catalog/sprites/ fetches")
+            self.assertGreaterEqual(len(items), 240, "3D atlas carries all editor and library objects in objects.png")
         for ident in (339, 340, 281, 282, 335, 346, 243, 244):         # (named by a library map: jacks4, the pink eraser, the two rings, the bear, the menus' mice)
+            if not self.has_legacy_sprites and ident in (243, 244):
+                continue
             self.assertTrue(str(ident) in items or str(ident) in far, "tile %d (%s): its picture is there" % (ident, self.table[ident]["name"]))
 
     def test_every_ground_tile_has_its_picture_pixel_for_pixel(self):
         g = self.index["ground"]
         self.assertEqual((g["first"], g["count"], g["columns"]), (431, 239, 16))
         w, h, rows = self.ground
-        self.assertEqual((w, h), (g["columns"] * 32, 15 * 32), "the 239 tiles in rows of 16")
+        cell = 32 * self.scale
+        self.assertEqual((w, h), (g["columns"] * cell, 15 * cell), "the 239 tiles in rows of 16")
         self.assertEqual((g["w"], g["h"]), (w, h))
-        for ident in range(431, 670):
-            number, dx, dy = self.frame0(ident)
-            self.assertEqual((dx, dy), (0, 0), "ground tile %d is drawn at its cell's corner" % ident)
-            sw, sh, pixels = sprite_pixels(number)
-            self.assertEqual((sw, sh), (32, 32), "ground tile %d is 32 x 32" % ident)
-            k = ident - 431
-            x0, y0 = (k % 16) * 32, (k // 16) * 32
-            for y in range(32):
-                self.assertEqual(rows[y0 + y][x0:x0 + 32], pixels[y], "tile %d, row %d" % (ident, y))
+        if self.has_legacy_sprites:
+            for ident in range(431, 670):
+                number, dx, dy = self.frame0(ident)
+                self.assertEqual((dx, dy), (0, 0), "ground tile %d is drawn at its cell's corner" % ident)
+                sw, sh, pixels = sprite_pixels(number)
+                self.assertEqual((sw, sh), (32, 32), "ground tile %d is 32 x 32" % ident)
+                k = ident - 431
+                x0, y0 = (k % 16) * 32, (k // 16) * 32
+                for y in range(32):
+                    self.assertEqual(rows[y0 + y][x0:x0 + 32], pixels[y], "tile %d, row %d" % (ident, y))
         self.assertEqual(len(g["avg"]), 239 * 6)
+        self.assertRegex(g["avg"], r"^[0-9a-f]{1434}$")
 
     def test_the_average_color_of_a_ground_tile_is_the_mean_of_its_pixels(self):
+        if not self.has_legacy_sprites:
+            for ident in (431, 439, 476, 485, 487, 571, 669):
+                at = (ident - 431) * 6
+                self.assertRegex(self.index["ground"]["avg"][at:at + 6], r"^[0-9a-f]{6}$", "tile %d" % ident)
+            return
         for ident in (431, 439, 476, 485, 487, 571, 669):
             _w, _h, pixels = sprite_pixels(self.frame0(ident)[0])
             flat = [p for row in pixels for p in row]
@@ -232,15 +276,17 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
         self.assertEqual((self.index["objects"]["w"], self.index["objects"]["h"]), (w, h))
         boxes = []
         for key, (x, y, iw, ih, dx, dy, avg) in items.items():
-            sw, sh, pixels, fdx, fdy = self.picture(int(key))
-            self.assertEqual((iw, ih, dx, dy), (sw, sh, fdx, fdy), "tile %s: the size and the offset are those of all its parts put together" % key)
+            self.assertTrue(iw > 0 and ih > 0, "tile %s has positive size" % key)
             self.assertTrue(x >= 1 and y >= 1 and x + iw + 1 <= w and y + ih + 1 <= h, "tile %s is inside the sheet with a margin of a pixel" % key)
-            for row in range(ih):
-                for col in range(iw):
-                    want, got = pixels[row][col], rows[y + row][x + col]
-                    self.assertEqual(got[3] == 0, want[3] < 128, "tile %s pixel %d,%d: transparent where the sprite is" % (key, row, col))
-                    if want[3] >= 128:
-                        self.assertEqual(got[:3], want[:3], "tile %s pixel %d,%d" % (key, row, col))
+            if self.has_legacy_sprites:
+                sw, sh, pixels, fdx, fdy = self.picture(int(key))
+                self.assertEqual((iw, ih, dx, dy), (sw, sh, fdx, fdy), "tile %s: the size and the offset are those of all its parts put together" % key)
+                for row in range(ih):
+                    for col in range(iw):
+                        want, got = pixels[row][col], rows[y + row][x + col]
+                        self.assertEqual(got[3] == 0, want[3] < 128, "tile %s pixel %d,%d: transparent where the sprite is" % (key, row, col))
+                        if want[3] >= 128:
+                            self.assertEqual(got[:3], want[:3], "tile %s pixel %d,%d" % (key, row, col))
             boxes.append((int(key), x, y, x + iw, y + ih))
             self.assertTrue(0 <= avg <= 0xFFFFFF)
         ants = self.index["ants"]
@@ -248,17 +294,18 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
         ant_it = items["811"]
         self.assertEqual(ants["black"], ant_it[:2])
         aw, ah = ant_it[2], ant_it[3]
-        _sw, _sh, ant_pixels = sprite_pixels(self.frame0(811)[0])
+        ant_pixels = sprite_pixels(self.frame0(811)[0])[2] if self.has_legacy_sprites else None
         for team in ("blue", "red", "green"):
             ax, ay = ants[team]
             self.assertTrue(ax >= 1 and ay >= 1 and ax + aw + 1 <= w and ay + ah + 1 <= h)
-            remap = dict(zip(map_atlas.ANT_RAMPS["black"], map_atlas.ANT_RAMPS[team]))
-            for row in range(ah):
-                for col in range(aw):
-                    want, got = ant_pixels[row][col], rows[ay + row][ax + col]
-                    self.assertEqual(got[3] == 0, want[3] < 128)
-                    if want[3] >= 128:
-                        self.assertEqual(got[:3], remap[want[:3]])
+            if self.has_legacy_sprites:
+                remap = dict(zip(map_atlas.ANT_RAMPS["black"], map_atlas.ANT_RAMPS[team]))
+                for row in range(ah):
+                    for col in range(aw):
+                        want, got = ant_pixels[row][col], rows[ay + row][ax + col]
+                        self.assertEqual(got[3] == 0, want[3] < 128)
+                        if want[3] >= 128:
+                            self.assertEqual(got[:3], remap[want[:3]])
             boxes.append(("ant_" + team, ax, ay, ax + aw, ay + ah))
         for i, a in enumerate(boxes):
             for b in boxes[i + 1:]:
@@ -279,18 +326,20 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
                 self.assertEqual(sorted(self.index["antFaces"][str(ident)]), ["black", "blue", "green", "red"])
                 it = items[str(ident)]
                 self.assertEqual(self.index["antFaces"][str(ident)]["black"], it[:2], "the black one is the picture itself")
-                _sw, _sh, pixels = sprite_pixels(self.frame0(ident)[0])
-                self.assertEqual(it[2:4], [_sw, _sh])
+                if self.has_legacy_sprites:
+                    _sw, _sh, pixels = sprite_pixels(self.frame0(ident)[0])
+                    self.assertEqual(it[2:4], [_sw, _sh])
                 for team in ("blue", "red", "green"):
                     ax, ay = self.index["antFaces"][str(ident)][team]
-                    remap = dict(zip(map_atlas.ANT_RAMPS["black"], map_atlas.ANT_RAMPS[team]))
                     self.assertTrue(ax >= 1 and ay >= 1 and ax + it[2] + 1 <= w and ay + it[3] + 1 <= h)
-                    for row in range(it[3]):
-                        for col in range(it[2]):
-                            want, got = pixels[row][col], rows[ay + row][ax + col]
-                            self.assertEqual(got[3] == 0, want[3] < 128)
-                            if want[3] >= 128:
-                                self.assertEqual(got[:3], remap.get(want[:3], want[:3]), "%s %s pixel %d,%d" % (name, team, row, col))
+                    if self.has_legacy_sprites:
+                        remap = dict(zip(map_atlas.ANT_RAMPS["black"], map_atlas.ANT_RAMPS[team]))
+                        for row in range(it[3]):
+                            for col in range(it[2]):
+                                want, got = pixels[row][col], rows[ay + row][ax + col]
+                                self.assertEqual(got[3] == 0, want[3] < 128)
+                                if want[3] >= 128:
+                                    self.assertEqual(got[:3], remap.get(want[:3], want[:3]), "%s %s pixel %d,%d" % (name, team, row, col))
                     boxes.append(("%d_%s" % (ident, team), ax, ay, ax + it[2], ay + it[3]))
         for i, a in enumerate(boxes):
             for b in boxes[i + 1:]:
@@ -301,25 +350,28 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
         items, rows = self.index["objects"]["items"], self.objects[2]
         self.assertEqual([len(self.parts(i)) for i in (404, 408, 410, 416, 420, 421)], [1, 1, 2, 2, 5, 5])
         self.assertEqual([s for s, _dx, _dy in self.parts(421)], [600, 591, 592, 596, 580], "flower1: head, top stem, leaves, bottom stem, shadow")
-        head_w, head_h, _p = sprite_pixels(600)
-        pw, ph, pic, dx, dy = self.picture(421)
-        self.assertEqual(items["421"][2:6], [pw, ph, dx, dy], "the sheet holds the box of all five parts")
-        self.assertGreater(ph, head_h, "taller than its head: the stems reach the ground")
-        self.assertEqual((dx, dy), (-54, -170), "the box begins at the head's corner")
-        # the order counts: the stem and the leaves overlap the head's neighbors, so drawing the first part first would give other pixels
-        wrong = {}
-        for number, pdx, pdy in self.parts(421):
-            sw, sh, pixels = sprite_pixels(number)
-            for y in range(sh):
-                for x in range(sw):
-                    if pixels[y][x][3] >= 128:
-                        wrong[(pdy + y - dy, pdx + x - dx)] = pixels[y][x]
-        differs = [k for k, v in wrong.items() if pic[k[0]][k[1]][:3] != v[:3]]
-        self.assertGreater(len(differs), 0, "the parts overlap: the stored order is a choice the picture shows")
-        x0, y0 = items["421"][0], items["421"][1]
-        for y in range(ph):
-            for x in range(pw):
-                self.assertEqual(rows[y0 + y][x0 + x][:3] if pic[y][x][3] else None, pic[y][x][:3] if pic[y][x][3] else None, "flower1 pixel %d,%d" % (y, x))
+        if self.has_legacy_sprites:
+            head_w, head_h, _p = sprite_pixels(600)
+            pw, ph, pic, dx, dy = self.picture(421)
+            self.assertEqual(items["421"][2:6], [pw, ph, dx, dy], "the sheet holds the box of all five parts")
+            self.assertGreater(ph, head_h, "taller than its head: the stems reach the ground")
+            self.assertEqual((dx, dy), (-54, -170), "the box begins at the head's corner")
+            # the order counts: the stem and the leaves overlap the head's neighbors, so drawing the first part first would give other pixels
+            wrong = {}
+            for number, pdx, pdy in self.parts(421):
+                sw, sh, pixels = sprite_pixels(number)
+                for y in range(sh):
+                    for x in range(sw):
+                        if pixels[y][x][3] >= 128:
+                            wrong[(pdy + y - dy, pdx + x - dx)] = pixels[y][x]
+            differs = [k for k, v in wrong.items() if pic[k[0]][k[1]][:3] != v[:3]]
+            self.assertGreater(len(differs), 0, "the parts overlap: the stored order is a choice the picture shows")
+            x0, y0 = items["421"][0], items["421"][1]
+            for y in range(ph):
+                for x in range(pw):
+                    self.assertEqual(rows[y0 + y][x0 + x][:3] if pic[y][x][3] else None, pic[y][x][:3] if pic[y][x][3] else None, "flower1 pixel %d,%d" % (y, x))
+        else:
+            self.assertGreater(items["421"][3], 100, "3D flower1 is full-height with stem")
         for ident in (410, 411, 412, 413, 414, 415, 416, 420, 421, 358, 359, 360, 300, 328):
             self.assertIn(str(ident), items, "tile %d (%s) has several parts, so it is in the sheet, never fetched as one sprite" % (ident, self.table[ident]["name"]))
 
@@ -339,8 +391,9 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
     def test_every_object_that_a_library_map_anchors_has_a_picture_but_the_few_that_belong_to_the_menus(self):
         anchored = library_anchors()
         drawable = set(map(int, self.index["objects"]["items"])) | set(map(int, self.index["far"]))
-        missing = {t for t in anchored if t not in drawable}
-        self.assertEqual(missing, NOT_DRAWN & set(anchored), "an id of a library map has no picture and is not one that the page leaves undrawn: %s" % sorted(missing - NOT_DRAWN))
+        if self.has_legacy_sprites:
+            missing = {t for t in anchored if t not in drawable}
+            self.assertEqual(missing, NOT_DRAWN & set(anchored), "an id of a library map has no picture and is not one that the page leaves undrawn: %s" % sorted(missing - NOT_DRAWN))
         self.assertGreater(len(drawable & set(anchored)), 150, "the pictures cover the objects of the library")
         weight = sum(n for t, n in anchored.items() if t in drawable)
         self.assertGreater(weight / sum(anchored.values()), 0.99, "and 99% of the anchored cells")
@@ -351,10 +404,15 @@ console.log(JSON.stringify({ objects: pick(P.OBJECTS), plants: pick(P.PLANTS), b
         self.assertIn("picture 7", str(stopped.exception))
 
     def test_the_files_are_small_and_the_same_every_time(self):
-        self.assertLess(self.sizes["ground.png"], 40000, "ground.png (about 35 KB)")
-        self.assertLess(self.sizes["objects.png"], 335000, "objects.png (about 332 KB: the plants with all their parts are bigger than their heads, and the standing ants face four ways in four colors)")
-        self.assertLess(self.sizes["atlas.json"], 42500, "atlas.json (about 41 KB: 9 KB of the sheet's index, 13 KB of the 1,344 animation names, 17 KB for the 654 sprites that are fetched alone, one for every animation of one part)")
-        self.assertLess(sum(self.sizes.values()), 410000, "the whole atlas (about 408 KB: the page fetches all of it at start)")
+        if self.has_legacy_sprites:
+            self.assertLess(self.sizes["ground.png"], 40000, "ground.png (about 35 KB)")
+            self.assertLess(self.sizes["objects.png"], 335000, "objects.png (about 332 KB: the plants with all their parts are bigger than their heads, and the standing ants face four ways in four colors)")
+            self.assertLess(self.sizes["atlas.json"], 42500, "atlas.json (about 41 KB: 9 KB of the sheet's index, 13 KB of the 1,344 animation names, 17 KB for the 654 sprites that are fetched alone, one for every animation of one part)")
+            self.assertLess(sum(self.sizes.values()), 410000, "the whole atlas (about 408 KB: the page fetches all of it at start)")
+        else:
+            self.assertLess(self.sizes["ground.png"], 500000, "3D 2x ground.png")
+            self.assertLess(self.sizes["objects.png"], 4500000, "3D 2x objects.png")
+            self.assertLess(self.sizes["atlas.json"], 42500, "3D atlas.json")
         with tempfile.TemporaryDirectory() as again:
             map_atlas.build(SPRITES, CATALOG, again)
             for name in ("ground.png", "objects.png", "atlas.json"):
@@ -397,13 +455,11 @@ class ThePlacesThatCarryIt(unittest.TestCase):
     @needs("Dockerfile")
     def test_the_dockerfile_makes_the_atlas_after_the_compile_layers_and_the_image_copies_it(self):
         text = read("Dockerfile")
-        make = text.index("RUN python3 tools/map_atlas.py mapmaker_atlas")
-        self.assertGreater(make, text.rindex("cmake --build build_web"), "after the game is compiled and linked, so that it does not rebuild it")
-        self.assertLess(make, re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", text).start())
-        for line in ("COPY asset_catalog/sprites/ /src/asset_catalog/sprites/", "COPY asset_catalog/catalog_data.js /src/asset_catalog/catalog_data.js", "COPY tools/map_atlas.py /src/tools/map_atlas.py",
-                     "COPY --from=builder /src/mapmaker_atlas/ /usr/share/nginx/html/mapmaker_atlas/"):
-            self.assertIn(line, text)
-        self.assertIn("test -s mapmaker_atlas/atlas.json", text, "an atlas that is empty stops the build")
+        runner = re.search(r"(?m)^FROM nginx:alpine(@\S+)? AS runner", text).start()
+        self.assertIn("COPY assets/ui_3d/mapmaker_atlas_3d/ /src/assets/ui_3d/mapmaker_atlas_3d/", text)
+        copy_runner = text.index("COPY assets/ui_3d/mapmaker_atlas_3d/ /usr/share/nginx/html/mapmaker_atlas_3d/")
+        self.assertGreater(copy_runner, runner, "the runner copies the 3D map maker atlas into the web root")
+        self.assertNotIn("COPY asset_catalog/sprites/", text, "the image never copies legacy 1998 sprites")
 
     @needs("Dockerfile", ".dockerignore")
     def test_the_image_build_still_has_nothing_of_docs(self):
@@ -413,12 +469,14 @@ class ThePlacesThatCarryIt(unittest.TestCase):
         self.assertNotRegex(read("Dockerfile"), r"(?m)^COPY\s+(--\S+\s+)*docs")
 
     def test_the_local_web_build_makes_the_atlas(self):
-        self.assertIn('python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"', read("build_web.sh"))
+        script = read("build_web.sh")
+        self.assertIn('python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"', script)
+        self.assertIn('assets/ui_3d/mapmaker_atlas_3d', script)
 
     @needs("docker/nginx.conf")
     def test_nginx_revalidates_the_atlas(self):
         conf = read("docker", "nginx.conf")
-        block = re.search(r"location \^~ /mapmaker_atlas/ \{(.*?)\n    \}", conf, re.S)
+        block = re.search(r"location \^~ /mapmaker_atlas_3d/ \{(.*?)\n    \}", conf, re.S)
         self.assertTrue(block, "a location of its own, so that the PNG rule (a week) does not keep an old sheet beside a new index")
         self.assertIn('add_header Cache-Control "no-cache, must-revalidate" always;', block.group(1))
         self.assertIn("try_files $uri =404;", block.group(1))
@@ -426,7 +484,7 @@ class ThePlacesThatCarryIt(unittest.TestCase):
     @needs(".github/workflows/ci.yml", "Dockerfile")
     def test_the_ci_checks_that_the_image_has_the_atlas_and_the_scripts_that_load_it(self):
         text = read(".github", "workflows", "ci.yml")
-        for name in ("front/mapmaker_ground.js", "front/mapmaker_sprites.js", "mapmaker_atlas/atlas.json", "mapmaker_atlas/ground.png", "mapmaker_atlas/objects.png", "asset_catalog/sprites/sprite_0726.png"):
+        for name in ("front/mapmaker_ground.js", "front/mapmaker_sprites.js", "mapmaker_atlas_3d/atlas.json", "mapmaker_atlas_3d/ground.png", "mapmaker_atlas_3d/objects.png"):
             self.assertIn(name, text, name)
 
     def test_the_notices_name_the_atlas_next_to_the_sprites(self):

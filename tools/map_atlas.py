@@ -220,6 +220,20 @@ def composite(parts, sprite):
 
 
 def build(sprites, catalog_path, out):
+    if not os.path.isdir(sprites):
+        atlas_3d = os.path.join(REPO, "assets", "ui_3d", "mapmaker_atlas_3d")
+        if os.path.isdir(atlas_3d):
+            os.makedirs(out, exist_ok=True)
+            sizes = {}
+            for name in ("ground.png", "objects.png", "atlas.json"):
+                with open(os.path.join(atlas_3d, name), "rb") as src:
+                    data = src.read()
+                with open(os.path.join(out, name), "wb") as dst:
+                    dst.write(data)
+                sizes[name] = len(data)
+            with open(os.path.join(out, "atlas.json"), encoding="utf-8") as f:
+                index = json.load(f)
+            return index, sizes
     parts_table = read_parts(catalog_path)
     table = {ident: parts[0] for ident, parts in parts_table.items()}
 

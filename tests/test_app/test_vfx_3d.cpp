@@ -415,6 +415,115 @@ void run_cpu_tests() {
         ASSERT_TRUE(vfx.overlay_discs.empty());
     } TEST_END();
 
+    TEST_CASE("Class-themed power-up morph aura, shockwave, celebratory burst, quality scaling, and FoW gating") {
+        auto run_morph = [](ants::sim::AntType cls, uint32_t elapsed_ms, int32_t quality,
+                            const ants::sim::WorldState* fog_world = nullptr) {
+            ants::app::SceneList sc{};
+            sc.map_width = 32u;
+            sc.map_height = 32u;
+            ants::app::SceneAnt a{};
+            a.id = 42u;
+            a.player_id = 0u;
+            a.type = cls;
+            a.state = ants::sim::UnitState::PoweringUp;
+            a.loco_clip = 55u;
+            a.clip_elapsed_ms = elapsed_ms;
+            a.tile_x = 12;
+            a.tile_y = 12;
+            a.draw_x = 12 * 32 + 16;
+            a.draw_y = 12 * 32 + 16;
+            sc.ants.push_back(a);
+            VfxFrameData out{};
+            collect_vfx_frame(sc, fog_world, 0.0f, 32.0f, 0.0f, 32.0f, 2.0f, nullptr, nullptr, out, false, quality);
+            return out;
+        };
+
+        // 1. Exact smooth zero boundaries at 0 ms and >= 770 ms (0 billboards, 0 discs, 0 glows)
+        for (const uint32_t edge_ms : {0u, kGetPowDurationMs, kGetPowDurationMs + 120u}) {
+            const VfxFrameData z = run_morph(ants::sim::AntType::Bomber, edge_ms, 2);
+            ASSERT_EQ(z.counts.getpows, 1u);
+            ASSERT_TRUE(z.additive_billboards.empty());
+            ASSERT_TRUE(z.alpha_billboards.empty());
+            ASSERT_TRUE(z.additive_discs.empty());
+            ASSERT_TRUE(z.alpha_discs.empty());
+            ASSERT_TRUE(z.glows.empty());
+        }
+
+        // 2. Peak swap flash (385 ms) and celebratory emergence burst (430 ms)
+        const VfxFrameData peak = run_morph(ants::sim::AntType::Bomber, kGetPowSwapMs, 2);
+        const VfxFrameData burst = run_morph(ants::sim::AntType::Bomber, 430u, 2);
+        const VfxFrameData early = run_morph(ants::sim::AntType::Bomber, 140u, 2);
+        ASSERT_EQ(peak.counts.getpows, 1u);
+        ASSERT_EQ(burst.counts.getpows, 1u);
+        ASSERT_EQ(early.counts.getpows, 1u);
+        ASSERT_GT(peak.additive_billboards.size(), 10u);
+        ASSERT_GT(burst.additive_billboards.size(), 20u);  // aura + celebratory starburst particles
+        ASSERT_GT(peak.additive_discs.size(), 2u);         // rune ring + floor halo + shockwave
+        ASSERT_GT(burst.additive_discs.size(), 2u);
+        ASSERT_EQ(peak.glows.size(), 1u);
+        ASSERT_EQ(early.glows.size(), 1u);
+        ASSERT_GT(peak.glows[0].glow.intensity, early.glows[0].glow.intensity);
+
+        // Verify presence of cocoon veil (kind=4) and morph shockwave disc (kind=5, param0=1)
+        bool saw_cocoon_col = false;
+        bool saw_aura_veil = false;
+        for (const VfxBillboard3D& bb : peak.additive_billboards) {
+            if (std::fabs(bb.kind - 4.0f) < 0.1f) {
+                if (bb.param1 < 0.5f) saw_cocoon_col = true;
+                else saw_aura_veil = true;
+            }
+        }
+        ASSERT_TRUE(saw_cocoon_col);
+        ASSERT_TRUE(saw_aura_veil);
+        bool saw_shockwave = false;
+        for (const VfxGroundDisc3D& dc : burst.additive_discs) {
+            if (std::fabs(dc.kind - 5.0f) < 0.1f && dc.param0 > 0.5f) saw_shockwave = true;
+        }
+        ASSERT_TRUE(saw_shockwave);
+
+        // 3. Quality tier scaling: Low (0) < Medium (1) < High (2)
+        const VfxFrameData low = run_morph(ants::sim::AntType::Combat, 430u, 0);
+        const VfxFrameData med = run_morph(ants::sim::AntType::Combat, 430u, 1);
+        const VfxFrameData high = run_morph(ants::sim::AntType::Combat, 430u, 2);
+        const size_t low_n = low.additive_billboards.size() + low.additive_discs.size();
+        const size_t med_n = med.additive_billboards.size() + med.additive_discs.size();
+        const size_t high_n = high.additive_billboards.size() + high.additive_discs.size();
+        ASSERT_GT(low_n, 10u);
+        ASSERT_LT(low_n, med_n);
+        ASSERT_LT(med_n, high_n);
+
+        // 4. Distinct class-themed energy accents (Swimmer cyan vs Bomber magenta vs Fire orange vs Thief emerald)
+        auto mean_rgb = [](const VfxFrameData& f) {
+            double r = 0.0, g = 0.0, b = 0.0;
+            for (const VfxBillboard3D& bb : f.additive_billboards) {
+                r += bb.r;
+                g += bb.g;
+                b += bb.b;
+            }
+            const double inv = f.additive_billboards.empty() ? 1.0 : (1.0 / static_cast<double>(f.additive_billboards.size()));
+            return std::array<double, 3>{r * inv, g * inv, b * inv};
+        };
+        const auto rgb_swimmer = mean_rgb(run_morph(ants::sim::AntType::Swimmer, 430u, 2));
+        const auto rgb_bomber = mean_rgb(run_morph(ants::sim::AntType::Bomber, 430u, 2));
+        const auto rgb_fire = mean_rgb(run_morph(ants::sim::AntType::Fire, 430u, 2));
+        const auto rgb_thief = mean_rgb(run_morph(ants::sim::AntType::Thief, 430u, 2));
+        ASSERT_GT(rgb_swimmer[2], rgb_fire[2] + 0.15);   // Swimmer aqua-cyan has significantly stronger blue than Fire
+        ASSERT_GT(rgb_bomber[2], rgb_fire[2] + 0.10);    // Bomber electric magenta has stronger blue than Fire
+        ASSERT_GT(rgb_thief[1], rgb_bomber[1] + 0.05);   // Thief emerald-gold has stronger green than Bomber
+
+        // 5. Strict FoW gating
+        ants::sim::WorldState shrouded{};
+        shrouded.width = 32u;
+        shrouded.height = 32u;
+        shrouded.fog_of_war_enabled = true;
+        shrouded.fog_revealed.assign(32u * 32u, 0u);
+        const VfxFrameData hidden = run_morph(ants::sim::AntType::Combat, 430u, 2, &shrouded);
+        ASSERT_EQ(hidden.counts.getpows, 0u);
+        ASSERT_TRUE(hidden.additive_billboards.empty());
+        ASSERT_TRUE(hidden.additive_discs.empty());
+        ASSERT_TRUE(hidden.glows.empty());
+    } TEST_END();
+
     TEST_CASE("Rain Storm lightning cadence, 3D rain curtain scaling/FoW gating, and GLSL 330/ES300 preprocessing") {
         // 1. Deterministic lightning envelope: bounded [0,1], 7-11 s strike spacing, occasional ground strikes
         //    (never consecutive cycles, guaranteed early strike in cycle 1/2), closer/stronger thunder on ground strikes.

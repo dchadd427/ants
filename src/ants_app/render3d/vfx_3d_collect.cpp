@@ -612,50 +612,421 @@ void emit_death_burst(const SceneAnt& ant, float x, float z, VfxFrameData& out) 
     }
 }
 
-void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, VfxFrameData& out) {
+struct GetPowPalette {
+    float aura[3];        // Warm-gold-blended main aura / cocoon tint
+    float accent[3];      // Vibrant class-themed accent (rune ring, helix B, shockwave)
+    float spark_gold[3];  // Classic warm-gold transformation sparkles
+    float spark_class[3]; // Class-themed burst sparkles & 4-point star flares
+    float glow[3];        // Dynamic HDR TerrainGlow color beneath the morphing ant
+};
+
+GetPowPalette getpow_palette_for(ants::sim::AntType type) noexcept {
+    using ants::sim::AntType;
+    switch (type) {
+        case AntType::Combat:
+            // Blazing radiant gold + hot magenta rim sparks
+            return GetPowPalette{
+                {1.00f, 0.84f, 0.28f},
+                {1.00f, 0.28f, 0.64f},
+                {1.00f, 0.90f, 0.34f},
+                {1.00f, 0.32f, 0.68f},
+                {2.25f, 1.54f, 0.62f}
+            };
+        case AntType::Bomber:
+            // Electric magenta-pink + warm gold sparks
+            return GetPowPalette{
+                {1.00f, 0.56f, 0.72f},
+                {1.00f, 0.22f, 0.74f},
+                {1.00f, 0.88f, 0.30f},
+                {1.00f, 0.28f, 0.78f},
+                {2.18f, 1.12f, 1.48f}
+            };
+        case AntType::Fire:
+            // Bright solar orange-gold + crimson ember sparks
+            return GetPowPalette{
+                {1.00f, 0.74f, 0.22f},
+                {1.00f, 0.40f, 0.08f},
+                {1.00f, 0.84f, 0.24f},
+                {1.00f, 0.24f, 0.08f},
+                {2.35f, 1.26f, 0.26f}
+            };
+        case AntType::Thief:
+            // Rich emerald-gold / electric amber-gold shimmer
+            return GetPowPalette{
+                {0.72f, 0.96f, 0.40f},
+                {0.18f, 0.94f, 0.54f},
+                {1.00f, 0.86f, 0.24f},
+                {0.24f, 0.98f, 0.58f},
+                {1.42f, 2.08f, 0.82f}
+            };
+        case AntType::Swimmer:
+            // Vivid aqua-cyan + sunlit gold shimmer
+            return GetPowPalette{
+                {0.48f, 0.94f, 0.96f},
+                {0.16f, 0.88f, 1.00f},
+                {1.00f, 0.90f, 0.34f},
+                {0.24f, 0.92f, 1.00f},
+                {1.06f, 1.94f, 2.18f}
+            };
+        case AntType::Worker:
+        default:
+            // Radiant golden-white
+            return GetPowPalette{
+                {1.00f, 0.92f, 0.56f},
+                {1.00f, 0.84f, 0.30f},
+                {1.00f, 0.92f, 0.42f},
+                {1.00f, 0.97f, 0.82f},
+                {2.18f, 1.88f, 0.88f}
+            };
+    }
+}
+
+void emit_getpow_cocoon(const SceneAnt& ant, float x, float z, int32_t quality, VfxFrameData& out) {
     const float u = clamp01(static_cast<float>(ant.clip_elapsed_ms) / static_cast<float>(kGetPowDurationMs));
-    const float peak = std::exp(-std::pow((u - 0.50f) / 0.16f, 2.0f));
-    const float env = smooth01(u / 0.12f) * (1.0f - smooth01((u - 0.76f) / 0.24f));
+    // Smooth zero at exact start (u == 0) and exact end (u >= 1) — zero abrupt pop-in or cutoff!
+    if (u <= 0.001f || u >= 1.0f) return;
 
-    out.additive_discs.push_back(VfxGroundDisc3D{
-        x, 0.028f, z, lerpf(0.42f, 0.82f, std::sin(u * kPi)) + peak * 0.16f,
-        u, u * 4.5f, 0.13f, hash01(ant.id + 7u),
-        1.00f, 0.80f, 0.20f, (0.42f * env + 0.30f * peak) * 0.78f,
-        5.0f, 0.0f, 0.0f, 0.0f
-    });
+    const int32_t q = std::clamp(quality, 0, 2);
+    const GetPowPalette pal = getpow_palette_for(ant.type);
 
-    out.additive_billboards.push_back(VfxBillboard3D{
-        x, 0.58f + peak * 0.16f, z, 0.42f + peak * 0.20f,
-        u, 1.85f + peak * 0.45f, 0.0f, hash01(ant.id + 13u),
-        1.00f, 0.82f, 0.22f, clamp01(env * 0.58f + peak * 0.28f),
-        4.0f, peak, 0.0f, 0.0f
-    });
+    // Anchor directly beneath the 3D ant model's feet and track its heroic vertical morph lift.
+    const float cx = x;
+    const float cz = z + UnitsRenderer3D::kGroundAnchorZOffset;
+    const float lift_y = 0.14f * std::sin(kPi * u);
+    const float body_y = 0.62f + lift_y;
 
-    if (peak > 0.15f) {
-        out.additive_billboards.push_back(VfxBillboard3D{
-            x, 0.56f, z, 0.64f * peak,
-            u, 1.0f, u * 5.0f, hash01(ant.id + 23u),
-            1.00f, 0.90f, 0.44f, peak * 0.68f,
-            2.0f, 8.0f, 0.35f, 0.0f
-        });
+    // ------------------------------------------------------------------------
+    // Phase 1 — Rising Glowing Morph Aura (u in [0.00, 0.52], brisk fade by 0.68 so emerged ant is crisp!)
+    // ------------------------------------------------------------------------
+    const float aura_in = smooth01(u / 0.14f);
+    const float charge = smooth01(u / 0.50f);
+    const float aura_out = 1.0f - smooth01((u - 0.48f) / 0.22f);
+    const float aura_env = aura_in * aura_out;
+    const float charge_int = aura_env * (0.38f + 0.62f * charge);
+
+    // Crisp asymmetric metamorphosis flash envelope over u in [0.42, 0.58], peaking sharply at u = 0.50 (385 ms!)
+    float flash_env = 0.0f;
+    if (u > 0.42f && u < 0.58f) {
+        flash_env = (u <= 0.50f)
+            ? smooth01((u - 0.42f) / 0.08f)
+            : (1.0f - smooth01((u - 0.50f) / 0.08f));
     }
 
-    for (int i = 0; i < 8; ++i) {
-        const float ang = (static_cast<float>(i) / 8.0f) * kTwoPi + u * 6.5f;
-        const float r = (u < 0.5f) ? lerpf(0.62f, 0.18f, u * 2.0f) : lerpf(0.18f, 0.88f, (u - 0.5f) * 2.0f);
-        const float py = 0.22f + std::fmod(u * 1.8f + static_cast<float>(i) * 0.14f, 1.0f) * 1.15f;
-        out.additive_billboards.push_back(VfxBillboard3D{
-            x + std::cos(ang) * r, py, z + std::sin(ang) * r, 0.12f * (0.5f + 0.5f * env),
-            u, 1.7f, ang, hash01(ant.id * 11u + static_cast<uint32_t>(i)),
-            1.00f, 0.90f, 0.32f, env * 0.92f,
+    if (charge_int > 0.01f) {
+        // 1A. Expanding rotating ground rune halo ring beneath the spinning ant (balanced alpha: no white-out!)
+        const float ring_r = lerpf(0.38f, 0.88f, std::pow(charge, 0.75f)) +
+                             smooth01((u - 0.50f) / 0.24f) * 0.08f + flash_env * 0.06f;
+        const float ring_a = clamp01(charge_int * 0.44f + flash_env * 0.10f);
+        out.additive_discs.push_back(VfxGroundDisc3D{
+            cx, 0.026f, cz, ring_r,
+            u, u * kTwoPi * 1.15f, lerpf(0.13f, 0.09f, charge), hash01(ant.id + 7u),
+            lerpf(pal.accent[0], pal.spark_gold[0], 0.25f),
+            lerpf(pal.accent[1], pal.spark_gold[1], 0.25f),
+            lerpf(pal.accent[2], pal.spark_gold[2], 0.25f),
+            ring_a,
             3.0f, 0.0f, 0.0f, 0.0f
         });
+
+        // Subtle warm-class inner floor glow (Medium / High)
+        if (q >= 1) {
+            out.additive_discs.push_back(VfxGroundDisc3D{
+                cx, 0.024f, cz, lerpf(0.26f, 0.64f, charge) + flash_env * 0.06f,
+                u, -u * 3.2f, 0.12f, hash01(ant.id + 11u),
+                pal.aura[0], pal.aura[1], pal.aura[2], clamp01(charge_int * 0.20f + flash_env * 0.06f),
+                5.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+
+        // 1B. Vertical luminous morphing helical ribbon cocoon wrapping the ant
+        const float cocoon_w = lerpf(0.34f, 0.50f, charge) + flash_env * 0.08f;
+        const float cocoon_aspect = 1.72f + flash_env * 0.18f;
+        const float cocoon_a = clamp01(charge_int * 0.44f + flash_env * 0.10f);
+        out.additive_billboards.push_back(VfxBillboard3D{
+            cx, body_y + 0.06f, cz, cocoon_w,
+            u, cocoon_aspect, 0.0f, hash01(ant.id + 13u),
+            lerpf(pal.aura[0], pal.accent[0], 0.35f),
+            lerpf(pal.aura[1], pal.accent[1], 0.35f),
+            lerpf(pal.aura[2], pal.accent[2], 0.35f),
+            cocoon_a,
+            4.0f, clamp01(charge * 0.65f + flash_env * 0.35f), 0.0f, 0.0f
+        });
+
+        // Delicate translucent rim aura veil (orthographic camera-ward depth bias so ant glows cleanly from within)
+        if (q >= 1) {
+            constexpr float kVeilBias = 0.36f;
+            const float veil_a = clamp01(charge_int * 0.20f);
+            if (veil_a > 0.01f) {
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    cx, (body_y + 0.04f) + kVeilBias * kSinTheta, cz + kVeilBias * kCosTheta,
+                    lerpf(0.34f, 0.56f, charge),
+                    u, 1.32f, 0.0f, hash01(ant.id + 17u),
+                    lerpf(pal.aura[0], pal.accent[0], 0.42f),
+                    lerpf(pal.aura[1], pal.accent[1], 0.42f),
+                    lerpf(pal.aura[2], pal.accent[2], 0.42f),
+                    veil_a,
+                    4.0f, charge * 0.55f, 1.0f, 0.0f
+                });
+            }
+        }
     }
 
-    out.glows.push_back(VfxGlowCandidate{
-        TerrainGlow{x, z, 2.4f, (0.75f + 1.10f * peak) * env, 2.15f, 1.65f, 0.38f},
-        75.0f
-    });
+    // 1C. Twin counter-rotating 3D helical light ribbons / rising energy orbs spiraling cleanly around the ant
+    const float helix_env = smooth01(u / 0.10f) * (1.0f - smooth01((u - 0.48f) / 0.20f));
+    if (helix_env > 0.01f) {
+        const int per_strand = (q == 0) ? 3 : ((q == 1) ? 5 : 6);
+        const float r_base = lerpf(0.66f, 0.44f, charge) + smooth01((u - 0.48f) / 0.20f) * 0.26f;
+        for (int s = 0; s < 2; ++s) {
+            const float dir = (s == 0) ? 1.0f : -1.0f;
+            const float* scol = (s == 0) ? pal.spark_gold : pal.accent;
+            for (int k = 0; k < per_strand; ++k) {
+                const float frac = static_cast<float>(k) / static_cast<float>(per_strand);
+                const float h_prog = std::fmod(u * 1.95f + frac + static_cast<float>(s) * 0.17f, 1.0f);
+                const float h_fade = std::sin(h_prog * kPi);
+                const float orb_a = helix_env * h_fade * (0.54f + 0.20f * charge);
+                if (orb_a < 0.015f) continue;
+
+                const float waist = 0.88f + 0.22f * h_fade;
+                const float rad = r_base * waist;
+                const float ang = dir * (h_prog * kTwoPi * 1.45f + u * kTwoPi * 2.10f) + static_cast<float>(s) * kPi;
+                const float px = cx + std::cos(ang) * rad;
+                const float py = 0.08f + lift_y + h_prog * 1.32f;
+                const float pz = cz + std::sin(ang) * rad;
+                const uint32_t hseed = ant.id * 29u + static_cast<uint32_t>(s * 31 + k * 7);
+
+                if ((k & 1) == 0) {
+                    // Glowing rising energy orb / mini 4-point sparkle
+                    out.additive_billboards.push_back(VfxBillboard3D{
+                        px, py, pz, (0.125f + 0.035f * charge) * (0.60f + 0.45f * h_fade),
+                        u, 1.0f, dir * u * 5.2f + frac * kTwoPi, hash01(hseed),
+                        scol[0], scol[1], scol[2], clamp01(orb_a),
+                        2.0f, 4.0f, 0.68f, 0.0f
+                    });
+                } else {
+                    // Velocity-aligned helical light ribbon streak tangent to the rising 3D spiral
+                    const float vx = -std::sin(ang) * rad * dir * 8.5f;
+                    const float vy = 2.6f;
+                    const float vz = std::cos(ang) * rad * dir * 8.5f;
+                    const float vel_r = vx;
+                    const float vel_u = vy * kCosTheta - vz * kSinTheta;
+                    const float spin = std::atan2(-vel_r, vel_u);
+                    out.additive_billboards.push_back(VfxBillboard3D{
+                        px, py, pz, (0.095f + 0.025f * charge) * (0.55f + 0.45f * h_fade),
+                        u, 2.25f, spin, hash01(hseed),
+                        scol[0], scol[1], scol[2], clamp01(orb_a * 0.88f),
+                        3.0f, 0.0f, 0.0f, 0.0f
+                    });
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Phase 2 — Peak Morph Flash (u in [0.42, 0.58], crisp diamond burst at u = 0.50!)
+    //           + Expanding Horizontal Energy Shockwave Ring (u in [0.48, 0.92])
+    // ------------------------------------------------------------------------
+    if (flash_env > 0.01f) {
+        // Orthographic camera-ward depth bias (+0.44 along kViewDir = zero screen-space drift)
+        // so the crisp metamorphosis starburst sits cleanly over the exact class-swap frame without clipping white!
+        constexpr float kFlashBias = 0.44f;
+        const float fx = cx;
+        const float fy = (body_y + 0.08f) + kFlashBias * kSinTheta;
+        const float fz = cz + kFlashBias * kCosTheta;
+
+        // 2A. Vivid class-colored translucent rim metamorphosis shell
+        out.additive_billboards.push_back(VfxBillboard3D{
+            fx, fy, fz, lerpf(0.36f, 0.68f, flash_env),
+            u, 1.12f, 0.0f, hash01(ant.id + 19u),
+            lerpf(pal.aura[0], pal.accent[0], 0.45f),
+            lerpf(pal.aura[1], pal.accent[1], 0.45f),
+            lerpf(pal.aura[2], pal.accent[2], 0.45f),
+            clamp01(flash_env * 0.28f),
+            4.0f, flash_env, 1.0f, 0.0f
+        });
+
+        // 2B. Crisp golden-class 8-ray metamorphosis starburst
+        out.additive_billboards.push_back(VfxBillboard3D{
+            fx, fy, fz, lerpf(0.26f, 0.68f, std::pow(flash_env, 0.75f)),
+            u, 1.0f, (u - 0.50f) * 3.8f + hash01(ant.id + 23u) * kTwoPi, hash01(ant.id + 29u),
+            lerpf(pal.spark_gold[0], 1.00f, 0.45f),
+            lerpf(pal.spark_gold[1], 0.96f, 0.45f),
+            lerpf(pal.spark_gold[2], 0.72f, 0.45f),
+            clamp01(flash_env * 0.56f),
+            2.0f, 8.0f, 0.74f, 0.0f
+        });
+
+        // 2C. Long needle-sharp 4-point diamond hero cross-flare right at the swap instant (Medium / High)
+        if (q >= 1) {
+            const float cross_a = flash_env * flash_env * 0.64f;
+            if (cross_a > 0.015f) {
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    fx, fy, fz, lerpf(0.40f, 1.12f, flash_env),
+                    u, 1.0f, (u - 0.50f) * 1.6f, hash01(ant.id + 31u),
+                    lerpf(1.00f, pal.accent[0], 0.35f),
+                    lerpf(0.98f, pal.accent[1], 0.35f),
+                    lerpf(0.88f, pal.accent[2], 0.35f),
+                    clamp01(cross_a),
+                    2.0f, 4.0f, 0.94f, 0.0f
+                });
+            }
+        }
+    }
+
+    // 2D. Crisp expanding horizontal energy shockwave ring pulsing along the ground (u in [0.48, 0.92])
+    if (u > 0.48f && u < 0.92f) {
+        const float sw_u = clamp01((u - 0.48f) / 0.44f);
+        const float sw_a = smooth01(sw_u / 0.08f) * std::pow(1.0f - smooth01((sw_u - 0.16f) / 0.84f), 1.25f);
+        if (sw_a > 0.015f) {
+            out.additive_discs.push_back(VfxGroundDisc3D{
+                cx, 0.036f, cz, lerpf(0.46f, 1.72f, std::pow(sw_u, 0.55f)),
+                sw_u, -sw_u * 1.8f, lerpf(0.11f, 0.045f, sw_u), hash01(ant.id + 37u),
+                lerpf(pal.accent[0], pal.spark_gold[0], 0.22f),
+                lerpf(pal.accent[1], pal.spark_gold[1], 0.22f),
+                lerpf(pal.accent[2], pal.spark_gold[2], 0.22f),
+                clamp01(sw_a * 0.68f),
+                5.0f, 1.0f, 0.0f, 0.0f
+            });
+        }
+        // Secondary inner golden harmonic pulse ring (Medium / High)
+        if (q >= 1 && u > 0.51f && u < 0.88f) {
+            const float sw2_u = clamp01((u - 0.51f) / 0.37f);
+            const float sw2_a = smooth01(sw2_u / 0.10f) * std::pow(1.0f - smooth01((sw2_u - 0.16f) / 0.84f), 1.30f);
+            if (sw2_a > 0.015f) {
+                out.additive_discs.push_back(VfxGroundDisc3D{
+                    cx, 0.034f, cz, lerpf(0.30f, 1.24f, std::pow(sw2_u, 0.62f)),
+                    sw2_u, sw2_u * 2.2f, lerpf(0.095f, 0.045f, sw2_u), hash01(ant.id + 41u),
+                    pal.spark_gold[0], pal.spark_gold[1], pal.spark_gold[2],
+                    clamp01(sw2_a * 0.42f),
+                    5.0f, 1.0f, 0.0f, 0.0f
+                });
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // Phase 3 — Celebratory Particle Burst (u in [0.46, 1.00], wide sparkling bloom fading smoothly to 0)
+    // ------------------------------------------------------------------------
+    if (u > 0.46f) {
+        const int burst_count = (q == 0) ? 12 : ((q == 1) ? 16 : 20);
+        const uint32_t bseed = ant.id * 131u + 0x507Au;
+        const float clip_sec = static_cast<float>(kGetPowDurationMs) * 0.001f;
+
+        for (int i = 0; i < burst_count; ++i) {
+            const uint32_t ps = bseed + static_cast<uint32_t>(i) * 29u;
+            const float delay = hash01(ps + 1u) * 0.030f;
+            const float start_u = 0.46f + delay;
+            if (u <= start_u) continue;
+            const float span_u = std::max(0.18f, 1.0f - start_u);
+            const float bu = clamp01((u - start_u) / span_u);
+            if (bu >= 1.0f) continue;
+
+            const float env = smooth01(bu / 0.08f) * std::pow(1.0f - smooth01((bu - 0.34f) / 0.66f), 1.30f);
+            if (env < 0.015f) continue;
+
+            const float h2 = hash01(ps + 2u);
+            const float h3 = hash01(ps + 3u);
+            const float h4 = hash01(ps + 4u);
+            const float h5 = hash01(ps + 5u);
+            const float h6 = hash01(ps + 6u);
+
+            const float sector = kTwoPi / static_cast<float>(burst_count);
+            const float ang = static_cast<float>(i) * sector + (h2 - 0.5f) * sector * 0.60f;
+            const int pkind = i % 3;  // 0: 4-point star flare, 1: tapered spark streak, 2: fluttering mote
+
+            float spd_h = 2.45f + 1.45f * h3;
+            float spd_y = 2.40f + 1.55f * h4;
+            float grav = 3.4f;
+            float drag = 2.5f;
+            if (pkind == 1) {
+                spd_h = 3.15f + 1.85f * h3;
+                spd_y = 2.75f + 1.65f * h4;
+                grav = 4.8f;
+                drag = 2.2f;
+            } else if (pkind == 2) {
+                spd_h = 1.85f + 1.25f * h3;
+                spd_y = 1.90f + 1.25f * h4;
+                grav = 2.1f;
+                drag = 3.1f;
+            }
+
+            const float dt = bu * span_u * clip_sec;
+            const float drag_t = (1.0f - std::exp(-dt * drag)) / drag;
+            const float drag_v = std::exp(-dt * drag);
+            const float flutter_phase = dt * (9.5f + 5.5f * h5) + h6 * kTwoPi;
+            const float flutter_amp = (pkind == 2 ? 0.060f : 0.025f) * smooth01(bu / 0.25f);
+            const float fl_x = std::cos(flutter_phase) * flutter_amp;
+            const float fl_z = std::sin(flutter_phase * 0.85f) * flutter_amp;
+
+            const float rh = 0.34f + spd_h * drag_t;
+            const float px = cx + std::cos(ang) * rh + fl_x;
+            const float pz = cz + std::sin(ang) * rh + fl_z;
+            float py = (0.56f + lift_y + (h4 - 0.30f) * 0.28f) + spd_y * dt - 0.5f * grav * dt * dt;
+            float vy = spd_y - grav * dt;
+            if (py < 0.08f) {
+                py = 0.08f + std::fabs(py - 0.08f) * 0.25f;
+                vy = std::fabs(vy) * 0.25f;
+            }
+
+            const float twinkle = (pkind == 1)
+                ? (0.84f + 0.16f * std::sin(bu * 18.0f + h6 * kTwoPi))
+                : (0.72f + 0.28f * std::sin(bu * 22.0f + h6 * kTwoPi));
+            const float base_a = (pkind == 0) ? 0.86f : ((pkind == 1) ? 0.82f : 0.78f);
+            const float alpha = clamp01(env * twinkle * base_a);
+            if (alpha < 0.015f) continue;
+
+            const float* bcol = ((i & 1) == 0) ? pal.spark_class : pal.spark_gold;
+            const float hot_launch = (1.0f - smooth01(bu / 0.20f)) * 0.18f;
+            const float cr = lerpf(bcol[0], 1.00f, hot_launch);
+            const float cg = lerpf(bcol[1], 0.98f, hot_launch);
+            const float cb = lerpf(bcol[2], 0.86f, hot_launch);
+
+            if (pkind == 0) {
+                // Shimmering mini 4-point star flare
+                const float spin = (((i & 2) == 0) ? 1.0f : -1.0f) * bu * 2.4f + h6 * kPi;
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    px, py, pz, (0.175f + 0.065f * h5) * (0.50f + 0.60f * env),
+                    bu, 1.0f, spin, h6,
+                    cr, cg, cb, alpha,
+                    2.0f, 4.0f, 0.86f, 0.0f
+                });
+            } else if (pkind == 1) {
+                // Velocity-aligned glowing spark comet streak
+                const float vh = spd_h * drag_v;
+                const float vel_r = std::cos(ang) * vh;
+                const float vel_u = vy * kCosTheta - std::sin(ang) * vh * kSinTheta;
+                const float spin = std::atan2(-vel_r, vel_u);
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    px, py, pz, (0.095f + 0.035f * h5) * (0.50f + 0.55f * env),
+                    bu, 2.60f, spin, h6,
+                    cr, cg, cb, alpha,
+                    3.0f, 0.0f, 0.0f, 0.0f
+                });
+            } else {
+                // Soft glowing fairy-dust sparkle mote
+                out.additive_billboards.push_back(VfxBillboard3D{
+                    px, py, pz, (0.120f + 0.045f * h5) * (0.50f + 0.55f * env),
+                    bu, 1.0f, bu * 1.8f + h6 * kTwoPi, h6,
+                    cr, cg, cb, alpha,
+                    2.0f, 4.0f, 0.30f, 0.0f
+                });
+            }
+        }
+    }
+
+    // Dynamic class-themed ground illumination peaking cleanly at u = 0.50 and fading smoothly to 0 at u = 1.00
+    const float glow_fade = smooth01(u / 0.14f) * (1.0f - smooth01((u - 0.56f) / 0.44f));
+    const float glow_int = glow_fade * (0.28f + 0.24f * charge + 0.44f * flash_env);
+    if (glow_int > 0.02f) {
+        const float glow_rad = lerpf(1.60f, 2.45f, charge) + flash_env * 0.35f;
+        out.glows.push_back(VfxGlowCandidate{
+            TerrainGlow{
+                cx, cz, glow_rad, glow_int,
+                pal.glow[0] * 0.82f,
+                pal.glow[1] * 0.82f,
+                pal.glow[2] * 0.82f
+            },
+            78.0f
+        });
+    }
 }
 
 // 8-way compass tile step matching ants_sim/movement_tables.hpp (0=N..7=NW)
@@ -904,7 +1275,8 @@ void collect_vfx_frame(const SceneList& scene,
                        const std::vector<FireEmitter3D>* pre_fire,
                        const std::vector<SparkEmitter3D>* pre_sparks,
                        VfxFrameData& out,
-                       bool include_pollen) {
+                       bool include_pollen,
+                       int32_t quality) {
     out.clear();
     constexpr float kMargin = 3.5f;
     auto in_view = [&](float wx, float wz) noexcept {
@@ -1053,7 +1425,7 @@ void collect_vfx_frame(const SceneList& scene,
         const float wz = static_cast<float>(ant.draw_y) / 32.0f;
         if (!in_view(wx, wz) || !tile_visible(world_fog_guard, wx, wz)) continue;
         if (ant.is_powering_up()) {
-            emit_getpow_cocoon(ant, wx, wz, out);
+            emit_getpow_cocoon(ant, wx, wz, quality, out);
             ++out.counts.getpows;
         } else if ((ant.state == ants::sim::UnitState::Dead ||
                     (ant.loco_clip >= 102u && ant.loco_clip <= 105u)) &&
@@ -1146,814 +1518,6 @@ void collect_vfx_frame(const SceneList& scene,
                 1.00f, 0.94f, 0.72f, alpha, 2.0f, 4.0f, 0.0f, 0.0f
             });
             ++emitted_motes;
-        }
-    }
-}
-
-namespace {
-
-uint32_t weather_cell_seed(int32_t cx, int32_t cz, uint32_t idx, uint32_t salt) noexcept {
-    const uint32_t ux = static_cast<uint32_t>(cx);
-    const uint32_t uz = static_cast<uint32_t>(cz);
-    return (ux * 73856093u) ^ (uz * 19349663u) ^ (idx * 83492791u) ^ salt;
-}
-
-void clamp_cell_range(int32_t& c0, int32_t& c1, int32_t max_span) noexcept {
-    if (c1 - c0 > max_span) {
-        const int32_t mid = c0 + (c1 - c0) / 2;
-        const int32_t half = max_span / 2;
-        c0 = mid - half;
-        c1 = c0 + max_span;
-    }
-}
-
-bool is_water_tile(const ants::sim::WorldState* world, float wx, float wz) noexcept {
-    if (world == nullptr || world->width == 0u || world->height == 0u || world->cells.empty()) return false;
-    const int32_t tx = static_cast<int32_t>(std::floor(wx));
-    const int32_t tz = static_cast<int32_t>(std::floor(wz));
-    if (tx < 0 || tz < 0 ||
-        static_cast<uint32_t>(tx) >= world->width ||
-        static_cast<uint32_t>(tz) >= world->height) {
-        return false;
-    }
-    const size_t idx = static_cast<size_t>(tz) * static_cast<size_t>(world->width) + static_cast<size_t>(tx);
-    if (idx >= world->cells.size()) return false;
-    const auto& cell = world->cells[idx];
-    return (cell.terrain_type == ants::sim::TERRAIN_WATER || cell.surface_type == ants::sim::SurfaceType::Water) &&
-           !cell.has_any_bridge();
-}
-
-void emit_storm_ground_lightning(float lo_x, float hi_x,
-                                 float lo_z, float hi_z,
-                                 float map_w, float map_h,
-                                 int32_t quality,
-                                 const StormLightningSample& strike,
-                                 const ants::sim::WorldState* world_fog_guard,
-                                 VfxFrameData& out) {
-    if (!strike.is_ground_strike) return;
-    const float age = strike.strike_age_sec;
-    if (!std::isfinite(age) || age < 0.0f || age >= 1.45f) return;
-
-    const float mw = std::max(1.0f, map_w);
-    const float mh = std::max(1.0f, map_h);
-    if (std::min(hi_x, mw) <= std::max(lo_x, 0.0f) || std::min(hi_z, mh) <= std::max(lo_z, 0.0f)) return;
-
-    const float half_w = std::max(1.0f, 0.5f * (hi_x - lo_x));
-    const float half_h = std::max(1.0f, 0.5f * (hi_z - lo_z));
-    const float cam_cx = 0.5f * (lo_x + hi_x);
-    const float cam_cz = 0.5f * (lo_z + hi_z);
-    const uint32_t seed = (strike.strike_seed != 0u) ? strike.strike_seed : 0x51A7BEEFu;
-    const float bolt_int = clamp01(strike.bolt_intensity);
-
-    const float pad_x = std::min(1.5f, mw * 0.15f);
-    const float pad_z = std::min(1.5f, mh * 0.15f);
-    const float vis_x0 = std::max(lo_x + half_w * 0.16f, pad_x);
-    const float vis_x1 = std::min(hi_x - half_w * 0.16f, mw - pad_x);
-    // Keep ground contact below the top strip of the viewport so the full jagged bolt sweeps visibly from sky to earth.
-    const float vis_z0 = std::max(lo_z + half_h * 0.24f, pad_z);
-    const float vis_z1 = std::min(hi_z - half_h * 0.16f, mh - pad_z);
-    const float bx0 = (vis_x0 <= vis_x1) ? vis_x0 : std::clamp(cam_cx, pad_x, mw - pad_x);
-    const float bx1 = (vis_x0 <= vis_x1) ? vis_x1 : bx0;
-    const float bz0 = (vis_z0 <= vis_z1) ? vis_z0 : std::clamp(cam_cz, pad_z, mh - pad_z);
-    const float bz1 = (vis_z0 <= vis_z1) ? vis_z1 : bz0;
-
-    // Choose a deterministic off-center strike position (15%-45% of view extent), preferring solid ground & FoW-visible tiles.
-    const float ang0 = clamp01(strike.strike_u) * kTwoPi;
-    const float r0 = 0.30f + 0.36f * clamp01(strike.strike_v);
-    float sx = cam_cx;
-    float sz = cam_cz;
-    bool found_land = false;
-    bool found_any = false;
-    bool landed_on_water = false;
-    for (uint32_t attempt = 0u; attempt < 10u; ++attempt) {
-        const float ang = (attempt == 0u) ? ang0 : (ang0 + static_cast<float>(attempt) * 2.39996323f);
-        const float r_frac = (attempt == 0u) ? r0 : (0.24f + 0.44f * hash01(seed + attempt * 37u + 11u));
-        const float cand_x = std::clamp(cam_cx + std::cos(ang) * half_w * r_frac, bx0, bx1);
-        const float cand_z = std::clamp(cam_cz + std::sin(ang) * half_h * r_frac + half_h * 0.08f, bz0, bz1);
-        if (!tile_visible(world_fog_guard, cand_x, cand_z)) continue;
-        const bool water = is_water_tile(world_fog_guard, cand_x, cand_z);
-        if (!found_any) {
-            sx = cand_x;
-            sz = cand_z;
-            found_any = true;
-            landed_on_water = water;
-        }
-        if (!water) {
-            sx = cand_x;
-            sz = cand_z;
-            found_land = true;
-            landed_on_water = false;
-            break;
-        }
-    }
-    if (!found_any) return;
-    (void)found_land;
-
-    ++out.counts.lightning_strikes;
-    const float ground_y = landed_on_water ? 0.006f : 0.0f;
-    const float view_scale = std::clamp(half_h / 10.5f, 0.68f, 1.85f);
-
-    // 1. Towering 3D Jagged Cloud-to-Ground Bolt + 2-4 Secondary Forks (0..0.48 s)
-    if (age < 0.48f && bolt_int > 0.015f) {
-        struct Pt3 {
-            float x{0.0f};
-            float y{0.0f};
-            float z{0.0f};
-        };
-        const float depth_r = std::max(half_h * kCosTheta + 16.0f, 32.0f);
-        const float dz_ctr = sz - cam_cz;
-        const float lean_sign = (hash01(seed + 13u) >= 0.5f) ? 1.0f : -1.0f;
-        const float lean_x = lean_sign * (1.8f + 3.0f * hash01(seed + 17u)) * std::clamp(view_scale, 0.75f, 1.55f);
-        const float lean_z = -(1.4f + 2.4f * hash01(seed + 19u));
-        const float needed_y = (1.16f * half_h + dz_ctr + lean_z) / kLift;
-        const float max_safe_y = (0.90f * depth_r - std::max(0.0f, (sz + lean_z) - cam_cz) * kCosTheta) / kSinTheta;
-        const float base_h = 18.5f + 5.5f * hash01(seed + 23u);
-        const float bolt_h = std::clamp(std::max(base_h, needed_y), 18.0f, std::max(18.5f, std::min(31.0f, max_safe_y)));
-
-        constexpr size_t kMaxPts = 17u;
-        std::array<Pt3, kMaxPts> trunk{};
-        const size_t n_seg = (quality <= 0) ? 8u : 16u;
-        trunk[0] = Pt3{sx + lean_x, ground_y + bolt_h, sz + lean_z};
-        trunk[n_seg] = Pt3{sx, ground_y, sz};
-
-        const float disp_scale = std::clamp(bolt_h / 20.0f, 0.85f, 1.45f) * std::clamp(view_scale, 0.75f, 1.45f);
-        float amp_x = 2.05f * disp_scale;
-        float amp_z = 0.85f * disp_scale;
-        uint32_t disp_salt = 101u;
-        for (size_t step = n_seg; step >= 2u; step /= 2u) {
-            const size_t half_step = step / 2u;
-            for (size_t i = 0u; i < n_seg; i += step) {
-                const size_t mid = i + half_step;
-                const Pt3& a = trunk[i];
-                const Pt3& b = trunk[i + step];
-                const float jx = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 19u) * 2.0f - 1.0f) * amp_x;
-                const float jz = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 31u + 7u) * 2.0f - 1.0f) * amp_z;
-                const float jy = (hash01(seed + disp_salt + static_cast<uint32_t>(mid) * 43u + 13u) - 0.5f) * (amp_z * 0.28f);
-                trunk[mid] = Pt3{
-                    0.5f * (a.x + b.x) + jx,
-                    std::max(ground_y + 0.14f, 0.5f * (a.y + b.y) + jy),
-                    0.5f * (a.z + b.z) + jz
-                };
-            }
-            amp_x *= 0.54f;
-            amp_z *= 0.54f;
-            disp_salt += 137u;
-        }
-
-        const size_t reserve_beams = (quality <= 0) ? 20u : ((quality == 1) ? 64u : 84u);
-        out.lightning_beams.reserve(out.lightning_beams.size() + reserve_beams);
-
-        auto emit_bolt_seg = [&](const Pt3& p0, const Pt3& p1,
-                                 float core_w0, float core_w1,
-                                 float halo_w0, float halo_w1,
-                                 float intensity,
-                                 bool is_fork) {
-            if (intensity < 0.015f) return;
-            // Layer 1: Wide soft electric cyan-violet atmospheric corona halo
-            out.lightning_beams.push_back(VfxLightningBeam3D{
-                p0.x, p0.y, p0.z, halo_w0,
-                p1.x, p1.y, p1.z, halo_w1,
-                is_fork ? 0.44f : 0.34f,
-                is_fork ? 0.58f : 0.70f,
-                1.00f,
-                clamp01(intensity * (is_fork ? 0.44f : 0.56f)),
-                2.35f, sx, sz, 0.0f
-            });
-            // Layer 2: Thin blazing incandescent white-blue plasma core
-            out.lightning_beams.push_back(VfxLightningBeam3D{
-                p0.x, p0.y, p0.z, core_w0,
-                p1.x, p1.y, p1.z, core_w1,
-                is_fork ? 0.80f : 0.92f,
-                is_fork ? 0.90f : 0.97f,
-                1.00f,
-                clamp01(intensity * (is_fork ? 0.84f : 1.00f)),
-                is_fork ? 9.5f : 11.5f, sx, sz, 0.0f
-            });
-            out.counts.lightning_beams += 2u;
-        };
-
-        // Main jagged sky-to-ground trunk (gentle taper near ground contact)
-        for (size_t i = 0u; i < n_seg; ++i) {
-            const float u0 = static_cast<float>(i) / static_cast<float>(n_seg);
-            const float u1 = static_cast<float>(i + 1u) / static_cast<float>(n_seg);
-            const float core_w0 = lerpf(0.155f, 0.112f, u0) * view_scale;
-            const float core_w1 = lerpf(0.155f, 0.112f, u1) * view_scale;
-            const float halo_w0 = lerpf(0.58f, 0.44f, u0) * view_scale;
-            const float halo_w1 = lerpf(0.58f, 0.44f, u1) * view_scale;
-            emit_bolt_seg(trunk[i], trunk[i + 1u], core_w0, core_w1, halo_w0, halo_w1, bolt_int, false);
-        }
-
-        // Secondary downward fork branches (Medium: 3 forks, High: 4 forks + 2 fine sub-twigs)
-        if (quality >= 1) {
-            const float fork_fade = 1.0f - smooth01((age - 0.24f) / 0.18f);
-            const float fork_base_int = bolt_int * fork_fade;
-            if (fork_base_int > 0.02f) {
-                const float y_vis_top = std::clamp((half_h * 0.94f + dz_ctr) / kLift, 6.0f, bolt_h * 0.88f);
-                const size_t fork_count = (quality >= 2) ? 4u : 3u;
-                static constexpr float kForkFracY[4] = {0.74f, 0.54f, 0.36f, 0.88f};
-                std::array<size_t, 4> used_nodes{};
-                size_t used_count = 0u;
-                const float fork_scale = std::clamp(y_vis_top / 12.0f, 0.72f, 1.48f);
-
-                for (size_t f = 0u; f < fork_count; ++f) {
-                    const uint32_t fseed = seed + 701u + static_cast<uint32_t>(f) * 97u;
-                    const float target_y = ground_y + y_vis_top * std::clamp(kForkFracY[f] + (hash01(fseed) - 0.5f) * 0.08f, 0.24f, 0.92f);
-                    size_t best_idx = 2u;
-                    float best_err = 1e9f;
-                    for (size_t idx = 2u; idx + 2u < n_seg; ++idx) {
-                        bool taken = false;
-                        for (size_t u = 0u; u < used_count; ++u) {
-                            if (used_nodes[u] == idx) { taken = true; break; }
-                        }
-                        if (taken) continue;
-                        const float err = std::fabs(trunk[idx].y - target_y);
-                        if (err < best_err) {
-                            best_err = err;
-                            best_idx = idx;
-                        }
-                    }
-                    used_nodes[used_count++] = best_idx;
-
-                    const Pt3 root = trunk[best_idx];
-                    const float side = (((f & 1u) == 0u) ? -1.0f : 1.0f) * lean_sign;
-                    const float reach_x = side * (2.1f + 2.6f * hash01(fseed + 11u)) * fork_scale;
-                    const float drop_y = (2.6f + 3.2f * hash01(fseed + 19u)) * fork_scale;
-                    const float reach_z = (hash01(fseed + 29u) * 2.0f - 1.0f) * 1.4f * fork_scale;
-                    const Pt3 tip{
-                        root.x + reach_x,
-                        std::max(ground_y + 0.55f, root.y - drop_y),
-                        root.z + reach_z
-                    };
-
-                    std::array<Pt3, 5> fpts{};
-                    fpts[0] = root;
-                    fpts[4] = tip;
-                    float famp_x = 0.72f * fork_scale;
-                    float famp_z = 0.36f * fork_scale;
-                    uint32_t fsalt = 31u;
-                    for (size_t step = 4u; step >= 2u; step /= 2u) {
-                        const size_t hstep = step / 2u;
-                        for (size_t i = 0u; i < 4u; i += step) {
-                            const size_t mid = i + hstep;
-                            const float jx = (hash01(fseed + fsalt + static_cast<uint32_t>(mid) * 17u) * 2.0f - 1.0f) * famp_x;
-                            const float jz = (hash01(fseed + fsalt + static_cast<uint32_t>(mid) * 23u + 5u) * 2.0f - 1.0f) * famp_z;
-                            fpts[mid] = Pt3{
-                                0.5f * (fpts[i].x + fpts[i + step].x) + jx,
-                                std::max(ground_y + 0.45f, 0.5f * (fpts[i].y + fpts[i + step].y)),
-                                0.5f * (fpts[i].z + fpts[i + step].z) + jz
-                            };
-                        }
-                        famp_x *= 0.52f;
-                        famp_z *= 0.52f;
-                        fsalt += 67u;
-                    }
-
-                    const float fi = fork_base_int * (0.68f + 0.22f * hash01(fseed + 41u));
-                    for (size_t i = 0u; i < 4u; ++i) {
-                        const float u0 = static_cast<float>(i) * 0.25f;
-                        const float u1 = static_cast<float>(i + 1u) * 0.25f;
-                        const float cw0 = lerpf(0.090f, 0.024f, u0) * view_scale;
-                        const float cw1 = lerpf(0.090f, 0.024f, u1) * view_scale;
-                        const float hw0 = lerpf(0.32f, 0.095f, u0) * view_scale;
-                        const float hw1 = lerpf(0.32f, 0.095f, u1) * view_scale;
-                        emit_bolt_seg(fpts[i], fpts[i + 1u], cw0, cw1, hw0, hw1, fi * lerpf(1.0f, 0.55f, u0), true);
-                    }
-
-                    // High quality: delicate 2-segment sub-twig splitting off the first 2 main forks
-                    if (quality >= 2 && f < 2u) {
-                        const Pt3 sroot = fpts[2];
-                        const Pt3 stip{
-                            sroot.x + side * (1.0f + 1.1f * hash01(fseed + 59u)) * fork_scale,
-                            std::max(ground_y + 0.50f, sroot.y - (1.4f + 1.2f * hash01(fseed + 67u)) * fork_scale),
-                            sroot.z + (hash01(fseed + 73u) * 2.0f - 1.0f) * 0.65f * fork_scale
-                        };
-                        const Pt3 smid{
-                            0.5f * (sroot.x + stip.x) + (hash01(fseed + 79u) * 2.0f - 1.0f) * 0.34f * fork_scale,
-                            std::max(ground_y + 0.45f, 0.5f * (sroot.y + stip.y)),
-                            0.5f * (sroot.z + stip.z) + (hash01(fseed + 83u) * 2.0f - 1.0f) * 0.18f * fork_scale
-                        };
-                        const float sfi = fi * 0.68f;
-                        emit_bolt_seg(sroot, smid, 0.048f * view_scale, 0.030f * view_scale,
-                                      0.18f * view_scale, 0.11f * view_scale, sfi, true);
-                        emit_bolt_seg(smid, stip, 0.030f * view_scale, 0.016f * view_scale,
-                                      0.11f * view_scale, 0.06f * view_scale, sfi * 0.65f, true);
-                    }
-                }
-            }
-        }
-    }
-
-    // 2. Ground Impact Core Bloom right at bolt-ground contact (0..0.38 s)
-    if (age < 0.38f) {
-        const float bu = clamp01(age / 0.38f);
-        const float b_env = smooth01(age / 0.015f) * (1.0f - std::pow(bu, 1.35f)) * (0.45f + 0.55f * bolt_int);
-        if (b_env > 0.02f) {
-            const float b_scale = std::clamp(view_scale, 0.80f, 1.35f);
-            const float outer_sz = lerpf(0.95f, 2.05f, smooth01(bu / 0.14f)) * (1.0f - 0.48f * bu) * b_scale;
-            out.additive_billboards.push_back(VfxBillboard3D{
-                sx, ground_y + 0.24f, sz, outer_sz,
-                bu, 1.0f, bu * 2.4f, hash01(seed + 151u),
-                0.48f, 0.84f, 1.00f, clamp01(b_env * 0.96f),
-                2.0f, 8.0f, 0.36f, 0.0f
-            });
-            out.additive_billboards.push_back(VfxBillboard3D{
-                sx, ground_y + 0.26f, sz, outer_sz * 0.56f,
-                bu, 1.0f, -bu * 3.1f, hash01(seed + 167u),
-                0.92f, 0.97f, 1.00f, clamp01(b_env * 0.98f),
-                2.0f, 6.0f, 0.60f, 0.0f
-            });
-            if (quality >= 1) {
-                out.additive_discs.push_back(VfxGroundDisc3D{
-                    sx, ground_y + 0.045f, sz,
-                    lerpf(0.55f, 1.65f, smooth01(bu / 0.16f)) * (1.0f - 0.32f * bu),
-                    bu, bu * 1.8f, 0.20f, hash01(seed + 179u),
-                    0.44f, 0.84f, 1.00f, clamp01(b_env * 0.86f),
-                    5.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-        }
-    }
-
-    // 3. Expanding Horizontal Electric Shockwave / Plasma Ring hugging terrain (0..0.52 s)
-    if (age < 0.52f) {
-        const float ru = clamp01(age / 0.52f);
-        const float ra = smooth01(ru / 0.07f) * std::pow(1.0f - smooth01((ru - 0.22f) / 0.78f), 1.25f);
-        if (ra > 0.02f) {
-            out.additive_discs.push_back(VfxGroundDisc3D{
-                sx, ground_y + 0.12f, sz, lerpf(0.38f, 3.15f, std::pow(ru, 0.56f)),
-                ru, -ru * 1.6f, lerpf(0.18f, 0.065f, ru), hash01(seed + 193u),
-                0.50f, 0.88f, 1.00f, clamp01(ra * 0.94f),
-                4.0f, 0.0f, 0.0f, 0.0f
-            });
-            if (quality >= 1 && age < 0.44f) {
-                const float ru2 = clamp01(age / 0.44f);
-                const float ra2 = smooth01(ru2 / 0.08f) * std::pow(1.0f - smooth01((ru2 - 0.18f) / 0.82f), 1.30f);
-                if (ra2 > 0.02f) {
-                    out.additive_discs.push_back(VfxGroundDisc3D{
-                        sx, ground_y + 0.115f, sz, lerpf(0.24f, 2.25f, std::pow(ru2, 0.64f)),
-                        ru2, ru2 * 2.1f, lerpf(0.15f, 0.055f, ru2), hash01(seed + 211u),
-                        0.76f, 0.92f, 1.00f, clamp01(ra2 * 0.76f),
-                        4.0f, 0.0f, 0.0f, 0.0f
-                    });
-                }
-            }
-        }
-    }
-
-    // 4. Deterministic Radial Upward Electric Sparks / Hot Embers under gravity (0..0.65 s, Medium/High)
-    if (quality >= 1 && age < 0.65f) {
-        const uint32_t spark_count = (quality >= 2) ? 18u : 12u;
-        const float su = clamp01(age / 0.65f);
-        const float dt_s = age;
-        const float drag_t = (1.0f - std::exp(-dt_s * 1.55f)) / 1.55f;
-        const float drag_v = std::exp(-dt_s * 1.55f);
-        const float spark_fade = smooth01(su / 0.06f) * (1.0f - std::pow(su, 1.35f));
-        if (spark_fade > 0.02f) {
-            for (uint32_t i = 0u; i < spark_count; ++i) {
-                const uint32_t ss = seed + 313u + i * 23u;
-                const float ang = (static_cast<float>(i) / static_cast<float>(spark_count)) * kTwoPi +
-                                  (hash01(ss) - 0.5f) * 0.36f;
-                const float spd_h = 2.6f + 3.4f * hash01(ss + 1u);
-                const float spd_y = 3.8f + 3.8f * hash01(ss + 2u);
-                const float rh = 0.14f + spd_h * drag_t;
-                float py = ground_y + 0.14f + spd_y * dt_s - 6.25f * dt_s * dt_s;
-                float vy = spd_y - 12.5f * dt_s;
-                if (py < ground_y + 0.05f) {
-                    py = ground_y + 0.05f + std::fabs(py - (ground_y + 0.05f)) * 0.32f;
-                    vy = std::fabs(vy) * 0.32f;
-                }
-                const float vh = spd_h * drag_v;
-                const float vx = std::cos(ang) * vh;
-                const float vz = std::sin(ang) * vh;
-                const float vel_r = vx;
-                const float vel_u = vy * kCosTheta - vz * kSinTheta;
-                const float spin = std::atan2(-vel_r, vel_u);
-                const bool pale_violet = ((i % 3u) == 0u);
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    sx + std::cos(ang) * rh, py, sz + std::sin(ang) * rh,
-                    (0.085f + 0.035f * hash01(ss + 3u)) * (0.45f + 0.55f * spark_fade),
-                    su, 2.75f, spin, hash01(ss + 5u),
-                    pale_violet ? 0.84f : 0.56f,
-                    pale_violet ? 0.90f : 0.90f,
-                    1.00f,
-                    clamp01(spark_fade * 0.94f),
-                    3.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-        }
-        // High quality: brief electric crackle pop glints right around the ground contact point
-        if (quality >= 2 && age < 0.28f) {
-            const float cu = clamp01(age / 0.28f);
-            for (uint32_t i = 0u; i < 3u; ++i) {
-                const uint32_t cs = seed + 521u + i * 29u;
-                const float ang = hash01(cs) * kTwoPi + cu * 1.4f;
-                const float rad = lerpf(0.32f, 1.05f, hash01(cs + 3u)) * (0.45f + 0.55f * cu);
-                const float pop = std::sin(clamp01((cu - static_cast<float>(i) * 0.14f) / 0.65f) * kPi);
-                if (pop < 0.05f) continue;
-                out.additive_billboards.push_back(VfxBillboard3D{
-                    sx + std::cos(ang) * rad, ground_y + 0.18f + hash01(cs + 7u) * 0.36f, sz + std::sin(ang) * rad,
-                    0.22f * pop, cu, 1.0f, ang * 2.0f, hash01(cs + 11u),
-                    0.66f, 0.90f, 1.00f, clamp01(pop * 0.86f),
-                    2.0f, 5.0f, 0.55f, 0.0f
-                });
-            }
-        }
-    }
-
-    // 5. Residual Ground Scorch / Hot Ember Glow + Subtle Sizzling Steam Wisps (0..1.44 s, Medium/High)
-    if (quality >= 1) {
-        const float sc_in = smooth01(age / 0.07f);
-        const float sc_out = 1.0f - smooth01((age - 0.55f) / 0.87f);
-        const float sc_a = sc_in * sc_out;
-        if (sc_a > 0.02f) {
-            const float ember = (age < 1.15f) ? (1.0f - smooth01(age / 1.15f)) : 0.0f;
-            out.alpha_discs.push_back(VfxGroundDisc3D{
-                sx, ground_y + 0.020f, sz, lerpf(0.58f, 1.38f, smooth01(age / 0.20f)),
-                clamp01(age / 1.42f), hash01(seed + 601u) * kTwoPi, 0.22f, hash01(seed + 607u),
-                0.04f, 0.045f, 0.06f, clamp01(sc_a * (landed_on_water ? 0.22f : 0.72f)),
-                0.0f, ember * (landed_on_water ? 0.35f : 1.25f), 0.0f, 0.0f
-            });
-        }
-        if (age < 1.15f) {
-            const float gu = clamp01(age / 1.15f);
-            const float ga = smooth01(age / 0.05f) * (1.0f - smooth01((age - 0.15f) / 1.00f));
-            if (ga > 0.02f) {
-                out.additive_discs.push_back(VfxGroundDisc3D{
-                    sx, ground_y + 0.032f, sz, lerpf(1.40f, 0.75f, gu),
-                    gu, gu * 1.5f, 0.22f, hash01(seed + 613u),
-                    0.36f, 0.78f, 1.00f, clamp01(ga * 0.54f),
-                    3.0f, 0.0f, 0.0f, 0.0f
-                });
-            }
-        }
-        if (age >= 0.06f && age < 1.18f) {
-            const uint32_t wisp_count = (quality >= 2) ? 4u : 3u;
-            const float wu = clamp01((age - 0.06f) / 1.12f);
-            const float w_env = smooth01(wu / 0.20f) * (1.0f - smooth01((wu - 0.35f) / 0.65f));
-            if (w_env > 0.03f) {
-                for (uint32_t i = 0u; i < wisp_count; ++i) {
-                    const uint32_t ws = seed + 641u + i * 19u;
-                    const float ang = (static_cast<float>(i) / static_cast<float>(wisp_count)) * kTwoPi +
-                                      hash01(ws) * 0.7f;
-                    const float rad = lerpf(0.14f, 0.78f, std::pow(wu, 0.70f));
-                    const float py = ground_y + lerpf(0.18f, 1.35f + hash01(ws + 3u) * 0.45f, std::pow(wu, 0.76f));
-                    out.alpha_billboards.push_back(VfxBillboard3D{
-                        sx + std::cos(ang) * rad, py, sz + std::sin(ang) * rad,
-                        lerpf(0.28f, 0.64f, wu), wu, 1.05f,
-                        (((i & 1u) == 0u) ? 1.0f : -1.0f) * wu * 1.1f, hash01(ws + 7u),
-                        0.58f, 0.70f, 0.84f, clamp01(w_env * 0.28f),
-                        1.0f, 0.0f, 0.0f, 0.0f
-                    });
-                }
-            }
-        }
-    }
-
-    // 6. Localized Dynamic Radial Ground Illumination (TerrainGlow) + Water Strike Ripple
-    if (age < 0.48f || bolt_int > 0.02f) {
-        const float flash_g = std::max(bolt_int * 2.75f,
-                                       (age < 0.45f) ? ((1.0f - age / 0.45f) * 1.45f) : 0.0f);
-        if (flash_g > 0.03f) {
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{sx, sz, lerpf(6.8f, 4.4f, clamp01(age / 0.48f)), flash_g, 1.35f, 1.98f, 3.15f},
-                200.0f
-            });
-        }
-    } else if (age < 1.40f) {
-        const float ember_g = (1.0f - smooth01((age - 0.48f) / 0.92f)) * 0.72f;
-        if (ember_g > 0.03f) {
-            out.glows.push_back(VfxGlowCandidate{
-                TerrainGlow{sx, sz, 2.3f, ember_g, 0.92f, 1.42f, 2.10f},
-                95.0f
-            });
-        }
-    }
-    if (landed_on_water && age < 0.65f && out.ripples.size() < 16u) {
-        out.ripples.push_back(WaterRipple{sx, sz, clamp01(age / 0.65f) * 0.65f, 1.85f});
-    }
-}
-
-}  // namespace
-
-void collect_storm_rain_vfx(float min_tx, float max_tx,
-                            float min_tz, float max_tz,
-                            float map_w, float map_h,
-                            float time_sec,
-                            int32_t quality,
-                            float lightning_flash,
-                            const ants::sim::WorldState* world_fog_guard,
-                            VfxFrameData& out,
-                            const StormLightningSample* lightning_strike) {
-    const int32_t q = std::clamp(quality, 0, 2);
-    const int drops_per_cell = (q == 0) ? 6 : ((q == 1) ? 11 : 18);
-    const int max_drops = (q == 0) ? 320 : ((q == 1) ? 580 : 960);
-    const int splashes_per_cell = (q == 0) ? 2 : ((q == 1) ? 3 : 5);
-    const int max_splashes = (q == 0) ? 56 : ((q == 1) ? 96 : 150);
-    const float flash = clamp01(lightning_flash);
-    const float t = std::isfinite(time_sec) ? time_sec : 0.0f;
-
-    const float lo_x = std::min(min_tx, max_tx);
-    const float hi_x = std::max(min_tx, max_tx);
-    const float lo_z = std::min(min_tz, max_tz);
-    const float hi_z = std::max(min_tz, max_tz);
-
-    // Fixed world-space grid cells: zooming in/out keeps steady world density and zero drop jumping/teleporting.
-    constexpr float kCell = 6.0f;
-    constexpr float kBoxH = 10.5f;
-    const float vx0 = lo_x - 2.0f;
-    const float vx1 = hi_x + 2.0f;
-    const float vz0 = lo_z - 2.0f;
-    const float vz1 = hi_z + 4.5f;
-
-    const float vis_area = std::max(1.0f, (vx1 - vx0) * (vz1 - vz0));
-    const float est_drops = (vis_area / (kCell * kCell)) * static_cast<float>(drops_per_cell);
-    const float drop_keep = (est_drops > static_cast<float>(max_drops))
-        ? (static_cast<float>(max_drops) / est_drops)
-        : 1.0f;
-    const uint32_t drop_hard_cap = static_cast<uint32_t>(max_drops + max_drops / 4);
-
-    // Pad upwind cell bounds (+X for vx < 0, -Z for vz > 0) so ballistic drops drifting into view never clip at borders.
-    int32_t cx0 = static_cast<int32_t>(std::floor(vx0 / kCell));
-    int32_t cx1 = static_cast<int32_t>(std::floor((vx1 + 4.0f) / kCell));
-    int32_t cz0 = static_cast<int32_t>(std::floor((vz0 - 1.5f) / kCell));
-    int32_t cz1 = static_cast<int32_t>(std::floor(vz1 / kCell));
-    clamp_cell_range(cx0, cx1, 44);
-    clamp_cell_range(cz0, cz1, 44);
-
-    const size_t reserve_drops = static_cast<size_t>(
-        std::min<float>(static_cast<float>(drop_hard_cap), std::ceil(est_drops)));
-    out.alpha_billboards.reserve(out.alpha_billboards.size() + reserve_drops);
-
-    for (int32_t cz = cz0; cz <= cz1; ++cz) {
-        for (int32_t cx = cx0; cx <= cx1; ++cx) {
-            for (int k = 0; k < drops_per_cell; ++k) {
-                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(k), 0x52A10001u);
-                if (drop_keep < 0.999f && hash01(base_s + 43u) > drop_keep) continue;
-
-                const float h1 = hash01(base_s + 7u);
-                const float h3 = hash01(base_s + 19u);
-                const float h4 = hash01(base_s + 29u);
-                const float vy = -(13.5f + 4.5f * h3);
-                const float vx = -(3.5f + 0.9f * h3);
-                const float vz = 0.65f + 0.25f * h3;
-                const float fall_dur = kBoxH / (-vy);
-
-                const float raw_cyc = t / fall_dur + h1;
-                const float fl_cyc = std::floor(raw_cyc);
-                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
-                const float u = raw_cyc - fl_cyc;
-                const float py = kBoxH * (1.0f - u);
-                const float h_fade = smooth01(py / 0.85f) * smooth01((kBoxH - py) / 1.40f);
-                if (h_fade < 0.03f) continue;
-
-                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
-                const float h0 = hash01(cs + 1u);
-                const float h2 = hash01(cs + 13u);
-                const float travel_t = u * fall_dur;
-                const float wx = (static_cast<float>(cx) + h0) * kCell + vx * travel_t;
-                const float wz = (static_cast<float>(cz) + h2) * kCell + vz * travel_t;
-                if (wx < vx0 || wx > vx1 || wz < vz0 || wz > vz1) continue;
-                if (!tile_visible(world_fog_guard, wx, wz)) continue;
-                if (out.counts.rain_drops >= drop_hard_cap) continue;
-
-                const float alpha = (0.28f + 0.22f * h4 + 0.12f * flash) * h_fade;
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    wx, py, wz, 0.020f + 0.011f * h4,
-                    0.0f, 22.0f + 12.0f * h3, -0.34f - 0.04f * h4, h0,
-                    0.76f + 0.18f * flash, 0.87f + 0.11f * flash, 0.99f, alpha,
-                    5.0f, 0.0f, 0.0f, 0.0f
-                });
-                ++out.counts.rain_drops;
-            }
-        }
-    }
-
-    const float mw = std::max(1.0f, map_w);
-    const float mh = std::max(1.0f, map_h);
-    const float sx0 = std::max(0.25f, lo_x - 1.0f);
-    const float sx1 = std::min(mw - 0.25f, hi_x + 1.0f);
-    const float sz0 = std::max(0.25f, lo_z - 1.0f);
-    const float sz1 = std::min(mh - 0.25f, hi_z + 1.0f);
-    if (sx1 <= sx0 || sz1 <= sz0) return;
-
-    const float splash_area = (sx1 - sx0) * (sz1 - sz0);
-    const float est_splashes = (splash_area / (kCell * kCell)) * static_cast<float>(splashes_per_cell);
-    const float splash_keep = (est_splashes > static_cast<float>(max_splashes))
-        ? (static_cast<float>(max_splashes) / est_splashes)
-        : 1.0f;
-    const uint32_t splash_hard_cap = static_cast<uint32_t>(max_splashes + max_splashes / 4);
-
-    int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
-    int32_t scx1 = static_cast<int32_t>(std::floor(sx1 / kCell));
-    int32_t scz0 = static_cast<int32_t>(std::floor(sz0 / kCell));
-    int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
-    clamp_cell_range(scx0, scx1, 44);
-    clamp_cell_range(scz0, scz1, 44);
-
-    const size_t reserve_splashes = static_cast<size_t>(
-        std::min<float>(static_cast<float>(splash_hard_cap), std::ceil(est_splashes)));
-    out.alpha_discs.reserve(out.alpha_discs.size() + reserve_splashes);
-
-    for (int32_t cz = scz0; cz <= scz1; ++cz) {
-        for (int32_t cx = scx0; cx <= scx1; ++cx) {
-            for (int j = 0; j < splashes_per_cell; ++j) {
-                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x52B70003u);
-                if (splash_keep < 0.999f && hash01(base_s + 47u) > splash_keep) continue;
-
-                const float per = 0.44f + 0.28f * hash01(base_s + 3u);
-                const float ph = hash01(base_s + 11u);
-                const float raw_cyc = t / per + ph;
-                const float fl_cyc = std::floor(raw_cyc);
-                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
-                const float u = raw_cyc - fl_cyc;
-                if (u >= 0.78f) continue;
-                const float su = u / 0.78f;
-
-                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
-                const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell;
-                const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell;
-                if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
-                if (!tile_visible(world_fog_guard, sx, sz)) continue;
-                const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
-                if (env < 0.03f) continue;
-                if (out.counts.rain_splashes >= splash_hard_cap) continue;
-
-                const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
-                out.alpha_discs.push_back(VfxGroundDisc3D{
-                    sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
-                    su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
-                    0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
-                    4.0f, 0.0f, 0.0f, 0.0f
-                });
-                ++out.counts.rain_splashes;
-            }
-        }
-    }
-
-    if (lightning_strike != nullptr && lightning_strike->is_ground_strike) {
-        emit_storm_ground_lightning(lo_x, hi_x, lo_z, hi_z, map_w, map_h, q, *lightning_strike, world_fog_guard, out);
-    }
-}
-
-void collect_snow_storm_vfx(float min_tx, float max_tx,
-                            float min_tz, float max_tz,
-                            float map_w, float map_h,
-                            float time_sec,
-                            int32_t quality,
-                            float wind_gust,
-                            const ants::sim::WorldState* world_fog_guard,
-                            VfxFrameData& out) {
-    const int32_t q = std::clamp(quality, 0, 2);
-    const int flakes_per_cell = (q == 0) ? 5 : ((q == 1) ? 10 : 17);
-    const int max_flakes = (q == 0) ? 280 : ((q == 1) ? 520 : 880);
-    const int puffs_per_cell = (q == 0) ? 1 : ((q == 1) ? 2 : 3);
-    const int max_puffs = (q == 0) ? 36 : ((q == 1) ? 64 : 108);
-    const float gust = clamp01(wind_gust);
-    const float t = std::isfinite(time_sec) ? time_sec : 0.0f;
-
-    const float lo_x = std::min(min_tx, max_tx);
-    const float hi_x = std::max(min_tx, max_tx);
-    const float lo_z = std::min(min_tz, max_tz);
-    const float hi_z = std::max(min_tz, max_tz);
-
-    // Fixed world-space grid cells: zooming in/out preserves steady snow density and zero flake teleporting.
-    constexpr float kCell = 6.0f;
-    constexpr float kBoxH = 10.5f;
-    const float vx0 = lo_x - 2.0f;
-    const float vx1 = hi_x + 2.0f;
-    const float vz0 = lo_z - 2.0f;
-    const float vz1 = hi_z + 4.5f;
-
-    const float vis_area = std::max(1.0f, (vx1 - vx0) * (vz1 - vz0));
-    const float est_flakes = (vis_area / (kCell * kCell)) * static_cast<float>(flakes_per_cell);
-    const float flake_keep = (est_flakes > static_cast<float>(max_flakes))
-        ? (static_cast<float>(max_flakes) / est_flakes)
-        : 1.0f;
-    const uint32_t flake_hard_cap = static_cast<uint32_t>(max_flakes + max_flakes / 4);
-
-    // Pad upwind cell bounds to cover slow drifting flakes + sinusoidal wind flutter entering the viewport.
-    int32_t cx0 = static_cast<int32_t>(std::floor((vx0 - 1.5f) / kCell));
-    int32_t cx1 = static_cast<int32_t>(std::floor((vx1 + 10.8f) / kCell));
-    int32_t cz0 = static_cast<int32_t>(std::floor((vz0 - 4.8f) / kCell));
-    int32_t cz1 = static_cast<int32_t>(std::floor((vz1 + 1.5f) / kCell));
-    clamp_cell_range(cx0, cx1, 48);
-    clamp_cell_range(cz0, cz1, 48);
-
-    const size_t reserve_flakes = static_cast<size_t>(
-        std::min<float>(static_cast<float>(flake_hard_cap), std::ceil(est_flakes)));
-    out.alpha_billboards.reserve(out.alpha_billboards.size() + reserve_flakes);
-
-    const float swirl_amp = 0.44f + 0.32f * gust;
-    for (int32_t cz = cz0; cz <= cz1; ++cz) {
-        for (int32_t cx = cx0; cx <= cx1; ++cx) {
-            for (int k = 0; k < flakes_per_cell; ++k) {
-                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(k), 0x534E0001u);
-                if (flake_keep < 0.999f && hash01(base_s + 53u) > flake_keep) continue;
-
-                const float h1 = hash01(base_s + 7u);
-                const float h3 = hash01(base_s + 19u);
-                const float h4 = hash01(base_s + 29u);
-                const float h5 = hash01(base_s + 37u);
-                const float vy = -(1.55f + 1.05f * h3);
-                const float vx = -(0.95f + 0.35f * h3);
-                const float vz = 0.32f + 0.18f * h4;
-                const float fall_dur = kBoxH / (-vy);
-
-                const float raw_cyc = t / fall_dur + h1;
-                const float fl_cyc = std::floor(raw_cyc);
-                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
-                const float u = raw_cyc - fl_cyc;
-                const float py = kBoxH * (1.0f - u);
-                const float h_fade = smooth01(py / 0.70f) * smooth01((kBoxH - py) / 1.40f);
-                if (h_fade < 0.03f) continue;
-
-                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
-                const float h0 = hash01(cs + 1u);
-                const float h2 = hash01(cs + 13u);
-                const float travel_t = u * fall_dur;
-                const float swirl_x = std::sin(t * (1.25f + 1.10f * h4) + h0 * kTwoPi) * swirl_amp
-                                    - gust * 0.55f * (1.0f - u);
-                const float swirl_z = std::cos(t * (1.05f + 0.95f * h5) + h2 * kTwoPi) * (swirl_amp * 0.78f)
-                                    + gust * 0.22f * (1.0f - u);
-                const float wx = (static_cast<float>(cx) + h0) * kCell + vx * travel_t + swirl_x;
-                const float wz = (static_cast<float>(cz) + h2) * kCell + vz * travel_t + swirl_z;
-                if (wx < vx0 || wx > vx1 || wz < vz0 || wz > vz1) continue;
-                if (!tile_visible(world_fog_guard, wx, wz)) continue;
-                if (out.counts.snow_flakes >= flake_hard_cap) continue;
-
-                const float size = 0.055f + 0.068f * (h4 * h4);
-                const float spin = t * (0.75f + 1.25f * h5) * (((k & 1) != 0) ? 1.0f : -1.0f) + h0 * kTwoPi;
-                const float alpha = (0.44f + 0.38f * h4) * h_fade;
-                out.alpha_billboards.push_back(VfxBillboard3D{
-                    wx, py, wz, size,
-                    0.0f, 1.0f, spin, h0,
-                    0.88f + 0.10f * h5, 0.94f + 0.05f * h5, 1.00f, alpha,
-                    6.0f, 0.0f, 0.0f, 0.0f
-                });
-                ++out.counts.snow_flakes;
-            }
-        }
-    }
-
-    const float mw = std::max(1.0f, map_w);
-    const float mh = std::max(1.0f, map_h);
-    const float sx0 = std::max(0.25f, lo_x - 1.0f);
-    const float sx1 = std::min(mw - 0.25f, hi_x + 1.0f);
-    const float sz0 = std::max(0.25f, lo_z - 1.0f);
-    const float sz1 = std::min(mh - 0.25f, hi_z + 1.0f);
-    if (sx1 <= sx0 || sz1 <= sz0) return;
-
-    const float puff_area = (sx1 - sx0) * (sz1 - sz0);
-    const float est_puffs = (puff_area / (kCell * kCell)) * static_cast<float>(puffs_per_cell);
-    const float puff_keep = (est_puffs > static_cast<float>(max_puffs))
-        ? (static_cast<float>(max_puffs) / est_puffs)
-        : 1.0f;
-    const uint32_t puff_hard_cap = static_cast<uint32_t>(max_puffs + max_puffs / 4);
-
-    int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
-    int32_t scx1 = static_cast<int32_t>(std::floor((sx1 + 1.2f) / kCell));
-    int32_t scz0 = static_cast<int32_t>(std::floor((sz0 - 0.6f) / kCell));
-    int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
-    clamp_cell_range(scx0, scx1, 44);
-    clamp_cell_range(scz0, scz1, 44);
-
-    const size_t reserve_puffs = static_cast<size_t>(
-        std::min<float>(static_cast<float>(puff_hard_cap), std::ceil(est_puffs)));
-    out.alpha_discs.reserve(out.alpha_discs.size() + reserve_puffs);
-
-    for (int32_t cz = scz0; cz <= scz1; ++cz) {
-        for (int32_t cx = scx0; cx <= scx1; ++cx) {
-            for (int j = 0; j < puffs_per_cell; ++j) {
-                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x53500003u);
-                if (puff_keep < 0.999f && hash01(base_s + 59u) > puff_keep) continue;
-
-                const float per = 1.80f + 1.30f * hash01(base_s + 3u);
-                const float ph = hash01(base_s + 11u);
-                const float raw_cyc = t / per + ph;
-                const float fl_cyc = std::floor(raw_cyc);
-                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
-                const float u = raw_cyc - fl_cyc;
-                if (u >= 0.84f) continue;
-                const float su = u / 0.84f;
-
-                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
-                const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell - (0.35f + 0.45f * gust) * su;
-                const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell + (0.14f + 0.18f * gust) * su;
-                if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
-                if (!tile_visible(world_fog_guard, sx, sz)) continue;
-                const float env = smooth01(su / 0.28f) * (1.0f - smooth01((su - 0.32f) / 0.68f));
-                if (env < 0.03f) continue;
-                if (out.counts.snow_puffs >= puff_hard_cap) continue;
-
-                const float max_r = 0.44f + 0.24f * hash01(cs + 23u);
-                out.alpha_discs.push_back(VfxGroundDisc3D{
-                    sx, 0.035f, sz, lerpf(0.16f, max_r, std::pow(su, 0.70f)),
-                    su, hash01(cs + 31u) * kTwoPi, 0.24f, hash01(cs + 37u),
-                    0.86f, 0.93f, 1.00f, env * (0.20f + 0.14f * gust),
-                    6.0f, 0.0f, 0.0f, 0.0f
-                });
-                ++out.counts.snow_puffs;
-            }
         }
     }
 }

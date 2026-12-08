@@ -38,8 +38,6 @@ Desktop.ini
 *.bmp
 *.png
 !web/favicon.png
-!asset_catalog/sprites/
-!asset_catalog/sprites/**
 !web/front/
 !web/front/**
 !web/app/
@@ -92,8 +90,8 @@ Original-Ants/framd.ttf
 Original-Ants/Franklin Gothic Medium.ttf
 
 # The original program and local tools: keep your own copy here, never commit it. From the original game the repository
-# holds only the data archive (Original-Ants/ants.chd), the maps (Original-Ants/Maps/*.LVL), the music (*.mp3, *.MID), the
-# sprites and sounds decoded from the archive (asset_catalog/, and the animation table docs/chd_table4_animations.json), the front-page pictures cut out of the artwork (web/front/) and the movement tables the simulation needs (src/ants_sim/movement_tables_data.inc, generated);
+# holds only the data archive (Original-Ants/ants.chd), the maps (Original-Ants/Maps/*.LVL and assets/maps/*.LVL), the music (*.mp3, *.MID and assets/audio/music/*.mp3), the
+# sounds decoded from the archive (assets/audio/sfx/*.wav), the animation metadata tables (asset_catalog/catalog_data.js, docs/chd_table4_animations.json), and the movement tables the simulation needs (src/ants_sim/movement_tables_data.inc, generated);
 # see LICENSE and "License" in the README. Ants.exe and its decompilation are local references for the reverse
 # engineering (the tests and tools work without them), cnc-ddraw (ddraw.dll, ddraw.ini, the config program) and the
 # libretro shaders only run the original on Windows, chat.txt is a transcript the original wrote.

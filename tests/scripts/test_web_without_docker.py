@@ -744,7 +744,7 @@ class TheSiteConfiguration(Scratch):
         text = wd.site_config(read("docker", "nginx.conf"), "/w/fs", "/w/cache", 1234)
         self.assertEqual(re.findall(r"^\s*listen\s+[^;]*;", text, re.M), ["    listen 127.0.0.1:1234;"])
         self.assertIn("root /w/fs/usr/share/nginx/html;", text)
-        self.assertIn("alias /w/fs/usr/share/nginx/html/asset_catalog/sprites/;", text)
+        self.assertIn("alias /w/fs/srv/community-maps/previews/;", text)
         self.assertIn("proxy_cache_path /w/cache/ants_stats ", text)
         self.assertIn("proxy_cache_path /w/cache/ants_history ", text)
         self.assertIn("proxy_cache_path /w/cache/ants_hub_pics ", text)

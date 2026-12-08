@@ -428,6 +428,40 @@ int main(int argc, char* argv[]) {
                 total_clips += cpu.clips.size();
             }
             ASSERT_EQ(total_clips, 127u);
+
+            // Verify all 4 redesigned 1998-inspired planted team bombs pack cleanly with team_slot 1 (barrel+collar),
+            // team_slot 2 (dark foot/trim), AND fixed team_slot 0 hot-magenta explosive charge cap!
+            static constexpr const char* kTeamBombs[4] = {
+                "greenbomb.glb", "redbomb.glb", "bluebomb.glb", "blackbomb.glb"
+            };
+            for (const char* bname : kTeamBombs) {
+                const uint8_t* bptr = nullptr;
+                size_t bsz = 0u;
+                ASSERT_TRUE(bundle.items_pack().read_entry(bname, bptr, bsz));
+                BakedGltfCpu bcpu{};
+                ASSERT_TRUE(bake_glb_cpu(bptr, bsz, false, bcpu, &err));
+                ASSERT_GT(bcpu.vertices.size(), 0u);
+                ASSERT_TRUE(bcpu.find_clip("idle") != nullptr);
+                ASSERT_LE(bcpu.material_count, kMaxMaterialsPerAsset);
+                bool saw_slot1 = false;
+                bool saw_slot2 = false;
+                bool saw_magenta_charge_fixed = false;
+                for (const RigidVertex& rv : bcpu.vertices) {
+                    if (rv.team_slot == 1u) saw_slot1 = true;
+                    if (rv.team_slot == 2u) saw_slot2 = true;
+                    if (rv.team_slot == 0u && rv.mat_idx < bcpu.material_count) {
+                        const float r = bcpu.material_ubo.base_color[rv.mat_idx][0];
+                        const float g = bcpu.material_ubo.base_color[rv.mat_idx][1];
+                        const float b = bcpu.material_ubo.base_color[rv.mat_idx][2];
+                        if (r > 0.55f && g < 0.06f && b > 0.25f) {
+                            saw_magenta_charge_fixed = true;
+                        }
+                    }
+                }
+                ASSERT_TRUE(saw_slot1);
+                ASSERT_TRUE(saw_slot2);
+                ASSERT_TRUE(saw_magenta_charge_fixed);
+            }
         } TEST_END();
     } else {
         std::cout << "  [SKIP] local assets/models_3d not present; skipping real-pack CPU verification\n";

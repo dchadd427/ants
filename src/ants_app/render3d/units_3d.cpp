@@ -94,7 +94,6 @@ std::vector<std::array<float, 3>> extract_lunchbox_socket_rows(const uint8_t* gl
 }
 
 constexpr float kBlinkWindowSec = 0.24f;
-constexpr float kBlinkClipOpenRow = 72.0f;  // Exact open-eyelid row (t = 2.400s) inside the 3.00s "Blink" clip
 
 // Smooth, collapse-free blink closure weight in [0, 1] over normalized u in [0, 1]:
 // 50 ms smooth close, 130 ms crisp full-closed hold (unmistakable at 40-60 FPS), 60 ms smooth reopen.
@@ -127,14 +126,11 @@ constexpr bool is_swimmer_idle_water_clip(uint16_t loco_clip) noexcept {
 }
 
 const char* select_clip_name(const SceneAnt& ant,
-                             float time_sec,
                              bool walk_grace_active,
                              bool& loops_out,
-                             const char*& fallback_out,
-                             float& blink_u_out) noexcept {
+                             const char*& fallback_out) noexcept {
     using S = ants::sim::UnitState;
     fallback_out = "idle";
-    blink_u_out = 0.0f;
     if (ant.is_powering_up()) {
         loops_out = true;
         return "idle";
@@ -171,17 +167,9 @@ const char* select_clip_name(const SceneAnt& ant,
             if (ant.is_holding) {
                 return "carryidle";
             }
-            if (ant.type == ants::sim::AntType::Thief) {
-                // Switch on full 2.52s Thief Idle/IdleLookout cycle boundaries using the exact
-                // same phase offset as playback so switches land strictly at local_t == 0 (zero pose pop).
-                const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
-                const int cycle_idx = static_cast<int>(std::floor(std::max(0.0f, time_sec + phase * 2.52f) / 2.52f));
-                if ((cycle_idx % 3) == 2) return "idlelookout";
-            }
-            if (eval_idle_blink(ant.id, time_sec, blink_u_out)) {
-                loops_out = false;
-                return "blink";
-            }
+            // Stay continuously on "idle" (every class's Idle clip loops with 0.00000 seam,
+            // Thief's Idle already drives left/right eye glances, and blinks overlay purely on
+            // the eyelid hinge via analytical_blink -> inst.phase without popping body poses).
             return "idle";
         }
         case S::Walking:
@@ -836,19 +824,30 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             }
         }
 
-        // `getpow` (CHD 55): morph swaps rendered ant class cleanly at 50% (385 ms) inside golden cocoon
+        // `getpow` (CHD 55): morph swaps rendered ant class cleanly at 50% (385 ms) inside glowing morph aura,
+        // with subtle heroic vertical lift (+0.14 world Y at peak) and elastic emergence overshoot on u in [0.50, 0.78].
         ants::sim::AntType render_type = ant.type;
         float morph_scale_mul = 1.0f;
         float morph_yaw_add = 0.0f;
+        float morph_y_lift = 0.0f;
         if (ant.is_powering_up()) {
+            constexpr float kPi = 3.14159265f;
             const auto prev_it = last_normal_type_.find(ant.id);
             const ants::sim::AntType prev_type =
                 (prev_it != last_normal_type_.end()) ? prev_it->second : ants::sim::AntType::Worker;
             render_type = resolve_getpow_render_class(prev_type, ant.type, ant.clip_elapsed_ms);
             const float u = std::clamp(static_cast<float>(ant.clip_elapsed_ms) / static_cast<float>(kGetPowDurationMs), 0.0f, 1.0f);
-            const float pinch = std::exp(-std::pow((u - 0.50f) / 0.14f, 2.0f));
-            morph_scale_mul = 1.0f - 0.22f * pinch + 0.12f * std::sin(u * 3.14159265f);
-            morph_yaw_add = u * 6.2831853f;
+            const float sin_u = (u > 0.0f && u < 1.0f) ? std::sin(kPi * u) : 0.0f;
+            morph_y_lift = 0.14f * sin_u;
+            const float pinch = sin_u * std::exp(-std::pow((u - 0.50f) / 0.10f, 2.0f));
+            float emerge_pop = 0.0f;
+            if (u > 0.50f && u < 0.78f) {
+                const float pop_u = (u - 0.50f) / 0.28f;
+                const float pop_s = std::sin(kPi * pop_u);
+                emerge_pop = 0.16f * pop_s * pop_s;
+            }
+            morph_scale_mul = 1.0f - 0.20f * pinch + emerge_pop;
+            morph_yaw_add = u * (2.0f * kPi);
         }
 
         const size_t cls_idx = static_cast<size_t>(render_type) < kAntClassCount
@@ -858,8 +857,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         bool loops = true;
         const char* fallback_key = "idle";
-        float blink_u = 0.0f;
-        const char* clip_key = select_clip_name(ant, time_sec, walk_grace, loops, fallback_key, blink_u);
+        const char* clip_key = select_clip_name(ant, walk_grace, loops, fallback_key);
         const BakedClip* clip = model.find_clip(clip_key);
         if (clip == nullptr && fallback_key != nullptr) {
             clip = model.find_clip(fallback_key);
@@ -870,27 +868,13 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         const bool is_walk_clip = (std::strcmp(clip_key, "walk") == 0 || std::strcmp(clip_key, "carrywalk") == 0);
-        const bool is_blink_clip = (clip != nullptr && clip->key_lower == "blink");
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
         float clip_u = 0.0f;
         float analytical_blink = 0.0f;
-        bool pose_row_set = false;
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
             if (is_walk_clip) {
                 clip_u = walk_phase;
-            } else if (is_blink_clip) {
-                // Anchor on exact open-eyelid row 72 (t = 2.400s) and drive analytical local +X eyelid
-                // hinge rotation in the vertex shader so 166-deg blinks never suffer 3x4 matrix-lerp collapse.
-                if (clip->duration >= 2.60f && clip->frame_count > 72u && model.eyelid_closed_angle() > 0.01f) {
-                    pose_row = static_cast<float>(clip->start_row) + kBlinkClipOpenRow;
-                    clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
-                    analytical_blink = eval_blink_envelope(blink_u);
-                    pose_row_set = true;
-                } else {
-                    const float local_t = blink_u * clip->duration;
-                    clip_u = clamp01(local_t / clip->duration);
-                }
             } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
@@ -925,15 +909,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 const float approx_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
                 clip_u = std::clamp(approx_sec / std::max(0.05f, sim_dur), 0.0f, 1.0f);
             }
-            if (!pose_row_set) {
-                pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
-                clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
-            }
+            pose_row = static_cast<float>(clip->start_row) + clip_u * static_cast<float>(clip->frame_count - 1u);
+            clip_max_row = static_cast<float>(clip->start_row + clip->frame_count - 1u);
         }
 
-        // Also blink naturally while walking, carrying, or keeping lookout (never during hit/fire squints or death).
-        if (analytical_blink <= 0.0f && model.eyelid_closed_angle() > 0.01f && !is_blink_clip &&
-            !is_land_death && !is_burn_overlay && !is_drowning) {
+        // Overlay analytical eyelid blink directly on top of calm loops (Idle, CarryIdle, Walk,
+        // CarryWalk, Swim, IdleWater) via vertex-shader hinge rotation so body motion never pops.
+        if (model.eyelid_closed_angle() > 0.01f && !is_land_death && !is_burn_overlay && !is_drowning &&
+            !ant.is_powering_up()) {
             const bool calm_state =
                 (ant.state == ants::sim::UnitState::Idle ||
                  ant.state == ants::sim::UnitState::GuardIdle ||
@@ -1187,7 +1170,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         const float y_base = -model.bbox_min()[1] * ant_scale +
-                             ((in_water_pose || submerged) ? water_y_offset : hill_y);
+                             ((in_water_pose || submerged) ? water_y_offset : hill_y) +
+                             morph_y_lift;
 
         const float wake_phase = std::fmod(static_cast<float>(ant.id) * 0.37f, 1.0f);
         InstanceData3D inst{};

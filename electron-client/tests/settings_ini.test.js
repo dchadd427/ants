@@ -176,7 +176,7 @@ test('volume sliders round-trip 0..100 without 100->99 downgrade while scroll/cu
     assert.equal(fallback.master, 100);
     assert.equal(fallback.soundVolume, 100);
     assert.equal(fallback.musicVolume, 65);
-    assert.equal(fallback.weatherVolume, 100);
+    assert.equal(fallback.weatherVolume, 50);
     assert.equal(fallback.cantGoVolume, 50);
     assert.equal(fallback.monitor, 0);
     assert.equal(fallback.displayMode, 'windowed');
@@ -268,10 +268,10 @@ test('weather_volume and monitor round-trip, clamp cleanly, and fall back on inv
     assert.equal(saved.weatherVolume, 0);
     assert.equal(saved.monitor, 0);
 
-    // Corrupt INI falls back safely to defaults (weatherVolume=100, monitor=0)
+    // Corrupt INI falls back safely to defaults (weatherVolume=50, monitor=0)
     fs.writeFileSync(iniPath, 'weather_volume=loud\nmonitor=-1\n', 'utf8');
     const loaded = loadGameSettingsIni(iniPath);
-    assert.equal(loaded.weatherVolume, 100);
+    assert.equal(loaded.weatherVolume, 50);
     assert.equal(loaded.monitor, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

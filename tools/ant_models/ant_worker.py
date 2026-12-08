@@ -88,13 +88,13 @@ def _slim_worker_torso_and_tail(scene: SceneBuilder, anchors: dict) -> None:
         if p.name in slim_names:
             new_body.append(
                 p.translate(-tc[0], -tc[1], -tc[2])
-                .scale(0.98, 1.03, 0.98)
+                .scale(0.90, 1.03, 0.94)
                 .translate(tc[0], tc[1], tc[2])
             )
         elif p.name == "neck_collar":
             new_body.append(
                 p.translate(-tc[0], -tc[1], -tc[2])
-                .scale(0.95, 1.0, 0.95)
+                .scale(0.90, 1.0, 0.92)
                 .translate(tc[0], tc[1], tc[2])
             )
         else:
@@ -108,7 +108,7 @@ def _slim_worker_torso_and_tail(scene: SceneBuilder, anchors: dict) -> None:
             tx, ty, tz = xf.translation
             scene.set_node_transform(
                 arm_node,
-                translation=(tx - sign * 0.007, ty + 0.010, tz),
+                translation=(tx - sign * 0.014, ty + 0.010, tz),
                 rotation=xf.rotation,
                 scale=xf.scale,
             )
@@ -140,26 +140,25 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
     """
     hc = np.asarray(anchors["head_center"], dtype=np.float64)
     nc = np.asarray(anchors["neck_center"], dtype=np.float64)
-    x_scale = 1.04
+    x_scale = 0.86
     z_scale = 0.90
-    face_dz = -0.014  # keeps front facial features flush on the 0.90x compressed cranium face
-    eye_out = +0.004  # centers eyes harmoniously inside the bulbous wide cranium
+    face_dz = -0.012  # keeps front facial features flush on the 0.90x compressed cranium face
+    eye_out = -0.013  # centers eyes harmoniously inside the sleeker rounded cranium
 
     def _deform_head(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
         rx = p[:, 0] - hc[0]
         ry = p[:, 1] - hc[1]
         rz = p[:, 2] - hc[2]
-        # 1. Wide rounded cranium (`1.10x` X -> ~45% of H matching `ORIG agst701`/`agst301`) & sleek depth (`0.86x` Z).
+        # 1. Sleek rounded oval cranium (`0.86x` X matching `ORIG agst301` without boxy width) & sleek depth (`0.90x` Z).
         p[:, 0] = hc[0] + x_scale * rx
         p[:, 2] = hc[2] + z_scale * rz
-        # 2. Keep a full, cute rounded forehead high enough to wrap cleanly over the tall viewer-left eye
-        #    (gentle upper-front brow fullness so zero white sclera or open eyelid pokes out of the crown),
+        # 2. Keep a full, cute gently-domed forehead high enough to wrap cleanly over the tall viewer-left eye
         #    while softly rounding the upper-back occiput corner (`ORIG agst301`/`agst901`).
         crown_t = np.clip((ry - 0.045) / 0.143, 0.0, 1.0)
         corner_w = _smoothstep(0.030, 0.145, ry) * _smoothstep(-0.020, -0.135, rz)
         brow_w = _smoothstep(0.025, 0.125, ry) * _smoothstep(0.015, 0.125, rz)
-        p[:, 1] += -0.008 * (crown_t ** 1.45) + 0.012 * brow_w - 0.005 * corner_w
+        p[:, 1] += 0.006 * (crown_t ** 1.35) + 0.012 * brow_w - 0.004 * corner_w
         p[:, 2] += 0.014 * corner_w + 0.016 * brow_w
         return p
 
@@ -249,8 +248,8 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
             cx = float(p.positions[:, 0].mean())
             part = (
                 p.translate(-cx, 0.0, 0.0)
-                .scale(1.02, 1.08, 1.06)
-                .translate(cx * 0.94, -0.004, 0.004)
+                .scale(0.96, 1.06, 1.04)
+                .translate(cx * 0.86, -0.004, 0.004)
             )
             new_mands.append(part)
         scene.nodes["mandibles"] = new_mands
@@ -280,9 +279,9 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
         xf = scene.get_node_transform(ant_node)
         if xf is None:
             continue
-        bx = side * 0.152
+        bx = side * 0.118
         bz = float(hc[2]) + 0.010
-        by = float(hc[1]) + 0.106
+        by = float(hc[1]) + 0.112
         if cr_pts is not None:
             mask = (np.abs(cr_pts[:, 0] - bx) < 0.026) & (np.abs(cr_pts[:, 2] - bz) < 0.032) & (cr_pts[:, 1] > hc[1] + 0.04)
             if np.any(mask):
@@ -291,13 +290,13 @@ def _sculpt_worker_head_profile(scene: SceneBuilder, anchors: dict) -> None:
         curl_z = 0.006 if side > 0 else -0.008
         # Socket-local coordinates so Idle/Attack/Hit animations pivot right at the outer crown corner!
         pts = [
-            (-side * 0.016, -0.022, -0.004),
+            (-side * 0.014, -0.022, -0.004),
             (0.0, 0.0, 0.0),
-            (side * 0.024, 0.054 + 0.4 * lift, 0.010 + 0.3 * curl_z),
-            (side * 0.042, 0.100 + 0.8 * lift, 0.024 + 0.6 * curl_z),
-            (side * 0.052, 0.124 + lift, 0.044 + 0.8 * curl_z),
-            (side * 0.056, 0.124 + lift, 0.062 + curl_z),
-            (side * 0.058, 0.112 + 0.9 * lift, 0.074 + curl_z),
+            (side * 0.018, 0.054 + 0.4 * lift, 0.010 + 0.3 * curl_z),
+            (side * 0.032, 0.100 + 0.8 * lift, 0.024 + 0.6 * curl_z),
+            (side * 0.040, 0.124 + lift, 0.044 + 0.8 * curl_z),
+            (side * 0.044, 0.124 + lift, 0.062 + curl_z),
+            (side * 0.046, 0.112 + 0.9 * lift, 0.074 + curl_z),
         ]
         lod = get_lod()
         use_pts = [pts[0], pts[2], pts[4], pts[6]] if lod == "lod1" else pts

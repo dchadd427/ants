@@ -233,9 +233,10 @@ def register_item_materials() -> None:
         TeamSlotMaterialSpec("item_bomb_dark_red", (0.50, 0.05, 0.06, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
         TeamSlotMaterialSpec("item_bomb_dark_blue", (0.05, 0.20, 0.52, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
         TeamSlotMaterialSpec("item_bomb_dark_black", (0.03, 0.035, 0.045, 1.0), 0.04, 0.40, texture_family=None, team_slot=2),
-        # High-contrast machined metal & gleaming gold ordnance hardware
+        # High-contrast machined metal, gleaming gold hardware & iconic 1998 hot-magenta charge cap
         MaterialSpec("item_bomb_trim_bright", (0.78, 0.82, 0.88, 1.0), 0.84, 0.22, texture_family="metal", normal_scale=0.22),
         MaterialSpec("item_bomb_gold_trim", (1.00, 0.82, 0.16, 1.0), 0.78, 0.18, texture_family=None),
+        MaterialSpec("item_bomb_magenta_charge", (0.86, 0.11, 0.60, 1.0), 0.02, 0.34, texture_family=None),
         MaterialSpec("item_fuse_cord", (0.94, 0.90, 0.80, 1.0), 0.00, 0.88, texture_family="cloth", normal_scale=0.46),
         MaterialSpec("item_charcoal_ember", (0.26, 0.17, 0.11, 1.0), 0.00, 0.94, texture_family="soil", normal_scale=0.84),
         MaterialSpec("item_flame_white", (1.00, 1.00, 0.96, 1.0), 0.00, 0.98, emissive=(1.00, 1.00, 0.96)),

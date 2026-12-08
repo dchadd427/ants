@@ -527,15 +527,45 @@ void main() {
     }
 
     if (kind < 4.5) {
-        // 4: Golden getpow morph cocoon / vertical plasma beam
-        float envY = smoothstep(-1.0, -0.35, v_uv.y) * smoothstep(1.0, 0.25, v_uv.y);
-        float ribbonA = exp(-pow((v_uv.x - sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
-        float ribbonB = exp(-pow((v_uv.x + sin(v_uv.y * 5.2 + age * 14.0 + seed * 6.283) * 0.42) * 5.5, 2.0));
-        float pillar = exp(-v_uv.x * v_uv.x * mix(5.0, 2.2, v_meta.y)) * envY;
-        float intensity = clamp((pillar * 0.72 + (ribbonA + ribbonB) * 0.68 * envY), 0.0, 1.0);
+        // 4: Class-themed getpow morph cocoon — mode 0 (param1 <= 0.5): upward luminous energy column + twin
+        // counter-rotating upward-spiraling helical light ribbons; mode 1 (param1 > 0.5): translucent rim aura veil.
+        if (v_meta.z > 0.5) {
+            vec2 e = vec2(v_uv.x * 1.12, v_uv.y * 0.96);
+            float er2 = dot(e, e);
+            if (er2 > 1.0) discard;
+            float er = sqrt(er2);
+            float edgeKill = 1.0 - smoothstep(0.68, 1.0, er);
+            float softShell = exp(-er2 * mix(4.2, 2.8, v_meta.y));
+            float dr = er - 0.62;
+            float rimWave = 0.58 + 0.42 * sin(v_uv.y * 6.2 - age * 15.0 + seed * 6.28318);
+            float rim = exp(-(dr * dr) * 26.0) * rimWave;
+            float shimmer = 0.85 + 0.15 * sin(v_uv.y * 9.5 - age * 20.0 + seed * 12.56637);
+            float intensity = clamp((softShell * 0.30 + rim * 0.64) * edgeKill * shimmer, 0.0, 1.0);
+            float a = intensity * v_color.a * fogVis;
+            if (a < 0.01) discard;
+            vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.90), clamp(rim * 0.18 + v_meta.y * 0.12, 0.0, 1.0));
+            fragColor = vec4(col, a);
+            return;
+        }
+        float envY = smoothstep(-1.0, -0.30, v_uv.y) * smoothstep(1.0, 0.24, v_uv.y);
+        float edgeX = 1.0 - smoothstep(0.76, 1.0, abs(v_uv.x));
+        float amp = mix(0.56, 0.38, v_meta.y) * (0.76 + 0.24 * envY);
+        float phaseA = v_uv.y * 5.8 - age * 17.5 + seed * 6.28318;
+        float phaseB = v_uv.y * 5.8 - age * 17.5 + seed * 6.28318 + 1.55;
+        float dxA = (v_uv.x - sin(phaseA) * amp) * 8.2;
+        float dxB = (v_uv.x + sin(phaseB) * amp) * 8.2;
+        float frontA = 0.56 + 0.44 * cos(phaseA);
+        float frontB = 0.56 + 0.44 * cos(phaseB);
+        float ribbonA = exp(-(dxA * dxA)) * frontA;
+        float ribbonB = exp(-(dxB * dxB)) * frontB;
+        float stream = 0.84 + 0.16 * sin(v_uv.y * 8.5 - age * 22.0 + seed * 6.28318);
+        float pillar = exp(-v_uv.x * v_uv.x * mix(6.8, 3.8, v_meta.y)) * envY * stream;
+        float ribbons = (ribbonA + ribbonB) * 0.94 * envY;
+        float intensity = clamp((pillar * 0.24 + ribbons) * edgeX, 0.0, 1.0);
         float a = intensity * v_color.a * fogVis;
         if (a < 0.01) discard;
-        vec3 col = mix(v_color.rgb, vec3(1.0, 0.99, 0.85), clamp(pillar * 0.75 + v_meta.y * 0.35, 0.0, 1.0));
+        vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.86),
+                       clamp((ribbonA + ribbonB) * 0.24 + pillar * 0.16 + v_meta.y * 0.14, 0.0, 1.0));
         fragColor = vec4(col, a);
         return;
     }
@@ -701,8 +731,23 @@ void main() {
     }
 
     if (kind < 5.5) {
-        // 5: Golden morph / nectar drop floor halo
-        float ring = exp(-pow((r - 0.68) / thick, 2.0));
+        // 5: Golden morph / nectar drop floor halo (param0 <= 0.5) or crisp expanding energy shockwave ring (param0 > 0.5)
+        if (v_meta.y > 0.5) {
+            float dOuter = (r - 0.85) / thick;
+            float ring = exp(-(dOuter * dOuter));
+            float dInner = (r - 0.68) / (thick * 1.40);
+            float innerRim = exp(-(dInner * dInner)) * 0.24;
+            float shimmer = 0.84 + 0.16 * cos(ang * 8.0 + seed * 6.28318);
+            float trail = smoothstep(0.52, 0.84, r) * (1.0 - smoothstep(0.87, 0.99, r)) * 0.14;
+            float m = clamp(ring * shimmer + innerRim + trail, 0.0, 1.0);
+            float a = m * v_color.a * fogVis;
+            if (a < 0.01) discard;
+            vec3 col = mix(v_color.rgb, vec3(1.0, 0.98, 0.90), clamp(ring * 0.36, 0.0, 1.0));
+            fragColor = vec4(col, a);
+            return;
+        }
+        float dHalo = (r - 0.68) / thick;
+        float ring = exp(-(dHalo * dHalo));
         float fill = exp(-r * r * 2.8) * 0.52;
         float a = clamp((ring + fill) * v_color.a, 0.0, 0.96) * fogVis;
         if (a < 0.01) discard;

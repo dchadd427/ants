@@ -151,7 +151,7 @@ void test_table() {
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
     }
     check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(35) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
-    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 100 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 100, Can't-Go 50, Monitor 0)");
+    check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
@@ -186,10 +186,10 @@ void test_table() {
         check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Ambient sound" &&
                   std::string(wv->hint) == "Nature, rain, snow wind, and thunder ambience (0 mutes)" &&
                   wv->section == gm::Section::Sound && wv->kind == gm::Kind::Slider &&
-                  wv->min == 0 && wv->max == 100 && wv->def == 100 &&
+                  wv->min == 0 && wv->max == 100 && wv->def == 50 &&
                   (wv->show & gm::kShowDesktop) && (wv->show & gm::kShowWeb) && (wv->show & gm::kShowWatch) &&
                   (wv->show & gm::kShowLive) && (wv->show & gm::kShowNew),
-              "Ambient sound row: 0..100 live slider in Sound, default 100, in both skins and watch mode");
+              "Ambient sound row: 0..100 live slider in Sound, default 50, in both skins and watch mode");
         const gm::Row* cg = gm::find_row(gm::kCantGoVolume);
         check(cg != nullptr && std::string(cg->key) == "cant_go_volume" && cg->section == gm::Section::Sound && cg->kind == gm::Kind::Slider &&
                   cg->min == 0 && cg->max == 100 && cg->def == 50 &&
@@ -644,7 +644,7 @@ void test_settings() {
         check(m.chat_filter == gm::ChatFilter::All, "invalid chat_filter falls back to All");
     }
     {   // weather_volume & monitor persistence: defaults, round-trips, range validation, and invalid fallbacks
-        check(defaults.weather_volume == 100 && defaults.monitor == 0, "defaults: weather_volume 100, monitor 0");
+        check(defaults.weather_volume == 50 && defaults.monitor == 0, "defaults: weather_volume 50, monitor 0");
         check(std::string(gm::MenuSettings::key(gm::kWeatherVolume)) == "weather_volume" &&
                   std::string(gm::MenuSettings::key(gm::kMonitor)) == "monitor",
               "keys for weather_volume and monitor");
@@ -677,11 +677,11 @@ void test_settings() {
         m_bad.weather_volume = 12;
         m_bad.monitor = 2;
         m_bad.load(bad_wm);
-        check(m_bad.weather_volume == 100 && m_bad.monitor == 0, "out-of-range weather_volume=105 and monitor=16 fall back to defaults");
+        check(m_bad.weather_volume == 50 && m_bad.monitor == 0, "out-of-range weather_volume=105 and monitor=16 fall back to defaults");
         bad_wm.set_string("weather_volume", "-1");
         bad_wm.set_string("monitor", "-2");
         m_bad.load(bad_wm);
-        check(m_bad.weather_volume == 100 && m_bad.monitor == 0, "negative weather_volume and monitor fall back to defaults");
+        check(m_bad.weather_volume == 50 && m_bad.monitor == 0, "negative weather_volume and monitor fall back to defaults");
     }
 }
 
@@ -806,8 +806,8 @@ void test_values() {
             app.audio_mixer().set_start_log(nullptr);
         }
         {   // Weather volume: 0..100 live drag + save persistence, independent from Sound Volume (SFX), reaches AudioMixer
-            check(app.game_menu_get(gm::kWeatherVolume) == 100 && app.audio_mixer().weather_volume() == 100,
-                  "AudioMixer starts with weather_volume 100");
+            check(app.game_menu_get(gm::kWeatherVolume) == 50 && app.audio_mixer().weather_volume() == 50,
+                  "AudioMixer starts with weather_volume 50");
             check(app.game_menu_set(gm::kWeatherVolume, 25, false) && app.game_menu_get(gm::kWeatherVolume) == 25 &&
                       app.audio_mixer().weather_volume() == 25 && !has(read_file(file), "weather_volume=25"),
                   "weather_volume live drag (save=false) updates mixer immediately without writing settings.ini yet");
@@ -1321,6 +1321,132 @@ void test_input() {
     app.run_frame_with_delta(0.016f);
 }
 
+void test_countdown_settings() {
+    std::printf("[countdown] Settings menu opens during pre-game countdown and survives live match start\n");
+    const QuietStdout quiet;
+    SDL_Init(SDL_INIT_VIDEO);
+    ApplicationConfig cfg = base_config(Aspect::Wide16x9);
+    cfg.start_in_map_select = true;
+    cfg.play_at_once = true;
+    cfg.start_card_seconds = 2u;
+    cfg.screenshot_path = "never_written.png";
+    cfg.screenshot_frames = 1 << 30;
+    Application app;
+    const bool ok = app.init(cfg);
+    check(ok, "countdown match initialized");
+    if (!ok) return;
+
+    check(app.hud().is_match_countdown_active() && app.sim().current_tick() == 0u,
+          "match starts in pre-game countdown at tick 0");
+    check(app.game_menu_get(gm::kFactWhere) == 0 && app.game_menu_get(gm::kFactNeedsAnswer) == 0,
+          "countdown does not block Settings (kFactWhere == 0, kFactNeedsAnswer == 0)");
+
+    auto close_panel = [&]() {
+        push_key(SDLK_ESCAPE);
+        app.run_frame_with_delta(0.0f);
+    };
+
+    // 1. Esc opens Settings during countdown; repeat Esc when closed does not
+    press_key(app, SDLK_ESCAPE, 0, true);
+    check(!app.game_menu_is_open(), "held/repeat Esc does not open Settings during countdown");
+    press_key(app, SDLK_ESCAPE);
+    check(app.game_menu_is_open() && app.hud().is_match_countdown_active(),
+          "Esc opens Settings panel during countdown");
+    close_panel();
+    check(!app.game_menu_is_open(), "Esc closes Settings panel during countdown");
+
+    // 2. Ctrl+O opens Settings during countdown; repeat Ctrl+O does not
+    press_key(app, SDLK_o, KMOD_LCTRL, true);
+    check(!app.game_menu_is_open(), "held/repeat Ctrl+O does not open Settings during countdown");
+    press_key(app, SDLK_o, KMOD_LCTRL);
+    check(app.game_menu_is_open(), "Ctrl+O opens Settings panel during countdown");
+    close_panel();
+    check(!app.game_menu_is_open(), "Settings closed after Ctrl+O");
+
+    // 3. 2D Options button click opens Settings; press + drag-off cancels
+    {
+        const UIButton opt = app.hud().options_button();
+        check(opt.w > 0 && opt.h > 0, "2D Options button has valid rect during countdown");
+        app.hud().handle_mouse_down(opt.x + opt.w / 2, opt.y + opt.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        app.hud().handle_mouse_up(opt.x - 40, opt.y + opt.h + 40, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        check(!app.game_menu_is_open(), "2D Options drag-off cancels without opening Settings");
+
+        app.hud().handle_mouse_down(opt.x + opt.w / 2, opt.y + opt.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        app.hud().handle_mouse_up(opt.x + opt.w / 2, opt.y + opt.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        check(app.game_menu_is_open(), "2D Options click opens Settings during countdown");
+        close_panel();
+        check(!app.game_menu_is_open(), "Settings closed after 2D Options click");
+    }
+
+    // 4. 3D HUD mode: Gear button click & drag-off cancel, plus 3D chat Esc closes chat first before next Esc opens Settings
+    {
+        app.hud().set_modern_3d_hud(true);
+        const UIButton gear = app.hud().options_button();
+        check(gear.w > 0 && gear.h > 0, "3D Gear button has valid rect during countdown");
+
+        app.hud().handle_mouse_down(gear.x + gear.w / 2, gear.y + gear.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        app.hud().handle_mouse_up(gear.x - 50, gear.y + gear.h + 50, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        check(!app.game_menu_is_open(), "3D Gear drag-off cancels without opening Settings");
+
+        app.hud().handle_mouse_down(gear.x + gear.w / 2, gear.y + gear.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        app.hud().handle_mouse_up(gear.x + gear.w / 2, gear.y + gear.h / 2, SDL_BUTTON_LEFT, app.sim(), app.renderer().camera());
+        check(app.game_menu_is_open(), "3D Gear click opens Settings during countdown");
+        close_panel();
+        check(!app.game_menu_is_open(), "Settings closed after 3D Gear click");
+
+        // Re-enable 3D HUD (run_frame_with_delta resets modern_3d_hud under dummy 2D renderer)
+        app.hud().set_modern_3d_hud(true);
+        press_key(app, SDLK_RETURN);
+        check(app.hud().chat_takes_text(), "Enter opens 3D chat input during countdown");
+        app.hud().handle_text_input("glhf");
+        check(app.hud().get_chat_input() == "glhf", "3D chat receives text during countdown");
+        press_key(app, SDLK_ESCAPE);
+        check(!app.game_menu_is_open() && !app.hud().chat_takes_text() && app.hud().get_chat_input().empty(),
+              "first Esc closes 3D chat input without opening Settings");
+        press_key(app, SDLK_ESCAPE);
+        check(app.game_menu_is_open(), "second Esc opens Settings after 3D chat closed");
+        close_panel();
+        check(!app.game_menu_is_open(), "Settings closed after 3D chat Esc sequence");
+        app.hud().set_modern_3d_hud(false);
+    }
+
+    // 5. Quit dialog still blocks Settings (kFactNeedsAnswer == 1) and closes open Settings
+    {
+        app.hud().open_quit_dialog();
+        check(app.hud().is_quit_dialog_open() && app.game_menu_get(gm::kFactNeedsAnswer) == 1,
+              "Quit dialog during countdown sets kFactNeedsAnswer == 1");
+        app.request_game_menu();
+        check(!app.game_menu_is_open(), "Settings cannot open while Quit dialog is active during countdown");
+        app.hud().close_quit_dialog();
+        check(!app.hud().is_quit_dialog_open() && app.game_menu_get(gm::kFactNeedsAnswer) == 0,
+              "closing Quit dialog restores kFactNeedsAnswer == 0 during countdown");
+
+        press_key(app, SDLK_ESCAPE);
+        check(app.game_menu_is_open(), "Settings opens again after Quit dialog closes");
+        app.hud().open_quit_dialog();
+        app.run_frame_with_delta(0.0f);
+        app.run_frame_with_delta(0.0f);
+        check(!app.game_menu_is_open(), "opening Quit dialog during countdown auto-closes open Settings");
+        app.hud().close_quit_dialog();
+    }
+
+    // 6. Countdown ticks cleanly to live match (sim().current_tick() >= 1) while Settings stays open
+    {
+        press_key(app, SDLK_o, KMOD_LCTRL);
+        check(app.game_menu_is_open() && app.hud().is_match_countdown_active(),
+              "Settings open while countdown is still running");
+        for (int i = 0; i < 60 && app.sim().current_tick() == 0u; ++i) {
+            app.run_frame_with_delta(0.05f);
+        }
+        check(!app.hud().is_match_countdown_active(),
+              "countdown finishes and dismisses cleanly while Settings is open");
+        check(app.sim().current_tick() >= 1u,
+              "simulation ticks cleanly into live match (current_tick >= 1) while Settings stays open");
+        check(app.game_menu_is_open(),
+              "Settings panel remains open across countdown -> live match transition");
+    }
+}
+
 void test_acts() {
     std::printf("[acts] what the panel asks of the game\n");
     {
@@ -1374,6 +1500,7 @@ int main(int argc, char* argv[]) {
     test_graphics_start();
     g_failures += test_menu_panel(g_checks);
     test_input();
+    test_countdown_settings();
     test_acts();
     std::printf("\ngame menu: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

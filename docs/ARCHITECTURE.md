@@ -8,12 +8,11 @@ The root folder is `ants-cross-platform/`. A comment says what a folder or file 
 
 ```text
 ants-cross-platform/
-├── asset_catalog/                      # The "Sprites and sounds" page: every sprite, sound and animation of
-│                                       # ants.chd (PLAY_PICTURE.md, "Interactive Asset Catalog")
+├── asset_catalog/                      # The "Sprites and sounds" catalog page and animation table
+│                                       # (PLAY_PICTURE.md, "Interactive Asset Catalog"; standalone legacy sprites
+│                                       # and duplicate WAVs were removed — live SFX live in assets/audio/sfx/)
 │   ├── index.html                      # Browser application for asset inspection
-│   ├── catalog_data.js                 # Indexed metadata for sprites, audio clips, and animations
-│   ├── sounds/                         # Decoded 91 WAV sound effects (IDs 0..90)
-│   └── sprites/                        # Decoded 2,794 RGBA PNG sprites (IDs 0..2793)
+│   └── catalog_data.js                 # Indexed metadata for sprites, audio clips, and 1,344 animations
 ├── cmake/                              # CMake helper scripts
 │   ├── ants_stamp_build_id.cmake       # Writes the build id (the short git commit, or a given id) into
 │   │                                   # ants::BUILD_ID at every build

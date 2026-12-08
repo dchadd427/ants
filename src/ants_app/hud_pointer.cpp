@@ -402,7 +402,7 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
         return true;
     }
 
-    if (show_match_start_modal_) return handle_countdown_mouse_up(x, y, left_release, fire_quit, fire_all, fire_team);          // (protocol 21: the countdown card)
+    if (show_match_start_modal_) return handle_countdown_mouse_up(x, y, left_release, fire_options, fire_quit, fire_all, fire_team);          // (protocol 21: the countdown card)
     if (swallow_release_ && left_release) {                               // the card closed while this button was held on the map: it was no click of the match
         swallow_release_ = false;
         return true;

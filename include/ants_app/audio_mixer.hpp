@@ -129,7 +129,7 @@ public:
     /// Ant "can't-go" volume (0..100, default 50): 0 mutes all simulation ant CantGo cues; 1..100 plays each unit's first cue after a >= 3.5s quiet gap at 1.0 and ducks consecutive repeats from that same unit within 3.5s by cant_go_volume / 100.
     void set_cant_go_volume(int32_t volume);
     int32_t cant_go_volume() const;
-    /// Ambient sound volume (0..100, default 100): scales nature, rain, snow wind, and thunder ambience independently from SFX volume (0 mutes ambience completely), while still obeying Master volume and Mute.
+    /// Ambient sound volume (0..100, default 50): scales nature, rain, snow wind, and thunder ambience independently from SFX volume (0 mutes ambience completely), while still obeying Master volume and Mute.
     void set_weather_volume(int32_t volume);
     int32_t weather_volume() const;
     /// Deterministic sample clock (mixed output frames since init); used for repeat-ducking timing.
@@ -206,7 +206,7 @@ private:
     float output_gain_now_{1.0f};                 // where the ramp to it is (the mixing thread)
     float limiter_env_{0.0f};                     // stereo-linked bus peak limiter envelope (fast attack, smooth release)
     int32_t sound_volume_{100};                   // the Sound Volume option, 0 .. 100
-    int32_t weather_volume_{100};                 // Ambient sound volume, 0 .. 100 (0 = mute nature/rain/snow/thunder)
+    int32_t weather_volume_{50};                  // Ambient sound volume, 0 .. 100 (default 50; 0 = mute nature/rain/snow/thunder)
     int32_t cant_go_volume_{50};                  // ant can't-go per-unit repeat-ducking volume, 0 .. 100 (0 = mute all ant CantGo)
     uint64_t sample_clock_{0};                    // output frames mixed so far (deterministic clock for repeat-ducking)
     std::unordered_map<uint32_t, uint64_t> cant_go_last_sample_by_owner_;  // per-unit (ev.owner) sample_clock_ of previous simulation ant CantGo cue
@@ -222,7 +222,7 @@ private:
         float gain_now{0.0f};
         bool snow_enabled{false};
         float snow_gain_now{0.0f};
-        float weather_gain_now{1.0f};
+        float weather_gain_now{0.23713737f};      // matches default weather_volume_ == 50: 10^(-1250/2000)
         uint32_t rng_l{0x5A17C0DEu};
         uint32_t rng_r{0xB4D105E7u};
         uint32_t snow_rng_l{0x3C79A5E1u};

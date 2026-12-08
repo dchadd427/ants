@@ -1179,26 +1179,71 @@ int main(int argc, char* argv[]) {
                 std::vector<InstanceData3D> boxes;
                 units_chk.reset_flight_tracks();
 
-                // Smooth close ramp (t = 0.025 s -> 0 < phase < 1)
+                // Smooth close ramp (t = 0.025 s -> 0 < phase < 1) while pose_row stays seamlessly on "idle"
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.025f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
+                ASSERT_GE(units_chk.instances()[0].pose_row, static_cast<float>(iclip->start_row));
+                ASSERT_LE(units_chk.instances()[0].pose_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
                 ASSERT_GT(units_chk.instances()[0].phase, 0.10f);
                 ASSERT_LT(units_chk.instances()[0].phase, 0.95f);
 
-                // Full closed hold at mid-blink (t = 0.09 s -> anchored on open row 72, inst.phase == 1.0)
+                // Full closed hold at mid-blink (t = 0.09 s -> inst.phase == 1.0, pose_row MUST stay inside "idle" — NEVER snap to "blink"!)
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
                 const float mid_row = units_chk.instances()[0].pose_row;
-                const float rel_row = mid_row - static_cast<float>(bclip->start_row);
-                ASSERT_GE(rel_row, 71.9f);
-                ASSERT_LE(rel_row, 72.1f);
+                ASSERT_GE(mid_row, static_cast<float>(iclip->start_row));
+                ASSERT_LE(mid_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
                 ASSERT_NEAR(units_chk.instances()[0].phase, 1.0f, 1e-4f);
 
-                // Smooth reopen ramp (t = 0.21 s -> 0 < phase < 1)
+                // Smooth reopen ramp (t = 0.21 s -> 0 < phase < 1) while staying on "idle"
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.21f, rip, boxes);
                 ASSERT_EQ(units_chk.instances().size(), 1u);
+                ASSERT_GE(units_chk.instances()[0].pose_row, static_cast<float>(iclip->start_row));
+                ASSERT_LE(units_chk.instances()[0].pose_row, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
                 ASSERT_GT(units_chk.instances()[0].phase, 0.05f);
                 ASSERT_LT(units_chk.instances()[0].phase, 0.95f);
+
+                // Continuous Idle sweep across multiple loop cycles & blink windows (t = 0.0 .. 10.0 s):
+                // EVERY class (including Thief!) stays smoothly inside "idle" — zero snap to "blink" or "idlelookout"!
+                bool saw_closed_eyelid = false;
+                bool saw_open_eyelid = false;
+                for (int step = 0; step <= 200; ++step) {
+                    const float sweep_t = static_cast<float>(step) * 0.05f;
+                    units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, sweep_t, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float r = units_chk.instances()[0].pose_row;
+                    ASSERT_GE(r, static_cast<float>(iclip->start_row));
+                    ASSERT_LE(r, static_cast<float>(iclip->start_row + iclip->frame_count - 1u));
+                    if (units_chk.instances()[0].phase > 0.5f) saw_closed_eyelid = true;
+                    if (units_chk.instances()[0].phase < 0.01f) saw_open_eyelid = true;
+                }
+                ASSERT_TRUE(saw_closed_eyelid);
+                ASSERT_TRUE(saw_open_eyelid);
+
+                // PoweringUp morph suppresses blink (phase == 0 even at t = 0.09 s) and applies heroic Y-lift at u = 0.50 (0 at u=0 / u=1)
+                {
+                    ants::app::SceneList msc = bsc;
+                    msc.ants[0].state = ants::sim::UnitState::PoweringUp;
+                    msc.ants[0].loco_clip = 55u;
+                    msc.ants[0].clip_elapsed_ms = 0u;
+                    units_chk.collect(msc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float y_start = units_chk.instances()[0].y;
+                    ASSERT_NEAR(units_chk.instances()[0].phase, 0.0f, 1e-5f);
+
+                    msc.ants[0].clip_elapsed_ms = 385u;
+                    units_chk.collect(msc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float y_peak = units_chk.instances()[0].y;
+                    ASSERT_NEAR(units_chk.instances()[0].phase, 0.0f, 1e-5f);
+                    ASSERT_GT(y_peak, y_start + 0.10f);
+
+                    msc.ants[0].clip_elapsed_ms = 770u;
+                    units_chk.collect(msc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.09f, rip, boxes);
+                    ASSERT_EQ(units_chk.instances().size(), 1u);
+                    const float y_end = units_chk.instances()[0].y;
+                    ASSERT_NEAR(y_end, y_start, 1e-3f);
+                }
 
                 // After 0.24 s blink window ends (t = 0.30 s), ant returns cleanly to Idle clip with open eyes (phase == 0)
                 units_chk.collect(bsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 0.30f, rip, boxes);
@@ -1648,6 +1693,71 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+
+                // (3b) Power-up Morph VFX Showcase across all 5 powered-up classes (Combat, Bomber, Fire, Thief, Swimmer):
+                //      peak metamorphosis flash (385 ms) and hero emergence particle burst (430 ms)!
+                if (!dump_dir.empty()) {
+                    static constexpr ants::sim::AntType kMorphFive[5] = {
+                        ants::sim::AntType::Combat,
+                        ants::sim::AntType::Bomber,
+                        ants::sim::AntType::Fire,
+                        ants::sim::AntType::Thief,
+                        ants::sim::AntType::Swimmer
+                    };
+                    const auto getpow_frame_for_ms = [&](uint32_t target_ms, uint16_t& frame_out, uint16_t& left_out) {
+                        const auto& anim = archive.get_animation(55u);
+                        uint32_t accum = 0u;
+                        frame_out = 0u;
+                        left_out = 0u;
+                        for (size_t fi = 0u; fi < anim.subitems.size(); ++fi) {
+                            const uint32_t d = std::max<uint32_t>(1u, static_cast<uint32_t>(anim.subitems[fi].val3));
+                            if (target_ms < accum + d || fi + 1u == anim.subitems.size()) {
+                                frame_out = static_cast<uint16_t>(fi);
+                                const uint32_t into = (target_ms > accum) ? std::min<uint32_t>(target_ms - accum, d) : 0u;
+                                left_out = static_cast<uint16_t>(d - into);
+                                return;
+                            }
+                            accum += d;
+                        }
+                    };
+                    const auto dump_morph_frame = [&](uint32_t elapsed_ms, const char* fname) {
+                        uint16_t gframe = 0u;
+                        uint16_t gleft = 0u;
+                        getpow_frame_for_ms(elapsed_ms, gframe, gleft);
+                        ants::sim::WorldState mworld = rworld;
+                        for (uint32_t i = 0u; i < 5u; ++i) {
+                            ants::sim::AntSnapshot ma{};
+                            ma.id = 9500u + i;
+                            ma.player_id = static_cast<uint8_t>(i & 3u);
+                            ma.type = kMorphFive[i];
+                            ma.state = ants::sim::UnitState::PoweringUp;
+                            ma.facing = 4u;
+                            ma.tile_x = spot_x + static_cast<int32_t>(i * 2u) - 1;
+                            ma.tile_y = spot_y;
+                            ma.px = ma.tile_x * 32 + 16;
+                            ma.py = ma.tile_y * 32 + 16;
+                            ma.hp = 10u;
+                            ma.max_hp = 10u;
+                            ma.loco_clip = 55u;
+                            ma.loco_frame = gframe;
+                            ma.loco_left_ms = gleft;
+                            mworld.ants.push_back(ma);
+                        }
+                        renderer.camera().set_zoom(1.75f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                        renderer.camera().center_on((spot_x + 3) * 32 + 16, spot_y * 32 + 16, level.width, level.height);
+                        renderer.pin_animation_clock(1200u + elapsed_ms);
+                        renderer.begin_frame();
+                        renderer.render_world(mworld, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        renderer.request_screenshot(dump_dir + "/" + fname);
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                        ASSERT_EQ(renderer.renderer_3d()->last_vfx_stats().getpows, 5u);
+                    };
+                    dump_morph_frame(240u, "powerup_morph_aura_240ms.png");
+                    dump_morph_frame(385u, "powerup_morph_peak_385ms.png");
+                    dump_morph_frame(430u, "powerup_morph_burst_430ms.png");
+                    dump_morph_frame(500u, "powerup_morph_burst_500ms.png");
+                }
 
                 static constexpr ants::sim::AntType kBackSix[6] = {
                     ants::sim::AntType::Combat,

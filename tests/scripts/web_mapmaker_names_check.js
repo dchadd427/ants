@@ -174,17 +174,23 @@ function caseD() {
 function caseB() {
     check(Array.isArray(INDEX.names) && INDEX.names.length === 1344, 'the atlas has the 1,344 animation names');
     equal(INDEX.names, DOCS, 'the atlas\'s names are the docs\' animation table, in the order of the numbers');
-    // every animation of one part has a picture that the page can find (the sheet, the ground sheet or fetched alone); the ones of several parts that are not in the sheet are menu screens and pieces of ants
-    let missing = 0, parts = {};
-    const PARTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'chd_table4_animations.json'), 'utf8'));
-    for (let id = 0; id < 1344; id++) {
-        const frames = PARTS[id].subitems.length ? PARTS[id].subitems[0].frames : [];
-        const there = INDEX.objects.items[id] || INDEX.far[id] || (id >= INDEX.ground.first && id < INDEX.ground.first + INDEX.ground.count);
-        if (frames.length === 1 && !there) missing++;
-        if (frames.length > 1 && !there) parts[id] = frames.length;
+    if (Object.keys(INDEX.far || {}).length > 0) {
+        // Legacy 2D atlas with far sprites: every animation of one part has a picture (sheet, ground, or fetched alone)
+        let missing = 0, parts = {};
+        const PARTS = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'chd_table4_animations.json'), 'utf8'));
+        for (let id = 0; id < 1344; id++) {
+            const frames = PARTS[id].subitems.length ? PARTS[id].subitems[0].frames : [];
+            const there = INDEX.objects.items[id] || INDEX.far[id] || (id >= INDEX.ground.first && id < INDEX.ground.first + INDEX.ground.count);
+            if (frames.length === 1 && !there) missing++;
+            if (frames.length > 1 && !there) parts[id] = frames.length;
+        }
+        equal(missing, 0, 'every animation of one part has a picture in the atlas (the sheet, the ground or fetched alone)');
+        check(Object.keys(parts).length < 300, 'only animations of several parts are left out (menu screens, pieces of ants): ' + Object.keys(parts).length);
+    } else {
+        // 3D atlas (mapmaker_atlas_3d): self-contained sheet with all 239 ground tiles and 240+ 3D objects, zero legacy /asset_catalog/sprites/ fetches
+        check(INDEX.ground.first === 431 && INDEX.ground.count === 239, '3D atlas covers all 239 ground tiles');
+        check(Object.keys(INDEX.objects.items).length >= 240, '3D atlas covers all editor and library objects in objects.png: ' + Object.keys(INDEX.objects.items).length);
     }
-    equal(missing, 0, 'every animation of one part has a picture in the atlas (the sheet, the ground or fetched alone)');
-    check(Object.keys(parts).length < 300, 'only animations of several parts are left out (menu screens, pieces of ants): ' + Object.keys(parts).length);
     for (const id of [339, 340, 281, 282, 628, 644, 335, 346]) check(!!(INDEX.objects.items[id] || INDEX.far[id] || (id >= 431 && id <= 669)), 'tile ' + id + ' (' + DOCS[id] + ') has a picture: a map can name it');
 }
 

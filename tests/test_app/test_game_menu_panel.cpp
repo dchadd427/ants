@@ -20,7 +20,7 @@ public:
         values[gm::kMaster] = 100;
         values[gm::kMusic] = 65;
         values[gm::kEffects] = 100;
-        values[gm::kWeatherVolume] = 100;
+        values[gm::kWeatherVolume] = 50;
         values[gm::kCantGoVolume] = 50;
         values[gm::kMute] = 0;
         values[gm::kDisplayMode] = 0;

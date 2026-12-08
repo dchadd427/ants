@@ -238,11 +238,13 @@ int Application::game_menu_where() const {
     return replay_mode_ ? 1 : 0;
 }
 
-// A dialog of the match, a vote, a lost link or the catch-up screen needs its answer first: the panel does not open over it and closes when one comes up
+// A dialog of the match, a vote, a lost link or the catch-up screen needs its answer first: the panel does not open over it and closes when one comes up.
+// The pre-match countdown card itself does not need an answer, so players can open and adjust Settings while waiting for the countdown to reach 0.
 bool Application::game_menu_needs_answer() const {
     const bool networked = network_active();
     const net::PauseInfo info = networked ? net_->pause_info() : net::PauseInfo{};
-    return game_menu::needs_answer(hud_.is_modal_open(), catch_up_screen_active(), networked, info.vote_open, info.reconnecting);
+    const bool modal_needs_answer = hud_.is_modal_open() && !hud_.countdown_takes_chat();
+    return game_menu::needs_answer(modal_needs_answer, catch_up_screen_active(), networked, info.vote_open, info.reconnecting);
 }
 
 // The match is held: confirm_quit and Leave game's kind read the same rule
@@ -278,6 +280,7 @@ bool Application::game_menu_takes(const SDL_Event& event) const noexcept {
         case SDL_TEXTEDITING:
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEWHEEL:
+        case SDL_MULTIGESTURE:
             return true;
         default:
             return false;

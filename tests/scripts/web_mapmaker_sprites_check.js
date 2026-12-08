@@ -46,7 +46,9 @@ function check(ok, what) { checks++; if (!ok) { failures++; console.log('    FAI
 function equal(a, b, what) { check(JSON.stringify(a) === JSON.stringify(b), what + ': ' + JSON.stringify(a) + ' is not ' + JSON.stringify(b)); }
 
 const INDEX = JSON.parse(fs.readFileSync(path.join(ATLAS, 'atlas.json'), 'utf8'));
+const SCALE = INDEX.scale > 1 ? INDEX.scale : 1;
 const EMPTY2 = 0x7FFE;
+const SYNTH_FAR = { '347': [777, 4, -2, 0x123456], '339': [778, 2, -1, 0x654321] };
 
 // ---- the stand-ins: a canvas that records what is drawn on it, images that load at once from the atlas folder or the repository's sprites ----
 function pngSize(file) { const b = fs.readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; }
@@ -86,9 +88,12 @@ function environment(opts) {
         set src(url) {
             this.url = url; images.push(this);
             let size = null;
-            const local = /mapmaker_atlas\/(.*)$/.exec(url), far = /\/asset_catalog\/sprites\/(sprite_\d+\.png)$/.exec(url);
+            const local = /mapmaker_atlas(?:_3d)?\/(.*)$/.exec(url), far = /\/(?:asset_catalog\/sprites|far_test)\/(sprite_\d+\.png)$/.exec(url);
             if (local && fs.existsSync(path.join(ATLAS, local[1]))) size = pngSize(path.join(ATLAS, local[1]));
-            else if (far && !opts.farMissing && fs.existsSync(path.join(ROOT, 'asset_catalog', 'sprites', far[1]))) size = pngSize(path.join(ROOT, 'asset_catalog', 'sprites', far[1]));
+            else if (far && !opts.farMissing) {
+                const disk = path.join(ROOT, 'asset_catalog', 'sprites', far[1]);
+                size = fs.existsSync(disk) ? pngSize(disk) : (opts.withFar ? [40, 30] : null);
+            }
             if (opts.imageFails && local && local[1] === opts.imageFails) size = null;
             this.pending = size;
         }
@@ -100,11 +105,27 @@ function environment(opts) {
         performance: { now: () => clock.t },
         setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; },
         fetch: (url) => {
-            const name = url.replace(/^.*mapmaker_atlas\//, '');
+            const name = url.replace(/^.*mapmaker_atlas(?:_3d)?\//, '');
             if (opts.fetchFails) return Promise.reject(new Error('offline'));
             if (opts.missing && name === opts.missing) return Promise.resolve({ ok: false, json: () => Promise.reject(new Error('404')) });
             const text = fs.readFileSync(path.join(ATLAS, name), 'utf8');
-            return Promise.resolve({ ok: true, json: () => Promise.resolve(opts.badIndex ? Object.assign(JSON.parse(text), { v: 2 }) : opts.oldIndex ? (() => { const j = JSON.parse(text); delete j.faces; delete j.antFaces; return j; })() : opts.noBomber ? (() => { const j = JSON.parse(text); delete j.faces[String(j.antTypes['64'].id)]; return j; })() : JSON.parse(text)) });
+            return Promise.resolve({
+                ok: true, json: () => Promise.resolve((() => {
+                    const j = JSON.parse(text);
+                    if (opts.badIndex) return Object.assign(j, { v: 2 });
+                    if (opts.oldIndex) { delete j.faces; delete j.antFaces; }
+                    if (opts.noBomber) delete j.faces[String(j.antTypes['64'].id)];
+                    if (opts.scale1) j.scale = 1;
+                    if (opts.withFar) {
+                        j.far = Object.assign({}, j.far || {});
+                        for (const [id, entry] of Object.entries(opts.withFar)) {
+                            delete j.objects.items[id];
+                            j.far[id] = entry;
+                        }
+                    }
+                    return j;
+                })())
+            });
         }
     };
     return { log, doc, win, settle, timers, clock, makeCanvas, images };
@@ -112,7 +133,9 @@ function environment(opts) {
 
 async function ready(opts) {
     const env = environment(opts), events = { ready: 0, fail: 0, change: 0 };
-    const sprites = Sprites.create({ doc: env.doc, win: env.win, onReady: () => events.ready++, onFail: () => events.fail++, onChange: () => events.change++ });
+    const cfg = { doc: env.doc, win: env.win, onReady: () => events.ready++, onFail: () => events.fail++, onChange: () => events.change++ };
+    if (opts && opts.farBase) cfg.far = opts.farBase;
+    const sprites = Sprites.create(cfg);
     sprites.load();
     await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
     env.settle();
@@ -151,9 +174,10 @@ async function caseA() {
     check(r.sprites.ready() && r.events.ready === 1 && r.events.fail === 0, 'the atlas loads: ready once, no failure');
     equal([Sprites.TINY, Sprites.MAX_TEXTURED, Sprites.ANT_FROM], [4, 12000, 12], 'smooth ground under 4 pixels a cell or over 12,000 cells, the ant from 12 pixels');
     Tiles.setAverages('000000'.repeat(239), {});     // (put the flat colors away, then load again below to see the averages come from the atlas)
-    const again = await ready();
+    const farMap = INDEX.far && INDEX.far['347'] ? INDEX.far : SYNTH_FAR;
+    const again = await ready(INDEX.far && INDEX.far['347'] ? {} : { withFar: SYNTH_FAR, farBase: '/far_test/' });
     check(Tiles.css(485, EMPTY2) === '#' + INDEX.ground.avg.substr((485 - 431) * 6, 6), 'the average colors of the pictures replace the flat ones: ' + Tiles.css(485, EMPTY2));
-    check(Tiles.css(0, 62) === '#' + ('00000' + INDEX.objects.items['62'][6].toString(16)).slice(-6) && Tiles.css(0, 410) === '#' + ('00000' + INDEX.objects.items['410'][6].toString(16)).slice(-6) && Tiles.css(0, 347) === '#' + ('00000' + INDEX.far['347'][3].toString(16)).slice(-6), 'and those of the objects, in the sheet and fetched alone');
+    check(Tiles.css(0, 62) === '#' + ('00000' + INDEX.objects.items['62'][6].toString(16)).slice(-6) && Tiles.css(0, 410) === '#' + ('00000' + INDEX.objects.items['410'][6].toString(16)).slice(-6) && Tiles.css(0, 347) === '#' + ('00000' + farMap['347'][3].toString(16)).slice(-6), 'and those of the objects, in the sheet and fetched alone');
     check(again.sprites.ready(), 'ready again');
     for (const [what, opts, name] of [['the index is not there', { missing: 'atlas.json' }], ['the network is down', { fetchFails: true }], ['the index is of another version', { badIndex: true }], ['a sheet does not load', { imageFails: 'objects.png' }], ['the ground sheet does not load', { imageFails: 'ground.png' }]]) {
         const f = await ready(opts);
@@ -189,7 +213,7 @@ async function caseB() {
     check(Math.abs(area - cells * T * T) < 1, 'the cells tile the view with no gap and no overlap (' + area + ' pixels)');
     // the objects: only anchors, in row order, each at its cell's corner plus the picture's offset, followed by the top-layer plants of Block 1
     const all = out.calls.filter(isObject), drawn = all.filter((c) => !isAnt(c));      // (the starting ants come last: their own check is G)
-    const items = INDEX.objects.items, k = view.scale / 32;
+    const items = INDEX.objects.items, k = view.scale / (32 * SCALE);
     const expected = [];
     for (let r = Math.max(0, vis.r0 - 8); r <= Math.min(f.rows - 1, vis.r1 + 8); r++) for (let c = Math.max(0, vis.c0 - 8); c <= Math.min(f.columns - 1, vis.c1 + 8); c++) {
         const at = f.layer2 + 6 * (r * f.columns + c), id = f.bytes[at] | (f.bytes[at + 1] << 8);
@@ -208,8 +232,9 @@ async function caseB() {
     }
     equal(drawn.map((c) => c.a.slice(0, 4)), expected, 'the objects: the anchored ones only, in row order, then the top-layer plants, from the sheet');
     check(drawn.length > 10 && drawn.every((c) => c.a[6] === Math.round(c.a[2] * k) && c.a[7] === Math.round(c.a[3] * k)), 'each scaled like the cell, to whole pixels (' + drawn.length + ' objects)');
-    const hills = drawn.filter((c) => c.a[2] === 128 && c.a[3] === 128);
-    check(hills.length === 4, 'the four hills of Treasure, 128 x 128 each: ' + hills.length);
+    const hillBoxes = new Set(['245', '246', '247', '248'].map((id) => items[id][0] + ',' + items[id][1] + ',' + items[id][2] + ',' + items[id][3]));
+    const hills = drawn.filter((c) => hillBoxes.has(c.a.slice(0, 4).join(',')));
+    check(hills.length === 4, 'the four hills of Treasure: ' + hills.length);
     // a cell's picture is at the cell's corner plus the offset: take the first anchored rock
     const rocks = [];
     for (let r = 0; r < f.rows; r++) for (let c = 0; c < f.columns; c++) { const at = f.layer2 + 6 * (r * f.columns + c); if ((f.bytes[at] | (f.bytes[at + 1] << 8)) === 302 && (f.bytes[at + 2] & 1)) rocks.push([r, c]); }
@@ -341,10 +366,15 @@ async function caseD() {
     let hill = null;
     for (let r = 0; r < f.rows && !hill; r++) for (let c = 0; c < f.columns && !hill; c++) { const at = f.layer2 + 6 * (r * f.columns + c), id = f.bytes[at] | (f.bytes[at + 1] << 8); if (id >= 245 && id <= 248 && (f.bytes[at + 2] & 1)) hill = [r, c]; }
     check(!!hill, 'Treasure has a hill');
+    const hillItem = INDEX.objects.items[String(f.bytes[f.layer2 + 6 * (hill[0] * f.columns + hill[1])] | (f.bytes[f.layer2 + 6 * (hill[0] * f.columns + hill[1]) + 1] << 8))];
+    const allHillBoxes = new Set(['245', '246', '247', '248'].map((id) => INDEX.objects.items[id].slice(0, 4).join(',')));
+    const isAnyHill = (c) => isObject(c) && allHillBoxes.has(c.a.slice(0, 4).join(','));
+    const isThisHill = (c) => isObject(c) && c.a[0] === hillItem[0] && c.a[1] === hillItem[1] && c.a[2] === hillItem[2] && c.a[3] === hillItem[3];
+    rig.sprites.reset();
     const near = frame(rig, f, { scale: T, cx: hill[1] + 0.5, cy: hill[0] + 0.5 }, w, h);                 // (the hill's anchor is in the middle of the view)
     rig.sprites.invalidate([hill[0] * f.columns + hill[1] + 3]);
-    const hillAgain = frame(rig, f, { scale: T, cx: hill[1] + 0.5, cy: hill[0] + 0.5 }, w, h).calls.filter((c) => isObject(c) && c.a[2] === 128 && c.a[3] === 128);
-    check(near.calls.filter((c) => isObject(c) && c.a[2] === 128).length >= 1 && hillAgain.length >= 1, 'a change next to a picture that reaches it paints the picture again, though its anchor is elsewhere (' + hillAgain.length + ' hill)');
+    const hillAgain = frame(rig, f, { scale: T, cx: hill[1] + 0.5, cy: hill[0] + 0.5 }, w, h).calls.filter(isThisHill);
+    check(near.calls.filter(isThisHill).length >= 1 && hillAgain.length >= 1, 'a change next to a picture that reaches it paints the picture again, though its anchor is elsewhere (' + hillAgain.length + ' hill)');
     // another map, a reset, another size, a zoom beyond a third: everything
     const other = treasure();
     const again = frame(rig, other, { scale: T, cx: 30, cy: 30 }, w, h).calls.filter(isGround).length;
@@ -379,14 +409,15 @@ async function caseE() {
 }
 
 async function caseF() {
-    const rig = await ready(), f = treasure(), w = 600, h = 400;
+    const useSynth = !(INDEX.far && INDEX.far['347']), farMap = useSynth ? SYNTH_FAR : INDEX.far, farBase = useSynth ? '/far_test/' : '/asset_catalog/sprites/';
+    const rig = await ready(useSynth ? { withFar: SYNTH_FAR, farBase } : { farBase }), f = treasure(), w = 600, h = 400;
     setName(f, 347, 'chicken');            // (Treasure's dictionary has "." there: the game would draw nothing)
     put2(f, 20, 25, 347, 1);               // chicken: a toy that is not in the sheet
     put2(f, 21, 25, 99999 & 0xFFFF, 1);    // (nothing: no picture, not in the index)
     const view = { scale: 20, cx: 30, cy: 24 };
-    check(!!INDEX.far['347'] && !INDEX.objects.items['347'], 'chicken is fetched alone, not in the sheet');
+    check(!!farMap['347'], 'chicken is fetched alone in far test');
     frame(rig, f, view, w, h);
-    const mineUrl = '/asset_catalog/sprites/sprite_' + ('000' + INDEX.far['347'][0]).slice(-4) + '.png', asked = rig.env.images.filter((i) => i.url === mineUrl);
+    const mineUrl = farBase + 'sprite_' + ('000' + farMap['347'][0]).slice(-4) + '.png', asked = rig.env.images.filter((i) => i.url === mineUrl);
     check(asked.length === 1, 'the first frame asks for its picture: ' + mineUrl);
     const second = frame(rig, f, view, w, h);
     check(rig.env.images.filter((i) => i.url === mineUrl).length === 1 && second.calls.filter((c) => c.op === 'drawImage' && c.img && c.img.url === mineUrl).length === 0, 'it is asked for once, and nothing is drawn in its place yet');
@@ -395,11 +426,11 @@ async function caseF() {
     const third = frame(rig, f, view, w, h), mine = third.calls.filter((c) => c.op === 'drawImage' && c.img && c.img.url === mineUrl);
     check(mine.length === 1, 'then it is drawn');
     if (mine.length) {
-        const k = 20 / 32, far = INDEX.far['347'], x0 = Math.round(w / 2 - 30 * 20), y0 = Math.round(h / 2 - 24 * 20);
+        const k = 20 / (32 * SCALE), far = farMap['347'], x0 = Math.round(w / 2 - 30 * 20), y0 = Math.round(h / 2 - 24 * 20);
         check(mine[0].a[4] === Math.round(x0 + 25 * 20 + far[1] * k) && mine[0].a[5] === Math.round(y0 + 20 * 20 + far[2] * k) && mine[0].a[6] === Math.round(mine[0].img.width * k), 'at its cell\'s corner plus its offset, scaled like the cell');
     }
     // a 404: nothing is drawn, nothing breaks, and it is not asked for again
-    const lost = await ready({ farMissing: true }), g = treasure();
+    const lost = await ready(useSynth ? { withFar: SYNTH_FAR, farBase, farMissing: true } : { farBase, farMissing: true }), g = treasure();
     setName(g, 347, 'chicken');
     put2(g, 20, 25, 347, 1);
     frame(lost, g, view, w, h);
@@ -416,7 +447,7 @@ function expectedAnt(file, m, view, w, h, index) {
     const spec = m.antType && index.antTypes[ANT_TYPE_OF[m.antType]], def = file.defaultType && index.antTypes[file.defaultType];
     const sid = String(spec ? spec.id : (def ? def.id : index.ant)), group = spec || def || index.ants;
     const d = Sprites.face(m.row, m.column), b = d > 4 ? 8 - d : d, fid = b === 4 || !index.faces ? sid : String(index.faces[sid][b - 1]);
-    const it = index.objects.items[fid], at = fid === sid ? group[m.team] : index.antFaces[fid][m.team], s = view.scale, k = s / 32;
+    const it = index.objects.items[fid], at = fid === sid ? group[m.team] : index.antFaces[fid][m.team], s = view.scale, sc = index.scale > 1 ? index.scale : 1, k = s / (32 * sc);
     const cx = w / 2 - view.cx * s + (m.column + 0.5) * s, ay = h / 2 - view.cy * s + (m.row + 0.5) * s, flip = d > 4 && fid !== sid;
     return flip ? { a: [at[0], at[1], it[2], it[3], 0, ay + it[5] * k, it[2] * k, it[3] * k], tx: cx + (1 - it[4]) * k, flip: -1 } : { a: [at[0], at[1], it[2], it[3], cx + it[4] * k, ay + it[5] * k, it[2] * k, it[3] * k], tx: 0, flip: 1 };
 }
@@ -426,7 +457,7 @@ async function caseG() {
     const rig = await ready(), f = treasure(), w = 600, h = 400;
     check(f.markers.length === 24, 'Treasure has 24 starting ants (' + f.markers.length + ')');
     const ant = INDEX.objects.items[String(INDEX.ant)], antXs = new Set(Object.values(INDEX.ants).map((a) => a[0]));
-    check(!!ant && ant[2] === 23 && ant[3] === 40 && ant[4] === -11 && ant[5] === -28 && antXs.size === 4, 'the ant is the standing worker (agst301): 23 x 40, offset -11, -28, in four team colors');
+    check(!!ant && ant[2] > 0 && ant[3] > 0 && ant[4] < 0 && ant[5] < 0 && antXs.size === 4, 'the ant is the standing worker (agst301), in four team colors');
     const view = { scale: 24, cx: f.columns / 2, cy: f.rows / 2 };
     View.clamp(view, f, w, h);
     const vis = View.visible(view, f, w, h), inView = f.markers.filter((m) => m.row >= vis.r0 && m.row <= vis.r1 && m.column >= vis.c0 && m.column <= vis.c1);
@@ -465,16 +496,25 @@ async function caseH() {
     const rig = await ready({ dpr: 2 }), host = { style: {}, children: [], textContent: 'x', appendChild(n) { this.children.push(n); } };
     check(rig.sprites.chip(host, false, 487, 34) === true && host.children.length === 1 && host.children[0].width === 68 && host.children[0].style.width === '34px' && host.style.background === 'none', 'a ground chip: a canvas of 34 pixels, 68 behind it on a screen of two');
     let call = rig.env.log.filter((c) => c.op === 'drawImage').pop();
-    equal(call.a, [((487 - 431) % 16) * 32, Math.floor((487 - 431) / 16) * 32, 32, 32, 0, 0, 68, 68], 'it holds the tile\'s picture');
+    const gc = 32 * SCALE;
+    equal(call.a, [((487 - 431) % 16) * gc, Math.floor((487 - 431) / 16) * gc, gc, gc, 0, 0, 68, 68], 'it holds the tile\'s picture');
+    if (SCALE > 1) {
+        const rig1 = await ready({ dpr: 2, scale1: true }), h1 = { style: {}, children: [], textContent: 'x', appendChild(n) { this.children.push(n); } };
+        check(rig1.sprites.chip(h1, false, 487, 34) === true, 'a scale-1 ground chip');
+        const c1 = rig1.env.log.filter((c) => c.op === 'drawImage').pop();
+        equal(c1.a, [((487 - 431) % 16) * 32, Math.floor((487 - 431) / 16) * 32, 32, 32, 0, 0, 68, 68], 'scale-1 ground chip reads 32x32 tile at the right place');
+    }
     host.children = [];
     check(rig.sprites.chip(host, true, 346, 30) && host.children.length === 1, 'an object chip');
     call = rig.env.log.filter((c) => c.op === 'drawImage').pop();
     const it = INDEX.objects.items['346'], sc = Math.min(60 / it[2], 60 / it[3], 3);
     check(call.a[2] === it[2] && call.a[3] === it[3] && Math.abs(call.a[6] - it[2] * sc) < 1e-6 && Math.abs(call.a[7] - it[3] * sc) < 1e-6 && call.a[6] <= 60 && call.a[7] <= 60, 'fitted into the chip (a big bear is shrunk, not cut)');
     host.children = [];
-    const rock = rig.sprites.chip(host, true, 302, 26) && rig.env.log.filter((c) => c.op === 'drawImage').pop();
-    check(rock.a[6] === 13 * 3 && rock.a[7] === 13 * 3, 'a small picture is grown by one and a half, not more');
-    check(rig.sprites.chip({ style: {}, appendChild() {} }, true, 410, 30) === true && rig.sprites.chip({ style: {}, appendChild() {} }, true, 99, 30) === false && rig.sprites.chip({ style: {}, appendChild() {} }, false, 300, 30) === false && rig.sprites.chip({ style: {}, appendChild() {} }, true, 347, 30) === false, 'a plant has a chip in the sheet; no chip for a tile that has no picture in the sheet');
+    const rockIt = INDEX.objects.items['302'], rockPx = Math.ceil(Math.max(rockIt[2], rockIt[3]) * 2);
+    const rock = rig.sprites.chip(host, true, 302, rockPx) && rig.env.log.filter((c) => c.op === 'drawImage').pop();
+    check(Math.abs(rock.a[6] - rockIt[2] * 3) < 1e-6 && Math.abs(rock.a[7] - rockIt[3] * 3) < 1e-6, 'a small picture is grown by one and a half, not more');
+    const noSheetId = INDEX.objects.items['347'] ? 98 : 347;
+    check(rig.sprites.chip({ style: {}, appendChild() {} }, true, 410, 30) === true && rig.sprites.chip({ style: {}, appendChild() {} }, true, 99, 30) === false && rig.sprites.chip({ style: {}, appendChild() {} }, false, 300, 30) === false && rig.sprites.chip({ style: {}, appendChild() {} }, true, noSheetId, 30) === false, 'a plant has a chip in the sheet; no chip for a tile that has no picture in the sheet');
     // a chip draws from the sheet only: every small object and plant of the Objects palette has its picture there (the Bridge chip's among them: the game's own picture of the finished bridge, tile 37)
     const flat = Palette.OBJECTS.concat(Palette.PLANTS).filter((row) => rig.sprites.chip({ style: {}, appendChild() {} }, true, row[0], 18) !== true).map((row) => row[0] + ' ' + row[2]);
     check(flat.length === 0 && Palette.OBJECTS.some((row) => row[0] === 37), 'every chip of the Objects palette has its picture in the sheet (a chip with none is a flat square): ' + flat.join(', '));
@@ -526,14 +566,16 @@ async function caseJ() {
     // an atlas that has facings but none for one type (the Bomber): that type is drawn facing south, the others as usual
     const part = await ready({ noBomber: true }), bomberFile = Object.assign({}, f, { defaultType: 64 }), partAnts = frame(part, bomberFile, view, w, h).calls.filter(isAnt);
     check(partAnts.length === inView.length && partAnts.every((c) => c.flip === 1 && c.a[2] === INDEX.objects.items[String(INDEX.antTypes['64'].id)][2]), 'an atlas with no facings for one type draws that type facing south, and does not crash: ' + partAnts.length);
-    check(oldAnts.length === inView.length && oldAnts.every((c) => c.flip === 1 && c.a[2] === 23 && c.a[3] === 40), 'it draws the south worker for every ant: ' + oldAnts.length);
+    const workerIt = INDEX.objects.items[String(INDEX.ant)];
+    check(oldAnts.length === inView.length && oldAnts.every((c) => c.flip === 1 && c.a[2] === workerIt[2] && c.a[3] === workerIt[3]), 'it draws the south worker for every ant: ' + oldAnts.length);
 }
 
 async function caseI() {
-    const rig = await ready(), f = treasure(), w = 600, h = 400, T = 20, k = T / 32, items = INDEX.objects.items, view = { scale: T, cx: 30, cy: 30 };
+    const useSynth = !(INDEX.far && INDEX.far['339']), farMap = useSynth ? SYNTH_FAR : INDEX.far, farBase = useSynth ? '/far_test/' : '/asset_catalog/sprites/';
+    const rig = await ready(useSynth ? { withFar: { '339': SYNTH_FAR['339'] }, farBase } : { farBase }), f = treasure(), w = 600, h = 400, T = 20, k = T / (32 * SCALE), items = INDEX.objects.items, view = { scale: T, cx: 30, cy: 30 };
     const x0 = Math.round(w / 2 - 30 * T), y0 = Math.round(h / 2 - 30 * T), at = (c, it, r2, c2) => c.a[4] === Math.round(x0 + c2 * T + it[4] * k) && c.a[5] === Math.round(y0 + r2 * T + it[5] * k);
     const objectsAt = (calls, it) => calls.filter((c) => isObject(c) && c.a[0] === it[0] && c.a[1] === it[1] && c.a[2] === it[2]);
-    check(INDEX.names[339] === 'jacks4' && INDEX.names[302] === 'smlrock1' && !INDEX.objects.items['339'] && !!INDEX.far['339'], 'jacks4 is animation 339, fetched alone; smlrock1 (302) is in the sheet');
+    check(INDEX.names[339] === 'jacks4' && INDEX.names[302] === 'smlrock1' && !!farMap['339'], 'jacks4 is animation 339; smlrock1 (302) is in the sheet');
     // an entry that names ANOTHER animation: the picture of that one, at the cell
     setName(f, 340, 'smlrock1');
     put2(f, 20, 25, 340, 1);
@@ -543,11 +585,11 @@ async function caseI() {
     // the name that gives a picture that has to be fetched: jacks4 (339) for the number 340
     setName(f, 340, 'jacks4');
     const asked = frame(rig, f, view, w, h);
-    const jacksUrl = '/asset_catalog/sprites/sprite_' + ('000' + INDEX.far['339'][0]).slice(-4) + '.png';
+    const jacksUrl = farBase + 'sprite_' + ('000' + farMap['339'][0]).slice(-4) + '.png';
     check(rig.env.images.some((i) => i.url === jacksUrl) && !objectsAt(asked.calls, items['340']).some((c) => at(c, items['340'], 20, 25)), 'the entry "jacks4" asks for the sprite of jacks4 (339), and draws not the pink eraser (340) of the sheet');
     rig.env.settle();
     const jacks = frame(rig, f, view, w, h).calls.filter((c) => c.op === 'drawImage' && c.img && c.img.url === jacksUrl);
-    check(jacks.length === 1 && jacks[0].a[4] === Math.round(x0 + 25 * T + INDEX.far['339'][1] * k) && jacks[0].a[5] === Math.round(y0 + 20 * T + INDEX.far['339'][2] * k), 'and draws it at the cell\'s corner plus its own offset');
+    check(jacks.length === 1 && jacks[0].a[4] === Math.round(x0 + 25 * T + farMap['339'][1] * k) && jacks[0].a[5] === Math.round(y0 + 20 * T + farMap['339'][2] * k), 'and draws it at the cell\'s corner plus its own offset');
     // "." draws nothing: the same tile with an empty entry; a tile outside the dictionary draws nothing
     setName(f, 340, '.');
     const none = frame(rig, f, view, w, h);
@@ -622,7 +664,8 @@ async function caseI() {
     rig.env.log.length = 0;
     rig.sprites.ground(cx, 500, 0, 0, 10, Tiles.tableOf(f), false);
     const g501 = rig.env.log.filter((c) => c.op === 'drawImage').pop();
-    check(!!g501 && g501.a[0] === ((501 - 431) % 16) * 32 && g501.a[1] === Math.floor((501 - 431) / 16) * 32, 'a cell whose entry names another ground tile shows that tile');
+    const gc501 = 32 * SCALE;
+    check(!!g501 && g501.a[0] === ((501 - 431) % 16) * gc501 && g501.a[1] === Math.floor((501 - 431) / 16) * gc501, 'a cell whose entry names another ground tile shows that tile');
 }
 
 (async function () {

@@ -581,8 +581,8 @@ def build_game_packs(
         t4_entries,
         MAP_ITEM_SPECS,
         item_sizes,
-        sprites_dir=None if sprite_dims else (repo_root / "asset_catalog" / "sprites"),
-        sprite_dims=sprite_dims if sprite_dims else None,
+        sprites_dir=None,
+        sprite_dims=sprite_dims,
         k_lift=K_LIFT,
         item_proj=item_proj,
     )

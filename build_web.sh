@@ -87,7 +87,7 @@ cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' p
 cp -f "${SCRIPT_DIR}/web/manifest.webmanifest" "${DIST_DIR}/"             # the installable web app: its manifest (served at /manifest.webmanifest) ...
 cp -f "${SCRIPT_DIR}/web/app"/* "${DIST_DIR}/app/"                  # ... and its icons (tools/make_app_icons.py), served at /app/
 mkdir -p "${DIST_DIR}/asset_catalog"
-cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the sprite and sound catalog (/asset_catalog/) and the few big toys that the map maker fetches one by one
+cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the catalog page and animation metadata (/asset_catalog/)
 python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")
 if [ -d "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d" ]; then
     mkdir -p "${DIST_DIR}/mapmaker_atlas_3d"

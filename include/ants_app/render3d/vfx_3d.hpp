@@ -58,7 +58,8 @@ struct alignas(16) SparkEmitter3D {
 static_assert(sizeof(SparkEmitter3D) == 32u, "SparkEmitter3D must be 32 bytes");
 
 /// 64-byte instanced 3D volumetric billboard particle (4 x vec4, divisor = 1).
-/// kind: 0=fbm_fire, 1=volumetric_smoke_dust, 2=flash_star, 3=streak_droplet, 4=getpow_cocoon, 5=rain_streak, 6=snow_flake
+/// kind: 0=fbm_fire, 1=volumetric_smoke_dust, 2=flash_star, 3=streak_droplet,
+///       4=getpow_cocoon (param0=peak, param1=0:helical_column/1:outer_aura_veil), 5=rain_streak, 6=snow_flake
 struct alignas(16) VfxBillboard3D {
     float x{0.0f}, y{0.0f}, z{0.0f}, size{0.5f};
     float age{0.0f}, aspect{1.0f}, spin{0.0f}, seed{0.0f};
@@ -68,7 +69,8 @@ struct alignas(16) VfxBillboard3D {
 static_assert(sizeof(VfxBillboard3D) == 64u, "VfxBillboard3D must be 64 bytes");
 
 /// 64-byte instanced ground-plane VFX disc/ring/reticle (4 x vec4, divisor = 1).
-/// kind: 0=scorch_crater, 1=shockwave, 2=xmarks_target, 3=powerup_ring, 4=splash_ring, 5=golden_halo, 6=snow_puff
+/// kind: 0=scorch_crater, 1=shockwave, 2=xmarks_target, 3=powerup_ring, 4=splash_ring,
+///       5=golden_halo (param0=0:floor_halo, param0=1:morph_shockwave_ring), 6=snow_puff
 struct alignas(16) VfxGroundDisc3D {
     float x{0.0f}, y{0.02f}, z{0.0f}, radius{0.6f};
     float age{0.0f}, spin{0.0f}, thickness{0.15f}, seed{0.0f};
@@ -156,7 +158,8 @@ void collect_vfx_frame(const SceneList& scene,
                        const std::vector<FireEmitter3D>* pre_fire,
                        const std::vector<SparkEmitter3D>* pre_sparks,
                        VfxFrameData& out,
-                       bool include_pollen = true);
+                       bool include_pollen = true,
+                       int32_t quality = 2);
 
 /// Appends zoom-stable world-space 3D slanted falling rain streaks, ground/water splash rings, and optional
 /// occasional cloud-to-ground 3D lightning bolts + ground-impact VFX for LightingPreset::Storm.

@@ -501,7 +501,7 @@ public:
     /// The settings menu is drawn over the match (the desktop's panel): the Options button stays down while it is up
     void set_menu_latched(bool on) noexcept { menu_latched_ = on; }
     /// A drag or a held button that began before the settings menu opened is let go without its act
-    void release_input() noexcept { release_capture(); }
+    void release_input() noexcept { cancel_press(); }
     bool has_selection() const noexcept { return selected_ant_id_ != 0 || !selected_ant_ids_.empty() || selected_base_team_id_ >= 0; }
 
     /// The quick help (F1, the Help button; Ants.exe FUN_010145d2): it closes only by its Return button (the button class: captured at the press, acts at the release)
@@ -630,7 +630,7 @@ private:
     CountdownCard countdown_card_now() const noexcept;            // the new card at this frame's scale and for the players that it lists
     bool handle_countdown_key(int32_t key, uint16_t mod, bool repeat);
     bool handle_countdown_mouse_down(int32_t x, int32_t y, uint8_t button, sim::SimulationEngine& sim, ViewportCamera& camera);
-    bool handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_quit, bool fire_all, bool fire_team);
+    bool handle_countdown_mouse_up(int32_t x, int32_t y, bool left_release, bool fire_options, bool fire_quit, bool fire_all, bool fire_team);
     void render_top_bar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world);
     void render_radar(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera);
     void render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& assets, const sim::WorldState& world, const ViewportCamera& camera, const LayoutRect& mini);
@@ -744,7 +744,7 @@ private:
     struct BandRect { int32_t left, top, right, bottom; };
     BandRect band_rect() const noexcept;
     /// Opening a dialog removes a displayed rubber band and releases the captures
-    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; right_capture_ = 0; hud_3d_pointer_captured_ = false; hud_3d_.cancel_press(); end_chat_drag(); }
+    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; countdown_button_pressed_ = false; right_capture_ = 0; hud_3d_pointer_captured_ = false; hud_3d_.cancel_press(); cancel_ping_wheel(); end_chat_drag(); }
     /// The cursor's special-target question (FUN_01026f91) for the selected ants' common type
     bool special_target(const sim::SimulationEngine* query, const sim::WorldState& world, sim::TileCoord tile, PanelMode panel) const;
 

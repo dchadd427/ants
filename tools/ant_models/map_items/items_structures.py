@@ -93,162 +93,189 @@ def _build_team_bomb(
     *,
     gold_hazard_band: bool = False,
 ) -> SceneBuilder:
-    """Vivid glossy team-colored ordnance canister (`129..132`) with full-colored blast dome,
-    high-contrast metallic framing rings, braided fuse & real-time GPU sparkler.
+    """Chunky 1998-inspired tapered cylindrical cup-bomb (`129..132`) with prominent team-colored
+    flared barrel & wide top collar rim encircling the iconic hot-magenta explosive charge cap,
+    machined brass fuse bushing, braided cotton S-curve fuse & real-time GPU sparkler.
 
     Uses `TeamSlotMaterialSpec` (`team_slot=1` shell + `team_slot=2` deep accent) so every
-    planted bomb is instantly distinguishable across grass/dirt/sand/stone AND tracks custom
-    `--team-colors` live in `Renderer3D`."""
+    planted bomb stays unmistakable at 53-deg gameplay zoom across all terrains AND tracks
+    custom `--team-colors` / HSV colony colors live in `Renderer3D`."""
     register_item_materials()
     sc = SceneBuilder(name=name)
     sc.set_node_transform("bomb_root", translation=(0.0, 0.0, 0.0))
 
-    # 1. Grounded deep-shaded lower foot skirt & slim brushed-steel base clamp ring.
+    band_mat = "item_bomb_gold_trim" if gold_hazard_band else "item_steel_dark"
+    rivet_mat = "item_bomb_gold_trim" if gold_hazard_band else trim_mat
+
+    # 1. Narrower grounded base skirt (`team_slot=2`) + slim rolled dark-iron (or gleaming gold for Black) lower hoop.
     base_prof = [
         (0.000, 0.000),
-        (0.116, 0.000),
-        (0.138, 0.015),
-        (0.146, 0.046),
-        (0.142, 0.052),
+        (0.126, 0.000),
+        (0.142, 0.012),
+        (0.150, 0.048),
+        (0.145, 0.056),
     ]
-    base_cap = lathe(base_prof, radial_segs=32, cap_bottom=False, cap_top=True, axis="y", name=f"{name}_base", material=dark_mat)
-    foot_ring = torus_arc(0.144, 0.0075, u_segs=32, v_segs=10, plane="xz", name=f"{name}_foot_ring", material=trim_mat).translate(0.0, 0.046, 0.0)
+    base_cap = lathe(base_prof, radial_segs=36, cap_bottom=False, cap_top=True, axis="y", name=f"{name}_base", material=dark_mat).ensure_outward()
+    foot_ring = torus_arc(
+        0.150,
+        0.010 if gold_hazard_band else 0.0085,
+        u_segs=36,
+        v_segs=10,
+        plane="xz",
+        name=f"{name}_foot_ring",
+        material=band_mat,
+    ).translate(0.0, 0.050, 0.0)
 
-    # 2. Broad, sunlit full-colored powder-coat ordnance canister body (zero dark steel cage hiding team hue!).
+    # 2. Sturdy tapered cylindrical team-colored barrel wall (~72% of cup height, `team_slot=1`),
+    #    flaring cleanly from narrower base to wide cup top with continuous 1998 ordnance taper (zero flowerpot overhang!).
     body_prof = [
-        (0.142, 0.048),
-        (0.154, 0.112),
-        (0.164, 0.190),
-        (0.174, 0.272),
-        (0.182, 0.346),
+        (0.148, 0.050),
+        (0.168, 0.116),
+        (0.188, 0.188),
+        (0.205, 0.264),
+        (0.219, 0.336),
     ]
     canister = gradient_y_tint(
-        lathe(body_prof, radial_segs=36, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_body", material=shell_mat),
-        (0.88, 0.88, 0.90),
+        lathe(body_prof, radial_segs=40, cap_bottom=True, cap_top=True, axis="y", name=f"{name}_body", material=shell_mat).ensure_outward(),
+        (0.86, 0.86, 0.88),
         (1.00, 1.00, 1.00),
     )
 
-    parts: List[MeshPart] = [base_cap, foot_ring, canister]
+    # 3. Sleek rolled upper shoulder collar band framing the barrel just under the lip (classic 1998 banded look).
+    upper_band = (
+        torus_arc(
+            0.220,
+            0.0105 if gold_hazard_band else 0.0088,
+            u_segs=40,
+            v_segs=10,
+            plane="xz",
+            name=f"{name}_upper_band",
+            material=band_mat,
+        )
+        .scale(1.0, 1.15, 1.0)
+        .translate(0.0, 0.336, 0.0)
+    )
 
-    # 3. Equatorial framing bands: gleaming Gold + obsidian hazard band on Black bomb (unmistakable vs
-    #    dark dirt, Blue, and Green!), or sleek brushed-steel clamp rings framing a rich two-tone team belly band.
-    if gold_hazard_band:
-        gold_band = cylinder(
-            0.163, 0.174, 0.092, radial_segs=36, bevel=0.005, axis="y",
-            name=f"{name}_gold_band", material="item_bomb_gold_trim",
-        ).translate(0.0, 0.194, 0.0)
-        lo_clamp = torus_arc(0.162, 0.0075, u_segs=36, v_segs=10, plane="xz", name=f"{name}_lo_clamp", material=trim_mat).translate(0.0, 0.148, 0.0)
-        hi_clamp = torus_arc(0.174, 0.0075, u_segs=36, v_segs=10, plane="xz", name=f"{name}_hi_clamp", material=trim_mat).translate(0.0, 0.240, 0.0)
-        parts.extend([gold_band, lo_clamp, hi_clamp])
-        # 8 bold diagonal-cut obsidian hazard blocks around the gleaming gold belly band!
-        for k in range(8):
-            ang = 2.0 * math.pi * k / 8.0
-            ca, sa = math.cos(ang), math.sin(ang)
-            blk = (
-                rounded_box(0.031, 0.068, 0.014, bevel=0.003, segs=2, name=f"{name}_hazard_{k}", material=dark_mat)
-                .rotate_xyz(rz=+0.28)
-                .rotate_xyz(ry=math.atan2(ca, sa))
-                .translate(0.170 * ca, 0.194, 0.170 * sa)
-            )
-            parts.append(blk)
-    else:
-        # Subtle recessed deeper-team belly accent framed by slim machined-steel ordnance rings
-        accent_band = cylinder(
-            0.162, 0.172, 0.072, radial_segs=36, bevel=0.004, axis="y",
-            name=f"{name}_team_accent_band", material=dark_mat,
-        ).translate(0.0, 0.194, 0.0)
-        lo_clamp = torus_arc(0.162, 0.0068, u_segs=36, v_segs=10, plane="xz", name=f"{name}_lo_clamp", material=trim_mat).translate(0.0, 0.156, 0.0)
-        hi_clamp = torus_arc(0.173, 0.0068, u_segs=36, v_segs=10, plane="xz", name=f"{name}_hi_clamp", material=trim_mat).translate(0.0, 0.232, 0.0)
-        parts.extend([accent_band, lo_clamp, hi_clamp])
-
-    # 4. HUGE full-colored domed top blast cap (the #1 surface seen from 53-deg gameplay zoom!).
-    cap_prof = [
-        (0.174, 0.340),
-        (0.196, 0.354),
-        (0.200, 0.382),
-        (0.192, 0.414),
-        (0.170, 0.436),
-        (0.130, 0.449),
-        (0.072, 0.454),
-        (0.044, 0.450),
-        (0.000, 0.448),
+    # 4. Wide, beveled TEAM-COLORED outer top collar rim (`team_slot=1`) continuing the clean cup taper —
+    #    covers ~58% of the top circular face so team color reads instantly even from steep 53-deg gameplay zoom!
+    collar_prof = [
+        (0.000, 0.338),
+        (0.218, 0.338),
+        (0.228, 0.356),
+        (0.233, 0.376),
+        (0.231, 0.390),
+        (0.222, 0.398),
+        (0.192, 0.401),
+        (0.162, 0.398),
+        (0.152, 0.390),
+        (0.148, 0.364),
+        (0.000, 0.364),
     ]
-    team_cap = gradient_y_tint(
-        lathe(cap_prof, radial_segs=40, cap_bottom=True, cap_top=False, axis="y", name=f"{name}_dome", material=shell_mat),
+    top_collar = gradient_y_tint(
+        lathe(collar_prof, radial_segs=40, cap_bottom=False, cap_top=False, axis="y", name=f"{name}_collar", material=shell_mat).ensure_outward(),
         (0.92, 0.92, 0.94),
         (1.00, 1.00, 1.00),
     )
-    # Slim brushed-steel shoulder collar ring separating dome from body without overpowering team color
-    cap_seal = torus_arc(0.192, 0.0078, u_segs=36, v_segs=10, plane="xz", name=f"{name}_cap_seal", material=trim_mat).translate(0.0, 0.348, 0.0)
-    parts.extend([team_cap, cap_seal])
 
-    if gold_hazard_band:
-        # Bold gleaming gold overhead crown ring & gold dome rivets for instant Black-bomb top-down recognition!
-        crown_ring = torus_arc(0.126, 0.021, u_segs=32, v_segs=10, plane="xz", name=f"{name}_crown_gold", material="item_bomb_gold_trim").scale(1.0, 0.56, 1.0).translate(0.0, 0.447, 0.0)
-        parts.append(crown_ring)
-        bolt_mat = "item_bomb_gold_trim"
-    else:
-        # Subtle machined-steel fuse collar ring & bolts, keeping 92% of the top dome pure vivid team color!
-        inner_ring = torus_arc(0.068, 0.0085, u_segs=28, v_segs=8, plane="xz", name=f"{name}_inner_ring", material=trim_mat).scale(1.0, 0.56, 1.0).translate(0.0, 0.453, 0.0)
-        parts.append(inner_ring)
-        bolt_mat = trim_mat
+    # Crisp inner bezel gasket separating the team-colored collar cleanly from the hot-magenta charge
+    # (dark gunmetal on Green/Red/Blue for razor-sharp Red-vs-Magenta contrast; gleaming gold halo on Black).
+    inner_bezel = (
+        torus_arc(
+            0.150,
+            0.0115 if gold_hazard_band else 0.0090,
+            u_segs=36,
+            v_segs=8,
+            plane="xz",
+            name=f"{name}_inner_bezel",
+            material=band_mat,
+        )
+        .scale(1.0, 0.62, 1.0)
+        .translate(0.0, 0.396, 0.0)
+    )
 
-    # Machined armor rivets: 8 lower foot rivets & 8 top hex bolts framing the dome rim.
+    # 5. Iconic 1998 gently-domed hot-magenta explosive charge cap (`1bomb*` / Bomber pack match) seated in the well!
+    charge_prof = [
+        (0.000, 0.368),
+        (0.144, 0.368),
+        (0.145, 0.390),
+        (0.136, 0.398),
+        (0.106, 0.404),
+        (0.064, 0.407),
+        (0.000, 0.409),
+    ]
+
+    def _charge_tint(pos: np.ndarray, _nrm: np.ndarray) -> np.ndarray:
+        r = np.hypot(pos[:, 0], pos[:, 2])
+        edge = np.clip((r - 0.100) / 0.048, 0.0, 1.0)[:, None]
+        hi = np.array([[1.00, 1.00, 1.00]], dtype=np.float64)
+        lo = np.array([[0.72, 0.64, 0.86]], dtype=np.float64)
+        return hi * (1.0 - edge) + lo * edge
+
+    magenta_charge = tint_part(
+        lathe(charge_prof, radial_segs=36, cap_bottom=False, cap_top=False, axis="y", name=f"{name}_charge_cap", material="item_bomb_magenta_charge").ensure_outward(),
+        _charge_tint,
+    )
+
+    parts: List[MeshPart] = [base_cap, foot_ring, canister, upper_band, top_collar, inner_bezel, magenta_charge]
+
+    # Machined armor rivets: 8 lower foot rivets & 8 compact hex bolts framing the wide team collar rim.
     for k in range(8):
         ang = 2.0 * math.pi * k / 8.0 + math.pi / 8.0
         ca, sa = math.cos(ang), math.sin(ang)
         parts.append(
-            sphere(0.0075, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=trim_mat)
-            .translate(0.144 * ca, 0.030, 0.144 * sa)
+            sphere(0.0076, u_segs=10, v_segs=8, name=f"{name}_foot_rivet_{k}", material=rivet_mat)
+            .translate(0.149 * ca, 0.028, 0.149 * sa)
         )
         parts.append(
-            cylinder(0.010, 0.010, 0.012, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_cap_bolt_{k}", material=bolt_mat)
+            cylinder(0.0088, 0.0088, 0.009, radial_segs=6, bevel=0.002, axis="y", name=f"{name}_collar_bolt_{k}", material=rivet_mat)
             .rotate_xyz(ry=ang)
-            .translate(0.155 * ca, 0.439, 0.155 * sa)
+            .translate(0.200 * ca, 0.400, 0.200 * sa)
         )
 
-    # Stepped gunmetal + knurled brass hex fuse bushing seated cleanly in the blast cap top!
-    grommet = cylinder(0.048, 0.042, 0.022, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material="item_steel_dark").translate(0.0, 0.454, 0.0)
-    brass_nut = cylinder(0.032, 0.030, 0.020, radial_segs=6, bevel=0.003, axis="y", name=f"{name}_brass_nut", material="item_gear_brass").translate(0.0, 0.470, 0.0)
+    # Stepped gunmetal + knurled brass hex fuse bushing seated cleanly at the center of the magenta charge!
+    grommet = cylinder(0.042, 0.036, 0.019, radial_segs=20, bevel=0.004, axis="y", name=f"{name}_grommet", material="item_steel_dark").translate(0.0, 0.415, 0.0)
+    brass_nut = cylinder(0.028, 0.026, 0.017, radial_segs=6, bevel=0.003, axis="y", name=f"{name}_brass_nut", material="item_gear_brass").translate(0.0, 0.428, 0.0)
     parts.extend([grommet, brass_nut])
 
-    # 5. Compact twisted braided cotton fuse cord sweeping gracefully up-left then arcing up-right (`129..132`)!
+    # 6. Bold twisted braided cotton S-curve fuse cord rising cleanly above the rim (`129..132` iconic silhouette)!
     fuse_pts = [
-        (0.000, 0.474, 0.000),
-        (-0.024, 0.514, -0.005),
-        (-0.020, 0.556, 0.004),
-        (0.022, 0.586, 0.009),
-        (0.066, 0.588, 0.008),
+        (0.000, 0.432, 0.000),
+        (-0.028, 0.494, -0.016),
+        (-0.020, 0.560, -0.038),
+        (+0.026, 0.616, -0.056),
+        (+0.076, 0.646, -0.064),
     ]
 
     def _braid_fuse(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
-        ang = np.arctan2(p[:, 2], p[:, 0])
+        dx = p[:, 0] - 0.010
+        dz = p[:, 2] + 0.030
+        ang = np.arctan2(dz, dx)
         h = p[:, 1]
-        twist = 0.0018 * np.sin(h * 115.0 + ang * 3.0)
-        r = np.maximum(1e-4, np.hypot(p[:, 0], p[:, 2]))
-        p[:, 0] += twist * (p[:, 0] / r)
-        p[:, 2] += twist * (p[:, 2] / r)
+        twist = 0.0016 * np.sin(h * 115.0 + ang * 3.0)
+        r = np.maximum(1e-4, np.hypot(dx, dz))
+        p[:, 0] += twist * (dx / r)
+        p[:, 2] += twist * (dz / r)
         return p
 
     fuse = tint_part(
-        curved_tube(fuse_pts, [0.0155, 0.0148, 0.0142, 0.0132, 0.0112], samples_per_seg=5, radial_segs=12, cap_rings=3, name=f"{name}_fuse", material="item_fuse_cord")
+        curved_tube(fuse_pts, [0.0168, 0.0162, 0.0154, 0.0142, 0.0120], samples_per_seg=5, radial_segs=12, cap_rings=3, name=f"{name}_fuse", material="item_fuse_cord")
         .deform(_braid_fuse),
         lambda pos, _n: np.where(
-            pos[:, 0:1] > 0.048,
+            pos[:, 0:1] > 0.056,
             np.array([[0.32, 0.24, 0.20]]),
-            np.array([[0.98, 0.96, 0.90]]) - 0.14 * np.clip((pos[:, 0:1] - 0.018) / 0.036, 0.0, 1.0),
+            np.array([[0.98, 0.96, 0.90]]) - 0.14 * np.clip((pos[:, 0:1] - 0.022) / 0.036, 0.0, 1.0),
         ) * np.ones((len(pos), 3), dtype=np.float64),
     )
     # Charred blackened ash collar + glowing incandescent molten ember bead right at the burning fuse end!
-    tip_pos = (0.068, 0.588, 0.008)
-    char_ring = sphere(0.0135, u_segs=12, v_segs=10, name=f"{name}_char_tip", material="item_charcoal_ember").translate(0.062, 0.588, 0.008)
-    ember_bead = sphere(0.013, u_segs=12, v_segs=10, name=f"{name}_ember_bead", material="item_flame_white").translate(*tip_pos)
+    tip_pos = (0.078, 0.647, -0.064)
+    char_ring = sphere(0.0138, u_segs=12, v_segs=10, name=f"{name}_char_tip", material="item_charcoal_ember").translate(0.071, 0.645, -0.063)
+    ember_bead = sphere(0.0132, u_segs=12, v_segs=10, name=f"{name}_ember_bead", material="item_flame_white").translate(*tip_pos)
     parts.extend([fuse, char_ring, ember_bead])
     sc.add("bomb_root", parts)
 
-    # 6. Real-time GPU Blazing Sparkler emitter (`item_spark_volume`) anchored right at the burning fuse tip!
-    spark_emitter = sphere(0.056, u_segs=12, v_segs=10, name=f"{name}_spark_emitter", material="item_spark_volume")
+    # 7. Real-time GPU Blazing Sparkler emitter (`item_spark_volume`) anchored right at the burning fuse tip!
+    spark_emitter = sphere(0.054, u_segs=12, v_segs=10, name=f"{name}_spark_emitter", material="item_spark_volume")
     sc.add("bomb_spark", spark_emitter)
     sc.set_node_parent("bomb_spark", "bomb_root")
     sc.set_node_transform("bomb_spark", translation=tip_pos)

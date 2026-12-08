@@ -1062,7 +1062,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         : 0.0f;
     collect_vfx_frame(scene, &world, min_tx, max_tx, min_tz, max_tz, view.time_sec,
                       &items_.fire_emitters(), &items_.spark_emitters(), vfx_data_,
-                      !is_gameplay_storm && !is_gameplay_snow);
+                      !is_gameplay_storm && !is_gameplay_snow,
+                      static_cast<int32_t>(view.graphics_quality));
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,

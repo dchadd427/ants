@@ -278,7 +278,7 @@ void Application::handle_events() {
                 // Smooth trackpad pinch-to-zoom (indirect trackpad gestures only; direct touchscreens use TouchControl).
                 const SDL_TouchDeviceType dev_type = SDL_GetTouchDeviceType(event.mgesture.touchId);
                 const bool direct_touch = (dev_type == SDL_TOUCH_DEVICE_DIRECT) || (touch_.fingers() > 0);
-                if (!direct_touch && state_ == AppState::Playing && !scorecard_.is_open() &&
+                if (!direct_touch && state_ == AppState::Playing && !scorecard_.is_open() && !game_menu_open_ &&
                     std::fabs(event.mgesture.dDist) > 1e-4f) {
                     if (window_ != nullptr && SDL_GetMouseFocus() == window_) {
                         int mx = 0;

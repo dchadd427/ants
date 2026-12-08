@@ -1036,29 +1036,33 @@ def _scale_bomber_head_and_tall_antennae(
     new_eye_l = (raw_el[0] - eye_inward_dx, raw_el[1], raw_el[2])
     new_eye_r = (raw_er[0] + eye_inward_dx, raw_er[1], raw_er[2])
 
-    # 1. Scale `head` around `piv`, apply soft crown rounding, and tuck ONLY the rear occiput (`-Z`)
-    # smoothly inward (~0.77x rear depth with subtle rear lateral taper, front face 100% untouched!).
+    # 1. Scale `head` around `piv`, sculpt a smoothly rounded domed crown (matching 1998 `abst301`
+    #    instead of a flat top), and tuck ONLY the rear occiput (`-Z`) smoothly inward so it clears the pack.
     new_hc = _scale_pt_aniso(hc)
     new_hr = (hrx * sx, hry * sy, hrz * sz)
     ey_mid = 0.5 * (new_eye_l[1] + new_eye_r[1])
-    crown_start_y = ey_mid + 0.018
-    crown_cap_h = 0.094
-    crown_p = 1.95
+    crown_start_y = ey_mid + 0.024
 
-    def _flatten_crown(pos: np.ndarray) -> np.ndarray:
+    def _shape_bomber_crown(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
         dy = p[:, 1] - crown_start_y
         above = dy > 0.0
         if np.any(above):
-            s = dy[above] / crown_cap_h
-            p[above, 1] = crown_start_y + crown_cap_h * s / ((1.0 + s ** crown_p) ** (1.0 / crown_p))
+            t_up = np.clip(dy[above] / max(1e-5, new_hr[1]), 0.0, 1.4)
+            dx_n = (p[above, 0] - new_hc[0]) / max(1e-5, new_hr[0])
+            dz_n = (p[above, 2] - new_hc[2]) / max(1e-5, new_hr[2])
+            r_horiz2 = dx_n * dx_n + dz_n * dz_n
+            dome_w = np.exp(-1.15 * r_horiz2)
+            # Softly round upper side corners inward & lift center crown into a smooth egg-dome.
+            p[above, 0] = new_hc[0] + (p[above, 0] - new_hc[0]) * (1.0 - 0.07 * (t_up ** 1.5))
+            p[above, 1] += 0.020 * (t_up ** 1.25) * dome_w
         dz = p[:, 2] - new_hc[2]
         rear = dz < 0.0
         if np.any(rear):
             t_back = np.clip(-dz[rear] / max(1e-5, new_hr[2]), 0.0, 1.0)
             p[rear, 2] = new_hc[2] + dz[rear] * (1.0 - 0.23 * (t_back ** 0.85))
             p[rear, 0] = new_hc[0] + (p[rear, 0] - new_hc[0]) * (1.0 - 0.10 * (t_back ** 1.4))
-            p[rear, 1] -= 0.010 * (t_back ** 1.5)
+            p[rear, 1] -= 0.008 * (t_back ** 1.5)
         return p
 
     cranium_part: Optional[MeshPart] = None
@@ -1067,7 +1071,7 @@ def _scale_bomber_head_and_tall_antennae(
         for part in scene.nodes["head"]:
             scaled = part.translate(-piv[0], -piv[1], -piv[2]).scale(sx, sy, sz).translate(*piv)
             if part.name == "cranium":
-                scaled = scaled.deform(_flatten_crown)
+                scaled = scaled.deform(_shape_bomber_crown)
                 cranium_part = scaled
             rebuilt_head.append(scaled)
         scene.nodes["head"] = rebuilt_head
@@ -1128,9 +1132,9 @@ def _scale_bomber_head_and_tall_antennae(
         bx = raw_base[0] * 0.96
         bz = raw_base[2] - 0.008
         surf_y = (
-            _cranium_top_y_at(cranium_part, bx, bz, crown_start_y + crown_cap_h * 0.94)
+            _cranium_top_y_at(cranium_part, bx, bz, new_hc[1] + new_hr[1] * 0.92)
             if cranium_part is not None
-            else crown_start_y + crown_cap_h * 0.94
+            else new_hc[1] + new_hr[1] * 0.92
         )
         by = surf_y - 0.002
         base_p = (bx, by, bz)
@@ -1299,8 +1303,8 @@ def build_bomber(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     head_c, head_r, eye_l, eye_r, head_back_z = _scale_bomber_head_and_tall_antennae(
         scene,
         anchors,
-        head_scale_x=0.96,
-        head_scale_y=0.84,
+        head_scale_x=0.92,
+        head_scale_y=0.96,
         head_scale_z=0.86,
     )
     _build_goggles(

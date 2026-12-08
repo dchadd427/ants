@@ -52,7 +52,7 @@ const DEFAULT_GAME_SETTINGS = {
   mute: false,
   soundVolume: 100,
   musicVolume: 65,
-  weatherVolume: 100,
+  weatherVolume: 50,
   cantGoVolume: 50,
   // Video
   displayMode: 'borderless',
@@ -224,7 +224,7 @@ function applyGameSettingsToMap(map, patch) {
     map.set('Music Volume', String(clampInt(patch.musicVolume, 65, 0, 100)));
   }
   if (patch.weatherVolume !== undefined) {
-    map.set('weather_volume', String(clampInt(patch.weatherVolume, 100, 0, 100)));
+    map.set('weather_volume', String(clampInt(patch.weatherVolume, 50, 0, 100)));
   }
   if (patch.cantGoVolume !== undefined) {
     map.set('cant_go_volume', String(clampInt(patch.cantGoVolume, 50, 0, 100)));

@@ -511,6 +511,8 @@ void run_suite_4_audio_mixer() {
         // 2. AudioMixer procedural stereo rain bed & distant thunder (zero CHD assets, zero SFX channel slots)
         AudioMixer mixer;
         mixer.set_headless_mode(true);
+        ASSERT_EQ(mixer.weather_volume(), 50);
+        mixer.set_weather_volume(100);
         ASSERT_EQ(mixer.weather_volume(), 100);
         ASSERT_FALSE(mixer.storm_ambience_enabled());
         ASSERT_FALSE(mixer.snow_ambience_enabled());
@@ -676,7 +678,8 @@ void run_suite_4_audio_mixer() {
             const NatureAmbience mode = kModes[idx];
             AudioMixer mixer;
             mixer.set_headless_mode(true);
-            ASSERT_EQ(mixer.weather_volume(), 100);
+            ASSERT_EQ(mixer.weather_volume(), 50);
+            mixer.set_weather_volume(100);
             ASSERT_EQ(mixer.nature_ambience(), NatureAmbience::None);
 
             mixer.set_nature_ambience(mode);
@@ -775,6 +778,8 @@ void run_suite_4_audio_mixer() {
         {
             AudioMixer xfade;
             xfade.set_headless_mode(true);
+            ASSERT_EQ(xfade.weather_volume(), 50);
+            xfade.set_weather_volume(100);
             for (const NatureAmbience mode : kModes) {
                 xfade.set_nature_ambience(mode);
                 const std::vector<int16_t> seg = xfade.render_frames(16384u);
