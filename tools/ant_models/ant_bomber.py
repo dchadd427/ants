@@ -35,10 +35,12 @@ try:
     )
     from .ability_clips_special import add_bomber_abilities
     from .hit_clips_special import add_bomber_hit_animation
+    from .weather_gear import add_weather_gear
 except ImportError:
     from ability_clips_special import add_bomber_abilities  # type: ignore
     from base_ant import build_base_ant, sync_arm_idle_to_clip, sync_leg_flex_to_clip  # type: ignore
     from hit_clips_special import add_bomber_hit_animation  # type: ignore
+    from weather_gear import add_weather_gear  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
         AnimationClip,
@@ -1330,6 +1332,7 @@ def build_bomber(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     scene.scale_all(1.012)
     add_bomber_hit_animation(scene)
     add_bomber_abilities(scene)
+    add_weather_gear(scene, "bomber")
     return scene
 
 

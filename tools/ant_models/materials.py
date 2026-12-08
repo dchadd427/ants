@@ -29,10 +29,10 @@ TEAM_SLOT_DARK = 2
 
 
 def material_team_slot(name: str) -> int:
-    """Return 2-bit instancing team_slot (0=fixed, 1=chitin_team, 2=chitin_dark)."""
-    if name == "chitin_team":
+    """Return 2-bit instancing team_slot (0=fixed, 1=primary team, 2=dark team)."""
+    if name in ("chitin_team", "winter_jacket_team", "rain_poncho_team"):
         return TEAM_SLOT_PRIMARY
-    if name == "chitin_dark":
+    if name in ("chitin_dark", "winter_jacket_accent"):
         return TEAM_SLOT_DARK
     return TEAM_SLOT_FIXED
 
@@ -261,6 +261,48 @@ _SPECS: Tuple[MaterialSpec, ...] = (
         texture_family="rubber",
         normal_scale=0.32,
     ),
+    MaterialSpec(
+        name="winter_jacket_team",
+        base_color=(0.30, 0.62, 0.42, 1.0),
+        metallic=0.02,
+        roughness=0.68,
+        texture_family="cloth",
+        normal_scale=0.32,
+    ),
+    MaterialSpec(
+        name="winter_jacket_accent",
+        base_color=(0.14, 0.30, 0.20, 1.0),
+        metallic=0.02,
+        roughness=0.72,
+        texture_family="cloth",
+        normal_scale=0.30,
+    ),
+    MaterialSpec(
+        name="winter_jacket_fur",
+        base_color=(0.95, 0.94, 0.90, 1.0),
+        metallic=0.0,
+        roughness=0.92,
+        texture_family="cloth",
+        normal_scale=0.45,
+    ),
+    MaterialSpec(
+        name="rain_poncho_team",
+        base_color=(0.30, 0.62, 0.42, 1.0),
+        metallic=0.04,
+        roughness=0.18,
+        double_sided=True,
+        texture_family="rubber",
+        normal_scale=0.18,
+    ),
+    MaterialSpec(
+        name="rain_poncho_trim",
+        base_color=(0.96, 0.80, 0.16, 1.0),
+        metallic=0.02,
+        roughness=0.22,
+        double_sided=True,
+        texture_family="rubber",
+        normal_scale=0.15,
+    ),
 )
 
 MATERIAL_ORDER: Tuple[str, ...] = tuple(spec.name for spec in _SPECS)
@@ -308,9 +350,17 @@ def material_color(name: str, team: str = "green") -> Tuple[float, float, float,
     """Return the sRGB-authored RGBA color for `name` under `team`."""
     spec = get_material(name)
     palette = TEAM_COLORS.get(team)
-    if palette and name in palette:
-        c = palette[name]
-        return (float(c[0]), float(c[1]), float(c[2]), float(c[3]))
+    if palette:
+        if name in palette:
+            c = palette[name]
+            return (float(c[0]), float(c[1]), float(c[2]), float(c[3]))
+        slot = material_team_slot(name)
+        if slot == TEAM_SLOT_PRIMARY and "chitin_team" in palette:
+            c = palette["chitin_team"]
+            return (float(c[0]), float(c[1]), float(c[2]), float(c[3]))
+        if slot == TEAM_SLOT_DARK and "chitin_dark" in palette:
+            c = palette["chitin_dark"]
+            return (float(c[0]), float(c[1]), float(c[2]), float(c[3]))
     return spec.base_color
 
 

@@ -21,6 +21,11 @@ namespace ants::app::render3d {
 inline constexpr uint32_t kMaxMaterialsPerAsset = 32u;
 inline constexpr uint32_t kMaxNodesPerAsset = 255u;
 
+inline constexpr uint8_t kRigidFlagHasUv         = 1u << 0;  // 1u
+inline constexpr uint8_t kRigidFlagEyelid        = 1u << 1;  // 2u
+inline constexpr uint8_t kRigidFlagWeatherWinter = 1u << 2;  // 4u
+inline constexpr uint8_t kRigidFlagWeatherRain   = 1u << 3;  // 8u
+
 /// 40-byte tightly packed merged rigid-node vertex.
 struct RigidVertex {
     float px{0.0f}, py{0.0f}, pz{0.0f};      // location 0: vec3 a_pos
@@ -30,7 +35,7 @@ struct RigidVertex {
     uint8_t node_idx{0};                     // location 4.x: rigid node index
     uint8_t team_slot{0};                    // location 4.y: 0=fixed, 1=chitin_team, 2=chitin_dark
     uint8_t mat_idx{0};                      // location 4.z: index into MaterialBlock[32]
-    uint8_t flags{0};                        // location 4.w: bit 0 = has_uv
+    uint8_t flags{0};                        // location 4.w: bit 0=has_uv, bit 1=eyelid, bit 2=weather_winter, bit 3=weather_rain
 };
 static_assert(sizeof(RigidVertex) == 40, "RigidVertex must be 40 bytes");
 

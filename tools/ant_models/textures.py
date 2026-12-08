@@ -1134,44 +1134,92 @@ def bake_scene_ao(scene: Any, *, grid_res: int = 56) -> Any:
 
     Composes parent->child world transforms and excludes translucent BLEND glass
     materials as occluders so eyes behind scuba masks and goggles stay crisp and bright.
+    Conditional weather outfit nodes (`weather_winter_*` and `weather_rain_*`) are isolated
+    so they never cast phantom AO onto bare Day-mode geometry or onto each other, while
+    still receiving realistic AO from base geometry plus their own outfit set.
     """
-    bmin, bmax = scene.bounds()
+    def _weather_group(node_name: str) -> str:
+        low = node_name.lower()
+        if low.startswith("weather_winter_"):
+            return "winter"
+        if low.startswith("weather_rain_"):
+            return "rain"
+        return "base"
+
+    # Compute voxel grid bounds from base geometry when present so adding weather gear
+    # keeps Day-mode AO bit-identical.
+    base_bounds: List[Tuple[np.ndarray, np.ndarray]] = []
+    all_bounds: List[Tuple[np.ndarray, np.ndarray]] = []
+    for k, parts in scene.nodes.items():
+        if not parts:
+            continue
+        mat = scene.get_world_matrix(k)
+        is_base = _weather_group(k) == "base"
+        for p in parts:
+            if len(p.positions) == 0:
+                continue
+            wp = p.transform(mat) if mat is not None else p
+            b = wp.bounds()
+            all_bounds.append(b)
+            if is_base:
+                base_bounds.append(b)
+
+    use_bounds = base_bounds if base_bounds else all_bounds
+    if not use_bounds:
+        return scene
+    bmin = np.min([b[0] for b in use_bounds], axis=0)
+    bmax = np.max([b[1] for b in use_bounds], axis=0)
+
     pad = 0.14
     origin = bmin.astype(np.float64) - pad
     extent = np.maximum(0.25, (bmax - bmin).astype(np.float64) + 2.0 * pad)
     step = float(extent.max()) / float(grid_res - 1)
     inv_step = 1.0 / step
 
-    occ_pts: List[np.ndarray] = []
+    group_occ_pts: Dict[str, List[np.ndarray]] = {"base": [], "winter": [], "rain": []}
     for k, parts in scene.nodes.items():
         if not parts:
             continue
+        grp = _weather_group(k)
         mat = scene.get_world_matrix(k)
         for p in parts:
             spec = get_material(p.material)
             if spec.resolved_alpha_mode() == "BLEND" or p.material == "eye_catchlight":
                 continue
             wp = p.transform(mat) if mat is not None else p
-            occ_pts.append(wp.positions.astype(np.float64))
+            group_occ_pts[grp].append(wp.positions.astype(np.float64))
             idx = wp.indices.reshape(-1, 3)
             if len(idx) > 0:
                 tri_c = (wp.positions[idx[:, 0]] + wp.positions[idx[:, 1]] + wp.positions[idx[:, 2]]) / 3.0
-                occ_pts.append(tri_c.astype(np.float64))
+                group_occ_pts[grp].append(tri_c.astype(np.float64))
 
-    if not occ_pts:
+    if not any(group_occ_pts.values()):
         return scene
 
-    all_occ = np.vstack(occ_pts)
-    grid = np.zeros((grid_res, grid_res, grid_res), dtype=np.float32)
-    vox = np.clip(np.round((all_occ - origin[None, :]) * inv_step).astype(np.int32), 0, grid_res - 1)
-    np.add.at(grid, (vox[:, 0], vox[:, 1], vox[:, 2]), 0.45)
-    grid = np.clip(grid, 0.0, 1.0)
-    occ_fine = _box_blur_3d(grid, 1)
-    occ_broad = _box_blur_3d(grid, 3)
+    def _voxelize(pts_list: List[np.ndarray]) -> np.ndarray:
+        g = np.zeros((grid_res, grid_res, grid_res), dtype=np.float32)
+        if not pts_list:
+            return g
+        pts_all = np.vstack(pts_list)
+        vox = np.clip(np.round((pts_all - origin[None, :]) * inv_step).astype(np.int32), 0, grid_res - 1)
+        np.add.at(g, (vox[:, 0], vox[:, 1], vox[:, 2]), 0.45)
+        return g
+
+    raw_base = _voxelize(group_occ_pts["base"])
+    base_grid = np.clip(raw_base, 0.0, 1.0)
+    grids_by_group: Dict[str, Tuple[np.ndarray, np.ndarray]] = {
+        "base": (_box_blur_3d(base_grid, 1), _box_blur_3d(base_grid, 3)),
+    }
+    for wg in ("winter", "rain"):
+        if group_occ_pts[wg]:
+            wg_grid = np.clip(raw_base + _voxelize(group_occ_pts[wg]), 0.0, 1.0)
+            grids_by_group[wg] = (_box_blur_3d(wg_grid, 1), _box_blur_3d(wg_grid, 3))
 
     for k, parts in scene.nodes.items():
         if not parts:
             continue
+        grp = _weather_group(k)
+        occ_fine, occ_broad = grids_by_group.get(grp, grids_by_group["base"])
         mat = scene.get_world_matrix(k)
         for p in parts:
             spec = get_material(p.material)
@@ -1209,6 +1257,10 @@ def bake_scene_ao(scene: Any, *, grid_res: int = 56) -> Any:
             ao = (1.0 - np.clip(occ * 0.74 + conc * 0.26, 0.0, 0.58)) * gnd_ao
             if p.material in ("eye_white", "eye_iris", "eye_pupil", "eye_limbal"):
                 floor_ao = 0.78
+            elif p.material == "winter_jacket_fur":
+                floor_ao = 0.74
+            elif p.material == "rain_poncho_trim":
+                floor_ao = 0.68
             elif p.name.startswith("mandible_"):
                 floor_ao = 0.76
             else:

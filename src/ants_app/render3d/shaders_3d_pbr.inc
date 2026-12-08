@@ -10,7 +10,7 @@ layout(location = 0) in vec3 a_pos;
 layout(location = 1) in vec3 a_normal;
 layout(location = 2) in vec2 a_uv;
 layout(location = 3) in vec4 a_color;
-layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=matIdx, w=flags (bit0=hasUv, bit1=eyelid)
+layout(location = 4) in uvec4 a_meta;     // x=nodeIdx, y=teamSlot (0/1/2), z=matIdx, w=flags (bit0=hasUv, bit1=eyelid, bit2=weatherWinter, bit3=weatherRain)
 layout(location = 5) in vec4 i_posYaw;    // xyz=worldPos, w=yawRad
 layout(location = 6) in vec4 i_animScale; // x=poseRowFloat, y=clipMaxRow, z=scale, w=jelloTopH
 layout(location = 7) in vec4 i_teamMeta;  // x=teamId (0..3), y=allowUnderwater, z=fogExempt, w=phase
@@ -19,6 +19,7 @@ uniform mat4 u_viewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
 uniform float u_blinkAngle;   // max local +X eyelid closure radians for ant models (0 for non-blinking assets)
+uniform int u_weatherGear;    // 0=off, 1=snow winter jacket, 2=rain storm poncho
 uniform vec4 u_jelloWobble; // xyz = shearX, shearZ, bellyBulge; w = enabled (>0)
 
 out vec3 v_worldPos;
@@ -33,6 +34,21 @@ out float v_allowUnderwater;
 out float v_fogExempt;
 
 void main() {
+    if ((((a_meta.w & 4u) != 0u) && u_weatherGear != 1) ||
+        (((a_meta.w & 8u) != 0u) && u_weatherGear != 2)) {
+        v_worldPos = vec3(0.0);
+        v_worldNormal = vec3(0.0, 1.0, 0.0);
+        v_color = vec3(1.0);
+        v_uv = vec2(0.0);
+        v_teamSlot = 0u;
+        v_matIdx = 0u;
+        v_flags = 0u;
+        v_teamId = 0.0;
+        v_allowUnderwater = 0.0;
+        v_fogExempt = 0.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
     vec3 lp = a_pos;
     vec3 ln = a_normal;
     // Exact analytical local +X eyelid hinge rotation (zero 3x4 matrix-lerp collapse across 166-deg blinks,
@@ -482,8 +498,8 @@ void main() {
         coatW = max(coatW, wetUp * 0.36);
         coatR = min(coatR, 0.16);
     }
-    if (u_snowParams.x > 0.001 && v_teamSlot == 0u && matKind != 2 && alpha >= 0.95) {
-        // Crisp winter frost dusting strictly on upward-facing non-team prop surfaces (zero washout on ant team chitin)
+    if (u_snowParams.x > 0.001 && v_teamSlot == 0u && matKind != 2 && (v_flags & 12u) == 0u && alpha >= 0.95) {
+        // Crisp winter frost dusting strictly on upward-facing non-team prop surfaces (zero washout on ant chitin or weather outfits)
         float upGeo = normalize(v_worldNormal).y;
         if (upGeo > 0.55) {
             float sCov = clamp(u_snowParams.x, 0.0, 1.0);
@@ -502,6 +518,14 @@ void main() {
     if (metalPol > 0.001) {
         coatW = max(coatW, 0.24 * metalPol);
         coatR = min(coatR, 0.18);
+    }
+    if ((v_flags & 8u) != 0u) {
+        // Sleek waterproof rain-slicker vinyl sheen in Storm mode
+        coatW = max(coatW, 0.48);
+        coatR = min(coatR, 0.13);
+    } else if ((v_flags & 4u) != 0u) {
+        // Keep quilted puffer fabric and fluffy shearling fur softly matte in Snow mode
+        coatW = min(coatW, 0.08);
     }
     float keyCoat = matKind == 2 ? 0.36 * (1.0 - smoothstep(0.55, 0.88, rough)) : coatW;
     vec3 coatTint = matKind == 2
@@ -627,10 +651,18 @@ layout(location = 7) in vec4 i_teamMeta;
 uniform mat4 u_lightViewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
+uniform int u_weatherGear;
 out float v_worldY;
 out float v_allowUnderwater;
 
 void main() {
+    if ((((a_meta.w & 4u) != 0u) && u_weatherGear != 1) ||
+        (((a_meta.w & 8u) != 0u) && u_weatherGear != 2)) {
+        v_worldY = 0.0;
+        v_allowUnderwater = 0.0;
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        return;
+    }
     vec3 mp = a_pos;
     if (u_poseRows > 0) {
         int baseX = int(a_meta.x) * 3;

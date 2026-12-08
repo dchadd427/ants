@@ -105,8 +105,8 @@ uint8_t extract_team_slot(const cgltf_data* data, const cgltf_material* mat, boo
     if (mat == nullptr) return 0u;
     if (mat->name != nullptr) {
         const std::string_view n(mat->name);
-        if (n == "chitin_team") return 1u;
-        if (n == "chitin_dark") return 2u;
+        if (n == "chitin_team" || n == "winter_jacket_team" || n == "rain_poncho_team") return 1u;
+        if (n == "chitin_dark" || n == "winter_jacket_accent") return 2u;
         // Anthill-only custom colony recoloring slots (checked BEFORE extras.team_slot == 0,
         // and active in shader ONLY when seat has a custom color override):
         //   slot 3 = vivid waving colony banner flag, cap & primary team accents
@@ -165,6 +165,7 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
     if (starts_with(n, "eye_") || starts_with(n, "glass_") || starts_with(n, "item_tomato") ||
         starts_with(n, "item_candy") || n == "item_mustard" || n == "item_pickle" ||
         starts_with(n, "item_skit_") || n == "item_bowl_yellow" ||
+        starts_with(n, "rain_poncho_") ||
         (metallic < 0.35f && roughness < 0.24f && !has_normal_tex)) {
         return 1.0f;
     }
@@ -176,7 +177,7 @@ float classify_mat_kind(std::string_view n, float metallic, float roughness, boo
     if (starts_with(n, "item_bun") || starts_with(n, "item_chicken") || starts_with(n, "item_corndog") ||
         starts_with(n, "item_beef") || starts_with(n, "item_hotdog") || starts_with(n, "item_mush") ||
         starts_with(n, "item_bear") || starts_with(n, "item_flag") || starts_with(n, "cloth_") ||
-        starts_with(n, "fur_") || n == "item_banana_slice" || n == "item_groucho_nose" ||
+        starts_with(n, "fur_") || starts_with(n, "winter_jacket_") || n == "item_banana_slice" || n == "item_groucho_nose" ||
         n == "item_tongue_pink" || n == "item_cotton_fluff" || n == "item_cheese" ||
         n == "item_doll_skin" || n == "item_frog_green" || starts_with(n, "item_wax_") ||
         starts_with(n, "item_twinkie") || starts_with(n, "item_cracker") || n == "item_cream_white" ||
@@ -612,15 +613,36 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
             out.vertices.resize(v_base + v_count);
 
             const Mat4& wm = base_world[ref.node_idx];
-            // Skip tiny collapsed effect nodes (scale ~0.0001 at rest) when computing visible body bounds.
+            // Skip tiny collapsed effect nodes (scale ~0.0001 at rest) and conditional weather outfits
+            // when computing visible base body bounds so ground alignment and framing never drift.
             const float sx_len = std::sqrt(wm.m[0] * wm.m[0] + wm.m[1] * wm.m[1] + wm.m[2] * wm.m[2]);
-            const bool include_in_bounds = sx_len > 0.01f;
 
             const uint8_t team_slot = mat_infos[ref.mat_idx].team_slot;
             const char* node_nm = (ref.node_idx < data->nodes_count && data->nodes[ref.node_idx].name != nullptr)
                 ? data->nodes[ref.node_idx].name : "";
-            const bool is_eyelid_node = starts_with(lower_ascii(node_nm), "eyelid_");
-            const uint8_t flags = static_cast<uint8_t>((acc_uv != nullptr ? 1u : 0u) | (is_eyelid_node ? 2u : 0u));
+            const std::string node_lower = lower_ascii(node_nm);
+            const bool is_eyelid_node = starts_with(node_lower, "eyelid_");
+            bool is_winter_gear = starts_with(node_lower, "weather_winter_");
+            bool is_rain_gear = starts_with(node_lower, "weather_rain_");
+            int32_t cur_parent = rest[ref.node_idx].parent;
+            for (uint32_t depth = 0u;
+                 cur_parent >= 0 && depth < node_count && !is_winter_gear && !is_rain_gear;
+                 ++depth) {
+                const uint32_t up = static_cast<uint32_t>(cur_parent);
+                if (up >= node_count) break;
+                if (up < data->nodes_count && data->nodes[up].name != nullptr) {
+                    const std::string p_lower = lower_ascii(data->nodes[up].name);
+                    if (starts_with(p_lower, "weather_winter_")) is_winter_gear = true;
+                    else if (starts_with(p_lower, "weather_rain_")) is_rain_gear = true;
+                }
+                cur_parent = rest[up].parent;
+            }
+            const bool include_in_bounds = (sx_len > 0.01f) && !is_winter_gear && !is_rain_gear;
+            const uint8_t flags = static_cast<uint8_t>(
+                (acc_uv != nullptr ? kRigidFlagHasUv : 0u) |
+                (is_eyelid_node ? kRigidFlagEyelid : 0u) |
+                (is_winter_gear ? kRigidFlagWeatherWinter : 0u) |
+                (is_rain_gear ? kRigidFlagWeatherRain : 0u));
             for (size_t v = 0; v < v_count; ++v) {
                 RigidVertex rv{};
                 float p3[3] = {0.0f, 0.0f, 0.0f};

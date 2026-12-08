@@ -1825,6 +1825,126 @@ int main(int argc, char* argv[]) {
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 1u);
+
+                // (7) Wave 6 Conditional Weather Outfits (Snow Winter Jackets & Rain Storm Ponchos) across all 6 ant classes
+                //     and all 4 teams (front/3-4 + rear/3-4) + bit-identical Day restoration (u_weatherGear = 0).
+                {
+                    int32_t ww = 0, wh = 0;
+                    renderer.get_output_size(ww, wh);
+                    ASSERT_GT(ww, 0);
+                    ASSERT_GT(wh, 0);
+                    const size_t nbytes = static_cast<size_t>(ww) * static_cast<size_t>(wh) * 4u;
+
+                    ants::sim::WorldState empty_weather_world = fworld;
+                    empty_weather_world.ants.clear();
+
+                    renderer.set_storm_seed_3d(42u);
+                    renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+
+                    auto render_weather_shot = [&](ants::app::render3d::LightingPreset preset,
+                                                   const ants::sim::WorldState& wstate,
+                                                   uint32_t clock_ms,
+                                                   std::vector<uint8_t>& out_rgba,
+                                                   const char* fname,
+                                                   bool expect_shadow_update) {
+                        renderer.set_lighting_preset_3d(preset);
+                        renderer.pin_animation_clock(clock_ms);
+                        renderer.begin_frame();
+                        renderer.render_world(wstate, g_tr, -1, {}, false, false, -1, -1, -1, 0.0f);
+                        out_rgba.assign(nbytes, 0u);
+                        ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, out_rgba.data(), ww * 4));
+                        if (fname != nullptr && !dump_dir.empty()) {
+                            renderer.request_screenshot(dump_dir + "/" + fname);
+                        }
+                        renderer.end_frame();
+                        ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+                        ASSERT_LE(renderer.renderer_3d()->last_stats().draw_calls, 150u);
+                        ASSERT_EQ(renderer.renderer_3d()->last_stats().active_lod, 0u);
+                        if (expect_shadow_update) {
+                            ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                        }
+                    };
+
+                    auto count_diff_pixels = [](const std::vector<uint8_t>& a, const std::vector<uint8_t>& b, int thresh) -> size_t {
+                        size_t n = 0u;
+                        const size_t sz = std::min(a.size(), b.size());
+                        for (size_t i = 0u; i + 3u < sz; i += 4u) {
+                            const int d = std::abs(static_cast<int>(a[i + 0u]) - static_cast<int>(b[i + 0u])) +
+                                          std::abs(static_cast<int>(a[i + 1u]) - static_cast<int>(b[i + 1u])) +
+                                          std::abs(static_cast<int>(a[i + 2u]) - static_cast<int>(b[i + 2u]));
+                            if (d > thresh) ++n;
+                        }
+                        return n;
+                    };
+
+                    // Front & 3/4 lineup (all 6 classes x 4 teams) in Day, Snow, and Storm + empty baselines for ant-silhouette proof
+                    std::vector<uint8_t> day_empty, day_front, day_front_restored;
+                    std::vector<uint8_t> snow_empty, snow_front, snow_back;
+                    std::vector<uint8_t> rain_empty, rain_front, rain_back;
+
+                    render_weather_shot(ants::app::render3d::LightingPreset::Day, empty_weather_world, 1200u, day_empty, nullptr, false);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front, "weather_day_classic_all6.png", true);
+
+                    render_weather_shot(ants::app::render3d::LightingPreset::Snow, empty_weather_world, 1200u, snow_empty, nullptr, true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Snow, fworld, 1200u, snow_front, "weather_snow_all6_front.png", true);
+
+                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, empty_weather_world, 1200u, rain_empty, nullptr, true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, fworld, 1200u, rain_front, "weather_rain_all6_front.png", true);
+
+                    // Rear full-back & rear 3/4 walking lineup in Snow and Storm
+                    renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Snow, rworld, 340u, snow_back, "weather_snow_all6_back.png", true);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Storm, rworld, 340u, rain_back, "weather_rain_all6_back.png", true);
+
+                    // Restore Day and verify 100% bit-identical classic ants (zero lingering winter jacket / rain poncho pixels or shadows!)
+                    renderer.camera().set_zoom(2.0f, full_death.view().w / 2, full_death.view().h / 2, level.width, level.height);
+                    renderer.camera().center_on(spot_x * 32 + 126, spot_y * 32 + 16, level.width, level.height);
+                    render_weather_shot(ants::app::render3d::LightingPreset::Day, fworld, 1200u, day_front_restored, nullptr, true);
+                    ASSERT_TRUE(day_front == day_front_restored);
+
+                    // Verify ant silhouettes exist in all 3 modes, weather outfits visibly expand silhouette coverage,
+                    // and ant-masked pixels differ strongly across Day, Snow, and Storm.
+                    const size_t day_ant_px = count_diff_pixels(day_front, day_empty, 18);
+                    const size_t snow_ant_px = count_diff_pixels(snow_front, snow_empty, 18);
+                    const size_t rain_ant_px = count_diff_pixels(rain_front, rain_empty, 18);
+                    ASSERT_GT(day_ant_px, 12000u);
+                    ASSERT_GT(snow_ant_px, day_ant_px + 400u);
+                    ASSERT_GT(rain_ant_px, day_ant_px + 400u);
+
+                    size_t ant_diff_snow_day = 0u;
+                    size_t ant_diff_rain_day = 0u;
+                    size_t ant_diff_snow_rain = 0u;
+                    for (size_t i = 0u; i + 3u < nbytes; i += 4u) {
+                        const int dd = std::abs(static_cast<int>(day_front[i]) - static_cast<int>(day_empty[i])) +
+                                       std::abs(static_cast<int>(day_front[i + 1u]) - static_cast<int>(day_empty[i + 1u])) +
+                                       std::abs(static_cast<int>(day_front[i + 2u]) - static_cast<int>(day_empty[i + 2u]));
+                        const int ds = std::abs(static_cast<int>(snow_front[i]) - static_cast<int>(snow_empty[i])) +
+                                       std::abs(static_cast<int>(snow_front[i + 1u]) - static_cast<int>(snow_empty[i + 1u])) +
+                                       std::abs(static_cast<int>(snow_front[i + 2u]) - static_cast<int>(snow_empty[i + 2u]));
+                        const int dr = std::abs(static_cast<int>(rain_front[i]) - static_cast<int>(rain_empty[i])) +
+                                       std::abs(static_cast<int>(rain_front[i + 1u]) - static_cast<int>(rain_empty[i + 1u])) +
+                                       std::abs(static_cast<int>(rain_front[i + 2u]) - static_cast<int>(rain_empty[i + 2u]));
+                        if (dd <= 18 && ds <= 18 && dr <= 18) continue;
+                        const int sd = std::abs(static_cast<int>(snow_front[i]) - static_cast<int>(day_front[i])) +
+                                       std::abs(static_cast<int>(snow_front[i + 1u]) - static_cast<int>(day_front[i + 1u])) +
+                                       std::abs(static_cast<int>(snow_front[i + 2u]) - static_cast<int>(day_front[i + 2u]));
+                        const int rd = std::abs(static_cast<int>(rain_front[i]) - static_cast<int>(day_front[i])) +
+                                       std::abs(static_cast<int>(rain_front[i + 1u]) - static_cast<int>(day_front[i + 1u])) +
+                                       std::abs(static_cast<int>(rain_front[i + 2u]) - static_cast<int>(day_front[i + 2u]));
+                        const int sr = std::abs(static_cast<int>(snow_front[i]) - static_cast<int>(rain_front[i])) +
+                                       std::abs(static_cast<int>(snow_front[i + 1u]) - static_cast<int>(rain_front[i + 1u])) +
+                                       std::abs(static_cast<int>(snow_front[i + 2u]) - static_cast<int>(rain_front[i + 2u]));
+                        if (sd > 24) ++ant_diff_snow_day;
+                        if (rd > 24) ++ant_diff_rain_day;
+                        if (sr > 24) ++ant_diff_snow_rain;
+                    }
+                    ASSERT_GT(ant_diff_snow_day, 10000u);
+                    ASSERT_GT(ant_diff_rain_day, 10000u);
+                    ASSERT_GT(ant_diff_snow_rain, 10000u);
+                    ASSERT_GT(count_diff_pixels(snow_back, rain_back, 24), 20000u);
+                }
             }
 
             // Close-up Swimmer shoreline QA screenshots on ISLANDS.LVL:

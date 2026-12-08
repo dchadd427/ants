@@ -36,10 +36,12 @@ try:
     )
     from .ability_clips_swimmer import add_swimmer_abilities
     from .hit_clips_special import add_swimmer_hit_animation
+    from .weather_gear import add_weather_gear
 except ImportError:
     from ability_clips_swimmer import add_swimmer_abilities  # type: ignore
     from base_ant import build_base_ant, sync_arm_idle_to_clip, sync_leg_flex_to_clip  # type: ignore
     from hit_clips_special import add_swimmer_hit_animation  # type: ignore
+    from weather_gear import add_weather_gear  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
         AnimationClip,
@@ -1268,6 +1270,7 @@ def build_swimmer(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuil
     _add_swimmer_attack(scene, water_origin)
     add_swimmer_hit_animation(scene)
     add_swimmer_abilities(scene)
+    add_weather_gear(scene, "swimmer")
     return scene
 
 

@@ -58,9 +58,11 @@ try:
         swept_tube,
         torus_arc,
     )
+    from .weather_gear import add_weather_gear
 except ImportError:
     from base_ant import EYELID_CLOSED_ANGLE, sync_leg_flex_to_clip  # type: ignore
     from hit_clips import add_combat_hit  # type: ignore
+    from weather_gear import add_weather_gear  # type: ignore
     from mesh_core import (  # type: ignore
         AnimationChannel,
         MeshPart,
@@ -1305,6 +1307,7 @@ def build_combat(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     sync_leg_flex_to_clip(scene, "Idle")
     sync_leg_flex_to_clip(scene, "Attack", swivel=0.0)
     add_combat_hit(scene)
+    add_weather_gear(scene, "combat")
     return scene
 
 

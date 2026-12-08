@@ -34,6 +34,7 @@ try:
         superellipsoid,
         swept_tube,
     )
+    from .weather_gear import add_weather_gear
 except ImportError:
     from base_ant import build_base_ant, sync_leg_flex_to_clip  # type: ignore
     from hit_clips import add_worker_hit  # type: ignore
@@ -48,6 +49,7 @@ except ImportError:
         superellipsoid,
         swept_tube,
     )
+    from weather_gear import add_weather_gear  # type: ignore
 
 
 def _add_carapace_details(scene: SceneBuilder, anchors: dict) -> None:
@@ -586,6 +588,7 @@ def build_worker(blink: float = 0.0, *, lod: Optional[str] = None) -> SceneBuild
     sync_leg_flex_to_clip(scene, "Idle")
     _add_worker_attack_animation(scene)
     add_worker_hit(scene)
+    add_weather_gear(scene, "worker")
     return scene
 
 

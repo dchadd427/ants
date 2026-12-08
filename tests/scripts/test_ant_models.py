@@ -119,6 +119,11 @@ class MaterialsContract(unittest.TestCase):
         "gear_brass_trim",
         "bomb_charge",
         "bomb_cup_trim",
+        "winter_jacket_team",
+        "winter_jacket_accent",
+        "winter_jacket_fur",
+        "rain_poncho_team",
+        "rain_poncho_trim",
     )
 
     def test_all_canonical_materials_present(self):
@@ -1528,8 +1533,15 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         self.assertEqual(material_team_slot("chitin_team"), TEAM_SLOT_PRIMARY)
         self.assertEqual(material_team_slot("chitin_dark"), TEAM_SLOT_DARK)
-        for fixed_mat in ("gear_gold", "gear_dark", "eye_white", "prop_brown", "glass_tinted"):
+        self.assertEqual(material_team_slot("winter_jacket_team"), TEAM_SLOT_PRIMARY)
+        self.assertEqual(material_team_slot("winter_jacket_accent"), TEAM_SLOT_DARK)
+        self.assertEqual(material_team_slot("rain_poncho_team"), TEAM_SLOT_PRIMARY)
+        for fixed_mat in ("gear_gold", "gear_dark", "eye_white", "prop_brown", "glass_tinted", "winter_jacket_fur", "rain_poncho_trim"):
             self.assertEqual(material_team_slot(fixed_mat), TEAM_SLOT_FIXED, fixed_mat)
+        for team in ("green", "red", "blue", "black"):
+            self.assertEqual(materials.material_color("winter_jacket_team", team), materials.material_color("chitin_team", team))
+            self.assertEqual(materials.material_color("rain_poncho_team", team), materials.material_color("chitin_team", team))
+            self.assertEqual(materials.material_color("winter_jacket_accent", team), materials.material_color("chitin_dark", team))
 
         # Default showcase export omits extras; game-pack export tags extras.team_slot cleanly.
         spec = get_material("chitin_team")
@@ -1594,7 +1606,7 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
     @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
     def test_ant_lod0_and_lod1_budgets_grounding_and_127_clips(self):
-        """All 6 ant classes meet Showcase-grade LOD0 (20,000..52,000 tris) & smooth LOD1 (1,300..2,400 tris) with grounding, team_slot, and 127 clips."""
+        """All 6 ant classes meet Showcase-grade LOD0 (20,000..52,000 tris) & smooth LOD1 (1,300..3,600 tris incl. weather outfits) with grounding, team_slot, and 127 clips."""
         import json
         import struct
         from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
@@ -1602,7 +1614,8 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
 
         showcase_scenes = self._build_all_six()
         reg = {}
-        for lod, lo_tris, hi_tris in (("lod0", 20000, 52000), ("lod1", 1300, 2400)):
+        # LOD1 includes bundled conditional winter jacket + rain poncho geometry (~1,100 tris, shader-culled when inactive).
+        for lod, lo_tris, hi_tris in (("lod0", 20000, 52000), ("lod1", 1300, 3600)):
             total_clips = 0
             for cls_name in ANT_CLASSES:
                 sc = build_scene_for(cls_name, lod=lod)
@@ -2100,6 +2113,95 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                 loc = cap_v @ r_open.T
                 w_pts = (np.hstack([loc, np.ones((len(loc), 1))]) @ m_hinge.T)[:, :3]
                 self.assertGreaterEqual(float(w_pts[:, 1].min()), 0.0, f"{name} cap dips below y=0 at {deg} deg")
+
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_weather_gear_nodes_rigging_normals_materials_and_ao_isolation(self):
+        """All 6 ants export valid rigged weather_winter_* & weather_rain_* outfits in LOD0/LOD1 with AO isolation."""
+        import copy
+        from tools.ant_models.build_all import ANT_CLASSES, build_scene_for
+        from tools.ant_models.gltf_writer import parse_glb, scene_to_glb_bytes, validate_glb
+        from tools.ant_models.materials import TEAM_SLOT_DARK, TEAM_SLOT_FIXED, TEAM_SLOT_PRIMARY
+
+        expected_mat_slots = {
+            "winter_jacket_team": TEAM_SLOT_PRIMARY,
+            "winter_jacket_accent": TEAM_SLOT_DARK,
+            "winter_jacket_fur": TEAM_SLOT_FIXED,
+            "rain_poncho_team": TEAM_SLOT_PRIMARY,
+            "rain_poncho_trim": TEAM_SLOT_FIXED,
+        }
+        head_hood_classes = {"worker", "bomber", "thief", "combat"}
+        winter_head_hood_classes = {"worker", "bomber", "thief"}
+
+        for lod_name in ("lod0", "lod1"):
+            for cls_name in ANT_CLASSES:
+                sc = build_scene_for(cls_name, bake_ao=True, lod=lod_name)
+                # Verify required weather nodes & exact rig parenting with identity local transform.
+                req_parents = {
+                    "weather_winter_body": "body",
+                    "weather_winter_arm_l": "arm_left",
+                    "weather_winter_arm_r": "arm_right",
+                    "weather_rain_body": "body",
+                }
+                if cls_name in winter_head_hood_classes:
+                    req_parents["weather_winter_head"] = "head"
+                else:
+                    self.assertNotIn("weather_winter_head", sc.nodes, f"{cls_name} should keep head unobstructed in Snow")
+                if cls_name in head_hood_classes:
+                    req_parents["weather_rain_head"] = "head"
+                else:
+                    self.assertNotIn("weather_rain_head", sc.nodes, f"{cls_name} should use folded collar hood, not head hood")
+                    rain_names = {p.name for p in sc.get_node("weather_rain_body")}
+                    self.assertIn("rain_folded_hood", rain_names, f"{cls_name} {lod_name} missing folded rain hood")
+
+                for w_node, exp_parent in req_parents.items():
+                    parts = sc.get_node(w_node)
+                    self.assertGreater(len(parts), 0, f"{cls_name} {lod_name} missing {w_node}")
+                    self.assertEqual(sc.get_node_parent(w_node), exp_parent, f"{cls_name} {lod_name} {w_node} wrong parent")
+                    xf = sc.get_node_transform(w_node)
+                    if xf is not None:
+                        self.assertEqual(xf.translation, (0.0, 0.0, 0.0))
+                        self.assertEqual(xf.rotation, (0.0, 0.0, 0.0, 1.0))
+                        self.assertEqual(xf.scale, (1.0, 1.0, 1.0))
+
+                    for p in parts:
+                        self.assertGreater(p.triangle_count(), 0, f"{cls_name} {lod_name} {p.name} empty")
+                        self.assertTrue(np.all(np.isfinite(p.positions)), p.name)
+                        self.assertTrue(np.all(np.isfinite(p.normals)), p.name)
+                        n_lens = np.linalg.norm(p.normals.astype(np.float64), axis=1)
+                        self.assertTrue(np.allclose(n_lens, 1.0, atol=1e-4), f"{cls_name} {lod_name} {p.name} non-unit normals")
+                        idx = p.indices.reshape(-1, 3)
+                        self.assertTrue(np.all(idx[:, 0] != idx[:, 1]) and np.all(idx[:, 1] != idx[:, 2]) and np.all(idx[:, 0] != idx[:, 2]))
+                        pos64 = p.positions.astype(np.float64)
+                        face_n = np.cross(pos64[idx[:, 1]] - pos64[idx[:, 0]], pos64[idx[:, 2]] - pos64[idx[:, 0]])
+                        area = np.linalg.norm(face_n, axis=1)
+                        non_degen = area > 1e-10
+                        self.assertTrue(np.any(non_degen), f"{cls_name} {lod_name} {p.name} all degenerate tris")
+                        avg_vn = (p.normals[idx[:, 0]] + p.normals[idx[:, 1]] + p.normals[idx[:, 2]]) / 3.0
+                        dots = np.sum(face_n[non_degen] * avg_vn[non_degen], axis=1)
+                        self.assertGreater(float(np.mean(dots > 0.0)), 0.92, f"{cls_name} {lod_name} {p.name} inverted normals")
+
+                # Verify GLB serialization, <= 32 materials, and exact team_slot extras on all 5 weather materials.
+                glb = scene_to_glb_bytes(sc, embed_textures=False, tag_team_slot=True, snap_float_precision=True)
+                validate_glb(glb)
+                doc, _ = parse_glb(glb)
+                mats = {m["name"]: m for m in doc.get("materials", [])}
+                self.assertLessEqual(len(mats), 32, f"{cls_name} {lod_name} exceeds 32 materials")
+                for mname, exp_slot in expected_mat_slots.items():
+                    self.assertIn(mname, mats, f"{cls_name} {lod_name} missing weather material {mname}")
+                    self.assertEqual(mats[mname]["extras"]["team_slot"], exp_slot, f"{cls_name} {lod_name} {mname} team_slot")
+
+        # Verify AO isolation: stripping weather nodes produces identical baked AO on Day-mode base anatomy!
+        sc_with = build_scene_for("worker", bake_ao=False, lod="lod0")
+        sc_bare = copy.deepcopy(sc_with)
+        for k in list(sc_bare.nodes.keys()):
+            if k.startswith(("weather_winter_", "weather_rain_")):
+                sc_bare.nodes[k] = []
+        mesh_core.bake_scene_ao(sc_with)
+        mesh_core.bake_scene_ao(sc_bare)
+        for pname in ("thorax_core", "cranium"):
+            c_with = next(p for p in sc_with.all_parts() if p.name == pname).colors
+            c_bare = next(p for p in sc_bare.all_parts() if p.name == pname).colors
+            self.assertTrue(np.allclose(c_with, c_bare, atol=1e-5), f"weather gear altered Day-mode AO on {pname}")
 
 
 if __name__ == "__main__":

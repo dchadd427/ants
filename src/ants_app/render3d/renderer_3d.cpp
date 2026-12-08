@@ -403,9 +403,11 @@ bool Renderer3D::init(const std::string& data_root,
     pbr_prog_.set_int("u_poseTex", 4);
     pbr_prog_.set_int("u_fogTex", 5);
     pbr_prog_.set_float("u_blinkAngle", 0.0f);
+    pbr_prog_.set_int("u_weatherGear", 0);
 
     shadow_prog_.use();
     shadow_prog_.set_int("u_poseTex", 4);
+    shadow_prog_.set_int("u_weatherGear", 0);
 
     contact_shadow_prog_.use();
     contact_shadow_prog_.set_int("u_fogTex", 5);
@@ -1142,6 +1144,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
     preset.terrain.grid_alpha = view.show_tile_grid ? 0.30f : 0.0f;
+    const int32_t weather_gear = use_start_backdrop
+        ? 0
+        : ((view.lighting_preset == LightingPreset::Snow)
+               ? 1
+               : ((view.lighting_preset == LightingPreset::Storm) ? 2 : 0));
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
     const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 2);
@@ -1210,6 +1217,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         if (!shadow_unchanged) {
             build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
+            shadow_prog_.use();
+            shadow_prog_.set_int("u_weatherGear", weather_gear);
             draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows);
             last_shadow_cx_ = cx;
             last_shadow_cz_ = cz;
@@ -1424,6 +1433,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         pbr_prog_.set_vec3("u_flyoverFogDist", fly_dist3);
         pbr_prog_.set_vec4("u_stormParams", preset.terrain.storm_params);
         pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
+        pbr_prog_.set_int("u_weatherGear", weather_gear);
 
         units_.team_ubo().bind_base(kTeamUboBinding);
         gl::active_texture(gl::kTexture0);
@@ -1483,10 +1493,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
 
-        // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls)
-        for (const auto& g : units_.draw_groups()) {
-            if (g.asset != nullptr) {
-                draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
+        // 6c. Opaque 3D Ants (win depth over power-ups while occluding normally against hills/walls;
+        //     zero static-prop snow frost dusting so living ants' helmets, flippers & class gear stay vivid)
+        if (!units_.draw_groups().empty()) {
+            pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
+                               preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
+            for (const auto& g : units_.draw_groups()) {
+                if (g.asset != nullptr) {
+                    draw_model_pass(*g.asset, g.base_instance, g.instance_count, false, false, view.time_sec, stats_.unit_draw_calls);
+                }
             }
         }
     }
@@ -1571,10 +1586,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::depth_func(gl::kLess);
             setup_pbr_program();
 
-            for (const auto& g : units_.draw_groups()) {
-                if (g.asset != nullptr && g.asset->has_blend()) {
-                    draw_model_pass(*g.asset, g.base_instance, g.instance_count, true, false, view.time_sec, stats_.unit_draw_calls);
+            if (!units_.draw_groups().empty()) {
+                pbr_prog_.set_vec4("u_snowParams", 0.0f, preset.terrain.snow_params[1],
+                                   preset.terrain.snow_params[2], preset.terrain.snow_params[3]);
+                for (const auto& g : units_.draw_groups()) {
+                    if (g.asset != nullptr && g.asset->has_blend()) {
+                        draw_model_pass(*g.asset, g.base_instance, g.instance_count, true, false, view.time_sec, stats_.unit_draw_calls);
+                    }
                 }
+                pbr_prog_.set_vec4("u_snowParams", preset.terrain.snow_params);
             }
             for (const auto& g : items_.draw_groups()) {
                 if (g.asset != nullptr && g.asset->has_blend()) {

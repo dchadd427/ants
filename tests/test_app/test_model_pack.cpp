@@ -13,6 +13,7 @@
 #include "ants_app/render3d/model_pack.hpp"
 #include "test_assert.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -374,6 +375,123 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(r2_keep[3], -2.5f, 1e-3f);
     } TEST_END();
 
+    TEST_CASE("bake_glb_cpu tags weather_winter/weather_rain flags, excludes them from bbox, and classifies weather materials") {
+        // Synthetic GLB with base "thorax" in [0..1, 0..1, 0..0], oversized "weather_winter_body" (+child "cuff_sub")
+        // spanning [-4..+5], and oversized "weather_rain_body" spanning [-6..+7].
+        const float pos_base[9] = {0.0f, 0.0f, 0.0f,  1.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f};
+        const float pos_wint[9] = {-4.0f, -2.0f, -3.0f,  5.0f, 4.0f, 3.0f,  0.0f, 5.0f, 0.0f};
+        const float pos_rain[9] = {-6.0f, -3.0f, -5.0f,  7.0f, 6.0f, 5.0f,  0.0f, 7.0f, 0.0f};
+        const float nrm[9]      = {0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f};
+        const uint16_t idx[3]   = {0u, 1u, 2u};
+
+        std::vector<uint8_t> bin;
+        const size_t off_pb = bin.size(); push_bytes(bin, pos_base, sizeof(pos_base));
+        const size_t off_pw = bin.size(); push_bytes(bin, pos_wint, sizeof(pos_wint));
+        const size_t off_pr = bin.size(); push_bytes(bin, pos_rain, sizeof(pos_rain));
+        const size_t off_nm = bin.size(); push_bytes(bin, nrm, sizeof(nrm));
+        const size_t off_ix = bin.size(); push_bytes(bin, idx, sizeof(idx));
+        while (bin.size() % 4u != 0u) bin.push_back(0u);
+
+        std::string json = "{";
+        json += "\"asset\":{\"version\":\"2.0\",\"generator\":\"ants_weather_test\"},";
+        json += "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],";
+        json += "\"nodes\":[";
+        json += "{\"name\":\"body\",\"mesh\":0,\"children\":[1,3]},";
+        json += "{\"name\":\"weather_winter_body\",\"mesh\":1,\"children\":[2]},";
+        json += "{\"name\":\"cuff_sub\",\"mesh\":2},";
+        json += "{\"name\":\"weather_rain_body\",\"mesh\":3}";
+        json += "],";
+        json += "\"materials\":[";
+        json += "{\"name\":\"chitin_team\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.2,0.7,0.2,1.0]}},";
+        json += "{\"name\":\"winter_jacket_team\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,0.6,0.4,1.0],\"roughnessFactor\":0.68}},";
+        json += "{\"name\":\"winter_jacket_accent\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.14,0.3,0.2,1.0],\"roughnessFactor\":0.72}},";
+        json += "{\"name\":\"winter_jacket_fur\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.95,0.94,0.90,1.0],\"roughnessFactor\":0.92}},";
+        json += "{\"name\":\"rain_poncho_team\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.3,0.6,0.4,1.0],\"roughnessFactor\":0.18}},";
+        json += "{\"name\":\"rain_poncho_trim\",\"doubleSided\":true,\"pbrMetallicRoughness\":{\"baseColorFactor\":[0.96,0.80,0.16,1.0],\"roughnessFactor\":0.22}}";
+        json += "],";
+        json += "\"meshes\":[";
+        json += "{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":3},\"indices\":4,\"material\":0}]},";
+        json += "{\"primitives\":[{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":1},"
+                "{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":2}]},";
+        json += "{\"primitives\":[{\"attributes\":{\"POSITION\":1,\"NORMAL\":3},\"indices\":4,\"material\":3}]},";
+        json += "{\"primitives\":[{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":4},"
+                "{\"attributes\":{\"POSITION\":2,\"NORMAL\":3},\"indices\":4,\"material\":5}]}";
+        json += "],";
+        json += "\"buffers\":[{\"byteLength\":" + std::to_string(bin.size()) + "}],";
+        json += "\"bufferViews\":[";
+        json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_pb) + ",\"byteLength\":36},";
+        json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_pw) + ",\"byteLength\":36},";
+        json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_pr) + ",\"byteLength\":36},";
+        json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_nm) + ",\"byteLength\":36},";
+        json += "{\"buffer\":0,\"byteOffset\":" + std::to_string(off_ix) + ",\"byteLength\":6}";
+        json += "],";
+        json += "\"accessors\":[";
+        json += "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
+        json += "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
+        json += "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
+        json += "{\"bufferView\":3,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},";
+        json += "{\"bufferView\":4,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}";
+        json += "]}";
+        while (json.size() % 4u != 0u) json.push_back(' ');
+
+        const uint32_t total_len = static_cast<uint32_t>(12u + 8u + json.size() + 8u + bin.size());
+        std::vector<uint8_t> glb;
+        glb.reserve(total_len);
+        push_u32_le(glb, 0x46546C67u);
+        push_u32_le(glb, 2u);
+        push_u32_le(glb, total_len);
+        push_u32_le(glb, static_cast<uint32_t>(json.size()));
+        push_u32_le(glb, 0x4E4F534Au);
+        push_bytes(glb, json.data(), json.size());
+        push_u32_le(glb, static_cast<uint32_t>(bin.size()));
+        push_u32_le(glb, 0x004E4942u);
+        push_bytes(glb, bin.data(), bin.size());
+
+        BakedGltfCpu baked{};
+        std::string err;
+        ASSERT_TRUE(bake_glb_cpu(glb.data(), glb.size(), true, baked, &err));
+        ASSERT_EQ(baked.material_count, 6u);
+
+        // Clean base bbox MUST exclude both oversized weather_winter_* and weather_rain_* meshes
+        ASSERT_NEAR(baked.bbox_min[0], 0.0f, 1e-4f);
+        ASSERT_NEAR(baked.bbox_min[1], 0.0f, 1e-4f);
+        ASSERT_NEAR(baked.bbox_max[0], 1.0f, 1e-4f);
+        ASSERT_NEAR(baked.bbox_max[1], 1.0f, 1e-4f);
+
+        // Verify matKind classification: cloth/fur (4.0) for winter_jacket_*, glossy waterproof (1.0) for rain_poncho_*
+        ASSERT_NEAR(baked.material_ubo.pbr[1][3], 4.0f, 1e-4f);
+        ASSERT_NEAR(baked.material_ubo.pbr[2][3], 4.0f, 1e-4f);
+        ASSERT_NEAR(baked.material_ubo.pbr[3][3], 4.0f, 1e-4f);
+        ASSERT_NEAR(baked.material_ubo.pbr[4][3], 1.0f, 1e-4f);
+        ASSERT_NEAR(baked.material_ubo.pbr[5][3], 1.0f, 1e-4f);
+
+        size_t base_v = 0u, winter_v = 0u, rain_v = 0u;
+        bool winter_slot1 = false, winter_slot2 = false, winter_slot0 = false;
+        bool rain_slot1 = false, rain_slot0 = false;
+        for (const RigidVertex& rv : baked.vertices) {
+            const bool is_w = (rv.flags & kRigidFlagWeatherWinter) != 0u;
+            const bool is_r = (rv.flags & kRigidFlagWeatherRain) != 0u;
+            ASSERT_FALSE(is_w && is_r);
+            if (is_w) {
+                ++winter_v;
+                if (rv.team_slot == 1u) winter_slot1 = true;
+                if (rv.team_slot == 2u) winter_slot2 = true;
+                if (rv.team_slot == 0u) winter_slot0 = true;
+            } else if (is_r) {
+                ++rain_v;
+                if (rv.team_slot == 1u) rain_slot1 = true;
+                if (rv.team_slot == 0u) rain_slot0 = true;
+            } else {
+                ++base_v;
+            }
+        }
+        ASSERT_EQ(base_v, 3u);
+        ASSERT_EQ(winter_v, 9u);  // includes child "cuff_sub" inheriting weather_winter_* from parent
+        ASSERT_EQ(rain_v, 6u);
+        ASSERT_TRUE(winter_slot1 && winter_slot2 && winter_slot0);
+        ASSERT_TRUE(rain_slot1 && rain_slot0);
+    } TEST_END();
+
     const std::string local_dir = discover_models_3d_dir({}, {});
     if (!local_dir.empty()) {
         TEST_CASE("Local assets/models_3d packs pass full SHA-256 verification and CPU pose bake") {
@@ -386,46 +504,117 @@ int main(int argc, char* argv[]) {
             ASSERT_TRUE(bundle.terrain_pack().find("ground.png") != nullptr);
             ASSERT_TRUE(bundle.terrain_pack().find("ground_masks.png") != nullptr);
 
-            // Verify all 6 ant classes LOD0 bake cleanly and carry expected animation clips
-            static constexpr const char* kAntLod0[6] = {
-                "ant_worker_lod0.glb", "ant_bomber_lod0.glb", "ant_fire_lod0.glb",
-                "ant_thief_lod0.glb", "ant_combat_lod0.glb", "ant_swimmer_lod0.glb"
+            // Verify all 6 ant classes (BOTH LOD0 and LOD1) bake cleanly with 127 clips,
+            // nonzero winter jacket (flags & 4u) & rain poncho (flags & 8u) geometry,
+            // valid team_slot & matKind assignments, <= 32 materials, and clean base bbox_min/bbox_max.
+            static constexpr const char* kAntClasses[6] = {
+                "worker", "bomber", "fire", "thief", "combat", "swimmer"
             };
+            static constexpr const char* kLods[2] = {"lod0", "lod1"};
             size_t total_clips = 0u;
-            for (const char* name : kAntLod0) {
-                const uint8_t* ptr = nullptr;
-                size_t sz = 0u;
-                ASSERT_TRUE(bundle.ants_pack().read_entry(name, ptr, sz));
-                BakedGltfCpu cpu{};
-                ASSERT_TRUE(bake_glb_cpu(ptr, sz, true, cpu, &err));
-                ASSERT_GT(cpu.vertices.size(), 0u);
-                ASSERT_GT(cpu.pose_rows, 1u);
-                ASSERT_TRUE(cpu.find_clip("walk") != nullptr);
-                ASSERT_TRUE(cpu.find_clip("carrywalk") != nullptr);
-                ASSERT_TRUE(cpu.find_clip("carryidle") != nullptr);
-                ASSERT_TRUE(cpu.find_clip("death1") != nullptr);
-                ASSERT_LE(cpu.material_count, kMaxMaterialsPerAsset);
-                if (std::string(name) == "ant_fire_lod0.glb" || std::string(name) == "ant_bomber_lod0.glb") {
-                    // Showcase Fire (18 mats) and Bomber (17 mats) must never silently truncate bomb_charge (>= 16) to team_slot 1.
-                    ASSERT_GT(cpu.material_count, 16u);
-                    bool saw_magenta_fixed = false;
-                    for (uint32_t mi = 16u; mi < cpu.material_count; ++mi) {
-                        const float r = cpu.material_ubo.base_color[mi][0];
-                        const float g = cpu.material_ubo.base_color[mi][1];
-                        const float b = cpu.material_ubo.base_color[mi][2];
-                        if (r > 0.55f && g < 0.05f && b > 0.20f) {
-                            for (const RigidVertex& rv : cpu.vertices) {
-                                if (rv.mat_idx == mi) {
-                                    ASSERT_EQ(rv.team_slot, 0u);
-                                    saw_magenta_fixed = true;
-                                    break;
-                                }
+            for (const char* cls : kAntClasses) {
+                float lod0_min_y = 0.0f;
+                float lod0_max_y = 0.0f;
+                for (int li = 0; li < 2; ++li) {
+                    const std::string name = std::string("ant_") + cls + "_" + kLods[li] + ".glb";
+                    const uint8_t* ptr = nullptr;
+                    size_t sz = 0u;
+                    ASSERT_TRUE(bundle.ants_pack().read_entry(name, ptr, sz));
+                    BakedGltfCpu cpu{};
+                    ASSERT_TRUE(bake_glb_cpu(ptr, sz, true, cpu, &err));
+                    ASSERT_GT(cpu.vertices.size(), 0u);
+                    ASSERT_GT(cpu.pose_rows, 1u);
+                    ASSERT_TRUE(cpu.find_clip("walk") != nullptr);
+                    ASSERT_TRUE(cpu.find_clip("carrywalk") != nullptr);
+                    ASSERT_TRUE(cpu.find_clip("carryidle") != nullptr);
+                    ASSERT_TRUE(cpu.find_clip("death1") != nullptr);
+                    ASSERT_LE(cpu.material_count, kMaxMaterialsPerAsset);
+
+                    size_t winter_verts = 0u;
+                    size_t rain_verts = 0u;
+                    bool winter_slot0 = false, winter_slot1 = false, winter_slot2 = false;
+                    bool rain_slot0 = false, rain_slot1 = false;
+                    float base_min[3] = {1e9f, 1e9f, 1e9f};
+                    float base_max[3] = {-1e9f, -1e9f, -1e9f};
+                    bool saw_base_bound = false;
+                    for (const RigidVertex& rv : cpu.vertices) {
+                        ASSERT_LE(rv.team_slot, 2u);
+                        ASSERT_LT(rv.mat_idx, cpu.material_count);
+                        const bool is_w = (rv.flags & kRigidFlagWeatherWinter) != 0u;
+                        const bool is_r = (rv.flags & kRigidFlagWeatherRain) != 0u;
+                        ASSERT_FALSE(is_w && is_r);
+                        if (is_w) {
+                            ++winter_verts;
+                            if (rv.team_slot == 0u) winter_slot0 = true;
+                            else if (rv.team_slot == 1u) winter_slot1 = true;
+                            else if (rv.team_slot == 2u) winter_slot2 = true;
+                        } else if (is_r) {
+                            ++rain_verts;
+                            if (rv.team_slot == 0u) rain_slot0 = true;
+                            else if (rv.team_slot == 1u) rain_slot1 = true;
+                        } else {
+                            // Recompute clean rest-pose base bounds from row 0 of pose_rgba32f
+                            const float* np = cpu.pose_rgba32f.data() + static_cast<size_t>(rv.node_idx) * 12u;
+                            const float sx_len = std::sqrt(np[0] * np[0] + np[4] * np[4] + np[8] * np[8]);
+                            if (sx_len > 0.01f) {
+                                const float wx = np[0] * rv.px + np[1] * rv.py + np[2] * rv.pz + np[3];
+                                const float wy = np[4] * rv.px + np[5] * rv.py + np[6] * rv.pz + np[7];
+                                const float wz = np[8] * rv.px + np[9] * rv.py + np[10] * rv.pz + np[11];
+                                base_min[0] = std::min(base_min[0], wx); base_max[0] = std::max(base_max[0], wx);
+                                base_min[1] = std::min(base_min[1], wy); base_max[1] = std::max(base_max[1], wy);
+                                base_min[2] = std::min(base_min[2], wz); base_max[2] = std::max(base_max[2], wz);
+                                saw_base_bound = true;
                             }
                         }
                     }
-                    ASSERT_TRUE(saw_magenta_fixed);
+                    ASSERT_GT(winter_verts, 100u);
+                    ASSERT_GT(rain_verts, 100u);
+                    ASSERT_TRUE(winter_slot0);
+                    ASSERT_TRUE(winter_slot1);
+                    ASSERT_TRUE(winter_slot2);
+                    ASSERT_TRUE(rain_slot0);
+                    ASSERT_TRUE(rain_slot1);
+                    ASSERT_TRUE(saw_base_bound);
+
+                    // Clean base bbox_min/bbox_max must match base-only geometry identically (weather excluded!)
+                    for (int k = 0; k < 3; ++k) {
+                        ASSERT_NEAR(cpu.bbox_min[static_cast<size_t>(k)], base_min[k], 1e-4f);
+                        ASSERT_NEAR(cpu.bbox_max[static_cast<size_t>(k)], base_max[k], 1e-4f);
+                    }
+                    // Grounded at y ~= 0 with clean upright ant height
+                    ASSERT_NEAR(cpu.bbox_min[1], 0.0f, 0.02f);
+                    ASSERT_GT(cpu.bbox_max[1], 0.70f);
+                    ASSERT_LT(cpu.bbox_max[1], 1.40f);
+                    if (li == 0) {
+                        lod0_min_y = cpu.bbox_min[1];
+                        lod0_max_y = cpu.bbox_max[1];
+                        total_clips += cpu.clips.size();
+                    } else {
+                        ASSERT_NEAR(cpu.bbox_min[1], lod0_min_y, 0.03f);
+                        ASSERT_NEAR(cpu.bbox_max[1], lod0_max_y, 0.08f);
+                    }
+
+                    if (name == "ant_fire_lod0.glb" || name == "ant_bomber_lod0.glb") {
+                        // Showcase Fire and Bomber (> 16 mats) must never silently truncate bomb_charge (>= 16) to team_slot 1.
+                        ASSERT_GT(cpu.material_count, 16u);
+                        bool saw_magenta_fixed = false;
+                        for (uint32_t mi = 16u; mi < cpu.material_count; ++mi) {
+                            const float r = cpu.material_ubo.base_color[mi][0];
+                            const float g = cpu.material_ubo.base_color[mi][1];
+                            const float b = cpu.material_ubo.base_color[mi][2];
+                            if (r > 0.55f && g < 0.05f && b > 0.20f) {
+                                for (const RigidVertex& rv : cpu.vertices) {
+                                    if (rv.mat_idx == mi) {
+                                        ASSERT_EQ(rv.team_slot, 0u);
+                                        saw_magenta_fixed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        ASSERT_TRUE(saw_magenta_fixed);
+                    }
                 }
-                total_clips += cpu.clips.size();
             }
             ASSERT_EQ(total_clips, 127u);
 

@@ -628,6 +628,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
 
         shadow_prog_.use();
         shadow_prog_.set_mat4("u_lightViewProj", light_vp);
+        shadow_prog_.set_int("u_weatherGear", 0);
         for (const ShowcaseBatch& sb : batches) {
             if (sb.skip_shadow || sb.asset == nullptr) continue;
             const uint32_t pose_rows = sb.asset->pose_rows();
@@ -827,6 +828,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
             pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
             pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
             pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
+            pbr_prog_.set_int("u_weatherGear", 0);
 
             units_.team_ubo().bind_base(kTeamUboBinding);
             gl::active_texture(gl::kTexture0);
@@ -1009,6 +1011,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
     pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
     pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
+    pbr_prog_.set_int("u_weatherGear", 0);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);
@@ -1200,6 +1203,7 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     pbr_prog_.set_vec3("u_flyoverFogDist", no_dist);
     pbr_prog_.set_vec4("u_stormParams", 0.0f, 0.0f, 0.0f, 0.0f);
     pbr_prog_.set_vec4("u_snowParams", 0.0f, 0.0f, 0.0f, 0.0f);
+    pbr_prog_.set_int("u_weatherGear", 0);
 
     units_.team_ubo().bind_base(kTeamUboBinding);
     gl::active_texture(gl::kTexture0);
