@@ -1,12 +1,14 @@
 // Live 3D showcase rendering companion for Renderer3D (keeps renderer_3d.cpp <= 900 lines):
-//   - render_podium_stage(): real-time perspective victory/defeat diorama with physical Rayleigh/Mie sky,
-//     drifting clouds, sunlit/dusk meadow stage, real .glb anthill(s) (both allied hills on team victory),
-//     backyard flora props, real-time directional shadow pass, soft contact shadows, and live animated
-//     celebrating squads of real .glb ants.
+//   - render_podium_stage(): real-time low-angle perspective victory/defeat diorama with procedural
+//     golden-hour/twilight cityscape skyline (start_sky_prog_), drifting clouds, sunlit/dusk meadow stage,
+//     real .glb anthill(s) (both allied hills on team victory), curated depth-layered real .glb park &
+//     backyard flora/rock/spoils props, real-time directional shadow pass, soft contact shadows, and live
+//     animated celebrating squads of real .glb ants.
 //   - render_ant_portraits(): live animated real .glb ant portraits composited directly inside frosted-glass
 //     scorecard medallions via scoped glViewport + glScissor + depth-only clear.
 
 #include "ants_app/render3d/renderer_3d.hpp"
+#include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
 
 #include <algorithm>
@@ -21,6 +23,7 @@ namespace {
 
 constexpr uint32_t kTeamUboBinding = 1u;
 constexpr float kPi = 3.14159265358979323846f;
+constexpr float kTau = 2.0f * kPi;
 constexpr float kDegToRad = kPi / 180.0f;
 
 struct ShowcaseLighting {
@@ -61,6 +64,22 @@ float dot3(const float a[3], const float b[3]) noexcept {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
 
+void rotate_xz(const float in[3], float ca, float sa, float out[3]) noexcept {
+    out[0] = in[0] * ca - in[2] * sa;
+    out[1] = in[1];
+    out[2] = in[0] * sa + in[2] * ca;
+}
+
+void dir_from_az_deg_and_elev(float az_deg, float sky_elev, float out[3]) noexcept {
+    const float az = az_deg * kDegToRad;
+    const float y = std::clamp(sky_elev, -0.5f, 0.95f);
+    const float hz = std::sqrt(std::max(1.0f - y * y, 1e-5f));
+    out[0] = std::cos(az) * hz;
+    out[1] = y;
+    out[2] = std::sin(az) * hz;
+    normalize3(out);
+}
+
 void build_showcase_light_vp(const float key_dir[3],
                              float cx, float cz,
                              float shadow_half,
@@ -88,38 +107,92 @@ void build_showcase_light_vp(const float key_dir[3],
     out_m[12] = -tx / sh;      out_m[13] = -ty / sh;   out_m[14] = -tz / depth_half;    out_m[15] = 1.0f;
 }
 
+StartBackdropMood make_podium_sky_mood(bool victory) noexcept {
+    StartBackdropMood M{};
+    if (victory) {
+        // Radiant golden-hour park-overlooking-the-city vista:
+        // vivid cerulean zenith, warm honey-gold horizon glow, crisp high-contrast architectural skyscrapers,
+        // and sunlit park treeline. Sun sits at uAngle=0.566 (-156.2 deg, elev=0.242) cleanly in the open
+        // sky gap above the anthill & between the left and right tower clusters (never bleaching the spires).
+        dir_from_az_deg_and_elev(-156.2f, 0.242f, M.sun_dir);
+        M.fog_color_srgb[0] = 0.73f; M.fog_color_srgb[1] = 0.75f; M.fog_color_srgb[2] = 0.66f;
+        M.sky_zenith[0] = 0.032f;    M.sky_zenith[1] = 0.155f;    M.sky_zenith[2] = 0.520f;
+        M.sky_mid[0] = 0.140f;       M.sky_mid[1] = 0.355f;       M.sky_mid[2] = 0.720f;
+        M.horizon_cool[0] = 0.460f;  M.horizon_cool[1] = 0.560f;  M.horizon_cool[2] = 0.640f;
+        M.horizon_warm[0] = 0.880f;  M.horizon_warm[1] = 0.590f;  M.horizon_warm[2] = 0.300f;
+        M.sun_color[0] = 1.38f;      M.sun_color[1] = 1.02f;      M.sun_color[2] = 0.54f;
+        M.cloud_lit[0] = 1.16f;      M.cloud_lit[1] = 0.98f;      M.cloud_lit[2] = 0.76f;
+        M.cloud_shadow[0] = 0.19f;   M.cloud_shadow[1] = 0.27f;   M.cloud_shadow[2] = 0.48f;
+        M.cloud_rim[0] = 1.44f;      M.cloud_rim[1] = 1.08f;      M.cloud_rim[2] = 0.56f;
+        M.city_far_color[0] = 0.20f; M.city_far_color[1] = 0.23f; M.city_far_color[2] = 0.33f;
+        M.city_near_color[0] = 0.12f; M.city_near_color[1] = 0.14f; M.city_near_color[2] = 0.22f;
+        M.hill_color[0] = 0.12f;     M.hill_color[1] = 0.24f;     M.hill_color[2] = 0.12f;
+        // Crisp limb-darkened golden sun, warm early-evening office glints, zero stars, controlled crisp haze
+        M.atmosphere_params[0] = 0.92f;
+        M.atmosphere_params[1] = 0.18f;
+        M.atmosphere_params[2] = 0.00f;
+        M.atmosphere_params[3] = 0.48f;
+    } else {
+        // Atmospheric twilight/dusk cityscape for Defeat:
+        // deep twilight indigo zenith, moody amber-rose horizon glow, warmly lit twinkling skyline windows & stars.
+        dir_from_az_deg_and_elev(-159.1f, 0.055f, M.sun_dir);
+        M.fog_color_srgb[0] = 0.54f; M.fog_color_srgb[1] = 0.40f; M.fog_color_srgb[2] = 0.46f;
+        M.sky_zenith[0] = 0.022f;    M.sky_zenith[1] = 0.024f;    M.sky_zenith[2] = 0.105f;
+        M.sky_mid[0] = 0.118f;       M.sky_mid[1] = 0.068f;       M.sky_mid[2] = 0.195f;
+        M.horizon_cool[0] = 0.195f;  M.horizon_cool[1] = 0.105f;  M.horizon_cool[2] = 0.210f;
+        M.horizon_warm[0] = 0.760f;  M.horizon_warm[1] = 0.265f;  M.horizon_warm[2] = 0.215f;
+        M.sun_color[0] = 1.08f;      M.sun_color[1] = 0.44f;      M.sun_color[2] = 0.29f;
+        M.cloud_lit[0] = 0.78f;      M.cloud_lit[1] = 0.34f;      M.cloud_lit[2] = 0.33f;
+        M.cloud_shadow[0] = 0.045f;  M.cloud_shadow[1] = 0.032f;  M.cloud_shadow[2] = 0.105f;
+        M.cloud_rim[0] = 1.12f;      M.cloud_rim[1] = 0.49f;      M.cloud_rim[2] = 0.37f;
+        M.city_far_color[0] = 0.082f; M.city_far_color[1] = 0.054f; M.city_far_color[2] = 0.120f;
+        M.city_near_color[0] = 0.044f; M.city_near_color[1] = 0.034f; M.city_near_color[2] = 0.074f;
+        M.hill_color[0] = 0.052f;    M.hill_color[1] = 0.054f;    M.hill_color[2] = 0.080f;
+        // Sun below horizon, full warm twinkling office windows + crowns + beacons, upper-sky twilight stars
+        M.atmosphere_params[0] = 0.00f;
+        M.atmosphere_params[1] = 1.00f;
+        M.atmosphere_params[2] = 0.95f;
+        M.atmosphere_params[3] = 0.64f;
+    }
+    return M;
+}
+
 ShowcaseLighting make_podium_lighting(bool victory) noexcept {
     ShowcaseLighting L{};
     if (victory) {
-        L.key_dir[0] = -0.52f; L.key_dir[1] = 0.68f; L.key_dir[2] = 0.52f;
-        L.fill_dir[0] = 0.72f; L.fill_dir[1] = 0.40f; L.fill_dir[2] = 0.57f;
-        L.rim_dir[0] = 0.25f;  L.rim_dir[1] = 0.56f; L.rim_dir[2] = -0.79f;
-        L.key_color[0] = 3.05f; L.key_color[1] = 2.58f; L.key_color[2] = 1.92f;
-        L.fill_color[0] = 0.56f; L.fill_color[1] = 0.74f; L.fill_color[2] = 0.98f;
-        L.rim_color[0] = 1.15f; L.rim_color[1] = 0.94f; L.rim_color[2] = 0.58f;
-        L.sky_color[0] = 0.58f; L.sky_color[1] = 0.76f; L.sky_color[2] = 1.02f;
-        L.ground_color[0] = 0.28f; L.ground_color[1] = 0.32f; L.ground_color[2] = 0.20f;
-        L.sky_top[0] = 0.26f; L.sky_top[1] = 0.56f; L.sky_top[2] = 0.94f;
-        L.fog_color[0] = 0.92f; L.fog_color[1] = 0.82f; L.fog_color[2] = 0.66f;
+        // Golden-hour sunlight with crisp warm rim matching the sunlit cityscape behind the celebrating ants
+        L.key_dir[0] = -0.52f; L.key_dir[1] = 0.62f; L.key_dir[2] = 0.58f;
+        L.fill_dir[0] = 0.72f; L.fill_dir[1] = 0.44f; L.fill_dir[2] = 0.54f;
+        L.rim_dir[0] = 0.34f;  L.rim_dir[1] = 0.50f; L.rim_dir[2] = -0.80f;
+        L.key_color[0] = 3.20f; L.key_color[1] = 2.60f; L.key_color[2] = 1.84f;
+        L.fill_color[0] = 0.54f; L.fill_color[1] = 0.72f; L.fill_color[2] = 0.98f;
+        L.rim_color[0] = 1.45f; L.rim_color[1] = 1.08f; L.rim_color[2] = 0.56f;
+        L.sky_color[0] = 0.58f; L.sky_color[1] = 0.74f; L.sky_color[2] = 1.00f;
+        L.ground_color[0] = 0.28f; L.ground_color[1] = 0.31f; L.ground_color[2] = 0.19f;
+        L.env_key_tint[0] = 1.32f; L.env_key_tint[1] = 1.06f; L.env_key_tint[2] = 0.76f;
+        L.env_fill_tint[0] = 0.48f; L.env_fill_tint[1] = 0.68f; L.env_fill_tint[2] = 1.00f;
+        L.env_rim_tint[0] = 1.18f; L.env_rim_tint[1] = 0.92f; L.env_rim_tint[2] = 0.56f;
+        L.sky_top[0] = 0.24f; L.sky_top[1] = 0.52f; L.sky_top[2] = 0.90f;
+        L.fog_color[0] = 0.73f; L.fog_color[1] = 0.75f; L.fog_color[2] = 0.66f;
         L.light_mix[0] = 0.94f; L.light_mix[1] = 0.96f; L.light_mix[2] = 1.08f; L.light_mix[3] = 0.0f;
-        L.rim_boost = 1.08f;
+        L.rim_boost = 1.24f;
     } else {
-        // Dramatic twilight-amber dusk lighting for Defeat: moody cool sky bounce + warm sunset key & rim
-        L.key_dir[0] = -0.74f; L.key_dir[1] = 0.42f; L.key_dir[2] = 0.52f;
+        // Dramatic twilight-amber dusk lighting for Defeat: moody indigo sky bounce + warm dusk key & sunset rim
+        L.key_dir[0] = -0.68f; L.key_dir[1] = 0.44f; L.key_dir[2] = 0.58f;
         L.fill_dir[0] = 0.66f; L.fill_dir[1] = 0.54f; L.fill_dir[2] = 0.52f;
-        L.rim_dir[0] = 0.40f;  L.rim_dir[1] = 0.48f; L.rim_dir[2] = -0.78f;
-        L.key_color[0] = 2.25f; L.key_color[1] = 1.24f; L.key_color[2] = 0.78f;
-        L.fill_color[0] = 0.42f; L.fill_color[1] = 0.56f; L.fill_color[2] = 0.94f;
-        L.rim_color[0] = 1.05f; L.rim_color[1] = 0.56f; L.rim_color[2] = 0.42f;
-        L.sky_color[0] = 0.28f; L.sky_color[1] = 0.36f; L.sky_color[2] = 0.62f;
-        L.ground_color[0] = 0.14f; L.ground_color[1] = 0.14f; L.ground_color[2] = 0.18f;
-        L.env_key_tint[0] = 1.18f; L.env_key_tint[1] = 0.72f; L.env_key_tint[2] = 0.52f;
-        L.env_fill_tint[0] = 0.36f; L.env_fill_tint[1] = 0.50f; L.env_fill_tint[2] = 0.92f;
-        L.env_rim_tint[0] = 0.96f; L.env_rim_tint[1] = 0.52f; L.env_rim_tint[2] = 0.42f;
-        L.sky_top[0] = 0.08f; L.sky_top[1] = 0.12f; L.sky_top[2] = 0.28f;
-        L.fog_color[0] = 0.48f; L.fog_color[1] = 0.30f; L.fog_color[2] = 0.28f;
-        L.light_mix[0] = 0.80f; L.light_mix[1] = 0.88f; L.light_mix[2] = 0.92f; L.light_mix[3] = 0.0f;
-        L.rim_boost = 1.18f;
+        L.rim_dir[0] = 0.28f;  L.rim_dir[1] = 0.46f; L.rim_dir[2] = -0.84f;
+        L.key_color[0] = 2.35f; L.key_color[1] = 1.38f; L.key_color[2] = 0.92f;
+        L.fill_color[0] = 0.44f; L.fill_color[1] = 0.58f; L.fill_color[2] = 1.04f;
+        L.rim_color[0] = 1.22f; L.rim_color[1] = 0.66f; L.rim_color[2] = 0.48f;
+        L.sky_color[0] = 0.30f; L.sky_color[1] = 0.38f; L.sky_color[2] = 0.70f;
+        L.ground_color[0] = 0.14f; L.ground_color[1] = 0.14f; L.ground_color[2] = 0.20f;
+        L.env_key_tint[0] = 1.22f; L.env_key_tint[1] = 0.76f; L.env_key_tint[2] = 0.56f;
+        L.env_fill_tint[0] = 0.38f; L.env_fill_tint[1] = 0.52f; L.env_fill_tint[2] = 0.98f;
+        L.env_rim_tint[0] = 1.08f; L.env_rim_tint[1] = 0.58f; L.env_rim_tint[2] = 0.44f;
+        L.sky_top[0] = 0.08f; L.sky_top[1] = 0.11f; L.sky_top[2] = 0.28f;
+        L.fog_color[0] = 0.54f; L.fog_color[1] = 0.40f; L.fog_color[2] = 0.46f;
+        L.light_mix[0] = 0.82f; L.light_mix[1] = 0.90f; L.light_mix[2] = 0.94f; L.light_mix[3] = 0.0f;
+        L.rim_boost = 1.26f;
     }
     normalize3(L.key_dir);
     normalize3(L.fill_dir);
@@ -264,40 +337,42 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     const bool allied = (params.winner_team_b < 4u) && (params.winner_team_b != params.winner_team_a);
     const float t = params.time_sec;
 
-    // 1. Perspective podium camera framing the FULL anthill(s) + all 6 celebrating ants cleanly in the showcase window
+    // 1. Heroic low-angle perspective podium camera framing the celebrating ants, anthill(s),
+    //    flanking park/backyard props, and the towering procedural cityscape skyline rising behind them.
     FlyoverCamera3D cam{};
     cam.active = true;
-    cam.fov_y_deg = allied ? 35.0f : 33.5f;
+    cam.fov_y_deg = allied ? 39.0f : 37.5f;
     cam.near_plane = 0.25f;
     cam.far_plane = 120.0f;
 
-    const float cam_dist = allied ? 12.6f : 10.6f;
+    const float cam_dist = allied ? 13.3f : 11.5f;
     const float tan_half = std::tan(cam.fov_y_deg * 0.5f * kDegToRad);
     const float half_h = cam_dist * tan_half;
     const float half_w = half_h * aspect;
-    const float shift_x = -params.stage_focus_x * half_w * 0.90f;
-    const float sway_x = std::sin(t * 0.34f) * (params.stats_page ? 0.14f : 0.24f);
-    const float sway_y = std::cos(t * 0.25f) * 0.05f;
+    const float shift_x = -params.stage_focus_x * half_w * 0.96f;
+    const float sway_x = std::sin(t * 0.34f) * (params.stats_page ? 0.14f : 0.22f);
+    const float sway_y = std::cos(t * 0.25f) * 0.04f;
 
     cam.eye[0] = shift_x + sway_x;
-    cam.eye[1] = (allied ? 3.55f : 3.15f) + sway_y;
+    cam.eye[1] = (allied ? 1.70f : 1.50f) + sway_y;
     cam.eye[2] = cam_dist;
-    cam.target[0] = shift_x * 0.96f;
-    cam.target[1] = std::clamp(0.70f - params.stage_focus_y * half_h * 0.96f, -0.50f, 1.35f);
+    cam.target[0] = shift_x * 0.98f;
+    cam.target[1] = std::clamp(0.84f - params.stage_focus_y * half_h * 0.98f, -0.55f, 1.85f);
     cam.target[2] = 0.05f;
 
     const ShowcaseLighting lit = make_podium_lighting(params.victory);
+    const StartBackdropMood sky_mood = make_podium_sky_mood(params.victory);
     for (int i = 0; i < 3; ++i) {
         cam.sky_top[i] = lit.sky_top[i];
-        cam.fog_color[i] = lit.fog_color[i];
+        cam.fog_color[i] = sky_mood.fog_color_srgb[i];
     }
     const FlyoverFrame3D frame = build_flyover_frame(cam, aspect);
 
-    // 2. Gather REAL .glb podium instances: winner anthill(s), flora props, and celebrating animated ant squad(s)
+    // 2. Gather REAL .glb podium instances: celebrating ants, winner anthill(s), and curated park/backyard props
     std::vector<InstanceData3D> instances;
     std::vector<ShowcaseBatch> batches;
-    instances.reserve(24u);
-    batches.reserve(16u);
+    instances.reserve(48u);
+    batches.reserve(40u);
 
     auto push_single = [&](const GlModelAsset* asset, const InstanceData3D& inst, bool skip_shadow) {
         if (asset == nullptr || !asset->valid() || asset->batches().empty()) return;
@@ -306,7 +381,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         batches.push_back(ShowcaseBatch{asset, base, 1u, skip_shadow});
     };
 
-    // 2a. Celebrating real .glb ant squad(s) FIRST so contact_shadow_prog_ covers instances [0..ant_count)
+    // 2a. Celebrating real .glb ant squad(s) FIRST so contact_shadow_prog_ covers [0..grounded_shadow_count)
     struct AntPlacement {
         ants::sim::AntType type;
         uint8_t team;
@@ -315,50 +390,61 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         float yaw_deg;
         float scale_mul;
         float phase;
+        float hop_freq;
+        float anim_speed;
         const char* victory_clip;
+        const char* victory_fallback;
     };
 
     std::vector<AntPlacement> squad;
     if (!allied) {
         const uint8_t wt = params.winner_team_a & 3u;
         squad = {
-            {ants::sim::AntType::Combat,  wt, -0.44f, 1.48f,  10.0f, 1.00f, 0.15f, "attack"},
-            {ants::sim::AntType::Fire,    wt,  0.46f, 1.44f, -12.0f, 0.96f, 0.72f, "idle"},
-            {ants::sim::AntType::Worker,  wt, -1.24f, 1.14f,  20.0f, 0.94f, 1.35f, "harvest"},
-            {ants::sim::AntType::Thief,   wt,  1.24f, 1.14f, -20.0f, 0.94f, 2.05f, "idlelookout"},
-            {ants::sim::AntType::Bomber,  wt, -1.96f, 0.56f,  28.0f, 0.92f, 2.65f, "idle"},
-            {ants::sim::AntType::Swimmer, wt,  1.96f, 0.56f, -28.0f, 0.92f, 3.10f, "idle"},
+            {ants::sim::AntType::Combat,  wt, -0.44f, 1.48f,  10.0f, 1.00f, 0.15f, 3.25f, 0.80f, "attack",      "idle"},
+            {ants::sim::AntType::Fire,    wt,  0.46f, 1.44f, -12.0f, 0.96f, 0.72f, 2.95f, 0.95f, "startfire",   "attack"},
+            {ants::sim::AntType::Worker,  wt, -1.24f, 1.14f,  20.0f, 0.94f, 1.35f, 3.45f, 0.76f, "harvest",     "idle"},
+            {ants::sim::AntType::Thief,   wt,  1.24f, 1.14f, -20.0f, 0.94f, 2.05f, 2.75f, 1.00f, "idlelookout", "idle"},
+            {ants::sim::AntType::Bomber,  wt, -1.96f, 0.56f,  28.0f, 0.92f, 2.65f, 3.10f, 0.74f, "attack",      "idle"},
+            {ants::sim::AntType::Swimmer, wt,  1.96f, 0.56f, -28.0f, 0.92f, 3.10f, 2.85f, 0.76f, "harvest",     "idle"},
         };
     } else {
         const uint8_t ta = params.winner_team_a & 3u;
         const uint8_t tb = params.winner_team_b & 3u;
         squad = {
-            {ants::sim::AntType::Combat,  ta, -0.52f, 1.48f,  12.0f, 0.98f, 0.20f, "attack"},
-            {ants::sim::AntType::Combat,  tb,  0.52f, 1.48f, -12.0f, 0.98f, 0.90f, "attack"},
-            {ants::sim::AntType::Worker,  ta, -1.42f, 1.12f,  22.0f, 0.94f, 1.45f, "harvest"},
-            {ants::sim::AntType::Thief,   tb,  1.42f, 1.12f, -22.0f, 0.94f, 2.15f, "idlelookout"},
-            {ants::sim::AntType::Bomber,  ta, -2.22f, 0.58f,  30.0f, 0.92f, 2.75f, "idle"},
-            {ants::sim::AntType::Fire,    tb,  2.22f, 0.58f, -30.0f, 0.92f, 3.25f, "idle"},
+            {ants::sim::AntType::Combat,  ta, -0.52f, 1.48f,  12.0f, 0.98f, 0.20f, 3.30f, 0.80f, "attack",      "idle"},
+            {ants::sim::AntType::Combat,  tb,  0.52f, 1.48f, -12.0f, 0.98f, 0.90f, 3.05f, 0.80f, "attack",      "idle"},
+            {ants::sim::AntType::Worker,  ta, -1.42f, 1.12f,  22.0f, 0.94f, 1.45f, 3.45f, 0.76f, "harvest",     "idle"},
+            {ants::sim::AntType::Thief,   tb,  1.42f, 1.12f, -22.0f, 0.94f, 2.15f, 2.75f, 1.00f, "idlelookout", "idle"},
+            {ants::sim::AntType::Bomber,  ta, -2.22f, 0.58f,  30.0f, 0.92f, 2.75f, 3.15f, 0.74f, "attack",      "idle"},
+            {ants::sim::AntType::Fire,    tb,  2.22f, 0.58f, -30.0f, 0.92f, 3.25f, 2.90f, 0.95f, "startfire",   "attack"},
         };
     }
 
-    for (const AntPlacement& ap : squad) {
+    const bool celebrating = params.victory && !params.waiting;
+    for (size_t i = 0; i < squad.size(); ++i) {
+        const AntPlacement& ap = squad[i];
         const GlModelAsset* model = units_.model(ap.type, 0u);
         if (model == nullptr) continue;
         const float sc = UnitsRenderer3D::kAntScale * UnitsRenderer3D::class_scale_mul(ap.type) * ap.scale_mul * 0.80f;
         const float y_base = -model->bbox_min()[1] * sc;
-        const char* clip_name = (params.victory && !params.waiting) ? ap.victory_clip : "idle";
+        const char* clip_name = celebrating ? ap.victory_clip : "idle";
+        const char* fallback_clip = celebrating ? ap.victory_fallback : "idle";
+        const float clip_t = celebrating ? (t * ap.anim_speed) : (t * 0.82f);
         float pose_row = 0.0f;
         float clip_max = 0.0f;
-        sample_model_clip(*model, clip_name, "idle", t, ap.phase, pose_row, clip_max);
+        sample_model_clip(*model, clip_name, fallback_clip, clip_t, ap.phase, pose_row, clip_max);
         const float blink_w = (model->eyelid_closed_angle() > 0.01f)
-            ? eval_showcase_blink(t, ap.phase * 1.7f, 4.4f)
+            ? eval_showcase_blink(t, ap.phase * 1.7f, celebrating ? 4.1f : 4.8f)
             : 0.0f;
 
-        const float bob = (params.victory && !params.waiting)
-            ? std::max(0.0f, std::sin(t * 3.1f + ap.phase * 2.3f)) * 0.035f
-            : 0.0f;
-        const float sway_yaw = std::sin(t * 1.15f + ap.phase) * 0.10f;
+        float bob = 0.0f;
+        if (celebrating) {
+            const float hop_sin = std::max(0.0f, std::sin(t * ap.hop_freq + ap.phase * 2.15f));
+            bob = std::pow(hop_sin, 1.6f) * 0.052f;
+        }
+        const float sway_rate = celebrating ? (1.15f + 0.11f * static_cast<float>(i)) : 0.58f;
+        const float sway_amp = celebrating ? 0.13f : 0.045f;
+        const float sway_yaw = std::sin(t * sway_rate + ap.phase) * sway_amp;
 
         InstanceData3D inst{};
         inst.x = ap.x;
@@ -374,7 +460,6 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         inst.phase = blink_w;  // [0..1] analytical local +X eyelid blink closure in vertex shader
         push_single(model, inst, false);
     }
-    const uint32_t ant_instance_count = static_cast<uint32_t>(instances.size());
 
     // 2b. Winner's REAL .glb Anthill(s)
     auto add_anthill = [&](uint8_t team_id, float wx, float wz, float yaw_rad, float scale_mul, float phase) {
@@ -407,6 +492,115 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         add_anthill(params.winner_team_b,  1.56f, -1.04f,  0.26f, 0.78f, 0.6f);
     }
 
+    // 2c. Hand-composed, depth-layered ring of REAL .glb backyard/park props framing the podium flanks
+    //     and midground ridge (100% unobstructed foreground for all 6 ants & open skyline corridor above).
+    struct DioramaProp {
+        const char* item_name;
+        float x;
+        float z;
+        float yaw_deg;
+        float scale_mul;
+    };
+
+    auto add_diorama_prop = [&](const DioramaProp& dp) {
+        float metric_scale = 1.0f;
+        const GlModelAsset* asset = items_.load_item_asset_by_name(
+            dp.item_name, bundle_, tex_lib_, instance_vbo_, &metric_scale);
+        if (asset == nullptr) return;
+        const float sc = metric_scale * dp.scale_mul;
+        InstanceData3D inst{};
+        inst.x = dp.x;
+        inst.y = -asset->bbox_min()[1] * sc;
+        inst.z = dp.z;
+        inst.yaw = dp.yaw_deg * kDegToRad;
+        inst.pose_row = 0.0f;
+        inst.clip_max_row = 0.0f;
+        inst.scale = sc;
+        inst.team_id = static_cast<float>(params.winner_team_a & 3u);
+        inst.allow_underwater = 0.0f;
+        inst.flags = 1.0f;
+        inst.phase = 0.0f;
+        push_single(asset, inst, false);
+    };
+
+    const float flank = allied ? 1.24f : 0.0f;
+    const float outer_r = allied ? 0.68f : 0.0f;
+
+    // Grounded props (receive BOTH directional shadow-map shadows AND soft radial contact shadow AO on the grass)
+    const DioramaProp shared_grounded[] = {
+        // Left flank mossy rock & lush backyard foliage framing the outer left of stage_window
+        {"medrock6",  -2.98f - flank,          -0.35f,  26.0f, 0.72f},
+        {"clover2",   -2.62f - flank,          -2.10f,  18.0f, 0.52f},
+        {"grass3",    -3.10f - flank,          -3.12f,  14.0f, 0.46f},
+
+        // Right flank boulders, clover, grass tuft & backyard mushroom framed cleanly inside the right edge
+        {"medrock2",   3.22f + outer_r * 1.05f, -0.22f, -32.0f, 0.74f},
+        {"clover1",    3.12f + outer_r * 0.95f, -1.82f, -22.0f, 0.60f},
+        {"grass4",     2.75f + outer_r * 0.85f, -2.78f, -18.0f, 0.44f},
+        {"mush2a",     3.84f + outer_r * 0.72f, -1.06f, -24.0f, 0.25f},
+
+        // Low midground hilltop ridge behind anthill(s) grounding the meadow into the park treeline
+        // (kept low so the towering city skyline rises heroically unobstructed above!)
+        {"bigrock1",  -1.88f - flank * 0.48f,   -3.28f,  12.0f, 0.52f},
+        {"medrock1",   1.82f + flank * 0.45f,   -3.28f, -16.0f, 0.68f},
+        {"clover3",   -0.75f - flank * 0.28f,   -3.65f,  34.0f, 0.62f},
+        {"clover4",    0.96f + flank * 0.28f,   -3.52f, -28.0f, 0.62f},
+        {"medrock3",   0.10f,                   -3.92f,   8.0f, 0.66f},
+        {"grassmed3",  3.25f + outer_r * 0.82f, -3.72f, -12.0f, 0.29f},
+
+        // Far-left park meadow silhouettes softly visible behind/around the translucent left standings cards
+        {"bigrock4",  -5.35f - flank,           -1.55f,  22.0f, 0.74f},
+        {"grass3",    -5.05f - flank,           -3.05f,  16.0f, 0.52f},
+        {"clover2",   -5.85f - flank,           -0.45f, -14.0f, 0.60f},
+    };
+    for (const DioramaProp& dp : shared_grounded) add_diorama_prop(dp);
+
+    if (params.victory) {
+        // Spoils of victory nestled proudly beside the victorious anthill(s): picnic snacks & iconic lunchbox
+        const DioramaProp victory_spoils[] = {
+            {"fdpizz1",  -2.26f - flank,           -1.22f,  28.0f, 0.40f},
+            {"lunchbox", -2.30f - flank * 0.88f,    0.04f,  16.0f, 1.38f},
+            {"fdpretz1",  2.36f + flank * 0.97f,   -1.08f, -24.0f, 0.39f},
+            {"botcap1",   2.48f + outer_r * 1.00f,  0.14f, -18.0f, 0.43f},
+        };
+        for (const DioramaProp& dp : victory_spoils) add_diorama_prop(dp);
+    } else {
+        // Quiet mossy stones flanking the hilltop under the twilight cityscape on Defeat
+        const DioramaProp defeat_stones[] = {
+            {"medrock4", -2.25f - flank,           -1.15f,  36.0f, 0.68f},
+            {"medrock4",  2.36f + flank * 0.88f,   -1.08f, -44.0f, 0.64f},
+        };
+        for (const DioramaProp& dp : defeat_stones) add_diorama_prop(dp);
+    }
+
+    const uint32_t grounded_shadow_count = static_cast<uint32_t>(instances.size());
+
+    // Delicate/flat accent props placed after grounded_shadow_count (cast real directional shadows in shadow_prog_
+    // without an oversized circular contact-shadow disc)
+    const DioramaProp accent_pebbles[] = {
+        {"smlrock2", -2.58f - flank,           0.58f,  18.0f, 0.85f},
+        {"smlrock1", -2.22f - flank,           1.32f, -24.0f, 0.82f},
+        {"smlrock5",  2.78f + outer_r * 1.05f, 0.58f, -15.0f, 0.80f},
+        {"smlrock4",  2.40f + outer_r * 1.00f, 1.28f,  28.0f, 0.78f},
+    };
+    for (const DioramaProp& dp : accent_pebbles) add_diorama_prop(dp);
+
+    if (params.victory) {
+        // Sunlit backyard wildflowers framing the far outer left/right edges (keeping central skyline wide open)
+        const DioramaProp victory_blooms[] = {
+            {"flower3a", -3.55f - flank,           -1.55f,  18.0f, 0.50f},
+            {"flower3b",  3.92f + outer_r * 0.70f, -2.28f, -22.0f, 0.42f},
+        };
+        for (const DioramaProp& dp : victory_blooms) add_diorama_prop(dp);
+    } else {
+        // Subtle quiet fallen leaf & twig on the flanks for the reflective twilight Defeat mood
+        const DioramaProp defeat_accents[] = {
+            {"leaf3",  -2.12f - flank,           -0.08f,  34.0f, 0.24f},
+            {"stick1",  2.45f + outer_r * 0.92f,  0.06f, -28.0f, 0.21f},
+        };
+        for (const DioramaProp& dp : defeat_accents) add_diorama_prop(dp);
+    }
+
     if (!instances.empty()) {
         gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
         if (instances.size() > instance_vbo_cap_) {
@@ -418,9 +612,9 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         gl::bind_buffer(gl::kArrayBuffer, 0u);
     }
 
-    // 3. Tight directional shadow map pass for crisp podium self-shadows
+    // 3. Directional shadow map pass covering all 6 ants, anthill(s), and flanking/ridge diorama props
     float light_vp[16]{};
-    build_showcase_light_vp(lit.key_dir, 0.0f, 0.2f, allied ? 5.8f : 5.0f, light_vp);
+    build_showcase_light_vp(lit.key_dir, 0.0f, -0.45f, allied ? 7.8f : 6.8f, light_vp);
     bool use_shadow = false;
     if (shadow_fbo_ != 0u && shadow_tex_ != 0u && !batches.empty()) {
         gl::bind_framebuffer(gl::kFramebuffer, shadow_fbo_);
@@ -476,41 +670,93 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     gl::clear_depth(1.0f);
     gl::clear(gl::kDepthBufferBit);
 
-    // 4a. Physical Rayleigh/Mie sky + drifting clouds + distant sunlit/dusk rolling hills
-    if (sky_prog_ && sky_vao_ != 0u) {
+    // 4a. Procedural golden-hour / twilight cityscape skyline + sunlit/dusk clouds + park treeline
+    if (sky_vao_ != 0u && (start_sky_prog_ || sky_prog_)) {
         gl::disable(gl::kDepthTest);
         gl::depth_mask(gl::kFalse);
         gl::disable(gl::kCullFace);
         gl::disable(gl::kBlend);
         const float cam_fwd[3]{-frame.view_dir[0], -frame.view_dir[1], -frame.view_dir[2]};
-        sky_prog_.use();
-        sky_prog_.set_vec3("u_camRight", frame.cam_right);
-        sky_prog_.set_vec3("u_camUp", frame.cam_up);
-        sky_prog_.set_vec3("u_camFwd", cam_fwd);
-        sky_prog_.set_float("u_tanHalfFov", tan_half);
-        sky_prog_.set_float("u_aspect", aspect);
-        sky_prog_.set_vec3("u_keyDir", lit.key_dir);
-        sky_prog_.set_float("u_time", t);
-        sky_prog_.set_vec3("u_skyTop", lit.sky_top);
-        sky_prog_.set_vec3("u_skyHorizon", lit.fog_color);
+        if (start_sky_prog_) {
+            // Azimuth-rotate ONLY the sky-dome camera basis around Y so the primary hero downtown skyline
+            // cluster (uAngle = 0.558 in kStartBackdropSkyFs) rises heroically dead-center behind the anthill(s)
+            // inside stage_window (and stays centered on stats_page / waiting when stage_focus_x == 0).
+            constexpr float kHeroCityU = 0.558f;
+            const float az_ref = std::atan2(-1.0f, params.stage_focus_x * tan_half * aspect);
+            const float delta_az = kHeroCityU * kTau - az_ref;
+            const float ca = std::cos(delta_az);
+            const float sa = std::sin(delta_az);
+            float sky_right[3]{};
+            float sky_up[3]{};
+            float sky_fwd[3]{};
+            rotate_xz(frame.cam_right, ca, sa, sky_right);
+            rotate_xz(frame.cam_up, ca, sa, sky_up);
+            rotate_xz(cam_fwd, ca, sa, sky_fwd);
+
+            start_sky_prog_.use();
+            start_sky_prog_.set_vec3("u_camRight", sky_right);
+            start_sky_prog_.set_vec3("u_camUp", sky_up);
+            start_sky_prog_.set_vec3("u_camFwd", sky_fwd);
+            start_sky_prog_.set_float("u_tanHalfFov", tan_half);
+            start_sky_prog_.set_float("u_aspect", aspect);
+            start_sky_prog_.set_float("u_time", t);
+            start_sky_prog_.set_int("u_quality", 2);
+            start_sky_prog_.set_vec3("u_skyHorizon", sky_mood.fog_color_srgb);
+            start_sky_prog_.set_vec3("u_zenithColor", sky_mood.sky_zenith);
+            start_sky_prog_.set_vec3("u_midSkyColor", sky_mood.sky_mid);
+            start_sky_prog_.set_vec3("u_horizonCool", sky_mood.horizon_cool);
+            start_sky_prog_.set_vec3("u_horizonWarm", sky_mood.horizon_warm);
+            start_sky_prog_.set_vec3("u_sunDir", sky_mood.sun_dir);
+            start_sky_prog_.set_vec3("u_sunColor", sky_mood.sun_color);
+            start_sky_prog_.set_vec3("u_cloudLit", sky_mood.cloud_lit);
+            start_sky_prog_.set_vec3("u_cloudShadow", sky_mood.cloud_shadow);
+            start_sky_prog_.set_vec3("u_cloudRim", sky_mood.cloud_rim);
+            start_sky_prog_.set_vec3("u_cityFarColor", sky_mood.city_far_color);
+            start_sky_prog_.set_vec3("u_cityNearColor", sky_mood.city_near_color);
+            start_sky_prog_.set_vec3("u_hillColor", sky_mood.hill_color);
+            start_sky_prog_.set_vec4("u_atmosphere", sky_mood.atmosphere_params);
+        } else {
+            sky_prog_.use();
+            sky_prog_.set_vec3("u_camRight", frame.cam_right);
+            sky_prog_.set_vec3("u_camUp", frame.cam_up);
+            sky_prog_.set_vec3("u_camFwd", cam_fwd);
+            sky_prog_.set_float("u_tanHalfFov", tan_half);
+            sky_prog_.set_float("u_aspect", aspect);
+            sky_prog_.set_vec3("u_keyDir", lit.key_dir);
+            sky_prog_.set_float("u_time", t);
+            sky_prog_.set_vec3("u_skyTop", lit.sky_top);
+            sky_prog_.set_vec3("u_skyHorizon", sky_mood.fog_color_srgb);
+        }
         gl::bind_vertex_array(sky_vao_);
         gl::draw_arrays(gl::kTriangles, 0, 3);
         gl::bind_vertex_array(0u);
     }
 
-    // 4b. Lush sunlit/dusk grassy backyard podium apron feathering smoothly into horizon
+    // 4b. Lush sunlit/dusk grassy backyard podium apron feathering seamlessly into the park treeline & cityscape mist
     if (apron_prog_ && sky_vao_ != 0u) {
         gl::enable(gl::kBlend);
         gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
         gl::disable(gl::kDepthTest);
         gl::depth_mask(gl::kFalse);
         gl::disable(gl::kCullFace);
-        const float fly_fog4[4]{lit.fog_color[0], lit.fog_color[1], lit.fog_color[2], 1.0f};
-        const float fly_dist3[3]{8.0f, 22.0f, 4.0f};
+        const float center_dist = std::sqrt(cam.eye[0] * cam.eye[0] +
+                                            cam.eye[1] * cam.eye[1] +
+                                            cam.eye[2] * cam.eye[2]);
+        const float fly_fog4[4]{
+            sky_mood.fog_color_srgb[0],
+            sky_mood.fog_color_srgb[1],
+            sky_mood.fog_color_srgb[2],
+            1.0f
+        };
+        const float fly_dist3[3]{
+            std::max(4.5f, center_dist - 2.2f),
+            center_dist + 5.2f,
+            4.0f
+        };
         apron_prog_.use();
         apron_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         apron_prog_.set_vec2("u_mapSize", 0.0f, 0.0f);
-        apron_prog_.set_float("u_apronSpan", 16.0f);
+        apron_prog_.set_float("u_apronSpan", 18.0f);
         apron_prog_.set_float("u_time", t);
         apron_prog_.set_vec3("u_cameraPos", cam.eye);
         apron_prog_.set_vec4("u_flyoverFog", fly_fog4);
@@ -527,8 +773,8 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         gl::bind_vertex_array(0u);
     }
 
-    // 4c. Soft grounded contact shadow AO directly beneath each celebrating ant
-    if (ant_instance_count > 0u && contact_shadow_prog_ && contact_vao_ != 0u) {
+    // 4c. Soft grounded contact shadow AO directly beneath each celebrating ant, anthill, and grounded prop
+    if (grounded_shadow_count > 0u && contact_shadow_prog_ && contact_vao_ != 0u) {
         gl::enable(gl::kBlend);
         gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
         gl::disable(gl::kDepthTest);
@@ -538,11 +784,11 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         contact_shadow_prog_.set_mat4("u_viewProj", frame.view_proj.data());
         contact_shadow_prog_.set_int("u_fogEnabled", 0);
         contact_shadow_prog_.set_vec2("u_mapSize", 16.0f, 16.0f);
-        contact_shadow_prog_.set_float("u_contactAlpha", params.victory ? 0.36f : 0.31f);
+        contact_shadow_prog_.set_float("u_contactAlpha", params.victory ? 0.34f : 0.28f);
         gl::active_texture(gl::kTexture5);
         gl::bind_texture(gl::kTexture2D, tex_lib_.fallback_white());
         gl::bind_vertex_array(contact_vao_);
-        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(ant_instance_count));
+        gl::draw_arrays_instanced(gl::kTriangles, 0, 6, static_cast<gl::GLsizei>(grounded_shadow_count));
         gl::bind_vertex_array(0u);
     }
 

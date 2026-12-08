@@ -773,9 +773,16 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
     watch_focus_x_ = tile_x;
     watch_focus_y_ = tile_y;
     if (watching_own_match_) {                                       // (from the viewer's own end page: the file is loaded, and a jump to an earlier turn starts the match again)
+        replay_paused_ = false;
+        replay_speed_ = 1.0f;
+        auto_camera_.set_mode(CameraMode::Auto);
         scorecard_.hide();
         replay_jump_to(turn);
-        if (!replay_jumping_) focus_watched_tile();
+        if (!replay_jumping_) {
+            auto_camera_.reset();
+            focus_watched_tile();
+        }
+        sync_replay_dock_hud();
         return;
     }
     const MatchReport report = live_stats_.report();                 // (start_replay lets go of the count: the report is kept for the viewer's end page)
@@ -791,19 +798,29 @@ void Application::watch_play(uint32_t turn, int32_t tile_x, int32_t tile_y) {
     watched_report_ = report;
     config_.label_unnamed_teams = true;                              // (every seat of the match is shown, by its name or its color)
     replay_paused_ = false;
+    replay_speed_ = 1.0f;
+    auto_camera_.set_mode(CameraMode::Auto);
     stop_bots();                                                     // (the computer players of the match are over: a viewer only looks)
     scorecard_.hide();
     start_replay();
     replay_jump_to(turn);
-    if (!replay_jumping_) focus_watched_tile();
+    if (!replay_jumping_) {
+        auto_camera_.reset();
+        focus_watched_tile();
+    }
+    sync_replay_dock_hud();
 }
 
-// The view is put on the tile of the Play of the game when the turns before it have been played (the Auto camera, reset by the jump, has no action to look at until the moment comes, and then takes the view where it is)
+// The view is put on the action centroid of the Play of the game when the turns before it have been played (the Auto camera, reset by the jump, has no action to look at until the moment comes, and then takes the view where it is)
 void Application::focus_watched_tile() {
     if (!watch_focus_) return;
     watch_focus_ = false;
     if (!renderer_) return;
-    renderer_->camera().center_on(watch_focus_x_ * 32 + 16, watch_focus_y_ * 32 + 16, current_level_.width(), current_level_.height());
+    const int32_t max_tx = std::max<int32_t>(0, static_cast<int32_t>(current_level_.width()) - 1);
+    const int32_t max_ty = std::max<int32_t>(0, static_cast<int32_t>(current_level_.height()) - 1);
+    const int32_t tx = std::clamp<int32_t>(watch_focus_x_, 0, max_tx);
+    const int32_t ty = std::clamp<int32_t>(watch_focus_y_, 0, max_ty);
+    renderer_->camera().center_on(tx * 32 + 16, ty * 32 + 16, current_level_.width(), current_level_.height());
 }
 
 // Quit and Leave Game: back to the page's list of matches (a native game ends)

@@ -19,7 +19,7 @@ namespace ants::app {
 struct MatchReport {
     static constexpr size_t kSeats = sim::MAX_PLAYERS;
     static constexpr uint32_t kTurnsPerSecond = 20;
-    static constexpr uint32_t kWatchLeadTurns = 5 * kTurnsPerSecond;       // Watch opens the replay this long before the moment
+    static constexpr uint32_t kWatchLeadTurns = 3 * kTurnsPerSecond;       // Watch opens the replay 3 seconds before the moment
 
     bool ok{false};
     uint32_t turns{0};                                                     // how long the match ran, in turns (20 a second)
@@ -48,23 +48,30 @@ struct MatchReport {
     Honor top_thief;                                                       // the seat with the most raids whose loot got home (none when no raid did, the lower seat wins a tie); `value` those raids, their points are loot_home[seat]. Never in 187
     Honor last_stand;                                                      // 187 only: the seat that was out of ants last of those that did not win; `turn` when it ran out. Never in the original's game
 
-    /// The Play of the game: the best moment of one seat, the 10 seconds in which a seat scored the most points for its kills (10 a kill, and bonuses for the kills that mattered: the definitions are in the .cpp and in docs/REPLAYS.md,
-    /// "The match pages"). `bonuses` says which of them the moment has (a bit mask of the four below), `knocked_out` is the seat that the first knockout of the moment took out of the match.
-    static constexpr uint8_t kKnockedOut = 1;                              // the kill that took out the last ant of a seat that is out of the match
-    static constexpr uint8_t kSavedHill = 2;                               // a Thief that raided the seat's own hill was killed near it
+    /// The Play of the game: the best localized, action-dense moment of one seat (within 10 seconds and a 12-tile cluster radius), scoring escalating multi-kills, rapid bursts, special-ant takedowns,
+    /// tactical bonuses, high-value Thief heists brought home, and clutch late-game / lead-swing plays (full definitions in match_report.cpp). `bonuses` is a bit mask of the flags below,
+    /// `knocked_out` is the seat that the first knockout of the moment took out of the match, `loot_stolen` / `raids` record successful home-banked heist loot in the moment, and `(tile_x, tile_y)`
+    /// is the weighted centroid of the densest action sub-cluster for crisp Watch camera framing.
+    static constexpr uint8_t kKnockedOut  = 1;                             // the kill that took out the last ant of a seat that is out of the match
+    static constexpr uint8_t kSavedHill   = 2;                             // a Thief that raided the seat's own hill was killed near it
     static constexpr uint8_t kStoppedLoot = 4;                             // a Thief that carried loot was killed
-    static constexpr uint8_t kWipedGroup = 8;                              // every ant of a group of 3 or more was killed in the moment
+    static constexpr uint8_t kWipedGroup  = 8;                             // every ant of a group of 3 or more was killed in the moment
+    static constexpr uint8_t kBigHeist    = 16;                            // high-value Thief heist (100+ stolen points brought home in the moment)
+    static constexpr uint8_t kMultiBurst  = 32;                            // explosive rapid burst (2+ kills within 2 seconds of each other)
+    static constexpr uint8_t kClutchSwing = 64;                            // decisive lead flip or close-race play in the final stretch
     struct Play {
-        bool present{false};                                               // false: nobody killed an ant of another seat
+        bool present{false};                                               // false: no qualifying kill or big heist happened
         uint8_t seat{0};
         uint32_t kills{0};                                                 // the kills of the moment
         uint32_t points{0};                                                // its score
-        uint32_t seconds{0};                                               // from its first kill to its last, rounded up to whole seconds (at least 1 for two kills or more, 0 for one)
+        uint32_t seconds{0};                                               // from its first event to its last, rounded up to whole seconds (at least 1 for two events or more, 0 for one)
         uint8_t bonuses{0};
         uint8_t knocked_out{0};
-        uint32_t turn{0};                                                  // the moment: its first kill
-        int32_t tile_x{0};                                                 // where that was
+        uint32_t turn{0};                                                  // the moment: its first event
+        int32_t tile_x{0};                                                 // weighted centroid of the densest action sub-cluster
         int32_t tile_y{0};
+        int64_t loot_stolen{0};                                            // positive loot stolen and brought home in this moment
+        uint32_t raids{0};                                                 // successful home-banked Thief raids in this moment
         uint32_t watch_turn() const noexcept { return turn > kWatchLeadTurns ? turn - kWatchLeadTurns : 0; }
     };
     Play play;

@@ -181,12 +181,29 @@ MatchReport make_full_report(bool is_187, uint8_t winner_seat = 0) {
     rep.play.present = true;
     rep.play.seat = winner_seat;
     rep.play.kills = 4;
-    rep.play.points = 65;
-    rep.play.seconds = 7;
-    rep.play.bonuses = MatchReport::kSavedHill | MatchReport::kWipedGroup;
+    rep.play.points = 122;
+    rep.play.seconds = 2;
+    rep.play.bonuses = MatchReport::kMultiBurst | MatchReport::kWipedGroup | MatchReport::kClutchSwing;
     rep.play.turn = 8400u;  // 7:00
     rep.play.tile_x = 32;
     rep.play.tile_y = 28;
+    return rep;
+}
+
+MatchReport make_heist_report(uint8_t winner_seat = 0) {
+    MatchReport rep = make_full_report(false, winner_seat);
+    rep.play = MatchReport::Play{};
+    rep.play.present = true;
+    rep.play.seat = 2;  // Azure
+    rep.play.kills = 0;
+    rep.play.loot_stolen = 1250;
+    rep.play.raids = 3;
+    rep.play.points = 126;
+    rep.play.seconds = 4;
+    rep.play.bonuses = MatchReport::kBigHeist | MatchReport::kClutchSwing;
+    rep.play.turn = 11200u;  // 9:20
+    rep.play.tile_x = 24;
+    rep.play.tile_y = 18;
     return rep;
 }
 
@@ -385,6 +402,11 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(rec.stages[0].winner_team_b, ants::sim::PLAYER_NEUTRAL);
         ASSERT_EQ(rec.portraits.size(), 8u);  // 1 winner + 3 others + 3 honors + 1 play
         ASSERT_TRUE(rec.has_substr("VICTORY!"));
+        ASSERT_TRUE(rec.has_substr("quad kill in 2 secs"));
+        ASSERT_TRUE(rec.has_substr("rapid multi-kill"));
+        ASSERT_TRUE(rec.has_substr("wiped a group"));
+        ASSERT_FALSE(rec.has_substr("0 kills"));
+        ASSERT_EQ(rec.portraits.back().ant_type, ants::sim::AntType::Bomber);
 
         // Click Watch on Podium -> fires on_watch with exact coordinates
         ASSERT_GT(sc.watch_rect().w, 0);
@@ -488,6 +510,36 @@ int main(int argc, char* argv[]) {
         sc.render(rec, dummy_archive);
         ASSERT_TRUE(rec.has_substr("Back to Lobby"));
         ASSERT_TRUE(rec.has_substr("Leave Game"));
+
+        // 2h. Pure Thief Heist POTG & Combined Kill+Heist POTG render clean non-zero loot copy (never "0 kills") + Thief portrait
+        sc.set_room_choice(false);
+        sc.set_report(make_heist_report(0));
+        sc.show(make_solo_result(), 0, ants::sim::GameMode::HighestScore);
+        sc.update(0.35f);
+        rec.clear();
+        sc.render(rec, dummy_archive);
+        ASSERT_EQ(rec.sprite_draws, 0);
+        ASSERT_TRUE(rec.has_substr("stole 1,250 pts in 4 secs"));
+        ASSERT_TRUE(rec.has_substr("3-Thief heist"));
+        ASSERT_TRUE(rec.has_substr("clutch play"));
+        ASSERT_FALSE(rec.has_substr("0 kills"));
+        ASSERT_FALSE(rec.portraits.empty());
+        ASSERT_EQ(rec.portraits.back().ant_type, ants::sim::AntType::Thief);
+
+        MatchReport combo = make_heist_report(0);
+        combo.play.kills = 2;
+        combo.play.loot_stolen = 450;
+        combo.play.raids = 2;
+        combo.play.seconds = 5;
+        combo.play.bonuses = MatchReport::kBigHeist;
+        sc.set_report(combo);
+        rec.clear();
+        sc.render(rec, dummy_archive);
+        ASSERT_TRUE(rec.has_substr("2 kills & stole 450 pts"));
+        ASSERT_TRUE(rec.has_substr("2-Thief heist"));
+        ASSERT_FALSE(rec.has_substr("0 kills"));
+        ASSERT_FALSE(rec.has_substr("450..."));
+        ASSERT_EQ(rec.portraits.back().ant_type, ants::sim::AntType::Thief);
     } TEST_END();
 
     // 3. Live OpenGL 3.3 Core Visual Verification & 6 Screenshot Captures using REAL .glb models
@@ -627,6 +679,19 @@ int main(int argc, char* argv[]) {
             sc.show(mr, 0, ants::sim::GameMode::HighestScore);
             sc.update(0.95f);
             render_shot(sc, "RoomRematch", "p11_scorecard_room_rematch.png");
+        }
+
+        // Shot 7: Thief Heist Play of the Game (Thief 3D portrait + "stole 1,250 pts" + "3-Thief heist, clutch play")
+        {
+            ScorecardModal sc;
+            sc.set_mode_3d(true);
+            sc.set_screen(960, 540, 1.0);
+            sc.set_player_names({"Commander", "Red Fang", "Azure", "Obsidian"});
+            sc.set_report(make_heist_report(0));
+            sc.set_watch_available(true);
+            sc.show(make_solo_result(), 0, ants::sim::GameMode::HighestScore);
+            sc.update(0.85f);
+            render_shot(sc, "HeistPotg", "p11_scorecard_heist_potg.png");
         }
 
         renderer.shutdown();

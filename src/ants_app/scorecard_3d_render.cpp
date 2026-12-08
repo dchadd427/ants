@@ -277,11 +277,18 @@ uint64_t row_damage(const MatchReport& rep, const ScorecardModal::Row& row) noex
 }
 
 ants::sim::AntType play_ant_class(const MatchReport::Play& play) noexcept {
-    if ((play.bonuses & MatchReport::kStoppedLoot) != 0u || (play.bonuses & MatchReport::kSavedHill) != 0u) {
+    if ((play.bonuses & MatchReport::kBigHeist) != 0u && play.kills <= 1u) {
         return ants::sim::AntType::Thief;
     }
-    if ((play.bonuses & MatchReport::kWipedGroup) != 0u) {
+    if ((play.bonuses & MatchReport::kWipedGroup) != 0u ||
+        ((play.bonuses & MatchReport::kMultiBurst) != 0u && play.kills >= 3u)) {
         return ants::sim::AntType::Bomber;
+    }
+    if ((play.bonuses & MatchReport::kBigHeist) != 0u) {
+        return ants::sim::AntType::Thief;
+    }
+    if ((play.bonuses & MatchReport::kStoppedLoot) != 0u || (play.bonuses & MatchReport::kSavedHill) != 0u) {
+        return ants::sim::AntType::Thief;
     }
     return ants::sim::AntType::Combat;
 }
@@ -374,24 +381,66 @@ void draw_play_section(IRenderer& r,
     draw_text_shadowed(r, fit_text(r, hdr, tw, FontSize::Px10), tx, cy, kGold, FontSize::Px10, tw);
     cy += 16;
 
-    // Line 1: who + kills + seconds
-    std::string line1 = m.seat_name(play.seat) + ": " + scorecard_kills_label(play.kills);
-    if (play.seconds > 0) {
-        line1 += " in " + std::to_string(play.seconds) + (play.seconds == 1 ? " sec" : " secs");
+    // Line 1: who + combat kills / heist loot + duration (never prints "0 kills", adapts font/phrasing to avoid awkward truncation)
+    const std::string seat_prefix = m.seat_name(play.seat) + ": ";
+    const std::string loot_str = scorecard_grouped_number(play.loot_stolen) + (play.loot_stolen == 1 ? " pt" : " pts");
+    std::string base = seat_prefix;
+    if (play.kills == 0u && play.loot_stolen > 0) {
+        base += "stole " + loot_str;
+    } else if (play.kills > 0u && play.loot_stolen > 0) {
+        base += (play.kills == 1u ? std::string("1 kill") : (std::to_string(play.kills) + " kills")) +
+                " & stole " + loot_str;
+    } else if (play.kills > 0u) {
+        base += scorecard_kills_label(play.kills);
+    } else {
+        base += "clutch play";
     }
-    draw_text_shadowed(r, fit_text(r, line1, tw, FontSize::Px14), tx, cy, kTextPrimary, FontSize::Px14, tw);
+    const std::string dur_long = play.seconds > 0u
+        ? (" in " + std::to_string(play.seconds) + (play.seconds == 1u ? " sec" : " secs"))
+        : std::string();
+    const std::string dur_short = play.seconds > 0u
+        ? (" (" + std::to_string(play.seconds) + "s)")
+        : std::string();
+    const std::string full = base + dur_long;
+
+    FontSize line1_font = FontSize::Px14;
+    std::string line1_draw;
+    if (r.get_text_width(full, FontSize::Px14) <= tw) {
+        line1_draw = full;
+    } else if (r.get_text_width(full, FontSize::Px12) <= tw) {
+        line1_font = FontSize::Px12;
+        line1_draw = full;
+    } else if (!dur_short.empty() && r.get_text_width(base + dur_short, FontSize::Px12) <= tw) {
+        line1_font = FontSize::Px12;
+        line1_draw = base + dur_short;
+    } else if (!dur_long.empty() && r.get_text_width(base, FontSize::Px12) <= tw) {
+        line1_font = FontSize::Px12;
+        line1_draw = base;
+    } else {
+        line1_font = FontSize::Px12;
+        line1_draw = fit_text(r, base, tw, FontSize::Px12);
+    }
+    const int32_t line1_y = (line1_font == FontSize::Px12) ? (cy + 1) : cy;
+    draw_text_shadowed(r, line1_draw, tx, line1_y, kTextPrimary, line1_font, tw);
     cy += 18;
 
-    // Line 2: highlight moments
+    // Line 2: highlight moments (ordered by spectacle so truncation preserves top highlights)
     std::string moments;
     auto add_moment = [&](const std::string& s) {
         if (!moments.empty()) moments += ", ";
         moments += s;
     };
+    if ((play.bonuses & MatchReport::kBigHeist) != 0u) {
+        add_moment(play.raids >= 2u ? (std::to_string(play.raids) + "-Thief heist") : "big heist");
+    }
+    if ((play.bonuses & MatchReport::kMultiBurst) != 0u) {
+        add_moment(play.kills >= 3u ? "rapid multi-kill" : "rapid burst");
+    }
+    if ((play.bonuses & MatchReport::kWipedGroup) != 0u) add_moment("wiped a group");
     if ((play.bonuses & MatchReport::kKnockedOut) != 0u) add_moment("knocked out " + m.seat_name(play.knocked_out));
     if ((play.bonuses & MatchReport::kSavedHill) != 0u) add_moment("saved the hill");
-    if ((play.bonuses & MatchReport::kWipedGroup) != 0u) add_moment("wiped a group");
     if ((play.bonuses & MatchReport::kStoppedLoot) != 0u) add_moment("caught a Thief");
+    if ((play.bonuses & MatchReport::kClutchSwing) != 0u) add_moment("clutch play");
     if (!moments.empty() && cy + 12 <= l.play_card.bottom() - 6) {
         draw_text_shadowed(r, fit_text(r, moments, tw, FontSize::Px10), tx, cy, with_alpha(team_col, 235), FontSize::Px10, tw);
     }

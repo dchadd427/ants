@@ -65,12 +65,15 @@ struct MatchStats {
         int32_t tile_y{0};
         /// What the results screen's Play of the game needs to know about the kill (ants_app/match_report.hpp), read from the same looks at the world: `raid_on` is the seat whose hill the victim, a Thief, was raiding at its
         /// last look (the engine's target team of a Thief, from the order to raid to the end of the raid clip that takes the loot; kNoKiller: none, or not a Thief); `carried_loot` that the victim, a Thief, carried the loot
-        /// of a raid (the points are lost with it); `mates_near` how many ants of the victim's own seat were still alive within kMatesTiles tiles of its tile after the tick (the most it counts is 255).
+        /// of a raid (the points are lost with it); `mates_near` how many ants of the victim's own seat were still alive within kMatesTiles tiles of its tile after the tick (the most it counts is 255);
+        /// `loot_points` the points of that carried raid loot (0 when not carrying loot).
         uint8_t raid_on{kNoKiller};
         bool carried_loot{false};
         uint8_t mates_near{0};
+        int32_t loot_points{0};
     };
-    /// A Thief started to raid a hill; `points` is the loot that the raid took (the hill lost it, the thief carried it off: 0 for a hill with nothing); `tile_x` / `tile_y` the tile the thief stood on when the raid began
+    /// A Thief started to raid a hill; `points` is the loot that the raid took (the hill lost it, the thief carried it off: 0 for a hill with nothing); `tile_x` / `tile_y` the tile the thief stood on when the raid began;
+    /// `got_home` is true once the thief banked this raid's loot at its own hill.
     struct Raid {
         uint32_t turn{0};
         uint8_t thief{0};
@@ -78,6 +81,7 @@ struct MatchStats {
         int32_t points{0};
         int32_t tile_x{0};
         int32_t tile_y{0};
+        bool got_home{false};
     };
     bool ok{false};                                        // false: the pass could not count this match (`why`); nothing below is to be believed
     std::string why;

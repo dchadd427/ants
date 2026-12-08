@@ -307,8 +307,10 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
                     }
                 } else if (!snap.is_holding && ant.holding && ant.loot >= 0) {      // its hands are empty again and it is still here: the loot went into its own hill (the clip of entering banks it); a thief that is killed on the way is gone, not here
                     if (static_cast<size_t>(ant.loot) < stats_.raids.size()) {
+                        MatchStats::Raid& banked = stats_.raids[static_cast<size_t>(ant.loot)];
+                        banked.got_home = true;
                         ++stats_.raids_home[snap.player_id];
-                        stats_.loot_home[snap.player_id] += stats_.raids[static_cast<size_t>(ant.loot)].points;
+                        stats_.loot_home[snap.player_id] += banked.points;
                     }
                     ant.loot = -1;
                 }
@@ -351,7 +353,12 @@ void MatchStatsCollector::on_tick(uint32_t turns, sim::SimulationEngine& engine)
             kill.tile_y = ant.tile_y;
             if (ant.thief) {                                            // (what it was doing at its last look: raiding a hill, carrying the loot of a raid)
                 if (ant.target_team < kSeats) kill.raid_on = ant.target_team;
-                kill.carried_loot = ant.loot >= 0;
+                if (ant.loot >= 0) {
+                    kill.carried_loot = true;
+                    if (static_cast<size_t>(ant.loot) < stats_.raids.size()) {
+                        kill.loot_points = stats_.raids[static_cast<size_t>(ant.loot)].points;
+                    }
+                }
             }
             try {
                 const sim::AntUnit& unit = engine.get_unit(static_cast<uint32_t>(id));
