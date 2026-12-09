@@ -21,7 +21,7 @@
     function parts(v) { var m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v === undefined || v === null ? '' : v).replace(/^\s+|\s+$/g, '')); return m ? [+m[1], +m[2], +m[3]] : null; }
     function cmp(a, b) { var x = parts(a), y = parts(b), i; if (!x || !y) return 0; for (i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i] ? -1 : 1; return 0; }
     function ownVersion() {         // the bar's stamp, or the front page's footer; a page that nobody stamped has none (the placeholder of a source page is no version)
-        var bar = d.querySelector('header.sb[data-version]'), foot = d.getElementById('game-version'), v = bar ? bar.getAttribute('data-version') : foot ? foot.textContent : '';
+        var bar = d.querySelector('header.topnav[data-version], header.sb[data-version]'), foot = d.getElementById('game-version'), v = bar ? bar.getAttribute('data-version') : foot ? foot.textContent : '';
         return parts(v) ? String(v).replace(/^\s*v?|\s+$/g, '') : '';
     }
     function area(kind) { try { return w[kind + 'Storage']; } catch (e) { return null; } }
@@ -50,7 +50,7 @@
     // ---- the strip -----------------------------------------------------------------------------------------------------
     function quiet() { var out = false; each(quiets, function (q) { if (q()) out = true; }); return out; }
     function mount(node) {              // the front page's strips (its own messages are there), else right under the bar
-        var strips = d.querySelector('.strips'), bar = d.querySelector('header.sb');
+        var strips = d.querySelector('.strips'), bar = d.querySelector('header.topnav, header.sb');
         if (strips) strips.insertBefore(node, strips.firstChild);
         else if (bar && bar.parentNode) bar.parentNode.insertBefore(node, bar.nextSibling);
         else return false;

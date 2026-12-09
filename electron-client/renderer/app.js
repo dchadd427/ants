@@ -6702,6 +6702,49 @@
     });
   }
 
+  function applyInitialDeepLinks() {
+    if (!platform.isElectron && window.location && window.location.search) {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const roomParam = (params.get('room') || '').trim();
+        const viewParam = (params.get('view') || '').trim().toLowerCase();
+        const actionParam = (params.get('action') || '').trim().toLowerCase();
+        if (roomParam) {
+          joinOnlineRoom(roomParam);
+        } else if (actionParam === 'tutorial') {
+          launchTutorial();
+        } else {
+          if (viewParam === 'history') {
+            if (typeof historyCtrl.setPlayerFilter === 'function') {
+              const selfName = String(getActivePlayerName() || '').trim();
+              if (selfName) historyCtrl.setPlayerFilter(selfName);
+            }
+            setActiveView('history');
+          } else if (viewParam === 'mapmaker') {
+            setActiveView('mapmaker');
+          } else if (viewParam === 'lobbies' || viewParam === 'hub') {
+            setActiveView('hub');
+          }
+          if (actionParam === 'play') {
+            modalsCtrl.openHostPrompt(null);
+          } else if (actionParam === 'settings') {
+            modalsCtrl.openSettingsModal('appearance');
+          } else if (actionParam === 'profile') {
+            if (nameSheetCtrl) nameSheetCtrl.open();
+            else modalsCtrl.openSettingsModal('account');
+          }
+        }
+        if ((viewParam || actionParam) && window.history && typeof window.history.replaceState === 'function') {
+          params.delete('view');
+          params.delete('action');
+          const nextQuery = params.toString();
+          const nextUrl = window.location.pathname + (nextQuery ? `?${nextQuery}` : '') + (window.location.hash || '');
+          window.history.replaceState(window.history.state, '', nextUrl);
+        }
+      } catch (_err) {}
+    }
+  }
+
   // ==================== BOOTSTRAP ====================
   async function init() {
     applyTheme(state.settings.theme);
@@ -6756,42 +6799,7 @@
     startHubPolling();
     connectGlobalChat();
     probeInitialHubAuth();
-
-    if (!platform.isElectron && window.location && window.location.search) {
-      try {
-        const params = new URLSearchParams(window.location.search);
-        const roomParam = (params.get('room') || '').trim();
-        const viewParam = (params.get('view') || '').trim().toLowerCase();
-        const actionParam = (params.get('action') || '').trim().toLowerCase();
-        if (roomParam) {
-          joinOnlineRoom(roomParam);
-        } else if (actionParam === 'tutorial') {
-          launchTutorial();
-        } else {
-          if (viewParam === 'history') {
-            if (typeof historyCtrl.setPlayerFilter === 'function') {
-              const selfName = String(getActivePlayerName() || '').trim();
-              if (selfName) historyCtrl.setPlayerFilter(selfName);
-            }
-            setActiveView('history');
-          } else if (viewParam === 'mapmaker') {
-            setActiveView('mapmaker');
-          } else if (viewParam === 'lobbies' || viewParam === 'hub') {
-            setActiveView('hub');
-          }
-          if (actionParam === 'play') {
-            modalsCtrl.openHostPrompt(null);
-          }
-        }
-        if ((viewParam || actionParam) && window.history && typeof window.history.replaceState === 'function') {
-          params.delete('view');
-          params.delete('action');
-          const nextQuery = params.toString();
-          const nextUrl = window.location.pathname + (nextQuery ? `?${nextQuery}` : '') + (window.location.hash || '');
-          window.history.replaceState(window.history.state, '', nextUrl);
-        }
-      } catch (_err) {}
-    }
+    applyInitialDeepLinks();
   }
 
   init();

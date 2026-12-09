@@ -45,15 +45,18 @@ def changelog_page():
     return changelog_to_html.convert(read("CHANGELOG.md"), changelog_to_html.DEFAULT_REPO_BLOB, version="v0.0.0", build_id="0000000")
 
 
-# name -> (the page's text, what the row marks (None: the Menu does), data-live)
+# Pages still on the legacy site_nav bar (name -> (page text, marked href or None, data-live))
 PAGES = {
-    "matches": (read("web", "matches.html"), "/matches", "now"),
-    "match": (read("web", "match.html"), "/matches", "now"),
     "legal": (read("web", "legal.html"), None, "menu"),
     "changelog": (changelog_page(), None, "menu"),
     "mapmaker": (site_pages.expanded("web", "mapmaker.html"), "/mapmaker", "menu"),
-    "admin": (read("web", "admin.html"), None, "menu"),                                                       # (its title and its tabs are drawn by its script, for a visitor who is let in: tests/scripts/test_web_admin.py)
     "catalog": (site_pages.expanded("asset_catalog", "index.html"), None, "menu"),
+}
+# Site pages migrated to the unified 62px lobby topbar (web/front/topnav.css + web/site/site_topnav.js)
+UNIFIED_PAGES = {
+    "matches": (read("web", "matches.html"), "matches"),
+    "match": (read("web", "match.html"), "match"),
+    "admin": (read("web", "admin.html"), "admin"),
 }
 CSS = read("web", "site_nav.css")
 JS = read("web", "site_nav.js")
@@ -115,11 +118,15 @@ class ThePages(unittest.TestCase):
             self.assertRegex(page, r'</header>\n(    )?<div class="pt">(<a class="crumb"[^>]*>[^<]*</a>)?<h1>[^<]+</h1><p>[^<]+</p></div>', name)
 
     def test_match_keeps_its_crumb_to_all_matches_and_the_old_ones_are_gone(self):
-        self.assertIn('<a class="crumb" id="all-btn" href="/matches">&lsaquo; All matches</a>', PAGES["match"][0])
-        for name, (page, marked, live) in PAGES.items():
+        self.assertIn('<a class="crumb" id="all-btn" href="/matches">&lsaquo; All matches</a>', UNIFIED_PAGES["match"][0])
+        for name, (page, _marked, _live) in PAGES.items():
             self.assertNotIn('class="mast"', page, name)
             if name != "catalog":                                                                              # (the catalog keeps its own header, its tabs, under the bar)
                 self.assertNotIn('class="site-head"', page, name)
+            self.assertNotIn("discord-top", page, name)
+        for name, (page, _kind) in UNIFIED_PAGES.items():
+            self.assertNotIn('class="mast"', page, name)
+            self.assertNotIn('class="site-head"', page, name)
             self.assertNotIn("discord-top", page, name)
         self.assertIn('data-act="menu" disabled>File</button>', PAGES["mapmaker"][0])                        # (the editor's own Menu is the File button: two Menus are one too many)
         self.assertNotIn(">Menu</button>", PAGES["mapmaker"][0].replace('aria-label="Menu"', ""))
@@ -128,10 +135,14 @@ class ThePages(unittest.TestCase):
     def test_the_admin_page_has_the_bar_and_no_other_page_links_to_it(self):
         for name in ("admin.html", "admin_page.js", "admin_bots.js", "admin_map_pick.js", "admin.css"):
             self.assertTrue(read("web", name))
-        self.assertIn("site_nav", read("web", "admin.html"))
-        for name, (page, marked, live) in PAGES.items():
-            if name != "admin":
-                self.assertNotIn("/admin", re.sub(r"[a-z]+-[a-z]+/admin", "", page), name)                   # (nothing on the site links to it: docker/nginx.conf)
+        admin_page = read("web", "admin.html")
+        self.assertIn('<header class="topnav topnav--site" data-topnav-page="admin"', admin_page)
+        self.assertIn("/front/topnav.css", admin_page)
+        self.assertIn("/site_topnav.js", admin_page)
+        for name, (page, _marked, _live) in PAGES.items():
+            self.assertNotIn("/admin", re.sub(r"[a-z]+-[a-z]+/admin", "", page), name)
+        for name, (page, _kind) in UNIFIED_PAGES.items():
+            self.assertNotIn("/admin", re.sub(r"[a-z]+-[a-z]+/admin", "", page), name)
         self.assertNotIn("/admin", JS)
 
 
@@ -208,7 +219,7 @@ STAMPS = {"@@GAME_VERSION@@": "v9.8.7", "@@BUILD_ID@@": "abc1234", "@@BUILD_DATE
 # The build's time is said by the visitor's own clock (web/local_time.js): 09:30 on the Pacific coast in January is 5:30 PM in UTC, which the bar writes for a visitor whose zone is not named
 ZONES = {"America/New_York": "Jan 2, 12:30 PM", "Asia/Tokyo": "Jan 3, 2:30 AM", "Europe/Berlin": "Jan 2, 6:30 PM"}
 LINKS_OF_THE_OLD_FOOTERS = ["/", "/matches", "/asset_catalog/", "/changelog", "https://github.com/dchadd427/ants", "https://github.com/dchadd427/ants/issues", "/legal"]
-BAR_PAGES = ("matches", "match", "legal", "mapmaker", "admin")
+BAR_PAGES = ("legal", "mapmaker")
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the Menu is not run here")
@@ -331,7 +342,7 @@ class TheLiveMark(unittest.TestCase):
     """The small red mark of the bar (docs/SITE_NAV.md "The live mark"), run with the real web/site_nav.js on the real markup of the pages, against a fake /live: shown only while at least one match
     runs, named for a screen reader, linked to the front page; not there for none, for an answer that is no list, a failure, an error status or an answer that never comes."""
 
-    PAGE_NAMES = ("matches", "legal", "mapmaker", "changelog", "catalog")        # (data-live "now" on the first, "menu" on the others: both ask for the count)
+    PAGE_NAMES = ("legal", "mapmaker", "changelog", "catalog")        # (legacy site_nav pages: data-live="menu")
     CASES = [("one", {"count": 1}), ("twelve", {"count": 12}), ("none", None), ("fail", "fail"), ("status", "status"), ("never", "never"), ("notlist", "notlist"), ("many", {"count": 120})]
     # the tab comes back to the front: (case, the first answer, the answer from then on, the states fired, whether the Menu is opened)
     AGAIN = [("more", {"count": 1}, {"count": 4}, None, True), ("ended", {"count": 3}, None, None, True), ("appears", None, {"count": 2}, None, True), ("fails", {"count": 3}, "fail", None, True),
@@ -417,9 +428,8 @@ class TheLiveMark(unittest.TestCase):
             hidden = self.after(page, "hidden_only")
             self.assertEqual((hidden["fetched"], hidden["after"]["text"]), (["/live"], "2 live"), page)
         for page in self.PAGE_NAMES:
-            if page != "matches":                                                                    # (the Menu is not opened: a page that waits for it has not asked, and does not on a return)
-                unopened = self.after(page, "unopened")
-                self.assertEqual((unopened["fetched"], unopened["after"]["hidden"]), ([], True), page)
+            unopened = self.after(page, "unopened")
+            self.assertEqual((unopened["fetched"], unopened["after"]["hidden"]), ([], True), page)
 
     def test_with_no_match_the_mark_is_not_shown(self):
         for page in self.PAGE_NAMES:
@@ -465,6 +475,47 @@ class TheOldPageIsNotLinked(unittest.TestCase):
         self.assertEqual(bad, [])
         self.assertNotIn("live-now", changelog_page())
         self.assertNotIn("live-now", read("tools", "changelog_to_html.py"))
+
+
+class TheUnifiedTopnav(unittest.TestCase):
+    """Unified 62px lobby topbar (web/front/topnav.css + web/site/site_topnav.js) on /admin, /matches, /match and /play."""
+
+    def test_migrated_site_pages_carry_full_bleed_csp_safe_topnav_header_and_no_footer(self):
+        for name, (page, kind) in UNIFIED_PAGES.items():
+            self.assertEqual(len(re.findall(r'<header class="topnav topnav--site"', page)), 1, name)
+            self.assertEqual(len(re.findall(r'<header class="sb"', page)), 0, name)
+            self.assertIn('data-topnav-page="%s"' % kind, page, name)
+            self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', page, name)
+            self.assertLess(page.index('<header class="topnav topnav--site"'), page.index('class="wrap"'), name + ": header must be full-bleed before .wrap")
+            self.assertEqual(len(re.findall(r'href="/?front/topnav\.css"', page)), 1, name)
+            self.assertEqual(len(re.findall(r'src="/?site_topnav\.js"', page)), 1, name)
+            self.assertLess(page.index('<header class="topnav topnav--site"'), page.index("site_topnav.js"), name)
+            self.assertNotIn("site_nav.css", page, name)
+            self.assertNotIn("site_nav.js", page, name)
+            self.assertEqual(len(re.findall(r"<footer\b", page)), 0, name)
+            bar = re.search(r'<header class="topnav topnav--site"[^>]*>.*?</header>', page, re.S).group(0)
+            self.assertNotIn("style=", bar, name)
+            self.assertNotIn("onclick", bar, name)
+            self.assertNotIn("<script", bar, name)
+
+    def test_shared_engine_and_css_single_home_and_csp_safety(self):
+        self.assertFalse(os.path.exists(os.path.join(REPO, "web", "site", "player_topnav.js")), "player_topnav.js was replaced by site_topnav.js")
+        src = read("web", "site", "site_topnav.js")
+        self.assertTrue(all(b < 128 for b in src.encode("utf-8")), "site_topnav.js is ASCII")
+        for bad in ("=>", "let ", "const ", "`", "class ", "async ", "await ", "innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", ".style.", "setAttribute('style'"):
+            self.assertNotIn(bad, src, bad)
+        topnav_css = read("web", "front", "topnav.css")
+        for token in (".role-badge", ".role-badge.admin", ".role-badge.mod", ".stats-sep", ".btn-admin.active", ".topnav.topnav--site"):
+            self.assertIn(token, topnav_css, token)
+        self.assertNotIn(".role-badge {", read("electron-client", "renderer", "styles.css"))
+        self.assertNotIn('style="opacity:.35"', read("web", "shell.html"))
+        self.assertNotIn('style="opacity:.35"', read("electron-client", "renderer", "index.html"))
+
+    @unittest.skipUnless(shutil.which("node"), "node is not installed: site_topnav.js was not run")
+    def test_site_topnav_behavior_and_admin_gating_in_node(self):
+        done = subprocess.run(["node", os.path.join(REPO, "tests", "scripts", "web_site_topnav_check.js"), os.path.join(REPO, "web", "site", "site_topnav.js")], capture_output=True, text=True, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertRegex(done.stdout, r"site topnav: all \d+ checks passed")
 
 
 if __name__ == "__main__":

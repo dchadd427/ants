@@ -46,7 +46,7 @@ class Door:
         self.kept_at = 0.0                    # the kept replay is there from this time on (0: from the start)
         self.kept_listed = True
         self.names = PLAYERS
-        self.site_bar = False                 # True: the site's own files of the bar (site_nav, player_topnav) are served too, so that the bar looks as it does on the site
+        self.site_bar = False                 # True: the site's own files of the bar (site_nav, site_topnav) are served too, so that the bar looks as it does on the site
         self.hits = []
         door = self
 
@@ -130,8 +130,8 @@ class Door:
             return self.send(h, 200, b"\0asm", "application/wasm")
         if path in ("/matches.css", "/match_stats.css", "/death_map.css", "/replay_stats.css", "/game_menu.css", "/site_theme.css", "/player.css"):
             return self.send(h, 200, open(os.path.join(WEB, path[1:]), "rb").read(), "text/css")
-        if self.site_bar and path in ("/site_nav.css", "/site_nav.js", "/player_topnav.js"):
-            src = os.path.join(WEB, "site", path[1:]) if path == "/player_topnav.js" else os.path.join(WEB, path[1:])
+        if self.site_bar and path in ("/site_nav.css", "/site_nav.js", "/site_topnav.js"):
+            src = os.path.join(WEB, "site", path[1:]) if path == "/site_topnav.js" else os.path.join(WEB, path[1:])
             if os.path.isfile(src):
                 return self.send(h, 200, open(src, "rb").read(), "text/css" if path.endswith(".css") else "text/javascript")
         if path.startswith("/front/") or path in ("/favicon.png", "/favicon.ico"):

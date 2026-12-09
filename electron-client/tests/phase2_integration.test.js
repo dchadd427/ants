@@ -2301,3 +2301,58 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   const roomHandlerMatch = /client\.on\('room', \(room\) => \{[\s\S]*?\n    \}\);/.exec(appJs);
   assert.ok(roomHandlerMatch && roomHandlerMatch[0].includes('renderSidebarPlayers()'), "client.on('room') must refresh sidebar on seat RTT updates");
 });
+
+test('Unified topnav deep links: /?action=settings and /?action=profile open Settings and Name Editor cleanly', () => {
+  const vm = require('node:vm');
+  const appJs = readText('renderer/app.js');
+  const fnMatch = /function applyInitialDeepLinks\(\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(fnMatch, 'applyInitialDeepLinks() must exist in renderer/app.js');
+
+  function runDeepLink(search, withNameSheet = true) {
+    const calls = [];
+    const replaced = [];
+    const sandbox = {
+      URLSearchParams,
+      platform: { isElectron: false },
+      window: {
+        location: { pathname: '/', search, hash: '' },
+        history: {
+          state: null,
+          replaceState: (_st, _title, url) => replaced.push(url),
+        },
+      },
+      historyCtrl: { setPlayerFilter: (name) => calls.push(['historyFilter', name]) },
+      getActivePlayerName: () => 'Basil',
+      joinOnlineRoom: (code) => calls.push(['joinRoom', code]),
+      launchTutorial: () => calls.push(['tutorial']),
+      setActiveView: (v) => calls.push(['view', v]),
+      modalsCtrl: {
+        openHostPrompt: (arg) => calls.push(['hostPrompt', arg]),
+        openSettingsModal: (tab) => calls.push(['settings', tab]),
+      },
+      nameSheetCtrl: withNameSheet ? { open: () => calls.push(['nameSheet']) } : null,
+    };
+    vm.runInNewContext(`${fnMatch[0]}\napplyInitialDeepLinks();`, sandbox);
+    return { calls, replaced };
+  }
+
+  const settingsRes = runDeepLink('?action=settings');
+  assert.deepEqual(settingsRes.calls, [['settings', 'appearance']]);
+  assert.deepEqual(settingsRes.replaced, ['/']);
+
+  const profileRes = runDeepLink('?action=profile', true);
+  assert.deepEqual(profileRes.calls, [['nameSheet']]);
+  assert.deepEqual(profileRes.replaced, ['/']);
+
+  const profileFallback = runDeepLink('?action=profile', false);
+  assert.deepEqual(profileFallback.calls, [['settings', 'account']]);
+  assert.deepEqual(profileFallback.replaced, ['/']);
+
+  const playRes = runDeepLink('?action=play');
+  assert.deepEqual(playRes.calls, [['hostPrompt', null]]);
+  assert.deepEqual(playRes.replaced, ['/']);
+
+  const viewMap = runDeepLink('?view=mapmaker');
+  assert.deepEqual(viewMap.calls, [['view', 'mapmaker']]);
+  assert.deepEqual(viewMap.replaced, ['/']);
+});

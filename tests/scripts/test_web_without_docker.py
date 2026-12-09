@@ -416,12 +416,12 @@ class TheRealDockerfileReplayed(Scratch):
                 self.assertNotIn("@@SITE_", text, name)
                 self.assertNotIn("<footer", text, name)                                                   # (the game page has the bar: its stamp is hidden, and the bar's Menu shows it)
                 self.assertRegex(text, r'<span class="ver" id="game-version-line" hidden>', name)
-                self.assertRegex(text, r'<header class="sb"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
-        for name in ("matches.html", "match.html", "legal.html", "mapmaker.html"):          # (the pages with the bar at the top: no footer, the three stamps are on the bar for its Menu)
+                self.assertRegex(text, r'<header class="(?:topnav[^"]*|sb)"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
+        for name in ("matches.html", "match.html", "legal.html", "mapmaker.html"):          # (the pages with the bar at the top: no footer, the three stamps are on the bar)
             text = self.page("plain", name)
             self.assertNotIn("@@", text, name)
             self.assertNotIn("<footer", text, name)
-            self.assertRegex(text, r'<header class="sb"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
+            self.assertRegex(text, r'<header class="(?:topnav[^"]*|sb)"[^>]* data-version="%s" data-build="abc1234" data-built="\d{4}-\d{2}-\d{2} \d{2}:\d{2} PT"' % re.escape("v" + read("VERSION").strip()), name)
 
     def test_the_changelog_page_is_made_from_the_changelog_and_is_the_only_one(self):
         page = self.page("plain", "changelog.html")

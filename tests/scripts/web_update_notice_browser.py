@@ -73,17 +73,18 @@ class NoticeDoor(live.Door):
         if path == "/whats_new.json":
             return self.send(h, 404, "not found") if self.data is None else self.send(h, 200, json.dumps(self.data), "application/json")
         if path != "/play":
-            f = os.path.join(WEB, path.lstrip("/"))
-            if os.path.isfile(f) and not path.startswith("/index."):
-                with open(f, "rb") as fh:
-                    return self.send(h, 200, fh.read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"))
+            for root_dir in (os.path.join(WEB, "site"), WEB):
+                f = os.path.join(root_dir, path.lstrip("/"))
+                if os.path.isfile(f) and not path.startswith("/index."):
+                    with open(f, "rb") as fh:
+                        return self.send(h, 200, fh.read(), TYPES.get(os.path.splitext(f)[1], "application/octet-stream"))
             if path == "/live":
                 return self.js(h, 200, {"live": [], "count": 0})
         return super().route(h, path)
 
 
 LOOK = """(function (sel) {
-    var s = document.querySelector(sel), de = document.documentElement, bar = document.querySelector('header.sb');
+    var s = document.querySelector(sel), de = document.documentElement, bar = document.querySelector('header.topnav, header.sb');
     if (!s) return null;
     var r = s.getBoundingClientRect(), b = bar ? bar.getBoundingClientRect() : null;
     var rect = function (e) { var q = e.getBoundingClientRect(); return [Math.round(q.left), Math.round(q.top), Math.round(q.right), Math.round(q.bottom)]; };
@@ -266,7 +267,7 @@ def main():
             door.data = NEWER
             door.set(mode="ok", freeze=True)
             open_page(tab, "/play?replay=" + live.KEPT)
-            until(tab, "!!window.AntsUpdate && !!document.querySelector('header.sb')", 15)
+            until(tab, "!!window.AntsUpdate && !!document.querySelector('header.topnav, header.sb')", 15)
             time.sleep(4.5)
             check(not tab.ev("!!document.querySelector('.upd-strip')"), "game page: while the game loads (the stand-in never says that it is ready) there is no strip, though a newer version is known")
             tab.ev("window.isReadyToPlay = true")                       # (what the page sets when the game has started: the stand-in game does not run that part)

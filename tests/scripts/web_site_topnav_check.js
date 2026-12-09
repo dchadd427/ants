@@ -1,0 +1,410 @@
+// Unit tests for the shared unified topbar engine (web/site/site_topnav.js) run in Node against a lightweight fake DOM.
+// Covers:
+//   - Site-page render mode (/matches, /match, /admin): full lobby topbar DOM, active tab / active admin state, CSP safety (zero innerHTML, zero inline style / .style.*)
+//   - Strict admin-only visibility: #btnAdminPanel and /admin href NEVER present in DOM for signed-out, none, or mod users; present ONLY when /hub/me confirms admin or owner
+//   - XSS & avatar safety: malicious display name rendered as plain text, invalid pic rejected, valid 32-hex pic rendered as /hub/pic/<hex>.png
+//   - Live server stats hydration (/stats + /live) and offline indicator
+//   - /play hydration mode: preserves static shell.html markup, unhides site tabs/stats/profile, attaches data-nav-href="/admin" for admin/owner, wires antsPlayerLeave on Sign Out, tracks match/replay/spectating status, skips body.embed
+//   - DEV pill on localhost and Desktop App CTA hidden on mobile UA
+// Usage: node tests/scripts/web_site_topnav_check.js web/site/site_topnav.js
+'use strict';
+const path = require('path');
+
+const TARGET = path.resolve(process.argv[2] || path.join(__dirname, '..', '..', 'web', 'site', 'site_topnav.js'));
+const TOPNAV = require(TARGET);
+
+let checks = 0;
+let failures = 0;
+function check(label, ok, detail) {
+    checks++;
+    if (!ok) {
+        failures++;
+        console.log('FAIL ' + label + (detail === undefined ? '' : ' (' + detail + ')'));
+    }
+}
+const same = (label, got, want) => check(label, JSON.stringify(got) === JSON.stringify(want), JSON.stringify(got) + ' !== ' + JSON.stringify(want));
+const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+
+function makeDom() {
+    function makeClassList(node) {
+        const list = () => (node.attrs['class'] || '').split(/\s+/).filter(Boolean);
+        const set = (arr) => { node.attrs['class'] = arr.join(' '); };
+        return {
+            contains: (c) => list().includes(c),
+            add: (...cs) => { const cur = list(); cs.forEach((c) => { if (!cur.includes(c)) cur.push(c); }); set(cur); },
+            remove: (...cs) => { set(list().filter((x) => !cs.includes(x))); },
+            toggle: (c, force) => {
+                const cur = list();
+                const has = cur.includes(c);
+                const on = force === undefined ? !has : !!force;
+                if (on && !has) cur.push(c);
+                if (!on && has) cur.splice(cur.indexOf(c), 1);
+                set(cur);
+            }
+        };
+    }
+
+    function createNode(tag, ns) {
+        const n = {
+            tagName: tag.toLowerCase(),
+            namespaceURI: ns || null,
+            attrs: {},
+            children: [],
+            parentNode: null,
+            listeners: {},
+            own: '',
+            type: '',
+            styleSet: [],
+            innerHTMLUsed: false
+        };
+        Object.defineProperty(n, 'id', {
+            get: () => n.attrs.id || '',
+            set: (v) => { n.attrs.id = String(v); }
+        });
+        Object.defineProperty(n, 'className', {
+            get: () => n.attrs['class'] || '',
+            set: (v) => { n.attrs['class'] = String(v); }
+        });
+        Object.defineProperty(n, 'src', {
+            get: () => n.attrs.src || '',
+            set: (v) => { n.attrs.src = String(v); }
+        });
+        Object.defineProperty(n, 'alt', {
+            get: () => n.attrs.alt || '',
+            set: (v) => { n.attrs.alt = String(v); }
+        });
+        Object.defineProperty(n, 'innerHTML', {
+            get: () => '',
+            set: () => { n.innerHTMLUsed = true; throw new Error('innerHTML is forbidden by strict CSP'); }
+        });
+        n.style = new Proxy({}, {
+            set: (_t, prop, val) => { n.styleSet.push([String(prop), String(val)]); throw new Error('inline style is forbidden by strict CSP: ' + String(prop)); }
+        });
+        n.classList = makeClassList(n);
+        n.setAttribute = (k, v) => {
+            if (String(k).toLowerCase() === 'style') throw new Error('style attribute is forbidden by strict CSP');
+            n.attrs[k] = String(v);
+        };
+        n.getAttribute = (k) => (Object.prototype.hasOwnProperty.call(n.attrs, k) ? n.attrs[k] : null);
+        n.hasAttribute = (k) => Object.prototype.hasOwnProperty.call(n.attrs, k);
+        n.appendChild = (c) => {
+            if (c.parentNode) c.parentNode.removeChild(c);
+            c.parentNode = n;
+            n.children.push(c);
+            return c;
+        };
+        n.insertBefore = (c, ref) => {
+            if (c.parentNode) c.parentNode.removeChild(c);
+            c.parentNode = n;
+            const at = ref ? n.children.indexOf(ref) : -1;
+            if (at < 0) n.children.push(c);
+            else n.children.splice(at, 0, c);
+            return c;
+        };
+        n.removeChild = (c) => {
+            const at = n.children.indexOf(c);
+            if (at >= 0) n.children.splice(at, 1);
+            c.parentNode = null;
+            return c;
+        };
+        n.addEventListener = (t, f) => { (n.listeners[t] = n.listeners[t] || []).push(f); };
+        n.click = () => { (n.listeners.click || []).forEach((f) => f({ preventDefault() {} })); };
+        Object.defineProperty(n, 'textContent', {
+            get: () => n.own + n.children.map((c) => c.textContent).join(''),
+            set: (v) => { n.own = String(v); n.children.forEach((c) => { c.parentNode = null; }); n.children = []; }
+        });
+        n.all = () => n.children.reduce((acc, c) => acc.concat([c], c.all ? c.all() : []), []);
+        n.querySelector = (sel) => {
+            if (sel === 'header.topnav') return n.all().find((x) => x.tagName === 'header' && x.classList.contains('topnav')) || null;
+            if (sel === '.nav-right') return n.all().find((x) => x.classList.contains('nav-right')) || null;
+            if (sel.startsWith('#')) return n.all().find((x) => x.id === sel.slice(1)) || null;
+            if (sel.startsWith('.')) return n.all().find((x) => x.classList.contains(sel.slice(1))) || null;
+            return n.all().find((x) => x.tagName === sel.toLowerCase()) || null;
+        };
+        n.querySelectorAll = (sel) => {
+            if (sel.startsWith('.')) return n.all().filter((x) => x.classList.contains(sel.slice(1)));
+            return n.all().filter((x) => x.tagName === sel.toLowerCase());
+        };
+        return n;
+    }
+
+    const doc = {
+        hidden: false,
+        listeners: {},
+        body: createNode('body'),
+        createElement: (tag) => createNode(tag, null),
+        createElementNS: (ns, tag) => createNode(tag, ns),
+        createTextNode: (text) => { const t = createNode('#text'); t.own = String(text); return t; },
+        addEventListener: (t, f) => { (doc.listeners[t] = doc.listeners[t] || []).push(f); }
+    };
+    doc.querySelector = (sel) => doc.body.querySelector(sel);
+    doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
+    doc.getElementById = (id) => doc.body.all().find((x) => x.id === id) || null;
+    return doc;
+}
+
+function makeEnv(opts) {
+    opts = Object.assign({
+        pageKind: 'matches',
+        embed: false,
+        hostname: 'beta.playants.org',
+        host: 'beta.playants.org',
+        search: '',
+        ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/130.0',
+        me: { login: true, you: null },
+        stats: { now: { matches: 2, players: 14 } },
+        live: { live: [{ id: 'a' }, { id: 'b' }] },
+        localStorageData: {}
+    }, opts);
+
+    const doc = makeDom();
+    if (opts.embed) doc.body.classList.add('embed');
+
+    let header;
+    if (opts.pageKind === 'play') {
+        header = doc.createElement('header');
+        header.className = 'topnav';
+        const left = doc.createElement('div'); left.className = 'nav-left';
+        const brand = doc.createElement('a'); brand.id = 'brandHome'; brand.className = 'brand-lockup'; brand.setAttribute('href', '/');
+        const img = doc.createElement('img'); img.id = 'brandEmblemImg'; img.src = 'assets/ui_3d/app_icon_3d.png';
+        brand.appendChild(img);
+        left.appendChild(brand);
+        const nav = doc.createElement('nav'); nav.className = 'nav-tabs';
+        [['tabLobbies', '/?view=lobbies'], ['tabHistory', '/?view=history'], ['tabMapMaker', '/mapmaker']].forEach(([id, href]) => {
+            const a = doc.createElement('a'); a.id = id; a.className = 'nav-tab hidden'; a.setAttribute('href', href); a.setAttribute('data-nav-href', href);
+            nav.appendChild(a);
+        });
+        left.appendChild(nav);
+        const right = doc.createElement('div'); right.className = 'nav-right';
+        const dev = doc.createElement('span'); dev.id = 'devServerBadge'; dev.className = 'dev-pill hidden'; right.appendChild(dev);
+        const cta = doc.createElement('div'); cta.id = 'webDesktopAppCta'; cta.className = 'web-app-cta hidden';
+        const launch = doc.createElement('button'); launch.id = 'btnLaunchInstalledApp'; cta.appendChild(launch);
+        right.appendChild(cta);
+        const stats = doc.createElement('div'); stats.id = 'navStatsChip'; stats.className = 'stats-chip hidden';
+        const dot = doc.createElement('span'); dot.id = 'navConnDot'; dot.className = 'dot-live'; stats.appendChild(dot);
+        const mc = doc.createElement('b'); mc.id = 'navMatchesCount'; mc.textContent = '0'; stats.appendChild(mc);
+        const oc = doc.createElement('b'); oc.id = 'navOnlineCount'; oc.textContent = '0'; stats.appendChild(oc);
+        right.appendChild(stats);
+        const login = doc.createElement('button'); login.id = 'btnDiscordLogin'; login.className = 'btn-sm btn-discord hidden'; right.appendChild(login);
+        const pill = doc.createElement('a'); pill.id = 'profilePill'; pill.className = 'profile-pill hidden'; pill.setAttribute('href', '/');
+        const av = doc.createElement('div'); av.id = 'profileAvatar'; av.className = 'avatar is-guest'; pill.appendChild(av);
+        const nm = doc.createElement('span'); nm.id = 'profileName'; nm.className = 'profile-name'; pill.appendChild(nm);
+        const st = doc.createElement('span'); st.id = 'profileStatus'; st.className = 'profile-sub'; pill.appendChild(st);
+        right.appendChild(pill);
+        const logout = doc.createElement('button'); logout.id = 'btnDiscordLogout'; logout.className = 'btn-sm btn-ghost btn-signout hidden'; right.appendChild(logout);
+        header.appendChild(left);
+        header.appendChild(right);
+    } else {
+        header = doc.createElement('header');
+        header.className = 'topnav topnav--site';
+        header.setAttribute('data-topnav-page', opts.pageKind);
+    }
+    doc.body.appendChild(header);
+
+    const fetches = [];
+    const navLog = [];
+    const intervals = [];
+    const win = {
+        document: doc,
+        navigator: { userAgent: opts.ua },
+        location: {
+            hostname: opts.hostname,
+            host: opts.host,
+            search: opts.search,
+            href: '',
+            assign: (u) => navLog.push(['assign', u]),
+            reload: () => navLog.push(['reload'])
+        },
+        localStorage: {
+            getItem: (k) => (Object.prototype.hasOwnProperty.call(opts.localStorageData, k) ? opts.localStorageData[k] : null)
+        },
+        setTimeout: (fn) => { fn(); return 1; },
+        setInterval: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
+        clearInterval: () => {},
+        fetch: (url, init) => {
+            fetches.push({ url, init });
+            if (url === '/hub/me') {
+                if (opts.me === 'fail') return Promise.reject(new Error('offline'));
+                return Promise.resolve({ ok: true, json: () => Promise.resolve(opts.me) });
+            }
+            if (url === '/stats') {
+                if (opts.stats === 'fail') return Promise.reject(new Error('offline'));
+                return Promise.resolve({ ok: opts.stats !== null, json: () => Promise.resolve(opts.stats) });
+            }
+            if (url === '/live') {
+                if (opts.live === 'fail') return Promise.reject(new Error('offline'));
+                return Promise.resolve({ ok: opts.live !== null, json: () => Promise.resolve(opts.live) });
+            }
+            if (url === '/hub/logout') {
+                return Promise.resolve({ ok: true, json: () => Promise.resolve({ ok: true }) });
+            }
+            return Promise.resolve({ ok: false, json: () => Promise.resolve(null) });
+        }
+    };
+    if (opts.extraWin) Object.assign(win, opts.extraWin);
+    const ctrl = TOPNAV.init(win, doc);
+    return { doc, win, header, ctrl, fetches, navLog };
+}
+
+function allHrefs(root) {
+    return root.all().map((n) => n.getAttribute('href')).filter(Boolean);
+}
+
+(async () => {
+    // 1. /matches signed-out guest: full lobby topbar, active Match History tab, NO /admin link anywhere
+    {
+        const env = makeEnv({
+            pageKind: 'matches',
+            localStorageData: { ants_uncles_settings_v2: JSON.stringify({ playerName: 'Wren' }) }
+        });
+        await flush();
+        const h = env.header;
+        check('/matches builds brandHome -> /', env.doc.getElementById('brandHome').getAttribute('href') === '/');
+        check('/matches builds PLAY CTA -> /?action=play', env.doc.getElementById('btnPlay').getAttribute('href') === '/?action=play');
+        check('/matches marks Match History active + aria-current="page"',
+            env.doc.getElementById('tabHistory').classList.contains('active') &&
+            env.doc.getElementById('tabHistory').getAttribute('aria-current') === 'page' &&
+            env.doc.getElementById('tabHistory').getAttribute('href') === '/matches');
+        check('/matches links Lobbies -> /?view=lobbies and Map Maker -> /?view=mapmaker',
+            env.doc.getElementById('tabLobbies').getAttribute('href') === '/?view=lobbies' &&
+            env.doc.getElementById('tabMapMaker').getAttribute('href') === '/?view=mapmaker');
+        check('/matches links Profile -> /?action=profile and Settings -> /?action=settings',
+            env.doc.getElementById('profilePill').getAttribute('href') === '/?action=profile' &&
+            env.doc.getElementById('btnOpenSettings').getAttribute('href') === '/?action=settings');
+        check('/matches uses .stats-sep instead of inline style', h.querySelectorAll('.stats-sep').length === 1);
+        check('/matches hydrates stats chip (2 live, 14 online)',
+            env.doc.getElementById('navMatchesCount').textContent === '2' &&
+            env.doc.getElementById('navOnlineCount').textContent === '14' &&
+            !env.doc.getElementById('navConnDot').classList.contains('offline'));
+        check('/matches guest shows localStorage playerName and Sign in with Discord',
+            env.doc.getElementById('profileName').textContent === 'Wren' &&
+            env.doc.getElementById('profileAvatar').classList.contains('is-guest') &&
+            !env.doc.getElementById('btnDiscordLogin').classList.contains('hidden') &&
+            env.doc.getElementById('btnDiscordLogout').classList.contains('hidden'));
+        check('/matches signed-out DOM has ZERO /admin links and no #btnAdminPanel',
+            env.doc.getElementById('btnAdminPanel') === null &&
+            allHrefs(env.doc.body).every((u) => !/\/admin\b/.test(u)));
+        check('/matches uses SVG createElementNS for pencil and settings icons (no inline style)',
+            h.querySelectorAll('svg').length === 2 &&
+            h.querySelectorAll('svg').every((s) => s.namespaceURI === 'http://www.w3.org/2000/svg') &&
+            h.all().every((n) => n.styleSet.length === 0 && !n.innerHTMLUsed));
+    }
+
+    // 2. /match marks Match History active too
+    {
+        const env = makeEnv({ pageKind: 'match' });
+        await flush();
+        check('/match marks Match History active + aria-current="page"',
+            env.doc.getElementById('tabHistory').classList.contains('active') &&
+            env.doc.getElementById('tabHistory').getAttribute('aria-current') === 'page');
+    }
+
+    // 3. Role-based visibility: none & mod NEVER get /admin; admin & owner DO get /admin
+    for (const [label, you, wantAdmin, wantBadge] of [
+        ['player role=none', { name: 'pebble', role: 'none', mod: false }, false, null],
+        ['moderator role=mod', { name: 'sage', role: 'mod', mod: true }, false, 'MOD'],
+        ['admin role=admin', { name: 'basil', role: 'admin', mod: true, pic: 'a'.repeat(32) }, true, 'ADMIN'],
+        ['owner role=owner', { name: 'tess', role: 'owner', mod: true, pic: '../evil' }, true, 'ADMIN']
+    ]) {
+        const env = makeEnv({ pageKind: 'matches', me: { login: true, you } });
+        await flush();
+        const adminBtn = env.doc.getElementById('btnAdminPanel');
+        check(label + ': admin button presence', (adminBtn !== null) === wantAdmin);
+        check(label + ': non-admin DOM free of /admin', wantAdmin || allHrefs(env.doc.body).every((u) => !/\/admin\b/.test(u)));
+        const badge = env.header.querySelector('.role-badge');
+        same(label + ': role badge text', badge ? badge.textContent : null, wantBadge);
+        if (you.pic === 'a'.repeat(32)) {
+            const img = env.doc.getElementById('profileAvatar').querySelector('img');
+            check('valid 32-hex avatar renders /hub/pic/<hex>.png', !!img && img.src === '/hub/pic/' + 'a'.repeat(32) + '.png');
+        }
+        if (you.pic === '../evil') {
+            check('invalid avatar pic rejected and falls back to initial',
+                env.doc.getElementById('profileAvatar').querySelector('img') === null &&
+                env.doc.getElementById('profileAvatar').textContent === 'T');
+        }
+    }
+
+    // 4. /admin page: signed-out has NO Admin button; verified admin gets active Admin button with aria-current="page"
+    {
+        const outEnv = makeEnv({ pageKind: 'admin', me: { login: true, you: null } });
+        await flush();
+        check('/admin signed-out has no #btnAdminPanel and no active nav tab',
+            outEnv.doc.getElementById('btnAdminPanel') === null &&
+            !outEnv.doc.getElementById('tabHistory').classList.contains('active'));
+
+        const admEnv = makeEnv({ pageKind: 'admin', me: { login: true, you: { name: 'basil', role: 'admin', mod: true } } });
+        await flush();
+        const btn = admEnv.doc.getElementById('btnAdminPanel');
+        check('/admin signed-in admin shows active #btnAdminPanel with aria-current="page"',
+            !!btn && btn.classList.contains('active') && btn.getAttribute('aria-current') === 'page' && btn.getAttribute('href') === '/admin');
+        // Logout on /admin posts /hub/logout with credentials and reloads
+        admEnv.doc.getElementById('btnDiscordLogout').click();
+        await flush();
+        const post = admEnv.fetches.find((f) => f.url === '/hub/logout');
+        check('/admin Sign Out POSTs /hub/logout with same-origin credentials and reloads',
+            !!post && post.init.method === 'POST' && post.init.credentials === 'same-origin' &&
+            JSON.stringify(admEnv.navLog) === JSON.stringify([['reload']]));
+    }
+
+    // 5. XSS safety: HTML in display name is text-only
+    {
+        const evil = '<img src=x onerror=alert(1)>';
+        const env = makeEnv({ pageKind: 'matches', me: { login: true, you: { name: evil, role: 'none' } } });
+        await flush();
+        const nameSpan = env.doc.getElementById('profileName');
+        check('malicious display name rendered strictly as text with no injected img',
+            nameSpan.textContent === evil && nameSpan.querySelectorAll('img').length === 0);
+    }
+
+    // 6. Stats offline fallback, DEV badge on localhost, Desktop CTA hidden on mobile
+    {
+        const env = makeEnv({
+            pageKind: 'matches',
+            hostname: 'localhost',
+            host: 'localhost:8080',
+            ua: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148',
+            stats: 'fail',
+            live: 'fail'
+        });
+        await flush();
+        check('offline stats sets dot-live.offline', env.doc.getElementById('navConnDot').classList.contains('offline'));
+        check('localhost shows DEV badge', !env.doc.getElementById('devServerBadge').classList.contains('hidden') && env.doc.getElementById('devServerBadge').textContent.includes('localhost:8080'));
+        check('mobile UA keeps Desktop App CTA hidden', env.doc.getElementById('webDesktopAppCta').classList.contains('hidden'));
+    }
+
+    // 7. /play hydration mode: unhides tabs, keeps leave guard, injects guarded admin link for admins, skips embed
+    {
+        const leaveCalls = [];
+        const env = makeEnv({
+            pageKind: 'play',
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } },
+            extraWin: {
+                isReadyToPlay: true,
+                Module: { _ants_match_running: () => 1 },
+                antsPlayerLeave: { requestNavigation: (opts) => { leaveCalls.push(opts); opts.onConfirm(); } }
+            }
+        });
+        await flush();
+        check('/play unhides tabs, stats, profile and upgrades mapmaker/profile hrefs',
+            !env.doc.getElementById('tabLobbies').classList.contains('hidden') &&
+            env.doc.getElementById('tabMapMaker').getAttribute('href') === '/?view=mapmaker' &&
+            env.doc.getElementById('profilePill').getAttribute('href') === '/?action=profile');
+        check('/play sets profileStatus to In Match when WASM match is running',
+            env.doc.getElementById('profileStatus').textContent === 'In Match');
+        const adm = env.doc.getElementById('btnAdminPanel');
+        check('/play injects guarded #btnAdminPanel with data-nav-href="/admin" for admin',
+            !!adm && adm.getAttribute('href') === '/admin' && adm.getAttribute('data-nav-href') === '/admin');
+        env.doc.getElementById('btnDiscordLogout').click();
+        await flush();
+        check('/play Sign Out routes through antsPlayerLeave and navigates to /',
+            leaveCalls.length === 1 && leaveCalls[0].label === 'Sign Out' &&
+            JSON.stringify(env.navLog) === JSON.stringify([['assign', '/']]));
+
+        const embedEnv = makeEnv({ pageKind: 'play', embed: true });
+        await flush();
+        check('/play skips hydration in embed mode', embedEnv.ctrl === null && embedEnv.fetches.length === 0);
+    }
+
+    console.log(failures ? failures + ' of ' + checks + ' checks FAILED' : 'site topnav: all ' + checks + ' checks passed');
+    process.exit(failures ? 1 : 0);
+})().catch((err) => { console.log('FAIL: ' + (err && err.stack || err)); process.exit(1); });

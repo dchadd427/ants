@@ -108,16 +108,16 @@ class TheCommonFiles(unittest.TestCase):
     def test_every_page_has_the_site_bar_with_the_discord_link_and_no_page_of_its_own(self):
         for name in PAGES:
             page = read("web", name)
-            bar = re.search(r'<header class="sb"[^>]*>.*?</header>', page, re.S).group(0)                    # (the bar of every page: web/site_nav.css, web/site_nav.js)
-            self.assertIn('<a class="btn sbdc" href="https://discord.gg/WaWrXQnKPj" target="_blank" rel="noopener noreferrer" aria-label="Discord server"><svg class="dc"', bar, name)
-            self.assertEqual(page.count("discord.gg"), 1, name)
-            self.assertEqual(len(re.findall(r"<img", bar)), 0, name + ": the bar has no picture")
+            kind = "matches" if name == "matches.html" else "match"
+            bar = re.search(r'<header class="topnav topnav--site"[^>]*></header>', page, re.S).group(0)
+            self.assertIn('data-topnav-page="%s"' % kind, bar, name)
+            self.assertLess(page.index(bar), page.index('<main class="wrap">'), name + ": unified topbar is full-bleed before .wrap")
             self.assertNotIn('class="mast"', page, name)
-            self.assertIn('<link rel="stylesheet" href="site_nav.css">', page, name)
-            self.assertIn('<script src="site_nav.js"></script>\n<script src="replay_page.js"></script>', page, name)      # (the bar's script before the page's own)
+            self.assertIn('<link rel="stylesheet" href="/front/topnav.css">', page, name)
+            self.assertIn('<script src="/site_topnav.js"></script>\n<script src="replay_page.js"></script>', page, name)
             self.assertEqual(len(re.findall(r"<h1[ >]", page)), 1, name)
         css = read("web", "matches.css")
-        self.assertNotIn(".mast", css)                                                                       # (the bar's rules are web/site_nav.css's)
+        self.assertNotIn(".mast", css)                                                                       # (the bar's rules are web/front/topnav.css's)
         self.assertNotIn(".discord", css)
 
     def test_the_one_stylesheet_is_the_pages_and_the_colors_are_the_front_pages(self):
@@ -151,8 +151,8 @@ class TheListPage(unittest.TestCase):
         self.assertIn("askTimer = setTimeout(run, wait)", self.page)
         self.assertIn("go(copy(state, { q: q }), false, false, 0)", self.page)                               # (the search has waited already)
         self.assertIn("'Back to the first page'", self.page)                                                 # (a page past the last one has a way back)
-        self.assertNotIn("fetch('/live'", self.page)                                                         # (the count of live matches is web/site_nav.js's one look: data-live="now")
-        self.assertIn('<header class="sb" data-live="now" ', self.page)
+        self.assertNotIn("fetch('/live'", self.page)                                                         # (the live stats chip is web/site/site_topnav.js's)
+        self.assertIn('<header class="topnav topnav--site" data-topnav-page="matches" ', self.page)
 
     def test_it_says_what_it_shows_and_what_went_wrong_in_the_approved_words(self):
         for words in ("Every match played here.", "Find a map or a player", "No match fits those filters.", "Clear the filters", "Stats & replay", "Older version", "Replay removed",
