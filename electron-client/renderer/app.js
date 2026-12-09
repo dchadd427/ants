@@ -412,6 +412,7 @@
     lastBeaconProbeAt: 0,
     globalChatLines: [],
     onlinePlayers: [],
+    lastSidebarPlayersSig: '',
     onlineCount: 0,
     chatChimeMuted: false,
     mobilePlayersDrawerOpen: false,
@@ -507,6 +508,42 @@
       return `${cleanBase}/hub/pic/${encodeURIComponent(raw)}.png`;
     }
     return '';
+  }
+
+  const AVATAR_FAIL_MAX = 200;
+  const AVATAR_FAIL_TTL_MS = 10 * 60 * 1000;
+  const failedAvatarUrls = new Map();
+
+  function isAvatarUrlFailed(url, nowMs) {
+    if (!url || typeof url !== 'string') return false;
+    const failedAt = failedAvatarUrls.get(url);
+    if (failedAt === undefined) return false;
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    if (now - failedAt >= AVATAR_FAIL_TTL_MS) {
+      failedAvatarUrls.delete(url);
+      return false;
+    }
+    return true;
+  }
+
+  function markAvatarUrlFailed(url, nowMs) {
+    if (!url || typeof url !== 'string') return;
+    const now = typeof nowMs === 'number' ? nowMs : Date.now();
+    if (failedAvatarUrls.has(url)) {
+      failedAvatarUrls.delete(url);
+    }
+    failedAvatarUrls.set(url, now);
+    while (failedAvatarUrls.size > AVATAR_FAIL_MAX) {
+      const oldestKey = failedAvatarUrls.keys().next().value;
+      if (oldestKey === undefined) break;
+      failedAvatarUrls.delete(oldestKey);
+    }
+  }
+
+  function resolveRenderableAvatarUrl(rawPic, baseUrl) {
+    const url = resolveSafeAvatarUrl(rawPic, baseUrl);
+    if (!url || isAvatarUrlFailed(url)) return '';
+    return url;
   }
 
   function normalizePreviewUrl(raw) {
@@ -783,7 +820,11 @@
     if (!you || typeof you !== 'object' || !you.name) return null;
     const base = platform.normalizeServerUrl(state.settings.serverUrl);
     const pic = you.pic || you.avatar || '';
-    const avatarUrl = resolveSafeAvatarUrl(pic, base) || (prevUser && prevUser.avatarUrl) || '';
+    const hasAuthoritativePics = Object.prototype.hasOwnProperty.call(you, 'pics');
+    const samePrevUser = Boolean(prevUser && prevUser.name === String(you.name));
+    const resolvedPic = resolveSafeAvatarUrl(pic, base);
+    const avatarUrl =
+      resolvedPic || (!hasAuthoritativePics && samePrevUser && prevUser.avatarUrl ? prevUser.avatarUrl : '');
     const prevK = prevUser && prevUser.k ? prevUser.k : '';
     return {
       name: String(you.name),
@@ -1252,7 +1293,10 @@
             nick: state.discordUser.nick || '',
             tag: state.discordUser.tag || '',
             role: state.discordUser.role || 'none',
-            avatarUrl: state.discordUser.avatarUrl || '',
+            avatarUrl:
+              state.discordUser.avatarUrl && !isAvatarUrlFailed(state.discordUser.avatarUrl)
+                ? state.discordUser.avatarUrl
+                : '',
             nickat: state.discordUser.nickat || 0,
             nickfree: state.discordUser.nickfree || 0,
           };
@@ -1714,20 +1758,60 @@
     const adminBtn = $('btnAdminPanel');
     if (adminBtn) adminBtn.classList.toggle('hidden', !isAdminRole(role));
     const avatarEl = $('profileAvatar');
-    clearNode(avatarEl);
     avatarEl.classList.toggle('is-guest', !signedIn);
     const avatarInitial = getAvatarInitialSafe(name);
-    if (signedIn && state.discordUser.avatarUrl) {
-      const img = el('img');
-      img.src = state.discordUser.avatarUrl;
-      img.alt = name;
-      img.onerror = () => {
-        clearNode(avatarEl);
+    const rawAvatarUrl = signedIn && state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
+    const avatarFailed =
+      typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
+    const desiredAvatarUrl = rawAvatarUrl && !avatarFailed ? rawAvatarUrl : '';
+    const desiredAvatarKey = desiredAvatarUrl ? `img:${desiredAvatarUrl}` : `txt:${avatarInitial}`;
+    const currentAvatarKey = avatarEl.dataset ? avatarEl.dataset.avatarKey : '';
+    const hasRenderedContent = Boolean(avatarEl.firstChild || avatarEl.textContent);
+    if (currentAvatarKey !== desiredAvatarKey || !hasRenderedContent) {
+      clearNode(avatarEl);
+      if (avatarEl.dataset) avatarEl.dataset.avatarKey = desiredAvatarKey;
+      if (desiredAvatarUrl) {
+        const fallbackText = document.createTextNode(avatarInitial);
+        avatarEl.appendChild(fallbackText);
+        const img = el('img');
+        img.alt = name;
+        if (img.style) {
+          img.style.position = 'absolute';
+          img.style.inset = '0';
+          img.style.opacity = '0';
+        }
+        const revealImg = () => {
+          if (avatarEl.dataset && avatarEl.dataset.avatarKey !== desiredAvatarKey) return;
+          if (img.style) {
+            img.style.opacity = '';
+            img.style.position = '';
+            img.style.inset = '';
+          }
+          if (fallbackText.parentNode === avatarEl) avatarEl.removeChild(fallbackText);
+        };
+        img.onload = revealImg;
+        img.onerror = () => {
+          if (typeof markAvatarUrlFailed === 'function') markAvatarUrlFailed(desiredAvatarUrl);
+          if (avatarEl.dataset && avatarEl.dataset.avatarKey !== desiredAvatarKey) return;
+          const latestInitial = getAvatarInitialSafe(getActivePlayerName());
+          clearNode(avatarEl);
+          avatarEl.textContent = latestInitial;
+          if (avatarEl.dataset) avatarEl.dataset.avatarKey = `txt:${latestInitial}`;
+        };
+        img.src = desiredAvatarUrl;
+        avatarEl.appendChild(img);
+        if (img.complete && img.naturalWidth > 0) {
+          revealImg();
+        }
+      } else {
         avatarEl.textContent = avatarInitial;
-      };
-      avatarEl.appendChild(img);
-    } else {
-      avatarEl.textContent = avatarInitial;
+      }
+    } else if (desiredAvatarUrl && avatarEl.childNodes) {
+      for (let i = 0; i < avatarEl.childNodes.length; i++) {
+        const ch = avatarEl.childNodes[i];
+        if (ch && ch.tagName === 'IMG' && ch.alt !== name) ch.alt = name;
+        else if (ch && ch.nodeType === 3 && ch.textContent !== avatarInitial) ch.textContent = avatarInitial;
+      }
     }
     let statusText = signedIn ? 'Discord' : 'Guest';
     if (state.gameRunning) statusText = 'In Match';
@@ -5412,7 +5496,7 @@
 
   function renderSidebarPlayers() {
     const list = $('playerList');
-    clearNode(list);
+    if (!list) return;
     const admins = [];
     const mods = [];
     const playing = [];
@@ -5471,35 +5555,108 @@
     }
 
     const myNameLower = getActivePlayerName().toLowerCase();
+    const baseUrl = platform.normalizeServerUrl(state.settings.serverUrl);
+    const activeRoomLower = state.lobby && state.lobby.roomCode ? state.lobby.roomCode.toLowerCase() : '';
+    const hasChatMenu = Boolean(chatPlusCtrl);
+    const isOnlineState = Boolean(state.hub.online || state.wsConnected);
 
-    const renderGroup = (title, items) => {
-      if (!items.length) return;
-      const group = el('div');
-      const head = el('div', 'p-group-label');
-      head.appendChild(el('span', '', title));
-      head.appendChild(el('span', '', String(items.length)));
-      group.appendChild(head);
+    const groupSpecs = [
+      ['Administrators', admins],
+      ['Moderators', mods],
+      ['Playing', playing],
+      ['Waiting', waiting],
+    ];
+    if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', looking]);
 
-      const baseUrl = platform.normalizeServerUrl(state.settings.serverUrl);
-      for (const item of items.slice(0, 30)) {
+    const preparedGroups = [];
+    const sigParts = [hasChatMenu ? '1' : '0', isOnlineState ? '1' : '0'];
+    for (let g = 0; g < groupSpecs.length; g++) {
+      const title = groupSpecs[g][0];
+      const items = groupSpecs[g][1];
+      if (!items.length) continue;
+      const slice = items.slice(0, 30);
+      const rows = [];
+      sigParts.push(`G:${title}:${items.length}`);
+      for (let i = 0; i < slice.length; i++) {
+        const item = slice[i];
         const pres = item._pres || resolvePlayerPresence(item);
-        const row = el('div', 'p-row is-interactive');
-        row.setAttribute('tabindex', '0');
+        const displayName = item.name || 'Player';
+        const isSelfRow = Boolean(item.name && item.name.toLowerCase() === myNameLower);
         const directPing = normalizePingMs(item.ping);
         const pingVal = directPing !== null
           ? directPing
-          : (item.name && item.name.toLowerCase() === myNameLower ? normalizePingMs(state.myPingMs) : null);
-        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(pingVal);
+          : (isSelfRow ? normalizePingMs(state.myPingMs) : null);
+        const selfAvatarFallback =
+          state.wsAuthenticated &&
+          state.discordUser &&
+          (state.discordUser.name === item.name ||
+            (state.discordUser.nick && state.discordUser.nick === item.name))
+            ? state.discordUser.avatarUrl
+            : '';
+        const rawPic = item.pic || item.avatar || selfAvatarFallback;
+        const avatarUrl =
+          typeof resolveRenderableAvatarUrl === 'function'
+            ? resolveRenderableAvatarUrl(rawPic, baseUrl)
+            : resolveSafeAvatarUrl(rawPic, baseUrl);
+        const initial = getAvatarInitialSafe(item.name || '?');
+        const tag = typeof item.tag === 'string' ? item.tag : '';
+        const role = item.role || 'none';
+        const rowId = Number.isInteger(item.rowId) && item.rowId > 0 ? item.rowId : 0;
+        const joinCode = pres.joinCode || '';
+        const slot = pres.slot || 0;
+        const canJoinRoom = Boolean(joinCode) && !(activeRoomLower && activeRoomLower === joinCode.toLowerCase());
+        sigParts.push(
+          `${rowId}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
+        );
+        rows.push({
+          item,
+          pres,
+          displayName,
+          isSelfRow,
+          pingVal,
+          avatarUrl,
+          initial,
+          tag,
+          role,
+          rowId,
+          joinCode,
+          slot,
+          canJoinRoom,
+        });
+      }
+      preparedGroups.push({ title, total: items.length, rows });
+    }
+
+    const sidebarSig = sigParts.join('\x1e');
+    if (list.firstChild && state.lastSidebarPlayersSig === sidebarSig) {
+      return;
+    }
+    state.lastSidebarPlayersSig = sidebarSig;
+    clearNode(list);
+
+    for (let g = 0; g < preparedGroups.length; g++) {
+      const grp = preparedGroups[g];
+      const group = el('div');
+      const head = el('div', 'p-group-label');
+      head.appendChild(el('span', '', grp.title));
+      head.appendChild(el('span', '', String(grp.total)));
+      group.appendChild(head);
+
+      for (let i = 0; i < grp.rows.length; i++) {
+        const r = grp.rows[i];
+        const row = el('div', 'p-row is-interactive');
+        row.setAttribute('tabindex', '0');
+        const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
         row.title = `${pingTooltip} \u00b7 Right-click for options`;
         const playerMenuPayload = {
-          name: item.name || 'Player',
-          tag: typeof item.tag === 'string' ? item.tag : '',
-          role: item.role || 'none',
-          state: pres.dotCls,
-          detail: pres.detail,
-          joinCode: pres.joinCode || '',
-          slot: pres.slot || 0,
-          ...(Number.isInteger(item.rowId) && item.rowId > 0 ? { rowId: item.rowId } : {}),
+          name: r.displayName,
+          tag: r.tag,
+          role: r.role,
+          state: r.pres.dotCls,
+          detail: r.pres.detail,
+          joinCode: r.joinCode,
+          slot: r.slot,
+          ...(r.rowId > 0 ? { rowId: r.rowId } : {}),
         };
         if (chatPlusCtrl) {
           row.addEventListener('contextmenu', (ev) => {
@@ -5515,57 +5672,75 @@
           });
         }
 
-        const initial = getAvatarInitialSafe(item.name || '?');
         const av = el('div', 'p-av');
-        const rawPic = item.pic || item.avatar || (state.discordUser && state.discordUser.name === item.name ? state.discordUser.avatarUrl : '');
-        const avatarUrl = resolveSafeAvatarUrl(rawPic, baseUrl);
-        if (avatarUrl) {
+        if (r.avatarUrl) {
+          const fallbackText = document.createTextNode(r.initial);
+          av.appendChild(fallbackText);
           const img = el('img');
-          img.src = avatarUrl;
-          img.alt = item.name || '';
-          img.onerror = () => {
-            img.remove();
-            av.insertBefore(document.createTextNode(initial), av.firstChild);
+          img.alt = r.item.name || '';
+          if (img.style) {
+            img.style.position = 'absolute';
+            img.style.inset = '0';
+            img.style.opacity = '0';
+          }
+          const revealImg = () => {
+            if (img.style) {
+              img.style.opacity = '';
+              img.style.position = '';
+              img.style.inset = '';
+            }
+            if (fallbackText.parentNode === av) av.removeChild(fallbackText);
           };
+          img.onload = revealImg;
+          img.onerror = () => {
+            if (typeof markAvatarUrlFailed === 'function') markAvatarUrlFailed(r.avatarUrl);
+            if (img.parentNode === av) av.removeChild(img);
+            if (fallbackText.parentNode !== av) {
+              av.insertBefore(fallbackText, av.firstChild);
+            }
+            state.lastSidebarPlayersSig = '';
+          };
+          img.src = r.avatarUrl;
           av.appendChild(img);
+          if (img.complete && img.naturalWidth > 0) {
+            revealImg();
+          }
         } else {
-          av.appendChild(document.createTextNode(initial));
+          av.appendChild(document.createTextNode(r.initial));
         }
-        av.appendChild(el('span', `p-dot ${pres.dotCls}`));
+        av.appendChild(el('span', `p-dot ${r.pres.dotCls}`));
         row.appendChild(av);
 
         const info = el('div', 'p-info');
         const nameEl = el('div', 'p-name');
         nameEl.title = pingTooltip;
-        appendNameWithTagSafe(nameEl, item.name || 'Player', typeof item.tag === 'string' ? item.tag : '');
-        const isSelfRow = Boolean(item.name && item.name.toLowerCase() === myNameLower);
-        if (isSelfRow) {
+        appendNameWithTagSafe(nameEl, r.displayName, r.tag);
+        if (r.isSelfRow) {
           nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
         }
-        appendRoleBadge(nameEl, item.role);
+        appendRoleBadge(nameEl, r.item.role);
         info.appendChild(nameEl);
-        info.appendChild(el('div', `p-status ${pres.statusCls}`.trim(), pres.detail));
+        info.appendChild(el('div', `p-status ${r.pres.statusCls}`.trim(), r.pres.detail));
         row.appendChild(info);
 
         const rightMeta = el('div', 'p-right-meta');
         rightMeta.appendChild(pingBars);
 
-        const canJoinRoom = Boolean(pres.joinCode) && !(state.lobby.roomCode && state.lobby.roomCode.toLowerCase() === pres.joinCode.toLowerCase());
-        if (canJoinRoom) {
+        if (r.canJoinRoom) {
           const joinBtn = el('button', 'p-join', 'Join');
           joinBtn.type = 'button';
           joinBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             setMobilePlayersDrawer(false);
-            joinOnlineRoom(pres.joinCode, pres.slot || null);
+            joinOnlineRoom(r.joinCode, r.slot || null);
           });
           rightMeta.appendChild(joinBtn);
         }
         if (chatPlusCtrl) {
           const moreBtn = el('button', 'p-more-btn', '\u22ef');
           moreBtn.type = 'button';
-          moreBtn.title = `Player actions for ${item.name || 'Player'}`;
-          moreBtn.setAttribute('aria-label', `Player actions for ${item.name || 'Player'}`);
+          moreBtn.title = `Player actions for ${r.displayName}`;
+          moreBtn.setAttribute('aria-label', `Player actions for ${r.displayName}`);
           moreBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             chatPlusCtrl.openPlayerMenu(playerMenuPayload, moreBtn);
@@ -5576,16 +5751,10 @@
         group.appendChild(row);
       }
       list.appendChild(group);
-    };
-
-    renderGroup('Administrators', admins);
-    renderGroup('Moderators', mods);
-    renderGroup('Playing', playing);
-    renderGroup('Waiting', waiting);
-    if (state.sidebarFilter !== 'active') renderGroup('Looking', looking);
+    }
 
     if (!list.firstChild) {
-      const empty = el('div', 'p-status', state.hub.online || state.wsConnected ? 'No players listed right now.' : 'Offline — Bot matches available.');
+      const empty = el('div', 'p-status', isOnlineState ? 'No players listed right now.' : 'Offline — Bot matches available.');
       empty.style.padding = '12px 4px';
       list.appendChild(empty);
     }

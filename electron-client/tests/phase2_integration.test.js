@@ -101,6 +101,8 @@ test('QA #3 (LOW) & #28: main.js enforces POST-only + origin check on /open and 
   assert.match(mainJs, /function configureMapMakerEmbedHeaders\(/, 'main.js must define configureMapMakerEmbedHeaders');
   assert.match(mainJs, /\/mapmaker\*/, 'configureMapMakerEmbedHeaders must scope /mapmaker*');
   assert.match(mainJs, /\/hub\/img\/\*/, 'configureMapMakerEmbedHeaders must scope /hub/img/* in the same single listener');
+  assert.match(mainJs, /\$\{serverOrigin\}\/hub\/pic\/\*/, 'configureMapMakerEmbedHeaders must scope /hub/pic/* in the same single listener');
+  assert.match(mainJs, /\$\{httpOrigin\}\/hub\/pic\/\*/, 'configureDesktopGameWsHeaders must scope /hub/pic/* in the same single listener');
   assert.match(mainJs, /types:\s*\['subFrame',\s*'image',\s*'xhr'\]/, 'combined onHeadersReceived must scope strictly to subFrame, image, xhr');
   assert.match(mainJs, /configureMapMakerEmbedHeaders\(\);/, 'configureMapMakerEmbedHeaders must be invoked on startup');
 });
@@ -1714,4 +1716,291 @@ test('Track 19: ants-dist publish target, Windows SDL2 DLL bundling, intact macO
     '#btnDownloadDesktopApp must point to https://github.com/dchadd427/ants-dist/releases/latest'
   );
   assert.ok(!html.includes('github.com/dchadd427/ants-3d'), 'index.html must not reference legacy dchadd427/ants-3d release URL');
+});
+
+test('Discord avatars: non-teardown of unchanged #profileAvatar & sidebar .p-av, failed-URL cache suppression, and authoritative pics clearing', () => {
+  const vm = require('node:vm');
+  const appJs = readText('renderer/app.js');
+
+  const snippets = [
+    /function resolveSafeAvatarUrl\(pic, baseUrl\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /const AVATAR_FAIL_MAX = [\s\S]*?function resolveRenderableAvatarUrl\(rawPic, baseUrl\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getAvatarInitialSafe\(name\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function appendNameWithTagSafe\(container, rawName, explicitTag\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function parseHubYouPayload\(you, prevUser\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function getActivePlayerName\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function updateProfileHeader\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+    /function renderSidebarPlayers\(\) \{[\s\S]*?\n  \}/.exec(appJs),
+  ];
+  assert.ok(snippets.every(Boolean), 'all avatar helper & render functions must be found in app.js');
+
+  class MockNode {
+    constructor(id, tag = 'div') {
+      this.id = id || '';
+      this.tagName = tag.toUpperCase();
+      this.className = '';
+      this.textContent = '';
+      this.title = '';
+      this.src = '';
+      this.alt = '';
+      this.complete = false;
+      this.naturalWidth = 0;
+      this.parentNode = null;
+      this.dataset = {};
+      this.attributes = {};
+      this.style = {};
+      this.childNodes = [];
+      this._classes = new Set();
+      this.classList = {
+        add: (...ns) => ns.forEach((n) => n && this._classes.add(n)),
+        remove: (...ns) => ns.forEach((n) => n && this._classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force !== undefined ? Boolean(force) : !this._classes.has(n);
+          if (on) this._classes.add(n);
+          else this._classes.delete(n);
+          return on;
+        },
+        contains: (n) => this._classes.has(n),
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) {
+      if (c && typeof c === 'object') c.parentNode = this;
+      this.childNodes.push(c);
+      return c;
+    }
+    insertBefore(c, ref) {
+      if (c && typeof c === 'object') c.parentNode = this;
+      const idx = ref ? this.childNodes.indexOf(ref) : -1;
+      if (idx >= 0) this.childNodes.splice(idx, 0, c);
+      else this.childNodes.push(c);
+      return c;
+    }
+    removeChild(c) {
+      const idx = this.childNodes.indexOf(c);
+      if (idx >= 0) {
+        this.childNodes.splice(idx, 1);
+        if (c && typeof c === 'object') c.parentNode = null;
+      }
+      return c;
+    }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k]; }
+    addEventListener() {}
+  }
+
+  const domById = new Map();
+  for (const [id, tag] of [
+    ['profileName', 'span'],
+    ['profileAvatar', 'div'],
+    ['profileStatus', 'span'],
+    ['profilePill', 'button'],
+    ['btnAdminPanel', 'button'],
+    ['btnDiscordLogin', 'button'],
+    ['btnDiscordLogout', 'button'],
+    ['playerList', 'div'],
+  ]) {
+    domById.set(id, new MockNode(id, tag));
+  }
+
+  let imgCreateCount = 0;
+  let nowMs = 1700000000000;
+  const state = {
+    wsAuthenticated: true,
+    wsConnected: true,
+    discordUser: null,
+    platformInfo: { devMode: false },
+    devUser: '',
+    settings: { serverUrl: 'https://play.playants.org', playerName: 'Player' },
+    hub: { online: true, live: [], lobbies: [] },
+    lobby: { roomCode: '' },
+    activeView: 'hub',
+    gameRunning: false,
+    sidebarFilter: 'all',
+    myPingMs: 28,
+    onlinePlayers: [],
+    lastSidebarPlayersSig: '',
+  };
+
+  const sandbox = {
+    Date: { now: () => nowMs },
+    URL,
+    encodeURIComponent,
+    Map,
+    state,
+    chatPlusCtrl: null,
+    window: {},
+    platform: { normalizeServerUrl: (u) => String(u || 'https://play.playants.org').replace(/\/+$/, '') },
+    document: {
+      getElementById: (id) => domById.get(id) || null,
+      createElement: (tag) => {
+        const node = new MockNode('', tag);
+        if (String(tag).toLowerCase() === 'img') imgCreateCount += 1;
+        return node;
+      },
+      createTextNode: (txt) => ({ nodeType: 3, textContent: String(txt), parentNode: null }),
+    },
+    $: (id) => domById.get(id) || null,
+    el: (tag, cls, text) => {
+      const node = new MockNode('', tag);
+      if (String(tag).toLowerCase() === 'img') imgCreateCount += 1;
+      if (cls) {
+        node.className = cls;
+        for (const c of String(cls).split(/\s+/).filter(Boolean)) node.classList.add(c);
+      }
+      if (text !== undefined && text !== null) node.textContent = String(text);
+      return node;
+    },
+    clearNode: (n) => {
+      while (n.childNodes.length) n.removeChild(n.childNodes[0]);
+      n.textContent = '';
+    },
+    isAdminRole: (r) => r === 'admin' || r === 'owner',
+    isModRole: (r) => r === 'mod' || r === 'moderator',
+    appendRoleBadge: () => {},
+    syncGlobalChatAuthLock: () => {},
+    resolveGuestDisplayNameSafe: () => 'Guest 482913',
+    loadStoredGuestName: () => '',
+    normalizePingMs: (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null),
+    buildPingBars: (v) => ({ node: new MockNode('', 'span'), tooltip: v !== null ? `Ping: ${v} ms` : 'Ping: --' }),
+    resolvePlayerPresence: (p) => ({
+      dotCls: p.at || 'look',
+      statusCls: p.at === 'play' ? 'play' : '',
+      isActive: p.at === 'play' || p.at === 'wait',
+      detail: p.detail || 'Looking for a game',
+      joinCode: p.code || '',
+      slot: p.slot || 0,
+    }),
+    formatMapLabel: (m) => String(m || 'Unknown'),
+    parseRoomSlotSafe: () => 0,
+    setMobilePlayersDrawer: () => {},
+    joinOnlineRoom: () => {},
+  };
+
+  vm.runInNewContext(
+    `${snippets.map((m) => m[0]).join('\n')}\nthis.api = { resolveSafeAvatarUrl, isAvatarUrlFailed, markAvatarUrlFailed, resolveRenderableAvatarUrl, failedAvatarUrls, AVATAR_FAIL_MAX, AVATAR_FAIL_TTL_MS, parseHubYouPayload, updateProfileHeader, renderSidebarPlayers };`,
+    sandbox
+  );
+  const { api } = sandbox;
+
+  // 1. parseHubYouPayload clears stale avatarUrl when authoritative `pics` omits `pic`
+  const picHex1 = '0123456789abcdef0123456789abcdef';
+  const picHex2 = 'fedcba9876543210fedcba9876543210';
+  const picUrl1 = `https://play.playants.org/hub/pic/${picHex1}.png`;
+  const picUrl2 = `https://play.playants.org/hub/pic/${picHex2}.png`;
+
+  const parsedWithPic = api.parseHubYouPayload({ name: 'dAwGy', role: 'admin', pics: 'on', pic: picHex1 }, null);
+  assert.equal(parsedWithPic.avatarUrl, picUrl1);
+
+  const parsedPicsOff = api.parseHubYouPayload({ name: 'dAwGy', role: 'admin', pics: 'off' }, parsedWithPic);
+  assert.equal(parsedPicsOff.avatarUrl, '', 'pics:"off" without pic must clear stale avatarUrl');
+
+  const parsedPicsBlocked = api.parseHubYouPayload({ name: 'dAwGy', role: 'admin', pics: 'blocked' }, parsedWithPic);
+  assert.equal(parsedPicsBlocked.avatarUrl, '', 'pics:"blocked" without pic must clear stale avatarUrl');
+
+  const parsedLegacySame = api.parseHubYouPayload({ name: 'dAwGy', role: 'admin' }, parsedWithPic);
+  assert.equal(parsedLegacySame.avatarUrl, picUrl1, 'legacy payload without pics keeps same-user avatarUrl');
+
+  const parsedLegacyOther = api.parseHubYouPayload({ name: 'OtherUser', role: 'none' }, parsedWithPic);
+  assert.equal(parsedLegacyOther.avatarUrl, '', 'different user must never inherit previous user avatarUrl');
+
+  // 2. updateProfileHeader preserves unchanged <img> across repeated 2s polls & suppresses failed retries
+  state.discordUser = parsedWithPic;
+  api.updateProfileHeader();
+  assert.equal(imgCreateCount, 1);
+  const profileAvatar = domById.get('profileAvatar');
+  const firstProfileImg = profileAvatar.childNodes.find((n) => n.tagName === 'IMG');
+  assert.ok(firstProfileImg, '#profileAvatar must contain an <img>');
+  assert.equal(firstProfileImg.src, picUrl1);
+  assert.equal(firstProfileImg.style.opacity, '0', 'img stays hidden over fallback initial until loaded');
+  firstProfileImg.onload();
+  assert.equal(firstProfileImg.style.opacity, '');
+  assert.equal(profileAvatar.childNodes.length, 1, 'fallback initial is removed after img onload');
+
+  // Repeated 2-second poll ticks must NOT recreate <img>
+  api.updateProfileHeader();
+  api.updateProfileHeader();
+  assert.equal(imgCreateCount, 1, 'unchanged polls must not recreate #profileAvatar <img>');
+  assert.equal(profileAvatar.childNodes[0], firstProfileImg, 'exact same <img> instance must stay mounted');
+
+  // Nickname change with same avatarUrl updates alt without tearing down <img>
+  state.discordUser = { ...parsedWithPic, nick: 'Kestrel' };
+  api.updateProfileHeader();
+  assert.equal(imgCreateCount, 1, 'nickname update with same avatarUrl must not recreate <img>');
+  assert.equal(firstProfileImg.alt, 'Kestrel');
+
+  // Failing avatar URL triggers fallback initial and suppresses retries on subsequent polls
+  state.discordUser = { ...parsedWithPic, nick: '', avatarUrl: picUrl2 };
+  api.updateProfileHeader();
+  assert.equal(imgCreateCount, 2);
+  const failingImg = profileAvatar.childNodes.find((n) => n.tagName === 'IMG');
+  failingImg.onerror();
+  assert.equal(profileAvatar.textContent, 'D');
+  assert.equal(api.isAvatarUrlFailed(picUrl2), true);
+
+  api.updateProfileHeader();
+  api.updateProfileHeader();
+  assert.equal(imgCreateCount, 2, 'failed avatar URL must not be re-requested on subsequent polls');
+  assert.equal(profileAvatar.textContent, 'D');
+
+  // 3. renderSidebarPlayers preserves DOM across unchanged 2s polls & suppresses failed avatar retries
+  state.discordUser = parsedWithPic;
+  state.onlinePlayers = [
+    { rowId: 1, name: 'dAwGy', tag: 'bLiNd', role: 'admin', at: 'look', pic: picHex1 },
+  ];
+  const countBeforeSidebar = imgCreateCount;
+  api.renderSidebarPlayers();
+  assert.equal(imgCreateCount, countBeforeSidebar + 1, 'initial sidebar render creates 1 avatar <img>');
+  const listEl = domById.get('playerList');
+  const firstGroup = listEl.firstChild;
+  const firstRow = firstGroup.childNodes[1];
+  const firstAv = firstRow.childNodes[0];
+  const sidebarImg = firstAv.childNodes.find((n) => n.tagName === 'IMG');
+  assert.ok(sidebarImg, 'sidebar .p-av must mount <img>');
+  assert.equal(sidebarImg.src, picUrl1);
+  sidebarImg.onload();
+  assert.equal(sidebarImg.style.opacity, '');
+
+  // Repeated unchanged 2s polls must skip clearNode(list) and preserve exact DOM nodes
+  api.renderSidebarPlayers();
+  api.renderSidebarPlayers();
+  api.renderSidebarPlayers();
+  assert.equal(imgCreateCount, countBeforeSidebar + 1, 'unchanged sidebar polls must create zero new <img> nodes');
+  assert.equal(listEl.firstChild, firstGroup, 'exact same group DOM node must be preserved');
+  assert.equal(listEl.firstChild.childNodes[1], firstRow, 'exact same player row DOM node must be preserved');
+  assert.equal(firstAv.childNodes[0], sidebarImg, 'exact same sidebar <img> node must be preserved');
+
+  // Switching to a player whose avatar fails: suppresses re-fetching on subsequent redraws
+  const picHex3 = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+  const picUrl3 = `https://play.playants.org/hub/pic/${picHex3}.png`;
+  state.onlinePlayers = [
+    { rowId: 2, name: 'Rook', tag: '', role: 'admin', at: 'look', pic: picHex3 },
+  ];
+  api.renderSidebarPlayers();
+  assert.equal(imgCreateCount, countBeforeSidebar + 2);
+  const rookAv = listEl.firstChild.childNodes[1].childNodes[0];
+  const rookImg = rookAv.childNodes.find((n) => n.tagName === 'IMG');
+  rookImg.onerror();
+  assert.equal(api.isAvatarUrlFailed(picUrl3), true);
+  assert.equal(rookAv.childNodes.some((n) => n.tagName === 'IMG'), false, 'failed <img> must be removed');
+  assert.equal(rookAv.childNodes[0].textContent, 'R', 'fallback initial R must remain');
+
+  // Next poll / redraw sees failed cache and never creates another <img> for picUrl3
+  api.renderSidebarPlayers();
+  api.renderSidebarPlayers();
+  assert.equal(imgCreateCount, countBeforeSidebar + 2, 'failed sidebar avatar URL must not retry on subsequent polls');
+
+  // 4. Bounded failed-URL cache evicts above 200 entries and expires after TTL
+  for (let i = 0; i < 225; i++) {
+    api.markAvatarUrlFailed(`https://play.playants.org/hub/pic/${String(i).padStart(32, '0')}.png`, nowMs + i);
+  }
+  assert.equal(api.failedAvatarUrls.size, api.AVATAR_FAIL_MAX, 'failed avatar cache must be capped at 200 entries');
+  assert.equal(
+    api.isAvatarUrlFailed(`https://play.playants.org/hub/pic/${'0'.repeat(32)}.png`, nowMs + 500),
+    false,
+    'oldest entries must be evicted past AVATAR_FAIL_MAX'
+  );
+  const newestUrl = `https://play.playants.org/hub/pic/${String(224).padStart(32, '0')}.png`;
+  assert.equal(api.isAvatarUrlFailed(newestUrl, nowMs + 500), true);
+  assert.equal(api.isAvatarUrlFailed(newestUrl, nowMs + 224 + api.AVATAR_FAIL_TTL_MS), false, 'cache entry must expire after TTL');
 });

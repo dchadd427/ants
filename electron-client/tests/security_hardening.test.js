@@ -290,6 +290,90 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', true), false, 'fullOnly must reject .t.jpg');
   assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org', true), true);
   assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://play.playants.org', false), false);
+
+  // /hub/pic/<32hex>.png Discord avatar before-send & response headers scope strictly to mainWindow + mainFrame + serverOrigin
+  const picUrl = 'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.png';
+  assert.equal(guards.HUB_PIC_PATH_RE.test('/hub/pic/0123456789abcdef0123456789abcdef.png'), true);
+  assert.equal(guards.isHubPictureUrl(picUrl, 'https://play.playants.org'), true);
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcde.png', 'https://play.playants.org'), false, '31-hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef0.png', 'https://play.playants.org'), false, '33-hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789ABCDEF0123456789abcdef.png', 'https://play.playants.org'), false, 'uppercase hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg', 'https://play.playants.org'), false, 'non-.png pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.svg', 'https://play.playants.org'), false, 'svg pic must fail');
+  assert.equal(guards.isHubPictureUrl(`${picUrl}?x=1`, 'https://play.playants.org'), false, 'query-bearing pic must fail');
+  assert.equal(guards.isHubPictureUrl(`${picUrl}#frag`, 'https://play.playants.org'), false, 'hash-bearing pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://user:pass@play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org'), false, 'userinfo pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org'), false, 'foreign origin pic must fail');
+
+  const picReqMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+  );
+  assert.equal(picReqMain['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(picReqMain.Cookie, undefined, '/hub/pic must never attach session cookies');
+
+  const picReqSubFrame = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: subFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+  );
+  assert.equal(picReqSubFrame['Sec-Fetch-Site'], 'cross-site', 'subFrame must not get same-origin rewrite for /hub/pic');
+
+  const picReqOtherWin = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 99, frame: mainFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+  );
+  assert.equal(picReqOtherWin['Sec-Fetch-Site'], 'cross-site', 'non-mainWindow must not get same-origin rewrite for /hub/pic');
+
+  for (const badPicUrl of [
+    'https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png',
+    `${picUrl}?v=1`,
+    'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg',
+    'https://play.playants.org/hub/pic/0123456789abcdef.png',
+  ]) {
+    const req = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: badPicUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+    );
+    assert.equal(req['Sec-Fetch-Site'], 'cross-site', `invalid /hub/pic URL must not be rewritten: ${badPicUrl}`);
+  }
+
+  const picRespMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: mainFrame,
+      resourceType: 'image',
+      url: picUrl,
+      responseHeaders: {
+        'Cross-Origin-Resource-Policy': ['same-origin'],
+        'Content-Security-Policy': ["default-src 'none'; sandbox"],
+        'X-Content-Type-Options': ['nosniff'],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
+  );
+  assert.deepEqual(picRespMain['Cross-Origin-Resource-Policy'], ['cross-origin']);
+  assert.deepEqual(picRespMain['Content-Security-Policy'], ["default-src 'none'; sandbox"], 'sandbox CSP on /hub/pic must stay intact');
+  assert.deepEqual(picRespMain['X-Content-Type-Options'], ['nosniff'], 'nosniff on /hub/pic must stay intact');
+
+  for (const badCase of [
+    { frame: subFrame, webContentsId: 10, url: picUrl, why: 'subFrame' },
+    { frame: mainFrame, webContentsId: 99, url: picUrl, why: 'other window' },
+    { frame: mainFrame, webContentsId: 10, url: 'https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png', why: 'foreign origin' },
+    { frame: mainFrame, webContentsId: 10, url: `${picUrl}?x=1`, why: 'query string' },
+    { frame: mainFrame, webContentsId: 10, url: 'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg', why: 'wrong extension' },
+  ]) {
+    const resp = guards.applyDesktopResponseHeaders(
+      {
+        webContentsId: badCase.webContentsId,
+        frame: badCase.frame,
+        resourceType: 'image',
+        url: badCase.url,
+        responseHeaders: { 'Cross-Origin-Resource-Policy': ['same-origin'] },
+      },
+      { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
+    );
+    assert.deepEqual(resp['Cross-Origin-Resource-Policy'], ['same-origin'], `/hub/pic CORP must stay same-origin for ${badCase.why}`);
+  }
 });
 
 test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {

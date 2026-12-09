@@ -673,3 +673,70 @@ test('Track 16 guest identity helpers: crypto-random ants.guest persistence, Gue
   assert.equal(dom.$('nameSheetPreviewGuest').classList.contains('hidden'), false);
   assert.equal(dom.$('nameSheetPreviewAvatar').childNodes[0].textContent, 'W');
 });
+
+test('name_sheet preview avatar: preserves <img> across keystrokes and suppresses failed-URL retries until URL changes', () => {
+  const dom = createSheetDom();
+  let imgCreated = 0;
+  const origCreateElement = dom.doc.createElement;
+  dom.doc.createElement = (tag) => {
+    if (String(tag).toLowerCase() === 'img') imgCreated += 1;
+    return origCreateElement(tag);
+  };
+
+  const url1 = 'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.png';
+  const url2 = 'https://play.playants.org/hub/pic/fedcba9876543210fedcba9876543210.png';
+  let user = {
+    signedIn: true,
+    name: 'dAwGy',
+    nick: 'dAwGy',
+    tag: 'bLiNd',
+    role: 'admin',
+    avatarUrl: url1,
+    nickat: 0,
+    nickfree: 0,
+  };
+
+  const ctrl = NameSheet.createNameSheetController({
+    document: dom.doc,
+    window: dom.win,
+    debounceMs: 50,
+    getUser: () => user,
+    getGuestName: () => '',
+    isWsOpen: () => true,
+    sendWsFrame: () => true,
+  });
+  ctrl.wireEvents();
+  ctrl.open();
+
+  const av = dom.$('nameSheetPreviewAvatar');
+  assert.equal(imgCreated, 1, 'opening signed-in sheet with avatarUrl creates 1 <img>');
+  const firstImg = av.firstChild;
+  assert.equal(firstImg.tagName, 'IMG');
+  assert.equal(firstImg.src, url1);
+
+  // Typing nickname and clan tag characters must NOT wipe or recreate <img>
+  for (const [nick, tag] of [['K', 'A'], ['Ke', 'An'], ['Kes', 'Ant'], ['Kestrel', 'Ant']]) {
+    dom.$('nameSheetNickInput').value = nick;
+    dom.$('nameSheetNickInput').dispatch('input');
+    dom.$('nameSheetTagInput').value = tag;
+    dom.$('nameSheetTagInput').dispatch('input');
+  }
+  assert.equal(imgCreated, 1, 'keystrokes must not recreate preview avatar <img> when URL is unchanged');
+  assert.equal(av.firstChild, firstImg, 'exact same <img> instance must stay mounted across keystrokes');
+  assert.equal(firstImg.alt, 'Kestrel', 'alt text updates to current preview nickname');
+
+  // If avatar fails to load, falls back to current initial and never retries that URL on keystrokes
+  firstImg.onerror();
+  assert.equal(av.childNodes[0].textContent, 'K');
+  dom.$('nameSheetNickInput').value = 'Wren';
+  dom.$('nameSheetNickInput').dispatch('input');
+  assert.equal(imgCreated, 1, 'typing after onerror must not retry failed preview avatar URL');
+  assert.equal(av.childNodes[0].textContent, 'W', 'fallback initial updates to W while typing');
+
+  // When hub delivers a brand-new avatarUrl, preview mounts the new <img>
+  user = { ...user, avatarUrl: url2 };
+  ctrl.onYouUpdated();
+  assert.equal(imgCreated, 2, 'new avatarUrl must mount a fresh <img>');
+  assert.equal(av.firstChild.tagName, 'IMG');
+  assert.equal(av.firstChild.src, url2);
+});

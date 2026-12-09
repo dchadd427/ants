@@ -366,6 +366,7 @@ function parseDeepLinkUrlSafe(rawUrl) {
 
 const HUB_CHAT_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}(?:\.t)?\.(?:jpg|png|gif)$/;
 const HUB_CHAT_FULL_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/;
+const HUB_PIC_PATH_RE = /^\/hub\/pic\/[0-9a-f]{32}\.png$/;
 const HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 function isHubChatImageUrl(rawUrl, serverOrigin, fullOnly) {
@@ -384,6 +385,23 @@ function isHubChatImageUrl(rawUrl, serverOrigin, fullOnly) {
   if (parsed.origin !== serverOrigin.trim()) return false;
   const re = fullOnly ? HUB_CHAT_FULL_IMAGE_PATH_RE : HUB_CHAT_IMAGE_PATH_RE;
   return re.test(parsed.pathname);
+}
+
+function isHubPictureUrl(rawUrl, serverOrigin) {
+  if (typeof rawUrl !== 'string' || typeof serverOrigin !== 'string' || !serverOrigin.trim()) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.origin !== serverOrigin.trim()) return false;
+  return HUB_PIC_PATH_RE.test(parsed.pathname);
 }
 
 function hasValidChatImageMagic(rawBytes) {
@@ -492,13 +510,13 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     return headers;
   }
 
-  // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> on serverOrigin
+  // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> or /hub/pic/<32hex>.png on serverOrigin
   const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
   const isImgResource = !rtype || rtype === 'image' || rtype === 'xhr';
   if (
     isImgResource &&
     (!mainFrame || details.frame === mainFrame) &&
-    isHubChatImageUrl(details.url, httpOrigin, false)
+    (isHubChatImageUrl(details.url, httpOrigin, false) || isHubPictureUrl(details.url, httpOrigin))
   ) {
     deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
     headers['Sec-Fetch-Site'] = 'same-origin';
@@ -572,9 +590,10 @@ function applyDesktopResponseHeaders(details, options) {
   if (
     (rtype === 'image' || rtype === 'xhr') &&
     (!mainFrame || details.frame === mainFrame) &&
-    isHubChatImageUrl(details.url, serverOrigin || parsed.origin, false)
+    (isHubChatImageUrl(details.url, serverOrigin || parsed.origin, false) ||
+      isHubPictureUrl(details.url, serverOrigin || parsed.origin))
   ) {
-    // Allow file:// Electron renderer to render validated hub images while keeping CSP sandbox & nosniff intact.
+    // Allow file:// Electron renderer to render validated hub images and avatars while keeping CSP sandbox & nosniff intact.
     deleteHeaderCaseInsensitive(headers, 'cross-origin-resource-policy');
     headers['Cross-Origin-Resource-Policy'] = ['cross-origin'];
     return headers;
@@ -667,8 +686,10 @@ module.exports = {
   parseDeepLinkUrlSafe,
   HUB_CHAT_IMAGE_PATH_RE,
   HUB_CHAT_FULL_IMAGE_PATH_RE,
+  HUB_PIC_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
   isHubChatImageUrl,
+  isHubPictureUrl,
   hasValidChatImageMagic,
   applyDesktopWsBeforeSendHeaders,
   applyMapMakerEmbedResponseHeaders,
