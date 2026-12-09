@@ -23,6 +23,8 @@ const ALLOWED_GAME_MODES = new Set(['highest-score', '187']);
 const DEFAULT_MIN_RECONNECT_MS = 5000;
 const DEFAULT_MAX_RECONNECT_MS = 60000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
+const DEFAULT_CLIENT_ID_MISS_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_CLIENT_ID_ERROR_COOLDOWN_MS = 30 * 1000;
 
 function isValidClientId(raw) {
   return typeof raw === 'string' && CLIENT_ID_RE.test(raw.trim());
@@ -390,6 +392,16 @@ function nextNonce() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+// A socket that is let go keeps one listener for 'error', so that a late error of the pipe is never an uncaught exception of the main process.
+function quietlyDestroy(sock) {
+  if (!sock) return;
+  try {
+    sock.removeAllListeners();
+    sock.on('error', () => {});
+    sock.destroy();
+  } catch (_err) {}
+}
+
 class DiscordRpcClient {
   constructor(options) {
     const opts = options && typeof options === 'object' ? options : {};
@@ -459,15 +471,6 @@ class DiscordRpcClient {
     this._reconnectDelayMs = this._minReconnectMs;
     this.start();
     return true;
-  }
-
-  setServerUrl(serverUrl) {
-    if (typeof serverUrl !== 'string') return;
-    if (serverUrl === this._serverUrl) return;
-    this._serverUrl = serverUrl;
-    if (this._ready && !this._cleared) {
-      this._flushActivity(false);
-    }
   }
 
   start() {
@@ -570,10 +573,7 @@ class DiscordRpcClient {
         sock.write(encodeFrame(OP_CLOSE, {}));
       }
     } catch (_err) {}
-    try {
-      sock.removeAllListeners();
-      sock.destroy();
-    } catch (_err) {}
+    quietlyDestroy(sock);
   }
 
   _probeNext(candidates, index) {
@@ -611,10 +611,7 @@ class DiscordRpcClient {
       if (this._socket === sock) {
         this._teardownSocket(false);
       } else {
-        try {
-          sock.removeAllListeners();
-          sock.destroy();
-        } catch (_err) {}
+        quietlyDestroy(sock);
       }
       if (!this._destroyed) {
         this._probeNext(candidates, index + 1);
@@ -770,6 +767,87 @@ class DiscordRpcClient {
   }
 }
 
+// The presence of the whole app on one connection: the hub's own (what the window shows) and, while the native game runs, the game's (the connection then speaks for the game's process id).
+// `rpc` is a DiscordRpcClient (or anything with setPresence and setPid).
+function createPresenceController(rpc, options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const selfPid = Number.isInteger(opts.selfPid) && opts.selfPid > 0 ? opts.selfPid : process.pid;
+  let renderer = sanitizeRendererPresence({ mode: 'hub', view: 'hub' });
+  let game = null;
+
+  return {
+    isGameActive: () => game !== null,
+
+    // What the window says it is doing. While a game runs, only what the game itself shows is taken in (a live match's id, the map, the mode); the rest is kept for the game's end.
+    rendererPresence(raw) {
+      const clean = sanitizeRendererPresence(raw);
+      if (!game) {
+        renderer = clean;
+        return rpc.setPresence(clean);
+      }
+      const inMatch = game.presence.mode === 'match' || game.presence.mode === 'spectate';
+      if (inMatch && clean.mode === game.presence.mode) {
+        const merged = { ...game.presence };
+        if (clean.map) merged.map = clean.map;
+        if (game.presence.mode === 'match' && game.presence.online && !game.presence.alone && clean.liveId) {
+          merged.liveId = clean.liveId;
+          merged.gameMode = clean.gameMode;
+        }
+        game.presence = sanitizeRendererPresence(merged);
+        return rpc.setPid(game.pid, game.presence);
+      }
+      renderer = clean;
+      return false;
+    },
+
+    gameStarted(pid, presence) {
+      if (!Number.isInteger(pid) || pid <= 0) return false;
+      game = { pid, presence: sanitizeRendererPresence(presence) };
+      return rpc.setPid(pid, game.presence);
+    },
+
+    gameEnded() {
+      if (!game) return false;
+      game = null;
+      return rpc.setPid(selfPid, renderer);
+    },
+  };
+}
+
+// Finds the application's public client id (what the hub's /hub/me says) without asking at every poll of the hub: an answer that has none is asked again after `missCooldownMs`, a failed ask after `errorCooldownMs`,
+// and one ask at a time is open. fetchClientId() gives the id ('' when the hub has none) or throws.
+function createClientIdDiscovery(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const nowFn = typeof opts.nowFn === 'function' ? opts.nowFn : () => Date.now();
+  const missCooldownMs = Number.isFinite(opts.missCooldownMs) && opts.missCooldownMs >= 0 ? opts.missCooldownMs : DEFAULT_CLIENT_ID_MISS_COOLDOWN_MS;
+  const errorCooldownMs = Number.isFinite(opts.errorCooldownMs) && opts.errorCooldownMs >= 0 ? opts.errorCooldownMs : DEFAULT_CLIENT_ID_ERROR_COOLDOWN_MS;
+  let inFlight = false;
+  let notBefore = 0;
+
+  return {
+    async discover() {
+      if (inFlight || typeof opts.fetchClientId !== 'function' || typeof opts.hasClientId !== 'function' || typeof opts.onClientId !== 'function') return '';
+      if (opts.hasClientId() || nowFn() < notBefore) return '';
+      inFlight = true;
+      try {
+        const id = await opts.fetchClientId();
+        if (isValidClientId(id)) {
+          notBefore = 0;
+          opts.onClientId(id.trim());
+          return id.trim();
+        }
+        notBefore = nowFn() + missCooldownMs;
+        return '';
+      } catch (_err) {
+        notBefore = nowFn() + errorCooldownMs;
+        return '';
+      } finally {
+        inFlight = false;
+      }
+    },
+  };
+}
+
 function createDiscordRpcClient(options) {
   return new DiscordRpcClient(options);
 }
@@ -799,4 +877,6 @@ module.exports = {
   buildDiscordActivity,
   DiscordRpcClient,
   createDiscordRpcClient,
+  createPresenceController,
+  createClientIdDiscovery,
 };

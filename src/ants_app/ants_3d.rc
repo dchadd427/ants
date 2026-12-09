@@ -4,22 +4,8 @@
 // is the one that Explorer shows for the file.
 #include <winver.h>
 
-#ifdef ANTS_RC_USE_GENERATED_VERSION
+// The version is the file VERSION, written by CMake into this header (include/ants_app/rc_version.h.in): the one source, no copy here.
 #include "ants_app/rc_version.h"
-#endif
-
-#ifndef ANTS_RC_VER_MAJOR
-#define ANTS_RC_VER_MAJOR 0
-#endif
-#ifndef ANTS_RC_VER_MINOR
-#define ANTS_RC_VER_MINOR 24
-#endif
-#ifndef ANTS_RC_VER_PATCH
-#define ANTS_RC_VER_PATCH 3
-#endif
-#ifndef ANTS_RC_VER_STR
-#define ANTS_RC_VER_STR "0.24.3"
-#endif
 
 1 ICON "../../assets/ui_3d/ants_3d.ico"
 

@@ -43,7 +43,7 @@ LISTED = {"/", "/matches", "/mapmaker", "/changelog", "/legal"}
 UNIFIED_APP = {"/"}
 NOT_LISTED = {"/match", "/play", "/asset_catalog/"}                                                                      # (a match, the game page, and the sprite catalog: pages that are there, and ask not to be in a search engine)
 NAMES_ITSELF = {"/play"}                                                                                 # (a page that is not listed and still names its own address: /play?live=, /play?replay=, /play?anything is this one file, so each says "/play" and noindex)
-NO_CARD = {"/", "/asset_catalog/"}                                                                       # (a page that is not made to be shared has no share card)
+NO_CARD = {"/asset_catalog/"}                                                                    # (a page that is not made to be shared has no share card)
 CONF = stats.strip_comments(stats.read("docker", "nginx.conf"))
 
 
@@ -182,6 +182,7 @@ class ThePages(unittest.TestCase):
             robots = [c.replace(" ", "").split(",") for c in head.meta("name", "robots")]
             if address in UNIFIED_APP:
                 self.assertEqual([r for r in robots if "noindex" in r], [], address)
+                self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + address], address)         # (the front page is shared too: its card names its own address)
             elif address in LISTED:
                 self.assertEqual(canonical, [PLACEHOLDER + address], address)
                 self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + address], address)
@@ -213,27 +214,6 @@ class ThePages(unittest.TestCase):
             self.assertEqual((head.meta("property", "og:image:width"), head.meta("property", "og:image:height")), ([str(width)], [str(height)]), where)
             self.assertEqual(len(head.meta("property", "og:image:alt")), 1, where)
             self.assertTrue(head.meta("property", "og:image:alt")[0].strip(), where)
-
-    def test_the_unified_front_page_has_an_open_graph_invite_card(self):
-        head = self.heads["/"]
-        self.assertEqual(head.meta("property", "og:site_name"), ["Ants & Uncles"])
-        self.assertEqual(head.meta("property", "og:type"), ["website"])
-        self.assertEqual(head.meta("property", "og:title"), ["Ants & Uncles"])
-        self.assertEqual(head.meta("property", "og:description"), head.meta("name", "description"))
-        self.assertEqual(len(head.meta("name", "description")), 1)
-        self.assertTrue(60 <= len(head.meta("name", "description")[0]) <= 175)
-        self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + "/"])
-        self.assertEqual(head.meta("name", "twitter:card"), ["summary"])
-        image = head.meta("property", "og:image")
-        self.assertEqual(len(image), 1)
-        self.assertTrue(image[0].startswith(PLACEHOLDER + "/"), image)
-        path = os.path.join(REPO, "web", image[0][len(PLACEHOLDER) + 1:])
-        self.assertTrue(os.path.isfile(path), image)
-        width, height = png_size(path)
-        self.assertGreaterEqual(min(width, height), 200, image)
-        self.assertEqual((head.meta("property", "og:image:width"), head.meta("property", "og:image:height")), ([str(width)], [str(height)]))
-        self.assertEqual(len(head.meta("property", "og:image:alt")), 1)
-        self.assertTrue(head.meta("property", "og:image:alt")[0].strip())
 
     def test_no_non_front_page_has_structured_data(self):
         for address, head in self.heads.items():

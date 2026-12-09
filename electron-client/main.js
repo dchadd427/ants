@@ -55,8 +55,9 @@ const {
 } = require('./src/security_guards');
 const {
   createDiscordRpcClient,
+  createPresenceController,
+  createClientIdDiscovery,
   isValidClientId,
-  sanitizeRendererPresence,
 } = require('./src/discord_rpc');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -165,9 +166,8 @@ let companionServer = null;
 let pendingDeepLinkRoom = '';
 let lastExternalDeepLink = { room: '', at: 0 };
 let discordRpc = null;
-let lastDiscordRendererPresence = { mode: 'hub', view: 'hub' };
-let activeGameDiscordPresence = null;
-let discordClientIdFetchInFlight = false;
+let discordPresence = null;
+let discordClientIdDiscovery = null;
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
@@ -574,8 +574,8 @@ async function fetchHubState() {
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10);
 
-  if (online && discordRpc && !discordRpc.getClientId()) {
-    fetchHubDiscordClientId(baseUrl).catch(() => {});
+  if (online && discordClientIdDiscovery) {
+    discordClientIdDiscovery.discover().catch(() => {});
   }
 
   return {
@@ -783,7 +783,7 @@ function ensureDiscordRpc() {
   const envClientId = !IS_PACKAGED && isValidClientId(process.env.ANTS_DISCORD_CLIENT_ID)
     ? process.env.ANTS_DISCORD_CLIENT_ID.trim()
     : '';
-  discordRpc = createDiscordRpcClient({
+  const rpc = createDiscordRpcClient({
     clientId: envClientId,
     pid: process.pid,
     serverUrl: getActiveServerUrl(),
@@ -793,62 +793,55 @@ function ensureDiscordRpc() {
       }
     },
   });
-  discordRpc.setPresence(lastDiscordRendererPresence);
+  discordRpc = rpc;
+  discordPresence = createPresenceController(rpc, { selfPid: process.pid });
+  discordClientIdDiscovery = createClientIdDiscovery({
+    fetchClientId: () => requestHubDiscordClientId(getActiveServerUrl()),
+    hasClientId: () => Boolean(rpc.getClientId()),
+    onClientId: (clientId) => rpc.setClientId(clientId),
+  });
   if (envClientId) {
-    discordRpc.start();
+    rpc.start();
   }
-  return discordRpc;
+  return rpc;
 }
 
 function destroyDiscordRpc() {
-  if (!discordRpc) return;
-  try {
-    discordRpc.destroy();
-  } catch (_err) {}
+  const rpc = discordRpc;
   discordRpc = null;
-  activeGameDiscordPresence = null;
+  discordPresence = null;
+  discordClientIdDiscovery = null;
+  if (!rpc) return;
+  try {
+    rpc.destroy();
+  } catch (_err) {}
 }
 
-async function fetchHubDiscordClientId(baseUrl) {
-  const rpc = ensureDiscordRpc();
-  if (rpc.getClientId() || discordClientIdFetchInFlight) return rpc.getClientId();
-  let targetOrigin = '';
-  try {
-    targetOrigin = new URL(baseUrl).origin;
-  } catch (_err) {
-    return '';
-  }
-  discordClientIdFetchInFlight = true;
+// The application's public Discord client id, as the hub says it in /hub/me: '' when the hub has none, an error when the hub cannot be asked.
+async function requestHubDiscordClientId(baseUrl) {
+  const targetOrigin = new URL(baseUrl).origin;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 3000);
   try {
     const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
-    const headers = {
-      Accept: 'application/json',
-      Origin: targetOrigin,
-      'Sec-Fetch-Site': 'same-origin',
-      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
-    };
     const response = await fetch(`${baseUrl}/hub/me`, {
       method: 'GET',
       cache: 'no-store',
       redirect: 'error',
-      headers,
+      headers: {
+        Accept: 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      },
       signal: controller.signal,
     });
-    if (!response.ok) return '';
+    if (!response.ok) throw new Error(`hub answered ${response.status}`);
     const data = await response.json();
     const clientId = data && typeof data.discord_client_id === 'string' ? data.discord_client_id.trim() : '';
-    if (isValidClientId(clientId)) {
-      rpc.setClientId(clientId);
-      return clientId;
-    }
-    return '';
-  } catch (_err) {
-    return '';
+    return isValidClientId(clientId) ? clientId : '';
   } finally {
     clearTimeout(timer);
-    discordClientIdFetchInFlight = false;
   }
 }
 
@@ -1496,9 +1489,8 @@ async function launchGame(options) {
         alone: opts.alone === true,
         online: isOnlineLaunch,
       };
-  activeGameDiscordPresence = sanitizeRendererPresence(gamePresence);
-  if (discordRpc && Number.isInteger(child.pid) && child.pid > 0) {
-    discordRpc.setPid(child.pid, activeGameDiscordPresence);
+  if (discordPresence) {
+    discordPresence.gameStarted(child.pid, gamePresence);
   }
   sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
@@ -1512,9 +1504,8 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
-    activeGameDiscordPresence = null;
-    if (discordRpc) {
-      discordRpc.setPid(process.pid, lastDiscordRendererPresence);
+    if (discordPresence) {
+      discordPresence.gameEnded();
     }
     restoreMainWindow('game-error');
     sendGameStatus({
@@ -1526,9 +1517,8 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
-    activeGameDiscordPresence = null;
-    if (discordRpc) {
-      discordRpc.setPid(process.pid, lastDiscordRendererPresence);
+    if (discordPresence) {
+      discordPresence.gameEnded();
     }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
@@ -2583,24 +2573,8 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('discord:setPresence', (event, payload) => {
     assertAuthorizedIpc(event);
-    const clean = sanitizeRendererPresence(payload);
-    if (activeGameChild && Number.isInteger(activeGameChild.pid) && activeGameChild.pid > 0) {
-      if ((clean.mode === 'match' || clean.mode === 'spectate') && activeGameDiscordPresence) {
-        activeGameDiscordPresence = {
-          ...activeGameDiscordPresence,
-          ...(clean.liveId ? { liveId: clean.liveId } : {}),
-          ...(clean.map ? { map: clean.map } : {}),
-          ...(clean.gameMode ? { gameMode: clean.gameMode } : {}),
-        };
-        if (discordRpc) {
-          discordRpc.setPid(activeGameChild.pid, activeGameDiscordPresence);
-        }
-      }
-      return { ok: true };
-    }
-    lastDiscordRendererPresence = clean;
-    if (discordRpc) {
-      discordRpc.setPresence(clean);
+    if (discordPresence) {
+      discordPresence.rendererPresence(payload);
     }
     return { ok: true };
   });
@@ -2694,7 +2668,7 @@ if (!gotSingleInstanceLock) {
     ensureSystemTray();
     startCompanionServer();
     ensureDiscordRpc();
-    fetchHubDiscordClientId(getActiveServerUrl()).catch(() => {});
+    discordClientIdDiscovery.discover().catch(() => {});
     setupDevAutoReload();
     unifiedCatalog.refreshFromServer(true).catch(() => {});
 

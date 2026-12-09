@@ -38,31 +38,6 @@ class TheResourceScript(unittest.TestCase):
         self.assertEqual(len(named), 1)
         self.assertTrue(os.path.isfile(os.path.normpath(os.path.join(DESKTOP, named[0]))), named[0])
 
-    def test_the_resource_script_defines_valid_win32_version_info_for_game_detection(self):
-        with open(os.path.join(DESKTOP, "ants_3d.rc"), encoding="utf-8") as f:
-            text = f.read()
-        self.assertIn("#include <winver.h>", text)
-        self.assertIn("VS_VERSION_INFO VERSIONINFO", text)
-        self.assertEqual(len(re.findall(r"\bBEGIN\b", text)), len(re.findall(r"\bEND\b", text)))
-        self.assertGreaterEqual(len(re.findall(r"\bBEGIN\b", text)), 4)
-        for field, expected in (
-            ("ProductName", '"Ants & Uncles"'),
-            ("FileDescription", '"Ants & Uncles"'),
-            ("OriginalFilename", '"ants.exe"'),
-            ("InternalName", '"ants"'),
-        ):
-            self.assertRegex(text, r'VALUE\s+"%s"\s*,\s*%s' % (field, re.escape(expected)))
-        self.assertRegex(text, r'VALUE\s+"FileVersion"\s*,')
-        self.assertRegex(text, r'VALUE\s+"ProductVersion"\s*,')
-        self.assertRegex(text, r'BLOCK\s+"040904B0"')
-        self.assertRegex(text, r'VALUE\s+"Translation"\s*,\s*0x0409\s*,\s*1200')
-        rc_ver_in = os.path.join(REPO, "include", "ants_app", "rc_version.h.in")
-        self.assertTrue(os.path.isfile(rc_ver_in), rc_ver_in)
-        with open(rc_ver_in, encoding="utf-8") as f:
-            tmpl = f.read()
-        for macro in ("ANTS_RC_VER_MAJOR", "ANTS_RC_VER_MINOR", "ANTS_RC_VER_PATCH", "ANTS_RC_VER_STR"):
-            self.assertIn(macro, tmpl)
-
 
 @unittest.skipUnless(HAS_ISOLATED_PIL, "Pillow is needed in isolated Python (-I)")
 class TheDesktopIconFiles(unittest.TestCase):

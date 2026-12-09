@@ -220,9 +220,6 @@ add_executable(ants
 if(MSVC)
     enable_language(RC)
     target_sources(ants PRIVATE ants_3d.rc)
-    set_source_files_properties(ants_3d.rc PROPERTIES
-        COMPILE_DEFINITIONS "ANTS_RC_USE_GENERATED_VERSION=1"
-    )
 endif()
 
 target_link_libraries(ants PRIVATE

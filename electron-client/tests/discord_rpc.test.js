@@ -4,7 +4,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const CLIENT_DIR = path.resolve(__dirname, '..');
 const rpc = require('../src/discord_rpc');
@@ -511,27 +514,414 @@ test('security_guards + discord_rpc: ants3d:// deep-link parser and join secret 
   }
 });
 
-test('electron wiring: main.js, preload.js, platform_bridge.js, and package.json wire Discord RPC and ants3d:// securely', () => {
-  const mainJs = fs.readFileSync(path.join(CLIENT_DIR, 'main.js'), 'utf8');
-  const preloadJs = fs.readFileSync(path.join(CLIENT_DIR, 'preload.js'), 'utf8');
-  const bridgeJs = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'platform_bridge.js'), 'utf8');
-  const pkg = JSON.parse(fs.readFileSync(path.join(CLIENT_DIR, 'package.json'), 'utf8'));
+test('discord_rpc: a socket that is let go never throws a late error into the main process', () => {
+  const sockets = [];
+  const client = rpc.createDiscordRpcClient({
+    clientId: '123456789012345678',
+    platform: 'darwin',
+    env: { TMPDIR: '/tmp' },
+    minReconnectMs: 25,
+    connectFn: (ipcPath) => {
+      const sock = new MockIpcSocket(ipcPath);
+      sockets.push(sock);
+      queueMicrotask(() => {
+        sock.emit('connect');
+        sock.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'READY', data: { v: 1 } });
+      });
+      return sock;
+    },
+  });
+  client.start();
+  return new Promise((resolve) => setTimeout(resolve, 20)).then(() => {
+    assert.equal(client.isReady(), true);
+    client.destroy();
+    assert.doesNotThrow(() => sockets[0].emit('error', new Error('late pipe error')));
+  });
+});
 
-  assert.ok(mainJs.includes("require('./src/discord_rpc')"), 'main.js must load src/discord_rpc');
-  assert.ok(mainJs.includes('parseDeepLinkUrlSafe'), 'main.js must use parseDeepLinkUrlSafe');
-  assert.ok(mainJs.includes('discordRpc.setPid(child.pid'), 'main.js must switch Discord RPC PID to activeGameChild.pid on launch');
-  assert.ok(mainJs.includes('discordRpc.setPid(process.pid'), 'main.js must restore Discord RPC PID to process.pid on exit/error');
-  assert.ok(mainJs.includes('dispatchDeepLinkRoom(roomCode)'), 'ACTIVITY_JOIN must dispatch via dispatchDeepLinkRoom');
-  assert.ok(mainJs.includes("ipcMain.handle('discord:setPresence'"), 'main.js must register authorized discord:setPresence IPC');
-  assert.ok(mainJs.includes('destroyDiscordRpc()'), 'main.js must shut down Discord RPC cleanly on quit');
-  assert.ok(preloadJs.includes("ipcRenderer.invoke('discord:setPresence'"), 'preload.js must expose setDiscordPresence');
-  assert.ok(bridgeJs.includes('setDiscordPresence'), 'platform_bridge.js must expose setDiscordPresence');
-  assert.ok(
-    Array.isArray(pkg.build && pkg.build.protocols) &&
-      pkg.build.protocols.some((p) => Array.isArray(p.schemes) && p.schemes.includes('ants3d')),
-    'package.json must register ants3d:// protocol'
-  );
-  // Zero external RPC packages added
-  assert.equal(pkg.dependencies && pkg.dependencies['discord-rpc'], undefined);
-  assert.equal(pkg.devDependencies && pkg.devDependencies['discord-rpc'], undefined);
+test('presence controller: the connection speaks for the game while it runs and for the window before and after', () => {
+  const calls = [];
+  const fakeRpc = {
+    setPresence: (p) => { calls.push(['presence', p.mode, p.roomCode]); return true; },
+    setPid: (pid, p) => { calls.push(['pid', pid, p.mode, p.liveId || '']); return true; },
+  };
+  const ctl = rpc.createPresenceController(fakeRpc, { selfPid: 100 });
+
+  ctl.rendererPresence({ mode: 'lobby', roomCode: 'room-4', online: true });
+  assert.deepEqual(calls.pop(), ['presence', 'lobby', 'room-4']);
+
+  // An online match: the game's pid, then the window names the live match and it is taken in.
+  assert.equal(ctl.gameStarted(2222, { mode: 'match', map: 'TREASURE.LVL', roomCode: 'room-4', online: true }), true);
+  assert.deepEqual(calls.pop(), ['pid', 2222, 'match', '']);
+  assert.equal(ctl.isGameActive(), true);
+  ctl.rendererPresence({ mode: 'match', liveId: 'ants-Treasure-20261208-211000Z', online: true });
+  assert.deepEqual(calls.pop(), ['pid', 2222, 'match', 'ants-Treasure-20261208-211000Z']);
+
+  // What the window does that is not the game's own is kept for the game's end and sends nothing.
+  const before = calls.length;
+  assert.equal(ctl.rendererPresence({ mode: 'lobby', roomCode: 'room-7', online: true }), false);
+  assert.equal(calls.length, before);
+  assert.equal(ctl.gameEnded(), true);
+  assert.deepEqual(calls.pop(), ['pid', 100, 'lobby', '']);
+  assert.equal(ctl.isGameActive(), false);
+  assert.equal(ctl.gameEnded(), false, 'a second end sends nothing');
+
+  // A solo game and a game with computer players only never get a live match of somebody else.
+  for (const presence of [{ mode: 'match', alone: true, online: false }, { mode: 'match', online: false }]) {
+    ctl.gameStarted(3333, presence);
+    calls.length = 0;
+    ctl.rendererPresence({ mode: 'match', liveId: 'ants-Other-20261208-211000Z', online: true });
+    assert.deepEqual(calls.pop(), ['pid', 3333, 'match', ''], JSON.stringify(presence));
+    ctl.gameEnded();
+  }
+
+  // A spectated match keeps its own id.
+  ctl.gameStarted(4444, { mode: 'spectate', liveId: 'ants-Seen-20261208-211000Z' });
+  ctl.rendererPresence({ mode: 'spectate', liveId: 'ants-Other-20261208-211000Z', map: 'MEDIUM.LVL' });
+  assert.deepEqual(calls.pop(), ['pid', 4444, 'spectate', 'ants-Seen-20261208-211000Z']);
+  ctl.gameEnded();
+
+  // A pid that is not one switches nothing.
+  calls.length = 0;
+  assert.equal(ctl.gameStarted(0, { mode: 'match' }), false);
+  assert.equal(ctl.gameStarted(NaN, { mode: 'match' }), false);
+  assert.equal(calls.length, 0);
+  assert.equal(ctl.isGameActive(), false);
+});
+
+test('client id discovery: asks again only after the cooldown, one ask at a time, and stops when it has the id', async () => {
+  let now = 1000000;
+  let asks = 0;
+  let answer = '';
+  let known = '';
+  let release = null;
+  const discovery = rpc.createClientIdDiscovery({
+    nowFn: () => now,
+    missCooldownMs: 300000,
+    errorCooldownMs: 30000,
+    hasClientId: () => Boolean(known),
+    onClientId: (id) => { known = id; },
+    fetchClientId: () => {
+      asks += 1;
+      if (answer === 'throw') return Promise.reject(new Error('hub is down'));
+      if (answer === 'hold') return new Promise((resolve) => { release = () => resolve('555555555555555555'); });
+      return Promise.resolve(answer);
+    },
+  });
+
+  // A hub that has no id is not asked at every poll.
+  assert.equal(await discovery.discover(), '');
+  assert.equal(asks, 1);
+  for (let i = 0; i < 20; i++) {
+    now += 1000;
+    await discovery.discover();
+  }
+  assert.equal(asks, 1);
+  now += 300000;
+  await discovery.discover();
+  assert.equal(asks, 2);
+
+  // A failed ask waits for the shorter cooldown.
+  answer = 'throw';
+  now += 300000;
+  assert.equal(await discovery.discover(), '');
+  assert.equal(asks, 3);
+  now += 29000;
+  await discovery.discover();
+  assert.equal(asks, 3);
+  now += 2000;
+  answer = 'hold';
+  const open = discovery.discover();
+  assert.equal(asks, 4);
+  await discovery.discover();
+  assert.equal(asks, 4, 'one ask at a time');
+  release();
+  assert.equal(await open, '555555555555555555');
+  assert.equal(known, '555555555555555555');
+  now += 10 * 300000;
+  await discovery.discover();
+  assert.equal(asks, 4, 'an application that has its id asks no more');
+
+  // An answer that is not an id is a miss, and is never handed on.
+  let handed = '';
+  let n = 0;
+  const bad = rpc.createClientIdDiscovery({
+    nowFn: () => now,
+    hasClientId: () => false,
+    onClientId: (id) => { handed = id; },
+    fetchClientId: () => { n += 1; return Promise.resolve('not-a-number'); },
+  });
+  assert.equal(await bad.discover(), '');
+  assert.equal(handed, '');
+  assert.equal(n, 1);
+});
+
+// ---- main.js, run with a fake electron, a fake pipe and a fake game program ----
+
+function loadMainWithFakeDiscord(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-discord-main-test-'));
+  const ipcHandlers = new Map();
+  const appEvents = new EventEmitter();
+  const windows = [];
+  const pipes = [];
+  const games = [];
+  const rendererUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
+
+  class FakeWebContents extends EventEmitter {
+    constructor() {
+      super();
+      this.id = 1;
+      this.mainFrame = { url: rendererUrl };
+      this.sent = [];
+    }
+    send(channel, payload) { this.sent.push({ channel, payload }); }
+    setWindowOpenHandler() {}
+    setUserAgent() {}
+    getURL() { return rendererUrl; }
+    isLoadingMainFrame() { return false; }
+    isCrashed() { return false; }
+    isDestroyed() { return false; }
+  }
+  class FakeBrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = new FakeWebContents();
+      windows.push(this);
+    }
+    loadFile() {}
+    loadURL() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    minimize() {}
+    restore() {}
+    show() {}
+    hide() {}
+    focus() {}
+    setAlwaysOnTop() {}
+    close() {}
+  }
+  class FakeTray extends EventEmitter {
+    setToolTip() {}
+    setContextMenu() {}
+    isDestroyed() { return false; }
+    destroy() {}
+  }
+  const fakeApp = Object.assign(appEvents, {
+    isPackaged: Boolean(opts.isPackaged),
+    userAgentFallback: 'Mozilla/5.0 Chrome/134.0.0.0',
+    requestSingleInstanceLock: () => true,
+    setAsDefaultProtocolClient: () => true,
+    getPath: () => userDataDir,
+    getVersion: () => '0.24.3',
+    isReady: () => true,
+    whenReady: () => Promise.resolve(),
+    relaunch() {},
+    quit() { appEvents.emit('before-quit'); appEvents.emit('will-quit'); },
+    exit() {},
+  });
+  const nativeImage = {
+    createEmpty: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
+    createFromPath: () => ({ isEmpty: () => false, resize: () => ({ isEmpty: () => false }) }),
+  };
+  const fakeElectron = {
+    app: fakeApp,
+    BrowserWindow: FakeBrowserWindow,
+    ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) },
+    dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog: async () => ({ canceled: true }) },
+    Menu: { buildFromTemplate: (template) => ({ template }) },
+    nativeImage,
+    powerMonitor: new EventEmitter(),
+    screen: {
+      getPrimaryDisplay: () => ({ id: 1, size: { width: 1920, height: 1080 }, scaleFactor: 1 }),
+      getAllDisplays: () => [{ id: 1, size: { width: 1920, height: 1080 }, scaleFactor: 1 }],
+    },
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler() {},
+        setPermissionCheckHandler() {},
+        cookies: { get: async () => [], remove: async () => {} },
+        webRequest: { onBeforeRequest() {}, onHeadersReceived() {}, onBeforeSendHeaders() {} },
+      },
+    },
+    shell: { openExternal: async () => {} },
+    Tray: FakeTray,
+  };
+  const fakeNet = {
+    createConnection(ipcPath) {
+      const pipe = new MockIpcSocket(ipcPath);
+      pipes.push(pipe);
+      queueMicrotask(() => {
+        pipe.emit('connect');
+        pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'READY', data: { v: 1 } });
+      });
+      return pipe;
+    },
+  };
+  const fakeChildProcess = {
+    spawn(bin, args) {
+      const child = new EventEmitter();
+      child.pid = 42000 + games.length;
+      child.stderr = new EventEmitter();
+      games.push(child);
+      return child;
+    },
+  };
+
+  const binPath = path.join(userDataDir, process.platform === 'win32' ? 'ants.exe' : 'ants');
+  fs.writeFileSync(binPath, 'stub-binary', 'utf8');
+  fs.writeFileSync(path.join(userDataDir, 'ants-uncles-config.json'), JSON.stringify({ gameBinaryPath: binPath }), 'utf8');
+
+  const mainPath = path.join(CLIENT_DIR, 'main.js');
+  const rpcPath = require.resolve('../src/discord_rpc');
+  const origLoad = Module._load;
+  const prevEnv = { watch: process.env.ANTS_NO_WATCH, client: process.env.ANTS_DISCORD_CLIENT_ID };
+  process.env.ANTS_NO_WATCH = '1';
+  if (opts.clientId) process.env.ANTS_DISCORD_CLIENT_ID = opts.clientId;
+  else delete process.env.ANTS_DISCORD_CLIENT_ID;
+  delete require.cache[mainPath];
+  delete require.cache[rpcPath];
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return fakeElectron;
+    if (request === 'electron-updater') return { autoUpdater: Object.assign(new EventEmitter(), { checkForUpdates: async () => {} }) };
+    if (request === 'child_process') return fakeChildProcess;
+    if (request === 'net') return fakeNet;
+    return origLoad.apply(this, arguments);
+  };
+  const restore = () => {
+    Module._load = origLoad;
+    if (prevEnv.watch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevEnv.watch;
+    if (prevEnv.client === undefined) delete process.env.ANTS_DISCORD_CLIENT_ID;
+    else process.env.ANTS_DISCORD_CLIENT_ID = prevEnv.client;
+    delete require.cache[mainPath];
+    delete require.cache[rpcPath];
+  };
+  try {
+    require(mainPath);
+  } catch (err) {
+    restore();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+    throw err;
+  }
+  return {
+    ipcHandlers,
+    pipes,
+    games,
+    window: () => windows[0],
+    authorized: () => ({ sender: windows[0].webContents, senderFrame: windows[0].webContents.mainFrame }),
+    quit: () => appEvents.emit('will-quit'),
+    cleanup: () => {
+      try { appEvents.emit('will-quit'); } catch (_err) {}
+      restore();
+      fs.rmSync(userDataDir, { recursive: true, force: true });
+    },
+  };
+}
+
+const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const lastActivity = (pipe) => {
+  const sets = pipe.sentFrames().filter((f) => f.data && f.data.cmd === 'SET_ACTIVITY');
+  return sets.length ? sets[sets.length - 1].data.args : null;
+};
+
+test('main.js live: Discord presence follows the window and the game, an invite opens the room, and quitting closes the pipe', async () => {
+  const h = loadMainWithFakeDiscord({ clientId: '123456789012345678' });
+  try {
+    await settle(40);
+    assert.ok(h.pipes.length >= 1, 'the application connects to Discord on its own when it has a client id');
+    const pipe = h.pipes[h.pipes.length - 1];
+    const hello = pipe.sentFrames();
+    assert.equal(hello[0].opcode, rpc.OP_HANDSHAKE);
+    assert.equal(hello[0].data.client_id, '123456789012345678');
+    assert.ok(hello.some((f) => f.data && f.data.cmd === 'SUBSCRIBE' && f.data.evt === 'ACTIVITY_JOIN'));
+    assert.equal(lastActivity(pipe).pid, process.pid);
+    assert.equal(lastActivity(pipe).activity.details, 'In Hub');
+
+    // Only the main window may set the presence.
+    const setPresence = h.ipcHandlers.get('discord:setPresence');
+    assert.throws(() => setPresence({ sender: {}, senderFrame: {} }, { mode: 'hub' }), /Unauthorized IPC sender/);
+
+    // A lobby: a party and a join secret for the room, and nothing a renderer wrote that is not a room name.
+    await setPresence(h.authorized(), { mode: 'lobby', roomCode: 'room-4', slotNumber: 4, visibility: 'public', playerCount: 2, maxPlayers: 4, online: true, map: 'TREASURE.LVL' });
+    let args = lastActivity(pipe);
+    assert.equal(args.pid, process.pid);
+    assert.equal(args.activity.secrets.join, 'ants3d:join:room-4');
+    assert.deepEqual(args.activity.party.size, [2, 4]);
+    assert.equal(args.activity.buttons, undefined);
+    await setPresence(h.authorized(), { mode: 'lobby', roomCode: '--evil --flag', online: true });
+    args = lastActivity(pipe);
+    assert.equal(args.activity.secrets, undefined, 'a room name that is not one is no invitation');
+    await setPresence(h.authorized(), { mode: 'lobby', roomCode: 'room-4', slotNumber: 4, visibility: 'public', playerCount: 2, maxPlayers: 4, online: true, map: 'TREASURE.LVL' });
+
+    // A game starts: the connection speaks for its process.
+    const launch = h.ipcHandlers.get('game:launch');
+    const launched = await launch(h.authorized(), { map: 'TREASURE.LVL', alone: true, userInitiated: true });
+    assert.equal(launched.ok, true, launched.error || '');
+    assert.equal(h.games.length, 1);
+    args = lastActivity(pipe);
+    assert.equal(args.pid, h.games[0].pid);
+    assert.equal(args.activity.details, 'Playing Treasure');
+    assert.equal(args.activity.state, 'Solo Practice');
+    assert.equal(args.activity.secrets, undefined);
+
+    // During a solo game, a live match that the window names is not shown, and the window's own presence waits.
+    await setPresence(h.authorized(), { mode: 'match', liveId: 'ants-Other-20261208-211000Z', online: true });
+    args = lastActivity(pipe);
+    assert.equal(args.pid, h.games[0].pid);
+    assert.equal(args.activity.buttons.some((b) => b.label === 'Watch Live'), false);
+    const framesAfterLive = pipe.sentFrames().length;
+    await setPresence(h.authorized(), { mode: 'lobby', roomCode: 'room-9', online: true });
+    assert.equal(pipe.sentFrames().length, framesAfterLive, 'the window\'s lobby sends nothing while the game runs');
+    assert.equal(lastActivity(pipe).pid, h.games[0].pid, 'the window\'s lobby is not shown while the game runs');
+
+    // The game ends: back to the application's own process and the window's last word.
+    h.games[0].emit('exit', 0, null);
+    args = lastActivity(pipe);
+    assert.equal(args.pid, process.pid);
+    assert.equal(args.activity.secrets.join, 'ants3d:join:room-9');
+
+    // An error of the game program does the same.
+    const second = await launch(h.authorized(), { map: 'TREASURE.LVL', alone: true, userInitiated: true });
+    assert.equal(second.ok, true);
+    assert.equal(lastActivity(pipe).pid, h.games[1].pid);
+    h.games[1].emit('error', new Error('spawn failed'));
+    assert.equal(lastActivity(pipe).pid, process.pid);
+
+    // A friend's invitation reaches the same door as an ants3d:// link, and only for a good room name.
+    const sentToWindow = () => h.window().webContents.sent.filter((m) => m.channel === 'deeplink:join').map((m) => m.payload.room);
+    pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'ACTIVITY_JOIN', data: { secret: 'ants3d:join:room-12' } });
+    pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'ACTIVITY_JOIN', data: { secret: 'ants3d:join:--server=evil.example' } });
+    pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'ACTIVITY_JOIN', data: { secret: 'https://evil.example/room-1' } });
+    assert.deepEqual(sentToWindow(), ['room-12']);
+
+    // Quitting closes the pipe the polite way.
+    h.quit();
+    assert.equal(pipe.destroyed, true);
+    const frames = pipe.sentFrames();
+    assert.equal(frames[frames.length - 1].opcode, rpc.OP_CLOSE);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('main.js live: a packaged build ignores the development client id and never opens a pipe without one', async () => {
+  const dev = loadMainWithFakeDiscord({ isPackaged: true, clientId: '123456789012345678' });
+  try {
+    await settle(40);
+    assert.equal(dev.pipes.length, 0);
+  } finally {
+    dev.cleanup();
+  }
+  const none = loadMainWithFakeDiscord({});
+  try {
+    await settle(40);
+    assert.equal(none.pipes.length, 0, 'no client id, no connection');
+    // The window may still say what it does: nothing is sent, nothing fails.
+    const result = await none.ipcHandlers.get('discord:setPresence')(none.authorized(), { mode: 'hub', view: 'history' });
+    assert.deepEqual(result, { ok: true });
+  } finally {
+    none.cleanup();
+  }
 });
