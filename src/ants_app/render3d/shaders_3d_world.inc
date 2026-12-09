@@ -1147,15 +1147,7 @@ void main() {
     mediump vec3 albedo = baked.rgb * baked.rgb;
     mediump float rough = clamp((baked.a - 0.25) * (1.0 / 0.75), 0.22, 0.96);
     mediump float specBoost = mix(0.145, 0.022, clamp((rough - 0.26) * 1.55, 0.0, 1.0));
-
-    if (u_quality >= 2) {
-        float fw = max(length(fwidth(p)), 1e-4);
-        float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
-        if (aaFine > 0.01) {
-            mediump float micro = tgNoise(p * 14.5);
-            albedo *= mix(1.0, 0.94 + 0.12 * micro, aaFine);
-        }
-    }
+    mediump vec3 N = vec3(0.0, 1.0, 0.0);
 
     float scorchFlag = 0.0;
     if (u_glowCount > 0) {
@@ -1192,6 +1184,24 @@ void main() {
         specBoost = mix(specBoost, 0.10, snowMask);
     }
 
+    if (u_quality >= 2) {
+        float fw = max(length(fwidth(p)), 1e-4);
+        float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
+        mediump float detailW = aaFine * (1.0 - snowMask * 0.85) * (1.0 - stormPuddle * 0.90);
+        if (detailW > 0.01) {
+            // Single hardware-filtered fetch from u_detailLut layer 0 (pebble mask, domeH, rimAO, mineralTint)
+            // adds PC-sharp zoomed-in micro-grain contrast and subtle normal relief without Voronoi ALU.
+            mediump vec4 dLut = texture(u_detailLut, vec3(p * 0.42, 0.0));
+            mediump float micro = tgNoise(p * 14.5);
+            mediump float grain = (dLut.g - 0.42) * 0.15 - dLut.b * 0.10 + (dLut.a - 0.5) * 0.10;
+            albedo *= mix(1.0, clamp(0.95 + 0.10 * micro + grain, 0.80, 1.22), detailW);
+            rough = clamp(rough + (dLut.b - dLut.g) * 0.08 * detailW, 0.22, 0.96);
+            mediump vec2 nOff = vec2((dLut.g - 0.5) * 0.22 + (dLut.a - 0.5) * 0.14,
+                                     (dLut.r - 0.5) * 0.18 - dLut.b * 0.12) * detailW;
+            N = normalize(vec3(nOff.x, 1.0, nOff.y));
+        }
+    }
+
     mat2 cRot = mat2(0.80, 0.60, -0.60, 0.80);
     vec2 cloudP = cRot * (p * 0.046) - vec2(u_time * 0.030, u_time * 0.017);
     mediump float canopy = smoothstep(0.32, 0.74, tgNoise(cloudP));
@@ -1209,8 +1219,8 @@ void main() {
     }
 
     mediump float sh = sampleTileShadow(v_worldPos);
-    mediump float NoL = max(u_keyDir.y, 0.0);
-    mediump float NoF = max(u_fillDir.y, 0.0);
+    mediump float NoL = max(dot(N, u_keyDir), 0.0);
+    mediump float NoF = max(dot(N, u_fillDir), 0.0);
     mediump float keyNorm = max(u_keyDir.y, 0.28);
     mediump float sunFactor = (NoL / keyNorm) * mix(1.0 - u_shadowStrength, 1.0, sh) * dappleSun;
     mediump vec3 shadowCool = mix(vec3(0.72, 0.85, 1.22), vec3(1.0), sh);
@@ -1219,8 +1229,8 @@ void main() {
     if (u_pbrFloor != 0) {
         mediump vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
         mediump vec3 H = normalize(u_keyDir + V);
-        mediump float NoH = max(H.y, 0.0);
-        mediump float NoV = max(V.y, 0.05);
+        mediump float NoH = max(dot(N, H), 0.0);
+        mediump float NoV = max(dot(N, V), 0.05);
         mediump float omV = 1.0 - NoV;
         mediump float omV2 = omV * omV;
         mediump float fres = 0.04 + 0.96 * (omV2 * omV2 * omV);

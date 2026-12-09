@@ -59,11 +59,11 @@ public:
     static constexpr int32_t kChunkPpt = 24;  // 24 px/tile -> (32+4)*24 = 864x864 per array layer (2x sharp biome contours)
     static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
     static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
-    static constexpr int32_t kMaxWebSlots = 28;
+    static constexpr int32_t kMaxWebSlots = 20;  // 20 x (864^2*4 + 512^2*4*4/3) = 83.6 MiB; leaves room for WebGL2 MSAA FBO within 256 MiB budget
     static constexpr int32_t kPrebakeMaxChunks = 9;
     static constexpr int32_t kDetailLutSize = 256;
     static constexpr int32_t kDetailLutLayers = 3;
-    static constexpr int32_t kBakedLandTexSize = 512;  // WebGL2-only pre-baked chunk land albedo+roughness (512x512x28 RGBA8 + mipmaps = 37.33 MiB)
+    static constexpr int32_t kBakedLandTexSize = 512;  // WebGL2-only pre-baked chunk land albedo+roughness (512x512x20 RGBA8 + mipmaps = 26.67 MiB)
 
     static constexpr uint64_t web_baked_land_vram_bytes(int32_t slots) noexcept {
         if (slots <= 0) return 0ull;
@@ -118,6 +118,7 @@ public:
     uint32_t map_cols() const noexcept { return cols_; }
     uint32_t map_rows() const noexcept { return rows_; }
     uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
+    int32_t mask_slots_allocated() const noexcept { return mask_slots_allocated_; }
     uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* ground_fs_source() noexcept;
