@@ -202,13 +202,17 @@ out vec4 fragColor;
 // Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float softRaw = max(u_shadowSoftness, 1.0);
+    float stepF = 0.0;
     float extraSpan = 0.0;
     if (u_quality == 1) {
-        extraSpan = max(clamp(softRaw, 1.0, 1.75) * 0.70 - 0.70, 0.0);
+        stepF = clamp(softRaw, 1.0, 1.75);
+        extraSpan = max(stepF - 1.0, 0.0) * 0.70;
     } else if (u_quality == 2) {
-        extraSpan = max(clamp(softRaw * 0.75, 0.75, 3.80) - 0.75, 0.0);
+        stepF = clamp(softRaw * 0.72, 0.75, 1.50);
+        extraSpan = max(stepF - 0.75, 0.0);
     } else if (u_quality >= 3) {
-        extraSpan = max(clamp(softRaw * 0.65, 0.70, 2.75) * 1.35 - 0.70, 0.0);
+        stepF = clamp(softRaw * 0.65, 0.70, 1.35);
+        extraSpan = max(stepF - 0.70, 0.0) * 1.35;
     }
     vec4 lp = u_lightViewProj * vec4(wp + N * (0.028 + 0.012 * extraSpan), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
@@ -219,7 +223,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
     if (u_quality == 1) {
-        float s = u_shadowTexel * clamp(softRaw, 1.0, 1.75);
+        float s = u_shadowTexel * stepF;
         float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z))
                   + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z))
                   + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z))
@@ -227,7 +231,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         return vis * 0.25;
     }
     if (u_quality == 2) {
-        float s = u_shadowTexel * clamp(softRaw * 0.75, 0.75, 3.80);
+        float s = u_shadowTexel * stepF;
         float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z))
                    + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z))
@@ -239,7 +243,6 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
                   +  texture(u_shadowMap, vec3(proj.xy, z)) * 4.0;
         return vis * (1.0 / 16.0);
     }
-    float stepF = clamp(softRaw * 0.65, 0.70, 2.75);
     float s0 = u_shadowTexel * (0.5 * stepF);
     float s1 = u_shadowTexel * (1.5 * stepF);
     float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z))

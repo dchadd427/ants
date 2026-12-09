@@ -549,6 +549,9 @@ void Application::apply_match_fullscreen(bool enter) {
             }
             refresh_display_resolutions();
         }
+        if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MOUSE_GRABBED) != 0) {
+            SDL_SetWindowMouseGrab(window_, SDL_FALSE);
+        }
         SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
         config_.fullscreen = true;
         display_mode_ = game_menu::DisplayMode::Borderless;
@@ -560,6 +563,9 @@ void Application::apply_match_fullscreen(bool enter) {
         if (!auto_fullscreen_active_ || config_.fullscreen_given) return;
         auto_fullscreen_active_ = false;
         if (sdl_fullscreen) {
+            if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_MOUSE_GRABBED) != 0) {
+                SDL_SetWindowMouseGrab(window_, SDL_FALSE);
+            }
             SDL_SetWindowFullscreen(window_, 0);
             config_.fullscreen = false;
             display_mode_ = game_menu::DisplayMode::Windowed;

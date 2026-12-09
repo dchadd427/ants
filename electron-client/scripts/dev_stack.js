@@ -102,8 +102,6 @@ function resolveWebDistDir(explicitDir, repoRoot) {
   return buildDist;
 }
 
-const WEB_DIST_DIR = resolveWebDistDir(EXPLICIT_WEB_DIST_DIR, REPO_ROOT);
-
 function checkWebDistStaleness(distDir) {
   try {
     const playPath = path.join(distDir, 'play.html');

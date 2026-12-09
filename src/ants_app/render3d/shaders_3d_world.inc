@@ -527,9 +527,25 @@ float sampleTileShadow(vec3 wp) {
                   + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z1));
         return vis * 0.25;
     }
+    // Soft overcast/snow/storm/night presets (softRaw > 2.2): 29-tap circular 7x7 disk (x^2+y^2 <= 9)
+    // whose tap step stays strictly within hardware 2x2 bilinear overlap (<= 1.50 High, <= 1.35 Ultra),
+    // giving wide velvety soft penumbras with zero IGN noise and zero thin-caster ghosting.
+    if (softRaw > 2.2) {
+        float stepW = (u_quality == 2) ? clamp(softRaw * 0.31, 0.75, 1.50) : clamp(softRaw * 0.28, 0.70, 1.35);
+        float zW = proj.z - (0.00045 + 0.00010 * max(stepW * 3.0 - 0.75, 0.0));
+        float s = u_shadowTexel * stepW;
+        float vis = 0.0;
+        for (int iy = -3; iy <= 3; ++iy) {
+            for (int ix = -3; ix <= 3; ++ix) {
+                if (ix * ix + iy * iy > 9) continue;
+                vis += texture(u_shadowMap, vec3(proj.xy + vec2(float(ix), float(iy)) * s, zW));
+            }
+        }
+        return vis * (1.0 / 29.0);
+    }
     if (u_quality == 2) {
-        float stepF = clamp(softRaw * 0.75, 0.75, 3.80);
-        float z2 = proj.z - (0.00045 + 0.00014 * max(stepF - 0.75, 0.0));
+        float stepF = clamp(softRaw * 0.72, 0.75, 1.50);
+        float z2 = proj.z - (0.00045 + 0.00012 * max(stepF - 0.75, 0.0));
         float s = u_shadowTexel * stepF;
         float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z2))
                    + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z2))
@@ -542,8 +558,8 @@ float sampleTileShadow(vec3 wp) {
                   +  texture(u_shadowMap, vec3(proj.xy, z2)) * 4.0;
         return vis * (1.0 / 16.0);
     }
-    float stepF = clamp(softRaw * 0.65, 0.70, 2.75);
-    float z3 = proj.z - (0.00045 + 0.00018 * max(stepF - 0.70, 0.0));
+    float stepF = clamp(softRaw * 0.65, 0.70, 1.35);
+    float z3 = proj.z - (0.00045 + 0.00016 * max(stepF - 0.70, 0.0));
     float s0 = u_shadowTexel * (0.5 * stepF);
     float s1 = u_shadowTexel * (1.5 * stepF);
     float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z3))
