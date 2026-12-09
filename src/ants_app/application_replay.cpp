@@ -64,7 +64,11 @@ std::vector<AutoCamera::Point> hills_of(const sim::WorldState& world) {
 }
 
 /// How many turns a jump plays in one frame (a turn takes a few microseconds; the page shows the progress between frames)
+#if defined(__EMSCRIPTEN__)
+constexpr uint32_t kJumpTurnsPerFrame = 300;
+#else
 constexpr uint32_t kJumpTurnsPerFrame = 1500;
+#endif
 /// The speeds that the page may ask for, times 100 (a quarter of the normal speed to sixteen times it)
 constexpr int kMinSpeed100 = 25;
 constexpr int kMaxSpeed100 = 1600;
@@ -482,7 +486,9 @@ void Application::replay_extend() {
     if (later->complete) replay_live_ = false;
     replay_stats_pass_.reset();
     replay_file_ = std::move(later);
+#if !defined(__EMSCRIPTEN__)
     rebuild_replay_activity_curve(true);
+#endif
     sync_replay_dock_hud();
 }
 
@@ -598,6 +604,12 @@ void Application::rebuild_replay_activity_curve(bool start_stats_pass) {
         replay_activity_curve_ = hud_3d::ReplayActivityCurve::from_commands(*replay_file_);
     }
     replay_activity_built_turns_ = replay_file_->total_turns;
+#if defined(__EMSCRIPTEN__)
+    // Web replays use the HTML #rbar timeline rather than the native 3D dock activity curve;
+    // skip the synchronous StatsPlayback re-simulation so mobile browsers never stall.
+    (void)start_stats_pass;
+    return;
+#else
     if (!start_stats_pass || replay_file_->total_turns == 0u) return;
 
     replay_stats_level_ = replay_level_;
@@ -617,6 +629,7 @@ void Application::rebuild_replay_activity_curve(bool start_stats_pass) {
             replay_stats_pass_.reset();
         }
     }
+#endif
 }
 
 void Application::step_replay_activity_pass() {

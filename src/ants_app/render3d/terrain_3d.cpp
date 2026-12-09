@@ -1323,6 +1323,11 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     }
 
     if (baked_any) {
+#if defined(__EMSCRIPTEN__)
+        // Detach COLOR_ATTACHMENT0 from mask_fbo_ before unbinding and generating mipmaps
+        // so mobile WebGL2 drivers never hit a feedback-loop or stale-attachment stall.
+        gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, 0u, 0, 0);
+#endif
         gl::bind_framebuffer(gl::kFramebuffer, restore_fbo);
 #if defined(__EMSCRIPTEN__)
         if (baked_land_array_ != 0u) {

@@ -343,6 +343,8 @@
     lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
     gameRunning: false,
+    gameLaunchKind: '',
+    spectateMap: '',
     platformInfo: { os: 'web', displays: [], binaryPath: '', serverUrl: platform.DEFAULT_SETTINGS.serverUrl, devMode: false },
     settings: { ...platform.DEFAULT_SETTINGS },
     maps: [],
@@ -971,6 +973,10 @@
     buildDisplayLaunchOpts: buildCommonDisplayLaunchOpts,
     getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
     getMaps: () => state.maps,
+    onGameLaunchStart: (kind, mapName) => {
+      state.gameLaunchKind = kind || '';
+      state.spectateMap = typeof mapName === 'string' ? mapName : '';
+    },
     onPlayerContextMenu: (playerInfo, ev) => {
       if (chatPlusCtrl) chatPlusCtrl.openPlayerMenu(playerInfo, ev);
     },
@@ -1886,7 +1892,9 @@
       }
     }
     let statusText = signedIn ? 'Discord' : 'Guest';
-    if (state.gameRunning) statusText = 'In Match';
+    if (state.gameRunning) {
+      statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
+    }
     else if (state.activeView === 'lobby') statusText = 'In Lobby';
     else if (!state.hub.online && !state.wsConnected) statusText = 'Offline';
     $('profileStatus').textContent = statusText;
@@ -4712,14 +4720,26 @@
 
   async function spectateLiveMatch(match) {
     if (!match || !match.id) return;
-    const res = await platform.launchGame({
-      ...buildCommonDisplayLaunchOpts(),
-      liveId: match.id,
-      spectateMap: typeof match.map === 'string' ? match.map : '',
-      lighting: state.lobby.lighting,
-      userInitiated: true,
-    });
+    const spectateMap = typeof match.map === 'string' ? match.map : '';
+    state.gameLaunchKind = 'spectate';
+    state.spectateMap = spectateMap;
+    let res;
+    try {
+      res = await platform.launchGame({
+        ...buildCommonDisplayLaunchOpts(),
+        liveId: match.id,
+        spectateMap,
+        lighting: state.lobby.lighting,
+        userInitiated: true,
+      });
+    } catch (err) {
+      state.gameLaunchKind = '';
+      state.spectateMap = '';
+      throw err;
+    }
     if (!res || !res.ok) {
+      state.gameLaunchKind = '';
+      state.spectateMap = '';
       showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
     } else {
       showToast(`Spectating ${formatMapLabel(match.map)}...`);
@@ -5026,7 +5046,7 @@
   function sendCustomPresence(patch, force) {
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
     const rawAt = (patch && typeof patch.at === 'string' ? patch.at.trim().toLowerCase() : '') || 'look';
-    const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' ? rawAt : 'look');
+    const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' || rawAt === 'watch' ? rawAt : 'look');
     const payload = { t: 'here', at };
     if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
     if (patch && typeof patch.map === 'string' && patch.map) payload.map = patch.map;
@@ -5119,6 +5139,15 @@
     platform.setDiscordPresence(payload).catch(() => {});
   }
 
+  function validHubMapFile(name) {
+    if (typeof name !== 'string') return '';
+    const trimmed = name.trim();
+    if (trimmed.length < 5 || trimmed.length > 64) return '';
+    if (trimmed[0] === '.' || !/\.lvl$/i.test(trimmed)) return '';
+    if (/[^ -~]/.test(trimmed) || /[\/\\:*?"<>|]/.test(trimmed)) return '';
+    return trimmed;
+  }
+
   function sendHubPresence(force) {
     syncDiscordPresence(force);
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
@@ -5128,6 +5157,14 @@
       state.lobby.serverRoom.isPublic === true
     );
     if (state.gameRunning) {
+      if (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') {
+        sendCustomPresence({
+          at: 'watch',
+          pub: true,
+          map: validHubMapFile(state.spectateMap),
+        }, force);
+        return;
+      }
       sendCustomPresence({
         at: 'play',
         map: state.lobby.selectedMapName || '',
@@ -5682,6 +5719,16 @@
         slot: slotNum,
       };
     }
+    if (st === 'watch' || st.includes('spectat')) {
+      return {
+        dotCls: 'watch',
+        statusCls: 'watch',
+        isActive: true,
+        detail: (p && p.detail) || (mapLabel ? `Spectating \u00b7 ${mapLabel}` : 'Spectating'),
+        joinCode: '',
+        slot: 0,
+      };
+    }
     if (st.includes('wait') || st.includes('room') || st.includes('lobby')) {
       const isPrivate = p && p.pub === false;
       let detail = (p && p.detail) || '';
@@ -5717,6 +5764,7 @@
     const admins = [];
     const mods = [];
     const playing = [];
+    const spectating = [];
     const waiting = [];
     const looking = [];
 
@@ -5734,6 +5782,7 @@
           continue;
         }
         if (pres.dotCls === 'play') playing.push(enriched);
+        else if (pres.dotCls === 'watch') spectating.push(enriched);
         else if (pres.dotCls === 'wait') waiting.push(enriched);
         else looking.push(enriched);
       }
@@ -5781,6 +5830,7 @@
       ['Administrators', admins],
       ['Moderators', mods],
       ['Playing', playing],
+      ['Spectating', spectating],
       ['Waiting', waiting],
     ];
     if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', looking]);
@@ -6646,10 +6696,19 @@
       if (!payload || typeof payload !== 'object') return;
       if (payload.state === 'running') {
         state.gameRunning = true;
-        $('launchStatusBadge').textContent = 'Game running...';
+        if (!state.gameLaunchKind && (payload.launchKind === 'spectate' || payload.launchKind === 'replay')) {
+          state.gameLaunchKind = payload.launchKind;
+        }
+        $('launchStatusBadge').textContent =
+          (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay')
+            ? 'Spectating...'
+            : 'Game running...';
+        updateProfileHeader();
         sendHubPresence(true);
       } else if (payload.state === 'exited') {
         state.gameRunning = false;
+        state.gameLaunchKind = '';
+        state.spectateMap = '';
         state.lobby.starting = false;
         $('launchStatusBadge').textContent = 'Returns to lobby on exit';
 

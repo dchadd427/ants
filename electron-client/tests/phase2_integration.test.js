@@ -2358,3 +2358,65 @@ test('Unified topnav deep links: /?action=settings and /?action=profile open Set
   assert.deepEqual(viewMap.calls, [['view', 'mapmaker']]);
   assert.deepEqual(viewMap.replaced, ['/']);
 });
+
+test('Spectate presence: at:watch sends Spectating with valid map and renders in Spectating group', () => {
+  const vm = require('node:vm');
+  const appJs = readText('renderer/app.js');
+  const devStackJs = readText('scripts/dev_stack.js');
+  assert.match(devStackJs, /VALID_HERE_AT\s*=\s*new Set\([^)]*'watch'/, 'dev_stack VALID_HERE_AT must allow watch');
+
+  const extractFn = (name) => {
+    const m = new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`).exec(appJs);
+    assert.ok(m, `${name} must exist in renderer/app.js`);
+    return m[0];
+  };
+
+  const sent = [];
+  const state = {
+    ws: { readyState: 1, send: (s) => sent.push(JSON.parse(s)) },
+    wsAuthenticated: true,
+    gameRunning: true,
+    gameLaunchKind: 'spectate',
+    spectateMap: 'ISLANDS.LVL',
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    lastPresenceKey: '',
+    activeView: 'hub',
+    lobbyClient: null,
+    lobby: { connected: false, serverRoom: null, selectedMapName: 'TINY.LVL', slotNumber: 0, roomCode: '' },
+  };
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    state,
+    normalizePingMs: () => null,
+    pingBarTier: () => 0,
+    syncDiscordPresence: () => {},
+    formatMapLabel: (m) => String(m || '').replace(/\.lvl$/i, ''),
+  };
+  const script = [
+    extractFn('validHubMapFile'),
+    extractFn('sendCustomPresence'),
+    extractFn('sendHubPresence'),
+    extractFn('resolvePlayerPresence'),
+    'this.out = { sendHubPresence, resolvePlayerPresence };',
+  ].join('\n');
+  vm.runInNewContext(script, sandbox);
+
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'watch', pub: true, map: 'ISLANDS.LVL' });
+
+  state.gameLaunchKind = 'replay';
+  state.spectateMap = 'not-a-valid-map';
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'watch', pub: true });
+
+  const withMap = sandbox.out.resolvePlayerPresence({ name: 'Ada', at: 'watch', pub: true, map: 'ISLANDS.LVL' });
+  assert.equal(withMap.dotCls, 'watch');
+  assert.equal(withMap.statusCls, 'watch');
+  assert.equal(withMap.isActive, true);
+  assert.equal(withMap.detail, 'Spectating \u00b7 ISLANDS');
+
+  const bare = sandbox.out.resolvePlayerPresence({ name: 'Ada', at: 'watch' });
+  assert.equal(bare.dotCls, 'watch');
+  assert.equal(bare.detail, 'Spectating');
+});
