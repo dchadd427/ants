@@ -699,6 +699,7 @@ public:
     render3d::GraphicsQuality graphics_quality_3d() const noexcept { return graphics_quality_3d_; }
     void set_shadows_3d(bool enabled) noexcept { shadows_enabled_3d_ = enabled; }
     bool shadows_3d() const noexcept { return shadows_enabled_3d_; }
+    void set_web_resolution_cap_3d(int32_t target_w, int32_t target_h) noexcept;
     void set_custom_team_colors(const CustomTeamColors& overrides);
     const CustomTeamColors& custom_team_colors() const noexcept { return custom_team_colors_; }
     void set_flyover_camera(const render3d::FlyoverCamera3D& cam) noexcept { flyover_camera_ = cam; }
@@ -1042,6 +1043,8 @@ private:
     render3d::LightingPreset lighting_preset_3d_{};
     uint32_t storm_seed_3d_{0u};
     render3d::GraphicsQuality graphics_quality_3d_{};
+    int32_t web_target_w_3d_{0};
+    int32_t web_target_h_3d_{0};
 #if defined(__EMSCRIPTEN__)
     bool shadows_enabled_3d_{false};
 #else

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 
@@ -11,6 +12,7 @@
 #include "ants_app/latency_corner.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/page_layout.hpp"
+#include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/version.hpp"
 
 namespace ants::app {
@@ -172,6 +174,23 @@ void Application::render_frame() {
     }
     renderer_->draw_text(ver_text, ver_x, text_y, {180, 190, 200, 220}, FontSize::Px12);
     if (show_fps) draw_frame_graph(*renderer_, plate, spark_x, spark_y, spark_w, spark_h, frametime_history_, frametime_index_);
+#if defined(__EMSCRIPTEN__)
+    if (show_fps && renderer_->renderer_3d() != nullptr) {
+        const auto& gpu = renderer_->renderer_3d()->last_web_gpu_timings();
+        if (gpu.valid) {
+            char gpu_buf[128];
+            std::snprintf(gpu_buf, sizeof(gpu_buf), "GPU %.1fms (sh %.1f g %.1f m %.1f w %.1f v %.1f p %.1f)",
+                          static_cast<double>(gpu.total_ms), static_cast<double>(gpu.shadow_ms),
+                          static_cast<double>(gpu.ground_ms), static_cast<double>(gpu.models_ms),
+                          static_cast<double>(gpu.water_ms), static_cast<double>(gpu.vfx_ms),
+                          static_cast<double>(gpu.post_ms));
+            const int32_t gw = renderer_->get_text_width(gpu_buf, FontSize::Px10);
+            const int32_t gx = std::max<int32_t>(4, plate.right_edge - gw);
+            const int32_t gy = std::max<int32_t>(2, plate.top - 12);
+            renderer_->draw_text(gpu_buf, gx, gy, {180, 215, 255, 220}, FontSize::Px10);
+        }
+    }
+#endif
 
     connections_hit_ = LayoutRect{};                         // (set again by the corner, in a match of a network game)
     render_latency_corner(ver_x, text_y, plate, ping_limit, ping_in_fps_place);

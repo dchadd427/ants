@@ -1307,6 +1307,9 @@ bool Renderer3D::ensure_scene_fbo(int32_t width, int32_t height) {
 }
 
 void Renderer3D::destroy_scene_fbo() noexcept {
+#if defined(__EMSCRIPTEN__)
+    destroy_scene_fxaa_fbo();
+#endif
     if (gl::loaded()) {
         if (scene_fbo_ != 0u) gl::delete_framebuffers(1, &scene_fbo_);
         if (scene_color_tex_ != 0u) gl::delete_textures(1, &scene_color_tex_);
