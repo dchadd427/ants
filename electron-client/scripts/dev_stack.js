@@ -1191,7 +1191,7 @@ const DEV_NICK_HOLD_SECONDS = 7 * 86400;
 const HEX_32_RE = /^[0-9a-f]{32}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
-const VALID_HERE_AT = new Set(['look', 'wait', 'play']);
+const VALID_HERE_AT = new Set(['look', 'wait', 'play', 'watch']);
 
 const NICK_SIGNS = new Set([' ', '.', '_', '-', "'"]);
 const NICK_FOLDED = {

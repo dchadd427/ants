@@ -197,7 +197,7 @@ class TheLimits(unittest.TestCase):
         self.assertEqual((limits.who_rows_max, limits.who_seconds, limits.who_resend_seconds, limits.who_diff_max), (200, 2.0, 10.0, 50))
         self.assertFalse(hasattr(limits, "who_soon_seconds"), "an ask brings no send forward")
         self.assertEqual(presence.SEATS, 4)
-        self.assertEqual(presence.AT, ("look", "wait", "play"))
+        self.assertEqual(presence.AT, ("look", "wait", "play", "watch"))
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -617,6 +617,38 @@ class WhatAPageSays(WorldTest):
         self.assertEqual(self.row()["at"], "play")
         self.w.leave(game)
         self.assertEqual(self.row()["at"], "wait")
+
+    def test_a_spectator_watch_keeps_only_optional_map_and_never_seats_or_code(self):
+        self.w.here(self.a, "watch", pub=True, map="ISLANDS.LVL", n=2, of=4, code="c1v3rr")
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "watch", "pub": True, "map": "ISLANDS.LVL"})
+        self.assertNotIn("c1v3rr", json.dumps(self.watcher.peer.sent))
+        self.w.here(self.a, "watch", pub=True)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "watch", "pub": True})
+        self.w.here(self.a, "watch", pub=False, map="SECRET.LVL", code="s3cr3t")
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "watch", "priv": True})
+        self.assertNotIn("SECRET", json.dumps(self.watcher.peer.sent))
+        self.w.here(self.a, "watch")
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "watch"})
+        stripped = presence.bare(presence.parse_here({"at": "watch", "pub": True, "map": "ISLANDS.LVL"}, 1))
+        self.assertEqual((stripped.at, stripped.pub, stripped.map), ("watch", False, None))
+
+    def test_watch_weight_rank_and_invites_allowed_for_spectators(self):
+        self.assertLess(presence.WEIGHT["look"], presence.WEIGHT["watch"])
+        self.assertLess(presence.WEIGHT["watch"], presence.WEIGHT["wait"])
+        self.assertLess(presence.WEIGHT["wait"], presence.WEIGHT["play"])
+        self.assertLess(presence.RANK["wait"], presence.RANK["play"])
+        self.assertLess(presence.RANK["play"], presence.RANK["watch"])
+        self.assertLess(presence.RANK["watch"], presence.RANK["look"])
+        self.assertLess(presence.RANK["look"], presence.RANK["away"])
+        other = self.w.join(person(1, "alice"))
+        self.w.here(self.a, "look")
+        self.w.here(other, "watch", pub=True, map="TINY.LVL")
+        self.assertEqual(self.row()["at"], "watch")
+        self.assertEqual(self.w.chat.presence.doing(self.a.identity.account_id), "watch")
+        self.assertNotEqual(self.w.chat.presence.doing(self.a.identity.account_id), "play", "spectators still receive lobby invites")
+        self.w.here(self.a, "wait", pub=True, map="TINY.LVL", n=1, of=4, code="c1v3rr")
+        self.assertEqual(self.row()["at"], "wait", "waiting in a room takes priority over spectating")
+        self.w.leave(other)
 
     def test_map_file_rejects_windows_reserved_device_names(self):
         for bad in ("CON.lvl", "prn.LVL", "AUX.foo.lvl", "nul.lvl", "COM1.lvl", "LPT9.LVL", "CON .lvl", "map.lvl "):

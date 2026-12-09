@@ -814,9 +814,9 @@ var Module = {
                     merged.antialias = false;
                     merged.alpha = false;
                     var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
-                    // Enable low-latency desynchronized presentation on Windows/Linux/Android Chromium
-                    // (keep false on macOS/iOS/Firefox to avoid compositor overlay flicker).
-                    merged.desynchronized = !/Mac|iPhone|iPad|iPod/i.test(ua) && !/Firefox/i.test(ua);
+                    // Enable low-latency desynchronized presentation on Windows/Linux Chromium
+                    // (keep false on Android/macOS/iOS/Firefox to avoid compositor overlay flicker).
+                    merged.desynchronized = !/Android|Mac|iPhone|iPad|iPod/i.test(ua) && !/Firefox/i.test(ua);
                     var ctx = origGetContext.call(this, type, merged);
                     if (ctx && !window.__antsGpuInfo) antsClassifyGpu(ctx);
                     return ctx;

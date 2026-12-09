@@ -8,7 +8,7 @@ one send after the socket closes.
 
 Messages (JSON, docs/HUB.md has the table):
   up    {"t":"who"}                                    watch the list: it is answered at once with the whole list as it was last sent
-        {"t":"here","at":"look"|"wait"|"play", ...}    what this page's visitor is doing (a login is needed); a room that is public may say its map, seats and code, a private one only that it is private (`pub`:false), a game against the computer `solo`:true and its map; an account that
+        {"t":"here","at":"look"|"wait"|"play"|"watch", ...} what this page's visitor is doing (a login is needed); a room that is public may say its map, seats and code, a private one only that it is private (`pub`:false), a game against the computer `solo`:true and its map, a spectator (`watch`) `pub`:true and its map; an account that
                                                        may not chat (muted, too new) has none of it kept
   down  {"t":"who","full":bool,"n","g","more","rows":[row,...],"gone":[id,...]}
         the welcome of a login says `me`, the number of the row that is the account's own
@@ -21,10 +21,10 @@ import re
 
 from .store import StoreError
 
-AT = ("look", "wait", "play")                         # (what a page may say; the hub itself adds "away" to a row: an account whose last socket closed a short while ago)
+AT = ("look", "wait", "play", "watch")                # (what a page may say; the hub itself adds "away" to a row: an account whose last socket closed a short while ago)
 AWAY = "away"
-WEIGHT = {"look": 0, "wait": 1, "play": 2}              # of the sockets of one account, the one that is doing the most is the account's row
-RANK = {"wait": 0, "play": 1, "look": 2, "away": 3}                # when there are more people than rows: moderators first, then those who wait (a Join is there), those who play, those who look
+WEIGHT = {"look": 0, "watch": 1, "wait": 2, "play": 3}  # of the sockets of one account, the one that is doing the most is the account's row
+RANK = {"wait": 0, "play": 1, "watch": 2, "look": 3, "away": 4}    # when there are more people than rows: moderators first, then those who wait (a Join is there), those who play, those who spectate, those who look
 SEATS = 4
 PING_MAX = 9999
 REFUSED = "here"                                        # the code of the `err` for a `here` that is not what a page says (the chat's own codes are for its lines)
@@ -67,6 +67,8 @@ def _parse_where(msg, seq):
         if at == "play" and msg.get("solo") is True:
             return Where(at, file, None, None, False, None, seq, False, True)      # (a game against the computer: its map only)
         return Where(at, None, None, None, False, None, seq)
+    if at == "watch":
+        return Where(at, file, None, None, True, None, seq)
     if at == "play":
         return Where(at, file, n, None, True, None, seq)
     return Where(at, file, n, size, True, code, seq)

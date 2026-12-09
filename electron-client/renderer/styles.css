@@ -223,6 +223,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .p-av img { width: 100%; height: 100%; object-fit: cover; border-radius: 5px; display: block; }
 .p-dot { position: absolute; right: -2px; bottom: -2px; width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #0a0f16; }
 .p-dot.play { background: #f0bc56; }
+.p-dot.watch { background: #2dd4bf; }
 .p-dot.wait { background: #38bdf8; }
 .p-dot.look { background: #22c55e; }
 .p-info { flex: 1; min-width: 0; }
@@ -230,6 +231,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .p-name .tag { font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(240, 188, 86, 0.16); color: var(--gold); margin-left: 4px; }
 .p-status { font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p-status.play { color: #e8c37a; }
+.p-status.watch { color: #5eead4; }
 .p-status.wait { color: #7dd3fc; }
 .p-join {
   font-size: 10px; font-weight: 700; padding: 3px 7px; border-radius: 5px;
