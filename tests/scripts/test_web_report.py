@@ -15,7 +15,7 @@ import subprocess
 import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-SHELL = os.path.join(REPO, "web", "shell.html")
+SHELL = os.path.join(REPO, "web", "player_boot.js")
 HOOKS = os.path.join(REPO, "web", "site", "site_hooks.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_report_check.js")
 
@@ -68,11 +68,12 @@ class TheGameSide(unittest.TestCase):
 
 class ThePage(unittest.TestCase):
     def test_the_game_page_has_the_function_once_as_a_global_and_the_front_page_does_not_report(self):
-        page = read("web", "shell.html")
-        self.assertEqual(page.count("ANTS_REPORT_BEGIN"), 1)
-        self.assertEqual(page.count("ANTS_REPORT_END"), 1)
-        self.assertEqual(len(re.findall(r"^        function antsReportLocalGame\(\) \{", page, re.M)), 1)      # a top-level function of the page's script, as the game's EM_JS code needs it
-        self.assertEqual(page.count("/stats/local"), 0)                                     # the page asks the site's hook ...
+        boot = read("web", "player_boot.js")
+        self.assertEqual(boot.count("ANTS_REPORT_BEGIN"), 1)
+        self.assertEqual(boot.count("ANTS_REPORT_END"), 1)
+        self.assertEqual(len(re.findall(r"^function antsReportLocalGame\(\) \{", boot, re.M)), 1)      # a top-level function of the page's script, as the game's EM_JS code needs it
+        self.assertEqual(boot.count("/stats/local"), 0)                                     # the page asks the site's hook ...
+        self.assertEqual(read("web", "shell.html").count("/stats/local"), 0)
         hooks = read("web", "site", "site_hooks.js")
         self.assertEqual(hooks.count("/stats/local"), 1)                                    # ... and one place posts a report
         self.assertIn("win.fetch('/stats/local', { method: 'POST', keepalive: true })", hooks)
@@ -84,7 +85,7 @@ class ThePage(unittest.TestCase):
             self.assertNotRegex(text, r"(?i)antsReportLocalGame")
         for root, _, files in os.walk(os.path.join(REPO, "web")):
             for f in files:
-                if f.endswith((".html", ".js")) and f != "shell.html":
+                if f.endswith((".html", ".js")) and f != "player_boot.js":
                     self.assertNotIn("antsReportLocalGame", read(os.path.relpath(os.path.join(root, f), REPO)), f)
 
 

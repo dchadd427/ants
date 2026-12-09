@@ -115,7 +115,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
         } else if (std::strcmp(argv[i], "--quality") == 0) {
             int32_t parsed_quality = game_menu::kDefaultGraphicsQuality;
             if (i + 1 >= argc || !game_menu::parse_graphics_quality(argv[i + 1], parsed_quality)) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--quality needs low, medium or high";
+                if (cfg.startup_error.empty()) cfg.startup_error = "--quality needs low, medium, high or ultra";
                 if (i + 1 < argc) ++i;
             } else {
                 ++i;

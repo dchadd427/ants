@@ -9,6 +9,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <vector>
 
@@ -240,6 +241,64 @@ void draw_modern_ant_dot(std::vector<uint8_t>& rgba, int32_t rw, int32_t rh,
     }
 }
 
+struct TacticalLayerCacheEntry {
+    uint64_t hash{0u};
+    int32_t rw{0};
+    int32_t rh{0};
+    uint64_t last_use{0u};
+    std::vector<uint8_t> rgba;
+};
+
+struct TacticalLayerCache {
+    static constexpr size_t kSlots = 4u;
+    std::array<TacticalLayerCacheEntry, kSlots> slots{};
+    uint64_t clock{0u};
+
+    const std::vector<uint8_t>* find(uint64_t hash, int32_t rw, int32_t rh) noexcept {
+        for (auto& e : slots) {
+            if (e.hash == hash && e.rw == rw && e.rh == rh &&
+                e.rgba.size() == static_cast<size_t>(rw) * static_cast<size_t>(rh) * 4u) {
+                e.last_use = ++clock;
+                return &e.rgba;
+            }
+        }
+        return nullptr;
+    }
+
+    void store(uint64_t hash, int32_t rw, int32_t rh, const std::vector<uint8_t>& rgba) {
+        size_t victim = 0u;
+        for (size_t i = 0u; i < kSlots; ++i) {
+            if (slots[i].hash == hash && slots[i].rw == rw && slots[i].rh == rh) {
+                victim = i;
+                break;
+            }
+            if (slots[i].last_use < slots[victim].last_use) victim = i;
+        }
+        slots[victim].hash = hash;
+        slots[victim].rw = rw;
+        slots[victim].rh = rh;
+        slots[victim].last_use = ++clock;
+        slots[victim].rgba = rgba;
+    }
+};
+
+TacticalLayerCache& tactical_layer_cache() noexcept {
+    static TacticalLayerCache cache;
+    return cache;
+}
+
+uint64_t hash_modern_custom_colors(const CustomTeamColors& custom) noexcept {
+    uint64_t h = 14695981039346656037ull;
+    for (const auto& c : custom) {
+        const uint64_t packed = c.has_value()
+            ? (1ull | (static_cast<uint64_t>(c->r) << 8u) | (static_cast<uint64_t>(c->g) << 16u) |
+               (static_cast<uint64_t>(c->b) << 24u) | (static_cast<uint64_t>(c->a) << 32u))
+            : 0ull;
+        h = (h ^ packed) * 1099511628211ull;
+    }
+    return h;
+}
+
 uint64_t hash_modern_terrain(const sim::WorldState& world) noexcept {
     uint64_t h = 14695981039346656037ull;
     h = (h ^ world.width) * 1099511628211ull;
@@ -252,13 +311,42 @@ uint64_t hash_modern_terrain(const sim::WorldState& world) noexcept {
     return h;
 }
 
-uint64_t hash_modern_ants(const std::vector<sim::AntSnapshot>& ants) noexcept {
+uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash) noexcept {
     uint64_t h = 14695981039346656037ull;
-    for (const auto& ant : ants) {
-        h = (h ^ static_cast<uint64_t>(ant.id)) * 1099511628211ull;
-        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.px))) * 1099511628211ull;
-        h = (h ^ static_cast<uint64_t>(static_cast<uint32_t>(ant.py))) * 1099511628211ull;
-        h = (h ^ static_cast<uint64_t>(ant.player_id)) * 1099511628211ull;
+    h = (h ^ custom_hash) * 1099511628211ull;
+    h = (h ^ world.width) * 1099511628211ull;
+    h = (h ^ world.height) * 1099511628211ull;
+    h = (h ^ static_cast<uint64_t>(world.fog_of_war_enabled ? 1u : 0u)) * 1099511628211ull;
+    for (const auto& cell : world.cells) {
+        const uint32_t word = static_cast<uint32_t>(minimap_object_id(cell)) |
+                              (static_cast<uint32_t>(modern_terrain_class(cell) & 0x0Fu) << 16u) |
+                              ((cell.terrain_type == sim::TERRAIN_OBSTACLE ? 1u : 0u) << 20u);
+        h = (h ^ word) * 1099511628211ull;
+    }
+    if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
+        const uint8_t* p = world.fog_revealed.data();
+        const size_t n = world.fog_revealed.size();
+        size_t i = 0u;
+        for (; i + 8u <= n; i += 8u) {
+            uint64_t chunk = 0u;
+            std::memcpy(&chunk, p + i, 8u);
+            h = (h ^ chunk) * 1099511628211ull;
+        }
+        for (; i < n; ++i) {
+            h = (h ^ static_cast<uint64_t>(p[i])) * 1099511628211ull;
+        }
+    }
+    for (const auto& plant : world.plants) {
+        const uint64_t packed = static_cast<uint64_t>(static_cast<uint32_t>(plant.x)) |
+                                (static_cast<uint64_t>(static_cast<uint32_t>(plant.y)) << 16u) |
+                                (static_cast<uint64_t>(plant.tile_id) << 32u);
+        h = (h ^ packed) * 1099511628211ull;
+    }
+    for (const auto& hill : world.anthills) {
+        const uint64_t packed = static_cast<uint64_t>(static_cast<uint32_t>(hill.x)) |
+                                (static_cast<uint64_t>(static_cast<uint32_t>(hill.y)) << 16u) |
+                                (static_cast<uint64_t>(hill.team_id) << 32u);
+        h = (h ^ packed) * 1099511628211ull;
     }
     return h;
 }
@@ -513,28 +601,72 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
 
     const uint64_t sim_tick = (sim_query_ != nullptr) ? sim_query_->current_tick()
                                                       : std::numeric_limits<uint64_t>::max();
-    const uint64_t ants_hash = hash_modern_ants(world.ants);
-    const bool frame_cache_hit =
+    const uint64_t custom_hash = hash_modern_custom_colors(custom_team_colors_);
+    const bool fog = world.fog_of_war_enabled;
+    const bool meta_match =
         radar_3d_frame_valid_ &&
         radar_3d_frame_rev_ != 0u &&
         radar_3d_map_w_ == world.width &&
         radar_3d_map_h_ == world.height &&
         radar_3d_cache_w_ == static_cast<uint32_t>(rw) &&
         radar_3d_cache_h_ == static_cast<uint32_t>(rh) &&
-        radar_3d_base_rgba_.size() == pixel_count * 4u &&
         radar_3d_frame_rgba_.size() == pixel_count * 4u &&
-        radar_3d_frame_tick_ == sim_tick &&
-        radar_3d_frame_time_ms_ == world.match_time_remaining_ms &&
-        radar_3d_frame_fog_ == world.fog_of_war_enabled &&
+        radar_3d_frame_fog_ == fog &&
         radar_3d_frame_fog_size_ == world.fog_revealed.size() &&
         radar_3d_frame_local_player_ == local_player_id_ &&
-        radar_3d_frame_ants_count_ == world.ants.size() &&
+        radar_3d_frame_ants_count_ == static_cast<size_t>(custom_hash) &&
         radar_3d_frame_plants_count_ == world.plants.size() &&
         radar_3d_frame_hills_count_ == world.anthills.size() &&
-        radar_3d_frame_alliances_ == world.player_alliances &&
-        radar_3d_frame_ants_hash_ == ants_hash;
+        radar_3d_frame_alliances_ == world.player_alliances;
+
+    // Fast O(1) hit between 20 Hz simulation ticks; on tick boundaries check tactical layer +
+    // quantized minimap ant pixel coordinates so sub-pixel movement skips upload completely, and
+    // ant-only pixel movement reuses the cached tactical layer (skipping passes 1..5).
+    bool frame_cache_hit = meta_match &&
+        sim_tick != std::numeric_limits<uint64_t>::max() &&
+        radar_3d_frame_tick_ == sim_tick &&
+        radar_3d_frame_time_ms_ == world.match_time_remaining_ms;
+    uint64_t tactical_hash = 0u;
+    uint64_t combined_hash = 0u;
+    if (!frame_cache_hit) {
+        radar_3d_visible_ants_.clear();
+        if (radar_3d_visible_ants_.capacity() < world.ants.size()) {
+            radar_3d_visible_ants_.reserve(world.ants.size());
+        }
+        const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+        uint64_t ants_px_hash = 14695981039346656037ull;
+        for (const auto& ant : world.ants) {
+            if (fog && ant.player_id != local_player_id_ && ant.player_id != ally &&
+                !world.is_tile_revealed(ant.px / 32, ant.py / 32)) {
+                continue;
+            }
+            const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
+            const int32_t ay = std::clamp(to_image_y(ant.py), 1, std::max(1, rh - 2));
+            radar_3d_visible_ants_.push_back(RadarAntDot{ax, ay, ant.player_id});
+            const uint64_t dot_pack = static_cast<uint64_t>(static_cast<uint32_t>(ax)) |
+                                      (static_cast<uint64_t>(static_cast<uint32_t>(ay)) << 16u) |
+                                      (static_cast<uint64_t>(ant.player_id) << 32u);
+            ants_px_hash = (ants_px_hash ^ dot_pack) * 1099511628211ull;
+        }
+        tactical_hash = hash_modern_tactical(world, custom_hash);
+        combined_hash = (tactical_hash ^ ants_px_hash) * 1099511628211ull;
+        if (meta_match && radar_3d_frame_ants_hash_ == combined_hash) {
+            radar_3d_frame_tick_ = sim_tick;
+            radar_3d_frame_time_ms_ = world.match_time_remaining_ms;
+            frame_cache_hit = true;
+        }
+    }
 
     if (!frame_cache_hit) {
+    // Reuse cached terrain+objects+plants+fog+anthills layer when only ant dots moved.
+    const std::vector<uint8_t>* cached_tactical = tactical_layer_cache().find(tactical_hash, rw, rh);
+    if (cached_tactical != nullptr) {
+        radar_3d_map_w_ = world.width;
+        radar_3d_map_h_ = world.height;
+        radar_3d_cache_w_ = static_cast<uint32_t>(rw);
+        radar_3d_cache_h_ = static_cast<uint32_t>(rh);
+        radar_3d_frame_rgba_ = *cached_tactical;
+    } else {
     // 1. Cached aerial miniature-garden terrain base (sub-tile bilinear biome blending, bathymetric water, relief shading)
     const uint64_t terrain_hash = hash_modern_terrain(world);
     if (radar_3d_map_w_ != world.width || radar_3d_map_h_ != world.height ||
@@ -794,11 +926,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    // 2. Per-tick dynamic tactical layer: visible object mask, soft SE drop shadows, objects, foliage/plants, fog shroud, anthills, ants
+    // 2. Cached tactical layer (rebuilt only when terrain, objects, plants, fog, or anthills change)
     radar_3d_frame_rgba_.resize(radar_3d_base_rgba_.size());
     std::copy(radar_3d_base_rgba_.begin(), radar_3d_base_rgba_.end(), radar_3d_frame_rgba_.begin());
     std::vector<uint8_t>& rgba = radar_3d_frame_rgba_;
-    const bool fog = world.fog_of_war_enabled;
 
     auto cell_has_same_obj = [&](int32_t nx, int32_t ny, uint16_t id) -> bool {
         if (nx < 0 || ny < 0 || nx >= map_w || ny >= map_h) return false;
@@ -1009,30 +1140,19 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                                                                  static_cast<int32_t>(hill.y) + 1);
         draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog, custom_team_colors_);
     }
+    tactical_layer_cache().store(tactical_hash, rw, rh, rgba);
+    }
 
-    // 6. Crisp 3x3 haloed tactical Ant dots (strictly respecting fog; halos pass first, local ants on top)
-    radar_3d_visible_ants_.clear();
-    if (radar_3d_visible_ants_.capacity() < world.ants.size()) {
-        radar_3d_visible_ants_.reserve(world.ants.size());
-    }
-    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
-    for (const auto& ant : world.ants) {
-        if (fog && ant.player_id != local_player_id_ && ant.player_id != ally &&
-            !world.is_tile_revealed(ant.px / 32, ant.py / 32)) {
-            continue;
-        }
-        const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
-        const int32_t ay = std::clamp(to_image_y(ant.py), 1, std::max(1, rh - 2));
-        radar_3d_visible_ants_.push_back(RadarAntDot{ax, ay, ant.player_id});
+    // 6. Stamp crisp 3x3 haloed tactical Ant dots onto the cached tactical layer (~15 us)
+    std::vector<uint8_t>& frame_rgba = radar_3d_frame_rgba_;
+    for (const RadarAntDot& d : radar_3d_visible_ants_) {
+        draw_modern_ant_halo(frame_rgba, rw, rh, d.x, d.y);
     }
     for (const RadarAntDot& d : radar_3d_visible_ants_) {
-        draw_modern_ant_halo(rgba, rw, rh, d.x, d.y);
+        if (d.team != local_player_id_) draw_modern_ant_dot(frame_rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
     for (const RadarAntDot& d : radar_3d_visible_ants_) {
-        if (d.team != local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
-    }
-    for (const RadarAntDot& d : radar_3d_visible_ants_) {
-        if (d.team == local_player_id_) draw_modern_ant_dot(rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
+        if (d.team == local_player_id_) draw_modern_ant_dot(frame_rgba, rw, rh, d.x, d.y, d.team, custom_team_colors_);
     }
 
     radar_3d_frame_tick_ = sim_tick;
@@ -1040,11 +1160,11 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_3d_frame_fog_ = fog;
     radar_3d_frame_fog_size_ = world.fog_revealed.size();
     radar_3d_frame_local_player_ = local_player_id_;
-    radar_3d_frame_ants_count_ = world.ants.size();
+    radar_3d_frame_ants_count_ = static_cast<size_t>(custom_hash);
     radar_3d_frame_plants_count_ = world.plants.size();
     radar_3d_frame_hills_count_ = world.anthills.size();
     radar_3d_frame_alliances_ = world.player_alliances;
-    radar_3d_frame_ants_hash_ = ants_hash;
+    radar_3d_frame_ants_hash_ = combined_hash;
     radar_3d_frame_rev_ = next_radar_revision();
     radar_3d_frame_valid_ = true;
     }

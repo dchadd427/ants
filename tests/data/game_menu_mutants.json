@@ -1121,8 +1121,8 @@
     {
       "id": "picture_dropdown_destroyed_without_asking",
       "file": "web/game_menu.js",
-      "old": "function dropPicker() { if (state && state.picker) { state.picker.destroy(); state.picker = null; } }",
-      "new": "function dropPicker() { if (state && state.picker) { state.picker = null; } }",
+      "old": "for (var i = 0; i < state.pickers.length; i++) state.pickers[i].destroy();",
+      "new": "for (var i = 0; i < state.pickers.length; i++) {}",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
     {
@@ -1470,7 +1470,7 @@
     {
       "id": "small_form_offered_without_a_page_row",
       "file": "web/game_menu.js",
-      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.lockmouse.has()) && ",
+      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has()) && ",
       "new": "",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },

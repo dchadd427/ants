@@ -33,6 +33,16 @@ extern "C" {
 EM_JS(void, ants_match_over, (const char* json), {
     try { if (typeof antsMatchOver === "function") antsMatchOver(UTF8ToString(json)); } catch (e) {}
 });
+
+// Reads the WebGL2 GPU capability tier (0=Low/software, 1=Medium, 2=High, 3=Ultra) populated by web/player_boot.js on context creation.
+EM_JS(int, ants_web_gpu_tier, (), {
+    try {
+        if (typeof window !== "undefined" && window.__antsGpuInfo && typeof window.__antsGpuInfo.tier === "number") {
+            return window.__antsGpuInfo.tier | 0;
+        }
+    } catch (e) {}
+    return 1;
+});
 }
 EM_JS_DEPS(match_over, "$UTF8ToString");
 
@@ -263,18 +273,12 @@ bool Application::init(const ApplicationConfig& config) {
     make_rejoin_store();
 
     // 6 & 7. Create Desktop Window and Initialize Renderer (with automatic fallback from Gl2dBackend to Sdl2dBackend)
-    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
-#if defined(__EMSCRIPTEN__)
-    // Keep 2D pixel art crisp at HiDPI; render 3D WebGL2 at 1x CSS viewport resolution to avoid 4x fragment overdraw.
-    if (config_.view_mode != ApplicationConfig::ViewMode::View3D) {
-        base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
-    }
-#else
-    base_win_flags |= SDL_WINDOW_ALLOW_HIGHDPI;
-#endif
+    uint32_t base_win_flags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+#if !defined(__EMSCRIPTEN__)
     if (config_.fullscreen && display_mode_ == game_menu::DisplayMode::Borderless) {
         base_win_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     }
+#endif
     if (config_.headless)   base_win_flags = SDL_WINDOW_HIDDEN;
 
     window_created_ = initial_window_rect();                 // (the shape of the picture that it will show: no frame is ever shown in another shape)
@@ -343,6 +347,34 @@ bool Application::init(const ApplicationConfig& config) {
         std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
         return false;
     }
+    if (config_.graphics_quality_given) {
+        config_.graphics_quality_explicit = true;
+    } else if (config_store_.has(game_menu::MenuSettings::key(game_menu::kGraphicsQuality))) {
+        int32_t parsed_q = config_.graphics_quality;
+        if (game_menu::parse_graphics_quality(
+                config_store_.get_string(game_menu::MenuSettings::key(game_menu::kGraphicsQuality), "", 16),
+                parsed_q)) {
+            config_.graphics_quality_explicit = true;
+        }
+    }
+#if defined(__EMSCRIPTEN__)
+    // Auto-select initial 3D quality tier from WebGL2 GPU capability when the user has not explicitly chosen a preset.
+    if (!config_.graphics_quality_explicit) {
+        config_.graphics_quality = std::clamp<int32_t>(static_cast<int32_t>(ants_web_gpu_tier()), 0, 3);
+    }
+    if (renderer_) {
+        int32_t initial_q = config_.graphics_quality;
+        if (!config_.graphics_quality_given && config_store_.has(game_menu::MenuSettings::key(game_menu::kGraphicsQuality))) {
+            int32_t stored_q = initial_q;
+            if (game_menu::parse_graphics_quality(
+                    config_store_.get_string(game_menu::MenuSettings::key(game_menu::kGraphicsQuality), "", 16),
+                    stored_q)) {
+                initial_q = stored_q;
+            }
+        }
+        renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(std::clamp<int32_t>(initial_q, 0, 3)));
+    }
+#endif
     refresh_display_monitors();
     refresh_display_resolutions();
 

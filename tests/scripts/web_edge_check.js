@@ -62,7 +62,15 @@ function expect(label, got, want) {
 }
 
 const shellPath = process.argv[2];
-if (!shellPath) { console.log('usage: web_edge_check.js shell.html'); process.exit(2); }
+const viewportPath = process.argv[3];
+if (!shellPath) { console.log('usage: web_edge_check.js player_boot.js [player_viewport.js]'); process.exit(2); }
+function readCombined(p1, p2) {
+    if (p2) return fs.readFileSync(p1, 'utf8') + '\n' + fs.readFileSync(p2, 'utf8');
+    const raw = fs.readFileSync(p1, 'utf8');
+    if (raw.indexOf('ANTS_PAGE_BEGIN') >= 0 && raw.indexOf('ANTS_LOCK_BEGIN') >= 0) return raw;
+    const dir = require('path').dirname(p1);
+    return fs.readFileSync(require('path').join(dir, 'player_boot.js'), 'utf8') + '\n' + fs.readFileSync(require('path').join(dir, 'player_viewport.js'), 'utf8');
+}
 
 // ---- ANTS_PAGE: the block that the other check runs, with the same fakes (it reads the address, the storage and two elements while it runs)
 function loadPage(text) {
@@ -84,7 +92,7 @@ function reading(left, client) {
 }
 
 try {
-    const text = fs.readFileSync(shellPath, 'utf8');
+    const text = readCombined(shellPath, viewportPath);
     const P = loadPage(text);
 
     // ---- edgePixel: the pointer's own pixel on the picture, the nearest edge pixel over a bar
@@ -227,7 +235,7 @@ try {
         expect('control: a row of the picture dropdown\'s open list is a control (hovering it must not scroll the map)', P.overControl(make('li', { class: 'pick-opt', role: 'option' }, pickList)), true);
         expect('control: ...so is a bare row (role option) and the list\'s box and padding (class pick-list)', [P.overControl(make('li', {}, make('div', { role: 'option' }, body))), P.overControl(pickList), P.overControl(make('span', {}, pickList))], [true, true, true]);
         expect('control: the replay bar (class rbar) is a control, and a div with another class is not', [P.overControl(make('div', {}, make('div', { class: 'rbar' }, body))), P.overControl(make('div', { class: 'pick' }, body))], [true, false]);
-        expect('control: the bar at the top (class sb) and its Menu (class sbm), which lies over the picture on a phone, are controls: a pointer on their blank parts never scrolls the map', [P.overControl(make('div', {}, make('header', { class: 'sb' }, body))), P.overControl(make('p', {}, make('nav', { class: 'sbm' }, body)))], [true, true]);
+        expect('control: the bar at the top (class topnav) and modals/strips (leave-scrim, replay-strip) are controls: a pointer on their blank parts never scrolls the map', [P.overControl(make('div', {}, make('header', { class: 'topnav' }, body))), P.overControl(make('p', {}, make('div', { class: 'leave-scrim' }, body))), P.overControl(make('div', {}, make('div', { class: 'replay-strip' }, body)))], [true, true, true]);
         expect('control: the hotkey buttons\' rail (class tk) and the layer under their open list (class tk-shield) are controls: a mouse or a pen on the rail\'s gaps or padding never scrolls the map', [P.overControl(make('div', {}, make('div', { class: 'tk' }, body))), P.overControl(make('div', { class: 'tk-shield' }, body)), P.overControl(make('div', { class: 'tkx' }, body))], [true, true, false]);
         expect('overTouchKeys (the fullscreen rule: a pointer over them is no edge of the picture): the rail, what is in it and the layer, and nothing else', [P.overTouchKeys(make('div', { class: 'tk' }, body)), P.overTouchKeys(make('span', {}, make('div', { class: 'tk' }, body))), P.overTouchKeys(make('div', { class: 'tk-shield' }, body)), P.overTouchKeys(make('button', {}, body)), P.overTouchKeys(make('div', { class: 'rbar' }, body)), P.overTouchKeys(null), P.overTouchKeys({})], [true, true, true, false, false, false, false]);
         expect('control: what is inside a control counts (the icon of a button, the text of a link)', [P.overControl(make('span', {}, make('button', {}, body))), P.overControl(make('svg', {}, make('a', {}, body)))], [true, true]);

@@ -93,17 +93,19 @@ class ThePages(unittest.TestCase):
 
     def test_the_game_page_loads_the_client_and_the_strip_before_it_listens(self):
         page = self.shell
-        net, rematch = page.index('<script src="front/lobby_net.js"></script>'), page.index('<script src="front/rematch.js"></script>')
-        hook = page.index("AntsRematch.gamePage({ win: window, doc: document, Net: window.AntsLobbyNet, host: document.getElementById('rematch') })")
+        boot = read(os.path.join(REPO, "web", "player_boot.js"))
+        net, rematch, boot_tag = page.index('<script src="front/lobby_net.js"></script>'), page.index('<script src="front/rematch.js"></script>'), page.index('<script src="player_boot.js"></script>')
+        hook = boot.index("AntsRematch.gamePage({ win: window, doc: document, Net: window.AntsLobbyNet, host: document.getElementById('rematch') })")
         self.assertLess(net, rematch)
-        self.assertLess(rematch, hook)
-        self.assertLess(hook, page.index("// NAME_BEGIN"))
-        self.assertGreater(hook, page.index("// ANTS_PAGE_END"), "the hook is outside the blocks that other checks run")
+        self.assertLess(rematch, boot_tag)
+        self.assertLess(hook, boot.index("// NAME_BEGIN"))
+        self.assertGreater(hook, boot.index("// ANTS_PAGE_END"), "the hook is outside the blocks that other checks run")
 
     def test_the_layout_of_the_game_page_counts_the_strip(self):
         """the picture's box is what is left of the window: the strip under it takes its height (measureChrome), and a change of its size lays the box out again"""
-        page = self.shell
-        self.assertIn("observer.observe(document.getElementById('rematch'));", page)       # (the height it takes is measured in tests/scripts/web_picture_in_settings_check.js: strip shown, the picture, the strip and the room under it in the window)
+        viewport = read(os.path.join(REPO, "web", "player_viewport.js"))
+        self.assertIn("var rematchEl = document.getElementById('rematch');", viewport)
+        self.assertIn("if (rematchEl) observer.observe(rematchEl);", viewport)
         self.assertIn("function relayout() { try { win.dispatchEvent(new win.Event('resize')); }", read(REMATCH))
 
 

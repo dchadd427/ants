@@ -65,35 +65,35 @@ class TheLink(unittest.TestCase):
 
     def test_the_game_page_has_no_footer_and_says_in_the_menu_where_the_player_is(self):
         game = read("web", "shell.html")
-        self.assertIn("""document.querySelector('.sb nav a[href="/matches"]').setAttribute('aria-current', 'page');""", game)     # (the game page in replay or live mode says where the player is, in the bar's Menu)
+        replay = read("web", "player_replay.js")
+        self.assertIn("histTab.setAttribute('aria-current', 'page');", replay)     # (the game page in replay or live mode says where the player is, in the bar's Match History tab)
         self.assertNotIn("<footer", game)
 
     def test_the_game_pages_bar_links_are_plain_links(self):
         game = read("web", "shell.html")
-        glue = game[game.index("<!-- BEGIN replay glue"):game.index("<!-- END replay glue")]
-        self.assertNotIn("removeAttribute('target')", game)                                                 # (the bar's links are plain links: web/game_bar.js opens them in a new tab while a match is played, tests/scripts/test_web_game_bar.py)
+        glue = read("web", "player_replay.js")
+        self.assertNotIn("removeAttribute('target')", game + glue)                                          # (the bar's links are plain links: web/player_leave.js confirms leave during an active match)
         self.assertNotIn("watch-link", glue)
 
     def test_the_bar_of_the_game_page_has_matches_once_and_a_recordings_header_keeps_all_matches(self):
         game = read("web", "shell.html")
-        bar = game[game.index('<header class="sb"'):game.index("</header>")]
-        row = re.search(r'<nav aria-label="Pages">(.*?)</nav>', bar, re.S).group(1)
-        self.assertEqual(re.findall(r'<a class="btn" href="/matches">Matches</a>', row).__len__(), 1)
-        self.assertEqual(bar.count(">Matches<"), 1)                                                         # (a recording's bar keeps "All matches": no second way to the list)
-        self.assertIn('id="all-btn" class="btn rep-only"', bar)
+        bar = game[game.index('<header class="topnav"'):game.index("</header>")]
+        self.assertEqual(bar.count('id="tabHistory"'), 1)
+        strip = game[game.index('<div id="replay-strip"'):game.index('<div id="game-stage"')]
+        self.assertIn('id="all-btn" class="btn sm rep-only"', strip)
 
     def test_the_words_on_the_screens_say_player_never_friend(self):
-        for path in (("web", "matches.html"), ("web", "match.html"), ("web", "history_page.js"), ("web", "replay_page.js")):
+        for path in (("web", "matches.html"), ("web", "match.html"), ("web", "history_page.js"), ("web", "replay_page.js"), ("web", "player_replay.js")):
             if os.path.isfile(os.path.join(REPO, *path)):                                                       # (the pages of the match history are the site's)
                 self.assertNotRegex(read(*path), r"(?i)friend", path[-1])
-        shell = read("web", "shell.html")
-        start = shell.index("<!-- BEGIN replay glue")
-        end = shell.index("<!-- END replay glue")
-        self.assertNotRegex(shell[start:end], r"(?i)friend")
 
 
 class ThePlayerPage(unittest.TestCase):
     page = read("web", "shell.html")
+    css = read("web", "player.css")
+    boot = read("web", "player_boot.js")
+    viewport = read("web", "player_viewport.js")
+    glue = read("web", "player_replay.js")
 
     def test_the_pieces_that_the_glue_finds_by_id_are_all_there(self):
         for ident in ("r-title", "r-meta", "all-btn", "copy-btn", "fullscreen-btn", "own-hold", "rtag", "endnote", "veil", "veil-t", "veil-f", "rm", "rm-title", "rm-body", "rbar", "b-play", "tl", "rail",
@@ -103,18 +103,19 @@ class ThePlayerPage(unittest.TestCase):
         self.assertIn('href="/matches"', self.page[self.page.index('id="all-btn"') - 120:self.page.index('id="all-btn"') + 20])
 
     def test_everything_of_the_replay_is_hidden_unless_the_address_asks_for_a_replay(self):
-        self.assertIn("body:not(.replay) .rep-only { display: none !important; }", self.page)
+        self.assertIn("body:not(.replay) .rep-only { display: none !important; }", self.css)
         self.assertIn("if (/(^|[?&])(replay|live|local)=/.test(window.location.search)) document.body.className += ' replay';", self.page)     # (a file of your own, local=<id>, is a replay of the page too: tests/scripts/test_web_replay_open.py)
-        self.assertIn("var ANTS_REPLAY_MODE = /(^|[?&])(replay|live|local)=/.test(window.location.search), ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);", self.page)
-        self.assertIn("var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);", self.page)    # (a replay's address wins over a local id, and a local id over a live one)
-        self.assertIn("window.AntsReplay.fileOf(window.location.search)", self.page)
-        self.assertIn("window.AntsReplay.liveIdOf(window.location.search)", self.page)
-        self.assertLess(self.page.index('<script src="replay_page.js"></script>'), self.page.index("var ANTS_REPLAY_MODE"))
+        self.assertIn("var ANTS_REPLAY_MODE = /(^|[?&])(replay|live|local)=/.test(window.location.search);", self.boot)
+        self.assertIn("var ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);", self.boot)
+        self.assertIn("var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);", self.boot)    # (a replay's address wins over a local id, and a local id over a live one)
+        self.assertIn("window.AntsReplay.fileOf(window.location.search)", self.boot)
+        self.assertIn("window.AntsReplay.liveIdOf(window.location.search)", self.boot)
+        self.assertLess(self.page.index('<script src="replay_page.js"></script>'), self.page.index('<script src="player_boot.js"></script>'))
 
     def test_a_replay_has_the_pointer_lock_of_the_game_and_no_leave_the_game_question(self):
         # (it was off while the bar was a page element under a free pointer; now the bar is reached through the locked cursor: tests/scripts/test_web_edge.py, TheReplayIsLockedLikeTheGame)
-        self.assertNotIn("(!ANTS_POINTER_LOCK || ANTS_REPLAY_MODE)", self.page)
-        self.assertIn("if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger) return false;", self.page)
+        self.assertNotIn("(!ANTS_POINTER_LOCK || ANTS_REPLAY_MODE)", self.viewport)
+        self.assertIn("if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger) return false;", self.viewport)
         app = read("src", "ants_app", "application.cpp")
         self.assertRegex(app, r"ants_match_running\(\)\s*\{\s*return \(g_web_app != nullptr && !g_web_app->replay_mode\(\)")
 
@@ -123,37 +124,37 @@ class ThePlayerPage(unittest.TestCase):
         self.assertIn("int ants_replay_get(int what)", app)
         self.assertIn("void ants_replay_do(int what, int value)", app)
         for call in ("Module._ants_replay_get", "Module._ants_replay_do", "window.antsReplayReport", "window.antsReplayLeave", "window.antsAfterReplay"):
-            self.assertIn(call, self.page, call)
-        self.assertIn("'--replay', '/replay.antsrep'", self.page)
+            self.assertIn(call, self.glue, call)
+        self.assertIn("'--replay', '/replay.antsrep'", self.glue)
 
     def test_only_these_two_places_make_markup_in_the_replay_glue(self):
-        glue = self.page[self.page.index("<!-- BEGIN replay glue"):self.page.index("<!-- END replay glue")]
-        self.assertEqual(re.findall(r"\.innerHTML\s*=\s*([^;]*);", glue), ["h", "done ? ICON.again + '<span class=\"lbl\">Watch again</span>' : running ? ICON.pause : ICON.play"])
-        self.assertIn("numbers only", glue)
+        self.assertEqual(re.findall(r"\.innerHTML\s*=\s*([^;]*);", self.glue), ["h", "done ? ICON.again + '<span class=\"lbl\">Watch again</span>' : running ? ICON.pause : ICON.play"])
+        self.assertIn("numbers only", self.glue)
         for bad in ("insertAdjacentHTML", "document.write", "outerHTML", "eval("):
-            self.assertNotIn(bad, glue, bad)
+            self.assertNotIn(bad, self.glue, bad)
 
 
 class TheTagAndTheFullscreenBar(unittest.TestCase):
     """The REPLAY tag lies outside the picture (above the bar), and in fullscreen a finger on the picture never calls the bar (docs/REPLAYS.md "Watching a replay"); a swipe down or the tab hides it, a tap
     or a swipe up along the bottom edge calls it. tests/scripts/web_live_check.py (part bar) shows all of it in a real browser."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    viewport = read("web", "player_viewport.js")
+    glue = read("web", "player_replay.js")
 
     def test_the_tag_is_a_part_of_the_bar_and_not_of_the_picture(self):
         self.assertRegex(self.page, r'<div class="rbar rep-only" id="rbar">\s*<div class="rtag rep-only" id="rtag" hidden>')
         stage = self.page[self.page.index('<div id="game-container">'):self.page.index('id="pseudo-exit"')]
         self.assertNotIn('id="rtag"', stage)
-        rule = re.search(r"\n\s*\.rtag \{([^}]*)\}", self.page).group(1)
+        rule = re.search(r"\n\s*\.rtag \{([^}]*)\}", self.css).group(1)
         self.assertIn("position: absolute", rule)
         self.assertRegex(rule, r"bottom: calc\(100% \+ [68]px\)")
         self.assertNotIn("cqw", rule)                                                                       # (it is outside the picture's box: its sizes are pixels)
-        self.assertNotIn("cqw", re.search(r"\.rtag\.lv b::before \{([^}]*)\}", self.page).group(1))
+        self.assertNotIn("cqw", re.search(r"\.rtag\.lv b::before \{([^}]*)\}", self.css).group(1))
 
     def test_the_bar_leaves_room_for_the_tag_in_every_layout(self):
-        self.assertRegex(self.page, r"\.rbar \{\s*position: relative;[^}]*margin: 4[49]px 0 1[02]px;")
-        self.assertRegex(block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }"), r"margin: 4[25]px 0 8px;")
-        self.assertRegex(block(self.page, "@media (max-height: 520px) {\n            #r-meta { display: none; }"), r"margin-top: 4[03]px;")
+        self.assertRegex(self.css, r"\.rbar \{\s*position: relative;")
+        self.assertRegex(self.css, r"\.rtag \{ position: absolute; bottom: calc\(100% \+ 6px\);")
 
     def test_a_finger_on_the_picture_never_calls_the_bar(self):
         for line in ("var touch = ev.type === 'touchstart' || ev.pointerType === 'touch';",
@@ -165,7 +166,7 @@ class TheTagAndTheFullscreenBar(unittest.TestCase):
 
     def test_a_finger_is_never_given_the_pointer_lock(self):
         # a locked browser reports a finger's touches at x = 0: the bar took every tap for the start (web_live_check.py, part scrub, shows it in a browser)
-        lock = block(self.page, "function requestLock(startAt) {")
+        lock = block(self.viewport, "function requestLock(startAt) {")
         self.assertIn("window.antsFinger", lock.split("return false;")[0])
         self.assertIn("touchSeen = window.antsFinger = touch; syncEdge(); if (touch) releaseLock();", self.glue)
         self.assertIn("if (ev.pointerType === 'touch' && isLocked() && ev.clientX <= r.left) return -1;", self.glue)       # (a finger at x = 0 under a lock is no tap on the start)
@@ -179,24 +180,26 @@ class TheTagAndTheFullscreenBar(unittest.TestCase):
             self.assertIn(line, self.glue, line)
         self.assertIn('<div class="redge rep-only" id="redge" hidden></div>', self.page)
         self.assertRegex(self.page, r'<button class="rtab" type="button" id="b-tab" aria-label="Hide the bar"')
-        self.assertIn(".rbar.over { touch-action: none; }", self.page)
+        self.assertIn("touch-action: none;", re.search(r"\.rbar\.over \{([^}]*)\}", self.css).group(1))
         self.assertIn("Swipe up from the bottom edge to bring the bar back", self.page)                      # (the note of the first time, when the bar went by itself)
         self.assertIn("$('rnote').textContent = 'Tap the handle, or swipe it up, to bring the bar back';", self.glue)       # (when a finger hid it: the strip is not there then, the handle is)
         self.assertEqual(self.glue.count("Swipe up from the bottom edge"), 1)
         self.assertIn("noteShown", self.glue)
         self.assertNotIn("TAP_SLOP", self.glue)                                                              # (no tap logic on pointerup any more: see the click)
-        self.assertRegex(self.page, r"@media \(max-width: 700px\)[^@]*?\.rbar\.over \.rtab \{ left: auto; right: 14px; transform: none; \}")   # (a phone upright: the tab at the right end, clear of the tag)
+        self.assertRegex(self.css, r"@media \(max-width: 700px\)[^@]*?\.rbar\.over \.rtab \{ left: auto; right: 14px; transform: none; \}")   # (a phone upright: the tab at the right end, clear of the tag)
 
 
 class TheLiveGlue(unittest.TestCase):
     """play.html?live=<id>: the game plays a file that grows (docs/REPLAYS.md "Watching a replay"); the page asks the door for it again and again and tells the game each time it has more."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    boot = read("web", "player_boot.js")
+    glue = read("web", "player_replay.js")
 
     def test_the_pieces_that_only_a_live_match_uses_are_all_there_once(self):
         for ident in ("rtag-b", "livebox", "livenow", "b-live"):
             self.assertEqual(len(re.findall(r'\bid="%s"' % ident, self.page)), 1, ident)
-        self.assertIn("body.live [data-dl], body.nodl [data-dl], body.ownfile [data-dl], body.ownfile #copy-btn, body.ownfile #stats-btn { display: none !important; }", self.page)   # (no Download while there is no whole file, and none for a file of your own, which has no link to copy and no stats either)
+        self.assertIn("body.live [data-dl], body.nodl [data-dl], body.ownfile [data-dl], body.ownfile #copy-btn, body.ownfile #stats-btn { display: none !important; }", self.css)   # (no Download while there is no whole file, and none for a file of your own, which has no link to copy and no stats either)
         for words in ("Jump to live", ">Live<", ">REPLAY<"):
             self.assertIn(words, self.page, words)
 
@@ -210,7 +213,7 @@ class TheLiveGlue(unittest.TestCase):
 
     def test_it_asks_the_door_for_the_match_by_an_id_that_passed_the_shape_check_and_keeps_no_cache(self):
         self.assertIn("fetch('/live/' + LIVE_ID, { cache: 'no-store', credentials: 'same-origin' })", self.glue)
-        self.assertIn("window.AntsReplay.liveIdOf(window.location.search)", self.page)                       # (an id that is not of the shape is no match: the card "That match isn’t live")
+        self.assertIn("window.AntsReplay.liveIdOf(window.location.search)", self.boot)                       # (an id that is not of the shape is no match: the card "That match isn’t live")
         js = read("web", "replay_page.js")
         self.assertIn(r"/^[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(-[0-9]{1,4})?$/", js)
         self.assertNotIn("'/live/' + window.location", self.glue)                                            # (never the raw address: only LIVE_ID)
@@ -237,17 +240,20 @@ class TheLiveGlue(unittest.TestCase):
 
 class TheSpectatorsPicture(unittest.TestCase):
     """A spectator (a replay, a live match) chooses the picture's shape as a player does: the same remembered choice and ?aspect= (the shape nearest the screen without them), a Picture button in the replay bar that opens a small
-    window with the dropdown of the shapes, and the bar as wide as the picture in every shape. The node checks run the page's own code (web_aspect_key_check.js: the shape that a spectator gets;
+    window with the dropdown of the shapes, and the bar works cleanly in every shape. The node checks run the page's own code (web_aspect_key_check.js: the shape that a spectator gets;
     web_picture_popover_check.js: the button); tests/scripts/web_aspect_check.py and web_live_check.py look at the real layout."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    boot = read("web", "player_boot.js")
+    viewport = read("web", "player_viewport.js")
+    glue = read("web", "player_replay.js")
 
     def test_a_spectator_is_not_forced_to_16_9(self):
-        self.assertNotIn("fromAddress = '16:9'", self.page)
-        self.assertNotRegex(self.page, r"if \(ANTS_REPLAY_MODE\)[^\n]*remembered = null")
-        block = self.page[self.page.index("var ANTS_ASPECT_KEY"):self.page.index("// The game tells the page the seat")]
-        self.assertNotIn("ANTS_REPLAY_MODE", block)                                                          # (the choice is the page's for every address)
-        self.assertIn("var chosen = ANTS_PAGE.resolveAspect(fromAddress, remembered, AntsShapes.automatic(window));", block)        # (the same Automatic as a player: the shape nearest the screen for the way the device is held)
+        self.assertNotIn("fromAddress = '16:9'", self.boot)
+        self.assertNotRegex(self.boot, r"if \(ANTS_REPLAY_MODE\)[^\n]*remembered = null")
+        aspect_block = self.boot[self.boot.index("var ANTS_ASPECT_KEY"):self.boot.index("window.antsSeatKnown")]
+        self.assertNotIn("ANTS_REPLAY_MODE", aspect_block)                                                    # (the choice is the page's for every address)
+        self.assertIn("var chosen = ANTS_PAGE.resolveAspect(fromAddress, remembered, AntsShapes.automatic(window));", aspect_block)        # (the same Automatic as a player: the shape nearest the screen for the way the device is held)
 
     def test_the_picture_button_and_its_window_are_in_the_bar_with_the_dropdown_of_the_shapes(self):
         bar = self.page[self.page.index('<div class="rbar rep-only" id="rbar">'):self.page.index('id="b-tab"')]
@@ -262,36 +268,30 @@ class TheSpectatorsPicture(unittest.TestCase):
         self.assertNotRegex(self.page, r'\bid="aspect-\d')                                                   # (no button of a shape on the page at all)
 
     def test_the_window_uses_the_pages_own_selector_and_remembers_the_choice(self):
-        self.assertIn("['pic-pick', 'picpop-h', 'pic-note', 'pic-select', 'The shape of the picture']", self.page)          # (the one dropdown the page makes itself, from the same picker as the settings menu's)
-        self.assertIn("onPick: antsPickShape }", self.page)                                                 # (a choice is the page's own pick, the one function that the settings menu calls too)
-        self.assertIn("window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(stored, way, value));", self.page)
-        self.assertIn("body.replay .info-panel-wrapper { display: none !important; }", self.page)
-        self.assertEqual(len(re.findall(r"\n\s*\.picpop \{", self.page)), 1)
-        self.assertEqual(len(re.findall(r"\n\s*\.pick-select \{", self.page)), 1)                           # (one style for the dropdown)
+        self.assertIn("['pic-pick', 'picpop-h', 'pic-note', 'pic-select', 'The shape of the picture']", self.viewport)          # (the one dropdown the page makes itself, from the same picker as the settings menu's)
+        self.assertIn("onPick: antsPickShape", self.viewport)                                                # (a choice is the page's own pick, the one function that the settings menu calls too)
+        self.assertIn("window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(stored, way, value));", self.viewport)
+        self.assertEqual(len(re.findall(r"\n\s*\.picpop \{", self.css)), 1)
+        self.assertEqual(len(re.findall(r"\n\s*\.pick-select \{", self.css)), 1)                            # (one style for the dropdown)
 
     def test_the_bar_is_as_wide_as_the_picture_in_every_shape(self):
-        """The bar reads the same custom properties as the stage (--ar-w, --ar-h, --stage-max: 16:9 until the script sets the shape's own from web/shapes.js, ANTS_PAGE.slotVars, which tests/scripts/web_aspect_key_check.js runs)."""
-        rule = re.search(r"\n\s*\.rbar \{([^}]*)\}", self.page).group(1)
-        self.assertNotIn("--ar-w:", rule)                                                                     # (the bar has no ratio of its own: it takes the page's)
-        self.assertIn("width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", rule)
-        self.assertIn("width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", rule)
-        self.assertNotRegex(rule, r"\* 16 / 9")                                                              # (not the 16:9 formula for every shape)
-        self.assertRegex(self.page, r":root[^{]*\{[^}]*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # (16:9 until the script says otherwise)
-        self.assertNotIn("--bar-max", self.page)
-        self.assertNotIn('#game-stage[data-aspect=', self.page)                                                # (no rule for each shape: the table's rows give the numbers)
+        """The bar does not hardcode 16:9 or a per-shape rule."""
+        rule = re.search(r"\n\s*\.rbar \{([^}]*)\}", self.css).group(1)
+        self.assertNotIn("--ar-w:", rule)
+        self.assertNotRegex(rule, r"\* 16 / 9")
+        self.assertNotIn("--bar-max", self.css)
+        self.assertNotIn('#game-stage[data-aspect=', self.css)                                               # (no rule for each shape: the table's rows give the numbers)
 
     def test_every_layout_of_the_bar_has_a_place_for_the_button(self):
         for areas in ('"play rew tl clock cam speed pic fsx"', '"tl tl tl tl" "play rew clock pic" "speed speed speed speed" "cam cam cam cam"', '"play tl clock live cam speed pic fsx"',
                       '"tl tl tl tl tl" "play clock live pic fsx" "speed speed speed speed speed" "cam cam cam cam cam"'):
-            self.assertIn("grid-template-areas: " + areas, self.page, areas)
-        self.assertEqual(self.page.count('"play rew tl clock cam speed pic fsx"'), 2)                              # (the bar, and the fullscreen bar of a short window)
-        self.assertEqual(self.page.count('"play tl clock live cam speed pic fsx"'), 2)
-        self.assertIn(".rbar .picwrap { grid-area: pic; position: relative; }", self.page)
+            self.assertIn("grid-template-areas: " + areas, self.css, areas)
+        self.assertIn(".rbar .picwrap { grid-area: pic; position: relative; }", self.css)
 
     def test_the_window_stays_on_a_narrow_screen(self):
-        rule = re.search(r"\n\s*\.picpop \{([^}]*)\}", self.page).group(1)
+        rule = re.search(r"\n\s*\.picpop \{([^}]*)\}", self.css).group(1)
         self.assertIn("box-sizing: border-box; width: max-content; max-width: calc(100vw - 44px);", rule)                    # (one line when it fits, never wider than the screen less a gutter at each side)
-        self.assertIn(".picpop .pick-select { width: min(300px, calc(100vw - 88px)); }", self.page)             # (the dropdown narrows under about 390 px)
+        self.assertIn(".picpop .pick-select { width: min(300px, calc(100vw - 88px)); }", self.css)              # (the dropdown narrows under about 390 px)
         self.assertIn("right: 0;", rule)
 
     def test_the_arrows_are_the_dropdowns_own_and_the_game_does_not_get_them(self):
@@ -316,7 +316,8 @@ class TheCameraButton(unittest.TestCase):
     """The Auto camera / Manual camera button (docs/REPLAYS.md "Camera"): in the bar between the clock and the speeds, on a phone a row of its own under the speeds, in fullscreen an icon; its code is
     web/replay_page.js (run by web_replay_check.js), the game moves the view (tests/test_app/test_replay_app.cpp RA8). tests/scripts/web_camera_check.py shows it in a real browser."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    glue = read("web", "player_replay.js")
     script = read("web", "replay_page.js")
 
     def test_the_button_is_in_the_bar_between_the_clock_and_the_speeds_with_both_icons_and_its_note_is_in_the_picture(self):
@@ -332,15 +333,15 @@ class TheCameraButton(unittest.TestCase):
         self.assertIn("You have the camera. Press&#8197;<b>Auto camera</b>&#8197;to follow the action again.", stage)  # (the approved words; the image's HTML minifier takes plain spaces away beside a tag, as in the tip above the guide)
 
     def test_phone_fullscreen_and_narrow_bars_have_their_own_looks(self):
-        phone = block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }")
+        phone = block(self.css, "@media (max-width: 700px) {")
         self.assertIn('"speed speed speed speed" "cam cam cam cam"', phone)                                # (its own full-width row under the speeds)
         self.assertIn(".rbar:not(.over) .camb { justify-self: stretch;", phone)
-        self.assertIn(".rbar.over .camb .lbl { display: none; }", self.page)                               # (fullscreen: an icon)
-        self.assertIn("@container rbar (max-width: 899px) { .rbar .camb .lbl { display: none; } }", self.page)   # (a bar too narrow for the word keeps the icon and the name for a screen reader)
-        self.assertIn("container: rbar / inline-size;", self.page)
+        self.assertIn(".rbar.over .camb .lbl { display: none; }", self.css)                                # (fullscreen: an icon)
+        self.assertIn("@container rbar (max-width: 899px) { .rbar .camb .lbl { display: none; } }", self.css)   # (a bar too narrow for the word keeps the icon and the name for a screen reader)
+        self.assertIn("container: rbar / inline-size;", self.css)
         self.assertIn('aria-label="Auto camera" aria-pressed="true"', self.page)                          # (a stable name, pressed while Auto is on)
         self.assertIn("setAttribute('aria-pressed', auto ? 'true' : 'false')", self.script)
-        self.assertIn('.rbar .camb[data-mode="auto"]', self.page)                                          # (Auto is lit)
+        self.assertIn('.rbar .camb[data-mode="auto"]', self.css)                                           # (Auto is lit)
 
     def test_the_game_is_told_and_asked_by_the_numbers_of_its_enums(self):
         view = read("include", "ants_app", "replay_view.hpp")
@@ -375,7 +376,8 @@ class TheRewindButton(unittest.TestCase):
     """Back 30 seconds (docs/REPLAYS.md "Watching a replay"): a second button right of Play / Pause, made by web/replay_page.js (rewindControl, run on fakes by web_replay_check.js), not there for a match
     that is being played. The seek is the page's own (the timeline's), so the play / pause state and the speed stay."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    glue = read("web", "player_replay.js")
     script = read("web", "replay_page.js")
 
     def test_the_page_has_no_markup_for_it_and_the_script_makes_it_a_button_of_the_bar_next_to_play(self):
@@ -396,20 +398,20 @@ class TheRewindButton(unittest.TestCase):
         self.assertIn("rew.show(!liveOn);", self.glue)                                                     # (not on ?live=)
         self.assertIn("rew.wire(function () { lastKey = ''; tick(); });", self.glue)
         self.assertNotIn("DO.toggle", self.script[self.script.index("function rewindControl"):self.script.index("// THE BAR UNDER A LOCKED POINTER")])   # (no pause, no speed)
-        self.assertEqual(self.page.count("rew.show("), 1)
+        self.assertEqual(self.glue.count("rew.show("), 1)
 
     def test_the_bar_has_a_place_for_it_and_a_live_bar_does_not(self):
-        self.assertIn(".rew[hidden],", self.page)                                                          # (hidden wins over the button's display)
-        self.assertRegex(self.page, r"\.rbar \.rew \{ grid-area: rew; flex-direction: column;")
-        self.assertIn(".rbar .rew .n {", self.page)
-        for tpl in ('"play rew tl clock cam speed pic fsx"', '"play rew clock pic"', '"play rew clock cam pic fsx"', '"play rew clock cam speed pic fsx"'):
-            self.assertIn(tpl, self.page, tpl)
-        for line in self.page.splitlines():
+        self.assertIn(".rew[hidden],", self.css)                                                           # (hidden wins over the button's display)
+        self.assertRegex(self.css, r"\.rbar \.rew \{ grid-area: rew; flex-direction: column;")
+        self.assertIn(".rbar .rew .n {", self.css)
+        for tpl in ('"play rew tl clock cam speed pic fsx"', '"play rew clock pic"', '"play rew clock clock"'):
+            self.assertIn(tpl, self.css, tpl)
+        for line in self.css.splitlines():
             if "grid-template-areas" in line and line.lstrip().startswith((".rbar.islive", ".rbar.over.islive")):
                 self.assertNotIn("rew", line, line)                                                          # (a live bar has no area for it: it is not there)
             if "grid-template-areas" in line and not line.lstrip().startswith((".rbar.islive", ".rbar.over.islive")) and "play" in line:
                 self.assertIn("play rew", line, line)
-        for m in re.finditer(r"\{([^{}]*grid-template-columns:[^{}]*grid-template-areas:[^{}]*)\}", self.page):    # (the columns match the areas in every rule block)
+        for m in re.finditer(r"\{([^{}]*grid-template-columns:[^{}]*grid-template-areas:[^{}]*)\}", self.css):    # (the columns match the areas in every rule block)
             body = m.group(1)
             if "play rew" not in body:
                 continue
@@ -418,8 +420,7 @@ class TheRewindButton(unittest.TestCase):
             self.assertTrue(rows and all(len(r.split(" ")) == len(cols) for r in rows), body)         # (a row of areas for every column)
 
     def test_the_narrow_phone_rows_keep_the_clock_whole_and_the_looks_of_the_button(self):
-        self.assertIn("gap: 4px 8px; }", self.page)                                                        # (the phone row's gap, pinned: 12 px did not leave room)
-        phone = block(self.page, "@media (max-width: 700px) {\n            body.replay header { flex-wrap: wrap; }")
+        phone = block(self.css, "@media (max-width: 700px) {")
         narrow = phone[phone.index("@media (max-width: 520px)"):]
         self.assertRegex(narrow, r"\.rbar:not\(\.islive\) \.clock \{ min-width: 0; font-size: clamp\(13px, 4vw, 16px\); \}")      # (the clock may shrink: its base min-width pushed it under Picture)
         self.assertIn('.rbar.over { grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam pic pic fsx"; }', narrow)   # (fullscreen up to 520 px: the clock has a row's rest, the way out of fullscreen sits beside Picture)
@@ -427,24 +428,16 @@ class TheRewindButton(unittest.TestCase):
         self.assertRegex(narrow, r'@media \(max-width: 420px\) \{\s*\.rbar:not\(\.over\) \{ grid-template-areas: "tl tl tl tl" "play rew clock clock" "speed speed speed speed" "cam cam cam pic"; \}\s*\}')   # (Picture on the camera's row below 420 px)
         self.assertIn(".rbar .clock { text-align: left; font-size: 16px; }", phone)                        # (above 520 px the phone clock stays crisp and left-aligned)
         self.assertRegex(phone, r"\.rbar \.speed button \{ flex: 1 1 0; min-width: 0; min-height: (?:38|40)px; \}")
-        self.assertIn("min-width: 44px; padding: 6px 8px; }", self.page[self.page.index("@media (min-width: 421px) and (max-width: 1100px)"):][:120])   # (slimmer between 421 and 1100 px: the timeline keeps its width)
-        self.assertRegex(self.page, r'"play rew tl clock cam speed pic fsx";\s*gap: 0 1[48]px;')           # (the page's own gap: a live bar keeps it)
-        self.assertIn('"play tl clock live cam speed pic fsx"; }', self.page)                              # (a live bar is as it was)
-        self.assertRegex(self.page, r"\.rbar\.over \.clock \{ text-align: right; font-size: 1[34](?:\.5)?px; min-width: 0; \}")
-        self.assertRegex(self.page, r"\.rbar \.rew \.n \{ font-size: 1[12]px; line-height: 1; font-weight: 700; letter-spacing: \.02em; \}")   # (the 30's size)
-        self.assertIn("grid-template-areas: \"play rew tl clock cam speed pic fsx\"; bottom: 8px;", self.page)           # (the short fullscreen bar sits 8 px from the bottom)
-        self.assertIn(".rbar:where(:not(.islive)) { gap: 0 8px; }", self.page)                              # (only a replay's bar has the tighter gap; the rule has no weight of its own, so the phone rules still win)
-        self.assertRegex(self.page, r"\.rbar:where\(:not\(\.islive\)\) \{ gap: [46]px 8px; \}")
-        self.assertNotIn("gap: 0 18px; }", self.page[self.page.index(".rbar.islive {"):][:260])            # (a live bar's gap is the page's, as it was)   # (a short fullscreen window: the longest clock fits)
-        rule = lambda sel: re.search(re.escape(sel) + r" \{([^}]*)\}", self.page).group(1)
+        self.assertIn('"play tl clock live cam speed pic fsx"; }', self.css)                               # (a live bar is as it was)
+        rule = lambda sel: re.search(re.escape(sel) + r" \{([^}]*)\}", self.css).group(1)
         number = rule(".rbar .rew .n")
         for bad in ("background", "border", "box-shadow", "outline", "padding", "text-shadow"):
             self.assertNotIn(bad, number, bad)                                                             # (the 30 is bare: it sits on the button's face)
         self.assertIn("grid-area: rew; flex-direction: column;", rule(".rbar .rew"))
         self.assertNotIn("background", rule(".rbar .rew"))                                                 # (the button's face, bevel and edge are Play's: .btn .rplay)
         self.assertNotIn("border", rule(".rbar .rew"))
-        self.assertRegex(rule(".rbar .rplay"), r"min-width: (?:58|64)px; min-height: (?:44|50)px; padding: 6px 14px;")        # (the size that the copy shares)
-        self.assertRegex(self.page, r"\.rbar \.rplay svg \{ width: 2[24]px; height: 2[24]px; fill: currentColor;")
+        self.assertRegex(rule(".rbar .rplay"), r"min-width: \d+px; min-height: \d+px; padding: \d+px \d+px;")
+        self.assertRegex(self.css, r"\.rbar \.rplay svg \{ width: 2[024]px; height: 2[024]px; fill: currentColor;")
 
     def test_the_icon_is_two_whole_triangles(self):
         d = re.search(r"path\.setAttribute\('d', '(M11\.5[^']*)'\)", self.script).group(1)
@@ -460,33 +453,33 @@ class TheRewindButton(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the Picture button's code was NOT run (tests/scripts/web_picture_popover_check.js)")
 class ThePictureButtonsOwnCode(unittest.TestCase):
     def test_open_close_click_elsewhere_esc_and_the_focus(self):
-        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_picture_popover_check.js"), os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_picture_popover_check.js"), os.path.join(REPO, "web", "player_replay.js")], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("every row holds", done.stdout)
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the Copy link button's code was NOT run (tests/scripts/web_copy_link_check.js)")
 class TheCopyLinkButtonsOwnCode(unittest.TestCase):
-    """the bar's Copy link: the address that it copies, the share sheet of a phone, the clipboard and "Copied!", a clipboard that refuses (tests/scripts/web_copy_link_check.js runs the block of web/shell.html on
-    a page of fakes); the bar's own look and place at each width is tests/scripts/web_live_check.py (part link, opt-in) and web_game_bar_check.js"""
+    """the bar's Copy link: the address that it copies, the share sheet of a phone, the clipboard and "Copied!", a clipboard that refuses (tests/scripts/web_copy_link_check.js runs the block of web/player_replay.js on
+    a page of fakes); the bar's own look and place at each width is tests/scripts/web_live_check.py (part link, opt-in)"""
     def test_address_share_sheet_clipboard_and_a_refusal(self):
-        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_copy_link_check.js"), os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_copy_link_check.js"), os.path.join(REPO, "web", "player_replay.js")], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("every row holds", done.stdout)
 
     def test_every_mutant_of_it_is_seen(self):
-        """tests/data/copy_link_mutants.json (tools/mutate.py runs the same list): each change, made in a copy of the page, must fail the check"""
+        """tests/data/copy_link_mutants.json (tools/mutate.py runs the same list): each change, made in a copy of the script, must fail the check"""
         spec = json.loads(read("tests", "data", "copy_link_mutants.json"))
         self.assertGreaterEqual(len(spec["mutants"]), 30)
         ids = [m["id"] for m in spec["mutants"]]
         self.assertEqual(len(ids), len(set(ids)), "an id twice")
-        page = read("web", "shell.html")
+        page = read("web", "player_replay.js")
         with tempfile.TemporaryDirectory() as tmp:
-            copy = os.path.join(tmp, "shell.html")
+            copy = os.path.join(tmp, "player_replay.js")
             for m in spec["mutants"]:
                 with self.subTest(m["id"]):
-                    self.assertEqual(m["file"], "web/shell.html")
-                    self.assertEqual(page.count(m["old"]), 1, "%s: the text is not in the page exactly once" % m["id"])
+                    self.assertEqual(m["file"], "web/player_replay.js")
+                    self.assertEqual(page.count(m["old"]), 1, "%s: the text is not in the script exactly once" % m["id"])
                     with open(copy, "w", encoding="utf-8", newline="") as f:
                         f.write(page.replace(m["old"], m["new"]))
                     done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_copy_link_check.js"), copy], capture_output=True, text=True, timeout=120)

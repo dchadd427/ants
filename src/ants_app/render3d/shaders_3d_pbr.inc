@@ -202,51 +202,25 @@ out vec4 fragColor;
 // Hardware 2x2 bilinear depth-compare PCF (single TMU fetch) + quality-scaled IGN Poisson disk.
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float softRaw = max(u_shadowSoftness, 1.0);
-#ifdef ANTS_WEBGL
-    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 2.50);
-#else
     float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 5.50);
-#endif
     float soft = min(softRaw, softCap);
     vec4 lp = u_lightViewProj * vec4(wp + N * (0.032 + 0.008 * (soft - 1.0)), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-#ifdef ANTS_WEBGL
-    float bias = max(0.00075 * (1.0 - max(dot(N, L), 0.0)), 0.00045) + 0.00014 * (soft - 1.0);
-#else
     float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035) + 0.00012 * (soft - 1.0);
-#endif
     float z = proj.z - bias;
     if (u_quality <= 0) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
-#ifdef ANTS_WEBGL
-    if (u_quality == 1) {
-        vec2 off = vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
-        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
-                      texture(u_shadowMap, vec3(proj.xy - off, z)));
-    }
-#endif
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float cs = cos(ang);
     float sn = sin(ang);
     mat2 rot = mat2(cs, sn, -sn, cs);
-#ifndef ANTS_WEBGL
     if (u_quality == 1) {
         vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
         return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
                       texture(u_shadowMap, vec3(proj.xy - off, z)));
     }
-#endif
-#ifdef ANTS_WEBGL
-    float rad = u_shadowTexel * 1.45 * soft;
-    float vis = 0.0;
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.68, -0.34) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.34, -0.68) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.68,  0.34) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.34,  0.68) * rad, z));
-    return vis * 0.25;
-#else
     float rad = u_shadowTexel * 1.65 * soft;
     float vis = texture(u_shadowMap, vec3(proj.xy, z));
     vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.96,  0.14) * rad, z));
@@ -258,7 +232,6 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.44,  0.36) * rad, z));
     vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.42, -0.38) * rad, z));
     return vis * (1.0 / 9.0);
-#endif
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -308,18 +281,18 @@ vec3 studioEnv(vec3 R, float rough) {
     vec3 darkGround = u_groundColor * mix(0.56, 0.30, sharp);
     vec3 skyBand = u_skyColor * mix(1.08, 1.04, sharp);
     vec3 env = mix(darkGround, skyBand, smoothstep(mix(0.14, 0.30, sharp), mix(0.84, 0.68, sharp), upT));
-#ifdef ANTS_WEBGL
-    float keyDotR = max(dot(R, u_keyDir), 0.0);
-    float k2 = keyDotR * keyDotR;
-    float k8 = k2 * k2 * k2 * k2;
-    float keySoft = smoothstep(0.66, 0.96, keyDotR) * 1.15 + k8 * k8 * 1.35 * sharp;
-    float rimDotR = max(dot(R, u_rimDir), 0.0);
-    float rimSoft = smoothstep(0.68, 0.95, rimDotR) * 0.52;
-    float bandGlow = smoothstep(0.42, 0.88, R.y) * (0.34 + 0.48 * sharp);
-    return env + u_envKeyTint * (keySoft * sharp + bandGlow * 0.65)
-               + u_envFillTint * (bandGlow * 0.22)
-               + u_envRimTint * rimSoft * sharp;
-#else
+    if (u_quality <= 0) {
+        float keyDotR = max(dot(R, u_keyDir), 0.0);
+        float k2 = keyDotR * keyDotR;
+        float k8 = k2 * k2 * k2 * k2;
+        float keySoft = smoothstep(0.66, 0.96, keyDotR) * 1.15 + k8 * k8 * 1.35 * sharp;
+        float rimDotR = max(dot(R, u_rimDir), 0.0);
+        float rimSoft = smoothstep(0.68, 0.95, rimDotR) * 0.52;
+        float bandGlow = smoothstep(0.42, 0.88, R.y) * (0.34 + 0.48 * sharp);
+        return env + u_envKeyTint * (keySoft * sharp + bandGlow * 0.65)
+                   + u_envFillTint * (bandGlow * 0.22)
+                   + u_envRimTint * rimSoft * sharp;
+    }
     float horizonTrough = exp(-abs(R.y + 0.08) * mix(4.0, 10.0, sharp));
     env *= (1.0 - horizonTrough * 0.34 * sharp);
     float glintExp = mix(18.0, 260.0, sharp);
@@ -331,7 +304,6 @@ vec3 studioEnv(vec3 R, float rough) {
     return env + u_envKeyTint * (keySoft * sharp + (stripeA + stripeB) * (0.28 + 0.58 * sharp))
                + u_envFillTint * (fillStrip * sharp + stripeB * 0.24)
                + u_envRimTint * rimSoft * sharp;
-#endif
 }
 
 vec3 evalLight(vec3 L, vec3 lCol, vec3 N, vec3 V, vec3 albedo, float met, float rough,
@@ -362,12 +334,7 @@ vec3 evalDiffuseFill(vec3 L, vec3 lCol, vec3 N, vec3 albedo, float met) {
 
 vec3 acesFilm(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec3 linearToSrgb(vec3 c) {
-#ifdef ANTS_WEBGL
-    vec3 s = sqrt(max(c, vec3(0.0)));
-    return clamp(s * (1.138 - 0.138 * s), 0.0, 1.0);
-#else
     return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
-#endif
 }
 
 float hash31(vec3 p) {
@@ -437,22 +404,12 @@ void main() {
     vec3 N = normalize(v_worldNormal);
     if (!gl_FrontFacing) N = -N;
     float normSlope = 0.0;
-#ifdef ANTS_WEBGL
     if (u_quality >= 1 && hasNorm == 1 && normScale > 0.0) {
         N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
     }
-#else
-    if (hasNorm == 1 && normScale > 0.0) {
-        N = applyNormalMap(N, v_worldPos, v_uv, matLayers.y, normScale, normSlope);
-    }
-#endif
 
     float stoneGrain = 0.5, stoneFine = 0.5;
-#ifdef ANTS_WEBGL
     bool doProcNoise = (u_quality >= 2);
-#else
-    bool doProcNoise = true;
-#endif
     if (doProcNoise && matKind == 5) {
         stoneGrain = fbm3(v_worldPos * 16.0);
         stoneFine = vnoise3(v_worldPos * 48.0);
@@ -562,7 +519,6 @@ void main() {
     vec3 F0 = mix(baseF0, albedo, met);
     vec3 specAcc = vec3(0.0);
     vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
-#ifdef ANTS_WEBGL
     if (u_quality >= 2) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
@@ -570,10 +526,6 @@ void main() {
         Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
             + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
     }
-#else
-    Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
-        + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
-#endif
 
     if (doProcNoise && matKind == 5) {
         vec3 Hk = normalize(V + u_keyDir);
@@ -591,13 +543,9 @@ void main() {
     vec3 R = reflect(-V, N);
     float NoV = max(dot(N, V), 0.0);
     float omV5 = pow5(1.0 - NoV);
-#ifdef ANTS_WEBGL
     float specOccl = (u_quality >= 2)
         ? clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0)
         : clamp(aoScalar + NoV * (1.0 - rough) * 0.35, 0.0, 1.0);
-#else
-    float specOccl = clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0);
-#endif
     float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
     vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
     vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
@@ -790,6 +738,62 @@ void main() {
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));
     fragColor = vec4(0.045, 0.065, 0.115, falloff * u_contactAlpha * fogVis);
+}
+)GLSL";
+
+constexpr const char* kSceneFxaaVs = R"GLSL(
+out vec2 v_uv;
+void main() {
+    vec2 p = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);
+    v_uv = p * 0.5 + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+}
+)GLSL";
+
+constexpr const char* kSceneFxaaFs = R"GLSL(
+in vec2 v_uv;
+uniform sampler2D u_sceneTex;
+uniform vec2 u_invTexSize;
+out vec4 fragColor;
+
+float fxaaLuma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+void main() {
+    vec3 rgbM  = texture(u_sceneTex, v_uv).rgb;
+    vec3 rgbNW = texture(u_sceneTex, v_uv + vec2(-1.0, -1.0) * u_invTexSize).rgb;
+    vec3 rgbNE = texture(u_sceneTex, v_uv + vec2( 1.0, -1.0) * u_invTexSize).rgb;
+    vec3 rgbSW = texture(u_sceneTex, v_uv + vec2(-1.0,  1.0) * u_invTexSize).rgb;
+    vec3 rgbSE = texture(u_sceneTex, v_uv + vec2( 1.0,  1.0) * u_invTexSize).rgb;
+
+    float lumaM  = fxaaLuma(rgbM);
+    float lumaNW = fxaaLuma(rgbNW);
+    float lumaNE = fxaaLuma(rgbNE);
+    float lumaSW = fxaaLuma(rgbSW);
+    float lumaSE = fxaaLuma(rgbSE);
+
+    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+    float lumaRange = lumaMax - lumaMin;
+    if (lumaRange < max(0.0312, lumaMax * 0.125)) {
+        fragColor = vec4(rgbM, 1.0);
+        return;
+    }
+
+    vec2 dir;
+    dir.x = -((lumaNW + lumaNE) - (lumaSW + lumaSE));
+    dir.y =  ((lumaNW + lumaSW) - (lumaNE + lumaSE));
+    float dirReduce = max((lumaNW + lumaNE + lumaSW + lumaSE) * 0.03125, 1.0 / 128.0);
+    float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
+    dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * u_invTexSize;
+
+    vec3 rgbA = 0.5 * (texture(u_sceneTex, v_uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+                       texture(u_sceneTex, v_uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+    vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(u_sceneTex, v_uv + dir * -0.5).rgb +
+                                     texture(u_sceneTex, v_uv + dir *  0.5).rgb);
+    float lumaB = fxaaLuma(rgbB);
+    fragColor = vec4((lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB, 1.0);
 }
 )GLSL";
 

@@ -441,6 +441,20 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
 }
 
 void Application::choose_fullscreen() {
+#if defined(__EMSCRIPTEN__)
+    // Browser fullscreen is owned exclusively by the web page (ants_set_page_fullscreen).
+    // Never request SDL_WINDOW_FULLSCREEN_DESKTOP on Emscripten, which queues a deferred
+    // #canvas fullscreen request and locks SDL resize handling to screen.width x screen.height.
+    target_display_index_ = 0;
+    refresh_display_monitors();
+    resolution_w_ = 0;
+    resolution_h_ = 0;
+    display_mode_ = game_menu::DisplayMode::Windowed;
+    display_mode_explicit_ = false;
+    config_.fullscreen = false;
+    match_fullscreen_wanted_ = false;
+    return;
+#else
     const bool in_grid = config_.grid_cols > 0 && config_.grid_rows > 0;
     if (config_.display_index >= 0) {
         target_display_index_ = config_.display_index;
@@ -503,6 +517,7 @@ void Application::choose_fullscreen() {
     if (display_mode_ != game_menu::DisplayMode::Windowed) {
         last_fullscreen_mode_ = display_mode_;
     }
+#endif
 }
 
 void Application::apply_match_fullscreen(bool enter) {
@@ -702,9 +717,12 @@ void Application::refresh_display_resolutions() {
     }
     if (display_resolutions_.size() <= 1) {
         static constexpr DisplayResolution kPresets[] = {
-            {2560, 1600, 60, false}, {1920, 1200, 60, false}, {1920, 1080, 60, false},
-            {1680, 1050, 60, false}, {1600, 900, 60, false},  {1280, 720, 60, false},
-            {1024, 768, 60, false},  {800, 600, 60, false}
+            {5120, 1440, 60, false}, {3840, 2160, 60, false}, {3840, 1600, 60, false},
+            {3440, 1440, 60, false}, {2560, 1600, 60, false}, {2560, 1440, 60, false},
+            {2560, 1080, 60, false}, {1920, 1200, 60, false}, {1920, 1080, 60, false},
+            {1680, 1050, 60, false}, {1600, 900, 60, false},  {1440, 900, 60, false},
+            {1366, 768, 60, false},  {1280, 1024, 60, false}, {1280, 800, 60, false},
+            {1280, 720, 60, false},  {1024, 768, 60, false},  {800, 600, 60, false}
         };
         for (const auto& p : kPresets) add_mode(p.w, p.h, p.refresh_hz, false);
     }

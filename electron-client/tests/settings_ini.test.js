@@ -119,9 +119,17 @@ test('parses numeric and case-insensitive graphics_quality and shadows values wi
 
     fs.writeFileSync(iniPath, 'graphics_quality=ultra\nshadows=maybe\nzoom_enabled=maybe\n', 'utf8');
     loaded = loadGameSettingsIni(iniPath);
-    assert.equal(loaded.graphicsQuality, 'high');
+    assert.equal(loaded.graphicsQuality, 'ultra');
     assert.equal(loaded.shadows, true);
     assert.equal(loaded.zoomEnabled, true);
+
+    fs.writeFileSync(iniPath, 'graphics_quality=3\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'ultra');
+
+    fs.writeFileSync(iniPath, 'graphics_quality=extreme\n', 'utf8');
+    loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.graphicsQuality, 'high');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -298,6 +306,30 @@ test('aspect defaults to auto, round-trips auto and explicit ratios, and falls b
     assert.equal(loadGameSettingsIni(iniPath).aspect, 'auto');
     fs.writeFileSync(iniPath, 'aspect=nonsense\n', 'utf8');
     assert.equal(loadGameSettingsIni(iniPath).aspect, 'auto');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('web_resolution defaults to auto, round-trips auto and WxH values, and falls back to auto on invalid values', () => {
+  assert.equal(DEFAULT_GAME_SETTINGS.webResolution, 'auto');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-webres-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    let saved = saveGameSettingsIni(iniPath, { webResolution: '2560x1440', graphicsQuality: 'ultra' });
+    assert.equal(saved.webResolution, '2560x1440');
+    assert.equal(saved.graphicsQuality, 'ultra');
+    const parsed = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(parsed.get('web_resolution'), '2560x1440');
+    assert.equal(parsed.get('graphics_quality'), 'ultra');
+    const loaded = loadGameSettingsIni(iniPath);
+    assert.equal(loaded.webResolution, '2560x1440');
+    assert.equal(loaded.graphicsQuality, 'ultra');
+
+    fs.writeFileSync(iniPath, 'web_resolution=AUTO\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).webResolution, 'auto');
+    fs.writeFileSync(iniPath, 'web_resolution=100x50\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).webResolution, 'auto');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

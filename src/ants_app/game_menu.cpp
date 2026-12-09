@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 28> kRows = {{
+constexpr std::array<Row, 29> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -48,8 +48,9 @@ constexpr std::array<Row, 28> kRows = {{
     {kDesktopAspect, "desktop_aspect", Section::Video, Kind::Cycle, 0, static_cast<int>(kAspectTable.size()), 0, kShowDesktop | kShowWatch | kShowNew, "Aspect ratio", "Auto matches your display with zero letterboxing", ""},
     {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
+    {kWebResolution, "web_resolution", Section::Video, Kind::Choice, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Render resolution", "Internal rendering resolution (Auto uses native display resolution)", "Auto"},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
-    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 2, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High"},
+    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High|Ultra"},
     {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
     {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
     {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
@@ -320,14 +321,16 @@ bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept {
     if (iequals("low") || iequals("0")) { out = 0; return true; }
     if (iequals("medium") || iequals("1")) { out = 1; return true; }
     if (iequals("high") || iequals("2")) { out = 2; return true; }
+    if (iequals("ultra") || iequals("3")) { out = 3; return true; }
     return false;
 }
 
 const char* graphics_quality_word(int32_t quality) noexcept {
-    switch (std::clamp<int32_t>(quality, 0, 2)) {
+    switch (std::clamp<int32_t>(quality, 0, 3)) {
         case 0:  return "low";
         case 1:  return "medium";
-        default: return "high";
+        case 2:  return "high";
+        default: return "ultra";
     }
 }
 
@@ -384,6 +387,7 @@ const char* MenuSettings::key(int row_id) noexcept {
         case kDisplayMode:     return "display_mode";
         case kMonitor:         return "monitor";
         case kResolution:      return "resolution";
+        case kWebResolution:   return "web_resolution";
         case kDesktopAspect:   return "aspect";
         case kAntHealth:       return "ant_health";
         case kHealthStyle:     return "ant_health_style";
@@ -426,6 +430,20 @@ void MenuSettings::load(const ConfigStore& store) {
             resolution = std::to_string(rw) + "x" + std::to_string(rh);
         }
     }
+    web_resolution = "auto";
+    if (store.has(key(kWebResolution))) {
+        const std::string raw = store.get_string(key(kWebResolution), "", 24);
+        if (raw.empty() || is_auto_aspect_word(raw)) {
+            web_resolution = "auto";
+        } else {
+            int32_t rw = 0;
+            int32_t rh = 0;
+            std::string why;
+            if (parse_window_size(raw, rw, rh, why) && rw >= 640 && rh >= 480) {
+                web_resolution = std::to_string(rw) + "x" + std::to_string(rh);
+            }
+        }
+    }
     aspect = "auto";
     if (store.has(key(kDesktopAspect))) {
         const std::string raw = store.get_string(key(kDesktopAspect), "", 16);
@@ -451,10 +469,12 @@ void MenuSettings::load(const ConfigStore& store) {
     show_fps = store.get_string(key(kShowFps), "off", 8) == "on";                            // (likewise)
     cursor_size = store.get_int(key(kCursorSize), 50, 0, 100);                                // (0 .. 99: 0 -> 18 px, 50 -> 32 px, 99 -> 64 px)
     graphics_quality = kDefaultGraphicsQuality;
+    graphics_quality_explicit = false;
     if (store.has(key(kGraphicsQuality))) {
         int32_t parsed = graphics_quality;
         if (parse_graphics_quality(store.get_string(key(kGraphicsQuality), "", 16), parsed)) {
             graphics_quality = parsed;
+            graphics_quality_explicit = true;
         }
     }
     std::string shadows_raw = store.get_string(key(kShadows), "on", 8);
@@ -489,6 +509,9 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
         case kResolution:
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;
+        case kWebResolution:
+            store.set_string(key(kWebResolution), web_resolution.empty() ? "auto" : web_resolution);
+            break;
         case kDesktopAspect:
             store.set_string(key(kDesktopAspect), aspect.empty() ? "auto" : aspect);
             break;
@@ -513,7 +536,7 @@ void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
         // Audio
         "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",
         // Video
-        "display_mode", "fullscreen", "monitor", "resolution", "graphics_quality", "shadows", "aspect",
+        "display_mode", "fullscreen", "monitor", "resolution", "web_resolution", "graphics_quality", "shadows", "aspect",
         // Interface
         "ant_health", "hp_numbers", "ant_health_style", "health_changes", "show_fps", "show_ping",
         "Scroll Speed", "zoom_enabled", "zoom", "cursor_size", "chat_filter", "hide_tutorial_banner",

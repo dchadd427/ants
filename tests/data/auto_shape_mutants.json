@@ -6,280 +6,280 @@
       "file": "web/shapes.js",
       "old": "ms === undefined ? WAIT_MS : ms",
       "new": "0",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_wait_not_restarted",
       "file": "web/shapes.js",
       "old": "function bump() { if (timer !== null) win.clearTimeout(timer); timer = win.setTimeout(again, ms === undefined ? WAIT_MS : ms); }",
       "new": "function bump() { if (timer === null) timer = win.setTimeout(again, ms === undefined ? WAIT_MS : ms); }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_height_counted",
       "file": "web/shapes.js",
       "old": "function state() { return win.innerWidth + '|' + wayOf(win) + '|' + full(); }",
       "new": "function state() { return win.innerWidth + 'x' + win.innerHeight + '|' + wayOf(win) + '|' + full(); }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_way_not_counted",
       "file": "web/shapes.js",
       "old": "function state() { return win.innerWidth + '|' + wayOf(win) + '|' + full(); }",
       "new": "function state() { return win.innerWidth + '|' + full(); }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_fullscreen_not_counted",
       "file": "web/shapes.js",
       "old": "function state() { return win.innerWidth + '|' + wayOf(win) + '|' + full(); }",
       "new": "function state() { return win.innerWidth + '|' + wayOf(win); }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_width_not_counted",
       "file": "web/shapes.js",
       "old": "function state() { return win.innerWidth + '|' + wayOf(win) + '|' + full(); }",
       "new": "function state() { return wayOf(win) + '|' + full(); }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_screen_not_sorted",
       "file": "web/shapes.js",
       "old": "closest(Math.max(screenW, screenH) / Math.min(screenW, screenH)).row.name",
       "new": "closest(screenW / screenH).row.name",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_way_from_screen_numbers",
       "file": "web/shapes.js",
       "old": "if (wayOf(win) !== 'sideways') return FALLBACK;",
       "new": "if (!(win.screen.width >= win.screen.height)) return FALLBACK;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_upright_not_asked",
       "file": "web/shapes.js",
       "old": "if (wayOf(win) !== 'sideways') return FALLBACK;\n",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_orientation_type_inverted",
       "file": "web/shapes.js",
       "old": "return type.indexOf('portrait') === 0 ? 'upright' : 'sideways';",
       "new": "return type.indexOf('portrait') === 0 ? 'sideways' : 'upright';",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_orientation_type_not_asked",
       "file": "web/shapes.js",
       "old": "if (typeof type === 'string' && /^(portrait|landscape)/.test(type)) return",
       "new": "if (false) return",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_legacy_orientation_not_asked",
       "file": "web/shapes.js",
       "old": "try { if (typeof win.orientation === 'number') return Math.abs(win.orientation) === 90 ? 'sideways' : 'upright'; } catch (e) { /* none */ }",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_media_query_not_asked",
       "file": "web/shapes.js",
       "old": "try { if (typeof win.matchMedia === 'function') return win.matchMedia('(orientation: landscape)').matches ? 'sideways' : 'upright'; } catch (e) { /* none */ }",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_legacy_minus_90_not_sideways",
       "file": "web/shapes.js",
       "old": "Math.abs(win.orientation) === 90",
       "new": "win.orientation === 90",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_ignores_the_way",
       "file": "web/shapes.js",
       "old": "function pickFor(text, way) { return picks(text)[way] || null; }",
       "new": "function pickFor(text, way) { return picks(text).sideways || picks(text).upright || null; }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_forgets_the_other_way",
       "file": "web/shapes.js",
       "old": "        var found = picks(text);\n        if (name) found[way] = name;",
       "new": "        var found = {};\n        if (name) found[way] = name;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_that_is_no_shape_counts",
       "file": "web/shapes.js",
       "old": "var name = parse(data[way]); if (name) found[way] = name;",
       "new": "var name = data[way]; if (name) found[way] = name;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_stop_leaves_listeners",
       "file": "web/shapes.js",
       "old": "ends.forEach(function (end) { end(); }); ends = [];",
       "new": "ends = [];",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_resize",
       "file": "web/shapes.js",
       "old": "on(win, 'resize'); ",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_orientationchange",
       "file": "web/shapes.js",
       "old": "on(win, 'orientationchange'); ",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_screen_orientation",
       "file": "web/shapes.js",
       "old": "on(win.screen && win.screen.orientation, 'change');",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_fullscreenchange",
       "file": "web/shapes.js",
       "old": "on(doc, 'fullscreenchange'); ",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_webkitfullscreenchange",
       "file": "web/shapes.js",
       "old": "on(doc, 'webkitfullscreenchange'); ",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_event_not_heard_visual_viewport",
       "file": "web/shapes.js",
       "old": "on(win.visualViewport, 'resize');",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_same_shape_switched_again",
       "file": "web/shapes.js",
       "old": "if (now !== last) { last = now; settled(); }",
       "new": "last = now; settled();",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_hand_pick_ignored_by_events",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "var next = held || AntsShapes.automatic(window);",
       "new": "var next = AntsShapes.automatic(window);",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_address_shape_loses_to_events",
-      "file": "web/shell.html",
-      "old": "if (ANTS_ASPECT_SOURCE === 'address') return;\n            var held",
+      "file": "web/player_viewport.js",
+      "old": "if (ANTS_ASPECT_SOURCE === 'address') return;\n    var held",
       "new": "var held",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_switch_writes_the_address",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "antsSetAspect(next, false);",
       "new": "antsSetAspect(next);",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_switch_writes_the_key",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (ANTS_ADDRESS_OWN && ANTS_ADDRESS_OWN !== next) antsAddress(null, false);",
-      "new": "try { window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(null, AntsShapes.wayOf(window), next)); } catch (e) { /* none */ }\n            if (ANTS_ADDRESS_OWN && ANTS_ADDRESS_OWN !== next) antsAddress(null, false);",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "new": "try { window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(null, AntsShapes.wayOf(window), next)); } catch (e) {}\n    if (ANTS_ADDRESS_OWN && ANTS_ADDRESS_OWN !== next) antsAddress(null, false);",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_of_the_other_way_stays_in_the_address",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (ANTS_ADDRESS_OWN && ANTS_ADDRESS_OWN !== next) antsAddress(null, false);",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_entry_keeps_the_pick",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "var left = AntsShapes.withPick(stored, way, null);",
       "new": "var left = stored;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_entry_keeps_the_address",
-      "file": "web/shell.html",
-      "old": "                ANTS_ASPECT_SOURCE = 'default';\n                antsAddress(null, false);\n",
-      "new": "                ANTS_ASPECT_SOURCE = 'default';\n",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_viewport.js",
+      "old": "        ANTS_ASPECT_SOURCE = 'default';\n        antsAddress(null, false);\n",
+      "new": "        ANTS_ASPECT_SOURCE = 'default';\n",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_entry_does_not_pick_at_once",
-      "file": "web/shell.html",
-      "old": "                antsSetAspect(AntsShapes.automatic(window), false);\n                return;",
-      "new": "                return;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_viewport.js",
+      "old": "        antsSetAspect(AntsShapes.automatic(window), false);\n        return;",
+      "new": "        return;",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_of_the_shown_shape_is_not_pinned",
-      "file": "web/shell.html",
-      "old": "            if (shape !== ANTS_ASPECT) {\n                ANTS_ASPECT = shape;",
-      "new": "            if (shape === ANTS_ASPECT) return;\n            if (shape !== ANTS_ASPECT) {\n                ANTS_ASPECT = shape;",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_viewport.js",
+      "old": "    if (shape !== ANTS_ASPECT) {\n        ANTS_ASPECT = shape;",
+      "new": "    if (shape === ANTS_ASPECT) return;\n    if (shape !== ANTS_ASPECT) {\n        ANTS_ASPECT = shape;",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_stored_for_the_wrong_way",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "AntsShapes.withPick(stored, way, value)",
       "new": "AntsShapes.withPick(stored, 'sideways', value)",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pick_leaves_the_source_automatic",
-      "file": "web/shell.html",
-      "old": "            ANTS_ASPECT_SOURCE = 'remembered';\n            antsSetAspect(value);",
-      "new": "            antsSetAspect(value);",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_viewport.js",
+      "old": "    ANTS_ASPECT_SOURCE = 'remembered';\n    antsSetAspect(value);",
+      "new": "    antsSetAspect(value);",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_earlier_picks_are_read",
-      "file": "web/shell.html",
-      "old": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) { /* private window: nothing was remembered */ }",
-      "new": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem('ants.aspect.v2') ? AntsShapes.withPick(null, 'sideways', window.localStorage.getItem('ants.aspect.v2')) : window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) { /* private window: nothing was remembered */ }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_boot.js",
+      "old": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) {}",
+      "new": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem('ants.aspect.v2') ? AntsShapes.withPick(null, 'sideways', window.localStorage.getItem('ants.aspect.v2')) : window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) {}",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_load_pick_ignores_the_way",
-      "file": "web/shell.html",
-      "old": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) { /* private window: nothing was remembered */ }",
-      "new": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), 'sideways'); } catch (e) { /* private window: nothing was remembered */ }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_boot.js",
+      "old": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) {}",
+      "new": "try { remembered = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), 'sideways'); } catch (e) {}",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_pickers_not_told_automatic",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "picker.set(ANTS_ASPECT, ANTS_ASPECT_SOURCE === 'default')",
       "new": "picker.set(ANTS_ASPECT, false)",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_list_has_no_automatic_for_the_replay_window",
-      "file": "web/shell.html",
-      "old": "automatic: antsAutomatic, auto: ANTS_ASPECT_SOURCE === 'default', value: ANTS_ASPECT, onPick: antsPickShape }",
-      "new": "value: ANTS_ASPECT, onPick: antsPickShape }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_viewport.js",
+      "old": "automatic: antsAutomatic, auto: ANTS_ASPECT_SOURCE === 'default', value: ANTS_ASPECT, onPick: antsPickShape",
+      "new": "value: ANTS_ASPECT, onPick: antsPickShape",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_picker_has_no_automatic_row",
@@ -332,38 +332,38 @@
     },
     {
       "id": "auto_address_own_pick_is_a_link",
-      "file": "web/shell.html",
+      "file": "web/player_boot.js",
       "old": "chosen.source === 'address' && chosen.aspect === remembered",
       "new": "false",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_address_own_pick_not_taken_out_again",
-      "file": "web/shell.html",
-      "old": "{ chosen.source = 'remembered'; ANTS_ADDRESS_OWN = chosen.aspect; }",
-      "new": "{ chosen.source = 'remembered'; }",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "file": "web/player_boot.js",
+      "old": "        chosen.source = 'remembered';\n        ANTS_ADDRESS_OWN = chosen.aspect;",
+      "new": "        chosen.source = 'remembered';",
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_entry_clears_the_wrong_way",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "var left = AntsShapes.withPick(stored, way, null);",
       "new": "var left = AntsShapes.withPick(stored, 'sideways', null);",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_page_tells_nobody_of_a_shape",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "antsShapeWatchers.slice().forEach(function (fn) {",
       "new": "[].forEach(function (fn) {",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_page_watcher_cannot_let_go",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (at !== -1) antsShapeWatchers.splice(at, 1);",
       "new": "",
-      "test": "node tests/scripts/web_auto_shape_check.js web/shell.html"
+      "test": "node tests/scripts/web_auto_shape_check.js web/player_boot.js web/player_viewport.js"
     },
     {
       "id": "auto_menu_picker_does_not_follow_the_page",

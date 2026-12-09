@@ -4,6 +4,7 @@
 // hashes are what they were.
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -16,20 +17,23 @@
 
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
+  #include <emscripten/html5.h>
 
 extern "C" {
+int ants_web_gpu_tier();
+
 // Esc found nothing to cancel: the page's panel opens (a page without it, or an embedded frame, has no function of this name and Esc stays what it was). EM_JS and not EM_ASM: see application_sim.cpp.
 EM_JS(void, ants_ask_game_menu, (), {
     try { if (window.antsGameMenuAsk) window.antsGameMenuAsk(); } catch (e) {}
 });
 
-// Scale and cap the WebGL2 backing pixel budget per 3D quality tier so integrated/mobile GPUs hold 60 FPS
-// on 1080p/1440p/4K displays while keeping crisp aspect-locked output.
+// Scale, cap, and DPR-clamp the WebGL2 backing pixel budget per 3D quality tier when web_resolution is "auto"
+// (`max_pixels == 0` means uncapped native physical pixels).
 // EM_JS and not EM_ASM: the $0 of EM_ASM is a warning under -Wpedantic.
-EM_JS(void, ants_set_web_render_scale, (double scale, int max_pixels), {
+EM_JS(void, ants_set_web_render_scale, (double scale, int max_pixels, double max_dpr), {
     try {
         if (typeof window !== "undefined" && typeof window.antsSetRenderScale === "function") {
-            window.antsSetRenderScale(scale, max_pixels);
+            window.antsSetRenderScale(scale, max_pixels, max_dpr);
         }
     } catch (e) {}
 });
@@ -45,7 +49,18 @@ void Application::load_game_menu_settings() {
     hud_.set_hotkeys(&hotkeys_);
     if (config_.show_ping_given) menu_settings_.show_ping = config_.show_ping;              // (--show-ping says it for this run; the settings file is not changed by it)
     if (config_.show_fps_given) menu_settings_.show_fps = config_.show_fps;                 // (--show-fps likewise)
-    if (config_.graphics_quality_given) menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 2);
+    if (config_.graphics_quality_given) {
+        menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 3);
+        menu_settings_.graphics_quality_explicit = true;
+        config_.graphics_quality_explicit = true;
+    } else if (menu_settings_.graphics_quality_explicit) {
+        config_.graphics_quality_explicit = true;
+    }
+#if defined(__EMSCRIPTEN__)
+    else {
+        menu_settings_.graphics_quality = std::clamp<int32_t>(config_.graphics_quality, 0, 3);
+    }
+#endif
     if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
     if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
     if (config_.display_mode_given || config_.fullscreen_given) {
@@ -69,21 +84,54 @@ void Application::load_game_menu_settings() {
 }
 
 void Application::apply_graphics_settings() {
-    const int32_t clamped = std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+    const int32_t clamped = std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
     menu_settings_.graphics_quality = clamped;
     if (renderer_) {
         renderer_->set_graphics_quality_3d(static_cast<render3d::GraphicsQuality>(clamped));
         renderer_->set_shadows_3d(menu_settings_.shadows);
     }
 #if defined(__EMSCRIPTEN__)
-    // Keep the WebGL2 canvas/HUD crisp at 1x CSS (capped to 1080p); Renderer3D's offscreen scene_fbo_
-    // enforces the per-quality 3D pixel budget so 2D HUD, minimap, and tutorial text stay razor-sharp.
-    ants_set_web_render_scale(1.0, 1920 * 1080);
+    // Apply tier-appropriate backing pixel caps and DPR limits when web_resolution == "auto"
+    // (player_viewport.js overrides these when an explicit WxH render resolution is selected).
+    int max_pixels = 1920 * 1080;
+    double max_dpr = 1.5;
+    switch (clamped) {
+        case 0:  max_pixels = 1280 * 720;  max_dpr = 1.0; break;
+        case 1:  max_pixels = 1920 * 1080; max_dpr = 1.5; break;
+        case 2:  max_pixels = 2560 * 1440; max_dpr = 2.0; break;
+        default: max_pixels = 0;           max_dpr = 2.0; break;  // Ultra: uncapped native physical pixels
+    }
+    ants_set_web_render_scale(1.0, max_pixels, max_dpr);
 #endif
 }
 
 void Application::apply_web_backing_size(int32_t width, int32_t height) {
     if (!window_ || width < 1 || height < 1) return;
+#if defined(__EMSCRIPTEN__)
+    int32_t target_win_w = width;
+    int32_t target_win_h = height;
+    if ((SDL_GetWindowFlags(window_) & SDL_WINDOW_ALLOW_HIGHDPI) != 0) {
+        const double dpr = emscripten_get_device_pixel_ratio();
+        if (dpr > 0.0) {
+            target_win_w = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(width) / dpr)));
+            target_win_h = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(height) / dpr)));
+        }
+    }
+    int cur_w = 0;
+    int cur_h = 0;
+    SDL_GetWindowSize(window_, &cur_w, &cur_h);
+    int canvas_w = 0;
+    int canvas_h = 0;
+    emscripten_get_canvas_element_size("#canvas", &canvas_w, &canvas_h);
+    if (cur_w != target_win_w || cur_h != target_win_h || canvas_w != width || canvas_h != height) {
+        SDL_SetWindowSize(window_, target_win_w, target_win_h);
+        emscripten_get_canvas_element_size("#canvas", &canvas_w, &canvas_h);
+        if (canvas_w != width || canvas_h != height) {
+            emscripten_set_canvas_element_size("#canvas", width, height);
+        }
+        if (renderer_) renderer_->refit_canvas();
+    }
+#else
     int cur_w = 0;
     int cur_h = 0;
     SDL_GetWindowSize(window_, &cur_w, &cur_h);
@@ -91,6 +139,7 @@ void Application::apply_web_backing_size(int32_t width, int32_t height) {
         SDL_SetWindowSize(window_, width, height);
         if (renderer_) renderer_->refit_canvas();
     }
+#endif
 }
 
 // Ctrl+L flips the HUD's marks: the menu's setting follows it, and what changed is written, once a frame
@@ -280,13 +329,14 @@ void Application::game_menu_set_open(bool open) {
     }
 }
 
-// What the game does with an event while the panel is up: its keys, its text, its clicks and its wheel are not the game's (a lift of a button still ends what the button began)
+// What the game does with an event while the panel is up: its keys, its text, its pointer motion, its clicks and its wheel are not the game's (a lift of a button still ends what the button began)
 bool Application::game_menu_takes(const SDL_Event& event) const noexcept {
     if (!game_menu_open_) return false;
     switch (event.type) {
         case SDL_KEYDOWN:
         case SDL_TEXTINPUT:
         case SDL_TEXTEDITING:
+        case SDL_MOUSEMOTION:
         case SDL_MOUSEBUTTONDOWN:
         case SDL_MOUSEWHEEL:
         case SDL_MULTIGESTURE:
@@ -332,7 +382,7 @@ int Application::game_menu_get(int what) {
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
         case gm::kShowPing:        return menu_settings_.show_ping ? 1 : 0;
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
-        case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 2);
+        case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
@@ -453,8 +503,10 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.write(config_store_, id);
             return true;
         case gm::kGraphicsQuality:
-            if (value < 0 || value > 2) return false;                                    // (Low, Medium, High)
+            if (value < 0 || value > 3) return false;                                    // (Low, Medium, High, Ultra)
             menu_settings_.graphics_quality = value;
+            menu_settings_.graphics_quality_explicit = true;
+            config_.graphics_quality_explicit = true;
             if (save) menu_settings_.write(config_store_, id);
             apply_graphics_settings();
             return true;
@@ -636,6 +688,12 @@ void Application::reset_all_settings() {
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
 
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    config_.graphics_quality_explicit = false;
+#if defined(__EMSCRIPTEN__)
+    const int32_t tier = std::clamp<int32_t>(static_cast<int32_t>(ants_web_gpu_tier()), 0, 3);
+    menu_settings_.graphics_quality = tier;
+    config_.graphics_quality = tier;
+#endif
     apply_graphics_settings();
 
     const bool default_3d = (config_.view_mode == ApplicationConfig::ViewMode::View3D);

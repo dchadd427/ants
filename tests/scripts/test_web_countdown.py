@@ -21,6 +21,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs  # noqa: E402
 SHELL = os.path.join(REPO, "web", "shell.html")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 SCRIPT = os.path.join(REPO, "web", "countdown_button.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_countdown_check.js")
 BROWSER_CHECK = os.path.join(REPO, "tests", "scripts", "web_countdown_check.py")
@@ -36,17 +37,18 @@ def read(path):
 class ThePage(unittest.TestCase):
     def setUp(self):
         self.page = read(SHELL)
+        self.viewport = read(VIEWPORT)
 
     def test_the_script_is_loaded_before_the_pages_own_code_and_called_once(self):
         self.assertEqual(len(re.findall(r'<script src="countdown_button\.js"></script>', self.page)), 1)
-        self.assertEqual(len(re.findall(r"AntsCountdown\.forPage\(", self.page)), 1)
-        self.assertLess(self.page.index('src="countdown_button.js"'), self.page.index("AntsCountdown.forPage("))
-        self.assertLess(self.page.index('src="countdown_button.js"'), self.page.index("var ANTS_BUILD_VER"))
+        self.assertEqual(len(re.findall(r"AntsCountdown\.forPage\(", self.viewport)), 1)
+        self.assertLess(self.page.index('src="countdown_button.js"'), self.page.index('src="player_viewport.js"'))
+        self.assertLess(self.page.index('src="countdown_button.js"'), self.page.index('src="player_boot.js"'))
 
     def test_the_page_has_no_button_of_its_own_the_script_makes_it_in_the_stage(self):
         self.assertNotIn("countdown-fs", self.page, "the button, its look and its place are the script's: the page only calls it")
-        call = self.page[self.page.index("AntsCountdown.forPage("):]
-        call = call[:call.index("\n")]
+        start = self.viewport.index("AntsCountdown.forPage(")
+        call = self.viewport[start:self.viewport.index("});", start) + 3]
         for part in ("stage: stageElement", "canvas: canvas", "isFullscreen: isFullscreen", "enter: enterFullscreen", "isReadyToPlay"):
             self.assertIn(part, call)
         stage = self.page[self.page.index('<div id="game-stage"'):self.page.index('<div class="name-modal" id="name-step"')]
@@ -54,19 +56,18 @@ class ThePage(unittest.TestCase):
         self.assertNotIn("countdown", stage)
 
     def test_only_the_probe_of_the_game_is_used(self):
-        call = self.page[self.page.index("AntsCountdown.forPage("):]
-        call = call[:call.index("\n")]
+        start = self.viewport.index("AntsCountdown.forPage(")
+        call = self.viewport[start:self.viewport.index("});", start) + 3]
         self.assertEqual(set(re.findall(r"Module\.(_\w+)", call)), {"_ants_probe"})
 
     def test_a_click_on_the_game_takes_no_pointer_lock_while_the_card_is_up(self):
         # a locked pointer cannot click the DOM button: with the card up, the page's pointer lock waits for the match itself (the real-browser proof is test_web_countdown.sh: "does not take the pointer lock")
-        start = self.page.index("canvas.addEventListener('mousedown', function (e) {")
-        handler = self.page[start:self.page.index("}, true);", start)]
-        in_match = re.search(r"var inMatch = false; try \{ inMatch = (.*?); \} catch", handler)
-        self.assertIsNotNone(in_match, "the handler's test for a running match")
-        self.assertIn("Module._ants_match_running() === 1", in_match.group(1))
-        self.assertRegex(in_match.group(1), r"&& !\(Module\._ants_probe && Module\._ants_probe\(60\) >= 0\)$", "a running match whose countdown card is up is not a match to lock the pointer for")
-        self.assertIn("if (!isRealFullscreen() && !inMatch) return;", handler, "the browser's fullscreen takes the lock as ever")
+        self.assertIn("Module._ants_probe(60) >= 0", self.viewport)
+        start = self.viewport.index("canvas.addEventListener('mousedown', function (e) {")
+        handler = self.viewport[start:self.viewport.index("}, true);", start)]
+        self.assertIn("Module._ants_match_running() === 1", handler)
+        self.assertIn("!isInCountdown()", handler, "a running match whose countdown card is up is not a match to lock the pointer for")
+        self.assertIn("if (!isStageFullscreen() && !inMatch) return;", handler, "the browser's fullscreen takes the lock as ever")
 
     def test_the_web_build_carries_the_script(self):
         self.assertIn('web/countdown_button.js" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
@@ -121,7 +122,8 @@ class TheBrowserCheck(unittest.TestCase):
     def test_the_runner_says_skip_without_a_page(self):
         env = dict(os.environ)
         env.pop("ANTS_WEB_URL", None)
-        done = subprocess.run(["bash", BROWSER_RUNNER], capture_output=True, text=True, timeout=60, env=env)
+        runner = os.path.relpath(BROWSER_RUNNER, REPO).replace(os.sep, "/")
+        done = subprocess.run(["bash", runner], capture_output=True, text=True, timeout=60, env=env, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("SKIP", done.stdout)
 

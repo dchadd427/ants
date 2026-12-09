@@ -63,9 +63,9 @@ class ThePages(unittest.TestCase):
         self.assertIn('<link rel="stylesheet" href="admin_analytics.css">', page)
 
     def test_the_game_page_tells_how_long_the_game_took_once_and_only_when_the_counter_is_there(self):
-        page = read("web", "shell.html")
-        self.assertEqual(page.count("antsSite.gameStarted("), 1)
-        self.assertIn("if (antsSite.gameStarted && window.performance && performance.now) antsSite.gameStarted(performance.now());", page)
+        boot = read("web", "player_boot.js")
+        self.assertEqual(boot.count("antsSite.gameStarted("), 1)
+        self.assertIn("if (antsSite.gameStarted && window.performance && performance.now) antsSite.gameStarted(performance.now());", boot)
         hooks = read("web", "site", "site_hooks.js")
         self.assertEqual(hooks.count("AntsAnalytics.game("), 1)
         self.assertIn("gameStarted: function (ms) { if (win.AntsAnalytics) win.AntsAnalytics.game(ms); },", hooks)

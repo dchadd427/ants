@@ -164,9 +164,9 @@ function setup(opts) {
     ok('a picker made with no shape shows none', plain.button.textContent === '16:9 · 960 x 540' || true);
 }
 {   // a row that the table gets later is an entry with no other change
-    const marker = '        { name: \'32:9\', label: \'32:9\', width: 1920, height: 540, slot: 1920 }';
+    const marker = '        { name: \'32:9\', label: \'32:9\', width: 1920, height: 540, slot: 7680 }';
     ok('the table of shapes.js has the row that this check extends', SHAPES_SOURCE.indexOf(marker) >= 0);
-    const more = SHAPES_SOURCE.replace(marker, marker + ',\n        { name: \'5:4\', label: \'5:4\', width: 1000, height: 800, slot: 1280 }');
+    const more = SHAPES_SOURCE.replace(marker, marker + ',\n        { name: \'5:4\', label: \'5:4\', width: 1000, height: 800, slot: 7680 }');
     const p = setup({ shapesSource: more });
     expect('a row added to the table is an entry of the list, last, with its words', [p.options().length, p.options()[7].textContent, p.options()[7].id], [8, '5:4 · 1000 x 800', 'pic-o7']);
 }
@@ -216,10 +216,10 @@ function setup(opts) {
 {
     const p = setup();
     const e = p.press(p.button);
-    expect('a press on the button opens the list: shown, aria-expanded, the focus on the button, the shown shape marked (aria-activedescendant)', [p.shown(), p.button.getAttribute('aria-expanded'), p.w.doc.active === p.button, p.mark(), p.options()[3].className.split(' ').includes('act')], [true, 'true', true, '3', true]);
+    expect('a press on the button opens the list: shown, aria-expanded, the focus on the button, the shown shape marked (aria-activedescendant)', [p.shown(), p.button.getAttribute('aria-expanded'), p.w.doc.active === p.button, p.mark(), p.options()[3].className.split(' ').includes('pick-opt-act'), p.options()[3].className.split(' ').includes('act')], [true, 'true', true, '3', true, false]);
     ok('...and nothing was chosen', p.picks.length === 0);
     p.press(p.button);
-    expect('a second press closes it', [p.shown(), p.button.getAttribute('aria-expanded'), p.mark(), p.options().some((o) => o.className.indexOf('act') >= 0)], [false, 'false', null, false]);
+    expect('a second press closes it', [p.shown(), p.button.getAttribute('aria-expanded'), p.mark(), p.options().some((o) => o.className.split(' ').includes('pick-opt-act') || o.className.split(' ').includes('act'))], [false, 'false', null, false]);
 
     p.press(p.button);
     p.w.doc.active = null;
@@ -233,7 +233,7 @@ function setup(opts) {
 
     p.press(p.button);
     p.w.dispatch(p.options()[1], 'pointermove', {});
-    expect('the pointer marks the row it is over', [p.mark(), p.options()[1].className.indexOf('act') >= 0, p.options()[3].className.indexOf('act') >= 0], ['1', true, false]);
+    expect('the pointer marks the row it is over (with pick-opt-act, never bare .act)', [p.mark(), p.options()[1].className.split(' ').includes('pick-opt-act'), p.options()[1].className.split(' ').includes('act'), p.options()[3].className.split(' ').includes('pick-opt-act')], ['1', true, false, false]);
     p.w.dispatch(p.list, 'pointermove', {});
     expect('...and over the list but no row it keeps the mark', p.mark(), '1');
     const down = p.w.dispatch(p.options()[2], 'mousedown', {});
@@ -513,6 +513,29 @@ function setup(opts) {
     expect('a mark that moves inside the view does not scroll it', p.list.scrollTop, 4);
     p.down('End');
     expect('End scrolls to the last row', p.list.scrollTop, 270 - 184);
+    // hovering with the pointer over a partially visible row marks it WITHOUT jumping list.scrollTop (prevents hover flicker/scroll loop)
+    p.down('Home');
+    p.list.scrollTop = 4;
+    p.w.dispatch(p.options()[6], 'pointermove', {});
+    expect('pointermove marks the hovered row without mutating scrollTop', [p.mark(), p.options()[6].className.split(' ').includes('pick-opt-act'), p.list.scrollTop], ['6', true, 4]);
+}
+{   // custom rows, labelFor and autoLabel (3D clean shape labels & Render resolution dropdown)
+    const made = tools();
+    const S = made.AntsShapes;
+    const w = world(S);
+    const host = w.doc.createElement('span');
+    const picks = [];
+    const custom = made.create({
+        doc: w.doc, host, id: 'res', value: 'auto', auto: true,
+        rows: [{ name: '2560x1440', text: '2560 \u00d7 1440 (QHD)', place: 0 }, { name: '1920x1080', text: '1920 \u00d7 1080 (Full HD)', place: 1 }],
+        autoLabel: () => 'Auto (Native \u2014 3840 \u00d7 2160)',
+        onPick: (v) => picks.push(v),
+    });
+    expect('custom rows + autoLabel render Auto first and custom rows after', [custom.list.children.length, custom.button.textContent, custom.list.children[1].textContent], [3, 'Auto (Native \u2014 3840 \u00d7 2160)', '2560 \u00d7 1440 (QHD)']);
+    w.dispatch(custom.button, 'click', {});
+    w.dispatch(custom.list.children[1], 'click', {});
+    expect('picking a custom row notifies onPick with its name', picks, ['2560x1440']);
+    custom.destroy();
 }
 {   // the close
     const p = setup();

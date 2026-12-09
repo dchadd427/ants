@@ -77,8 +77,7 @@ class EveryPageLoadsTheFormatterBeforeWhatUsesIt(unittest.TestCase):
 
     def test_the_bar_and_the_footers_write_the_build_stamp_through_the_formatter(self):
         self.assertIn("AntsTime.stampText", read("web", "site_nav.js"))
-        for name in ("shell",):
-            self.assertIn("AntsTime.stampNode(", read("web", name + ".html"), name)
+        self.assertIn("AntsTime.stampNode(", read("web", "player_boot.js"))
 
 
 class NoPageIsLeftOutOfTheCheck(unittest.TestCase):

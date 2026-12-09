@@ -564,8 +564,10 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
+                const int32_t min_choice_w = words.size() >= 4u ? 48 : 56;
+                const int32_t pad_choice_w = words.size() >= 4u ? 18 : 26;
                 for (const std::string& w : words) {
-                    word_w.push_back(std::max<int32_t>(56, static_cast<int32_t>(t.face_width(w, 13.0) / s.f) + 26));
+                    word_w.push_back(std::max<int32_t>(min_choice_w, static_cast<int32_t>(t.face_width(w, 13.0) / s.f) + pad_choice_w));
                     control_w += word_w.back() + 6;
                 }
             } else if (row->kind == game_menu::Kind::Cycle) {
@@ -575,7 +577,7 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             } else if (row->kind == game_menu::Kind::Info && std::string(row->key) == "version") {
                 control_w = 90;
             }
-            const int32_t room = right - left - control_w - 12;
+            const int32_t room = std::max<int32_t>(80, right - left - control_w - 12);
             const std::vector<std::string> hint = row->hint[0] != '\0' ? wrap_hint(t, row->hint, room, 10.0) : std::vector<std::string>{};
             const int32_t height = std::max<int32_t>(kRowH, 26 + static_cast<int32_t>(hint.size()) * kHintLine + 4);
             const int32_t top = y;
@@ -925,8 +927,10 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
+                const int32_t min_choice_w = words.size() >= 4u ? 48 : 56;
+                const int32_t pad_choice_w = words.size() >= 4u ? 18 : 22;
                 for (const std::string& w : words) {
-                    word_w.push_back(std::max<int32_t>(56, static_cast<int32_t>(t.width(w, 12.0) / s.f) + 22));
+                    word_w.push_back(std::max<int32_t>(min_choice_w, static_cast<int32_t>(t.width(w, 12.0) / s.f) + pad_choice_w));
                     control_w += word_w.back() + 4;
                 }
             } else if (row->kind == game_menu::Kind::Cycle) {

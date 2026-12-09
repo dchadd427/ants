@@ -115,7 +115,7 @@
   },
   {
    "id": "wake_calls_a_hidden_bar",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if (bar.classList.contains('over') && zone.mode() === 'hidden') { syncEdge(); return; }",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -123,7 +123,7 @@
   },
   {
    "id": "a_peek_fades_by_itself",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "zone.mode() === 'open' && get(VALUE.state) === STATE.playing) idleTimer",
    "new": "get(VALUE.state) === STATE.playing) idleTimer",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -131,7 +131,7 @@
   },
   {
    "id": "chevron_opens",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "$('b-tab').addEventListener('click', function () { zone.hide(); });",
    "new": "$('b-tab').addEventListener('click', function () { zone.open(); });",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -139,7 +139,7 @@
   },
   {
    "id": "b_key_is_x",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if ((ev.key === 'b' || ev.key === 'B' || ev.code === 'KeyB') &&",
    "new": "if ((ev.key === 'x' || ev.key === 'X' || ev.code === 'KeyX') &&",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -147,7 +147,7 @@
   },
   {
    "id": "b_key_goes_to_the_game",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) toggleBar(); return;",
    "new": "if (!ev.repeat) toggleBar(); return;",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -155,7 +155,7 @@
   },
   {
    "id": "handle_is_narrow",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "width: 48px; height: 16px; padding: 2px 0 0;",
    "new": "width: 30px; height: 16px; padding: 2px 0 0;",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -163,7 +163,7 @@
   },
   {
    "id": "handle_has_no_hit_area",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "top: -30px; bottom: 0; }",
    "new": "top: -2px; bottom: 0; }",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -171,7 +171,7 @@
   },
   {
    "id": "hidden_bar_is_visible",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "opacity: 0; visibility: hidden; pointer-events: none; transform: translateX(-50%) translateY(14px);",
    "new": "opacity: 0; visibility: visible; pointer-events: none; transform: translateX(-50%) translateY(14px);",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -179,7 +179,7 @@
   },
   {
    "id": "slide_in_reduced_motion",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "@media (prefers-reduced-motion: reduce) { .rbar.over, .rbar.over.gone { transition: none; } }",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -187,7 +187,7 @@
   },
   {
    "id": "finger_peeks",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if (ev.pointerType !== 'touch' && !isLocked() &&",
    "new": "if (!isLocked() &&",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -195,15 +195,15 @@
   },
   {
    "id": "locked_mouse_cannot_peek",
-   "file": "web/shell.html",
-   "old": "if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons); ",
+   "file": "web/player_viewport.js",
+   "old": "if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "a locked mouse could not call the bar at all"
   },
   {
    "id": "strip_under_a_hidden_bar",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "bar.classList.contains('idle') && !gone);",
    "new": "bar.classList.contains('idle'));",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -211,7 +211,7 @@
   },
   {
    "id": "fullscreen_end_keeps_the_peek",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "zone.settle(); wake(); }",
    "new": "wake(); }",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -219,7 +219,7 @@
   },
   {
    "id": "handle_press_keeps_the_focus_behind",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if (focus || from) $('b-tab').focus();",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -299,7 +299,7 @@
   },
   {
    "id": "chevron_is_not_the_bar",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, h ? h.bottom : a.bottom) };",
    "new": "return a;",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -307,7 +307,7 @@
   },
   {
    "id": "b_key_works_behind_a_dialog",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": " && !document.querySelector('[role=\"dialog\"]:not([hidden]), [role=\"alertdialog\"]:not([hidden])') && $('picpop').hidden) {",
    "new": ") {",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -315,7 +315,7 @@
   },
   {
    "id": "no_swipe_up_on_the_handle",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "handleFrom.y - ev.clientY >= EDGE_SWIPE",
    "new": "handleFrom.y - ev.clientY >= 100000",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -323,7 +323,7 @@
   },
   {
    "id": "no_hint_after_a_swipe_hides",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if (touchSeen && !noteShown) { noteShown = true; $('rnote').textContent = 'Tap the handle, or swipe it up, to bring the bar back'; $('rnote').hidden = false; clearTimeout(noteTimer); noteTimer = setTimeout(function () { $('rnote').hidden = true; }, 3000); }       // (a finger is told once how to bring it back)",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -331,7 +331,7 @@
   },
   {
    "id": "handle_shows_over_a_shown_bar",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "$('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() === 'hidden');",
    "new": "$('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() !== 'open');",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -339,7 +339,7 @@
   },
   {
    "id": "focus_is_lost_with_the_handle",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "if (m !== 'hidden' && fromHandle) $('b-tab').focus();",
    "new": "",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -347,15 +347,15 @@
   },
   {
    "id": "hidden_hint_names_the_edge",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "$('rnote').textContent = 'Tap the handle, or swipe it up, to bring the bar back';",
    "new": "",
-   "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs tests.scripts.test_web_replay",
+   "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "a finger that hid the bar would be told to swipe up from an edge strip that is not there while the bar is hidden"
   },
   {
    "id": "zone_rows_are_canvas_pixels",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "rows: (function () { try { var n = Module._ants_probe(41); return n > 0 ? n : c.height; } catch (e) { return c.height; } })() }",
    "new": "rows: c.height }",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
@@ -363,7 +363,7 @@
   },
   {
    "id": "zone_rows_ask_the_wrong_probe",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "Module._ants_probe(41)",
    "new": "Module._ants_probe(40)",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",

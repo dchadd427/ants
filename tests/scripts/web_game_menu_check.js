@@ -232,6 +232,10 @@ function makePage(opts) {
     win.screen = opts.screen || { width: 1440, height: 900 };
     win.innerWidth = 1440;
     win.innerHeight = 900;
+    win.AntsShapePicker = AntsShapePicker;
+    const webResState = { value: 'auto', picks: [] };
+    const getWebResolution = opts.noWebRes ? undefined : () => webResState.value;
+    const pickWebResolution = opts.noWebRes ? undefined : (v) => { webResState.value = v; webResState.picks.push(v); };
     const lockState = { on: true };                                                       // (the page's object `lock`: the pointer lock's setting, what the Fullscreen mouse row reads and writes)
     const lock = opts.noLock ? undefined : { available: () => true, get: () => lockState.on, set: (on) => { lockState.on = !!on; game.calls.push(['lock', on ? 'on' : 'off']); } };
     const touchState = { on: true, sets: [] };                                           // (the page's object `touchKeys`: the hotkey buttons' setting, what the Touch buttons row reads and writes)
@@ -243,7 +247,7 @@ function makePage(opts) {
     const watchers = [];
     const page = {
         onShape: (fn) => { watchers.push(fn); return () => { const at = watchers.indexOf(fn); if (at !== -1) watchers.splice(at, 1); }; },
-        doc, win, shapes: AntsShapes, picker: (o) => AntsShapePicker.create(AntsShapes, o), pickShape, isAutomatic: opts.auto ? () => auto.on : undefined, automatic: opts.auto ? () => auto.now : undefined, lock, touchKeys, stage, canvas, toast, module: () => (opts.noModule ? null : game.module), ready: () => state.ready, replay: !!opts.watch, live: !!opts.live, version: 'v0.12.111', query: '?v=7',
+        doc, win, shapes: AntsShapes, picker: (o) => AntsShapePicker.create(AntsShapes, o), pickShape, getWebResolution, pickWebResolution, isAutomatic: opts.auto ? () => auto.on : undefined, automatic: opts.auto ? () => auto.now : undefined, lock, touchKeys, stage, canvas, toast, module: () => (opts.noModule ? null : game.module), ready: () => state.ready, replay: !!opts.watch, live: !!opts.live, version: 'v0.12.111', query: '?v=7',
         isFullscreen: () => state.fullscreen, enter: () => { state.enters++; state.fullscreen = true; }, leave: () => { state.leaves++; state.fullscreen = false; },
         isLocked: () => state.locked, releaseLock: () => { state.locks.push('release'); state.locked = false; }, requestLock: () => { state.locks.push('request'); state.locked = true; },
         every: (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; },
@@ -263,6 +267,7 @@ function makePage(opts) {
 }
 
 const MATCH_ROWS = JSON.parse(MATCH).rows, WATCH_ROWS = JSON.parse(WATCH).rows;
+const HAS_WEB_RES_ROW = MATCH_ROWS.some((r) => r.key === 'web_resolution');
 const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.label);
 
 // ---- the buttons: when they show, where they stand, when they are off ---------------------------------------------------------------------------------------------------
@@ -412,7 +417,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     ok('a page without the pointer lock has no Fullscreen mouse row', p.rows().map((r) => r.name).indexOf('Fullscreen mouse') < 0);
 }
 {
-    const p = makePage({ noPick: true }).ready();
+    const p = makePage({ noPick: true, noWebRes: true }).ready();
     p.open();
     p.tab('video');
     ok('a page without its own pick of the shape (no dropdown to follow) has no Picture shape row', p.rows().map((r) => r.name).indexOf('Picture shape') < 0 && !p.q('.pick-select'));
@@ -421,26 +426,39 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     const p = makePage({ keepShape: true }).ready();                                     // (a page that did not take the pick: the game's picture stays as it was)
     p.open();
     p.tab('video');
-    const pick = p.q('.gm-pick .pick-select');
+    const pick = p.q('#gm-picture');
     pick.click();
     p.q('#gm-picture-o4').click();
-    expect('a pick that the page did not take: the dropdown shows what the game has, not what was asked', [p.shapes.clicked, pick.textContent], [['20:9'], '16:9 \u00b7 960 x 540']);
+    expect('a pick that the page did not take: the dropdown shows what the game has, not what was asked', [p.shapes.clicked, pick.textContent], [['20:9'], '16:9']);
 }
-{   // the Automatic entry of the Picture shape list: the first row, in use until a shape is picked, chosen again to go back
+{   // the Automatic entry of the Picture shape list: the first row, in use until a shape is picked, chosen again to go back (clean labels in 3D view; legacy 2D canvas labels in .view-2d)
     const p = makePage({ auto: true }).ready();
     p.open();
     p.tab('video');
-    const pick = p.q('.gm-pick .pick-select');
-    expect('the Picture shape list has Automatic first, and says what it gives now', [p.qa('.gm-pick [role=option]').length, (p.q('#gm-picture-oauto') || {}).textContent, p.q('#gm-picture-oauto') && p.q('#gm-picture-oauto').getAttribute('data-shape')], [8, 'Automatic (now 20:9)', AntsShapes.AUTO]);
-    expect('Automatic is in use at the start: the button says it', [pick.textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], ['Automatic (now 20:9)', 'true']);
+    const pick = p.q('#gm-picture');
+    expect('the Picture shape list has Automatic first, and says what it gives now', [p.qa('#gm-picture-list [role=option]').length, (p.q('#gm-picture-oauto') || {}).textContent, p.q('#gm-picture-oauto') && p.q('#gm-picture-oauto').getAttribute('data-shape')], [8, 'Automatic (Match Screen \u00b7 20:9)', AntsShapes.AUTO]);
+    expect('Automatic is in use at the start: the button says it', [pick.textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], ['Automatic (Match Screen \u00b7 20:9)', 'true']);
     pick.click();
     p.q('#gm-picture-o3').click();
-    expect('a shape chosen over Automatic is the page\'s pick and the button shows the shape', [p.shapes.clicked, pick.textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], [['16:9'], '16:9 \u00b7 960 x 540', 'false']);
+    expect('a shape chosen over Automatic is the page\'s pick and the button shows the shape', [p.shapes.clicked, pick.textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], [['16:9'], '16:9', 'false']);
     pick.click();
     p.q('#gm-picture-oauto').click();
-    expect('Automatic chosen again is handed to the page as its AUTO, and the button says Automatic', [p.shapes.clicked, pick.textContent], [['16:9', AntsShapes.AUTO], 'Automatic (now 20:9)']);
+    expect('Automatic chosen again is handed to the page as its AUTO, and the button says Automatic', [p.shapes.clicked, pick.textContent], [['16:9', AntsShapes.AUTO], 'Automatic (Match Screen \u00b7 20:9)']);
     p.auto.now = '16:9'; p.stage.setAttribute('data-aspect', '16:9'); p.shapeChanged();
-    expect('the panel open over a turn: the button and the row say what Automatic gives now, and Automatic stays the row in use', [pick.textContent, p.q('#gm-picture-oauto').textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], ['Automatic (now 16:9)', 'Automatic (now 16:9)', 'true']);
+    expect('the panel open over a turn: the button and the row say what Automatic gives now, and Automatic stays the row in use', [pick.textContent, p.q('#gm-picture-oauto').textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], ['Automatic (Match Screen \u00b7 16:9)', 'Automatic (Match Screen \u00b7 16:9)', 'true']);
+    p.menu.close();
+
+    // 2D view keeps legacy canvas pixel dimensions in Picture shape
+    const p2d = makePage({ auto: true }).ready();
+    p2d.doc.body.classList.add('view-2d');
+    p2d.open();
+    p2d.tab('video');
+    const pick2d = p2d.q('#gm-picture');
+    expect('2D view Picture shape shows legacy Automatic (now X) label', pick2d.textContent, 'Automatic (now 20:9)');
+    pick2d.click();
+    p2d.q('#gm-picture-o3').click();
+    expect('2D view Picture shape shows legacy canvas dimensions (16:9 \u00b7 960 x 540)', pick2d.textContent, '16:9 \u00b7 960 x 540');
+    p2d.menu.close();
 }
 {
     const p = makePage({ watch: true }).ready();
@@ -526,38 +544,40 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('video');
     const video = p.qa('[role=radiogroup]');
-    expect('the Video section: the mouse, Graphics quality and Shadows are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], ['Low', 'Medium', 'High'], ['Off', 'On']]);
+    const gqFixtureRow = MATCH_ROWS.filter((r) => r.key === 'graphics_quality')[0];
+    expect('the Video section: the mouse, Graphics quality and Shadows are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words, ['Off', 'On']]);
     const dropdown = p.qa('.pick-select');
-    expect('one dropdown in the panel: the picture\'s shape, the page\'s picker (a button), in the row of its own', [dropdown.length, dropdown[0].tagName, dropdown[0].parentNode.className + '/' + dropdown[0].parentNode.parentNode.className, dropdown[0].parentNode.parentNode.parentNode.querySelector('.gm-name').textContent], [1, 'button', 'pick/gm-ctl gm-pick', 'Picture shape']);
+    expect('dropdowns in the Video panel: Picture shape (plus Render resolution when in table), the page\'s picker', [dropdown.length, dropdown[0].tagName, dropdown[0].parentNode.className + '/' + dropdown[0].parentNode.parentNode.className, dropdown[0].parentNode.parentNode.parentNode.querySelector('.gm-name').textContent], [HAS_WEB_RES_ROW ? 2 : 1, 'button', 'pick/gm-ctl gm-pick', 'Picture shape']);
     ok('...no native select is in the panel', !p.q('select') && p.qa('option').length === 0);
-    const pick = dropdown[0];
+    const pick = p.q('#gm-picture');
     ok('...with the page\'s look and the menu\'s own size (the classes pick-select and gm-select)', pick.className === 'pick-select gm-select');
     ok('...named by its row', pick.getAttribute('aria-labelledby') === pick.parentNode.parentNode.parentNode.querySelector('.gm-name').id);
-    const rows = p.qa('.gm-pick [role=option]');
-    expect('...with one entry for each row of the page\'s table (web/shapes.js), in its order: the shape and its canvas', rows.map((o) => o.textContent), AntsShapes.rows.map((r) => r.label + ' \u00b7 ' + r.width + ' x ' + r.height));
+    const rows = p.qa('#gm-picture-list [role=option]');
+    expect('...with one entry for each row of the page\'s table (web/shapes.js), in its order: clean labels in 3D view', rows.map((o) => o.textContent), AntsShapes.rows.map((r) => r.label));
     expect('...and as many as the game\'s own row has words (the table of the game is the one that counts)', rows.length, JSON.parse(MATCH).rows.filter((r) => r.key === 'picture')[0].words.length);
-    expect('...the shape that the page has is the shown one', [pick.textContent, rows.map((o) => o.getAttribute('aria-selected')).indexOf('true')], ['16:9 \u00b7 960 x 540', 3]);
+    expect('...the shape that the page has is the shown one', [pick.textContent, rows.map((o) => o.getAttribute('aria-selected')).indexOf('true')], ['16:9', 3]);
     expect('...and a quiet line under it names the shape that fills the screen (a 1440 x 900 laptop)', p.qa('.gm-fits').map((n) => n.textContent), ['16:10 fills your screen']);
     ok('...which the dropdown is described by (aria-describedby names the line)', !!p.q('.gm-fits').id && pick.getAttribute('aria-describedby') === p.q('.gm-fits').id);
-    ok('...the list is shut, in the panel (the stage goes fullscreen with it), and a press on the button opens it', p.q('.gm-pick [role=listbox]').hidden === true && p.q('.gm-scrim').contains(p.q('.gm-pick [role=listbox]')) && (pick.click(), p.q('.gm-pick [role=listbox]').hidden === false));
+    ok('...the list is shut, in the panel (the stage goes fullscreen with it), and a press on the button opens it', p.q('#gm-picture-list').hidden === true && p.q('.gm-scrim').contains(p.q('#gm-picture-list')) && (pick.click(), p.q('#gm-picture-list').hidden === false));
     p.q('#gm-picture-o5').click();
-    expect('a choice is the page\'s own function, called (the selector, the address and the stored choice stay one function)', [p.shapes.clicked, p.stage.getAttribute('data-aspect'), p.game.calls.length, p.q('.gm-pick [role=listbox]').hidden], [['21:9'], '21:9', 0, true]);
-    expect('...and the dropdown follows the page (what the page has now)', pick.textContent, '21:9 \u00b7 1260 x 540');
+    expect('a choice is the page\'s own function, called (the selector, the address and the stored choice stay one function)', [p.shapes.clicked, p.stage.getAttribute('data-aspect'), p.game.calls.length, p.q('#gm-picture-list').hidden], [['21:9'], '21:9', 0, true]);
+    expect('...and the dropdown follows the page (what the page has now)', pick.textContent, '21:9');
     pick.click();
     p.q('#gm-picture-o6').click();
-    expect('...every shape of the table can be chosen (32:9 is the last)', [p.shapes.clicked, p.stage.getAttribute('data-aspect'), pick.textContent], [['21:9', '32:9'], '32:9', '32:9 \u00b7 1920 x 540']);
+    expect('...every shape of the table can be chosen (32:9 is the last)', [p.shapes.clicked, p.stage.getAttribute('data-aspect'), pick.textContent], [['21:9', '32:9'], '32:9', '32:9']);
     pick.click();
     p.q('#gm-picture-o6').click();
     expect('the shape that is shown, chosen again, is no choice: the page is not called', p.shapes.clicked, ['21:9', '32:9']);
-    ok('the dropdown is in the panel\'s own focus order and no button of a shape is there', !p.qa('.gm-panel button').some((b) => /^\d+:\d+$/.test(b.textContent)) && pick.getAttribute('disabled') === null);
+    ok('the dropdown is in the panel\'s own focus order and no radio button of a shape is there', !p.qa('.gm-panel .gm-opt').some((b) => /^\d+:\d+$/.test(b.textContent)) && pick.getAttribute('disabled') === null);
     expect('the mouse starts Locked', video[0].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false']);
     video[0].children[1].click();
     expect('Free is the page\'s setting (the page\'s lock object is told, the row shows it)', [p.game.calls, p.lockState.on, video[0].children.map((b) => b.getAttribute('aria-checked'))], [[['lock', 'off']], false, ['false', 'true']]);
-    expect('Graphics quality starts on Medium (value 1 on web) and Shadows starts On (value 1)', [video[1].children.map((b) => b.getAttribute('aria-checked')), video[2].children.map((b) => b.getAttribute('aria-checked'))], [['false', 'true', 'false'], ['false', 'true']]);
+    const gqChecked = (activeIdx) => gqFixtureRow.words.map((_, i) => (i === activeIdx ? 'true' : 'false'));
+    expect('Graphics quality starts on Medium (value 1 on web) and Shadows starts On (value 1)', [video[1].children.map((b) => b.getAttribute('aria-checked')), video[2].children.map((b) => b.getAttribute('aria-checked'))], [gqChecked(1), ['false', 'true']]);
     video[1].children[0].click();
-    expect('Low is row 26, value 0, shown pressed in, and kept at once', [p.game.calls[1], video[1].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 26, 0], ['true', 'false', 'false'], [26, 0, 1]]);
+    expect('Low is row 26, value 0, shown pressed in, and kept at once', [p.game.calls[1], video[1].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 26, 0], gqChecked(0), [26, 0, 1]]);
     video[1].children[2].click();
-    expect('High is row 26, value 2', [p.game.calls[2], video[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 26, 2], ['false', 'false', 'true']]);
+    expect('High is row 26, value 2', [p.game.calls[2], video[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 26, 2], gqChecked(2)]);
     video[2].children[0].click();
     expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[3], video[2].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['true', 'false'], [27, 0, 1]]);
     video[2].children[1].click();
@@ -680,7 +700,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     ok('Enter and Space are the panel\'s own', !e.reachedPage && !p.doc.key(' ').reachedPage);
     // the Picture shape's dropdown (the page's picker): its keys are its own (taken in the window's capture phase, ahead of the panel's), the game is not told
     p.tab('video');
-    const pick = p.q('.gm-pick .pick-select'), list = p.q('.gm-pick [role=listbox]');
+    const pick = p.q('#gm-picture'), list = p.q('#gm-picture-list');
     pick.focus();
     e = p.doc.key('ArrowDown');
     ok('ArrowDown on the closed dropdown opens the list: taken (not the panel\'s section keys, and the page behind does not get it: the game would scroll the map), the picture is not changed', e.prevented && !e.reachedPage && p.doc.activeElement === pick && !list.hidden && !p.shapes.clicked);
@@ -695,23 +715,23 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('...and the next Esc, with the list shut, is the panel\'s: it closes', [p.menu.isOpen(), e.prevented], [false, true]);
     p.open();
     p.tab('video');
-    const again = p.q('.gm-pick .pick-select');
+    const again = p.q('#gm-picture');
     again.focus();
     p.doc.key('Enter');
     e = p.doc.key('Tab');
     ok('Tab on the open list closes it and goes on inside (the browser moves it): not prevented, not for the page', !e.prevented && !e.reachedPage);
-    ok('...and the list is shut', p.q('.gm-pick [role=listbox]').hidden);
+    ok('...and the list is shut', p.q('#gm-picture-list').hidden);
     ok('the window has no listener of the picker once the panel is closed (it goes with the panel)', (p.menu.close(), p.win.count('keydown') === 0 && p.win.count('keyup') === 0));
     scrim = p.open();                                                                    // (the panel again: a new one)
     p.tab('video');
     const held = p.win.count('keydown');
     p.tab('sound');
-    ok('a section that leaves the Video one takes the dropdown\'s window listeners with it (and its list, if it was open)', held === 1 && p.win.count('keydown') === 0 && p.win.count('keyup') === 0);
+    ok('a section that leaves the Video one takes the dropdown\'s window listeners with it (and its list, if it was open)', held === (HAS_WEB_RES_ROW ? 2 : 1) && p.win.count('keydown') === 0 && p.win.count('keyup') === 0);
     p.tab('video');
     // the dropdown is in the panel's own focus list (the wrap at the ends uses it): with every button and input turned off it is the only control, and Tab / Shift+Tab hold the focus on it
-    const others = p.qa('.gm-scrim button').concat(p.qa('.gm-scrim input')).filter((n) => !n.disabled && n.className.indexOf('pick-select') < 0);
+    const others = p.qa('.gm-scrim button').concat(p.qa('.gm-scrim input')).filter((n) => !n.disabled && n.id !== 'gm-picture');
     others.forEach((n) => { n.disabled = true; });
-    const alone = p.q('.gm-pick .pick-select');
+    const alone = p.q('#gm-picture');
     alone.focus();
     e = p.doc.key('Tab');
     const eBack = p.doc.key('Tab', { shiftKey: true });
@@ -833,8 +853,8 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     p.q('#settings-btn').click();
     ok('...and a press opens a panel', p.menu.isOpen());
     expect('...the small form: no tabs, no tab list, and one pane', [p.qa('[role=tab]').length, p.qa('[role=tablist]').length, p.qa('.gm-pane').length], [0, 0, 1]);
-    expect('...its rows are exactly the table\'s rows of the page, in the table\'s order (the three are the table\'s `page: 1`)', p.rows().map((r) => r.name), PAGE_ROW_LABELS);
-    expect('...three of them', PAGE_ROW_LABELS, ['Fullscreen', 'Picture shape', 'Fullscreen mouse']);
+    expect('...its rows are exactly the table\'s rows of the page, in the table\'s order (the table\'s `page: 1` rows)', p.rows().map((r) => r.name), PAGE_ROW_LABELS);
+    expect('...page rows match the table', PAGE_ROW_LABELS, HAS_WEB_RES_ROW ? ['Fullscreen', 'Picture shape', 'Render resolution', 'Fullscreen mouse'] : ['Fullscreen', 'Picture shape', 'Fullscreen mouse']);
     expect('...under the heading of their section', p.qa('.gm-gh').map((h) => h.textContent), ['Video']);
     expect('...no row of the game (no slider, no switch of the game), no Controls list, no version', [p.qa('.gm-panel input').length, p.qa('.gm-info').length, p.qa('.gm-krow').length, p.qa('.gm-btnrow').length], [0, 0, 0, 0]);
     expect('the title, the Esc hint and the cross are the full menu\'s', [p.q('#gm-title').textContent, p.q('.gm-esc').textContent.indexOf('closes') > 0, p.q('.gm-x').getAttribute('aria-label')], ['Settings', true, 'Close the settings']);
@@ -890,20 +910,20 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     p.game.needsAnswer = 1;
     p.poll();
     p.q('#settings-btn').click();
-    ok('a match under a dialog (the countdown, a vote, a lost link) opens the small form too', p.menu.isOpen() && p.qa('[role=tab]').length === 0 && p.rows().length === 3);
+    ok('a match under a dialog (the countdown, a vote, a lost link) opens the small form too', p.menu.isOpen() && p.qa('[role=tab]').length === 0 && p.rows().length === PAGE_ROW_LABELS.length);
     expect('the game is told, as for the full menu', p.game.calls, [['open', 1]]);
     p.menu.close();
 }
 {
     // which rows the page can serve
     const t = outside({ touch: true }); t.q('#settings-btn').click();
-    expect('a touch screen has no Fullscreen mouse row (a finger never locks), the others are there', t.rows().map((r) => r.name), ['Fullscreen', 'Picture shape']);
+    expect('a touch screen has no Fullscreen mouse row (a finger never locks), the others are there', t.rows().map((r) => r.name), PAGE_ROW_LABELS.filter((n) => n !== 'Fullscreen mouse'));
     const l = outside({ noLock: true }); l.q('#settings-btn').click();
-    expect('a page without the pointer lock: no Fullscreen mouse row', l.rows().map((r) => r.name), ['Fullscreen', 'Picture shape']);
+    expect('a page without the pointer lock: no Fullscreen mouse row', l.rows().map((r) => r.name), PAGE_ROW_LABELS.filter((n) => n !== 'Fullscreen mouse'));
     const k = outside({ noPick: true }); k.q('#settings-btn').click();
-    expect('a page without its own pick of the shape: no Picture shape row', k.rows().map((r) => r.name), ['Fullscreen', 'Fullscreen mouse']);
-    const none = outside({ noPick: true, noLock: true });
-    ok('a page with neither is not the game page: the buttons are off and say so, nothing opens', none.qa('.gm-btn').every((b) => b.disabled && b.title === 'Not now') && (none.q('#settings-btn').click(), !none.menu.isOpen()));
+    expect('a page without its own pick of the shape: no Picture shape row', k.rows().map((r) => r.name), PAGE_ROW_LABELS.filter((n) => n !== 'Picture shape'));
+    const none = outside({ noPick: true, noLock: true, noWebRes: true });
+    ok('a page with none of the page rows is not the game page: the buttons are off and say so, nothing opens', none.qa('.gm-btn').every((b) => b.disabled && b.title === 'Not now') && (none.q('#settings-btn').click(), !none.menu.isOpen()));
     const gone = outside({ noModule: true });
     ok('with no game to ask there is no table to draw: off', gone.qa('.gm-btn').every((b) => b.disabled) && (gone.q('#settings-btn').click(), !gone.menu.isOpen()));
     const early = makePage({ noCancel: true });
@@ -914,7 +934,7 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     const w = outside({ watch: true });
     w.game.where = 1; w.game.needsAnswer = 1; w.poll();
     w.q('#settings-btn-bar').click();
-    ok('a watched match under a dialog: the recording\'s bar has the small form, with no tag of "watching"', w.menu.isOpen() && w.rows().length === 3 && w.qa('.gm-tag').length === 0);
+    ok('a watched match under a dialog: the recording\'s bar has the small form, with no tag of "watching"', w.menu.isOpen() && w.rows().length === PAGE_ROW_LABELS.length && w.qa('.gm-tag').length === 0);
 }
 {
     // the controls do the page's things and nothing of the game's rows
@@ -927,7 +947,7 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     expect('...the word follows the page\'s state', p.qa('.gm-act')[0].textContent, 'Leave fullscreen');
     p.qa('.gm-act')[0].click();
     expect('...and a second press leaves', [p.state.leaves, p.state.fullscreen], [1, false]);
-    const pick = p.q('.gm-pick .pick-select');
+    const pick = p.q('#gm-picture');
     pick.click();
     p.q('#gm-picture-o5').click();
     expect('a shape pick calls the page\'s function with the name', [p.shapes.clicked, p.stage.getAttribute('data-aspect')], [['21:9'], '21:9']);
@@ -1008,12 +1028,12 @@ const outside = (opts) => { const p = makePage(opts).ready(); p.game.where = -1;
     p.qa('.gm-x')[0].click();
     ok('the cross closes it, and a click opened it: the canvas has the focus', !p.menu.isOpen() && p.doc.activeElement === p.canvas);
     p.q('#settings-btn').click();
-    p.q('.gm-pick .pick-select').focus();
+    p.q('#gm-picture').focus();
     p.doc.key('Enter');
     e = p.doc.key('ArrowDown');
-    ok('the picture\'s list works by keys (the picker takes them first), and the panel stays', p.menu.isOpen() && e.prevented && !e.reachedPage && !p.q('.gm-pick [role=listbox]').hidden);
+    ok('the picture\'s list works by keys (the picker takes them first), and the panel stays', p.menu.isOpen() && e.prevented && !e.reachedPage && !p.q('#gm-picture-list').hidden);
     e = p.doc.key('Escape');
-    ok('Esc with the list open closes the list alone', p.menu.isOpen() && p.q('.gm-pick [role=listbox]').hidden);
+    ok('Esc with the list open closes the list alone', p.menu.isOpen() && p.q('#gm-picture-list').hidden);
     p.menu.close();
 }
 {
@@ -1382,6 +1402,116 @@ function sdlModel(p) {
         press(scrim, scrim, scrim);
         ok('with the Leave game question up, a press on the dimmed area is Esc: the question is Stay, the panel stays, nobody leaves', q.q('.gm-ask') === null && q.menu.isOpen() && !q.game.calls.some((c) => c[0] === 'do'));
     }
+}
+
+// ---- #btnOpenSettings topbar trigger, web_resolution (id 38) dropdown, Ultra quality (3), and fullscreen top-layer mount ----
+{
+    const doc = makeDocument();
+    const win = { matchMedia: () => ({ matches: false }), listeners: {}, screen: { width: 1920, height: 1080 }, devicePixelRatio: 2, innerWidth: 1920, innerHeight: 1080 };
+    win.addEventListener = (type, fn, capture) => { (win.listeners[type] = win.listeners[type] || []).push({ fn, capture: !!capture }); };
+    win.removeEventListener = (type, fn, capture) => { win.listeners[type] = (win.listeners[type] || []).filter((l) => !(l.fn === fn && l.capture === !!capture)); };
+    win.count = (type) => (win.listeners[type] || []).length;
+    win.AntsShapePicker = AntsShapePicker;
+    doc.win = win;
+
+    const header = doc.createElement('header');
+    const topGear = doc.createElement('button');
+    topGear.setAttribute('id', 'btnOpenSettings');
+    topGear.type = 'button';
+    header.appendChild(topGear);
+    doc.body.appendChild(header);
+
+    const stage = doc.createElement('div');
+    stage.setAttribute('id', 'game-stage');
+    stage.setAttribute('data-aspect', '16:9');
+    const canvas = doc.createElement('canvas');
+    canvas.setAttribute('id', 'canvas');
+    stage.appendChild(canvas);
+    doc.body.appendChild(stage);
+
+    const fsHost = doc.createElement('div');
+    fsHost.setAttribute('id', 'fs-host');
+    doc.body.appendChild(fsHost);
+
+    // Build descriptor with web_resolution (id 38) and 4-tier Low|Medium|High|Ultra graphics_quality
+    const rich = JSON.parse(MATCH);
+    const picIdx = rich.rows.findIndex((r) => r.key === 'picture');
+    if (!rich.rows.some((r) => r.key === 'web_resolution')) {
+        rich.rows.splice(picIdx + 1, 0, { id: 38, key: 'web_resolution', sec: 'video', kind: 'choice', label: 'Render resolution', hint: 'Internal rendering resolution', words: ['Auto'], page: 1 });
+    }
+    rich.rows.forEach((r) => {
+        if (r.key === 'graphics_quality') { r.max = 3; r.words = ['Low', 'Medium', 'High', 'Ultra']; }
+    });
+    const game = makeGame(JSON.stringify(rich));
+    game.values[26] = 3; // Ultra
+
+    let currentWebRes = 'auto';
+    const pickedWebRes = [];
+    win.antsGetWebResolution = () => currentWebRes;
+    win.antsPickWebResolution = (v) => { currentWebRes = v; pickedWebRes.push(v); };
+    win.antsDescribeWebResolution = (v) => (v === 'auto' ? 'Auto (Native \u2014 3840 \u00d7 2160)' : v);
+
+    const intervals = [];
+    const menu = Menu.forPage({
+        doc, win, shapes: AntsShapes,
+        picker: (o) => AntsShapePicker.create(AntsShapes, o),
+        pickShape: (s) => { stage.setAttribute('data-aspect', s); },
+        lock: { available: () => true, get: () => true, set: () => {} },
+        stage, canvas, toast: doc.createElement('div'),
+        module: () => game.module, ready: () => true,
+        isFullscreen: () => false, enter: () => {}, leave: () => {},
+        isLocked: () => false, releaseLock: () => {}, requestLock: () => {},
+        every: (fn, ms) => { intervals.push({ fn, ms }); },
+    });
+
+    // External #btnOpenSettings is reused directly without creating #settings-btn and stays visible before style loads
+    expect('#btnOpenSettings is reused directly with no duplicate #settings-btn', [menu.buttons.length, menu.buttons[0] === topGear, doc.getElementById('settings-btn'), topGear.hidden], [1, true, null, false]);
+    doc.links.forEach((l) => { if (l.onload) l.onload(); });
+    intervals.forEach((i) => i.fn());
+    expect('#btnOpenSettings becomes enabled once style + game are ready', topGear.disabled, false);
+
+    // Mount inside non-canvas fullscreenElement when active
+    doc.fullscreenElement = fsHost;
+    topGear.click();
+    ok('#btnOpenSettings opens the settings menu into non-canvas fullscreenElement', menu.isOpen() && doc.getElementById('game-menu').parentNode === fsHost);
+    doc.getElementById('gm-tab-video').click();
+
+    const pickers = doc.querySelectorAll('.pick-select');
+    expect('Video tab renders both Picture shape and Render resolution dropdowns', pickers.map((b) => b.id), ['gm-picture', 'gm-web-resolution']);
+    const resBtn = doc.getElementById('gm-web-resolution');
+    const resOpts = doc.querySelectorAll('#gm-web-resolution-list [role=option]');
+    expect('Render resolution starts on Auto (Native — 3840 × 2160) with 19 options', [resBtn.textContent, resOpts.length], ['Auto (Native \u2014 3840 \u00d7 2160)', 19]);
+    resBtn.click();
+    const qhdOpt = resOpts.find((o) => o.getAttribute('data-shape') === '2560x1440');
+    ok('Render resolution list includes 2560x1440 (QHD)', !!qhdOpt);
+    qhdOpt.click();
+    expect('Choosing 2560x1440 calls antsPickWebResolution and updates button text', [pickedWebRes, resBtn.textContent], [['2560x1440'], '2560 \u00d7 1440 (QHD)']);
+
+    // Graphics quality renders all 4 options including Ultra (3)
+    const gqBtns = doc.querySelectorAll('.gm-k-graphics_quality .gm-opt');
+    expect('Graphics quality renders Low|Medium|High|Ultra with Ultra checked', [gqBtns.map((b) => b.textContent), gqBtns[3].getAttribute('aria-checked')], [['Low', 'Medium', 'High', 'Ultra'], 'true']);
+    gqBtns[2].click();
+    gqBtns[3].click();
+    expect('Clicking Ultra sets row 26 to value 3', game.calls.slice(-1), [['set', 26, 3]]);
+
+    // Leaving Video tab destroys BOTH pickers cleanly (0 leaked keydown/keyup listeners)
+    expect('Video tab registers keydown listeners for both dropdowns', win.count('keydown'), 2);
+    doc.getElementById('gm-tab-sound').click();
+    expect('Leaving Video tab destroys both pickers (0 leaked listeners)', [win.count('keydown'), win.count('keyup')], [0, 0]);
+    menu.close();
+
+    // Small form (outside match) includes Render resolution in 3D view, and hides it in 2D view
+    doc.fullscreenElement = canvas; // canvas fullscreen falls back to stage
+    game.where = -1;
+    intervals.forEach((i) => i.fn());
+    topGear.click();
+    ok('Canvas fullscreenElement falls back to mounting #game-menu inside stage', doc.getElementById('game-menu').parentNode === stage);
+    ok('Small form includes Render resolution in 3D view', !!doc.getElementById('gm-web-resolution'));
+    menu.close();
+    doc.body.classList.add('view-2d');
+    topGear.click();
+    ok('Small form omits Render resolution in 2D view', !doc.getElementById('gm-web-resolution'));
+    menu.close();
 }
 
 console.log(checks + ' checks, ' + failed + ' failures');

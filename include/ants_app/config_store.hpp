@@ -43,6 +43,13 @@ public:
     /// Removes a key from the store (returns true if the key existed). Saves immediately when `save_now` is true.
     bool erase(const std::string& key, bool save_now = true);
 
+    /// Web render resolution stored under `web_resolution` ("auto" by default).
+    std::string web_resolution() const;
+    void set_web_resolution(const std::string& value, bool save_now = true);
+    /// True when `graphics_quality=` was explicitly present in loaded config or written by the user.
+    bool graphics_quality_explicit() const noexcept { return graphics_quality_explicit_; }
+    void set_graphics_quality_explicit(bool explicit_set) noexcept { graphics_quality_explicit_ = explicit_set; }
+
     bool has(const std::string& key) const { return values_.find(key) != values_.end(); }
     const std::map<std::string, std::string>& values() const noexcept { return values_; }
 
@@ -53,6 +60,10 @@ public:
 private:
     std::string location_;
     std::map<std::string, std::string> values_;
+    bool graphics_quality_explicit_{false};
+#if defined(__EMSCRIPTEN__)
+    bool web_resolution_dirty_{false};
+#endif
 };
 
 }  // namespace ants::app

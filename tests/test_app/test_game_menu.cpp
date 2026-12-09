@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 28, "twenty-eight rows");
+    check(count == 29, "twenty-nine rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -149,8 +149,20 @@ void test_table() {
         check(picture != nullptr && std::string(picture->words) == words && picture->min == 0 && picture->max == static_cast<int>(kAspectTable.size()) - 1 && picture->def == aspect_place(kWebDefaultAspect),
               "the picture row has one word for each row of the shape table, in its order, and the web's default shape as its default");
         check(picture != nullptr && std::string(picture->hint) == "The shape of the picture; the match goes on", "the picture row's hint says what the dropdown does (the page lists the shapes, from its own copy of the table)");
+        const gm::Row* wres = gm::find_row(gm::kWebResolution);
+        check(wres != nullptr && std::string(wres->key) == "web_resolution" && wres->section == gm::Section::Video && wres->kind == gm::Kind::Choice &&
+                  std::string(wres->label) == "Render resolution" &&
+                  std::string(wres->hint) == "Internal rendering resolution (Auto uses native display resolution)" &&
+                  (wres->show & gm::kShowWeb) && !(wres->show & gm::kShowDesktop) && (wres->show & gm::kShowWatch) && (wres->show & gm::kShowPage) && !(wres->show & gm::kShowNew),
+              "Render resolution row: web-only page-owned choice in Video");
+        size_t pic_at = count, wres_at = count;
+        for (size_t i = 0; i < count; ++i) {
+            if (rows[i].id == gm::kPicture) pic_at = i;
+            if (rows[i].id == gm::kWebResolution) wres_at = i;
+        }
+        check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(38) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(39) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kDesktopAspect)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
@@ -275,9 +287,9 @@ void test_table() {
     {   // Graphics quality & Shadows stay in Video; Map zoom & Map scroll speed & Cursor size move to Interface
         const gm::Row* gq = gm::find_row(gm::kGraphicsQuality);
         check(gq != nullptr && std::string(gq->key) == "graphics_quality" && std::string(gq->label) == "Graphics quality" && gq->section == gm::Section::Video && gq->kind == gm::Kind::Choice &&
-                  gq->min == 0 && gq->max == 2 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High" &&
+                  gq->min == 0 && gq->max == 3 && gq->def == gm::kDefaultGraphicsQuality && std::string(gq->words) == "Low|Medium|High|Ultra" &&
                   (gq->show & gm::kShowWatch) && (gq->show & gm::kShowWeb) && (gq->show & gm::kShowDesktop) && (gq->show & gm::kShowNew),
-              "the Graphics quality row: a Low/Medium/High choice in Video, in both skins and in a recording");
+              "the Graphics quality row: a Low/Medium/High/Ultra choice in Video, in both skins and in a recording");
         const gm::Row* sh = gm::find_row(gm::kShadows);
         check(sh != nullptr && std::string(sh->key) == "shadows" && std::string(sh->label) == "Shadows" && sh->section == gm::Section::Video && sh->kind == gm::Kind::Switch &&
                   sh->min == 0 && sh->max == 1 && sh->def == 1 && std::string(sh->words) == "Off|On" &&
@@ -305,9 +317,9 @@ void test_table() {
             Json reader(json);
             check(reader.valid(), std::string("the JSON is valid (watching ") + (watching ? "yes" : "no") + ", " + (web ? "web" : "desktop") + ")");
             check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"weather_volume\"") && has(json, "\"key\":\"cant_go_volume\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && !has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound, video and interface rows are there");
-            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":1"
-                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":2,\"def\":2"),
-                  "Graphics quality JSON default is Medium (1) on web and High (2) on desktop");
+            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":3,\"def\":1"
+                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":3,\"def\":2"),
+                  "Graphics quality JSON default is Medium (1) on web and High (2) on desktop, with max 3 (Ultra)");
             check(has(json, "\"key\":\"show_ping\"") == !watching, "Show ping is in a match of a seat and not in a recording, in both skins");
             check(has(json, "\"key\":\"chat_filter\"") == !watching, "Match chat filter is in a match and not in a recording, in both skins");
             check(has(json, "\"key\":\"show_fps\""), "Show FPS is in a match and in a recording, in both skins");
@@ -315,7 +327,7 @@ void test_table() {
             check(has(json, "\"controls\":{\"mouse\":[[\"Left click\",\"Select, order\",0]") && !has(json, "F9|~to|F12") && !has(json, "Quick help") && has(json, "\"note\":\"On a Mac, Cmd works as Ctrl.\""), "the Controls list is in the JSON without Quick help or Quick chat");
             check(has(json, "\"id\":\"controls\"") && has(json, "\"id\":\"sound\"") && has(json, "\"id\":\"video\"") && has(json, "\"id\":\"interface\""), "the Sound, Video, Interface and Controls sections are there");
             check(has(json, "\"key\":\"chat\"") == !watching && has(json, "\"id\":\"game\"") == !watching && has(json, "\"key\":\"version\"") == !watching, "the Game section is in a match and not in a recording");
-            check(has(json, "\"key\":\"picture\"") == web && has(json, "\"key\":\"lockmouse\"") == web && has(json, "\"key\":\"fullscreen\"") == web, "Fullscreen, picture shape and fullscreen mouse are browser-only rows");
+            check(has(json, "\"key\":\"picture\"") == web && has(json, "\"key\":\"web_resolution\"") == web && has(json, "\"key\":\"lockmouse\"") == web && has(json, "\"key\":\"fullscreen\"") == web, "Fullscreen, picture shape, render resolution and fullscreen mouse are browser-only rows");
             check(has(json, "\"key\":\"display_mode\"") == !web && has(json, "\"key\":\"monitor\"") == !web && has(json, "\"key\":\"resolution\"") == !web, "Display mode, Monitor and Resolution are desktop-only rows");
             check(has(json, "Forfeit and leave?") && has(json, "You will drop out.") && has(json, "This match ends. Your game is not saved.") && has(json, "Back to the matches") && has(json, "Watching a replay"), "the words of Leave game are in it");
         }
@@ -466,20 +478,25 @@ void test_settings() {
         m.load(folder);
         check(m.master == 100 && m.health_changes, "...and defaults are loaded");
     }
-    {   // Graphics quality & Shadows: defaults, round trips, numeric/case-insensitive parsing, and invalid fallbacks
-        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && defaults.shadows, "graphics_quality defaults to platform preset and shadows default on");
-        check(std::string(gm::MenuSettings::key(gm::kGraphicsQuality)) == "graphics_quality" && std::string(gm::MenuSettings::key(gm::kShadows)) == "shadows", "keys for graphics_quality and shadows");
-        const std::pair<int32_t, const char*> qualities[] = {{0, "low"}, {1, "medium"}, {2, "high"}};
+    {   // Graphics quality, web_resolution & Shadows: defaults, explicit tracking, round trips, numeric/case-insensitive parsing, and invalid fallbacks
+        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && !defaults.graphics_quality_explicit && defaults.web_resolution == "auto" && defaults.shadows,
+              "graphics_quality defaults to platform preset (not explicit), web_resolution defaults to auto, and shadows default on");
+        check(std::string(gm::MenuSettings::key(gm::kGraphicsQuality)) == "graphics_quality" &&
+                  std::string(gm::MenuSettings::key(gm::kWebResolution)) == "web_resolution" &&
+                  std::string(gm::MenuSettings::key(gm::kShadows)) == "shadows",
+              "keys for graphics_quality, web_resolution and shadows");
+        const std::pair<int32_t, const char*> qualities[] = {{0, "low"}, {1, "medium"}, {2, "high"}, {3, "ultra"}};
         for (const auto& q : qualities) {
             ConfigStore each;
+            check(!each.graphics_quality_explicit() && each.web_resolution() == "auto", "fresh ConfigStore has graphics_quality_explicit=false and web_resolution=auto");
             gm::MenuSettings out;
             out.graphics_quality = q.first;
             out.write(each, gm::kGraphicsQuality);
-            check(each.get_string("graphics_quality", "", 16) == q.second, std::string("writes graphics_quality=") + q.second);
+            check(each.get_string("graphics_quality", "", 16) == q.second && each.graphics_quality_explicit(), std::string("writes graphics_quality=") + q.second);
             gm::MenuSettings in;
-            in.graphics_quality = (q.first + 1) % 3;
+            in.graphics_quality = (q.first + 1) % 4;
             in.load(each);
-            check(in.graphics_quality == q.first, std::string("round trip of graphics_quality=") + q.second);
+            check(in.graphics_quality == q.first && in.graphics_quality_explicit, std::string("round trip of graphics_quality=") + q.second);
         }
         {
             ConfigStore numeric;
@@ -487,19 +504,39 @@ void test_settings() {
             numeric.set_string("shadows", "off");
             gm::MenuSettings in;
             in.load(numeric);
-            check(in.graphics_quality == 0 && !in.shadows, "numeric graphics_quality=0 and shadows=off load cleanly");
+            check(in.graphics_quality == 0 && in.graphics_quality_explicit && !in.shadows, "numeric graphics_quality=0 and shadows=off load cleanly");
             numeric.set_string("graphics_quality", "1");
             numeric.set_string("shadows", "0");
             in.load(numeric);
-            check(in.graphics_quality == 1 && !in.shadows, "numeric graphics_quality=1 and shadows=0 load cleanly");
+            check(in.graphics_quality == 1 && in.graphics_quality_explicit && !in.shadows, "numeric graphics_quality=1 and shadows=0 load cleanly");
             numeric.set_string("graphics_quality", "HIGH");
             numeric.set_string("shadows", "on");
             in.load(numeric);
-            check(in.graphics_quality == 2 && in.shadows, "case-insensitive graphics_quality=HIGH and shadows=on load cleanly");
-            numeric.set_string("graphics_quality", "ultra");
+            check(in.graphics_quality == 2 && in.graphics_quality_explicit && in.shadows, "case-insensitive graphics_quality=HIGH and shadows=on load cleanly");
+            numeric.set_string("graphics_quality", "ULTRA");
+            in.load(numeric);
+            check(in.graphics_quality == 3 && in.graphics_quality_explicit, "case-insensitive graphics_quality=ULTRA loads as 3");
+            numeric.set_string("graphics_quality", "3");
+            in.load(numeric);
+            check(in.graphics_quality == 3 && in.graphics_quality_explicit, "numeric graphics_quality=3 loads as Ultra");
+            numeric.set_string("graphics_quality", "extreme");
             numeric.set_string("shadows", "maybe");
             in.load(numeric);
-            check(in.graphics_quality == gm::kDefaultGraphicsQuality && in.shadows, "invalid graphics_quality and shadows fall back to defaults");
+            check(in.graphics_quality == gm::kDefaultGraphicsQuality && !in.graphics_quality_explicit && in.shadows, "invalid graphics_quality and shadows fall back to defaults without explicit flag");
+            numeric.parse("web_resolution=2560x1440\n");
+            check(!numeric.graphics_quality_explicit() && numeric.web_resolution() == "2560x1440", "ConfigStore::parse tracks absent graphics_quality and preserves web_resolution");
+            in.load(numeric);
+            check(in.web_resolution == "2560x1440" && !in.graphics_quality_explicit, "MenuSettings loads explicit web_resolution");
+            numeric.set_web_resolution("3840x2160", false);
+            in.load(numeric);
+            check(in.web_resolution == "3840x2160", "ConfigStore::set_web_resolution updates stored web_resolution");
+            numeric.set_string("web_resolution", "bogus", false);
+            in.load(numeric);
+            check(in.web_resolution == "auto", "invalid web_resolution falls back to auto");
+            numeric.set_string("graphics_quality", "ultra", false);
+            check(numeric.graphics_quality_explicit(), "set_string graphics_quality marks explicit");
+            numeric.erase("graphics_quality", false);
+            check(!numeric.graphics_quality_explicit(), "erase graphics_quality clears explicit");
         }
         for (const bool on : {true, false}) {
             ConfigStore each;
@@ -796,7 +833,7 @@ void test_values() {
         Application& app = rig.app;
         check(app.game_menu_get(gm::kMaster) == 100 && app.game_menu_get(gm::kCantGoVolume) == 50 && app.game_menu_get(gm::kMute) == 0 && app.game_menu_get(gm::kAntHealth) == 0 && app.game_menu_get(gm::kHealthStyle) == 0, "the new settings start as they should: Master 100, Can't-Go 50, no mute, a bar on hurt ants");
         check(app.game_menu_get(gm::kMusic) == 65 && app.game_menu_get(gm::kEffects) == 100 && app.game_menu_get(gm::kScroll) == 50 && app.game_menu_get(gm::kChat) == 1, "the original's start as the original's");
-        check(app.game_menu_get(gm::kFullscreen) == -1 && app.game_menu_get(gm::kPicture) == -1 && app.game_menu_get(gm::kLockMouse) == -1 && app.game_menu_get(99) == -1 && app.game_menu_get(0) == -1, "the page's rows and what is no row are not the game's");
+        check(app.game_menu_get(gm::kFullscreen) == -1 && app.game_menu_get(gm::kPicture) == -1 && app.game_menu_get(gm::kWebResolution) == -1 && app.game_menu_get(gm::kLockMouse) == -1 && app.game_menu_get(99) == -1 && app.game_menu_get(0) == -1, "the page's rows and what is no row are not the game's");
         {   // Cant-go volume: 0..100, reaches AudioMixer, plays preview SoundID::CantGo on release when > 0, muted at 0
             std::vector<AudioMixer::SoundStart> starts;
             app.audio_mixer().set_start_log(&starts);
@@ -874,8 +911,11 @@ void test_values() {
         check(app.game_menu_set(gm::kGraphicsQuality, 0) && app.game_menu_get(gm::kGraphicsQuality) == 0 &&
                   app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Low && has(read_file(file), "graphics_quality=low\n"),
               "Graphics quality Low updates the renderer and is written");
-        check(!app.game_menu_set(gm::kGraphicsQuality, -1) && !app.game_menu_set(gm::kGraphicsQuality, 3) && app.game_menu_get(gm::kGraphicsQuality) == 0,
+        check(!app.game_menu_set(gm::kGraphicsQuality, -1) && !app.game_menu_set(gm::kGraphicsQuality, 4) && app.game_menu_get(gm::kGraphicsQuality) == 0,
               "out-of-range Graphics quality values are refused");
+        check(app.game_menu_set(gm::kGraphicsQuality, 3) && app.game_menu_get(gm::kGraphicsQuality) == 3 &&
+                  app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Ultra && has(read_file(file), "graphics_quality=ultra\n"),
+              "Graphics quality Ultra updates the renderer and is written");
         check(app.game_menu_set(gm::kGraphicsQuality, 1) && app.renderer().graphics_quality_3d() == render3d::GraphicsQuality::Medium && has(read_file(file), "graphics_quality=medium\n"),
               "Graphics quality Medium updates the renderer and is written");
         check(app.game_menu_set(gm::kGraphicsQuality, 0), "(Low again, for reload verification)");
@@ -1179,9 +1219,11 @@ void test_graphics_start() {
         c = parse({"ants", "--quality", "high"});
         check(c.graphics_quality == 2 && c.graphics_quality_given && c.startup_error.empty(), "--quality high");
         c = parse({"ants", "--quality", "ultra"});
-        check(c.startup_error == "--quality needs low, medium or high" && !c.graphics_quality_given, "--quality with invalid value is refused");
+        check(c.graphics_quality == 3 && c.graphics_quality_given && c.startup_error.empty(), "--quality ultra");
+        c = parse({"ants", "--quality", "extreme"});
+        check(c.startup_error == "--quality needs low, medium, high or ultra" && !c.graphics_quality_given, "--quality with invalid value is refused");
         c = parse({"ants", "--quality"});
-        check(c.startup_error == "--quality needs low, medium or high", "--quality with no value is refused");
+        check(c.startup_error == "--quality needs low, medium, high or ultra", "--quality with no value is refused");
         c = parse({"ants", "--no-shadows"});
         check(!c.shadows && c.shadows_given && c.startup_error.empty(), "--no-shadows");
         c = parse({"ants", "--no-shadows", "--shadows", "on"});
@@ -1258,6 +1300,19 @@ void test_input() {
     check(app.hud().ant_health() == had_marks, "Ctrl+L does not turn the marks");
 
     check(edge() == 0.0f, "the map does not scroll at the edge while the panel is up");
+    {   // Pointer motion queued while the panel is up is swallowed by game_menu_takes (stops hover leakage behind web #game-menu)
+        const int32_t before_mx = app.mouse_screen_x();
+        const int32_t before_my = app.mouse_screen_y();
+        SDL_Event mv;
+        SDL_zero(mv);
+        mv.type = SDL_MOUSEMOTION;
+        mv.motion.x = before_mx + 47;
+        mv.motion.y = before_my + 31;
+        SDL_PushEvent(&mv);
+        app.run_frame_with_delta(0.016f);
+        check(app.mouse_screen_x() == before_mx && app.mouse_screen_y() == before_my,
+              "queued SDL_MOUSEMOTION is swallowed while the panel is up");
+    }
     const auto finger = [&](uint32_t type) {
         SDL_Event e;
         SDL_zero(e);
@@ -1461,15 +1516,22 @@ void test_native_resolution_marking() {
         if (!rig.ok) return;
         Application& app = rig.app;
 
-        // 1. Under SDL_VIDEODRIVER=dummy with no probe, fallback presets are NOT falsely tagged (Native)
+        // 1. Under SDL_VIDEODRIVER=dummy with no probe, fallback presets cover all 18 standard/ultrawide modes and are NOT falsely tagged (Native)
         {
             const std::vector<std::string> dummy_choices = app.game_menu_choices(gm::kResolution);
             bool any_native = false;
+            bool has_5120 = false, has_4k = false, has_3440 = false, has_1440p = false, has_1366 = false, has_1280x1024 = false;
             for (const std::string& c : dummy_choices) {
                 if (has(c, "(Native)")) any_native = true;
+                if (c == "5120 x 1440") has_5120 = true;
+                if (c == "3840 x 2160") has_4k = true;
+                if (c == "3440 x 1440") has_3440 = true;
+                if (c == "2560 x 1440") has_1440p = true;
+                if (c == "1366 x 768") has_1366 = true;
+                if (c == "1280 x 1024") has_1280x1024 = true;
             }
-            check(dummy_choices.size() >= 5 && !any_native,
-                  "dummy driver fallback presets do not falsely mark an arbitrary resolution as (Native)");
+            check(dummy_choices.size() >= 18 && !any_native && has_5120 && has_4k && has_3440 && has_1440p && has_1366 && has_1280x1024,
+                  "dummy driver fallback presets include expanded standard/ultrawide modes and do not falsely mark (Native)");
         }
 
         // 2. Multi-monitor probe: Retina (1512x982), QHD external (2560x1440), and unknown-desktop monitor (0x0)

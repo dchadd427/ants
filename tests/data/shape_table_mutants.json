@@ -46,15 +46,15 @@
     {
       "id": "js_row_height",
       "file": "web/shapes.js",
-      "old": "        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 1280 },\n",
-      "new": "        { name: '16:10', label: '16:10', width: 960, height: 601, slot: 1280 },\n",
+      "old": "        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 7680 },\n",
+      "new": "        { name: '16:10', label: '16:10', width: 960, height: 601, slot: 7680 },\n",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
       "id": "js_row_name",
       "file": "web/shapes.js",
-      "old": "        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 1280 },\n",
-      "new": "        { name: '16x9', label: '16:9', width: 960, height: 540, slot: 1280 },\n",
+      "old": "        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 7680 },\n",
+      "new": "        { name: '16x9', label: '16:9', width: 960, height: 540, slot: 7680 },\n",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
@@ -67,15 +67,15 @@
     {
       "id": "js_rows_swapped",
       "file": "web/shapes.js",
-      "old": "        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 1280 },\n        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 1280 },\n",
-      "new": "        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 1280 },\n        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 1280 },\n",
+      "old": "        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 7680 },\n        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 7680 },\n",
+      "new": "        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 7680 },\n        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 7680 },\n",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
       "id": "js_extra_row",
       "file": "web/shapes.js",
-      "old": "        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 1920 }\n",
-      "new": "        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 1920 },\n        { name: '48:9', label: '48:9', width: 2880, height: 540, slot: 2880 }\n",
+      "old": "        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 7680 }\n",
+      "new": "        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 7680 },\n        { name: '48:9', label: '48:9', width: 2880, height: 540, slot: 7680 }\n",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
@@ -94,9 +94,9 @@
     },
     {
       "id": "page_rule_in_style",
-      "file": "web/shell.html",
-      "old": "        #game-stage {\n            position: relative;",
-      "new": "        #game-stage[data-aspect=\"4:3\"] { --ar-w: 4; --ar-h: 3; }\n\n        #game-stage {\n            position: relative;",
+      "file": "web/player.css",
+      "old": "#game-stage {\n  position: relative;",
+      "new": "#game-stage[data-aspect=\"4:3\"] { --ar-w: 4; --ar-h: 3; }\n\n#game-stage {\n  position: relative;",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
@@ -248,15 +248,15 @@
     {
       "id": "js_row_32x9_slot_1280",
       "file": "web/shapes.js",
-      "old": "width: 1920, height: 540, slot: 1920 }",
+      "old": "width: 1920, height: 540, slot: 7680 }",
       "new": "width: 1920, height: 540, slot: 1280 }",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree"
     },
     {
       "id": "js_row_20x9_height",
       "file": "web/shapes.js",
-      "old": "{ name: '20:9', label: '20:9', width: 1200, height: 540, slot: 1280 }",
-      "new": "{ name: '20:9', label: '20:9', width: 1200, height: 541, slot: 1280 }",
+      "old": "{ name: '20:9', label: '20:9', width: 1200, height: 540, slot: 7680 }",
+      "new": "{ name: '20:9', label: '20:9', width: 1200, height: 541, slot: 7680 }",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {
@@ -268,9 +268,9 @@
     },
     {
       "id": "page_stage_cap_fixed_at_1280",
-      "file": "web/shell.html",
-      "old": "            -webkit-tap-highlight-color: transparent;\n            width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
-      "new": "            -webkit-tap-highlight-color: transparent;\n            width: min(100%, 1280px, calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            width: min(100%, 1280px, calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));\n            min-width",
+      "file": "web/player.css",
+      "old": "  width: 100%;\n  display: flex;\n  align-items: center;",
+      "new": "  width: min(100%, 1280px);\n  display: flex;\n  align-items: center;",
       "test": "python3 tests/scripts/test_web_shapes.py TheTwoTablesAgree NoCopyOfTheListIsLeft TheDropdownsAreTheTable ThePagesLoadTheTable TheTablesFunctions"
     },
     {

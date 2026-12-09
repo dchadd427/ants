@@ -31,7 +31,7 @@
         var scrim = null, panel = null, ask = null, state = null;
         var kept = {}, watching = false; // the keys whose press the panel kept from the game (by code): they are the panel's until their lift
         var dimmed = [], opener = null, opening = false, styleReady = false, styleFailed = 0, wasLocked = false, behind = [], removers = [], shown = { askKind: -1 };
-        var buttons = [];
+        var buttons = [], externalButtons = [];
 
         // ---- the game's side: every call is guarded (a game that is not there answers -1) ----
         function mod() { try { return page.module ? page.module() : null; } catch (e) { return null; } }
@@ -90,13 +90,44 @@
         function available() { return ready() && styleReady && where() >= 0 && answered(); } // (the full menu: a match with nothing waiting)
 
         // ---- the page's own rows: its functions, by name ----
+        function is2dView() { return !!(doc && doc.body && doc.body.classList && doc.body.classList.contains('view-2d')); }
         function shapeNow() { return stage.getAttribute('data-aspect'); } // (a shape's name: the dropdown's entries are made from the page's one table of shapes, web/shapes.js, and the page's function takes a name)
+        function pickWebResFn() {
+            if (typeof page.pickWebResolution === 'function') return page.pickWebResolution;
+            if (win && typeof win.antsPickWebResolution === 'function') return win.antsPickWebResolution;
+            return null;
+        }
+        function getWebResFn() {
+            if (typeof page.getWebResolution === 'function') return page.getWebResolution;
+            if (win && typeof win.antsGetWebResolution === 'function') return win.antsGetWebResolution;
+            return null;
+        }
+        function webResTable() {
+            if (page.shapes && typeof page.shapes.webResolutionTable === 'function') return page.shapes.webResolutionTable();
+            var list = (win && Array.isArray(win.ANTS_WEB_RESOLUTIONS)) ? win.ANTS_WEB_RESOLUTIONS : null;
+            if (!list || list.length < 2) return null;
+            var rows = [], byName = {};
+            for (var i = 0; i < list.length; i++) {
+                var r = list[i];
+                if (!r || r.id === 'auto' || r.name === 'auto') continue;
+                var row = { name: r.name || r.id, label: r.label || r.name || r.id, text: r.label || r.name || r.id, place: rows.length };
+                rows.push(row);
+                byName[row.name] = row;
+            }
+            return { AUTO: 'auto', rows: rows, rowOf: function (n) { return byName[n] || null; } };
+        }
         var PAGE_ROWS = {
             picture: {
-                dropdown: true,
+                dropdown: 'shape',
                 has: function () { return typeof page.pickShape === 'function'; },
                 read: shapeNow,
                 write: function (name) { page.pickShape(name); }
+            },
+            web_resolution: {
+                dropdown: 'resolution',
+                has: function () { return !is2dView() && typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(); },
+                read: function () { var fn = getWebResFn(); return fn ? (fn() || 'auto') : 'auto'; },
+                write: function (val) { var fn = pickWebResFn(); if (fn) fn(val); }
             },
             touchkeys: {
                 has: function () { return !!page.touchKeys && page.touchKeys.available(); },
@@ -111,17 +142,11 @@
         };
 
         // The small form (outside a match): there when the game runs, the style is here and the page can serve one of its own rows
-        function small() { return ready() && styleReady && (PAGE_ROWS.picture.has() || PAGE_ROWS.lockmouse.has()) && !!(info || (info = describe())); }
+        function small() { return ready() && styleReady && (PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has()) && !!(info || (info = describe())); }
 
         // ---- the Settings buttons: the page's own look, made here ----
         function show(node, on) { node.hidden = !on; node.style.display = on ? '' : 'none'; } // (the page's .btn has a display of its own, which hidden alone does not beat)
-        function makeButton(cls, id) {
-            var b = el('button', 'btn sm gm-btn ' + cls);
-            b.appendChild(el('span', 'gm-txt', 'Settings'));      // (the word goes where the bar is narrow: the gear stays, and the name for a screen reader)
-            b.type = 'button';
-            b.setAttribute('aria-label', 'Settings');
-            b.id = id;
-            show(b, false);
+        function wireTrigger(b) {
             b.setAttribute('aria-haspopup', 'dialog');
             b.addEventListener('keydown', function (e) { // (Enter and Space press the gear here: the game's window system would take the key, which is START on its setup screen, and cancel the browser's own press)
                 if (e.key !== 'Enter' && e.key !== ' ') return;
@@ -130,13 +155,29 @@
                 if (!e.repeat && !b.disabled && open(b)) keep(e);
             });
             b.addEventListener('click', function (e) { open(e && e.detail === 0 ? b : null); }); // (a press with the keyboard has the focus given back to the button; a click or a tap gives it to the game)
+        }
+        function makeButton(cls, id) {
+            var b = el('button', 'btn sm gm-btn ' + cls);
+            b.appendChild(el('span', 'gm-txt', 'Settings'));      // (the word goes where the bar is narrow: the gear stays, and the name for a screen reader)
+            b.type = 'button';
+            b.setAttribute('aria-label', 'Settings');
+            b.id = id;
+            show(b, false);
+            wireTrigger(b);
             buttons.push(b);
             return b;
         }
         function placeButtons() {
+            var topGear = doc.getElementById('btnOpenSettings');
             var fullscreen = doc.getElementById('fullscreen-btn'), picwrap = doc.getElementById('picwrap');
             if (page.replay) {
                 if (picwrap && picwrap.parentNode) picwrap.parentNode.insertBefore(makeButton('gm-bar', 'settings-btn-bar'), picwrap);
+                return;
+            }
+            if (topGear) {
+                externalButtons.push(topGear);
+                wireTrigger(topGear);
+                buttons.push(topGear);
                 return;
             }
             if (fullscreen && fullscreen.parentNode) fullscreen.parentNode.insertBefore(makeButton('gm-top', 'settings-btn'), fullscreen);      // (in the bar, before Fullscreen)
@@ -146,7 +187,7 @@
             var up = available(), less = !up && small();
             for (var i = 0; i < buttons.length; i++) {
                 var b = buttons[i];
-                show(b, styleReady && ready());
+                if (externalButtons.indexOf(b) < 0) show(b, styleReady && ready());
                 b.disabled = !(up || less);
                 b.title = up ? FULL_TITLE : less ? SMALL_TITLE : 'Not now';
             }
@@ -205,12 +246,63 @@
         // The picture's shape: the page's picker (a button and a list of the page's table, inside the panel), the quiet line under it that names the shape that fills the screen
         function dropdown(row, labelId, own) {
             var wrap = el('div', 'gm-ctl gm-pick'), host = wrap.appendChild(el('span', 'pick')), line = '';
+            var view2d = is2dView();
             function auto() { return !!(page.isAutomatic && page.isAutomatic()); }
-            var picker = page.picker({ doc: doc, win: win, host: host, id: 'gm-picture', labelledBy: labelId, className: 'gm-select', automatic: page.automatic, auto: auto(), value: own.read(), onPick: function (name) { own.write(name); picker.set(own.read(), auto()); } });
+            function picLabel(r) { return page.shapes && typeof page.shapes.labelFor === 'function' ? page.shapes.labelFor(r, view2d) : (view2d ? r.text : (r.label || r.text)); }
+            function picAutoLabel() {
+                var now = ''; try { now = page.automatic ? page.automatic() : ''; } catch (e) { /* no shape */ }
+                if (page.shapes && typeof page.shapes.autoLabel === 'function') return page.shapes.autoLabel(now, view2d);
+                var named = page.shapes && page.shapes.rowOf ? page.shapes.rowOf(now) : null;
+                var lbl = named ? named.label : now;
+                return view2d ? ('Automatic (now ' + lbl + ')') : (lbl ? ('Automatic (Match Screen \u00b7 ' + lbl + ')') : 'Automatic (Match Screen)');
+            }
+            var picker = page.picker({ doc: doc, win: win, host: host, id: 'gm-picture', labelledBy: labelId, className: 'gm-select', automatic: page.automatic, auto: auto(), labelFor: picLabel, autoLabel: page.automatic ? picAutoLabel : undefined, value: own.read(), onPick: function (name) { own.write(name); picker.set(own.read(), auto()); } });
             if (page.onShape) removers.push(page.onShape(function () { picker.set(own.read(), auto()); }));       // (the page says when the picture's shape or its source was settled: Automatic follows a turn of the phone while the panel is open, also when the shape stays the same)
             state.picker = picker;
+            state.pickers.push(picker);
             try { line = page.shapes.fillsLine(win.screen.width, win.screen.height); } catch (e) { /* no screen to ask */ }
             if (line) { var fits = wrap.appendChild(el('div', 'gm-fits', line)); fits.id = labelId + '-fits'; picker.button.setAttribute('aria-describedby', fits.id); }
+            return wrap;
+        }
+
+        // The web 3D internal render resolution dropdown: Auto (Native — W x H) plus all standard display resolutions
+        function resolutionDropdown(row, resLabelId, own) {
+            var table = webResTable();
+            if (!table) return null;
+            var wrap = el('div', 'gm-ctl gm-pick'), resHost = wrap.appendChild(el('span', 'pick'));
+            function autoLabel() {
+                if (typeof win.antsDescribeWebResolution === 'function') {
+                    var described = ''; try { described = win.antsDescribeWebResolution('auto'); } catch (e) { /* fallback */ }
+                    if (described) return described;
+                }
+                if (page.shapes && typeof page.shapes.webResolutionAutoLabel === 'function') return page.shapes.webResolutionAutoLabel(win);
+                var dpr = (win && win.devicePixelRatio) || 1;
+                var sw = win && win.screen ? Math.round(win.screen.width * dpr) : 0;
+                var sh = win && win.screen ? Math.round(win.screen.height * dpr) : 0;
+                return (sw > 0 && sh > 0) ? ('Auto (Native \u2014 ' + sw + ' \u00d7 ' + sh + ')') : 'Auto (Native)';
+            }
+            var rows = table.rows.slice();
+            var cur = own.read() || 'auto';
+            if (cur !== 'auto' && !table.rowOf(cur)) {
+                var customMatch = /^(\d{3,5})x(\d{3,5})$/.exec(cur);
+                if (customMatch) rows.unshift({ name: cur, label: customMatch[1] + ' \u00d7 ' + customMatch[2], text: customMatch[1] + ' \u00d7 ' + customMatch[2], place: 'custom' });
+                else cur = 'auto';
+            }
+            var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
+                ? function (opts) { return win.AntsShapePicker.create(table, opts); }
+                : function (opts) { return page.picker(opts); };
+            var picker = createPicker({
+                doc: doc, win: win, host: resHost, id: 'gm-web-resolution', labelledBy: resLabelId, className: 'gm-select',
+                rows: rows, autoLabel: autoLabel, auto: cur === 'auto', value: cur,
+                onPick: function (val) {
+                    own.write(val);
+                    var next = own.read() || 'auto';
+                    picker.set(next, next === 'auto');
+                    if (page.onSettingChanged) page.onSettingChanged(row.key, next);
+                }
+            });
+            if (page.onWebResolution) removers.push(page.onWebResolution(function () { var v = own.read() || 'auto'; picker.set(v, v === 'auto'); }));
+            state.pickers.push(picker);
             return wrap;
         }
 
@@ -243,9 +335,10 @@
             var mine = { read: function () { return get(row.id); }, write: function (v) { call('_ants_menu_set', row.id, v, 1); } };
             if (row.kind === 'slider') control = slider(row, id);
             else if (row.kind === 'switch') control = choice(row, id, mine.read, mine.write, [0, 1]);
-            else if (row.kind === 'choice') control = own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; }));
+            else if (row.kind === 'choice') control = own && own.dropdown === 'resolution' ? resolutionDropdown(row, id, own) : (own && own.dropdown ? dropdown(row, id, own) : choice(row, id, (own || mine).read, (own || mine).write, row.words.map(function (w, i) { return i; })));
             else if (row.kind === 'button') control = action(row, id);
             else { control = el('div', 'gm-ctl gm-info', row.key === 'version' ? (page.version || '') : ''); }
+            if (!control) return null;
             line.appendChild(control);
             return line;
         }
@@ -295,7 +388,16 @@
             return box;
         }
 
-        function dropPicker() { if (state && state.picker) { state.picker.destroy(); state.picker = null; } }
+        function dropPicker() {
+            if (!state) return;
+            if (state.pickers && state.pickers.length) {
+                for (var i = 0; i < state.pickers.length; i++) state.pickers[i].destroy();
+                state.pickers = [];
+            } else if (state.picker) {
+                state.picker.destroy();
+            }
+            state.picker = null;
+        }
         function fillPane(id) {
             var pane = state.pane, watching = state.watching;
             dropPicker();
@@ -343,7 +445,7 @@
         function build(lite) {
             var w = info.words, watching = where() === 1;
             if (lite) watching = false;
-            state = { small: !!lite, watching: watching, tabs: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
+            state = { small: !!lite, watching: watching, tabs: [], pickers: [], pane: null, fsButton: null, fsWords: ['', ''], tab: '', cap: -1, hm: '' };
             scrim = el('div', 'gm-scrim');
             scrim.id = 'game-menu';
             panel = el('div', 'gm-panel' + (lite ? ' gm-small' : ''));
@@ -577,7 +679,9 @@
             try {
                 wasLocked = !!(page.isLocked && page.isLocked());
                 build(lite);
-                stage.appendChild(scrim);
+                var fsEl = (doc && (doc.fullscreenElement || doc.webkitFullscreenElement)) || null;
+                if (fsEl && String(fsEl.tagName || '').toUpperCase() !== 'CANVAS' && typeof fsEl.appendChild === 'function') fsEl.appendChild(scrim);
+                else stage.appendChild(scrim);
                 inertBehind();
                 call('_ants_menu_open', 1);
                 if (page.releaseLock) page.releaseLock();

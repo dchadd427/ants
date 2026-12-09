@@ -597,7 +597,7 @@ test('name_sheet.js: first-time mode offers Save & Start Tutorial vs Save & Ente
 
 test('ui_modals.js, index.html, styles.css, themes.css, app.js: Settings toggle, offline Host Tutorial card, Guest Welcome, and Top-Bar pill', async () => {
   const html = readClient('renderer/index.html');
-  const stylesCss = readClient('renderer/styles.css');
+  const stylesCss = readClient('renderer/styles.css') + '\n' + fs.readFileSync(path.join(REPO_ROOT, 'web', 'front', 'topnav.css'), 'utf8');
   const themesCss = readClient('renderer/themes.css');
   const appJs = readClient('renderer/app.js');
   const modalsSrc = readClient('renderer/ui_modals.js');
@@ -844,9 +844,9 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
     assert.equal(parsedUrl.searchParams.has(omitted), false, `Web tutorial URL must omit ${omitted}`);
   }
 
-  // 2. Execute web/shell.html ANTS_PAGE and ANTS_REPORT blocks directly
-  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'shell.html'), 'utf8');
-  assert.ok(shellText.includes('ANTS_LOCAL_FILE = local.file;'), 'shell.html preserves ANTS_LOCAL_FILE wiring');
+  // 2. Execute web/player_boot.js ANTS_PAGE and ANTS_REPORT blocks directly
+  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'player_boot.js'), 'utf8');
+  assert.ok(shellText.includes('ANTS_LOCAL_FILE = local.file;'), 'player_boot.js preserves ANTS_LOCAL_FILE wiring');
 
   const between = (begin, end) => {
     const at = shellText.indexOf(begin);
@@ -857,7 +857,7 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
     return shellText.slice(from, shellText.lastIndexOf('\n', stop - 1) + 1);
   };
 
-  const pageBlock = between('ANTS_PAGE_BEGIN', 'ANTS_PAGE_END');
+  const pageBlock = between('ANTS_PAGE_BEGIN', 'function antsReadIniSetting(');
   const reportBlock = between('ANTS_REPORT_BEGIN', 'ANTS_REPORT_END');
 
   const shapes = require(path.join(REPO_ROOT, 'web', 'shapes.js'));

@@ -312,17 +312,19 @@ int test_menu_panel(int& checks) {
         check(find_item(vlist, Part::Dropdown, gm::kDesktopAspect) != nullptr,
               "Video: Desktop Aspect ratio dropdown is present");
         bool saw_quality = find_item(vlist, Part::Word, gm::kGraphicsQuality, 0) != nullptr;
+        bool saw_ultra = find_item(vlist, Part::Word, gm::kGraphicsQuality, 3) != nullptr;
         bool saw_shadows = find_item(vlist, Part::Word, gm::kShadows, 0) != nullptr;
-        for (int step = 0; step < 6 && (!saw_quality || !saw_shadows); ++step) {
+        for (int step = 0; step < 6 && (!saw_quality || !saw_ultra || !saw_shadows); ++step) {
             rig.panel.on_wheel(-1);
             const std::vector<Item> scrolled = rig.items();
             if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 0) != nullptr) saw_quality = true;
+            if (find_item(scrolled, Part::Word, gm::kGraphicsQuality, 3) != nullptr) saw_ultra = true;
             if (find_item(scrolled, Part::Word, gm::kShadows, 0) != nullptr) saw_shadows = true;
         }
         rig.panel.on_wheel(100);
-        check(saw_quality && saw_shadows, "Video: Graphics quality and Shadows are present");
-        check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
-              "Video: browser-only Fullscreen, Picture shape and Fullscreen mouse are absent on desktop");
+        check(saw_quality && saw_ultra && saw_shadows, "Video: Graphics quality (including Ultra) and Shadows are present");
+        check(find_item(vlist, Part::Button, gm::kFullscreen) == nullptr && find_item(vlist, Part::Word, gm::kPicture) == nullptr && find_item(vlist, Part::Word, gm::kWebResolution) == nullptr && find_item(vlist, Part::Word, gm::kLockMouse) == nullptr,
+              "Video: browser-only Fullscreen, Picture shape, Render resolution and Fullscreen mouse are absent on desktop");
         // Monitor & Resolution Kind::Cycle dropdown selectors (floating list, click/keyboard/wheel, Esc/outside close, Borderless disable)
         const Item* mon_dd = find_item(vlist, Part::Dropdown, gm::kMonitor);
         const Item* res_dd = find_item(vlist, Part::Dropdown, gm::kResolution);

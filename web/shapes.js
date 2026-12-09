@@ -7,23 +7,48 @@
 (function (root, factory) {
     var api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
-    else root.AntsShapes = api;
+    else {
+        root.AntsShapes = api;
+        root.ANTS_WEB_RESOLUTIONS = api.ANTS_WEB_RESOLUTIONS;
+    }
 })(typeof self !== 'undefined' ? self : this, function () {
     'use strict';
 
-    // THE TABLE (compared with kAspectTable, field by field: name, label, width, height). `slot` is the widest the game's slot gets in CSS pixels (the page only): 960 for the classic picture, the page's 1280
-    // for the others, and a canvas wider than that its own width, so that a monitor shows it at 1x (tests/scripts/test_web_shapes.py states the rule).
+    // THE TABLE (compared with kAspectTable, field by field: name, label, width, height). `slot` removes the legacy 960/1280px windowed width cap so the stage scales freely across modern displays.
     // SHAPE_TABLE_BEGIN
     var TABLE = [
-        { name: '4:3', label: 'Classic 4:3', width: 640, height: 480, slot: 960 },
-        { name: '3:2', label: '3:2', width: 960, height: 640, slot: 1280 },
-        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 1280 },
-        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 1280 },
-        { name: '20:9', label: '20:9', width: 1200, height: 540, slot: 1280 },
-        { name: '21:9', label: '21:9', width: 1260, height: 540, slot: 1280 },
-        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 1920 }
+        { name: '4:3', label: 'Classic 4:3', width: 640, height: 480, slot: 7680 },
+        { name: '3:2', label: '3:2', width: 960, height: 640, slot: 7680 },
+        { name: '16:10', label: '16:10', width: 960, height: 600, slot: 7680 },
+        { name: '16:9', label: '16:9', width: 960, height: 540, slot: 7680 },
+        { name: '20:9', label: '20:9', width: 1200, height: 540, slot: 7680 },
+        { name: '21:9', label: '21:9', width: 1260, height: 540, slot: 7680 },
+        { name: '32:9', label: '32:9', width: 1920, height: 540, slot: 7680 }
     ];
     // SHAPE_TABLE_END
+
+    // Standard web 3D internal render resolutions (descending by pixel count, prefixed by `auto`).
+    var WEB_RESOLUTION_PRESETS = [
+        { id: 'auto', name: 'auto', label: 'Auto (Native)', width: 0, height: 0, tag: 'Native', place: 'auto' },
+        { id: '5120x1440', name: '5120x1440', label: '5120 \u00d7 1440 (DQHD)', width: 5120, height: 1440, tag: 'DQHD', place: 0 },
+        { id: '3840x2160', name: '3840x2160', label: '3840 \u00d7 2160 (4K UHD)', width: 3840, height: 2160, tag: '4K UHD', place: 1 },
+        { id: '3840x1600', name: '3840x1600', label: '3840 \u00d7 1600 (UW4K)', width: 3840, height: 1600, tag: 'UW4K', place: 2 },
+        { id: '3440x1440', name: '3440x1440', label: '3440 \u00d7 1440 (UWQHD)', width: 3440, height: 1440, tag: 'UWQHD', place: 3 },
+        { id: '2560x1600', name: '2560x1600', label: '2560 \u00d7 1600 (WQXGA)', width: 2560, height: 1600, tag: 'WQXGA', place: 4 },
+        { id: '2560x1440', name: '2560x1440', label: '2560 \u00d7 1440 (QHD)', width: 2560, height: 1440, tag: 'QHD', place: 5 },
+        { id: '2560x1080', name: '2560x1080', label: '2560 \u00d7 1080 (UWFHD)', width: 2560, height: 1080, tag: 'UWFHD', place: 6 },
+        { id: '1920x1200', name: '1920x1200', label: '1920 \u00d7 1200 (WUXGA)', width: 1920, height: 1200, tag: 'WUXGA', place: 7 },
+        { id: '1920x1080', name: '1920x1080', label: '1920 \u00d7 1080 (Full HD)', width: 1920, height: 1080, tag: 'Full HD', place: 8 },
+        { id: '1680x1050', name: '1680x1050', label: '1680 \u00d7 1050 (WSXGA+)', width: 1680, height: 1050, tag: 'WSXGA+', place: 9 },
+        { id: '1600x900', name: '1600x900', label: '1600 \u00d7 900 (HD+)', width: 1600, height: 900, tag: 'HD+', place: 10 },
+        { id: '1440x900', name: '1440x900', label: '1440 \u00d7 900 (WXGA+)', width: 1440, height: 900, tag: 'WXGA+', place: 11 },
+        { id: '1366x768', name: '1366x768', label: '1366 \u00d7 768 (WXGA)', width: 1366, height: 768, tag: 'WXGA', place: 12 },
+        { id: '1280x1024', name: '1280x1024', label: '1280 \u00d7 1024 (SXGA)', width: 1280, height: 1024, tag: 'SXGA', place: 13 },
+        { id: '1280x800', name: '1280x800', label: '1280 \u00d7 800 (WXGA)', width: 1280, height: 800, tag: 'WXGA', place: 14 },
+        { id: '1280x720', name: '1280x720', label: '1280 \u00d7 720 (HD)', width: 1280, height: 720, tag: 'HD', place: 15 },
+        { id: '1024x768', name: '1024x768', label: '1024 \u00d7 768 (XGA)', width: 1024, height: 768, tag: 'XGA', place: 16 },
+        { id: '800x600', name: '800x600', label: '800 \u00d7 600 (SVGA)', width: 800, height: 600, tag: 'SVGA', place: 17 }
+    ];
 
     // Two questions about a screen, asked of every row of the table (a row added later counts with no other change): forScreen, the selector's "fills your screen" tag, which has a cutoff
     // (the nearest shape counts when it is within 8 per cent of the screen's shape), and automatic, the shape that Automatic shows, which has none.
@@ -36,10 +61,65 @@
 
     var ROWS = TABLE.map(function (row, place) {
         var step = gcd(row.width, row.height);
-        return { name: row.name, label: row.label, text: row.label + ' \u00b7 ' + row.width + ' x ' + row.height, width: row.width, height: row.height, slot: row.slot, place: place, stepW: row.width / step, stepH: row.height / step };
+        return { name: row.name, label: row.label, text: row.label + ' \u00b7 ' + row.width + ' x ' + row.height, text3d: row.label, width: row.width, height: row.height, slot: row.slot, place: place, stepW: row.width / step, stepH: row.height / step };
     });
     var BY_NAME = {};
     ROWS.forEach(function (row) { BY_NAME[row.name] = row; });
+
+    function labelFor(row, is2d) {
+        if (!row) return '';
+        return is2d ? row.text : (row.text3d || row.label || row.name);
+    }
+
+    function autoLabel(now, is2d) {
+        var named = rowOf(now);
+        var label = named ? named.label : (now || '');
+        if (is2d) return 'Automatic (now ' + label + ')';
+        return label ? ('Automatic (Match Screen \u00b7 ' + label + ')') : 'Automatic (Match Screen)';
+    }
+
+    function normalizeWebResolution(raw) {
+        var text = typeof raw === 'string' ? raw.trim().toLowerCase().replace(',', 'x') : '';
+        if (!text || text === AUTO) return AUTO;
+        var m = /^(\d{3,5})x(\d{3,5})$/.exec(text);
+        if (!m) return AUTO;
+        var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+        if (!isFinite(w) || !isFinite(h) || w < 640 || h < 480 || w > 100000 || h > 100000) return AUTO;
+        return w + 'x' + h;
+    }
+
+    function nativePhysicalSize(win) {
+        try {
+            if (!win || !win.screen) return null;
+            var dpr = (typeof win.devicePixelRatio === 'number' && isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0) ? win.devicePixelRatio : 1;
+            var w = Math.round(win.screen.width * dpr);
+            var h = Math.round(win.screen.height * dpr);
+            return isSize(w, h) ? { w: w, h: h } : null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function webResolutionAutoLabel(win) {
+        var sz = nativePhysicalSize(win);
+        return sz ? ('Auto (Native \u2014 ' + sz.w + ' \u00d7 ' + sz.h + ')') : 'Auto (Native)';
+    }
+
+    var WEB_RES_ROWS = WEB_RESOLUTION_PRESETS.slice(1).map(function (entry, idx) {
+        return { name: entry.name, label: entry.label, text: entry.label, width: entry.width, height: entry.height, tag: entry.tag, place: idx };
+    });
+    var WEB_RES_BY_NAME = {};
+    WEB_RES_ROWS.forEach(function (entry) { WEB_RES_BY_NAME[entry.name] = entry; });
+
+    function webResolutionTable() {
+        return {
+            AUTO: AUTO,
+            rows: WEB_RES_ROWS,
+            rowOf: function (name) {
+                return (typeof name === 'string' && Object.prototype.hasOwnProperty.call(WEB_RES_BY_NAME, name)) ? WEB_RES_BY_NAME[name] : null;
+            }
+        };
+    }
 
     // The row of a shape's name, or null for a text that is no shape (a number, a blank behind a name, a name of the object's own: nothing but the names counts)
     function rowOf(text) {
@@ -150,5 +230,5 @@
         return { stop: function () { if (timer !== null) win.clearTimeout(timer); timer = null; ends.forEach(function (end) { end(); }); ends = []; } };
     }
 
-    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO };
+    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, labelFor: labelFor, autoLabel: autoLabel, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO, ANTS_WEB_RESOLUTIONS: WEB_RESOLUTION_PRESETS, webResolutions: WEB_RESOLUTION_PRESETS, webResolutionTable: webResolutionTable, normalizeWebResolution: normalizeWebResolution, nativePhysicalSize: nativePhysicalSize, webResolutionAutoLabel: webResolutionAutoLabel };
 });

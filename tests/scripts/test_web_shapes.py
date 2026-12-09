@@ -30,6 +30,10 @@ from private_files import needs  # noqa: E402
 ROOT = os.environ.get("ANTS_SHAPES_ROOT") or REPO          # (the mutants run this file on a copy of the files that it reads: tests/data/shape_table_mutants.json)
 SHAPES_JS = os.path.join(ROOT, "web", "shapes.js")
 SHELL = os.path.join(ROOT, "web", "shell.html")
+PLAYER_CSS = os.path.join(ROOT, "web", "player.css")
+PLAYER_BOOT = os.path.join(ROOT, "web", "player_boot.js")
+PLAYER_VIEWPORT = os.path.join(ROOT, "web", "player_viewport.js")
+PLAYER_REPLAY = os.path.join(ROOT, "web", "player_replay.js")
 MENU_JS = os.path.join(ROOT, "web", "game_menu.js")
 
 
@@ -79,12 +83,12 @@ class TheTwoTablesAgree(unittest.TestCase):
         enum = re.search(r"enum class Aspect : uint8_t \{(.*?)\};", read("include", "ants_app", "canvas_layout.hpp"), re.S).group(1)
         self.assertEqual(sorted(re.findall(r"^\s+(\w+)", enum, re.M)), sorted(r[0] for r in rows), "every value of Aspect has a row")
 
-    def test_the_slot_of_a_page_is_960_css_pixels_for_the_classic_picture_1280_and_for_a_wider_canvas_its_own_width(self):
-        """The rule (docs/PLAY_PICTURE.md, "A 16:9 picture that fills the page"): the widest slot is the page's column of 1280 CSS pixels, or the canvas's own width when that is more (a monitor then shows 32:9 at 1x), and 960 for the classic picture."""
+    def test_the_slot_of_a_page_is_uncapped_for_modern_widescreen_and_4k_viewports(self):
+        """Windowed 3D viewports are no longer capped at 960/1280/1920 CSS pixels: every row keeps a generous 8K slot (7680) so ultrawide and 4K displays fill cleanly."""
         rows = page_rows()
         for name, _, w, h, slot in rows:
-            self.assertEqual(slot, 960 if (w, h) == (640, 480) else max(1280, w), name + ": its widest slot")
-        self.assertEqual([r[4] for r in rows], [960, 1280, 1280, 1280, 1280, 1280, 1920])
+            self.assertGreaterEqual(slot, max(1280, w), name + ": slot must never shrink below canvas width or 1280")
+            self.assertEqual(slot, 7680, name + ": uncapped windowed slot")
 
 
 class NoCopyOfTheListIsLeft(unittest.TestCase):
@@ -106,16 +110,16 @@ class NoCopyOfTheListIsLeft(unittest.TestCase):
         self.assertEqual(found, [], "a list of shapes outside web/shapes.js")
 
     def test_the_slot_and_the_replay_bar_take_their_widest_width_from_the_shapes_row(self):
-        """The cap of the game area (1280 CSS pixels, 1920 for 32:9) is the custom property --stage-max that the script sets from the row; no rule of the style says a width of its own."""
-        page = read("web", "shell.html")
-        stage = page[page.index("        #game-stage {\n"):page.index("        #chat-keys {\n")]
-        self.assertIn("width: min(100%, var(--stage-max), calc((100vh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
-        self.assertIn("width: min(100%, var(--stage-max), calc((100dvh - var(--chrome)) * var(--ar-w) / var(--ar-h)));", stage)
+        """The stage in web/player.css fills the viewport width with no hardcoded 1280px cap, while web/player_boot.js derives --ar-w/--ar-h/--stage-max from web/shapes.js."""
+        css = read("web", "player.css")
+        stage = css[css.index("#game-stage {\n"):css.index("#chat-keys {\n")]
+        self.assertIn("width: 100%;", stage)
         self.assertNotIn("1280px", stage)
-        self.assertIn("--stage-max: 1280px;", page)                                                          # (the 16:9 default until the script sets the shape's own)
+        boot = read("web", "player_boot.js")
+        self.assertIn("'--stage-max': row.slot ? (row.slot + 'px') : '100%'", boot)
 
     def test_the_pages_keep_no_table_of_steps_and_no_rule_of_a_shape_in_their_style(self):
-        for path in (SHELL, MENU_JS):
+        for path in (SHELL, PLAYER_CSS, PLAYER_BOOT, PLAYER_VIEWPORT, PLAYER_REPLAY, MENU_JS):
             if not os.path.isfile(path):                                                                     # (the front page is the site's: a tree without it checks the others)
                 continue
             text = read(os.path.relpath(path, ROOT))
@@ -145,21 +149,25 @@ class TheDropdownsAreTheTable(unittest.TestCase):
 
     def test_the_game_pages_dropdown_and_the_replays_picture_window_are_empty_hosts_for_the_picker(self):
         page = read("web", "shell.html")
+        viewport = read("web", "player_viewport.js")
         pop = page[page.index('id="picpop"'):page.index('id="b-fsx"')]
         self.assertEqual(pop.count('<span class="pick" id="pic-pick"><span class="fit-note" id="pic-note" hidden></span></span>'), 1)
         self.assertNotIn("<option", page, "the entries come from the table, not from the markup")
         self.assertNotIn("<select", page, "no native select is left on the game page: its list does not open under the fullscreen mouse lock")
-        self.assertEqual(page.count("AntsShapePicker.create(AntsShapes, {"), 1, "the game page makes its one dropdown (the recording's Picture window) once, at the start")
+        self.assertEqual(viewport.count("AntsShapePicker.create(AntsShapes, {"), 1, "the game page makes its one dropdown (the recording's Picture window) once, at the start")
         self.assertNotIn("fillSelect", page)
+        self.assertNotIn("fillSelect", viewport)
 
     def test_the_pickers_key_listener_is_made_before_the_picture_windows_so_that_esc_closes_only_the_list(self):
-        """Both are window listeners in the capture phase, and those run in the order they were added: the picker's (made by AntsShapePicker.create) must come first, or the Picture window's Esc would close the window
-        with the list still open. The order is the text order of the page's scripts (the selector block runs before the popover block)."""
+        """Both are window listeners in the capture phase, and those run in the order they were added: player_viewport.js (AntsShapePicker.create) must load before player_replay.js (PICTURE_POPOVER_BEGIN), or the Picture window's Esc would close the window with the list still open."""
         page = read("web", "shell.html")
-        made = page.index("AntsShapePicker.create(AntsShapes, {")
-        self.assertLess(made, page.index("PICTURE_POPOVER_BEGIN"), "the dropdowns must be made before the Picture window's block adds its Esc listener")
-        self.assertLess(page.index("ANTS_SELECTOR_BEGIN"), page.index("PICTURE_POPOVER_BEGIN"))
-        self.assertIn("}, true);\n            // PICTURE_POPOVER_END", page, "the Picture window's key listener is a capture listener: only then does the order decide")
+        viewport = read("web", "player_viewport.js")
+        replay = read("web", "player_replay.js")
+        self.assertLess(page.index('<script src="player_viewport.js"></script>'), page.index('<script src="player_replay.js"></script>'))
+        self.assertIn("ANTS_SELECTOR_BEGIN", viewport)
+        self.assertIn("AntsShapePicker.create(AntsShapes, {", viewport)
+        self.assertIn("PICTURE_POPOVER_BEGIN", replay)
+        self.assertIn("}, true);\n    // PICTURE_POPOVER_END", replay, "the Picture window's key listener is a capture listener: only then does the order decide")
 
     def test_the_settings_menu_builds_its_dropdown_from_the_page_table(self):
         menu = read("web", "game_menu.js")
@@ -175,13 +183,14 @@ class TheDropdownsAreTheTable(unittest.TestCase):
 class ThePagesLoadTheTable(unittest.TestCase):
     def test_the_game_page_loads_it_before_its_own_code(self):
         shell = read("web", "shell.html")
+        boot = read("web", "player_boot.js")
         self.assertEqual(shell.count('<script src="shapes.js"></script>'), 1)
-        self.assertLess(shell.index('<script src="shapes.js">'), shell.index("var ANTS_PAGE = (function"))
-        self.assertIn("shapes: window.AntsShapes", shell)                                                    # (the settings menu gets the table from the page)
-        self.assertIn("picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }", shell)       # (... and the function that makes the picker)
+        self.assertLess(shell.index('<script src="shapes.js">'), shell.index('<script src="player_boot.js">'))
+        self.assertIn("shapes: window.AntsShapes", boot)                                                    # (the settings menu gets the table from the page)
+        self.assertIn("picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }", boot)       # (... and the function that makes the picker)
         self.assertEqual(shell.count('<script src="shape_picker.js"></script>'), 1)
         self.assertLess(shell.index('<script src="shapes.js">'), shell.index('<script src="shape_picker.js">'))
-        self.assertLess(shell.index('<script src="shape_picker.js">'), shell.index("var ANTS_PAGE = (function"))
+        self.assertLess(shell.index('<script src="shape_picker.js">'), shell.index('<script src="player_boot.js">'))
 
     def test_the_games_page_exports_read_the_table(self):
         game = read("src", "ants_app", "application.cpp")
@@ -221,6 +230,35 @@ class TheTablesFunctions(unittest.TestCase):
     def test_the_line_under_a_dropdown_names_the_shape_that_fills_the_screen(self):
         got = self.run_js("console.log(JSON.stringify([S.fillsLine(1920, 1080), S.fillsLine(1440, 900), S.fillsLine(2736, 1824), S.fillsLine(2560, 1080), S.fillsLine(3840, 1080), S.fillsLine(1280, 1024), S.fillsLine(1000, 1000), S.fillsLine(0, 0)]));")
         self.assertEqual(got, ["16:9 fills your screen", "16:10 fills your screen", "3:2 fills your screen", "21:9 fills your screen", "32:9 fills your screen", "Classic 4:3 fills your screen", "", ""])
+
+    def test_3d_clean_labels_and_web_resolution_presets(self):
+        got = self.run_js(
+            "const r16 = S.rowOf('16:9');"
+            "const r43 = S.rowOf('4:3');"
+            "console.log(JSON.stringify({"
+            "  l3d: [S.labelFor(r16, false), S.labelFor(r43, false)],"
+            "  l2d: [S.labelFor(r16, true), S.labelFor(r43, true)],"
+            "  a3d: S.autoLabel('16:9', false),"
+            "  a2d: S.autoLabel('16:9', true),"
+            "  resLen: S.ANTS_WEB_RESOLUTIONS.length,"
+            "  firstId: S.ANTS_WEB_RESOLUTIONS[0].id,"
+            "  has4k: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '3840x2160'),"
+            "  has1440: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '2560x1440'),"
+            "  hasUw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '3440x1440'),"
+            "  hasSuw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '5120x1440'),"
+            "  norm: [S.normalizeWebResolution('AUTO'), S.normalizeWebResolution('2560x1440'), S.normalizeWebResolution('bad')],"
+            "  autoLbl: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1080 }, devicePixelRatio: 2 })"
+            "}));"
+        )
+        self.assertEqual(got["l3d"], ["16:9", "Classic 4:3"])
+        self.assertEqual(got["l2d"], ["16:9 \u00b7 960 x 540", "Classic 4:3 \u00b7 640 x 480"])
+        self.assertEqual(got["a3d"], "Automatic (Match Screen \u00b7 16:9)")
+        self.assertEqual(got["a2d"], "Automatic (now 16:9)")
+        self.assertEqual(got["resLen"], 19)
+        self.assertEqual(got["firstId"], "auto")
+        self.assertTrue(got["has4k"] and got["has1440"] and got["hasUw"] and got["hasSuw"])
+        self.assertEqual(got["norm"], ["auto", "2560x1440", "auto"])
+        self.assertEqual(got["autoLbl"], "Auto (Native \u2014 3840 \u00d7 2160)")
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: web/shape_picker.js was NOT run")
@@ -276,7 +314,7 @@ class TheMutantsOfTheTable(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)), "an id twice")
         mine = [m for m in spec["mutants"] if m["test"].startswith("python3 tests/scripts/test_web_shapes.py")]
         self.assertGreaterEqual(len(mine), 18)
-        keep = lambda folder, names: [n for n in names if not os.path.isdir(os.path.join(folder, n)) and not n.endswith((".js", ".html", ".cpp", ".hpp"))]
+        keep = lambda folder, names: [n for n in names if not os.path.isdir(os.path.join(folder, n)) and not n.endswith((".js", ".html", ".css", ".cpp", ".hpp"))]
         for m in mine:
             with self.subTest(m["id"]):
                 text = read(m["file"]) if ROOT == REPO else None
