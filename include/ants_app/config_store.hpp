@@ -62,7 +62,7 @@ private:
     std::map<std::string, std::string> values_;
     bool graphics_quality_explicit_{false};
 #if defined(__EMSCRIPTEN__)
-    bool web_resolution_dirty_{false};
+    mutable bool web_resolution_dirty_{false};
 #endif
 };
 

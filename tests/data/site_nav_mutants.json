@@ -1,17 +1,17 @@
 {
- "note": "Mutants of the bar of the game page (web/game_bar.css: the Home button of a recording) for tools/mutate.py (docs/WORKFLOW.md, 'Mutation checks'): the one rule that the check tests/scripts/web_picture_in_settings_check.js must notice. Run from the checkout, no build needed: python3 tools/mutate.py tests/data/site_nav_mutants.json --keep-going --jobs 1.",
+ "note": "Mutants of the bar of the game page (web/shell.html: the topnav Home brand link) for tools/mutate.py (docs/WORKFLOW.md, 'Mutation checks'). Run from the checkout, no build needed: python3 tools/mutate.py tests/data/site_nav_mutants.json --keep-going --jobs 1.",
  "baseline": [
   {
-   "test": "node tests/scripts/web_picture_in_settings_check.js web"
+   "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.scripts.test_web_game.TheBar"
   }
  ],
  "mutants": [
   {
-   "id": "the_recordings_home_button_is_hidden",
-   "file": "web/game_bar.css",
-   "old": "body.replay header.sb .sbhome { display: inline-flex; }",
-   "new": "body.replay header.sb .sbhome { display: none; }",
-   "test": "node tests/scripts/web_picture_in_settings_check.js web"
+   "id": "the_game_pages_home_button_is_removed",
+   "file": "web/shell.html",
+   "old": "<a id=\"brandHome\" class=\"brand-lockup\" href=\"/\" data-nav-href=\"/\" data-nav-label=\"Ants &amp; Uncles Home\" title=\"Ants &amp; Uncles Home\">",
+   "new": "<a id=\"brandNone\" class=\"brand-lockup\" href=\"/\" data-nav-href=\"/\" data-nav-label=\"Ants &amp; Uncles Home\" title=\"Ants &amp; Uncles Home\">",
+   "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest tests.scripts.test_web_game.TheBar"
   }
  ]
 }

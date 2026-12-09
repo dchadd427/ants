@@ -21,7 +21,7 @@ RUN apt-get update && \
 
 COPY docker/emsdk_warm.cpp /warm/emsdk_warm.cpp
 RUN cd /warm && \
-    em++ -O3 -DNDEBUG -std=c++17 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
+    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
     em++ -Oz -flto -fwasm-exceptions -std=c++17 -DWARM_CORE emsdk_warm.cpp --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createWarm -sENVIRONMENT=web,worker,node -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_warm_core -o warm_core.js && \
     test -s warm_game.wasm && test -s warm_core.wasm && \
     rm -rf /warm

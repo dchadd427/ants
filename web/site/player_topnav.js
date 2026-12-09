@@ -90,22 +90,37 @@
     var playDot = $('btnPlayDot');
     var profileSub = $('profileStatus');
 
+    function isReplayMode() {
+        if (typeof win.ANTS_REPLAY_MODE === 'boolean') return win.ANTS_REPLAY_MODE;
+        return /(^|[?&])(replay|live|local)=/.test((win.location && win.location.search) || '');
+    }
+
+    function isLiveMode() {
+        if (typeof win.ANTS_LIVE_MODE === 'boolean') return win.ANTS_LIVE_MODE;
+        var search = (win.location && win.location.search) || '';
+        return /(^|[?&])live=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
+    }
+
     function syncPlayState() {
+        var replay = isReplayMode();
+        var live = replay && isLiveMode();
         var running = false;
         try {
             running = !!win.isReadyToPlay && typeof win.Module !== 'undefined' && win.Module &&
                 typeof win.Module._ants_match_running === 'function' && win.Module._ants_match_running() === 1;
         } catch (e) {}
         var inOnline = Array.isArray(win.ANTS_ARGS) && win.ANTS_ARGS.indexOf('--join-url') !== -1 && !win.__antsMatchOver;
-        var active = !win.ANTS_REPLAY_MODE && (running || inOnline);
+        var active = !replay && (running || inOnline);
         if (playBtn) playBtn.classList.toggle('is-in-match', active);
         if (playDot) playDot.classList.toggle('hidden', !active);
         if (playIcon) playIcon.classList.toggle('hidden', active);
         if (profileSub) {
-            profileSub.textContent = win.ANTS_REPLAY_MODE ? (win.ANTS_LIVE_MODE ? 'Spectating' : 'Replay') : (active ? 'In Match' : 'Online');
+            profileSub.textContent = replay ? (live ? 'Spectating' : 'Replay') : (active ? 'In Match' : 'Online');
         }
     }
     syncPlayState();
+    setTimeout(syncPlayState, 0);
+    doc.addEventListener('DOMContentLoaded', syncPlayState);
     setInterval(syncPlayState, 1500);
 
     // 4. Live server stats chip (/stats + /live)
@@ -124,14 +139,13 @@
             var ok = !!(stats || live);
             if (dot) dot.classList.toggle('offline', !ok);
             if (!ok) return;
+            var now = stats && stats.now && typeof stats.now === 'object' ? stats.now : null;
             var liveCount = 0;
-            if (live && Array.isArray(live.matches)) liveCount = live.matches.length;
-            else if (stats && typeof stats.live_matches === 'number') liveCount = stats.live_matches;
-            else if (stats && typeof stats.matches === 'number') liveCount = stats.matches;
+            if (now && typeof now.matches === 'number' && isFinite(now.matches)) liveCount = now.matches;
+            else if (live && Array.isArray(live.live)) liveCount = live.live.length;
+            else if (live && typeof live.count === 'number' && isFinite(live.count)) liveCount = live.count;
             var onlineCount = 0;
-            if (stats && typeof stats.online === 'number') onlineCount = stats.online;
-            else if (stats && typeof stats.players === 'number') onlineCount = stats.players;
-            else if (stats && typeof stats.visitors === 'number') onlineCount = stats.visitors;
+            if (now && typeof now.players === 'number' && isFinite(now.players)) onlineCount = now.players;
             if (mEl) mEl.textContent = String(liveCount);
             if (oEl) oEl.textContent = String(onlineCount);
         });
@@ -143,31 +157,43 @@
     // 5. Discord auth & profile pill (/hub/me, popup /hub/login, /hub/logout)
     var loginBtn = $('btnDiscordLogin');
     var logoutBtn = $('btnDiscordLogout');
-    var adminBtn = $('btnAdminPanel');
     var avatarEl = $('profileAvatar');
     var nameEl = $('profileName');
+    var loginPoll = null;
+    var LOGIN_POLL_MS = 4000;
+    var LOGIN_POLL_MAX = 45;
+    var PIC_HEX_RE = /^[0-9a-f]{32}$/;
+
+    function extractYou(me) {
+        if (!me || typeof me !== 'object' || Array.isArray(me)) return null;
+        var you = me.you && typeof me.you === 'object' && !Array.isArray(me.you) ? me.you : null;
+        if (!you || typeof you.name !== 'string' || !you.name.trim()) return null;
+        return you;
+    }
 
     function renderProfile(me) {
-        var loggedIn = !!(me && (me.logged_in || me.id || me.username || me.name));
-        if (loggedIn) {
-            var display = me.nick || me.display_name || me.name || me.username || 'Player';
+        var you = extractYou(me);
+        if (you) {
+            var display = you.name.trim();
+            var initial = display.charAt(0).toUpperCase();
             if (nameEl) nameEl.textContent = display;
             if (avatarEl) {
                 avatarEl.classList.remove('is-guest');
                 avatarEl.textContent = '';
-                if (me.avatar_url || me.avatar) {
+                if (typeof you.pic === 'string' && PIC_HEX_RE.test(you.pic)) {
                     var img = doc.createElement('img');
-                    img.src = me.avatar_url || me.avatar;
+                    img.src = '/hub/pic/' + you.pic + '.png';
                     img.alt = display;
+                    img.onerror = function () {
+                        avatarEl.textContent = initial;
+                    };
                     avatarEl.appendChild(img);
                 } else {
-                    avatarEl.textContent = display.charAt(0).toUpperCase();
+                    avatarEl.textContent = initial;
                 }
             }
             if (loginBtn) loginBtn.classList.add('hidden');
             if (logoutBtn) logoutBtn.classList.remove('hidden');
-            var role = String(me.role || '').toLowerCase();
-            if (adminBtn) adminBtn.classList.toggle('hidden', role !== 'admin' && role !== 'mod' && !me.is_admin);
         } else {
             var guest = (readClientSettings().playerName || '').trim() || 'Guest';
             if (nameEl) nameEl.textContent = guest;
@@ -175,9 +201,8 @@
                 avatarEl.classList.add('is-guest');
                 avatarEl.textContent = guest.charAt(0).toUpperCase();
             }
-            if (loginBtn) loginBtn.classList.remove('hidden');
+            if (loginBtn) loginBtn.classList.toggle('hidden', !!(me && me.login === false));
             if (logoutBtn) logoutBtn.classList.add('hidden');
-            if (adminBtn) adminBtn.classList.add('hidden');
         }
     }
 
@@ -191,18 +216,29 @@
 
     if (loginBtn) {
         loginBtn.addEventListener('click', function () {
+            if (loginPoll !== null) {
+                clearInterval(loginPoll);
+                loginPoll = null;
+            }
             var popup = win.open('/hub/login?next=home', 'antsDiscordLogin', 'width=520,height=680,noopener=no');
             var tries = 0;
-            var poll = setInterval(function () {
+            loginPoll = setInterval(function () {
                 tries++;
-                if (tries > 60) { clearInterval(poll); return; }
+                if (tries > LOGIN_POLL_MAX) {
+                    clearInterval(loginPoll);
+                    loginPoll = null;
+                    return;
+                }
                 refreshMe().then(function (me) {
-                    if (me && (me.logged_in || me.id || me.username)) {
-                        clearInterval(poll);
+                    if (extractYou(me)) {
+                        if (loginPoll !== null) {
+                            clearInterval(loginPoll);
+                            loginPoll = null;
+                        }
                         try { if (popup && !popup.closed) popup.close(); } catch (e) {}
                     }
                 });
-            }, 2000);
+            }, LOGIN_POLL_MS);
         });
     }
 

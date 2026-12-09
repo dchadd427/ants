@@ -614,7 +614,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         radar_3d_frame_fog_ == fog &&
         radar_3d_frame_fog_size_ == world.fog_revealed.size() &&
         radar_3d_frame_local_player_ == local_player_id_ &&
-        radar_3d_frame_ants_count_ == static_cast<size_t>(custom_hash) &&
+        radar_3d_frame_custom_hash_ == custom_hash &&
         radar_3d_frame_plants_count_ == world.plants.size() &&
         radar_3d_frame_hills_count_ == world.anthills.size() &&
         radar_3d_frame_alliances_ == world.player_alliances;
@@ -1160,7 +1160,7 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_3d_frame_fog_ = fog;
     radar_3d_frame_fog_size_ = world.fog_revealed.size();
     radar_3d_frame_local_player_ = local_player_id_;
-    radar_3d_frame_ants_count_ = static_cast<size_t>(custom_hash);
+    radar_3d_frame_custom_hash_ = custom_hash;
     radar_3d_frame_plants_count_ = world.plants.size();
     radar_3d_frame_hills_count_ = world.anthills.size();
     radar_3d_frame_alliances_ = world.player_alliances;

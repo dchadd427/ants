@@ -734,7 +734,7 @@
             if (got.error) return;                    // (its card is up already)
             var seen = ANTS_LIVE_MODE ? latest : got.bytes;
             var carried = window.AntsMapFiles ? window.AntsMapFiles.embeddedMapOfReplay(seen) : null;
-            var need = carried || (window.antsMapFiles ? window.antsMapFiles.mapOfReplay(seen) : null);
+            var need = carried || (window.AntsMapFiles ? window.AntsMapFiles.mapOfReplay(seen) : null);
             (carried ? Promise.resolve(window.AntsMapFiles.carriedVerdict(carried)) : need ? window.antsMapFiles.fetchOnly(need.name, need.hash) : Promise.resolve({ ok: true })).then(function (map) {
                 if (!map.ok) { card(OWN && map.mismatch ? 'changed' : OWN && map.gone ? 'nomap' : 'cant', map.text); return; }
                 if (map.bytes) Module.preRun.push(window.AntsMapFiles.writer(function () { return Module.FS; }, need.name, map.bytes));

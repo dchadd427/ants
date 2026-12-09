@@ -720,7 +720,7 @@ function antsClassifyGpu(gl) {
         if (!renderer) renderer = String(gl.getParameter(gl.RENDERER) || '');
         if (!vendor) vendor = String(gl.getParameter(gl.VENDOR) || '');
     } catch (e) {}
-    var isSoftware = /swiftshader|software|llvmpipe|microsoft basic render|mesa offscreen|warp/i.test(renderer);
+    var isSoftware = /swiftshader|software|llvmpipe|basic render|mesa offscreen|warp/i.test(renderer);
     var isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '') ||
         !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
     var isDiscrete = !isMobile && /rtx|gtx|geforce|radeon rx|radeon pro|arc |quadro|titan|apple m[1-9]/i.test(renderer);

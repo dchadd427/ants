@@ -657,6 +657,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             if (world.fog_revealed.size() == total_cells) {
                 const uint8_t* raw = world.fog_revealed.data();
                 fog_raw_cache_.assign(raw, raw + total_cells);
+                fog_all_revealed_ = false;
                 for (size_t idx = 0u; idx < total_cells; ++idx) {
                     const uint8_t v = raw[idx] != 0u ? 255u : 0u;
                     scratch_fog_bytes_[idx] = v;

@@ -1000,6 +1000,20 @@ body.live [data-dl], body.nodl [data-dl], body.ownfile [data-dl], body.ownfile #
 .livenow::before, .jtl::before { content: ""; width: 8px; height: 8px; flex: none; border-radius: 50%; background: #ef4444; box-shadow: 0 0 7px rgba(239, 68, 68, 0.9); }
 
 @media (max-width: 700px) {
+  body.replay:not(.embed):not(.pseudo-fullscreen) main.player-viewport {
+    overflow-y: auto;
+    justify-content: flex-start;
+    -webkit-overflow-scrolling: touch;
+  }
+  body.replay:not(.embed):not(.pseudo-fullscreen) #game-stage {
+    flex: 1 0 auto;
+    min-height: min(240px, 48dvh);
+  }
+  body.replay:not(.embed):not(.pseudo-fullscreen) #mstats-flow {
+    flex-shrink: 0;
+    margin: 10px auto 16px;
+    width: min(calc(100% - 16px), 560px);
+  }
   .rbar { padding: 8px 10px; grid-template-columns: auto auto minmax(0, 1fr) auto; grid-template-areas: "tl tl tl tl" "play rew clock pic" "speed speed speed speed" "cam cam cam cam"; gap: 6px 8px; }
   .rbar.islive { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "tl tl tl tl" "play clock live pic" "speed speed speed speed" "cam cam cam cam"; }
   .rbar.over.islive { grid-template-columns: auto minmax(0, 1fr) auto auto auto; grid-template-areas: "tl tl tl tl tl" "play clock live pic fsx" "speed speed speed speed speed" "cam cam cam cam cam"; }

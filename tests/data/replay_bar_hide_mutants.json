@@ -300,7 +300,7 @@
   {
    "id": "chevron_is_not_the_bar",
    "file": "web/player_replay.js",
-   "old": "return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, h ? h.bottom : a.bottom) };",
+   "old": "return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, t.bottom, h ? h.bottom : a.bottom) };",
    "new": "return a;",
    "test": "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheDocs",
    "why": "a peeking bar would leave while the pointer rests on its chevron or its handle"

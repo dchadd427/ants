@@ -45,6 +45,8 @@ function isOverlayModalOpen() {
     if (lm && !lm.hidden) return true;
     var ns = document.getElementById('name-step');
     if (ns && !ns.hidden) return true;
+    var rm = document.getElementById('rm');
+    if (rm && !rm.hidden) return true;
     return false;
 }
 
@@ -71,7 +73,7 @@ function normalizeWebResolution(raw) {
     var m = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(s);
     if (!m) return 'auto';
     var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-    if (w < 640 || h < 360 || w > 7680 || h > 4320) return 'auto';
+    if (w < 640 || h < 480 || w > 7680 || h > 4320) return 'auto';
     return w + 'x' + h;
 }
 

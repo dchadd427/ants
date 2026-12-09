@@ -28,7 +28,7 @@
     };
 
     function verdict(state) {
-        if (!state || state.replay || state.tutorial || state.matchOver) {
+        if (!state || state.replay || state.tutorial || state.matchOver || state.ready === false) {
             return { warn: false };
         }
         var kind = typeof state.leaveKind === 'number' ? state.leaveKind : -1;
@@ -115,27 +115,32 @@
             consequence: 'Your seat in this online room will be released.',
             confirmLabel: 'Leave Room',
             allowNewTab: allowNewTab,
-            liveRunning: true
+            liveRunning: false
         };
     }
 
     function readLiveState(win) {
         var mod = win.Module;
         var ready = !!win.isReadyToPlay;
+        var doc = win.document;
+        var ns = doc && typeof doc.getElementById === 'function' ? doc.getElementById('name-step') : null;
+        var nameStepOpen = !!(ns && !ns.hidden);
+        var active = ready && !nameStepOpen;
         var args = Array.isArray(win.ANTS_ARGS) ? win.ANTS_ARGS : [];
         var replay = !!win.ANTS_REPLAY_MODE;
         var tutorial = !!win.ANTS_TUTORIAL;
         var matchOver = !!win.__antsMatchOver;
-        var online = args.indexOf('--join-url') !== -1;
+        var online = active && args.indexOf('--join-url') !== -1;
         var matchRunning = false;
         var where = -1;
         var leaveKind = -1;
-        if (ready && mod) {
+        if (active && mod) {
             try { if (typeof mod._ants_match_running === 'function') matchRunning = mod._ants_match_running() === 1; } catch (e) {}
             try { if (typeof mod._ants_menu_get === 'function') where = mod._ants_menu_get(100); } catch (e) {}
             try { if (typeof mod._ants_menu_get === 'function') leaveKind = mod._ants_menu_get(102); } catch (e) {}
         }
         return {
+            ready: active,
             replay: replay,
             tutorial: tutorial,
             matchOver: matchOver,
@@ -200,6 +205,9 @@
         var doc = win.document;
         var confirmedLeave = false;
         var pending = null;
+        var menuHeld = false;
+        var keptKeys = {};
+        var MODIFIER_KEY = /^(Shift|Control|Alt|AltGraph|Meta|OS|CapsLock|NumLock|ScrollLock|Fn)$/;
         var modal = buildModal(doc);
         var host = doc.getElementById('game-stage') || doc.body;
         if (host) host.appendChild(modal);
@@ -214,6 +222,26 @@
         var confirmBtn = doc.getElementById('leave-btn-confirm');
         var closeBtn = doc.getElementById('leave-btn-close');
 
+        function tellMenuOpen(on) {
+            var mod = win.Module;
+            if (!mod || typeof mod._ants_menu_open !== 'function') return;
+            if (on) {
+                if (menuHeld || doc.getElementById('game-menu')) return;
+                try { mod._ants_menu_open(1); menuHeld = true; } catch (e) {}
+            } else if (menuHeld) {
+                menuHeld = false;
+                if (!doc.getElementById('game-menu')) {
+                    try { mod._ants_menu_open(0); } catch (e) {}
+                }
+            }
+        }
+
+        function modalButtons() {
+            return [closeBtn, stayBtn, newTabBtn, confirmBtn].filter(function (b) {
+                return b && !b.hidden && !b.disabled;
+            });
+        }
+
         function clearHighlight() {
             if (pending && pending.trigger && pending.trigger.classList) {
                 pending.trigger.classList.remove('pending-target');
@@ -224,6 +252,7 @@
             clearHighlight();
             pending = null;
             modal.hidden = true;
+            tellMenuOpen(false);
             if (restoreFocus && typeof win.focusGame === 'function') win.focusGame();
         }
 
@@ -282,6 +311,7 @@
             confirmBtn.textContent = v.confirmLabel;
 
             modal.hidden = false;
+            tellMenuOpen(true);
             try { stayBtn.focus(); } catch (e) {}
         }
 
@@ -302,13 +332,74 @@
             proceedNow(req, true);
         });
 
+        function stopKey(e) {
+            if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+            else if (e.stopPropagation) e.stopPropagation();
+        }
+
         win.addEventListener('keydown', function (e) {
-            if (modal.hidden) return;
-            if (e.key === 'Escape') {
-                e.preventDefault();
-                e.stopImmediatePropagation();
-                closeModal(true);
+            var id = e.code || e.key || '';
+            if (modal.hidden) {
+                if (id && keptKeys[id]) {
+                    if (!e.repeat) {
+                        delete keptKeys[id];
+                    } else {
+                        if (e.preventDefault) e.preventDefault();
+                        stopKey(e);
+                    }
+                }
+                return;
             }
+            if (e.key === 'Escape') {
+                if (id && !e.repeat) keptKeys[id] = true;
+                if (e.preventDefault) e.preventDefault();
+                stopKey(e);
+                if (!e.repeat) closeModal(true);
+                return;
+            }
+            if (e.key === 'Tab') {
+                if (id && !e.repeat) keptKeys[id] = true;
+                var items = modalButtons();
+                if (items.length) {
+                    var first = items[0], last = items[items.length - 1];
+                    var activeEl = doc.activeElement;
+                    if (e.shiftKey && (activeEl === first || items.indexOf(activeEl) < 0)) {
+                        if (e.preventDefault) e.preventDefault();
+                        try { last.focus(); } catch (err) {}
+                    } else if (!e.shiftKey && (activeEl === last || items.indexOf(activeEl) < 0)) {
+                        if (e.preventDefault) e.preventDefault();
+                        try { first.focus(); } catch (err) {}
+                    }
+                }
+                stopKey(e);
+                return;
+            }
+            var btns = modalButtons();
+            if ((e.key === 'Enter' || e.key === ' ') && btns.indexOf(doc.activeElement) !== -1) {
+                if (id && !e.repeat) keptKeys[id] = true;
+                stopKey(e);
+                return;
+            }
+            if (!MODIFIER_KEY.test(e.key || '')) {
+                if (id && !e.repeat) keptKeys[id] = true;
+                if (e.preventDefault) e.preventDefault();
+                stopKey(e);
+            }
+        }, true);
+
+        win.addEventListener('keypress', function (e) {
+            var id = e.code || e.key || '';
+            if (modal.hidden && !(id && keptKeys[id])) return;
+            var btns = modalButtons();
+            if (!modal.hidden && btns.indexOf(doc.activeElement) === -1 && e.preventDefault) e.preventDefault();
+            stopKey(e);
+        }, true);
+
+        win.addEventListener('keyup', function (e) {
+            var id = e.code || e.key || '';
+            if (!(id && keptKeys[id])) return;
+            delete keptKeys[id];
+            stopKey(e);
         }, true);
 
         // Intercept clicks on all guarded topnav links/buttons
@@ -330,16 +421,23 @@
             });
         }
 
-        // Wrap intentional WASM leave/rematch transitions so beforeunload does not nag
-        ['antsLeaveToRoom', 'antsLeaveToHub', 'antsReplayLeave'].forEach(function (name) {
-            var prev = win[name];
-            if (typeof prev === 'function') {
-                win[name] = function () {
-                    confirmedLeave = true;
-                    return prev.apply(this, arguments);
-                };
-            }
-        });
+        // Wrap intentional WASM leave/rematch/replay transitions (including hooks defined after player_leave.js)
+        function wrapLeaveHooks() {
+            ['antsLeaveToRoom', 'antsLeaveToHub', 'antsReplayLeave'].forEach(function (name) {
+                var prev = win[name];
+                if (typeof prev === 'function' && !prev.__antsLeaveWrapped) {
+                    var wrapped = function () {
+                        confirmedLeave = true;
+                        return prev.apply(this, arguments);
+                    };
+                    wrapped.__antsLeaveWrapped = true;
+                    win[name] = wrapped;
+                }
+            });
+        }
+        wrapLeaveHooks();
+        if (typeof doc.addEventListener === 'function') doc.addEventListener('DOMContentLoaded', wrapLeaveHooks);
+        if (typeof win.setTimeout === 'function') win.setTimeout(wrapLeaveHooks, 0);
 
         // Accidental close / refresh / back-button guard (NEVER calls _ants_leave_match() so rejoin key survives!)
         win.addEventListener('beforeunload', function (e) {

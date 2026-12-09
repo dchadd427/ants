@@ -65,7 +65,7 @@ class TheGlue(unittest.TestCase):
     def test_the_zone_gives_the_games_logical_height_not_the_canvas_pixels(self):
         """The canvas of the real game holds device pixels (1080, 1440, 2160 high) while the game's picture is 540 rows: the glue asks the game (probe 41), and the bottom gap then follows the scale."""
         start = self.glue.index("zone: function () {") + len("zone: ")
-        end = self.glue.index(", bar: function () {", start)
+        end = re.search(r",\s*bar: function \(\) \{", self.glue[start:]).start() + start
         script = """
 const R = require(process.argv[1]);
 const zoneSource = process.argv[2];
@@ -104,7 +104,7 @@ console.log(JSON.stringify(out));
             self.assertIn(line, self.glue, line)
 
     def test_the_chevron_and_the_handle_are_part_of_the_bar_and_a_finger_swipes_up_on_the_handle(self):
-        for line in ("bar: function () { var a = $('rbar').getBoundingClientRect(), t = $('b-tab').getBoundingClientRect(), h = $('b-handle').hidden ? null : $('b-handle').getBoundingClientRect(); return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, h ? h.bottom : a.bottom) }; },",
+        for line in ("bar: function () { var a = $('rbar').getBoundingClientRect(), t = $('b-tab').getBoundingClientRect(), h = $('b-handle').hidden ? null : $('b-handle').getBoundingClientRect(); return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, t.bottom, h ? h.bottom : a.bottom) }; },",
                      "if (handleFrom && ev.pointerId === handleFrom.id && handleFrom.y - ev.clientY >= EDGE_SWIPE) { handleFrom = null; showBar(false); }",
                      "if (touchSeen && !noteShown) { noteShown = true; $('rnote').textContent = 'Tap the handle, or swipe it up, to bring the bar back'; $('rnote').hidden = false;"):
             self.assertIn(line, self.glue, line)

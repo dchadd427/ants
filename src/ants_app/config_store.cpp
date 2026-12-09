@@ -158,6 +158,7 @@ bool ConfigStore::save() const {
     }
     const std::string script = "try{window.localStorage.setItem('" + js_literal(location_) + "','" + js_literal(payload) + "');}catch(e){}";
     emscripten_run_script(script.c_str());
+    web_resolution_dirty_ = false;
     return true;
 #else
     // All at once: the whole file is written next to the final one and then given its name (a replace), so that a program that dies in the middle of a write, or a second window of

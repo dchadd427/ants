@@ -59,6 +59,7 @@ function ok(cond, msg) {
     // Pre-match online waiting room
     const waiting = PlayerLeave.verdict({ matchRunning: false, online: true, leaveKind: -1, targetLabel: 'Lobbies', targetUrl: '/?view=lobbies' });
     ok(waiting.warn === true && waiting.title === 'Leave the waiting room?' && waiting.confirmLabel === 'Leave Room', 'waiting room verdict');
+    ok(waiting.liveRunning === false, 'waiting room never claims a match is running live');
 
     // Action (e.g. Sign Out) disallows Open in New Tab
     const signOut = PlayerLeave.verdict({ matchRunning: true, online: true, leaveKind: K.FORFEIT, targetLabel: 'Sign Out', isAction: true });
@@ -215,6 +216,14 @@ function ok(cond, msg) {
     ok(leftMatchCalls === prevLeft, 'post-match does not call _ants_leave_match');
     ok(assignedUrls[assignedUrls.length - 1] === '/?view=history', 'post-match navigates immediately');
     ok(ctrl2.isOpen() === false, 'post-match shows no modal');
+
+    // Pre-load (not ready) online page never warns on nav click or beforeunload
+    win.isReadyToPlay = false;
+    mockState.matchOver = false;
+    const preLoadUnload = { defaultPrevented: false, returnValue: undefined, preventDefault() { this.defaultPrevented = true; } };
+    (winListeners.beforeunload || []).forEach(fn => fn(preLoadUnload));
+    ok(preLoadUnload.defaultPrevented === false, 'beforeunload does not warn before WASM is ready');
+    win.isReadyToPlay = true;
 })();
 
 console.log('ok: ' + checks + ' checks');

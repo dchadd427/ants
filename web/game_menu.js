@@ -170,16 +170,16 @@
         function placeButtons() {
             var topGear = doc.getElementById('btnOpenSettings');
             var fullscreen = doc.getElementById('fullscreen-btn'), picwrap = doc.getElementById('picwrap');
-            if (page.replay) {
-                if (picwrap && picwrap.parentNode) picwrap.parentNode.insertBefore(makeButton('gm-bar', 'settings-btn-bar'), picwrap);
-                return;
-            }
             if (topGear) {
                 externalButtons.push(topGear);
                 wireTrigger(topGear);
                 buttons.push(topGear);
+            }
+            if (page.replay) {
+                if (picwrap && picwrap.parentNode) picwrap.parentNode.insertBefore(makeButton('gm-bar', 'settings-btn-bar'), picwrap);
                 return;
             }
+            if (topGear) return;
             if (fullscreen && fullscreen.parentNode) fullscreen.parentNode.insertBefore(makeButton('gm-top', 'settings-btn'), fullscreen);      // (in the bar, before Fullscreen)
         }
 
@@ -265,7 +265,7 @@
             return wrap;
         }
 
-        // The web 3D internal render resolution dropdown: Auto (Native — W x H) plus all standard display resolutions
+        // The web 3D internal render resolution dropdown: Auto (Native - W x H) plus all standard display resolutions
         function resolutionDropdown(row, resLabelId, own) {
             var table = webResTable();
             if (!table) return null;

@@ -771,7 +771,7 @@
                 }
                 if (from && typeof from.roster === 'number') meta.appendChild(chipsOf(doc, playersOf(from.roster, from.names)));
             },
-            // the bar's buttons: the way back is "Matches" here, and the bar's Menu has a way to open another file (web/game_bar.js makes its line from this button, which is kept out of sight)
+            // the bar's buttons: the way back is "Matches" here, and #own-more lets the viewer open another local recording file (kept out of sight when not needed)
             chrome: function () {
                 var back = doc.getElementById('all-btn'), hold = doc.getElementById('own-hold');
                 if (back) back.textContent = '‹ Matches';
