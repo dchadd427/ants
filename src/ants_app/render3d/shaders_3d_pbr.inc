@@ -139,6 +139,11 @@ void main() {
 )GLSL";
 
 constexpr const char* kPbrInstancedFs = R"GLSL(
+#if defined(ANTS_WEBGL)
+#define PBR_MP mediump
+#else
+#define PBR_MP
+#endif
 const float PI = 3.14159265359;
 
 layout(std140) uniform TeamColorBlock {
@@ -401,32 +406,32 @@ void main() {
     vec4 matEmis = u_matEmissive[mi];
     vec4 matLayers = u_matTexLayers[mi];
 
-    vec3 baseCol = matBase.rgb;
+    PBR_MP vec3 baseCol = matBase.rgb;
     int tid = clamp(int(floor(v_teamId + 0.5)), 0, 3);
     if (v_teamSlot == 1u) {
-        vec3 tc = u_teamColors[tid].rgb;
-        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        PBR_MP vec3 tc = u_teamColors[tid].rgb;
+        PBR_MP float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.88);
     } else if (v_teamSlot == 2u) {
-        vec3 tc = u_teamColors[4 + tid].rgb;
-        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        PBR_MP vec3 tc = u_teamColors[4 + tid].rgb;
+        PBR_MP float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.96);
     } else if (v_teamSlot == 3u && u_teamColors[tid].a > 0.5) {
         // Custom-colored anthill waving pennant flag & team trim accents
-        vec3 tc = u_teamColors[tid].rgb;
-        float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
+        PBR_MP vec3 tc = u_teamColors[tid].rgb;
+        PBR_MP float tLuma = dot(tc, vec3(0.2126, 0.7152, 0.0722));
         baseCol = mix(vec3(tLuma), tc, 0.94);
     } else if (v_teamSlot == 4u && u_teamColors[tid].a > 0.5) {
         // Custom-colored anthill sculpted clay mound: neutralize classic soil tint, then harmonize with colony hue
-        vec3 tc = u_teamColors[tid].rgb;
-        float soilLuma = clamp(dot(baseCol, vec3(0.2126, 0.7152, 0.0722)), 0.16, 0.52);
-        vec3 neutralEarth = vec3(soilLuma * 1.10, soilLuma * 0.94, soilLuma * 0.80);
-        vec3 colonyEarth = clamp(tc * 0.78 + vec3(0.055), vec3(0.03), vec3(0.95));
+        PBR_MP vec3 tc = u_teamColors[tid].rgb;
+        PBR_MP float soilLuma = clamp(dot(baseCol, vec3(0.2126, 0.7152, 0.0722)), 0.16, 0.52);
+        PBR_MP vec3 neutralEarth = vec3(soilLuma * 1.10, soilLuma * 0.94, soilLuma * 0.80);
+        PBR_MP vec3 colonyEarth = clamp(tc * 0.78 + vec3(0.055), vec3(0.03), vec3(0.95));
         baseCol = mix(neutralEarth, colonyEarth, 0.44);
     }
-    float alpha = matBase.a;
-    float metallic = matPbr.x;
-    float roughness = matPbr.y;
+    PBR_MP float alpha = matBase.a;
+    PBR_MP float metallic = matPbr.x;
+    PBR_MP float roughness = matPbr.y;
     float normScale = matPbr.z;
     int matKind = int(floor(matPbr.w + 0.5));
     int hasNorm = (matEmis.w > 0.5 && (v_flags & 1u) != 0u) ? 1 : 0;
@@ -460,10 +465,10 @@ void main() {
     }
     vec3 V = (u_isOrtho != 0) ? normalize(u_viewDir) : normalize(u_cameraPos - v_worldPos);
 
-    vec4 baseSample = texture(u_baseArray, vec3(v_uv, matLayers.x));
-    vec4 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z));
-    float rough = clamp(roughness * mrSample.g, 0.04, 0.98);
-    float met = clamp(metallic * mrSample.b, 0.0, 1.0);
+    PBR_MP vec4 baseSample = texture(u_baseArray, vec3(v_uv, matLayers.x));
+    PBR_MP vec4 mrSample = texture(u_mrArray, vec3(v_uv, matLayers.z));
+    PBR_MP float rough = clamp(roughness * mrSample.g, 0.04, 0.98);
+    PBR_MP float met = clamp(metallic * mrSample.b, 0.0, 1.0);
     if (doProcNoise && matKind == 5) {
         rough = clamp(rough + (stoneGrain - 0.5) * 0.14 + (stoneFine - 0.5) * 0.08, 0.46, 0.96);
     } else if (doProcNoise && matKind == 4) {
@@ -481,13 +486,13 @@ void main() {
         microCav *= mix(0.92, 1.05, vnoise3(v_worldPos * 32.0));
     }
 
-    vec3 bakedCol = clamp(v_color, 0.0, 1.0);
-    float vMax = max(max(bakedCol.r, bakedCol.g), bakedCol.b);
-    float vMin = min(min(bakedCol.r, bakedCol.g), bakedCol.b);
-    float isGrayAo = smoothstep(0.014, 0.003, vMax - vMin) * smoothstep(0.40, 0.46, vMax);
-    vec3 vChroma = vMax > 1e-4 ? (bakedCol / vMax) : vec3(1.0);
-    vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
-    vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
+    PBR_MP vec3 bakedCol = clamp(v_color, 0.0, 1.0);
+    PBR_MP float vMax = max(max(bakedCol.r, bakedCol.g), bakedCol.b);
+    PBR_MP float vMin = min(min(bakedCol.r, bakedCol.g), bakedCol.b);
+    PBR_MP float isGrayAo = smoothstep(0.014, 0.003, vMax - vMin) * smoothstep(0.40, 0.46, vMax);
+    PBR_MP vec3 vChroma = vMax > 1e-4 ? (bakedCol / vMax) : vec3(1.0);
+    PBR_MP vec3 vAlbedoMul = mix(bakedCol, vChroma, isGrayAo);
+    PBR_MP vec3 albedo = max(baseCol * baseSample.rgb * vAlbedoMul * microCav, 0.0);
 
     bool isWinterFurJacket = ((v_flags & 4u) != 0u) && (matKind == 4);
     bool isWinterShearling = isWinterFurJacket && (matPbr.y > 0.93);
@@ -547,12 +552,12 @@ void main() {
     float spotFocus = mix(u_spotParams.x, u_spotParams.y, pow(keyDot, u_spotParams.z));
     float shadowVis = (u_useShadowMap != 0 && keyDot > 0.0) ? samplePbrShadow(v_worldPos, N, u_keyDir) : 1.0;
     float keyShadowMul = mix(1.0 - clamp(u_shadowStrength, 0.0, 0.92), 1.0, shadowVis);
-    vec3 baseF0 = isWinterShearling ? vec3(0.010)
-                : (isWinterFurJacket ? vec3(0.014)
-                : (isRainPoncho ? vec3(0.024) : vec3(0.045)));
-    vec3 F0 = mix(baseF0, albedo, met);
+    PBR_MP vec3 baseF0 = isWinterShearling ? vec3(0.010)
+                       : (isWinterFurJacket ? vec3(0.014)
+                       : (isRainPoncho ? vec3(0.024) : vec3(0.045)));
+    PBR_MP vec3 F0 = mix(baseF0, albedo, met);
     vec3 specAcc = vec3(0.0);
-    vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
+    PBR_MP vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
     if (u_quality >= 2) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
@@ -567,32 +572,32 @@ void main() {
         Lo += u_keyColor * pow(max(dot(N, Hk), 0.0), 112.0) * glintMask * 0.28;
     }
 )GLSL" R"GLSL(
-    vec3 bakedAo = vec3(vMax);
-    vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
-    vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
-    float aoScalar = dot(aoEff, vec3(0.2126, 0.7152, 0.0722)) * min(microCav, 1.0);
-    float geoAo = mix(0.68, 1.0, smoothstep(0.0, 0.28, v_worldPos.y)) * mix(0.74, 1.0, smoothstep(-0.48, 0.52, N.y));
-    vec3 directAo = mix(vec3(1.0), aoSoft, isGrayAo * (alpha < 0.99 ? 0.16 : 0.56));
+    PBR_MP vec3 bakedAo = vec3(vMax);
+    PBR_MP vec3 aoSoft = mix(vec3(1.0), bakedAo, 0.78);
+    PBR_MP vec3 aoEff = mix(vec3(0.92), aoSoft, isGrayAo);
+    PBR_MP float aoScalar = dot(aoEff, vec3(0.2126, 0.7152, 0.0722)) * min(microCav, 1.0);
+    PBR_MP float geoAo = mix(0.68, 1.0, smoothstep(0.0, 0.28, v_worldPos.y)) * mix(0.74, 1.0, smoothstep(-0.48, 0.52, N.y));
+    PBR_MP vec3 directAo = mix(vec3(1.0), aoSoft, isGrayAo * (alpha < 0.99 ? 0.16 : 0.56));
 
     vec3 R = reflect(-V, N);
     float NoV = max(dot(N, V), 0.0);
-    float omV5 = pow5(1.0 - NoV);
-    float specOccl = (u_quality >= 2)
+    PBR_MP float omV5 = pow5(1.0 - NoV);
+    PBR_MP float specOccl = (u_quality >= 2)
         ? clamp(pow(NoV + aoScalar, exp2(-16.0 * rough - 1.0)) - 1.0 + aoScalar, 0.0, 1.0)
         : clamp(aoScalar + NoV * (1.0 - rough) * 0.35, 0.0, 1.0);
-    float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
-    vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
-    vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
-    float envAtten = (1.0 - rough) * (1.0 - rough);
-    vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
-    float metalEnvBoost = mix(1.0, 1.38, metalPol);
-    float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
-    vec3 baseEnv = studioEnv(R, rough);
-    vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
-    vec3 envCoat = vec3(0.0);
+    PBR_MP float sunLitTerm = shadowVis * smoothstep(-0.12, 0.36, dot(N, u_keyDir));
+    PBR_MP vec3 coolShadowTint = mix(vec3(0.84, 0.91, 1.12), vec3(1.0), sunLitTerm);
+    PBR_MP vec3 ambDiff = mix(u_groundColor * 0.88, u_skyColor * 1.08, N.y * 0.5 + 0.5) * coolShadowTint * albedo * (1.0 - met) * 0.25 * u_lightMix.x * aoEff * geoAo;
+    PBR_MP float envAtten = (1.0 - rough) * (1.0 - rough);
+    PBR_MP vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
+    PBR_MP float metalEnvBoost = mix(1.0, 1.38, metalPol);
+    PBR_MP float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
+    PBR_MP vec3 baseEnv = studioEnv(R, rough);
+    PBR_MP vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
+    PBR_MP vec3 envCoat = vec3(0.0);
     if (coatW > 0.005) {
 #if defined(ANTS_WEBGL)
-        vec3 coatEnv = baseEnv * mix(1.0, 1.18, clamp(rough - coatR, 0.0, 1.0));
+        PBR_MP vec3 coatEnv = baseEnv * mix(1.0, 1.18, clamp(rough - coatR, 0.0, 1.0));
 #else
         vec3 coatEnv = studioEnv(R, coatR);
 #endif
@@ -600,7 +605,7 @@ void main() {
                   (matKind == 2 ? 0.20 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
     }
 
-    vec3 sssBounce = vec3(0.0);
+    PBR_MP vec3 sssBounce = vec3(0.0);
     float rawKeyN = dot(N, u_keyDir);
     if (matKind == 2) {
         float wrapKey = clamp((rawKeyN + 0.30) / 1.30, 0.0, 1.0);
@@ -636,9 +641,9 @@ void main() {
                  : (isWinterFurJacket ? 0.04
                  : (isRainPoncho ? 0.08
                  : (matKind == 6 ? 0.34 : (matKind == 1 ? 0.28 : (matKind == 2 ? 0.34 : (matKind == 3 ? 0.24 : (matKind == 5 ? 0.14 : mix(0.18, 0.32, metalPol))))))));
-    vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
+    PBR_MP vec3 rimGlow = rimTint * fresnelRim * rimMask * rimStr * (1.0 - 0.50 * rough) * u_rimBoost * aoEff * geoAo;
 
-    vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));
+    PBR_MP vec3 outCol = linearToSrgb(acesFilm((Lo * directAo + ambDiff + envSpec + envCoat + sssBounce + rimGlow + matEmis.rgb) * u_lightMix.z));
     float outAlpha = 1.0;
     if (alpha < 0.99) {
         float baseA = clamp(alpha * baseSample.a, 0.0, 1.0);
@@ -791,31 +796,36 @@ void main() {
 )GLSL";
 
 constexpr const char* kSceneFxaaFs = R"GLSL(
+#if defined(ANTS_WEBGL)
+#define FXAA_MP mediump
+#else
+#define FXAA_MP
+#endif
 in vec2 v_uv;
 uniform sampler2D u_sceneTex;
 uniform vec2 u_invTexSize;
 out vec4 fragColor;
 
-float fxaaLuma(vec3 c) {
+FXAA_MP float fxaaLuma(FXAA_MP vec3 c) {
     return dot(c, vec3(0.299, 0.587, 0.114));
 }
 
 void main() {
-    vec3 rgbM  = texture(u_sceneTex, v_uv).rgb;
-    vec3 rgbNW = texture(u_sceneTex, v_uv + vec2(-1.0, -1.0) * u_invTexSize).rgb;
-    vec3 rgbNE = texture(u_sceneTex, v_uv + vec2( 1.0, -1.0) * u_invTexSize).rgb;
-    vec3 rgbSW = texture(u_sceneTex, v_uv + vec2(-1.0,  1.0) * u_invTexSize).rgb;
-    vec3 rgbSE = texture(u_sceneTex, v_uv + vec2( 1.0,  1.0) * u_invTexSize).rgb;
+    FXAA_MP vec3 rgbM  = texture(u_sceneTex, v_uv).rgb;
+    FXAA_MP vec3 rgbNW = texture(u_sceneTex, v_uv + vec2(-1.0, -1.0) * u_invTexSize).rgb;
+    FXAA_MP vec3 rgbNE = texture(u_sceneTex, v_uv + vec2( 1.0, -1.0) * u_invTexSize).rgb;
+    FXAA_MP vec3 rgbSW = texture(u_sceneTex, v_uv + vec2(-1.0,  1.0) * u_invTexSize).rgb;
+    FXAA_MP vec3 rgbSE = texture(u_sceneTex, v_uv + vec2( 1.0,  1.0) * u_invTexSize).rgb;
 
-    float lumaM  = fxaaLuma(rgbM);
-    float lumaNW = fxaaLuma(rgbNW);
-    float lumaNE = fxaaLuma(rgbNE);
-    float lumaSW = fxaaLuma(rgbSW);
-    float lumaSE = fxaaLuma(rgbSE);
+    FXAA_MP float lumaM  = fxaaLuma(rgbM);
+    FXAA_MP float lumaNW = fxaaLuma(rgbNW);
+    FXAA_MP float lumaNE = fxaaLuma(rgbNE);
+    FXAA_MP float lumaSW = fxaaLuma(rgbSW);
+    FXAA_MP float lumaSE = fxaaLuma(rgbSE);
 
-    float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
-    float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
-    float lumaRange = lumaMax - lumaMin;
+    FXAA_MP float lumaMin = min(lumaM, min(min(lumaNW, lumaNE), min(lumaSW, lumaSE)));
+    FXAA_MP float lumaMax = max(lumaM, max(max(lumaNW, lumaNE), max(lumaSW, lumaSE)));
+    FXAA_MP float lumaRange = lumaMax - lumaMin;
     if (lumaRange < max(0.0312, lumaMax * 0.125)) {
         fragColor = vec4(rgbM, 1.0);
         return;
@@ -828,12 +838,17 @@ void main() {
     float rcpDirMin = 1.0 / (min(abs(dir.x), abs(dir.y)) + dirReduce);
     dir = clamp(dir * rcpDirMin, vec2(-8.0), vec2(8.0)) * u_invTexSize;
 
-    vec3 rgbA = 0.5 * (texture(u_sceneTex, v_uv + dir * (1.0 / 3.0 - 0.5)).rgb +
-                       texture(u_sceneTex, v_uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+    FXAA_MP vec3 rgbA = 0.5 * (texture(u_sceneTex, v_uv + dir * (1.0 / 3.0 - 0.5)).rgb +
+                               texture(u_sceneTex, v_uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+#if defined(ANTS_WEBGL)
+    // WebGL2 fast 7-tap edge FXAA (5-tap early-out on flat pixels + 2-tap directional edge blend, skipping outer rgbB taps).
+    fragColor = vec4(rgbA, 1.0);
+#else
     vec3 rgbB = rgbA * 0.5 + 0.25 * (texture(u_sceneTex, v_uv + dir * -0.5).rgb +
                                      texture(u_sceneTex, v_uv + dir *  0.5).rgb);
     float lumaB = fxaaLuma(rgbB);
     fragColor = vec4((lumaB < lumaMin || lumaB > lumaMax) ? rgbA : rgbB, 1.0);
+#endif
 }
 )GLSL";
 

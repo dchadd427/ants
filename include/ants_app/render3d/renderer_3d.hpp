@@ -276,6 +276,7 @@ public:
     static const char* start_backdrop_sky_vs_source() noexcept;
     static const char* start_backdrop_sky_fs_source() noexcept;
     static const char* pbr_fs_source() noexcept;
+    static const char* fxaa_fs_source() noexcept;
 
 private:
     bool init_shadow_target(int32_t size, std::string* error_out);

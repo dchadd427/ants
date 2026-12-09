@@ -1148,7 +1148,7 @@ void main() {
     mediump float rough = clamp((baked.a - 0.25) * (1.0 / 0.75), 0.22, 0.96);
     mediump float specBoost = mix(0.145, 0.022, clamp((rough - 0.26) * 1.55, 0.0, 1.0));
 
-    if (u_quality >= 1) {
+    if (u_quality >= 2) {
         float fw = max(length(fwidth(p)), 1e-4);
         float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
         if (aaFine > 0.01) {

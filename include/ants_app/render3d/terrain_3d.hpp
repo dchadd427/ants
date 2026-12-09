@@ -63,13 +63,13 @@ public:
     static constexpr int32_t kPrebakeMaxChunks = 9;
     static constexpr int32_t kDetailLutSize = 256;
     static constexpr int32_t kDetailLutLayers = 3;
-    static constexpr int32_t kBakedLandTexSize = 384;  // WebGL2-only pre-baked chunk land albedo+roughness (384x384x28 RGBA8 = 15.75 MiB)
+    static constexpr int32_t kBakedLandTexSize = 512;  // WebGL2-only pre-baked chunk land albedo+roughness (512x512x28 RGBA8 + mipmaps = 37.33 MiB)
 
     static constexpr uint64_t web_baked_land_vram_bytes(int32_t slots) noexcept {
-        return slots > 0
-            ? static_cast<uint64_t>(slots) * static_cast<uint64_t>(kBakedLandTexSize) *
-              static_cast<uint64_t>(kBakedLandTexSize) * 4ull
-            : 0ull;
+        if (slots <= 0) return 0ull;
+        const uint64_t base = static_cast<uint64_t>(slots) * static_cast<uint64_t>(kBakedLandTexSize) *
+                              static_cast<uint64_t>(kBakedLandTexSize) * 4ull;
+        return (base * 4ull) / 3ull;  // Full mipmap chain (GL_LINEAR_MIPMAP_LINEAR) adds +1/3 VRAM
     }
 
     /// Deterministically bakes a periodic 256x256x3 RGBA8 procedural detail LUT (Gravel, Slate, Water/Caustics).
