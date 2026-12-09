@@ -689,7 +689,7 @@ test('Web launchGame prefers live ants.settings over stale opts.*, keeps mobile 
       );
       const api = fn(
         win,
-        { DEFAULT_WEB_RESOLUTION: '1920x1080' },
+        { DEFAULT_WEB_RESOLUTION: 'auto' },
         () => Boolean(mobile),
         (k) => settingsIni.parseIniText(store.get('ants.settings') || '').get(k) || '',
         (k, v) => {
@@ -710,7 +710,7 @@ test('Web launchGame prefers live ants.settings over stale opts.*, keeps mobile 
     assert.equal(settingsIni.parseIniText(conflict.store.get('ants.settings')).get('web_resolution'), '3840x2160');
 
     const mobileUnset = runViewportRes({ mobile: true });
-    assert.equal(mobileUnset.api.get(), '1280x720', 'player_viewport.js defaults unset mobile resolution to 1280x720');
+    assert.equal(mobileUnset.api.get(), 'auto', 'player_viewport.js defaults unset mobile resolution to auto');
     assert.equal(mobileUnset.store.has('ants.web_res.v1'), false);
   }
 });

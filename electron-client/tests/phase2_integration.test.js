@@ -1862,6 +1862,8 @@ test('Discord avatars: non-teardown of unchanged #profileAvatar & sidebar .p-av,
     resolveGuestDisplayNameSafe: () => 'Guest 482913',
     loadStoredGuestName: () => '',
     normalizePingMs: (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : null),
+    isSelfWhoRow: (item, myNameLower) => Boolean(item && item.name && item.name.toLowerCase() === myNameLower),
+    lookupActiveLobbySeatPing: () => null,
     buildPingBars: (v) => ({ node: new MockNode('', 'span'), tooltip: v !== null ? `Ping: ${v} ms` : 'Ping: --' }),
     resolvePlayerPresence: (p) => ({
       dotCls: p.at || 'look',

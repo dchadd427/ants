@@ -26,6 +26,20 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.24.5 - 2026-12-09 - Stability, Performance, and UI Polish
+
+**For players:**
+- Unified the site top navigation bar across Play, Matches, Replays, and Admin pages with deep links into Settings and Profile.
+- Simplified the Video resolution picker to clean aspect-matched height tiers (`Auto (Native)` plus `720p`, `900p`, `1080p`, `1440p`, and `4K`) and persisted web game settings reliably across sessions.
+- Replaced themed lobby names with a clean numerical 25-room pool (`Lobby #1` through `Lobby #25`) with live sidebar ping telemetry and synchronized lobby team colors across desktop and web clients.
+- Accelerated 3D terrain rendering in WebGL2 and native OpenGL using a GPU color lookup table, and anchored rain and lightning weather effects cleanly to world space.
+- Added direct `Ants` Desktop and Start Menu shortcuts in the Windows installer for one-click native launch alongside the Hub client.
+
+**Fixes:**
+- Fixed web replay and mapmaker map path resolution, popup audio handoff, and Leave Game confirmation handling in browser matches.
+- Fixed Electron desktop Discord avatars (eliminating sidebar flicker and stale failed-image retries) and bundled 3D model packs cleanly without compressed duplicates.
+- Fixed unsigned macOS auto-updater fallback (offering a direct Download Update action) and resolved Name-Sheet and Guest-Welcome modal clipping.
+
 ## v0.24.4 - 2026-12-08 - Web player quality, scaling, FPS, and modular top bar
 
 **For players:**

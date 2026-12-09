@@ -588,7 +588,7 @@ void test_settings() {
             ConfigStore parsed_explicit;
             parsed_explicit.parse(explicit_write);
             check(parsed_explicit.get_string("aspect", "", 16) == "21:9" &&
-                      parsed_explicit.get_string("web_resolution", "", 24) == "3840x2160",
+                      parsed_explicit.get_string("web_resolution", "", 24) == "2160p",
                   "explicit C++ writes to aspect and web_resolution override stale live storage while dirty");
             check(web_store.save(), "ConfigStore::save clears dirty flags after persisting");
             const std::string after_save = web_store.serialise_preserving_web_keys("aspect=auto\nweb_resolution=auto\n");
