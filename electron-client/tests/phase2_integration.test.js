@@ -2261,7 +2261,7 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   const renderedRows = findByClass(playerListNode, 'p-row');
   assert.equal(renderedRows.length, 5);
   const rowInfo = renderedRows.map((r) => {
-    const nameEl = findByClass(r, 'p-name')[0];
+    const nameEl = findByClass(r, 'p-name-text')[0] || findByClass(r, 'p-name')[0];
     const bars = findByClass(r, 'ping-bars')[0];
     const youBadge = findByClass(r, 'p-you-badge');
     return { text: nameEl.textContent, isYou: youBadge.length > 0, barsCls: bars.className, title: bars.title };
@@ -2286,7 +2286,7 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   state.lobby.connected = false;
   sandbox.out.renderSidebarPlayersReal();
   const afterLeaveRows = findByClass(playerListNode, 'p-row').map((r) => ({
-    text: findByClass(r, 'p-name')[0].textContent,
+    text: (findByClass(r, 'p-name-text')[0] || findByClass(r, 'p-name')[0]).textContent,
     isYou: findByClass(r, 'p-you-badge').length > 0,
     title: findByClass(r, 'ping-bars')[0].title,
   }));
@@ -2419,4 +2419,36 @@ test('Spectate presence: at:watch sends Spectating with valid map and renders in
   const bare = sandbox.out.resolvePlayerPresence({ name: 'Ada', at: 'watch' });
   assert.equal(bare.dotCls, 'watch');
   assert.equal(bare.detail, 'Spectating');
+});
+
+test('Section 26 integration: sidebar [joinBtn?, pingBars, moreBtn] order, chat_talk web/dev_stack wiring, and 3D HUD wrapped chat color', () => {
+  const readClient = (rel) => fs.readFileSync(path.join(CLIENT_DIR, rel), 'utf8');
+  const html = readClient('renderer/index.html');
+  const styles = readClient('renderer/styles.css');
+  const appJs = readClient('renderer/app.js');
+  const talkJs = readClient('renderer/chat_talk.js');
+  const talkCss = readClient('renderer/chat_talk.css');
+  const devStack = readClient('scripts/dev_stack.js');
+  const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
+  const hudCpp = fs.readFileSync(path.join(REPO_ROOT, 'src', 'ants_app', 'hud_3d_render.cpp'), 'utf8');
+
+  // Web & dev_stack asset wiring + CSP/security checks
+  assert.ok(html.includes('href="chat_talk.css"') && html.includes('src="chat_talk.js"'), 'index.html must load chat_talk assets');
+  assert.ok(dockerfile.includes('electron-client/renderer/chat_talk.css') && dockerfile.includes('electron-client/renderer/chat_talk.js'), 'Dockerfile must copy chat_talk assets');
+  assert.ok(devStack.includes("'/chat_talk.css'") && devStack.includes("'/chat_talk.js'"), 'dev_stack.js must serve chat_talk assets');
+  assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(talkJs), 'chat_talk.js must have zero XSS sinks');
+  assert.ok(!/#db4b13/i.test(talkCss), 'chat_talk.css must have zero legacy #db4b13 orange');
+
+  // Sidebar ping column CSS & DOM order [joinBtn?, pingBars, moreBtn]
+  assert.ok(styles.includes('.p-right-meta') && styles.includes('margin-left: auto;'), '.p-right-meta must align right with margin-left: auto');
+  assert.ok(styles.includes('width: 22px;') && styles.includes('justify-content: flex-end;'), '.ping-bars must have fixed width 22px');
+  const rightMetaIdx = appJs.indexOf("const rightMeta = el('div', 'p-right-meta');");
+  const rightMetaBlock = appJs.slice(rightMetaIdx, rightMetaIdx + 1200);
+  const joinPos = rightMetaBlock.indexOf('rightMeta.appendChild(joinBtn);');
+  const pingPos = rightMetaBlock.indexOf('rightMeta.appendChild(pingBars);');
+  const morePos = rightMetaBlock.indexOf('rightMeta.appendChild(moreBtn);');
+  assert.ok(joinPos > 0 && pingPos > joinPos && morePos > pingPos, '.p-right-meta must append in exact order [joinBtn?, pingBars, moreBtn]');
+
+  // 3D HUD wrapped chat lines keep team/amber color (no li == 0 gate)
+  assert.ok(!hudCpp.includes('li == 0 && item.color'), 'hud_3d_render.cpp must not gate chat color on li == 0');
 });

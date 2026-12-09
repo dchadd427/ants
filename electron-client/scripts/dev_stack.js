@@ -5065,6 +5065,7 @@ async function main() {
       p === '/match_detail.css' ||
       p === '/chat_plus.css' ||
       p === '/chat_images.css' ||
+      p === '/chat_talk.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
       p === '/auth_popup_done.js' ||
@@ -5074,6 +5075,7 @@ async function main() {
       p === '/map_picker.js' ||
       p === '/chat_plus.js' ||
       p === '/chat_images.js' ||
+      p === '/chat_talk.js' ||
       p === '/hotkeys_ui.js' ||
       p === '/ui_modals.js'
     ) {

@@ -1002,9 +1002,9 @@ void Hud3D::render(IRenderer& renderer,
                     const std::string combined = item.header.empty() ? item.body : (item.header + " " + item.body);
                     const auto wrapped = wrap_label_text(renderer, combined, std::max(40, feed.w - 4), FontSize::Px12);
                     for (size_t li = 0; li < wrapped.size(); ++li) {
-                        const ColorRGBA col = (li == 0 && item.color == 4)
+                        const ColorRGBA col = (item.color == 4)
                             ? with_alpha(kAmber, fade)
-                            : (li == 0 && item.color <= 3 ? with_alpha(hdr_col, fade) : with_alpha(kTextPrimary, fade));
+                            : (item.color <= 3 ? with_alpha(hdr_col, fade) : with_alpha(kTextPrimary, fade));
                         lines.push_back(RenderedLine{wrapped[li], col});
                     }
                 }

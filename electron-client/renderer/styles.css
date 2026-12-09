@@ -227,7 +227,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .p-dot.wait { background: #38bdf8; }
 .p-dot.look { background: #22c55e; }
 .p-info { flex: 1; min-width: 0; }
-.p-name { font-size: 12px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-name { display: flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; font-weight: 600; color: var(--text); }
+.p-name-text { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.p-name .p-you-badge,
+.p-name .role-badge { flex-shrink: 0; }
 .p-name .tag { font-size: 9px; font-weight: 700; padding: 1px 4px; border-radius: 3px; background: rgba(240, 188, 86, 0.16); color: var(--gold); margin-left: 4px; }
 .p-status { font-size: 10px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .p-status.play { color: #e8c37a; }
@@ -238,11 +241,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   background: rgba(22, 138, 74, 0.22); border: 1px solid rgba(22, 138, 74, 0.5); color: #7cd8a3;
 }
 .p-join:hover { background: rgba(22, 138, 74, 0.36); }
-.p-right-meta { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.p-right-meta { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
 
 /* Latency 4-bar signal indicator */
 .ping-bars {
-  display: inline-flex; align-items: flex-end; gap: 1.5px; height: 13px; padding: 0 2px;
+  display: inline-flex; align-items: flex-end; justify-content: flex-end; gap: 1.5px; width: 22px; height: 13px; padding: 0 2px;
   flex-shrink: 0; cursor: default;
 }
 .ping-bars i {

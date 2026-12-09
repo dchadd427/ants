@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="match_detail.css" />
   <link rel="stylesheet" href="chat_plus.css" />
   <link rel="stylesheet" href="chat_images.css" />
+  <link rel="stylesheet" href="chat_talk.css" />
 </head>
 <body>
   <div class="app-shell">
@@ -457,7 +458,7 @@
           <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
             <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room... (/ commands, @ mention)" />
             <span id="roomChatCharCount" class="chat-char-count hidden"></span>
-            <button class="btn-sm btn-emerald" type="submit">Send</button>
+            <button id="roomChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
         </section>
 
@@ -1356,6 +1357,7 @@
   <script src="ui_modals.js"></script>
   <script src="chat_images.js"></script>
   <script src="chat_plus.js"></script>
+  <script src="chat_talk.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

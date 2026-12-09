@@ -1334,6 +1334,8 @@
 
   let globalComposerCtrl = null;
   let roomComposerCtrl = null;
+  let globalTalkCtrl = null;
+  let roomTalkCtrl = null;
 
   function applyTheme(themeId) {
     const themesApi = window.AntsThemes;
@@ -1819,6 +1821,7 @@
       lockBar.classList.toggle('hidden', isRoom || signedIn);
     }
     if (chatImagesCtrl) chatImagesCtrl.syncControls();
+    if (typeof globalTalkCtrl !== 'undefined' && globalTalkCtrl) globalTalkCtrl.sync();
   }
 
   function updateProfileHeader() {
@@ -1963,6 +1966,7 @@
     $('roomChatFeed').classList.toggle('hidden', !isRoom);
     syncGlobalChatAuthLock();
     $('roomChatForm').classList.toggle('hidden', !isRoom);
+    if (typeof roomTalkCtrl !== 'undefined' && roomTalkCtrl) roomTalkCtrl.sync();
     $('globalChatStatus').classList.toggle('hidden', isRoom);
     $('roomChatSub').classList.toggle('hidden', !isRoom);
 
@@ -5983,7 +5987,9 @@
         const info = el('div', 'p-info');
         const nameEl = el('div', 'p-name');
         nameEl.title = pingTooltip;
-        appendNameWithTagSafe(nameEl, r.displayName, r.tag);
+        const nameText = el('span', 'p-name-text');
+        appendNameWithTagSafe(nameText, r.displayName, r.tag);
+        nameEl.appendChild(nameText);
         if (r.isSelfRow) {
           nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
         }
@@ -5993,8 +5999,6 @@
         row.appendChild(info);
 
         const rightMeta = el('div', 'p-right-meta');
-        rightMeta.appendChild(pingBars);
-
         if (r.canJoinRoom) {
           const joinBtn = el('button', 'p-join', 'Join');
           joinBtn.type = 'button';
@@ -6005,6 +6009,7 @@
           });
           rightMeta.appendChild(joinBtn);
         }
+        rightMeta.appendChild(pingBars);
         if (chatPlusCtrl) {
           const moreBtn = el('button', 'p-more-btn', '\u22ef');
           moreBtn.type = 'button';
@@ -6464,6 +6469,35 @@
 
     if (chatImagesCtrl) {
       chatImagesCtrl.wireDomEvents();
+    }
+
+    if (window.AntsChatTalk && typeof window.AntsChatTalk.mount === 'function') {
+      const globalInput = $('globalChatInput');
+      if (globalInput) {
+        globalTalkCtrl = window.AntsChatTalk.mount({
+          doc: document,
+          win: window,
+          dock: { root: $('chatDock'), field: globalInput },
+          feed: $('globalChatFeed'),
+          send: $('globalChatSendBtn'),
+          limit: 300,
+          emoji: true,
+          pickId: 'gt-pick-global',
+        });
+      }
+      const roomInput = $('roomChatInput');
+      if (roomInput) {
+        roomTalkCtrl = window.AntsChatTalk.mount({
+          doc: document,
+          win: window,
+          dock: { root: $('chatDock'), field: roomInput },
+          feed: $('roomChatFeed'),
+          send: $('roomChatSendBtn'),
+          limit: 100,
+          emoji: false,
+          asciiOnly: true,
+        });
+      }
     }
 
     const chimeBtn = $('btnToggleChatChime');
