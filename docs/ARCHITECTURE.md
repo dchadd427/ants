@@ -197,7 +197,7 @@ ants-cross-platform/
 │   │                                   # this machine, the pages served with nginx, for the browser checks
 │   ├── ci_light.sh                     # Does a pull request need all of CI or only the light checks? (the first job
 │   │                                   # of ci.yml: pages, documents and page tests only)
-│   ├── make_app_icons.py               # Draws the app icons (web/app/) and the browser-tab icon (web/favicon.*): pixel ant head
+│   ├── make_app_icons.py               # Draws the fallback desktop window icon data (src/ants_app/app_icon_data.inc) and pixel favicons
 │   │                                   # (needs Pillow; a developer's tool, in no build or test)
 │   └── front_page_art/                 # Makes the front page's pictures in web/front/ from the game's own assets
 │                                       # (needs Pillow; a developer's tool, in no build or test)

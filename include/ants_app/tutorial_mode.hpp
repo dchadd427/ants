@@ -337,10 +337,12 @@ private:
     int32_t adv3_blue_score_{0};
     bool adv5_bomb_planted_{false};
     bool adv5_return_bomb_planted_{false};
-    int32_t adv6_last_enemy_x_{0};
-    int8_t adv6_last_volley_dir_{0};    // +1 East (from A), -1 West (from B)
-    uint8_t adv6_volley_hits_{0};       // alternating hit count
+    uint32_t adv6_last_attacker_id_{0}; // Worker A (hero) or Worker B (partner) who landed the last valid hit
+    uint8_t adv6_last_knock_dir_{8};    // pending_dir (0..7) of the last valid hit (8 = none)
+    uint8_t adv6_volley_hits_{0};       // consecutive valid alternating opposing hits (0..10)
     uint8_t adv6_last_enemy_hp_{10};
+    uint32_t adv6_last_attack_serial_a_{0};
+    uint32_t adv6_last_attack_serial_b_{0};
     bool adv6_mud_order_issued_{false};
     uint8_t adv7_lit_mask_{0};          // bitmask over kAdv7AllRingFireTiles (0..7)
 

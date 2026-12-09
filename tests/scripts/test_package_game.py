@@ -69,8 +69,8 @@ def make_source(root, version="1.2.3"):
     write(os.path.join(root, "VERSION"), version + "\n")
     write(os.path.join(root, "LICENSE"), "license\n")
     write(os.path.join(root, "THIRD_PARTY_NOTICES.md"), "notices\n")
-    os.makedirs(os.path.join(root, "web", "app"), exist_ok=True)
-    shutil.copyfile(os.path.join(REPO, "web", "app", "icon-512.png"), os.path.join(root, "web", "app", "icon-512.png"))
+    os.makedirs(os.path.join(root, "assets", "ui_3d"), exist_ok=True)
+    shutil.copyfile(os.path.join(REPO, "assets", "ui_3d", "app_icon_3d.png"), os.path.join(root, "assets", "ui_3d", "app_icon_3d.png"))
     for name in ("ants.chd", "INTRO.MID", "INTRO.mp3", "LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf", "LibreFranklin-OFL.txt"):
         write(os.path.join(root, "Original-Ants", name), made_up_bytes(name))
     for name in ("TREASURE.LVL", "TINY.LVL"):
@@ -105,7 +105,7 @@ def run_tool(*args, env=None):
 EXPECTED_DATA = {
     "Original-Ants/ants.chd", "Original-Ants/INTRO.MID", "Original-Ants/INTRO.mp3", "Original-Ants/LibreFranklin-Medium.ttf", "Original-Ants/LibreFranklin-Black.ttf",
     "Original-Ants/LibreFranklin-OFL.txt", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/TINY.LVL", "assets/fonts/LibreBaskerville-Regular.ttf",
-    "assets/fonts/LibreBaskerville-OFL.txt", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "assets/fonts/LibreBaskerville-OFL.txt", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
 }
 
 

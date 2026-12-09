@@ -22,7 +22,7 @@ import test_web_seam as seam  # noqa: E402   (what a page names: its tags, and w
 REPO = seam.REPO
 GAME = ("index.html", "play.html", "mapmaker.html", "index.js", "index.wasm", "index.data", "lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "site_hooks.js", "update_notice.js",
         "player.css", "player_boot.js", "player_viewport.js", "player_leave.js", "player_replay.js", "front/topnav.css",
-        "manifest.webmanifest", "favicon.png", "mapmaker_atlas/atlas.json", "mapmaker_atlas/ground.png", "mapmaker_atlas/objects.png", "asset_catalog/index.html", "asset_catalog/catalog_data.js")
+        "favicon.png", "mapmaker_atlas/atlas.json", "mapmaker_atlas/ground.png", "mapmaker_atlas/objects.png", "asset_catalog/index.html", "asset_catalog/catalog_data.js")
 PAGES = (("web/shell.html", "index.html"), ("web/mapmaker.html", "mapmaker.html"), ("asset_catalog/index.html", "asset_catalog/index.html"))
 REVALIDATED = "no-cache, must-revalidate"
 KEPT_FOR_AN_IMAGE = ("@@BUILD_TIMESTAMP@@", "@@DATA_SIZE@@")      # the game page's two placeholders that a build outside an image leaves (the page says so: the size 0 is "not known", the build time is its own)

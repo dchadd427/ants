@@ -63,7 +63,7 @@ class Head(html.parser.HTMLParser):
             self.metas.append(a)
         elif tag == "link":
             self.links.append(a)
-            if a.get("rel") in ("stylesheet", "icon", "manifest", "apple-touch-icon", "preload", "shortcut icon") and a.get("href"):
+            if a.get("rel") in ("stylesheet", "icon", "preload", "shortcut icon") and a.get("href"):
                 self.loads.append(a["href"])
         elif tag == "script":
             self.script_type, self.script_text = a.get("type", ""), []
@@ -284,7 +284,7 @@ class TheFiles(unittest.TestCase):
                     path = path[3:]
                 path = path if path.startswith("/") else "/" + path
                 self.assertTrue(crawler_may_fetch(robots, path), "%s loads %s" % (address, loaded))
-        for address in ("/front/classic.css", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/assets/ui_3d/app_icon_3d.png", "/site_nav.js", "/update_notice.js", "/app/icon-192.png", "/manifest.webmanifest", "/favicon.png", "/favicon.ico",
+        for address in ("/front/classic.css", "/styles.css", "/app.js", "/src/themes.js", "/web/front/lobby_net.js", "/assets/ui_3d/app_icon_3d.png", "/site_nav.js", "/update_notice.js", "/favicon.png", "/favicon.ico",
                         "/mapmaker_atlas_3d/atlas.json", "/index.js", "/index.wasm", "/index.data", "/lvl_core.wasm", "/whats_new.json", "/sitemap.xml", "/robots.txt", "/front/preview_treasure.png", "/maps/previews/a.webp", "/maps/previews/%21Crossed%20Lake.webp",
                         "/map/treasure", "/map-library", "/map-library?page=2", "/map_library_data.js", "/map_pages.css", "/map_library.js", "/map_plays.js"):
             self.assertTrue(crawler_may_fetch(robots, address), address)

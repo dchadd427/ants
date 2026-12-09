@@ -240,10 +240,7 @@ PAGE = """<!DOCTYPE html>
 <meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/png" href="/favicon.png?v=0f8ec6d3">
-<link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#2b5f43">
-<link rel="apple-touch-icon" href="/app/apple-touch-icon.png?v=3ac4510d">
-<meta name="apple-mobile-web-app-title" content="Ants!">
 <link rel="preload" href="/front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="stylesheet" href="/front/classic.css">
 <link rel="stylesheet" href="/site_nav.css">

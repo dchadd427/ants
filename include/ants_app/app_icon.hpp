@@ -1,7 +1,7 @@
 #pragma once
 
 // The desktop game's own icon: the original game's icon (the 32 x 32 picture of 16 colors in Ants.exe, transparent around the ant, as the original has it). The picture is src/ants_app/app_icon_data.inc,
-// which tools/make_app_icons.py writes from the one grid that also draws the web icons and the Windows program file's icon (docs/INSTALL_AS_APP.md, "The desktop game's icon"). The window gets it from here.
+// which tools/make_app_icons.py writes from the original 32 x 32 icon grid. The window gets it from here as a fallback when assets/ui_3d/app_icon_3d.png is unavailable.
 
 #include <cstdint>
 #include <string>

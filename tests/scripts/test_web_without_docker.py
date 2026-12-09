@@ -145,7 +145,7 @@ class TheDockerIgnore(unittest.TestCase):
             self.assertFalse(ignore.excluded(path), path)
         for path in (".git/config", ".git/objects/ab/cdef", ".github/workflows/ci.yml", "tests/scripts/x.py", "docs/WORKFLOW.md", "README.md", "AGENTS.md", "run_tests.sh", "start_game.sh",
                      "build_web/index.js", "build/x", "dist/x", "Original-Ants/ants.chd", "Original-Ants/Ants.exe", "Original-Ants/ddraw.dll", "Original-Ants/Shaders/a.glsl", "Original-Ants/chat.txt",
-                     "asset_catalog/index.html", "electron-client/release/app.exe", ".local-server/db.sqlite", "results/match.rep", "server.key", "cert.pem", "scratch/web/x",
+                     "asset_catalog/index.html", "electron-client/release/app.exe", "electron-client/tests/app.test.js", "assets/models_3d/ants_3d.pack", ".local-server/db.sqlite", "results/match.rep", "server.key", "cert.pem", "scratch/web/x",
                      ".claude/settings.json", ".DS_Store", "web/.DS_Store"):
             self.assertTrue(ignore.excluded(path), path)
 
@@ -153,7 +153,7 @@ class TheDockerIgnore(unittest.TestCase):
         ignore = wd.DockerIgnore(read(".dockerignore"))
         for folder in (".git", ".git/refs", ".git/refs/heads", "src", "src/ants_app", "assets", "assets/maps"):
             self.assertTrue(ignore.may_contain_included(folder), folder)
-        for folder in (".git/objects", "tests", "docs", "docs/reverse_engineering", "scratch", "build_web", ".github", "Original-Ants", "Original-Ants/Shaders", "asset_catalog"):          # (nothing of docs/ or Original-Ants/ is in the context)
+        for folder in (".git/objects", "tests", "docs", "docs/reverse_engineering", "scratch", "build_web", ".github", "Original-Ants", "Original-Ants/Shaders", "asset_catalog", "electron-client/tests", "assets/models_3d"):          # (nothing of docs/ or Original-Ants/ is in the context)
             self.assertFalse(ignore.may_contain_included(folder), folder)
 
     def test_the_matching_rules(self):
@@ -373,8 +373,7 @@ class TheRealDockerfileReplayed(Scratch):
 
     def test_the_files_that_the_image_has_are_there(self):
         for name in ("index.html", "play.html", "lobby.html", "styles.css", "app.js", "platform_bridge.js", os.path.join("src", "themes.js"), os.path.join("assets", "ui_3d", "app_icon_3d.png"), "index.js", "index.wasm", "index.data", "lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "changelog.html", "favicon.png", os.path.join("front", "logo.png"),
-                     os.path.join("front", "LibreFranklin-Medium.ttf"), os.path.join("front", "classic.css"), "manifest.webmanifest", os.path.join("app", "icon-192.png"), os.path.join("app", "icon-512.png"),
-                     os.path.join("app", "icon-maskable-512.png"), os.path.join("app", "apple-touch-icon.png")):
+                     os.path.join("front", "LibreFranklin-Medium.ttf"), os.path.join("front", "classic.css")):
             self.assertTrue(os.path.isfile(self.html("plain", name)), name)
         self.assertTrue(os.path.isdir(self.html("plain", "mapmaker_atlas_3d")))
         with open(self.html("plain", "index.html"), "rb") as a, open(self.html("plain", "play.html"), "rb") as b:

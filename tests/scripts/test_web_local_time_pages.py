@@ -114,7 +114,7 @@ class NoPageWritesAClockOfItsOwn(unittest.TestCase):
             for name in names:
                 path = os.path.join(base, name)
                 rel = os.path.relpath(path, REPO).replace(os.sep, "/")
-                if not name.endswith((".js", ".html")) or rel.startswith("web/app/") or rel in self.ALLOWED:
+                if not name.endswith((".js", ".html")) or rel in self.ALLOWED:
                     continue
                 with open(path, encoding="utf-8", errors="replace") as f:
                     text = f.read()

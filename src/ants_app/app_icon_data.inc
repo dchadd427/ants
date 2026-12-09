@@ -1,4 +1,4 @@
-// The original game's icon, 32 x 32 cells: written by tools/make_app_icons.py (docs/INSTALL_AS_APP.md, "The desktop game's icon"); do not edit by hand.
+// The original game's icon, 32 x 32 cells: written by tools/make_app_icons.py; do not edit by hand.
 // A cell is one character: '.' is transparent, every other one is the key of a color of kIconColors.
 constexpr const char* kIconRows[32] = {
     "..............R.................",

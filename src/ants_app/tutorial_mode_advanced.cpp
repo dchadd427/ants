@@ -198,10 +198,13 @@ void TutorialDirector::setup_adv_6_ping_pong(sim::SimulationEngine& sim) {
         partner_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aWorkerBSpawn), false);
     }
     target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kAdv6aRedSpawn), false);
-    adv6_last_enemy_x_ = tmap::kAdv6aRedSpawn.x;
-    adv6_last_volley_dir_ = 0;
+    adv6_last_attacker_id_ = 0u;
+    adv6_last_knock_dir_ = sim::movement::kDirectionCount;
     adv6_volley_hits_ = 0u;
     adv6_last_enemy_hp_ = 10u;
+    adv6_last_attack_serial_a_ = 0u;
+    adv6_last_attack_serial_b_ = 0u;
+    saw_enemy_drowned_ = false;
     pending_select_ant_id_ = hero_ant_id_;
 }
 
@@ -654,53 +657,166 @@ void TutorialDirector::tick_adv_6_ping_pong(sim::SimulationEngine& sim, float dt
     const auto& world = sim.get_world_state();
     const auto* hero = find_ant(world, hero_ant_id_);
     const auto* partner = find_ant(world, partner_ant_id_);
-    const auto* enemy = find_ant(world, target_enemy_id_);
 
-    if (!ant_alive(hero) || !ant_alive(partner)) {
+    const uint32_t next_id = sim.next_ant_id();
+    if (hero_ant_id_ == 0u || hero_ant_id_ >= next_id ||
+        partner_ant_id_ == 0u || partner_ant_id_ >= next_id ||
+        target_enemy_id_ == 0u || target_enemy_id_ >= next_id) {
         setup_current_step(sim, true, "Respawning your two regular Workers for Ping-Pong volley.");
         return;
     }
-    if (ant_alive(enemy)) {
-        // Soft-lock guard: if 1-HP Red escaped North toward Red Hill or healed back up, reset promptly.
-        if (enemy->tile_y < 29 || (adv6_last_enemy_hp_ <= 2u && enemy->hp >= 8u)) {
-            setup_current_step(sim, true, "1-HP Red escaped! Tip: click Worker B right as Red lands on hit 9 to finish the KO!");
-            return;
-        }
-        const int32_t dx = enemy->tile_x - adv6_last_enemy_x_;
-        const bool hp_dropped = (enemy->hp < adv6_last_enemy_hp_);
-        const bool in_knock = (enemy->action == sim::AntUnit::kActionHit || enemy->action == sim::AntUnit::kActionBlown);
-        int8_t dir = 0;
-        if (dx >= 1 && (in_knock || hp_dropped)) dir = 1;
-        else if (dx <= -1 && (in_knock || hp_dropped)) dir = -1;
-        if (dir != 0 && dir != adv6_last_volley_dir_) {
-            adv6_last_volley_dir_ = dir;
-            ++adv6_volley_hits_;
-            if (enemy->hp <= 1u) {
-                emit_sfx(TutorialSfx::StepComplete);
-                show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
-            } else if (adv6_volley_hits_ <= 9u) {
-                emit_sfx(TutorialSfx::StepComplete);
-                show_toast("Volley " + std::to_string(static_cast<int>(adv6_volley_hits_)) +
-                           "! Bounce Red " + (dir > 0 ? "West with Worker B!" : "East with Worker A!"),
-                           TutorialToastTone::SuccessEmerald, 2.2f);
-            }
-        } else if (hp_dropped && enemy->hp <= 1u) {
-            emit_sfx(TutorialSfx::StepComplete);
-            show_toast("1 HP — Red is fleeing home! Finish it off for the KO!", TutorialToastTone::InfoGold, 2.8f);
-        }
-        if (dx != 0) adv6_last_enemy_x_ = enemy->tile_x;
-        if (hp_dropped) adv6_last_enemy_hp_ = static_cast<uint8_t>(enemy->hp);
+
+    const sim::AntUnit& hero_u = sim.get_unit(hero_ant_id_);
+    const sim::AntUnit& partner_u = sim.get_unit(partner_ant_id_);
+    const sim::AntUnit& enemy_u = sim.get_unit(target_enemy_id_);
+
+    if (!ant_alive(hero) || !ant_alive(partner) || hero_u.removed || partner_u.removed) {
+        setup_current_step(sim, true, "Respawning your two regular Workers for Ping-Pong volley.");
         return;
     }
-    if (enemy != nullptr) {
-        return;  // Let the 0-HP knockback flight & KO death animation finish cleanly.
+
+    // Worker class guard: both attackers must stay un-morphed regular Workers (1 HP, 1-tile knockback).
+    if (sim.ant_type(hero_u) != sim::AntType::Worker || sim.ant_type(partner_u) != sim::AntType::Worker ||
+        hero_u.type != sim::AntType::Worker || partner_u.type != sim::AntType::Worker) {
+        setup_current_step(sim, true, "Keep both ants as regular Workers! Power-Ups aren't allowed in Ping-Pong.");
+        return;
     }
-    // Enemy KO'd from full 10 HP -> 0 HP!
-    if (adv6_volley_hits_ >= 3u) {
+
+    // Drowning / non-combat death guard (both mid-clip and post-removal).
+    if ((!enemy_u.removed && (enemy_u.loco_action == sim::AntUnit::kActionDrown ||
+                              enemy_u.state == sim::UnitState::Drowning)) ||
+        enemy_u.death_status == sim::DeathStatus::Drowned) {
+        setup_current_step(sim, true, "No drowning cheese! KO Red from 10 HP to 0 HP on dry land with alternating Worker hits!");
+        return;
+    }
+
+    // Full arena bounds guard for Workers (while Red still has HP) and for Red until removal.
+    if (!enemy_u.removed) {
+        if (enemy_u.hp > 0u &&
+            (!tmap::kAdv6aArenaRect.contains(tmap::TilePos{hero_u.pos.x, hero_u.pos.y}) ||
+             !tmap::kAdv6aArenaRect.contains(tmap::TilePos{partner_u.pos.x, partner_u.pos.y}))) {
+            setup_current_step(sim, true, "Stay inside the Ping-Pong arena! Keep Worker A and Worker B facing Red.");
+            return;
+        }
+        if (enemy_u.hp > adv6_last_enemy_hp_) {
+            setup_current_step(sim, true, "Red escaped and healed! Tip: click the waiting Worker right as Red lands on hit 9 to finish the KO!");
+            return;
+        }
+        if (!tmap::kAdv6aArenaRect.contains(tmap::TilePos{enemy_u.pos.x, enemy_u.pos.y})) {
+            if (enemy_u.hp <= 1u && enemy_u.pos.y < tmap::kAdv6aArenaRect.y0) {
+                setup_current_step(sim, true, "1-HP Red escaped the arena! Tip: click the waiting Worker right as Red lands on hit 9 to finish the KO!");
+            } else {
+                setup_current_step(sim, true, "Red left the Ping-Pong arena! Keep bouncing Red back and forth between Worker A and Worker B.");
+            }
+            return;
+        }
+    }
+
+    // Evaluate every HP drop — including Hit #10 (1 -> 0 HP) BEFORE waiting on the death clip!
+    if (enemy_u.hp < adv6_last_enemy_hp_) {
+        const uint32_t dmg = static_cast<uint32_t>(adv6_last_enemy_hp_) - static_cast<uint32_t>(enemy_u.hp);
+        if (dmg != 1u) {
+            setup_current_step(sim, true, "Only 1-HP regular Worker hits count! Alternate Worker A and Worker B cleanly.");
+            return;
+        }
+
+        const bool a_pending = (hero_u.pending_victim == target_enemy_id_);
+        const bool b_pending = (partner_u.pending_victim == target_enemy_id_);
+        uint32_t attacker_id = 0u;
+        uint8_t knock_dir = sim::movement::kDirectionCount;
+        uint32_t attack_serial = 0u;
+
+        if (a_pending && !b_pending) {
+            attacker_id = hero_ant_id_;
+            knock_dir = hero_u.pending_dir;
+            attack_serial = hero_u.loco.serial;
+        } else if (b_pending && !a_pending) {
+            attacker_id = partner_ant_id_;
+            knock_dir = partner_u.pending_dir;
+            attack_serial = partner_u.loco.serial;
+        } else if (!a_pending && !b_pending) {
+            // Frame-hitch fallback if deliver_pending_hit already cleared pending_victim within a stalled frame.
+            const bool a_swing = (hero_u.loco_action == sim::AntUnit::kActionAttack &&
+                                  hero_u.loco.serial != adv6_last_attack_serial_a_ &&
+                                  hero_u.pending_dir < sim::movement::kDirectionCount &&
+                                  hero_u.pos.chebyshev_dist(hero_u.pending_tile) <= 1);
+            const bool b_swing = (partner_u.loco_action == sim::AntUnit::kActionAttack &&
+                                  partner_u.loco.serial != adv6_last_attack_serial_b_ &&
+                                  partner_u.pending_dir < sim::movement::kDirectionCount &&
+                                  partner_u.pos.chebyshev_dist(partner_u.pending_tile) <= 1);
+            if (a_swing && !b_swing) {
+                attacker_id = hero_ant_id_;
+                knock_dir = hero_u.pending_dir;
+                attack_serial = hero_u.loco.serial;
+            } else if (b_swing && !a_swing) {
+                attacker_id = partner_ant_id_;
+                knock_dir = partner_u.pending_dir;
+                attack_serial = partner_u.loco.serial;
+            }
+        }
+
+        if (attacker_id == 0u) {
+            setup_current_step(sim, true, "Use only Worker A and Worker B to attack Red! Alternate every hit back and forth.");
+            return;
+        }
+        if (knock_dir >= sim::movement::kDirectionCount) {
+            setup_current_step(sim, true, "Red got cornered with no knockback! Keep open space behind Red and bounce A <-> B.");
+            return;
+        }
+        if (adv6_last_attacker_id_ != 0u && attacker_id == adv6_last_attacker_id_) {
+            const char* msg = (attacker_id == hero_ant_id_)
+                ? "Double-hit by Worker A! Alternate every hit: bounce Red back with Worker B!"
+                : "Double-hit by Worker B! Alternate every hit: bounce Red back with Worker A!";
+            setup_current_step(sim, true, msg);
+            return;
+        }
+        if (adv6_last_knock_dir_ < sim::movement::kDirectionCount) {
+            const auto cur_d = sim::movement::dir_delta(knock_dir);
+            const auto prev_d = sim::movement::dir_delta(adv6_last_knock_dir_);
+            const int32_t dot = static_cast<int32_t>(cur_d.dcol) * static_cast<int32_t>(prev_d.dcol) +
+                                static_cast<int32_t>(cur_d.drow) * static_cast<int32_t>(prev_d.drow);
+            if (dot >= 0) {
+                setup_current_step(sim, true, "Knockback wasn't reversed! Keep Worker A and Worker B on opposite sides to bounce Red back!");
+                return;
+            }
+        }
+
+        adv6_last_attacker_id_ = attacker_id;
+        adv6_last_knock_dir_ = knock_dir;
+        ++adv6_volley_hits_;
+        adv6_last_enemy_hp_ = static_cast<uint8_t>(enemy_u.hp);
+        if (attacker_id == hero_ant_id_) {
+            adv6_last_attack_serial_a_ = attack_serial;
+        } else {
+            adv6_last_attack_serial_b_ = attack_serial;
+        }
+
+        const char* next_worker = (attacker_id == hero_ant_id_) ? "Worker B" : "Worker A";
+        emit_sfx(TutorialSfx::StepComplete);
+        if (adv6_volley_hits_ >= 10u || enemy_u.hp == 0u) {
+            show_toast("Hit 10/10! Clean Ping-Pong KO!", TutorialToastTone::SuccessEmerald, 2.4f);
+        } else if (enemy_u.hp <= 1u) {
+            show_toast("Hit " + std::to_string(static_cast<int>(adv6_volley_hits_)) +
+                       "/10 (1 HP) — Red is fleeing! Finish it with " + next_worker + "!",
+                       TutorialToastTone::InfoGold, 2.8f);
+        } else {
+            show_toast("Volley " + std::to_string(static_cast<int>(adv6_volley_hits_)) +
+                       "/10! Bounce Red back with " + next_worker + "!",
+                       TutorialToastTone::SuccessEmerald, 2.2f);
+        }
+    }
+
+    if (!enemy_u.removed) {
+        return;  // Let live combat or the 0-HP knockback flight & KO death animation finish cleanly.
+    }
+
+    // Enemy removed: require genuine CombatKilled with all 10 alternating opposing Worker hits.
+    if (enemy_u.death_status == sim::DeathStatus::CombatKilled &&
+        adv6_volley_hits_ == 10u && adv6_last_enemy_hp_ == 0u) {
         show_toast("10-Hit Worker Ping-Pong KO! Volley mastery complete!", TutorialToastTone::SuccessEmerald, 3.0f);
         complete_lesson(sim);
     } else {
-        setup_current_step(sim, true, "Use BOTH Workers! Alternate attacks between A and B to bounce Red back and forth!");
+        setup_current_step(sim, true, "Use BOTH regular Workers! Alternate all 10 opposing hits between Worker A and Worker B!");
     }
 }
 

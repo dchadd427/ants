@@ -1284,6 +1284,220 @@ void test_director_advanced_track_7_drills_and_graduation() {
     ASSERT_EQ(dir.snapshot().title, std::string("Advanced Tech Complete!"));
 }
 
+void test_adv_ping_pong_strict_rules() {
+    sim::SimulationEngine sim;
+    ASSERT_TRUE(load_tutorial_sim(sim));
+
+    TutorialDirector dir;
+    dir.start(sim, TutorialControlScheme::Authentic1998);
+    TutorialSelectionView sel{};
+    dir.jump_to_lesson(sim, TutorialLessonId::AdvWorkerPingPong, true);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvWorkerPingPong);
+
+    auto find_actors = [&](uint32_t& wa, uint32_t& wb, uint32_t& red) {
+        wa = 0u;
+        wb = 0u;
+        red = 0u;
+        for (const auto& a : sim.get_world_state().ants) {
+            if (a.player_id == tmap::kPlayerTeam && a.hp > 0u) {
+                if (a.tile_x == tmap::kAdv6aWorkerASpawn.x && a.tile_y == tmap::kAdv6aWorkerASpawn.y) wa = a.id;
+                else if (a.tile_x == tmap::kAdv6aWorkerBSpawn.x && a.tile_y == tmap::kAdv6aWorkerBSpawn.y) wb = a.id;
+            } else if (a.player_id == tmap::kEnemyTeam && a.hp > 0u &&
+                       tmap::kAdv6aArenaRect.contains(tmap::TilePos{a.tile_x, a.tile_y})) {
+                red = a.id;
+            }
+        }
+    };
+
+    auto has_beacon_label = [&](const std::string& needle) {
+        for (const auto& b : dir.beacons()) {
+            if (b.label == needle) return true;
+        }
+        return false;
+    };
+
+    auto wait_red_settled = [&](uint32_t red_id) {
+        for (int t = 0; t < 60; ++t) {
+            const auto& r = sim.get_unit(red_id);
+            if (r.removed) break;
+            if (!r.engaged && r.loco_action != sim::AntUnit::kActionHit &&
+                r.loco_action != sim::AntUnit::kActionDeath &&
+                r.loco_action != sim::AntUnit::kActionStun) {
+                break;
+            }
+            tick_sim(sim, dir, sel, 1);
+        }
+    };
+
+    auto wait_hp_drop = [&](uint32_t red_id, uint16_t from_hp) {
+        for (int t = 0; t < 120; ++t) {
+            tick_sim(sim, dir, sel, 1);
+            const auto& r = sim.get_unit(red_id);
+            if (r.removed || r.hp < from_hp) break;
+        }
+    };
+
+    // 1. Initial highlight points to Worker A; after Hit #1 (A -> East), switches to Worker B.
+    uint32_t wa = 0u, wb = 0u, red = 0u;
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+    ASSERT_TRUE(has_beacon_label("Next: Worker A"));
+    ASSERT_FALSE(has_beacon_label("Next: Worker B"));
+
+    sim.issue_group_attack_order({wa}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
+    wait_hp_drop(red, 10u);
+    ASSERT_EQ(sim.get_unit(red).hp, 9u);
+    ASSERT_TRUE(has_beacon_label("Next: Worker B"));
+    ASSERT_FALSE(has_beacon_label("Next: Worker A"));
+
+    // 2. Negative: Double-hit by Worker A -> resets immediately with WarnCrimson toast & full 10-HP Red respawn.
+    wait_red_settled(red);
+    ASSERT_EQ(sim.get_unit(red).pos, (sim::TileCoord{tmap::kAdv6aRedBounceEastTile.x, tmap::kAdv6aRedBounceEastTile.y}));
+    sim.issue_group_attack_order({wa}, sim.get_unit(red).pos);
+    bool saw_double_hit_reset = false;
+    for (int t = 0; t < 120; ++t) {
+        tick_sim(sim, dir, sel, 1);
+        if (dir.snapshot().toast_tone == TutorialToastTone::WarnCrimson &&
+            dir.snapshot().toast_text.find("Double-hit") != std::string::npos) {
+            saw_double_hit_reset = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(saw_double_hit_reset);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+    ASSERT_EQ(sim.get_unit(red).hp, 10u);
+    ASSERT_TRUE(has_beacon_label("Next: Worker A"));
+
+    // 3. Negative: Same-direction knockback (dot(dir, prev_dir) >= 0) even with alternating attackers A -> B!
+    // Worker A hits Red East ({31,34} -> {32,34}), then Worker B moves to {31,34} West of Red and hits Red East again!
+    sim.issue_group_attack_order({wa}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
+    wait_hp_drop(red, 10u);
+    wait_red_settled(red);
+    ASSERT_EQ(sim.get_unit(red).hp, 9u);
+    ASSERT_EQ(sim.get_unit(red).pos, (sim::TileCoord{32, 34}));
+
+    ASSERT_TRUE(sim.reset_unit_for_scenario(wb, sim::AntType::Worker, sim::TileCoord{31, 34}));
+    sim.issue_group_attack_order({wb}, sim::TileCoord{32, 34});
+    bool saw_same_dir_reset = false;
+    for (int t = 0; t < 120; ++t) {
+        tick_sim(sim, dir, sel, 1);
+        if (dir.snapshot().toast_tone == TutorialToastTone::WarnCrimson &&
+            dir.snapshot().toast_text.find("Knockback") != std::string::npos) {
+            saw_same_dir_reset = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(saw_same_dir_reset);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+    ASSERT_EQ(sim.get_unit(red).hp, 10u);
+
+    // 4. Negative: Worker class morph cheese -> resets cleanly and restores Worker class.
+    ASSERT_TRUE(sim.reset_unit_for_scenario(wa, sim::AntType::Combat, sim::TileCoord{tmap::kAdv6aWorkerASpawn.x, tmap::kAdv6aWorkerASpawn.y}));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("Worker") != std::string::npos);
+    ASSERT_EQ(sim.get_unit(wa).type, sim::AntType::Worker);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+
+    // 5. Negative: Arena bounds escape & drowning cheese -> resets cleanly and never completes.
+    ASSERT_TRUE(sim.reset_unit_for_scenario(red, sim::AntType::Worker, sim::TileCoord{31, 37}));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("arena") != std::string::npos);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(red != 0u);
+
+    // Simulate Red drowning inside/near water: mark drowning state on water tile {31, 38}.
+    ASSERT_TRUE(sim.reset_unit_for_scenario(red, sim::AntType::Worker, sim::TileCoord{31, 38}));
+    sim.get_unit(red).loco_action = sim::AntUnit::kActionDrown;
+    sim.get_unit(red).state = sim::UnitState::Drowning;
+    sim.mark_world_state_dirty();
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("drowning") != std::string::npos);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(red != 0u);
+
+    // Instant non-Worker kill cheese -> resets cleanly and never completes.
+    sim.kill_unit(red);
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+
+    // 6. Negative: Double-hit on Hit #10 (1 -> 0 HP) after 9 valid alternating hits MUST NOT complete!
+    // Land 9 valid alternating opposing hits (A->B->A->B->A->B->A->B->A) leaving Red at 1 HP on {32, 34}.
+    for (int hit = 1; hit <= 9; ++hit) {
+        const uint32_t attacker = (hit % 2 == 1) ? wa : wb;
+        const uint16_t cur_hp = sim.get_unit(red).hp;
+        sim.issue_group_attack_order({attacker}, sim.get_unit(red).pos);
+        wait_hp_drop(red, cur_hp);
+        ASSERT_EQ(sim.get_unit(red).hp, static_cast<uint16_t>(10 - hit));
+        if (hit < 9) wait_red_settled(red);
+    }
+    ASSERT_EQ(sim.get_unit(red).hp, 1u);
+    ASSERT_TRUE(has_beacon_label("Next: Worker B"));
+    // Place Worker A adjacent to 1-HP Red right as hit-9 flight lands and have Worker A strike Hit #10 (double-hit!).
+    for (int t = 0; t < 30; ++t) {
+        const auto& r = sim.get_unit(red);
+        if (!r.engaged && r.loco_action != sim::AntUnit::kActionHit) break;
+        tick_sim(sim, dir, sel, 1);
+    }
+    ASSERT_TRUE(sim.reset_unit_for_scenario(wa, sim::AntType::Worker, sim::TileCoord{sim.get_unit(red).pos.x - 1, sim.get_unit(red).pos.y}));
+    sim.execute_melee_attack(wa, red);
+    ASSERT_EQ(sim.get_unit(red).hp, 0u);
+    dir.update(sim, sel, 0.05f);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+    ASSERT_TRUE(dir.snapshot().toast_text.find("Double-hit") != std::string::npos);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+
+    // 7. Positive: Valid 10-hit alternating opposing Ping-Pong kill completes cleanly!
+    find_actors(wa, wb, red);
+    ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
+    ASSERT_EQ(sim.get_unit(red).hp, 10u);
+    int hit9_flight_ticks = 0;
+    bool hit10_queued = false;
+    sim.issue_group_attack_order({wa}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
+    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
+        tick_sim(sim, dir, sel, 1);
+        const auto& r = sim.get_unit(red);
+        if (r.removed) continue;
+        if (r.hp == 1u && r.loco_action == sim::AntUnit::kActionHit &&
+            r.pos.x == tmap::kAdv6aRedBounceEastTile.x && r.pos.y == tmap::kAdv6aRedBounceEastTile.y) {
+            ++hit9_flight_ticks;
+            if (!hit10_queued && hit9_flight_ticks >= 9) {
+                hit10_queued = true;
+                sim.issue_group_attack_order({wb}, r.pos);
+            }
+            continue;
+        }
+        const bool attackable = !r.engaged && r.loco_action != sim::AntUnit::kActionHit &&
+                                r.loco_action != sim::AntUnit::kActionDeath;
+        if (!attackable) continue;
+        if (r.pos.x == tmap::kAdv6aRedBounceEastTile.x && r.pos.y == tmap::kAdv6aRedBounceEastTile.y &&
+            sim.get_unit(wb).loco_action == sim::AntUnit::kActionIdle && !sim.has_pending_path(wb)) {
+            sim.issue_group_attack_order({wb}, r.pos);
+        } else if (r.pos.x == tmap::kAdv6aRedSpawn.x && r.pos.y == tmap::kAdv6aRedSpawn.y &&
+                   sim.get_unit(wa).loco_action == sim::AntUnit::kActionIdle && !sim.has_pending_path(wa)) {
+            sim.issue_group_attack_order({wa}, r.pos);
+        } else if (r.hp == 1u && !sim.has_pending_path(wb)) {
+            sim.issue_group_attack_order({wb}, r.pos);
+        }
+    }
+    ASSERT_TRUE(sim.get_unit(red).removed);
+    ASSERT_EQ(sim.get_unit(red).death_status, sim::DeathStatus::CombatKilled);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
+}
+
 void test_audio_mixer_tutorial_chimes_pcm() {
     AudioMixer mixer;
     mixer.set_headless_mode(true);
@@ -1405,6 +1619,7 @@ int main(int argc, char* argv[]) {
     run_test_case("overlay_3d_layout_and_interaction", test_overlay_3d_layout_and_interaction);
     run_test_case("director_basic_track_8_lessons_and_graduation", test_director_basic_track_8_lessons_and_graduation);
     run_test_case("director_advanced_track_7_drills_and_graduation", test_director_advanced_track_7_drills_and_graduation);
+    run_test_case("adv_ping_pong_strict_rules", test_adv_ping_pong_strict_rules);
     run_test_case("audio_mixer_tutorial_chimes_pcm", test_audio_mixer_tutorial_chimes_pcm);
     run_test_case("tutorial_music_switches_from_intro_to_ingame", test_tutorial_music_switches_from_intro_to_ingame);
 

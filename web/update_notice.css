@@ -71,6 +71,6 @@ body > .upd-strip { width: 100%; max-width: 1280px; margin-bottom: 16px; }      
     .upd-win .u-wf { padding: 10px 16px 12px; }
     .upd-win .u-rt { font-size: 16px; }
 }
-@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) { .upd-win .upd-box { max-height: min(calc(100dvh - 28px), calc(100svh - 28px)); } }       /* (an installed window: the smaller height, so the Close button is never below the window; the bug: 100vh is the height without the browser bar, so on a phone the foot with Close was cut off) */
+@media (display-mode: fullscreen) { .upd-win .upd-box { max-height: min(calc(100dvh - 28px), calc(100svh - 28px)); } }       /* (a fullscreen window: the smaller height, so the Close button is never below the window; the bug: 100vh is the height without the browser bar, so on a phone the foot with Close was cut off) */
 @media (forced-colors: active) { .upd-strip, .upd-win .upd-box { border: 2px solid CanvasText; box-shadow: none; } .upd .u-b { border: 2px solid ButtonText; } }
 @media (prefers-reduced-motion: no-preference) { .upd-win .upd-box { animation: upd-in .18s ease-out; } @keyframes upd-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } } }

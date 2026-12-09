@@ -18,7 +18,7 @@ the game page has the stage (id="game-stage"; the build writes it with or withou
 /matches, /match, their stylesheet and the code that they and the game page in replay mode (play?replay=<file>) share; /matches.html and /match.html
                                       (and the old /watch.html, to /matches) go to the clean address with the query (a 301); /live-now, /live-now/ and /live.html go to / with no query (a 301); /live is the game server's list, not a page
 /robots.txt, /sitemap.xml, /sitemap-library.xml   the files for search engines (docs/private/BUILD_AND_RUN_DOCKER.md "Search engines and share cards"): files with their own types, revalidated; an address that only starts like one is a 404 with the page
-/manifest.webmanifest, /app/icon-192.png, /favicon.png, /favicon.ico  the web app's manifest (revalidated), an icon and the browser-tab icon (with or without ?v=): files, not the game page
+/favicon.png, /favicon.ico            the browser-tab icons (with or without ?v=): files, not the game page
 /changelog, /legal, /mapmaker,        the other pages of the site: each is its own page with the pages' headers (the map maker has its own policy) and links /front/classic.css (not the map maker);
 /asset_catalog/                         the .html address of each (not changelog.html, legal.html, matches.html: they answer 200, as before; and /asset_catalog/index.html, to /asset_catalog/) is a 301 to the clean one with the query, a slash after the clean one goes to it; /catalog, /viewer and /asset_catalog go to the catalog;
                                         /admin.html, /404.html and /50x.html are plain 404s (no page has a .html address of its own)
@@ -155,19 +155,12 @@ def main():
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "/mapmaker_atlas_3d/%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (name, headers.get("cache-control")))
     status, headers, names, body = get("/mapmaker_atlas_3d/nothing.png")
     check(status == 404 and not GAME.search(body), "/mapmaker_atlas_3d/nothing.png is a 404 (%s)" % status)
-    print("[web routes] the web app's manifest and an icon are files of the site, never the page that an unknown address gets")
-    status, headers, names, body = get("/manifest.webmanifest")
-    check(status == 200 and headers.get("content-type", "").split(";")[0] == "application/manifest+json" and '"name": "Ants!"' in body and not GAME.search(body),
-          "/manifest.webmanifest is the manifest (%s, %s)" % (status, headers.get("content-type")))
-    check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1, "/manifest.webmanifest: Cache-Control is exactly one line, no-cache, must-revalidate (%s)" % headers.get("cache-control"))
     print("[web routes] robots.txt and sitemap.xml are files of the site with their own types, revalidated, never the page that an unknown address gets")
     for path, kind, marker in (("/robots.txt", "text/plain; charset=utf-8", "User-agent:"), ("/sitemap.xml", "application/xml; charset=utf-8", "<urlset"), ("/sitemap-library.xml", "application/xml; charset=utf-8", "<urlset")):
         status, headers, names, body = get(path)
         check(status == 200 and headers.get("content-type") == kind and marker in body and not GAME.search(body) and not LOBBY.search(body) and not NOT_FOUND.search(body), "%s is the file (%s, %s)" % (path, status, headers.get("content-type")))
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and headers.get("x-content-type-options") == "nosniff", "%s: Cache-Control is exactly one line, no-cache, must-revalidate, and nosniff is sent (%s)" % (path, headers.get("cache-control")))
         check("x-robots-tag" not in names, "%s is a file for crawlers and asks nothing of them: no X-Robots-Tag" % path)
-    status, headers, names, body = get("/app/icon-192.png")
-    check(status == 200 and headers.get("content-type", "").split(";")[0] == "image/png" and body[1:4] == "PNG", "/app/icon-192.png is the icon (%s, %s)" % (status, headers.get("content-type")))
     for path in ("/favicon.png?v=0", "/favicon.png", "/favicon.ico?v=0"):
         status, headers, names, body = get(path)
         check(status == 200 and not GAME.search(body) and not LOBBY.search(body) and (body[1:4] == "PNG" if ".png" in path else True), "%s is the browser-tab icon, with or without ?v= (%s, %s)" % (path, status, headers.get("content-type")))
@@ -283,7 +276,7 @@ def main():
         status, headers, names, body = get(path)
         check(status == 404 and not NOT_FOUND.search(body) and not GAME.search(body) and not LOBBY.search(body) and "content-security-policy" not in headers, "%s is a short plain 404, not a page (%s)" % (path, status))
     print("[web routes] the pages and files that people have kept links to still open what they opened")
-    for path in ("/", "/play", "/matches", "/match", "/legal", "/changelog", "/mapmaker", "/manifest.webmanifest", "/favicon.png", "/front/classic.css"):
+    for path in ("/", "/play", "/matches", "/match", "/legal", "/changelog", "/mapmaker", "/favicon.png", "/front/classic.css"):
         status, headers, names, body = get(path)
         check(status == 200 and not NOT_FOUND.search(body), "%s still answers 200 and is not the page of a 404 (%s)" % (path, status))
     for path, want in (("/play.html", "/play"), ("/index.html", "/"), ("/lobby.html", "/"), ("/four.html", "/"), ("/watch.html", "/matches")):
