@@ -697,21 +697,34 @@
 
 /* Hover actions & reactions */
 .chat-msg-actions {
+  position: absolute;
+  right: 6px;
+  top: 2px;
+  z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 2px;
   opacity: 0;
   pointer-events: none;
-  flex-shrink: 0;
-  background: var(--bg-elev, var(--glass-solid));
-  border: 1px solid var(--border-strong);
+  background: var(--bg-elev, var(--glass-solid, #0e151f));
+  border: 1px solid var(--border);
   border-radius: 6px;
   padding: 1px 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
   transition: opacity 0.1s ease;
 }
 
+.chat-line-rich.is-long-pressing {
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+}
+
+.chat-line-rich.is-actions-open {
+  background: color-mix(in srgb, var(--gold) 10%, transparent);
+}
+
 .chat-line-rich:hover .chat-msg-actions,
-.chat-line-rich:focus-within .chat-msg-actions {
+.chat-line-rich:focus-within .chat-msg-actions,
+.chat-line-rich.is-actions-open .chat-msg-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -1024,10 +1037,6 @@
     height: 30px;
     font-size: 15px;
   }
-  .chat-msg-actions {
-    opacity: 0.88;
-    pointer-events: auto;
-  }
   .chat-msg-act-btn {
     width: 28px;
     height: 26px;
@@ -1036,6 +1045,18 @@
   .player-ctx-item {
     min-height: 40px;
     font-size: 13px;
+  }
+}
+
+@media (hover: none), (max-width: 768px) {
+  .chat-line-rich:hover .chat-msg-actions,
+  .chat-line-rich:focus-within .chat-msg-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
+  .chat-line-rich.is-actions-open .chat-msg-actions {
+    opacity: 1;
+    pointer-events: auto;
   }
 }
 

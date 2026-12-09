@@ -715,3 +715,270 @@ test('#77 & #85 integration: chat_plus wiring, responsive mobile CSS, LAN origin
   assert.ok(!/\b(?:innerHTML|outerHTML|insertAdjacentHTML|document\.write)\b/.test(chatPlusJs), 'chat_plus.js must have zero XSS sinks');
   assert.ok(!/#db4b13/i.test(chatPlusCss), 'chat_plus.css must have zero legacy #db4b13 orange');
 });
+
+test('Section 26: Mobile long-press reveals out-of-flow actions, cancels on move/release, and consecutive messages retain author color', async () => {
+  const vm = require('vm');
+  const chatPlusSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'chat_plus.js'), 'utf8');
+  const chatPlusCss = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'chat_plus.css'), 'utf8');
+
+  // Out-of-flow absolute actions + no always-visible mobile actions
+  assert.ok(chatPlusCss.includes('position: absolute;') && chatPlusCss.includes('right: 6px;'), 'chat-msg-actions must be out-of-flow absolute');
+  assert.ok(!/\.chat-msg-actions\s*\{\s*opacity:\s*0\.88;/m.test(chatPlusCss), 'mobile CSS must not force chat-msg-actions always visible');
+  assert.ok(chatPlusCss.includes('.chat-line-rich.is-actions-open .chat-msg-actions'), 'mobile CSS must reveal actions only on .is-actions-open');
+
+  // Lightweight DOM harness with timers & event dispatch
+  let nowMs = 10000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, at: nowMs + ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advanceTime = (ms) => {
+    nowMs += ms;
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.at <= nowMs) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  };
+
+  function makeEl(tag) {
+    const listeners = {};
+    const cls = new Set();
+    const attrs = {};
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      nodeType: 1,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      dataset: {},
+      style: {},
+      textContent: '',
+      type: '',
+      title: '',
+      get className() { return [...cls].join(' '); },
+      set className(v) {
+        cls.clear();
+        String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c));
+      },
+      classList: {
+        add: (...names) => names.forEach((n) => cls.add(n)),
+        remove: (...names) => names.forEach((n) => cls.delete(n)),
+        contains: (n) => cls.has(n),
+        toggle: (n, force) => (force === undefined ? (cls.has(n) ? cls.delete(n) : cls.add(n)) : (force ? cls.add(n) : cls.delete(n))),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      appendChild: (c) => {
+        if (!c) return c;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        if (c.nodeType === 1) node.children.push(c);
+        return c;
+      },
+      contains: (target) => {
+        let cur = target;
+        while (cur) {
+          if (cur === node) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      closest: (sel) => {
+        const parts = String(sel || '').split(',').map((s) => s.trim().toLowerCase());
+        let cur = node;
+        while (cur) {
+          for (const p of parts) {
+            if (p.startsWith('.') && cur.classList && cur.classList.contains(p.slice(1))) return cur;
+            if (!p.startsWith('.') && cur.tagName && cur.tagName.toLowerCase() === p) return cur;
+          }
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      addEventListener: (ev, fn) => {
+        if (!listeners[ev]) listeners[ev] = [];
+        listeners[ev].push(fn);
+      },
+      dispatch: (evName, evObj = {}) => {
+        const e = { target: node, stopPropagation() { e._stopped = true; }, preventDefault() { e._prevented = true; }, ...evObj };
+        for (const fn of listeners[evName] || []) fn(e);
+        return e;
+      },
+    };
+    return node;
+  }
+
+  const docListeners = {};
+  const fakeDoc = {
+    createElement: (t) => makeEl(t),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
+    addEventListener: (ev, fn) => {
+      if (!docListeners[ev]) docListeners[ev] = [];
+      docListeners[ev].push(fn);
+    },
+    dispatchDoc: (evName, evObj = {}) => {
+      for (const fn of docListeners[evName] || []) fn(evObj);
+    },
+  };
+
+  let vibrated = 0;
+  const sandbox = {
+    window: {},
+    document: fakeDoc,
+    navigator: { vibrate: (ms) => { vibrated = ms; } },
+    Date: { now: () => nowMs },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    console,
+  };
+  sandbox.self = sandbox.window;
+  vm.runInNewContext(chatPlusSrc, sandbox);
+  const ctrl = sandbox.window.AntsChatPlus.createChatPlusController({
+    getSelfInfo: () => ({ name: 'Tester', role: 'none', authenticated: true }),
+    getLobbyInfo: () => ({ inLobby: false }),
+  });
+
+  const findClass = (rootNode, name, out = []) => {
+    if (rootNode.classList && rootNode.classList.contains(name)) out.push(rootNode);
+    for (const c of rootNode.children || []) findClass(c, name, out);
+    return out;
+  };
+
+  // Consecutive messages from same author within 2 min MUST keep colored author button & role badge
+  const line1 = { id: 101, ts: '12:01', tsMs: 1000, author: 'Alice', kind: 'gold', role: 'admin', text: 'First line' };
+  const line2 = { id: 102, ts: '12:01', tsMs: 2000, author: 'Alice', kind: 'gold', role: 'admin', text: 'Second line' };
+  const row1 = ctrl.renderMessageRow(line1, null, { channel: 'global', knownNames: [] });
+  const row2 = ctrl.renderMessageRow(line2, line1, { channel: 'global', knownNames: [] });
+
+  assert.equal(row2.classList.contains('is-grouped'), true, 'consecutive message keeps compact is-grouped class');
+  const row2Author = findClass(row2, 'chat-author')[0];
+  assert.ok(row2Author, 'consecutive message must still render colored .chat-author');
+  assert.equal(row2Author.classList.contains('gold'), true, 'consecutive message author must retain gold color class');
+  assert.equal(findClass(row2, 'admin').length, 1, 'consecutive admin message must retain ADMIN badge');
+
+  // Long-press 400ms opens actions; >10px move cancels; Escape dismisses
+  row1.dispatch('pointerdown', { isPrimary: true, button: 0, clientX: 50, clientY: 50, target: row1 });
+  advanceTime(130);
+  assert.equal(row1.classList.contains('is-long-pressing'), true, '120ms hold shows subtle press feedback');
+  row1.dispatch('pointermove', { clientX: 65, clientY: 50 }); // 15px > 10px tolerance
+  assert.equal(row1.classList.contains('is-long-pressing'), false, '>10px move cancels press feedback');
+  advanceTime(400);
+  assert.equal(row1.classList.contains('is-actions-open'), false, '>10px move cancels long-press open');
+
+  // Clean 400ms hold opens actions + vibrates + suppresses immediate synthetic click
+  row1.dispatch('pointerdown', { isPrimary: true, button: 0, clientX: 50, clientY: 50, target: row1 });
+  advanceTime(400);
+  assert.equal(row1.classList.contains('is-actions-open'), true, '400ms hold reveals actions');
+  assert.equal(vibrated, 12, 'long-press triggers optional 12ms vibration');
+  const liftClick = row1.dispatch('click', { target: row1 });
+  assert.equal(liftClick._prevented, true, 'synthetic lift click within 350ms is suppressed');
+
+  // Outside tap dismisses open actions
+  fakeDoc.dispatchDoc('pointerdown', { target: row2 });
+  assert.equal(row1.classList.contains('is-actions-open'), false, 'outside tap dismisses open actions');
+
+  // Escape dismisses open actions
+  row1.dispatch('pointerdown', { isPrimary: true, button: 0, clientX: 20, clientY: 20, target: row1 });
+  advanceTime(400);
+  assert.equal(row1.classList.contains('is-actions-open'), true);
+  fakeDoc.dispatchDoc('keydown', { key: 'Escape' });
+  assert.equal(row1.classList.contains('is-actions-open'), false, 'Escape dismisses open actions');
+});
+
+test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room limit, and mic hiding', () => {
+  const talk = require(path.join(CLIENT_DIR, 'renderer', 'chat_talk.js'));
+  const tab = talk.table();
+  assert.equal(tab.all.length, 879, 'chat_talk must carry all 879 Unicode 9 single-codepoint emojis');
+  assert.equal(tab.groups.length, 8, 'chat_talk must have 8 emoji categories');
+
+  const antResults = talk.search(tab, 'ant');
+  assert.ok(antResults.some((e) => e.name === 'Ant'), 'keyword search finds Ant emoji');
+
+  // Room chat ASCII-only speak strips non-ASCII and respects 100-char limit
+  const spoken = talk.speak('hi', 'hello \u{1F41C} world <script>', '', 100, true);
+  assert.equal(spoken.value, 'hi hello world script', 'ASCII-only room voice strips non-ASCII & angle brackets');
+
+  // Mic recognition gate: hidden when missing, insecure, file://, or Electron UA
+  function FakeRec() {}
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Chrome/130' } }), FakeRec);
+  assert.equal(talk.recognition({ isSecureContext: false, SpeechRecognition: FakeRec, location: { protocol: 'http:' } }), null);
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'file:' } }), null);
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/35.0' } }), null);
+  assert.equal(talk.recognition({ isSecureContext: true, location: { protocol: 'https:' } }), null);
+
+  // Mount order check: global gets [Emoji, Mic] before Send; room gets [Mic] only before Send
+  function makeSimpleEl(tag) {
+    const cls = new Set();
+    const attrs = {};
+    const n = {
+      tagName: String(tag || 'div').toUpperCase(),
+      children: [],
+      parentNode: null,
+      hidden: false,
+      disabled: false,
+      value: '',
+      textContent: '',
+      type: '',
+      style: {},
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      classList: {
+        add: (c) => cls.add(c),
+        remove: (c) => cls.delete(c),
+        contains: (c) => cls.has(c),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      appendChild: (c) => { c.parentNode = n; n.children.push(c); return c; },
+      insertBefore: (c, ref) => {
+        c.parentNode = n;
+        const idx = ref ? n.children.indexOf(ref) : -1;
+        if (idx === -1) n.children.push(c);
+        else n.children.splice(idx, 0, c);
+        return c;
+      },
+      contains: () => false,
+      addEventListener: () => {},
+      getBoundingClientRect: () => ({ top: 500, left: 0, width: 400 }),
+    };
+    return n;
+  }
+  const fakeDoc = {
+    createElement: (t) => makeSimpleEl(t),
+    createElementNS: (_ns, t) => makeSimpleEl(t),
+    addEventListener: () => {},
+    documentElement: makeSimpleEl('html'),
+  };
+  const fakeWin = {
+    isSecureContext: true,
+    SpeechRecognition: FakeRec,
+    location: { protocol: 'https:' },
+    navigator: { userAgent: 'Chrome/130', language: 'en-US' },
+    addEventListener: () => {},
+    innerWidth: 1280,
+    innerHeight: 800,
+  };
+
+  const gForm = makeSimpleEl('form');
+  const gInput = makeSimpleEl('input');
+  const gSend = makeSimpleEl('button'); gSend.type = 'submit';
+  gForm.appendChild(gInput); gForm.appendChild(gSend);
+  const gMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: gForm, field: gInput }, send: gSend, limit: 300, emoji: true });
+  assert.ok(gMount.emoji && gMount.mic, 'global chat mounts both emoji and mic');
+  assert.ok(gForm.children.indexOf(gMount.root) < gForm.children.indexOf(gSend), 'tools insert before Send button');
+
+  const rForm = makeSimpleEl('form');
+  const rInput = makeSimpleEl('input');
+  const rSend = makeSimpleEl('button'); rSend.type = 'submit';
+  rForm.appendChild(rInput); rForm.appendChild(rSend);
+  const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: false, asciiOnly: true });
+  assert.equal(rMount.emoji, null, 'room chat must NOT mount emoji picker');
+  assert.ok(rMount.mic, 'room chat mounts mic when SpeechRecognition is available');
+});

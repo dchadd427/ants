@@ -645,7 +645,145 @@
     let activeMenuEl = null;
     let activeMenuCleanup = null;
     let activeReactPickerEl = null;
+    let activeLongPressRow = null;
+    let suppressClickUntil = 0;
+    let longPressGlobalWired = false;
     let audioCtx = null;
+
+    function closeOpenActionsRow() {
+      if (!activeLongPressRow) return;
+      activeLongPressRow.classList.remove('is-actions-open');
+      activeLongPressRow.classList.remove('is-long-pressing');
+      activeLongPressRow = null;
+    }
+
+    function wireLongPressGlobalDismiss() {
+      if (longPressGlobalWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      longPressGlobalWired = true;
+      document.addEventListener('pointerdown', (ev) => {
+        if (!activeLongPressRow) return;
+        if (ev && ev.target && typeof activeLongPressRow.contains === 'function' && activeLongPressRow.contains(ev.target)) {
+          return;
+        }
+        closeOpenActionsRow();
+      }, true);
+      document.addEventListener('keydown', (ev) => {
+        if (ev && ev.key === 'Escape' && activeLongPressRow) {
+          closeOpenActionsRow();
+        }
+      });
+    }
+
+    function openActionsRow(row) {
+      wireLongPressGlobalDismiss();
+      if (activeLongPressRow && activeLongPressRow !== row) {
+        activeLongPressRow.classList.remove('is-actions-open');
+        activeLongPressRow.classList.remove('is-long-pressing');
+      }
+      activeLongPressRow = row;
+      row.classList.remove('is-long-pressing');
+      row.classList.add('is-actions-open');
+      suppressClickUntil = Date.now() + 350;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+          navigator.vibrate(12);
+        }
+      } catch (_err) {}
+    }
+
+    function attachLongPressActions(row) {
+      const LONG_PRESS_MS = 400;
+      const FEEDBACK_MS = 120;
+      const MOVE_TOLERANCE_PX = 10;
+      let pressTimer = null;
+      let feedbackTimer = null;
+      let startX = 0;
+      let startY = 0;
+      let tracking = false;
+
+      const cancelPress = () => {
+        if (pressTimer) {
+          clearTimeout(pressTimer);
+          pressTimer = null;
+        }
+        if (feedbackTimer) {
+          clearTimeout(feedbackTimer);
+          feedbackTimer = null;
+        }
+        tracking = false;
+        row.classList.remove('is-long-pressing');
+      };
+
+      const isInteractiveTarget = (target) => {
+        if (!target || typeof target.closest !== 'function') return false;
+        return Boolean(target.closest('a, button, input, .chat-msg-actions'));
+      };
+
+      const startPress = (x, y, target) => {
+        if (tracking || isInteractiveTarget(target)) return;
+        tracking = true;
+        startX = Number(x) || 0;
+        startY = Number(y) || 0;
+        feedbackTimer = setTimeout(() => {
+          feedbackTimer = null;
+          if (tracking) row.classList.add('is-long-pressing');
+        }, FEEDBACK_MS);
+        pressTimer = setTimeout(() => {
+          pressTimer = null;
+          tracking = false;
+          openActionsRow(row);
+        }, LONG_PRESS_MS);
+      };
+
+      const checkMove = (x, y) => {
+        if (!tracking) return;
+        const dx = (Number(x) || 0) - startX;
+        const dy = (Number(y) || 0) - startY;
+        if (Math.hypot(dx, dy) > MOVE_TOLERANCE_PX) cancelPress();
+      };
+
+      row.addEventListener('pointerdown', (ev) => {
+        if (ev && ev.isPrimary === false) {
+          cancelPress();
+          return;
+        }
+        if (ev && typeof ev.button === 'number' && ev.button !== 0) return;
+        startPress(ev ? ev.clientX : 0, ev ? ev.clientY : 0, ev ? ev.target : null);
+      });
+      row.addEventListener('pointermove', (ev) => {
+        checkMove(ev ? ev.clientX : 0, ev ? ev.clientY : 0);
+      });
+      row.addEventListener('pointerup', cancelPress);
+      row.addEventListener('pointercancel', cancelPress);
+
+      row.addEventListener('touchstart', (ev) => {
+        const touches = ev && ev.touches;
+        if (touches && touches.length > 1) {
+          cancelPress();
+          return;
+        }
+        const t = touches && touches[0];
+        startPress(t ? t.clientX : 0, t ? t.clientY : 0, ev ? ev.target : null);
+      }, { passive: true });
+      row.addEventListener('touchmove', (ev) => {
+        const touches = ev && ev.touches;
+        if (touches && touches.length > 1) {
+          cancelPress();
+          return;
+        }
+        const t = touches && touches[0];
+        if (t) checkMove(t.clientX, t.clientY);
+      }, { passive: true });
+      row.addEventListener('touchend', cancelPress, { passive: true });
+      row.addEventListener('touchcancel', cancelPress, { passive: true });
+
+      row.addEventListener('click', (ev) => {
+        if (Date.now() < suppressClickUntil) {
+          if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+          if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+        }
+      }, true);
+    }
 
     function getSelfInfo() {
       return (ctx && typeof ctx.getSelfInfo === 'function' ? ctx.getSelfInfo() : null) || {
@@ -1950,37 +2088,35 @@
         appendTokenizedText(emoteText, line.text, knownNames, selfName);
         mainLine.appendChild(emoteText);
       } else {
-        if (!prevSameAuthor) {
-          if (isSys) {
-            mainLine.appendChild(createEl('span', `chat-author ${line.kind || 'sys'}`.trim(), authorName));
-          } else {
-            const mentionAuthor = stripNameDecorations(authorName) || authorName;
-            const authorBtn = createEl('button', `chat-author chat-author-btn ${line.kind || ''}`.trim());
-            appendFormattedAuthor(authorBtn, authorName, line.tag || '');
-            authorBtn.type = 'button';
-            authorBtn.title = `Click to @mention ${mentionAuthor} \u00b7 Right-click for options`;
-            authorBtn.addEventListener('click', (ev) => {
-              ev.stopPropagation();
-              focusComposerWithText(`@${mentionAuthor} `, false);
-            });
-            authorBtn.addEventListener('contextmenu', (ev) => {
+        if (isSys) {
+          mainLine.appendChild(createEl('span', `chat-author ${line.kind || 'sys'}`.trim(), authorName));
+        } else {
+          const mentionAuthor = stripNameDecorations(authorName) || authorName;
+          const authorBtn = createEl('button', `chat-author chat-author-btn ${line.kind || ''}`.trim());
+          appendFormattedAuthor(authorBtn, authorName, line.tag || '');
+          authorBtn.type = 'button';
+          authorBtn.title = `Click to @mention ${mentionAuthor} \u00b7 Right-click for options`;
+          authorBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            focusComposerWithText(`@${mentionAuthor} `, false);
+          });
+          authorBtn.addEventListener('contextmenu', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
+          });
+          authorBtn.addEventListener('keydown', (ev) => {
+            if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
               ev.preventDefault();
-              ev.stopPropagation();
-              openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
-            });
-            authorBtn.addEventListener('keydown', (ev) => {
-              if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
-                ev.preventDefault();
-                openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
-              }
-            });
-            mainLine.appendChild(authorBtn);
-
-            if (isAdminRole(line.role)) {
-              mainLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
-            } else if (isModRole(line.role) || line.mod) {
-              mainLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+              openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
             }
+          });
+          mainLine.appendChild(authorBtn);
+
+          if (isAdminRole(line.role)) {
+            mainLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
+          } else if (isModRole(line.role) || line.mod) {
+            mainLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
           }
         }
         if (line.text) {
@@ -2033,6 +2169,7 @@
           replyBtn.setAttribute('aria-label', `Reply to ${authorName}`);
           replyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
+            closeOpenActionsRow();
             setActiveReply(line, channel);
           });
           actions.appendChild(replyBtn);
@@ -2044,6 +2181,7 @@
             reactBtn.setAttribute('aria-label', 'Add reaction');
             reactBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
+              closeOpenActionsRow();
               openReactPicker(line.id, reactBtn);
             });
             actions.appendChild(reactBtn);
@@ -2055,6 +2193,7 @@
               delImgBtn.setAttribute('aria-label', 'Delete image');
               delImgBtn.addEventListener('click', (ev) => {
                 ev.stopPropagation();
+                closeOpenActionsRow();
                 if (typeof ctx.requestDeleteImage === 'function') {
                   ctx.requestDeleteImage(line, delImgBtn);
                 }
@@ -2073,6 +2212,7 @@
         moreBtn.setAttribute('aria-label', `Player options for ${targetForMenu}`);
         moreBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
+          closeOpenActionsRow();
           openPlayerMenu(
             {
               name: targetForMenu,
@@ -2084,6 +2224,7 @@
         });
         actions.appendChild(moreBtn);
         row.appendChild(actions);
+        attachLongPressActions(row);
       }
 
       return row;
@@ -2111,6 +2252,7 @@
       };
 
       feed.addEventListener('scroll', () => {
+        closeOpenActionsRow();
         const near = isFeedNearBottom(feed);
         st.pinned = near;
         if (near) st.unseen = 0;
