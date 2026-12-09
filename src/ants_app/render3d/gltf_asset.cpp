@@ -229,6 +229,10 @@ void sample_channel_at(const ChannelSample& ch, float t, float out[4]) noexcept 
     const bool cubic = (ch.interp == cgltf_interpolation_type_cubic_spline);
     auto read_key = [&](size_t idx, float dst[4]) {
         const size_t off = (cubic ? (idx * 3u + 1u) : idx) * dim;
+        if (off + dim > ch.values.size()) {
+            for (size_t k = 0; k < dim; ++k) dst[k] = (dim == 4u && k == 3u) ? 1.0f : 0.0f;
+            return;
+        }
         for (size_t k = 0; k < dim; ++k) dst[k] = ch.values[off + k];
     };
     if (n == 1u || t <= ch.times[0]) {
@@ -755,6 +759,14 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
 
             const size_t key_count = ch.sampler->input->count;
             if (key_count == 0u) continue;
+            const size_t dim = (ch.target_path == cgltf_animation_path_type_rotation) ? 4u : 3u;
+            const bool cubic = (ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline);
+            const size_t out_count = ch.sampler->output->count;
+            if ((cubic && key_count > (std::numeric_limits<size_t>::max() / 3u)) ||
+                out_count < (cubic ? (key_count * 3u) : key_count) ||
+                out_count > (std::numeric_limits<size_t>::max() / dim)) {
+                continue;
+            }
             ChannelSample cs{};
             cs.node_idx = static_cast<uint32_t>(nid);
             cs.path = ch.target_path;
@@ -767,8 +779,6 @@ bool bake_glb_cpu(const uint8_t* glb_bytes,
                 max_t = cs.times.back();
             }
 
-            const size_t dim = (cs.path == cgltf_animation_path_type_rotation) ? 4u : 3u;
-            const size_t out_count = ch.sampler->output->count;
             cs.values.resize(out_count * dim, 0.0f);
             for (size_t k = 0; k < out_count; ++k) {
                 cgltf_accessor_read_float(ch.sampler->output, k, cs.values.data() + k * dim, dim);

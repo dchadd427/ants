@@ -854,11 +854,24 @@ function showCacheError() {
     if (progressContainer) progressContainer.style.display = 'none';
     if (splashOverlay) splashOverlay.classList.add('failed');
     if (statusElement) {
-        statusElement.innerHTML = '<div class="load-failure">' +
-            '<div class="load-failure-title">Browser Cache Mismatch Detected</div>' +
-            '<div class="load-failure-detail">Your browser loaded an older script from disk cache that mismatches the new game binary.</div>' +
-            '<button type="button" class="btn sm" onclick="clearCacheAndReload()">Clear Cache &amp; Update</button>' +
-            '</div>';
+        while (statusElement.firstChild) statusElement.removeChild(statusElement.firstChild);
+        var box = document.createElement('div');
+        box.className = 'load-failure';
+        var title = document.createElement('div');
+        title.className = 'load-failure-title';
+        title.textContent = 'Browser Cache Mismatch Detected';
+        var detail = document.createElement('div');
+        detail.className = 'load-failure-detail';
+        detail.textContent = 'Your browser loaded an older script from disk cache that mismatches the new game binary.';
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn sm';
+        btn.textContent = 'Clear Cache & Update';
+        btn.addEventListener('click', clearCacheAndReload);
+        box.appendChild(title);
+        box.appendChild(detail);
+        box.appendChild(btn);
+        statusElement.appendChild(box);
     }
 }
 

@@ -102,7 +102,10 @@
     try {
         window.addEventListener('message', function (ev) {
             if (!ev || !ev.data || typeof ev.data !== 'object') return;
-            if (ev.source && ev.source !== window && ev.source !== window.parent && ev.source !== window.opener) return;
+            if (!ev.source || (ev.source !== window && ev.source !== window.parent && ev.source !== window.opener)) return;
+            var expectedOrigin = window.location && window.location.origin;
+            var isFileOrigin = window.location && window.location.protocol === 'file:' && ev.origin === 'null';
+            if (!isFileOrigin && (!expectedOrigin || expectedOrigin === 'null' || ev.origin !== expectedOrigin)) return;
             if (ev.data.type !== 'ants-theme') return;
             if (!isValidTheme(ev.data.theme)) return;
             applyTheme(ev.data.theme);

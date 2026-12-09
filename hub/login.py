@@ -752,11 +752,11 @@ class DiscordLogin(session.Sessions):
             return self.fail(404, "expired")
         if not entry["done"]:
             return http.response(200, {"done": False})
+        self.desktop_polls.pop(poll_key, None)
         token = entry["token"]
         try:
             who = await self.hub.run_db(self.who_of_token, token, "desktop")
             if who is None:
-                self.desktop_polls.pop(poll_key, None)
                 self.desktop_codes.pop(entry["code_key"], None)
                 return self.fail(404, "expired")
             who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
@@ -769,8 +769,8 @@ class DiscordLogin(session.Sessions):
                 "play": await self.hub.run_db(self.hub.chat.nicknames.play, who),
             }
         except StoreError:
+            self.desktop_polls[poll_key] = entry
             return self.fail(503, "busy")
-        self.desktop_polls.pop(poll_key, None)
         self.desktop_codes.pop(entry["code_key"], None)
         return http.response(200, reply)
 

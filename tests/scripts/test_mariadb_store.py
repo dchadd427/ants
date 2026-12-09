@@ -1413,6 +1413,54 @@ class MariaDbAsyncOffloadRegressionTests(unittest.TestCase):
 
         asyncio.run(exercise())
 
+    def test_size_cache_avoids_repeated_scans_and_invalidates_on_make_room(self):
+        now = [1000.0]
+        backend = fake_mariadb.FakeMariaDbServer(precreated=("hub",))
+        cfg = mariadb_conn.MariaDbConfig(host="db.internal", port=3306, user="u", password="p", database="hub", tls="off")
+        store = mariadb.MariaDbStore(cfg, clock=lambda: now[0], connect_fn=backend.connect)
+        try:
+            scans = 0
+            orig_used_bytes = store._used_bytes
+
+            def counting_used_bytes(cur):
+                nonlocal scans
+                scans += 1
+                return orig_used_bytes(cur)
+
+            with mock.patch.object(store, "_used_bytes", side_effect=counting_used_bytes):
+                s0 = store.size()
+                self.assertEqual(scans, 1)
+                self.assertEqual(store.size(), s0)
+                self.assertEqual(scans, 1)
+
+                store.add_line("acct1", "Alice", "hello world", 0)
+                s1 = store.size()
+                self.assertGreater(s1, s0)
+                self.assertEqual(scans, 1)
+
+                # Advancing past TTL triggers a fresh scan.
+                now[0] += mariadb.SIZE_CACHE_TTL_SECONDS + 0.1
+                self.assertEqual(store.size(), s1)
+                self.assertEqual(scans, 2)
+
+                # make_room invalidates the cache immediately.
+                store.make_room(0, chunk=10, keep=0)
+                self.assertEqual(scans, 3)
+                self.assertLess(store.size(), s1)
+                self.assertEqual(scans, 4)
+        finally:
+            store.close()
+
+    def test_db_errors_suppress_pymysql_cause_chain(self):
+        @mariadb_conn.map_db_errors
+        def failing():
+            raise fake_mariadb.OperationalError(2006, "host=secret.internal user=admin sql=SELECT 1")
+
+        with self.assertRaises(base.StoreError) as cm:
+            failing()
+        self.assertIsNone(cm.exception.__cause__)
+        self.assertTrue(cm.exception.__suppress_context__)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -485,11 +485,7 @@ class Chat:
         mod = self.is_mod(who.account_id)
         role = self.roles.role_of(who.account_id)
         now = self.clock()
-        try:
-            full = (await run_db(self.store.size)) >= self.limits.db_max_bytes
-        except StoreError as e:
-            return self.trouble(peer, e, "rate")
-        if not self.global_limit.ready(now) or full:
+        if not self.global_limit.ready(now):
             return self.mistake(peer, "rate", count=False)
         counted = line if img is None else "\0" + img
         why = self.account_limits.check(who.account_id, counted, now)
@@ -497,6 +493,14 @@ class Chat:
             return self.mistake(peer, "quota", count=False)
         if why:
             return self.mistake(peer, "rate")
+        try:
+            full = (await run_db(self.store.size)) >= self.limits.db_max_bytes
+        except StoreError as e:
+            self.account_limits.refund(who.account_id, counted)
+            return self.trouble(peer, e, "rate")
+        if full:
+            self.account_limits.refund(who.account_id, counted)
+            return self.mistake(peer, "rate", count=False)
         self.global_limit.take(now)
         try:
             entry = await run_db(

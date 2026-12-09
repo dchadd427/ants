@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const fs = require('fs');
 const net = require('net');
 const path = require('path');
 const { sanitizeDeepLinkRoomStrict } = require('./security_guards');
@@ -410,7 +411,13 @@ class DiscordRpcClient {
     this._serverUrl = typeof opts.serverUrl === 'string' ? opts.serverUrl : '';
     this._platform = typeof opts.platform === 'string' ? opts.platform : process.platform;
     this._env = opts.env && typeof opts.env === 'object' ? opts.env : process.env;
-    this._connectFn = typeof opts.connectFn === 'function' ? opts.connectFn : (ipcPath) => net.createConnection(ipcPath);
+    this._hasCustomConnect = typeof opts.connectFn === 'function';
+    this._connectFn = this._hasCustomConnect ? opts.connectFn : (ipcPath) => net.createConnection(ipcPath);
+    this._fs = opts.fs && typeof opts.fs.lstatSync === 'function' ? opts.fs : (this._hasCustomConnect ? null : fs);
+    this._getUidFn =
+      typeof opts.getUidFn === 'function'
+        ? opts.getUidFn
+        : (typeof process.getuid === 'function' ? () => process.getuid() : null);
     this._onActivityJoin = typeof opts.onActivityJoin === 'function' ? opts.onActivityJoin : null;
     this._onReady = typeof opts.onReady === 'function' ? opts.onReady : null;
     this._minReconnectMs =
@@ -589,6 +596,19 @@ class DiscordRpcClient {
 
     this._connecting = true;
     const ipcPath = candidates[index];
+    if (this._platform !== 'win32' && this._fs && this._getUidFn) {
+      let stat;
+      try {
+        stat = this._fs.lstatSync(ipcPath);
+      } catch (_err) {
+        this._probeNext(candidates, index + 1);
+        return;
+      }
+      if (!stat || typeof stat.isSocket !== 'function' || !stat.isSocket() || stat.uid !== this._getUidFn()) {
+        this._probeNext(candidates, index + 1);
+        return;
+      }
+    }
     let sock;
     try {
       sock = this._connectFn(ipcPath);

@@ -289,7 +289,7 @@ def map_db_errors(method):
             raise
         except Exception as exc:
             if is_db_error(exc):
-                raise translate_db_error(exc) from exc
+                raise translate_db_error(exc) from None
             raise
     return wrapped
 
@@ -383,7 +383,7 @@ class ConnectionPool:
                 except BaseException as exc:
                     self._release_slot()
                     if isinstance(exc, Exception):
-                        raise translate_db_error(exc) from exc
+                        raise translate_db_error(exc) from None
                     raise
 
             if self._ping(conn):
@@ -432,7 +432,7 @@ class ConnectionPool:
             try:
                 cur.execute("START TRANSACTION")
             except Exception as exc:
-                raise translate_db_error(exc) from exc
+                raise translate_db_error(exc) from None
             finally:
                 cur.close()
             try:
@@ -440,7 +440,7 @@ class ConnectionPool:
                 try:
                     conn.commit()
                 except Exception as exc:
-                    raise translate_db_error(exc) from exc
+                    raise translate_db_error(exc) from None
             except BaseException:
                 try:
                     conn.rollback()

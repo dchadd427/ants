@@ -1193,8 +1193,7 @@ async function launchGame(options) {
   const isRecentExternalDeepLink =
     Boolean(lastExternalDeepLink.room) &&
     cleanRoomForConfirm === lastExternalDeepLink.room &&
-    Date.now() - lastExternalDeepLink.at < 15000 &&
-    opts.userInitiated !== true;
+    Date.now() - lastExternalDeepLink.at < 15000;
   if (opts.fromDeepLink === true || isRecentExternalDeepLink) {
     lastExternalDeepLink = { room: '', at: 0 };
     const confirmTarget = cleanRoomForConfirm ? `room "${cleanRoomForConfirm}"` : 'this match';
@@ -2010,6 +2009,11 @@ async function loginDiscord() {
       event.preventDefault();
     });
     win.webContents.on('will-navigate', (event, url) => {
+      if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
+        event.preventDefault();
+      }
+    });
+    win.webContents.on('will-redirect', (event, url) => {
       if (!isAllowedAuthNavUrl(url, targetOrigin, { isPackaged: IS_PACKAGED })) {
         event.preventDefault();
       }

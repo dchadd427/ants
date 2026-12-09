@@ -466,7 +466,8 @@ class Hub:
             if route is None and path.startswith(PICTURE_PREFIX):
                 route = getattr(self.sessions, "picture_route", None)
             if route is not None:
-                release()                                                            # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)
+                if path == "/hub/callback":
+                    release()                                                        # (/hub/callback is bounded by login_inflight and may wait for Discord)
                 return await self.page(route, request, writer)
             if request.path != WS_PATH:
                 raise http.HttpError(404, "not_found")

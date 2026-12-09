@@ -250,6 +250,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     pids_limit: 96
     mem_limit: 256m
+    cpus: 1
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=64m
     # the hub writes a few lines for each connection: the log is kept small (docker's own default keeps all of it)

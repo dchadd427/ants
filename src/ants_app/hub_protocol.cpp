@@ -476,23 +476,27 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
         }
         const uint8_t* payload = buf_.data() + offset_ + hdr;
         const size_t plen = static_cast<size_t>(len);
-        offset_ += hdr + plen;
-        if (offset_ >= buf_.size()) {
-            buf_.clear();
-            offset_ = 0u;
-        } else if (offset_ > 4096u) {
-            buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(offset_));
-            offset_ = 0u;
-        }
+        auto consume_frame = [&]() {
+            offset_ += hdr + plen;
+            if (offset_ >= buf_.size()) {
+                buf_.clear();
+                offset_ = 0u;
+            } else if (offset_ > 4096u) {
+                buf_.erase(buf_.begin(), buf_.begin() + static_cast<std::ptrdiff_t>(offset_));
+                offset_ = 0u;
+            }
+        };
 
         if (op == 0x9u) {
             ev.type = EventType::Ping;
             ev.payload.assign(payload, payload + plen);
+            consume_frame();
             return ev;
         }
         if (op == 0xAu) {
             ev.type = EventType::Pong;
             ev.payload.assign(payload, payload + plen);
+            consume_frame();
             return ev;
         }
         if (op == 0x8u) {
@@ -500,6 +504,7 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
             ev.type = EventType::Close;
             ev.payload.assign(payload, payload + plen);
             ev.close_code = plen >= 2u ? static_cast<uint16_t>((static_cast<uint16_t>(payload[0]) << 8u) | payload[1]) : uint16_t{1000};
+            consume_frame();
             return ev;
         }
         if (op == 0x1u) {
@@ -507,9 +512,11 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
                 done_ = true;
                 ev.type = EventType::Error;
                 ev.close_code = 1002u;
+                consume_frame();
                 return ev;
             }
             assembled_.assign(reinterpret_cast<const char*>(payload), plen);
+            consume_frame();
             if (fin) {
                 if (!detail::hub_valid_utf8(assembled_)) {
                     done_ = true;
@@ -530,9 +537,11 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
                 done_ = true;
                 ev.type = EventType::Error;
                 ev.close_code = 1002u;
+                consume_frame();
                 return ev;
             }
             assembled_.append(reinterpret_cast<const char*>(payload), plen);
+            consume_frame();
             if (fin) {
                 fragmented_ = false;
                 if (!detail::hub_valid_utf8(assembled_)) {
@@ -548,6 +557,7 @@ HubTextFrameParser::Event HubTextFrameParser::next() {
             }
             continue;
         }
+        consume_frame();
         done_ = true;
         ev.type = EventType::Error;
         ev.close_code = 1003u;
