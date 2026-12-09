@@ -78,7 +78,17 @@ public:
                  std::vector<WaterRipple>& ripples_out,
                  std::vector<InstanceData3D>& carried_lunchboxes_out,
                  const ants::sim::Grid* grid = nullptr,
-                 int32_t quality = 2);
+                 int32_t quality = 2,
+                 bool is_mobile_web = false);
+
+    /// WebGL2 ant LOD policy: Desktop Web Medium unlocks close-up LOD0 at zoom >= 0.55; Low & Mobile Medium keep LOD1.
+    static constexpr uint32_t web_lod_for(float zoom, int32_t quality, bool is_mobile_web = false) noexcept {
+        if (quality <= 0) return 1u;
+        if (quality == 1) {
+            return (!is_mobile_web && zoom >= 0.55f) ? 0u : 1u;
+        }
+        return (zoom >= kLodSwitchZoom) ? 0u : 1u;
+    }
 
     const GlUniformBuffer& team_ubo() const noexcept { return team_ubo_; }
     /// Updates the TeamColorBlock GPU UBO live from optional per-seat RGB overrides (empty slots keep default presets).

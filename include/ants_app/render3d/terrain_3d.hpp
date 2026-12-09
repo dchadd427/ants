@@ -61,6 +61,11 @@ public:
     static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
     static constexpr int32_t kMaxWebSlots = 28;
     static constexpr int32_t kPrebakeMaxChunks = 9;
+    static constexpr int32_t kDetailLutSize = 256;
+    static constexpr int32_t kDetailLutLayers = 3;
+
+    /// Deterministically bakes a periodic 256x256x3 RGBA8 procedural detail LUT (Gravel, Slate, Water/Caustics).
+    static std::vector<uint8_t> build_detail_lut_256x3();
 
     TerrainRenderer3D() = default;
     ~TerrainRenderer3D();
@@ -108,6 +113,7 @@ public:
     uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* ground_fs_source() noexcept;
+    static const char* pond_bank_fs_source() noexcept;
 
 private:
     struct ChunkSlot {
@@ -169,6 +175,7 @@ private:
     gl::GLuint atlas_tex_{0};
     gl::GLuint mask_atlas_tex_{0};
     gl::GLuint noise_tex_{0};
+    gl::GLuint detail_lut_tex_{0};
     gl::GLuint map_tex_{0};
     gl::GLuint fog_tex_{0};
 

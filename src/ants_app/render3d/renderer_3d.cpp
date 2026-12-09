@@ -1082,8 +1082,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         preload_level(level_cache, archive, &grid);
     }
 
+    const bool is_mobile_web = web_is_mobile_gpu();
     units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
-                   static_cast<int32_t>(view.graphics_quality));
+                   static_cast<int32_t>(view.graphics_quality), is_mobile_web);
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
@@ -1192,11 +1193,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
     const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 3);
-    const bool is_mobile_web = web_is_mobile_gpu();
 #if defined(__EMSCRIPTEN__)
-    // On WebGL2 Low & Medium, keep the terrain fragment shader on the fast Low tier (skips 3x3 Voronoi
-    // gravel & 4-tap mud/water loops across all browsers); High & Ultra keep full procedural terrain.
-    const int32_t terrain_quality = (quality_int <= 1) ? 0 : quality_int;
+    // Prebaked detail LUT keeps u_quality = 1 fast enough for Desktop & Mobile Web Medium while Low stays 0.
+    const int32_t terrain_quality = quality_int;
 #else
     const int32_t terrain_quality = (is_mobile_web && quality_int == 1) ? 0 : quality_int;
 #endif
