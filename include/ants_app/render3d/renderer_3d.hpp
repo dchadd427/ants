@@ -15,13 +15,16 @@
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/web_gpu_timer.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
 #include "ants_assets/asset_archive.hpp"
 #include "ants_sim/grid.hpp"
 #include "ants_sim/sim_engine.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -229,6 +232,59 @@ public:
                (static_cast<uint64_t>(samples) * 8ull + 4ull);
     }
 
+    struct SceneFboTarget {
+        bool use_fbo{false};
+        int32_t width{0};
+        int32_t height{0};
+    };
+
+    /// Computes internal 3D scene FBO dimensions on WebGL2 while the canvas stays at 1:1 native
+    /// `round(box_css * DPR)`. Explicit Render Resolution presets (720p..2160p) scale relative to
+    /// the full canvas (`output_w x output_h`) and clamp cleanly to 1:1 native when preset >= box.
+    static SceneFboTarget compute_web_scene_fbo_target(int32_t vp_w,
+                                                       int32_t vp_h,
+                                                       int32_t output_w,
+                                                       int32_t output_h,
+                                                       GraphicsQuality quality,
+                                                       bool is_mobile,
+                                                       int32_t explicit_target_w,
+                                                       int32_t explicit_target_h) noexcept {
+        if (vp_w <= 0 || vp_h <= 0) return {false, vp_w, vp_h};
+        if (explicit_target_w > 0 && explicit_target_h > 0) {
+            const int64_t ref_px = (output_w > 0 && output_h > 0)
+                ? static_cast<int64_t>(output_w) * static_cast<int64_t>(output_h)
+                : static_cast<int64_t>(vp_w) * static_cast<int64_t>(vp_h);
+            const int64_t exp_px = static_cast<int64_t>(explicit_target_w) * static_cast<int64_t>(explicit_target_h);
+            if (exp_px >= ref_px) return {false, vp_w, vp_h};
+            const double sc = std::sqrt(static_cast<double>(exp_px) / static_cast<double>(ref_px));
+            const int32_t tw = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_w) * sc)), 64, vp_w);
+            const int32_t th = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_h) * sc)), 64, vp_h);
+            return (tw < vp_w || th < vp_h) ? SceneFboTarget{true, tw, th} : SceneFboTarget{false, vp_w, vp_h};
+        }
+        const int64_t budget = web_pixel_budget_for(quality, is_mobile);
+        const int64_t vp_px = static_cast<int64_t>(vp_w) * static_cast<int64_t>(vp_h);
+        if (budget > 0 && vp_px > budget) {
+            const double sc = std::sqrt(static_cast<double>(budget) / static_cast<double>(vp_px));
+            const int32_t tw = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_w) * sc)), 64, vp_w);
+            const int32_t th = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_h) * sc)), 64, vp_h);
+            if (tw < vp_w || th < vp_h) return {true, tw, th};
+        }
+        return {false, vp_w, vp_h};
+    }
+
+    void set_web_resolution_cap(int32_t target_w, int32_t target_h) noexcept {
+        if (target_w > 0 && target_h > 0) {
+            web_target_w_ = target_w;
+            web_target_h_ = target_h;
+        } else {
+            web_target_w_ = 0;
+            web_target_h_ = 0;
+        }
+    }
+    int32_t web_target_w() const noexcept { return web_target_w_; }
+    int32_t web_target_h() const noexcept { return web_target_h_; }
+    const WebGpuTimings& last_web_gpu_timings() const noexcept { return web_gpu_timer_.timings(); }
+
     Renderer3D() = default;
     ~Renderer3D();
 
@@ -305,6 +361,52 @@ private:
     void destroy_scene_fbo() noexcept;
     bool ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t samples);
     void destroy_scene_msaa_fbo() noexcept;
+#if defined(__EMSCRIPTEN__)
+    bool ensure_scene_fxaa_fbo(int32_t width, int32_t height) {
+        if (width <= 0 || height <= 0 || !gl::loaded()) return false;
+        if (scene_fxaa_fbo_ != 0u && scene_fxaa_color_tex_ != 0u && scene_fxaa_fbo_w_ == width && scene_fxaa_fbo_h_ == height) return true;
+        if (scene_fxaa_fbo_failed_ && failed_scene_fxaa_fbo_w_ == width && failed_scene_fxaa_fbo_h_ == height) return false;
+        destroy_scene_fxaa_fbo();
+        gl::gen_textures(1, &scene_fxaa_color_tex_);
+        gl::gen_framebuffers(1, &scene_fxaa_fbo_);
+        if (scene_fxaa_color_tex_ == 0u || scene_fxaa_fbo_ == 0u) {
+            destroy_scene_fxaa_fbo();
+            scene_fxaa_fbo_failed_ = true; failed_scene_fxaa_fbo_w_ = width; failed_scene_fxaa_fbo_h_ = height;
+            return false;
+        }
+        gl::bind_texture(gl::kTexture2D, scene_fxaa_color_tex_);
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+        gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), width, height, 0, gl::kRgba, gl::kUnsignedByte, nullptr);
+        gl::bind_texture(gl::kTexture2D, 0u);
+        gl::bind_framebuffer(gl::kFramebuffer, scene_fxaa_fbo_);
+        gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, scene_fxaa_color_tex_, 0);
+        const gl::GLenum color_buf = gl::kColorAttachment0;
+        gl::draw_buffers(1, &color_buf);
+        gl::read_buffer(gl::kColorAttachment0);
+        const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        if (status != gl::kFramebufferComplete) {
+            destroy_scene_fxaa_fbo();
+            scene_fxaa_fbo_failed_ = true; failed_scene_fxaa_fbo_w_ = width; failed_scene_fxaa_fbo_h_ = height;
+            return false;
+        }
+        scene_fxaa_fbo_w_ = width; scene_fxaa_fbo_h_ = height;
+        scene_fxaa_fbo_failed_ = false; failed_scene_fxaa_fbo_w_ = 0; failed_scene_fxaa_fbo_h_ = 0;
+        return true;
+    }
+    void destroy_scene_fxaa_fbo() noexcept {
+        if (gl::loaded()) {
+            if (scene_fxaa_fbo_ != 0u) gl::delete_framebuffers(1, &scene_fxaa_fbo_);
+            if (scene_fxaa_color_tex_ != 0u) gl::delete_textures(1, &scene_fxaa_color_tex_);
+        }
+        scene_fxaa_fbo_ = 0u; scene_fxaa_color_tex_ = 0u;
+        scene_fxaa_fbo_w_ = 0; scene_fxaa_fbo_h_ = 0;
+        scene_fxaa_fbo_failed_ = false; failed_scene_fxaa_fbo_w_ = 0; failed_scene_fxaa_fbo_h_ = 0;
+    }
+#endif
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void draw_model_pass(const GlModelAsset& asset,
@@ -376,6 +478,18 @@ private:
     bool scene_fbo_failed_{false};
     int32_t failed_scene_fbo_w_{0};
     int32_t failed_scene_fbo_h_{0};
+    int32_t web_target_w_{0};
+    int32_t web_target_h_{0};
+#if defined(__EMSCRIPTEN__)
+    gl::GLuint scene_fxaa_fbo_{0};
+    gl::GLuint scene_fxaa_color_tex_{0};
+    int32_t scene_fxaa_fbo_w_{0};
+    int32_t scene_fxaa_fbo_h_{0};
+    bool scene_fxaa_fbo_failed_{false};
+    int32_t failed_scene_fxaa_fbo_w_{0};
+    int32_t failed_scene_fxaa_fbo_h_{0};
+#endif
+    WebGpuTimerRing web_gpu_timer_{};
 
     // Live-switchable WebGL2 MSAA renderbuffer FBO + matching RGBA8 single-sampled resolve FBO (zero reload on toggle)
     gl::GLuint scene_msaa_fbo_{0};

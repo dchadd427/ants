@@ -365,6 +365,7 @@ bool Renderer::enable_view_3d(const std::string& override_models_dir, std::strin
         }
     }
     renderer_3d_->set_team_colors(custom_team_colors_);
+    renderer_3d_->set_web_resolution_cap(web_target_w_3d_, web_target_h_3d_);
     view_3d_active_ = true;
     ensure_cursors_3d_loaded();
     camera_.centre_small_maps = true;
@@ -383,6 +384,12 @@ void Renderer::disable_view_3d() noexcept {
     camera_.centre_small_maps = !layout_.is_classic();
     camera_.overscroll_px = 0;
     if (map_width_ > 0 && map_height_ > 0) camera_.clamp_to_bounds(map_width_, map_height_);
+}
+
+void Renderer::set_web_resolution_cap_3d(int32_t target_w, int32_t target_h) noexcept {
+    web_target_w_3d_ = (target_w > 0 && target_h > 0) ? target_w : 0;
+    web_target_h_3d_ = (target_w > 0 && target_h > 0) ? target_h : 0;
+    if (renderer_3d_) renderer_3d_->set_web_resolution_cap(web_target_w_3d_, web_target_h_3d_);
 }
 
 void Renderer::set_custom_team_colors(const CustomTeamColors& overrides) {

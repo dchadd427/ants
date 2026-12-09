@@ -1370,6 +1370,47 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_fxaa.find("#define FXAA_MP mediump") != std::string::npos);
         ASSERT_TRUE(webgl_fxaa.find("fragColor = vec4(rgbA, 1.0);") != std::string::npos);
     } TEST_END();
+
+    TEST_CASE("WebGL2 scene_fbo_ target scaling (Auto budgets, explicit presets, 1:1 native clamp, Desktop timer no-op)") {
+        // Auto mode on 2560x1440 full canvas (map viewport 2000x1400 = 2.8M px):
+        // Desktop Low (1.0M) and Medium (1.5M) downscale scene_fbo_; Desktop High & Ultra (0) render 1:1 native.
+        const auto auto_low = Renderer3D::compute_web_scene_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::Low, false, 0, 0);
+        const auto auto_med = Renderer3D::compute_web_scene_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::Medium, false, 0, 0);
+        const auto auto_hi  = Renderer3D::compute_web_scene_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::High, false, 0, 0);
+        const auto auto_ult = Renderer3D::compute_web_scene_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::Ultra, false, 0, 0);
+        const auto auto_mob_hi = Renderer3D::compute_web_scene_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::High, true, 0, 0);
+        ASSERT_TRUE(auto_low.use_fbo && auto_low.width < 2000 && auto_low.height < 1400);
+        ASSERT_TRUE(auto_med.use_fbo && auto_med.width > auto_low.width && auto_med.width < 2000);
+        ASSERT_TRUE(!auto_hi.use_fbo && auto_hi.width == 2000 && auto_hi.height == 1400);
+        ASSERT_TRUE(!auto_ult.use_fbo && auto_ult.width == 2000 && auto_ult.height == 1400);
+        ASSERT_TRUE(auto_mob_hi.use_fbo && auto_mob_hi.width < 2000 && auto_mob_hi.height < 1400);
+
+        // Explicit 720p (1280x720) on 1080p canvas (1920x1080, map vp 1500x1000) scales by 720/1080 = 2/3 -> 1000x667.
+        const auto exp_720 = Renderer3D::compute_web_scene_fbo_target(1500, 1000, 1920, 1080, GraphicsQuality::Ultra, false, 1280, 720);
+        ASSERT_TRUE(exp_720.use_fbo);
+        ASSERT_EQ(exp_720.width, 1000);
+        ASSERT_EQ(exp_720.height, 667);
+
+        // Explicit preset >= canvas box (1080p or 1440p or 4K on a 1920x1080 canvas) clamps cleanly to 1:1 native!
+        const auto exp_1080 = Renderer3D::compute_web_scene_fbo_target(1500, 1000, 1920, 1080, GraphicsQuality::Low, false, 1920, 1080);
+        const auto exp_1440 = Renderer3D::compute_web_scene_fbo_target(1500, 1000, 1920, 1080, GraphicsQuality::Low, false, 2560, 1440);
+        const auto exp_4k   = Renderer3D::compute_web_scene_fbo_target(1500, 1000, 1920, 1080, GraphicsQuality::Low, false, 3840, 2160);
+        ASSERT_TRUE(!exp_1080.use_fbo && exp_1080.width == 1500 && exp_1080.height == 1000);
+        ASSERT_TRUE(!exp_1440.use_fbo && exp_1440.width == 1500 && exp_1440.height == 1000);
+        ASSERT_TRUE(!exp_4k.use_fbo && exp_4k.width == 1500 && exp_4k.height == 1000);
+
+        // Desktop Native WebGpuTimerRing is a zero-cost no-op (never reports supported/valid).
+        WebGpuTimerRing timer;
+        timer.init();
+        timer.begin_frame();
+        {
+            WebGpuPassScope s(timer, WebGpuPass::Ground);
+        }
+        timer.end_frame();
+        ASSERT_TRUE(!timer.timings().supported);
+        ASSERT_TRUE(!timer.timings().valid);
+        timer.shutdown();
+    } TEST_END();
 }
 
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {

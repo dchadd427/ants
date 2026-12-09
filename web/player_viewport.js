@@ -67,6 +67,8 @@ var webMaxDpr = 2.0;
 var webRenderScaleSet = false;
 var lastAppliedW = 0;
 var lastAppliedH = 0;
+var lastAppliedResW = -1;
+var lastAppliedResH = -1;
 var lastTargetBacking = { w: 0, h: 0, capped: false };
 var lastAutoBacking = { w: 0, h: 0, capped: false };
 var webResWatchers = [];
@@ -132,7 +134,7 @@ window.antsGetWebResolutionState = function () {
         var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
         if (availW > 0 && availH > 0) {
             var dpr = window.devicePixelRatio || 1;
-            var fit = ANTS_PAGE.fitBox(availW, availH, Math.min(dpr, webMaxDpr), ANTS_ASPECT);
+            var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
             var est = AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr);
             autoW = est.w; autoH = est.h; autoCapped = !!est.capped;
         }
@@ -201,28 +203,19 @@ window.antsSetRenderScale = function (scale, maxPixels, maxDpr) {
     notifyWebResWatchers();
 };
 
-function computeTargetBackingSize(fitCssW, fitCssH, dpr, is3dView) {
-    if (!is3dView) {
-        return { w: Math.max(1, Math.round(fitCssW * dpr)), h: Math.max(1, Math.round(fitCssH * dpr)), capped: false };
-    }
+// True 1:1 native canvas backing: always round(box_css * DPR) so the browser never bilinear-upscales
+// or downscales the WebGL2 canvas. Quality tier and Render Resolution control only the internal 3D scene_fbo_.
+function computeTargetBackingSize(fitCssW, fitCssH, dpr) {
+    var realDpr = (dpr > 0 && isFinite(dpr)) ? dpr : 1;
+    return { w: Math.max(1, Math.round(fitCssW * realDpr)), h: Math.max(1, Math.round(fitCssH * realDpr)), capped: false };
+}
+
+function computeWeb3DRenderResolutionTarget() {
     if (webResolution !== 'auto' && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionSize === 'function') {
         var fixed = AntsShapes.webResolutionSize(webResolution, ANTS_ASPECT);
-        if (fixed) return { w: fixed.w, h: fixed.h, capped: false };
+        if (fixed && fixed.w > 0 && fixed.h > 0) return { w: fixed.w, h: fixed.h };
     }
-    if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function') {
-        return AntsShapes.webResolutionAutoSize(fitCssW, fitCssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr);
-    }
-    var effectiveDpr = Math.min(dpr, webMaxDpr);
-    var scaledW = Math.max(1, Math.round(fitCssW * effectiveDpr * webRenderScale));
-    var scaledH = Math.max(1, Math.round(fitCssH * effectiveDpr * webRenderScale));
-    var capped = false;
-    if (webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
-        var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
-        scaledW = Math.max(1, Math.round(scaledW * capFactor));
-        scaledH = Math.max(1, Math.round(scaledH * capFactor));
-        capped = true;
-    }
-    return { w: scaledW, h: scaledH, capped: capped };
+    return { w: 0, h: 0 };
 }
 
 function layoutBox(force) {
@@ -233,8 +226,7 @@ function layoutBox(force) {
     if (!(availW > 0 && availH > 0)) return;
     var dpr = window.devicePixelRatio || 1;
     var is3dView = !(document.body && document.body.classList && document.body.classList.contains('view-2d'));
-    var fitDpr = is3dView ? Math.min(dpr, webMaxDpr) : dpr;
-    var fit = ANTS_PAGE.fitBox(availW, availH, fitDpr, ANTS_ASPECT);
+    var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
     var autoTarget = (is3dView && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function')
         ? AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr)
         : { w: fit.bw, h: fit.bh, capped: false };
@@ -242,7 +234,8 @@ function layoutBox(force) {
     lastAutoBacking = autoTarget;
     var target = computeTargetBackingSize(fit.cssW, fit.cssH, dpr, is3dView);
     lastTargetBacking = target;
-    var key = fit.bw + 'x' + fit.bh + '@' + fitDpr + ':' + target.w + 'x' + target.h + ':' + webResolution;
+    var renderRes = is3dView ? computeWeb3DRenderResolutionTarget() : { w: 0, h: 0 };
+    var key = fit.bw + 'x' + fit.bh + '@' + dpr + ':' + target.w + 'x' + target.h + ':' + webResolution + ':' + renderRes.w + 'x' + renderRes.h;
     var cssW = fit.cssW + 'px';
     var cssH = fit.cssH + 'px';
     if (boxElement.style.width !== cssW) boxElement.style.width = cssW;
@@ -261,6 +254,13 @@ function layoutBox(force) {
                 lastAppliedW = scaledW;
                 lastAppliedH = scaledH;
                 Module._ants_apply_canvas_size(scaledW, scaledH);
+            }
+            if (typeof Module._ants_set_web_render_resolution === 'function') {
+                if (force || renderRes.w !== lastAppliedResW || renderRes.h !== lastAppliedResH) {
+                    lastAppliedResW = renderRes.w;
+                    lastAppliedResH = renderRes.h;
+                    Module._ants_set_web_render_resolution(renderRes.w, renderRes.h);
+                }
             }
             if (canvas.style) {
                 if (canvas.style.width) canvas.style.width = '';

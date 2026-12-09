@@ -515,6 +515,7 @@ public:
     const game_menu::MenuSettings& menu_settings() const noexcept { return menu_settings_; }
     /// Updates the SDL window/canvas backing pixel dimensions on Web without changing CSS layout size.
     void apply_web_backing_size(int32_t width, int32_t height);
+    void apply_web_render_resolution(int32_t width, int32_t height);
     const health::ChangeTracker& health_changes() const noexcept { return health_changes_; }      // the live damage and heal numbers (empty while the setting is Off)
     /// A PHONE'S KEYBOARD for the match's chat box (application_touch.cpp; the page, web/shell.html "ANTS_CHAT", opens the browser's keyboard when a finger taps the box and hands the game what
     /// is typed, through these and the exports ants_chat_probe / ants_chat_do): the box takes text now (a match is on the screen, no recording, no catch-up screen, chat is on and no dialog is open)

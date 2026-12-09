@@ -1,3 +1,4 @@
+#define ANTS_DEFINE_WEB_GPU_TIMER_IMPL
 #include "ants_app/render3d/renderer_3d.hpp"
 #include "ants_app/render3d/start_backdrop_mood.hpp"
 #include "ants_app/canvas_layout.hpp"
@@ -503,6 +504,7 @@ bool Renderer3D::init(const std::string& data_root,
     }
 #endif
 
+    web_gpu_timer_.init();
     initialized_ = true;
     return true;
 }
@@ -517,6 +519,10 @@ void Renderer3D::shutdown() noexcept {
     destroy_shadow_target();
     destroy_scene_fbo();
     destroy_scene_msaa_fbo();
+#if defined(__EMSCRIPTEN__)
+    destroy_scene_fxaa_fbo();
+#endif
+    web_gpu_timer_.shutdown();
     pbr_prog_.destroy();
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
@@ -595,6 +601,11 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
     if (scene_msaa_fbo_ != 0u) {
         total += web_msaa_fbo_vram_bytes(scene_msaa_fbo_w_, scene_msaa_fbo_h_, scene_msaa_fbo_samples_);
     }
+#if defined(__EMSCRIPTEN__)
+    if (scene_fxaa_fbo_ != 0u && scene_fxaa_fbo_w_ > 0 && scene_fxaa_fbo_h_ > 0) {
+        total += static_cast<uint64_t>(scene_fxaa_fbo_w_) * static_cast<uint64_t>(scene_fxaa_fbo_h_) * 4u;
+    }
+#endif
     return total;
 }
 
@@ -1215,10 +1226,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         if (!shadow_unchanged) {
-            build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
-            shadow_prog_.use();
-            shadow_prog_.set_int("u_weatherGear", weather_gear);
-            draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
+            web_gpu_timer_.begin_frame();
+            {
+                WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
+                build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
+                shadow_prog_.use();
+                shadow_prog_.set_int("u_weatherGear", weather_gear);
+                draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
+            }
             last_shadow_cx_ = cx;
             last_shadow_cz_ = cz;
             last_shadow_half_ = shadow_half;
@@ -1241,6 +1256,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     // 3. Configure main viewport & hard GL scissor (or lazy offscreen scene FBO / WebGL2 MSAA FBO)
+    if (!stats_.shadow_updated_this_frame) web_gpu_timer_.begin_frame();
     bool use_scene_fbo = false;
     bool use_scene_msaa_fbo = false;
     int32_t scene_render_w = gl_vp_w;
@@ -1249,33 +1265,35 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     {
         const bool is_mobile = web_is_mobile_gpu();
         const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
-        const int32_t msaa_samples = web_msaa_samples_for(
-            view.graphics_quality, is_mobile, vp_pixels, max_msaa_samples_, terrain_.mask_slots_allocated());
-        if (msaa_samples >= 2) {
-            if (ensure_scene_msaa_fbo(gl_vp_w, gl_vp_h, msaa_samples)) {
-                use_scene_msaa_fbo = true;
-                if (scene_fbo_ != 0u) destroy_scene_fbo();
-            } else if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+        const SceneFboTarget fbo = compute_web_scene_fbo_target(
+            gl_vp_w, gl_vp_h, view.output_w, view.output_h,
+            view.graphics_quality, is_mobile, web_target_w_, web_target_h_);
+        if (fbo.use_fbo) {
+            if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
+            if (ensure_scene_fbo(fbo.width, fbo.height)) {
                 use_scene_fbo = true;
+                scene_render_w = fbo.width;
+                scene_render_h = fbo.height;
             }
         } else {
-            if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
-            const int64_t pixel_budget = web_pixel_budget_for(view.graphics_quality, is_mobile);
-            if (pixel_budget > 0 && vp_pixels > pixel_budget) {
-                const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
-                const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
-                const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
-                if (ensure_scene_fbo(target_w, target_h)) {
-                    use_scene_fbo = true;
-                    scene_render_w = target_w;
-                    scene_render_h = target_h;
-                }
-            } else if (web_use_fxaa_for(view.graphics_quality)) {
-                if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+            const int32_t msaa_samples = web_msaa_samples_for(
+                view.graphics_quality, is_mobile, vp_pixels, max_msaa_samples_, terrain_.mask_slots_allocated());
+            if (msaa_samples >= 2) {
+                if (ensure_scene_msaa_fbo(gl_vp_w, gl_vp_h, msaa_samples)) {
+                    use_scene_msaa_fbo = true;
+                    if (scene_fbo_ != 0u) destroy_scene_fbo();
+                } else if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
                     use_scene_fbo = true;
                 }
-            } else if (scene_fbo_ != 0u) {
-                destroy_scene_fbo();
+            } else {
+                if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
+                if (web_use_fxaa_for(view.graphics_quality)) {
+                    if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+                        use_scene_fbo = true;
+                    }
+                } else if (scene_fbo_ != 0u) {
+                    destroy_scene_fbo();
+                }
             }
         }
     }
@@ -1363,6 +1381,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     };
 
     // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline banks & basin seal) + decorative outer meadow apron
+    web_gpu_timer_.begin_pass(WebGpuPass::Ground);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
         shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
@@ -1434,6 +1453,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::depth_mask(gl::kTrue);
         gl::disable(gl::kBlend);
     }
+    web_gpu_timer_.end_pass(WebGpuPass::Ground);
 
     // 5. Shared PBR program setup (binds texture arrays ONCE per pass!)
     const auto setup_pbr_program = [&]() {
@@ -1485,6 +1505,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 6. Opaque 3D Items + Power-Ups (top prop layer under ants) + Opaque 3D Ants
     if (!items_.draw_groups().empty() || !units_.draw_groups().empty()) {
+        WebGpuPassScope models_timer(web_gpu_timer_, WebGpuPass::Models);
         gl::disable(gl::kBlend);
         gl::enable(gl::kDepthTest);
         gl::depth_mask(gl::kTrue);
@@ -1560,6 +1581,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 6b. Late-Z Physical Rayleigh+Mie Atmospheric Skybox + Drifting Cumulus Clouds (early-Z skips covered terrain!)
     if (flyover && sky_prog_ && sky_vao_ != 0u) {
+        WebGpuPassScope sky_timer(web_gpu_timer_, WebGpuPass::Sky);
         gl::enable(gl::kDepthTest);
         gl::depth_mask(gl::kFalse);
         gl::depth_func(gl::kLequal);
@@ -1615,9 +1637,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
-    stats_.terrain_draw_calls += terrain_.draw_pass(
-        2, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
+    {
+        WebGpuPassScope water_timer(web_gpu_timer_, WebGpuPass::Water);
+        stats_.terrain_draw_calls += terrain_.draw_pass(
+            2, view_proj, cached_light_vp_, view_dir, preset.terrain,
+            shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
+    }
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
     if (!combined_instances_.empty()) {
@@ -1631,6 +1656,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             }
         }
         if (any_blend) {
+            WebGpuPassScope blended_timer(web_gpu_timer_, WebGpuPass::Blended);
             gl::enable(gl::kBlend);
             gl::blend_func_separate(gl::kSrcAlpha, gl::kOneMinusSrcAlpha, gl::kOne, gl::kOneMinusSrcAlpha);
             gl::enable(gl::kDepthTest);
@@ -1658,13 +1684,17 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     }
 
     // 9. Instanced 3D VFX pass (fire walls <= 2 draws, bomb sparks <= 2 draws, explosions, GAP-2 effects, power-up rings)
-    stats_.vfx_draw_calls = vfx_.draw(
-        vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
-        &stats_.fire_spark_draw_calls);
+    {
+        WebGpuPassScope vfx_timer(web_gpu_timer_, WebGpuPass::Vfx);
+        stats_.vfx_draw_calls = vfx_.draw(
+            vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
+            &stats_.fire_spark_draw_calls);
+    }
 
     // 9b. Resolve offscreen MSAA FBO (GL_RGBA8 -> matching single-sampled GL_RGBA8 resolve FBO with scissor disabled,
-    //     then blit single-sampled resolve FBO -> FBO 0) or composite scene FBO with FXAA / linear blit into FBO 0
+    //     then blit single-sampled resolve FBO -> FBO 0) or composite scene FBO into FBO 0 (never using FXAA as an upscaler on WebGL2)
     if (use_scene_msaa_fbo) {
+        WebGpuPassScope post_timer(web_gpu_timer_, WebGpuPass::Post);
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);
         gl::disable(gl::kDepthTest);
@@ -1686,6 +1716,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::bind_framebuffer(gl::kFramebuffer, 0u);
         gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
     } else if (use_scene_fbo) {
+        WebGpuPassScope post_timer(web_gpu_timer_, WebGpuPass::Post);
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);
         gl::disable(gl::kDepthTest);
@@ -1693,13 +1724,55 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::disable(gl::kCullFace);
         gl::enable(gl::kScissorTest);
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-        // On WebGL2 Low, use hardware linear blit instead of the 9-tap full-screen FXAA shader;
-        // keep FXAA on Medium/High when scene_fbo_ is active (and on all non-Emscripten builds).
         const bool use_fxaa = fxaa_prog_ && sky_vao_ != 0u
 #if defined(__EMSCRIPTEN__)
             && web_use_fxaa_for(view.graphics_quality)
 #endif
             ;
+#if defined(__EMSCRIPTEN__)
+        const bool is_upscaling = (scene_render_w < gl_vp_w || scene_render_h < gl_vp_h);
+        if (use_fxaa && !is_upscaling) {
+            gl::bind_framebuffer(gl::kFramebuffer, 0u);
+            gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            fxaa_prog_.use();
+            fxaa_prog_.set_vec2("u_invTexSize",
+                                1.0f / static_cast<float>(std::max(1, scene_render_w)),
+                                1.0f / static_cast<float>(std::max(1, scene_render_h)));
+            gl::active_texture(gl::kTexture0);
+            gl::bind_texture(gl::kTexture2D, scene_color_tex_);
+            gl::bind_vertex_array(sky_vao_);
+            gl::draw_arrays(gl::kTriangles, 0, 3);
+            gl::bind_texture(gl::kTexture2D, 0u);
+            gl::use_program(0u);
+        } else {
+            gl::GLuint blit_src_fbo = scene_fbo_;
+            if (use_fxaa && ensure_scene_fxaa_fbo(scene_render_w, scene_render_h)) {
+                gl::bind_framebuffer(gl::kFramebuffer, scene_fxaa_fbo_);
+                gl::viewport(0, 0, scene_render_w, scene_render_h);
+                gl::disable(gl::kScissorTest);
+                fxaa_prog_.use();
+                fxaa_prog_.set_vec2("u_invTexSize",
+                                    1.0f / static_cast<float>(std::max(1, scene_render_w)),
+                                    1.0f / static_cast<float>(std::max(1, scene_render_h)));
+                gl::active_texture(gl::kTexture0);
+                gl::bind_texture(gl::kTexture2D, scene_color_tex_);
+                gl::bind_vertex_array(sky_vao_);
+                gl::draw_arrays(gl::kTriangles, 0, 3);
+                gl::bind_texture(gl::kTexture2D, 0u);
+                gl::use_program(0u);
+                gl::enable(gl::kScissorTest);
+                gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
+                blit_src_fbo = scene_fxaa_fbo_;
+            }
+            gl::bind_framebuffer(gl::kReadFramebuffer, blit_src_fbo);
+            gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+            gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                                 gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
+                                 gl::kColorBufferBit, gl::kLinear);
+            gl::bind_framebuffer(gl::kFramebuffer, 0u);
+            gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        }
+#else
         if (use_fxaa) {
             gl::bind_framebuffer(gl::kFramebuffer, 0u);
             gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
@@ -1722,7 +1795,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::bind_framebuffer(gl::kFramebuffer, 0u);
             gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
         }
+#endif
     }
+    web_gpu_timer_.end_frame();
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);

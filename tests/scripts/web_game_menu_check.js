@@ -1635,5 +1635,31 @@ function sdlModel(p) {
     p.menu.close();
 }
 
+// ---- True 1:1 WebGL2 Canvas Backing: computeTargetBackingSize ALWAYS returns round(box_css * dpr) across all qualities & presets ----
+{
+    const vpSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'player_viewport.js'), 'utf8');
+    const fnStart = vpSrc.indexOf('function computeTargetBackingSize(');
+    const fnEnd = vpSrc.indexOf('function layoutBox(', fnStart);
+    ok('computeTargetBackingSize & computeWeb3DRenderResolutionTarget exist in web/player_viewport.js', fnStart > 0 && fnEnd > fnStart);
+    const makeHelpers = new Function('AntsShapes', 'ANTS_ASPECT', 'webResolution',
+        vpSrc.slice(fnStart, fnEnd) + '\nreturn { computeTargetBackingSize, computeWeb3DRenderResolutionTarget };');
+
+    let all1to1 = true;
+    ['auto', '720p', '900p', '1080p', '1440p', '2160p'].forEach((preset) => {
+        [1, 1.25, 1.5, 2, 3].forEach((dpr) => {
+            const { computeTargetBackingSize, computeWeb3DRenderResolutionTarget } = makeHelpers(AntsShapes, '16:9', preset);
+            const sz = computeTargetBackingSize(1280, 720, dpr, true);
+            if (sz.w !== Math.round(1280 * dpr) || sz.h !== Math.round(720 * dpr) || sz.capped !== false) all1to1 = false;
+            const res = computeWeb3DRenderResolutionTarget();
+            if (preset === 'auto' && (res.w !== 0 || res.h !== 0)) all1to1 = false;
+            if (preset !== 'auto') {
+                const want = AntsShapes.webResolutionSize(preset, '16:9');
+                if (res.w !== want.w || res.h !== want.h) all1to1 = false;
+            }
+        });
+    });
+    ok('computeTargetBackingSize is strictly 1:1 round(box_css * dpr) across all presets & DPRs while computeWeb3DRenderResolutionTarget passes FBO target', all1to1);
+}
+
 console.log(checks + ' checks, ' + failed + ' failures');
 process.exit(failed === 0 ? 0 : 1);

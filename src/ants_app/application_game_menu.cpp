@@ -142,6 +142,10 @@ void Application::apply_web_backing_size(int32_t width, int32_t height) {
 #endif
 }
 
+void Application::apply_web_render_resolution(int32_t width, int32_t height) {
+    if (renderer_) renderer_->set_web_resolution_cap_3d(width, height);
+}
+
 // Ctrl+L flips the HUD's marks: the menu's setting follows it, and what changed is written, once a frame
 void Application::sync_game_menu_settings() {
     const health::Setting now = hud_.ant_health();
@@ -798,10 +802,16 @@ extern "C" EMSCRIPTEN_KEEPALIVE void ants_menu_open(int open) {
     if (g_web_app != nullptr) g_web_app->game_menu_set_open(open != 0);
 }
 
-// Updates the SDL window/canvas backing pixel dimensions on Web (used by Low 3D quality 0.75x render scale)
+// Updates the SDL window/canvas backing pixel dimensions on Web (1:1 native `round(box_css * DPR)`)
 // without altering CSS layout size or breaking pointer coordinate mapping.
 extern "C" EMSCRIPTEN_KEEPALIVE void ants_apply_canvas_size(int width, int height) {
     if (g_web_app != nullptr) g_web_app->apply_web_backing_size(width, height);
+}
+
+// Sets the explicit internal 3D scene FBO target resolution on Web (0, 0 = Auto quality-tier budget).
+// Canvas backing stays 1:1 native so 2D HUD / TrueType text renders at full physical DPR pixels.
+extern "C" EMSCRIPTEN_KEEPALIVE void ants_set_web_render_resolution(int width, int height) {
+    if (g_web_app != nullptr) g_web_app->apply_web_render_resolution(width, height);
 }
 
 // Active hotkey chord (UTF-8 C string) for action id 0..10 ("" for invalid id or no game); read with UTF8ToString.
