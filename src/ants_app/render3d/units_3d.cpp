@@ -629,16 +629,14 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               std::vector<WaterRipple>& ripples_out,
                               std::vector<InstanceData3D>& carried_lunchboxes_out,
                               const ants::sim::Grid* grid,
-                              int32_t quality) {
+                              int32_t quality,
+                              bool is_mobile_web) {
     ++collect_epoch_;
 #if defined(__EMSCRIPTEN__)
-    if (quality <= 1) {
-        active_lod_ = 1u;
-    } else {
-        active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
-    }
+    active_lod_ = web_lod_for(zoom, quality, is_mobile_web);
 #else
     (void)quality;
+    (void)is_mobile_web;
     active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
 #endif
     for (auto& b : buckets_) b.clear();

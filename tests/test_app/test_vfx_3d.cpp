@@ -878,6 +878,89 @@ void run_cpu_tests() {
         ASSERT_TRUE(hidden_work.alpha_billboards.empty());
         ASSERT_TRUE(hidden_work.alpha_discs.empty());
     } TEST_END();
+
+    TEST_CASE("WebGL2 terrain detail LUT generator periodicity, variance, shader preprocessing, and Web Medium LOD0 policy") {
+        // 1. Determinism and exact 256x256x3 RGBA8 layout
+        const std::vector<uint8_t> lut_a = TerrainRenderer3D::build_detail_lut_256x3();
+        const std::vector<uint8_t> lut_b = TerrainRenderer3D::build_detail_lut_256x3();
+        constexpr int32_t kN = TerrainRenderer3D::kDetailLutSize;
+        constexpr int32_t kLayers = TerrainRenderer3D::kDetailLutLayers;
+        constexpr size_t kLayerBytes = static_cast<size_t>(kN) * static_cast<size_t>(kN) * 4u;
+        ASSERT_EQ(lut_a.size(), kLayerBytes * static_cast<size_t>(kLayers));
+        ASSERT_TRUE(lut_a == lut_b);
+
+        // 2. Non-trivial variance and seamless wrap continuity (0 vs 255) across all 3 layers & 4 channels
+        for (int32_t layer = 0; layer < kLayers; ++layer) {
+            const size_t base = static_cast<size_t>(layer) * kLayerBytes;
+            for (int32_t ch = 0; ch < 4; ++ch) {
+                uint8_t min_v = 255u, max_v = 0u;
+                double sum = 0.0, sum_sq = 0.0;
+                for (int32_t y = 0; y < kN; ++y) {
+                    for (int32_t x = 0; x < kN; ++x) {
+                        const uint8_t v = lut_a[base + (static_cast<size_t>(y) * static_cast<size_t>(kN) + static_cast<size_t>(x)) * 4u + static_cast<size_t>(ch)];
+                        min_v = std::min(min_v, v);
+                        max_v = std::max(max_v, v);
+                        sum += static_cast<double>(v);
+                        sum_sq += static_cast<double>(v) * static_cast<double>(v);
+                    }
+                }
+                const double n_px = static_cast<double>(kN * kN);
+                const double mean = sum / n_px;
+                const double var = (sum_sq / n_px) - mean * mean;
+                ASSERT_GT(static_cast<int>(max_v) - static_cast<int>(min_v), 80);
+                ASSERT_GT(var, 40.0);
+
+                // Mean absolute difference across periodic wrap seam (0 vs 255) must match smooth interior steps
+                double seam_x = 0.0, seam_y = 0.0, mid_x = 0.0, mid_y = 0.0;
+                for (int32_t i = 0; i < kN; ++i) {
+                    const uint8_t x0 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + 0u) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t x1 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN - 1)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t xm0 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN / 2 - 1)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t xm1 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN / 2)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t y0 = lut_a[base + (0u * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t y1 = lut_a[base + (static_cast<size_t>(kN - 1) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t ym0 = lut_a[base + (static_cast<size_t>(kN / 2 - 1) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t ym1 = lut_a[base + (static_cast<size_t>(kN / 2) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    seam_x += std::abs(static_cast<int>(x0) - static_cast<int>(x1));
+                    seam_y += std::abs(static_cast<int>(y0) - static_cast<int>(y1));
+                    mid_x += std::abs(static_cast<int>(xm0) - static_cast<int>(xm1));
+                    mid_y += std::abs(static_cast<int>(ym0) - static_cast<int>(ym1));
+                }
+                const double avg_sx = seam_x / static_cast<double>(kN);
+                const double avg_sy = seam_y / static_cast<double>(kN);
+                const double avg_mx = mid_x / static_cast<double>(kN);
+                const double avg_my = mid_y / static_cast<double>(kN);
+                ASSERT_LT(avg_sx, std::max(avg_mx * 1.85 + 3.0, 26.0));
+                ASSERT_LT(avg_sy, std::max(avg_my * 1.85 + 3.0, 26.0));
+            }
+        }
+
+        // 3. WebGL2 300 ES preprocessed terrain shaders declare precision highp sampler2DArray & u_detailLut;
+        //    Desktop 330 Core does not define ANTS_WEBGL.
+        const char* terrain_sources[2] = {
+            TerrainRenderer3D::ground_fs_source(),
+            TerrainRenderer3D::pond_bank_fs_source(),
+        };
+        for (const char* src : terrain_sources) {
+            ASSERT_TRUE(src != nullptr);
+            const std::string desktop = preprocess_glsl(src, ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
+            const std::string webgl2 = preprocess_glsl(src, ShaderStage::Fragment, true, "#define TERRAIN_PASS_LAND 1\n");
+            ASSERT_TRUE(desktop.find("#version 330 core") == 0u);
+            ASSERT_TRUE(desktop.find("#define ANTS_WEBGL 1") == std::string::npos);
+            ASSERT_TRUE(webgl2.find("#version 300 es") == 0u);
+            ASSERT_TRUE(webgl2.find("precision highp sampler2DArray;") != std::string::npos);
+            ASSERT_TRUE(webgl2.find("#define ANTS_WEBGL 1") != std::string::npos);
+            ASSERT_TRUE(webgl2.find("uniform sampler2DArray u_detailLut;") != std::string::npos);
+        }
+
+        // 4. Desktop Web Medium unlocks close-up LOD0 at zoom >= 0.55; Low & Mobile Medium keep LOD1.
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.80f, 0, false), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.80f, 1, true), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.54f, 1, false), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.55f, 1, false), 0u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.52f, 2, false), 0u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.51f, 2, false), 1u);
+    } TEST_END();
 }
 
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {

@@ -119,6 +119,9 @@ uniform sampler2DArray u_maskArray;
 uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 uniform sampler2D u_noiseTex;
+#if defined(ANTS_WEBGL)
+uniform sampler2DArray u_detailLut;
+#endif
 uniform mat4 u_lightViewProj;
 uniform vec2 u_mapSize;
 uniform vec2 u_atlasGrid;
@@ -287,6 +290,35 @@ vec3 tgNoiseD(vec2 p) {
 // Organic anisotropic wind-driven liquid ripple field scaled by u_quality (1 / 2 / 3-4 octaves).
 // Returns vec3(dH/dx, dH/dz, normalizedHeight [0..1]).
 vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
+#if defined(ANTS_WEBGL)
+    // Prebaked periodic wave height + analytical gradient LUT (dual-scrolled rotated taps -> zero tiling).
+    mat2 r1 = mat2(0.866, 0.500, -0.500, 0.866);
+    vec2 s1 = vec2(0.125, 0.235);
+    vec4 w1 = texture(u_detailLut, vec3((r1 * p) * s1 + vec2(t * 0.032, -t * 0.058), 2.0));
+    vec2 g1 = ((w1.gb * 2.0 - 1.0) * s1 * 7.2) * r1;
+    if (u_quality <= 0) {
+        return vec3(g1.x * 0.185, g1.y * 0.185, clamp(w1.r, 0.0, 1.0));
+    }
+    mat2 r2 = mat2(0.454, 0.891, -0.891, 0.454);
+    vec2 s2 = vec2(0.215, 0.385);
+    vec4 w2 = texture(u_detailLut, vec3((r2 * p) * s2 + vec2(-t * 0.048, t * 0.072) + vec2(0.37, 0.61), 2.0));
+    vec2 g2 = ((w2.gb * 2.0 - 1.0) * s2 * 7.2) * r2;
+    if (u_quality == 1) {
+        vec2 grad2 = g1 * 0.155 + g2 * 0.105;
+        return vec3(grad2.x, grad2.y, clamp(w1.r * 0.56 + w2.r * 0.44, 0.0, 1.0));
+    }
+    vec2 grad = g1 * 0.150 + g2 * 0.095;
+    float hSum = w1.r * 0.52 + w2.r * 0.36;
+    if (fineAa > 0.02) {
+        mat2 r3 = mat2(-0.788, 0.616, -0.616, -0.788);
+        vec2 s3 = vec2(0.42, 0.72);
+        vec4 w3 = texture(u_detailLut, vec3((r3 * p) * s3 + vec2(t * 0.068, t * 0.092) + vec2(0.19, 0.73), 2.0));
+        vec2 g3 = ((w3.gb * 2.0 - 1.0) * s3 * 6.0) * r3;
+        grad += g3 * (0.036 * fineAa);
+        hSum += w3.r * (0.12 * fineAa);
+    }
+    return vec3(grad.x, grad.y, clamp(hSum, 0.0, 1.0));
+#else
     // Octave 1: broad wind-elongated organic wavelets drifting ESE (stretched 2.1:1 along wave crests)
     mat2 r1 = mat2(0.866, 0.500, -0.500, 0.866);
     vec2 s1 = vec2(0.82, 1.72);
@@ -327,12 +359,20 @@ vec3 tgWaterWaves(vec2 p, float t, float fineAa) {
         hSum += n4.x * (0.08 * fineAa);
     }
     return vec3(grad.x, grad.y, clamp(hSum, 0.0, 1.0));
+#endif
 }
 #endif
 
 #if defined(TERRAIN_PASS_BED)
 // Animated Voronoi cellular light-web caustics: fast trig-free 2x2 on Medium, full 3x3 on High/Ultra.
 float tgWaterCaustics(vec2 p, float t) {
+#if defined(ANTS_WEBGL)
+    mat2 cR1 = mat2(0.866, 0.500, -0.500, 0.866);
+    mat2 cR2 = mat2(0.500, -0.866, 0.866, 0.500);
+    float c1 = texture(u_detailLut, vec3((cR1 * p) * 0.175 + vec2(t * 0.022, -t * 0.015), 2.0)).a;
+    float c2 = texture(u_detailLut, vec3((cR2 * p) * 0.215 + vec2(-t * 0.018, t * 0.024) + vec2(0.43, 0.29), 2.0)).a;
+    return clamp((max(c1, c2 * 0.85) * 0.65 + (c1 * c2) * 0.95) * 1.25, 0.0, 1.35);
+#else
     vec2 q = p * 1.38 + vec2(t * 0.14, -t * 0.09);
     q += vec2(tgNoise(p * 0.80 + vec2(t * 0.11, 1.7)), tgNoise(p * 0.80 + vec2(4.3, -t * 0.09))) * 0.48;
     if (u_quality >= 2) {
@@ -373,6 +413,7 @@ float tgWaterCaustics(vec2 p, float t) {
     }
     float edge = sqrt(d2) - sqrt(d1);
     return clamp(pow(clamp(1.0 - smoothstep(0.0, 0.24, edge), 0.0, 1.0), 2.2) * 1.25, 0.0, 1.35);
+#endif
 }
 #endif
 
@@ -380,6 +421,11 @@ float tgWaterCaustics(vec2 p, float t) {
 
 // Fast trig-free, 1-sqrt 2x2 jittered irregular mineral gravel stones: returns vec4(mask, domeH, hueId, rimAo)
 vec4 tgGravelLayer(vec2 q, float density) {
+#if defined(ANTS_WEBGL)
+    vec4 s = texture(u_detailLut, vec3(q * 0.095, 0.0));
+    float densScale = clamp(density * 1.25, 0.25, 1.0);
+    return vec4(s.r * densScale, s.g * densScale, s.a, s.b * densScale);
+#else
     vec2 qs = q - 0.5;
     vec2 ip = floor(qs);
     vec2 fp = fract(qs);
@@ -408,13 +454,26 @@ vec4 tgGravelLayer(vec2 q, float density) {
     float dome = sqrt(max(0.0, 1.0 - min(bestNorm2, 1.0))) * mask;
     float rimAo = smoothstep(0.74, 1.04, bestNorm) * (1.0 - smoothstep(1.04, 1.46, bestNorm));
     return vec4(mask, dome, bestId, rimAo);
+#endif
 }
 
 vec3 tgGravelColor(float id) {
+#if defined(ANTS_WEBGL)
+    // Smooth mineral ramp avoids bilinear edge banding when reading continuousMineralTint from u_detailLut.
+    vec3 c0 = vec3(0.115, 0.110, 0.108);
+    vec3 c1 = vec3(0.24, 0.255, 0.285);
+    vec3 c2 = vec3(0.41, 0.295, 0.195);
+    vec3 c3 = vec3(0.50, 0.45, 0.39);
+    float t = clamp(id, 0.0, 1.0) * 3.0;
+    if (t < 1.0) return mix(c0, c1, t);
+    if (t < 2.0) return mix(c1, c2, t - 1.0);
+    return mix(c2, c3, t - 2.0);
+#else
     if (id < 0.26) return vec3(0.50, 0.45, 0.39);
     if (id < 0.54) return vec3(0.24, 0.255, 0.285);
     if (id < 0.78) return vec3(0.41, 0.295, 0.195);
     return vec3(0.115, 0.110, 0.108);
+#endif
 }
 #endif
 
@@ -464,6 +523,9 @@ vec4 tgRiverPebble(vec2 luv, vec2 ctr, vec2 rad, float cs, float sn, vec2 wp) {
 
 // Seamless world-space fractured slate flagstone: returns vec3(hairlineJoint, slabTint, surfaceHeight).
 vec3 tgSlateSurface(vec2 wp) {
+#if defined(ANTS_WEBGL)
+    return texture(u_detailLut, vec3(wp * 0.13, 1.0)).rgb;
+#else
     vec2 sp = wp * 0.78;
     vec2 warp = (vec2(tgNoise(sp * 2.2 + vec2(1.7, 5.3)), tgNoise(sp * 2.2 + vec2(8.3, 2.9))) - 0.5) * 0.16;
     vec2 q = sp + warp;
@@ -503,6 +565,7 @@ vec3 tgSlateSurface(vec2 wp) {
     mat2 sRot = mat2(0.86, 0.50, -0.50, 0.86);
     float strata = tgNoise((sRot * wp) * vec2(1.4, 5.2) + vec2(bestId * 13.7, bestId * 7.1));
     return vec3(joint, bestId, bevel * 0.72 + strata * 0.28);
+#endif
 }
 #endif
 
@@ -902,6 +965,19 @@ void main() {
         vec4 gCoarse = vec4(0.0);
         vec4 gFine = vec4(0.0);
         float stoneHeight = 0.0, stoneMask = 0.0;
+#if defined(ANTS_WEBGL)
+        vec4 slateLut = vec4(0.0, 0.5, 0.5, 0.0);
+        if (u_quality >= 1 && (wG0 > 0.005 || wL0 > 0.001) && aaPeb > 0.005) {
+            slateLut = texture(u_detailLut, vec3(p * 0.13, 1.0));
+            crack = slateLut.a * aaPeb;
+        }
+        if (u_quality >= 1 && (wG0 > 0.005 || wS0 > 0.005)) {
+            float gZone = smoothstep(0.24, 0.78, broad * 0.55 + patchTone * 0.45);
+            if (aaPeb > 0.005) gCoarse = tgGravelLayer(p * 5.2, mix(0.28, 0.76, gZone));
+            stoneHeight = gCoarse.y * aaPeb * 0.28;
+            stoneMask = clamp(gCoarse.x * aaPeb * 0.88, 0.0, 1.0);
+        }
+#else
         if (u_quality >= 1 && (wG0 > 0.005 || wL0 > 0.005) && aaPeb > 0.005) {
             crack = pow(clamp(1.0 - abs(2.0 * tgNoise(p * 4.4 + vec2(med * 1.15, -macro * 0.8)) - 1.0), 0.0, 1.0), 7.5) * aaPeb;
         }
@@ -912,6 +988,7 @@ void main() {
             stoneHeight = gCoarse.y * aaPeb * 0.22 + gFine.y * aaFine * 0.10;
             stoneMask = clamp(gCoarse.x * aaPeb * 0.78 + gFine.x * aaFine * 0.36, 0.0, 1.0);
         }
+#endif
 
         // Per-screen-pixel height-modulated organic biome blending on transition pixels (eliminates stair-stepping)
         float wG = wG0, wM = wM0, wL = wL0;
@@ -1015,7 +1092,11 @@ void main() {
         if (wL > 0.005) {
             colSlate = mix(vec3(0.19, 0.20, 0.29), vec3(0.34, 0.35, 0.45), med * 0.65 + fine * 0.35);
             if (u_quality >= 1 && aaPeb > 0.01) {
+#if defined(ANTS_WEBGL)
+                vec3 sl = slateLut.rgb;
+#else
                 vec3 sl = tgSlateSurface(p);
+#endif
                 slateFiss = sl.x * aaPeb;
                 slateH = sl.z;
                 colSlate *= (0.91 + 0.16 * sl.y) * (0.95 + 0.10 * sl.z);
@@ -1294,6 +1375,9 @@ in vec3 v_worldPos;
 in vec3 v_worldNormal;
 in vec3 v_color;
 uniform sampler2D u_fogTex;
+#if defined(ANTS_WEBGL)
+uniform sampler2DArray u_detailLut;
+#endif
 uniform vec2 u_mapSize;
 uniform int u_fogEnabled;
 uniform int u_quality;
@@ -1359,6 +1443,14 @@ void main() {
     float upFace = smoothstep(0.38, 0.92, N.y);
     float caust = 0.0;
     if (u_quality >= 1) {
+#if defined(ANTS_WEBGL)
+        vec2 cp = xz + vec2(0.55, 0.45) * v_worldPos.y;
+        mat2 cR1 = mat2(0.866, 0.500, -0.500, 0.866);
+        mat2 cR2 = mat2(0.500, -0.866, 0.866, 0.500);
+        float c1 = texture(u_detailLut, vec3((cR1 * cp) * 0.175 + vec2(u_time * 0.022, -u_time * 0.015), 2.0)).a;
+        float c2 = texture(u_detailLut, vec3((cR2 * cp) * 0.215 + vec2(-u_time * 0.018, u_time * 0.024) + vec2(0.43, 0.29), 2.0)).a;
+        caust = clamp(max(c1, c2 * 0.85) * 0.65 + (c1 * c2) * 0.95, 0.0, 1.25) * smoothstep(0.18, 0.58, yDepth) * (0.22 + 0.78 * upFace);
+#else
         vec2 cq = (xz + vec2(0.55, 0.45) * v_worldPos.y) * 1.38 + vec2(u_time * 0.14, -u_time * 0.09);
         float cEdge = 1.0;
         if (u_quality >= 2) {
@@ -1397,6 +1489,7 @@ void main() {
             cEdge = sqrt(cd2) - sqrt(cd1);
         }
         caust = pow(clamp(1.0 - smoothstep(0.0, 0.24, cEdge), 0.0, 1.0), 2.3) * smoothstep(0.18, 0.58, yDepth) * (0.22 + 0.78 * upFace);
+#endif
     }
 
     // Snell's-law underwater wall shading: steep banks stay rich & grounded, opening seamlessly into Pass 1 at y = -1.35
