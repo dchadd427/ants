@@ -428,6 +428,60 @@ class TheDesktopHandoff(LoginTest):
         )
         self.assertEqual((ok_logout.status, json.loads(ok_logout.body)), (200, {"ok": True}))
 
+    def test_desktop_poll_concurrent_toctou_hands_out_token_once(self):
+        import asyncio
+        from hub import http as httpmod
+
+        addr = "198.51.100.89"
+        started = self.start_desktop(address=addr)
+        _, done = self.complete_in_browser(started["login_url"], user_code=started["user_code"], address=addr)
+        self.assertEqual(done.status, 200)
+
+        hub = self.rig.hub
+        login = hub.sessions
+        payload = json.dumps({"poll_token": started["poll_token"]}).encode("utf-8")
+
+        def make_req():
+            req = httpmod.Request(
+                "POST",
+                "/hub/desktop/poll",
+                {"content-type": "application/json", "content-length": str(len(payload))},
+            )
+            reader = asyncio.StreamReader()
+            reader.feed_data(payload)
+            reader.feed_eof()
+            return req, reader
+
+        orig_run_db = hub.run_db
+        gate = asyncio.Event()
+        entered = 0
+
+        async def slowed_run_db(fn, *args, **kwargs):
+            nonlocal entered
+            if getattr(fn, "__name__", "") == "who_of_token":
+                entered += 1
+                await gate.wait()
+            return await orig_run_db(fn, *args, **kwargs)
+
+        async def exercise():
+            req1, r1 = make_req()
+            req2, r2 = make_req()
+            hub.run_db = slowed_run_db
+            try:
+                t1 = asyncio.create_task(login.desktop_poll(req1, r1, addr))
+                await asyncio.sleep(0)
+                t2 = asyncio.create_task(login.desktop_poll(req2, r2, addr))
+                await asyncio.sleep(0)
+                gate.set()
+                return await asyncio.gather(t1, t2)
+            finally:
+                hub.run_db = orig_run_db
+
+        res1, res2 = asyncio.run_coroutine_threadsafe(exercise(), self.rig.loop).result(timeout=5)
+        statuses = sorted([res1.split(b" ", 2)[1], res2.split(b" ", 2)[1]])
+        self.assertEqual(statuses, [b"200", b"404"])
+        self.assertEqual(entered, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

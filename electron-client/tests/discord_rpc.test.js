@@ -725,11 +725,19 @@ function loadMainWithFakeDiscord(options) {
     createEmpty: () => ({ isEmpty: () => true, resize: () => ({ isEmpty: () => true }) }),
     createFromPath: () => ({ isEmpty: () => false, resize: () => ({ isEmpty: () => false }) }),
   };
+  const dialogCalls = [];
+  const dialogResponse = typeof opts.dialogResponse === 'number' ? opts.dialogResponse : 0;
   const fakeElectron = {
     app: fakeApp,
     BrowserWindow: FakeBrowserWindow,
     ipcMain: { handle: (channel, handler) => ipcHandlers.set(channel, handler) },
-    dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog: async () => ({ canceled: true }) },
+    dialog: {
+      showMessageBox: async (_win, dialogOpts) => {
+        dialogCalls.push(dialogOpts);
+        return { response: dialogResponse };
+      },
+      showSaveDialog: async () => ({ canceled: true }),
+    },
     Menu: { buildFromTemplate: (template) => ({ template }) },
     nativeImage,
     powerMonitor: new EventEmitter(),
@@ -782,11 +790,20 @@ function loadMainWithFakeDiscord(options) {
   else delete process.env.ANTS_DISCORD_CLIENT_ID;
   delete require.cache[mainPath];
   delete require.cache[rpcPath];
+  const fakeFs = Object.assign({}, fs, {
+    lstatSync(p, ...rest) {
+      if (typeof p === 'string' && p.includes('discord-ipc-')) {
+        return { isSocket: () => true, uid: typeof process.getuid === 'function' ? process.getuid() : 0 };
+      }
+      return fs.lstatSync(p, ...rest);
+    },
+  });
   Module._load = function patchedLoad(request) {
     if (request === 'electron') return fakeElectron;
     if (request === 'electron-updater') return { autoUpdater: Object.assign(new EventEmitter(), { checkForUpdates: async () => {} }) };
     if (request === 'child_process') return fakeChildProcess;
     if (request === 'net') return fakeNet;
+    if (request === 'fs') return fakeFs;
     return origLoad.apply(this, arguments);
   };
   const restore = () => {
@@ -809,6 +826,7 @@ function loadMainWithFakeDiscord(options) {
     ipcHandlers,
     pipes,
     games,
+    dialogCalls,
     window: () => windows[0],
     authorized: () => ({ sender: windows[0].webContents, senderFrame: windows[0].webContents.mainFrame }),
     quit: () => appEvents.emit('will-quit'),
@@ -923,5 +941,96 @@ test('main.js live: a packaged build ignores the development client id and never
     assert.deepEqual(result, { ok: true });
   } finally {
     none.cleanup();
+  }
+});
+
+test('discord_rpc: POSIX IPC probe requires a socket owned by the current uid', async () => {
+  const attempted = [];
+  const fakeStats = {
+    '/tmp/discord-ipc-0': { isSocket: () => true, uid: 0 },      // wrong owner -> skip
+    '/tmp/discord-ipc-1': { isSocket: () => false, uid: 1000 },  // not a socket -> skip
+    '/tmp/discord-ipc-2': { isSocket: () => true, uid: 1000 },   // valid owner + socket -> connect
+  };
+  const client = rpc.createDiscordRpcClient({
+    clientId: '123456789012345678',
+    pid: 1234,
+    serverUrl: 'https://beta.playants.org',
+    platform: 'linux',
+    env: { TMPDIR: '/tmp' },
+    getUidFn: () => 1000,
+    fs: {
+      lstatSync(p) {
+        if (!Object.prototype.hasOwnProperty.call(fakeStats, p)) {
+          throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+        }
+        return fakeStats[p];
+      },
+    },
+    connectFn: (ipcPath) => {
+      attempted.push(ipcPath);
+      const sock = new MockIpcSocket(ipcPath);
+      queueMicrotask(() => {
+        sock.emit('connect');
+        sock.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'READY', data: { v: 1 } });
+      });
+      return sock;
+    },
+  });
+  client.start();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(client.isReady(), true);
+  assert.deepEqual(attempted, ['/tmp/discord-ipc-2']);
+  client.destroy();
+
+  // Windows named pipes bypass lstatSync entirely.
+  const winAttempted = [];
+  let winStatCalls = 0;
+  const winClient = rpc.createDiscordRpcClient({
+    clientId: '123456789012345678',
+    pid: 1234,
+    serverUrl: 'https://beta.playants.org',
+    platform: 'win32',
+    env: {},
+    getUidFn: () => 1000,
+    fs: {
+      lstatSync() {
+        winStatCalls += 1;
+        throw new Error('should not stat Windows named pipes');
+      },
+    },
+    connectFn: (ipcPath) => {
+      winAttempted.push(ipcPath);
+      const sock = new MockIpcSocket(ipcPath);
+      queueMicrotask(() => {
+        sock.emit('connect');
+        sock.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'READY', data: { v: 1 } });
+      });
+      return sock;
+    },
+  });
+  winClient.start();
+  await new Promise((r) => setTimeout(r, 30));
+  assert.equal(winClient.isReady(), true);
+  assert.equal(winStatCalls, 0);
+  assert.deepEqual(winAttempted, ['\\\\.\\pipe\\discord-ipc-0']);
+  winClient.destroy();
+});
+
+test('main.js live: ACTIVITY_JOIN room launch requires confirmation even if userInitiated is true', async () => {
+  const h = loadMainWithFakeDiscord({ clientId: '123456789012345678', dialogResponse: 1 });
+  try {
+    await settle(40);
+    const pipe = h.pipes[0];
+    pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'READY', data: { v: 1 } });
+    pipe.receiveFrame(rpc.OP_FRAME, { cmd: 'DISPATCH', evt: 'ACTIVITY_JOIN', data: { secret: 'ants3d:join:room-77' } });
+
+    const launch = h.ipcHandlers.get('game:launch');
+    const res = await launch(h.authorized(), { room: 'room-77', userInitiated: true });
+    assert.equal(h.dialogCalls.length, 1);
+    assert.equal(res.ok, false);
+    assert.equal(res.canceled, true);
+    assert.equal(h.games.length, 0);
+  } finally {
+    h.cleanup();
   }
 });

@@ -2636,6 +2636,8 @@
     client.on('starting', async () => {
       if (client !== state.lobbyClient || state.lobby.starting) return;
       state.lobby.starting = true;
+      const fromExternal = Boolean(state.lobby.fromExternal);
+      state.lobby.fromExternal = false;
       const seat = client.seat;
       const seatKey = client.keyBytes ? NET.hexOf(client.keyBytes) : '';
       const rejoinEntry = client.rejoinEntry();
@@ -2675,7 +2677,8 @@
         lighting: launchLighting,
         teamColors: launchTeamColors,
         name: getActivePlayDisplayName(),
-        userInitiated: true,
+        fromDeepLink: fromExternal,
+        userInitiated: !fromExternal,
       });
       if (!res || !res.ok) {
         showToast((res && res.error) || 'Failed to launch game.', true);

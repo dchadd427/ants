@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 
 const {
@@ -22,6 +22,18 @@ const OFFICIAL_MAPS_DIR = path.join(REPO_ROOT, 'Original-Ants', 'Maps');
 const COMMUNITY_MAPS_DIR = path.join(REPO_ROOT, 'Community-Maps');
 
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PYTHON_BIN = process.env.ANTS_PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
+const HAS_PYTHON_RENDER_DEPS = (() => {
+  try {
+    const res = spawnSync(PYTHON_BIN, ['-c', 'import numpy, PIL'], { stdio: 'ignore', timeout: 5000 });
+    return res.status === 0;
+  } catch (_err) {
+    return false;
+  }
+})();
+const SKIP_WITHOUT_PYTHON_RENDER_DEPS = HAS_PYTHON_RENDER_DEPS
+  ? false
+  : 'Python 3D preview worker dependencies (numpy, Pillow) are not installed in this environment';
 
 function paethPredictor(a, b, c) {
   const p = a + b - c;
@@ -144,7 +156,7 @@ test('all 6 official 3D map previews exist, are valid 640x640 HD non-blank PNGs,
   assert.equal(resolveOfficialPreviewPath(REPO_ROOT, 'unknown.lvl'), '');
 });
 
-test('single-map render produces valid 640x640 HD non-blank PNG, 2nd request is instant cache HIT, and close() cleans up worker', async () => {
+test('single-map render produces valid 640x640 HD non-blank PNG, 2nd request is instant cache HIT, and close() cleans up worker', { skip: SKIP_WITHOUT_PYTHON_RENDER_DEPS }, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-test-'));
   const cacheDir = path.join(tmpDir, 'cache');
   const officialBefore = snapshotDirEntries(OFFICIAL_MAPS_DIR);
@@ -212,7 +224,7 @@ test('single-map render produces valid 640x640 HD non-blank PNG, 2nd request is 
   }
 });
 
-test('5 concurrent requests for the same uncached map deduplicate to ONLY 1 render', async () => {
+test('5 concurrent requests for the same uncached map deduplicate to ONLY 1 render', { skip: SKIP_WITHOUT_PYTHON_RENDER_DEPS }, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-dedup-'));
   const cacheDir = path.join(tmpDir, 'cache');
 
@@ -255,7 +267,7 @@ test('5 concurrent requests for the same uncached map deduplicate to ONLY 1 rend
   }
 });
 
-test('burst of distinct uncached community + official maps queues cleanly behind maxConcurrent=1 on 1 worker', async () => {
+test('burst of distinct uncached community + official maps queues cleanly behind maxConcurrent=1 on 1 worker', { skip: SKIP_WITHOUT_PYTHON_RENDER_DEPS }, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-burst-'));
   const cacheDir = path.join(tmpDir, 'cache');
 
@@ -356,6 +368,7 @@ test('library guard forbids writing into Original-Ants/ or Community-Maps/ in bo
   );
 
   // Verify Python CLI also enforces tools/library_guard.py (exit code 2, zero file created)
+  if (!HAS_PYTHON_RENDER_DEPS) return;
   const forbiddenOut = path.join(COMMUNITY_MAPS_DIR, '_should_never_be_written.png');
   assert.equal(fs.existsSync(forbiddenOut), false);
   let exitCode = 0;
@@ -378,7 +391,7 @@ test('library guard forbids writing into Original-Ants/ or Community-Maps/ in bo
   assert.equal(fs.existsSync(forbiddenOut), false, 'Forbidden output file must never be created');
 });
 
-test('idle worker auto-exits after idleTimeoutMs so idle RAM drops to 0 MB', async () => {
+test('idle worker auto-exits after idleTimeoutMs so idle RAM drops to 0 MB', { skip: SKIP_WITHOUT_PYTHON_RENDER_DEPS }, async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-preview-3d-idle-'));
   const cacheDir = path.join(tmpDir, 'cache');
 

@@ -44,7 +44,7 @@ def _map_errors(method):
             raise
         except Exception as exc:
             if is_db_error(exc):
-                raise _wrap_analytics_error(exc) from exc
+                raise _wrap_analytics_error(exc) from None
             raise
     return wrapped
 

@@ -5,6 +5,7 @@ Uses `hub/store/mariadb_conn.py` (`ConnectionPool`, `map_db_errors`) and
 issuing `CREATE DATABASE`). Social and AI-key operations live in `hub/store/mariadb_social.py`.
 """
 import os
+import threading
 import time
 
 from .base import (
@@ -37,6 +38,7 @@ from ..pseudo import reference
 
 PICTURE_MARKS = 100000
 IMAGE_PENDING_SECONDS = 600
+SIZE_CACHE_TTL_SECONDS = 5.0
 
 
 class MariaDbStore(MariaDbSocialMixin, StoreBase):
@@ -57,6 +59,10 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
         self.unsettled = False
         self.alerts_dropped = 0
         self._secret_cache = None
+        self._social_lock = threading.RLock()
+        self._size_lock = threading.Lock()
+        self._size_cache = None
+        self._size_cache_ttl = SIZE_CACHE_TTL_SECONDS
         self._pool = ConnectionPool(self.config, connect_fn=connect_fn)
         try:
             self._init_schema()
@@ -192,13 +198,26 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                         raise ImageGone()
                 cur.execute("SELECT `id` FROM `lines` ORDER BY `id` DESC LIMIT 1 OFFSET %s", (int(self.max_lines),))
                 edge = cur.fetchone()
+                trimmed = False
                 if edge is not None:
                     cur.execute("SELECT `id` FROM `lines` WHERE `id` <= %s ORDER BY `id` ASC LIMIT %s", (edge[0], TRIM_ROWS))
                     drop_ids = [r[0] for r in cur.fetchall()]
                     if drop_ids:
                         self._delete_by_ids(cur, "lines", "id", drop_ids)
+                        trimmed = True
             finally:
                 cur.close()
+        if trimmed:
+            self._invalidate_size_cache()
+        else:
+            delta = (
+                len(account.encode("utf-8"))
+                + len(name.encode("utf-8"))
+                + len(text.encode("utf-8"))
+                + len((tag or "").encode("utf-8"))
+                + 64
+            )
+            self._bump_size_cache(delta)
         return Line(line_id, at, account, name, text, mark, picture, tag)
 
     def recent_lines(self, count):
@@ -324,7 +343,18 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             finally:
                 cur.close()
         self.alerts_dropped += dropped_alerts
+        self._invalidate_size_cache()
         return gone
+
+    def _invalidate_size_cache(self):
+        with self._size_lock:
+            self._size_cache = None
+
+    def _bump_size_cache(self, delta):
+        with self._size_lock:
+            if self._size_cache is not None:
+                val, at = self._size_cache
+                self._size_cache = (max(0, val + int(delta)), at)
 
     def _used_bytes(self, cur):
         """Immediate logical byte count across kept rows (shrinks deterministically on delete)."""
@@ -347,15 +377,24 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
         return total
 
     def size(self):
+        now = float(self.clock())
+        with self._size_lock:
+            cached = self._size_cache
+            if cached is not None and 0.0 <= (now - cached[1]) < self._size_cache_ttl:
+                return cached[0]
         with self._pool.connection() as conn:
             cur = conn.cursor()
             try:
-                return self._used_bytes(cur)
+                total = self._used_bytes(cur)
             finally:
                 cur.close()
+        with self._size_lock:
+            self._size_cache = (total, now)
+        return total
 
     def make_room(self, target, chunk=2000, keep=1000):
         chunk, keep = max(1, int(chunk)), max(0, int(keep))
+        self._invalidate_size_cache()
         if self.size() <= target:
             return 0
         edge = self._fetchone("SELECT `id` FROM `lines` ORDER BY `id` DESC LIMIT 1 OFFSET %s", (keep,))
@@ -383,6 +422,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             finally:
                 cur.close()
         self.alerts_dropped += dropped_alerts
+        self._invalidate_size_cache()
         return gone
 
     def usage(self):
@@ -394,6 +434,8 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 used = self._used_bytes(cur)
             finally:
                 cur.close()
+        with self._size_lock:
+            self._size_cache = (used, float(self.clock()))
         return Usage(used, 0, int(line_count), int(oldest or 0), 0)
 
     # ---- sessions ------------------------------------------------------------------------------------
@@ -548,6 +590,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                     self._delete_by_ids(cur, "profiles", "account", extra)
             finally:
                 cur.close()
+        self._invalidate_size_cache()
 
     def profile(self, account):
         row = self._fetchone("SELECT `username`, `display`, `pick` FROM `profiles` WHERE `account` = %s", (account,))
@@ -986,7 +1029,7 @@ def _init_mapped(orig):
             raise
         except Exception as exc:
             if is_db_error(exc):
-                raise translate_db_error(exc) from exc
+                raise translate_db_error(exc) from None
             raise
     return wrapped
 

@@ -912,6 +912,55 @@ int main(int argc, char* argv[]) {
         fs::remove_all(fs::path(guest_tok_path).parent_path(), ec);
     } TEST_END();
 
+    TEST_CASE("HC10 HubTextFrameParser preserves payloads across buffer compaction (offset_ > 4096)") {
+        auto make_unmasked_frame = [](uint8_t opcode, const std::string& body, bool fin = true) {
+            std::vector<uint8_t> out;
+            out.push_back(static_cast<uint8_t>((fin ? 0x80u : 0x00u) | (opcode & 0x0Fu)));
+            if (body.size() < 126u) {
+                out.push_back(static_cast<uint8_t>(body.size()));
+            } else {
+                out.push_back(126u);
+                out.push_back(static_cast<uint8_t>((body.size() >> 8u) & 0xFFu));
+                out.push_back(static_cast<uint8_t>(body.size() & 0xFFu));
+            }
+            out.insert(out.end(), body.begin(), body.end());
+            return out;
+        };
+
+        const std::string p1(2500u, 'A');
+        const std::string p2(2500u, 'B');  // crossing offset_ > 4096 triggers buf_.erase(...)
+        const std::string p3 = "ping-4096-boundary";
+        const std::string p4 = "tail-text-payload";
+
+        std::vector<uint8_t> stream;
+        for (const auto& f : {make_unmasked_frame(0x1u, p1), make_unmasked_frame(0x1u, p2),
+                              make_unmasked_frame(0x9u, p3), make_unmasked_frame(0x1u, p4)}) {
+            stream.insert(stream.end(), f.begin(), f.end());
+        }
+
+        HubTextFrameParser parser;
+        parser.feed(stream.data(), stream.size());
+
+        auto ev1 = parser.next();
+        ASSERT_EQ(ev1.type, HubTextFrameParser::EventType::Text);
+        ASSERT_EQ(ev1.text, p1);
+
+        auto ev2 = parser.next();
+        ASSERT_EQ(ev2.type, HubTextFrameParser::EventType::Text);
+        ASSERT_EQ(ev2.text, p2);
+
+        auto ev3 = parser.next();
+        ASSERT_EQ(ev3.type, HubTextFrameParser::EventType::Ping);
+        ASSERT_EQ(std::string(ev3.payload.begin(), ev3.payload.end()), p3);
+
+        auto ev4 = parser.next();
+        ASSERT_EQ(ev4.type, HubTextFrameParser::EventType::Text);
+        ASSERT_EQ(ev4.text, p4);
+
+        auto ev5 = parser.next();
+        ASSERT_EQ(ev5.type, HubTextFrameParser::EventType::NeedMore);
+    } TEST_END();
+
     std::cout << "\nhub client: " << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";
     return g_test_failures == 0 ? 0 : 1;
 }

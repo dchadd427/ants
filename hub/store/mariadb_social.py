@@ -171,28 +171,23 @@ class MariaDbSocialMixin:
         if not (isinstance(ref, str) and isinstance(other, str) and isinstance(name, str)):
             raise ValueError("not an ignore")
         now = int(self.clock())
-        with self._pool.transaction() as conn:
-            cur = conn.cursor()
-            try:
-                cur.execute("SELECT 1 FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
-                exists = cur.fetchone() is not None
-                if not exists:
-                    cur.execute("SELECT COUNT(*) FROM `ignores` WHERE `ref` = %s", (ref,))
-                    if cur.fetchone()[0] >= int(most):
-                        return False
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT 1 FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                    exists = cur.fetchone() is not None
+                    if not exists:
+                        cur.execute("SELECT COUNT(*) FROM `ignores` WHERE `ref` = %s", (ref,))
+                        if cur.fetchone()[0] >= int(most):
+                            return False
                     cur.execute(
-                        "INSERT INTO `ignores` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
+                        "INSERT INTO `ignores` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s) "
+                        "ON DUPLICATE KEY UPDATE `name` = VALUES(`name`), `at` = VALUES(`at`)",
                         (ref, other, name, now),
                     )
-                else:
-                    # Match SQLite INSERT OR REPLACE (updates name/at and refreshes seq order).
-                    cur.execute("DELETE FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
-                    cur.execute(
-                        "INSERT INTO `ignores` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
-                        (ref, other, name, now),
-                    )
-            finally:
-                cur.close()
+                finally:
+                    cur.close()
         return True
 
     def ignore_remove(self, ref, other):
@@ -329,22 +324,23 @@ class MariaDbSocialMixin:
     def follow_add(self, ref, other, name, most=100):
         if not (isinstance(ref, str) and isinstance(other, str) and isinstance(name, str)):
             raise ValueError("not a follow")
-        with self._pool.transaction() as conn:
-            cur = conn.cursor()
-            try:
-                cur.execute("SELECT 1 FROM `follows` WHERE `ref` = %s AND `other` = %s", (ref, other))
-                if cur.fetchone() is not None:
-                    cur.execute("UPDATE `follows` SET `name` = %s WHERE `ref` = %s AND `other` = %s", (name, ref, other))
-                    return True
-                cur.execute("SELECT COUNT(*) FROM `follows` WHERE `ref` = %s", (ref,))
-                if cur.fetchone()[0] >= int(most):
-                    return False
-                cur.execute(
-                    "INSERT INTO `follows` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
-                    (ref, other, name, int(self.clock())),
-                )
-            finally:
-                cur.close()
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT 1 FROM `follows` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                    if cur.fetchone() is not None:
+                        cur.execute("UPDATE `follows` SET `name` = %s WHERE `ref` = %s AND `other` = %s", (name, ref, other))
+                        return True
+                    cur.execute("SELECT COUNT(*) FROM `follows` WHERE `ref` = %s", (ref,))
+                    if cur.fetchone()[0] >= int(most):
+                        return False
+                    cur.execute(
+                        "INSERT INTO `follows` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
+                        (ref, other, name, int(self.clock())),
+                    )
+                finally:
+                    cur.close()
         return True
 
     def follow_remove(self, ref, other):
@@ -569,24 +565,25 @@ class MariaDbSocialMixin:
             raise ValueError("not a key")
         ref, now = self._ref(account), int(self.clock())
         ends = now + int(seconds)
-        with self._pool.transaction() as conn:
-            cur = conn.cursor()
-            try:
-                cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `revoked` = 0 AND `ends` > %s", (ref, now))
-                if cur.fetchone()[0] >= live_max:
-                    return "live"
-                cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `made` > %s", (ref, now - 86400))
-                if cur.fetchone()[0] >= day_max:
-                    return "day"
-                cur.execute(
-                    "INSERT IGNORE INTO `ai_keys` (`id`, `ref`, `name`, `scope`, `digest`, `made`, `ends`) "
-                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                    (key_id, ref, name, scope, digest, now, ends),
-                )
-                if cur.rowcount != 1:
-                    return "id"
-            finally:
-                cur.close()
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `revoked` = 0 AND `ends` > %s", (ref, now))
+                    if cur.fetchone()[0] >= live_max:
+                        return "live"
+                    cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `made` > %s", (ref, now - 86400))
+                    if cur.fetchone()[0] >= day_max:
+                        return "day"
+                    cur.execute(
+                        "INSERT IGNORE INTO `ai_keys` (`id`, `ref`, `name`, `scope`, `digest`, `made`, `ends`) "
+                        "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                        (key_id, ref, name, scope, digest, now, ends),
+                    )
+                    if cur.rowcount != 1:
+                        return "id"
+                finally:
+                    cur.close()
         return AiKey(key_id, ref, name, scope, digest, now, ends, 0, 0, 0)
 
     def ai_keys(self, account):
