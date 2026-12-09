@@ -73,6 +73,7 @@
       "target": [
         "nsis"
       ],
+      "artifactName": "Ants-and-Uncles-Setup-${version}.${ext}",
       "icon": "../assets/ui_3d/ants_3d.ico",
       "extraResources": [
         {
