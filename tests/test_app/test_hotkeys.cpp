@@ -337,6 +337,7 @@ void test_config_store_roundtrip_and_master_reset() {
     ASSERT_EQ(ms.master, 42);
     ASSERT_TRUE(ms.mute);
     ASSERT_TRUE(ms.hide_tutorial_banner);
+    ASSERT_EQ(ms.web_resolution, std::string("1440p"));
 
     ms.reset_all_to_defaults(store);
     ASSERT_EQ(ms.master, 100);
@@ -347,7 +348,7 @@ void test_config_store_roundtrip_and_master_reset() {
     ASSERT_FALSE(ms.display_mode_explicit);
     ASSERT_EQ(ms.monitor, 0);
     ASSERT_TRUE(ms.resolution.empty());
-    ASSERT_EQ(ms.web_resolution, std::string("1920x1080"));
+    ASSERT_EQ(ms.web_resolution, std::string("auto"));
     ASSERT_EQ(ms.graphics_quality, gm::kDefaultGraphicsQuality);
     ASSERT_FALSE(ms.graphics_quality_explicit);
     ASSERT_TRUE(ms.shadows);

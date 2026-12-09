@@ -235,32 +235,48 @@ class TheTablesFunctions(unittest.TestCase):
         got = self.run_js(
             "const r16 = S.rowOf('16:9');"
             "const r43 = S.rowOf('4:3');"
+            "const sz1610 = ['720p','900p','1080p','1440p','2160p'].map(t => S.webResolutionLabel(t, '16:10'));"
+            "const sz219 = ['720p','900p','1080p','1440p','2160p'].map(t => S.webResolutionLabel(t, '21:9'));"
+            "const autoLow = S.webResolutionAutoSize(1920, 1200, 1, '16:10', 1.0, 1280 * 720, 1.0);"
             "console.log(JSON.stringify({"
             "  l3d: [S.labelFor(r16, false), S.labelFor(r43, false)],"
             "  l2d: [S.labelFor(r16, true), S.labelFor(r43, true)],"
             "  a3d: S.autoLabel('16:9', false),"
             "  a2d: S.autoLabel('16:9', true),"
-            "  resLen: S.ANTS_WEB_RESOLUTIONS.length,"
-            "  firstId: S.ANTS_WEB_RESOLUTIONS[0].id,"
-            "  has4k: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '3840x2160'),"
-            "  has1440: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '2560x1440'),"
-            "  hasUw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '3440x1440'),"
-            "  hasSuw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '5120x1440'),"
+            "  resIds: S.ANTS_WEB_RESOLUTIONS.map(r => r.id),"
             "  defaultRes: S.DEFAULT_WEB_RESOLUTION,"
-            "  norm: [S.normalizeWebResolution(''), S.normalizeWebResolution('AUTO'), S.normalizeWebResolution('2560x1440'), S.normalizeWebResolution('bad')],"
-            "  autoLbl: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1080 }, devicePixelRatio: 2 })"
+            "  norm: [S.normalizeWebResolution(''), S.normalizeWebResolution('AUTO'), S.normalizeWebResolution('4k'), S.normalizeWebResolution('1280x720'), S.normalizeWebResolution('1920x1080'), S.normalizeWebResolution('2560x1440'), S.normalizeWebResolution('3840x2160'), S.normalizeWebResolution('bad')],"
+            "  sz1610: sz1610,"
+            "  sz219: sz219,"
+            "  autoLow: [autoLow.w, autoLow.h, autoLow.capped],"
+            "  autoLbl: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1080 }, devicePixelRatio: 2 }),"
+            "  autoLbl21: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1200 }, devicePixelRatio: 1 }, '21:9')"
             "}));"
         )
         self.assertEqual(got["l3d"], ["16:9", "Classic 4:3"])
         self.assertEqual(got["l2d"], ["16:9 \u00b7 960 x 540", "Classic 4:3 \u00b7 640 x 480"])
         self.assertEqual(got["a3d"], "Automatic (Match Screen \u00b7 16:9)")
         self.assertEqual(got["a2d"], "Automatic (now 16:9)")
-        self.assertEqual(got["resLen"], 19)
-        self.assertEqual(got["firstId"], "auto")
-        self.assertTrue(got["has4k"] and got["has1440"] and got["hasUw"] and got["hasSuw"])
-        self.assertEqual(got["defaultRes"], "1920x1080")
-        self.assertEqual(got["norm"], ["1920x1080", "auto", "2560x1440", "1920x1080"])
+        self.assertEqual(got["resIds"], ["auto", "720p", "900p", "1080p", "1440p", "2160p"])
+        self.assertEqual(got["defaultRes"], "auto")
+        self.assertEqual(got["norm"], ["auto", "auto", "2160p", "720p", "1080p", "1440p", "2160p", "auto"])
+        self.assertEqual(got["sz1610"], [
+            "720p \u00b7 1152 \u00d7 720",
+            "900p \u00b7 1440 \u00d7 900",
+            "1080p \u00b7 1728 \u00d7 1080",
+            "1440p \u00b7 2304 \u00d7 1440",
+            "4K \u00b7 3456 \u00d7 2160",
+        ])
+        self.assertEqual(got["sz219"], [
+            "720p \u00b7 1680 \u00d7 720",
+            "900p \u00b7 2100 \u00d7 900",
+            "1080p \u00b7 2520 \u00d7 1080",
+            "1440p \u00b7 3360 \u00d7 1440",
+            "4K \u00b7 5040 \u00d7 2160",
+        ])
+        self.assertEqual(got["autoLow"], [1208, 755, True])
         self.assertEqual(got["autoLbl"], "Auto (Native \u2014 3840 \u00d7 2160)")
+        self.assertEqual(got["autoLbl21"], "Auto (Native \u2014 1918 \u00d7 822)")
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: web/shape_picker.js was NOT run")

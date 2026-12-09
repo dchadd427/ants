@@ -556,8 +556,8 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('...with one entry for each row of the page\'s table (web/shapes.js), in its order: clean labels in 3D view', rows.map((o) => o.textContent), AntsShapes.rows.map((r) => r.label));
     expect('...and as many as the game\'s own row has words (the table of the game is the one that counts)', rows.length, JSON.parse(MATCH).rows.filter((r) => r.key === 'picture')[0].words.length);
     expect('...the shape that the page has is the shown one', [pick.textContent, rows.map((o) => o.getAttribute('aria-selected')).indexOf('true')], ['16:9', 3]);
-    expect('...and a quiet line under it names the shape that fills the screen (a 1440 x 900 laptop)', p.qa('.gm-fits').map((n) => n.textContent), ['16:10 fills your screen']);
-    ok('...which the dropdown is described by (aria-describedby names the line)', !!p.q('.gm-fits').id && pick.getAttribute('aria-describedby') === p.q('.gm-fits').id);
+    expect('...and a quiet line under it names the shape that fills the screen (a 1440 x 900 laptop)', p.qa('.gm-k-picture .gm-fits').map((n) => n.textContent), ['16:10 fills your screen']);
+    ok('...which the dropdown is described by (aria-describedby names the line)', !!p.q('.gm-k-picture .gm-fits').id && pick.getAttribute('aria-describedby') === p.q('.gm-k-picture .gm-fits').id);
     ok('...the list is shut, in the panel (the stage goes fullscreen with it), and a press on the button opens it', p.q('#gm-picture-list').hidden === true && p.q('.gm-scrim').contains(p.q('#gm-picture-list')) && (pick.click(), p.q('#gm-picture-list').hidden === false));
     p.q('#gm-picture-o5').click();
     expect('a choice is the page\'s own function, called (the selector, the address and the stored choice stay one function)', [p.shapes.clicked, p.stage.getAttribute('data-aspect'), p.game.calls.length, p.q('#gm-picture-list').hidden], [['21:9'], '21:9', 0, true]);
@@ -1425,25 +1425,29 @@ function sdlModel(p) {
     const rich = JSON.parse(MATCH);
     const picIdx = rich.rows.findIndex((r) => r.key === 'picture');
     if (!rich.rows.some((r) => r.key === 'web_resolution')) {
-        rich.rows.splice(picIdx + 1, 0, { id: 38, key: 'web_resolution', sec: 'video', kind: 'choice', label: 'Render resolution', hint: 'Internal rendering resolution', words: ['Auto'], page: 1 });
+        rich.rows.splice(picIdx + 1, 0, { id: 38, key: 'web_resolution', sec: 'video', kind: 'choice', label: 'Render resolution', hint: 'Sharpness for active shape; Auto uses quality cap', words: ['Auto'], page: 1 });
     }
     rich.rows.forEach((r) => {
         if (r.key === 'graphics_quality') { r.max = 3; r.words = ['Low', 'Medium', 'High', 'Ultra']; }
     });
     const game = makeGame(JSON.stringify(rich));
-    game.values[26] = 3; // Ultra
+    game.values[26] = 2; // High
 
+    stage.setAttribute('data-aspect', '16:10');
     let currentWebRes = '';
     const pickedWebRes = [];
+    const shapeWatchers = [];
+    const resState = { autoW: 1920, autoH: 1200, autoCapped: false, maxPixels: 2560 * 1440, maxDpr: 2.0 };
     win.antsGetWebResolution = () => currentWebRes;
-    win.antsPickWebResolution = (v) => { currentWebRes = v; pickedWebRes.push(v); };
-    win.antsDescribeWebResolution = (v) => (v === 'auto' ? 'Auto (Native \u2014 3840 \u00d7 2160)' : v);
+    win.antsPickWebResolution = (v) => { currentWebRes = AntsShapes.normalizeWebResolution(v); pickedWebRes.push(currentWebRes); };
+    win.antsGetWebResolutionState = () => Object.assign({ value: currentWebRes || 'auto', aspect: stage.getAttribute('data-aspect') }, resState);
 
     const intervals = [];
     const menu = Menu.forPage({
         doc, win, shapes: AntsShapes,
         picker: (o) => AntsShapePicker.create(AntsShapes, o),
-        pickShape: (s) => { stage.setAttribute('data-aspect', s); },
+        onShape: (fn) => { shapeWatchers.push(fn); return () => { const i = shapeWatchers.indexOf(fn); if (i >= 0) shapeWatchers.splice(i, 1); }; },
+        pickShape: (s) => { stage.setAttribute('data-aspect', s); shapeWatchers.slice().forEach((fn) => fn()); },
         lock: { available: () => true, get: () => true, set: () => {} },
         stage, canvas, toast: doc.createElement('div'),
         module: () => game.module, ready: () => true,
@@ -1468,24 +1472,78 @@ function sdlModel(p) {
     expect('Video tab renders both Picture shape and Render resolution dropdowns', pickers.map((b) => b.id), ['gm-picture', 'gm-web-resolution']);
     const resBtn = doc.getElementById('gm-web-resolution');
     const resOpts = doc.querySelectorAll('#gm-web-resolution-list [role=option]');
-    expect('Render resolution defaults to 1920 x 1080 (Full HD) with 19 options', [resBtn.textContent, resOpts.length], ['1920 \u00d7 1080 (Full HD)', 19]);
+    const resFits = doc.querySelector('.gm-k-web_resolution .gm-fits');
+    expect('Render resolution defaults to Auto (Native — 1920 × 1200) on 16:10 with 6 options',
+        [resBtn.textContent, resOpts.map((o) => o.textContent)],
+        ['Auto (Native \u2014 1920 \u00d7 1200)', [
+            'Auto (Native \u2014 1920 \u00d7 1200)',
+            '720p \u00b7 1152 \u00d7 720',
+            '900p \u00b7 1440 \u00d7 900',
+            '1080p \u00b7 1728 \u00d7 1080',
+            '1440p \u00b7 2304 \u00d7 1440',
+            '4K \u00b7 3456 \u00d7 2160'
+        ]]);
+    expect('Render resolution quiet note explains Auto quality cap', resFits && resFits.textContent, 'Auto uses native pixels (High cap: up to 1440p)');
     resBtn.click();
-    const autoOpt = resOpts.find((o) => o.getAttribute('data-shape') === 'auto');
-    ok('Render resolution list keeps Auto (Native) selectable', !!autoOpt && autoOpt.textContent === 'Auto (Native \u2014 3840 \u00d7 2160)');
-    autoOpt.click();
-    expect('Choosing Auto (Native) calls antsPickWebResolution("auto") and updates button text', [pickedWebRes.slice(-1), resBtn.textContent], [['auto'], 'Auto (Native \u2014 3840 \u00d7 2160)']);
-    resBtn.click();
-    const qhdOpt = resOpts.find((o) => o.getAttribute('data-shape') === '2560x1440');
-    ok('Render resolution list includes 2560x1440 (QHD)', !!qhdOpt);
-    qhdOpt.click();
-    expect('Choosing 2560x1440 calls antsPickWebResolution and updates button text', [pickedWebRes, resBtn.textContent], [['auto', '2560x1440'], '2560 \u00d7 1440 (QHD)']);
+    const fhdOpt = resOpts.find((o) => o.getAttribute('data-shape') === '1080p');
+    ok('Render resolution list includes 1080p tier', !!fhdOpt);
+    fhdOpt.click();
+    expect('Choosing 1080p calls antsPickWebResolution("1080p") and updates button + fixed note',
+        [pickedWebRes, resBtn.textContent, resFits.textContent],
+        [['1080p'], '1080p \u00b7 1728 \u00d7 1080', 'Fixed at 1080p for 16:10 (overrides quality cap)']);
 
-    // Graphics quality renders all 4 options including Ultra (3)
+    // Switching Picture shape to 21:9 live-rebuilds Render resolution labels for 21:9 with zero leaked listeners
+    const picBtn = doc.getElementById('gm-picture');
+    picBtn.click();
+    const opt21x9 = doc.querySelectorAll('#gm-picture-list [role=option]').find((o) => o.getAttribute('data-shape') === '21:9');
+    resState.autoW = 1918; resState.autoH = 822;
+    opt21x9.click();
+    const resBtn21 = doc.getElementById('gm-web-resolution');
+    const resOpts21 = doc.querySelectorAll('#gm-web-resolution-list [role=option]');
+    expect('Switching Picture shape to 21:9 updates Render resolution labels and note live',
+        [resBtn21.textContent, resOpts21.map((o) => o.textContent), resFits.textContent, win.count('keydown')],
+        ['1080p \u00b7 2520 \u00d7 1080', [
+            'Auto (Native \u2014 1918 \u00d7 822)',
+            '720p \u00b7 1680 \u00d7 720',
+            '900p \u00b7 2100 \u00d7 900',
+            '1080p \u00b7 2520 \u00d7 1080',
+            '1440p \u00b7 3360 \u00d7 1440',
+            '4K \u00b7 5040 \u00d7 2160'
+        ], 'Fixed at 1080p for 21:9 (overrides quality cap)', 2]);
+
+    // Switching back to Auto and clicking Graphics quality updates the Auto cap note live
+    resBtn21.click();
+    resOpts21[0].click();
+    expect('Switching back to Auto calls antsPickWebResolution("auto")', [pickedWebRes.slice(-1), resBtn21.textContent], [['auto'], 'Auto (Native \u2014 1918 \u00d7 822)']);
+
+    // Graphics quality renders all 4 options including Ultra (3) and updates the Auto note
     const gqBtns = doc.querySelectorAll('.gm-k-graphics_quality .gm-opt');
-    expect('Graphics quality renders Low|Medium|High|Ultra with Ultra checked', [gqBtns.map((b) => b.textContent), gqBtns[3].getAttribute('aria-checked')], [['Low', 'Medium', 'High', 'Ultra'], 'true']);
-    gqBtns[2].click();
+    expect('Graphics quality renders Low|Medium|High|Ultra with High checked', [gqBtns.map((b) => b.textContent), gqBtns[2].getAttribute('aria-checked')], [['Low', 'Medium', 'High', 'Ultra'], 'true']);
     gqBtns[3].click();
-    expect('Clicking Ultra sets row 26 to value 3', game.calls.slice(-1), [['set', 26, 3]]);
+    expect('Clicking Ultra sets row 26 to value 3 and updates Auto note to uncapped', [game.calls.slice(-1), resFits.textContent], [[['set', 26, 3]], 'Auto uses native pixels (Ultra \u2014 uncapped)']);
+    resState.autoCapped = true; resState.maxPixels = 1280 * 720;
+    gqBtns[0].click();
+    expect('Clicking Low updates Auto note to show Low cap', [game.calls.slice(-1), resFits.textContent], [[['set', 26, 0]], 'Auto capped by Low quality (up to 720p)']);
+
+    // Verify exact stepW:stepH snapping across all 7 shapes x 5 tiers and legacy WxH migration
+    const allShapes = AntsShapes.rows;
+    let exactZeroErr = true;
+    allShapes.forEach((sh) => {
+        ['720p', '900p', '1080p', '1440p', '2160p'].forEach((tier) => {
+            const sz = AntsShapes.webResolutionSize(tier, sh.name);
+            const want = sh.width / sh.height;
+            const got = sz.w / sz.h;
+            if (Math.abs(want - got) > 1e-9 || sz.w > 7680 || sz.h !== parseInt(tier, 10)) exactZeroErr = false;
+        });
+    });
+    ok('All 7 shapes x 5 height tiers snap to exact stepW:stepH with zero aspect error', exactZeroErr);
+    expect('normalizeWebResolution migrates legacy WxH strings and aliases',
+        ['', 'auto', 'native', '4k', '1280x720', '1600x900', '1920x1080', '1920x1200', '2560x1440', '3440x1440', '3840x2160', 'bogus'].map(AntsShapes.normalizeWebResolution),
+        ['auto', 'auto', 'auto', '2160p', '720p', '900p', '1080p', '1080p', '1440p', '1440p', '2160p', 'auto']);
+    const autoLow16x10 = AntsShapes.webResolutionAutoSize(1920, 1200, 1, '16:10', 1.0, 1280 * 720, 1.0);
+    expect('webResolutionAutoSize caps 16:10 Low to exact 8:5 multiple (1208x755)', [autoLow16x10.w, autoLow16x10.h, autoLow16x10.capped], [1208, 755, true]);
+    const autoHigh16x10 = AntsShapes.webResolutionAutoSize(1920, 1200, 1, '16:10', 1.0, 2560 * 1440, 2.0);
+    expect('webResolutionAutoSize keeps 16:10 High native at 1920x1200 uncapped', [autoHigh16x10.w, autoHigh16x10.h, autoHigh16x10.capped], [1920, 1200, false]);
 
     // Leaving Video tab destroys BOTH pickers cleanly (0 leaked keydown/keyup listeners)
     expect('Video tab registers keydown listeners for both dropdowns', win.count('keydown'), 2);

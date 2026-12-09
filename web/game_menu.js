@@ -102,8 +102,8 @@
             if (win && typeof win.antsGetWebResolution === 'function') return win.antsGetWebResolution;
             return null;
         }
-        function webResTable() {
-            if (page.shapes && typeof page.shapes.webResolutionTable === 'function') return page.shapes.webResolutionTable();
+        function webResTable(aspectName) {
+            if (page.shapes && typeof page.shapes.webResolutionTable === 'function') return page.shapes.webResolutionTable(aspectName);
             var list = (win && Array.isArray(win.ANTS_WEB_RESOLUTIONS)) ? win.ANTS_WEB_RESOLUTIONS : null;
             if (!list || list.length < 2) return null;
             var rows = [], byName = {};
@@ -116,6 +116,15 @@
             }
             return { AUTO: 'auto', rows: rows, rowOf: function (n) { return byName[n] || null; } };
         }
+        function webResStateFn() {
+            if (typeof page.webResolutionState === 'function') return page.webResolutionState;
+            if (win && typeof win.antsGetWebResolutionState === 'function') return win.antsGetWebResolutionState;
+            return null;
+        }
+        function normalizeWebRes(raw) {
+            if (page.shapes && typeof page.shapes.normalizeWebResolution === 'function') return page.shapes.normalizeWebResolution(raw);
+            return raw || 'auto';
+        }
         var PAGE_ROWS = {
             picture: {
                 dropdown: 'shape',
@@ -125,8 +134,8 @@
             },
             web_resolution: {
                 dropdown: 'resolution',
-                has: function () { return !is2dView() && typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(); },
-                read: function () { var def = (page.shapes && page.shapes.DEFAULT_WEB_RESOLUTION) || '1920x1080', fn = getWebResFn(); return fn ? (fn() || def) : def; },
+                has: function () { return !is2dView() && typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(shapeNow()); },
+                read: function () { var fn = getWebResFn(); return normalizeWebRes(fn ? fn() : ''); },
                 write: function (val) { var fn = pickWebResFn(); if (fn) fn(val); }
             },
             touchkeys: {
@@ -235,7 +244,7 @@
                 var b = el('button', 'btn gm-opt', word);
                 b.type = 'button';
                 b.setAttribute('role', 'radio');
-                b.addEventListener('click', function () { write(values[i]); mark(); if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]); });
+                b.addEventListener('click', function () { write(values[i]); mark(); if (row.key === 'graphics_quality' && state && state.refreshRes) state.refreshRes(false); if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]); });
                 items.push(b);
                 group.appendChild(b);
             });
@@ -265,45 +274,105 @@
             return wrap;
         }
 
-        // The web 3D internal render resolution dropdown: Auto (Native - W x H) plus all standard display resolutions
+        // The web 3D internal render resolution dropdown: Auto (Native - W x H) plus aspect-matched height tiers (720p..4K)
         function resolutionDropdown(row, resLabelId, own) {
-            var table = webResTable();
-            if (!table) return null;
+            if (!webResTable(shapeNow())) return null;
             var wrap = el('div', 'gm-ctl gm-pick'), resHost = wrap.appendChild(el('span', 'pick'));
+            var resNote = wrap.appendChild(el('div', 'gm-fits', ''));
+            resNote.id = resLabelId + '-fits';
+            var defRes = (page.shapes && page.shapes.DEFAULT_WEB_RESOLUTION) || 'auto';
+            var resPicker = null, mountedShape = '';
+
+            function readState() {
+                var fn = webResStateFn();
+                if (!fn) return null;
+                try { return fn(); } catch (e) { return null; }
+            }
+            function qualityCap(st) {
+                var q = !state.small ? get(26) : -1;
+                if (q === 0) return { name: 'Low', cap: '720p', uncapped: false };
+                if (q === 1) return { name: 'Medium', cap: '1080p', uncapped: false };
+                if (q === 2) return { name: 'High', cap: '1440p', uncapped: false };
+                if (q === 3) return { name: 'Ultra', cap: '', uncapped: true };
+                if (st && typeof st.maxPixels === 'number') {
+                    if (st.maxPixels <= 0) return { name: 'Ultra', cap: '', uncapped: true };
+                    if (st.maxPixels <= 1280 * 720) return { name: 'Low', cap: '720p', uncapped: false };
+                    if (st.maxPixels <= 1920 * 1080) return { name: 'Medium', cap: '1080p', uncapped: false };
+                    return { name: 'High', cap: '1440p', uncapped: false };
+                }
+                return null;
+            }
+            function noteFor(cur, table) {
+                var sh = shapeNow() || '';
+                var shRow = page.shapes && page.shapes.rowOf ? page.shapes.rowOf(sh) : null;
+                var shLbl = shRow ? shRow.label : sh;
+                var st = readState();
+                if (cur === 'auto') {
+                    var q = qualityCap(st);
+                    if (!q) return 'Auto follows screen resolution and Graphics quality';
+                    if (q.uncapped) return 'Auto uses native pixels (' + q.name + ' \u2014 uncapped)';
+                    if (st && st.autoCapped) return 'Auto capped by ' + q.name + ' quality (up to ' + q.cap + ')';
+                    return 'Auto uses native pixels (' + q.name + ' cap: up to ' + q.cap + ')';
+                }
+                var tRow = table.rowOf(cur);
+                var tLbl = tRow ? tRow.label : cur;
+                return 'Fixed at ' + tLbl + ' for ' + shLbl + ' (overrides quality cap)';
+            }
             function autoLabel() {
                 if (typeof win.antsDescribeWebResolution === 'function') {
                     var described = ''; try { described = win.antsDescribeWebResolution('auto'); } catch (e) { /* fallback */ }
                     if (described) return described;
                 }
-                if (page.shapes && typeof page.shapes.webResolutionAutoLabel === 'function') return page.shapes.webResolutionAutoLabel(win);
+                var st = readState();
+                var backing = (st && st.autoW > 0 && st.autoH > 0) ? { w: st.autoW, h: st.autoH } : null;
+                if (page.shapes && typeof page.shapes.webResolutionAutoLabel === 'function') {
+                    return page.shapes.webResolutionAutoLabel(win, shapeNow(), backing);
+                }
                 var dpr = (win && win.devicePixelRatio) || 1;
                 var sw = win && win.screen ? Math.round(win.screen.width * dpr) : 0;
                 var sh = win && win.screen ? Math.round(win.screen.height * dpr) : 0;
                 return (sw > 0 && sh > 0) ? ('Auto (Native \u2014 ' + sw + ' \u00d7 ' + sh + ')') : 'Auto (Native)';
             }
-            var defRes = (page.shapes && page.shapes.DEFAULT_WEB_RESOLUTION) || '1920x1080';
-            var rows = table.rows.slice();
-            var cur = own.read() || defRes;
-            if (cur !== 'auto' && !table.rowOf(cur)) {
-                var customMatch = /^(\d{3,5})x(\d{3,5})$/.exec(cur);
-                if (customMatch) rows.unshift({ name: cur, label: customMatch[1] + ' \u00d7 ' + customMatch[2], text: customMatch[1] + ' \u00d7 ' + customMatch[2], place: 'custom' });
-                else cur = defRes;
-            }
-            var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
-                ? function (opts) { return win.AntsShapePicker.create(table, opts); }
-                : function (opts) { return page.picker(opts); };
-            var picker = createPicker({
-                doc: doc, win: win, host: resHost, id: 'gm-web-resolution', labelledBy: resLabelId, className: 'gm-select',
-                rows: rows, autoLabel: autoLabel, auto: cur === 'auto', value: cur,
-                onPick: function (val) {
-                    own.write(val);
-                    var next = own.read() || defRes;
-                    picker.set(next, next === 'auto');
-                    if (page.onSettingChanged) page.onSettingChanged(row.key, next);
+            function mount(rebuild) {
+                var sh = shapeNow() || '';
+                var table = webResTable(sh);
+                if (!table) return;
+                var cur = own.read() || defRes;
+                if (cur !== 'auto' && !table.rowOf(cur)) cur = defRes;
+                if (resPicker && !rebuild && sh === mountedShape) {
+                    resPicker.set(cur, cur === 'auto');
+                    resNote.textContent = noteFor(cur, table);
+                    return;
                 }
-            });
-            if (page.onWebResolution) removers.push(page.onWebResolution(function () { var v = own.read() || defRes; picker.set(v, v === 'auto'); }));
-            state.pickers.push(picker);
+                if (resPicker) {
+                    var idx = state.pickers.indexOf(resPicker);
+                    if (idx !== -1) state.pickers.splice(idx, 1);
+                    resPicker.destroy();
+                    resPicker = null;
+                }
+                mountedShape = sh;
+                var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
+                    ? function (opts) { return win.AntsShapePicker.create(table, opts); }
+                    : function (opts) { return page.picker(opts); };
+                resPicker = createPicker({
+                    doc: doc, win: win, host: resHost, id: 'gm-web-resolution', labelledBy: resLabelId, describedBy: resNote.id, className: 'gm-select',
+                    rows: table.rows.slice(), autoLabel: autoLabel, auto: cur === 'auto', value: cur,
+                    onPick: function (val) {
+                        own.write(val);
+                        var next = own.read() || defRes;
+                        resPicker.set(next, next === 'auto');
+                        resNote.textContent = noteFor(next, table);
+                        if (page.onSettingChanged) page.onSettingChanged(row.key, next);
+                    }
+                });
+                resNote.textContent = noteFor(cur, table);
+                state.pickers.push(resPicker);
+            }
+            mount(true);
+            state.refreshRes = mount;
+            if (page.onShape) removers.push(page.onShape(function () { mount(true); }));
+            var onRes = typeof page.onWebResolution === 'function' ? page.onWebResolution : (win && typeof win.antsOnWebResolution === 'function' ? win.antsOnWebResolution : null);
+            if (onRes) removers.push(onRes(function () { mount(false); }));
             return wrap;
         }
 
@@ -388,6 +457,7 @@
 
         function dropPicker() {
             if (!state) return;
+            state.refreshRes = null;
             if (state.pickers && state.pickers.length) {
                 for (var i = 0; i < state.pickers.length; i++) state.pickers[i].destroy();
                 state.pickers = [];
