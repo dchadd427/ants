@@ -677,6 +677,20 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
     Array.isArray(assetsExtra.filter) && assetsExtra.filter.includes('!models_3d/*.gz'),
     'build.extraResources assets filter must exclude !models_3d/*.gz'
   );
+  assert.equal(pkg.build.nsis && pkg.build.nsis.include, 'build/installer.nsh', 'build.nsis.include must reference build/installer.nsh');
+  const installerNsh = readClient('build/installer.nsh');
+  assert.ok(installerNsh.includes('!macro customInstall'), 'installer.nsh must define customInstall macro');
+  assert.ok(installerNsh.includes('!macro customUnInstall'), 'installer.nsh must define customUnInstall macro');
+  assert.ok(
+    installerNsh.includes('CreateShortcut "$DESKTOP\\Ants.lnk" "$INSTDIR\\resources\\bin\\ants.exe" \'--data-root "$INSTDIR\\resources"\' "$INSTDIR\\resources\\assets\\ui_3d\\ants_3d.ico"'),
+    'installer.nsh must create Desktop Ants.lnk targeting ants.exe with --data-root'
+  );
+  assert.ok(
+    installerNsh.includes('CreateShortcut "$SMPROGRAMS\\Ants.lnk" "$INSTDIR\\resources\\bin\\ants.exe" \'--data-root "$INSTDIR\\resources"\' "$INSTDIR\\resources\\assets\\ui_3d\\ants_3d.ico"'),
+    'installer.nsh must create Start Menu Ants.lnk targeting ants.exe with --data-root'
+  );
+  assert.ok(installerNsh.includes('Delete "$DESKTOP\\Ants.lnk"'), 'installer.nsh must remove Desktop Ants.lnk on uninstall');
+  assert.ok(installerNsh.includes('Delete "$SMPROGRAMS\\Ants.lnk"'), 'installer.nsh must remove Start Menu Ants.lnk on uninstall');
   assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
