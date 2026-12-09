@@ -383,6 +383,13 @@ COPY --from=builder /src/robots.txt /src/sitemap.xml /usr/share/nginx/html/
 # The map pages have a sitemap of their own (robots.txt names it beside sitemap.xml: tools/seo_files.py), so that the two files above are what they were
 COPY --from=builder /src/sitemap-library.xml /usr/share/nginx/html/
 
+# Stamp @@SITE_ORIGIN@@ into the front page's (lobby.html) Open Graph invite card metadata using the origin already written into robots.txt.
+RUN ORIGIN="$(awk '$1 == "Sitemap:" && length($2) > 12 && substr($2, length($2) - 10) == "sitemap.xml" { print substr($2, 1, length($2) - 12); exit }' /usr/share/nginx/html/robots.txt)" && \
+    test -n "${ORIGIN}" && \
+    sed "s|@@SITE_ORIGIN@@|${ORIGIN}|g" /usr/share/nginx/html/lobby.html > /usr/share/nginx/html/lobby.html.tmp && \
+    mv /usr/share/nginx/html/lobby.html.tmp /usr/share/nginx/html/lobby.html && \
+    ! grep -q '@@SITE_ORIGIN@@' /usr/share/nginx/html/lobby.html
+
 # The admin page (docs/MAP_SUBMISSIONS.md "The admin page"): the address /admin is typed, nothing links to it; its API and the logon are paths of docker/nginx.conf
 COPY --from=builder /src/web/admin.html /usr/share/nginx/html/admin.html
 COPY web/admin.css /usr/share/nginx/html/admin.css

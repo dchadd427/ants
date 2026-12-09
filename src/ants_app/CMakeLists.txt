@@ -216,10 +216,13 @@ add_executable(ants
     main.cpp
 )
 
-# The program file's icon on Windows: the sculpted 3D app icon (assets/ui_3d/ants_3d.ico), set by ants_3d.rc
+# The program file's icon and Win32 version metadata on Windows: the sculpted 3D app icon (assets/ui_3d/ants_3d.ico) and VS_VERSION_INFO, set by ants_3d.rc
 if(MSVC)
     enable_language(RC)
     target_sources(ants PRIVATE ants_3d.rc)
+    set_source_files_properties(ants_3d.rc PROPERTIES
+        COMPILE_DEFINITIONS "ANTS_RC_USE_GENERATED_VERSION=1"
+    )
 endif()
 
 target_link_libraries(ants PRIVATE

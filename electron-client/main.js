@@ -45,6 +45,7 @@ const {
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  parseDeepLinkUrlSafe,
   HUB_CHAT_FULL_IMAGE_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
   hasValidChatImageMagic,
@@ -52,6 +53,11 @@ const {
   applyDesktopResponseHeaders,
   findGameBinarySafe,
 } = require('./src/security_guards');
+const {
+  createDiscordRpcClient,
+  isValidClientId,
+  sanitizeRendererPresence,
+} = require('./src/discord_rpc');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -158,6 +164,10 @@ let updaterWired = false;
 let companionServer = null;
 let pendingDeepLinkRoom = '';
 let lastExternalDeepLink = { room: '', at: 0 };
+let discordRpc = null;
+let lastDiscordRendererPresence = { mode: 'hub', view: 'hub' };
+let activeGameDiscordPresence = null;
+let discordClientIdFetchInFlight = false;
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
@@ -564,6 +574,10 @@ async function fetchHubState() {
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10);
 
+  if (online && discordRpc && !discordRpc.getClientId()) {
+    fetchHubDiscordClientId(baseUrl).catch(() => {});
+  }
+
   return {
     online,
     serverUrl: baseUrl,
@@ -758,9 +772,84 @@ function closeChildWindows() {
 function quitApplication() {
   isQuitting = true;
   hiddenForGame = false;
+  destroyDiscordRpc();
   destroySystemTray();
   closeChildWindows();
   app.quit();
+}
+
+function ensureDiscordRpc() {
+  if (discordRpc) return discordRpc;
+  const envClientId = !IS_PACKAGED && isValidClientId(process.env.ANTS_DISCORD_CLIENT_ID)
+    ? process.env.ANTS_DISCORD_CLIENT_ID.trim()
+    : '';
+  discordRpc = createDiscordRpcClient({
+    clientId: envClientId,
+    pid: process.pid,
+    serverUrl: getActiveServerUrl(),
+    onActivityJoin: (roomCode) => {
+      if (roomCode) {
+        dispatchDeepLinkRoom(roomCode);
+      }
+    },
+  });
+  discordRpc.setPresence(lastDiscordRendererPresence);
+  if (envClientId) {
+    discordRpc.start();
+  }
+  return discordRpc;
+}
+
+function destroyDiscordRpc() {
+  if (!discordRpc) return;
+  try {
+    discordRpc.destroy();
+  } catch (_err) {}
+  discordRpc = null;
+  activeGameDiscordPresence = null;
+}
+
+async function fetchHubDiscordClientId(baseUrl) {
+  const rpc = ensureDiscordRpc();
+  if (rpc.getClientId() || discordClientIdFetchInFlight) return rpc.getClientId();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return '';
+  }
+  discordClientIdFetchInFlight = true;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+    const headers = {
+      Accept: 'application/json',
+      Origin: targetOrigin,
+      'Sec-Fetch-Site': 'same-origin',
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+    };
+    const response = await fetch(`${baseUrl}/hub/me`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      headers,
+      signal: controller.signal,
+    });
+    if (!response.ok) return '';
+    const data = await response.json();
+    const clientId = data && typeof data.discord_client_id === 'string' ? data.discord_client_id.trim() : '';
+    if (isValidClientId(clientId)) {
+      rpc.setClientId(clientId);
+      return clientId;
+    }
+    return '';
+  } catch (_err) {
+    return '';
+  } finally {
+    clearTimeout(timer);
+    discordClientIdFetchInFlight = false;
+  }
 }
 
 function sanitizeDeepLinkRoom(raw) {
@@ -768,30 +857,7 @@ function sanitizeDeepLinkRoom(raw) {
 }
 
 function parseDeepLinkUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!/^ants3d:\/\//i.test(trimmed)) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch (_err) {
-    return null;
-  }
-  const host = (parsed.hostname || '').toLowerCase();
-  const pathParts = (parsed.pathname || '')
-    .split('/')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (host === 'join') {
-    const room = sanitizeDeepLinkRoom(pathParts[0] || parsed.searchParams.get('room') || '');
-    return { action: 'join', room };
-  }
-  if (host === 'open' || host === '') {
-    const room = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
-    return { action: room ? 'join' : 'open', room };
-  }
-  const fallbackRoom = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
-  return { action: fallbackRoom ? 'join' : 'open', room: fallbackRoom };
+  return parseDeepLinkUrlSafe(rawUrl);
 }
 
 function extractDeepLinkFromArgv(argv) {
@@ -1405,6 +1471,35 @@ async function launchGame(options) {
   }
 
   activeGameChild = child;
+  const gamePresence = isTutorialLaunch
+    ? { mode: 'tutorial' }
+    : opts.replayLive && typeof opts.liveId === 'string' && opts.liveId.trim()
+    ? {
+        mode: 'spectate',
+        liveId: opts.liveId.trim(),
+        map: typeof opts.spectateMap === 'string' ? opts.spectateMap : '',
+      }
+    : isReplayLaunch
+    ? {
+        mode: 'replay',
+        map: typeof opts.replayMap === 'string' ? opts.replayMap : '',
+      }
+    : {
+        mode: 'match',
+        map:
+          (typeof opts.prefetchMap === 'string' && opts.prefetchMap) ||
+          (typeof opts.roomMap === 'string' && opts.roomMap) ||
+          (typeof opts.map === 'string' && opts.map) ||
+          '',
+        roomCode: launchRoom,
+        gameMode: typeof opts.gameMode === 'string' ? opts.gameMode : 'highest-score',
+        alone: opts.alone === true,
+        online: isOnlineLaunch,
+      };
+  activeGameDiscordPresence = sanitizeRendererPresence(gamePresence);
+  if (discordRpc && Number.isInteger(child.pid) && child.pid > 0) {
+    discordRpc.setPid(child.pid, activeGameDiscordPresence);
+  }
   sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
@@ -1417,6 +1512,10 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
+    activeGameDiscordPresence = null;
+    if (discordRpc) {
+      discordRpc.setPid(process.pid, lastDiscordRendererPresence);
+    }
     restoreMainWindow('game-error');
     sendGameStatus({
       state: 'error',
@@ -1427,6 +1526,10 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
+    activeGameDiscordPresence = null;
+    if (discordRpc) {
+      discordRpc.setPid(process.pid, lastDiscordRendererPresence);
+    }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
       stderrLineBuf = '';
@@ -1790,6 +1893,9 @@ async function fetchHubPlayIdentity(baseUrl) {
     if (!response.ok) return null;
     const data = await response.json();
     if (!data || typeof data !== 'object') return null;
+    if (typeof data.discord_client_id === 'string' && isValidClientId(data.discord_client_id)) {
+      ensureDiscordRpc().setClientId(data.discord_client_id.trim());
+    }
     const you = data.you && typeof data.you === 'object' && !Array.isArray(data.you) ? data.you : null;
     const play = data.play && typeof data.play === 'object' && !Array.isArray(data.play) ? data.play : null;
     const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
@@ -2475,6 +2581,29 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     return launchGame(options);
   });
+  ipcMain.handle('discord:setPresence', (event, payload) => {
+    assertAuthorizedIpc(event);
+    const clean = sanitizeRendererPresence(payload);
+    if (activeGameChild && Number.isInteger(activeGameChild.pid) && activeGameChild.pid > 0) {
+      if ((clean.mode === 'match' || clean.mode === 'spectate') && activeGameDiscordPresence) {
+        activeGameDiscordPresence = {
+          ...activeGameDiscordPresence,
+          ...(clean.liveId ? { liveId: clean.liveId } : {}),
+          ...(clean.map ? { map: clean.map } : {}),
+          ...(clean.gameMode ? { gameMode: clean.gameMode } : {}),
+        };
+        if (discordRpc) {
+          discordRpc.setPid(activeGameChild.pid, activeGameDiscordPresence);
+        }
+      }
+      return { ok: true };
+    }
+    lastDiscordRendererPresence = clean;
+    if (discordRpc) {
+      discordRpc.setPresence(clean);
+    }
+    return { ok: true };
+  });
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -2564,6 +2693,8 @@ if (!gotSingleInstanceLock) {
     createWindow();
     ensureSystemTray();
     startCompanionServer();
+    ensureDiscordRpc();
+    fetchHubDiscordClientId(getActiveServerUrl()).catch(() => {});
     setupDevAutoReload();
     unifiedCatalog.refreshFromServer(true).catch(() => {});
 
@@ -2599,6 +2730,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     isQuitting = true;
+    destroyDiscordRpc();
     destroySystemTray();
     if (companionServer) {
       try { companionServer.close(); } catch (_err) {}

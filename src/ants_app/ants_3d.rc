@@ -1,3 +1,56 @@
-// The Windows program file's icon: the sculpted 3D Ants app icon in the sizes that Explorer, the taskbar and the title bar ask for (assets/ui_3d/ants_3d.ico).
-// Resource 1 is the one that SDL's window class loads for the window, and the lowest number is the one that Explorer shows for the file.
+// The Windows program file's icon and Win32 version metadata: the sculpted 3D Ants app icon
+// (assets/ui_3d/ants_3d.ico) and VS_VERSION_INFO for Explorer and Discord game detection.
+// Resource 1 is the one that SDL's window class loads for the window, and the lowest number
+// is the one that Explorer shows for the file.
+#include <winver.h>
+
+#ifdef ANTS_RC_USE_GENERATED_VERSION
+#include "ants_app/rc_version.h"
+#endif
+
+#ifndef ANTS_RC_VER_MAJOR
+#define ANTS_RC_VER_MAJOR 0
+#endif
+#ifndef ANTS_RC_VER_MINOR
+#define ANTS_RC_VER_MINOR 24
+#endif
+#ifndef ANTS_RC_VER_PATCH
+#define ANTS_RC_VER_PATCH 3
+#endif
+#ifndef ANTS_RC_VER_STR
+#define ANTS_RC_VER_STR "0.24.3"
+#endif
+
 1 ICON "../../assets/ui_3d/ants_3d.ico"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION     ANTS_RC_VER_MAJOR,ANTS_RC_VER_MINOR,ANTS_RC_VER_PATCH,0
+ PRODUCTVERSION  ANTS_RC_VER_MAJOR,ANTS_RC_VER_MINOR,ANTS_RC_VER_PATCH,0
+ FILEFLAGSMASK   VS_FFI_FILEFLAGSMASK
+#ifdef _DEBUG
+ FILEFLAGS       VS_FF_DEBUG
+#else
+ FILEFLAGS       0x0L
+#endif
+ FILEOS          VOS_NT_WINDOWS32
+ FILETYPE        VFT_APP
+ FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Ants & Uncles"
+            VALUE "FileDescription",  "Ants & Uncles"
+            VALUE "FileVersion",      ANTS_RC_VER_STR
+            VALUE "InternalName",     "ants"
+            VALUE "OriginalFilename", "ants.exe"
+            VALUE "ProductName",      "Ants & Uncles"
+            VALUE "ProductVersion",   ANTS_RC_VER_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

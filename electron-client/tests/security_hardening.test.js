@@ -367,10 +367,14 @@ test('dev_stack.js security: loopback default, CORS/WS origin enforcement, X-Cli
     assert.equal(evilCors.headers.get('access-control-allow-origin'), null);
     assert.equal(evilCors.headers.get('access-control-allow-credentials'), null);
 
-    // Loopback Origin DOES receive exact CORS header
+    // Loopback Origin DOES receive exact CORS header + public discord_client_id (never clientSecret)
     const goodCors = await fetch(`${base}/hub/me`, { headers: { Origin: base } });
     assert.equal(goodCors.headers.get('access-control-allow-origin'), base);
     assert.equal(goodCors.headers.get('access-control-allow-credentials'), 'true');
+    const meRaw = await goodCors.text();
+    const meJson = JSON.parse(meRaw);
+    assert.equal(meJson.discord_client_id, '123456');
+    assert.ok(!meRaw.includes('super-secret-value'), '/hub/me must never leak clientSecret');
 
     // ?dev=1 bypass must NOT render dev presets when Discord OAuth is configured (redirects to Discord)
     const bypassGet = await fetch(`${base}/hub/login?dev=1`, { redirect: 'manual' });

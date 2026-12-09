@@ -322,6 +322,48 @@ function sanitizeDeepLinkRoomStrict(raw) {
   return /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(clean) ? clean : '';
 }
 
+function parseDeepLinkUrlSafe(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 512) return null;
+  if (trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return null;
+  if (!/^ants3d:\/\//i.test(trimmed)) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return null;
+  }
+  if (parsed.protocol !== 'ants3d:') return null;
+  if (parsed.username || parsed.password) return null;
+
+  const host = (parsed.hostname || '').toLowerCase();
+  const pathParts = (parsed.pathname || '')
+    .split('/')
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (host === 'join') {
+    const rawCandidate = pathParts.length > 0 ? pathParts[0] : parsed.searchParams.get('room') || '';
+    if (pathParts.length > 1) return null;
+    const room = sanitizeDeepLinkRoomStrict(rawCandidate);
+    if (!room) return null;
+    return { action: 'join', room };
+  }
+  if (host === 'open' || host === '') {
+    if (pathParts.length > 0) return null;
+    const rawRoom = parsed.searchParams.get('room');
+    if (rawRoom !== null && rawRoom !== '') {
+      const room = sanitizeDeepLinkRoomStrict(rawRoom);
+      if (!room) return null;
+      return { action: 'join', room };
+    }
+    return { action: 'open', room: '' };
+  }
+  return null;
+}
+
 const HUB_CHAT_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}(?:\.t)?\.(?:jpg|png|gif)$/;
 const HUB_CHAT_FULL_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/;
 const HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
@@ -622,6 +664,7 @@ module.exports = {
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  parseDeepLinkUrlSafe,
   HUB_CHAT_IMAGE_PATH_RE,
   HUB_CHAT_FULL_IMAGE_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,

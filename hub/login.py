@@ -536,6 +536,8 @@ class DiscordLogin(session.Sessions):
         except StoreError:
             return self.fail(503, "busy")
         body = {"login": True, "you": None}
+        if self.cfg.login_client_id:
+            body["discord_client_id"] = self.cfg.login_client_id
         if who is not None:
             who = self.hub.chat.nicknames.dress(who)                          # (the nickname and the tag, when the account has them: docs/HUB_NICKNAMES.md)
             body["you"] = self.hub.chat.you_of(who)
@@ -728,11 +730,14 @@ class DiscordLogin(session.Sessions):
         if who is None:
             return self.fail(401, "login")
         who = self.hub.chat.nicknames.dress(who)
-        return http.response(200, {
+        body = {
             "login": True,
             "you": self.hub.chat.you_of(who),
             "play": self.hub.chat.nicknames.play(who),
-        })
+        }
+        if self.cfg.login_client_id:
+            body["discord_client_id"] = self.cfg.login_client_id
+        return http.response(200, body)
 
     async def desktop_logout(self, request, address):
         refused = self.desktop_guard(request, "POST")

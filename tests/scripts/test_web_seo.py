@@ -214,6 +214,27 @@ class ThePages(unittest.TestCase):
             self.assertEqual(len(head.meta("property", "og:image:alt")), 1, where)
             self.assertTrue(head.meta("property", "og:image:alt")[0].strip(), where)
 
+    def test_the_unified_front_page_has_an_open_graph_invite_card(self):
+        head = self.heads["/"]
+        self.assertEqual(head.meta("property", "og:site_name"), ["Ants & Uncles"])
+        self.assertEqual(head.meta("property", "og:type"), ["website"])
+        self.assertEqual(head.meta("property", "og:title"), ["Ants & Uncles"])
+        self.assertEqual(head.meta("property", "og:description"), head.meta("name", "description"))
+        self.assertEqual(len(head.meta("name", "description")), 1)
+        self.assertTrue(60 <= len(head.meta("name", "description")[0]) <= 175)
+        self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + "/"])
+        self.assertEqual(head.meta("name", "twitter:card"), ["summary"])
+        image = head.meta("property", "og:image")
+        self.assertEqual(len(image), 1)
+        self.assertTrue(image[0].startswith(PLACEHOLDER + "/"), image)
+        path = os.path.join(REPO, "web", image[0][len(PLACEHOLDER) + 1:])
+        self.assertTrue(os.path.isfile(path), image)
+        width, height = png_size(path)
+        self.assertGreaterEqual(min(width, height), 200, image)
+        self.assertEqual((head.meta("property", "og:image:width"), head.meta("property", "og:image:height")), ([str(width)], [str(height)]))
+        self.assertEqual(len(head.meta("property", "og:image:alt")), 1)
+        self.assertTrue(head.meta("property", "og:image:alt")[0].strip())
+
     def test_no_non_front_page_has_structured_data(self):
         for address, head in self.heads.items():
             if address != "/":

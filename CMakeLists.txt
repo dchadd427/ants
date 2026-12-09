@@ -147,6 +147,7 @@ else()
 endif()
 set(ANTS_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/ants_app/version.hpp.in" "${ANTS_GENERATED_DIR}/ants_app/version.hpp" @ONLY)
+configure_file("${CMAKE_CURRENT_SOURCE_DIR}/include/ants_app/rc_version.h.in" "${ANTS_GENERATED_DIR}/ants_app/rc_version.h" @ONLY)
 
 set(ANTS_BUILD_ID "" CACHE STRING "Build id shown by --version and the web page (empty: the short git commit when this is a git checkout, else \"unknown\")")
 find_package(Git QUIET)

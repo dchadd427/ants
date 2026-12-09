@@ -158,13 +158,25 @@ class TheDesktopHandoff(LoginTest):
         replay = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
         self.assertEqual(replay.status, 404)
 
-        # GET /hub/desktop/me validates Bearer and refreshes play.pass
+        # GET /hub/desktop/me validates Bearer, exposes public discord_client_id (never secret), and refreshes play.pass
         me = self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token}, address=addr)
         self.assertEqual(me.status, 200)
         me_data = json.loads(me.body)
         self.assertEqual(me_data["login"], True)
+        self.assertEqual(me_data["discord_client_id"], self.fake.client_id)
+        self.assertNotIn(self.fake.client_secret, me.text())
         self.assertEqual(me_data["play"]["name"], "maple.leaf")
         self.assertRegex(me_data["play"]["pass"], r"^[1-9][0-9]{0,11}\.[0-9a-f]{32}$")
+
+        # When login_client_id is empty, /hub/desktop/me omits discord_client_id cleanly
+        orig_id = self.rig.cfg.login_client_id
+        self.rig.call(setattr, self.rig.cfg, "login_client_id", "")
+        try:
+            me_no_id = self.desktop_call("GET", "/hub/desktop/me", headers={"Authorization": "Bearer " + token}, address=addr)
+            self.assertEqual(me_no_id.status, 200)
+            self.assertNotIn("discord_client_id", json.loads(me_no_id.body))
+        finally:
+            self.rig.call(setattr, self.rig.cfg, "login_client_id", orig_id)
 
         # Native guest /hub/ws (no Origin, no Cookie, no Sec-Fetch-Site, no Authorization) is strictly read-only
         guest = hc.Client(self.rig.port, origin=None)
