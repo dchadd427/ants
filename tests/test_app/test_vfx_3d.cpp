@@ -1301,8 +1301,8 @@ void run_cpu_tests() {
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 20), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, true, k1080p, 4, 9), 0);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, true, k1080p, 4, 9), 0);
-        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2), 1920ull * 1080ull * 2ull * 8ull);
-        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 4), 1920ull * 1080ull * 4ull * 8ull);
+        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2), 1920ull * 1080ull * (2ull * 8ull + 4ull));
+        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 4), 1920ull * 1080ull * (4ull * 8ull + 4ull));
 
         // 2. WebGL2 pre-baked chunk land texture array VRAM (512x512x28 RGBA8 + mipmaps = 37.33 MiB)
         //    and combined terrain chunk arrays remain well under the 256 MiB WebGL2 budget.
@@ -1901,7 +1901,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with MSAA FBO:
         // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), kMaxWebSlots (20) vs kMaxDesktopSlots (26)
         // mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps baked_land_array_ (+26.67 MiB),
-        // and 1920x1080 2x MSAA renderbuffer FBO (+31.64 MiB when mask_slots >= 20).
+        // and 1920x1080 2x MSAA renderbuffer FBO + single-sampled RGBA8 resolve texture (+39.55 MiB when mask_slots >= 20).
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *

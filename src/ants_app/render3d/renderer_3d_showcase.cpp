@@ -1325,6 +1325,7 @@ void Renderer3D::destroy_scene_fbo() noexcept {
 bool Renderer3D::ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t samples) {
     if (width <= 0 || height <= 0 || samples < 2 || !gl::loaded()) return false;
     if (scene_msaa_fbo_ != 0u && scene_msaa_color_rbo_ != 0u && scene_msaa_depth_rbo_ != 0u &&
+        scene_msaa_resolve_fbo_ != 0u && scene_msaa_resolve_tex_ != 0u &&
         scene_msaa_fbo_w_ == width && scene_msaa_fbo_h_ == height && scene_msaa_fbo_samples_ == samples) {
         return true;
     }
@@ -1341,7 +1342,10 @@ bool Renderer3D::ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t sa
     gl::gen_renderbuffers(1, &scene_msaa_color_rbo_);
     gl::gen_renderbuffers(1, &scene_msaa_depth_rbo_);
     gl::gen_framebuffers(1, &scene_msaa_fbo_);
-    if (scene_msaa_color_rbo_ == 0u || scene_msaa_depth_rbo_ == 0u || scene_msaa_fbo_ == 0u) {
+    gl::gen_textures(1, &scene_msaa_resolve_tex_);
+    gl::gen_framebuffers(1, &scene_msaa_resolve_fbo_);
+    if (scene_msaa_color_rbo_ == 0u || scene_msaa_depth_rbo_ == 0u || scene_msaa_fbo_ == 0u ||
+        scene_msaa_resolve_tex_ == 0u || scene_msaa_resolve_fbo_ == 0u) {
         destroy_scene_msaa_fbo();
         scene_msaa_fbo_failed_ = true;
         failed_scene_msaa_w_ = width;
@@ -1361,9 +1365,29 @@ bool Renderer3D::ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t sa
     const gl::GLenum color_buf = gl::kColorAttachment0;
     gl::draw_buffers(1, &color_buf);
     gl::read_buffer(gl::kColorAttachment0);
-    const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+    const gl::GLenum msaa_status = gl::check_framebuffer_status(gl::kFramebuffer);
+
+    // Matching single-sampled GL_RGBA8 resolve FBO (color-only, no depth RBO): WebGL2 forbids
+    // multisample glBlitFramebuffer directly from GL_RGBA8 into an alpha:false (GL_RGB8) FBO 0.
+    gl::bind_texture(gl::kTexture2D, scene_msaa_resolve_tex_);
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kNearest));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kNearest));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), w, h, 0,
+                     gl::kRgba, gl::kUnsignedByte, nullptr);
+    gl::bind_texture(gl::kTexture2D, 0u);
+
+    gl::bind_framebuffer(gl::kFramebuffer, scene_msaa_resolve_fbo_);
+    gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, scene_msaa_resolve_tex_, 0);
+    gl::draw_buffers(1, &color_buf);
+    gl::read_buffer(gl::kColorAttachment0);
+    const gl::GLenum resolve_status = gl::check_framebuffer_status(gl::kFramebuffer);
     gl::bind_framebuffer(gl::kFramebuffer, 0u);
-    if (gl::get_error() != gl::kNoError || status != gl::kFramebufferComplete) {
+
+    if (gl::get_error() != gl::kNoError ||
+        msaa_status != gl::kFramebufferComplete ||
+        resolve_status != gl::kFramebufferComplete) {
         destroy_scene_msaa_fbo();
         scene_msaa_fbo_failed_ = true;
         failed_scene_msaa_w_ = width;
@@ -1382,8 +1406,11 @@ void Renderer3D::destroy_scene_msaa_fbo() noexcept {
         if (scene_msaa_fbo_ != 0u) gl::delete_framebuffers(1, &scene_msaa_fbo_);
         if (scene_msaa_color_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_msaa_color_rbo_);
         if (scene_msaa_depth_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_msaa_depth_rbo_);
+        if (scene_msaa_resolve_fbo_ != 0u) gl::delete_framebuffers(1, &scene_msaa_resolve_fbo_);
+        if (scene_msaa_resolve_tex_ != 0u) gl::delete_textures(1, &scene_msaa_resolve_tex_);
     }
     scene_msaa_fbo_ = scene_msaa_color_rbo_ = scene_msaa_depth_rbo_ = 0u;
+    scene_msaa_resolve_fbo_ = scene_msaa_resolve_tex_ = 0u;
     scene_msaa_fbo_w_ = scene_msaa_fbo_h_ = scene_msaa_fbo_samples_ = 0;
     scene_msaa_fbo_failed_ = false;
     failed_scene_msaa_w_ = failed_scene_msaa_h_ = failed_scene_msaa_samples_ = 0;

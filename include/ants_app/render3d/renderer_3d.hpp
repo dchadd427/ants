@@ -224,8 +224,9 @@ public:
 
     static constexpr uint64_t web_msaa_fbo_vram_bytes(int32_t width, int32_t height, int32_t samples) noexcept {
         if (width <= 0 || height <= 0 || samples <= 0) return 0ull;
+        // Multisampled RGBA8 color + DEPTH24 RBOs (samples * 8 B/px) + single-sampled RGBA8 resolve texture (4 B/px)
         return static_cast<uint64_t>(width) * static_cast<uint64_t>(height) *
-               static_cast<uint64_t>(samples) * 8ull;
+               (static_cast<uint64_t>(samples) * 8ull + 4ull);
     }
 
     Renderer3D() = default;
@@ -376,10 +377,12 @@ private:
     int32_t failed_scene_fbo_w_{0};
     int32_t failed_scene_fbo_h_{0};
 
-    // Live-switchable WebGL2 MSAA renderbuffer FBO for native 1:1 Desktop Web High/Ultra (zero reload on quality toggle)
+    // Live-switchable WebGL2 MSAA renderbuffer FBO + matching RGBA8 single-sampled resolve FBO (zero reload on toggle)
     gl::GLuint scene_msaa_fbo_{0};
     gl::GLuint scene_msaa_color_rbo_{0};
     gl::GLuint scene_msaa_depth_rbo_{0};
+    gl::GLuint scene_msaa_resolve_fbo_{0};
+    gl::GLuint scene_msaa_resolve_tex_{0};
     int32_t scene_msaa_fbo_w_{0};
     int32_t scene_msaa_fbo_h_{0};
     int32_t scene_msaa_fbo_samples_{0};

@@ -1662,16 +1662,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
         &stats_.fire_spark_draw_calls);
 
-    // 9b. Resolve offscreen MSAA FBO (GL_NEAREST 1:1 blit) or composite scene FBO with FXAA / linear blit into FBO 0
+    // 9b. Resolve offscreen MSAA FBO (GL_RGBA8 -> matching single-sampled GL_RGBA8 resolve FBO with scissor disabled,
+    //     then blit single-sampled resolve FBO -> FBO 0) or composite scene FBO with FXAA / linear blit into FBO 0
     if (use_scene_msaa_fbo) {
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);
         gl::disable(gl::kDepthTest);
         gl::depth_mask(gl::kFalse);
         gl::disable(gl::kCullFace);
+        gl::disable(gl::kScissorTest);
+        gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_fbo_);
+        gl::bind_framebuffer(gl::kDrawFramebuffer, scene_msaa_resolve_fbo_);
+        gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                             0, 0, scene_render_w, scene_render_h,
+                             gl::kColorBufferBit, gl::kNearest);
         gl::enable(gl::kScissorTest);
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-        gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_fbo_);
+        gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_resolve_fbo_);
         gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
         gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
                              gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
