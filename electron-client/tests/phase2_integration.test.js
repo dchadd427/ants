@@ -1715,3 +1715,58 @@ test('Track 19: ants-dist publish target, Windows SDL2 DLL bundling, intact macO
   );
   assert.ok(!html.includes('github.com/dchadd427/ants-3d'), 'index.html must not reference legacy dchadd427/ants-3d release URL');
 });
+
+test('Unified topnav deep links: /?action=settings and /?action=profile open Settings and Name Editor cleanly', () => {
+  const vm = require('node:vm');
+  const appJs = readText('renderer/app.js');
+  const fnMatch = /function applyInitialDeepLinks\(\) \{[\s\S]*?\n  \}/.exec(appJs);
+  assert.ok(fnMatch, 'applyInitialDeepLinks() must exist in renderer/app.js');
+
+  function runDeepLink(search, withNameSheet = true) {
+    const calls = [];
+    const replaced = [];
+    const sandbox = {
+      URLSearchParams,
+      platform: { isElectron: false },
+      window: {
+        location: { pathname: '/', search, hash: '' },
+        history: {
+          state: null,
+          replaceState: (_st, _title, url) => replaced.push(url),
+        },
+      },
+      historyCtrl: { setPlayerFilter: (name) => calls.push(['historyFilter', name]) },
+      getActivePlayerName: () => 'Basil',
+      joinOnlineRoom: (code) => calls.push(['joinRoom', code]),
+      launchTutorial: () => calls.push(['tutorial']),
+      setActiveView: (v) => calls.push(['view', v]),
+      modalsCtrl: {
+        openHostPrompt: (arg) => calls.push(['hostPrompt', arg]),
+        openSettingsModal: (tab) => calls.push(['settings', tab]),
+      },
+      nameSheetCtrl: withNameSheet ? { open: () => calls.push(['nameSheet']) } : null,
+    };
+    vm.runInNewContext(`${fnMatch[0]}\napplyInitialDeepLinks();`, sandbox);
+    return { calls, replaced };
+  }
+
+  const settingsRes = runDeepLink('?action=settings');
+  assert.deepEqual(settingsRes.calls, [['settings', 'appearance']]);
+  assert.deepEqual(settingsRes.replaced, ['/']);
+
+  const profileRes = runDeepLink('?action=profile', true);
+  assert.deepEqual(profileRes.calls, [['nameSheet']]);
+  assert.deepEqual(profileRes.replaced, ['/']);
+
+  const profileFallback = runDeepLink('?action=profile', false);
+  assert.deepEqual(profileFallback.calls, [['settings', 'account']]);
+  assert.deepEqual(profileFallback.replaced, ['/']);
+
+  const playRes = runDeepLink('?action=play');
+  assert.deepEqual(playRes.calls, [['hostPrompt', null]]);
+  assert.deepEqual(playRes.replaced, ['/']);
+
+  const viewMap = runDeepLink('?view=mapmaker');
+  assert.deepEqual(viewMap.calls, [['view', 'mapmaker']]);
+  assert.deepEqual(viewMap.replaced, ['/']);
+});

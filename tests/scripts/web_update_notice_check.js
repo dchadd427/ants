@@ -95,6 +95,11 @@ function page(o) {
         const banner = doc.createElement('div'); banner.id = 'banner'; strips.appendChild(banner);
         doc.body.appendChild(strips);
         const foot = doc.createElement('span'); foot.id = 'game-version'; foot.textContent = o.own; doc.body.appendChild(foot);
+    } else if (o.where === 'topnav') {
+        const head = doc.createElement('header'); head.className = 'topnav topnav--site';
+        if (o.own) head.setAttribute('data-version', o.own);
+        doc.body.appendChild(head);
+        const main = doc.createElement('div'); main.id = 'main'; doc.body.appendChild(main);
     } else {
         const head = doc.createElement('header'); head.className = 'sb';
         if (o.own) head.setAttribute('data-version', o.own);
@@ -222,6 +227,12 @@ const newer = file('1.3.0', [rel('1.3.0', '2026-01-03')]);
     await p.advance(3100);
     s = p.strip();
     check('the front page: the strip is the first of its strips', !!s && s.parentNode.className === 'strips' && s.parentNode.children[0] === s);
+
+    p = page({ where: 'topnav', own: 'v1.2.0', answer: newer });
+    await p.advance(3100);
+    s = p.strip();
+    check('a unified topnav page: reads header.topnav[data-version] and mounts the strip right after header.topnav',
+        !!s && s.parentNode === p.doc.body && p.doc.body.children.indexOf(s) === 1);
 
     // ---- nothing during a match -------------------------------------------------------------------------------------------------------------
     let match = true, moved = 0;

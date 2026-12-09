@@ -1,11 +1,15 @@
 /* ==========================================================================
    Ants & Uncles — Shared Top Navigation Bar (Single Source of Truth)
-   Loaded by BOTH the unified Lobby (electron-client/renderer/index.html via
-   ../../web/front/topnav.css) and the Web Player page (web/shell.html via
-   front/topnav.css). Uses theme tokens from web/site_theme.css / themes.css.
+   Loaded by the unified Lobby (electron-client/renderer/index.html via
+   ../../web/front/topnav.css), the Web Player page (web/shell.html via
+   front/topnav.css), and site pages (.topnav--site). Uses theme tokens from
+   web/site_theme.css / themes.css.
    ========================================================================== */
 
 .topnav {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
   height: 62px;
   flex-shrink: 0;
   z-index: 30;
@@ -273,6 +277,7 @@
 }
 
 .nav-tab.active,
+.nav-tab[aria-current="page"],
 .nav-tab.pending-target {
   color: var(--gold, #f0bc56);
 }
@@ -282,6 +287,7 @@
 }
 
 .nav-tab.active::after,
+.nav-tab[aria-current="page"]::after,
 .nav-tab.pending-target::after {
   content: "";
   position: absolute;
@@ -328,6 +334,10 @@
 .stats-chip b {
   color: var(--text, #eef3f7);
   font-weight: 700;
+}
+
+.stats-sep {
+  opacity: 0.35;
 }
 
 .dot-live {
@@ -560,6 +570,14 @@
   color: #fff;
 }
 
+.btn-admin.active,
+.btn-admin[aria-current="page"] {
+  background: rgba(220, 38, 38, 0.32);
+  border-color: var(--gold, #f0bc56);
+  color: #fff;
+  box-shadow: 0 0 12px rgba(240, 188, 86, 0.32), inset 0 0 0 1px rgba(240, 188, 86, 0.28);
+}
+
 .btn-update-pill {
   height: 30px;
   padding: 0 12px;
@@ -608,16 +626,53 @@
   flex-direction: column;
   line-height: 1.2;
   text-align: left;
+  min-width: 0;
 }
 
 .profile-name {
+  display: inline-flex;
+  align-items: center;
   font-size: 12px;
   font-weight: 700;
   color: var(--text, #eef3f7);
-  max-width: 130px;
+  max-width: 150px;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.profile-name-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  margin-left: 5px;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.role-badge.admin {
+  background: rgba(220, 38, 38, 0.24);
+  border: 1px solid rgba(248, 113, 113, 0.5);
+  color: #fca5a5;
+}
+
+.role-badge.mod {
+  background: rgba(240, 188, 86, 0.2);
+  border: 1px solid rgba(240, 188, 86, 0.5);
+  color: var(--gold, #f0bc56);
 }
 
 .profile-sub {
@@ -655,6 +710,26 @@
   color: #991b1b;
 }
 
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-admin.active,
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .btn-admin[aria-current="page"] {
+  background: rgba(185, 28, 28, 0.22);
+  border-color: var(--gold);
+  color: #7f1d1d;
+  box-shadow: 0 0 10px rgba(180, 83, 9, 0.22);
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .role-badge.admin {
+  background: rgba(185, 28, 28, 0.14);
+  border-color: rgba(185, 28, 28, 0.42);
+  color: #991b1b;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .role-badge.mod {
+  background: var(--lt-accent-bg, rgba(180, 83, 9, 0.14));
+  border-color: var(--lt-accent-border, rgba(180, 83, 9, 0.42));
+  color: var(--lt-accent-text, #92400e);
+}
+
 /* ==================== RESPONSIVE INTERMEDIATE DESKTOP BREAKPOINTS ==================== */
 @media (max-width: 1840px) {
   .topnav { padding: 0 14px; gap: 10px; }
@@ -681,10 +756,11 @@
   .btn-signout,
   .btn-admin { padding: 0 10px; font-size: 11px; }
   .profile-name { max-width: 96px; }
+  .topnav.topnav--site .profile-name { max-width: 140px; }
 }
 
 @media (max-width: 1320px) {
-  .stats-chip { display: none !important; }
+  .topnav:not(.topnav--site) .stats-chip { display: none !important; }
   .nav-left { gap: 8px; }
   .nav-right { gap: 6px; }
 }
@@ -692,6 +768,10 @@
 @media (max-width: 1160px) {
   .brand-word { display: none; }
   .dev-pill { display: none !important; }
+}
+
+@media (max-width: 1120px) {
+  .topnav.topnav--site .stats-chip { display: none !important; }
 }
 
 /* ==================== RESPONSIVE TABLET & MOBILE (<= 960px) ==================== */
@@ -819,8 +899,10 @@
   }
   .nav-tab { height: 34px; min-height: 34px; padding: 0 10px; border-radius: 6px; font-size: 11px; letter-spacing: 0.04em; flex-shrink: 0; }
   .nav-tab.active,
-  .nav-tab.pending-target { background: var(--accent-soft); }
+  .nav-tab[aria-current="page"],
+  .nav-tab.pending-target { background: var(--accent-soft, rgba(240, 188, 86, 0.14)); }
   .nav-tab.active::after,
+  .nav-tab[aria-current="page"]::after,
   .nav-tab.pending-target::after { display: none; }
   .tutorial-nav-pill { order: 11; height: 34px; min-height: 34px; }
   .tutorial-nav-btn { padding: 0 8px; gap: 5px; font-size: 10.5px; }
@@ -841,25 +923,149 @@
   .profile-name { max-width: 58px; }
 }
 
-/* Landscape phones (<= 500px height): slim 1-row top bar */
+/* Landscape phones (<= 500px height): slim 1-row top bar on Lobby & Player */
 @media (max-height: 500px) {
-  .topnav {
+  .topnav:not(.topnav--site) {
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
     padding: 4px max(10px, env(safe-area-inset-right, 0px)) 4px max(10px, env(safe-area-inset-left, 0px));
     gap: 6px;
   }
-  .topnav::-webkit-scrollbar { display: none; }
-  .brand-word { display: none; }
-  .nav-tabs { order: 2; flex: 0 0 auto; }
-  .play-cta { order: 3; margin-left: auto; height: 32px; min-height: 32px; padding: 0 10px; }
-  .tutorial-nav-pill { order: 3; height: 32px; min-height: 32px; }
-  .tutorial-nav-btn { padding: 0 8px; font-size: 10.5px; }
-  .tutorial-nav-hide { width: 24px; }
-  .btn-discord,
-  .btn-signout,
-  .btn-admin { order: 4; height: 32px; min-height: 32px; }
-  .profile-pill { order: 5; height: 32px; min-height: 32px; }
-  .btn-icon-nav { order: 6; width: 32px; height: 32px; }
+  .topnav:not(.topnav--site)::-webkit-scrollbar { display: none; }
+  .topnav:not(.topnav--site) .brand-word { display: none; }
+  .topnav:not(.topnav--site) .nav-tabs { order: 2; flex: 0 0 auto; }
+  .topnav:not(.topnav--site) .play-cta { order: 3; margin-left: auto; height: 32px; min-height: 32px; padding: 0 10px; }
+  .topnav:not(.topnav--site) .tutorial-nav-pill { order: 3; height: 32px; min-height: 32px; }
+  .topnav:not(.topnav--site) .tutorial-nav-btn { padding: 0 8px; font-size: 10.5px; }
+  .topnav:not(.topnav--site) .tutorial-nav-hide { width: 24px; }
+  .topnav:not(.topnav--site) .btn-discord,
+  .topnav:not(.topnav--site) .btn-signout,
+  .topnav:not(.topnav--site) .btn-admin { order: 4; height: 32px; min-height: 32px; }
+  .topnav:not(.topnav--site) .profile-pill { order: 5; height: 32px; min-height: 32px; }
+  .topnav:not(.topnav--site) .btn-icon-nav { order: 6; width: 32px; height: 32px; }
+}
+
+/* ==================== SITE PAGES (.topnav--site): >=44px TOUCH TARGETS ==================== */
+@media (max-width: 960px) {
+  .topnav.topnav--site .brand-lockup { min-height: 44px; min-width: 44px; }
+  .topnav.topnav--site .btn-icon-nav { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
+  .topnav.topnav--site .btn-admin,
+  .topnav.topnav--site .btn-discord,
+  .topnav.topnav--site .btn-signout { height: 44px; min-height: 44px; min-width: 44px; padding: 0 12px; font-size: 11px; }
+}
+
+@media (max-width: 768px) {
+  .topnav.topnav--site {
+    height: auto;
+    min-height: 0;
+    padding: calc(8px + env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) 8px max(10px, env(safe-area-inset-left, 0px));
+    gap: 8px;
+  }
+  .topnav.topnav--site .nav-left,
+  .topnav.topnav--site .nav-right {
+    display: contents;
+  }
+  /* Row 1: Brand + PLAY + Settings */
+  .topnav.topnav--site .brand-lockup {
+    order: 1;
+    min-height: 44px;
+    min-width: 44px;
+    gap: 8px;
+    flex: 0 1 auto;
+    justify-content: center;
+  }
+  .topnav.topnav--site .brand-emblem { width: 34px; height: 34px; border-radius: 8px; }
+  .topnav.topnav--site .brand-word { display: inline; font-size: 15px; }
+  .topnav.topnav--site .play-cta {
+    order: 2;
+    margin-left: auto;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 14px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    gap: 6px;
+  }
+  .topnav.topnav--site .btn-icon-nav {
+    order: 3;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+  /* Row 2: Full-width segmented Lobbies | Match History | Map Maker */
+  .topnav.topnav--site .nav-tabs {
+    order: 10;
+    flex: 0 0 100%;
+    width: 100%;
+    height: auto;
+    padding: 3px;
+    gap: 2px;
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .topnav.topnav--site .nav-tab {
+    flex: 1 1 0;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 6px;
+    justify-content: center;
+    text-align: center;
+    border-radius: 7px;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+  /* Row 3: Admin (if admin) + Flex Profile pill + Sign Out / Sign In */
+  .topnav.topnav--site .btn-admin {
+    order: 20;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+  .topnav.topnav--site .profile-pill {
+    order: 21;
+    flex: 1 1 0;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 4px 10px 4px 6px;
+    gap: 7px;
+  }
+  .topnav.topnav--site .profile-pill .avatar { width: 28px; height: 28px; font-size: 12px; }
+  .topnav.topnav--site .profile-meta { flex: 1 1 auto; min-width: 0; }
+  .topnav.topnav--site .profile-name { max-width: none; width: 100%; font-size: 12px; }
+  .topnav.topnav--site .btn-discord,
+  .topnav.topnav--site .btn-signout {
+    order: 22;
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 0 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 359px) {
+  .topnav.topnav--site { gap: 6px; }
+  .topnav.topnav--site .brand-word { display: none; }
+  .topnav.topnav--site .nav-tab { padding: 0 4px; font-size: 10px; letter-spacing: 0.02em; }
+  .topnav.topnav--site .btn-admin,
+  .topnav.topnav--site .btn-signout { padding: 0 9px; font-size: 10.5px; }
+  .topnav.topnav--site .btn-discord { padding: 0 9px; font-size: 10px; letter-spacing: 0.02em; }
+  .topnav.topnav--site .profile-pill { padding: 4px 7px 4px 5px; gap: 5px; }
+  .topnav.topnav--site .profile-edit-ico { display: none; }
+}
+
+@media (forced-colors: active) {
+  .topnav { border-bottom: 2px solid CanvasText; box-shadow: none; }
+  .topnav a, .topnav button { border: 1px solid ButtonText; }
+  .nav-tab.active, .nav-tab[aria-current="page"], .btn-admin.active, .btn-admin[aria-current="page"] { outline: 3px solid Highlight; }
 }

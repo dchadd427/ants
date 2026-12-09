@@ -39,7 +39,7 @@ class ThePagesAndTheLists(unittest.TestCase):
     def test_what_each_page_loads_of_the_site_is_what_it_loaded_before_the_seam(self):
         pages = site_pages.pages()
         self.assertEqual(pages["play"]["styles"], ["replay_stats.css", "death_map.css", "replay_activity.css"])
-        self.assertEqual(pages["play"]["scripts"], ["player_topnav.js", "analytics.js", "hub_here.js", "history_page.js", "death_map.js", "replay_activity.js"])
+        self.assertEqual(pages["play"]["scripts"], ["site_topnav.js", "analytics.js", "hub_here.js", "history_page.js", "death_map.js", "replay_activity.js"])
         self.assertEqual(pages["mapmaker"]["styles"], ["/site_nav.css"])
         self.assertEqual(pages["mapmaker"]["scripts"], ["local_time.js", "site_nav.js", "analytics.js", "mapmaker_site.js"])
         self.assertEqual(pages["catalog"], {"styles": ["/site_nav.css"], "scripts": ["/site_nav.js"]})
@@ -52,8 +52,8 @@ class ThePagesAndTheLists(unittest.TestCase):
             self.assertIn(name, site_pages.pages(), "/".join(page))
             if name == "play":
                 self.assertEqual(len(re.findall(r'href="front/topnav\.css"', loaded)), 1, page)
-                self.assertEqual(len(re.findall(r'src="player_topnav\.js"', loaded)), 1, page)
-                self.assertLess(loaded.index('<header class="topnav"'), loaded.index("player_topnav.js"), "the topnav hydrator comes after the header: " + "/".join(page))
+                self.assertEqual(len(re.findall(r'src="site_topnav\.js"', loaded)), 1, page)
+                self.assertLess(loaded.index('<header class="topnav"'), loaded.index("site_topnav.js"), "the topnav hydrator comes after the header: " + "/".join(page))
                 self.assertLess(loaded.index("front/topnav.css"), loaded.index("</head>"), page)
             else:
                 self.assertEqual(len(re.findall(r'href="/?site_nav\.css"', loaded)), 1, page)
@@ -76,17 +76,17 @@ class ThePagesAndTheLists(unittest.TestCase):
 
     def test_the_image_serves_the_site_folder_at_the_root_and_never_the_stub_and_the_local_build_copies_both(self):
         dockerfile, build, ci = read("Dockerfile"), read("build_web.sh") + read("build_site.sh"), read(".github", "workflows", "ci.yml")        # (the stub is copied by the first, the site's folder by the second)
-        for name in ("site_hooks.js", "mapmaker_site.js", "player_topnav.js"):
+        for name in ("site_hooks.js", "mapmaker_site.js", "site_topnav.js"):
             self.assertEqual(dockerfile.count("COPY web/site/%s /usr/share/nginx/html/%s\n" % (name, name)), 1, name)
         self.assertEqual(re.findall(r"(?m)^COPY web/site/? [^\n]*", dockerfile), [], "the folder is not copied as a whole: its files are listed, so that a file added there is not served by accident")
         self.assertEqual(re.findall(r"(?m)^(?:COPY|ADD) web/site_hooks[^\n]*", dockerfile), [], "the image serves the site's own file in the stub's place: no step copies the stub")
         self.assertLess(build.index('web/site_hooks.js" "${DIST_DIR}/"'), build.index('"${SCRIPT_DIR}/web/site"/* "${DIST_DIR}/"'), "the site's folder is copied after the stub: its file replaces it")
         self.assertIn('if [ -d "${SCRIPT_DIR}/web/site" ]; then', build)
         self.assertRegex(ci, r"ls -l [^\n]*\bsite_hooks\.js mapmaker_site\.js\b")
-        self.assertRegex(ci, r"ls -l [^\n]*\bplayer_topnav\.js\b")
+        self.assertRegex(ci, r"ls -l [^\n]*\bsite_topnav\.js\b")
 
     def test_nginx_serves_the_hooks_by_the_rule_for_scripts_that_revalidates(self):
-        for name in ("/site_hooks.js", "/mapmaker_site.js", "/player_topnav.js"):
+        for name in ("/site_hooks.js", "/mapmaker_site.js", "/site_topnav.js"):
             words, body = location_of(re.sub(r"(?m)#.*$", "", read("docker", "nginx.conf")), name)
             self.assertIsNotNone(words, name)
             self.assertIn('add_header Cache-Control "no-cache, must-revalidate" always;', body, "the location %s" % words)

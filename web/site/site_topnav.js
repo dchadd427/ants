@@ -1,0 +1,574 @@
+/* ==========================================================================
+   Ants & Uncles -- Shared Unified Top Navigation Bar Engine
+   Private script (export/private.txt). One ES5 engine for both:
+     - /play (web/shell.html, loaded via web/site/site_hooks.js): hydrates
+       the static <header class="topnav"> in place without breaking
+       standalone public builds (build_web.sh) or antsPlayerLeave guards.
+     - Site pages (/admin, /matches, /match): renders the exact 62px lobby
+       top bar into <header class="topnav topnav--site" data-topnav-page="...">
+       using pure CSP-safe DOM APIs (createElement / createElementNS +
+       textContent; no HTML strings, no inline style attributes).
+   ========================================================================== */
+(function (root, factory) {
+    'use strict';
+    var api = factory();
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    else api.init(root, root.document);
+})(typeof self !== 'undefined' ? self : this, function () {
+    'use strict';
+
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    var PIC_HEX_RE = /^[0-9a-f]{32}$/;
+    var LOGIN_POLL_MS = 4000;
+    var LOGIN_POLL_MAX = 45;
+    var DESKTOP_RELEASE_URL = 'https://github.com/dchadd427/ants-dist/releases/latest';
+
+    function isAdminRole(role) {
+        var r = String(role || '').toLowerCase();
+        return r === 'admin' || r === 'owner';
+    }
+
+    function isModRole(role) {
+        var r = String(role || '').toLowerCase();
+        return r === 'mod' || r === 'moderator' || isAdminRole(r);
+    }
+
+    function extractYou(me) {
+        if (!me || typeof me !== 'object' || Array.isArray(me)) return null;
+        var you = me.you && typeof me.you === 'object' && !Array.isArray(me.you) ? me.you : null;
+        if (!you || typeof you.name !== 'string' || !you.name.trim()) return null;
+        return you;
+    }
+
+    function makeEl(doc, tag, cls, text) {
+        var node = doc.createElement(tag);
+        if (cls) node.className = cls;
+        if (text !== undefined && text !== null) node.textContent = text;
+        return node;
+    }
+
+    function makeSvg(doc, attrs, shapes) {
+        var svg = doc.createElementNS(SVG_NS, 'svg');
+        var keys = Object.keys(attrs);
+        var i;
+        for (i = 0; i < keys.length; i++) svg.setAttribute(keys[i], attrs[keys[i]]);
+        for (i = 0; i < shapes.length; i++) {
+            var spec = shapes[i];
+            var child = doc.createElementNS(SVG_NS, spec[0]);
+            var sk = Object.keys(spec[1]);
+            for (var j = 0; j < sk.length; j++) child.setAttribute(sk[j], spec[1][sk[j]]);
+            svg.appendChild(child);
+        }
+        return svg;
+    }
+
+    function buildPencilIcon(doc) {
+        return makeSvg(doc, {
+            'class': 'profile-edit-ico',
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '2',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true'
+        }, [
+            ['path', { d: 'M12 20h9' }],
+            ['path', { d: 'M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z' }]
+        ]);
+    }
+
+    function buildSettingsIcon(doc) {
+        return makeSvg(doc, {
+            viewBox: '0 0 24 24',
+            fill: 'none',
+            stroke: 'currentColor',
+            'stroke-width': '2',
+            'stroke-linecap': 'round',
+            'stroke-linejoin': 'round',
+            'aria-hidden': 'true'
+        }, [
+            ['circle', { cx: '12', cy: '12', r: '3' }],
+            ['path', {
+                d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'
+            }]
+        ]);
+    }
+
+    function buildAdminLink(doc, isPlay, isAdminPage) {
+        var link = makeEl(doc, 'a', 'btn-sm btn-admin' + (isAdminPage ? ' active' : ''), 'Admin');
+        link.id = 'btnAdminPanel';
+        link.setAttribute('href', '/admin');
+        link.setAttribute('title', 'Admin & Moderation');
+        if (isAdminPage) link.setAttribute('aria-current', 'page');
+        if (isPlay) {
+            link.setAttribute('data-nav-href', '/admin');
+            link.setAttribute('data-nav-label', 'Admin');
+        }
+        return link;
+    }
+
+    function buildSiteBar(doc, topnav, pageKind) {
+        topnav.textContent = '';
+        if (topnav.classList && topnav.classList.add) topnav.classList.add('topnav--site');
+
+        // Left group: Brand lockup + PLAY CTA + Main navigation tabs
+        var left = makeEl(doc, 'div', 'nav-left');
+
+        var brand = makeEl(doc, 'a', 'brand-lockup');
+        brand.id = 'brandHome';
+        brand.setAttribute('href', '/');
+        brand.setAttribute('title', 'Ants & Uncles Home');
+        var emblemWrap = makeEl(doc, 'div', 'brand-emblem');
+        var emblemImg = makeEl(doc, 'img');
+        emblemImg.id = 'brandEmblemImg';
+        emblemImg.setAttribute('src', '/assets/ui_3d/app_icon_3d.png');
+        emblemImg.setAttribute('alt', 'Ants & Uncles');
+        emblemWrap.appendChild(emblemImg);
+        brand.appendChild(emblemWrap);
+        brand.appendChild(makeEl(doc, 'span', 'brand-word', 'Ants & Uncles'));
+        left.appendChild(brand);
+
+        var playCta = makeEl(doc, 'a', 'play-cta');
+        playCta.id = 'btnPlay';
+        playCta.setAttribute('href', '/?action=play');
+        playCta.setAttribute('title', 'Play Ants & Uncles');
+        var playIco = makeEl(doc, 'span', 'play-cta-icon', '\u25b6');
+        playIco.id = 'btnPlayIcon';
+        playIco.setAttribute('aria-hidden', 'true');
+        var playLbl = makeEl(doc, 'span', '', 'PLAY');
+        playLbl.id = 'btnPlayLabel';
+        playCta.appendChild(playIco);
+        playCta.appendChild(playLbl);
+        left.appendChild(playCta);
+
+        var nav = makeEl(doc, 'nav', 'nav-tabs');
+        nav.setAttribute('aria-label', 'Main navigation');
+        var tabs = [
+            { id: 'tabLobbies', href: '/?view=lobbies', label: 'Lobbies', active: false },
+            { id: 'tabHistory', href: '/matches', label: 'Match History', active: pageKind === 'matches' || pageKind === 'match' },
+            { id: 'tabMapMaker', href: '/?view=mapmaker', label: 'Map Maker', active: false }
+        ];
+        for (var i = 0; i < tabs.length; i++) {
+            var t = tabs[i];
+            var a = makeEl(doc, 'a', 'nav-tab' + (t.active ? ' active' : ''), t.label);
+            a.id = t.id;
+            a.setAttribute('href', t.href);
+            if (t.active) a.setAttribute('aria-current', 'page');
+            nav.appendChild(a);
+        }
+        left.appendChild(nav);
+
+        // Right group: DEV badge, Desktop App CTA, live stats, (dynamic Admin), Discord login, profile pill, settings, sign out
+        var right = makeEl(doc, 'div', 'nav-right');
+
+        var devBadge = makeEl(doc, 'span', 'dev-pill hidden', 'DEV');
+        devBadge.id = 'devServerBadge';
+        devBadge.setAttribute('title', 'Connected to local development server');
+        right.appendChild(devBadge);
+
+        var desktopCta = makeEl(doc, 'div', 'web-app-cta hidden');
+        desktopCta.id = 'webDesktopAppCta';
+        var dlBtn = makeEl(doc, 'a', 'btn-sm btn-gold-outline', 'Download App');
+        dlBtn.id = 'btnDownloadDesktopApp';
+        dlBtn.setAttribute('href', DESKTOP_RELEASE_URL);
+        dlBtn.setAttribute('target', '_blank');
+        dlBtn.setAttribute('rel', 'noopener noreferrer');
+        dlBtn.setAttribute('title', 'Download the native 3D Ants & Uncles desktop app');
+        var openAppBtn = makeEl(doc, 'button', 'btn-app-link', 'Open Installed App');
+        openAppBtn.id = 'btnLaunchInstalledApp';
+        openAppBtn.type = 'button';
+        openAppBtn.setAttribute('title', 'Open installed desktop app via ants3d://');
+        desktopCta.appendChild(dlBtn);
+        desktopCta.appendChild(openAppBtn);
+        right.appendChild(desktopCta);
+
+        var statsChip = makeEl(doc, 'div', 'stats-chip');
+        statsChip.id = 'navStatsChip';
+        statsChip.setAttribute('title', 'Live server status');
+        var dot = makeEl(doc, 'span', 'dot-live');
+        dot.id = 'navConnDot';
+        var liveWrap = makeEl(doc, 'span');
+        var matchesCount = makeEl(doc, 'b', '', '0');
+        matchesCount.id = 'navMatchesCount';
+        liveWrap.appendChild(matchesCount);
+        liveWrap.appendChild(doc.createTextNode(' live'));
+        var sep = makeEl(doc, 'span', 'stats-sep', '\u00b7');
+        sep.setAttribute('aria-hidden', 'true');
+        var onlineWrap = makeEl(doc, 'span');
+        var onlineCount = makeEl(doc, 'b', '', '0');
+        onlineCount.id = 'navOnlineCount';
+        onlineWrap.appendChild(onlineCount);
+        onlineWrap.appendChild(doc.createTextNode(' online'));
+        statsChip.appendChild(dot);
+        statsChip.appendChild(liveWrap);
+        statsChip.appendChild(sep);
+        statsChip.appendChild(onlineWrap);
+        right.appendChild(statsChip);
+
+        var loginBtn = makeEl(doc, 'button', 'btn-sm btn-discord hidden', 'Sign in with Discord');
+        loginBtn.id = 'btnDiscordLogin';
+        loginBtn.type = 'button';
+        loginBtn.setAttribute('title', 'Sign in with Discord');
+        right.appendChild(loginBtn);
+
+        var pill = makeEl(doc, 'a', 'profile-pill');
+        pill.id = 'profilePill';
+        pill.setAttribute('href', '/?action=profile');
+        pill.setAttribute('title', 'Edit Your Name');
+        pill.setAttribute('aria-label', 'Edit Your Name');
+        var avatar = makeEl(doc, 'div', 'avatar is-guest', 'G');
+        avatar.id = 'profileAvatar';
+        var meta = makeEl(doc, 'div', 'profile-meta');
+        var nameEl = makeEl(doc, 'span', 'profile-name');
+        nameEl.id = 'profileName';
+        nameEl.appendChild(makeEl(doc, 'span', 'profile-name-text', 'Guest'));
+        var subEl = makeEl(doc, 'span', 'profile-sub', 'Guest');
+        subEl.id = 'profileStatus';
+        meta.appendChild(nameEl);
+        meta.appendChild(subEl);
+        pill.appendChild(avatar);
+        pill.appendChild(meta);
+        pill.appendChild(buildPencilIcon(doc));
+        right.appendChild(pill);
+
+        var settingsBtn = makeEl(doc, 'a', 'btn-icon-nav');
+        settingsBtn.id = 'btnOpenSettings';
+        settingsBtn.setAttribute('href', '/?action=settings');
+        settingsBtn.setAttribute('title', 'Settings & Profile');
+        settingsBtn.setAttribute('aria-label', 'Settings & Profile');
+        settingsBtn.appendChild(buildSettingsIcon(doc));
+        right.appendChild(settingsBtn);
+
+        var logoutBtn = makeEl(doc, 'button', 'btn-sm btn-ghost btn-signout hidden', 'Sign Out');
+        logoutBtn.id = 'btnDiscordLogout';
+        logoutBtn.type = 'button';
+        logoutBtn.setAttribute('title', 'Sign out of Discord');
+        right.appendChild(logoutBtn);
+
+        topnav.appendChild(left);
+        topnav.appendChild(right);
+    }
+
+    function init(win, doc) {
+        if (!win || !doc || !doc.body) return null;
+        if (doc.body.classList && doc.body.classList.contains('embed')) return null;
+        var topnav = doc.querySelector ? doc.querySelector('header.topnav') : null;
+        if (!topnav) return null;
+
+        var pageKind = (topnav.getAttribute && topnav.getAttribute('data-topnav-page')) || '';
+        var isSiteMode = !!pageKind && pageKind !== 'play';
+        var isPlayMode = !isSiteMode;
+
+        if (isSiteMode) {
+            buildSiteBar(doc, topnav, pageKind);
+        }
+
+        function $(id) { return doc.getElementById ? doc.getElementById(id) : null; }
+
+        function readClientSettings() {
+            try {
+                var raw = win.localStorage && win.localStorage.getItem('ants_uncles_settings_v2');
+                return raw ? JSON.parse(raw) : {};
+            } catch (e) {
+                return {};
+            }
+        }
+
+        // 1. Brand emblem (3D icon with fallback)
+        var emblem = $('brandEmblemImg');
+        if (emblem) {
+            var fallbackSrc = isSiteMode ? '/app/icon-192.png' : 'app/icon-192.png';
+            emblem.onerror = function () { emblem.onerror = null; emblem.src = fallbackSrc; };
+            emblem.src = '/assets/ui_3d/app_icon_3d.png';
+        }
+
+        // 2. Hydrate /play static elements when in play mode
+        if (isPlayMode) {
+            ['tabLobbies', 'tabHistory', 'tabMapMaker', 'navStatsChip', 'profilePill'].forEach(function (id) {
+                var el = $(id);
+                if (el && el.classList) el.classList.remove('hidden');
+            });
+            var tabMapMaker = $('tabMapMaker');
+            if (tabMapMaker) {
+                tabMapMaker.setAttribute('href', '/?view=mapmaker');
+                tabMapMaker.setAttribute('data-nav-href', '/?view=mapmaker');
+            }
+            var playPill = $('profilePill');
+            if (playPill) {
+                playPill.setAttribute('href', '/?action=profile');
+                playPill.setAttribute('data-nav-href', '/?action=profile');
+            }
+        }
+
+        // Show DEV badge on localhost
+        var devBadge = $('devServerBadge');
+        var hostName = win.location && win.location.hostname ? win.location.hostname : '';
+        if (devBadge && (hostName === 'localhost' || hostName === '127.0.0.1')) {
+            devBadge.textContent = 'DEV \u00b7 ' + (win.location.host || hostName);
+            devBadge.classList.remove('hidden');
+        }
+
+        // Show Desktop App CTA on desktop browsers
+        var desktopCta = $('webDesktopAppCta');
+        var ua = (win.navigator && win.navigator.userAgent) || '';
+        var isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
+        if (desktopCta && !isMobile) {
+            desktopCta.classList.remove('hidden');
+        }
+        var launchInstalled = $('btnLaunchInstalledApp');
+        if (launchInstalled) {
+            launchInstalled.addEventListener('click', function () {
+                try { win.location.href = 'ants3d://open'; } catch (e) {}
+            });
+        }
+
+        // 3. Live match indicator on /play profile subtitle
+        var profileSub = $('profileStatus');
+        function isReplayMode() {
+            if (typeof win.ANTS_REPLAY_MODE === 'boolean') return win.ANTS_REPLAY_MODE;
+            return /(^|[?&])(replay|live|local)=/.test((win.location && win.location.search) || '');
+        }
+        function isLiveMode() {
+            if (typeof win.ANTS_LIVE_MODE === 'boolean') return win.ANTS_LIVE_MODE;
+            var search = (win.location && win.location.search) || '';
+            return /(^|[?&])live=/.test(search) && !/(^|[?&])replay=/.test(search) && !/(^|[?&])local=/.test(search);
+        }
+        function syncPlayState() {
+            if (!isPlayMode || !profileSub) return;
+            var replay = isReplayMode();
+            var live = replay && isLiveMode();
+            var running = false;
+            try {
+                running = !!win.isReadyToPlay && typeof win.Module !== 'undefined' && win.Module &&
+                    typeof win.Module._ants_match_running === 'function' && win.Module._ants_match_running() === 1;
+            } catch (e) {}
+            var inOnline = Array.isArray(win.ANTS_ARGS) && win.ANTS_ARGS.indexOf('--join-url') !== -1 && !win.__antsMatchOver;
+            var active = !replay && (running || inOnline);
+            profileSub.textContent = replay ? (live ? 'Spectating' : 'Replay') : (active ? 'In Match' : 'Online');
+        }
+        if (isPlayMode) {
+            syncPlayState();
+            if (typeof win.setTimeout === 'function') win.setTimeout(syncPlayState, 0);
+            if (typeof doc.addEventListener === 'function') doc.addEventListener('DOMContentLoaded', syncPlayState);
+            if (typeof win.setInterval === 'function') win.setInterval(syncPlayState, 1500);
+        }
+
+        // 4. Live server stats chip (/stats + /live)
+        function fetchJson(url, creds) {
+            if (typeof win.fetch !== 'function') return Promise.resolve(null);
+            return win.fetch(url, { cache: 'no-store', credentials: creds || 'omit' })
+                .then(function (r) { return r && r.ok ? r.json() : null; })
+                .catch(function () { return null; });
+        }
+
+        function refreshStats() {
+            if (doc.hidden) return Promise.resolve();
+            return Promise.all([fetchJson('/stats', 'omit'), fetchJson('/live', 'omit')]).then(function (pair) {
+                var stats = pair[0], live = pair[1];
+                var dot = $('navConnDot'), mEl = $('navMatchesCount'), oEl = $('navOnlineCount');
+                var ok = !!(stats || live);
+                if (dot && dot.classList) dot.classList.toggle('offline', !ok);
+                if (!ok) return;
+                var now = stats && stats.now && typeof stats.now === 'object' ? stats.now : null;
+                var liveCount = 0;
+                if (now && typeof now.matches === 'number' && isFinite(now.matches)) liveCount = now.matches;
+                else if (live && Array.isArray(live.live)) liveCount = live.live.length;
+                else if (live && typeof live.count === 'number' && isFinite(live.count)) liveCount = live.count;
+                var onlineCount = 0;
+                if (now && typeof now.players === 'number' && isFinite(now.players)) onlineCount = now.players;
+                if (mEl) mEl.textContent = String(liveCount);
+                if (oEl) oEl.textContent = String(onlineCount);
+            });
+        }
+        refreshStats();
+        if (typeof win.setInterval === 'function') win.setInterval(refreshStats, 15000);
+        if (typeof doc.addEventListener === 'function') {
+            doc.addEventListener('visibilitychange', function () { if (!doc.hidden) refreshStats(); });
+        }
+
+        // 5. Discord auth, profile pill, role badge, and admin-only button (/hub/me, /hub/login, /hub/logout)
+        var navRight = topnav.querySelector ? topnav.querySelector('.nav-right') : null;
+        var loginBtn = $('btnDiscordLogin');
+        var logoutBtn = $('btnDiscordLogout');
+        var avatarEl = $('profileAvatar');
+        var nameEl = $('profileName');
+        var profilePill = $('profilePill');
+        var loginPoll = null;
+
+        function syncAdminButton(isAdmin) {
+            var existing = $('btnAdminPanel');
+            if (isAdmin) {
+                if (!existing && navRight) {
+                    var btn = buildAdminLink(doc, isPlayMode, pageKind === 'admin');
+                    var anchor = loginBtn && loginBtn.parentNode === navRight ? loginBtn : (profilePill && profilePill.parentNode === navRight ? profilePill : null);
+                    if (anchor) navRight.insertBefore(btn, anchor);
+                    else navRight.appendChild(btn);
+                } else if (existing && existing.classList) {
+                    existing.classList.remove('hidden');
+                    if (pageKind === 'admin') {
+                        existing.classList.add('active');
+                        existing.setAttribute('aria-current', 'page');
+                    }
+                }
+            } else if (existing && existing.parentNode) {
+                existing.parentNode.removeChild(existing);
+            }
+        }
+
+        function setProfileName(display, role) {
+            if (!nameEl) return;
+            nameEl.textContent = '';
+            nameEl.appendChild(makeEl(doc, 'span', 'profile-name-text', display));
+            if (isAdminRole(role)) {
+                nameEl.appendChild(makeEl(doc, 'span', 'role-badge admin', 'ADMIN'));
+            } else if (isModRole(role)) {
+                nameEl.appendChild(makeEl(doc, 'span', 'role-badge mod', 'MOD'));
+            }
+        }
+
+        function renderProfile(me) {
+            var you = extractYou(me);
+            if (you) {
+                var display = you.name.trim();
+                var initial = display.charAt(0).toUpperCase();
+                var role = typeof you.role === 'string' && you.role ? you.role : (you.mod ? 'mod' : 'none');
+                var admin = isAdminRole(role);
+                setProfileName(display, role);
+                if (avatarEl) {
+                    if (avatarEl.classList) avatarEl.classList.remove('is-guest');
+                    avatarEl.textContent = '';
+                    if (typeof you.pic === 'string' && PIC_HEX_RE.test(you.pic)) {
+                        var img = doc.createElement('img');
+                        img.src = '/hub/pic/' + you.pic + '.png';
+                        img.alt = display;
+                        img.onerror = function () {
+                            avatarEl.textContent = initial;
+                        };
+                        avatarEl.appendChild(img);
+                    } else {
+                        avatarEl.textContent = initial;
+                    }
+                }
+                if (isSiteMode && profileSub) profileSub.textContent = 'Discord';
+                if (isSiteMode && profilePill) {
+                    profilePill.setAttribute('title', 'Edit Name & Clan Tag');
+                    profilePill.setAttribute('aria-label', 'Edit Name & Clan Tag');
+                }
+                syncAdminButton(admin);
+                if (loginBtn && loginBtn.classList) loginBtn.classList.add('hidden');
+                if (logoutBtn && logoutBtn.classList) logoutBtn.classList.remove('hidden');
+            } else {
+                var guest = (readClientSettings().playerName || '').trim() || 'Guest';
+                setProfileName(guest, 'none');
+                if (avatarEl) {
+                    if (avatarEl.classList) avatarEl.classList.add('is-guest');
+                    avatarEl.textContent = guest.charAt(0).toUpperCase();
+                }
+                if (isSiteMode && profileSub) profileSub.textContent = 'Guest';
+                if (isSiteMode && profilePill) {
+                    profilePill.setAttribute('title', 'Edit Your Name');
+                    profilePill.setAttribute('aria-label', 'Edit Your Name');
+                }
+                syncAdminButton(false);
+                if (loginBtn && loginBtn.classList) loginBtn.classList.toggle('hidden', !!(me && me.login === false));
+                if (logoutBtn && logoutBtn.classList) logoutBtn.classList.add('hidden');
+            }
+        }
+
+        function refreshMe() {
+            return fetchJson('/hub/me', 'same-origin').then(function (me) {
+                renderProfile(me);
+                return me;
+            });
+        }
+        refreshMe();
+
+        function fallbackLoginUrl() {
+            if (pageKind === 'admin') return '/hub/login?next=admin';
+            if (pageKind === 'matches') return '/hub/login?next=matches';
+            return '/hub/login?next=home';
+        }
+
+        if (loginBtn) {
+            loginBtn.addEventListener('click', function () {
+                if (loginPoll !== null) {
+                    win.clearInterval(loginPoll);
+                    loginPoll = null;
+                }
+                var popup = null;
+                try {
+                    if (typeof win.open === 'function') {
+                        popup = win.open('/hub/login?next=home', 'antsDiscordLogin', 'width=520,height=680,noopener=no');
+                    }
+                } catch (e) { popup = null; }
+                if (!popup && win.location && typeof win.location.assign === 'function') {
+                    win.location.assign(fallbackLoginUrl());
+                    return;
+                }
+                var tries = 0;
+                loginPoll = win.setInterval(function () {
+                    tries++;
+                    if (tries > LOGIN_POLL_MAX) {
+                        win.clearInterval(loginPoll);
+                        loginPoll = null;
+                        return;
+                    }
+                    refreshMe().then(function (me) {
+                        if (extractYou(me)) {
+                            if (loginPoll !== null) {
+                                win.clearInterval(loginPoll);
+                                loginPoll = null;
+                            }
+                            try { if (popup && !popup.closed) popup.close(); } catch (e) {}
+                            if (pageKind === 'admin' && win.location && typeof win.location.reload === 'function') {
+                                win.location.reload();
+                            }
+                        }
+                    });
+                }, LOGIN_POLL_MS);
+            });
+        }
+
+        if (logoutBtn) {
+            logoutBtn.addEventListener('click', function (e) {
+                if (e && typeof e.preventDefault === 'function') e.preventDefault();
+                var afterLogout = function () {
+                    if (isSiteMode && win.location && typeof win.location.reload === 'function') {
+                        win.location.reload();
+                    } else if (win.location && typeof win.location.assign === 'function') {
+                        win.location.assign('/');
+                    }
+                };
+                var doLogout = function () {
+                    if (typeof win.fetch === 'function') {
+                        win.fetch('/hub/logout', { method: 'POST', credentials: 'same-origin' })
+                            .catch(function () {})
+                            .then(afterLogout);
+                    } else {
+                        afterLogout();
+                    }
+                };
+                if (win.antsPlayerLeave && typeof win.antsPlayerLeave.requestNavigation === 'function') {
+                    win.antsPlayerLeave.requestNavigation({
+                        label: 'Sign Out',
+                        isAction: true,
+                        trigger: logoutBtn,
+                        onConfirm: doLogout
+                    });
+                } else {
+                    doLogout();
+                }
+            });
+        }
+
+        return { refreshStats: refreshStats, refreshMe: refreshMe, renderProfile: renderProfile };
+    }
+
+    return {
+        init: init,
+        isAdminRole: isAdminRole,
+        isModRole: isModRole,
+        extractYou: extractYou
+    };
+});

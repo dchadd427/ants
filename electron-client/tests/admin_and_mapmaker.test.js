@@ -276,9 +276,12 @@ test('dev_stack.js live /admin HTML, /admin.html 404, /admin/api/* and /hub/admi
     assert.equal(adminSlash.status, 301);
     assert.equal(adminSlash.headers.get('location'), '/admin');
 
-    for (const asset of ['/admin.css', '/admin_analytics.css', '/admin_page.js', '/admin_bots.js', '/admin_analytics.js', '/admin_map_pick.js']) {
+    for (const asset of ['/admin.css', '/admin_analytics.css', '/admin_page.js', '/admin_bots.js', '/admin_analytics.js', '/admin_map_pick.js', '/site_topnav.js', '/front/topnav.css']) {
       const aRes = await fetch(`${base}${asset}`);
       assert.equal(aRes.status, 200, `${asset} must return 200`);
+      if (asset === '/site_topnav.js') {
+        assert.match(aRes.headers.get('content-type') || '', /javascript/i, '/site_topnav.js must be served as JavaScript');
+      }
     }
 
     // 2. Unauthenticated requests -> 401

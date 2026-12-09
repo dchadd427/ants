@@ -309,7 +309,7 @@ COPY web/site_theme_sync.js /usr/share/nginx/html/site_theme_sync.js
 # part of the site beside it (both at the root of the site), so that the pages name no file of the site
 COPY web/site/site_hooks.js /usr/share/nginx/html/site_hooks.js
 COPY web/site/mapmaker_site.js /usr/share/nginx/html/mapmaker_site.js
-COPY web/site/player_topnav.js /usr/share/nginx/html/player_topnav.js
+COPY web/site/site_topnav.js /usr/share/nginx/html/site_topnav.js
 # The update notice (docs/SITE_NAV.md "The update notice"): the strip and the "What's new" window that every page with the version stamped loads (update_notice.js, update_notice.css); the data file whats_new.json is made below, with the changelog
 COPY web/update_notice.css /usr/share/nginx/html/update_notice.css
 COPY web/update_notice.js /usr/share/nginx/html/update_notice.js

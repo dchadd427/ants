@@ -330,7 +330,7 @@ class TheLookIsTheFrontPages(PageCase):
 
 
 class TheBar(PageCase):
-    """The bar at the top is the unified lobby navigation bar (web/front/topnav.css, hydrated by web/site/player_topnav.js); leave-game protection is tested in tests/scripts/test_web_player_leave.py."""
+    """The bar at the top is the unified lobby navigation bar (web/front/topnav.css, hydrated by web/site/site_topnav.js); leave-game protection is tested in tests/scripts/test_web_player_leave.py."""
 
     def header(self):
         return self.page[self.page.index('<header class="topnav"'):self.page.index("</header>")]

@@ -804,6 +804,7 @@ const DEV_ADMIN_STATIC_ASSETS = new Set([
   '/admin_bots.js',
   '/admin_analytics.js',
   '/admin_map_pick.js',
+  '/front/topnav.css',
 ]);
 const DEV_HUB_ADMIN_READS = new Set(['me', 'bans', 'mutes', 'hidden', 'imagesoff', 'modlog', 'status']);
 const DEV_HUB_ADMIN_POSTS = new Set(['ban', 'unban', 'mute', 'unmute', 'nopic', 'pic', 'noimages', 'images', 'del', 'analytics']);
@@ -4235,6 +4236,9 @@ function createDevHub(hubOpts) {
     if ((req.method === 'GET' || req.method === 'HEAD') && DEV_ADMIN_STATIC_ASSETS.has(pathname)) {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', pathname.slice(1)))) return true;
     }
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/site_topnav.js') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'site', 'site_topnav.js'))) return true;
+    }
 
     if (pathname.startsWith('/admin/api/')) {
       const extraHdr = { 'X-Content-Type-Options': 'nosniff' };
@@ -5107,6 +5111,9 @@ async function main() {
       p === '/analytics.js'
     ) {
       if (serveStaticFile(res, path.join(REPO_ROOT, 'web', p.slice(1)))) return;
+    }
+    if (p === '/site_topnav.js') {
+      if (serveStaticFile(res, path.join(REPO_ROOT, 'web', 'site', 'site_topnav.js'))) return;
     }
     if (
       p === '/src/themes.js' ||
