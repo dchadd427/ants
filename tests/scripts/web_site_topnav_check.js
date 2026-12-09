@@ -108,7 +108,16 @@ function makeDom() {
             return c;
         };
         n.addEventListener = (t, f) => { (n.listeners[t] = n.listeners[t] || []).push(f); };
-        n.click = () => { (n.listeners.click || []).forEach((f) => f({ preventDefault() {} })); };
+        n.focused = false;
+        n.focus = () => { n.focused = true; };
+        n.click = () => {
+            const ev = { target: n, preventDefault() {} };
+            let cur = n;
+            while (cur) {
+                (cur.listeners.click || []).forEach((f) => f(ev));
+                cur = cur.parentNode;
+            }
+        };
         Object.defineProperty(n, 'textContent', {
             get: () => n.own + n.children.map((c) => c.textContent).join(''),
             set: (v) => { n.own = String(v); n.children.forEach((c) => { c.parentNode = null; }); n.children = []; }
@@ -135,7 +144,8 @@ function makeDom() {
         createElement: (tag) => createNode(tag, null),
         createElementNS: (ns, tag) => createNode(tag, ns),
         createTextNode: (text) => { const t = createNode('#text'); t.own = String(text); return t; },
-        addEventListener: (t, f) => { (doc.listeners[t] = doc.listeners[t] || []).push(f); }
+        addEventListener: (t, f) => { (doc.listeners[t] = doc.listeners[t] || []).push(f); },
+        dispatchEvent: (t, ev) => { (doc.listeners[t] || []).forEach((f) => f(ev || {})); }
     };
     doc.querySelector = (sel) => doc.body.querySelector(sel);
     doc.querySelectorAll = (sel) => doc.body.querySelectorAll(sel);
@@ -204,8 +214,13 @@ function makeEnv(opts) {
     const fetches = [];
     const navLog = [];
     const intervals = [];
+    const winListeners = {};
     const win = {
         document: doc,
+        innerWidth: 390,
+        innerHeight: 844,
+        addEventListener: (t, f) => { (winListeners[t] = winListeners[t] || []).push(f); },
+        dispatchEvent: (t, ev) => { (winListeners[t] || []).forEach((f) => f(ev || {})); },
         navigator: { userAgent: opts.ua },
         location: {
             hostname: opts.hostname,
@@ -403,6 +418,100 @@ function allHrefs(root) {
         const embedEnv = makeEnv({ pageKind: 'play', embed: true });
         await flush();
         check('/play skips hydration in embed mode', embedEnv.ctrl === null && embedEnv.fetches.length === 0);
+    }
+
+    // 8. Mobile portrait hamburger toggle, slide-down drawer, Escape & backdrop close, resize auto-close, strict CSP
+    {
+        const env = makeEnv({
+            pageKind: 'matches',
+            me: { login: true, you: { name: 'basil', role: 'admin', mod: true } }
+        });
+        await flush();
+        const toggle = env.doc.getElementById('btnMobileNavToggle');
+        const backdrop = env.doc.getElementById('mobileNavBackdrop');
+        const drawer = env.doc.getElementById('mobileNavDrawer');
+        const navLeft = env.header.querySelector('.nav-left');
+        const navRight = env.header.querySelector('.nav-right');
+
+        check('mobile nav scaffold created with aria-expanded="false" and zero inline style/innerHTML',
+            !!toggle && !!backdrop && !!drawer &&
+            toggle.getAttribute('aria-expanded') === 'false' &&
+            toggle.getAttribute('aria-label') === 'Open menu' &&
+            toggle.getAttribute('aria-controls') === 'mobileNavDrawer' &&
+            !env.header.classList.contains('is-mobile-menu-open') &&
+            env.header.all().every((n) => n.styleSet.length === 0 && !n.innerHTMLUsed));
+
+        // Open via hamburger button
+        toggle.click();
+        check('clicking hamburger opens drawer, sets is-mobile-menu-open + aria-expanded="true", moves sections into drawer',
+            env.header.classList.contains('is-mobile-menu-open') &&
+            toggle.getAttribute('aria-expanded') === 'true' &&
+            toggle.getAttribute('aria-label') === 'Close menu' &&
+            drawer.querySelector('#profilePill') !== null &&
+            drawer.querySelector('#btnOpenSettings') !== null &&
+            drawer.querySelector('#btnDiscordLogout') !== null &&
+            drawer.querySelector('.nav-tabs') !== null &&
+            drawer.querySelector('#btnAdminPanel') !== null &&
+            drawer.querySelector('#navStatsChip') !== null);
+
+        // Close via backdrop tap restores elements back to .nav-left and .nav-right
+        backdrop.click();
+        check('clicking backdrop closes drawer and restores nav items to original parents',
+            !env.header.classList.contains('is-mobile-menu-open') &&
+            toggle.getAttribute('aria-expanded') === 'false' &&
+            toggle.getAttribute('aria-label') === 'Open menu' &&
+            navLeft.querySelector('.nav-tabs') !== null &&
+            navRight.querySelector('#profilePill') !== null &&
+            navRight.querySelector('#btnAdminPanel') !== null &&
+            navRight.querySelector('#navStatsChip') !== null);
+
+        // Open again and close via Escape key (returns focus to toggle)
+        toggle.click();
+        env.doc.dispatchEvent('keydown', { key: 'Escape' });
+        check('Escape key closes mobile drawer and returns focus to hamburger button',
+            !env.header.classList.contains('is-mobile-menu-open') &&
+            toggle.getAttribute('aria-expanded') === 'false' &&
+            toggle.focused === true);
+
+        // Open again and close via clicking a nav link inside drawer
+        toggle.click();
+        env.doc.getElementById('tabLobbies').click();
+        check('clicking a nav link inside mobile drawer closes drawer cleanly',
+            !env.header.classList.contains('is-mobile-menu-open') &&
+            toggle.getAttribute('aria-expanded') === 'false');
+
+        // Open again and auto-close on resize to desktop (> 768px) or landscape (<= 500px height)
+        toggle.click();
+        env.win.innerWidth = 1024;
+        env.win.innerHeight = 800;
+        env.win.dispatchEvent('resize');
+        check('resizing to desktop auto-closes mobile drawer',
+            !env.header.classList.contains('is-mobile-menu-open') &&
+            toggle.getAttribute('aria-expanded') === 'false');
+
+        env.win.innerWidth = 667;
+        env.win.innerHeight = 375;
+        toggle.click();
+        env.win.dispatchEvent('resize');
+        check('resizing to landscape (height <= 500) auto-closes mobile drawer',
+            !env.header.classList.contains('is-mobile-menu-open'));
+
+        // /play mode also gets hamburger toggle + drawer without breaking data-nav-href or CSP
+        const playEnv = makeEnv({ pageKind: 'play', me: { login: true, you: { name: 'basil', role: 'admin' } } });
+        await flush();
+        const playToggle = playEnv.doc.getElementById('btnMobileNavToggle');
+        check('/play injects hamburger toggle and toggles drawer with zero inline style',
+            !!playToggle && playToggle.getAttribute('aria-expanded') === 'false');
+        playToggle.click();
+        check('/play drawer contains nav-tabs and guarded admin link when open',
+            playEnv.header.classList.contains('is-mobile-menu-open') &&
+            playEnv.doc.getElementById('mobileNavDrawer').querySelector('#btnAdminPanel') !== null &&
+            playEnv.doc.getElementById('btnAdminPanel').getAttribute('data-nav-href') === '/admin' &&
+            playEnv.header.all().every((n) => n.styleSet.length === 0 && !n.innerHTMLUsed));
+        playToggle.click();
+        check('/play second hamburger click closes drawer cleanly',
+            !playEnv.header.classList.contains('is-mobile-menu-open') &&
+            playToggle.getAttribute('aria-expanded') === 'false');
     }
 
     console.log(failures ? failures + ' of ' + checks + ' checks FAILED' : 'site topnav: all ' + checks + ' checks passed');
