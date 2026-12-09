@@ -302,6 +302,16 @@ class TheReplay(Scratch):
                 self.assertIn("RUN uses %s, which this tool does not move" % path, str(caught.exception))
         self.assertFalse(os.path.exists(outside), "the command ran on this machine")
 
+    def test_dockerfile_sed_tokens_are_not_rejected_and_stock_nginx_conf_is_seeded(self):
+        replay = wd.Replay([], self.path("c"), self.path("fs"), {})
+        self.assertEqual(replay.unmapped('sed -i \'s|</head>|  <link rel="stylesheet" href="/update_notice.css" />\\n</head>|\' /src/lobby.html'), [])
+        self.assertEqual(replay.unmapped('sed -i \'s|</body>|  <script src="/update_notice.js"></script>\\n</body>|\' /src/lobby.html'), [])
+        self.assertEqual(replay.unmapped("sed -i 's|/var/log/nginx/error.log|stderr|; s|access_log  /var/log/nginx/access.log  main;|access_log  off;|' /etc/nginx/nginx.conf"), [])
+        fs, _ = self.play("FROM a\n")
+        conf = read_path(self.seen(fs, "etc", "nginx", "nginx.conf"))
+        self.assertIn("/var/log/nginx/error.log", conf)
+        self.assertIn("/var/log/nginx/access.log", conf)
+
     def test_the_errors(self):
         for dockerfile, files, wanted in (
                 ("FROM a\nCOPY --chmod=755 a.txt /src/\n", {"a.txt": "x"}, "line 2: COPY --chmod is not supported"),
@@ -673,6 +683,10 @@ class ThePorts(Scratch):
         self.assertEqual(wd.source_of("https://github.com/emscripten-ports/FreeType/archive/version_1.zip"), ("git", "https://github.com/emscripten-ports/FreeType.git", "version_1", "FreeType-version_1"))
         self.assertEqual(wd.source_of("https://github.com/harfbuzz/harfbuzz/releases/download/3.2.0/harfbuzz-3.2.0.tar.xz"),
                          ("mirror", "https://storage.googleapis.com/webassembly/emscripten-ports/harfbuzz-3.2.0.tar.gz"))
+        self.assertEqual(wd.source_of("https://github.com/madler/zlib/archive/refs/tags/v1.3.1.tar.gz"),
+                         ("git", "https://github.com/madler/zlib.git", "v1.3.1", "zlib-1.3.1"))
+        self.assertEqual(wd.source_of("https://github.com/libsdl-org/SDL/archive/refs/tags/release-2.28.4.tar.gz"),
+                         ("git", "https://github.com/libsdl-org/SDL.git", "release-2.28.4", "SDL-release-2.28.4"))
         with self.assertRaises(wd.ToolError):
             wd.source_of("https://example.org/port.zip")
 

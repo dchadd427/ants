@@ -50,7 +50,11 @@ EMSDK_URL = "https://github.com/emscripten-core/emsdk.git"
 PORT_MIRROR = "https://storage.googleapis.com/webassembly/emscripten-ports/"
 VIRTUAL_ROOTS = ("/src", "/usr/share/nginx/html", "/etc/nginx", "/srv/community-maps")      # what the Dockerfile writes to: moved under WORK/fs
 BASE_FOLDERS = ("/src", "/usr/share/nginx/html", "/etc/nginx/conf.d")  # what the base images already have (the emsdk image's /src, the nginx image's two)
-HARMLESS_PATHS = ("/dev/null", "/bin/sh", "/usr/bin/env")
+HARMLESS_PATHS = (
+    "/dev/null", "/bin/sh", "/usr/bin/env",
+    "/update_notice.css", "/update_notice.js",              # URL tokens in sed replacements on lobby.html
+    "/var/log/nginx/error.log", "/var/log/nginx/access.log", # sed search patterns on stock /etc/nginx/nginx.conf
+)
 IGNORED = ("EXPOSE", "HEALTHCHECK", "CMD", "ENTRYPOINT", "LABEL", "MAINTAINER", "STOPSIGNAL", "USER")
 SKIPPED_STAGES = ("emsdk-amd64", "emsdk-arm64", "emsdk-warm", "ant-models-env")        # stages that only prepare a build image (system packages, Emscripten's libraries and ports): here the emsdk is installed by ensure_emsdk and the ports by prepare_ports, and nothing is installed on this machine
 CACHE_MOUNT = re.compile(r"^(?:--mount=type=cache(?:,[\w=/.-]+)*\s+)+")      # RUN --mount=type=cache,target=...: BuildKit's cache of the build (ccache); this tool has none, and the command runs as it is without it
@@ -280,6 +284,10 @@ class Replay:
     def play(self):
         for folder in BASE_FOLDERS:
             os.makedirs(self.real(folder), exist_ok=True)
+        nginx_conf = self.real("/etc/nginx/nginx.conf")
+        if not os.path.exists(nginx_conf):
+            with open(nginx_conf, "w", encoding="utf-8") as f:
+                f.write("error_log  /var/log/nginx/error.log notice;\nhttp {\n    access_log  /var/log/nginx/access.log  main;\n}\n")
         skipped = set()
         for step in self.steps:
             if step.op == "FROM" and len(step.words) >= 3 and step.words[1].upper() == "AS" and step.words[2] in SKIPPED_STAGES:
@@ -524,6 +532,11 @@ def source_of(url):
     if archive:
         owner, repository, tag = archive.groups()
         return "git", "https://github.com/%s/%s.git" % (owner, repository), tag, "%s-%s" % (repository, tag)
+    tag_archive = re.fullmatch(r"https://github\.com/([\w.-]+)/([\w.-]+)/archive/refs/tags/([\w.-]+)\.(?:tar\.gz|zip)", url)
+    if tag_archive:
+        owner, repository, tag = tag_archive.groups()
+        folder = "%s-%s" % (repository, tag[1:] if re.match(r"v\d", tag) else tag)
+        return "git", "https://github.com/%s/%s.git" % (owner, repository), tag, folder
     release = re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/releases/download/[\w.-]+/([\w.-]+)\.tar\.xz", url)
     if release:
         return "mirror", PORT_MIRROR + release.group(1) + ".tar.gz"
