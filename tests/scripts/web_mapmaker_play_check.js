@@ -182,9 +182,9 @@ function verdictChecks() {
 function gameChecks() {
     const ID = 'k7m2xq9abc12', LEVEL = { e: 'easy', m: 'medium', h: 'hard' };
     let g = Game.fromAddress(ID, 'ymnn');
-    equal(g && g.args, ['--map', 'Original-Ants/Maps/playtest.lvl', '--play', '--player', '0', '--bot', '1:medium'], 'you at Green, a Medium bot at Red');
+    equal(g && g.args, ['--map', 'assets/maps/playtest.lvl', '--play', '--player', '0', '--bot', '1:medium'], 'you at Green, a Medium bot at Red');
     g = Game.fromAddress(ID, 'nnhy');
-    equal(g && g.args, ['--map', 'Original-Ants/Maps/playtest.lvl', '--play', '--player', '3', '--bot', '2:hard'], 'you at Black, a Hard bot at Blue');
+    equal(g && g.args, ['--map', 'assets/maps/playtest.lvl', '--play', '--player', '3', '--bot', '2:hard'], 'you at Black, a Hard bot at Blue');
     g = Game.fromAddress(ID, 'emhy');
     equal(g && g.args.slice(3), ['--player', '3', '--bot', '0:easy', '--bot', '1:medium', '--bot', '2:hard'], 'three bots, each at its own seat');
     equal([g.you, g.bots.length], [3, 3], 'the seats are known');
@@ -198,7 +198,7 @@ function gameChecks() {
         let seed = 12345, wrong = 0, good = 0;
         const rnd = (n) => { seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; return (seed >>> 0) % n; };
         const pool = ['y', 'e', 'm', 'h', 'n', 'Y', 'x', ' ', '\n', '-', '--map', '.', '/', '\u0661', 'a', 'k7m2xq9abc12', '%'];
-        const allowed = new Set(['--map', 'Original-Ants/Maps/playtest.lvl', '--play', '--player', '0', '1', '2', '3', '--bot']);
+        const allowed = new Set(['--map', 'assets/maps/playtest.lvl', '--play', '--player', '0', '1', '2', '3', '--bot']);
         for (let s = 0; s < 4; s++) for (const l of ['easy', 'medium', 'hard']) allowed.add(s + ':' + l);
         for (let i = 0; i < 30000; i++) {
             let seats = '', id = '';
@@ -263,7 +263,7 @@ function gameChecks() {
         equal(module.preRun.length, 1, 'one function for the game to run before it looks for maps');
         check(module.FS.calls.length === 0, 'nothing is written until the game\'s file system is there');
         module.preRun[0]();
-        equal(module.FS.calls, [['mkdirTree', 'Original-Ants/Maps'], ['writeFile', 'Original-Ants/Maps/playtest.lvl', digest(bytes)]], 'the file system gets the tab\'s bytes under the one name');
+        equal(module.FS.calls, [['mkdirTree', 'assets/maps'], ['writeFile', 'assets/maps/playtest.lvl', digest(bytes)]], 'the file system gets the tab\'s bytes under the one name');
         const bar = w.document.getElementById('test-strip');
         check(bar && w.document.body.children[0] === bar, 'the strip is the first thing on the page');
         equal(bar.textContent, '\u25c0 Back to editorTest gameMosh <b>Pit</b> \u00b7 You: Green \u00b7 Bots: Blue Hard, Red MediumNot saved. Not counted.', 'the strip says what this is, with the name as text');

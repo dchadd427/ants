@@ -634,15 +634,15 @@
     {
       "id": "game_file_name",
       "file": "web/front/test_game.js",
-      "old": "'--map', 'Original-Ants/Maps/' + FILE, '--play']",
-      "new": "'--map', 'Original-Ants/Maps/' + FILE]",
+      "old": "'--map', 'assets/maps/' + FILE, '--play']",
+      "new": "'--map', 'assets/maps/' + FILE]",
       "test": "node tests/scripts/web_mapmaker_play_check.js"
     },
     {
       "id": "game_alone",
       "file": "web/front/test_game.js",
-      "old": "var you = -1, bots = [], args = ['--map', 'Original-Ants/Maps/' + FILE, '--play'];",
-      "new": "var you = -1, bots = [], args = ['--alone', '--map', 'Original-Ants/Maps/' + FILE, '--play'];",
+      "old": "var you = -1, bots = [], args = ['--map', 'assets/maps/' + FILE, '--play'];",
+      "new": "var you = -1, bots = [], args = ['--alone', '--map', 'assets/maps/' + FILE, '--play'];",
       "test": "node tests/scripts/web_mapmaker_play_check.js"
     },
     {

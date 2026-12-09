@@ -271,10 +271,10 @@ var ANTS_PAGE = (function () {
         var map = (q.get('map') || '').toLowerCase();
         if (Object.prototype.hasOwnProperty.call(LOCAL_MAPS, map)) {
             out.map = map;
-            out.args.push('--map', 'Original-Ants/Maps/' + LOCAL_MAPS[map], '--play');
+            out.args.push('--map', 'assets/maps/' + LOCAL_MAPS[map], '--play');
         }
         if (!out.map && window.AntsMapFiles && (out.file = window.AntsMapFiles.communityFile(q.get('mapfile')))) {
-            out.args.push('--map', 'Original-Ants/Maps/' + out.file, '--play');
+            out.args.push('--map', 'assets/maps/' + out.file, '--play');
         }
         var test = !out.map && !out.file && window.AntsTestGame ? window.AntsTestGame.fromAddress(q.get('testmap'), q.get('seats')) : null;
         if (test) { out.test = test; test.args.forEach(function (a) { out.args.push(a); }); }

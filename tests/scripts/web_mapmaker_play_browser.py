@@ -92,7 +92,7 @@ def clock_picture(tab, box):
 
 def game_file(tab):
     """(digest, length) of the map file in the game's own file system, from the page of the game"""
-    got = tab.ev("(function () { var d = Module.FS.readFile('Original-Ants/Maps/playtest.lvl'), s = '', i; for (i = 0; i < d.length; i += 4096) s += String.fromCharCode.apply(null, d.subarray(i, i + 4096)); return btoa(s); })()")
+    got = tab.ev("(function () { var d = Module.FS.readFile('assets/maps/playtest.lvl'), s = '', i; for (i = 0; i < d.length; i += 4096) s += String.fromCharCode.apply(null, d.subarray(i, i + 4096)); return btoa(s); })()")
     data = base64.b64decode(got)
     return sha(data), len(data)
 
@@ -200,7 +200,7 @@ def run_play(page, tab, args, check, mod, shots_prefix="mapmaker-play"):
     check(h["bar"] <= 20 and h["back"] >= 43.5 and not h["sideways"], "the strip is on top, the way back is 44 pixels, no sideways scroll: %s" % h)
     digest, length = game_file(game)
     check(digest == sha(tiny_bytes) and length == len(tiny_bytes), "the game's file system holds TINY's own bytes (%d bytes, byte for byte)" % length)
-    check(game.ev("Module.arguments.slice(1, 8).join(' ')") == "--map Original-Ants/Maps/playtest.lvl --play --player 0 --bot 1:medium" and game.ev("Module.arguments.indexOf('--alone') < 0"), "the game was told its map, to play, and its bot")
+    check(game.ev("Module.arguments.slice(1, 8).join(' ')") == "--map assets/maps/playtest.lvl --play --player 0 --bot 1:medium" and game.ev("Module.arguments.indexOf('--alone') < 0"), "the game was told its map, to play, and its bot")
     ok, box = start_the_game(mod, game)
     check(ok, "the game goes through its quick help and START, and the match runs")
     check(probes(game, SEATS_PROBES)[0] == 3 and probes(game, SEATS_PROBES)[1:3] == [3, 3] and probes(game, SEATS_PROBES)[3:] == [0, 0], "Green and Red play, each with its ants, nobody else (roster, ants alive): %s" % probes(game, SEATS_PROBES))
