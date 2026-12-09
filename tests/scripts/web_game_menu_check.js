@@ -1581,5 +1581,59 @@ function sdlModel(p) {
     menu.close();
 }
 
+// ---- Reset Defaults invokes antsResetWebGamePrefs: strips quality/shadows/zoom_enabled URL overrides & clears all ants.aspect.v3 orientations ----
+{
+    const bootSrc = fs.readFileSync(path.resolve(__dirname, '..', '..', 'web', 'player_boot.js'), 'utf8');
+    const resetStart = bootSrc.indexOf('function antsResetWebGamePrefs()');
+    const resetEnd = bootSrc.indexOf('function antsOnMenuSettingChanged(', resetStart);
+    ok('antsResetWebGamePrefs exists in web/player_boot.js', resetStart > 0 && resetEnd > resetStart);
+
+    const store = new Map([
+        ['ants.aspect.v3', JSON.stringify({ sideways: '4:3', upright: '21:9' })],
+        ['ants.web_res.v1', '2560x1440'],
+        ['ants_uncles_game_settings_v1', JSON.stringify({ master: 12 })],
+    ]);
+    let replacedUrl = '';
+    const resetWin = {
+        AntsShapes,
+        localStorage: {
+            getItem: (k) => (store.has(k) ? store.get(k) : null),
+            setItem: (k, v) => { store.set(k, String(v)); },
+            removeItem: (k) => { store.delete(k); },
+        },
+        location: {
+            pathname: '/play',
+            search: '?map=treasure&quality=low&shadows=off&zoom_enabled=off&view=3d',
+            hash: '',
+        },
+        history: {
+            state: null,
+            replaceState: (_s, _t, url) => { replacedUrl = String(url); },
+        },
+    };
+    const runResetPrefs = new Function(
+        'window', 'antsLock', 'antsTouchKeys', 'antsPickShape', 'antsRefreshCustomChords',
+        bootSrc.slice(resetStart, resetEnd) + '\nreturn antsResetWebGamePrefs;'
+    )(
+        resetWin,
+        { set: () => {} },
+        { set: () => {} },
+        () => {},
+        () => {}
+    );
+
+    const p = makePage().ready();
+    p.game.module._ants_hotkey_get = () => 'Ctrl+S';
+    p.game.module._ants_hotkey_set = () => 1;
+    p.page.resetPagePrefs = runResetPrefs;
+    p.open();
+    p.q('.gm-reset-all').click();
+    const confirmBtns = p.qa('.gm-ask-btns button');
+    confirmBtns[confirmBtns.length - 1].click();
+    expect('Reset Defaults invokes _ants_menu_do(6) and strips URL overrides via history.replaceState', [p.game.calls.filter((c) => c[0] === 'do').slice(-1), replacedUrl], [[['do', 6]], '/play?map=treasure&view=3d']);
+    expect('Reset Defaults clears all orientations of ants.aspect.v3 and ants.web_res.v1', [store.has('ants.aspect.v3'), store.has('ants.web_res.v1'), store.has('ants_uncles_game_settings_v1')], [false, false, false]);
+    p.menu.close();
+}
+
 console.log(checks + ' checks, ' + failed + ' failures');
 process.exit(failed === 0 ? 0 : 1);

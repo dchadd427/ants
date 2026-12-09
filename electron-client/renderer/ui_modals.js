@@ -471,18 +471,20 @@
     }
 
     function readWebPointerLockPref() {
+      const store = getStorageSafe();
       try {
-        if (window.localStorage) {
-          return window.localStorage.getItem('ants.pointerlock') === 'off' ? 'off' : 'on';
+        if (store && typeof store.getItem === 'function') {
+          return store.getItem('ants.pointerlock') === 'off' ? 'off' : 'on';
         }
       } catch (_err) {}
       return 'on';
     }
 
     function writeWebPointerLockPref(val) {
+      const store = getStorageSafe();
       try {
-        if (window.localStorage) {
-          window.localStorage.setItem('ants.pointerlock', val === 'off' ? 'off' : 'on');
+        if (store && typeof store.setItem === 'function') {
+          store.setItem('ants.pointerlock', val === 'off' ? 'off' : 'on');
         }
       } catch (_err) {}
     }
@@ -734,6 +736,11 @@
       settingsDraft.hideTutorialBanner = hideBanner;
       gameSettingsDraft.hideTutorialBanner = hideBanner;
       settingsDraft.closeAction = normalizeCloseAction(settingsDraft.closeAction);
+      if (ctx.platform && ctx.platform.isElectron) {
+        delete settingsDraft.pointerLock;
+      } else {
+        settingsDraft.pointerLock = readWebPointerLockPref();
+      }
 
       if (hotkeysCtrl) {
         hotkeysCtrl.cancelCapture();
@@ -813,6 +820,11 @@
 
       graphicsQualityTouched = false;
       settingsDraft = { ...resetClient, theme: normalizeThemeId(resetClient.theme) };
+      if (ctx.platform && ctx.platform.isElectron) {
+        delete settingsDraft.pointerLock;
+      } else {
+        settingsDraft.pointerLock = readWebPointerLockPref();
+      }
       gameSettingsDraft = {
         ...resetGame,
         hotkeys: resetGame.hotkeys ? { ...resetGame.hotkeys } : undefined,
@@ -916,6 +928,7 @@
         playerName: customPlayerName,
         usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
       };
+      delete clientPatch.pointerLock;
 
       if (!ctx.platform.isElectron && (settingsDraft.pointerLock === 'on' || settingsDraft.pointerLock === 'off')) {
         writeWebPointerLockPref(settingsDraft.pointerLock);
@@ -1303,6 +1316,20 @@
         gameSettingsDraft.healthChanges = !gameSettingsDraft.healthChanges;
         setSwitchVisual($('toggleHealthChanges'), gameSettingsDraft.healthChanges);
       });
+      const antHealthEl = $('setAntHealth');
+      if (antHealthEl) {
+        antHealthEl.addEventListener('change', (ev) => {
+          const val = String(ev && ev.target ? ev.target.value : antHealthEl.value || '').trim();
+          if (val) gameSettingsDraft.antHealth = val;
+        });
+      }
+      const healthStyleEl = $('setHealthStyle');
+      if (healthStyleEl) {
+        healthStyleEl.addEventListener('change', (ev) => {
+          const val = String(ev && ev.target ? ev.target.value : healthStyleEl.value || '').trim();
+          if (val) gameSettingsDraft.antHealthStyle = val;
+        });
+      }
       const chatFilterGroup = $('setChatFilterGroup');
       if (chatFilterGroup) {
         chatFilterGroup.querySelectorAll('.seg-btn').forEach((btn) => {

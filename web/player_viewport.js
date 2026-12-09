@@ -71,11 +71,32 @@ var lastTargetBacking = { w: 0, h: 0, capped: false };
 var lastAutoBacking = { w: 0, h: 0, capped: false };
 var webResWatchers = [];
 
+function parseWebResolution(raw) {
+    if (typeof raw !== 'string') return '';
+    var s = raw.trim().toLowerCase().replace(',', 'x');
+    if (!s) return '';
+    var valid = (s === 'auto' || s === 'native' || s === '4k' ||
+        s === '720p' || s === '900p' || s === '1080p' || s === '1440p' || s === '2160p');
+    if (!valid) {
+        var m = /^(\d{3,5})\s*[x\u00d7]\s*(\d{3,5})$/.exec(s);
+        if (!m) return '';
+        var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+        if (w < 640 || h < 480 || w > 100000 || h > 100000) return '';
+        if (typeof AntsShapes === 'undefined' || typeof AntsShapes.normalizeWebResolution !== 'function') {
+            return w + 'x' + h;
+        }
+    }
+    if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.normalizeWebResolution === 'function') {
+        return AntsShapes.normalizeWebResolution(s);
+    }
+    return s === 'native' ? 'auto' : (s === '4k' ? '2160p' : s);
+}
+
 function normalizeWebResolution(raw) {
     if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.normalizeWebResolution === 'function') {
         return AntsShapes.normalizeWebResolution(raw);
     }
-    return ANTS_WEB_RES_DEFAULT;
+    return parseWebResolution(raw) || ANTS_WEB_RES_DEFAULT;
 }
 
 function notifyWebResWatchers() {
@@ -83,9 +104,13 @@ function notifyWebResWatchers() {
 }
 
 var webResolution = (function () {
+    var fromIni = typeof antsReadIniSetting === 'function' ? parseWebResolution(antsReadIniSetting('web_resolution')) : '';
+    if (fromIni) {
+        try { window.localStorage.setItem(ANTS_WEB_RES_KEY, fromIni); } catch (e) {}
+        return fromIni;
+    }
     var stored = '';
     try { stored = window.localStorage.getItem(ANTS_WEB_RES_KEY) || ''; } catch (e) {}
-    if (!stored && typeof antsReadIniSetting === 'function') stored = antsReadIniSetting('web_resolution');
     return normalizeWebResolution(stored);
 })();
 

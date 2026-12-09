@@ -588,3 +588,129 @@ test('platform_bridge.js (Web) reports DPR-scaled physical resolution, strips de
   assert.equal(mockStorage.getItem('ants.web_res.v1'), 'auto');
   assert.equal((await bridge.loadGameSettings()).webResolution, 'auto');
 });
+
+test('Web launchGame prefers live ants.settings over stale opts.*, keeps mobile web_resolution unset by default, and aligns player_viewport.js precedence', async () => {
+  const bridgeSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'platform_bridge.js'), 'utf8');
+  const viewportSrc = fs.readFileSync(path.join(CLIENT_DIR, '..', 'web', 'player_viewport.js'), 'utf8');
+
+  const mountBridge = ({ userAgent, coarsePointer, initialStorage }) => {
+    const storageMap = new Map(initialStorage || []);
+    const mockStorage = {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+      removeItem: (k) => { storageMap.delete(k); },
+    };
+    const sandbox = {
+      window: null,
+      document: { body: null },
+      location: { protocol: 'https:', host: 'play.playants.org', origin: 'https://play.playants.org', hostname: 'play.playants.org', href: 'https://play.playants.org/' },
+      screen: { width: 390, height: 844 },
+      devicePixelRatio: 3,
+      navigator: { userAgent: userAgent || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', language: 'en-US' },
+      matchMedia: (q) => ({ matches: Boolean(coarsePointer) && q === '(pointer: coarse)' }),
+      localStorage: mockStorage,
+      sessionStorage: mockStorage,
+      URLSearchParams,
+      URL,
+      AntsSettingsIni: settingsIni,
+      console,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(bridgeSrc, sandbox);
+    return { bridge: sandbox.AntsPlatform, storageMap };
+  };
+
+  // 1. Stale in-memory opts.* from app.js must NEVER overwrite newer ants.settings or stamp stale URL params
+  {
+    const { bridge, storageMap } = mountBridge({
+      initialStorage: [
+        ['ants.settings', 'graphics_quality=high\nshadows=on\nzoom_enabled=on\nweb_resolution=2560x1440\n'],
+        ['ants.web_res.v1', '1920x1080'],
+      ],
+    });
+    const res = await bridge.launchGame({
+      map: 'treasure',
+      graphicsQuality: 'low',
+      shadows: false,
+      zoomEnabled: false,
+      webResolution: '1920x1080',
+    });
+    const url = new URL(res.url);
+    assert.equal(url.searchParams.get('quality'), 'high', 'live ants.settings graphics_quality wins over stale opts.graphicsQuality');
+    assert.equal(url.searchParams.get('shadows'), 'on', 'live ants.settings shadows wins over stale opts.shadows');
+    assert.equal(url.searchParams.get('zoom_enabled'), 'on', 'live ants.settings zoom_enabled wins over stale opts.zoomEnabled');
+    assert.equal(storageMap.get('ants.web_res.v1'), '2560x1440', 'launchGame syncs ants.web_res.v1 to live ants.settings web_resolution');
+    const postIni = settingsIni.parseIniText(storageMap.get('ants.settings') || '');
+    assert.equal(postIni.get('web_resolution'), '2560x1440');
+    assert.equal(postIni.get('graphics_quality'), 'high');
+    assert.equal(postIni.get('shadows'), 'on');
+    assert.equal(postIni.get('zoom_enabled'), 'on');
+  }
+
+  // 2. Mobile first launch with unset web_resolution must NOT stamp desktop 1920x1080 into ants.settings or ants.web_res.v1
+  {
+    const { bridge, storageMap } = mountBridge({
+      userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile/15E148',
+      coarsePointer: true,
+    });
+    assert.equal((await bridge.loadSettings()).webResolution, '1280x720', 'mobile loadSettings defaults to 1280x720');
+    assert.equal((await bridge.loadGameSettings()).webResolution, '1280x720', 'mobile loadGameSettings defaults to 1280x720');
+    await bridge.launchGame({ map: 'treasure', webResolution: '1920x1080' });
+    assert.equal(storageMap.has('ants.web_res.v1'), false, 'mobile first launch leaves ants.web_res.v1 unset');
+    const postIni = settingsIni.parseIniText(storageMap.get('ants.settings') || '');
+    assert.equal(postIni.has('web_resolution'), false, 'mobile first launch must not stamp desktop web_resolution=1920x1080 into ants.settings');
+  }
+
+  // 3. web/player_viewport.js prefers ants.settings web_resolution over stale ants.web_res.v1 and updates both on pick
+  {
+    const resStart = viewportSrc.indexOf('var ANTS_WEB_RES_KEY =');
+    const resEnd = viewportSrc.indexOf('window.antsSetRenderScale =', resStart);
+    assert.ok(resStart > 0 && resEnd > resStart, 'webResolution block found in web/player_viewport.js');
+    const block = viewportSrc.slice(resStart, resEnd);
+
+    const runViewportRes = ({ mobile, iniText, webResKey }) => {
+      const store = new Map();
+      if (iniText !== undefined) store.set('ants.settings', iniText);
+      if (webResKey !== undefined) store.set('ants.web_res.v1', webResKey);
+      const win = {
+        localStorage: {
+          getItem: (k) => (store.has(k) ? store.get(k) : null),
+          setItem: (k, v) => { store.set(k, String(v)); },
+          removeItem: (k) => { store.delete(k); },
+        },
+      };
+      const fn = new Function(
+        'window', 'AntsShapes', 'antsIsMobileDevice', 'antsReadIniSetting', 'antsWriteIniSetting', 'layoutBox',
+        block + '\nreturn { get: window.antsGetWebResolution, pick: window.antsPickWebResolution };'
+      );
+      const api = fn(
+        win,
+        { DEFAULT_WEB_RESOLUTION: '1920x1080' },
+        () => Boolean(mobile),
+        (k) => settingsIni.parseIniText(store.get('ants.settings') || '').get(k) || '',
+        (k, v) => {
+          const m = settingsIni.parseIniText(store.get('ants.settings') || '');
+          m.set(k, v);
+          store.set('ants.settings', settingsIni.serializeIniMap(m));
+        },
+        () => {}
+      );
+      return { api, store };
+    };
+
+    const conflict = runViewportRes({ mobile: false, iniText: 'web_resolution=2560x1440\n', webResKey: '1920x1080' });
+    assert.equal(conflict.api.get(), '2560x1440', 'player_viewport.js prefers ants.settings web_resolution over stale ants.web_res.v1');
+    assert.equal(conflict.store.get('ants.web_res.v1'), '2560x1440', 'player_viewport.js aligns ants.web_res.v1 with ants.settings');
+    conflict.api.pick('3840x2160');
+    assert.equal(conflict.store.get('ants.web_res.v1'), '3840x2160');
+    assert.equal(settingsIni.parseIniText(conflict.store.get('ants.settings')).get('web_resolution'), '3840x2160');
+
+    const mobileUnset = runViewportRes({ mobile: true });
+    assert.equal(mobileUnset.api.get(), '1280x720', 'player_viewport.js defaults unset mobile resolution to 1280x720');
+    assert.equal(mobileUnset.store.has('ants.web_res.v1'), false);
+  }
+});

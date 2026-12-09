@@ -553,6 +553,53 @@ void test_settings() {
             numeric.erase("graphics_quality", false);
             check(!numeric.graphics_quality_explicit(), "erase graphics_quality clears explicit");
         }
+        {   // Web page-owned keys (`aspect` & `web_resolution`) are preserved across C++ saves unless C++ explicitly wrote or erased them
+            ConfigStore web_store;
+            web_store.parse("aspect=4:3\nweb_resolution=1920x1080\nmaster=100\n");
+            // Simulate C++ zoom/volume save while JS updated aspect=auto and web_resolution=2560x1440 in live localStorage
+            web_store.set_string("zoom", "1.35", false);
+            web_store.set_int("master", 64);
+            const std::string live = "aspect=auto\nweb_resolution=2560x1440\nmaster=100\n";
+            const std::string preserved = web_store.serialise_preserving_web_keys(live);
+            ConfigStore parsed_preserved;
+            parsed_preserved.parse(preserved);
+            check(parsed_preserved.get_string("aspect", "", 16) == "auto" &&
+                      parsed_preserved.get_string("web_resolution", "", 24) == "2560x1440" &&
+                      parsed_preserved.get_string("zoom", "", 16) == "1.35" &&
+                      parsed_preserved.get_int("master", 0, 0, 101) == 64,
+                  "ConfigStore preserves live JS aspect=auto and web_resolution=2560x1440 across unrelated C++ saves");
+
+            // Master Reset erases aspect & web_resolution: dirty guards must prevent resurrecting stale live values
+            web_store.erase("aspect", false);
+            web_store.erase("web_resolution", false);
+            const std::string after_reset = web_store.serialise_preserving_web_keys("aspect=4:3\nweb_resolution=2560x1440\n");
+            ConfigStore parsed_reset;
+            parsed_reset.parse(after_reset);
+            check(!parsed_reset.has("aspect") && !parsed_reset.has("web_resolution"),
+                  "ConfigStore aspect_dirty_ and web_resolution_dirty_ prevent resurrecting erased keys on Reset Defaults");
+
+            // Explicit C++ write wins until save() resets dirty flags, after which external JS updates are preserved again
+            const std::filesystem::path tmp_ini =
+                std::filesystem::temp_directory_path() / ("ants_cfg_web_preserve_" + std::to_string(static_cast<long long>(SDL_GetTicks())) + ".ini");
+            web_store.set_location(tmp_ini.string());
+            web_store.set_string("aspect", "21:9", false);
+            web_store.set_web_resolution("3840x2160", false);
+            const std::string explicit_write = web_store.serialise_preserving_web_keys("aspect=4:3\nweb_resolution=1280x720\n");
+            ConfigStore parsed_explicit;
+            parsed_explicit.parse(explicit_write);
+            check(parsed_explicit.get_string("aspect", "", 16) == "21:9" &&
+                      parsed_explicit.get_string("web_resolution", "", 24) == "3840x2160",
+                  "explicit C++ writes to aspect and web_resolution override stale live storage while dirty");
+            check(web_store.save(), "ConfigStore::save clears dirty flags after persisting");
+            const std::string after_save = web_store.serialise_preserving_web_keys("aspect=auto\nweb_resolution=auto\n");
+            ConfigStore parsed_after_save;
+            parsed_after_save.parse(after_save);
+            check(parsed_after_save.get_string("aspect", "", 16) == "auto" &&
+                      parsed_after_save.get_string("web_resolution", "", 24) == "auto",
+                  "after save() resets dirty guards, subsequent live JS aspect and web_resolution changes are preserved");
+            std::error_code ec;
+            std::filesystem::remove(tmp_ini, ec);
+        }
         for (const bool on : {true, false}) {
             ConfigStore each;
             gm::MenuSettings out;

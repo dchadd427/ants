@@ -762,6 +762,8 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
     ['ants_sidebar_width', '340'],
     ['ants_chat_height', '280'],
     ['ants.chat.animate', '0'],
+    ['ants.aspect.v3', JSON.stringify({ sideways: '4:3', upright: '16:9' })],
+    ['ants.web_res.v1', '2560x1440'],
     ['ants.alerts.v1', '{}'],
     ['ants.cam', 'manual'],
     ['ants.mapview', 'thumbs'],
@@ -769,11 +771,21 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
     ['ants_chat_ignored_v1', '["troll"]'],
     ['ants.rejoin.k7m2xq.0', '{"k":"abc"}'],
   ]);
+  let replacedUrl = null;
   const resetWin = {
     localStorage: {
       getItem: (k) => (shellStore.has(k) ? shellStore.get(k) : null),
       setItem: (k, v) => { shellStore.set(k, String(v)); },
       removeItem: (k) => { shellStore.delete(k); },
+    },
+    location: {
+      pathname: '/play',
+      search: '?map=treasure&quality=low&shadows=off&zoom_enabled=off&view=3d',
+      hash: '#match',
+    },
+    history: {
+      state: { from: 'test' },
+      replaceState: (_st, _title, url) => { replacedUrl = String(url); },
     },
     AntsShapes: { AUTO: 'auto' },
   };
@@ -795,10 +807,16 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
   assert.equal(shapeReset, 'auto');
   for (const wiped of [
     'ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width',
-    'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType',
+    'ants_chat_height', 'ants.chat.animate', 'ants.aspect.v3', 'ants.web_res.v1',
+    'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType',
   ]) {
     assert.equal(shellStore.has(wiped), false, `antsResetWebGamePrefs must remove ${wiped}`);
   }
+  assert.equal(
+    replacedUrl,
+    '/play?map=treasure&view=3d#match',
+    'antsResetWebGamePrefs must strip quality, shadows, and zoom_enabled from location.search'
+  );
   assert.deepEqual(JSON.parse(shellStore.get('ants_uncles_settings_v2')), { playerName: 'Wren', usernameConfigured: true });
   assert.equal(shellStore.get('ants_chat_ignored_v1'), '["troll"]');
   assert.equal(shellStore.get('ants.rejoin.k7m2xq.0'), '{"k":"abc"}');
@@ -983,4 +1001,279 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
   assert.equal(doCalls.at(-1), 6);
   assert.equal(resetPagePrefsCalls, 1);
   gm.close();
+});
+
+test('Web persistence regression: /play writes to ants.settings survive launchGame, partial saveGameSettings, pointerLock, antHealth UI, and portrait ants.aspect.v3', async () => {
+  const localStore = new Map();
+  const sessionStore = new Map();
+  let lastHref = '';
+  const createBridgeSandbox = (orientationType) => {
+    const win = {
+      location: new Proxy(
+        { href: 'https://play.playants.org/', origin: 'https://play.playants.org', protocol: 'https:', host: 'play.playants.org', hostname: 'play.playants.org' },
+        { set(t, p, v) { if (p === 'href') lastHref = String(v); t[p] = v; return true; } }
+      ),
+      screen: { width: 1080, height: 1920, orientation: { type: orientationType || 'landscape-primary' } },
+      localStorage: {
+        getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
+        setItem: (k, v) => { localStore.set(k, String(v)); },
+        removeItem: (k) => { localStore.delete(k); },
+      },
+      sessionStorage: {
+        getItem: (k) => (sessionStore.has(k) ? sessionStore.get(k) : null),
+        setItem: (k, v) => { sessionStore.set(k, String(v)); },
+        removeItem: (k) => { sessionStore.delete(k); },
+      },
+      open: () => ({}),
+      URL,
+      URLSearchParams,
+      console,
+    };
+    win.window = win;
+    vm.runInNewContext(readClient('src/settings_ini.js'), win);
+    vm.runInNewContext(readClient('renderer/platform_bridge.js'), win);
+    return win.AntsPlatform;
+  };
+
+  // 1. /play writes all 27+ game settings & all 11 rebound hotkeys directly to ants.settings (with stale ants_uncles_game_settings_v1)
+  localStore.set(
+    'ants_uncles_game_settings_v1',
+    JSON.stringify({
+      master: 100,
+      mute: false,
+      soundVolume: 100,
+      musicVolume: 65,
+      weatherVolume: 50,
+      cantGoVolume: 50,
+      graphicsQuality: 'low',
+      graphicsQualityExplicit: true,
+      shadows: true,
+      zoomEnabled: true,
+      showFps: false,
+      showPing: false,
+      scrollSpeed: 50,
+      cursorSize: 50,
+      antHealth: 'hurt',
+      antHealthStyle: 'bar',
+      healthChanges: true,
+      chatFilter: 'all',
+      hideTutorialBanner: false,
+      chat: true,
+      aspect: '4:3',
+      hotkeys: settingsIni.cloneDefaultHotkeys(),
+    })
+  );
+  const fullPlayIni = [
+    'master=42',
+    'mute=on',
+    'Sound Volume=37',
+    'Music Volume=18',
+    'weather_volume=11',
+    'cant_go_volume=9',
+    'graphics_quality=ultra',
+    'web_resolution=2560x1440',
+    'shadows=off',
+    'zoom_enabled=off',
+    'show_fps=on',
+    'show_ping=on',
+    'Scroll Speed=77',
+    'cursor_size=83',
+    'ant_health=all',
+    'ant_health_style=number',
+    'health_changes=off',
+    'chat_filter=team',
+    'hide_tutorial_banner=on',
+    'Participate In Chat=0',
+    'aspect=21:9',
+    'name=Commander',
+    'hotkey_select_all=Q',
+    'hotkey_home_hill=W',
+    'hotkey_next_ant=E',
+    'hotkey_prev_ant=R',
+    'hotkey_stop=T',
+    'hotkey_health_marks=Y',
+    'hotkey_quick_ping=U',
+    'hotkey_open_settings=Ctrl+Alt+O',
+    'hotkey_quit_dialog=Ctrl+Alt+Q',
+    'hotkey_vote_wait=F6',
+    'hotkey_vote_continue=F7',
+  ].join('\n') + '\n';
+  localStore.set('ants.settings', fullPlayIni);
+  // Stale pointerLock inside ants_uncles_settings_v2 must never leak out of loadSettings
+  localStore.set('ants_uncles_settings_v2', JSON.stringify({ playerName: 'Commander', pointerLock: 'on', showFps: false, showPing: false }));
+
+  const platform = createBridgeSandbox('landscape-primary');
+  const loadedClient = await platform.loadSettings();
+  assert.equal(loadedClient.showFps, true, 'loadSettings syncs show_fps from ants.settings');
+  assert.equal(loadedClient.showPing, true, 'loadSettings syncs show_ping from ants.settings');
+  assert.equal(loadedClient.shadows, false, 'loadSettings syncs shadows from ants.settings');
+  assert.equal(loadedClient.zoomEnabled, false, 'loadSettings syncs zoom_enabled from ants.settings');
+  assert.equal(loadedClient.graphicsQuality, 'ultra', 'loadSettings syncs graphics_quality from ants.settings');
+  assert.equal('pointerLock' in loadedClient, false, 'loadSettings strips stale pointerLock from ants_uncles_settings_v2');
+
+  // Launch from / -> MUST NOT wipe any of the 27+ keys or 11 hotkeys in ants.settings!
+  const launchRes = await platform.launchGame({ map: 'treasure', graphicsQuality: 'low', shadows: true, zoomEnabled: true });
+  assert.equal(launchRes.ok, true);
+  assert.equal(lastHref, launchRes.url);
+  const launchUrl = new URL(launchRes.url);
+  assert.equal(launchUrl.searchParams.get('quality'), 'ultra');
+  assert.equal(launchUrl.searchParams.get('shadows'), 'off');
+  assert.equal(launchUrl.searchParams.get('zoom_enabled'), 'off');
+  assert.equal(localStore.get('ants.web_res.v1'), '2560x1440', 'launchGame keeps ants.web_res.v1 synced with ants.settings');
+
+  const afterLaunchMap = settingsIni.parseIniText(localStore.get('ants.settings') || '');
+  for (const [k, v] of settingsIni.parseIniText(fullPlayIni).entries()) {
+    assert.equal(afterLaunchMap.get(k), v, `launchGame must preserve ${k}=${v} in ants.settings`);
+  }
+
+  // 2. Partial saveGameSettings({ name }) + launchGame() must merge onto live ants.settings (never reset mirror to factory defaults)
+  await platform.saveGameSettings({ name: 'Scout' });
+  await platform.launchGame({ map: 'small' });
+  const afterPartialMap = settingsIni.parseIniText(localStore.get('ants.settings') || '');
+  assert.equal(afterPartialMap.get('name'), 'Scout');
+  assert.equal(afterPartialMap.get('master'), '42');
+  assert.equal(afterPartialMap.get('Sound Volume'), '37');
+  assert.equal(afterPartialMap.get('hotkey_stop'), 'T');
+  assert.equal(afterPartialMap.get('hotkey_vote_continue'), 'F7');
+  const mirrorAfterPartial = JSON.parse(localStore.get('ants_uncles_game_settings_v1'));
+  assert.equal(mirrorAfterPartial.master, 42);
+  assert.equal(mirrorAfterPartial.hotkeys.stop, 'T');
+
+  // 2b. If /play resets a hotkey back to default (erasing hotkey_stop from ants.settings), launchGame must NOT resurrect it from stale mirror
+  const erasedStopMap = settingsIni.parseIniText(localStore.get('ants.settings') || '');
+  erasedStopMap.delete('hotkey_stop');
+  localStore.set('ants.settings', settingsIni.serializeIniMap(erasedStopMap));
+  await platform.launchGame({ map: 'small' });
+  assert.equal(settingsIni.parseIniText(localStore.get('ants.settings') || '').has('hotkey_stop'), false, 'erased default hotkey must not resurrect from stale JSON mirror');
+
+  // 3. Portrait (upright) ants.aspect.v3 orientation awareness
+  localStore.set('ants.aspect.v3', JSON.stringify({ sideways: '4:3', upright: '16:9' }));
+  const portraitPlatform = createBridgeSandbox('portrait-primary');
+  assert.equal((await portraitPlatform.loadGameSettings()).aspect, '16:9', 'portrait loadGameSettings reads upright pick');
+  await portraitPlatform.saveGameSettings({ aspect: '21:9' });
+  assert.deepEqual(
+    JSON.parse(localStore.get('ants.aspect.v3')),
+    { sideways: '4:3', upright: '21:9' },
+    'portrait saveGameSettings updates upright without clobbering sideways'
+  );
+  await portraitPlatform.saveGameSettings({ aspect: 'auto' });
+  assert.deepEqual(
+    JSON.parse(localStore.get('ants.aspect.v3')),
+    { sideways: '4:3' },
+    'portrait saveGameSettings(auto) clears only upright while keeping sideways'
+  );
+
+  // 4. Web Settings modal: pointerLock always reads live ants.pointerlock, never writes pointerLock into ants_uncles_settings_v2,
+  //    and #setAntHealth / #setHealthStyle survive Graphics Quality toggle before Save
+  const domById = new Map();
+  const ensureNode = (id, tag) => {
+    if (!domById.has(id)) domById.set(id, new StubNode(id, tag));
+    return domById.get(id);
+  };
+  for (const id of [
+    'settingsNav', 'stabAppearance', 'stabAudio', 'stabVideo', 'stabInterface', 'stabControls', 'stabGameplay', 'stabAccount', 'stabCredits',
+    'themeGrid', 'activeThemeBadge', 'toggleAudioMute', 'sliderMasterVol', 'valMasterVol', 'sliderSoundVol', 'valSoundVol',
+    'sliderMusicVol', 'valMusicVol', 'sliderWeatherVol', 'valWeatherVol', 'sliderCantGoVol', 'valCantGoVol',
+    'setDisplayModeGroup', 'setDesktopDisplayGrid', 'setWebPointerLockField', 'setPointerLockGroup', 'videoCardDesc',
+    'setResolution', 'lblResolution', 'setAspectRatio', 'setMonitor', 'setGraphicsQualityGroup',
+    'toggleShadows', 'toggleShowFps', 'toggleShowPing', 'toggleShowTutorialBanner', 'gameplayCloseActionRow',
+    'setCloseActionGroup', 'toggleAutoMinimize', 'sliderScrollSpeed', 'valScrollSpeed', 'sliderCursorSize', 'valCursorSize',
+    'toggleMapZoom', 'setAntHealth', 'setHealthStyle', 'toggleHealthChanges', 'setChatFilterGroup', 'toggleInGameChat', 'setPlayerName',
+    'settingsAppVersion', 'settingsOverlay', 'profilePill', 'btnCloseSettings', 'btnCancelSettings', 'btnSaveSettings',
+    'btnResetSettings', 'hotkeysListContainer', 'hotkeysStatusBanner', 'btnResetHotkeys',
+    'resetConfirmOverlay', 'resetConfirmModal', 'btnConfirmResetAll', 'btnCancelResetAll', 'btnCloseResetConfirm',
+    'guestWelcomeOverlay', 'guestWelcomeModal', 'guestWelcomeAvatar', 'guestWelcomeName', 'guestWelcomeContinueName',
+    'btnGuestWelcomeDiscord', 'btnGuestWelcomeSetName', 'btnGuestWelcomeTutorial', 'btnGuestWelcomeContinue',
+    'btnCloseHostPrompt', 'hostPromptOverlay', 'btnHostPublic', 'btnHostPrivate', 'btnHostTutorial', 'hostRoomTitleInput',
+    'closePromptOverlay', 'closePromptModal', 'chkCloseDontAsk', 'btnClosePromptTray', 'btnClosePromptQuit',
+    'btnClosePromptCancel', 'btnClosePromptDismiss',
+  ]) {
+    ensureNode(id);
+  }
+  const plGroup = ensureNode('setPointerLockGroup');
+  for (const val of ['on', 'off']) {
+    const b = ensureNode(`pl_${val}`, 'button');
+    b.classList.add('seg-btn');
+    b.dataset.value = val;
+    plGroup.appendChild(b);
+  }
+  const gfxGroup = ensureNode('setGraphicsQualityGroup');
+  for (const val of ['low', 'medium', 'high']) {
+    const b = ensureNode(`gfx_${val}`, 'button');
+    b.classList.add('seg-btn');
+    b.dataset.value = val;
+    gfxGroup.appendChild(b);
+  }
+
+  localStore.set('ants.pointerlock', 'on');
+  const modalWin = {
+    localStorage: {
+      getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
+      setItem: (k, v) => { localStore.set(k, String(v)); },
+      removeItem: (k) => { localStore.delete(k); },
+    },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    document: {
+      documentElement: { dataset: {} },
+      activeElement: null,
+      getElementById: (id) => domById.get(id) || null,
+      createElement: (tag) => new StubNode('', tag),
+    },
+    addEventListener: () => {},
+  };
+  modalWin.window = modalWin;
+  vm.runInNewContext(readClient('src/settings_ini.js'), modalWin);
+  vm.runInNewContext(readClient('renderer/ui_modals.js'), modalWin);
+
+  let savedClientPatches = [];
+  let savedGamePatches = [];
+  let liveWebClient = { ...platform.DEFAULT_SETTINGS, pointerLock: 'on', theme: 'colony-obsidian' };
+  const ctrl = modalWin.AntsModals.createModalsController({
+    platform: {
+      isElectron: false,
+      APP_VERSION: '0.24.4',
+      DEFAULT_SETTINGS: platform.DEFAULT_SETTINGS,
+      DEFAULT_GAME_SETTINGS: platform.DEFAULT_GAME_SETTINGS,
+      loadGameSettings: async () => ({ ...platform.DEFAULT_GAME_SETTINGS, antHealth: 'hurt', antHealthStyle: 'bar' }),
+      saveGameSettings: async (patch) => { savedGamePatches.push(patch); return patch; },
+      saveSettings: async (patch) => {
+        savedClientPatches.push(patch);
+        liveWebClient = { ...liveWebClient, ...patch };
+        return liveWebClient;
+      },
+    },
+    getSettings: () => liveWebClient,
+    getPlatformInfo: () => ({ displays: [{ index: 0, label: 'Browser Display', width: 1920, height: 1080, primary: true }] }),
+    isHubOnline: () => true,
+    onSettingsSaved: (next) => { liveWebClient = { ...liveWebClient, ...next }; },
+    showToast: () => {},
+    openUnifiedLobby: () => {},
+  });
+  ctrl.wireModalEvents();
+
+  // Simulate /play setting ants.pointerlock='off' while client settings still have stale pointerLock='on'
+  localStore.set('ants.pointerlock', 'off');
+  await ctrl.openSettingsModal('video');
+  assert.equal(domById.get('pl_off').classList.contains('active'), true, 'openSettingsModal reads live ants.pointerlock=off');
+  assert.equal(domById.get('pl_on').classList.contains('active'), false);
+
+  // Edit #setAntHealth & #setHealthStyle, then click Graphics Quality -> edits must NOT revert!
+  const antHealthEl = domById.get('setAntHealth');
+  const healthStyleEl = domById.get('setHealthStyle');
+  antHealthEl.value = 'all';
+  for (const fn of antHealthEl.listeners.change || []) fn({ target: antHealthEl });
+  healthStyleEl.value = 'number';
+  for (const fn of healthStyleEl.listeners.change || []) fn({ target: healthStyleEl });
+  domById.get('gfx_high').click();
+  assert.equal(antHealthEl.value, 'all', 'toggling Graphics Quality must preserve unsaved #setAntHealth');
+  assert.equal(healthStyleEl.value, 'number', 'toggling Graphics Quality must preserve unsaved #setHealthStyle');
+
+  // Save -> preserves ants.pointerlock='off', omits pointerLock from clientPatch, saves antHealth='all' & antHealthStyle='number'
+  domById.get('btnSaveSettings').click();
+  await new Promise((r) => setImmediate(r));
+  assert.equal(localStore.get('ants.pointerlock'), 'off', 'Save must preserve live ants.pointerlock=off');
+  assert.equal('pointerLock' in savedClientPatches.at(-1), false, 'clientPatch must not persist pointerLock into ants_uncles_settings_v2');
+  assert.equal(savedGamePatches.at(-1).antHealth, 'all');
+  assert.equal(savedGamePatches.at(-1).antHealthStyle, 'number');
 });
