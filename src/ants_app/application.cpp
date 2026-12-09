@@ -411,7 +411,30 @@ bool Application::init(const ApplicationConfig& config) {
     if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
         std::string err_3d;
         if (!renderer_->enable_view_3d({}, &err_3d)) {
-            std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
+            if (assets_.is_metadata_only()) {
+                std::error_code ec;
+                ants::assets::AssetArchive chd_fallback;
+                const bool chd_loaded = std::filesystem::is_regular_file(config_.chd_path, ec) &&
+                                        !ec &&
+                                        chd_fallback.load_from_file(config_.chd_path);
+                if (chd_loaded && !chd_fallback.is_metadata_only()) {
+                    assets_ = std::move(chd_fallback);
+                    std::cerr << "[Application] 3D view unavailable (" << err_3d
+                              << "); loaded 2D sprite archive and falling back to 2D view" << std::endl;
+                } else if (!config_.headless) {
+                    std::cerr << "[Application] Failed to initialize 3D view (" << err_3d
+                              << ") and no 2D sprite archive (" << config_.chd_path
+                              << ") is available for fallback; ensure assets/models_3d/ packs are installed."
+                              << std::endl;
+                    shutdown();
+                    return false;
+                } else {
+                    std::cerr << "[Application] 3D view unavailable (" << err_3d
+                              << "); continuing headless with metadata-only assets" << std::endl;
+                }
+            } else {
+                std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
+            }
         } else if (!config_.headless && renderer_->uses_hardware_cursor_3d()) {
             SDL_ShowCursor(SDL_ENABLE);
             if (!pointer_outside_) renderer_->apply_hardware_cursor_3d(CursorType::Normal);
