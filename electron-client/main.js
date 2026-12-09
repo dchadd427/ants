@@ -2350,9 +2350,9 @@ function configureMapMakerEmbedHeaders() {
 
   // Single combined onHeadersReceived listener scoped strictly to mainWindow:
   // - /mapmaker* (subFrame): strip X-Frame-Options & relax frame-ancestors for embedded Map Maker.
-  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
-    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`], types: ['subFrame', 'image', 'xhr'] },
+    { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
     (details, callback) => {
       const alive = Boolean(mainWindow && !mainWindow.isDestroyed());
       const headers = applyDesktopResponseHeaders(details, {
@@ -2383,7 +2383,7 @@ function configureDesktopGameWsHeaders() {
   // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
   //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
-  // - /hub/img/<32hex>(.t)?.<jpg|png|gif>: set Sec-Fetch-Site: same-origin so nginx serves thumbnails/images.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png: set Sec-Fetch-Site: same-origin so nginx serves chat images and avatars.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
       urls: [
@@ -2392,6 +2392,7 @@ function configureDesktopGameWsHeaders() {
         `${wsOrigin}/hub/ws`,
         `${httpOrigin}/hub/ws`,
         `${httpOrigin}/hub/img/*`,
+        `${httpOrigin}/hub/pic/*`,
       ],
       types: ['webSocket', 'image', 'xhr'],
     },
