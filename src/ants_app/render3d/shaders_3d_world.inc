@@ -1183,7 +1183,9 @@ void main() {
     if (u_snowParams.x > 0.001) {
         mediump float sCov = clamp(u_snowParams.x, 0.0, 1.0);
         mediump float drift = tgNoise(p * 0.32 + vec2(4.2, 11.7)) * 0.65 + tgNoise(p * 1.10 + vec2(6.3, 2.9)) * 0.35;
-        snowMask = clamp(smoothstep(0.22, 0.76, drift + 0.12) * 0.82 * (1.0 - clamp(scorchFlag, 0.0, 1.0)) * sCov, 0.0, 0.92);
+        mediump float mudW = texture(u_maskArray, vec3(chunkUv, v_chunkLayer)).r;
+        mediump float mudClear = 1.0 - smoothstep(0.12, 0.55, mudW) * 0.88;
+        snowMask = clamp(smoothstep(0.22, 0.76, drift + 0.12) * 0.82 * mudClear * (1.0 - clamp(scorchFlag, 0.0, 1.0)) * sCov, 0.0, 0.92);
         mediump vec3 snowCol = mix(vec3(0.52, 0.64, 0.82), vec3(0.84, 0.90, 0.97), drift);
         albedo = mix(albedo, snowCol, snowMask);
         rough = mix(rough, 0.66, snowMask);
