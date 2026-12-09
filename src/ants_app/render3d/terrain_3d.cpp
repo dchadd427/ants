@@ -315,7 +315,11 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
-        !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)) {
+        !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
+#if defined(__EMSCRIPTEN__)
+        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
+#endif
+    ) {
         shutdown();
         return false;
     }
@@ -432,6 +436,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         prog.set_int("u_fogTex", 4);
         prog.set_int("u_noiseTex", 5);
         prog.set_int("u_detailLut", 6);
+#if defined(__EMSCRIPTEN__)
+        prog.set_int("u_bakedLandArray", 7);
+#endif
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
     init_ground_samplers(land_prog_);
@@ -452,6 +459,13 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 
     blur_prog_.use();
     blur_prog_.set_int("u_srcTex", 0);
+#if defined(__EMSCRIPTEN__)
+    land_bake_prog_.use();
+    land_bake_prog_.set_int("u_mapTex", 0);
+    land_bake_prog_.set_int("u_maskArray", 1);
+    land_bake_prog_.set_int("u_noiseTex", 2);
+    land_bake_prog_.set_int("u_detailLut", 3);
+#endif
     gl::use_program(0u);
 
     static_vram_bytes_ =
@@ -688,10 +702,16 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
         if (map_tex_ != 0u) gl::delete_textures(1, &map_tex_);
         if (fog_tex_ != 0u) gl::delete_textures(1, &fog_tex_);
         if (mask_array_ != 0u) gl::delete_textures(1, &mask_array_);
+#if defined(__EMSCRIPTEN__)
+        if (baked_land_array_ != 0u) gl::delete_textures(1, &baked_land_array_);
+#endif
     }
     map_tex_ = 0u;
     fog_tex_ = 0u;
     mask_array_ = 0u;
+#if defined(__EMSCRIPTEN__)
+    baked_land_array_ = 0u;
+#endif
     mask_slots_allocated_ = 0;
     lru_.clear();
     visible_chunks_.clear();
@@ -752,6 +772,9 @@ void TerrainRenderer3D::shutdown() noexcept {
     basin_prog_.destroy();
     stitch_prog_.destroy();
     blur_prog_.destroy();
+#if defined(__EMSCRIPTEN__)
+    land_bake_prog_.destroy();
+#endif
     static_vram_bytes_ = 0u;
     vram_bytes_ = 0u;
     tile_water_4x4_.fill(0u);
@@ -801,10 +824,25 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
     };
     gl::bind_texture(gl::kTexture2DArray, mask_array_);
     set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+#if !defined(__EMSCRIPTEN__)
     gl::apply_anisotropy(gl::kTexture2DArray, 8.0f);
+#endif
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kChunkTexSize, kChunkTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);
+#if defined(__EMSCRIPTEN__)
+    if (baked_land_array_ != 0u) gl::delete_textures(1, &baked_land_array_);
+    gl::gen_textures(1, &baked_land_array_);
+    if (baked_land_array_ == 0u) {
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        return false;
+    }
+    gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+    set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+    gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
+                     kBakedLandTexSize, kBakedLandTexSize, want_slots, 0,
+                     gl::kRgba, gl::kUnsignedByte, nullptr);
+#endif
     gl::bind_texture(gl::kTexture2DArray, 0u);
 
     mask_slots_allocated_ = want_slots;
@@ -864,7 +902,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         vram_bytes_ = static_vram_bytes_ +
                       static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
                       static_cast<uint64_t>(mask_slots_allocated_) * static_cast<uint64_t>(kChunkTexSize) *
-                      static_cast<uint64_t>(kChunkTexSize) * 4ull;
+                      static_cast<uint64_t>(kChunkTexSize) * 4ull
+#if defined(__EMSCRIPTEN__)
+                      + web_baked_land_vram_bytes(mask_slots_allocated_)
+#endif
+                      ;
     }
 
     const size_t total_cells = static_cast<size_t>(cols) * static_cast<size_t>(rows);
@@ -1108,7 +1150,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             vram_bytes_ = static_vram_bytes_ + bank_vram_bytes_ +
                           static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
                           static_cast<uint64_t>(mask_slots_allocated_) * static_cast<uint64_t>(kChunkTexSize) *
-                          static_cast<uint64_t>(kChunkTexSize) * 4ull;
+                          static_cast<uint64_t>(kChunkTexSize) * 4ull
+#if defined(__EMSCRIPTEN__)
+                          + web_baked_land_vram_bytes(mask_slots_allocated_)
+#endif
+                          ;
         }
     }
     }
@@ -1177,6 +1223,36 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
     blur_prog_.set_int("u_final", 1);
     gl::bind_texture(gl::kTexture2D, scratch_b_);
     gl::draw_arrays(gl::kTriangles, 0, 3);
+
+#if defined(__EMSCRIPTEN__)
+    // Pass 4 (WebGL2 only): Pre-bake static chunk land albedo (RGB = sqrt(albedo)) + roughness/water cutout (A)
+    // into baked_land_array_ layer `slot` so per-frame TERRAIN_PASS_LAND needs only 1 texture fetch.
+    if (baked_land_array_ != 0u && land_bake_prog_) {
+        gl::viewport(0, 0, kBakedLandTexSize, kBakedLandTexSize);
+        gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, baked_land_array_, 0, slot);
+        land_bake_prog_.use();
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, map_tex_);
+        gl::active_texture(gl::kTexture1);
+        gl::bind_texture(gl::kTexture2DArray, mask_array_);
+        gl::active_texture(gl::kTexture2);
+        gl::bind_texture(gl::kTexture2D, noise_tex_);
+        gl::active_texture(gl::kTexture3);
+        gl::bind_texture(gl::kTexture2DArray, detail_lut_tex_);
+        land_bake_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
+        land_bake_prog_.set_vec2("u_chunkOrigin", origin_x, origin_y);
+        land_bake_prog_.set_float("u_chunkHalo", static_cast<float>(kChunkHalo));
+        land_bake_prog_.set_float("u_chunkSpan", static_cast<float>(kChunkTiles + kChunkHalo * 2));
+        land_bake_prog_.set_float("u_chunkLayer", static_cast<float>(slot));
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+        // Unbind mask_array_ before any subsequent chunk bake attaches mask_array_ to mask_fbo_ (prevents WebGL2 feedback loop).
+        gl::active_texture(gl::kTexture1);
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        gl::active_texture(gl::kTexture3);
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        gl::active_texture(gl::kTexture0);
+    }
+#endif
 
     gl::bind_vertex_array(0u);
 }
@@ -1334,6 +1410,11 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_bind_tex);
     gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, noise_tex_ != 0u ? noise_tex_ : atlas_tex_);
     gl::active_texture(gl::kTexture6); gl::bind_texture(gl::kTexture2DArray, detail_lut_tex_ != 0u ? detail_lut_tex_ : mask_array_);
+#if defined(__EMSCRIPTEN__)
+    if (pass == 0 && baked_land_array_ != 0u) {
+        gl::active_texture(gl::kTexture7); gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+    }
+#endif
 
     prog.set_mat4("u_viewProj", view_proj);
     prog.set_mat4("u_lightViewProj", light_view_proj);
@@ -1435,5 +1516,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
 
 const char* TerrainRenderer3D::ground_fs_source() noexcept { return kTileGroundFs; }
 const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return kPondBankFs; }
+const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return kLandBakeFs; }
+const char* TerrainRenderer3D::mask_quad_vs_source() noexcept { return kMaskQuadVs; }
 
 }  // namespace ants::app::render3d

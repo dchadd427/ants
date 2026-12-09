@@ -788,25 +788,13 @@ void Renderer3D::upload_instances(size_t& items_offset_out) {
     if (total == 0u) return;
 
     gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
-#if defined(__EMSCRIPTEN__)
-    if (total > instance_vbo_cap_) {
-        instance_vbo_cap_ = std::max<size_t>(std::max(total, instance_vbo_cap_ * 2u), 512u);
-        gl::buffer_data(gl::kArrayBuffer,
-                        static_cast<gl::GLsizeiptr>(instance_vbo_cap_ * sizeof(InstanceData3D)),
-                        nullptr, gl::kDynamicDraw);
-    }
-    gl::buffer_sub_data(gl::kArrayBuffer, 0,
-                        static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
-                        combined_instances_.data());
-#else
-    // Exact-size glBufferData(GL_STREAM_DRAW) orphans cleanly per frame, eliminating macOS GPU stalls on buffer_sub_data.
+    // Exact-size glBufferData(GL_STREAM_DRAW) orphans cleanly per frame, eliminating ANGLE/D3D11/Metal/macOS stalls on offset-0 buffer_sub_data.
     if (total > instance_vbo_cap_) {
         instance_vbo_cap_ = std::max(total, instance_vbo_cap_ * 2u);
     }
     gl::buffer_data(gl::kArrayBuffer,
                     static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
                     combined_instances_.data(), gl::kStreamDraw);
-#endif
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 }
 
@@ -1717,7 +1705,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         gl::disable(gl::kCullFace);
         gl::enable(gl::kScissorTest);
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-        if (fxaa_prog_ && sky_vao_ != 0u) {
+        // On WebGL2 Low, use hardware linear blit instead of the 9-tap full-screen FXAA shader;
+        // keep FXAA on Medium/High when scene_fbo_ is active (and on all non-Emscripten builds).
+        const bool use_fxaa = fxaa_prog_ && sky_vao_ != 0u
+#if defined(__EMSCRIPTEN__)
+            && web_use_fxaa_for(view.graphics_quality)
+#endif
+            ;
+        if (use_fxaa) {
             gl::bind_framebuffer(gl::kFramebuffer, 0u);
             gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
             fxaa_prog_.use();
@@ -1755,6 +1750,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     gl::bind_vertex_array(0u);
     gl::bind_buffer(gl::kArrayBuffer, 0u);
     gl::use_program(0u);
+#if defined(__EMSCRIPTEN__)
+    gl::active_texture(gl::kTexture7); gl::bind_texture(gl::kTexture2DArray, 0u);
+    gl::active_texture(gl::kTexture6); gl::bind_texture(gl::kTexture2DArray, 0u);
+#endif
     gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, 0u);
     gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, 0u);

@@ -439,7 +439,11 @@ void main() {
     }
 
     float stoneGrain = 0.5, stoneFine = 0.5;
+#if defined(ANTS_WEBGL)
+    bool doProcNoise = false;
+#else
     bool doProcNoise = (u_quality >= 2);
+#endif
     if (doProcNoise && matKind == 5) {
         stoneGrain = fbm3(v_worldPos * 16.0);
         stoneFine = vnoise3(v_worldPos * 48.0);
@@ -583,10 +587,16 @@ void main() {
     vec3 F_env = F0 + (max(vec3(1.0 - rough), F0) - F0) * omV5;
     float metalEnvBoost = mix(1.0, 1.38, metalPol);
     float outfitEnvMul = isWinterShearling ? 0.08 : (isWinterFurJacket ? 0.12 : (isRainPoncho ? 0.35 : 1.0));
-    vec3 envSpec = studioEnv(R, rough) * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
+    vec3 baseEnv = studioEnv(R, rough);
+    vec3 envSpec = baseEnv * F_env * mix(0.10, 0.84, envAtten) * mix(envAtten, 1.0, met) * metalEnvBoost * outfitEnvMul * specOccl * geoAo * u_lightMix.y;
     vec3 envCoat = vec3(0.0);
     if (coatW > 0.005) {
-        envCoat = studioEnv(R, coatR) * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
+#if defined(ANTS_WEBGL)
+        vec3 coatEnv = baseEnv * mix(1.0, 1.18, clamp(rough - coatR, 0.0, 1.0));
+#else
+        vec3 coatEnv = studioEnv(R, coatR);
+#endif
+        envCoat = coatEnv * coatTint * ((0.04 + 0.96 * omV5) * coatW) *
                   (matKind == 2 ? 0.20 : (matKind == 6 ? 0.34 : 0.24)) * specOccl * u_lightMix.y;
     }
 
