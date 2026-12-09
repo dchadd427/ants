@@ -160,11 +160,6 @@ class TheRoutesRun(unittest.TestCase):
         os.makedirs(os.path.join(maps_srv, "previews"))
         with open(os.path.join(maps_srv, "previews", "Custom Arena.png"), "wb") as f:
             f.write(b"\x89PNG\r\n\x1a\n a stand-in")
-        os.makedirs(os.path.join(html, "app"))                                             # the web app: its manifest and an icon (stand-ins)
-        with open(os.path.join(html, "manifest.webmanifest"), "w", encoding="utf-8") as f:
-            f.write('{"name": "Ants!", "start_url": "/"}\n')
-        with open(os.path.join(html, "app", "icon-192.png"), "wb") as f:
-            f.write(b"\x89PNG\r\n\x1a\n a stand-in")
         for name, data in (("favicon.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon.ico", b"\x00\x00\x01\x00 a stand-in")):        # the tab icon (stand-ins)
             with open(os.path.join(html, name), "wb") as f:
                 f.write(data)

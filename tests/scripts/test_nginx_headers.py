@@ -182,10 +182,6 @@ class TheText(unittest.TestCase):
         self.assertEqual(len(re.findall(r"^\s*server\s*\{", CONF, re.M)), 1)
         self.assertNotIn("default_server", CONF)                                                   # (the public names, the staging site and a self-hosted name differ, and the health check asks for 127.0.0.1)
 
-    def test_the_manifest_has_one_exact_location_of_its_own(self):
-        found = [words for words, _ in locations() if "manifest" in words]
-        self.assertEqual(found, ["= /manifest.webmanifest"])                                       # (an exact location: the file or a plain 404, never the page of an address that is nothing)
-
     def test_the_update_notices_data_file_has_one_exact_location_of_its_own(self):
         found = [words for words, _ in locations() if "whats_new" in words]
         self.assertEqual(found, ["= /whats_new.json"])                                             # (an exact location: the file or a plain 404, never the page of an address that is nothing)
@@ -373,16 +369,12 @@ def expected(kind, host=SITE):
                               "x-frame-options": "DENY", "referrer-policy": "no-referrer", "permissions-policy": ADMIN_PERMISSIONS, "cache-control": "no-store"})
     if kind in ("plain", "door"):
         return dict(cross, **no_page)
-    if kind == "manifest":                                   # (the web app's manifest: the four headers of any static file, revalidated, its own type; no page header)
-        return dict(cross, **dict(no_page, **{"cache-control": "no-cache, must-revalidate", "content-type": "application/manifest+json"}))
-    if kind in ("robots", "sitemap"):                        # (the files for search engines: as the manifest, revalidated, each with its own type and character set; no page header; a file that asks a crawler not to list it would be a trap of its own)
+    if kind in ("robots", "sitemap"):                        # (the files for search engines: revalidated, each with its own type and character set; no page header; a file that asks a crawler not to list it would be a trap of its own)
         return dict(cross, **dict(no_page, **{"cache-control": "no-cache, must-revalidate", "content-type": "text/plain; charset=utf-8" if kind == "robots" else "application/xml; charset=utf-8", "x-robots-tag": None}))
     if kind == "text":                                       # (a plain-text file such as a font's licence: the four static-file headers, no page header, and a crawler is asked not to list it)
         return dict(cross, **dict(no_page, **{"x-robots-tag": "noindex"}))
-    if kind == "data":                                       # (the update notice's data file: as the manifest, revalidated, JSON)
+    if kind == "data":                                       # (the update notice's data file: revalidated, JSON)
         return dict(cross, **dict(no_page, **{"cache-control": "no-cache, must-revalidate", "content-type": "application/json"}))
-    if kind == "icon":                                       # (the web app's icons: the picture rule, a week)
-        return dict(cross, **dict(no_page, **{"cache-control": "public, max-age=604800, no-transform", "content-type": "image/png"}))
     if kind == "open":                                       # (the sprites and sounds that any site may use: their own cross-origin headers, none of the page's)
         return dict(no_page, **{"cross-origin-resource-policy": "cross-origin", "access-control-allow-origin": "*", "x-content-type-options": "nosniff", "strict-transport-security": HSTS,
                                 "cross-origin-opener-policy": None, "cross-origin-embedder-policy": None, "x-robots-tag": "noindex"})
@@ -454,12 +446,8 @@ LIVE_ROWS = [
     ("the 3D lobby icon", "GET", "/assets/ui_3d/app_icon_3d.png", (), 200, "plain"),
     ("a 3D map preview", "GET", "/maps/previews_3d/TREASURE.LVL", (), 200, "plain"),
     ("a picture", "GET", "/front/logo.png", (), 200, "plain"),
-    ("the web app's manifest", "GET", "/manifest.webmanifest", (), 200, "manifest"),
-    ("the web app's manifest with a query", "GET", "/manifest.webmanifest?v=1", (), 200, "manifest"),
     ("the update notice's data file", "GET", "/whats_new.json", (), 200, "data"),
     ("the update notice's data file with a query", "GET", "/whats_new.json?x=1", (), 200, "data"),
-    ("the web app's icon", "GET", "/app/icon-192.png?v=0a1b2c3d", (), 200, "icon"),
-    ("the web app's Apple icon", "GET", "/app/apple-touch-icon.png", (), 200, "icon"),
     ("the favicon", "GET", "/favicon.png", (), 200, "plain"),
     ("the old favicon", "GET", "/favicon.ico", (), 200, "plain"),
     ("a sound", "GET", "/front/click.wav", (), 200, "plain"),
@@ -549,7 +537,7 @@ def docroot_files():
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
     files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
                   "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
-                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "manifest.webmanifest": stats.read("web", "manifest.webmanifest"), "whats_new.json": WHATS_NEW, "app/icon-192.png": "\x89PNG stand-in", "app/apple-touch-icon.png": "\x89PNG stand-in", "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
+                  "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
                   "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})
     return files
 
@@ -664,27 +652,6 @@ class TheFileRuns(unittest.TestCase):
             self.assertEqual(answer.status, status, "%s (%s %s)" % (what, method, path))
             self.check("%s (%s %s)" % (what, method, path), answer, kind)
 
-    def test_the_manifest_is_the_file_and_never_the_game_page_even_when_the_file_is_missing(self):
-        want = stats.read("web", "manifest.webmanifest").encode("utf-8")
-        answer = fetch(self.live.port, "/manifest.webmanifest")
-        self.assertEqual(answer.body, want)
-        self.assertNotIn(b"<html", answer.body.lower())
-        self.assertTrue(json.loads(answer.body)["icons"])
-        path = os.path.join(self.docroot, "manifest.webmanifest")
-        os.rename(path, path + ".away")
-        try:
-            gone = fetch(self.live.port, "/manifest.webmanifest")
-            self.assertEqual(gone.status, 404)                                                     # (an address that is nothing is the page of a 404: this one is a plain 404, as a file that is gone)
-            self.assertNotIn(b"a stand-in page", gone.body)
-            self.assertNotIn(b"Page not found", gone.body)
-            other = fetch(self.live.port, "/manifest.webmanifest.x")                               # (only the exact address is special: any other unknown address is the page of a 404)
-            self.assertEqual(other.status, 404)
-            self.assertIn(b"Page not found", other.body)
-        finally:
-            os.rename(path + ".away", path)
-        self.assertEqual(fetch(self.live.port, "/manifest.webmanifest", "HEAD").status, 200)
-        self.assertEqual(fetch(self.live.port, "/manifest.webmanifest", "POST", body=b"x").status, 405)
-
     def test_the_update_notices_data_file_is_the_file_and_never_the_game_page_even_when_the_file_is_missing(self):
         answer = fetch(self.live.port, "/whats_new.json")
         self.assertEqual(answer.body, WHATS_NEW.encode("utf-8"))
@@ -743,7 +710,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertNotIn(b"Page not found", answer.body, path)                                 # (the nginx's own short 404: nothing of the site)
             self.assertNotIn(b"a stand-in page", answer.body, path)
             self.assertIsNone(answer.get("content-security-policy"), path)
-        for path in ("/", "/play", "/matches", "/legal", "/changelog", "/mapmaker", "/manifest.webmanifest", "/front/classic.css"):
+        for path in ("/", "/play", "/matches", "/legal", "/changelog", "/mapmaker", "/front/classic.css"):
             answer = fetch(self.live.port, path)
             self.assertEqual(answer.status, 200, path)                                             # (the pages and files that are the site's own: not the page of a 404)
             self.assertNotIn(b"Page not found", answer.body, path)
@@ -767,7 +734,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertNotIn(b"Something went wrong", answer.body, name)
             self.assertIsNone(answer.get("content-security-policy"), name)
 
-    def test_the_policy_of_the_pages_is_the_one_that_it_was_and_covers_the_manifest_and_the_icons_without_a_new_directive(self):
+    def test_the_policy_of_the_pages_is_self_only_without_extra_manifest_directive(self):
         for path in ("/", "/play", "/matches", "/legal"):
             policy = parse_csp(fetch(self.live.port, path).get("content-security-policy"))
             self.assertEqual(policy["default-src"], ["'self'"], path)

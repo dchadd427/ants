@@ -5,10 +5,6 @@ Generates exclusively from our original Blender Cycles 3D renders, 3D PBR atlase
 3D map previews, 3D app icon, sculpted 3D logo, and SIL OFL fonts (ZERO 1998 pixels):
   - web/front/logo.png                 (sculpted 3D `ants!` logo)
   - web/favicon.png, web/favicon.ico   (3D app icon)
-  - web/app/apple-touch-icon.png       (180x180 3D icon on dark obsidian backdrop)
-  - web/app/icon-192.png               (192x192 3D icon)
-  - web/app/icon-512.png               (512x512 3D icon)
-  - web/app/icon-maskable-512.png      (512x512 safe-zone padded adaptive icon)
   - web/front/preview_*.png            (6 official 300x300 3D map previews)
   - web/front/clay.png                 (128x128 seamless procedural PBR backdrop tile)
   - web/front/ants.png                 (672x656 7x4 HiDPI animated 3D team ant sheet)
@@ -40,7 +36,6 @@ UI3D_DIR = REPO_ROOT / "assets" / "ui_3d"
 FONTS_DIR = REPO_ROOT / "assets" / "fonts"
 WEB_DIR = REPO_ROOT / "web"
 FRONT_DIR = WEB_DIR / "front"
-APP_DIR = WEB_DIR / "app"
 
 
 def sha256_8(path: Path) -> str:
@@ -120,7 +115,7 @@ def _recolor_green_ant(img: Image.Image, team: str) -> Image.Image:
 
 
 def generate_logo_and_icons() -> Dict[str, str]:
-    """Copy sculpted 3D logo & regenerate all browser favicons + PWA icons from app_icon_3d.png."""
+    """Copy sculpted 3D logo & regenerate browser favicons from app_icon_3d.png."""
     hashes: Dict[str, str] = {}
 
     # 1. Logo
@@ -130,7 +125,7 @@ def generate_logo_and_icons() -> Dict[str, str]:
     shutil.copyfile(logo_src, logo_dst)
     hashes["front/logo.png"] = sha256_8(logo_dst)
 
-    # 2. Favicons & PWA icons
+    # 2. Favicons
     icon_src = Image.open(UI3D_DIR / "app_icon_3d.png").convert("RGBA")
     ico_src = UI3D_DIR / "ants_3d.ico"
 
@@ -143,44 +138,6 @@ def generate_logo_and_icons() -> Dict[str, str]:
     library_guard.require_writable(str(fav_ico))
     shutil.copyfile(ico_src, fav_ico)
     hashes["favicon.ico"] = sha256_8(fav_ico)
-
-    APP_DIR.mkdir(parents=True, exist_ok=True)
-    for name, sz in (("icon-192.png", 192), ("icon-512.png", 512)):
-        out = APP_DIR / name
-        library_guard.require_writable(str(out))
-        icon_src.resize((sz, sz), Image.Resampling.LANCZOS).save(out, optimize=True)
-        hashes[f"app/{name}"] = sha256_8(out)
-
-    # Apple touch icon (180x180) and Android maskable icon (512x512, solid obsidian backdrop with 80% safe circle)
-    def make_padded_icon(size: int, fill_frac: float, solid_bg: bool = False) -> Image.Image:
-        if solid_bg:
-            base = Image.new("RGBA", (size, size), (11, 16, 23, 255))
-        else:
-            yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) / float(size)
-            dist = np.hypot(xx - 0.5, yy - 0.45)
-            t = np.clip(dist * 1.45, 0.0, 1.0)
-            bg = np.zeros((size, size, 4), dtype=np.uint8)
-            bg[:, :, 0] = np.clip((26.0 * (1.0 - t) + 10.0 * t), 0, 255).astype(np.uint8)
-            bg[:, :, 1] = np.clip((35.0 * (1.0 - t) + 15.0 * t), 0, 255).astype(np.uint8)
-            bg[:, :, 2] = np.clip((48.0 * (1.0 - t) + 22.0 * t), 0, 255).astype(np.uint8)
-            bg[:, :, 3] = 255
-            base = Image.fromarray(bg, mode="RGBA")
-        inner_sz = int(round(size * fill_frac))
-        fg = icon_src.resize((inner_sz, inner_sz), Image.Resampling.LANCZOS)
-        off = (size - inner_sz) // 2
-        base.alpha_composite(fg, (off, off))
-        return base
-
-    apple_out = APP_DIR / "apple-touch-icon.png"
-    library_guard.require_writable(str(apple_out))
-    make_padded_icon(180, 0.90).convert("RGB").save(apple_out, optimize=True)
-    hashes["app/apple-touch-icon.png"] = sha256_8(apple_out)
-
-    mask_out = APP_DIR / "icon-maskable-512.png"
-    library_guard.require_writable(str(mask_out))
-    # 0.72 fits every spike & antenna of the 3D ant strictly inside Android's 80% safe circle (radius 0.40 * 512)
-    make_padded_icon(512, 0.72, solid_bg=True).convert("RGB").save(mask_out, optimize=True)
-    hashes["app/icon-maskable-512.png"] = sha256_8(mask_out)
 
     return hashes
 
@@ -506,19 +463,14 @@ def generate_quickhelp_cards() -> None:
 
 
 def update_web_cache_busters(hashes: Dict[str, str]) -> int:
-    """Update ?v=<8hex> cache-busters across web HTML, CSS, and manifest files."""
+    """Update ?v=<8hex> cache-busters across web HTML and CSS files."""
     replacements = [
         (r"(/favicon\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon.png']}"),
         (r"(/favicon\.ico)\?v=[0-9a-f]{8}", rf"\1?v={hashes['favicon.ico']}"),
-        (r"(/app/apple-touch-icon\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['app/apple-touch-icon.png']}"),
-        (r"(/app/icon-192\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['app/icon-192.png']}"),
-        (r"(/app/icon-512\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['app/icon-512.png']}"),
-        (r"(/app/icon-maskable-512\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['app/icon-maskable-512.png']}"),
         (r"(clay\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/clay.png']}"),
         (r"(ants\.png)\?v=[0-9a-f]{8}", rf"\1?v={hashes['front/ants.png']}"),
     ]
     targets: List[Path] = [
-        WEB_DIR / "manifest.webmanifest",
         FRONT_DIR / "classic.css",
         WEB_DIR / "map_pages" / "page.html",
         REPO_ROOT / "tools" / "changelog_to_html.py",

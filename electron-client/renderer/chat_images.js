@@ -211,22 +211,6 @@
     } catch (_err) {}
   }
 
-  function isStandalonePwa() {
-    try {
-      if (root.navigator && root.navigator.standalone === true) return true;
-      if (typeof root.matchMedia === 'function') {
-        if (
-          root.matchMedia('(display-mode: standalone)').matches ||
-          root.matchMedia('(display-mode: fullscreen)').matches ||
-          root.matchMedia('(display-mode: minimal-ui)').matches
-        ) {
-          return true;
-        }
-      }
-    } catch (_err) {}
-    return false;
-  }
-
   function createEl(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
@@ -841,7 +825,6 @@
       const self = getSelf();
       const delMode = describeDeletePrivilege(line, self);
       const plat = getPlatform();
-      const standalone = isStandalonePwa();
 
       const backdrop = createEl('div', 'chat-img-lightbox-backdrop');
       backdrop.setAttribute('role', 'dialog');
@@ -939,13 +922,11 @@
       const foot = createEl('div', 'chat-img-lightbox-foot');
       const leftActs = createEl('div', 'chat-img-lightbox-acts');
 
-      if (!standalone) {
-        const openLink = createEl('a', 'btn-sm btn-ghost chat-img-link-btn', 'Open');
-        openLink.setAttribute('href', validUrls.fullUrl);
-        openLink.setAttribute('target', '_blank');
-        openLink.setAttribute('rel', 'noopener noreferrer');
-        leftActs.appendChild(openLink);
-      }
+      const openLink = createEl('a', 'btn-sm btn-ghost chat-img-link-btn', 'Open');
+      openLink.setAttribute('href', validUrls.fullUrl);
+      openLink.setAttribute('target', '_blank');
+      openLink.setAttribute('rel', 'noopener noreferrer');
+      leftActs.appendChild(openLink);
 
       if (plat && typeof plat.saveChatImage === 'function') {
         const saveBtn = createEl('button', 'btn-sm btn-ghost', 'Save');

@@ -52,7 +52,7 @@ class TheHead(unittest.TestCase):
 
     def test_nothing_is_loaded_but_the_data_the_font_the_stylesheet_and_the_hooks_of_a_site(self):
         self.assertEqual(re.findall(r'<script[^>]*\bsrc="([^"]+)"', PAGE), ["/site_hooks.js", "catalog_data.js", "/site_hooks.js"])             # (the site's hooks, twice: its styles in the head, its scripts after the page's own)
-        self.assertEqual(re.findall(r'<link[^>]*\bhref="([^"]+)"', PAGE), ["/manifest.webmanifest", "/app/apple-touch-icon.png?v=82bef672", "/front/LibreFranklin-Medium.ttf", "/front/classic.css"])
+        self.assertEqual(re.findall(r'<link[^>]*\bhref="([^"]+)"', PAGE), ["/front/LibreFranklin-Medium.ttf", "/front/classic.css"])
         self.assertNotIn("@import", STYLE)
         self.assertNotRegex(STYLE, r"url\(\s*[\"']?(?:https?:)?//")
         self.assertNotRegex(PAGE, r"<(?:img|iframe|video|audio|source)[^>]*src=\"(?:https?:)?//")

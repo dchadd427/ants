@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The desktop game's icon files (src/ants_app/app_icon_data.inc and ants_3d.rc; docs/INSTALL_AS_APP.md, "The desktop game's icon"): run by ./run_tests.sh --fast and by the CI.
+"""The desktop game's icon files (src/ants_app/app_icon_data.inc and ants_3d.rc): run by ./run_tests.sh --fast and by the CI.
 
 The window icon grid is drawn by tools/make_app_icons.py from the one grid that also draws the web icons. What this holds the committed files to, without a window (the window and the application are
 tests/test_app/test_app_icon.cpp): the tool writes the data include byte for byte as committed, and the Windows resource script (src/ants_app/ants_3d.rc) names an icon file that exists relative to
@@ -44,8 +44,8 @@ class TheDesktopIconFiles(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        folders = {name: os.path.join(cls.tmp.name, name) for name in ("app", "web", "desktop")}
-        done = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "make_app_icons.py"), "--out", folders["app"], "--favicon-dir", folders["web"],
+        folders = {name: os.path.join(cls.tmp.name, name) for name in ("web", "desktop")}
+        done = subprocess.run([sys.executable, "-I", os.path.join(REPO, "tools", "make_app_icons.py"), "--favicon-dir", folders["web"],
                                "--desktop-dir", folders["desktop"], "--check"], capture_output=True, text=True, timeout=300)
         assert done.returncode == 0, done.stdout + done.stderr
         cls.made = folders["desktop"]

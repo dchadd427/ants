@@ -89,7 +89,7 @@ class ThePagesNameOnlyFilesOfThePublicTree(unittest.TestCase):
         public = public_files()
         for page in ("web/shell.html", "web/mapmaker.html", "asset_catalog/index.html"):
             names = named_files(os.path.join(REPO, page), read(os.path.join(REPO, page)))
-            self.assertGreater(len(names), 5, page)
+            self.assertGreaterEqual(len(names), 5, page)
             for url, path in names:
                 with self.subTest(page=page, file=url):
                     self.assertTrue(os.path.exists(os.path.join(REPO, path)), "%s names %s, which is not in the tree" % (page, url))

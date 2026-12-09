@@ -82,10 +82,8 @@ cp -f "${BUILD_DIR}/src/ants_app/index.js" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.wasm" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.data" "${DIST_DIR}/"
 cp -f "${SCRIPT_DIR}/web"/favicon.* "${DIST_DIR}/"
-mkdir -p "${DIST_DIR}/front" "${DIST_DIR}/app"
+mkdir -p "${DIST_DIR}/front"
 cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' pictures, font and scripts (the Map Maker's and the game page's), served at /front/
-cp -f "${SCRIPT_DIR}/web/manifest.webmanifest" "${DIST_DIR}/"             # the installable web app: its manifest (served at /manifest.webmanifest) ...
-cp -f "${SCRIPT_DIR}/web/app"/* "${DIST_DIR}/app/"                  # ... and its icons (tools/make_app_icons.py), served at /app/
 mkdir -p "${DIST_DIR}/asset_catalog"
 cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the catalog page and animation metadata (/asset_catalog/)
 python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")

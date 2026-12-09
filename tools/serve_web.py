@@ -58,7 +58,7 @@ def map_names(folders):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     maps = []
-    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".wasm": "application/wasm", ".js": "text/javascript", ".webmanifest": "application/manifest+json", ".lvl": "application/octet-stream", ".LVL": "application/octet-stream"})
+    extensions_map = dict(http.server.SimpleHTTPRequestHandler.extensions_map, **{".wasm": "application/wasm", ".js": "text/javascript", ".lvl": "application/octet-stream", ".LVL": "application/octet-stream"})
 
     def log_message(self, fmt, *args):
         if os.environ.get("ANTS_SERVE_WEB_LOG"):
