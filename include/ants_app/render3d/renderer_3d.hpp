@@ -355,6 +355,7 @@ private:
     std::vector<WaterRipple> ripples_;
     std::vector<InstanceData3D> carried_lunchboxes_;
     VfxFrameData vfx_data_;
+    StormLightningAnchor storm_lightning_anchor_{};
 
     uint64_t frame_id_{0};
     Render3DStats stats_{};
