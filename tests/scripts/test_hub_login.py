@@ -930,7 +930,23 @@ class TheMe(LoginTest):
         self.assertEqual(body["you"]["k"], self.socket(v).welcome["you"]["k"])               # (the same key as the welcome's)
         self.assertEqual(r.get("cache-control"), "no-store")
         self.assertTrue(r.get("content-type").startswith("application/json"))
-        self.assertEqual(self.visitor().call("GET", "/hub/me").json(), {"login": True, "you": None})
+        self.assertEqual(body["discord_client_id"], self.fake.client_id)
+        self.assertNotIn(self.fake.client_secret, r.text())
+        guest_r = self.visitor().call("GET", "/hub/me")
+        self.assertEqual(guest_r.json(), {"login": True, "you": None, "discord_client_id": self.fake.client_id})
+        self.assertNotIn(self.fake.client_secret, guest_r.text())
+
+    def test_me_omits_discord_client_id_when_unconfigured(self):
+        orig_id = self.rig.cfg.login_client_id
+        self.rig.call(setattr, self.rig.cfg, "login_client_id", "")
+        try:
+            r = self.visitor().call("GET", "/hub/me")
+            self.assertEqual(r.status, 200)
+            body = r.json()
+            self.assertEqual(body, {"login": True, "you": None})
+            self.assertNotIn("discord_client_id", body)
+        finally:
+            self.rig.call(setattr, self.rig.cfg, "login_client_id", orig_id)
 
     def test_only_the_front_page_may_ask(self):
         v = self.member()
@@ -967,7 +983,7 @@ class TheDisplayName(LoginTest):
         c = self.socket(v)
         self.assertEqual(you_without_the_key(c.welcome["you"]), {"name": "Maple Leaf", "mod": False, "role": "none", "pick": "display", "other": "maple.leaf"})
         me = v.call("GET", "/hub/me").json()
-        self.assertEqual(me, {"login": True, "you": c.welcome["you"], "play": {"name": "Maple Leaf"}})        # (`play`: the name that the games show and, on a hub that has the game server's key, its pass: docs/HUB_NICKNAMES.md)
+        self.assertEqual(me, {"login": True, "discord_client_id": self.fake.client_id, "you": c.welcome["you"], "play": {"name": "Maple Leaf"}})        # (`play`: the name that the games show and, on a hub that has the game server's key, its pass: docs/HUB_NICKNAMES.md)
         reader = self.socket()
         reader.drain(0.2)
         c.say("hello from a display name")

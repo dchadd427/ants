@@ -45,6 +45,7 @@ const {
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
+  parseDeepLinkUrlSafe,
   HUB_CHAT_FULL_IMAGE_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
   hasValidChatImageMagic,
@@ -52,6 +53,12 @@ const {
   applyDesktopResponseHeaders,
   findGameBinarySafe,
 } = require('./src/security_guards');
+const {
+  createDiscordRpcClient,
+  createPresenceController,
+  createClientIdDiscovery,
+  isValidClientId,
+} = require('./src/discord_rpc');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -158,6 +165,9 @@ let updaterWired = false;
 let companionServer = null;
 let pendingDeepLinkRoom = '';
 let lastExternalDeepLink = { room: '', at: 0 };
+let discordRpc = null;
+let discordPresence = null;
+let discordClientIdDiscovery = null;
 const devWatchers = [];
 
 function normalizeServerUrl(raw) {
@@ -564,6 +574,10 @@ async function fetchHubState() {
   const takenCount = lobbies.length + live.length;
   const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10);
 
+  if (online && discordClientIdDiscovery) {
+    discordClientIdDiscovery.discover().catch(() => {});
+  }
+
   return {
     online,
     serverUrl: baseUrl,
@@ -758,9 +772,77 @@ function closeChildWindows() {
 function quitApplication() {
   isQuitting = true;
   hiddenForGame = false;
+  destroyDiscordRpc();
   destroySystemTray();
   closeChildWindows();
   app.quit();
+}
+
+function ensureDiscordRpc() {
+  if (discordRpc) return discordRpc;
+  const envClientId = !IS_PACKAGED && isValidClientId(process.env.ANTS_DISCORD_CLIENT_ID)
+    ? process.env.ANTS_DISCORD_CLIENT_ID.trim()
+    : '';
+  const rpc = createDiscordRpcClient({
+    clientId: envClientId,
+    pid: process.pid,
+    serverUrl: getActiveServerUrl(),
+    onActivityJoin: (roomCode) => {
+      if (roomCode) {
+        dispatchDeepLinkRoom(roomCode);
+      }
+    },
+  });
+  discordRpc = rpc;
+  discordPresence = createPresenceController(rpc, { selfPid: process.pid });
+  discordClientIdDiscovery = createClientIdDiscovery({
+    fetchClientId: () => requestHubDiscordClientId(getActiveServerUrl()),
+    hasClientId: () => Boolean(rpc.getClientId()),
+    onClientId: (clientId) => rpc.setClientId(clientId),
+  });
+  if (envClientId) {
+    rpc.start();
+  }
+  return rpc;
+}
+
+function destroyDiscordRpc() {
+  const rpc = discordRpc;
+  discordRpc = null;
+  discordPresence = null;
+  discordClientIdDiscovery = null;
+  if (!rpc) return;
+  try {
+    rpc.destroy();
+  } catch (_err) {}
+}
+
+// The application's public Discord client id, as the hub says it in /hub/me: '' when the hub has none, an error when the hub cannot be asked.
+async function requestHubDiscordClientId(baseUrl) {
+  const targetOrigin = new URL(baseUrl).origin;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+    const response = await fetch(`${baseUrl}/hub/me`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        ...(cookieHeader ? { Cookie: cookieHeader } : {}),
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error(`hub answered ${response.status}`);
+    const data = await response.json();
+    const clientId = data && typeof data.discord_client_id === 'string' ? data.discord_client_id.trim() : '';
+    return isValidClientId(clientId) ? clientId : '';
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 function sanitizeDeepLinkRoom(raw) {
@@ -768,30 +850,7 @@ function sanitizeDeepLinkRoom(raw) {
 }
 
 function parseDeepLinkUrl(rawUrl) {
-  if (typeof rawUrl !== 'string') return null;
-  const trimmed = rawUrl.trim();
-  if (!/^ants3d:\/\//i.test(trimmed)) return null;
-  let parsed;
-  try {
-    parsed = new URL(trimmed);
-  } catch (_err) {
-    return null;
-  }
-  const host = (parsed.hostname || '').toLowerCase();
-  const pathParts = (parsed.pathname || '')
-    .split('/')
-    .map((p) => p.trim())
-    .filter(Boolean);
-  if (host === 'join') {
-    const room = sanitizeDeepLinkRoom(pathParts[0] || parsed.searchParams.get('room') || '');
-    return { action: 'join', room };
-  }
-  if (host === 'open' || host === '') {
-    const room = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
-    return { action: room ? 'join' : 'open', room };
-  }
-  const fallbackRoom = sanitizeDeepLinkRoom(parsed.searchParams.get('room') || '');
-  return { action: fallbackRoom ? 'join' : 'open', room: fallbackRoom };
+  return parseDeepLinkUrlSafe(rawUrl);
 }
 
 function extractDeepLinkFromArgv(argv) {
@@ -1405,6 +1464,34 @@ async function launchGame(options) {
   }
 
   activeGameChild = child;
+  const gamePresence = isTutorialLaunch
+    ? { mode: 'tutorial' }
+    : opts.replayLive && typeof opts.liveId === 'string' && opts.liveId.trim()
+    ? {
+        mode: 'spectate',
+        liveId: opts.liveId.trim(),
+        map: typeof opts.spectateMap === 'string' ? opts.spectateMap : '',
+      }
+    : isReplayLaunch
+    ? {
+        mode: 'replay',
+        map: typeof opts.replayMap === 'string' ? opts.replayMap : '',
+      }
+    : {
+        mode: 'match',
+        map:
+          (typeof opts.prefetchMap === 'string' && opts.prefetchMap) ||
+          (typeof opts.roomMap === 'string' && opts.roomMap) ||
+          (typeof opts.map === 'string' && opts.map) ||
+          '',
+        roomCode: launchRoom,
+        gameMode: typeof opts.gameMode === 'string' ? opts.gameMode : 'highest-score',
+        alone: opts.alone === true,
+        online: isOnlineLaunch,
+      };
+  if (discordPresence) {
+    discordPresence.gameStarted(child.pid, gamePresence);
+  }
   sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
@@ -1417,6 +1504,9 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
+    if (discordPresence) {
+      discordPresence.gameEnded();
+    }
     restoreMainWindow('game-error');
     sendGameStatus({
       state: 'error',
@@ -1427,6 +1517,9 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
+    if (discordPresence) {
+      discordPresence.gameEnded();
+    }
     if (stderrLineBuf) {
       parseExitActionLine(stderrLineBuf);
       stderrLineBuf = '';
@@ -1790,6 +1883,9 @@ async function fetchHubPlayIdentity(baseUrl) {
     if (!response.ok) return null;
     const data = await response.json();
     if (!data || typeof data !== 'object') return null;
+    if (typeof data.discord_client_id === 'string' && isValidClientId(data.discord_client_id)) {
+      ensureDiscordRpc().setClientId(data.discord_client_id.trim());
+    }
     const you = data.you && typeof data.you === 'object' && !Array.isArray(data.you) ? data.you : null;
     const play = data.play && typeof data.play === 'object' && !Array.isArray(data.play) ? data.play : null;
     const youName = you && typeof you.name === 'string' ? you.name.trim() : '';
@@ -2475,6 +2571,13 @@ function registerIpcHandlers() {
     assertAuthorizedIpc(event);
     return launchGame(options);
   });
+  ipcMain.handle('discord:setPresence', (event, payload) => {
+    assertAuthorizedIpc(event);
+    if (discordPresence) {
+      discordPresence.rendererPresence(payload);
+    }
+    return { ok: true };
+  });
 }
 
 const gotSingleInstanceLock = app.requestSingleInstanceLock();
@@ -2564,6 +2667,8 @@ if (!gotSingleInstanceLock) {
     createWindow();
     ensureSystemTray();
     startCompanionServer();
+    ensureDiscordRpc();
+    discordClientIdDiscovery.discover().catch(() => {});
     setupDevAutoReload();
     unifiedCatalog.refreshFromServer(true).catch(() => {});
 
@@ -2599,6 +2704,7 @@ if (!gotSingleInstanceLock) {
 
   app.on('will-quit', () => {
     isQuitting = true;
+    destroyDiscordRpc();
     destroySystemTray();
     if (companionServer) {
       try { companionServer.close(); } catch (_err) {}

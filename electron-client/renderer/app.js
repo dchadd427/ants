@@ -1617,6 +1617,7 @@
     updateProfileHeader();
     updateMobileTabLabels();
     syncActiveRoomBar();
+    syncDiscordPresence();
     if (isMobileTabMode()) {
       setMobileTab('games');
     }
@@ -1884,6 +1885,9 @@
     renderSidebarPlayers();
     updateNavStats();
     updateProfileHeader();
+    if (state.gameRunning) {
+      syncDiscordPresence();
+    }
     return { online: Boolean(state.hub.online) };
   }
 
@@ -2667,6 +2671,7 @@
         seatKey,
         rejoinEntry,
         prefetchMap: launchMap,
+        gameMode: state.lobby.gameMode,
         lighting: launchLighting,
         teamColors: launchTeamColors,
         name: getActivePlayDisplayName(),
@@ -4465,6 +4470,7 @@
     const res = await platform.launchGame({
       ...buildCommonDisplayLaunchOpts(),
       liveId: match.id,
+      spectateMap: typeof match.map === 'string' ? match.map : '',
       lighting: state.lobby.lighting,
       userInitiated: true,
     });
@@ -4782,7 +4788,71 @@
     try { state.ws.send(serialized); } catch (_err) {}
   }
 
+  function findActiveLiveMatchForDiscord() {
+    const liveList = state.hub && Array.isArray(state.hub.live) ? state.hub.live : [];
+    if (!liveList.length) return null;
+    const myName = String(getActivePlayDisplayName() || '').trim().toLowerCase();
+    if (myName) {
+      const byName = liveList.find(
+        (m) =>
+          m &&
+          typeof m.id === 'string' &&
+          Array.isArray(m.players) &&
+          m.players.some((p) => typeof p === 'string' && p.trim().toLowerCase() === myName)
+      );
+      if (byName) return byName;
+    }
+    const snap = state.lobby && state.lobby.lastMatchReturn;
+    if (snap && snap.mode === 'online' && Number.isInteger(snap.slotNumber) && snap.slotNumber > 0) {
+      const bySlot = liveList.find((m) => m && typeof m.id === 'string' && m.slot === snap.slotNumber);
+      if (bySlot) return bySlot;
+    }
+    return null;
+  }
+
+  function syncDiscordPresence(force) {
+    if (!platform.isElectron || typeof platform.setDiscordPresence !== 'function') return;
+    let payload;
+    if (state.gameRunning) {
+      const liveMatch = findActiveLiveMatchForDiscord();
+      if (!liveMatch) return;
+      payload = {
+        mode: 'match',
+        liveId: liveMatch.id,
+        map: typeof liveMatch.map === 'string' ? liveMatch.map : (state.lobby.selectedMapName || ''),
+        gameMode: liveMatch.mode === '187' ? '187' : (state.lobby.gameMode || 'highest-score'),
+        online: true,
+      };
+    } else if ((state.lobbyClient || state.activeView === 'lobby') && state.lobby.roomCode) {
+      const seats = Array.isArray(state.lobby.seats) ? state.lobby.seats : [];
+      const openOrFilled = seats.filter((s) => s && s.kind !== 'closed').length;
+      const occupied = seats.filter((s) => s && (s.kind === 'human' || s.kind === 'bot')).length;
+      const online = Boolean(state.lobbyClient && state.lobby.connected);
+      payload = {
+        mode: 'lobby',
+        map: state.lobby.selectedMapName || '',
+        roomCode: state.lobby.roomCode,
+        slotNumber: Number.isInteger(state.lobby.slotNumber) ? state.lobby.slotNumber : 0,
+        visibility: online ? (state.lobby.visibility === 'public' ? 'public' : 'invite') : 'offline',
+        playerCount: Math.max(1, occupied),
+        maxPlayers: Math.max(2, Math.min(4, openOrFilled || 4)),
+        gameMode: state.lobby.gameMode || 'highest-score',
+        online,
+      };
+    } else {
+      payload = {
+        mode: 'hub',
+        view: state.activeView || 'hub',
+      };
+    }
+    const serialized = JSON.stringify(payload);
+    if (!force && serialized === state.lastDiscordPresenceKey) return;
+    state.lastDiscordPresenceKey = serialized;
+    platform.setDiscordPresence(payload).catch(() => {});
+  }
+
   function sendHubPresence(force) {
+    syncDiscordPresence(force);
     if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
     const isConfirmedPublic = Boolean(
       state.lobby.connected &&

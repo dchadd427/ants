@@ -43,7 +43,7 @@ LISTED = {"/", "/matches", "/mapmaker", "/changelog", "/legal"}
 UNIFIED_APP = {"/"}
 NOT_LISTED = {"/match", "/play", "/asset_catalog/"}                                                                      # (a match, the game page, and the sprite catalog: pages that are there, and ask not to be in a search engine)
 NAMES_ITSELF = {"/play"}                                                                                 # (a page that is not listed and still names its own address: /play?live=, /play?replay=, /play?anything is this one file, so each says "/play" and noindex)
-NO_CARD = {"/", "/asset_catalog/"}                                                                       # (a page that is not made to be shared has no share card)
+NO_CARD = {"/asset_catalog/"}                                                                    # (a page that is not made to be shared has no share card)
 CONF = stats.strip_comments(stats.read("docker", "nginx.conf"))
 
 
@@ -182,6 +182,7 @@ class ThePages(unittest.TestCase):
             robots = [c.replace(" ", "").split(",") for c in head.meta("name", "robots")]
             if address in UNIFIED_APP:
                 self.assertEqual([r for r in robots if "noindex" in r], [], address)
+                self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + address], address)         # (the front page is shared too: its card names its own address)
             elif address in LISTED:
                 self.assertEqual(canonical, [PLACEHOLDER + address], address)
                 self.assertEqual(head.meta("property", "og:url"), [PLACEHOLDER + address], address)

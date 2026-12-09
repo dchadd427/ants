@@ -61,4 +61,5 @@ contextBridge.exposeInMainWorld('antsBridge', {
     return () => ipcRenderer.removeListener('window:close-requested', listener);
   },
   resolveWindowClose: (payload) => ipcRenderer.invoke('window:resolveClose', payload),
+  setDiscordPresence: (presence) => ipcRenderer.invoke('discord:setPresence', presence),
 });

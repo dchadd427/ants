@@ -1306,6 +1306,9 @@
       async resolveWindowClose() {
         return { ok: false, action: 'cancel' };
       },
+      async setDiscordPresence() {
+        return { ok: false };
+      },
     };
   }
 
@@ -1418,6 +1421,10 @@
         typeof bridge.resolveWindowClose === 'function'
           ? bridge.resolveWindowClose(payload)
           : Promise.resolve({ ok: false, action: 'cancel' }),
+      setDiscordPresence: (presence) =>
+        typeof bridge.setDiscordPresence === 'function'
+          ? bridge.setDiscordPresence(presence)
+          : Promise.resolve({ ok: false }),
     };
   }
 

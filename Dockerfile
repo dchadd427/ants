@@ -223,12 +223,15 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     test -s /src/map_site/html/map_pages/map/treasure.html && test -s /src/map_site/html/map_pages/library/1.html && test -s /src/map_site/html/map_library_data.js && test -s /src/map_site/addresses.txt && \
     ! grep -rlE '@@(TITLE|DESCRIPTION|CANONICAL|IMAGE|BODY|SCRIPTS|GAME_VERSION|BUILD_ID|BUILD_DATE)@@' /src/map_site/html
 
+# The front page (electron-client/renderer/index.html) is stamped with the site's address in the same layer as the pages of web/ (its share card names the address): the runner takes the finished file from here.
+COPY electron-client/renderer/index.html /src/lobby.html
+
 # The address that the pages name themselves by (web/SITE_ORIGIN, one line): the canonical link, the share card's address and picture and the structured data of a page carry @@SITE_ORIGIN@@, which becomes that address here, in the finished pages
 # (after the stamps and the changelog above, so that none of them depends on it; docs/private/BUILD_AND_RUN_DOCKER.md "Search engines and share cards"), and tools/seo_files.py makes robots.txt and sitemap.xml with the same address, and sitemap-library.xml for the map pages
 # (the addresses that the layer above wrote). It refuses an address that is not an origin before anything uses it. The build stops if a placeholder is left or a file is empty.
 RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     python3 tools/seo_files.py "${ORIGIN}" /src --pages /src/map_site/addresses.txt && \
-    for PAGE in /src/build_web/src/ants_app/index.html /src/matches.html /src/match.html /src/legal.html /src/mapmaker.html /src/changelog/changelog.html; do \
+    for PAGE in /src/build_web/src/ants_app/index.html /src/matches.html /src/match.html /src/legal.html /src/mapmaker.html /src/lobby.html /src/changelog/changelog.html; do \
         sed -i "s|@@SITE_ORIGIN@@|${ORIGIN}|g" "$PAGE" || exit 1; \
         if grep -q '@@SITE_ORIGIN@@' "$PAGE"; then echo "the site's address is left as a placeholder in $PAGE" >&2; exit 1; fi; \
     done && \
@@ -271,7 +274,7 @@ COPY web/front/ /usr/share/nginx/html/front/
 COPY web/404.html web/50x.html /usr/share/nginx/html/
 
 # The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
-COPY electron-client/renderer/index.html /usr/share/nginx/html/lobby.html
+COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
 COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css /usr/share/nginx/html/
 COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js /usr/share/nginx/html/
 COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js /usr/share/nginx/html/src/

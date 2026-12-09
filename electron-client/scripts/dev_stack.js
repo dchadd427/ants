@@ -3529,6 +3529,7 @@ function createDevHub(hubOpts) {
         const you = buildYouPayload(resolved.user);
         sendDesktopJson(res, 200, {
           login: true,
+          ...(discordCfg.clientId ? { discord_client_id: discordCfg.clientId } : {}),
           you: you ? { ...you, mod: isMod(you.role) } : null,
           play: buildPlayPayload(resolved.user),
         });
@@ -3708,6 +3709,7 @@ function createDevHub(hubOpts) {
         login: true,
         authenticated: Boolean(currentUser),
         discordOAuth: discordCfg.enabled,
+        ...(discordCfg.clientId ? { discord_client_id: discordCfg.clientId } : {}),
         you: you ? { ...you, mod: isMod(you.role) } : null,
         ...(currentUser ? { play: buildPlayPayload(currentUser) } : {}),
       });
