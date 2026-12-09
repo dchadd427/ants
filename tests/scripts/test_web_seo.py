@@ -203,7 +203,8 @@ class ThePages(unittest.TestCase):
             self.assertEqual(head.meta("property", "og:description"), head.meta("name", "description"), where)
             self.assertEqual(head.meta("property", "og:type"), ["website"], where)
             self.assertEqual(head.meta("property", "og:site_name"), ["Ants!"], where)
-            self.assertEqual(head.meta("name", "twitter:card"), ["summary"], where)                # (the square picture below is a summary card: X and Discord take the rest from the Open Graph lines)
+            expected_card = "summary_large_image" if where == "/" else "summary"
+            self.assertEqual(head.meta("name", "twitter:card"), [expected_card], where)    # (/ uses the 1200x630 wide banner; other pages use a 300x300 square summary card)
             image = head.meta("property", "og:image")
             self.assertEqual(len(image), 1, where)
             self.assertTrue(image[0].startswith(PLACEHOLDER + "/"), image)             # (an absolute address: the card is read by a program that is not on the site)
