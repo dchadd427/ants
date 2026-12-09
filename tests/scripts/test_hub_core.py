@@ -1818,5 +1818,114 @@ class TheCommandLine(unittest.TestCase):
         self.assertIn("%s alice: hello there" % self.ref("1001"), out)
 
 
+class RoomColors(WorldTest):
+    def send(self, peer, obj):
+        self.w.chat.on_text(peer, json.dumps(obj))
+
+    def test_sync_empty_populated_and_unsubscribe(self):
+        self.send(self.reader, {"t": "room_colors_sync", "room": "room_a"})
+        self.assertEqual(self.reader.kinds("room_colors"), [{"t": "room_colors", "room": "room_a", "colors": ["", "", "", ""]}])
+        self.send(self.alice, {"t": "room_colors", "room": "room_a", "colors": ["#FF00aa", "", "#00ff00", ""]})
+        expected = {"t": "room_colors", "room": "room_a", "colors": ["#ff00aa", "", "#00ff00", ""]}
+        self.assertEqual(self.alice.kinds("room_colors"), [expected])
+        self.assertEqual(self.reader.kinds("room_colors")[-1], expected)
+        self.assertEqual(self.bob.kinds("room_colors"), [])
+        self.send(self.bob, {"t": "room_colors_sync", "room": "room_a"})
+        self.assertEqual(self.bob.kinds("room_colors"), [expected])
+        self.send(self.bob, {"t": "room_colors_sync", "room": ""})
+        self.assertEqual(len(self.bob.kinds("room_colors")), 1)
+        self.send(self.alice, {"t": "room_colors", "room": "room_a", "colors": ["#112233", "", "", ""]})
+        self.assertEqual(len(self.bob.kinds("room_colors")), 1)
+
+    def test_presence_room_receives_broadcast_and_clear_removes_saved(self):
+        self.send(self.bob, {"t": "here", "at": "wait", "pub": True, "code": "room_b"})
+        self.send(self.alice, {"t": "room_colors", "room": "room_b", "colors": ["#abcdef", "", "", ""]})
+        self.assertEqual(self.bob.kinds("room_colors"), [{"t": "room_colors", "room": "room_b", "colors": ["#abcdef", "", "", ""]}])
+        self.send(self.alice, {"t": "room_colors", "room": "room_b", "colors": ["", "", "", ""]})
+        self.assertNotIn("room_b", self.w.chat.room_colors)
+        self.assertEqual(self.bob.kinds("room_colors")[-1], {"t": "room_colors", "room": "room_b", "colors": ["", "", "", ""]})
+
+    def test_owner_protection_and_transfer_on_leave_and_disconnect(self):
+        alice2 = self.w.join(ALICE)
+        self.send(self.alice, {"t": "room_colors", "room": "room_c", "colors": ["#111111", "", "", ""]})
+        self.send(alice2, {"t": "room_colors_sync", "room": "room_c"})
+        self.send(self.bob, {"t": "room_colors", "room": "room_c", "colors": ["#222222", "", "", ""]})
+        self.assertEqual(self.bob.codes(), ["power"])
+        self.assertEqual(self.w.chat.room_colors["room_c"], ["#111111", "", "", ""])
+        # alice leaves via sync "", but alice2 is still in room_c so ownership stays
+        self.send(self.alice, {"t": "room_colors_sync", "room": ""})
+        self.send(self.bob, {"t": "room_colors", "room": "room_c", "colors": ["#222222", "", "", ""]})
+        self.assertEqual(self.bob.codes(), ["power", "power"])
+        # alice2 disconnects -> ownership is released and bob can take over
+        alice2.closed = True
+        self.w.chat.peers.discard(alice2)
+        self.w.chat.on_close(alice2)
+        self.assertNotIn("room_c", self.w.chat.room_color_owners)
+        self.send(self.bob, {"t": "room_colors", "room": "room_c", "colors": ["#222222", "", "", ""]})
+        self.assertEqual(self.w.chat.room_colors["room_c"], ["#222222", "", "", ""])
+        self.assertEqual(self.w.chat.room_color_owners["room_c"], BOB.account_id)
+
+    def test_guest_banned_and_invalid_payloads_rejected(self):
+        self.send(self.reader, {"t": "room_colors", "room": "room_d", "colors": ["#112233", "", "", ""]})
+        self.assertEqual(self.reader.codes(), ["login"])
+        self.w.store.ban(BOB.account_id, "mod", "bob")
+        self.send(self.bob, {"t": "room_colors", "room": "room_d", "colors": ["#112233", "", "", ""]})
+        self.assertEqual(self.bob.codes(), ["banned"])
+        for bad_room in (None, 123, "BAD ROOM!", "A" * 33, "Upper"):
+            self.send(self.alice, {"t": "room_colors_sync", "room": bad_room})
+        for bad_msg in (
+            {"t": "room_colors", "room": "", "colors": ["", "", "", ""]},
+            {"t": "room_colors", "room": "BAD!", "colors": ["", "", "", ""]},
+            {"t": "room_colors", "room": "room_d", "colors": "nope"},
+            {"t": "room_colors", "room": "room_d", "colors": ["", "", ""]},
+            {"t": "room_colors", "room": "room_d", "colors": ["#12345", "", "", ""]},
+            {"t": "room_colors", "room": "room_d", "colors": ["red", "", "", ""]},
+            {"t": "room_colors", "room": "room_d", "colors": [123, "", "", ""]},
+        ):
+            self.send(self.alice, bad_msg)
+        self.assertEqual(self.alice.codes(), ["bad"] * 12)
+
+    def test_async_path_offloads_ban_check_and_broadcasts(self):
+        calls = []
+
+        async def run_db(fn, *args, **kwargs):
+            calls.append(getattr(fn, "__name__", str(fn)))
+            return fn(*args, **kwargs)
+
+        async def drive():
+            await self.w.chat.on_text_async(self.bob, json.dumps({"t": "room_colors_sync", "room": "room_e"}), run_db)
+            await self.w.chat.on_text_async(self.alice, json.dumps({"t": "room_colors", "room": "room_e", "colors": ["#ABCDEF", "", "", ""]}), run_db)
+            await self.w.chat.on_text_async(self.bob, json.dumps({"t": "room_colors", "room": "room_e", "colors": ["#000000", "", "", ""]}), run_db)
+            self.w.store.ban(BOB.account_id, "mod", "bob")
+            await self.w.chat.on_text_async(self.bob, json.dumps({"t": "room_colors", "room": "room_e", "colors": ["#000000", "", "", ""]}), run_db)
+
+        asyncio.run(drive())
+        self.assertGreaterEqual(calls.count("is_banned"), 3)
+        self.assertEqual(self.bob.kinds("room_colors")[-1], {"t": "room_colors", "room": "room_e", "colors": ["#abcdef", "", "", ""]})
+        self.assertEqual(self.bob.codes(), ["power", "banned"])
+
+    def test_lru_bound_500_rooms(self):
+        for i in range(505):
+            self.send(self.alice, {"t": "room_colors", "room": f"r{i}", "colors": ["#112233", "", "", ""]})
+        self.assertEqual(len(self.w.chat.room_colors), 500)
+        self.assertEqual(len(self.w.chat.room_color_owners), 1)
+        self.assertNotIn("r0", self.w.chat.room_colors)
+        self.assertNotIn("r4", self.w.chat.room_colors)
+        self.assertIn("r5", self.w.chat.room_colors)
+        self.assertIn("r504", self.w.chat.room_colors)
+        # Touch r5 via sync so r6 becomes oldest and gets evicted next
+        self.send(self.bob, {"t": "room_colors_sync", "room": "r5"})
+        self.send(self.alice, {"t": "room_colors", "room": "r505", "colors": ["#445566", "", "", ""]})
+        self.assertIn("r5", self.w.chat.room_colors)
+        self.assertNotIn("r6", self.w.chat.room_colors)
+        # Distinct sockets staying in rooms also cap room_color_owners at 500
+        for i in range(505):
+            p = self.w.join(session.Identity(str(5000 + i), f"u{i}", False))
+            self.send(p, {"t": "room_colors", "room": f"own{i}", "colors": ["", "", "", ""]})
+        self.assertEqual(len(self.w.chat.room_color_owners), 500)
+        self.assertNotIn("own0", self.w.chat.room_color_owners)
+        self.assertIn("own504", self.w.chat.room_color_owners)
+
+
 if __name__ == "__main__":
     unittest.main()
