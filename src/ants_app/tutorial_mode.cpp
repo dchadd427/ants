@@ -129,6 +129,15 @@ std::string TutorialHintFormatter::health_marks_key() const {
     return hk.formatted(HotkeyAction::HealthMarks);
 }
 
+std::string TutorialHintFormatter::quick_ping_key() const {
+    const HotkeyMap& hk = (hotkeys_ != nullptr) ? *hotkeys_ : HotkeyMap::defaults();
+    return hk.formatted(HotkeyAction::QuickPing);
+}
+
+std::string TutorialHintFormatter::ping_wheel_key() const {
+    return std::string("Alt / ") + quick_ping_key() + " + Click";
+}
+
 const char* TutorialHintFormatter::deselect_key() const noexcept {
     switch (scheme_) {
         case TutorialControlScheme::Authentic1998: return "Esc";
@@ -138,7 +147,7 @@ const char* TutorialHintFormatter::deselect_key() const noexcept {
 
 const std::array<TutorialLessonMeta, kTutorialLessonCount>& tutorial_lesson_catalog() noexcept {
     static const std::array<TutorialLessonMeta, kTutorialLessonCount> kCatalog = {{
-        // Basic Track (8 core lessons)
+        // Basic Track (9 core lessons)
         {TutorialLessonId::SelectAndMove,     TutorialTrack::Basic,    0u, "1. Select & Move",        "Click, waypoint, drag-box squad"},
         {TutorialLessonId::FoodAndHatching,   TutorialTrack::Basic,    1u, "2. Food, Hatch & Heal",   "Harvest, hatch & anthill healing"},
         {TutorialLessonId::PowerUpMastery,    TutorialTrack::Basic,    2u, "3. Pick Up Power-Ups",    "Morph Worker into Combat Ant"},
@@ -147,6 +156,7 @@ const std::array<TutorialLessonMeta, kTutorialLessonCount>& tutorial_lesson_cata
         {TutorialLessonId::FireAnt,           TutorialTrack::Basic,    5u, "6. Fire Ant",             "Ignite & extinguish firewalls"},
         {TutorialLessonId::SwimmerAnt,        TutorialTrack::Basic,    6u, "7. Swimmer Rescue",       "Swim, bridge, rescue island ants"},
         {TutorialLessonId::ThiefHeist,        TutorialTrack::Basic,    7u, "8. Thief Heist",          "Raid enemy anthill for +50 pts"},
+        {TutorialLessonId::TacticalPings,     TutorialTrack::Basic,    8u, "9. Teammate Pings",       "Danger, Assist & Attack wheel"},
         // Advanced Tech Track (8 pro 1998 drills)
         {TutorialLessonId::AdvWalkOverPowerUp,TutorialTrack::Advanced, 0u, "1. Walk Over Power-Ups",  "Chain clicks across 3 mud PUs"},
         {TutorialLessonId::AdvStandOnPowerUp, TutorialTrack::Advanced, 1u, "2. Stand On Power-Up",    "Lock a PU via unreachable click"},
@@ -197,6 +207,7 @@ void TutorialDirector::start(sim::SimulationEngine& sim,
     pending_sfx_ = TutorialSfx::None;
     pending_select_ant_id_ = 0u;
     pending_clear_selection_ = false;
+    pending_ping_ = PendingPing{};
     last_selection_ = TutorialSelectionView{};
 
     ensure_anchor_and_clock(sim);
@@ -207,6 +218,7 @@ void TutorialDirector::stop() noexcept {
     active_ = false;
     graduation_mode_ = TutorialGraduationMode::None;
     step_dwell_timer_sec_ = 0.0f;
+    pending_ping_ = PendingPing{};
     snapshot_ = TutorialHudSnapshot{};
     pending_camera_ = TutorialCameraRequest{};
     pending_sfx_ = TutorialSfx::None;
@@ -234,12 +246,12 @@ void TutorialDirector::restart_lesson(sim::SimulationEngine& sim) {
 void TutorialDirector::restart_tutorial(sim::SimulationEngine& sim) {
     if (!active_) return;
     start(sim, hints_.scheme(), hints_.hotkeys());
-    show_toast("Tutorial restarted from Basic 1/8!", TutorialToastTone::InfoGold, 2.6f);
+    show_toast("Tutorial restarted from Basic 1/9!", TutorialToastTone::InfoGold, 2.6f);
 }
 
 void TutorialDirector::skip_lesson(sim::SimulationEngine& sim) {
     if (!active_) return;
-    if (lesson_ == TutorialLessonId::ThiefHeist) {
+    if (lesson_ == TutorialLessonId::TacticalPings) {
         graduation_mode_ = (celebrate_timer_sec_ > 0.0f || is_basic_graduated())
             ? TutorialGraduationMode::BasicComplete
             : TutorialGraduationMode::None;
@@ -279,6 +291,7 @@ void TutorialDirector::request_focus_camera() {
         case TutorialLessonId::ThiefHeist:
             target = (step_ >= 1u) ? tmap::kGreenHillEntrance : tmap::kLesson8CameraCenter;
             break;
+        case TutorialLessonId::TacticalPings:     target = tmap::kLesson9CameraCenter; break;
         case TutorialLessonId::AdvWalkOverPowerUp: target = tmap::kLesson3CameraCenter; break;
         case TutorialLessonId::AdvStandOnPowerUp:  target = tmap::kLesson3CameraCenter; break;
         case TutorialLessonId::AdvGuideEating:     target = tmap::kAdv3CameraCenter; break;
@@ -420,6 +433,9 @@ void TutorialDirector::ensure_anchor_and_clock(sim::SimulationEngine& sim) {
 
 void TutorialDirector::clear_training_units_and_props(sim::SimulationEngine& sim) {
     ensure_anchor_and_clock(sim);
+    if (sim.alliance_of(tmap::kPlayerTeam) == tmap::kBlueTeam) {
+        sim.stats_manager_mut().break_alliance(tmap::kPlayerTeam, tmap::kBlueTeam);
+    }
     std::vector<uint32_t> to_remove;
     for (const auto& a : sim.get_world_state().ants) {
         if (a.id != anchor_red_id_ && a.id != anchor_blue_id_) {
@@ -488,6 +504,7 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
     adv6_mud_order_issued_ = false;
     adv7_lit_mask_ = 0u;
     lesson2_hatch_started_ = false;
+    pending_ping_ = PendingPing{};
     pending_select_ant_id_ = 0u;
     pending_clear_selection_ = false;
     last_selection_ = TutorialSelectionView{};
@@ -503,6 +520,7 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
         case TutorialLessonId::FireAnt:            setup_lesson_6_fire(sim); break;
         case TutorialLessonId::SwimmerAnt:         setup_lesson_7_swimmer(sim); break;
         case TutorialLessonId::ThiefHeist:         setup_lesson_8_thief(sim); break;
+        case TutorialLessonId::TacticalPings:      setup_lesson_9_tactical_pings(sim); break;
         case TutorialLessonId::AdvWalkOverPowerUp: setup_adv_1_walk_over(sim); break;
         case TutorialLessonId::AdvStandOnPowerUp:  setup_adv_2_stand_on(sim); break;
         case TutorialLessonId::AdvGuideEating:     setup_adv_3_guide_eating(sim); break;
@@ -511,7 +529,7 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
         case TutorialLessonId::AdvWorkerPingPong:  setup_adv_6_ping_pong(sim); break;
         case TutorialLessonId::AdvMudHumping:      setup_adv_7_mud_humping(sim); break;
         case TutorialLessonId::AdvFireEnemyBase:   setup_adv_8_fire_base(sim); break;
-        case TutorialLessonId::GraduationSandbox:  setup_lesson_9_sandbox(sim); break;
+        case TutorialLessonId::GraduationSandbox:  setup_lesson_sandbox(sim); break;
         case TutorialLessonId::Count:              break;
     }
 
@@ -535,6 +553,7 @@ void TutorialDirector::advance_step(sim::SimulationEngine& sim, const char* toas
     saw_bridge_completed_ = false;
     saw_thief_stole_ = false;
     bridge_chain_progress_ = 0u;
+    pending_ping_ = PendingPing{};
 
     if (toast_msg != nullptr && toast_msg[0] != '\0') {
         show_toast(toast_msg, TutorialToastTone::SuccessEmerald, 2.8f);
@@ -546,10 +565,10 @@ void TutorialDirector::advance_step(sim::SimulationEngine& sim, const char* toas
 void TutorialDirector::complete_lesson(sim::SimulationEngine& sim) {
     const bool was_basic_grad = is_basic_graduated();
     const bool was_adv_grad = is_advanced_graduated();
-    completed_mask_ = static_cast<uint16_t>(completed_mask_ | (1u << static_cast<unsigned>(lesson_)));
+    completed_mask_ |= (1u << static_cast<unsigned>(lesson_));
     celebrate_timer_sec_ = 1.65f;
 
-    const bool basic_just_finished = (lesson_ == TutorialLessonId::ThiefHeist && is_basic_graduated()) ||
+    const bool basic_just_finished = (lesson_ == TutorialLessonId::TacticalPings && is_basic_graduated()) ||
                                      (!was_basic_grad && is_basic_graduated());
     const bool adv_just_finished = (lesson_ == TutorialLessonId::AdvFireEnemyBase && is_advanced_graduated()) ||
                                    (!was_adv_grad && is_advanced_graduated());
@@ -721,6 +740,10 @@ void TutorialDirector::setup_current_step(sim::SimulationEngine& sim, bool show_
         case TutorialLessonId::ThiefHeist:
             break;
 
+        case TutorialLessonId::TacticalPings:
+            setup_lesson_9_step(sim);
+            break;
+
         default:
             break;
     }
@@ -798,48 +821,6 @@ void TutorialDirector::setup_lesson_8_thief(sim::SimulationEngine& sim) {
     pending_select_ant_id_ = hero_ant_id_;
 }
 
-void TutorialDirector::setup_lesson_9_sandbox(sim::SimulationEngine& sim) {
-    sim.set_player_eggs(tmap::kPlayerTeam, tmap::kStartingEggs);
-    if (sim.get_player_score(tmap::kPlayerTeam) < 400) {
-        sim.set_player_score(tmap::kPlayerTeam, 400);
-    }
-    sim.set_player_score(tmap::kEnemyTeam, tmap::kLesson8EnemyScore);
-
-    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson3aPowerupTile));
-    sim.grid_mut().place_powerup(tmap::kLesson3aPowerupTile.x, tmap::kLesson3aPowerupTile.y, tmap::kPuTypeCombat);
-    for (size_t i = 0; i < tmap::kLesson3bCausewayTiles.size(); ++i) {
-        const auto p = tmap::kLesson3bCausewayTiles[i];
-        sim.clear_cell_interactive_silent(to_coord(p));
-        sim.grid_mut().place_powerup(p.x, p.y, tmap::kLesson3bCausewayPuTypes[i]);
-    }
-    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson3cPowerupTile));
-    sim.grid_mut().place_powerup(tmap::kLesson3cPowerupTile.x, tmap::kLesson3cPowerupTile.y, tmap::kPuTypeThief);
-    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson5DefuseTarget));
-    sim.grid_mut().place_bomb(static_cast<uint32_t>(tmap::kLesson5DefuseTarget.x),
-                              static_cast<uint32_t>(tmap::kLesson5DefuseTarget.y),
-                              tmap::kEnemyTeam);
-    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson6ExtinguishTarget));
-    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6ExtinguishTarget.x),
-                                  static_cast<uint32_t>(tmap::kLesson6ExtinguishTarget.y),
-                                  tmap::kEnemyTeam);
-
-    static constexpr std::array<sim::AntType, 6> kAllClasses = {{
-        sim::AntType::Worker, sim::AntType::Combat, sim::AntType::Bomber,
-        sim::AntType::Fire,   sim::AntType::Swimmer, sim::AntType::Thief
-    }};
-    for (size_t i = 0; i < kAllClasses.size(); ++i) {
-        const int32_t ox = static_cast<int32_t>(i % 3u) * 2 - 2;
-        const int32_t oy = static_cast<int32_t>(i / 3u) * 2 - 1;
-        const uint32_t id = sim.spawn_unit(tmap::kPlayerTeam, kAllClasses[i],
-                                           sim::TileCoord{tmap::kSandboxPlayerSpawn.x + ox, tmap::kSandboxPlayerSpawn.y + oy}, false);
-        if (i == 0u) hero_ant_id_ = id;
-        squad_ant_ids_.push_back(id);
-    }
-    target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kSandboxEnemySpawn), false);
-    sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson4EnemySpawn), false);
-    pending_clear_selection_ = true;
-}
-
 // ============================================================================
 // Per-Frame Update & Basic Track Evaluators
 // ============================================================================
@@ -861,7 +842,7 @@ void TutorialDirector::update(sim::SimulationEngine& sim,
         celebrate_timer_sec_ -= dt;
         if (celebrate_timer_sec_ <= 0.0f) {
             celebrate_timer_sec_ = 0.0f;
-            if (lesson_ == TutorialLessonId::ThiefHeist) {
+            if (lesson_ == TutorialLessonId::TacticalPings) {
                 graduation_mode_ = TutorialGraduationMode::BasicComplete;
                 setup_lesson(sim, TutorialLessonId::GraduationSandbox, false);
                 return;
@@ -890,6 +871,7 @@ void TutorialDirector::update(sim::SimulationEngine& sim,
         case TutorialLessonId::FireAnt:            tick_lesson_6(sim, selection); break;
         case TutorialLessonId::SwimmerAnt:         tick_lesson_7(sim, selection); break;
         case TutorialLessonId::ThiefHeist:         tick_lesson_8(sim, selection); break;
+        case TutorialLessonId::TacticalPings:      tick_lesson_9_tactical_pings(sim, dt); break;
         case TutorialLessonId::AdvWalkOverPowerUp: tick_adv_1_walk_over(sim, dt); break;
         case TutorialLessonId::AdvStandOnPowerUp:  tick_adv_2_stand_on(sim, dt); break;
         case TutorialLessonId::AdvGuideEating:     tick_adv_3_guide_eating(sim, dt); break;
@@ -898,7 +880,7 @@ void TutorialDirector::update(sim::SimulationEngine& sim,
         case TutorialLessonId::AdvWorkerPingPong:  tick_adv_6_ping_pong(sim, dt); break;
         case TutorialLessonId::AdvMudHumping:      tick_adv_7_mud_humping(sim, dt); break;
         case TutorialLessonId::AdvFireEnemyBase:   tick_adv_8_fire_base(sim, dt); break;
-        case TutorialLessonId::GraduationSandbox:  tick_lesson_9_sandbox(sim, dt); break;
+        case TutorialLessonId::GraduationSandbox:  tick_lesson_sandbox(sim, dt); break;
         case TutorialLessonId::Count:              break;
     }
 
@@ -1293,44 +1275,6 @@ void TutorialDirector::tick_lesson_8(sim::SimulationEngine& sim, const TutorialS
         if (hero->is_holding || saw_thief_stole_) {
             advance_step(sim, "Loot stolen! Bring the lunchbox back to your Green Anthill.");
         }
-    }
-}
-
-void TutorialDirector::tick_lesson_9_sandbox(sim::SimulationEngine& sim, float dt_seconds) {
-    // Immortal Practice Dummy: keep target_enemy_id_ alive forever on dry ground so punches, knockback,
-    // bombs, and burns register visibly on its HP bar; if drowned in water, immediately respawn dry!
-    {
-        const auto& world = sim.get_world_state();
-        const auto* dummy = find_ant(world, target_enemy_id_);
-        if (ant_alive(dummy)) {
-            if (dummy->hp < 4u) {
-                sim.set_unit_hp_for_scenario(target_enemy_id_, static_cast<int32_t>(sim::AntUnit::MAX_HP));
-            }
-        } else {
-            target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kSandboxEnemySpawn), false);
-        }
-    }
-
-    sandbox_respawn_sec_ += dt_seconds;
-    if (sandbox_respawn_sec_ < 4.5f) return;
-    sandbox_respawn_sec_ = 0.0f;
-
-    const auto& world = sim.get_world_state();
-    uint32_t red_targets = 0u;
-    uint32_t green_alive = 0u;
-    for (const auto& a : world.ants) {
-        if (!ant_alive(&a)) continue;
-        if (a.player_id == tmap::kEnemyTeam && a.id != anchor_red_id_) ++red_targets;
-        if (a.player_id == tmap::kPlayerTeam) ++green_alive;
-    }
-    if (red_targets < 2u) {
-        sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson4EnemySpawn), false);
-    }
-    if (green_alive == 0u) {
-        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kSandboxPlayerSpawn), false);
-    }
-    if (sim.get_player_score(tmap::kEnemyTeam) < tmap::kLesson8StealAmount) {
-        sim.set_player_score(tmap::kEnemyTeam, tmap::kLesson8EnemyScore);
     }
 }
 

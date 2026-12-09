@@ -2,16 +2,17 @@
 
 // Headless Interactive Tutorial Mode director & Authentic 1998 control hint formatter.
 // Drives the two-track offline curriculum on assets/tutorial/TUTORIAL.LVL:
-//   * Basic Track (8 core lessons: Select/Move, Food/Hatching, Power-Ups, Combat + Dropped Lunchboxes,
-//     Bomber, Fire, Swimmer Island Rescue, Thief Heist)
-//   * Advanced Tech Track (6 authentic 1998 pro drills: Walk Over PUs, Stand On PU, Guiding Ants to Eat
-//     Faster, Lunchbox Duplication, Islands Bomb-Jump Food Round-Trip & 20% Duds, 2v1 Combat Ping-Pong &
-//     Mud Humping Chase)
+//   * Basic Track (9 core lessons: Select/Move, Food/Hatching, Power-Ups, Combat + Dropped Lunchboxes,
+//     Bomber, Fire, Swimmer Island Rescue, Thief Heist, Teammate Pings)
+//   * Advanced Tech Track (8 authentic 1998 pro drills: Walk Over PUs, Stand On PU, Guiding Ants to Eat
+//     Faster, Lunchbox Duplication, Islands Bomb-Jump Food Round-Trip & 20% Duds, 2v1 Worker Ping-Pong,
+//     Mud Humping Chase, Fire In Enemy Base)
 //   * Graduation Sandbox & 187 Fight vs Easy Bots practice
 // Uses SimulationEngine's scenario-only tutorial hooks (zero changes to normal match rules,
 // zero network calls, zero SDL/GL dependencies — 100% unit-testable headless).
 
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
+#include "ants_app/tactical_ping.hpp"
 #include "ants_sim/ant_unit.hpp"
 #include "ants_sim/sim_engine.hpp"
 
@@ -51,6 +52,8 @@ public:
     std::string select_hill() const;
     std::string stop_order() const;
     std::string health_marks_key() const;
+    std::string quick_ping_key() const;
+    std::string ping_wheel_key() const;
     const char* deselect_key() const noexcept;
 
 private:
@@ -65,7 +68,7 @@ enum class TutorialTrack : uint8_t {
 };
 
 enum class TutorialLessonId : uint8_t {
-    // Basic Track (8 core lessons: 0..7)
+    // Basic Track (9 core lessons: 0..8)
     SelectAndMove = 0,
     FoodAndHatching = 1,
     PowerUpMastery = 2,
@@ -74,28 +77,29 @@ enum class TutorialLessonId : uint8_t {
     FireAnt = 5,
     SwimmerAnt = 6,
     ThiefHeist = 7,
+    TacticalPings = 8,
 
-    // Advanced Tech Track (8 pro 1998 drills: 8..15)
-    AdvWalkOverPowerUp = 8,
-    AdvStandOnPowerUp = 9,
-    AdvGuideEating = 10,
-    AdvLunchboxDup = 11,
-    AdvBombJumpFood = 12,
-    AdvWorkerPingPong = 13,
-    AdvMudHumping = 14,
-    AdvFireEnemyBase = 15,
+    // Advanced Tech Track (8 pro 1998 drills: 9..16)
+    AdvWalkOverPowerUp = 9,
+    AdvStandOnPowerUp = 10,
+    AdvGuideEating = 11,
+    AdvLunchboxDup = 12,
+    AdvBombJumpFood = 13,
+    AdvWorkerPingPong = 14,
+    AdvMudHumping = 15,
+    AdvFireEnemyBase = 16,
 
-    // Free-Practice Sandbox & Graduation hub (16)
-    GraduationSandbox = 16,
-    Count = 17
+    // Free-Practice Sandbox & Graduation hub (17)
+    GraduationSandbox = 17,
+    Count = 18
 };
 
 inline constexpr uint8_t kTutorialLessonCount = static_cast<uint8_t>(TutorialLessonId::Count);
-inline constexpr uint8_t kBasicLessonCount = 8u;
-inline constexpr uint8_t kAdvancedFirstIndex = 8u;
+inline constexpr uint8_t kBasicLessonCount = 9u;
+inline constexpr uint8_t kAdvancedFirstIndex = 9u;
 inline constexpr uint8_t kAdvancedLessonCount = 8u;
-inline constexpr uint16_t kBasicCompleteMask = 0x00FFu;     // bits 0..7
-inline constexpr uint16_t kAdvancedCompleteMask = 0xFF00u;  // bits 8..15
+inline constexpr uint32_t kBasicCompleteMask = 0x001FFu;     // bits 0..8
+inline constexpr uint32_t kAdvancedCompleteMask = 0x1FE00u;  // bits 9..16
 
 struct TutorialLessonMeta {
     TutorialLessonId id{TutorialLessonId::SelectAndMove};
@@ -161,7 +165,7 @@ struct TutorialHudSnapshot {
     uint8_t track_lesson_count{kBasicLessonCount};
     uint8_t step_index{0};
     uint8_t step_count{1};
-    uint16_t completed_mask{0};
+    uint32_t completed_mask{0};
     bool is_sandbox{false};
     bool basic_graduated{false};
     bool advanced_graduated{false};
@@ -190,7 +194,7 @@ struct TutorialSelectionView {
     bool is_multi_select{false};
 };
 
-/// Pure headless state machine orchestrating Basic (8), Advanced (6), and Graduation Sandbox.
+/// Pure headless state machine orchestrating Basic (9), Advanced (8), and Graduation Sandbox.
 class TutorialDirector {
 public:
     TutorialDirector() = default;
@@ -206,7 +210,7 @@ public:
     TutorialLessonId current_lesson() const noexcept { return lesson_; }
     TutorialTrack current_track() const noexcept { return tutorial_lesson_track(lesson_); }
     uint8_t current_step() const noexcept { return step_; }
-    uint16_t completed_mask() const noexcept { return completed_mask_; }
+    uint32_t completed_mask() const noexcept { return completed_mask_; }
     bool is_sandbox() const noexcept { return lesson_ == TutorialLessonId::GraduationSandbox; }
     bool is_basic_graduated() const noexcept { return (completed_mask_ & kBasicCompleteMask) == kBasicCompleteMask; }
     bool is_advanced_graduated() const noexcept { return (completed_mask_ & kAdvancedCompleteMask) == kAdvancedCompleteMask; }
@@ -223,6 +227,8 @@ public:
     void observe_audio_events(const std::vector<sim::AudioEvent>& events);
     void observe_news_events(const std::vector<sim::NewsEvent>& events);
     void observe_cant_go_feedback(uint32_t ant_id, sim::TileCoord pos);
+    /// Feeds a local tactical ping emitted by the HUD ping wheel (world coordinates in pixels).
+    void notify_tactical_ping(PingKind kind, float world_x, float world_y);
 
     /// Advances lesson timers, checks step completion & soft-lock safety nets, and refreshes snapshot.
     void update(sim::SimulationEngine& sim,
@@ -251,7 +257,7 @@ private:
     void emit_sfx(TutorialSfx sfx) noexcept;
     void rebuild_snapshot(const sim::WorldState& world);
 
-    // Basic Track (8 lessons) + Sandbox (implemented in tutorial_mode.cpp)
+    // Basic Track (9 lessons) + Sandbox
     void setup_lesson_1_select_move(sim::SimulationEngine& sim);
     void setup_lesson_2_food_hatching(sim::SimulationEngine& sim);
     void setup_lesson_3_powerups(sim::SimulationEngine& sim);
@@ -260,7 +266,9 @@ private:
     void setup_lesson_6_fire(sim::SimulationEngine& sim);
     void setup_lesson_7_swimmer(sim::SimulationEngine& sim);
     void setup_lesson_8_thief(sim::SimulationEngine& sim);
-    void setup_lesson_9_sandbox(sim::SimulationEngine& sim);
+    void setup_lesson_9_tactical_pings(sim::SimulationEngine& sim);
+    void setup_lesson_9_step(sim::SimulationEngine& sim);
+    void setup_lesson_sandbox(sim::SimulationEngine& sim);
 
     void tick_lesson_1(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
     void tick_lesson_2(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
@@ -270,7 +278,8 @@ private:
     void tick_lesson_6(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
     void tick_lesson_7(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
     void tick_lesson_8(sim::SimulationEngine& sim, const TutorialSelectionView& sel);
-    void tick_lesson_9_sandbox(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_lesson_9_tactical_pings(sim::SimulationEngine& sim, float dt_seconds);
+    void tick_lesson_sandbox(sim::SimulationEngine& sim, float dt_seconds);
 
     // Advanced Tech Track (8 pro 1998 drills — implemented in tutorial_mode_advanced.cpp)
     void setup_adv_current_step(sim::SimulationEngine& sim);
@@ -297,7 +306,7 @@ private:
     TutorialLessonId lesson_{TutorialLessonId::SelectAndMove};
     TutorialGraduationMode graduation_mode_{TutorialGraduationMode::None};
     uint8_t step_{0};
-    uint16_t completed_mask_{0};
+    uint32_t completed_mask_{0};
 
     // Tracked actor IDs for current lesson
     uint32_t anchor_red_id_{0};
@@ -325,6 +334,15 @@ private:
     bool saw_thief_stole_{false};
     sim::TileCoord lesson7_bridge_tile_{0, 0};
     uint8_t bridge_chain_progress_{0};  // 0..3 for Walk-Over PU1->PU2->PU3
+
+    // Basic 9 (Teammate Pings) latched ping input
+    struct PendingPing {
+        bool valid{false};
+        PingKind kind{PingKind::Danger};
+        float tile_x{0.0f};
+        float tile_y{0.0f};
+    };
+    PendingPing pending_ping_{};
 
     // Advanced drill tracking state
     bool adv3_warned_ring_{false};

@@ -24,6 +24,7 @@
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/config_store.hpp"
 #include "ants_app/game_menu.hpp"
+#include "ants_app/hotkeys.hpp"
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/renderer.hpp"
 #include "ants_app/start_menu.hpp"
@@ -353,7 +354,7 @@ void test_overlay_3d_layout_and_interaction() {
         return overlay.on_mouse_up(r.x + r.w / 2, r.y + r.h / 2, SDL_BUTTON_LEFT, snap);
     };
 
-    // Open two-track Jump-to-Lesson drawer via List button (defaults to Basic tab: 8 rows).
+    // Open two-track Jump-to-Lesson drawer via List button (defaults to Basic tab: 9 rows).
     // Note: LessonsToggle recomputes drawer_rect_ immediately without waiting for render().
     const LayoutRect bl = overlay.btn_lessons_rect();
     ASSERT_TRUE(bl.w > 0 && bl.h > 0);
@@ -361,15 +362,28 @@ void test_overlay_3d_layout_and_interaction() {
     ASSERT_TRUE(overlay.is_drawer_open());
     ASSERT_EQ(overlay.drawer_track(), TutorialTrack::Basic);
     ASSERT_EQ(overlay.drawer_row_rects().size(), static_cast<size_t>(kBasicLessonCount));
+    ASSERT_EQ(kBasicLessonCount, 9u);
+    ASSERT_EQ(kTutorialLessonCount, 18u);
+    ASSERT_EQ(kBasicCompleteMask, 0x001FFu);
+    ASSERT_EQ(kAdvancedCompleteMask, 0x1FE00u);
     ASSERT_TRUE(overlay.drawer_tab_basic_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_tab_advanced_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_sandbox_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_restart_tutorial_rect().w > 0);
     ASSERT_TRUE(overlay.drawer_187_rect().w > 0);
     ASSERT_LE(overlay.drawer_rect().bottom(), overlay.card_rect().y);
+    ASSERT_GE(overlay.drawer_rect().y, viewport.y);
     ASSERT_TRUE(overlay.shields_point(overlay.drawer_rect().x + 12, overlay.drawer_rect().y + 12));
 
-    // Switch drawer tab to Advanced (8 rows: Ping-Pong and Mud Humping split!) and jump to AdvFireEnemyBase (index 7).
+    // Clicking Basic row 9 (index 8) jumps cleanly to TacticalPings.
+    const TutorialOverlayAction ping_jump = click_btn(overlay.drawer_row_rects()[8]);
+    ASSERT_EQ(ping_jump.kind, TutorialOverlayActionKind::JumpToLesson);
+    ASSERT_EQ(ping_jump.target_lesson, TutorialLessonId::TacticalPings);
+    ASSERT_FALSE(overlay.is_drawer_open());
+
+    // Reopen drawer and switch tab to Advanced (8 rows: Ping-Pong and Mud Humping split!) and jump to AdvFireEnemyBase (index 7).
+    ASSERT_EQ(click_btn(bl).kind, TutorialOverlayActionKind::None);
+    ASSERT_TRUE(overlay.is_drawer_open());
     ASSERT_EQ(click_btn(overlay.drawer_tab_advanced_rect()).kind, TutorialOverlayActionKind::None);
     ASSERT_TRUE(overlay.is_drawer_open());
     ASSERT_EQ(overlay.drawer_track(), TutorialTrack::Advanced);
@@ -751,15 +765,40 @@ void test_director_basic_track_8_lessons_and_graduation() {
     sim.set_player_score(tmap::kPlayerTeam, post_hatch_score + tmap::kLesson8StealAmount);
     tick_sim(sim, dir, sel, 1);
     ASSERT_TRUE((dir.completed_mask() & (1u << 7u)) != 0u);
+    ASSERT_FALSE(dir.is_basic_graduated());
+    ASSERT_EQ(dir.take_pending_sfx(), TutorialSfx::LessonComplete);
+
+    // Lesson 9: Teammate Pings (Danger -> Assistance -> Attack) graduates Basic Track!
+    tick_sim(sim, dir, sel, 40);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::TacticalPings);
+    ASSERT_EQ(dir.current_step(), 0u);
+    ASSERT_EQ(sim.alliance_of(tmap::kPlayerTeam), tmap::kBlueTeam);
+    dir.notify_tactical_ping(PingKind::Danger,
+                             (static_cast<float>(tmap::kLesson9DangerThreatTile.x) + 0.5f) * 32.0f,
+                             (static_cast<float>(tmap::kLesson9DangerThreatTile.y) + 0.5f) * 32.0f);
+    tick_sim(sim, dir, sel, 30);
+    ASSERT_EQ(dir.current_step(), 1u);
+    dir.notify_tactical_ping(PingKind::Assistance,
+                             (static_cast<float>(tmap::kLesson9HelpPlayerSpawn.x) + 0.5f) * 32.0f,
+                             (static_cast<float>(tmap::kLesson9HelpPlayerSpawn.y) + 0.5f) * 32.0f);
+    tick_sim(sim, dir, sel, 35);
+    ASSERT_EQ(dir.current_step(), 2u);
+    (void)dir.take_pending_sfx();
+    dir.notify_tactical_ping(PingKind::Attack,
+                             (static_cast<float>(tmap::kLesson9AttackEnemySpawn.x) + 0.5f) * 32.0f,
+                             (static_cast<float>(tmap::kLesson9AttackEnemySpawn.y) + 0.5f) * 32.0f);
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 8u)) != 0u);
     ASSERT_TRUE(dir.is_basic_graduated());
     ASSERT_FALSE(dir.is_advanced_graduated());
     ASSERT_EQ(dir.take_pending_sfx(), TutorialSfx::TrackGraduated);
 
-    // Celebration timer auto-routes into Basic Graduation hub (NOT silently into Advanced 1!).
+    // Celebration timer auto-routes into Basic Graduation hub (NOT silently into Advanced 1!) and breaks Green-Blue alliance.
     tick_sim(sim, dir, sel, 40);
     ASSERT_TRUE(dir.is_sandbox());
     ASSERT_EQ(dir.graduation_mode(), TutorialGraduationMode::BasicComplete);
     ASSERT_EQ(dir.snapshot().title, std::string("Basic Training Complete!"));
+    ASSERT_EQ(sim.alliance_of(tmap::kPlayerTeam), sim::ALLIANCE_NONE);
 
     const auto& w = sim.get_world_state();
     ASSERT_TRUE(find_green_ant_of_type(w, sim::AntType::Worker) != 0u);
@@ -826,7 +865,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
     sim.reset_unit_for_scenario(adv1_ant, sim::AntType::Combat,
                                 sim::TileCoord{tmap::kLesson3bFarSideBeacon.x, tmap::kLesson3bFarSideBeacon.y});
     tick_sim(sim, dir, sel, 2);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 8u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 9u)) != 0u);
 
     // Adv 2: Stand ON a Power-Up Permanently (soft-lock, early-click guard, CantGo completion).
     tick_sim(sim, dir, sel, 40);
@@ -843,13 +882,13 @@ void test_director_advanced_track_7_drills_and_graduation() {
     cant_go.string_id = sim::strings::kCantGoThere;
     dir.observe_news_events({cant_go});
     tick_sim(sim, dir, sel, 1);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 9u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) == 0u);
 
     sim.reset_unit_for_scenario(adv2_ant, sim::AntType::Combat,
                                 sim::TileCoord{tmap::kLesson3cPowerupTile.x, tmap::kLesson3cPowerupTile.y});
     dir.observe_news_events({cant_go});
     tick_sim(sim, dir, sel, 1);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 9u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) != 0u);
 
     // Adv 3: Side-by-Side Fast-Eating Race vs Autopilot Blue (250 pts = 5 deposits; autopilot loses & restarts, doorstep guiding wins!).
     tick_sim(sim, dir, sel, 40);
@@ -881,7 +920,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
         }
     }
     ASSERT_TRUE(saw_blue_win_restart);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 11u)) == 0u);
     ASSERT_EQ(sim.get_player_score(tmap::kPlayerTeam), 0);
     ASSERT_EQ(sim.get_player_score(tmap::kBlueTeam), 0);
 
@@ -902,7 +941,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
         }
     }
     ASSERT_TRUE(saw_staggered_lose_restart);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 11u)) == 0u);
 
     // Part C: Doorstep-guided 3-ant Green beats calmly Guided Blue to 300 cleanly!
     racers = collect_green_racers();
@@ -917,9 +956,9 @@ void test_director_advanced_track_7_drills_and_graduation() {
     }};
     uint32_t active_entrant = 0u;
     std::array<uint32_t, 3> slot_owner{{0u, 0u, 0u}};
-    for (int t = 0; t < 1100 && (dir.completed_mask() & (1u << 10u)) == 0u; ++t) {
+    for (int t = 0; t < 1100 && (dir.completed_mask() & (1u << 11u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
-        if ((dir.completed_mask() & (1u << 10u)) != 0u) break;
+        if ((dir.completed_mask() & (1u << 11u)) != 0u) break;
         const bool entrance_clear = (sim.get_active_depositing_ant(tmap::kPlayerTeam) == 0u) &&
                                     !sim.has_living_ant_at(hill_ent) &&
                                     !sim.has_living_ant_at(hill_ramp);
@@ -979,7 +1018,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
             }
         }
     }
-    ASSERT_TRUE((dir.completed_mask() & (1u << 10u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 11u)) != 0u);
     ASSERT_GE(sim.get_player_score(tmap::kPlayerTeam), tmap::kAdv3RaceTargetScore);
     ASSERT_LT(sim.get_player_score(tmap::kBlueTeam), tmap::kAdv3RaceTargetScore);
 
@@ -1015,7 +1054,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
     }
     ASSERT_TRUE(saw_lb_consumed);
     ASSERT_TRUE(saw_lb_restored);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 11u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 12u)) == 0u);
     ASSERT_TRUE(sim.grid().has_lunchbox_at(adv4_lb));
 
     // Line up all 4 freshly respawned Workers onto kAdv4StagingTiles until all 4 stand adjacent & idle -> marquee activates!
@@ -1050,10 +1089,10 @@ void test_director_advanced_track_7_drills_and_graduation() {
     dup_sel.selected_ant_ids = dup_workers;
     dup_sel.is_multi_select = true;
     sim.issue_group_move_order(dup_workers, adv4_lb);
-    for (int i = 0; i < 80 && (dir.completed_mask() & (1u << 11u)) == 0u; ++i) {
+    for (int i = 0; i < 80 && (dir.completed_mask() & (1u << 12u)) == 0u; ++i) {
         tick_sim(sim, dir, dup_sel, 1);
     }
-    ASSERT_TRUE((dir.completed_mask() & (1u << 11u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 12u)) != 0u);
 
     // Adv 5: Islands Bomb-Jump Food Round-Trip & 20% Duds (outbound -> harvest -> return holding food -> bank!).
     tick_sim(sim, dir, sel, 40);
@@ -1146,10 +1185,10 @@ void test_director_advanced_track_7_drills_and_graduation() {
     ASSERT_LE(sim.get_unit(bomber).pos.x, 10);
     ASSERT_TRUE(sim.get_unit(bomber).is_holding());
     sim.issue_group_move_order({bomber}, sim::TileCoord{tmap::kGreenHillEntrance.x, tmap::kGreenHillEntrance.y});
-    for (int t = 0; t < 600 && (dir.completed_mask() & (1u << 12u)) == 0u; ++t) {
+    for (int t = 0; t < 600 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
     }
-    ASSERT_TRUE((dir.completed_mask() & (1u << 12u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
 
     // Adv 6: Standalone 2v1 Regular Worker Ping-Pong KO -> advances cleanly to standalone Adv 7 (Mud Humping)!
     tick_sim(sim, dir, sel, 40);
@@ -1174,11 +1213,11 @@ void test_director_advanced_track_7_drills_and_graduation() {
     int hit9_flight_ticks = 0;
     bool hit10_queued = false;
     sim.issue_group_attack_order({worker_a}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
-    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
+    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 14u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         const auto& r = sim.get_unit(red_6a);
         if (r.removed) continue;
-        if (r.hp == 5u && (dir.completed_mask() & (1u << 13u)) == 0u) saw_mid_pingpong_still_active = true;
+        if (r.hp == 5u && (dir.completed_mask() & (1u << 14u)) == 0u) saw_mid_pingpong_still_active = true;
         // On Hit #9 (1 HP flying East onto {32,34}), pre-time Worker B right as aggh901 finishes before 1-HP flee!
         if (r.hp == 1u && r.loco_action == sim::AntUnit::kActionHit &&
             r.pos.x == tmap::kAdv6aRedBounceEastTile.x && r.pos.y == tmap::kAdv6aRedBounceEastTile.y) {
@@ -1205,7 +1244,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
     ASSERT_TRUE(saw_mid_pingpong_still_active);
     ASSERT_TRUE(sim.get_unit(red_6a).removed);
     ASSERT_EQ(sim.get_unit(red_6a).death_status, sim::DeathStatus::CombatKilled);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) != 0u);
 
     // Adv 7: Standalone Thief 23-Tile 2-Wide East-Bound Mud Humping Chase!
     // Verify Reset inside Mud Humping stays strictly in Mud Humping (never replaying Ping-Pong!).
@@ -1227,7 +1266,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
     sim.issue_group_move_order({mud_thief}, finish);
     int32_t last_gx = tmap::kAdv6bChaserSpawn.x;
     bool use_alt = true;
-    for (int t = 0; t < 480 && (dir.completed_mask() & (1u << 14u)) == 0u; ++t) {
+    for (int t = 0; t < 480 && (dir.completed_mask() & (1u << 15u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         const auto& g = sim.get_unit(mud_thief);
         const auto& r = sim.get_unit(mud_red);
@@ -1241,7 +1280,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
             }
         }
     }
-    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 15u)) != 0u);
     ASSERT_FALSE(dir.is_advanced_graduated());
 
     // Adv 8: Firing In Enemy Base (8-tile gate ring around Red Anthill {38,16}: 5 pre-lit + ignite final 3 incl. SW corner!)
@@ -1273,7 +1312,7 @@ void test_director_advanced_track_7_drills_and_graduation() {
         ASSERT_TRUE(sim.grid().has_fire_at(tc));
     }
     tick_sim(sim, dir, sel, 2);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 15u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 16u)) != 0u);
     ASSERT_EQ(dir.completed_mask() & kAdvancedCompleteMask, kAdvancedCompleteMask);
     ASSERT_TRUE(dir.is_advanced_graduated());
     ASSERT_EQ(dir.take_pending_sfx(), TutorialSfx::TrackGraduated);
@@ -1364,7 +1403,7 @@ void test_adv_ping_pong_strict_rules() {
         }
     }
     ASSERT_TRUE(saw_double_hit_reset);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
     ASSERT_EQ(sim.get_unit(red).hp, 10u);
@@ -1390,7 +1429,7 @@ void test_adv_ping_pong_strict_rules() {
         }
     }
     ASSERT_TRUE(saw_same_dir_reset);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
     ASSERT_EQ(sim.get_unit(red).hp, 10u);
@@ -1401,7 +1440,7 @@ void test_adv_ping_pong_strict_rules() {
     ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
     ASSERT_TRUE(dir.snapshot().toast_text.find("Worker") != std::string::npos);
     ASSERT_EQ(sim.get_unit(wa).type, sim::AntType::Worker);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
 
@@ -1410,7 +1449,7 @@ void test_adv_ping_pong_strict_rules() {
     tick_sim(sim, dir, sel, 1);
     ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
     ASSERT_TRUE(dir.snapshot().toast_text.find("arena") != std::string::npos);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(red != 0u);
 
@@ -1422,7 +1461,7 @@ void test_adv_ping_pong_strict_rules() {
     tick_sim(sim, dir, sel, 1);
     ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
     ASSERT_TRUE(dir.snapshot().toast_text.find("drowning") != std::string::npos);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(red != 0u);
 
@@ -1430,7 +1469,7 @@ void test_adv_ping_pong_strict_rules() {
     sim.kill_unit(red);
     tick_sim(sim, dir, sel, 1);
     ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
     find_actors(wa, wb, red);
     ASSERT_TRUE(wa != 0u && wb != 0u && red != 0u);
 
@@ -1458,7 +1497,7 @@ void test_adv_ping_pong_strict_rules() {
     dir.update(sim, sel, 0.05f);
     ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
     ASSERT_TRUE(dir.snapshot().toast_text.find("Double-hit") != std::string::npos);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) == 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) == 0u);
 
     // 7. Positive: Valid 10-hit alternating opposing Ping-Pong kill completes cleanly!
     find_actors(wa, wb, red);
@@ -1467,7 +1506,7 @@ void test_adv_ping_pong_strict_rules() {
     int hit9_flight_ticks = 0;
     bool hit10_queued = false;
     sim.issue_group_attack_order({wa}, sim::TileCoord{tmap::kAdv6aRedSpawn.x, tmap::kAdv6aRedSpawn.y});
-    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 13u)) == 0u; ++t) {
+    for (int t = 0; t < 650 && (dir.completed_mask() & (1u << 14u)) == 0u; ++t) {
         tick_sim(sim, dir, sel, 1);
         const auto& r = sim.get_unit(red);
         if (r.removed) continue;
@@ -1495,7 +1534,148 @@ void test_adv_ping_pong_strict_rules() {
     }
     ASSERT_TRUE(sim.get_unit(red).removed);
     ASSERT_EQ(sim.get_unit(red).death_status, sim::DeathStatus::CombatKilled);
-    ASSERT_TRUE((dir.completed_mask() & (1u << 13u)) != 0u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 14u)) != 0u);
+}
+
+void test_director_basic_lesson_9_tactical_pings() {
+    sim::SimulationEngine sim;
+    ASSERT_TRUE(load_tutorial_sim(sim));
+
+    // Verify catalog metadata & live hotkey formatting for QuickPing.
+    const auto& cat = tutorial_lesson_catalog();
+    ASSERT_EQ(cat.size(), static_cast<size_t>(18u));
+    ASSERT_EQ(cat[8].id, TutorialLessonId::TacticalPings);
+    ASSERT_EQ(cat[8].track, TutorialTrack::Basic);
+    ASSERT_EQ(cat[8].track_index, 8u);
+    ASSERT_EQ(tutorial_lesson_track(TutorialLessonId::TacticalPings), TutorialTrack::Basic);
+    ASSERT_EQ(tutorial_lesson_track(TutorialLessonId::AdvWalkOverPowerUp), TutorialTrack::Advanced);
+    ASSERT_EQ(tutorial_lesson_track(TutorialLessonId::GraduationSandbox), TutorialTrack::Sandbox);
+
+    HotkeyMap hk = HotkeyMap::defaults();
+    TutorialDirector dir;
+    dir.start(sim, TutorialControlScheme::Authentic1998, &hk);
+    ASSERT_EQ(dir.hints().quick_ping_key(), std::string("G"));
+    ASSERT_EQ(dir.hints().ping_wheel_key(), std::string("Alt / G + Click"));
+    (void)hk.set_from_string(HotkeyAction::QuickPing, "V");
+    ASSERT_EQ(dir.hints().quick_ping_key(), std::string("V"));
+    ASSERT_EQ(dir.hints().ping_wheel_key(), std::string("Alt / V + Click"));
+
+    TutorialSelectionView sel{};
+    dir.jump_to_lesson(sim, TutorialLessonId::TacticalPings, true);
+    ASSERT_EQ(dir.current_lesson(), TutorialLessonId::TacticalPings);
+    ASSERT_EQ(dir.current_step(), 0u);
+    ASSERT_EQ(sim.alliance_of(tmap::kPlayerTeam), tmap::kBlueTeam);
+    ASSERT_EQ(sim.alliance_of(tmap::kBlueTeam), tmap::kPlayerTeam);
+    ASSERT_FALSE(dir.snapshot().chips.empty());
+    ASSERT_EQ(dir.snapshot().chips.front().key_badge, std::string("Alt / V + Click"));
+
+    auto tile_to_wx = [](int32_t tx) { return (static_cast<float>(tx) + 0.5f) * 32.0f; };
+    auto tile_to_wy = [](int32_t ty) { return (static_cast<float>(ty) + 0.5f) * 32.0f; };
+    auto find_blue_non_anchor = [&]() -> uint32_t {
+        for (const auto& a : sim.get_world_state().ants) {
+            if (a.player_id == tmap::kBlueTeam && a.hp > 0u &&
+                !(a.tile_x == tmap::kBlueAnchorSpawn.x && a.tile_y == tmap::kBlueAnchorSpawn.y)) {
+                return a.id;
+            }
+        }
+        return 0u;
+    };
+    auto find_red_non_anchor = [&]() -> uint32_t {
+        for (const auto& a : sim.get_world_state().ants) {
+            if (a.player_id == tmap::kEnemyTeam && a.hp > 0u &&
+                !(a.tile_x == tmap::kRedAnchorSpawn.x && a.tile_y == tmap::kRedAnchorSpawn.y)) {
+                return a.id;
+            }
+        }
+        return 0u;
+    };
+
+    // Step 0 (Danger): wrong ping kind does NOT advance and shows WarnCrimson toast.
+    const uint32_t ally_worker = find_blue_non_anchor();
+    const uint32_t danger_enemy = find_red_non_anchor();
+    ASSERT_TRUE(ally_worker != 0u && danger_enemy != 0u);
+    const auto enemy0_pos = sim.get_unit(danger_enemy).pos;
+    dir.notify_tactical_ping(PingKind::Missing, tile_to_wx(enemy0_pos.x), tile_to_wy(enemy0_pos.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 0u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    // Step 0 (Danger): right kind but far away does NOT advance.
+    dir.notify_tactical_ping(PingKind::Danger, tile_to_wx(2), tile_to_wy(2));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 0u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    // Step 0 (Danger): valid Danger ping near enemy triggers Blue ally worker retreat and advances to Step 1.
+    const int32_t ally_start_x = sim.get_unit(ally_worker).pos.x;
+    const auto enemy0_live = sim.get_unit(danger_enemy).pos;
+    dir.notify_tactical_ping(PingKind::Danger, tile_to_wx(enemy0_live.x), tile_to_wy(enemy0_live.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+    tick_sim(sim, dir, sel, 16);
+    ASSERT_TRUE(sim.get_unit(ally_worker).pos.x < ally_start_x || sim.has_pending_path(ally_worker));
+    tick_sim(sim, dir, sel, 15);
+    ASSERT_EQ(dir.current_step(), 1u);
+
+    // Step 1 (Assistance): wrong ping kind & far ping do NOT advance.
+    const uint32_t green_hero = find_green_ant_of_type(sim.get_world_state(), sim::AntType::Worker);
+    const uint32_t ally_combat = find_blue_non_anchor();
+    ASSERT_TRUE(green_hero != 0u && ally_combat != 0u);
+    ASSERT_EQ(sim.get_unit(ally_combat).type, sim::AntType::Combat);
+    const auto hero1_pos = sim.get_unit(green_hero).pos;
+
+    dir.notify_tactical_ping(PingKind::Danger, tile_to_wx(hero1_pos.x), tile_to_wy(hero1_pos.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 1u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    dir.notify_tactical_ping(PingKind::Assistance, tile_to_wx(2), tile_to_wy(2));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 1u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    // Valid Assistance ping near player's ant triggers Blue Combat Ant rescue charge and advances to Step 2.
+    const int32_t combat_start_x = sim.get_unit(ally_combat).pos.x;
+    dir.notify_tactical_ping(PingKind::Assistance, tile_to_wx(hero1_pos.x), tile_to_wy(hero1_pos.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::SuccessEmerald);
+    tick_sim(sim, dir, sel, 16);
+    ASSERT_TRUE(sim.get_unit(ally_combat).pos.x > combat_start_x ||
+                sim.get_unit(ally_combat).pos.y < tmap::kLesson9AllyCombatSpawn.y ||
+                sim.has_pending_path(ally_combat));
+    tick_sim(sim, dir, sel, 20);
+    ASSERT_EQ(dir.current_step(), 2u);
+
+    // Step 2 (Attack): Coach Card tip mentions Left = Missing; wrong ping kind & far ping do NOT advance.
+    ASSERT_TRUE(dir.snapshot().tip.find("Missing") != std::string::npos);
+    const uint32_t ally_atk = find_blue_non_anchor();
+    const uint32_t enemy_atk = find_red_non_anchor();
+    ASSERT_TRUE(ally_atk != 0u && enemy_atk != 0u);
+    const auto enemy2_pos = sim.get_unit(enemy_atk).pos;
+
+    dir.notify_tactical_ping(PingKind::Assistance, tile_to_wx(enemy2_pos.x), tile_to_wy(enemy2_pos.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 8u)) == 0u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    dir.notify_tactical_ping(PingKind::Attack, tile_to_wx(2), tile_to_wy(2));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 8u)) == 0u);
+    ASSERT_EQ(dir.snapshot().toast_tone, TutorialToastTone::WarnCrimson);
+
+    // Valid Attack ping near Red target triggers Blue ally charge and completes Lesson 9!
+    const int32_t ally_atk_start_x = sim.get_unit(ally_atk).pos.x;
+    dir.notify_tactical_ping(PingKind::Attack, tile_to_wx(enemy2_pos.x), tile_to_wy(enemy2_pos.y));
+    tick_sim(sim, dir, sel, 1);
+    ASSERT_TRUE((dir.completed_mask() & (1u << 8u)) != 0u);
+    tick_sim(sim, dir, sel, 16);
+    ASSERT_TRUE(sim.get_unit(ally_atk).pos.x > ally_atk_start_x || sim.has_pending_path(ally_atk));
+
+    // Jumping away from TacticalPings cleanly breaks the Green-Blue alliance.
+    dir.jump_to_lesson(sim, TutorialLessonId::SelectAndMove, true);
+    ASSERT_EQ(sim.alliance_of(tmap::kPlayerTeam), sim::ALLIANCE_NONE);
 }
 
 void test_audio_mixer_tutorial_chimes_pcm() {
@@ -1618,6 +1798,7 @@ int main(int argc, char* argv[]) {
     run_test_case("beacons_3d_emitter", test_beacons_3d_emitter);
     run_test_case("overlay_3d_layout_and_interaction", test_overlay_3d_layout_and_interaction);
     run_test_case("director_basic_track_8_lessons_and_graduation", test_director_basic_track_8_lessons_and_graduation);
+    run_test_case("director_basic_lesson_9_tactical_pings", test_director_basic_lesson_9_tactical_pings);
     run_test_case("director_advanced_track_7_drills_and_graduation", test_director_advanced_track_7_drills_and_graduation);
     run_test_case("adv_ping_pong_strict_rules", test_adv_ping_pong_strict_rules);
     run_test_case("audio_mixer_tutorial_chimes_pcm", test_audio_mixer_tutorial_chimes_pcm);

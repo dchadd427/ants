@@ -210,7 +210,28 @@ inline constexpr int32_t  kLesson8StealAmount   = 50;
 inline constexpr TilePos  kLesson8CameraCenter  {36, 17};
 
 // -----------------------------------------------------------------------------
-// Lesson 9: Free Play Sandbox — Central Meadow Spawn Points
+// Basic 9: Teammate Pings (Danger, Assistance, Attack) — Central Meadow w/ Blue Ally
+// -----------------------------------------------------------------------------
+inline constexpr TilePos  kLesson9CameraCenter      {21, 17};
+inline constexpr float    kLesson9PingRadiusTiles   = 5.5f;   // Generous acceptance radius in tiles
+// Step 1 (Danger): Allied Blue Worker near Blue Pretzel; Red Combat Ant approaches from East
+inline constexpr TilePos  kLesson9AllyWorkerSpawn   {18, 16};
+inline constexpr TilePos  kLesson9AllyRetreatTile   {10, 15};
+inline constexpr TilePos  kLesson9DangerEnemySpawn  {26, 16};
+inline constexpr TilePos  kLesson9DangerThreatTile  {22, 16}; // 4 tiles East of Blue Worker (outside 3-tile auto-engage)
+inline constexpr TilePos  kLesson9ObserverSpawn     {19, 19};
+// Step 2 (Assistance): Red Worker pressures player's Green Worker; Allied Blue Combat Ant stands nearby
+inline constexpr TilePos  kLesson9HelpPlayerSpawn   {20, 17};
+inline constexpr TilePos  kLesson9HelpEnemySpawn    {24, 17};
+inline constexpr TilePos  kLesson9HelpApproachTile  {21, 17};
+inline constexpr TilePos  kLesson9AllyCombatSpawn   {17, 20}; // Outside auto-engage range until pinged
+// Step 3 (Attack): Player & Allied Blue Combat Ants coordinate on Red Combat Ant target
+inline constexpr TilePos  kLesson9AttackPlayerSpawn {18, 17};
+inline constexpr TilePos  kLesson9AttackAllySpawn   {18, 19};
+inline constexpr TilePos  kLesson9AttackEnemySpawn  {25, 18};
+
+// -----------------------------------------------------------------------------
+// Free Play Sandbox — Central Meadow Spawn Points
 // -----------------------------------------------------------------------------
 inline constexpr TilePos  kSandboxPlayerSpawn   {10, 19}; // All 6 classes spawn on open grass (8..12, 18..20), clear of Blue Pretzel (y<=15)
 inline constexpr TilePos  kSandboxEnemySpawn    {15, 19};
