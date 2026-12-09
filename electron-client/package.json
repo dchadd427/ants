@@ -105,6 +105,9 @@
       "target": [
         "AppImage"
       ],
+      "executableName": "ants-and-uncles",
+      "category": "Game",
+      "artifactName": "Ants-and-Uncles-${version}-${arch}.${ext}",
       "icon": "../assets/ui_3d/app_icon_3d.png",
       "extraResources": [
         {
