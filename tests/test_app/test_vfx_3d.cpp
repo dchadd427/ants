@@ -1274,13 +1274,15 @@ void run_cpu_tests() {
         ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::High));
         ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Ultra));
 
-        // 2. WebGL2 pre-baked chunk land texture array VRAM stays compact (15.75 MiB for 28 slots at 384x384 RGBA8)
-        //    and combined terrain chunk arrays + static terrain textures remain well under the 256 MiB WebGL2 budget.
+        // 2. WebGL2 pre-baked chunk land texture array VRAM (512x512x28 RGBA8 + mipmaps = 37.33 MiB)
+        //    and combined terrain chunk arrays remain well under the 256 MiB WebGL2 budget.
+        ASSERT_EQ(TerrainRenderer3D::kBakedLandTexSize, 512);
         ASSERT_EQ(TerrainRenderer3D::web_baked_land_vram_bytes(0), 0ull);
         const uint64_t baked_bytes = TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
-        const uint64_t expected_baked = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
-                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) *
-                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) * 4ull;
+        const uint64_t baked_base = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) * 4ull;
+        const uint64_t expected_baked = (baked_base * 4ull) / 3ull;
         ASSERT_EQ(baked_bytes, expected_baked);
         const uint64_t mask_bytes = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
                                     static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
@@ -1288,7 +1290,7 @@ void run_cpu_tests() {
         ASSERT_LT(baked_bytes + mask_bytes, 128ull * 1024ull * 1024ull);
 
         // 3. Terrain land & bake shader preprocessing: Desktop 330 Core does not define ANTS_WEBGL;
-        //    WebGL2 300 ES defines ANTS_WEBGL and uses u_bakedLandArray.
+        //    WebGL2 300 ES defines ANTS_WEBGL, uses u_bakedLandArray, and gates micro-detail fwidth+noise to u_quality >= 2.
         const std::string desktop_land = preprocess_glsl(
             TerrainRenderer3D::ground_fs_source(), ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
         const std::string webgl_land = preprocess_glsl(
@@ -1299,6 +1301,13 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_land.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_land.find("uniform sampler2DArray u_bakedLandArray;") != std::string::npos);
         ASSERT_TRUE(webgl_land.find("texture(u_bakedLandArray,") != std::string::npos);
+        const size_t baked_pos = webgl_land.find("texture(u_bakedLandArray,");
+        ASSERT_TRUE(baked_pos != std::string::npos);
+        const size_t q2_pos = webgl_land.find("if (u_quality >= 2)", baked_pos);
+        const size_t micro_pos = webgl_land.find("tgNoise(p * 14.5)", baked_pos);
+        ASSERT_TRUE(q2_pos != std::string::npos);
+        ASSERT_TRUE(micro_pos != std::string::npos);
+        ASSERT_TRUE(q2_pos < micro_pos);
 
         ASSERT_TRUE(TerrainRenderer3D::mask_quad_vs_source() != nullptr);
         ASSERT_TRUE(TerrainRenderer3D::land_bake_fs_source() != nullptr);
@@ -1309,12 +1318,21 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_maskArray;") != std::string::npos);
         ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_detailLut;") != std::string::npos);
 
-        // 4. PBR shader preprocessing: WebGL2 300 ES defines ANTS_WEBGL; Desktop 330 Core does not.
+        // 4. PBR & FXAA shader preprocessing: WebGL2 300 ES defines ANTS_WEBGL, mediump macros, and fast FXAA path;
+        //    Desktop 330 Core leaves ANTS_WEBGL undefined.
         const std::string desktop_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, false);
         const std::string webgl_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, true);
         ASSERT_TRUE(desktop_pbr.find("#define ANTS_WEBGL 1") == std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
+
+        const std::string desktop_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, false);
+        const std::string webgl_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(desktop_fxaa.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_fxaa.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_fxaa.find("#define FXAA_MP mediump") != std::string::npos);
+        ASSERT_TRUE(webgl_fxaa.find("fragColor = vec4(rgbA, 1.0);") != std::string::npos);
     } TEST_END();
 }
 
@@ -1846,7 +1864,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
         // Project WebGL2 High VRAM from Desktop High EXT 1024x256:
         // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), 28 vs 26 mask slots (+5.7 MiB),
-        // and 384x384x28 RGBA8 baked_land_array_ (+15.75 MiB).
+        // and 512x512x28 RGBA8 + mipmaps baked_land_array_ (+37.33 MiB).
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
@@ -1859,6 +1877,8 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             (desktop_vram > shadow_savings ? desktop_vram - shadow_savings : 0ull) +
             extra_mask_slots +
             TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
+        std::cout << " [WebGL2 High projected VRAM: "
+                  << (static_cast<double>(web_projected_vram) / (1024.0 * 1024.0)) << " MiB] ";
         ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();
 

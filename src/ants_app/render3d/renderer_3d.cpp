@@ -290,6 +290,7 @@ Renderer3D::~Renderer3D() {
 const char* Renderer3D::start_backdrop_sky_vs_source() noexcept { return kAtmosphereSkyVs; }
 const char* Renderer3D::start_backdrop_sky_fs_source() noexcept { return kStartBackdropSkyFs; }
 const char* Renderer3D::pbr_fs_source() noexcept { return kPbrInstancedFs; }
+const char* Renderer3D::fxaa_fs_source() noexcept { return kSceneFxaaFs; }
 
 StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_seed) noexcept {
     StormLightningSample out{};

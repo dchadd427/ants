@@ -838,10 +838,14 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
         return false;
     }
     gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
-    set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinearMipmapLinear));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kBakedLandTexSize, kBakedLandTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);
+    gl::generate_mipmap(gl::kTexture2DArray);
 #endif
     gl::bind_texture(gl::kTexture2DArray, 0u);
 
@@ -1320,6 +1324,14 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
 
     if (baked_any) {
         gl::bind_framebuffer(gl::kFramebuffer, restore_fbo);
+#if defined(__EMSCRIPTEN__)
+        if (baked_land_array_ != 0u) {
+            gl::active_texture(gl::kTexture0);
+            gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+            gl::generate_mipmap(gl::kTexture2DArray);
+            gl::bind_texture(gl::kTexture2DArray, 0u);
+        }
+#endif
     }
 
     // Build and upload land + water-bearing chunk instance lists ONCE per frame (exact-size stream orphan, zero pass stalls!)

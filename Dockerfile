@@ -49,8 +49,8 @@ COPY Community-Maps/*.lvl Community-Maps/*.LVL /src/Community-Maps/
 COPY tools/export_anim_meta.py tools/library_guard.py tools/render_map_preview_3d.py /src/tools/
 COPY tools/ant_models/ /src/tools/ant_models/
 
-# Build deterministic low-poly Web ANTS3DPK v1 game packs for the WebAssembly index.data bundle (kept outside assets/ so tools/web_without_docker.py's shared /src survives builder's stub cleanup, and stripped of *.gz since builder gzips index.data as a whole).
-RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --web --quiet && \
+# Build deterministic full-detail ANTS3DPK v1 game packs for the WebAssembly index.data bundle (same mesh detail as Desktop Native; kept outside assets/ so tools/web_without_docker.py's shared /src survives builder's stub cleanup, and stripped of *.gz since builder gzips index.data as a whole).
+RUN python3 -m tools.ant_models.build_game_pack --out models_3d_pack --quiet && \
     rm -f models_3d_pack/*.gz && \
     for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do \
         test -s "models_3d_pack/${f}" || exit 1; \
