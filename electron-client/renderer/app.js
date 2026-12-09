@@ -5531,11 +5531,26 @@
     const pill = $('btnUpdateReady');
     const st = payload.status || 'idle';
     if (st === 'checking' && statusLabel) statusLabel.textContent = 'Checking for updates...';
-    else if (st === 'available' && statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
-    else if (st === 'downloading' && statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+    else if (st === 'available') {
+      if (payload.manualDownload) {
+        if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
+        if (pill) {
+          pill.textContent = 'Download Update';
+          pill.title = 'Download update from GitHub Releases';
+          pill.classList.remove('hidden');
+        }
+        showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
+      } else if (statusLabel) {
+        statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+      }
+    } else if (st === 'downloading' && statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
     else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
-      if (pill) pill.classList.remove('hidden');
+      if (pill) {
+        pill.textContent = '\u21bb Update Ready \u2014 Restart';
+        pill.title = 'Restart to install update';
+        pill.classList.remove('hidden');
+      }
       showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
     } else if (st === 'not-available' && statusLabel) {
       statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.24.3'}).`;

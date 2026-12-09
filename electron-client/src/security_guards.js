@@ -665,6 +665,57 @@ function findGameBinarySafe(options) {
   return '';
 }
 
+const RELEASE_REPO_BASE_URL = 'https://github.com/dchadd427/ants-dist/releases';
+const RELEASE_LATEST_URL = `${RELEASE_REPO_BASE_URL}/latest`;
+const RELEASE_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const RELEASE_PATH_RE = /^\/dchadd427\/ants-dist\/releases\/(?:latest|tag\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/;
+
+function parseCodesignHasDeveloperId(output) {
+  if (typeof output !== 'string' || !output.trim()) return false;
+  const normalized = output.replace(/\r\n?/g, '\n');
+  if (/^Signature=adhoc(?:\s|$)/mi.test(normalized)) return false;
+  return /^Authority=Developer ID Application:/m.test(normalized);
+}
+
+function buildValidatedReleaseUrl(version) {
+  if (typeof version === 'string') {
+    const cleaned = version.trim().replace(/^v/i, '');
+    if (RELEASE_SEMVER_RE.test(cleaned)) {
+      return `${RELEASE_REPO_BASE_URL}/tag/v${cleaned}`;
+    }
+  }
+  return RELEASE_LATEST_URL;
+}
+
+function isAllowedReleaseDownloadUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  if (trimmed.includes('\\')) return false;
+  if (trimmed.includes('?') || trimmed.includes('#')) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.hostname.toLowerCase() !== 'github.com') return false;
+  if (parsed.port) return false;
+  if (parsed.search || parsed.hash) return false;
+  return RELEASE_PATH_RE.test(parsed.pathname);
+}
+
+function shouldUseManualMacUpdate(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  if (opts.platform !== 'darwin') return false;
+  if (!opts.isPackaged) return false;
+  return !Boolean(opts.hasDeveloperIdCert);
+}
+
 module.exports = {
   ALLOWED_SETTINGS_KEYS,
   ALLOWED_CLOSE_ACTIONS,
@@ -695,4 +746,8 @@ module.exports = {
   applyMapMakerEmbedResponseHeaders,
   applyDesktopResponseHeaders,
   findGameBinarySafe,
+  parseCodesignHasDeveloperId,
+  buildValidatedReleaseUrl,
+  isAllowedReleaseDownloadUrl,
+  shouldUseManualMacUpdate,
 };
