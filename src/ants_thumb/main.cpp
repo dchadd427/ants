@@ -175,7 +175,11 @@ int main(int argc, char* argv[]) {
     std::ofstream out(o.out, std::ios::binary | std::ios::trunc);
     if (!out) return fail(5, "the picture cannot be written");
 
+#ifdef SDL_HINT_VIDEODRIVER
     SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+#else
+    SDL_SetHint("SDL_VIDEODRIVER", "dummy");
+#endif
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     if (SDL_Init(SDL_INIT_VIDEO) != 0) return fail(4, std::string("SDL: ") + SDL_GetError());
     constexpr int kCanvasW = 960;
