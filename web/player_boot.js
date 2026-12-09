@@ -808,12 +808,10 @@ var Module = {
                             if (Object.prototype.hasOwnProperty.call(attrs, k)) merged[k] = attrs[k];
                         }
                     }
-                    var urlQ = '';
-                    try { urlQ = String(new URLSearchParams(window.location.search).get('quality') || '').trim().toLowerCase(); } catch (e) {}
-                    var savedQ = urlQ || antsReadIniSetting('graphics_quality').toLowerCase();
-                    var isMobile = antsIsMobileDevice();
+                    // Disable 4x MSAA on WebGL2 default FBO 0: FXAA / linear blit handles AA cleanly
+                    // without paying 4x MSAA color+depth+resolve bandwidth on every pixel.
                     merged.powerPreference = 'high-performance';
-                    merged.antialias = !isMobile && (savedQ !== 'low' && savedQ !== '0');
+                    merged.antialias = false;
                     merged.alpha = false;
                     merged.desynchronized = false;
                     var ctx = origGetContext.call(this, type, merged);

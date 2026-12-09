@@ -206,6 +206,10 @@ public:
         return 0.0f;
     }
 
+    static constexpr bool web_use_fxaa_for(GraphicsQuality quality) noexcept {
+        return quality > GraphicsQuality::Low;
+    }
+
     Renderer3D() = default;
     ~Renderer3D();
 

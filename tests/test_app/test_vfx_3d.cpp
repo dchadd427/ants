@@ -1266,6 +1266,56 @@ void run_cpu_tests() {
         ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.52f, 2, false), 0u);
         ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.51f, 2, false), 1u);
     } TEST_END();
+
+    TEST_CASE("WebGL2 Track A + Track B: FXAA Low blit policy, PBR/terrain shader preprocessing, and baked land VRAM budget") {
+        // 1. WebGL2 Low uses hardware linear blit (FXAA off); Medium/High/Ultra keep FXAA when scene_fbo_ is active.
+        ASSERT_TRUE(!Renderer3D::web_use_fxaa_for(GraphicsQuality::Low));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Medium));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::High));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Ultra));
+
+        // 2. WebGL2 pre-baked chunk land texture array VRAM stays compact (15.75 MiB for 28 slots at 384x384 RGBA8)
+        //    and combined terrain chunk arrays + static terrain textures remain well under the 256 MiB WebGL2 budget.
+        ASSERT_EQ(TerrainRenderer3D::web_baked_land_vram_bytes(0), 0ull);
+        const uint64_t baked_bytes = TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
+        const uint64_t expected_baked = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
+                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) *
+                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) * 4ull;
+        ASSERT_EQ(baked_bytes, expected_baked);
+        const uint64_t mask_bytes = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) * 4ull;
+        ASSERT_LT(baked_bytes + mask_bytes, 128ull * 1024ull * 1024ull);
+
+        // 3. Terrain land & bake shader preprocessing: Desktop 330 Core does not define ANTS_WEBGL;
+        //    WebGL2 300 ES defines ANTS_WEBGL and uses u_bakedLandArray.
+        const std::string desktop_land = preprocess_glsl(
+            TerrainRenderer3D::ground_fs_source(), ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
+        const std::string webgl_land = preprocess_glsl(
+            TerrainRenderer3D::ground_fs_source(), ShaderStage::Fragment, true, "#define TERRAIN_PASS_LAND 1\n");
+        ASSERT_TRUE(desktop_land.find("#version 330 core") == 0u);
+        ASSERT_TRUE(desktop_land.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_land.find("#version 300 es") == 0u);
+        ASSERT_TRUE(webgl_land.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("uniform sampler2DArray u_bakedLandArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("texture(u_bakedLandArray,") != std::string::npos);
+
+        ASSERT_TRUE(TerrainRenderer3D::mask_quad_vs_source() != nullptr);
+        ASSERT_TRUE(TerrainRenderer3D::land_bake_fs_source() != nullptr);
+        const std::string webgl_bake = preprocess_glsl(
+            TerrainRenderer3D::land_bake_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(webgl_bake.find("#version 300 es") == 0u);
+        ASSERT_TRUE(webgl_bake.find("precision highp sampler2DArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_maskArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_detailLut;") != std::string::npos);
+
+        // 4. PBR shader preprocessing: WebGL2 300 ES defines ANTS_WEBGL; Desktop 330 Core does not.
+        const std::string desktop_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, false);
+        const std::string webgl_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(desktop_pbr.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
+    } TEST_END();
 }
 
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
@@ -1779,6 +1829,37 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             measure_view("EXT 1024x256 2k 0.5x", ext_world, ext_grid, 0.5f, 8);
         }
         std::cout << "    ";
+    } TEST_END();
+
+    TEST_CASE("WebGL2 chunk land bake shader compiles, links, cleans up, and fits 256 MiB WebGL2 VRAM budget") {
+        GlShaderProgram bake_prog;
+        std::string bake_err;
+        ASSERT_TRUE(bake_prog.compile("terrain_land_bake_test",
+                                      TerrainRenderer3D::mask_quad_vs_source(),
+                                      TerrainRenderer3D::land_bake_fs_source(),
+                                      &bake_err));
+        ASSERT_TRUE(bake_err.empty());
+        ASSERT_TRUE(static_cast<bool>(bake_prog));
+        bake_prog.destroy();
+        ASSERT_TRUE(!static_cast<bool>(bake_prog));
+
+        ASSERT_TRUE(renderer.renderer_3d() != nullptr);
+        // Project WebGL2 High VRAM from Desktop High EXT 1024x256:
+        // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), 28 vs 26 mask slots (+5.7 MiB),
+        // and 384x384x28 RGBA8 baked_land_array_ (+15.75 MiB).
+        const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
+        const uint64_t shadow_savings =
+            (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
+                                 static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
+        const uint64_t extra_mask_slots =
+            static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots - TerrainRenderer3D::kMaxDesktopSlots) *
+            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
+            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) * 4ull;
+        const uint64_t web_projected_vram =
+            (desktop_vram > shadow_savings ? desktop_vram - shadow_savings : 0ull) +
+            extra_mask_slots +
+            TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
+        ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();
 
     renderer.shutdown();
