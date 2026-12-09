@@ -255,7 +255,7 @@ class Door:
         if who is None or who.kind != "web":
             return self.fail(401, "login")
         account = who.account_id
-        if who.young or hub.store.is_banned(account) or hub.store.muted_until(account) or not images.may_post(account):
+        if who.young or not images.may_post(account) or await hub.run_db(lambda: hub.store.is_banned(account) or bool(hub.store.muted_until(account))):
             return self.fail(403, "images")
         if "transfer-encoding" in h or not h.get("content-length", "").isdigit() or len(h["content-length"]) > 15:
             return self.fail(411, "length")
@@ -273,7 +273,7 @@ class Door:
             images.uploads.refund(key)
             return self.fail(status, code, {"Retry-After": retry} if retry else None)
 
-        if hub.store.pending_images(account) >= hub.limits.image_pending_max:
+        if await hub.run_db(hub.store.pending_images, account) >= hub.limits.image_pending_max:
             images.uploads.refund(key)
             return self.fail(429, "rate", {"Retry-After": "20"})
         if self.bodies >= hub.limits.image_bodies_max or self.waiting >= hub.limits.image_queue_max + 1:
@@ -308,7 +308,7 @@ class Door:
         self.last = "ok"
         if not images.may_post(account):
             return self.fail(403, "images")                    # (the role went, or the flag came, while the converter worked: nothing is kept)
-        if not images.room(len(converted.full) + len(converted.thumb)):
+        if not await hub.run_db(images.room, len(converted.full) + len(converted.thumb)):
             hub.log.event("image", kind="full")
             return refused(503, "full")
         name = images.new_name()
@@ -319,7 +319,7 @@ class Door:
             return refused(503, "down")
         image = Image(name, converted.x, converted.w, converted.h, converted.tw, converted.th, converted.anim)
         try:
-            hub.store.add_image(account, name, image, len(converted.full) + len(converted.thumb))
+            await hub.run_db(hub.store.add_image, account, name, image, len(converted.full) + len(converted.thumb))
         except BaseException:
             for path in (images.path(name, converted.x), images.path(name, converted.x, thumb=True)):
                 images.unlink(path)

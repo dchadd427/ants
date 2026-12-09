@@ -1426,12 +1426,23 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(units_chk.instances()[0].y, 0.0f, 0.02f);
 
                 wsc.ants[0].state = ants::sim::UnitState::BuildingBridge;
-                wsc.ants[0].loco_clip = 1041u;  // asbbw301
+                wsc.ants[0].loco_clip = 1041u;  // asbbw301 (500 ms)
                 wsc.ants[0].is_swimming = true;
+                wsc.ants[0].clip_elapsed_ms = 60u;
                 units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, rip, boxes);
-                ASSERT_GE(units_chk.instances()[0].pose_row, static_cast<float>(shovelw_clip->start_row));
-                ASSERT_LE(units_chk.instances()[0].pose_row, static_cast<float>(shovelw_clip->start_row + shovelw_clip->frame_count - 1u));
+                const float row_early = units_chk.instances()[0].pose_row;
+                ASSERT_GE(row_early, static_cast<float>(shovelw_clip->start_row));
+                ASSERT_LE(row_early, static_cast<float>(shovelw_clip->start_row + shovelw_clip->frame_count - 1u));
                 ASSERT_NEAR(units_chk.instances()[0].y, UnitsRenderer3D::kSwimmerWorkDepthFrac * sw_scale, 0.03f);
+                // Bridge dig clip_u must stay locked to clip_elapsed_ms (invariant to wall-clock time_sec).
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 7.25f, rip, boxes);
+                ASSERT_NEAR(units_chk.instances()[0].pose_row, row_early, 1e-4f);
+                wsc.ants[0].clip_elapsed_ms = 320u;
+                units_chk.collect(wsc, 1.5f, 0.0f, 32.0f, 0.0f, 32.0f, 7.25f, rip, boxes);
+                ASSERT_GT(units_chk.instances()[0].pose_row, row_early + 2.0f);
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerSwimDepthFrac, -0.98f, 1e-4f);
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerIdleHoverDepthFrac, -0.92f, 1e-4f);
+                ASSERT_NEAR(UnitsRenderer3D::kSwimmerWorkDepthFrac, -0.98f, 1e-4f);
             }
 
             units_chk.shutdown();

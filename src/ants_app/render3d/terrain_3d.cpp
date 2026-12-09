@@ -18,6 +18,14 @@ inline constexpr uint8_t kAtlasDirt = 54u;
 inline constexpr uint8_t kAtlasSand = 56u;
 inline constexpr uint8_t kAtlasSlate = 140u;
 
+inline uint32_t pack_terrain_cell_sig(const ants::sim::TileCell& cell) noexcept {
+    return static_cast<uint32_t>(cell.terrain_id) |
+           (static_cast<uint32_t>(cell.terrain_type) << 16u) |
+           (cell.is_mud ? (1u << 24u) : 0u) |
+           ((static_cast<uint32_t>(cell.surface_type) & 0x0Fu) << 25u) |
+           (cell.has_fire() ? (1u << 29u) : 0u);
+}
+
 gl::GLuint create_rgba_tex_linear(const uint8_t* rgba, int32_t w, int32_t h) {
     gl::GLuint tex = 0u;
     gl::gen_textures(1, &tex);
@@ -119,6 +127,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         shutdown();
         return false;
     }
+    gl::bind_texture(gl::kTexture2D, atlas_tex_);
+    gl::apply_anisotropy(gl::kTexture2D, 8.0f);
+    gl::bind_texture(gl::kTexture2D, 0u);
 
     // Downsample per-tile water alpha from ground_masks.png (16x15 tiles) to 4x4 sub-cells for smooth iso-contour banks
     tile_water_4x4_.fill(0u);
@@ -166,7 +177,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         gl::vertex_attrib_pointer(0, 2, gl::kFloat, gl::kFalse, 0, nullptr);
         gl::bind_buffer(gl::kArrayBuffer, inst_vbo);
         gl::buffer_data(gl::kArrayBuffer,
-                        static_cast<gl::GLsizeiptr>(static_cast<size_t>(kMaxDesktopSlots) * sizeof(ChunkInstance)),
+                        static_cast<gl::GLsizeiptr>(static_cast<size_t>(std::max(kMaxDesktopSlots, kMaxWebSlots)) * sizeof(ChunkInstance)),
                         nullptr, gl::kStreamDraw);
         const gl::GLsizei cstride = static_cast<gl::GLsizei>(sizeof(ChunkInstance));
         gl::enable_vertex_attrib_array(1);
@@ -467,8 +478,12 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
     cols_ = rows_ = 0u;
     map_rgba_.clear();
     scratch_map_rgba_.clear();
+    cached_cell_sig_.clear();
+    cached_any_fire_ = false;
     fog_bytes_.clear();
     scratch_fog_bytes_.clear();
+    fog_raw_cache_.clear();
+    fog_all_revealed_ = false;
     map_uploaded_ = fog_uploaded_ = false;
     prebake_pending_ = false;
     last_chunks_baked_ = 0u;
@@ -520,6 +535,10 @@ void TerrainRenderer3D::shutdown() noexcept {
 void TerrainRenderer3D::invalidate_map() noexcept {
     map_uploaded_ = false;
     fog_uploaded_ = false;
+    fog_all_revealed_ = false;
+    fog_raw_cache_.clear();
+    cached_cell_sig_.clear();
+    cached_any_fire_ = false;
     prebake_pending_ = false;
     last_chunks_baked_ = 0u;
     last_sync_match_ms_ = UINT32_MAX;
@@ -557,6 +576,7 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
     };
     gl::bind_texture(gl::kTexture2DArray, mask_array_);
     set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+    gl::apply_anisotropy(gl::kTexture2DArray, 8.0f);
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kChunkTexSize, kChunkTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);
@@ -623,14 +643,118 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     }
 
     const size_t total_cells = static_cast<size_t>(cols) * static_cast<size_t>(rows);
+
+    // 1. Sync R8 fogTex first (O(1) when fog is off; fast memcmp dirty check when fog is on)
+    bool fog_changed = false;
+    if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
+        const bool same_raw = fog_uploaded_ && !fog_all_revealed_ &&
+                              world.fog_revealed.size() == total_cells &&
+                              fog_raw_cache_.size() == total_cells &&
+                              std::memcmp(fog_raw_cache_.data(), world.fog_revealed.data(), total_cells) == 0;
+        if (!same_raw) {
+            scratch_fog_bytes_.resize(total_cells);
+            fog_changed = !fog_uploaded_ || (fog_bytes_.size() != total_cells);
+            if (world.fog_revealed.size() == total_cells) {
+                const uint8_t* raw = world.fog_revealed.data();
+                fog_raw_cache_.assign(raw, raw + total_cells);
+                fog_all_revealed_ = false;
+                for (size_t idx = 0u; idx < total_cells; ++idx) {
+                    const uint8_t v = raw[idx] != 0u ? 255u : 0u;
+                    scratch_fog_bytes_[idx] = v;
+                    if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
+                }
+            } else {
+                fog_raw_cache_.clear();
+                for (uint32_t r = 0u; r < rows; ++r) {
+                    for (uint32_t c = 0u; c < cols; ++c) {
+                        const size_t idx = static_cast<size_t>(r) * cols + c;
+                        const uint8_t v = world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)) ? 255u : 0u;
+                        scratch_fog_bytes_[idx] = v;
+                        if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
+                    }
+                }
+            }
+            if (fog_changed) {
+                fog_bytes_.swap(scratch_fog_bytes_);
+                gl::active_texture(gl::kTexture0);
+                gl::bind_texture(gl::kTexture2D, fog_tex_);
+                gl::pixel_store_i(gl::kUnpackAlignment, 1);
+                if (!fog_uploaded_) {
+                    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kR8),
+                                     static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows), 0,
+                                     gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
+                } else {
+                    gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0,
+                                         static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows),
+                                         gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
+                }
+                gl::bind_texture(gl::kTexture2D, 0u);
+                fog_uploaded_ = true;
+                fog_all_revealed_ = false;
+            }
+        }
+    } else if (!fog_uploaded_ || !fog_all_revealed_ || fog_bytes_.size() != total_cells) {
+        fog_bytes_.assign(total_cells, uint8_t{255u});
+        fog_raw_cache_.clear();
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, fog_tex_);
+        gl::pixel_store_i(gl::kUnpackAlignment, 1);
+        if (!fog_uploaded_) {
+            gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kR8),
+                             static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows), 0,
+                             gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
+        } else {
+            gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0,
+                                 static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows),
+                                 gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
+        }
+        gl::bind_texture(gl::kTexture2D, 0u);
+        fog_uploaded_ = true;
+        fog_all_revealed_ = true;
+        fog_changed = true;
+    }
+
+    // 2. Fast flat dirty scan of terrain + fire signatures: skip full map_rgba_ rebuild when unchanged.
+    const auto& cells_vec = grid.cells();
+    bool skip_map_rebuild = false;
+    if (!resized && map_uploaded_ &&
+        cached_cell_sig_.size() == total_cells &&
+        cells_vec.size() == total_cells &&
+        level_set == last_sync_level_set_ &&
+        tile_anim_data == last_sync_tile_anim_data_ &&
+        tile_anim_size == last_sync_tile_anim_size_ &&
+        world.fog_of_war_enabled == last_sync_fog_ &&
+        (!fog_changed || !cached_any_fire_)) {
+        const auto* cells = cells_vec.data();
+        const uint32_t* sigs = cached_cell_sig_.data();
+        bool any_sig_diff = false;
+        for (size_t i = 0u; i < total_cells; ++i) {
+            if (pack_terrain_cell_sig(cells[i]) != sigs[i]) {
+                any_sig_diff = true;
+                break;
+            }
+        }
+        skip_map_rebuild = !any_sig_diff;
+    }
+
+    if (!skip_map_rebuild) {
     scratch_map_rgba_.resize(total_cells * 4u);
+    cached_cell_sig_.resize(total_cells);
     bool south_water = false;
+    bool any_fire = false;
     bool terrain_changed = !map_uploaded_ || (map_rgba_.size() != scratch_map_rgba_.size());
     bool any_map_change = terrain_changed;
+    const auto* cells = cells_vec.size() == total_cells ? cells_vec.data() : nullptr;
+    const bool fog_fast = world.fog_of_war_enabled && world.fog_revealed.size() == total_cells;
+    const uint8_t* fog_raw = fog_fast ? world.fog_revealed.data() : nullptr;
 
     for (uint32_t r = 0u; r < rows; ++r) {
+        const size_t row_off = static_cast<size_t>(r) * cols;
+        const bool is_south_row = (r + 1u == rows);
         for (uint32_t c = 0u; c < cols; ++c) {
-            const auto& cell = grid.get_cell(c, r);
+            const size_t idx = row_off + c;
+            const auto& cell = cells != nullptr ? cells[idx] : grid.get_cell(c, r);
+            cached_cell_sig_[idx] = pack_terrain_cell_sig(cell);
             uint8_t atlas_idx = kAtlasDirt;
             if (level_set && cell.terrain_id < tile_anim_id.size()) {
                 const int32_t anim_id = tile_anim_id[cell.terrain_id];
@@ -645,9 +769,12 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                 else if (cell.surface_type == ants::sim::SurfaceType::Slate) atlas_idx = kAtlasSlate;
                 else if (cell.surface_type == ants::sim::SurfaceType::Gravel) atlas_idx = kAtlasSand;
             }
-            if (r + 1u == rows && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) south_water = true;
-            const bool fire_visible = cell.has_fire() && (!world.fog_of_war_enabled || world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)));
-            const size_t o = (static_cast<size_t>(r) * cols + c) * 4u;
+            if (is_south_row && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) south_water = true;
+            const bool has_fire = cell.has_fire();
+            if (has_fire) any_fire = true;
+            const bool fire_visible = has_fire && (!world.fog_of_war_enabled ||
+                (fog_raw != nullptr ? (fog_raw[idx] != 0u) : world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r))));
+            const size_t o = idx * 4u;
             const uint8_t fire_u8 = fire_visible ? 255u : 0u;
             scratch_map_rgba_[o + 0u] = atlas_idx;
             scratch_map_rgba_[o + 1u] = fire_u8;
@@ -658,6 +785,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         }
     }
     has_south_water_ = south_water;
+    cached_any_fire_ = any_fire;
 
     if (any_map_change) {
         map_rgba_.swap(scratch_map_rgba_);
@@ -758,43 +886,6 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
                           static_cast<uint64_t>(kChunkTexSize) * 4ull;
         }
     }
-
-    // Sync R8 fogTex (zero per-frame heap allocation; only re-upload when fog state changes)
-    scratch_fog_bytes_.resize(total_cells);
-    bool fog_changed = !fog_uploaded_ || (fog_bytes_.size() != total_cells);
-    if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
-        for (uint32_t r = 0u; r < rows; ++r) {
-            for (uint32_t c = 0u; c < cols; ++c) {
-                const size_t idx = static_cast<size_t>(r) * cols + c;
-                const uint8_t v = world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)) ? 255u : 0u;
-                scratch_fog_bytes_[idx] = v;
-                if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
-            }
-        }
-    } else {
-        if (!fog_changed) {
-            for (size_t i = 0u; i < total_cells; ++i) {
-                if (fog_bytes_[i] != 255u) { fog_changed = true; break; }
-            }
-        }
-        if (fog_changed) std::fill(scratch_fog_bytes_.begin(), scratch_fog_bytes_.end(), uint8_t{255u});
-    }
-    if (fog_changed) {
-        fog_bytes_.swap(scratch_fog_bytes_);
-        gl::active_texture(gl::kTexture0);
-        gl::bind_texture(gl::kTexture2D, fog_tex_);
-        gl::pixel_store_i(gl::kUnpackAlignment, 1);
-        if (!fog_uploaded_) {
-            gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kR8),
-                             static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows), 0,
-                             gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
-        } else {
-            gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0,
-                                 static_cast<gl::GLsizei>(cols), static_cast<gl::GLsizei>(rows),
-                                 gl::kRed, gl::kUnsignedByte, fog_bytes_.data());
-        }
-        gl::bind_texture(gl::kTexture2D, 0u);
-        fog_uploaded_ = true;
     }
     last_sync_match_ms_ = world.match_time_remaining_ms;
     last_sync_fog_ = world.fog_of_war_enabled;
@@ -941,7 +1032,7 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
         const float sh = std::min<float>(static_cast<float>(kChunkTiles), static_cast<float>(rows_) - oy);
         if (sw <= 0.0f || sh <= 0.0f) continue;
         const float slot_f = static_cast<float>(vc.slot);
-        if (chunk_instances_.size() < static_cast<size_t>(kMaxDesktopSlots)) {
+        if (chunk_instances_.size() < static_cast<size_t>(mask_slots_allocated_)) {
             chunk_instances_.push_back(ChunkInstance{ox, oy, sw, sh, slot_f, ox, oy});
         }
         if (chunks_x_ > 0 && vc.cx >= 0 && vc.cx < chunks_x_ && vc.cy >= 0 && vc.cy < chunks_y_) {
@@ -958,28 +1049,16 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     if (!chunk_instances_.empty()) {
         gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
         const size_t bytes = chunk_instances_.size() * sizeof(ChunkInstance);
-#if defined(__EMSCRIPTEN__)
-        if (chunk_instances_.size() > chunk_inst_vbo_cap_) {
-            chunk_inst_vbo_cap_ = std::max<size_t>(std::max(chunk_instances_.size(), chunk_inst_vbo_cap_ * 2u), 64u);
-            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(chunk_inst_vbo_cap_ * sizeof(ChunkInstance)), nullptr, gl::kDynamicDraw);
-        }
-        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), chunk_instances_.data());
-#else
+        // Orphan once per frame with GL_STREAM_DRAW (<= ~1 KiB) so ANGLE/D3D11 never stalls on
+        // offset-0 glBufferSubData against the prior frame's terrain pass.
+        chunk_inst_vbo_cap_ = std::max(chunk_inst_vbo_cap_, chunk_instances_.size());
         gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(bytes), chunk_instances_.data(), gl::kStreamDraw);
-#endif
     }
     if (!water_chunk_instances_.empty()) {
         gl::bind_buffer(gl::kArrayBuffer, water_chunk_inst_vbo_);
         const size_t bytes = water_chunk_instances_.size() * sizeof(ChunkInstance);
-#if defined(__EMSCRIPTEN__)
-        if (water_chunk_instances_.size() > water_chunk_inst_vbo_cap_) {
-            water_chunk_inst_vbo_cap_ = std::max<size_t>(std::max(water_chunk_instances_.size(), water_chunk_inst_vbo_cap_ * 2u), 64u);
-            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(water_chunk_inst_vbo_cap_ * sizeof(ChunkInstance)), nullptr, gl::kDynamicDraw);
-        }
-        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), water_chunk_instances_.data());
-#else
+        water_chunk_inst_vbo_cap_ = std::max(water_chunk_inst_vbo_cap_, water_chunk_instances_.size());
         gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(bytes), water_chunk_instances_.data(), gl::kStreamDraw);
-#endif
     }
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 }
@@ -1003,7 +1082,7 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     if (pass != 0 && water_chunk_instances_.empty()) return 0u;
 
     uint32_t draws = 0u;
-    const int clamped_quality = std::clamp(quality, 0, 2);
+    const int clamped_quality = std::clamp(quality, 0, 3);
     const float y_off = (pass == 0) ? 0.0f : (pass == 1 ? -1.35f : 0.004f);
 
     gl::enable(gl::kDepthTest);

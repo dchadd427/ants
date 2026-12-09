@@ -40,8 +40,6 @@ Desktop.ini
 !web/favicon.png
 !web/front/
 !web/front/**
-!web/app/
-!web/app/**
 !assets/ui_3d/
 !assets/ui_3d/ants_logo.png
 !assets/ui_3d/btn_primary_idle.png

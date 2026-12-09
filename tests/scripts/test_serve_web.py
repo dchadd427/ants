@@ -27,7 +27,7 @@ spec.loader.exec_module(serve_web)
 REVALIDATED = "no-cache, must-revalidate"
 FILES = {
     "index.html": "game page", "play.html": "play page", "mapmaker.html": "map maker", "other.html": "another page",
-    "asset_catalog/index.html": "catalog", "front/x.css": "css", "front/x.js": "js", "front/logo.png": "png", "front/x.ogg": "ogg", "index.wasm": "\0asm", "index.data": "data", "manifest.webmanifest": "{}",
+    "asset_catalog/index.html": "catalog", "front/x.css": "css", "front/x.js": "js", "front/logo.png": "png", "front/x.ogg": "ogg", "index.wasm": "\0asm", "index.data": "data",
 }
 
 
@@ -94,7 +94,7 @@ class TheBuildOfTheGame(unittest.TestCase):
             self.assertEqual(self.site.ask(path)[1].getheader("Cache-Control"), "public, max-age=604800, no-transform", path)
 
     def test_every_answer_has_the_isolation_headers_a_404_and_a_list_too(self):
-        for path in ("/", "/index.wasm", "/front/logo.png", "/manifest.webmanifest", "/maps/all", "/maps/files/TINY.LVL", "/maps/files/none.lvl", "/nothing"):
+        for path in ("/", "/index.wasm", "/front/logo.png", "/maps/all", "/maps/files/TINY.LVL", "/maps/files/none.lvl", "/nothing"):
             _, answer, _ = self.site.ask(path)
             self.assertEqual(answer.getheader("Cross-Origin-Opener-Policy"), "same-origin", path)
             self.assertEqual(answer.getheader("Cross-Origin-Embedder-Policy"), "require-corp", path)

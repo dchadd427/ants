@@ -219,11 +219,14 @@ float sbFbmCloud(vec2 p, int quality) {
         v += 0.13 * sbNoise(p);
     }
 #ifndef ANTS_WEBGL
-    if (quality >= 2) {
+    const int kFineCloudQ = 2;
+#else
+    const int kFineCloudQ = 2;
+#endif
+    if (quality >= kFineCloudQ) {
         p = rot * p * 2.08 + vec2(11.1, 5.3);
         v += 0.06 * sbNoise(p);
     }
-#endif
     // Expand FBM contrast so puffy cumulus billows separate cleanly from open blue/starry sky
     return clamp((v - 0.50) * 1.65 + 0.50, 0.0, 1.0);
 }
@@ -927,12 +930,10 @@ void main() {
         if (midA > 0.005) {
             float cSun1 = sbFbmCloud(qMid + sunHzN * 0.22, u_quality);
             float shadowDiff = (cBase - cSun1);
-#ifndef ANTS_WEBGL
             if (u_quality >= 2) {
                 float cSun2 = sbFbmCloud(qMid + sunHzN * 0.44, 1);
                 shadowDiff = shadowDiff * 0.62 + (cBase - cSun2) * 0.38;
             }
-#endif
             float litTop = clamp(0.44 + shadowDiff * 2.8 + smoothstep(0.58, 0.86, cBase) * 0.34, 0.0, 1.0);
             float forwardScatter = pow(max(sunCos, 0.0), 6.0) * smoothstep(0.05, 0.45, cov) * (1.0 - cov * 0.56);
             float sunWarmth = pow(max(sunCos, 0.0), 2.6) * 0.32;

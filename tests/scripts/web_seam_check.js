@@ -4,13 +4,13 @@
 // and the page's other calls of the hooks (the start of the page, the time the game took, the entry of a finished match, the stats of a recording) are run on fakes: when each one asks, and with what;
 // and the Map Maker's own part of the hook (web/front/mapmaker_app.js: what it hands to a site's part when it is up, the lines that the site adds to the phone's File menu, the count of changes, the player's
 // submissions in My maps) is run the same way when its script is given.
-// tests/scripts/test_web_seam.py runs this with node (the quick tier). usage: node web_seam_check.js web/site_hooks.js web/shell.html [web/front/mapmaker_app.js]     (exit 0: every check holds; every failure is printed; with the Map Maker's script its part of the hook is run too)
+// tests/scripts/test_web_seam.py runs this with node (the quick tier). usage: node web_seam_check.js web/site_hooks.js web/player_boot.js web/player_replay.js [web/front/mapmaker_app.js]     (exit 0: every check holds; every failure is printed; with the Map Maker's script its part of the hook is run too)
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
 
-const [stubPath, shellPath, appPath] = process.argv.slice(2);
-if (!stubPath || !shellPath) { console.log('usage: web_seam_check.js site_hooks.js shell.html [mapmaker_app.js]'); process.exit(2); }
+const [stubPath, bootPath, replayPath, appPath] = process.argv.slice(2);
+if (!stubPath || !bootPath || !replayPath) { console.log('usage: web_seam_check.js site_hooks.js player_boot.js player_replay.js [mapmaker_app.js]'); process.exit(2); }
 
 let checks = 0;
 let failures = 0;
@@ -75,10 +75,10 @@ const HOOKS = ['onPageStart', 'gameStarted', 'localGameReport', 'replayEntry', '
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // 2. The game page's report of a game on this computer: the page's part of the hook
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
-const text = fs.readFileSync(shellPath, 'utf8');
+const text = fs.readFileSync(bootPath, 'utf8') + '\n' + fs.readFileSync(replayPath, 'utf8');
 const begin = text.indexOf('ANTS_REPORT_BEGIN');
 const end = text.indexOf('ANTS_REPORT_END');
-if (begin < 0 || end < begin || text.indexOf('ANTS_REPORT_BEGIN', begin + 1) >= 0) { console.log('FAIL the block ANTS_REPORT_BEGIN .. ANTS_REPORT_END is missing or twice in ' + shellPath); process.exit(1); }
+if (begin < 0 || end < begin || text.indexOf('ANTS_REPORT_BEGIN', begin + 1) >= 0) { console.log('FAIL the block ANTS_REPORT_BEGIN .. ANTS_REPORT_END is missing or twice in ' + bootPath); process.exit(1); }
 const block = text.slice(text.indexOf('\n', begin) + 1, text.lastIndexOf('\n', end));
 
 // A page whose script has `antsSite` (the object that the page takes from window.AntsSite, or {}) and the test flag of the page; the block is a script of it, and its function is a global of the page, as the game's EM_JS code needs it

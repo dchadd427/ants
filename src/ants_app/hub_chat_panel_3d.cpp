@@ -1116,12 +1116,12 @@ void HubChatPanel3D::render_login_modal(IRenderer& renderer, int32_t canvas_w, i
         hy += 17;
     }
 
-    // Origin pill: "Authenticating via https://beta.playants.org"
+    // Origin pill: "Authenticating via https://play.playants.org"
     const LayoutRect orig_box{c.x + 20, hero_y + 44, c.w - 40, 28};
     renderer.fill_rect(orig_box.x, orig_box.y, orig_box.w, orig_box.h, kDeepWell);
     renderer.draw_rect(orig_box.x, orig_box.y, orig_box.w, orig_box.h, kBorder);
     const std::string origin_txt = "Authenticating via " +
-        (login_modal_.auth_origin.empty() ? std::string("https://beta.playants.org") : login_modal_.auth_origin);
+        (login_modal_.auth_origin.empty() ? std::string("https://play.playants.org") : login_modal_.auth_origin);
     const int32_t otw = std::min(orig_box.w - 16, renderer.get_text_width(origin_txt, FontSize::Px12));
     renderer.draw_text_squeezed(origin_txt, orig_box.x + (orig_box.w - otw) / 2,
                                 orig_box.y + (orig_box.h - font_cell_height(FontSize::Px12)) / 2,

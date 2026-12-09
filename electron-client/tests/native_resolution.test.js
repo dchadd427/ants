@@ -202,7 +202,7 @@ test('buildResolutionOptions inserts non-preset native resolutions (Retina & ult
   const wqxgaNative = qhd1610Native.options.find((o) => o.value === '2560x1600');
   assert.ok(wqxgaNative && wqxgaNative.isNative && wqxgaNative.label === '2560 \u00d7 1600 (Native)');
 
-  // Ultrawide 3440x1440 -> sits between 2560x1600 (4.10M) and 3840x2160 (8.29M)
+  // Ultrawide 3440x1440 -> sits between 2560x1600 (4.10M) and 3840x1600 (6.14M) / 5120x1440 (7.37M) / 3840x2160 (8.29M)
   const uwRes = ctx.AntsModals.buildResolutionOptions(
     { index: 1, width: 3440, height: 1440 },
     '1512x982'
@@ -210,8 +210,10 @@ test('buildResolutionOptions inserts non-preset native resolutions (Retina & ult
   assert.equal(uwRes.selectedValue, '1512x982', 'preserves previously selected custom resolution');
   const uwIdx = uwRes.options.findIndex((o) => o.value === '3440x1440');
   const wqxgaIdx = uwRes.options.findIndex((o) => o.value === '2560x1600');
+  const uw4kIdx = uwRes.options.findIndex((o) => o.value === '3840x1600');
+  const suwIdx = uwRes.options.findIndex((o) => o.value === '5120x1440');
   const uhdIdx = uwRes.options.findIndex((o) => o.value === '3840x2160');
-  assert.ok(wqxgaIdx >= 0 && uwIdx === wqxgaIdx + 1 && uhdIdx === uwIdx + 1);
+  assert.ok(wqxgaIdx >= 0 && uwIdx === wqxgaIdx + 1 && uw4kIdx === uwIdx + 1 && suwIdx === uw4kIdx + 1 && uhdIdx === suwIdx + 1);
   assert.equal(uwRes.options[uwIdx].label, '3440 \u00d7 1440 (Native)');
   const keptCustom = uwRes.options.find((o) => o.value === '1512x982');
   assert.ok(keptCustom && keptCustom.label === '1512 \u00d7 982' && !keptCustom.isNative);
@@ -492,4 +494,97 @@ test('openSettingsModal works cleanly when #setMonitor.childNodes is a browser N
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('buildWebResolutionOptions lists Auto (Native) + all 18 standard/ultrawide resolutions, defaults unset to 1920x1080, and preserves explicit auto/custom WxH', () => {
+  const ctx = mountSettingsModal({ displays: [], iniPath: '' });
+  const webDef = ctx.AntsModals.buildWebResolutionOptions({ width: 3840, height: 2160 }, '');
+  assert.equal(webDef.selectedValue, '1920x1080');
+  const webRes = ctx.AntsModals.buildWebResolutionOptions({ width: 3840, height: 2160 }, 'auto');
+  assert.equal(webRes.selectedValue, 'auto');
+  assert.equal(webRes.options[0].value, 'auto');
+  assert.equal(webRes.options[0].label, 'Auto (Native \u2014 3840 \u00d7 2160)');
+  assert.equal(webRes.options.length, 19);
+  for (const val of ['3840x2160', '5120x1440', '3840x1600', '3440x1440', '2560x1600', '2560x1440', '2560x1080', '1920x1080', '1366x768', '1280x1024', '800x600']) {
+    assert.ok(webRes.options.some((o) => o.value === val), `web presets include ${val}`);
+  }
+  const custom = ctx.AntsModals.buildWebResolutionOptions({ width: 2560, height: 1440 }, '1999x1111');
+  assert.equal(custom.selectedValue, '1999x1111');
+  assert.equal(custom.options.length, 20);
+  assert.ok(custom.options.some((o) => o.value === '1999x1111'));
+});
+
+test('platform_bridge.js (Web) reports DPR-scaled physical resolution, strips desktop display keys, and preserves GPU auto-detect until quality is explicit', async () => {
+  const bridgeSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'platform_bridge.js'), 'utf8');
+  const storageMap = new Map();
+  const mockStorage = {
+    getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+    setItem: (k, v) => { storageMap.set(k, String(v)); },
+    removeItem: (k) => { storageMap.delete(k); },
+  };
+  let lastHref = '';
+  const sandbox = {
+    window: null,
+    document: { body: null },
+    location: null,
+    screen: { width: 1920, height: 1080 },
+    devicePixelRatio: 2,
+    navigator: { userAgent: 'test', language: 'en-US' },
+    localStorage: mockStorage,
+    sessionStorage: mockStorage,
+    URLSearchParams,
+    AntsSettingsIni: settingsIni,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+  };
+  sandbox.window = sandbox;
+  sandbox.location = new Proxy(
+    { protocol: 'http:', host: '127.0.0.1:8080', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1', href: 'http://127.0.0.1:8080/' },
+    { set(t, p, v) { if (p === 'href') lastHref = String(v); t[p] = v; return true; } }
+  );
+  vm.runInNewContext(bridgeSrc, sandbox);
+  const bridge = sandbox.AntsPlatform;
+  assert.equal(bridge.isElectron, false);
+
+  const info = await bridge.getPlatformInfo();
+  assert.equal(info.displays[0].width, 3840);
+  assert.equal(info.displays[0].height, 2160);
+
+  // Stale desktop display_mode/fullscreen keys in ants.settings must be stripped on web launch, and ?quality= omitted when not explicit
+  mockStorage.setItem('ants.settings', 'display_mode=borderless\nfullscreen=on\n');
+  const launch1 = await bridge.launchGame({ map: 'treasure' });
+  assert.equal(launch1.url.includes('quality='), false);
+  assert.equal(lastHref, launch1.url);
+  const ini1 = mockStorage.getItem('ants.settings') || '';
+  assert.equal(ini1.includes('display_mode='), false);
+  assert.equal(ini1.includes('fullscreen='), false);
+  assert.equal(ini1.includes('graphics_quality='), false);
+
+  // Saving webResolution syncs both ants.settings and ants.web_res.v1 without forcing graphicsQualityExplicit
+  await bridge.saveGameSettings({ webResolution: '2560x1440' });
+  assert.equal(mockStorage.getItem('ants.web_res.v1'), '2560x1440');
+  assert.ok((mockStorage.getItem('ants.settings') || '').includes('web_resolution=2560x1440'));
+  const g1 = await bridge.loadGameSettings();
+  assert.equal(g1.webResolution, '2560x1440');
+  assert.equal(g1.graphicsQualityExplicit, false);
+
+  // Explicit Ultra persists and flows to launch URL; reset clears both web_res and graphicsQualityExplicit
+  await bridge.saveGameSettings({ graphicsQuality: 'ultra' });
+  assert.ok((mockStorage.getItem('ants.settings') || '').includes('graphics_quality=ultra'));
+  const launch2 = await bridge.launchGame({ map: 'treasure' });
+  assert.ok(launch2.url.includes('quality=ultra'));
+
+  await bridge.resetAllSettings();
+  assert.equal(mockStorage.getItem('ants.web_res.v1'), null);
+  const gReset = await bridge.loadGameSettings();
+  assert.equal(gReset.webResolution, '1920x1080');
+  assert.equal(gReset.graphicsQualityExplicit, false);
+
+  // Explicit auto remains selectable and persists across loads
+  await bridge.saveGameSettings({ webResolution: 'auto' });
+  assert.equal(mockStorage.getItem('ants.web_res.v1'), 'auto');
+  assert.equal((await bridge.loadGameSettings()).webResolution, 'auto');
 });

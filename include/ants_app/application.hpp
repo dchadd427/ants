@@ -135,9 +135,10 @@ struct ApplicationConfig {
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
-    /// --quality low | medium | high (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High).
+    /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).
     int32_t graphics_quality{game_menu::kDefaultGraphicsQuality};
     bool graphics_quality_given{false};
+    bool graphics_quality_explicit{false};
     /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
     bool shadows{true};
     bool shadows_given{false};
@@ -271,7 +272,7 @@ struct ApplicationConfig {
     /// --seat, --bot, --headless, --screenshot, --player / -pnum, --select-ant, --select-base, --open-menu, --scorecard) and with --start-menu, which forces it (also headless, for the tests
     /// and the screenshots). A config that is made by hand has it off, which is the game without a menu exactly; the web build never shows it (its page has its own controls).
     bool start_menu{false};
-    /// --server wss://HOST[/PATH] or HOST[:PORT]: the game server of the menu's Join and Host. Empty: the settings key `server`, else wss://beta.playants.org/ws (start_menu.hpp parse_server).
+    /// --server wss://HOST[/PATH] or HOST[:PORT]: the game server of the menu's Join and Host. Empty: the settings key `server`, else wss://play.playants.org/ws (start_menu.hpp parse_server).
     std::string server;
     /// For the tests: the system clipboard that the menu pastes from and copies the room's code to (empty: SDL's), and the name lookup of the menu's connection (empty: the system's)
     std::function<std::string()> clipboard_get;

@@ -58,8 +58,8 @@ public:
     static constexpr int32_t kChunkHalo = 2;
     static constexpr int32_t kChunkPpt = 24;  // 24 px/tile -> (32+4)*24 = 864x864 per array layer (2x sharp biome contours)
     static constexpr int32_t kChunkTexSize = (kChunkTiles + kChunkHalo * 2) * kChunkPpt;  // 864
-    static constexpr int32_t kMaxDesktopSlots = 24;  // 24 x 864x864x4 = 68.3 MiB; covers <= 20 chunks at 4096px max zoom-out + pan buffer within 256 MiB VRAM budget
-    static constexpr int32_t kMaxWebSlots = 24;
+    static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
+    static constexpr int32_t kMaxWebSlots = 28;
     static constexpr int32_t kPrebakeMaxChunks = 9;
 
     TerrainRenderer3D() = default;
@@ -191,8 +191,12 @@ private:
     std::array<uint8_t, 240u * 16u> tile_water_4x4_{};
     std::vector<uint8_t> map_rgba_;
     std::vector<uint8_t> scratch_map_rgba_;
+    std::vector<uint32_t> cached_cell_sig_;
+    bool cached_any_fire_{false};
     std::vector<uint8_t> fog_bytes_;
     std::vector<uint8_t> scratch_fog_bytes_;
+    std::vector<uint8_t> fog_raw_cache_;
+    bool fog_all_revealed_{false};
     bool map_uploaded_{false};
     bool fog_uploaded_{false};
     bool prebake_pending_{false};

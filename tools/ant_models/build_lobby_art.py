@@ -70,24 +70,24 @@ class LobbyArtSpec:
     builder_kwargs: Tuple[Tuple[str, Any], ...] = ()
 
 
-# Authentic vibrant colony chitin palettes (sRGB) tuned for AgX Punchy studio
-# renders that stay unmistakable across all dark and light lobby themes.
+# Authentic colony chitin palettes (sRGB) synced to tools/ant_models/materials.py TEAM_COLORS
+# so lobby renders match live 3D colony chitin_team and team-tinted chitin_dark limbs/mandibles.
 TEAM_PALETTES_SRGB: Dict[str, Dict[str, RGB]] = {
     "green": {
-        "chitin_team": (0.17, 0.56, 0.24),
-        "chitin_dark": (0.07, 0.28, 0.11),
+        "chitin_team": (0.30, 0.62, 0.42),
+        "chitin_dark": (0.19, 0.44, 0.29),
     },
     "red": {
-        "chitin_team": (0.74, 0.16, 0.18),
-        "chitin_dark": (0.35, 0.06, 0.08),
+        "chitin_team": (0.68, 0.18, 0.20),
+        "chitin_dark": (0.48, 0.11, 0.13),
     },
     "blue": {
-        "chitin_team": (0.16, 0.48, 0.90),
-        "chitin_dark": (0.07, 0.20, 0.50),
+        "chitin_team": (0.18, 0.44, 0.86),
+        "chitin_dark": (0.12, 0.31, 0.66),
     },
     "black": {
-        "chitin_team": (0.22, 0.23, 0.27),
-        "chitin_dark": (0.09, 0.10, 0.12),
+        "chitin_team": (0.27, 0.27, 0.28),
+        "chitin_dark": (0.18, 0.18, 0.20),
     },
 }
 
@@ -339,11 +339,14 @@ def _apply_pose_clip(scene: Any, clip_name: str, clip_time: float) -> None:
 
 
 def _prune_hidden_scene_nodes(scene: Any) -> None:
-    """Drop zero-scale helper/stashed nodes before AO bake & GLB export."""
+    """Drop zero-scale helper/stashed nodes and runtime-conditional weather_* gear before AO bake & GLB export."""
     import numpy as np
 
     hidden: List[str] = []
     for node_name in list(scene.nodes.keys()):
+        if node_name.startswith("weather_"):
+            hidden.append(node_name)
+            continue
         mat = scene.get_world_matrix(node_name)
         if mat is None:
             continue
@@ -576,13 +579,22 @@ def _blender_polish_materials(bpy_mod, team: Optional[str]) -> None:
             nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
 
 
+def _blender_is_weather_obj(obj) -> bool:
+    cur = obj
+    while cur is not None:
+        if cur.name.lower().startswith("weather_"):
+            return True
+        cur = cur.parent
+    return False
+
+
 def _blender_prune_hidden_nodes(bpy_mod) -> None:
-    """Remove any residual hidden helper meshes with scale < 0.005."""
+    """Remove any residual hidden helper meshes (scale < 0.005) or runtime weather_* gear."""
     bpy_mod.context.view_layer.update()
     to_remove = []
     for obj in list(bpy_mod.data.objects):
         s = obj.matrix_world.to_scale()
-        if min(abs(s.x), abs(s.y), abs(s.z)) < 0.005:
+        if _blender_is_weather_obj(obj) or min(abs(s.x), abs(s.y), abs(s.z)) < 0.005:
             to_remove.append(obj)
     for obj in to_remove:
         bpy_mod.data.objects.remove(obj, do_unlink=True)

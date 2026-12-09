@@ -408,9 +408,9 @@ int main(int argc, char* argv[]) {
     TEST_CASE("MF3.1 URL parsing, ws(s)->http(s) derivation, percent encoding, and --map-server/--map-cache CLI flags") {
         HttpBaseUrl parsed{};
         std::string why;
-        ASSERT_TRUE(parse_http_base_url("https://beta.playants.org", parsed, why));
+        ASSERT_TRUE(parse_http_base_url("https://play.playants.org", parsed, why));
         ASSERT_TRUE(parsed.tls);
-        ASSERT_EQ(parsed.host, std::string("beta.playants.org"));
+        ASSERT_EQ(parsed.host, std::string("play.playants.org"));
         ASSERT_EQ(parsed.port, 443u);
         ASSERT_EQ(parsed.base_path, std::string(""));
 
@@ -424,7 +424,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(parse_http_base_url("http://user:pass@example.com", parsed, why));
         ASSERT_FALSE(parse_http_base_url("https://example.com/path?query=1", parsed, why));
 
-        ASSERT_EQ(derive_map_server_url("wss://beta.playants.org/ws"), std::string("https://beta.playants.org"));
+        ASSERT_EQ(derive_map_server_url("wss://play.playants.org/ws"), std::string("https://play.playants.org"));
         ASSERT_EQ(derive_map_server_url("ws://127.0.0.1:8080/ws"), std::string("http://127.0.0.1:8080"));
         ASSERT_EQ(derive_map_server_url("ws://localhost:3000/ws"), std::string("http://localhost:3000"));
         ASSERT_EQ(percent_encode_uri_segment("Test Players Map (1).lvl"), std::string("Test%20Players%20Map%20%281%29.lvl"));
@@ -573,7 +573,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(srv.start());
 
         const std::string base_url = "http://127.0.0.1:" + std::to_string(srv.listener->port());
-        ASSERT_TRUE(make_native_map_fetcher("http://beta.playants.org") == nullptr);  // remote cleartext http:// refused
+        ASSERT_TRUE(make_native_map_fetcher("http://play.playants.org") == nullptr);  // remote cleartext http:// refused
         auto fetcher = make_native_map_fetcher(base_url);
         ASSERT_TRUE(fetcher != nullptr);
 

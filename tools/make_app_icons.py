@@ -1,29 +1,19 @@
 #!/usr/bin/env python3
-"""Makes the icons of the installable web app, of the browser tab and of the desktop game from the original game's own icon: the 32 x 32 picture of 16 colors in Ants.exe, on a dark tile.
+"""Makes the pixel-art browser-tab icons and the desktop game's fallback window icon data from the original game's own icon: the 32 x 32 picture of 16 colors in Ants.exe.
 
 A developer's tool (it needs only Pillow: pip install pillow); not part of any build or test. No picture is read: every file is drawn from the grid below, which holds the
 original's icon cell for cell (its only size; wrestool lists one icon group, 32 x 32 at 4 bits). Run it from anywhere:
 
-    python3 tools/make_app_icons.py [--out DIR] [--favicon-dir DIR] [--desktop-dir DIR] [--check]
+    python3 tools/make_app_icons.py [--favicon-dir DIR] [--desktop-dir DIR] [--check]
 
-Defaults write web/app/ and web/ of the repository, and the desktop game's icon data to src/ants_app/. Every "pixel" of the art is a square cell of whole device pixels, the same in the whole file, so the icon stays as sharp as the
-original at every size (a whole-number zoom; a rim of whole device pixels makes up the rest):
+Defaults write the pixel favicons to web/ and the desktop game's fallback window icon data to src/ants_app/. Every "pixel" of the art is a square cell of whole device pixels, the same in the whole file, so the icon stays as sharp as the
+original at every size:
 
-  icon-512.png            36 x 36 cells of 14 px, a rim of 4 px   the icon on the dark tile, rounded corners in cell steps (transparent, with the rim)
-  icon-192.png            38 x 38 cells of  5 px, a rim of 1 px   the same picture
-  icon-maskable-512.png   56 x 56 cells of  9 px, a rim of 4 px   square, dark to every edge: the icon lies inside the circle of 80% of the width (the maskable safe zone)
-  apple-touch-icon.png    36 x 36 cells of  5 px                   180 x 180, square, no transparency (iOS rounds it itself)
   favicon.png             32 x 32 cells of  1 px                   the icon alone on transparency, as the original has it, written to --favicon-dir
   favicon.ico             two frames: 32 px (as favicon.png) and 64 px (cells of 2 px), written to --favicon-dir
-  app_icon_data.inc       the grid and the palette as C++ data: the desktop game's window icon (include/ants_app/app_icon.hpp), written to --desktop-dir
+  app_icon_data.inc       the grid and the palette as C++ data: the desktop game's fallback window icon (include/ants_app/app_icon.hpp), written to --desktop-dir
 
-The colors are the original's 16-color palette (those it uses); the tile is the near black of the site's panels (101412).
-
---check reads every written PNG back and fails unless every cell is one constant color, all cells have the stated size, the rim is the tile's color (or transparent where the
-corners are), and nothing but whole cells is transparent. The files are saved with a palette (at most 16 colors), optimized; the maskable one with one byte per pixel, because
-the manifest test reads it as an 8 bit palette PNG to measure the safe circle. The manifest and the pages name each app file with ?v= and the first 8 hex digits of its sha256
-(printed at the end), and the favicon links the same way, because the server lets a browser keep a .png for a week (the favicon for a month): after new files, put the new digits in
-the manifest and in the head of every page.
+--check reads every written PNG back and fails unless every cell is one constant color, all cells have the stated size, and nothing but whole cells is transparent.
 """
 import argparse
 import hashlib
@@ -122,16 +112,9 @@ def render(grid, cell, rim=0, rim_color=None):
     return image
 
 
-APP_FILES = ("icon-512.png", "icon-192.png", "icon-maskable-512.png", "apple-touch-icon.png")
-
-
 def plan():
     # file name: (cells across, cell size in px, margin in cells, tile, corner steps, transparency allowed, rim in px, rim color)
     return {
-        "icon-512.png": (36, 14, 2, True, 6, True, 4, None),
-        "icon-192.png": (38, 5, 3, True, 6, True, 1, None),
-        "icon-maskable-512.png": (56, 9, 12, True, 0, False, 4, TILE),
-        "apple-touch-icon.png": (36, 5, 2, True, 0, False, 0, None),
         "favicon-64.png": (32, 2, 0, False, 0, True, 0, None),
         "favicon-32.png": (32, 1, 0, False, 0, True, 0, None),
     }
@@ -183,7 +166,7 @@ def safe_zone(grid, cell, rim):
 def data_inc():
     """src/ants_app/app_icon_data.inc: the grid and the palette, read by src/ants_app/app_icon.cpp (which defines IconColor)."""
     assert len(ICON) == 32 and all(len(row) == 32 for row in ICON)
-    lines = ["// The original game's icon, 32 x 32 cells: written by tools/make_app_icons.py (docs/INSTALL_AS_APP.md, \"The desktop game's icon\"); do not edit by hand.",
+    lines = ["// The original game's icon, 32 x 32 cells: written by tools/make_app_icons.py; do not edit by hand.",
              "// A cell is one character: '.' is transparent, every other one is the key of a color of kIconColors.",
              "constexpr const char* kIconRows[32] = {"]
     lines += ['    "%s",' % row for row in ICON]
@@ -196,30 +179,21 @@ def data_inc():
 def main():
     here = Path(__file__).resolve().parent.parent
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--out", default=str(here / "web" / "app"), help="where the four app files go (default web/app)")
     ap.add_argument("--favicon-dir", default=str(here / "web"), help="where favicon.png and favicon.ico go (default web)")
     ap.add_argument("--desktop-dir", default=str(here / "src" / "ants_app"), help="where app_icon_data.inc goes (default src/ants_app)")
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
-    out, fav, desk = Path(a.out), Path(a.favicon_dir), Path(a.desktop_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    fav, desk = Path(a.favicon_dir), Path(a.desktop_dir)
     fav.mkdir(parents=True, exist_ok=True)
     desk.mkdir(parents=True, exist_ok=True)
-    total = 0
     with tempfile.TemporaryDirectory() as tmp:
         for name, (cells, cell, margin, tile, corner, clear, rim, rim_color) in plan().items():
             grid = picture(cells, margin, tile, corner)
             note = ""
-            where = out if name in APP_FILES else Path(tmp)
-            if name == "icon-maskable-512.png":
-                far = safe_zone(grid, cell, rim)
-                assert far <= 0.40, "the icon leaves the maskable safe zone: %.4f of the width" % far
-                note = "  icon within %.3f of the width from the middle (safe zone 0.400)" % far
-            save(render(grid, cell, rim, rim_color), where / name, not clear, 8 if name == "icon-maskable-512.png" else None)
+            where = Path(tmp)
+            save(render(grid, cell, rim, rim_color), where / name, not clear)
             if a.check:
                 note += "  checked: %d colors, every cell constant" % check(where / name, cells, cell, not clear, rim, rim_color)
-            if name in APP_FILES:
-                total += (where / name).stat().st_size
             if name == "favicon-32.png":
                 (fav / "favicon.png").write_bytes((where / name).read_bytes())
             print("%-24s %3d px  %2d x %2d cells of %2d px  %6d bytes  ?v=%s%s" % (name, cells * cell + 2 * rim, cells, cells, cell, (where / name).stat().st_size,
@@ -228,7 +202,6 @@ def main():
         frames[1].save(fav / "favicon.ico", format="ICO", append_images=frames[:1], sizes=[(64, 64), (32, 32)])
     for name in ("favicon.png", "favicon.ico"):
         print("%-24s %6d bytes  ?v=%s" % (name, (fav / name).stat().st_size, hashlib.sha256((fav / name).read_bytes()).hexdigest()[:8]))
-    print("the four app files together: %d bytes" % total)
     (desk / "app_icon_data.inc").write_text(data_inc(), encoding="utf-8", newline="\n")
     print("%-24s %6d bytes" % ("app_icon_data.inc", (desk / "app_icon_data.inc").stat().st_size))
 

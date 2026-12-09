@@ -728,7 +728,7 @@ test('renderMatchDetail renders all sections, prevents XSS, and fetches map aggr
     container,
     matchId: rec.id,
     summaryItem: rec,
-    serverUrl: 'https://beta.playants.org',
+    serverUrl: 'https://play.playants.org',
     fetcher: fakeFetch,
     helpers: {
       toImageSrc: () => '',
@@ -745,7 +745,7 @@ test('renderMatchDetail renders all sections, prevents XSS, and fetches map aggr
   await handle.ready;
 
   // Fetched full match record
-  assert.ok(fetchedUrls.some((u) => u === 'https://beta.playants.org/history/' + rec.id));
+  assert.ok(fetchedUrls.some((u) => u === 'https://play.playants.org/history/' + rec.id));
 
   // Verify ALL sections rendered
   const renderedSections = container.all((n) => n.getAttribute('data-section')).map((n) => n.getAttribute('data-section'));
@@ -827,7 +827,7 @@ test('renderMatchDetail renders Mode 187 without Score column/chart and shows er
   const h1 = MD.renderMatchDetail({
     container,
     matchId: rec187.id,
-    serverUrl: 'https://beta.playants.org',
+    serverUrl: 'https://play.playants.org',
     fetcher: async () => ({ ok: true, status: 200, json: async () => rec187 }),
   });
   await h1.ready;
@@ -845,7 +845,7 @@ test('renderMatchDetail renders Mode 187 without Score column/chart and shows er
   const h2 = MD.renderMatchDetail({
     container,
     matchId: 'ants-TREASURE-20261015-051557Z',
-    serverUrl: 'https://beta.playants.org',
+    serverUrl: 'https://play.playants.org',
     fetcher: async () => ({ ok: false, status: 503, json: async () => ({ error: 'busy' }) }),
   });
   await h2.ready;

@@ -31,16 +31,17 @@ def read(*path):
 class ThePage(unittest.TestCase):
     def setUp(self):
         self.page = read("web", "shell.html")
+        self.viewport = read("web", "player_viewport.js")
 
     def test_the_script_is_loaded_before_the_pages_own_code_and_called_once(self):
         self.assertEqual(len(re.findall(r'<script src="hud_fullscreen\.js"></script>', self.page)), 1)
-        self.assertEqual(len(re.findall(r"AntsHudFullscreen\.forPage\(", self.page)), 1)
-        self.assertLess(self.page.index('src="hud_fullscreen.js"'), self.page.index("AntsHudFullscreen.forPage("))
-        self.assertLess(self.page.index('src="hud_fullscreen.js"'), self.page.index("var ANTS_BUILD_VER"))
+        self.assertEqual(len(re.findall(r"AntsHudFullscreen\.forPage\(", self.viewport)), 1)
+        self.assertLess(self.page.index('src="hud_fullscreen.js"'), self.page.index('src="player_viewport.js"'))
+        self.assertLess(self.page.index('src="hud_fullscreen.js"'), self.page.index('src="player_boot.js"'))
 
     def test_the_call_gives_the_pages_own_fullscreen_and_the_games_two_functions(self):
-        start = self.page.index("AntsHudFullscreen.forPage(")
-        call = self.page[start:self.page.index("\n", start)]
+        start = self.viewport.index("AntsHudFullscreen.forPage(")
+        call = self.viewport[start:self.viewport.index("});", start) + 3]
         for part in ("stage: stageElement", "isFullscreen: isFullscreen", "enter: enterFullscreen", "leave: leaveFullscreen", "ready: function () { return isReadyToPlay; }"):
             self.assertIn(part, call)
         self.assertEqual(set(re.findall(r"Module\.(_\w+)", call)), {"_ants_probe", "_ants_set_page_fullscreen"})
@@ -59,7 +60,7 @@ class ThePage(unittest.TestCase):
     @needs("Dockerfile", ".github/workflows/ci.yml")
     def test_the_image_carries_the_script(self):
         self.assertIn("COPY web/hud_fullscreen.js /usr/share/nginx/html/hud_fullscreen.js", read("Dockerfile"))
-        self.assertIn("game_bar.js hud_fullscreen.js wake_lock.js", read(".github", "workflows", "ci.yml"))
+        self.assertIn("hud_fullscreen.js wake_lock.js", read(".github", "workflows", "ci.yml"))
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for the HUD's Fullscreen button was NOT run (tests/scripts/web_hud_fullscreen_check.js)")

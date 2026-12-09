@@ -234,8 +234,8 @@ int main() {
             const char* target;
             const char* canonical;
         } good[] = {
-            {"wss://beta.playants.org/ws", "beta.playants.org", 443, "/ws", "wss://beta.playants.org/ws"},
-            {"WSS://Beta.PlayAnts.org:443/ws?x=1", "beta.playants.org", 443, "/ws?x=1", "wss://beta.playants.org/ws?x=1"},
+            {"wss://play.playants.org/ws", "play.playants.org", 443, "/ws", "wss://play.playants.org/ws"},
+            {"WSS://Play.PlayAnts.org:443/ws?x=1", "play.playants.org", 443, "/ws?x=1", "wss://play.playants.org/ws?x=1"},
             {"wss://example.test", "example.test", 443, "/", "wss://example.test/"},
             {"wss://example.test?room=1", "example.test", 443, "/?room=1", "wss://example.test/?room=1"},
             {"wss://example.test:8443/a/b", "example.test", 8443, "/a/b", "wss://example.test:8443/a/b"},
@@ -367,7 +367,7 @@ int main() {
         }
         for (const char* a : {"8.8.8.8", "1.1.1.1", "172.15.255.255", "172.32.0.1", "11.0.0.1", "9.255.255.255", "192.167.0.1", "192.169.0.1", "169.253.1.1", "169.255.0.1", "100.63.255.255", "100.128.0.1",
                               "126.255.255.255", "128.0.0.1", "203.0.113.9", "2001:db8::1", "2606:4700::1111", "fec0::1", "fe7f::1", "fb00::1", "fe::1", "::ffff:8.8.8.8", "::2", "1::1", "", "localhost",
-                              "beta.playants.org", "256.1.1.1", "1.2.3", "fe80::1%"}) {
+                              "play.playants.org", "256.1.1.1", "1.2.3", "fe80::1%"}) {
             ASSERT_FALSE(is_local_address(a));
         }
     } TEST_END();

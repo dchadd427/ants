@@ -1,7 +1,7 @@
 // The fixtures of the start menu application tests (test_start_menu_app.cpp holds main(); the cases are in test_start_menu_app_play.cpp and test_start_menu_app_options.cpp).
 // Inline or in an anonymous namespace.
 #pragma once
-//   test_start_menu_app --probe H:P             one join attempt with a room code that does not exist, against any server (beta.playants.org:4001): it must answer, never hang
+//   test_start_menu_app --probe H:P             one join attempt with a room code that does not exist, against any server (play.playants.org:4001): it must answer, never hang
 #include "ants_app/application.hpp"
 #include "ants_app/host_lookup.hpp"
 #include "ants_app/start_menu.hpp"

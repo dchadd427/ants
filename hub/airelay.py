@@ -171,7 +171,7 @@ class Relay:
             if who is None or who.kind != "web":
                 raise http.HttpError(401, "login")
             try:
-                banned = hub.store.is_banned(who.account_id)
+                banned = await hub.run_db(hub.store.is_banned, who.account_id)
             except StoreError as e:
                 hub.store_trouble(e)
                 raise http.HttpError(503, "busy")
@@ -249,7 +249,10 @@ class Relay:
         try:
             if tab.closed:
                 raise Refusal("not_armed")
-            if not valid():
+            valid_ok = valid()
+            if asyncio.iscoroutine(valid_ok):
+                valid_ok = await valid_ok
+            if not valid_ok:
                 raise Refusal("bad_key")
             if edit and tab.cells >= limits.ai_cells_armed:
                 raise Refusal("budget")

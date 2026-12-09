@@ -24,7 +24,7 @@ const marker = (name) => (markers[name] = markers[name] || Object.assign(functio
 let captured = null;
 const fakeWindow = { AntsGameMenu: { forPage(page) { captured = page; } }, AntsShapes: marker('AntsShapes'), AntsShapePicker: { create() { return null; } } };
 const fakeDocument = { getElementById() { return { textContent: 'v0.0.0' }; } };
-const scope = new Proxy({}, { has: () => true, get: (target, name) => (name === Symbol.unscopables ? undefined : name === 'window' ? fakeWindow : name === 'document' ? fakeDocument : name === 'undefined' ? undefined : name === 'ANTS_PAGE' ? { cancelsBrowserKey: marker('cancelsBrowserKey') } : marker(String(name))) });
+const scope = new Proxy({}, { has: () => true, get: (target, name) => (name === Symbol.unscopables ? undefined : name === 'window' ? fakeWindow : name === 'document' ? fakeDocument : name === 'undefined' ? undefined : name === 'ANTS_ARGS' ? [] : name === 'ANTS_PAGE' ? { cancelsBrowserKey: marker('cancelsBrowserKey') } : marker(String(name))) });
 try {
     new Function('scope', 'with (scope) { ' + call.replace(/^AntsGameMenu/, 'window.AntsGameMenu') + '; }')(scope);
 } catch (e) { failed++; console.log('FAIL the call does not run: ' + e.message); }

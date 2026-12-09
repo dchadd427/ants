@@ -471,7 +471,7 @@ test('main.js live lifecycle: Tray creation, close interception, window:resolveC
       /Unauthorized IPC sender/
     );
     assert.throws(
-      () => resolveHandler({ sender: win.webContents, senderFrame: { url: 'https://beta.playants.org/mapmaker' } }, { action: 'tray' }),
+      () => resolveHandler({ sender: win.webContents, senderFrame: { url: 'https://play.playants.org/mapmaker' } }, { action: 'tray' }),
       /Unauthorized IPC sender/
     );
 

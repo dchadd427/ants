@@ -176,6 +176,7 @@ class Door:
         who = await self.hub.identify(h)
         if who is None or who.kind != "web":
             return http.response(401)
+        await self.hub.ensure_secret_async()
         return http.response(204, headers={PASS_HEADER: self.made_pass(self.hub.chat.ref(who.account_id))})
 
     def made_pass(self, ref):

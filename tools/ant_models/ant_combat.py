@@ -728,6 +728,7 @@ def _conform_belt_to_torso(
     *,
     half_width: float = 0.096,
     half_thickness: float = 0.014,
+    max_inward: float = 0.045,
     shoulder_verts: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Conform closed belt spline points cleanly outside the rounded dome torso across the full ribbon width.
@@ -788,9 +789,12 @@ def _conform_belt_to_torso(
         return out
 
     margin = half_thickness + clearance
-    r_search = 0.095 if get_lod() == "lod1" else 0.060
+    is_lod1 = get_lod() == "lod1"
+    r_search = 0.095 if is_lod1 else 0.060
     raw = needed(pts, r_search)
-    shifts = np.where(np.isnan(raw), 0.0, np.maximum(0.0, raw + margin))
+    inward_cap = min(max_inward, 0.025) if is_lod1 else max_inward
+    inward_lim = np.where((out_normals[:, 2] < -0.15) & (pts[:, 1] < 0.78), -inward_cap, 0.0)
+    shifts = np.where(np.isnan(raw), 0.0, np.maximum(inward_lim, raw + margin))
     for _ in range(2):
         smooth_s = 0.25 * np.roll(shifts, 1) + 0.50 * shifts + 0.25 * np.roll(shifts, -1)
         shifts = np.maximum(shifts, smooth_s)
@@ -830,10 +834,10 @@ def _build_bandoliers(
         (-0.154, 0.506, +0.204),  # diagonal down across lower-right ribs (clears bicep & thigh!)
         (-0.224, 0.478, +0.068),  # wrapping right waist cleanly BELOW deltoid/bicep arc & ABOVE thigh
         (-0.226, 0.478, -0.098),  # right flank cleanly BELOW deltoid/bicep arc & ABOVE rear-hip thigh
-        (-0.158, 0.506, -0.254),  # lower-right back rising diagonally
-        ( 0.000, 0.568, -0.332),  # REAR X-JUNCTION CENTER on mid-back
-        (+0.160, 0.678, -0.278),  # diagonal up across upper-left back
-        (+0.254, 0.788, -0.178),  # sweeping proudly up onto rear-left shoulder top
+        (-0.154, 0.506, -0.214),  # lower-right back rising diagonally snugly along carapace
+        ( 0.000, 0.568, -0.264),  # REAR X-JUNCTION CENTER seated flush on mid-back
+        (+0.154, 0.678, -0.224),  # diagonal up across upper-left back snugly along carapace
+        (+0.248, 0.784, -0.144),  # sweeping up onto rear-left shoulder top
     ]
     strap1_ctrl = [(-x, y, z) for (x, y, z) in strap0_ctrl]
     pivot = np.array([0.0, 0.555, -0.028])
@@ -867,10 +871,10 @@ def _build_bandoliers(
             clearance=belt_clear, half_width=ribbon_hw, half_thickness=ribbon_ht,
             shoulder_verts=shoulder_cap_verts,
         )
-        # Clean wide weave lift (> 2 * ribbon_ht across full overlap width) on Strap 1 so straps never Z-fight.
+        # Clean snug weave lift on Strap 1 across the X-crossing so straps stay seated with zero Z-fighting.
         if s_idx == 1:
             cross_w = np.exp(-((pts[:, 0] / 0.215) ** 2)) * (np.abs(pts[:, 2]) > 0.12)
-            pts = pts + (0.038 * cross_w)[:, None] * out_n
+            pts = pts + (0.020 * cross_w)[:, None] * out_n
 
         n_pts = len(pts)
         scene.add(
@@ -888,7 +892,7 @@ def _build_bandoliers(
         )
 
         front_sub = pts[pts[:, 2] > 0.16]
-        back_sub = pts[pts[:, 2] < -0.20]
+        back_sub = pts[pts[:, 2] < -0.18]
         front_cross_pts.append(front_sub[int(np.argmin(np.abs(front_sub[:, 0])))])
         back_cross_pts.append(back_sub[int(np.argmin(np.abs(back_sub[:, 0])))])
 
@@ -924,7 +928,7 @@ def _build_bandoliers(
                 f = (s - cum[i]) / max(1e-8, float(seg_lens[i]))
                 p = (1.0 - f) * pts[i] + f * pts[j]
                 # Leave clean room for the bold front AND rear golden X-junction clasps.
-                if abs(p[0]) < 0.125 and (p[2] > 0.16 or p[2] < -0.20):
+                if abs(p[0]) < 0.125 and (p[2] > 0.16 or p[2] < -0.18):
                     continue
                 t = _normalize((1.0 - f) * tangents[i] + f * tangents[j])
                 o = _normalize((1.0 - f) * surf_n[i] + f * surf_n[j])
@@ -937,7 +941,7 @@ def _build_bandoliers(
 
     # Bold warm metallic-gold tactical X-junction clasps anchored cleanly proud of outer Strap 1 on front & back.
     front_pos = front_cross_pts[1] + np.array([0.0, 0.0, +(ribbon_ht + 0.021)])
-    back_pos = back_cross_pts[1] + np.array([0.0, 0.0, -(ribbon_ht + 0.021)])
+    back_pos = back_cross_pts[1] + np.array([0.0, 0.0, -(ribbon_ht + 0.006)])
     for side_tag, pos, rx_deg, z_sign in (("front", front_pos, 14.0, +1.0), ("back", back_pos, -14.0, -1.0)):
         frame = rounded_box(0.172, 0.172, 0.038, bevel=0.012, segs=2, name=f"buckle_frame_{side_tag}", material="gear_gold_metal").rotate_xyz(rx=rx_deg, rz=45.0, degrees=True).translate(*pos)
         if lod != "lod1":

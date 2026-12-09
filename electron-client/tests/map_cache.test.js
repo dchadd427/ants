@@ -39,6 +39,7 @@ const {
 } = require('../src/map_catalog_cache');
 const {
   hasLocalWebDist,
+  resolveWebDistDir,
   serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
@@ -472,6 +473,36 @@ test('dev_stack.js serveWebDistRequest serves /play, gzipped WASM with COOP/COEP
   }
 });
 
+test('dev_stack.js resolveWebDistDir prefers explicit override, then build_web/web_dist, then dist/', () => {
+  const repoTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-devstack-resolve-'));
+  try {
+    const buildDist = path.join(repoTmp, 'build_web', 'web_dist');
+    const siteDist = path.join(repoTmp, 'dist');
+    fs.mkdirSync(buildDist, { recursive: true });
+    fs.mkdirSync(siteDist, { recursive: true });
+
+    // Explicit env override wins regardless of local dirs
+    assert.equal(resolveWebDistDir('/custom/web_dist', repoTmp), '/custom/web_dist');
+
+    // Neither has play.html + index.wasm -> defaults to build_web/web_dist (caller falls back to :8088)
+    assert.equal(resolveWebDistDir('', repoTmp), buildDist);
+    assert.equal(hasLocalWebDist(resolveWebDistDir('', repoTmp)), false);
+
+    // dist/ has play.html + index.wasm while build_web/web_dist is empty -> falls back to dist/
+    fs.writeFileSync(path.join(siteDist, 'play.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(siteDist, 'index.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+    assert.equal(resolveWebDistDir('', repoTmp), siteDist);
+    assert.equal(hasLocalWebDist(resolveWebDistDir('', repoTmp)), true);
+
+    // Once build_web/web_dist also has play.html + index.wasm -> prefers build_web/web_dist
+    fs.writeFileSync(path.join(buildDist, 'play.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(buildDist, 'index.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+    assert.equal(resolveWebDistDir('', repoTmp), buildDist);
+  } finally {
+    fs.rmSync(repoTmp, { recursive: true, force: true });
+  }
+});
+
 function buildFramedPng(width, height, totalSize) {
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
   const ihdrHeader = Buffer.alloc(8);
@@ -731,7 +762,7 @@ test('Unified catalog manager: offline 6-official-map fallback without Community
     };
     const updatedEvents = [];
     const warmMgr = createUnifiedCatalogManager({
-      baseUrl: 'https://beta.playants.org',
+      baseUrl: 'https://play.playants.org',
       cacheDir,
       assetsMapsDir: path.join(repoRoot, 'assets', 'maps'),
       originalMapsDir: path.join(tmpDir, 'NO_ORIGINAL_ANTS'),
@@ -759,7 +790,7 @@ test('Unified catalog manager: offline 6-official-map fallback without Community
     assert.ok(approvedEntry);
     assert.equal(approvedEntry.hash, 'fedcba9876543210');
     assert.equal(approvedEntry.size, 88000);
-    assert.equal(approvedEntry.previewPath, 'https://beta.playants.org/maps/previews_3d/Brand%20New%20Approved.png');
+    assert.equal(approvedEntry.previewPath, 'https://play.playants.org/maps/previews_3d/Brand%20New%20Approved.png');
 
     // Disk catalog.json now reflects refreshed live server payload
     const persisted = loadCachedCatalog(cacheDir);

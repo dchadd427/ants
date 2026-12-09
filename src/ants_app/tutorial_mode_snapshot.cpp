@@ -553,18 +553,30 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             s.title = "2v1 Worker Ping-Pong";
             tmap::TilePos ep = tmap::kAdv6aRedSpawn;
             int32_t cur_hp = 10;
+            bool enemy_live = false;
             if (const auto* e = find_ant(world, target_enemy_id_)) {
                 if (ant_alive(e)) {
                     ep = tmap::TilePos{e->tile_x, e->tile_y};
                     cur_hp = static_cast<int32_t>(e->hp);
+                    enemy_live = true;
                 }
             }
-            const int32_t dmg = std::clamp(10 - cur_hp, 0, 10);
-            s.objective = "Alternate attacking Red with Worker A & Worker B to bounce it 1 tile back & forth to KO (" +
-                          std::to_string(dmg) + "/10 dmg)!";
-            s.tip = "Regular Workers knock 1 tile (1 HP) with zero auto-engage — click the partner as Red lands (finish the 1-HP flee!).";
-            s.chips.push_back({hints_.attack_order(), "Alternate Worker A <-> B"});
-            s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.62f, false, 0u, "Bounce"));
+            const uint32_t next_id = (adv6_last_attacker_id_ == hero_ant_id_) ? partner_ant_id_ : hero_ant_id_;
+            const char* next_label = (next_id == hero_ant_id_) ? "Worker A" : "Worker B";
+            const int32_t hits = static_cast<int32_t>(std::min<uint8_t>(adv6_volley_hits_, 10u));
+            s.objective = "Alternate Worker A <-> B to bounce Red back & forth for all 10 hits (" +
+                          std::to_string(hits) + "/10 — Next: " + next_label + ")!";
+            s.tip = "Regular Workers knock 1 tile (1 HP) with zero auto-engage — double-hits, same-way pushes, or leaving the arena reset.";
+            s.chips.push_back({hints_.attack_order(), std::string("Strike with ") + next_label});
+            if (enemy_live) {
+                s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.62f, false, 0u,
+                                                cur_hp <= 1 ? "KO!" : "Bounce"));
+                if (const auto* nw = find_ant(world, next_id); ant_alive(nw)) {
+                    const tmap::TilePos wp{nw->tile_x, nw->tile_y};
+                    s.beacons.push_back(make_beacon(wp, TutorialBeaconStyle::PrimaryGold, 0.66f, true, 0u,
+                                                    std::string("Next: ") + next_label));
+                }
+            }
             set_primary(ep);
             break;
         }

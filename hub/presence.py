@@ -163,6 +163,7 @@ class Presence:
         self.limited = (frozenset(), frozenset())       # the accounts that are banned and muted, as the store last said
         self.limited_seq = None                         # ... the store's number of its last change of them when it said so (None: it has not said yet)
         self.limited_until = float("inf")               # ... and when the soonest of those mutes runs out
+        self.sync_restricted = True                     # False when the hub refreshes restrictions off-loop (MariaDB mode)
         self.away = collections.OrderedDict()   # account id -> [until, (name, tag)]: the accounts whose last socket closed, oldest first, for `away_seconds` (the row keeps its number; nothing of a room)
         self.known = {}                 # account id -> the (name, tag) of the accounts that had a socket open at the last look of the clock (to see which one closed since)
         self.counted = 0                # the number of people, and the version of the sockets that it was counted for
@@ -203,11 +204,27 @@ class Presence:
         """The accounts that are banned and the accounts that are muted now, as the store says. A look that finds nothing changed is one small read, whatever the number of bans and mutes: the two lists are
         read again only when the store's number of its last change of them is another (a ban or a mute made or lifted here or by the command line) or when the soonest mute has run out. A store that does
         not answer leaves what it said last."""
+        if not self.sync_restricted:
+            return self.limited
         try:
             store = self.chat.store
             seq = store.last_restriction()
             if seq != self.limited_seq or store.clock() >= self.limited_until:
                 bans, mutes = store.bans(), store.mutes()
+                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))
+                self.limited_seq = seq
+                self.limited_until = min((row[2] for row in mutes), default=float("inf"))
+        except StoreError:
+            pass
+        return self.limited
+
+    async def refresh_restricted_async(self, run_db):
+        """Refresh the cached banned/muted sets off the event loop when MariaDB is active."""
+        try:
+            store = self.chat.store
+            seq = await run_db(store.last_restriction)
+            if seq != self.limited_seq or store.clock() >= self.limited_until:
+                bans, mutes = await run_db(lambda: (store.bans(), store.mutes()))
                 self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))
                 self.limited_seq = seq
                 self.limited_until = min((row[2] for row in mutes), default=float("inf"))
@@ -283,6 +300,22 @@ class Presence:
                 peer.send_text(data)
         self.chat.follows.after_refresh()           # (the people who follow somebody are sent their list again: the numbers of the rows of those who came or went)
 
+    async def refresh_async(self, now, run_db, force=False):
+        if not force and now - self.sent_at < self.limits.who_seconds:
+            return
+        await self.refresh_restricted_async(run_db)
+        view = self.view()
+        if view == self.sent:
+            return
+        self.sent_at = now
+        previous, self.sent, self.sent_bytes = self.sent, view, None
+        self.watchers = {p for p in self.watchers if self.alive(p)}
+        if self.watchers:
+            data = self.dumps(self.frame(view, previous))
+            for peer in list(self.watchers):
+                peer.send_text(data)
+        await self.chat.follows.after_refresh_async(run_db)
+
     def snapshot(self):
         if self.sent_bytes is None:
             self.sent_bytes = self.dumps(self.frame(self.sent, None))
@@ -299,6 +332,19 @@ class Presence:
         if self.sent is None or not any(self.alive(p) for p in self.watchers):
             self.refresh(now, force=True)           # (nobody has kept the list current: look now; nobody else is sent anything)
         self.watchers.add(peer)                     # (every watcher has the list as last sent, and every change after that is sent to it too)
+        peer.send_text(self.snapshot())
+
+    async def on_who_async(self, peer, run_db):
+        now = self.clock()
+        last = self.asked.get(peer)
+        if last is not None and now - last < self.limits.who_resend_seconds:
+            return peer.charge()
+        self.asked[peer] = now
+        if self.sent is None or not any(self.alive(p) for p in self.watchers):
+            await self.refresh_async(now, run_db, force=True)
+        if not self.alive(peer):
+            return
+        self.watchers.add(peer)
         peer.send_text(self.snapshot())
 
     def on_here(self, peer, msg):
@@ -371,3 +417,30 @@ class Presence:
         self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}
         if self.watchers:
             self.refresh(now)
+
+    async def flush_async(self, now, run_db):
+        present = {p.identity.account_id for p in self.chat.peers if p.identity is not None and not getattr(p, "closed", False)}
+        if any(a not in present for a in self.known):
+            await self.refresh_restricted_async(run_db)
+        alive = {p for p in self.chat.peers if not getattr(p, "closed", False)}
+        self.counted_version = None
+        self.where = {p: w for p, w in self.where.items() if p in alive}
+        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}
+        self.asked = {p: t for p, t in self.asked.items() if p in alive}
+        self.watchers &= alive
+        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}
+        left = [a for a in self.known if a not in here]
+        if left:
+            banned = self.limited[0]
+            for account in left:
+                if account not in banned and self.limits.away_seconds > 0:
+                    self.away.pop(account, None)
+                    self.away[account] = [now + self.limits.away_seconds, self.known[account]]
+            while len(self.away) > self.limits.away_max:
+                self.away.popitem(last=False)
+        self.known = here
+        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:
+            del self.away[account]
+        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}
+        if self.watchers:
+            await self.refresh_async(now, run_db)

@@ -1797,13 +1797,13 @@ int main(int argc, char* argv[]) {
 
         // Discord Sign-In Handoff Modal
         panel.set_login_modal(ants::app::ui_3d::HubLoginModalState{
-            true, ants::app::ui_3d::HubLoginStage::WaitingForBrowser, "https://beta.playants.org", {}});
+            true, ants::app::ui_3d::HubLoginStage::WaitingForBrowser, "https://play.playants.org", {}});
         rec.clear();
         panel.render_login_modal(rec, 960, 540);
         ASSERT_TRUE(rec.has_text("SIGN IN WITH DISCORD"));
         ASSERT_TRUE(rec.has_text("Reopen Browser"));
         ASSERT_TRUE(rec.has_text("Cancel"));
-        ASSERT_TRUE(rec.has_text_substr("Authenticating via https://beta.playants.org"));
+        ASSERT_TRUE(rec.has_text_substr("Authenticating via https://play.playants.org"));
         ASSERT_TRUE(rec.has_text_substr("Ants never sees your Discord password"));
         const auto mlay = ants::app::ui_3d::HubChatPanel3D::compute_login_modal_layout(960, 540);
         ASSERT_TRUE(panel.on_modal_mouse_down(mlay.btn_reopen.x + 10, mlay.btn_reopen.y + 10, SDL_BUTTON_LEFT, 960, 540));

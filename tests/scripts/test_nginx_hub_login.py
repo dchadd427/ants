@@ -417,6 +417,26 @@ class TheBlocksRun(unittest.TestCase):
         self.assertEqual(c.expect_close(3), 1000)
         self.assertEqual(v.call("GET", "/hub/me").json()["you"], None)
 
+    def test_popup_login_through_nginx_sets_cookie_and_serves_completion_page(self):
+        v = self.visitor()
+        start = v.start("popup")
+        self.assertEqual(start.status, 302)
+        back = v.at_discord(start.get("location"))
+        out = v.callback(back)
+        self.assertEqual(out.status, 200)
+        self.assertIsNone(out.get("location"))
+        cookies = out.all("set-cookie")
+        self.assertEqual(len(cookies), 2)
+        self.assertRegex(cookies[0], r"^__Host-ants_hub=[0-9a-f]{32}; Path=/; Max-Age=2592000; Secure; HttpOnly; SameSite=Strict$")
+        self.assertEqual(out.get("content-security-policy"), "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.assertEqual(out.get("referrer-policy"), "no-referrer")
+        self.assertEqual(out.get("x-frame-options"), "DENY")
+        self.assertEqual(out.get("cache-control"), "no-store")
+        self.assertIn('<script src="/auth_popup_done.js" defer></script>', out.text())
+        self.assertIn("You can close this window.", out.text())
+        me = v.call("GET", "/hub/me")
+        self.assertEqual({k: val for k, val in me.json()["you"].items() if k not in ("k", "pics", "pic")}, {"name": "maple.leaf", "mod": False, "role": "none"})
+
     def test_the_hub_sees_the_address_nginx_saw_and_not_the_one_a_header_names(self):
         v = self.visitor()
         r = v.call("GET", "/hub/login", headers=[("X-Client-Address", "203.0.113.9"), ("X-Forwarded-For", "203.0.113.10")])

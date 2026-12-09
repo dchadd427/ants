@@ -258,9 +258,9 @@ void run_start_menu_hosting_tests() {
     TEST_CASE("M5.1 Servers: wss://HOST[:PORT][/PATH] is the encrypted door; HOST[:PORT] is the wss door for a host of the Internet (443, /ws) and plain TCP (4001) for this machine or the local network; tcp:// forces plain TCP; anything else is refused with a reason, ws:// with its own; what the screen shows reads back") {
         struct Good { const char* text; const char* host; uint16_t port; bool tcp; const char* path; };
         const Good good[] = {
-            {"beta.playants.org", "beta.playants.org", 443, false, "/ws"}, {"beta.playants.org:8443", "beta.playants.org", 8443, false, "/ws"},
+            {"play.playants.org", "play.playants.org", 443, false, "/ws"}, {"play.playants.org:8443", "play.playants.org", 8443, false, "/ws"},
             {"  example.org:80  ", "example.org", 80, false, "/ws"}, {"2001:db8::1", "2001:db8::1", 443, false, "/ws"}, {"[2606:4700::1111]:9", "2606:4700::1111", 9, false, "/ws"},
-            {"wss://beta.playants.org/ws", "beta.playants.org", 443, false, "/ws"}, {"WSS://Play.Example.org:8443/x/y?z=1", "play.example.org", 8443, false, "/x/y?z=1"}, {"wss://example.org", "example.org", 443, false, "/"},
+            {"wss://play.playants.org/ws", "play.playants.org", 443, false, "/ws"}, {"WSS://Play.Example.org:8443/x/y?z=1", "play.example.org", 8443, false, "/x/y?z=1"}, {"wss://example.org", "example.org", 443, false, "/"},
             {"wss://[2001:db8::7]:4443/ws", "2001:db8::7", 4443, false, "/ws"}, {"wss://localhost:9/ws", "localhost", 9, false, "/ws"},
             {"localhost", "localhost", 4001, true, "/ws"}, {"localhost:1", "localhost", 1, true, "/ws"}, {"127.0.0.1:65535", "127.0.0.1", 65535, true, "/ws"}, {"192.168.1.20", "192.168.1.20", 4001, true, "/ws"},
             {"10.0.0.5:4002", "10.0.0.5", 4002, true, "/ws"}, {"172.16.9.9", "172.16.9.9", 4001, true, "/ws"}, {"my_host-1.local", "my_host-1.local", 4001, true, "/ws"}, {"box.lan:7", "box.lan", 7, true, "/ws"},
@@ -277,9 +277,9 @@ void run_start_menu_hosting_tests() {
             ASSERT_TRUE(parse_server(server_label(s), back, why) && back == s);            // the label is a server again
             ASSERT_EQ(server_url(s).empty(), g.tcp);                                       // (a wss server has a URL, a plain one has none)
         }
-        ASSERT_EQ(server_label(ServerAddress{}), std::string("wss://beta.playants.org/ws"));
-        ASSERT_EQ(server_url(ServerAddress{}), std::string("wss://beta.playants.org/ws"));
-        ASSERT_EQ(server_display(ServerAddress{}), std::string("beta.playants.org"));
+        ASSERT_EQ(server_label(ServerAddress{}), std::string("wss://play.playants.org/ws"));
+        ASSERT_EQ(server_url(ServerAddress{}), std::string("wss://play.playants.org/ws"));
+        ASSERT_EQ(server_display(ServerAddress{}), std::string("play.playants.org"));
         ASSERT_EQ(server_display(ServerAddress{"example.org", 8443}), std::string("example.org:8443"));
         ASSERT_EQ(server_display(ServerAddress{"example.org", 443, false, "/play"}), std::string("example.org/play"));
         ASSERT_EQ(server_label(ServerAddress{"::1", 4010, true}), std::string("[::1]:4010"));
@@ -292,17 +292,17 @@ void run_start_menu_hosting_tests() {
         std::string why_other;
         ServerAddress plain_port;
         std::string why_plain_port;
-        ASSERT_FALSE(parse_server("beta.playants.org:4001", plain_port, why_plain_port));             // the old default's form: the plain game port of an Internet host, which the site does not open
-        ASSERT_TRUE(why_plain_port.find("wss://beta.playants.org/ws") != std::string::npos && why_plain_port.find("4001") != std::string::npos);      // (it says what to write)
-        ASSERT_TRUE(parse_server("beta.playants.org:4002", plain_port, why_plain_port) && plain_port.port == 4002 && !plain_port.tcp);                // (another port is the wss door on that port)
-        ASSERT_TRUE(parse_server("wss://beta.playants.org:4001/ws", plain_port, why_plain_port) && plain_port.port == 4001 && !plain_port.tcp);      // (written out, it is what it says)
-        ASSERT_TRUE(parse_server("tcp://beta.playants.org:4001", plain_port, why_plain_port) && plain_port.tcp);                                     // (and tcp:// is plain TCP, refused only when the connection is made)
+        ASSERT_FALSE(parse_server("play.playants.org:4001", plain_port, why_plain_port));             // the old default's form: the plain game port of an Internet host, which the site does not open
+        ASSERT_TRUE(why_plain_port.find("wss://play.playants.org/ws") != std::string::npos && why_plain_port.find("4001") != std::string::npos);      // (it says what to write)
+        ASSERT_TRUE(parse_server("play.playants.org:4002", plain_port, why_plain_port) && plain_port.port == 4002 && !plain_port.tcp);                // (another port is the wss door on that port)
+        ASSERT_TRUE(parse_server("wss://play.playants.org:4001/ws", plain_port, why_plain_port) && plain_port.port == 4001 && !plain_port.tcp);      // (written out, it is what it says)
+        ASSERT_TRUE(parse_server("tcp://play.playants.org:4001", plain_port, why_plain_port) && plain_port.tcp);                                     // (and tcp:// is plain TCP, refused only when the connection is made)
         ASSERT_TRUE(parse_server("192.168.1.20:4001", plain_port, why_plain_port) && plain_port.tcp && plain_port.port == 4001);                      // (a server of the local network keeps its port)
         ASSERT_FALSE(parse_server("ws://example.org/ws", ws_plain, why_ws));
         ASSERT_FALSE(parse_server("ftp://example.org", other, why_other));
         ASSERT_NE(why_ws, why_other);                                                      // (the refusal of an unencrypted WebSocket says that it is unencrypted)
         const char* bad[] = {"", "   ", "host:", "host:0", "host:65536", "host:99999999", "host:-1", "host:12a", "host name", "ho$t", ".host", "-host", "a..b", "[::1", "[::1]x",
-                             "[::1]:", "[host]:1", "[]", "http://x", "wss://", "wss://x:0/", "wss://x/a b", "ws://x", "tcp://", "tcp://x:0", "beta.playants.org:4001", "play.example.org:04001", "[2001:db8::1]:4001", "a:b:c:zz", "host:4001:1", "tab\thost", "[1:2]", "[abc]", "host:4294967297", "host:99999999999999999999", "host:4294967296", "host:1 2"};
+                             "[::1]:", "[host]:1", "[]", "http://x", "wss://", "wss://x:0/", "wss://x/a b", "ws://x", "tcp://", "tcp://x:0", "play.playants.org:4001", "play.example.org:04001", "[2001:db8::1]:4001", "a:b:c:zz", "host:4001:1", "tab\thost", "[1:2]", "[abc]", "host:4294967297", "host:99999999999999999999", "host:4294967296", "host:1 2"};
         for (const char* text : bad) {
             ServerAddress s;
             std::string why;
@@ -864,7 +864,7 @@ void run_start_menu_hosting_tests() {
             return lookup.state();
         };
         ASSERT_TRUE(HostLookup::is_numeric("127.0.0.1") && HostLookup::is_numeric("::1") && HostLookup::is_numeric("192.168.1.20") && HostLookup::is_numeric("fe80::1"));
-        ASSERT_FALSE(HostLookup::is_numeric("localhost") || HostLookup::is_numeric("beta.playants.org") || HostLookup::is_numeric("example.org") || HostLookup::is_numeric("300.1.1.1") ||
+        ASSERT_FALSE(HostLookup::is_numeric("localhost") || HostLookup::is_numeric("play.playants.org") || HostLookup::is_numeric("example.org") || HostLookup::is_numeric("300.1.1.1") ||
                      HostLookup::is_numeric("not an address"));
         {   // an address: Done at once, the resolver is never asked
             const auto called = std::make_shared<std::atomic<int>>(0);
@@ -1512,7 +1512,7 @@ void run_start_menu_hosting_tests() {
             std::string why;
             ASSERT_TRUE(parse_server("ws://127.0.0.1:8080/ws", s, why));
             ASSERT_EQ(server_display(s), std::string("127.0.0.1:8080"));
-            ASSERT_FALSE(parse_server("ws://beta.playants.org/ws", s, why));
+            ASSERT_FALSE(parse_server("ws://play.playants.org/ws", s, why));
             ASSERT_TRUE(why.find("not encrypted") != std::string::npos);
         }
         // HostVisibility default, persistence, cycler opt-in, and MenuRequest carry-through
@@ -1551,7 +1551,7 @@ void run_start_menu_hosting_tests() {
             ASSERT_EQ(req.type, MenuRequest::Type::Host);
             ASSERT_EQ(req.visibility, HostVisibility::Private);
         }
-        // Release-build policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build (strictly pinned to beta.playants.org in release)
+        // Release-build policy: is_loopback_host, is_server_allowed_in_build, is_url_allowed_in_build (strictly pinned to play.playants.org in release)
         {
             for (const char* lb : {"localhost", "LOCALHOST", "localhost.", "sub.localhost", "api.dev.LOCALHOST.",
                                    "127.0.0.1", "127.0.0.2", "127.255.255.254", "0.0.0.0", "0.1.2.3",
@@ -1562,7 +1562,7 @@ void run_start_menu_hosting_tests() {
                                    "0:0:0:0:0:ffff:127.0.0.1", "::ffff:0.0.0.0", "::ffff:0:127.0.0.1", "::ffff:0:0.0.0.0", "  127.0.0.1  "}) {
                 ASSERT_TRUE(is_loopback_host(lb));
             }
-            for (const char* non_lb : {"beta.playants.org", "playants.org", "localhost.example.com", "127.0.0.1.example.com",
+            for (const char* non_lb : {"play.playants.org", "playants.org", "localhost.example.com", "127.0.0.1.example.com",
                                        "192.168.1.20", "10.0.0.5", "172.16.0.1", "203.0.113.8", "fe80::1", "2001:db8::1", ""}) {
                 ASSERT_FALSE(is_loopback_host(non_lb));
             }
@@ -1578,7 +1578,7 @@ void run_start_menu_hosting_tests() {
             }
 
             ServerAddress pub;
-            ASSERT_EQ(pub.host, std::string("beta.playants.org"));
+            ASSERT_EQ(pub.host, std::string("play.playants.org"));
             ASSERT_TRUE(is_server_allowed_in_build(pub, false));
             ASSERT_TRUE(is_server_allowed_in_build(pub, true));
 
@@ -1592,8 +1592,13 @@ void run_start_menu_hosting_tests() {
             ASSERT_TRUE(is_server_allowed_in_build(third_party, false));
             ASSERT_FALSE(is_server_allowed_in_build(third_party, true));
 
+            ServerAddress old_beta;
+            ASSERT_TRUE(parse_server("wss://beta.playants.org/ws", old_beta, why));
+            ASSERT_TRUE(is_server_allowed_in_build(old_beta, false));
+            ASSERT_FALSE(is_server_allowed_in_build(old_beta, true));
+
             ServerAddress alt_port;
-            ASSERT_TRUE(parse_server("wss://beta.playants.org:8443/ws", alt_port, why));
+            ASSERT_TRUE(parse_server("wss://play.playants.org:8443/ws", alt_port, why));
             ASSERT_TRUE(is_server_allowed_in_build(alt_port, false));
             ASSERT_FALSE(is_server_allowed_in_build(alt_port, true));
 
@@ -1608,20 +1613,21 @@ void run_start_menu_hosting_tests() {
             for (const char* blocked_url : {"http://127.0.0.1:8080", "https://localhost/api", "ws://127.0.0.1:8080/ws",
                                             "wss://[::1]:443/ws", "http://sub.localhost:8080", "http://0.0.0.0:8080",
                                             "wss://[::ffff:127.0.0.1]/ws", "http://user@127.0.0.1:8080",
-                                            "http://beta.playants.org", "ws://beta.playants.org/ws",
-                                            "https://beta.playants.org:8443/api", "https://user@beta.playants.org/api",
-                                            "https://beta.playants.org\\@evil.example/ws",
+                                            "http://play.playants.org", "ws://play.playants.org/ws",
+                                            "https://play.playants.org:8443/api", "https://user@play.playants.org/api",
+                                            "https://play.playants.org\\@evil.example/ws",
+                                            "https://beta.playants.org", "wss://beta.playants.org/ws",
                                             "http://192.168.1.20:8080", "wss://10.0.0.5:443/ws", "https://other.example.org"}) {
                 ASSERT_TRUE(is_url_allowed_in_build(blocked_url, false));
                 ASSERT_FALSE(is_url_allowed_in_build(blocked_url, true));
             }
-            for (const char* ok_url : {"https://beta.playants.org", "https://beta.playants.org:443/hub/desktop/me",
-                                       "wss://beta.playants.org/ws", "wss://BETA.PLAYANTS.ORG:443/ws"}) {
+            for (const char* ok_url : {"https://play.playants.org", "https://play.playants.org:443/hub/desktop/me",
+                                       "wss://play.playants.org/ws", "wss://PLAY.PLAYANTS.ORG:443/ws"}) {
                 ASSERT_TRUE(is_url_allowed_in_build(ok_url, false));
                 ASSERT_TRUE(is_url_allowed_in_build(ok_url, true));
             }
             ASSERT_FALSE(is_url_allowed_in_build("not-a-url", true));
-            ASSERT_FALSE(is_url_allowed_in_build("ftp://beta.playants.org", true));
+            ASSERT_FALSE(is_url_allowed_in_build("ftp://play.playants.org", true));
         }
     } TEST_END();
 }

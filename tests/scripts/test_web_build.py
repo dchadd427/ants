@@ -114,7 +114,7 @@ class TheBuild(unittest.TestCase):
 
     def test_the_map_maker_is_stamped_and_the_catalog_and_the_atlas_are_there(self):
         self.assertNotIn("@@", read(os.path.join(self.dist, "mapmaker.html")))
-        for name in ("lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "mapmaker_atlas/atlas.json", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "front/mapmaker_app.js", "manifest.webmanifest"):
+        for name in ("lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "mapmaker_atlas/atlas.json", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "front/mapmaker_app.js"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
         self.assertEqual(read(os.path.join(self.dist, "asset_catalog", "index.html")), read(os.path.join(REPO, "asset_catalog", "index.html")))
 

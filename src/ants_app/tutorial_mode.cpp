@@ -479,10 +479,12 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
     adv3_blue_score_ = 0;
     adv5_bomb_planted_ = false;
     adv5_return_bomb_planted_ = false;
-    adv6_last_enemy_x_ = 0;
-    adv6_last_volley_dir_ = 0;
+    adv6_last_attacker_id_ = 0u;
+    adv6_last_knock_dir_ = sim::movement::kDirectionCount;
     adv6_volley_hits_ = 0u;
     adv6_last_enemy_hp_ = 10u;
+    adv6_last_attack_serial_a_ = 0u;
+    adv6_last_attack_serial_b_ = 0u;
     adv6_mud_order_issued_ = false;
     adv7_lit_mask_ = 0u;
     lesson2_hatch_started_ = false;

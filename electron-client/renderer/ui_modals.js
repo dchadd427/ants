@@ -72,16 +72,24 @@
   }
 
   const STANDARD_RESOLUTIONS = [
-    { w: 800, h: 600, tag: '' },
-    { w: 1024, h: 768, tag: '' },
+    { w: 800, h: 600, tag: 'SVGA' },
+    { w: 1024, h: 768, tag: 'XGA' },
     { w: 1280, h: 720, tag: 'HD' },
+    { w: 1280, h: 800, tag: 'WXGA' },
+    { w: 1280, h: 1024, tag: 'SXGA' },
+    { w: 1366, h: 768, tag: 'WXGA' },
+    { w: 1440, h: 900, tag: 'WXGA+' },
     { w: 1600, h: 900, tag: 'HD+' },
     { w: 1680, h: 1050, tag: 'WSXGA+' },
     { w: 1920, h: 1080, tag: 'Full HD' },
     { w: 1920, h: 1200, tag: 'WUXGA' },
+    { w: 2560, h: 1080, tag: 'UWFHD' },
     { w: 2560, h: 1440, tag: 'QHD' },
     { w: 2560, h: 1600, tag: 'WQXGA' },
+    { w: 3440, h: 1440, tag: 'UWQHD' },
+    { w: 3840, h: 1600, tag: 'UW4K' },
     { w: 3840, h: 2160, tag: '4K UHD' },
+    { w: 5120, h: 1440, tag: 'DQHD' },
   ];
 
   function parseResolutionDims(raw) {
@@ -154,6 +162,67 @@
     return { options, selectedValue };
   }
 
+  function buildWebResolutionOptions(selectedDisplay, currentValue) {
+    const byKey = new Map();
+    for (const p of STANDARD_RESOLUTIONS) {
+      const value = `${p.w}x${p.h}`;
+      byKey.set(value, { w: p.w, h: p.h, value, tag: p.tag, isNative: false });
+    }
+
+    let nativeDims = null;
+    if (selectedDisplay && typeof selectedDisplay === 'object') {
+      const nw = Math.round(Number(selectedDisplay.width) || 0);
+      const nh = Math.round(Number(selectedDisplay.height) || 0);
+      if (Number.isSafeInteger(nw) && Number.isSafeInteger(nh) && nw >= 640 && nh >= 480 && nw <= 100000 && nh <= 100000) {
+        nativeDims = { w: nw, h: nh, value: `${nw}x${nh}` };
+        const existing = byKey.get(nativeDims.value);
+        if (existing) {
+          existing.isNative = true;
+        } else {
+          byKey.set(nativeDims.value, { w: nw, h: nh, value: nativeDims.value, tag: '', isNative: true });
+        }
+      }
+    }
+
+    const raw = String(currentValue == null ? '' : currentValue).trim().toLowerCase();
+    const parsedCurrent = raw && raw !== 'auto' ? parseResolutionDims(raw) : null;
+    const selectedValue = raw === 'auto' ? 'auto' : (parsedCurrent ? parsedCurrent.value : '1920x1080');
+    if (parsedCurrent && !byKey.has(parsedCurrent.value)) {
+      byKey.set(parsedCurrent.value, {
+        w: parsedCurrent.w,
+        h: parsedCurrent.h,
+        value: parsedCurrent.value,
+        tag: '',
+        isNative: false,
+      });
+    }
+
+    const autoLabel = nativeDims
+      ? `Auto (Native \u2014 ${nativeDims.w} \u00d7 ${nativeDims.h})`
+      : 'Auto (Native)';
+    const options = [{ value: 'auto', label: autoLabel, isAuto: true, isNative: false, w: 0, h: 0 }];
+
+    const sorted = Array.from(byKey.values()).sort((a, b) => (b.w * b.h) - (a.w * a.h) || b.w - a.w);
+    for (const entry of sorted) {
+      let label = `${entry.w} \u00d7 ${entry.h}`;
+      if (entry.isNative) {
+        label += ' (Native)';
+      } else if (entry.tag) {
+        label += ` (${entry.tag})`;
+      }
+      options.push({
+        value: entry.value,
+        label,
+        isAuto: false,
+        isNative: entry.isNative,
+        w: entry.w,
+        h: entry.h,
+      });
+    }
+
+    return { options, selectedValue };
+  }
+
   function previewTheme(themeId) {
     const id = normalizeThemeId(themeId);
     document.documentElement.dataset.theme = id;
@@ -165,6 +234,7 @@
     let settingsTab = 'appearance';
     let settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS };
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
+    let graphicsQualityTouched = false;
     let savedThemeBeforeOpen = null;
     let resetConfirmOpen = false;
     let resetConfirmBusy = false;
@@ -447,6 +517,41 @@
       resSelect.value = selectedValue;
     }
 
+    function populateWebResolutionOptions(selectedDisplay, currentValue) {
+      const resSelect = $('setResolution');
+      if (!resSelect) return;
+      const { options, selectedValue } = buildWebResolutionOptions(selectedDisplay, currentValue);
+      clearNode(resSelect);
+      for (const item of options) {
+        const opt = el('option', '', item.label);
+        opt.value = item.value;
+        if (item.value === selectedValue) opt.selected = true;
+        resSelect.appendChild(opt);
+      }
+      resSelect.value = selectedValue;
+    }
+
+    function ensureUltraQualityButton(gfxGroup) {
+      if (!gfxGroup) return;
+      const existing = Array.from(gfxGroup.querySelectorAll('.seg-btn'));
+      if (!existing.length) return;
+      if (existing.some((b) => b.dataset && b.dataset.value === 'ultra')) {
+        if (gfxGroup.style) gfxGroup.style.gridTemplateColumns = 'repeat(4, 1fr)';
+        return;
+      }
+      const ultraBtn = el('button', 'seg-btn', 'Ultra');
+      ultraBtn.type = 'button';
+      ultraBtn.dataset.value = 'ultra';
+      ultraBtn.addEventListener('click', () => {
+        graphicsQualityTouched = true;
+        gameSettingsDraft.graphicsQuality = 'ultra';
+        settingsDraft.graphicsQuality = 'ultra';
+        populateSettingsForm();
+      });
+      gfxGroup.appendChild(ultraBtn);
+      if (gfxGroup.style) gfxGroup.style.gridTemplateColumns = 'repeat(4, 1fr)';
+    }
+
     function populateSettingsForm() {
       const s = settingsDraft;
       const g = gameSettingsDraft;
@@ -476,12 +581,19 @@
       // Video
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
       if ($('setDisplayModeGroup')) $('setDisplayModeGroup').classList.toggle('hidden', !isDesktop);
-      if ($('setDesktopDisplayGrid')) $('setDesktopDisplayGrid').classList.toggle('hidden', !isDesktop);
+      const desktopGrid = $('setDesktopDisplayGrid');
+      if (desktopGrid) {
+        desktopGrid.classList.remove('hidden');
+        if (desktopGrid.style) desktopGrid.style.gridTemplateColumns = isDesktop ? '' : '1fr';
+      }
+      const monSelect = $('setMonitor');
+      const monField = monSelect && typeof monSelect.closest === 'function' ? monSelect.closest('.s-field') : null;
+      if (monField) monField.classList.toggle('hidden', !isDesktop);
       if ($('setWebPointerLockField')) $('setWebPointerLockField').classList.toggle('hidden', isDesktop);
       if ($('videoCardDesc')) {
         $('videoCardDesc').textContent = isDesktop
           ? 'Configure display mode, resolution, monitor target, and aspect ratio.'
-          : 'Configure picture shape and fullscreen mouse behavior.';
+          : 'Configure render resolution, aspect ratio, and fullscreen mouse behavior.';
       }
       if (!isDesktop) {
         if (s.pointerLock !== 'on' && s.pointerLock !== 'off') {
@@ -496,7 +608,6 @@
         b.classList.toggle('active', b.dataset.value === dispMode);
       });
 
-      const monSelect = $('setMonitor');
       clearNode(monSelect);
       const info = ctx.getPlatformInfo();
       const knownDisplays = getKnownDisplays();
@@ -522,10 +633,18 @@
       }
 
       const resSelect = $('setResolution');
-      populateResolutionOptions(knownDisplays.length ? activeDisplay : null, g.resolution || s.resolution || '');
-      resSelect.disabled = dispMode === 'borderless';
-      if ($('lblResolution')) {
-        $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
+      if (isDesktop) {
+        populateResolutionOptions(knownDisplays.length ? activeDisplay : null, g.resolution || s.resolution || '');
+        resSelect.disabled = dispMode === 'borderless';
+        if ($('lblResolution')) {
+          $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
+        }
+      } else {
+        populateWebResolutionOptions(knownDisplays.length ? activeDisplay : null, g.webResolution || s.webResolution || '1920x1080');
+        resSelect.disabled = false;
+        if ($('lblResolution')) {
+          $('lblResolution').textContent = 'Render Resolution';
+        }
       }
       $('setAspectRatio').value = g.aspect || 'auto';
 
@@ -534,6 +653,7 @@
       ).toLowerCase();
       const gfxGroup = $('setGraphicsQualityGroup');
       if (gfxGroup) {
+        ensureUltraQualityButton(gfxGroup);
         gfxGroup.querySelectorAll('.seg-btn').forEach((b) => {
           b.classList.toggle('active', b.dataset.value === gfxQuality);
         });
@@ -583,6 +703,7 @@
 
     async function openSettingsModal(initialTab) {
       settingsOpen = true;
+      graphicsQualityTouched = false;
       const currentSettings = ctx.getSettings();
       savedThemeBeforeOpen = normalizeThemeId(currentSettings.theme);
       settingsDraft = { ...currentSettings, theme: savedThemeBeforeOpen };
@@ -599,6 +720,7 @@
       if (gameSettingsDraft.resolution) {
         settingsDraft.resolution = gameSettingsDraft.resolution;
       }
+      settingsDraft.webResolution = gameSettingsDraft.webResolution || settingsDraft.webResolution || '1920x1080';
       settingsDraft.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
       settingsDraft.shadows = gameSettingsDraft.shadows !== false;
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
@@ -689,6 +811,7 @@
         closeResetConfirm();
       }
 
+      graphicsQualityTouched = false;
       settingsDraft = { ...resetClient, theme: normalizeThemeId(resetClient.theme) };
       gameSettingsDraft = {
         ...resetGame,
@@ -729,10 +852,11 @@
         customPlayerName ||
         (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '') ||
         resolveWelcomeGuestName();
+      const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
       const dispMode = ['windowed', 'borderless', 'fullscreen'].includes(String(settingsDraft.displayMode || '').toLowerCase())
         ? String(settingsDraft.displayMode).toLowerCase()
-        : 'borderless';
-      const isFullscreen = dispMode !== 'windowed';
+        : (isDesktop ? 'borderless' : 'windowed');
+      const isFullscreen = isDesktop && dispMode !== 'windowed';
       const chosenTheme = normalizeThemeId(settingsDraft.theme);
       const chosenRes = $('setResolution').value;
 
@@ -745,12 +869,7 @@
           ? Number($('sliderWeatherVol').value)
           : (gameSettingsDraft.weatherVolume !== undefined ? gameSettingsDraft.weatherVolume : 50),
         cantGoVolume: $('sliderCantGoVol') ? Number($('sliderCantGoVol').value) : 50,
-        displayMode: dispMode,
-        monitor: Number($('setMonitor').value) || 0,
-        resolution: dispMode === 'borderless' ? '' : chosenRes,
-        fullscreen: isFullscreen,
         aspect: $('setAspectRatio').value || 'auto',
-        graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
         shadows: gameSettingsDraft.shadows !== false,
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
@@ -766,14 +885,28 @@
         hotkeys: gameSettingsDraft.hotkeys ? { ...gameSettingsDraft.hotkeys } : undefined,
         name: activeGameName,
       };
+      if (isDesktop) {
+        gamePatch.displayMode = dispMode;
+        gamePatch.monitor = Number($('setMonitor').value) || 0;
+        gamePatch.resolution = dispMode === 'borderless' ? '' : chosenRes;
+        gamePatch.fullscreen = isFullscreen;
+        gamePatch.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
+      } else {
+        gamePatch.webResolution = chosenRes || '1920x1080';
+        if (graphicsQualityTouched || gameSettingsDraft.graphicsQualityExplicit) {
+          gamePatch.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
+        }
+      }
 
       const clientPatch = {
         ...settingsDraft,
         theme: chosenTheme,
         displayMode: dispMode,
-        resolution: chosenRes,
+        resolution: isDesktop ? chosenRes : (settingsDraft.resolution || ''),
+        webResolution: isDesktop ? (settingsDraft.webResolution || '1920x1080') : (chosenRes || '1920x1080'),
         displayIndex: Number($('setMonitor').value) || 0,
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
+        graphicsQualityExplicit: isDesktop ? true : Boolean(graphicsQualityTouched || gameSettingsDraft.graphicsQualityExplicit),
         shadows: gameSettingsDraft.shadows !== false,
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
@@ -1082,11 +1215,16 @@
       if (resSelectEl) {
         resSelectEl.addEventListener('change', (ev) => {
           const nextRes = String(ev && ev.target ? ev.target.value : resSelectEl.value || '').trim();
-          if (nextRes) {
-            settingsDraft.resolution = nextRes;
-            gameSettingsDraft.resolution = nextRes;
+          if (ctx.platform && ctx.platform.isElectron) {
+            if (nextRes) {
+              settingsDraft.resolution = nextRes;
+              gameSettingsDraft.resolution = nextRes;
+            }
+            resetAspectDraftToAuto();
+          } else if (nextRes) {
+            settingsDraft.webResolution = nextRes;
+            gameSettingsDraft.webResolution = nextRes;
           }
-          resetAspectDraftToAuto();
         });
       }
       const pointerLockGroup = $('setPointerLockGroup');
@@ -1103,11 +1241,13 @@
         gfxGroup.querySelectorAll('.seg-btn').forEach((btn) => {
           btn.addEventListener('click', () => {
             const val = btn.dataset.value;
+            graphicsQualityTouched = true;
             gameSettingsDraft.graphicsQuality = val;
             settingsDraft.graphicsQuality = val;
             populateSettingsForm();
           });
         });
+        ensureUltraQualityButton(gfxGroup);
       }
       const toggleShadows = $('toggleShadows');
       if (toggleShadows) {
@@ -1416,5 +1556,5 @@
     };
   }
 
-  root.AntsModals = { createModalsController, buildResolutionOptions };
+  root.AntsModals = { createModalsController, buildResolutionOptions, buildWebResolutionOptions };
 })(window);

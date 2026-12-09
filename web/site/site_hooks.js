@@ -13,8 +13,8 @@
     // What each kind of page loads of the site: the game page (play), the Map Maker (mapmaker) and the sprite and sound catalog (catalog). Quoted keys: the tests read this table as it stands (tests/scripts/site_pages.py)
     var PAGES = {
         'play': {
-            'styles': ['site_nav.css', 'replay_stats.css', 'death_map.css', 'replay_activity.css'],
-            'scripts': ['site_nav.js', 'analytics.js', 'hub_here.js', 'history_page.js', 'death_map.js', 'replay_activity.js']
+            'styles': ['replay_stats.css', 'death_map.css', 'replay_activity.css'],
+            'scripts': ['player_topnav.js', 'analytics.js', 'hub_here.js', 'history_page.js', 'death_map.js', 'replay_activity.js']
         },
         'mapmaker': { 'styles': ['/site_nav.css'], 'scripts': ['local_time.js', 'site_nav.js', 'analytics.js', 'mapmaker_site.js'] },
         'catalog': { 'styles': ['/site_nav.css'], 'scripts': ['/site_nav.js'] }

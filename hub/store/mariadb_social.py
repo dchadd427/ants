@@ -1,0 +1,671 @@
+"""Social and AI-key operations for MariaDbStore (alerts, ignores, nicknames, follows, DMs, reports, AI keys).
+
+Split out from `hub/store/mariadb.py` so every module stays concise and well under size limits.
+All identifiers are backtick-quoted, all values use `%s` placeholders, and all multi-row deletes
+avoid MariaDB's self-referencing subquery error (errno 1093).
+"""
+import json
+import re
+
+from .base import (
+    AI_DIGEST,
+    AI_KEY_ID,
+    AI_SCOPES,
+    ALERT_BODY_MAX,
+    ALERT_KINDS,
+    REFERENCE,
+    REPORT_REASONS,
+    AiKey,
+    Alert,
+    Message,
+    Nick,
+    Report,
+)
+from .mariadb_conn import is_integrity_error
+
+AI_TOOL = re.compile(r"[a-z_]{1,32}\Z")
+TRIM_ROWS = 8
+_MAX_LIMIT = 1000000000
+
+_COLUMNS_DM = "`id`, `at`, `frm`, `tor`, `text`, `frm_name`, `to_name`"
+_VISIBLE_DM = "((`frm` = %s AND `tor` = %s AND `gone_frm` = 0) OR (`frm` = %s AND `tor` = %s AND `gone_to` = 0 AND `hide` = 0))"
+_COLUMNS_AI = "`id`, `ref`, `name`, `scope`, `digest`, `made`, `ends`, `used`, `calls`, `revoked`"
+
+
+class MariaDbSocialMixin:
+    """Mixin implementing alerts, ignores, nicknames, follows, DMs, reports, and AI keys."""
+
+    ai_log_days = 30
+    ai_log_rows = 10000
+    ai_ended_days = 7
+
+    # ---- alerts --------------------------------------------------------------------------------------
+
+    def _cut_alerts(self, cur, now):
+        cur.execute("DELETE FROM `alerts` WHERE `at` < %s", (now - int(self.alert_days * 86400),))
+        return self._drop_orphan_alerts(cur)
+
+    def _drop_orphan_alerts(self, cur):
+        cur.execute(
+            "SELECT a.`id` FROM `alerts` a LEFT JOIN `lines` l ON l.`id` = a.`line` "
+            "WHERE a.`line` IS NOT NULL AND l.`id` IS NULL"
+        )
+        drop_ids = [r[0] for r in cur.fetchall()]
+        if drop_ids:
+            return self._delete_by_ids(cur, "alerts", "id", drop_ids)
+        return 0
+
+    def add_alert(self, ref, kind, body, from_ref="", line=None, keep=30, days=7, unread=1, replace=False):
+        if kind not in ALERT_KINDS or not isinstance(body, str) or len(body.encode("utf-8")) > ALERT_BODY_MAX:
+            raise ValueError("not an alert")
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                if replace and from_ref:
+                    cur.execute(
+                        "DELETE FROM `alerts` WHERE `ref` = %s AND `kind` = %s AND `from_ref` = %s",
+                        (ref, kind, from_ref),
+                    )
+                cur.execute(
+                    "INSERT INTO `alerts` (`ref`, `at`, `kind`, `body`, `from_ref`, `line`, `unread`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (ref, now, kind, body, from_ref, line, 1 if unread else 0),
+                )
+                alert_id = int(cur.lastrowid)
+                cur.execute("DELETE FROM `alerts` WHERE `ref` = %s AND `at` < %s", (ref, now - int(days * 86400)))
+                cur.execute(
+                    "SELECT `id` FROM `alerts` WHERE `ref` = %s ORDER BY `id` DESC LIMIT %s OFFSET %s",
+                    (ref, _MAX_LIMIT, int(keep)),
+                )
+                extra = [r[0] for r in cur.fetchall()]
+                if extra:
+                    self._delete_by_ids(cur, "alerts", "id", extra)
+            finally:
+                cur.close()
+        return Alert(alert_id, now, kind, body, line, 1 if unread else 0)
+
+    def drop_alerts_from(self, ref, from_ref, kind):
+        if not from_ref:
+            return 0
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "DELETE FROM `alerts` WHERE `ref` = %s AND `kind` = %s AND `from_ref` = %s",
+                    (ref, kind, from_ref),
+                )
+                return cur.rowcount
+            finally:
+                cur.close()
+
+    def alerts(self, ref, keep=30, days=7):
+        rows = self._fetchall(
+            "SELECT `id`, `at`, `kind`, `body`, `line`, `unread` FROM `alerts` "
+            "WHERE `ref` = %s AND `at` >= %s ORDER BY `id` DESC LIMIT %s",
+            (ref, int(self.clock()) - int(days * 86400), int(keep)),
+        )
+        return [Alert(*r) for r in rows]
+
+    def read_alerts(self, ref, upto):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "UPDATE `alerts` SET `unread` = 0 WHERE `ref` = %s AND `id` <= %s AND `unread` = 1",
+                    (ref, int(upto)),
+                )
+                return cur.rowcount
+            finally:
+                cur.close()
+
+    def clear_alerts(self, ref):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `alerts` WHERE `ref` = %s", (ref,))
+                return cur.rowcount
+            finally:
+                cur.close()
+
+    def change_alert(self, ref, alert_id, body):
+        if not isinstance(body, str) or len(body.encode("utf-8")) > ALERT_BODY_MAX:
+            raise ValueError("not an alert")
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `alerts` SET `body` = %s WHERE `ref` = %s AND `id` = %s", (body, ref, int(alert_id)))
+                if cur.rowcount > 0:
+                    return True
+                cur.execute("SELECT 1 FROM `alerts` WHERE `ref` = %s AND `id` = %s", (ref, int(alert_id)))
+                return cur.fetchone() is not None
+            finally:
+                cur.close()
+
+    def drop_alerts_of_lines(self, line_ids):
+        refs = set()
+        line_ids = [int(line_id) for line_id in line_ids]
+        if not line_ids:
+            return refs
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                for line_id in line_ids:
+                    cur.execute("SELECT DISTINCT `ref` FROM `alerts` WHERE `line` = %s", (line_id,))
+                    for (ref,) in cur.fetchall():
+                        refs.add(ref)
+                    cur.execute("DELETE FROM `alerts` WHERE `line` = %s", (line_id,))
+            finally:
+                cur.close()
+        return refs
+
+    # ---- ignores -------------------------------------------------------------------------------------
+
+    def ignores(self):
+        out = {}
+        for ref, other, name in self._fetchall("SELECT `ref`, `other`, `name` FROM `ignores` ORDER BY `at`, `seq`"):
+            out.setdefault(ref, {})[other] = name
+        return out
+
+    def ignore_add(self, ref, other, name, most=50):
+        if not (isinstance(ref, str) and isinstance(other, str) and isinstance(name, str)):
+            raise ValueError("not an ignore")
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT 1 FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                exists = cur.fetchone() is not None
+                if not exists:
+                    cur.execute("SELECT COUNT(*) FROM `ignores` WHERE `ref` = %s", (ref,))
+                    if cur.fetchone()[0] >= int(most):
+                        return False
+                    cur.execute(
+                        "INSERT INTO `ignores` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
+                        (ref, other, name, now),
+                    )
+                else:
+                    # Match SQLite INSERT OR REPLACE (updates name/at and refreshes seq order).
+                    cur.execute("DELETE FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                    cur.execute(
+                        "INSERT INTO `ignores` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
+                        (ref, other, name, now),
+                    )
+            finally:
+                cur.close()
+        return True
+
+    def ignore_remove(self, ref, other):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `ignores` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                return cur.rowcount > 0
+            finally:
+                cur.close()
+
+    # ---- nicknames and tags --------------------------------------------------------------------------
+
+    def nick_row(self, account):
+        row = self._fetchone("SELECT `nick`, `key`, `nick_at`, `tag` FROM `nicknames` WHERE `account` = %s", (account,))
+        return Nick(*row) if row else None
+
+    def nick_owner(self, key):
+        row = self._fetchone("SELECT `account`, `folded` FROM `nicknames` WHERE `key` = %s", (key,))
+        if row is None:
+            row = self._fetchone(
+                "SELECT `account`, `folded` FROM `nick_hold` WHERE `key` = %s AND `until` > %s",
+                (key, int(self.clock())),
+            )
+        return (row[0], row[1]) if row else None
+
+    def nick_put(self, account, nick, folded, key, nick_at, tag, hold_until):
+        for value in (account, nick, folded, key, tag):
+            if not isinstance(value, str):
+                raise ValueError("not a nickname")
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `nick_hold` WHERE `until` <= %s", (now,))
+                cur.execute("SELECT `folded` FROM `nicknames` WHERE `key` = %s AND `account` != %s FOR UPDATE", (key, account))
+                other = cur.fetchone()
+                if other is None:
+                    cur.execute("SELECT `folded` FROM `nick_hold` WHERE `key` = %s AND `account` != %s FOR UPDATE", (key, account))
+                    other = cur.fetchone()
+                if other is not None:
+                    return other[0]
+                cur.execute("SELECT `key`, `folded` FROM `nicknames` WHERE `account` = %s FOR UPDATE", (account,))
+                old = cur.fetchone()
+                if old is not None and old[0] != key and hold_until > now:
+                    cur.execute(
+                        "INSERT INTO `nick_hold` (`key`, `folded`, `account`, `until`) VALUES (%s, %s, %s, %s) "
+                        "ON DUPLICATE KEY UPDATE `folded` = VALUES(`folded`), `account` = VALUES(`account`), `until` = VALUES(`until`)",
+                        (old[0], old[1], account, int(hold_until)),
+                    )
+                cur.execute("DELETE FROM `nick_hold` WHERE `key` = %s AND `account` = %s", (key, account))
+                try:
+                    if old is not None:
+                        cur.execute(
+                            "UPDATE `nicknames` SET `nick` = %s, `folded` = %s, `key` = %s, `nick_at` = %s, `tag` = %s "
+                            "WHERE `account` = %s",
+                            (nick, folded, key, int(nick_at), tag, account),
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO `nicknames` (`account`, `nick`, `folded`, `key`, `nick_at`, `tag`) "
+                            "VALUES (%s, %s, %s, %s, %s, %s)",
+                            (account, nick, folded, key, int(nick_at), tag),
+                        )
+                except Exception as exc:
+                    if not is_integrity_error(exc):
+                        raise
+                    conn.rollback()
+                    cur.execute("SELECT `folded` FROM `nicknames` WHERE `key` = %s AND `account` != %s", (key, account))
+                    conflict = cur.fetchone()
+                    if conflict is not None:
+                        return conflict[0]
+                    raise
+            finally:
+                cur.close()
+        return None
+
+    def login_claim(self, account, key, until):
+        if not isinstance(account, str) or not isinstance(key, str):
+            raise ValueError("not a claim")
+        now = int(self.clock())
+        row = self._fetchone("SELECT `key`, `until` FROM `login_claim` WHERE `account` = %s", (account,))
+        if row is not None and row[0] == key and row[1] > int(until) - 3600 and row[1] > now:
+            return True
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `login_claim` WHERE `until` <= %s", (now,))
+                cur.execute("SELECT 1 FROM `login_claim` WHERE `key` = %s AND `account` != %s FOR UPDATE", (key, account))
+                if cur.fetchone() is not None:
+                    return False
+                cur.execute("SELECT 1 FROM `login_claim` WHERE `account` = %s FOR UPDATE", (account,))
+                exists = cur.fetchone() is not None
+                try:
+                    if exists:
+                        cur.execute(
+                            "UPDATE `login_claim` SET `key` = %s, `until` = %s WHERE `account` = %s",
+                            (key, int(until), account),
+                        )
+                    else:
+                        cur.execute(
+                            "INSERT INTO `login_claim` (`account`, `key`, `until`) VALUES (%s, %s, %s)",
+                            (account, key, int(until)),
+                        )
+                except Exception as exc:
+                    if not is_integrity_error(exc):
+                        raise
+                    conn.rollback()
+                    return False
+            finally:
+                cur.close()
+        return True
+
+    def nick_drop(self, account, note=None):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `nicknames` WHERE `account` = %s", (account,))
+                gone = cur.rowcount
+                cur.execute("DELETE FROM `nick_hold` WHERE `account` = %s", (account,))
+                gone += cur.rowcount
+                if gone:
+                    self._write_note(cur, note)
+            finally:
+                cur.close()
+        return gone > 0
+
+    # ---- follows -------------------------------------------------------------------------------------
+
+    def follows(self, ref):
+        rows = self._fetchall("SELECT `other`, `name` FROM `follows` WHERE `ref` = %s ORDER BY `at`, `seq`", (ref,))
+        return [(other, name) for other, name in rows]
+
+    def follow_add(self, ref, other, name, most=100):
+        if not (isinstance(ref, str) and isinstance(other, str) and isinstance(name, str)):
+            raise ValueError("not a follow")
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT 1 FROM `follows` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                if cur.fetchone() is not None:
+                    cur.execute("UPDATE `follows` SET `name` = %s WHERE `ref` = %s AND `other` = %s", (name, ref, other))
+                    return True
+                cur.execute("SELECT COUNT(*) FROM `follows` WHERE `ref` = %s", (ref,))
+                if cur.fetchone()[0] >= int(most):
+                    return False
+                cur.execute(
+                    "INSERT INTO `follows` (`ref`, `other`, `name`, `at`) VALUES (%s, %s, %s, %s)",
+                    (ref, other, name, int(self.clock())),
+                )
+            finally:
+                cur.close()
+        return True
+
+    def follow_remove(self, ref, other):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `follows` WHERE `ref` = %s AND `other` = %s", (ref, other))
+                return cur.rowcount > 0
+            finally:
+                cur.close()
+
+    def followers(self, other):
+        return [r for (r,) in self._fetchall("SELECT `ref` FROM `follows` WHERE `other` = %s ORDER BY `at`, `seq`", (other,))]
+
+    # ---- private messages and reports ----------------------------------------------------------------
+
+    def dm_add(self, frm, to, frm_name, to_name, text, hide=False, keep=300):
+        if not (isinstance(frm, str) and isinstance(to, str) and isinstance(frm_name, str) and isinstance(to_name, str) and isinstance(text, str)) or frm == to:
+            raise ValueError("not a message")
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `dms` (`at`, `frm`, `tor`, `frm_name`, `to_name`, `text`, `hide`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (now, frm, to, frm_name, to_name, text, 1 if hide else 0),
+                )
+                msg_id = int(cur.lastrowid)
+                if hide:
+                    cur.execute(
+                        "SELECT `id` FROM `dms` WHERE `frm` = %s AND `tor` = %s AND `hide` = 1 "
+                        "ORDER BY `id` DESC LIMIT %s OFFSET %s",
+                        (frm, to, _MAX_LIMIT, int(keep)),
+                    )
+                else:
+                    cur.execute(
+                        "SELECT `id` FROM `dms` WHERE ((`frm` = %s AND `tor` = %s) OR (`frm` = %s AND `tor` = %s)) "
+                        "AND `hide` = 0 ORDER BY `id` DESC LIMIT %s OFFSET %s",
+                        (frm, to, to, frm, _MAX_LIMIT, int(keep)),
+                    )
+                extra = [r[0] for r in cur.fetchall()]
+                if extra:
+                    self._delete_by_ids(cur, "dms", "id", extra)
+            finally:
+                cur.close()
+        return Message(msg_id, now, frm, to, text, frm_name, to_name)
+
+    def dm_thread(self, ref, other, limit=100):
+        cut = int(self.clock()) - int(self.dm_days * 86400)
+        rows = self._fetchall(
+            "SELECT " + _COLUMNS_DM + " FROM `dms` WHERE `at` >= %s AND " + _VISIBLE_DM + " ORDER BY `id` DESC LIMIT %s",
+            (cut, ref, other, other, ref, int(limit)),
+        )
+        return [Message(*r) for r in reversed(rows)]
+
+    def dm_conversations(self, ref, limit=50):
+        cut = int(self.clock()) - int(self.dm_days * 86400)
+        with self._pool.connection() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT CASE WHEN `frm` = %s THEN `tor` ELSE `frm` END AS `other`, "
+                    "MAX(`id`) AS `last_id`, "
+                    "SUM(CASE WHEN `tor` = %s AND `unread` = 1 THEN 1 ELSE 0 END) AS `unread` "
+                    "FROM `dms` WHERE `at` >= %s AND ((`frm` = %s AND `gone_frm` = 0) OR (`tor` = %s AND `gone_to` = 0 AND `hide` = 0)) "
+                    "GROUP BY `other` ORDER BY `last_id` DESC LIMIT %s",
+                    (ref, ref, cut, ref, ref, int(limit)),
+                )
+                found = cur.fetchall()
+                out = []
+                for other, last_id, unread in found:
+                    cur.execute("SELECT " + _COLUMNS_DM + " FROM `dms` WHERE `id` = %s", (last_id,))
+                    row = cur.fetchone()
+                    if row is not None:
+                        out.append((other, Message(*row), int(unread or 0)))
+                return out
+            finally:
+                cur.close()
+
+    def dm_unread(self, ref, other):
+        row = self._fetchone(
+            "SELECT COUNT(*) FROM `dms` WHERE `tor` = %s AND `frm` = %s AND `unread` = 1 AND `gone_to` = 0 AND `hide` = 0",
+            (ref, other),
+        )
+        return int(row[0]) if row else 0
+
+    def dm_read(self, ref, other):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "UPDATE `dms` SET `unread` = 0 WHERE `tor` = %s AND `frm` = %s AND `unread` = 1 AND `hide` = 0",
+                    (ref, other),
+                )
+                return cur.rowcount
+            finally:
+                cur.close()
+
+    def dm_delete(self, ref, other):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `dms` SET `gone_frm` = 1 WHERE `frm` = %s AND `tor` = %s AND `gone_frm` = 0", (ref, other))
+                mine = cur.rowcount
+                cur.execute(
+                    "UPDATE `dms` SET `gone_to` = 1 WHERE `tor` = %s AND `frm` = %s AND `gone_to` = 0 AND `hide` = 0",
+                    (ref, other),
+                )
+                seen = cur.rowcount
+                cur.execute("UPDATE `dms` SET `gone_to` = 1 WHERE `tor` = %s AND `frm` = %s AND `hide` = 1", (ref, other))
+                cur.execute(
+                    "DELETE FROM `dms` WHERE `gone_frm` = 1 AND `gone_to` = 1 "
+                    "AND ((`frm` = %s AND `tor` = %s) OR (`frm` = %s AND `tor` = %s))",
+                    (ref, other, other, ref),
+                )
+                return mine + seen
+            finally:
+                cur.close()
+
+    def dm_get(self, ref, other, message_id):
+        row = self._fetchone(
+            "SELECT " + _COLUMNS_DM + " FROM `dms` "
+            "WHERE `id` = %s AND `frm` = %s AND `tor` = %s AND `gone_to` = 0 AND `hide` = 0 AND `at` >= %s",
+            (int(message_id), other, ref, int(self.clock()) - int(self.dm_days * 86400)),
+        )
+        return Message(*row) if row else None
+
+    def dm_partners(self, ref):
+        rows = self._fetchall(
+            "SELECT DISTINCT CASE WHEN `frm` = %s THEN `tor` ELSE `frm` END FROM `dms` "
+            "WHERE (`frm` = %s AND `gone_frm` = 0) OR (`tor` = %s AND `gone_to` = 0 AND `hide` = 0)",
+            (ref, ref, ref),
+        )
+        return [o for (o,) in rows]
+
+    def dm_usage(self):
+        d_row = self._fetchone(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(`text`) + LENGTH(`frm_name`) + LENGTH(`to_name`) + 96), 0) FROM `dms`"
+        )
+        r_row = self._fetchone(
+            "SELECT COUNT(*), COALESCE(SUM(LENGTH(`copy`) + LENGTH(`reporter_name`) + LENGTH(`reported_name`) + 96), 0) FROM `reports`"
+        )
+        rows, nbytes = int(d_row[0]), int(d_row[1] or 0)
+        reports, more = int(r_row[0]), int(r_row[1] or 0)
+        return rows, reports, nbytes + more
+
+    def report_add(self, reporter, reported, reporter_name, reported_name, why, message_id, context=5):
+        if why not in REPORT_REASONS or not (isinstance(reporter, str) and isinstance(reported, str) and isinstance(reporter_name, str) and isinstance(reported_name, str)):
+            raise ValueError("not a report")
+        now = int(self.clock())
+        cut = now - int(self.dm_days * 86400)
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "SELECT 1 FROM `dms` WHERE `id` = %s AND `frm` = %s AND `tor` = %s AND `gone_to` = 0 AND `hide` = 0 AND `at` >= %s",
+                    (int(message_id), reported, reporter, cut),
+                )
+                if cur.fetchone() is None:
+                    return None
+                cur.execute("SELECT `id` FROM `reports` WHERE `reporter` = %s AND `msg` = %s FOR UPDATE", (reporter, int(message_id)))
+                old = cur.fetchone()
+                if old is not None:
+                    return int(old[0])
+                cur.execute(
+                    "SELECT `at`, `frm`, `text` FROM `dms` WHERE `id` <= %s AND `at` >= %s AND " + _VISIBLE_DM + " ORDER BY `id` DESC LIMIT %s",
+                    (int(message_id), cut, reporter, reported, reported, reporter, int(context) + 1),
+                )
+                rows = cur.fetchall()
+                copy = json.dumps(
+                    [[at, "r" if frm == reporter else "d", text] for at, frm, text in reversed(rows)],
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                cur.execute(
+                    "INSERT INTO `reports` (`at`, `reporter`, `reported`, `reporter_name`, `reported_name`, `why`, `msg`, `copy`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+                    (now, reporter, reported, reporter_name, reported_name, why, int(message_id), copy),
+                )
+                return int(cur.lastrowid)
+            finally:
+                cur.close()
+
+    def report_find(self, reporter, message_id):
+        row = self._fetchone("SELECT `id` FROM `reports` WHERE `reporter` = %s AND `msg` = %s", (reporter, int(message_id)))
+        return int(row[0]) if row else None
+
+    def reports(self, closed=False):
+        clause = "" if closed else "WHERE `closed` = 0 "
+        rows = self._fetchall(
+            "SELECT `id`, `at`, `reporter`, `reported`, `reporter_name`, `reported_name`, `why`, `closed`, `copy` "
+            "FROM `reports` " + clause + "ORDER BY `id` DESC"
+        )
+        return [Report(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], [tuple(m) for m in json.loads(r[8])]) for r in rows]
+
+    def report_close(self, report_id, note=None):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "UPDATE `reports` SET `closed` = %s WHERE `id` = %s AND `closed` = 0",
+                    (max(1, int(self.clock())), int(report_id)),
+                )
+                if cur.rowcount == 0:
+                    return False
+                self._write_note(cur, note)
+                return True
+            finally:
+                cur.close()
+
+    # ---- AI keys and call log ------------------------------------------------------------------------
+
+    def _drop_ai(self, cur, ref):
+        cur.execute("DELETE FROM `ai_keys` WHERE `ref` = %s", (ref,))
+        gone = cur.rowcount
+        cur.execute("DELETE FROM `ai_log` WHERE `ref` = %s", (ref,))
+        return gone
+
+    def ai_key_add(self, account, key_id, name, scope, digest, seconds, live_max, day_max):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and scope in AI_SCOPES and isinstance(digest, str) and AI_DIGEST.match(digest) and isinstance(name, str)):
+            raise ValueError("not a key")
+        ref, now = self._ref(account), int(self.clock())
+        ends = now + int(seconds)
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `revoked` = 0 AND `ends` > %s", (ref, now))
+                if cur.fetchone()[0] >= live_max:
+                    return "live"
+                cur.execute("SELECT COUNT(*) FROM `ai_keys` WHERE `ref` = %s AND `made` > %s", (ref, now - 86400))
+                if cur.fetchone()[0] >= day_max:
+                    return "day"
+                cur.execute(
+                    "INSERT IGNORE INTO `ai_keys` (`id`, `ref`, `name`, `scope`, `digest`, `made`, `ends`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (key_id, ref, name, scope, digest, now, ends),
+                )
+                if cur.rowcount != 1:
+                    return "id"
+            finally:
+                cur.close()
+        return AiKey(key_id, ref, name, scope, digest, now, ends, 0, 0, 0)
+
+    def ai_keys(self, account):
+        rows = self._fetchall(
+            "SELECT " + _COLUMNS_AI + " FROM `ai_keys` WHERE `ref` = %s AND `revoked` = 0 AND `ends` > %s ORDER BY `made`, `seq`",
+            (self._ref(account), int(self.clock())),
+        )
+        return [AiKey(*r) for r in rows]
+
+    def ai_key(self, key_id):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id)):
+            return None
+        row = self._fetchone("SELECT " + _COLUMNS_AI + " FROM `ai_keys` WHERE `id` = %s", (key_id,))
+        return AiKey(*row) if row else None
+
+    def ai_key_use(self, key_id):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `ai_keys` SET `used` = %s, `calls` = `calls` + 1 WHERE `id` = %s", (int(self.clock()), key_id))
+            finally:
+                cur.close()
+
+    def _revoke_where(self, clause, args):
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `ai_keys` SET `revoked` = %s WHERE `revoked` = 0 AND `ends` > %s AND " + clause, (max(now, 1), now) + args)
+                return cur.rowcount
+            finally:
+                cur.close()
+
+    def ai_key_revoke(self, account, key_id):
+        return bool(self._revoke_where("`ref` = %s AND `id` = %s", (self._ref(account), key_id)))
+
+    def ai_key_revoke_id(self, key_id):
+        return bool(self._revoke_where("`id` = %s", (key_id,)))
+
+    def ai_keys_revoke_ref(self, reference):
+        return self._revoke_where("`ref` = %s", (reference,))
+
+    def ai_keys_drop(self, account):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                return self._drop_ai(cur, self._ref(account))
+            finally:
+                cur.close()
+
+    def ai_keys_working(self, limit=1000):
+        rows = self._fetchall(
+            "SELECT " + _COLUMNS_AI + " FROM `ai_keys` WHERE `revoked` = 0 AND `ends` > %s ORDER BY `used` DESC, `made` DESC LIMIT %s",
+            (int(self.clock()), int(limit)),
+        )
+        return [AiKey(*r) for r in rows]
+
+    def ai_log_add(self, key_id, ref, tool, cells, ok, millis):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and isinstance(ref, str) and REFERENCE.match(ref) and isinstance(tool, str) and AI_TOOL.match(tool)):
+            raise ValueError("not a row of the calls' log")
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `ai_log` (`at`, `key`, `ref`, `tool`, `cells`, `ok`, `ms`) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                    (int(self.clock()), key_id, ref, tool, int(cells), 1 if ok else 0, int(millis)),
+                )
+                cur.execute("SELECT `id` FROM `ai_log` ORDER BY `id` DESC LIMIT 1 OFFSET %s", (int(self.ai_log_rows),))
+                edge = cur.fetchone()
+                if edge is not None:
+                    cur.execute("SELECT `id` FROM `ai_log` WHERE `id` <= %s ORDER BY `id` ASC LIMIT %s", (edge[0], TRIM_ROWS))
+                    drop_ids = [r[0] for r in cur.fetchall()]
+                    if drop_ids:
+                        self._delete_by_ids(cur, "ai_log", "id", drop_ids)
+            finally:
+                cur.close()
+
+    def ai_log_recent(self, limit=100):
+        return self._fetchall(
+            "SELECT `at`, `key`, `ref`, `tool`, `cells`, `ok`, `ms` FROM `ai_log` ORDER BY `id` DESC LIMIT %s",
+            (int(limit),),
+        )

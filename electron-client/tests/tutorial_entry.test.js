@@ -346,13 +346,13 @@ test('launch_args: tutorial mode emits --tutorial and strips all online, map, bo
     {
       tutorial: true,
       name: 'Rook',
-      joinUrl: 'wss://beta.playants.org/ws',
+      joinUrl: 'wss://play.playants.org/ws',
       server: 'http://127.0.0.1:8080',
       room: 'abc123',
       roomMap: 'TREASURE.LVL',
       roomSeats: 4,
       map: 'Original-Ants/Maps/TREASURE.LVL',
-      mapServer: 'https://beta.playants.org',
+      mapServer: 'https://play.playants.org',
       mapCache: '/tmp/cache',
       bots: ['hard', 'medium'],
       fillBots: 'hard',
@@ -433,7 +433,7 @@ test('main.js live IPC: hideTutorialBanner syncs with settings.ini and tutorial 
       tutorial: true,
       userInitiated: true,
       name: 'Scout',
-      joinUrl: 'wss://beta.playants.org/ws',
+      joinUrl: 'wss://play.playants.org/ws',
       server: 'http://127.0.0.1:8080',
       room: 'room99',
       map: 'TREASURE.LVL',
@@ -597,7 +597,7 @@ test('name_sheet.js: first-time mode offers Save & Start Tutorial vs Save & Ente
 
 test('ui_modals.js, index.html, styles.css, themes.css, app.js: Settings toggle, offline Host Tutorial card, Guest Welcome, and Top-Bar pill', async () => {
   const html = readClient('renderer/index.html');
-  const stylesCss = readClient('renderer/styles.css');
+  const stylesCss = readClient('renderer/styles.css') + '\n' + fs.readFileSync(path.join(REPO_ROOT, 'web', 'front', 'topnav.css'), 'utf8');
   const themesCss = readClient('renderer/themes.css');
   const appJs = readClient('renderer/app.js');
   const modalsSrc = readClient('renderer/ui_modals.js');
@@ -791,7 +791,7 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
   const bridgeSrc = readClient('renderer/platform_bridge.js');
   const localStore = new Map();
   const sessionStore = new Map();
-  const nav = { href: 'https://beta.playants.org/', origin: 'https://beta.playants.org', protocol: 'https:', host: 'beta.playants.org' };
+  const nav = { href: 'https://play.playants.org/', origin: 'https://play.playants.org', protocol: 'https:', host: 'play.playants.org' };
   const bridgeWin = {
     location: nav,
     localStorage: {
@@ -844,9 +844,9 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
     assert.equal(parsedUrl.searchParams.has(omitted), false, `Web tutorial URL must omit ${omitted}`);
   }
 
-  // 2. Execute web/shell.html ANTS_PAGE and ANTS_REPORT blocks directly
-  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'shell.html'), 'utf8');
-  assert.ok(shellText.includes('ANTS_LOCAL_FILE = local.file;'), 'shell.html preserves ANTS_LOCAL_FILE wiring');
+  // 2. Execute web/player_boot.js ANTS_PAGE and ANTS_REPORT blocks directly
+  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'player_boot.js'), 'utf8');
+  assert.ok(shellText.includes('ANTS_LOCAL_FILE = local.file;'), 'player_boot.js preserves ANTS_LOCAL_FILE wiring');
 
   const between = (begin, end) => {
     const at = shellText.indexOf(begin);
@@ -857,13 +857,13 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
     return shellText.slice(from, shellText.lastIndexOf('\n', stop - 1) + 1);
   };
 
-  const pageBlock = between('ANTS_PAGE_BEGIN', 'ANTS_PAGE_END');
+  const pageBlock = between('ANTS_PAGE_BEGIN', 'function antsReadIniSetting(');
   const reportBlock = between('ANTS_REPORT_BEGIN', 'ANTS_REPORT_END');
 
   const shapes = require(path.join(REPO_ROOT, 'web', 'shapes.js'));
   const pageCtx = {
     window: {
-      location: { search: '?tutorial=1&name=Rook', protocol: 'https:', host: 'beta.playants.org', pathname: '/play', hash: '' },
+      location: { search: '?tutorial=1&name=Rook', protocol: 'https:', host: 'play.playants.org', pathname: '/play', hash: '' },
       localStorage: null,
       sessionStorage: { getItem: () => 'Rook', removeItem: () => {} },
       history: { replaceState: () => {} },

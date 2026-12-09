@@ -41,7 +41,7 @@ echo "==> Configuring CMake with Emscripten..."
 emcmake cmake -B "${BUILD_DIR}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_TESTS=OFF \
-    -DANTS_WEBGL_FLAGS="-sMAX_WEBGL_VERSION=2"
+    -DANTS_WEBGL_FLAGS="-sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2"
 
 echo "==> Building WebAssembly target (index.html, index.js, index.wasm, index.data)..."
 cmake --build "${BUILD_DIR}" -j4
@@ -61,7 +61,7 @@ cp -f "${DIST_DIR}/index.html" "${DIST_DIR}/play.html"            # the game pag
 cp -f "${SCRIPT_DIR}/web/site_hooks.js" "${DIST_DIR}/"                                                                                                                                         # the seam between the pages and a site (docs/PLAY_IN_BROWSER.md): the stub, which does nothing (a site's build puts its own file in its place)
 cp -f "${SCRIPT_DIR}/web/site_theme.css" "${SCRIPT_DIR}/web/site_theme_sync.js" "${DIST_DIR}/"                                                                                  # shared 15-theme stylesheet and synchronous theme switcher
 cp -f "${SCRIPT_DIR}/web/update_notice.css" "${SCRIPT_DIR}/web/update_notice.js" "${DIST_DIR}/"                                                                           # the strip and the window of a new version (the image also has /whats_new.json, made from CHANGELOG.md: this folder has none, so the pages stay silent)
-cp -f "${SCRIPT_DIR}/web/game_bar.css" "${SCRIPT_DIR}/web/game_bar.js" "${DIST_DIR}/"                                                                                    # the game page's part of the bar (its rules, the links that ask first, the keys)
+cp -f "${SCRIPT_DIR}/web/player.css" "${SCRIPT_DIR}/web/player_boot.js" "${SCRIPT_DIR}/web/player_viewport.js" "${SCRIPT_DIR}/web/player_leave.js" "${SCRIPT_DIR}/web/player_replay.js" "${DIST_DIR}/"     # the modular web player page (viewport, GPU detection, leave modal, replay)
 cp -f "${SCRIPT_DIR}/web/replay_page.js" "${DIST_DIR}/"                                                                                                                                             # ... and the helpers they share with the game page
 cp -f "${SCRIPT_DIR}/web/rejoin_key.js" "${DIST_DIR}/"
 cp -f "${SCRIPT_DIR}/web/shapes.js" "${DIST_DIR}/"                                                                                                                                           # the pages' one table of the picture's shapes
@@ -82,10 +82,8 @@ cp -f "${BUILD_DIR}/src/ants_app/index.js" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.wasm" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.data" "${DIST_DIR}/"
 cp -f "${SCRIPT_DIR}/web"/favicon.* "${DIST_DIR}/"
-mkdir -p "${DIST_DIR}/front" "${DIST_DIR}/app"
+mkdir -p "${DIST_DIR}/front"
 cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' pictures, font and scripts (the Map Maker's and the game page's), served at /front/
-cp -f "${SCRIPT_DIR}/web/manifest.webmanifest" "${DIST_DIR}/"             # the installable web app: its manifest (served at /manifest.webmanifest) ...
-cp -f "${SCRIPT_DIR}/web/app"/* "${DIST_DIR}/app/"                  # ... and its icons (tools/make_app_icons.py), served at /app/
 mkdir -p "${DIST_DIR}/asset_catalog"
 cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the catalog page and animation metadata (/asset_catalog/)
 python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")

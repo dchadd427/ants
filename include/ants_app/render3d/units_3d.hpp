@@ -30,10 +30,10 @@ public:
     static constexpr float kAntScale = 1.40f;
     static constexpr float kGroundAnchorZOffset = 0.16f;
     static constexpr float kLodSwitchZoom = 0.52f;
-    static constexpr float kSwimmerSwimDepthFrac = -0.78f;
-    static constexpr float kSwimmerIdleHoverDepthFrac = -0.86f;
+    static constexpr float kSwimmerSwimDepthFrac = -0.98f;
+    static constexpr float kSwimmerIdleHoverDepthFrac = -0.92f;
     static constexpr float kSwimmerIdlePeekDepthFrac = -0.68f;
-    static constexpr float kSwimmerWorkDepthFrac = -0.36f;
+    static constexpr float kSwimmerWorkDepthFrac = -0.98f;
     static constexpr float kSwimmerSubmergeParallaxZ = -0.06f;
     static constexpr float kSwimmerSubmergeY = kSwimmerSwimDepthFrac * kAntScale;
     static constexpr float kSwimmerIdleWaterDurationSec = 4.365f;

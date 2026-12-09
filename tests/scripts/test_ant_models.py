@@ -2297,6 +2297,130 @@ class All1998ClipsAndViewerTests(unittest.TestCase):
                     if np.all(np.minimum(mx1, mx2) > np.maximum(mn1, mn2)):
                         self.fail(f"{lvl_name}: blossom AABB overlap between ({c1},{r1}) {n1} and ({c2},{r2}) {n2}")
 
+    @unittest.skipUnless(HAS_NUMPY, "numpy is needed")
+    def test_combat_belt_waddle_fire_extinguisher_and_swimmer_1998_water_polish(self):
+        """Regression guard for Combat rear belt & waddle, Fire 1.6x extinguisher, and Swimmer dive/swim/dig polish."""
+        from tools.ant_models import shared_clips_loco
+        from tools.ant_models.ability_clips_swimmer import _quat_to_mat3, _sample_ch
+        from tools.ant_models.ant_combat import build_combat
+        from tools.ant_models.ant_fire import build_fire
+        from tools.ant_models.ant_swimmer import build_swimmer
+
+        # 1. Combat Ant rear belt & buckle sit snugly against dorsal_carapace across LOD0/LOD1 (zero 10cm back gap).
+        for lod_name in ("lod0", "lod1"):
+            combat = build_combat(lod=lod_name)
+            wp = combat.world_parts()
+            cara = next(p for p in wp if p.name == "dorsal_carapace")
+            tv = cara.positions.astype(np.float64)
+            tn = cara.normals.astype(np.float64)
+            bkl = next(p for p in wp if p.name == "buckle_frame_back").positions.astype(np.float64)
+            d2 = np.sum((bkl[:, None, :] - tv[None, :, :]) ** 2, axis=2)
+            idx = np.argmin(d2, axis=1)
+            sd_bkl = np.einsum("ij,ij->i", bkl - tv[idx], tn[idx])
+            self.assertGreater(float(sd_bkl.min()), 0.0, f"combat {lod_name} buckle_frame_back clips carapace")
+            self.assertLess(float(sd_bkl.min()), 0.065, f"combat {lod_name} buckle_frame_back floats too far off back")
+
+        # 2. Combat Ant Walk keeps exact stride_z=0.180 & duty=0.56 (no-slip lock) with damped waddle.
+        c_cfg = shared_clips_loco._WALK_GAIT_CFG["combat"]
+        self.assertAlmostEqual(c_cfg[0], 0.180, places=6)
+        self.assertAlmostEqual(c_cfg[10], 0.56, places=6)
+        self.assertLessEqual(c_cfg[2], 0.033)
+        self.assertLessEqual(c_cfg[3], 0.008)
+        self.assertLessEqual(c_cfg[5], 0.100)
+        self.assertLessEqual(c_cfg[6], 0.025)
+        self.assertLessEqual(c_cfg[11], 0.13)
+
+        # 3. Fire Ant extinguisher is scaled ~1.6x across all 3 LODs with clip-free hand grip during Extinguish.
+        for lod_name in ("showcase", "lod0", "lod1"):
+            fire = build_fire(lod=lod_name)
+            ext_pts = np.vstack([p.positions for p in fire.nodes["fire_extinguisher"]])
+            self.assertGreaterEqual(float(ext_pts[:, 0].max() - ext_pts[:, 0].min()), 0.160, f"fire {lod_name} ext radius")
+            self.assertGreaterEqual(float(ext_pts[:, 2].max() - ext_pts[:, 2].min()), 0.510, f"fire {lod_name} ext length")
+        fire_lod0 = build_fire(lod="lod0")
+        ex_clip = next(c for c in fire_lod0.animations if c.name == "Extinguish")
+        ex_by = {(ch.target_node, ch.path): ch for ch in ex_clip.channels}
+
+        def _fmat(node_n, k_idx):
+            xf = fire_lod0.get_node_transform(node_n)
+            tr = ex_by[(node_n, "translation")].values[k_idx] if (node_n, "translation") in ex_by else (xf.translation if xf else (0, 0, 0))
+            rt = ex_by[(node_n, "rotation")].values[k_idx] if (node_n, "rotation") in ex_by else (xf.rotation if xf else (0, 0, 0, 1))
+            sc_v = ex_by[(node_n, "scale")].values[k_idx] if (node_n, "scale") in ex_by else (xf.scale if xf else (1, 1, 1))
+            m = np.eye(4)
+            m[:3, :3] = shared_clips_loco._quat_rot_mat(rt) * np.asarray(sc_v)[None, :]
+            m[:3, 3] = tr
+            par = fire_lod0.get_node_parent(node_n)
+            return _fmat(par, k_idx) @ m if par else m
+
+        for k_idx in (3, 4, 5, 6):
+            m_ext_inv = np.linalg.inv(_fmat("fire_extinguisher", k_idx))
+            for fnode in ("forearm_left", "forearm_right"):
+                m_f = _fmat(fnode, k_idx)
+                cl = np.vstack([p.positions for p in fire_lod0.nodes[fnode] if "hand_claw" in p.name])
+                cl_ext = ((cl @ m_f[:3, :3].T) + m_f[:3, 3]) @ m_ext_inv[:3, :3].T + m_ext_inv[:3, 3]
+                self.assertGreaterEqual(float(np.hypot(cl_ext[:, 0], cl_ext[:, 1]).min()), 0.084, f"fire {fnode} clips ext at k={k_idx}")
+
+        # 4. Swimmer Ant Dive, Swim, IdleWater, ShovelWater, and Build-vs-Remove geometry verification.
+        sw = build_swimmer(lod="lod0")
+        ant_scale = 1.40 * 0.960
+        dive_clip = next(c for c in sw.animations if c.name == "Dive")
+        self.assertEqual([ch for ch in dive_clip.channels if ch.target_node == "root" and ch.path == "scale"], [])
+        self.assertEqual([ch for ch in dive_clip.channels if ch.target_node == "swimmer_splash_ring"], [])
+        swim_clip = next(c for c in sw.animations if c.name == "Swim")
+        dive_r_end = next(ch for ch in dive_clip.channels if ch.target_node == "root" and ch.path == "rotation").values[-1]
+        swim_r_0 = next(ch for ch in swim_clip.channels if ch.target_node == "root" and ch.path == "rotation").values[0]
+        self.assertGreater(abs(sum(a * b for a, b in zip(dive_r_end, swim_r_0))), 0.999)
+
+        def _sw_node_wy(clip_name, t_val, depth_frac, node_n):
+            cl = next(c for c in sw.animations if c.name == clip_name)
+            ch_by = {}
+            for ch in cl.channels:
+                ch_by.setdefault(ch.target_node, {})[ch.path] = ch
+
+            def _wm(n):
+                xf = sw.get_node_transform(n)
+                tr = xf.translation if xf else (0, 0, 0)
+                rt = xf.rotation if xf else (0, 0, 0, 1)
+                sc_v = xf.scale if xf else (1, 1, 1)
+                if n in ch_by:
+                    cm = ch_by[n]
+                    if "translation" in cm:
+                        tr = _sample_ch(cm["translation"], t_val)
+                    if "rotation" in cm:
+                        rt = _sample_ch(cm["rotation"], t_val)
+                    if "scale" in cm:
+                        sc_v = _sample_ch(cm["scale"], t_val)
+                m = np.eye(4)
+                m[:3, :3] = _quat_to_mat3(rt) * np.asarray(sc_v)[None, :]
+                m[:3, 3] = tr
+                par = sw.get_node_parent(n)
+                return _wm(par) @ m if par else m
+
+            m = _wm(node_n)
+            pts = np.vstack([p.positions for p in sw.nodes[node_n]])
+            return float((pts @ m[1, :3] + m[1, 3]).max() * ant_scale + depth_frac * ant_scale)
+
+        # Underwater Swim (-0.98) & IdleWater hover (-0.92): ONLY yellow snorkel protrudes; IdleWater peek (-0.68) shows head.
+        for t_val in (0.0, 0.12, 0.24, 0.36):
+            self.assertGreater(_sw_node_wy("Swim", t_val, -0.98, "snorkel"), 0.05)
+            for sub_n in ("head", "scuba_mask", "antenna_left", "antenna_right", "body"):
+                self.assertLess(_sw_node_wy("Swim", t_val, -0.98, sub_n), -0.02, f"Swim {sub_n} pokes out at t={t_val}")
+        self.assertGreater(_sw_node_wy("IdleWater", 1.20, -0.92, "snorkel"), 0.04)
+        self.assertLess(_sw_node_wy("IdleWater", 1.20, -0.92, "antenna_left"), -0.02)
+        self.assertGreater(_sw_node_wy("IdleWater", 3.60, -0.68, "head"), 0.20)
+
+        # Underwater bridge build/remove (-0.98): head/snorkel/antennae stay underwater while ONLY yellow shovel rises +0.30..+0.55.
+        for cname, peak_t in (("ShovelWater", 0.18), ("BridgeDemolishWater", 0.19)):
+            sh_y = _sw_node_wy(cname, peak_t, -0.98, "shovel")
+            self.assertTrue(0.30 <= sh_y <= 0.58, f"{cname} shovel peak {sh_y:.3f} outside [+0.30, +0.58]")
+            for sub_n in ("head", "scuba_mask", "snorkel", "antenna_left", "body"):
+                self.assertLess(_sw_node_wy(cname, peak_t, -0.98, sub_n), 0.0, f"{cname} {sub_n} above water")
+
+        # Build throws forward (+Z) while Remove scoops backward (-Z).
+        sh_toss = next(ch for ch in next(c for c in sw.animations if c.name == "Shovel").channels if ch.target_node == "swimmer_dirt_toss" and ch.path == "translation").values
+        dm_toss = next(ch for ch in next(c for c in sw.animations if c.name == "BridgeDemolishLand").channels if ch.target_node == "swimmer_dirt_toss" and ch.path == "translation").values
+        self.assertGreater(sh_toss[6][2], sh_toss[2][2] + 0.50)
+        self.assertLess(dm_toss[6][2], dm_toss[2][2] - 0.80)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,7 +51,7 @@ namespace {
 
 namespace fs = std::filesystem;
 
-constexpr const char* kProdHubOrigin = "https://beta.playants.org";
+constexpr const char* kProdHubOrigin = "https://play.playants.org";
 
 #if !defined(__EMSCRIPTEN__) && !defined(_WIN32)
 uint64_t steady_now_ms() noexcept {
@@ -311,7 +311,7 @@ bool parse_stored_token_payload(const std::string& payload,
     }
 
     // Legacy bare 32-hex token (pre-origin-binding): only accepted without an expected_origin (compat API)
-    // or strictly for https://beta.playants.org (seamless upgrade migration for existing users).
+    // or strictly for https://play.playants.org (seamless upgrade migration for existing users).
     if (expected_origin != nullptr && *expected_origin != kProdHubOrigin) {
         if (error != nullptr) *error = "Legacy unscoped token is only valid for the default production server.";
         return false;

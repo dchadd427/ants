@@ -81,13 +81,15 @@ class ThePages(unittest.TestCase):
 
     def test_the_script_comes_after_the_bar_it_mounts_under(self):
         for name, (page, window) in STAMPED.items():
-            self.assertLess(page.index('<header class="sb"'), page.index("update_notice.js"), name)
+            bar = '<header class="topnav"' if name == "game" else '<header class="sb"'
+            self.assertLess(page.index(bar), page.index("update_notice.js"), name)
 
     def test_the_game_page_hands_the_script_its_two_hooks_inside_the_block_that_the_node_check_runs(self):
         page = STAMPED["game"][0]
-        block = page[page.index("// ANTS_UPDATE_BEGIN"):page.index("// ANTS_UPDATE_END")]
+        boot = read("web", "player_boot.js")
+        block = boot[boot.index("// ANTS_UPDATE_BEGIN"):boot.index("// ANTS_UPDATE_END")]
         self.assertIn("AntsUpdate.page(", block)
-        self.assertLess(page.index("update_notice.js"), page.index("// ANTS_UPDATE_BEGIN"))          # (the script is loaded before the page's call)
+        self.assertLess(page.index("update_notice.js"), page.index('src="player_boot.js"'))          # (the script is loaded before the page's call)
 
 
 class TheFiles(unittest.TestCase):
@@ -129,7 +131,7 @@ class TheFiles(unittest.TestCase):
 class TheCode(unittest.TestCase):
     @unittest.skipUnless(NODE, "no node on this machine: the update notice was NOT run (tests/scripts/web_update_notice_check.js)")
     def test_the_real_script_and_the_game_pages_call_run_on_fakes(self):
-        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "player_boot.js")], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertRegex(done.stdout, r"update notice: all \d+ checks passed")
 
@@ -137,7 +139,7 @@ class TheCode(unittest.TestCase):
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/update_notice_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make the check fail, and the copy
     with nothing changed must pass"""
-    FILES = ["web/update_notice.js", "web/shell.html", "tests/scripts/web_update_notice_check.js", "tests/scripts/web_mapmaker_fake_dom.js"]
+    FILES = ["web/update_notice.js", "web/player_boot.js", "tests/scripts/web_update_notice_check.js", "tests/scripts/web_mapmaker_fake_dom.js"]
 
     @classmethod
     def setUpClass(cls):
@@ -169,7 +171,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         missed = []
         for m in self.spec["mutants"]:
             path = os.path.join(self.folder, *m["file"].split("/"))
-            with open(path, encoding="utf-8", newline="") as f:
+            with open(path, encoding="utf-8") as f:
                 text = f.read()
             self.assertEqual(text.count(m["old"]), 1, "%s: %r is not in %s exactly once" % (m["id"], m["old"][:60], m["file"]))
             try:

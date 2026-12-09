@@ -96,9 +96,14 @@ function make(spec) {
     if (phone || spec.report || spec.held) settle();
     else if (spec.orientationType) { win.screen.orientation = screenOrientation; screenOrientation.type = spec.orientationType; }
 
-    const text = fs.readFileSync(spec.shell, 'utf8');
+    const rawShell = fs.readFileSync(spec.shell, 'utf8');
+    const text = spec.viewport
+        ? rawShell + '\n' + fs.readFileSync(spec.viewport, 'utf8')
+        : (rawShell.indexOf('ANTS_PAGE_BEGIN') >= 0 && rawShell.indexOf('ANTS_SELECTOR_BEGIN') >= 0)
+            ? rawShell
+            : fs.readFileSync(nodePath.join(nodePath.dirname(spec.shell), 'player_boot.js'), 'utf8') + '\n' + fs.readFileSync(nodePath.join(nodePath.dirname(spec.shell), 'player_viewport.js'), 'utf8');
     const page = between(text, 'ANTS_PAGE_BEGIN', 'ANTS_PAGE_END', spec.shell);
-    const selector = between(text, 'ANTS_SELECTOR_BEGIN', 'ANTS_SELECTOR_END', spec.shell);
+    const selector = between(text, 'ANTS_SELECTOR_BEGIN', 'ANTS_SELECTOR_END', spec.viewport || spec.shell);
     const stage = { attributes: { 'data-aspect': '16:9' }, getAttribute(n) { return this.attributes[n] === undefined ? null : this.attributes[n]; }, setAttribute(n, v) { this.attributes[n] = String(v); } };
     const body = { style: { setProperty() {} } };
     const hosts = [{}];
@@ -147,8 +152,9 @@ function make(spec) {
 }
 
 const shellPath = process.argv[2];
-if (!shellPath) { console.log('usage: web_auto_shape_check.js shell.html'); process.exit(2); }
-const SHELL = (spec) => make(Object.assign({ shell: shellPath }, spec));
+const viewportPath = process.argv[3];
+if (!shellPath) { console.log('usage: web_auto_shape_check.js player_boot.js [player_viewport.js]'); process.exit(2); }
+const SHELL = (spec) => make(Object.assign({ shell: shellPath, viewport: viewportPath }, spec));
 
 try {
     // ---- the rule over the two phones: the same answer whatever the screen's numbers do ----

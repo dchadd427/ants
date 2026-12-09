@@ -60,6 +60,37 @@ void cross3(const float a[3], const float b[3], float out[3]) noexcept {
     out[2] = a[0] * b[1] - a[1] * b[0];
 }
 
+void upload_showcase_instances(gl::GLuint vbo, size_t& cap,
+                               const InstanceData3D* data, size_t count) noexcept {
+    if (vbo == 0u || data == nullptr || count == 0u) return;
+    gl::bind_buffer(gl::kArrayBuffer, vbo);
+#if defined(__EMSCRIPTEN__)
+    // Never shrink instance_vbo_ below cap * sizeof(InstanceData3D): render_world() relies on
+    // instance_vbo_cap_ matching the GPU buffer allocation when it uses glBufferSubData on WebGL2.
+    // Orphan at full capacity to avoid ANGLE stalls against prior world/showcase draws while
+    // preserving the backing allocation size.
+    if (count > cap) {
+        cap = std::max<size_t>(std::max(count, cap * 2u), 512u);
+    } else if (cap == 0u) {
+        cap = 512u;
+    }
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(cap * sizeof(InstanceData3D)),
+                    nullptr, gl::kDynamicDraw);
+    gl::buffer_sub_data(gl::kArrayBuffer, 0,
+                        static_cast<gl::GLsizeiptr>(count * sizeof(InstanceData3D)),
+                        data);
+#else
+    if (count > cap) {
+        cap = std::max(count, cap * 2u);
+    }
+    gl::buffer_data(gl::kArrayBuffer,
+                    static_cast<gl::GLsizeiptr>(count * sizeof(InstanceData3D)),
+                    data, gl::kStreamDraw);
+#endif
+    gl::bind_buffer(gl::kArrayBuffer, 0u);
+}
+
 float dot3(const float a[3], const float b[3]) noexcept {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
@@ -598,14 +629,7 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
     }
 
     if (!instances.empty()) {
-        gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
-        if (instances.size() > instance_vbo_cap_) {
-            instance_vbo_cap_ = std::max(instances.size(), instance_vbo_cap_ * 2u);
-        }
-        gl::buffer_data(gl::kArrayBuffer,
-                        static_cast<gl::GLsizeiptr>(instances.size() * sizeof(InstanceData3D)),
-                        instances.data(), gl::kStreamDraw);
-        gl::bind_buffer(gl::kArrayBuffer, 0u);
+        upload_showcase_instances(instance_vbo_, instance_vbo_cap_, instances.data(), instances.size());
     }
 
     // 3. Directional shadow map pass covering all 6 ants, anthill(s), and flanking/ridge diorama props
@@ -962,14 +986,7 @@ void Renderer3D::render_ant_portraits(const std::vector<AntPortraitRequest>& req
     if (prepared.empty()) return;
 
     // Single GPU upload for all live portrait instances this frame
-    gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
-    if (instances.size() > instance_vbo_cap_) {
-        instance_vbo_cap_ = std::max(instances.size(), instance_vbo_cap_ * 2u);
-    }
-    gl::buffer_data(gl::kArrayBuffer,
-                    static_cast<gl::GLsizeiptr>(instances.size() * sizeof(InstanceData3D)),
-                    instances.data(), gl::kStreamDraw);
-    gl::bind_buffer(gl::kArrayBuffer, 0u);
+    upload_showcase_instances(instance_vbo_, instance_vbo_cap_, instances.data(), instances.size());
 
     const ShowcaseLighting lit = make_portrait_lighting();
     const float identity[16]{
@@ -1124,12 +1141,7 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     inst.flags = 1.0f;
     inst.phase = 0.0f;
 
-    gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
-    if (instance_vbo_cap_ < 1u) instance_vbo_cap_ = 1u;
-    gl::buffer_data(gl::kArrayBuffer,
-                    static_cast<gl::GLsizeiptr>(sizeof(InstanceData3D)),
-                    &inst, gl::kStreamDraw);
-    gl::bind_buffer(gl::kArrayBuffer, 0u);
+    upload_showcase_instances(instance_vbo_, instance_vbo_cap_, &inst, 1u);
 
     const ShowcaseLighting lit = make_portrait_lighting();
     const float identity[16]{

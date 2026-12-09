@@ -30,7 +30,6 @@ DOC_LINE_WARN_CHARACTERS = 2000
 SPLIT_PENDING = frozenset({
     "docs/GAME_REVERSE_ENGINEERING.md",
     "docs/NETWORK_PORT.md",
-    "web/shell.html",
     "tools/map_sweep.cpp",
 })
 
@@ -45,9 +44,6 @@ SCRIPT_BUDGET, SCRIPT_GZIP_BUDGET = 17_000, 5_600
 APP_ICONS_BUDGET = 420_000
 # the browser-tab 3D icon (web/favicon.png + multi-size web/favicon.ico, measured 101,047 bytes)
 FAVICON_BUDGET = 120_000
-APP_MANIFEST_BUDGET = 1_300
-# the game page's part of the bar (web/game_bar.js and web/game_bar.css together)
-GAME_BAR_BUDGET, GAME_BAR_GZIP_BUDGET = 12_800, 4_250
 # the update notice (web/update_notice.js and web/update_notice.css together: the strip and the "What's new" window that every page with the version stamped loads)
 UPDATE_NOTICE_BUDGET, UPDATE_NOTICE_GZIP_BUDGET = 24_000, 7_900
 

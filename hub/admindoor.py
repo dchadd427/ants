@@ -340,11 +340,11 @@ class Door:
         if post:
             body = await asyncio.wait_for(reader.readexactly(length), self.hub.limits.handshake_seconds)
             if name in QUERIES:
-                return self.ask(body)
+                return await self.ask(body)
             return await self.act(who, role, name, body)
-        return self.read(who, role, name)
+        return await self.read(who, role, name)
 
-    def ask(self, body):
+    async def ask(self, body):
         """The Analytics tab's question (docs/ANALYTICS.md): `{"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}`, the days counted. The answer holds numbers and short lists; the sites that sent visitors and the messages of errors
         came from visitors' browsers, so they are told as untrusted text."""
         collector = self.hub.analytics.collector
@@ -357,42 +357,67 @@ class Door:
             return self.fail(400, "bad")
         if not isinstance(data, dict) or set(data) != {"from", "to"}:
             return self.fail(400, "bad")
-        report = collector.report(data["from"], data["to"])
+        report = await self.hub.run_analytics(collector.report, data["from"], data["to"])
         if report is None:
             return self.fail(400, "range")
         report["untrusted"] = True
         report["untrusted_fields"] = ["lists.refs", "errors"]
         return http.response(200, report)
 
-    def read(self, who, role, name):
+    async def read(self, who, role, name):
         store, chat = self.hub.store, self.hub.chat
         if name == "me":
             return http.response(200, {"name": who.username, "role": role, "csrf": self.token(who), "untrusted": True, "untrusted_fields": ["name"]})
         if name == "status":
-            return http.response(200, self.status())
+            return http.response(200, await self.status_async())
         if name == "bans":
-            rows = list(reversed(store.bans()))
-            names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
-            out = [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "at": at, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, at, by in rows]
-            return http.response(200, {"bans": out, "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+            def _bans():
+                rows = list(reversed(store.bans()))
+                names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
+                return [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "at": at, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, at, by in rows]
+            return http.response(200, {"bans": await self.hub.run_db(_bans), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
         if name == "mutes":
-            rows = store.mutes()
-            names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
-            out = [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "until": until, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, until, by in rows]
-            return http.response(200, {"mutes": out, "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+            def _mutes():
+                rows = store.mutes()
+                names = store.usernames_by_reference({chat.ref(a) for a, _, _, _ in rows} | {by_name(store, by) for _, _, _, by in rows})
+                return [{"ref": chat.ref(a), "name": untyped_id(names.get(chat.ref(a), n)), "until": until, "by": by_name(store, by), "by_name": untyped_id(names.get(by_name(store, by), ""))} for a, n, until, by in rows]
+            return http.response(200, {"mutes": await self.hub.run_db(_mutes), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
         if name == "hidden":
-            blocked = sorted(r for r, state in store.picture_marks().items() if state == SHOW_BLOCKED)
-            names = store.usernames_by_reference(blocked)
-            return http.response(200, {"hidden": [{"ref": r, "name": names.get(r, "")} for r in blocked], "untrusted": True, "untrusted_fields": ["name"]})
+            def _hidden():
+                blocked = sorted(r for r, state in store.picture_marks().items() if state == SHOW_BLOCKED)
+                names = store.usernames_by_reference(blocked)
+                return [{"ref": r, "name": names.get(r, "")} for r in blocked]
+            return http.response(200, {"hidden": await self.hub.run_db(_hidden), "untrusted": True, "untrusted_fields": ["name"]})
         if name == "imagesoff":
-            marks = sorted(store.noimages_marks().items(), key=lambda item: -item[1][0])
-            names = store.usernames_by_reference({r for r, _ in marks} | {by for _, (_, by) in marks if pseudo.REFERENCE.match(by)})
-            return http.response(200, {"imagesoff": [{"ref": r, "name": untyped_id(names.get(r, "")), "at": at, "by": by if pseudo.REFERENCE.match(by) else "command line" if by == TERMINAL else "", "by_name": untyped_id(names.get(by, ""))} for r, (at, by) in marks],
-                                       "untrusted": True, "untrusted_fields": ["name", "by_name"]})
-        rows = store.actions(store.clock() - MODLOG_DAYS * 86400, MODLOG_SHOWN)
-        names = store.usernames_by_reference({r for row in rows for r in (row.actor, row.target) if r})
-        out = [{"at": r.at, "action": r.action, "actor": r.actor, "actor_name": names.get(r.actor, ""), "target": r.target, "target_name": names.get(r.target, ""), "detail": r.detail} for r in rows]
-        return http.response(200, {"modlog": out, "untrusted": True, "untrusted_fields": ["actor_name", "target_name"]})
+            def _imagesoff():
+                marks = sorted(store.noimages_marks().items(), key=lambda item: -item[1][0])
+                names = store.usernames_by_reference({r for r, _ in marks} | {by for _, (_, by) in marks if pseudo.REFERENCE.match(by)})
+                return [{"ref": r, "name": untyped_id(names.get(r, "")), "at": at, "by": by if pseudo.REFERENCE.match(by) else "command line" if by == TERMINAL else "", "by_name": untyped_id(names.get(by, ""))} for r, (at, by) in marks]
+            return http.response(200, {"imagesoff": await self.hub.run_db(_imagesoff), "untrusted": True, "untrusted_fields": ["name", "by_name"]})
+        def _modlog():
+            rows = store.actions(store.clock() - MODLOG_DAYS * 86400, MODLOG_SHOWN)
+            names = store.usernames_by_reference({r for row in rows for r in (row.actor, row.target) if r})
+            return [{"at": r.at, "action": r.action, "actor": r.actor, "actor_name": names.get(r.actor, ""), "target": r.target, "target_name": names.get(r.target, ""), "detail": r.detail} for r in rows]
+        return http.response(200, {"modlog": await self.hub.run_db(_modlog), "untrusted": True, "untrusted_fields": ["actor_name", "target_name"]})
+
+    async def status_async(self):
+        store, limits, images = self.hub.store, self.hub.limits, self.hub.images
+        def _load():
+            used = store.usage()
+            pic_usage = store.picture_usage()
+            pic_marks = list(store.picture_marks().values())
+            img_usage = store.image_usage()
+            img_last = store.last_image_at()
+            img_off = len(store.noimages_marks())
+            return used, pic_usage, pic_marks, img_usage, img_last, img_off
+        used, (count, size), marks, (rows, img_size), last_img, img_off = await self.hub.run_db(_load)
+        pictures = getattr(self.hub.chat, "pictures", None)
+        last = pictures.last_fetch() if pictures is not None else None
+        return {"store": {"bytes": used.bytes, "limit": limits.db_max_bytes, "log": used.log, "free": used.free, "lines": used.lines, "oldest": used.oldest if used.lines else None,
+                          "pictures": count, "pictures_max": limits.pictures_rows_max, "picture_bytes": size, "picture_bytes_max": limits.pictures_bytes_max, "off": marks.count(SHOW_OFF), "blocked": marks.count(SHOW_BLOCKED)},
+                "images": {"on": images.on, "files": rows, "files_max": limits.image_files_max, "bytes": img_size, "bytes_max": limits.image_bytes_max, "off": img_off,
+                           "converter": self.hub.image_door.converter_state(), "last": None if last_img is None else max(0, int(store.clock() - last_img))},
+                "health": self.health(), "last_picture": {"kind": last[0], "age": last[1]} if last else None, "version": dict(self.version)}
 
     def status(self):
         """What the page's Status shows, as numbers (the page draws the meter and the words from them): the store (`hub.admin status` says the same in lines), the roles' health, the last fetch of a
@@ -471,36 +496,44 @@ class Door:
         store, chat, roles = self.hub.store, self.hub.chat, self.hub.chat.roles
         me = who.account_id
         by = chat.ref(me)
-        target, shown, setter, state, whom = None, "", None, None, ""
-        if name == "del":
-            target = store.account_of_line(line)
-            if target is None:
-                return self.fail(404, "bad")
-        elif name in ("noimages", "images"):
-            if name == "images" and pseudo.REFERENCE.match(argument) and store.noimages_state_by_reference(argument):          # (a flag that outlived its account's other rows is lifted by its reference, as the command line does)
-                found = adminmod.resolve(store, argument, ids=False)[0]
-                target = found if found is not None else None
-                whom = argument
+
+        def _resolve():
+            target, shown, setter, state, whom = None, "", None, None, ""
+            if name == "del":
+                target = store.account_of_line(line)
+                if target is None:
+                    return ("fail", 404, "bad")
+            elif name in ("noimages", "images"):
+                if name == "images" and pseudo.REFERENCE.match(argument) and store.noimages_state_by_reference(argument):          # (a flag that outlived its account's other rows is lifted by its reference, as the command line does)
+                    found = adminmod.resolve(store, argument, ids=False)[0]
+                    target = found if found is not None else None
+                    whom = argument
+                else:
+                    target, shown = adminmod.resolve(store, argument, ids=False)
+                    if target is None:
+                        return ("fail", 404, "who")
+            elif name in ("nopic", "pic"):
+                if pseudo.REFERENCE.match(argument) and store.picture_state_by_reference(argument) is not None:      # (a block that outlived its account is found by its reference, as `hub.admin` does)
+                    target = adminmod.resolve(store, argument, ids=False)[0]
+                    state = store.picture_state_by_reference(argument)
+                    setter = lambda show, note: store.set_picture_show_by_reference(argument, show, operator=True, note=note)
+                    whom = argument
+                else:
+                    target, shown = adminmod.resolve(store, argument, ids=False)
+                    if target is None:
+                        return ("fail", 404, "who")
+                    state = store.picture_state(target)
+                    setter = lambda show, note: store.set_picture_show(target, show, operator=True, note=note)
             else:
                 target, shown = adminmod.resolve(store, argument, ids=False)
                 if target is None:
-                    return self.fail(404, "who")
-        elif name in ("nopic", "pic"):
-            if pseudo.REFERENCE.match(argument) and store.picture_state_by_reference(argument) is not None:      # (a block that outlived its account is found by its reference, as `hub.admin` does)
-                target = adminmod.resolve(store, argument, ids=False)[0]
-                state = store.picture_state_by_reference(argument)
-                setter = lambda show, note: store.set_picture_show_by_reference(argument, show, operator=True, note=note)
-                whom = argument
-            else:
-                target, shown = adminmod.resolve(store, argument, ids=False)
-                if target is None:
-                    return self.fail(404, "who")
-                state = store.picture_state(target)
-                setter = lambda show, note: store.set_picture_show(target, show, operator=True, note=note)
-        else:
-            target, shown = adminmod.resolve(store, argument, ids=False)
-            if target is None:
-                return self.fail(404, "who")
+                    return ("fail", 404, "who")
+            return ("ok", target, shown, setter, state, whom)
+
+        resolved = await self.hub.run_db(_resolve)
+        if resolved[0] == "fail":
+            return self.fail(resolved[1], resolved[2])
+        _, target, shown, setter, state, whom = resolved
         if target == "":
             target = None                                            # (a line of the hub's own: no person)
         accounts = [me] + ([target] if target is not None else [])
@@ -513,38 +546,59 @@ class Door:
         if target is not None:
             whom = chat.ref(target)
         if name == "mute":
-            until = store.mute(target, minutes, by, shown, note=(by, "mute", whom, str(minutes)))
+            until = await self.hub.run_db(store.mute, target, minutes, by, shown, (by, "mute", whom, str(minutes)))
+            if self.hub.db_adapter is not None:
+                await chat.presence.refresh_restricted_async(self.hub.run_db)
             return http.response(200, {"ok": True, "until": until})
         if name == "unmute":
-            if not store.muted_until(target):
+            def _unmute():
+                if not store.muted_until(target):
+                    return False
+                store.mute(target, 0, by, "", note=(by, "unmute", whom, ""))
+                return True
+            if not await self.hub.run_db(_unmute):
                 return self.fail(409, "bad")
-            store.mute(target, 0, by, "", note=(by, "unmute", whom, ""))
+            if self.hub.db_adapter is not None:
+                await chat.presence.refresh_restricted_async(self.hub.run_db)
         elif name == "ban":
-            if store.is_banned(target):
+            def _ban():
+                if store.is_banned(target):
+                    return False
+                store.ban(target, by, shown, note=(by, "ban", whom, ""))
+                return True
+            if not await self.hub.run_db(_ban):
                 return self.fail(409, "bad")
-            store.ban(target, by, shown, note=(by, "ban", whom, ""))
+            if self.hub.db_adapter is not None:
+                await chat.presence.refresh_restricted_async(self.hub.run_db)
             if chat.end_ai:
                 chat.end_ai(target)
             chat.presence.forget(target)
             chat.remove(chat.sockets_of(target), "banned")
-            chat.sync_pictures()
+            await self.hub.sync_pictures_async()
         elif name == "unban":
-            if not store.unban(target, note=(by, "unban", whom, "")):
+            if not await self.hub.run_db(store.unban, target, (by, "unban", whom, "")):
                 return self.fail(409, "bad")
+            if self.hub.db_adapter is not None:
+                await chat.presence.refresh_restricted_async(self.hub.run_db)
         elif name == "del":
-            kind = "del_img" if store.image_of_line(line) is not None else "del"
-            if not store.delete_line(line, by, note=(by, kind, whom, str(line))):
+            def _del():
+                kind = "del_img" if store.image_of_line(line) is not None else "del"
+                return bool(store.delete_line(line, by, note=(by, kind, whom, str(line))))
+            if not await self.hub.run_db(_del):
                 return self.fail(409, "bad")
-            chat.sync_deletions()
+            await self.hub.sync_deletions_async()
         elif name in ("noimages", "images"):
             on = name == "noimages"
-            changed = store.set_noimages(target, on, by, note=(by, name, whom, "")) if target is not None else store.set_noimages_by_reference(argument, on, by, note=(by, name, argument, ""))
+            changed = await self.hub.run_db(
+                lambda: store.set_noimages(target, on, by, note=(by, name, whom, "")) if target is not None else store.set_noimages_by_reference(argument, on, by, note=(by, name, argument, ""))
+            )
             if not changed:
                 return self.fail(409, "bad")
-            chat.sync_images()
+            await self.hub.sync_images_async()
         else:
-            if adminmod.change_picture(store, name, whom, state, lambda show, note: setter(show, (by,) + note[1:]), io.StringIO(), io.StringIO()):         # (the command line's own change, with this actor in the log's row)
+            bad = await self.hub.run_db(adminmod.change_picture, store, name, whom, state, lambda show, note: setter(show, (by,) + note[1:]), io.StringIO(), io.StringIO())
+            if bad:         # (the command line's own change, with this actor in the log's row)
                 return self.fail(409, "bad")
-            chat.sync_pictures()
+            await self.hub.sync_pictures_async()
         return http.response(200, {"ok": True})
 

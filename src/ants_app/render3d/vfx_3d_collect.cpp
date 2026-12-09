@@ -1132,6 +1132,165 @@ void emit_swimmer_head_peek_ripple(const SceneAnt& ant, float x, float z, float 
     }
 }
 
+void emit_swimmer_bridge_work(const SceneAnt& ant,
+                              float wx, float wz,
+                              const ants::sim::WorldState* world_fog_guard,
+                              VfxFrameData& out) {
+    const bool is_build = (ant.state == ants::sim::UnitState::BuildingBridge);
+    const bool is_water = ant.is_swimming ||
+                          ant.loco_clip == 1035u || ant.loco_clip == 1036u || ant.loco_clip == 1037u ||
+                          ant.loco_clip == 1039u || ant.loco_clip == 1040u || ant.loco_clip == 1041u;
+    const uint32_t dur_ms = is_water ? 500u : 480u;
+    const uint32_t cycle = ant.clip_elapsed_ms / dur_ms;
+    const float u = static_cast<float>(ant.clip_elapsed_ms % dur_ms) / static_cast<float>(dur_ms);
+
+    const size_t dir = static_cast<size_t>(ant.facing & 7u);
+    float fx = static_cast<float>(kFacingDx[dir]);
+    float fz = static_cast<float>(kFacingDz[dir]);
+    const float flen = std::hypot(fx, fz);
+    if (flen > 1e-4f) {
+        fx /= flen;
+        fz /= flen;
+    } else {
+        fz = 1.0f;
+    }
+    const float rx = -fz;
+    const float rz = fx;
+    const uint32_t base_seed = ant.id * 97u + cycle * 193u + (is_build ? 17u : 53u);
+
+    // Target bridge tile sits one step forward along facing; verify fog visibility before emitting there.
+    const float bridge_x = wx + fx * 0.96f;
+    const float bridge_z = wz + fz * 0.96f;
+    const bool bridge_vis = tile_visible(world_fog_guard, bridge_x, bridge_z);
+
+    // Shovel-surface water collar ripple while the yellow shovel surges out of the pond (`asbbw`/`asdbw`).
+    if (is_water && u >= 0.16f && u <= 0.88f) {
+        const float ru = clamp01((u - 0.16f) / 0.72f);
+        const float ra = smooth01(ru / 0.18f) * (1.0f - smooth01((ru - 0.36f) / 0.64f));
+        if (ra > 0.02f) {
+            const float sx = wx + fx * (is_build ? 0.24f : 0.36f);
+            const float sz = wz + fz * (is_build ? 0.24f : 0.36f);
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                sx, 0.022f, sz, lerpf(0.18f, 0.68f, std::pow(ru, 0.66f)),
+                ru, ru * 0.7f, lerpf(0.14f, 0.05f, ru), hash01(base_seed + 3u),
+                0.84f, 0.96f, 1.00f, ra * 0.68f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+
+    // Ballistic throw / scoop window synced to CHD shovelgravel.wav (240 ms) / shovelwater.wav (180 ms).
+    const float u_start = is_water ? 0.24f : 0.34f;
+    const float u_span = is_water ? 0.70f : 0.62f;
+    if (u < u_start || u > u_start + u_span) return;
+    const float pu = clamp01((u - u_start) / u_span);
+
+    // Build throws dirt/mud FORWARD (+f) from swimmer onto bridge; Remove digs bridge & scoops BACKWARD (-f).
+    const float start_fwd = is_build ? 0.22f : 0.92f;
+    const float end_fwd = is_build ? 1.04f : -0.36f;
+    const float start_lat = is_build ? -0.16f : -0.06f;
+    const float end_lat = is_build ? 0.00f : -0.26f;
+
+    // 1. Ballistic flying dirt/mud clods arcing along the throw or scoop-back trajectory.
+    const int n_clods = is_water ? 5 : 7;
+    for (int i = 0; i < n_clods; ++i) {
+        const uint32_t s = base_seed + 29u + static_cast<uint32_t>(i) * 19u;
+        const float delay = hash01(s) * 0.14f;
+        if (pu <= delay) continue;
+        const float tu = clamp01((pu - delay) / std::max(0.20f, 1.0f - delay));
+        if (tu >= 1.0f) continue;
+
+        const float spread_f = (hash01(s + 1u) - 0.5f) * 0.28f;
+        const float spread_l = (hash01(s + 2u) - 0.5f) * 0.34f;
+        const float fwd = lerpf(start_fwd, end_fwd + spread_f, tu);
+        const float lat = lerpf(start_lat, end_lat + spread_l, tu);
+        const float px = wx + fx * fwd + rx * lat;
+        const float pz = wz + fz * fwd + rz * lat;
+        if (!tile_visible(world_fog_guard, px, pz)) continue;
+
+        const float arc_h = (is_water ? 0.56f : 0.64f) + hash01(s + 3u) * 0.22f;
+        const float y0 = is_water ? 0.18f : 0.22f;
+        const float y1 = 0.05f;
+        const float py = lerpf(y0, y1, tu) + 4.0f * arc_h * tu * (1.0f - tu);
+        const float env = smooth01(tu / 0.12f) * (1.0f - smooth01((tu - 0.72f) / 0.28f));
+        if (env < 0.03f) continue;
+
+        const float shade = lerpf(0.76f, 1.12f, hash01(s + 4u));
+        const float cr = (is_water ? 0.42f : 0.54f) * shade;
+        const float cg = (is_water ? 0.29f : 0.38f) * shade;
+        const float cb = (is_water ? 0.16f : 0.21f) * shade;
+        out.alpha_billboards.push_back(VfxBillboard3D{
+            px, std::max(0.03f, py), pz,
+            (0.095f + hash01(s + 5u) * 0.055f) * (1.0f - 0.25f * tu),
+            tu, 0.92f, tu * (i % 2 == 0 ? 4.2f : -3.8f) + hash01(s + 6u) * kTwoPi,
+            hash01(s + 7u),
+            cr, cg, cb, env * 0.90f,
+            1.0f, 0.0f, 0.0f, 0.0f
+        });
+    }
+
+    // 2. Water spray droplets (in water) or dusty gravel puffs (on land) synced to the scoop/impact.
+    if (is_water) {
+        for (int i = 0; i < 6; ++i) {
+            const uint32_t s = base_seed + 211u + static_cast<uint32_t>(i) * 23u;
+            const float delay = hash01(s) * 0.12f;
+            if (pu <= delay) continue;
+            const float tu = clamp01((pu - delay) / std::max(0.20f, 1.0f - delay));
+            if (tu >= 1.0f) continue;
+            const float fwd = lerpf(start_fwd, end_fwd + (hash01(s + 1u) - 0.5f) * 0.42f, tu);
+            const float lat = lerpf(start_lat, end_lat + (hash01(s + 2u) - 0.5f) * 0.46f, tu);
+            const float px = wx + fx * fwd + rx * lat;
+            const float pz = wz + fz * fwd + rz * lat;
+            if (!tile_visible(world_fog_guard, px, pz)) continue;
+            const float peak_h = 0.62f + hash01(s + 3u) * 0.26f;
+            const float py = lerpf(0.14f, 0.04f, tu) + 4.0f * peak_h * tu * (1.0f - tu);
+            const float dfwd = end_fwd - start_fwd;
+            const float vy = (0.04f - 0.14f) + 4.0f * peak_h * (1.0f - 2.0f * tu);
+            const float spin = std::atan2(fx * dfwd, vy);
+            out.alpha_billboards.push_back(VfxBillboard3D{
+                px, std::max(0.03f, py), pz,
+                (0.105f + hash01(s + 4u) * 0.045f) * (1.0f - 0.35f * tu),
+                tu, 1.85f, spin, hash01(s + 5u),
+                0.84f, 0.96f, 1.00f, (1.0f - tu * 0.78f) * 0.88f,
+                3.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    } else if (bridge_vis) {
+        // Warm tan dust puffs kicking up at the bridge tile (on landing for Build, on dig-out for Remove).
+        const float dust_u = is_build ? clamp01((pu - 0.42f) / 0.58f) : clamp01(pu / 0.72f);
+        if (dust_u > 0.0f && dust_u < 1.0f) {
+            const float env = smooth01(dust_u / 0.18f) * (1.0f - smooth01((dust_u - 0.35f) / 0.65f));
+            for (int i = 0; i < 3; ++i) {
+                const uint32_t s = base_seed + 317u + static_cast<uint32_t>(i) * 17u;
+                const float ang = static_cast<float>(i) * 2.094f + hash01(s) * 0.8f;
+                const float rad = lerpf(0.05f, 0.26f, dust_u);
+                out.alpha_billboards.push_back(VfxBillboard3D{
+                    bridge_x + std::cos(ang) * rad, 0.08f + dust_u * 0.28f, bridge_z + std::sin(ang) * rad,
+                    lerpf(0.14f, 0.32f, dust_u), dust_u, 1.0f, dust_u * 1.4f, hash01(s + 1u),
+                    0.76f, 0.64f, 0.46f, env * 0.58f,
+                    1.0f, 0.0f, 0.0f, 0.0f
+                });
+            }
+        }
+    }
+
+    // 3. Landing water ripple ring when thrown dirt/spray hits the water/bridge target (or falls behind in water).
+    if (pu >= 0.54f) {
+        const float lu = clamp01((pu - 0.54f) / 0.46f);
+        const float la = smooth01(lu / 0.18f) * (1.0f - smooth01((lu - 0.35f) / 0.65f));
+        const float hit_x = wx + fx * end_fwd + rx * end_lat;
+        const float hit_z = wz + fz * end_fwd + rz * end_lat;
+        if (la > 0.02f && (is_build || is_water) && tile_visible(world_fog_guard, hit_x, hit_z)) {
+            out.alpha_discs.push_back(VfxGroundDisc3D{
+                hit_x, 0.022f, hit_z, lerpf(0.14f, 0.54f, std::pow(lu, 0.68f)),
+                lu, lu * 0.6f, lerpf(0.12f, 0.05f, lu), hash01(base_seed + 409u),
+                0.82f, 0.94f, 1.00f, la * 0.58f,
+                4.0f, 0.0f, 0.0f, 0.0f
+            });
+        }
+    }
+}
+
 void emit_fire_preignition(const SceneAnt& ant,
                            float fx, float fz,
                            float time_sec,
@@ -1500,8 +1659,8 @@ void collect_vfx_frame(const SceneList& scene,
             emit_drowning_thrash_splash(ant, wx, wz, out);
             ++out.counts.dsplashes;
         } else if (ant.state == ants::sim::UnitState::DivingInWater) {
-            // Swimmer leaping/diving into the pond: crisp plunge splash right as swimmer breaks surface
-            constexpr uint32_t kDiveSplashDelayMs = 80u;
+            // Swimmer leaping/diving into the pond: crisp plunge splash right as swimmer breaks surface (`asdi` f9 ~560-620 ms)
+            constexpr uint32_t kDiveSplashDelayMs = 560u;
             if (ant.clip_elapsed_ms >= kDiveSplashDelayMs && ant.clip_elapsed_ms < kDiveSplashDelayMs + 560u) {
                 emit_water_splash(wx, wz, ant.clip_elapsed_ms - kDiveSplashDelayMs, 560u, out, 1.05f, ant.id * 29u + 7u);
                 ++out.counts.dsplashes;
@@ -1520,6 +1679,9 @@ void collect_vfx_frame(const SceneList& scene,
                     ant.is_swimming)) {
             const auto shore = UnitsRenderer3D::compute_shoreline_clearance(world_fog_guard, wx, wz);
             emit_swimmer_head_peek_ripple(ant, wx + shore.nudge_x, wz + shore.nudge_z, time_sec, out);
+        } else if (ant.state == ants::sim::UnitState::BuildingBridge ||
+                   ant.state == ants::sim::UnitState::DemolishingBridge) {
+            emit_swimmer_bridge_work(ant, wx, wz, world_fog_guard, out);
         } else if (ant.state == ants::sim::UnitState::PlacingFire) {
             const uint8_t dir = ant.facing & 7u;
             const int32_t tc = ant.tile_x + kFacingDx[dir];

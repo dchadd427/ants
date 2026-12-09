@@ -77,8 +77,7 @@ class EveryPageLoadsTheFormatterBeforeWhatUsesIt(unittest.TestCase):
 
     def test_the_bar_and_the_footers_write_the_build_stamp_through_the_formatter(self):
         self.assertIn("AntsTime.stampText", read("web", "site_nav.js"))
-        for name in ("shell",):
-            self.assertIn("AntsTime.stampNode(", read("web", name + ".html"), name)
+        self.assertIn("AntsTime.stampNode(", read("web", "player_boot.js"))
 
 
 class NoPageIsLeftOutOfTheCheck(unittest.TestCase):
@@ -115,7 +114,7 @@ class NoPageWritesAClockOfItsOwn(unittest.TestCase):
             for name in names:
                 path = os.path.join(base, name)
                 rel = os.path.relpath(path, REPO).replace(os.sep, "/")
-                if not name.endswith((".js", ".html")) or rel.startswith("web/app/") or rel in self.ALLOWED:
+                if not name.endswith((".js", ".html")) or rel in self.ALLOWED:
                     continue
                 with open(path, encoding="utf-8", errors="replace") as f:
                     text = f.read()

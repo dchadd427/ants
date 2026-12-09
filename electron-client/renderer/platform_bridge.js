@@ -2,7 +2,7 @@
   'use strict';
 
   const APP_VERSION = '0.24.3';
-  const DEFAULT_SERVER_URL = 'https://beta.playants.org';
+  const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
   const IS_LOCAL_WEB_DEV = IS_HTTP_ORIGIN && /^(127\.0\.0\.1|localhost|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(?:1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+\.local)$/i.test(root.location.hostname || '');
@@ -10,7 +10,46 @@
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
   const ANTS_SETTINGS_INI_KEY = 'ants.settings';
   const ANTS_ASPECT_KEY = 'ants.aspect.v3';
+  const ANTS_WEB_RES_KEY = 'ants.web_res.v1';
+  const DEFAULT_WEB_RESOLUTION = '1920x1080';
   const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
+
+  function normalizeWebResolution(raw) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
+    if (!val) return DEFAULT_WEB_RESOLUTION;
+    if (val === 'auto') return 'auto';
+    const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
+    if (!m) return DEFAULT_WEB_RESOLUTION;
+    const w = Number(m[1]);
+    const h = Number(m[2]);
+    if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 640 || h < 480 || w > 100000 || h > 100000) {
+      return DEFAULT_WEB_RESOLUTION;
+    }
+    return `${w}x${h}`;
+  }
+
+  function readWebResolutionPick() {
+    try {
+      if (!root.localStorage) return null;
+      const raw = root.localStorage.getItem(ANTS_WEB_RES_KEY);
+      if (typeof raw === 'string' && raw.trim()) {
+        return normalizeWebResolution(raw);
+      }
+    } catch (_err) {}
+    return null;
+  }
+
+  function writeWebResolutionPick(resVal) {
+    try {
+      if (!root.localStorage) return;
+      const norm = normalizeWebResolution(resVal);
+      if (norm === 'auto') {
+        root.localStorage.setItem(ANTS_WEB_RES_KEY, 'auto');
+      } else {
+        root.localStorage.setItem(ANTS_WEB_RES_KEY, norm);
+      }
+    } catch (_err) {}
+  }
 
   function readWebAspectPick() {
     try {
@@ -52,6 +91,7 @@
     'ants_chat_height',
     'ants.chat.animate',
     'ants.aspect.v3',
+    'ants.web_res.v1',
     'ants.pointerlock',
     'ants.touchkeys',
     'ants.alerts.v1',
@@ -116,8 +156,9 @@
     serverUrl: DEFAULT_SERVER_URL,
     devMode: false,
     gameBinaryPath: '',
-    displayMode: 'borderless',
+    displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
     resolution: '',
+    webResolution: DEFAULT_WEB_RESOLUTION,
     displayIndex: 0,
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
@@ -137,10 +178,11 @@
     musicVolume: 65,
     weatherVolume: 50,
     cantGoVolume: 50,
-    displayMode: 'borderless',
+    displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
     monitor: 0,
     resolution: '',
-    fullscreen: true,
+    webResolution: DEFAULT_WEB_RESOLUTION,
+    fullscreen: HAS_ELECTRON_BRIDGE,
     aspect: 'auto',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
@@ -380,6 +422,7 @@
     if (v === 'low' || v === '0') return 'low';
     if (v === 'medium' || v === '1') return 'medium';
     if (v === 'high' || v === '2') return 'high';
+    if (v === 'ultra' || v === '3') return 'ultra';
     return '';
   }
 
@@ -487,8 +530,13 @@
     return {
       isElectron: false,
       async getPlatformInfo() {
-        const w = (root.screen && root.screen.width) || 1920;
-        const h = (root.screen && root.screen.height) || 1080;
+        const dpr = (typeof root.devicePixelRatio === 'number' && Number.isFinite(root.devicePixelRatio) && root.devicePixelRatio > 0)
+          ? root.devicePixelRatio
+          : 1;
+        const cssW = (root.screen && root.screen.width) || 1920;
+        const cssH = (root.screen && root.screen.height) || 1080;
+        const w = Math.max(640, Math.round(cssW * dpr));
+        const h = Math.max(480, Math.round(cssH * dpr));
         let devUser = '';
         if (IS_LOCAL_WEB_DEV) {
           const me = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 2000);
@@ -499,7 +547,7 @@
         return {
           os: 'web',
           arch: 'browser',
-          displays: [{ index: 0, id: 0, label: 'Browser Viewport', width: w, height: h, scaleFactor: root.devicePixelRatio || 1, primary: true }],
+          displays: [{ index: 0, id: 0, label: 'Browser Display', width: w, height: h, cssWidth: cssW, cssHeight: cssH, scaleFactor: dpr, primary: true }],
           binaryPath: '',
           dataRoot: '',
           settingsIniPath: '',
@@ -537,6 +585,8 @@
         s.theme = normalizeTheme(s.theme);
         s.closeAction = normalizeCloseAction(s.closeAction);
         s.hideTutorialBanner = Boolean(s.hideTutorialBanner);
+        s.graphicsQualityExplicit = Boolean(s.graphicsQualityExplicit);
+        let iniHasWebRes = false;
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
           try {
@@ -545,12 +595,26 @@
               const iniMap = iniApi.parseIniText(rawIni);
               const fromIni = iniApi.mapToGameSettings(iniMap);
               if (iniMap.has('hide_tutorial_banner')) s.hideTutorialBanner = Boolean(fromIni.hideTutorialBanner);
-              if (iniMap.has('graphics_quality')) s.graphicsQuality = fromIni.graphicsQuality;
+              if (iniMap.has('graphics_quality')) {
+                s.graphicsQuality = fromIni.graphicsQuality;
+                s.graphicsQualityExplicit = true;
+              }
+              if (iniMap.has('web_resolution')) {
+                iniHasWebRes = true;
+                s.webResolution = normalizeWebResolution(fromIni.webResolution);
+              }
               if (iniMap.has('shadows')) s.shadows = fromIni.shadows !== false;
               if (iniMap.has('zoom_enabled')) s.zoomEnabled = fromIni.zoomEnabled !== false;
             }
           } catch (_err) {}
         }
+        if (!iniHasWebRes) {
+          const storedWebRes = readWebResolutionPick();
+          if (storedWebRes) {
+            s.webResolution = storedWebRes;
+          }
+        }
+        s.webResolution = normalizeWebResolution(s.webResolution);
         s.serverUrl = WEB_SERVER_URL;
         s.devMode = IS_LOCAL_WEB_DEV;
         return s;
@@ -586,6 +650,7 @@
           hotkeys: cloneDefaultHotkeys(),
         });
         let loaded = { ...jsonStored };
+        let iniHasWebRes = false;
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
           try {
@@ -593,11 +658,16 @@
             if (typeof rawIni === 'string' && rawIni.trim()) {
               const iniMap = iniApi.parseIniText(rawIni);
               const fromIni = iniApi.mapToGameSettings(iniMap);
+              iniHasWebRes = iniMap.has('web_resolution');
               loaded = {
                 ...fromIni,
                 graphicsQuality: iniMap.has('graphics_quality')
                   ? fromIni.graphicsQuality
                   : (jsonStored.graphicsQuality || DEFAULT_GRAPHICS_QUALITY),
+                graphicsQualityExplicit: iniMap.has('graphics_quality') || jsonStored.graphicsQualityExplicit === true,
+                webResolution: iniHasWebRes
+                  ? normalizeWebResolution(fromIni.webResolution)
+                  : normalizeWebResolution(jsonStored.webResolution || DEFAULT_WEB_RESOLUTION),
                 hotkeys: normalizeHotkeys(fromIni.hotkeys),
               };
             }
@@ -605,11 +675,17 @@
         }
         loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
         loaded.hideTutorialBanner = Boolean(loaded.hideTutorialBanner);
+        loaded.graphicsQualityExplicit = Boolean(loaded.graphicsQualityExplicit);
         loaded.hotkeys = normalizeHotkeys(loaded.hotkeys);
         const webPick = readWebAspectPick();
         if (webPick) {
           loaded.aspect = webPick;
         }
+        if (!iniHasWebRes) {
+          const webResPick = readWebResolutionPick();
+          if (webResPick) loaded.webResolution = webResPick;
+        }
+        loaded.webResolution = normalizeWebResolution(loaded.webResolution);
         return loaded;
       },
       async saveGameSettings(patch) {
@@ -620,24 +696,49 @@
         if (clean.hideTutorialBanner !== undefined) {
           clean.hideTutorialBanner = Boolean(clean.hideTutorialBanner);
         }
+        if (clean.webResolution !== undefined) {
+          clean.webResolution = normalizeWebResolution(clean.webResolution);
+        }
+        if (clean.graphicsQuality !== undefined) {
+          const normQ = normalizeGraphicsQuality(clean.graphicsQuality);
+          if (normQ) {
+            clean.graphicsQuality = normQ;
+            clean.graphicsQualityExplicit = true;
+          }
+        }
         if (clean.hotkeys !== undefined) {
           clean.hotkeys = normalizeHotkeys(clean.hotkeys);
         }
+        // Web builds never use desktop display_mode / fullscreen / resolution keys (browser owns viewport/fullscreen).
+        const iniClean = { ...clean };
+        delete iniClean.displayMode;
+        delete iniClean.fullscreen;
+        delete iniClean.monitor;
+        delete iniClean.resolution;
+        delete iniClean.graphicsQualityExplicit;
+
         const saved = writeJsonStorage(
           GAME_SETTINGS_STORAGE_KEY,
           { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys() },
           clean
         );
         saved.hotkeys = normalizeHotkeys(saved.hotkeys);
+        saved.webResolution = normalizeWebResolution(saved.webResolution);
         if (clean.aspect !== undefined) {
           writeWebAspectPick(clean.aspect);
+        }
+        if (clean.webResolution !== undefined) {
+          writeWebResolutionPick(clean.webResolution);
         }
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
           try {
             const existingRaw = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '';
             const iniMap = iniApi.parseIniText(existingRaw);
-            iniApi.applyGameSettingsToMap(iniMap, clean);
+            iniApi.applyGameSettingsToMap(iniMap, iniClean);
+            // Strip any stale desktop display_mode/fullscreen keys so Emscripten SDL never enters desktop fullscreen.
+            iniMap.delete('display_mode');
+            iniMap.delete('fullscreen');
             root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, iniApi.serializeIniMap(iniMap));
           } catch (_err) {}
         }
@@ -651,6 +752,7 @@
 
         const resetClient = {
           ...DEFAULT_SETTINGS,
+          graphicsQualityExplicit: false,
           playerName: preservedName,
           usernameConfigured: preservedConfigured,
           serverUrl: WEB_SERVER_URL,
@@ -658,6 +760,7 @@
         };
         const resetGame = {
           ...DEFAULT_GAME_SETTINGS,
+          graphicsQualityExplicit: false,
           hotkeys: cloneDefaultHotkeys(),
         };
         try {
@@ -782,25 +885,62 @@
         const opts = options && typeof options === 'object' ? options : {};
         const storedGame = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
         const lighting = normalizeLightingPreset(opts.lighting);
-        const graphicsQuality = normalizeGraphicsQuality(
-          opts.graphicsQuality !== undefined ? opts.graphicsQuality : storedGame.graphicsQuality
+        const iniApi = root.AntsSettingsIni;
+        let existingIniMap = null;
+        if (iniApi && root.localStorage) {
+          try {
+            existingIniMap = iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
+          } catch (_err) {}
+        }
+        const explicitQuality = Boolean(
+          (opts.graphicsQuality !== undefined && normalizeGraphicsQuality(opts.graphicsQuality)) ||
+          storedGame.graphicsQualityExplicit === true ||
+          (existingIniMap && existingIniMap.has('graphics_quality'))
+        );
+        const graphicsQuality = explicitQuality
+          ? normalizeGraphicsQuality(
+              opts.graphicsQuality !== undefined
+                ? opts.graphicsQuality
+                : (existingIniMap && existingIniMap.has('graphics_quality')
+                    ? existingIniMap.get('graphics_quality')
+                    : storedGame.graphicsQuality)
+            )
+          : '';
+        const webResolution = normalizeWebResolution(
+          opts.webResolution !== undefined
+            ? opts.webResolution
+            : (existingIniMap && existingIniMap.has('web_resolution')
+                ? existingIniMap.get('web_resolution')
+                : (readWebResolutionPick() || storedGame.webResolution || DEFAULT_WEB_RESOLUTION))
         );
         const shadowsEnabled =
           typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;
         const zoomEnabled =
           typeof opts.zoomEnabled === 'boolean' ? opts.zoomEnabled : storedGame.zoomEnabled !== false;
-        // Flush latest Web Lobby settings into `ants.settings` before navigating to `/play` so the WASM client
-        // reads consistent preferences even if the player reloads after editing in-game.
-        if (root.AntsSettingsIni && root.localStorage) {
+        // Flush latest Web Lobby settings into `ants.settings` before navigating to `/play` without writing
+        // desktop display_mode/fullscreen keys (which would trick Emscripten SDL into desktop fullscreen).
+        if (iniApi && root.localStorage) {
           try {
-            const iniApi = root.AntsSettingsIni;
-            const iniMap = iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
-            iniApi.applyGameSettingsToMap(iniMap, {
+            const iniMap = existingIniMap || iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
+            const webFlush = {
               ...storedGame,
-              graphicsQuality,
+              webResolution,
               shadows: shadowsEnabled,
               zoomEnabled,
-            });
+            };
+            delete webFlush.displayMode;
+            delete webFlush.fullscreen;
+            delete webFlush.monitor;
+            delete webFlush.resolution;
+            delete webFlush.graphicsQualityExplicit;
+            if (graphicsQuality) {
+              webFlush.graphicsQuality = graphicsQuality;
+            } else {
+              delete webFlush.graphicsQuality;
+            }
+            iniApi.applyGameSettingsToMap(iniMap, webFlush);
+            iniMap.delete('display_mode');
+            iniMap.delete('fullscreen');
             root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, iniApi.serializeIniMap(iniMap));
           } catch (_err) {}
         }
@@ -937,10 +1077,11 @@
         return { ok: true, mode: 'browser', url: localUrl };
       },
       async loginDiscord() {
-        const loginUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
-        const popup = root.open(loginUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
+        const popupUrl = `${WEB_SERVER_URL}/hub/login?next=popup`;
+        const fallbackUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
+        const popup = root.open(popupUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
         if (!popup) {
-          root.location.href = loginUrl;
+          root.location.href = fallbackUrl;
           return { ok: true, mode: 'browser' };
         }
         return new Promise((resolve) => {

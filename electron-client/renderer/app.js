@@ -453,7 +453,7 @@
     try {
       return new URL(url).host;
     } catch (_err) {
-      return String(url || 'beta.playants.org').replace(/^https?:\/\//i, '');
+      return String(url || 'play.playants.org').replace(/^https?:\/\//i, '');
     }
   }
 
@@ -887,14 +887,18 @@
       Date.now() - state.playIdentity.fetchedAt < 110000
         ? state.playIdentity.pass
         : '';
+    const includeGraphicsQuality = platform.isElectron || state.settings.graphicsQualityExplicit === true;
     return {
       name: getActivePlayDisplayName(),
       ...(freshPass ? { namePass: freshPass } : {}),
       fullscreen: state.settings.displayMode !== 'windowed',
       windowed: state.settings.displayMode === 'windowed',
       windowSize: state.settings.resolution,
+      ...(platform.isElectron ? {} : { webResolution: state.settings.webResolution || '1920x1080' }),
       display: Number(state.settings.displayIndex) || 0,
-      graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality,
+      ...(includeGraphicsQuality
+        ? { graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality }
+        : {}),
       shadows: state.settings.shadows !== false,
       zoomEnabled: state.settings.zoomEnabled !== false,
       showFps: Boolean(state.settings.showFps),
@@ -6452,8 +6456,34 @@
       try {
         const params = new URLSearchParams(window.location.search);
         const roomParam = (params.get('room') || '').trim();
+        const viewParam = (params.get('view') || '').trim().toLowerCase();
+        const actionParam = (params.get('action') || '').trim().toLowerCase();
         if (roomParam) {
           joinOnlineRoom(roomParam);
+        } else if (actionParam === 'tutorial') {
+          launchTutorial();
+        } else {
+          if (viewParam === 'history') {
+            if (typeof historyCtrl.setPlayerFilter === 'function') {
+              const selfName = String(getActivePlayerName() || '').trim();
+              if (selfName) historyCtrl.setPlayerFilter(selfName);
+            }
+            setActiveView('history');
+          } else if (viewParam === 'mapmaker') {
+            setActiveView('mapmaker');
+          } else if (viewParam === 'lobbies' || viewParam === 'hub') {
+            setActiveView('hub');
+          }
+          if (actionParam === 'play') {
+            modalsCtrl.openHostPrompt(null);
+          }
+        }
+        if ((viewParam || actionParam) && window.history && typeof window.history.replaceState === 'function') {
+          params.delete('view');
+          params.delete('action');
+          const nextQuery = params.toString();
+          const nextUrl = window.location.pathname + (nextQuery ? `?${nextQuery}` : '') + (window.location.hash || '');
+          window.history.replaceState(window.history.state, '', nextUrl);
         }
       } catch (_err) {}
     }

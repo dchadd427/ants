@@ -63,7 +63,7 @@ PRODUCT = "Ants"
 BUNDLE_ID = "org.playants.ants"            # (the reverse of the project's site: a name that only this program has)
 WINDOWS_PROGRAM = "AntsRemake.exe"         # (not ants.exe: a download that is unpacked over the folder of the 1998 game must not replace that game's Ants.exe)
 OS_NAMES = ("windows", "macos", "linux")
-ICON_PNG = "web/app/icon-512.png"          # (the original's icon, 512 px: the macOS icon is made from it)
+ICON_PNG = "assets/ui_3d/app_icon_3d.png"  # (the 3D app icon, 512 px: the macOS icon is made from it)
 
 # What the game reads from its data folders, by name (relative to the repository, with the patterns of the files taken from each folder). A file that no pattern names is never packaged, so a folder
 # that also holds the original program (Original-Ants/Ants.exe, ignored by git) or anything else that is only on one machine cannot put it in a download.

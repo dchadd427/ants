@@ -340,6 +340,55 @@ class TheCallback(LoginTest):
     def test_the_room_is_where_a_visitor_who_came_from_it_goes_back_to(self):
         self.assertEqual(self.visitor().login("room").get("location"), "/#room")
 
+    def test_popup_login_sets_session_cookie_and_returns_strict_csp_completion_page(self):
+        v = self.visitor()
+        r = v.login("popup")
+        self.assertEqual(r.status, 200)
+        self.assertIsNone(r.get("location"))
+        self.assertTrue(r.get("content-type").startswith("text/html"), r.headers)
+        cookies = r.all("set-cookie")
+        self.assertEqual(len(cookies), 2)
+        m = SESSION_COOKIE.match(cookies[0])
+        self.assertIsNotNone(m, cookies[0])
+        self.assertEqual(cookies[1], CLEARED_STATE)
+        value = m.group(1)
+        rows = self.rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual((rows[0][0], rows[0][1], rows[0][2], rows[0][5]), (sha(value), OLD, "maple.leaf", "web"))
+        csp = r.get("content-security-policy") or ""
+        self.assertEqual(csp, "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+        self.assertEqual((r.get("referrer-policy"), r.get("x-frame-options"), r.get("cache-control")), ("no-referrer", "DENY", "no-store"))
+        html = r.text()
+        self.assertIn("<h1>Signed in!</h1>", html)
+        self.assertIn("You can close this window.", html)
+        self.assertIn('<button type="button" id="close-btn">Close window</button>', html)
+        self.assertIn('<script src="/auth_popup_done.js" defer></script>', html)
+        self.assertNotIn("onclick", html.lower())
+        self.assertNotRegex(html, r"<script(?![^>]*\bsrc=)")
+        for secret in (value, v.state, v.code):
+            self.assertNotIn(secret, html)
+        self.assertEqual(you_without_the_key(v.call("GET", "/hub/me").json()["you"]), {"name": "maple.leaf", "mod": False, "role": "none"})
+
+    def test_popup_login_errors_return_calm_page_linking_home_and_no_session(self):
+        v_denied = self.visitor()
+        v_denied.start("popup")
+        out = v_denied.callback(CALLBACK + "?error=access_denied&state=" + v_denied.state)
+        self.assert_page(out, 400, "Login cancelled")
+        self.assertNotIn("script-src", out.get("content-security-policy") or "")
+        self.assertEqual(out.all("set-cookie"), [CLEARED_STATE])
+        v_nocookie = self.visitor()
+        back = v_nocookie.at_discord(v_nocookie.start("popup").get("location"))
+        self.assert_page(v_nocookie.callback(back, cookies=False), 400, "Your browser did not keep the login cookie")
+        v_expired = self.visitor()
+        back2 = v_expired.at_discord(v_expired.start("popup").get("location"))
+        self.tick(601)
+        self.assert_page(v_expired.callback(back2), 400, "That login has run out")
+        self.assertEqual(self.rows(), [])
+        for bad_word in ("POPUP", "popup%20", "popup&next=room"):
+            w = self.visitor()
+            res = w.login(bad_word)
+            self.assertEqual((res.status, res.get("location")), (302, "/"), bad_word)
+
     def test_the_exchange_is_a_form_post_with_the_secret_in_the_body_and_nowhere_else(self):
         self.visitor().login()
         (method, path, query, headers, body), = self.token_requests()

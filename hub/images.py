@@ -15,6 +15,7 @@ DELETING. A row whose line is deleted or gone, and an upload that no line took w
 then the row; a file that could not be deleted keeps its row, so the next sweep tries again. It runs right after every deletion of a line, after Forget me, and by the hub's clock; `scan` (hourly) also
 deletes any file that has no row and is older than `image_scan_age_seconds`.
 """
+import asyncio
 import os
 import re
 import secrets
@@ -57,6 +58,7 @@ class Images:
         self.next_sweep = float("-inf")
         self.next_scan = float("-inf")
         self.uploads = UploadLimits(limits)         # what an account may upload (hub/imgdoor.py asks)
+        self._sync_lock = None
 
     # ---- who -----------------------------------------------------------------------------------------------------------------------------
 
@@ -77,17 +79,32 @@ class Images:
     def may_post(self, account):
         return self.state_of(account) == ON
 
+    def _apply_sync(self, seq, marks):
+        first = not self.loaded
+        changed = marks ^ self.blocked
+        self.blocked, self.seen, self.loaded = marks, seq, True
+        return EVERYBODY if first else changed                  # (until the flags were read every account was `wait`: the first reading is news for all of them)
+
     def sync(self):
         """Read the flags again when the store's counter says that they changed; the set of the references that changed (empty when nothing did). A store that refuses leaves `loaded` as it was
         and says so by StoreError: the caller logs it."""
         seq = self.store.last_noimages_change()
         if self.loaded and seq == self.seen:
             return set()
-        marks = set(self.store.noimages_marks())
-        first = not self.loaded
-        changed = marks ^ self.blocked
-        self.blocked, self.seen, self.loaded = marks, seq, True
-        return EVERYBODY if first else changed                  # (until the flags were read every account was `wait`: the first reading is news for all of them)
+        return self._apply_sync(seq, set(self.store.noimages_marks()))
+
+    async def sync_async(self, run_db):
+        """Async variant of sync() that offloads flag reads off the event loop, serialized so out-of-order completions cannot regress state."""
+        if run_db is None:
+            return self.sync()
+        if self._sync_lock is None:
+            self._sync_lock = asyncio.Lock()
+        async with self._sync_lock:
+            seq = await run_db(self.store.last_noimages_change)
+            if self.loaded and seq == self.seen:
+                return set()
+            marks = set(await run_db(self.store.noimages_marks))
+            return self._apply_sync(seq, marks)
 
     # ---- files -----------------------------------------------------------------------------------------------------------------------------
 

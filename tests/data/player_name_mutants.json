@@ -6,763 +6,763 @@
    "file": "web/front/player_name.js",
    "old": "try { s = s.normalize('NFC'); }",
    "new": "try { s = s; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_keeps_what_the_wire_refuses",
    "file": "web/front/player_name.js",
    "old": "|| !NL.isWireName(s, MAX)) return '';",
    "new": ") return '';",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_without_collapsing_blanks",
    "file": "web/front/player_name.js",
    "old": "s = s.replace(/[\\t\\r\\n]/g, ' ').replace(/ +/g, ' ').replace(/^ | $/g, '');",
    "new": "s = s.replace(/[\\t\\r\\n]/g, ' ').replace(/^ | $/g, '');",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_without_trimming",
    "file": "web/front/player_name.js",
    "old": "s = s.replace(/[\\t\\r\\n]/g, ' ').replace(/ +/g, ' ').replace(/^ | $/g, '');",
    "new": "s = s.replace(/[\\t\\r\\n]/g, ' ').replace(/ +/g, ' ');",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_takes_one_character",
    "file": "web/front/player_name.js",
    "old": "var MIN = 2, MAX = 32;",
    "new": "var MIN = 1, MAX = 32;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_takes_33_characters",
    "file": "web/front/player_name.js",
    "old": "var MIN = 2, MAX = 32;",
    "new": "var MIN = 2, MAX = 33;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_cuts_a_long_name",
    "file": "web/front/player_name.js",
    "old": "if (s.length < MIN || !NL.isWireName(s, MAX)) return '';",
    "new": "if (s.length < MIN) return ''; s = NL.wireOnly(s, MAX);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_without_the_cut_of_the_input",
    "file": "web/front/player_name.js",
    "old": "var s = text.slice(0, CUT);",
    "new": "var s = text;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_cut_too_short",
    "file": "web/front/player_name.js",
    "old": "var CUT = 256;",
    "new": "var CUT = 40;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_ignores_the_checker",
    "file": "web/front/player_name.js",
    "old": "var checked = typeof check === 'function' ? check(s) : { ok: true, name: s };",
    "new": "var checked = { ok: true, name: s };",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_ignores_the_checkers_verdict",
    "file": "web/front/player_name.js",
    "old": "return checked && checked.ok === true && typeof checked.name === 'string' && checked.name.length >= MIN ? checked.name : '';",
    "new": "return checked && typeof checked.name === 'string' && checked.name.length >= MIN ? checked.name : s;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_takes_a_name_that_is_not_text",
    "file": "web/front/player_name.js",
    "old": "if (typeof text !== 'string') return '';\n        var s",
    "new": "if (typeof text !== 'string') text = String(text);\n        var s",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fit_returns_the_fitted_text_not_the_checkers",
    "file": "web/front/player_name.js",
    "old": "checked.ok === true && typeof checked.name === 'string' && checked.name.length >= MIN ? checked.name : ''",
    "new": "checked.ok === true && typeof checked.name === 'string' && checked.name.length >= MIN ? s : ''",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_prefers_the_other_name",
    "file": "web/front/player_name.js",
    "old": "name = play ? fit(play.name, check) : shown || fit(you.next, check) || fit(you.other, check);",
    "new": "name = play ? fit(play.name, check) : fit(you.next, check) || fit(you.other, check) || shown;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_ignores_the_other_name",
    "file": "web/front/player_name.js",
    "old": "name = play ? fit(play.name, check) : shown || fit(you.next, check) || fit(you.other, check);",
    "new": "name = play ? fit(play.name, check) : shown;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_no_switch_flag",
    "file": "web/front/player_name.js",
    "old": "canSwitch: typeof you.other === 'string' && you.other !== '',",
    "new": "canSwitch: false,",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_switch_for_an_empty_other",
    "file": "web/front/player_name.js",
    "old": "canSwitch: typeof you.other === 'string' && you.other !== '',",
    "new": "canSwitch: typeof you.other === 'string',",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_guest_is_failed",
    "file": "web/front/player_name.js",
    "old": "if (you === null) return { kind: 'guest', name: '', canSwitch: false };",
    "new": "if (you === null) return { kind: 'failed', name: '', canSwitch: false };",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_no_login_is_a_guest",
    "file": "web/front/player_name.js",
    "old": "if (body.login === false) return { kind: 'none', name: '', canSwitch: false };",
    "new": "if (body.login === false) return { kind: 'login', name: '', canSwitch: false };",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_takes_any_login_word",
    "file": "web/front/player_name.js",
    "old": "if (body.login !== true) return { kind: 'failed', name: '', canSwitch: false };",
    "new": "if (!body.login) return { kind: 'failed', name: '', canSwitch: false };",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "me_takes_a_you_that_is_text",
    "file": "web/front/player_name.js",
    "old": "if (!you || typeof you !== 'object' || Array.isArray(you)) return { kind: 'failed', name: '', canSwitch: false };",
    "new": "if (!you) return { kind: 'failed', name: '', canSwitch: false };",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_five_digits",
    "file": "web/front/player_name.js",
    "old": "return String(100000 + Math.floor(r * 900000));",
    "new": "return String(10000 + Math.floor(r * 90000));",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_range_off_by_one",
    "file": "web/front/player_name.js",
    "old": "return String(100000 + Math.floor(r * 900000));",
    "new": "return String(100000 + Math.floor(r * 899999));",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_can_start_with_zero",
    "file": "web/front/player_name.js",
    "old": "return String(100000 + Math.floor(r * 900000));",
    "new": "return String(Math.floor(r * 1000000));",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_takes_a_random_that_is_no_number",
    "file": "web/front/player_name.js",
    "old": "var r = typeof random === 'number' && random >= 0 && random < 1 ? random : 0;",
    "new": "var r = random;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_digits_allow_a_leading_zero",
    "file": "web/front/player_name.js",
    "old": "/^[1-9][0-9]{5}$/",
    "new": "/^[0-9]{6}$/",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_digits_five",
    "file": "web/front/player_name.js",
    "old": "/^[1-9][0-9]{5}$/",
    "new": "/^[1-9][0-9]{4,5}$/",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_name_without_the_blank",
    "file": "web/front/player_name.js",
    "old": "return 'Guest ' + digits;",
    "new": "return 'Guest' + digits;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_name_other_word",
    "file": "web/front/player_name.js",
    "old": "return 'Guest ' + digits;",
    "new": "return 'Visitor ' + digits;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_not_read_from_storage",
    "file": "web/front/player_name.js",
    "old": "value = store ? store.getItem(GUEST_KEY) : null; } catch (e) { value = null; }",
    "new": "value = null; } catch (e) { value = null; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_not_kept_in_storage",
    "file": "web/front/player_name.js",
    "old": "try { if (store) store.setItem(GUEST_KEY, value); } catch (e) { /* a browser that keeps nothing: the name lasts for this page */ }",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_stored_unchecked",
    "file": "web/front/player_name.js",
    "old": "if (!validDigits(value)) {",
    "new": "if (!value) {",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_stored_under_another_key",
    "file": "web/front/player_name.js",
    "old": "var GUEST_KEY = 'ants.guest';",
    "new": "var GUEST_KEY = 'ants.name';",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_not_kept_for_the_page",
    "file": "web/front/player_name.js",
    "old": "            kept = value;\n            return kept;",
    "new": "            return value;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_made_again_after_a_logout",
    "file": "web/front/player_name.js",
    "old": "            if (kept) return kept;\n",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_storage_error_not_caught",
    "file": "web/front/player_name.js",
    "old": "try { store = env.storage ? env.storage() : null; value = store ? store.getItem(GUEST_KEY) : null; } catch (e) { value = null; }",
    "new": "store = env.storage ? env.storage() : null; value = store ? store.getItem(GUEST_KEY) : null;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_write_error_not_caught",
    "file": "web/front/player_name.js",
    "old": "try { if (store) store.setItem(GUEST_KEY, value); } catch (e) { /* a browser that keeps nothing: the name lasts for this page */ }",
    "new": "if (store) store.setItem(GUEST_KEY, value);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "login_not_asked_again",
    "file": "web/front/player_name.js",
    "old": "function again(result) { return result.kind !== 'none'; }",
    "new": "function again(result) { return result.kind !== 'none' && result.kind !== 'login'; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "failed_not_asked_again",
    "file": "web/front/player_name.js",
    "old": "function again(result) { return result.kind !== 'none'; }",
    "new": "function again(result) { return result.kind !== 'none' && result.kind !== 'failed'; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "ready_always_waits",
    "file": "web/front/player_name.js",
    "old": "if (last && !again(last)) { tell(fn, last); return; }\n                waiting.push(fn);",
    "new": "waiting.push(fn);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "ready_answers_a_login_from_memory",
    "file": "web/front/player_name.js",
    "old": "if (last && !again(last)) { tell(fn, last); return; }",
    "new": "if (last && last.kind !== 'failed') { tell(fn, last); return; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "question_not_shared",
    "file": "web/front/player_name.js",
    "old": "            if (flying) return;\n            flying = true;",
    "new": "            flying = true;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "page_asks_again_for_a_guest",
    "file": "web/front/player_name.js",
    "old": "ask: function () { if (!last || again(last)) ask(); },",
    "new": "ask: function () { ask(); },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "page_never_asks",
    "file": "web/front/player_name.js",
    "old": "ask: function () { if (!last || again(last)) ask(); },",
    "new": "ask: function () { },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "known_for_a_login",
    "file": "web/front/player_name.js",
    "old": "known: function () { return last && !again(last) ? guestShown() : ''; }",
    "new": "known: function () { return last ? guestShown() : ''; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "known_never",
    "file": "web/front/player_name.js",
    "old": "known: function () { return last && !again(last) ? guestShown() : ''; }",
    "new": "known: function () { return ''; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "answer_login_as_guest",
    "file": "web/front/player_name.js",
    "old": "{ name: result.name, kind: 'login', canSwitch: result.canSwitch,",
    "new": "{ name: result.name, kind: 'guest', canSwitch: result.canSwitch,",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "answer_hides_the_switch",
    "file": "web/front/player_name.js",
    "old": "{ name: result.name, kind: 'login', canSwitch: result.canSwitch,",
    "new": "{ name: result.name, kind: 'login', canSwitch: false,",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "answer_empty_login_name_taken",
    "file": "web/front/player_name.js",
    "old": "return result.kind === 'login' && result.name ?",
    "new": "return result.kind === 'login' ?",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "callback_error_not_caught",
    "file": "web/front/player_name.js",
    "old": "try { fn(a.name, a.kind, a.canSwitch, a.how, a.pass); } catch (e) { if (typeof console !== 'undefined' && console.error) console.error(e); }",
    "new": "fn(a.name, a.kind, a.canSwitch, a.how, a.pass);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "callback_error_not_reported",
    "file": "web/front/player_name.js",
    "old": "catch (e) { if (typeof console !== 'undefined' && console.error) console.error(e); }",
    "new": "catch (e) { }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "settle_forgets_the_timer",
    "file": "web/front/player_name.js",
    "old": "if (timer !== null) { cancel(timer); timer = null; }\n            round++;",
    "new": "round++;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "settle_does_not_start_a_new_round",
    "file": "web/front/player_name.js",
    "old": "round++; flying = false;\n            last = result;",
    "new": "flying = false;\n            last = result;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "settle_leaves_the_question_open",
    "file": "web/front/player_name.js",
    "old": "round++; flying = false;\n            last = result;",
    "new": "round++;\n            last = result;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "waiting_not_cleared",
    "file": "web/front/player_name.js",
    "old": "            var run = waiting;\n            waiting = [];",
    "new": "            var run = waiting.slice();",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "late_answer_is_heard",
    "file": "web/front/player_name.js",
    "old": "                if (mine !== round) return;\n                if (res && res.status === 404)",
    "new": "                if (res && res.status === 404)",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "late_json_is_heard",
    "file": "web/front/player_name.js",
    "old": "body.then(function (data) { if (mine === round) settle(fromMe(data, env.check)); }, failed);",
    "new": "body.then(function (data) { settle(fromMe(data, env.check)); }, failed);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "late_failure_is_heard",
    "file": "web/front/player_name.js",
    "old": "function failed() { if (mine === round) settle({ kind: 'failed', name: '', canSwitch: false }); }",
    "new": "function failed() { settle({ kind: 'failed', name: '', canSwitch: false }); }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "no_limit_on_the_wait",
    "file": "web/front/player_name.js",
    "old": "            timer = later(function () {",
    "new": "            timer = later(function () { return; ",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "limit_too_long",
    "file": "web/front/player_name.js",
    "old": "var ASK_MS = 2000;",
    "new": "var ASK_MS = 20000;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "limit_too_short",
    "file": "web/front/player_name.js",
    "old": "var ASK_MS = 2000;",
    "new": "var ASK_MS = 200;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "limit_does_not_end_the_request",
    "file": "web/front/player_name.js",
    "old": "if (ctl) { try { ctl.abort(); } catch (e) { /* it is given up all the same */ } }",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "limit_ignores_a_new_round",
    "file": "web/front/player_name.js",
    "old": "                timer = null;\n                if (mine !== round) return;",
    "new": "                timer = null;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "not_found_is_a_failure",
    "file": "web/front/player_name.js",
    "old": "if (res && res.status === 404) { settle({ kind: 'none', name: '', canSwitch: false }); return; }",
    "new": "if (res && res.status === 404) { settle({ kind: 'failed', name: '', canSwitch: false }); return; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "any_status_is_good",
    "file": "web/front/player_name.js",
    "old": "if (!res || res.ok !== true || typeof res.json !== 'function') { failed(); return; }",
    "new": "if (!res || typeof res.json !== 'function') { failed(); return; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_without_the_cookie",
    "file": "web/front/player_name.js",
    "old": "credentials: 'same-origin', cache: 'no-store'",
    "new": "credentials: 'omit', cache: 'no-store'",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_with_every_cookie",
    "file": "web/front/player_name.js",
    "old": "credentials: 'same-origin', cache: 'no-store'",
    "new": "credentials: 'include', cache: 'no-store'",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_from_the_cache",
    "file": "web/front/player_name.js",
    "old": "credentials: 'same-origin', cache: 'no-store'",
    "new": "credentials: 'same-origin', cache: 'default'",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_follows_redirects",
    "file": "web/front/player_name.js",
    "old": "cache: 'no-store', redirect: 'error'",
    "new": "cache: 'no-store', redirect: 'follow'",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_for_another_page",
    "file": "web/front/player_name.js",
    "old": "var ME = '/hub/me';",
    "new": "var ME = '/hub/login';",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_with_a_query",
    "file": "web/front/player_name.js",
    "old": "env.fetch(ME, {",
    "new": "env.fetch(ME + '?x=1', {",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_is_a_post",
    "file": "web/front/player_name.js",
    "old": "redirect: 'error', signal",
    "new": "redirect: 'error', method: 'POST', signal",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "request_without_a_signal",
    "file": "web/front/player_name.js",
    "old": "signal: ctl ? ctl.signal : undefined",
    "new": "signal: undefined",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "no_fetch_waits_for_the_limit",
    "file": "web/front/player_name.js",
    "old": "if (!p || typeof p.then !== 'function') { failed(); return; }",
    "new": "if (!p || typeof p.then !== 'function') { return; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "fetch_error_not_caught",
    "file": "web/front/player_name.js",
    "old": "try { p = env.fetch ? env.fetch(ME, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: ctl ? ctl.signal : undefined }) : null; } catch (e) { p = null; }",
    "new": "p = env.fetch ? env.fetch(ME, { credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: ctl ? ctl.signal : undefined }) : null;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_fetch_unbound",
    "file": "web/front/player_name.js",
    "old": "fetch: typeof win.fetch === 'function' ? function (url, init) { return win.fetch(url, init); } : null,",
    "new": "fetch: typeof win.fetch === 'function' ? win.fetch : null,",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_storage_session",
    "file": "web/front/player_name.js",
    "old": "storage: function () { return win.localStorage; },",
    "new": "storage: function () { return win.sessionStorage; },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_abort_missing",
    "file": "web/front/player_name.js",
    "old": "Abort: win.AbortController, check: check",
    "new": "Abort: undefined, check: check",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_check_missing",
    "file": "web/front/player_name.js",
    "old": "Abort: win.AbortController, check: check",
    "new": "Abort: win.AbortController",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_random_ignores_the_pages",
    "file": "web/front/player_name.js",
    "old": "random: tools.random || function () { return Math.random(); },",
    "new": "random: function () { return Math.random(); },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_random_without_fallback",
    "file": "web/front/player_name.js",
    "old": "random: tools.random || function () { return Math.random(); },",
    "new": "random: tools.random || function () { return 0; },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_clock_ignored",
    "file": "web/front/player_name.js",
    "old": "later: tools.later || function (fn, ms) { return setTimeout(fn, ms); }, cancel: tools.cancel || function (handle) { clearTimeout(handle); },",
    "new": "later: function (fn, ms) { return setTimeout(fn, ms); }, cancel: function (handle) { clearTimeout(handle); },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_cancel_ignored",
    "file": "web/front/player_name.js",
    "old": "cancel: tools.cancel || function (handle) { clearTimeout(handle); },",
    "new": "cancel: function (handle) { clearTimeout(handle); },",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "window_without_tools_breaks",
    "file": "web/front/player_name.js",
    "old": "    tools = tools || {};\n",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "clock_called_as_a_method",
    "file": "web/front/player_name.js",
    "old": "            timer = later(function () {",
    "new": "            timer = env.later(function () {",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "cancel_called_as_a_method",
    "file": "web/front/player_name.js",
    "old": "if (timer !== null) { cancel(timer); timer = null; }",
    "new": "if (timer !== null) { env.cancel(timer); timer = null; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "random_called_as_a_method",
    "file": "web/front/player_name.js",
    "old": "value = guestDigits(random ? random() : Math.random());",
    "new": "value = guestDigits(env.random ? env.random() : Math.random());",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "via_other_never_told",
    "file": "web/front/player_name.js",
    "old": "viaOther: !shown && name !== '' && !(typeof you.nick === 'string' && you.nick !== '') }",
    "new": "viaOther: false }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "via_other_whenever_there_is_a_name",
    "file": "web/front/player_name.js",
    "old": "viaOther: !shown && name !== '' && !(typeof you.nick === 'string' && you.nick !== '') }",
    "new": "viaOther: name !== '' }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "via_other_when_no_name_fits",
    "file": "web/front/player_name.js",
    "old": "viaOther: !shown && name !== '' && !(typeof you.nick === 'string' && you.nick !== '') }",
    "new": "viaOther: !shown && !(typeof you.nick === 'string' && you.nick !== '') }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "how_other_never_told",
    "file": "web/front/player_name.js",
    "old": "how: result.viaOther ? 'other' : result.nick === true ? 'nick' : ''",
    "new": "how: result.nick === true ? 'nick' : ''",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "how_login_never_told",
    "file": "web/front/player_name.js",
    "old": "how: result.kind === 'guest' ? 'login' : '' }",
    "new": "how: '' }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "how_login_for_every_guest",
    "file": "web/front/player_name.js",
    "old": "how: result.kind === 'guest' ? 'login' : '' }",
    "new": "how: 'login' }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "how_is_not_passed_on",
    "file": "web/front/player_name.js",
    "old": "fn(a.name, a.kind, a.canSwitch, a.how, a.pass)",
    "new": "fn(a.name, a.kind, a.canSwitch)",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "guest_answer_cached_again",
    "file": "web/front/player_name.js",
    "old": "function again(result) { return result.kind !== 'none'; }",
    "new": "function again(result) { return result.kind === 'login' || result.kind === 'failed'; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "none_answer_asked_again",
    "file": "web/front/player_name.js",
    "old": "function again(result) { return result.kind !== 'none'; }",
    "new": "function again(result) { return true; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "pass_of_any_shape",
    "file": "web/front/player_name.js",
    "old": "/^[0-9]{1,12}\\.[0-9a-f]{32}$/.test(text)",
    "new": "/^.*$/.test(text)",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "pass_for_another_name",
    "file": "web/front/player_name.js",
    "old": "pass: play && name !== '' && name === play.name ? passOf(play.pass) : ''",
    "new": "pass: play && name !== '' ? passOf(play.pass) : ''",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "pass_never_told",
    "file": "web/front/player_name.js",
    "old": "pass: result.pass || '' }",
    "new": "pass: '' }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_of_one_character",
    "file": "web/front/player_name.js",
    "old": "text.length >= GUEST_MIN &&",
    "new": "true &&",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_of_any_length",
    "file": "web/front/player_name.js",
    "old": "&& NL.isWireName(text, GUEST_MAX); }",
    "new": "&& NL.isWireName(text, 32); }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_with_blanks_at_its_ends",
    "file": "web/front/player_name.js",
    "old": "text === text.replace(/^ +| +$/g, '') &&",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_of_letters_that_are_not_drawn",
    "file": "web/front/player_name.js",
    "old": "&& NL.isWireName(text, GUEST_MAX); }",
    "new": "; }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_kept_whatever_it_is",
    "file": "web/front/player_name.js",
    "old": "if (text !== '' && !validTyped(text)) return false;",
    "new": "",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "typed_name_without_guest_after_it",
    "file": "web/front/player_name.js",
    "old": "return t ? t + SUFFIX : guestName(guest()); }",
    "new": "return t ? t : guestName(guest()); }",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "stored_text_that_is_no_name_is_used",
    "file": "web/front/player_name.js",
    "old": "typedName = validTyped(value) ? value : '';",
    "new": "typedName = value || '';",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "how_nick_never_told",
    "file": "web/front/player_name.js",
    "old": "how: result.viaOther ? 'other' : result.nick === true ? 'nick' : ''",
    "new": "how: result.viaOther ? 'other' : ''",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "a_nickname_is_not_known_to_the_card",
    "file": "web/front/player_name.js",
    "old": "if (typeof you.nick === 'string' && you.nick !== '' && name !== '') answer.nick = true;",
    "new": "if (typeof you.nick === 'string' && you.nick !== '' && name !== '') answer.nick = false;",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   },
   {
    "id": "the_page_does_not_try_the_display_name_before_the_username",
    "file": "web/front/player_name.js",
    "old": "shown || fit(you.next, check) || fit(you.other, check);",
    "new": "shown || fit(you.other, check);",
-   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/shell.html"
+   "test": "node tests/scripts/web_player_name_check.js web/front/player_name.js web/player_boot.js"
   }
  ]
 }

@@ -38,7 +38,7 @@ struct HubAccountView {
     bool is_mod{false};
     std::string display_name;
     std::string handle;
-    std::string auth_origin{"https://beta.playants.org"};
+    std::string auth_origin{"https://play.playants.org"};
     bool hub_connected{false};
     std::string connection_status;
     uint32_t retry_in_ms{0};
@@ -76,7 +76,7 @@ enum class HubLoginStage : uint8_t {
 struct HubLoginModalState {
     bool open{false};
     HubLoginStage stage{HubLoginStage::Idle};
-    std::string auth_origin{"https://beta.playants.org"};
+    std::string auth_origin{"https://play.playants.org"};
     std::string status_text;
 };
 
