@@ -403,7 +403,7 @@
     if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeLobbyPool === 'function') {
       return root.AntsLobbyPool.computeLobbyPool(takenCount, baseSize, stepSize);
     }
-    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 50;
+    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 25;
     const step = Number.isInteger(stepSize) && stepSize > 0 ? stepSize : 10;
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
     const totalSlots = taken < base ? base : base + (Math.floor((taken - base) / step) + 1) * step;
@@ -446,15 +446,24 @@
     const lobbyList = Array.isArray(lobbies) ? lobbies : [];
     const liveList = Array.isArray(live) ? live : [];
     const pool = computeLobbyPool(lobbyList.length + liveList.length, baseSize, stepSize);
+    const assignedLobbies = lobbyList.map((r, i) => ({ ...r, slot: i + 1 }));
+    const assignedLive = liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 }));
     const emptySlotNumbers = [];
-    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    const slots = [];
+    for (const room of assignedLobbies) slots.push({ slot: room.slot, kind: 'open', item: room });
+    for (const match of assignedLive) slots.push({ slot: match.slot, kind: 'live', item: match });
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) {
+      emptySlotNumbers.push(n);
+      slots.push({ slot: n, kind: 'empty', item: null });
+    }
     return {
       ...pool,
       emptySlotNumbers,
       occupiedSlots: [],
       firstAvailableSlot: pool.takenCount + 1,
-      lobbies: lobbyList.map((r, i) => ({ ...r, slot: i + 1 })),
-      live: liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 })),
+      lobbies: assignedLobbies,
+      live: assignedLive,
+      slots,
     };
   }
 
@@ -892,7 +901,7 @@
             lobbies: [],
             live: [],
             stats: null,
-            pool: computeLobbyPool(0, 50, 10),
+            pool: computeLobbyPool(0, 25, 10),
             fetchedAt: Date.now(),
             error: lobbiesRes.error || 'Offline',
           };
@@ -912,7 +921,7 @@
           lobbies,
           live,
           stats,
-          pool: computeLobbyPool(lobbies.length + live.length, 50, 10),
+          pool: computeLobbyPool(lobbies.length + live.length, 25, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };

@@ -3,7 +3,7 @@
 
   const platform = window.AntsPlatform;
   const POLL_INTERVAL_MS = 2000;
-  const POOL_BASE_SIZE = 50;
+  const POOL_BASE_SIZE = 25;
   const POOL_STEP_SIZE = 10;
   const MAX_CHAT_LINES = 100;
   const HUB_PING_INTERVAL_MS = 10000;
@@ -91,15 +91,24 @@
       return platform.computeSlotLayout(lobbies, live, POOL_BASE_SIZE, POOL_STEP_SIZE);
     }
     const pool = platform.computeLobbyPool((lobbies ? lobbies.length : 0) + (live ? live.length : 0), POOL_BASE_SIZE, POOL_STEP_SIZE);
+    const assignedLobbies = (lobbies || []).map((r, i) => ({ ...r, slot: i + 1 }));
+    const assignedLive = (live || []).map((m, i) => ({ ...m, slot: assignedLobbies.length + i + 1 }));
     const emptySlotNumbers = [];
-    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    const slots = [];
+    for (const room of assignedLobbies) slots.push({ slot: room.slot, kind: 'open', item: room });
+    for (const match of assignedLive) slots.push({ slot: match.slot, kind: 'live', item: match });
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) {
+      emptySlotNumbers.push(n);
+      slots.push({ slot: n, kind: 'empty', item: null });
+    }
     return {
       ...pool,
       emptySlotNumbers,
       occupiedSlots: [],
       firstAvailableSlot: pool.takenCount + 1,
-      lobbies: (lobbies || []).map((r, i) => ({ ...r, slot: i + 1 })),
-      live: (live || []).map((m, i) => ({ ...m, slot: (lobbies || []).length + i + 1 })),
+      lobbies: assignedLobbies,
+      live: assignedLive,
+      slots,
     };
   }
 
@@ -2090,16 +2099,25 @@
     $('countLivePill').textContent = String(layout.live.length);
 
     const f = state.hubFilter;
-    const showOpen = (f === 'all' && layout.lobbies.length > 0) || f === 'open';
-    const showEmpty = f === 'all' || f === 'empty';
-    const showLive = (f === 'all' && layout.live.length > 0) || f === 'live';
+    const showAll = f === 'all';
+    const showOpen = f === 'open';
+    const showEmpty = f === 'empty';
+    const showLive = f === 'live';
+    const allSection = $('allRoomsSection');
+    if (allSection) allSection.classList.toggle('hidden', !showAll);
     $('openGamesSection').classList.toggle('hidden', !showOpen);
     $('emptyRoomsSection').classList.toggle('hidden', !showEmpty);
     $('liveGamesSection').classList.toggle('hidden', !showLive);
 
-    renderOpenGames(layout.lobbies);
-    renderEmptyRoomsPool(layout);
-    renderLiveGames(layout.live);
+    if (showAll) {
+      renderAllRoomsUnified(layout);
+    } else if (showOpen) {
+      renderOpenGames(layout.lobbies);
+    } else if (showEmpty) {
+      renderEmptyRoomsPool(layout);
+    } else if (showLive) {
+      renderLiveGames(layout.live);
+    }
   }
 
   function buildMapThumb(mapName) {
@@ -2125,6 +2143,218 @@
     return el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
   }
 
+  function buildOpenRoomCard(room, myRoomCodeLower) {
+    const colors = ['g', 'r', 'b', 'k'];
+    const isPrivate = room && room.private === true;
+    const isYourRoom = Boolean(
+      myRoomCodeLower &&
+      room &&
+      typeof room.code === 'string' &&
+      room.code.trim().toLowerCase() === myRoomCodeLower
+    );
+    const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
+    const cardCls = isPrivate
+      ? (isYourRoom ? 'lobby-card locked-card your-room-card' : 'lobby-card locked-card')
+      : (isYourRoom ? 'lobby-card open-card your-room-card' : 'lobby-card open-card');
+    const card = el('div', cardCls);
+    card.appendChild(buildTileArtImg(slotNum));
+    card.appendChild(buildMapThumb(room.map));
+
+    const body = el('div', 'card-body');
+    const primary = el('div', 'card-primary');
+    const top = el('div', 'card-top');
+    const titleGroup = el('div', 'card-title-group');
+    titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+    const customTitle = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
+    if (customTitle) {
+      titleGroup.appendChild(el('span', 'card-room-title', customTitle));
+    } else {
+      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
+    }
+    top.appendChild(titleGroup);
+
+    const people = Number(room.people) || 0;
+    const bots = Number(room.bots) || 0;
+    const size = Number(room.size) || 4;
+    const filled = Math.min(size, people + bots);
+
+    if (isYourRoom) top.appendChild(el('span', 'badge your-room', 'YOUR ROOM'));
+    if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
+    else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
+    else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
+    primary.appendChild(top);
+
+    const meta = el('div', 'card-meta');
+    if (customTitle) {
+      meta.appendChild(el('span', '', `Map: ${formatMapLabel(room.map)}`));
+      meta.appendChild(document.createTextNode(' \u00b7 '));
+    }
+    const hostSpan = el('span');
+    const hostBold = el('b');
+    appendNameWithTagSafe(hostBold, room.host || 'Player', '');
+    hostSpan.appendChild(hostBold);
+    meta.appendChild(hostSpan);
+    meta.appendChild(document.createTextNode(' \u00b7 '));
+    const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
+    meta.appendChild(el('span', '', room.fog ? `${modeLabel} \u00b7 Fog` : modeLabel));
+    primary.appendChild(meta);
+    body.appendChild(primary);
+
+    const right = el('div', 'card-right');
+    const pips = el('div', 'seat-pips');
+    for (let i = 0; i < size; i++) {
+      const cls = i < people ? `pip ${colors[i % 4]}` : i < people + bots ? `pip ${colors[i % 4]} bot` : 'pip empty';
+      pips.appendChild(el('span', cls));
+    }
+    right.appendChild(pips);
+
+    if (isYourRoom) {
+      const returnBtn = el('button', 'btn-sm btn-gold-outline btn-return-room', 'RETURN');
+      returnBtn.type = 'button';
+      returnBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+      returnBtn.addEventListener('click', () => setActiveView('lobby'));
+      right.appendChild(returnBtn);
+    } else if (isPrivate) {
+      right.appendChild(el('span', 'section-note', 'Code required'));
+    } else {
+      const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
+      joinBtn.type = 'button';
+      joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+      joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum));
+      right.appendChild(joinBtn);
+    }
+    body.appendChild(right);
+    card.appendChild(body);
+    return card;
+  }
+
+  function buildEmptySlotCard(slotNumber) {
+    const slot = el('div', 'empty-slot');
+    slot.tabIndex = 0;
+    slot.setAttribute('role', 'button');
+    slot.setAttribute('aria-label', `Host in Lobby ${slotNumber}`);
+    slot.appendChild(buildTileArtImg(slotNumber));
+
+    // Compact row (shown in List view)
+    const listRow = el('div', 'empty-slot-list-row');
+    const left = el('div', 'empty-slot-left');
+    left.appendChild(el('div', 'plus-circle', '+'));
+    left.appendChild(el('div', 'empty-title', `Lobby #${slotNumber}`));
+    listRow.appendChild(left);
+    listRow.appendChild(el('span', 'host-here-tag', '+ Host here'));
+    slot.appendChild(listRow);
+
+    // Big square card (shown in Tiles view)
+    const tileHead = el('div', 'empty-slot-tile-head');
+    const titleWrap = el('div', 'empty-slot-tile-title-wrap');
+    titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
+    titleWrap.appendChild(el('span', 'empty-title', `Lobby ${slotNumber}`));
+    tileHead.appendChild(titleWrap);
+    tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 OPEN'));
+    slot.appendChild(tileHead);
+
+    const tileCenter = el('div', 'empty-slot-tile-center');
+    tileCenter.appendChild(el('div', 'slot-colony-label', 'OPEN COLONY'));
+    tileCenter.appendChild(el('div', 'slot-colony-sub', '4 Ant Slots Available'));
+    const hoverCta = el('div', 'slot-hover-cta');
+    hoverCta.appendChild(el('span', '', 'HOST LOBBY'));
+    tileCenter.appendChild(hoverCta);
+    slot.appendChild(tileCenter);
+
+    const tileFoot = el('div', 'empty-slot-tile-foot');
+    const pips = el('div', 'seat-pips');
+    for (let s = 0; s < 4; s++) pips.appendChild(el('span', 'pip empty'));
+    tileFoot.appendChild(pips);
+    tileFoot.appendChild(el('span', 'slot-ants-count', '0/4 ANTS'));
+    slot.appendChild(tileFoot);
+
+    const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
+    slot.addEventListener('click', openHandler);
+    slot.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openHandler(); }
+    });
+    return slot;
+  }
+
+  function buildLiveMatchCard(match) {
+    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
+    const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
+    const card = el('div', 'lobby-card live-card');
+    card.appendChild(buildTileArtImg(slotNum));
+    card.appendChild(buildMapThumb(match.map));
+
+    const body = el('div', 'card-body');
+    const primary = el('div', 'card-primary');
+    const top = el('div', 'card-top');
+    const titleGroup = el('div', 'card-title-group');
+    titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+    const liveTitle = typeof match.title === 'string' ? match.title.trim() : '';
+    if (liveTitle) {
+      titleGroup.appendChild(el('span', 'card-room-title', liveTitle));
+    } else {
+      titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
+    }
+    top.appendChild(titleGroup);
+
+    const liveBadge = el('span', 'badge live');
+    liveBadge.appendChild(el('span', 'dot-red'));
+    const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
+    liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
+    top.appendChild(liveBadge);
+    primary.appendChild(top);
+
+    const players = Array.isArray(match.players) ? match.players : [];
+    const is187 = match.mode === '187';
+    const liveMetaPrefix = liveTitle ? `Map: ${formatMapLabel(match.map)} \u00b7 ` : '';
+    primary.appendChild(el('div', 'card-meta', `${liveMetaPrefix}${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
+    body.appendChild(primary);
+
+    const right = el('div', 'card-right');
+    const scoresWrap = el('div', 'score-strip');
+    if (is187) {
+      const activeCount = players.length || (Array.isArray(match.scores) ? match.scores.length : 2);
+      scoresWrap.appendChild(el('span', 'score-status-187', `Last Colony Standing \u00b7 ${activeCount} active`));
+    } else if (Array.isArray(match.scores) && match.scores.length) {
+      match.scores.slice(0, 4).forEach((sc, idx) => {
+        const val = typeof sc === 'number' ? sc.toLocaleString() : '-';
+        scoresWrap.appendChild(el('span', scoreCls[idx % 4], val));
+      });
+    } else {
+      scoresWrap.appendChild(el('span', '', 'In progress'));
+    }
+    right.appendChild(scoresWrap);
+
+    const specBtn = el('button', 'btn-sm btn-spectate');
+    specBtn.type = 'button';
+    specBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
+    specBtn.appendChild(createEyeIconSvg());
+    specBtn.appendChild(document.createTextNode('Spectate'));
+    specBtn.addEventListener('click', () => spectateLiveMatch(match));
+    right.appendChild(specBtn);
+
+    body.appendChild(right);
+    card.appendChild(body);
+    return card;
+  }
+
+  function renderAllRoomsUnified(layout) {
+    const container = $('allRoomsGrid');
+    if (!container) return;
+    clearNode(container);
+
+    const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
+    const slots = Array.isArray(layout && layout.slots) ? layout.slots : [];
+    for (const entry of slots) {
+      if (entry.kind === 'open' && entry.item) {
+        container.appendChild(buildOpenRoomCard(entry.item, myRoomCodeLower));
+      } else if (entry.kind === 'live' && entry.item) {
+        container.appendChild(buildLiveMatchCard(entry.item));
+      } else {
+        container.appendChild(buildEmptySlotCard(entry.slot));
+      }
+    }
+  }
+
   function renderOpenGames(lobbies) {
     const container = $('openGamesGrid');
     clearNode(container);
@@ -2143,90 +2373,9 @@
       return;
     }
 
-    const colors = ['g', 'r', 'b', 'k'];
     const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
     for (const room of lobbies) {
-      const isPrivate = room && room.private === true;
-      const isYourRoom = Boolean(
-        myRoomCodeLower &&
-        room &&
-        typeof room.code === 'string' &&
-        room.code.trim().toLowerCase() === myRoomCodeLower
-      );
-      const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
-      const cardCls = isPrivate
-        ? (isYourRoom ? 'lobby-card locked-card your-room-card' : 'lobby-card locked-card')
-        : (isYourRoom ? 'lobby-card open-card your-room-card' : 'lobby-card open-card');
-      const card = el('div', cardCls);
-      card.appendChild(buildTileArtImg(slotNum));
-      card.appendChild(buildMapThumb(room.map));
-
-      const body = el('div', 'card-body');
-      const primary = el('div', 'card-primary');
-      const top = el('div', 'card-top');
-      const titleGroup = el('div', 'card-title-group');
-      titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      const customTitle = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
-      if (customTitle) {
-        titleGroup.appendChild(el('span', 'card-room-title', customTitle));
-      } else {
-        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
-      }
-      top.appendChild(titleGroup);
-
-      const people = Number(room.people) || 0;
-      const bots = Number(room.bots) || 0;
-      const size = Number(room.size) || 4;
-      const filled = Math.min(size, people + bots);
-
-      if (isYourRoom) top.appendChild(el('span', 'badge your-room', 'YOUR ROOM'));
-      if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
-      else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
-      else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
-      primary.appendChild(top);
-
-      const meta = el('div', 'card-meta');
-      if (customTitle) {
-        meta.appendChild(el('span', '', `Map: ${formatMapLabel(room.map)}`));
-        meta.appendChild(document.createTextNode(' \u00b7 '));
-      }
-      const hostSpan = el('span');
-      const hostBold = el('b');
-      appendNameWithTagSafe(hostBold, room.host || 'Player', '');
-      hostSpan.appendChild(hostBold);
-      meta.appendChild(hostSpan);
-      meta.appendChild(document.createTextNode(' \u00b7 '));
-      const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
-      meta.appendChild(el('span', '', room.fog ? `${modeLabel} \u00b7 Fog` : modeLabel));
-      primary.appendChild(meta);
-      body.appendChild(primary);
-
-      const right = el('div', 'card-right');
-      const pips = el('div', 'seat-pips');
-      for (let i = 0; i < size; i++) {
-        const cls = i < people ? `pip ${colors[i % 4]}` : i < people + bots ? `pip ${colors[i % 4]} bot` : 'pip empty';
-        pips.appendChild(el('span', cls));
-      }
-      right.appendChild(pips);
-
-      if (isYourRoom) {
-        const returnBtn = el('button', 'btn-sm btn-gold-outline btn-return-room', 'RETURN');
-        returnBtn.type = 'button';
-        returnBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
-        returnBtn.addEventListener('click', () => setActiveView('lobby'));
-        right.appendChild(returnBtn);
-      } else if (isPrivate) {
-        right.appendChild(el('span', 'section-note', 'Code required'));
-      } else {
-        const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
-        joinBtn.type = 'button';
-        joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
-        joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum));
-        right.appendChild(joinBtn);
-      }
-      body.appendChild(right);
-      card.appendChild(body);
-      container.appendChild(card);
+      container.appendChild(buildOpenRoomCard(room, myRoomCodeLower));
     }
   }
 
@@ -2236,51 +2385,7 @@
 
     const slotNumbers = Array.isArray(layout && layout.emptySlotNumbers) ? layout.emptySlotNumbers : [];
     for (const slotNumber of slotNumbers) {
-      const slot = el('div', 'empty-slot');
-      slot.tabIndex = 0;
-      slot.setAttribute('role', 'button');
-      slot.setAttribute('aria-label', `Host in Lobby ${slotNumber}`);
-      slot.appendChild(buildTileArtImg(slotNumber));
-
-      // Compact row (shown in List view)
-      const listRow = el('div', 'empty-slot-list-row');
-      const left = el('div', 'empty-slot-left');
-      left.appendChild(el('div', 'plus-circle', '+'));
-      left.appendChild(el('div', 'empty-title', `Lobby #${slotNumber}`));
-      listRow.appendChild(left);
-      listRow.appendChild(el('span', 'host-here-tag', '+ Host here'));
-      slot.appendChild(listRow);
-
-      // Big square card (shown in Tiles view)
-      const tileHead = el('div', 'empty-slot-tile-head');
-      const titleWrap = el('div', 'empty-slot-tile-title-wrap');
-      titleWrap.appendChild(el('span', 'slot-num-pill', `#${slotNumber}`));
-      titleWrap.appendChild(el('span', 'empty-title', `Lobby ${slotNumber}`));
-      tileHead.appendChild(titleWrap);
-      tileHead.appendChild(el('span', 'slot-dormant-pill', '\u2022 OPEN'));
-      slot.appendChild(tileHead);
-
-      const tileCenter = el('div', 'empty-slot-tile-center');
-      tileCenter.appendChild(el('div', 'slot-colony-label', 'OPEN COLONY'));
-      tileCenter.appendChild(el('div', 'slot-colony-sub', '4 Ant Slots Available'));
-      const hoverCta = el('div', 'slot-hover-cta');
-      hoverCta.appendChild(el('span', '', 'HOST LOBBY'));
-      tileCenter.appendChild(hoverCta);
-      slot.appendChild(tileCenter);
-
-      const tileFoot = el('div', 'empty-slot-tile-foot');
-      const pips = el('div', 'seat-pips');
-      for (let s = 0; s < 4; s++) pips.appendChild(el('span', 'pip empty'));
-      tileFoot.appendChild(pips);
-      tileFoot.appendChild(el('span', 'slot-ants-count', '0/4 ANTS'));
-      slot.appendChild(tileFoot);
-
-      const openHandler = () => modalsCtrl.openHostPrompt(slotNumber);
-      slot.addEventListener('click', openHandler);
-      slot.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openHandler(); }
-      });
-      container.appendChild(slot);
+      container.appendChild(buildEmptySlotCard(slotNumber));
     }
   }
 
@@ -2296,65 +2401,8 @@
       return;
     }
 
-    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
     for (const match of liveList) {
-      const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
-      const card = el('div', 'lobby-card live-card');
-      card.appendChild(buildTileArtImg(slotNum));
-      card.appendChild(buildMapThumb(match.map));
-
-      const body = el('div', 'card-body');
-      const primary = el('div', 'card-primary');
-      const top = el('div', 'card-top');
-      const titleGroup = el('div', 'card-title-group');
-      titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
-      const liveTitle = typeof match.title === 'string' ? match.title.trim() : '';
-      if (liveTitle) {
-        titleGroup.appendChild(el('span', 'card-room-title', liveTitle));
-      } else {
-        titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
-      }
-      top.appendChild(titleGroup);
-
-      const liveBadge = el('span', 'badge live');
-      liveBadge.appendChild(el('span', 'dot-red'));
-      const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-      liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
-      top.appendChild(liveBadge);
-      primary.appendChild(top);
-
-      const players = Array.isArray(match.players) ? match.players : [];
-      const is187 = match.mode === '187';
-      const liveMetaPrefix = liveTitle ? `Map: ${formatMapLabel(match.map)} \u00b7 ` : '';
-      primary.appendChild(el('div', 'card-meta', `${liveMetaPrefix}${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
-      body.appendChild(primary);
-
-      const right = el('div', 'card-right');
-      const scoresWrap = el('div', 'score-strip');
-      if (is187) {
-        const activeCount = players.length || (Array.isArray(match.scores) ? match.scores.length : 2);
-        scoresWrap.appendChild(el('span', 'score-status-187', `Last Colony Standing \u00b7 ${activeCount} active`));
-      } else if (Array.isArray(match.scores) && match.scores.length) {
-        match.scores.slice(0, 4).forEach((sc, idx) => {
-          const val = typeof sc === 'number' ? sc.toLocaleString() : '-';
-          scoresWrap.appendChild(el('span', scoreCls[idx % 4], val));
-        });
-      } else {
-        scoresWrap.appendChild(el('span', '', 'In progress'));
-      }
-      right.appendChild(scoresWrap);
-
-      const specBtn = el('button', 'btn-sm btn-spectate');
-      specBtn.type = 'button';
-      specBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
-      specBtn.appendChild(createEyeIconSvg());
-      specBtn.appendChild(document.createTextNode('Spectate'));
-      specBtn.addEventListener('click', () => spectateLiveMatch(match));
-      right.appendChild(specBtn);
-
-      body.appendChild(right);
-      card.appendChild(body);
-      container.appendChild(card);
+      container.appendChild(buildLiveMatchCard(match));
     }
   }
 
