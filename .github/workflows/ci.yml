@@ -227,14 +227,14 @@ jobs:
           docker buildx build --load -f Dockerfile.server -t ants-server:ci-$RUN_TAG .
           docker run --rm --entrypoint /usr/local/bin/ants_server ants-server:ci-$RUN_TAG --version
 
-      # The chat hub's image (Dockerfile.hub, docs/HUB.md): built the way the stacks build it, and started the way they start it (read only, no capabilities, no new privileges, 32 processes, 256 MB, a
+      # The chat hub's image (Dockerfile.hub, docs/HUB.md): built the way the stacks build it, and started the way they start it (read only, no capabilities, no new privileges, 96 processes, 256 MB, a
       # tmpfs for /tmp, a volume for the database): its health check must say healthy, its command line tool must open the database, and a socket from the wrong site must be refused.
       - name: Build the chat hub image and start it with the stack's hardening
         if: ${{ !cancelled() && steps.builder.conclusion == 'success' }}
         timeout-minutes: 5
         run: |
           docker buildx build --load -f Dockerfile.hub -t ants-hub:ci-$RUN_TAG .
-          docker run -d --name ants-hub-check-$RUN_TAG --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 32 --memory 256m --tmpfs /tmp --health-interval 2s --health-start-period 2s -v ants-hub-check-$RUN_TAG-data:/data \
+          docker run -d --name ants-hub-check-$RUN_TAG --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 96 --memory 256m --tmpfs /tmp --health-interval 2s --health-start-period 2s -v ants-hub-check-$RUN_TAG-data:/data \
             -e ANTS_HUB_PUBLIC_URL=https://chat.example.org ants-hub:ci-$RUN_TAG
           ok=
           for i in $(seq 1 40); do

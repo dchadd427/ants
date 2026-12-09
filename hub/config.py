@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit
 
 from . import limits as limitmod
+from .store import mariadb_conn
 
 ACCOUNT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")           # a Discord id: digits, no leading zero
 CLIENT_ID = re.compile(r"[0-9]{5,30}\Z")                 # the number of the Discord application
@@ -59,6 +60,8 @@ class Config:
     analytics_db: str = ""                                                  # the counter's own file (ANTS_HUB_ANALYTICS_DB; analytics.db next to hub.db when not set)
     geo_file: str = ""                                                      # the country list that the image's build made (ANTS_HUB_GEO_FILE; geo/country.bin of the program's folder when not set: docs/ANALYTICS.md); no file: every country is unknown
     trusted_proxies: tuple = limitmod.INTERNAL_NETWORKS                     # ANTS_HUB_TRUSTED_PROXIES: comma-separated IPs/CIDRs whose X-Client-Address header is believed; `none` trusts no proxy; unset defaults to INTERNAL_NETWORKS
+    mariadb_hub: object = dataclasses.field(default=None, repr=False)       # external MariaDB settings for hub data (ANTS_DB_HOST + ANTS_DB_*); None uses local SQLite
+    mariadb_analytics: object = dataclasses.field(default=None, repr=False) # external MariaDB settings for analytics data (ANTS_DB_HOST + ANTS_DB_ANALYTICS); None uses local SQLite
 
     @property
     def login_on(self):
@@ -82,9 +85,13 @@ class Config:
 
     def summary(self):
         """Safe to log: no secret, no account id, no address."""
-        return {"port": self.port, "origin": self.origin or "none", "roles_configured": int(self.roles_on), "owner": int(bool(self.owner)), "recheck": self.role_recheck_seconds,
-                "test_login": int(self.test_login), "login_configured": int(self.login_on), "min_account_days": self.min_account_days,
-                "role_images_configured": int(bool(self.role_images)), "images_configured": int(bool(self.image_converter_url))}
+        out = {"port": self.port, "origin": self.origin or "none", "roles_configured": int(self.roles_on), "owner": int(bool(self.owner)), "recheck": self.role_recheck_seconds,
+               "test_login": int(self.test_login), "login_configured": int(self.login_on), "min_account_days": self.min_account_days,
+               "role_images_configured": int(bool(self.role_images)), "images_configured": int(bool(self.image_converter_url))}
+        if self.mariadb_hub is not None:
+            out["db_backend"] = "mariadb"
+            out["db_tls"] = self.mariadb_hub.tls
+        return out
 
 
 def parse_origin(url):
@@ -241,4 +248,10 @@ def load(env):
     cfg.analytics_db = env.get("ANTS_HUB_ANALYTICS_DB", "").strip() or os.path.join(os.path.dirname(cfg.db) or ".", "analytics.db")
     cfg.geo_file = env.get("ANTS_HUB_GEO_FILE", "").strip() or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "geo", "country.bin")
     cfg.trusted_proxies = parse_trusted_proxies(env.get("ANTS_HUB_TRUSTED_PROXIES", ""))
+    try:
+        cfg.mariadb_hub = mariadb_conn.config_from_env(env, schema="hub")
+        if cfg.analytics:
+            cfg.mariadb_analytics = mariadb_conn.config_from_env(env, schema="analytics")
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
     return cfg

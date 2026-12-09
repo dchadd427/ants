@@ -169,14 +169,14 @@ class Door:
         who = await hub.identify(h)
         if who is None or who.kind != "web":
             return self.fail(401, "login")
-        if hub.store.is_banned(who.account_id):
+        if await hub.run_db(hub.store.is_banned, who.account_id):
             return self.fail(403, "banned")
         if not self.pages_account.take(hub.chat.ref(who.account_id), hub.clock()):
             return self.fail(429, "rate", {"Retry-After": "5"})
         if post and not (h.get(CSRF_HEADER) and hmac.compare_digest(h[CSRF_HEADER].encode("latin-1"), self.token(who).encode("ascii"))):
             return self.fail(403, "csrf")
         if not post:
-            keys = [self.shown(r) for r in hub.store.ai_keys(who.account_id)]
+            keys = [self.shown(r) for r in await hub.run_db(hub.store.ai_keys, who.account_id)]
             return http.response(200, {"ok": True, "keys": keys, "max": hub.limits.ai_keys_live, "days": list(aikeys.DAYS), "csrf": self.token(who), "armed": self.relay.armed(hub.chat.ref(who.account_id)),
                                        "untrusted": True, "untrusted_fields": ["keys[].name"]})
         data = aitools.parse(await self.body(reader, length))
@@ -186,12 +186,37 @@ class Door:
             key_id = data.get("id") if set(data) == {"id"} else None
             if not isinstance(key_id, str):
                 return self.fail(400, "bad")
-            if not hub.store.ai_key_revoke(who.account_id, key_id):
+            if not await hub.run_db(hub.store.ai_key_revoke, who.account_id, key_id):
                 return self.fail(404, "no_key")
             self.relay.cut(hub.chat.ref(who.account_id), key_id)       # (a call of this key that is in flight is answered `bad_key` at once, and the tab is told to drop it)
             hub.log.event("ai_revoke", key=key_id, ref=hub.chat.ref(who.account_id)[:8])
             return http.response(200, {"ok": True})
-        return self.make(who, data)
+        return await self.make_async(who, data)
+
+    async def make_async(self, who, data):
+        hub = self.hub
+        if not set(data) == {"name", "scope", "days"}:
+            return self.fail(400, "bad")
+        name, why = aikeys.clean_name(data["name"], hub.limits.ai_name_chars)
+        scope, days = data["scope"], data["days"]
+        if name is None or scope not in ("read", "edit") or type(days) is not int or days not in aikeys.DAYS:
+            return self.fail(400, "bad")
+        def _insert():
+            for _ in range(5):
+                kid, raw_key, kept = aikeys.new_key()
+                added = hub.store.ai_key_add(who.account_id, kid, name, scope, kept, days * 86400, hub.limits.ai_keys_live, hub.limits.ai_keys_day)
+                if added != "id":
+                    return kid, raw_key, added
+            return kid, raw_key, added
+        key_id, key, row = await hub.run_db(_insert)
+        if row == "live":
+            return self.fail(409, "live")
+        if row == "day":
+            return self.fail(429, "day", {"Retry-After": "60"})
+        if row == "id":
+            return self.fail(503, "busy", {"Retry-After": "5"})
+        hub.log.event("ai_key_made", key=key_id, ref=row.ref[:8], scope=scope, days=days)
+        return http.response(200, {"ok": True, "key": key, **self.shown(row)})
 
     def make(self, who, data):
         hub = self.hub
@@ -227,7 +252,7 @@ class Door:
             return self.fail(403, "origin")
         if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self.fail(415, "type")
-        key = aikeys.judge(hub.store, h.get("authorization"), hub.store.clock())
+        key = await hub.run_db(aikeys.judge, hub.store, h.get("authorization"), hub.store.clock())
         if key is None:
             self.budgets.bad_key(address)
             self.noted("bad_key", address)
@@ -236,7 +261,7 @@ class Door:
             self.noted("rate", address)
             return self.refusal("rate")
         data = aitools.parse(await self.body(reader, length))
-        hub.store.ai_key_use(key.id)
+        await hub.run_db(hub.store.ai_key_use, key.id)
         return await (self.mcp(key, data, release) if mcp else self.plain(key, data, release))
 
     async def plain(self, key, data, release):
@@ -266,12 +291,12 @@ class Door:
         self.in_flight += 1
         release()                                                   # (from here the call waits for a tab, up to twenty seconds: it is counted in `in_flight`, not among the handshakes)
         try:
-            result, cells = await self.relay.call(key, name, args, lambda: self.still_good(key))
+            result, cells = await self.relay.call(key, name, args, lambda: self.hub.run_db(self.still_good, key))
             ok = 1
             return aitools.mark(name, result)
         finally:
             self.in_flight -= 1
-            self.log_call(key, name, cells, ok, started)
+            await self.log_call_async(key, name, cells, ok, started)
 
     def still_good(self, key):
         """Whether the key works now, asked again when a call's turn comes: the same row, not revoked, not ended."""
@@ -283,6 +308,14 @@ class Door:
         self.hub.log.event("ai_call", key=key.id, ref=key.ref[:8], tool=tool, cells=cells, ok=ok, ms=millis)
         try:
             self.hub.store.ai_log_add(key.id, key.ref, tool, cells, ok, millis)
+        except StoreError as e:
+            self.hub.store_trouble(e)
+
+    async def log_call_async(self, key, tool, cells, ok, started):
+        millis = int((time.monotonic() - started) * 1000)
+        self.hub.log.event("ai_call", key=key.id, ref=key.ref[:8], tool=tool, cells=cells, ok=ok, ms=millis)
+        try:
+            await self.hub.run_db(self.hub.store.ai_log_add, key.id, key.ref, tool, cells, ok, millis)
         except StoreError as e:
             self.hub.store_trouble(e)
 

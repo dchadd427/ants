@@ -172,6 +172,7 @@ class DiscordLogin(session.Sessions):
         self.hub, self.store, self.limits, self.log = hub, hub.store, hub.limits, hub.log
         self.discord = discordmod.Discord(self.cfg, self.limits)
         self.pictures = picturesmod.Pictures(self.store, self.discord, self.limits, self.log, hub.clock, self.cfg.discord_bot_token, hub.chat.roles)
+        self.pictures.run_db = hub.run_db if hub.db_adapter is not None else None
         self.picture_route = self.pictures.serve             # (GET /hub/pic/<name>.png: the hub asks for it by its prefix)
         self.pictures.on_change = hub.chat.picture_changed    # (the chat tells the sockets of an account whose picture arrived, went or was switched)
         hub.chat.pictures = self.pictures
@@ -189,12 +190,25 @@ class DiscordLogin(session.Sessions):
         except StoreError:
             pass
 
+    async def sync_pictures_async(self):
+        try:
+            await self.pictures.sync_async(self.hub.run_db if self.hub is not None else None)
+        except StoreError:
+            pass
+
     def forget_idle(self, now, wall):
         """Called by the hub's clock once a minute: the buckets that are full again, and the logins that were started and never finished."""
         for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
             rate.forget_idle(now)
         self.sweep(wall)
         self.sweep_desktop(wall)
+        self.pictures.forget_idle(now)
+
+    async def forget_idle_async(self, now, wall):
+        for rate in (self.rate_login, self.rate_callback, self.rate_session, self.rate_desktop_start, self.rate_desktop_poll):
+            rate.forget_idle(now)
+        self.sweep(wall)
+        await self.sweep_desktop_async(wall)
         self.pictures.forget_idle(now)
 
     def sweep(self, wall):
@@ -211,7 +225,18 @@ class DiscordLogin(session.Sessions):
         except StoreError:
             pass
 
-    def sweep_desktop(self, wall):
+    async def drop_orphan_desktop_session_async(self, token):
+        if not token:
+            return
+        try:
+            deleted = await self.hub.run_db(self.store.delete_session, digest(token), "desktop")
+            if deleted:
+                await self.sync_pictures_async()
+        except StoreError:
+            pass
+
+    def _collect_expired_desktop_tokens(self, wall):
+        orphans = []
         for code_key in [k for k, v in self.desktop_codes.items() if v[0] <= wall]:
             self.desktop_codes.pop(code_key, None)
         for confirm_key in [k for k, v in self.desktop_confirms.items() if v[0] <= wall]:
@@ -221,7 +246,16 @@ class DiscordLogin(session.Sessions):
             if entry is not None:
                 self.desktop_codes.pop(entry["code_key"], None)
                 if entry["done"] and entry["token"]:
-                    self.drop_orphan_desktop_session(entry["token"])
+                    orphans.append(entry["token"])
+        return orphans
+
+    def sweep_desktop(self, wall):
+        for token in self._collect_expired_desktop_tokens(wall):
+            self.drop_orphan_desktop_session(token)
+
+    async def sweep_desktop_async(self, wall):
+        for token in self._collect_expired_desktop_tokens(wall):
+            await self.drop_orphan_desktop_session_async(token)
 
     # ---- who a socket is -------------------------------------------------------------------------------------------------------------------
 
@@ -268,6 +302,8 @@ class DiscordLogin(session.Sessions):
         return self.who_of_token(cookies_of(headers.get("cookie", "")).get(COOKIE), kind="web")
 
     async def identify(self, headers):
+        if self.hub is not None:
+            return await self.hub.run_db(self.who_of, headers)
         return self.who_of(headers)
 
     # ---- the answers -----------------------------------------------------------------------------------------------------------------------
@@ -319,7 +355,7 @@ class DiscordLogin(session.Sessions):
         self.sweep(wall)
         if "desktop" in params:
             raw_code = params.get("desktop")
-            self.sweep_desktop(wall)
+            await self.sweep_desktop_async(wall)
             if not isinstance(raw_code, str) or not VALUE.match(raw_code):
                 return self.page("expired")
             desktop_code_key = digest(raw_code)
@@ -391,7 +427,7 @@ class DiscordLogin(session.Sessions):
             return self.page("expired", NEXT["home"], gone)
         wall = self.store.clock()
         self.sweep(wall)
-        self.sweep_desktop(wall)
+        await self.sweep_desktop_async(wall)
         if confirm_entry is None or confirm_entry[0] <= wall or confirm_entry[2] != address:
             return self.page("expired", NEXT["home"], gone)
         raw_code = form.get("code")
@@ -450,7 +486,7 @@ class DiscordLogin(session.Sessions):
             return self.page("expired", back, gone)
         if desktop_poll_key:
             wall = self.store.clock()
-            self.sweep_desktop(wall)
+            await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
             if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
                 return self.page("expired", NEXT["home"], gone)
@@ -468,38 +504,41 @@ class DiscordLogin(session.Sessions):
         display = self.display_of(shown, name)
         value = secrets.token_hex(16)
         kind = "desktop" if desktop_poll_key else "web"
+        old = cookies.get(COOKIE) if not desktop_poll_key else None
+        old_key = digest(old) if (old and VALUE.match(old)) else None
         try:
-            fresh = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
-            self.store.set_profile(account, name, display, self.limits.profiles_total)
-            self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
-            if not desktop_poll_key:
-                old = cookies.get(COOKIE)
-                if old and VALUE.match(old):                                  # (a login that this browser had is over: a new one never takes over the value of an old one)
-                    if self.store.delete_session(digest(old), kind="web"):
-                        self.hub.end_logins(session=digest(old))
-                        self.sync_pictures()                                  # (the old login may have been another account's last: its picture went with it)
+            def _save_login():
+                fresh_acc = self.store.profile(account) is None                       # (no profile yet: a person who logs in for the first time, one more for the counter's sign-ups: a number, nothing else; a person who used Forget me has no profile and counts again, docs/ANALYTICS.md)
+                self.store.set_profile(account, name, display, self.limits.profiles_total)
+                self.store.add_session(digest(value), account, name, self.limits.session_seconds, self.limits.sessions_per_account, self.limits.sessions_total, kind=kind)
+                dropped = bool(old_key and self.store.delete_session(old_key, kind="web"))
+                return fresh_acc, dropped
+            fresh, dropped_old = await self.hub.run_db(_save_login)
+            if dropped_old:
+                self.hub.end_logins(session=old_key)
+                await self.sync_pictures_async()                                      # (the old login may have been another account's last: its picture went with it)
         except StoreError as e:
             self.log.event("login_failed", kind="database", error=type(e).__name__)
             return self.page("unavailable", back, gone)
         if desktop_poll_key:
             wall = self.store.clock()
-            self.sweep_desktop(wall)
+            await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
             if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
-                self.drop_orphan_desktop_session(value)
+                await self.drop_orphan_desktop_session_async(value)
                 return self.page("expired", NEXT["home"], gone)
             poll_entry["done"] = True
             poll_entry["token"] = value
             poll_entry["exp"] = wall + self.limits.desktop_pickup_seconds
             self.log.event("login", tag=self.log.tag(address))
             if fresh and self.hub.analytics.collector is not None:
-                self.hub.analytics.collector.signup()
-            self.pictures.offer(account, avatar)
+                await self.hub.run_analytics(self.hub.analytics.collector.signup)
+            await self.pictures.offer_async(account, avatar)
             return http.response(200, headers=list(PAGE_HEADERS) + [("Set-Cookie", gone[0])], page=DESKTOP_DONE_HTML)
         self.log.event("login", tag=self.log.tag(address))
         if fresh and self.hub.analytics.collector is not None:
-            self.hub.analytics.collector.signup()
-        self.pictures.offer(account, avatar)                                 # (the picture is fetched after this answer, in the background: it never delays or fails a login)
+            await self.hub.run_analytics(self.hub.analytics.collector.signup)
+        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)
         return http.response(302, headers=[("Location", back), ("Referrer-Policy", "no-referrer"), ("Set-Cookie", cookie_line(COOKIE, value, int(self.limits.session_seconds), "Strict")),
                                            ("Set-Cookie", gone[0])])
 
@@ -532,14 +571,16 @@ class DiscordLogin(session.Sessions):
         if refused:
             return refused
         try:
-            who = self.who_of(request.headers)
+            who = await self.hub.run_db(self.who_of, request.headers)
         except StoreError:
             return self.fail(503, "busy")
         body = {"login": True, "you": None}
         if who is not None:
-            who = self.hub.chat.nicknames.dress(who)                          # (the nickname and the tag, when the account has them: docs/HUB_NICKNAMES.md)
-            body["you"] = self.hub.chat.you_of(who)
-            body["play"] = self.hub.chat.nicknames.play(who)                  # (the name that the account plays under and its pass for the game server: the page tells both in its Hello)
+            who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)                          # (the nickname and the tag, when the account has them: docs/HUB_NICKNAMES.md)
+            if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
+                await self.pictures.first_look_async(self.hub.run_db)
+            body["you"] = await self.hub.you_of_async(who)
+            body["play"] = await self.hub.run_db(self.hub.chat.nicknames.play, who)                  # (the name that the account plays under and its pass for the game server: the page tells both in its Hello)
         return http.response(200, body)
 
     async def logout(self, request, address):
@@ -549,9 +590,10 @@ class DiscordLogin(session.Sessions):
         value = cookies_of(request.headers.get("cookie", "")).get(COOKIE)
         try:
             if value and VALUE.match(value):
-                if self.store.delete_session(digest(value), kind="web"):
-                    self.hub.end_logins(session=digest(value))
-                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)
+                key = digest(value)
+                if await self.hub.run_db(self.store.delete_session, key, "web"):
+                    self.hub.end_logins(session=key)
+                    await self.sync_pictures_async()                                      # (the store took the picture with the account's last login: the pages are told)
         except StoreError:
             return self.fail(503, "busy")
         self.log.event("logout", tag=self.log.tag(address))
@@ -562,11 +604,12 @@ class DiscordLogin(session.Sessions):
         if refused:
             return refused
         try:
-            who = self.who_of(request.headers)
+            who = await self.hub.run_db(self.who_of, request.headers)
             if who is None:
                 return self.fail(401, "login", [("Set-Cookie", cookie_line(COOKIE, "", 0, "Strict"))])
             likes, later = 0, False
             if self.hub.likes.wanted:                                # (the likes of replays are taken back first, at the game server; Forget me never depends on that door: what it does not answer is tried
+                await self.hub.ensure_secret_async()
                 ref = self.hub.chat.ref(who.account_id)              # again by the hub's clock, and everything that the hub owns is deleted here and now)
                 try:
                     likes = await self.hub.likes.forget_likes(ref)
@@ -576,16 +619,16 @@ class DiscordLogin(session.Sessions):
                     else:
                         self.log.event("forget_likes_failed", kind=e.kind)
                         later = self.hub.likes.queue(ref)
-            lines = self.store.forget(who.account_id, self.hub.chat.deleted_seq)
+            lines = await self.hub.run_db(self.store.forget, who.account_id, self.hub.chat.deleted_seq)
         except StoreError:
             return self.fail(503, "busy")
         self.hub.end_logins(account=who.account_id)
         self.hub.chat.commands.forget(who.account_id)               # (the list of the people that it ignores, and its place on the lists of the others)
-        self.hub.chat.people.forget(who.account_id)                 # (its invitations, and the alerts of the others that are from it)
-        self.hub.chat.follows.forget(who.account_id)                # (the people that it followed and every follow of it are out of the store: the lists that are open are sent again)
-        self.hub.chat.messages.forget(who.account_id)               # (its private messages, for the others of them as well)
-        self.sync_pictures()
-        self.hub.chat.drop_lines(lines)
+        await self.hub.chat.people.forget_async(who.account_id, self.hub.run_db)                 # (its invitations, and the alerts of the others that are from it)
+        await self.hub.chat.follows.forget_async(who.account_id, self.hub.run_db)                # (the people that it followed and every follow of it are out of the store: the lists that are open are sent again)
+        await self.hub.chat.messages.forget_async(who.account_id, self.hub.run_db)               # (its private messages, for the others of them as well)
+        await self.sync_pictures_async()
+        await self.hub.chat.drop_lines_async(lines, self.hub.run_db)
         self.log.event("forget", tag=self.log.tag(address), lines=len(lines), likes=likes)
         return http.response(200, {"ok": True, "likes": "later"} if later else {"ok": True}, [("Set-Cookie", cookie_line(COOKIE, "", 0, "Strict"))])
 
@@ -639,7 +682,7 @@ class DiscordLogin(session.Sessions):
         if not self.cfg.origin:
             return self.fail(503, "unavailable")
         wall = self.store.clock()
-        self.sweep_desktop(wall)
+        await self.sweep_desktop_async(wall)
         poll_token = secrets.token_hex(32)
         login_code = secrets.token_hex(16)
         user_code = make_user_code()
@@ -652,7 +695,7 @@ class DiscordLogin(session.Sessions):
             _, dropped = self.desktop_polls.popitem(last=False)
             self.desktop_codes.pop(dropped["code_key"], None)
             if dropped["done"] and dropped["token"]:
-                self.drop_orphan_desktop_session(dropped["token"])
+                await self.drop_orphan_desktop_session_async(dropped["token"])
         return http.response(200, {
             "login_url": "%s/hub/login?desktop=%s" % (self.cfg.origin, login_code),
             "poll_token": poll_token,
@@ -683,7 +726,7 @@ class DiscordLogin(session.Sessions):
         if not isinstance(poll_token, str) or not POLL_TOKEN.match(poll_token):
             return self.fail(400, "poll_token")
         wall = self.store.clock()
-        self.sweep_desktop(wall)
+        await self.sweep_desktop_async(wall)
         poll_key = digest(poll_token)
         entry = self.desktop_polls.get(poll_key)
         if entry is None or entry["exp"] <= wall or entry["address"] != address:
@@ -692,17 +735,19 @@ class DiscordLogin(session.Sessions):
             return http.response(200, {"done": False})
         token = entry["token"]
         try:
-            who = self.who_of_token(token, kind="desktop")
+            who = await self.hub.run_db(self.who_of_token, token, "desktop")
             if who is None:
                 self.desktop_polls.pop(poll_key, None)
                 self.desktop_codes.pop(entry["code_key"], None)
                 return self.fail(404, "expired")
-            who = self.hub.chat.nicknames.dress(who)
+            who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
+            if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
+                await self.pictures.first_look_async(self.hub.run_db)
             reply = {
                 "done": True,
                 "token": token,
-                "you": self.hub.chat.you_of(who),
-                "play": self.hub.chat.nicknames.play(who),
+                "you": await self.hub.you_of_async(who),
+                "play": await self.hub.run_db(self.hub.chat.nicknames.play, who),
             }
         except StoreError:
             return self.fail(503, "busy")
@@ -722,16 +767,18 @@ class DiscordLogin(session.Sessions):
         if not token:
             return self.fail(401, "login")
         try:
-            who = self.who_of_token(token, kind="desktop")
+            who = await self.hub.run_db(self.who_of_token, token, "desktop")
         except StoreError:
             return self.fail(503, "busy")
         if who is None:
             return self.fail(401, "login")
-        who = self.hub.chat.nicknames.dress(who)
+        who = await self.hub.run_db(self.hub.chat.nicknames.dress, who)
+        if self.hub.db_adapter is not None and self.pictures is not None and self.pictures.seen is None:
+            await self.pictures.first_look_async(self.hub.run_db)
         return http.response(200, {
             "login": True,
-            "you": self.hub.chat.you_of(who),
-            "play": self.hub.chat.nicknames.play(who),
+            "you": await self.hub.you_of_async(who),
+            "play": await self.hub.run_db(self.hub.chat.nicknames.play, who),
         })
 
     async def desktop_logout(self, request, address):
@@ -747,9 +794,9 @@ class DiscordLogin(session.Sessions):
             return self.fail(401, "login")
         try:
             key = digest(token)
-            if self.store.delete_session(key, kind="desktop"):
+            if await self.hub.run_db(self.store.delete_session, key, "desktop"):
                 self.hub.end_logins(session=key)
-                self.sync_pictures()
+                await self.sync_pictures_async()
         except StoreError:
             return self.fail(503, "busy")
         self.log.event("logout", tag=self.log.tag(address))

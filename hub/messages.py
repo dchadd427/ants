@@ -120,18 +120,25 @@ class Messages:
         blocked = ref in chat.commands.ignores.get(chat.ref(account), {})
         return followed, blocked
 
-    def name_of(self, ref, last, mine):
+    def name_of(self, ref, last, mine, offline_names=None):
         """The name that the account's pages are told for the person: the one they show now when they are here, else the one that their newest message to or from the account carried."""
         there = self.chat.account_of_ref(ref)
-        shown = self.chat.shown_name(there) if there is not None else None
+        if there is not None:
+            if offline_names is not None:
+                here = self.chat.sockets_of(there)
+                shown = here[0].identity.name if here else offline_names.get(there)
+            else:
+                shown = self.chat.shown_name(there)
+        else:
+            shown = None
         return shown or (last.frm_name if last.frm == ref else last.to_name)
 
-    def list_frame(self, account):
+    def list_frame_from(self, account, convs, offline_names=None):
         chat = self.chat
         mine = chat.ref(account)
         rows, total = [], 0
-        for other, last, unread in chat.store.dm_conversations(mine, self.limits.dm_list_max):
-            name = self.name_of(other, last, mine)
+        for other, last, unread in convs:
+            name = self.name_of(other, last, mine, offline_names=offline_names)
             followed, blocked = self.flags(account, other)
             row = {"h": chat.follows.teach(account, other, name), "name": name, "at": last.at, "text": preview(last.text), "me": 1 if last.frm == mine else 0, "u": unread, "f": 1 if followed else 0}
             if blocked:
@@ -139,6 +146,67 @@ class Messages:
             rows.append(row)
             total += unread
         return self.dumps({"t": "msgs", "n": total, "rows": rows})
+
+    def list_frame(self, account):
+        chat = self.chat
+        mine = chat.ref(account)
+        return self.list_frame_from(account, chat.store.dm_conversations(mine, self.limits.dm_list_max))
+
+    async def _list_frame_async(self, account, run_db):
+        chat = self.chat
+        mine = chat.ref(account)
+        await chat.follows.warm_async([account], run_db)
+        convs = await run_db(chat.store.dm_conversations, mine, self.limits.dm_list_max)
+        offline = []
+        for other, _, _ in convs:
+            there = chat.account_of_ref(other)
+            if there is not None and not chat.sockets_of(there) and there not in offline:
+                offline.append(there)
+        offline_names = {}
+        if offline:
+            def _load_names():
+                return {acc: chat.profile_shown_name(acc) for acc in offline}
+            offline_names = await run_db(_load_names)
+        return self.list_frame_from(account, convs, offline_names=offline_names)
+
+    async def send_list_async(self, peer, run_db, force=False):
+        who = peer.identity
+        if who is None:
+            return
+        try:
+            frame = await self._list_frame_async(who.account_id, run_db)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        if getattr(peer, "closed", False):
+            return
+        self.last[who.account_id] = frame
+        if force or b'"rows":[]' not in frame:
+            peer.send_text(frame)
+
+    async def send_lists_async(self, account, run_db):
+        if not self.chat.presence.sockets(account):
+            return
+        try:
+            frame = await self._list_frame_async(account, run_db)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        if self.last.get(account) == frame:
+            return
+        self.last[account] = frame
+        for peer in self.chat.presence.sockets(account):
+            peer.send_text(frame)
+
+    async def refresh_all_async(self, run_db):
+        for account in self.chat.accounts():
+            await self.send_lists_async(account, run_db)
+
+    async def after_purge_async(self, run_db):
+        self.used = None
+        await self.refresh_all_async(run_db)
 
     def send_list(self, peer, force=False):
         """The account's conversations, to one socket after the welcome (nothing for a reader, and nothing when there are none unless `force`)."""
@@ -334,9 +402,164 @@ class Messages:
             return say("self")
         say("open", h=chat.follows.teach(me, person.ref, person.name), to=person.name)
 
+    async def open_command_async(self, peer, word, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        say = lambda code, **fields: chat.commands.reply(peer, "msg", code, **fields)
+        try:
+            person, refusal = await chat.follows.resolve_async(me, word, run_db)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        if person is None:
+            return say(refusal)
+        if person.ref == chat.ref(me):
+            return say("self")
+        say("open", h=chat.follows.teach(me, person.ref, person.name), to=person.name)
+
     def forget(self, account):
         """The account forgot itself (hub/login.py): its messages are out of the store, for the other people of them as well; the pages that are open are sent their lists again."""
         self.sends.pop(self.chat.key_of(account), None)
         self.last = {}
         self.used = None
         self.refresh_all()
+
+    async def forget_async(self, account, run_db):
+        self.sends.pop(self.chat.key_of(account), None)
+        self.last = {}
+        self.used = None
+        await self.refresh_all_async(run_db)
+
+    async def on_frame_async(self, peer, kind, msg, run_db):
+        chat, who = self.chat, peer.identity
+        if who is None:
+            return chat.mistake(peer, "login")
+        handle = msg.get("h")
+        if set(msg) != SHAPES[kind] or not isinstance(handle, str) or not HANDLE.match(handle):
+            return chat.mistake(peer, "bad")
+        now, key = self.clock(), chat.key_of(who.account_id)
+        try:
+            if kind == "dm":
+                return await self._send_async(peer, handle, msg.get("text"), now, key, run_db)
+            if kind == "dmreport":
+                return await self._report_async(peer, handle, msg.get("id"), msg.get("why"), now, key, run_db)
+            if not self.reads.take(key, now):
+                return self.refuse(peer, handle, "rate")
+            person = await chat.follows.by_handle_async(who.account_id, handle, run_db)
+            if person is None:
+                return self.refuse(peer, handle, "who")
+            if kind == "dmopen":
+                return await self._open_async(peer, person, handle, run_db)
+            if kind == "dmread":
+                return await self._read_async(who.account_id, person, run_db)
+            return await self._delete_async(who.account_id, person, run_db)
+        except StoreError as e:
+            if chat.on_store_error:
+                chat.on_store_error(e)
+            return self.refuse(peer, handle, "busy")
+
+    async def _send_async(self, peer, handle, raw, now, key, run_db):
+        chat, who, limits = self.chat, peer.identity, self.limits
+        me = who.account_id
+        text, why = textrules.clean_line(raw)
+        if why is None and len(text) > limits.dm_chars:
+            why = "long"
+        if why:
+            return self.refuse(peer, handle, why)
+        banned, muted = await run_db(lambda: (chat.store.is_banned(me), bool(chat.store.muted_until(me))))
+        if banned:
+            return self.refuse(peer, handle, "banned")
+        if muted:
+            return self.refuse(peer, handle, "muted")
+        if who.young:
+            return self.refuse(peer, handle, "young")
+        person = await chat.follows.by_handle_async(me, handle, run_db)
+        mine = chat.ref(me)
+        if person is None or person.ref == mine or chat.follows.is_banned(person.ref):
+            return self.refuse(peer, handle, "who")
+        if self.used is None:
+            self.used = (await run_db(chat.store.dm_usage))[2]
+        if self.used >= limits.db_max_bytes * limits.dm_table_percent // 100:
+            return self.refuse(peer, handle, "full")
+        new = not await run_db(chat.store.dm_thread, mine, person.ref, 1)
+        why = self.check(key, person.ref, text, new, now)
+        if why:
+            return self.refuse(peer, handle, why)
+        blocked = chat.commands.ignores_ref(person.ref, mine, me)
+        try:
+            kept = await run_db(chat.store.dm_add, mine, person.ref, who.name, person.name, text, blocked, limits.dm_thread_max)
+        except StoreError:
+            self.refund(key, person.ref, text, new)
+            raise
+        self.used = (self.used or 0) + len(text.encode("utf-8")) + len(who.name.encode("utf-8")) + len(person.name.encode("utf-8")) + OVERHEAD
+        await chat.follows.warm_async([me] + ([person.account] if person.account else []), run_db)
+        followed, _ = self.flags(me, person.ref)
+        frame = {"t": "msg", "h": chat.follows.teach(me, person.ref, person.name), "name": person.name, "id": kept.id, "at": kept.at, "text": kept.text, "me": 1, "u": 0, "f": 1 if followed else 0}
+        data = self.dumps(frame)
+        for p in chat.presence.sockets(me):
+            p.send_text(data)
+        self.last.pop(me, None)
+        if blocked:
+            return
+        alert = await run_db(chat.people.add_for_ref, person.ref, "msg", {"from": who.name, "fr": mine}, mine, None, 1, True)
+        receiver = person.account
+        if receiver is None or not chat.presence.sockets(receiver):
+            return
+        unread = await run_db(chat.store.dm_unread, person.ref, mine)
+        theirs, _ = self.flags(receiver, mine)
+        data = self.dumps({"t": "msg", "h": chat.follows.teach(receiver, mine, who.name), "name": who.name, "id": kept.id, "at": kept.at, "text": kept.text, "me": 0, "u": unread, "f": 1 if theirs else 0})
+        for p in chat.presence.sockets(receiver):
+            p.send_text(data)
+        self.last.pop(receiver, None)
+        if alert is not None:
+            chat.people.deliver(receiver, alert)
+            await chat.people.send_lists_async(receiver, run_db)
+
+    async def _open_async(self, peer, person, handle, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        mine = chat.ref(me)
+        await chat.follows.warm_async([me], run_db)
+        rows = await run_db(chat.store.dm_thread, mine, person.ref, self.limits.dm_shown)
+        followed, blocked = self.flags(me, person.ref)
+        frame = {"t": "thread", "h": handle, "name": person.name, "f": 1 if followed else 0, "rows": [dict({"id": m.id, "at": m.at, "text": m.text}, **({"me": 1} if m.frm == mine else {})) for m in rows]}
+        if blocked:
+            frame["b"] = 1
+        peer.send_text(self.dumps(frame))
+        await self._read_async(me, person, run_db)
+
+    async def _read_async(self, account, person, run_db):
+        chat = self.chat
+        mine = chat.ref(account)
+        changed, dropped = await run_db(lambda: (chat.store.dm_read(mine, person.ref), chat.store.drop_alerts_from(mine, person.ref, "msg")))
+        if changed:
+            self.last.pop(account, None)
+        await self.send_lists_async(account, run_db)
+        if dropped:
+            await chat.people.send_lists_async(account, run_db)
+
+    async def _delete_async(self, account, person, run_db):
+        chat = self.chat
+        mine = chat.ref(account)
+        dropped = await run_db(lambda: (chat.store.dm_delete(mine, person.ref), chat.store.drop_alerts_from(mine, person.ref, "msg"))[1])
+        self.used = None
+        self.last.pop(account, None)
+        await self.send_lists_async(account, run_db)
+        if dropped:
+            await chat.people.send_lists_async(account, run_db)
+
+    async def _report_async(self, peer, handle, number, why, now, key, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        if type(number) is not int or not 0 < number < 2 ** 62 or why not in REPORT_REASONS:
+            return chat.mistake(peer, "bad")
+        person = await chat.follows.by_handle_async(me, handle, run_db)
+        mine = chat.ref(me)
+        if person is None or await run_db(chat.store.dm_get, mine, person.ref, number) is None:
+            return self.refuse(peer, handle, "gone" if person is not None else "who")
+        first = (await run_db(chat.store.report_find, mine, number)) is None
+        if first and not self.reports.take(key, now):
+            return self.refuse(peer, handle, "rate")
+        done = await run_db(chat.store.report_add, mine, person.ref, peer.identity.name, person.name, why, number, self.limits.report_context)
+        if done is None:
+            return self.refuse(peer, handle, "gone")
+        if first:
+            await run_db(chat.store.log_action, (mine, "report", person.ref, str(done)))
+        self.used = None
+        peer.send_text(self.dumps({"t": "dmreported", "h": handle, "id": number}))
