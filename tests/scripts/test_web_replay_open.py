@@ -64,14 +64,14 @@ class TheStrip(unittest.TestCase):
     css = private_text("web", "matches.css")
 
     def test_it_stands_between_the_header_and_the_tools_with_the_approved_words(self):
-        order = [self.page.index(x) for x in ('<header class="sb"', 'id="opener"', 'id="open-note"', 'id="tools"', 'id="list-panel"')]
+        order = [self.page.index(x) for x in ('<header class="topnav topnav--site"', 'id="opener"', 'id="open-note"', 'id="tools"', 'id="list-panel"')]
         self.assertEqual(order, sorted(order))
         strip = self.page[self.page.index('<section class="panel opener"'):self.page.index('<div id="open-note"')]
         has(self, 'aria-labelledby="opener-h" hidden>', strip)                                         # (hidden until the script knows that the browser can read a file)
         for words in ('<h2 id="opener-h">Got a replay file?</h2>', "Watch a downloaded .antsrep here. It stays on this device: nothing is uploaded.", "Open a replay file</button>"):
             has(self, words, strip)
         has(self, '<div id="open-note" aria-live="polite" hidden></div>', self.page)
-        veil = self.page[self.page.index('<div class="dropveil"'):self.page.index('<script src="site_nav.js">')]
+        veil = self.page[self.page.index('<div class="dropveil"'):self.page.index('<script src="/site_topnav.js">')]
         for words in ("Drop the replay file to watch it", "It stays on this device. Nothing is uploaded.", 'hidden aria-hidden="true"'):
             has(self, words, veil)
 

@@ -1299,6 +1299,7 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
                         const uint8_t sender = local_player_id_ < 4 ? local_player_id_ : 0u;
                         hud_.add_tactical_ping(kind, sender, sim_.get_player_name(sender), snapped_wx, snapped_wy);
                         audio_mixer_.play_sfx(ping_sound_id(kind), 0.75f, 200, false, 0);
+                        on_tutorial_tactical_ping(kind, snapped_wx, snapped_wy);
                     });
                 }
             }

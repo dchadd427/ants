@@ -473,7 +473,7 @@ async function partCards(browser, shot) {
         await ctx.close();
     }
     {
-        const { ctx, page } = await newPage(browser, DESKTOP, { failure: 4, text: 'the map Dune.lvl is not in Original-Ants/Maps (the replay needs it; --maps-dir says where the maps are)', map: 'Dune.lvl', turns: 20060 });
+        const { ctx, page } = await newPage(browser, DESKTOP, { failure: 4, text: 'the map Dune.lvl is not in assets/maps or Community-Maps (the replay needs it; --maps-dir says where the maps are)', map: 'Dune.lvl', turns: 20060 });
         await open(page, asFile(NAME, FIXTURE));
         const card = await cardOf(page);
         check('the game has not the map (its own words for a folder that lacks it): "This site doesn’t have the map" with the map\'s name', card.title === 'This site doesn’t have the map' && /played on the map Dune\.lvl/.test(card.body) && card.downloads === 0, JSON.stringify(card));
@@ -569,7 +569,7 @@ async function partCards(browser, shot) {
         await open(page, asFile('dune.antsrep', dune(false)));
         await stubStarted(page);
         const maps = askedFor(site.hits.slice(before), /^\/maps\/files\//);
-        check('a map of the library that the site has: fetched by its name, checked against the head\'s hash and handed to the game', maps.length === 1 && maps[0].path === '/maps/files/Dune.lvl' && (await stubSha(page, 'Original-Ants/Maps/Dune.lvl')) === sha256(DUNE));
+        check('a map of the library that the site has: fetched by its name, checked against the head\'s hash and handed to the game', maps.length === 1 && maps[0].path === '/maps/files/Dune.lvl' && (await stubSha(page, 'assets/maps/Dune.lvl')) === sha256(DUNE));
         check('... the whole visit carries no body and asks for no recording', bodiless(site.hits.slice(before)) && askedFor(site.hits.slice(before), /^\/(replays|history\/)/).length === 0);
         await ctx.close();
     }
@@ -579,7 +579,7 @@ async function partCards(browser, shot) {
         const before = site.hits.length;
         await open(page, asFile('dune.antsrep', dune(true)));
         await stubStarted(page);
-        check('a file that carries its map plays with nothing fetched: the map the game gets is the file\'s', askedFor(site.hits.slice(before), /^\/maps\/files\//).length === 0 && (await stubSha(page, 'Original-Ants/Maps/Dune.lvl')) === sha256(DUNE));
+        check('a file that carries its map plays with nothing fetched: the map the game gets is the file\'s', askedFor(site.hits.slice(before), /^\/maps\/files\//).length === 0 && (await stubSha(page, 'assets/maps/Dune.lvl')) === sha256(DUNE));
         await ctx.close();
         const { ctx: c2, page: p2 } = await newPage(browser, DESKTOP, null);
         const before2 = site.hits.length;

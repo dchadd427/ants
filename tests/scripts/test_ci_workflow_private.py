@@ -835,12 +835,41 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
 
     def test_three_os_builds_are_release_dry_run_and_only_publish_job_uploads_to_ants_dist(self):
         jobs = INSTALLERS.doc["jobs"]
-        self.assertEqual(set(jobs), {"plan", "windows", "macos", "linux", "publish"})
+        self.assertEqual(set(jobs), {"plan", "assets-3d", "windows", "macos", "linux", "publish"})
+        pack_files = ("manifest_3d.json", "textures_3d.pack", "ants_3d.pack", "items_3d.pack", "terrain_3d.pack")
+
+        assets_job = jobs["assets-3d"]
+        self.assertEqual(assets_job["needs"], "plan")
+        assets_text = "\n".join(step.get("run", "") for step in assets_job["steps"])
+        self.assertIn("python3 -m tools.ant_models.build_game_pack --out assets/models_3d", assets_text)
+        self.assertNotIn("--web", assets_text)
+        self.assertIn("rm -f assets/models_3d/*.gz", assets_text)
+        for pack_file in pack_files:
+            self.assertIn(pack_file, assets_text)
+        self.assertNotIn("ANTS_DIST_TOKEN", "\n".join(code_lines(INSTALLERS, "assets-3d")))
+        self.assertNotIn("secrets.", "\n".join(code_lines(INSTALLERS, "assets-3d")))
+        assets_uploads = [s for s in assets_job["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
+        self.assertEqual(len(assets_uploads), 1)
+        self.assertEqual(assets_uploads[0].get("with", {}).get("name"), "models-3d-packs")
+
+        expected_unpacked = {
+            "windows": "dist/win-unpacked/resources/assets/models_3d",
+            "macos": "Contents/Resources/assets/models_3d",
+            "linux": "dist/linux-unpacked/resources/assets/models_3d",
+        }
         for os_job in ("windows", "macos", "linux"):
-            self.assertEqual(jobs[os_job]["needs"], "plan", os_job)
+            self.assertEqual(set(jobs[os_job]["needs"]), {"plan", "assets-3d"}, os_job)
+            downloads = [s for s in jobs[os_job]["steps"] if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+            self.assertEqual(len(downloads), 1, os_job)
+            self.assertEqual(downloads[0].get("with", {}).get("name"), "models-3d-packs", os_job)
+            self.assertEqual(downloads[0].get("with", {}).get("path"), "assets/models_3d", os_job)
             text = "\n".join(step.get("run", "") for step in jobs[os_job]["steps"])
             self.assertIn("-DANTS_RELEASE_BUILD=ON", text, os_job)
             self.assertIn("--publish never", text, os_job)
+            self.assertIn("../assets/models_3d/", text, os_job)
+            self.assertIn(expected_unpacked[os_job], text, os_job)
+            for pack_file in pack_files:
+                self.assertIn(pack_file, text, os_job)
             self.assertNotIn("ANTS_DIST_TOKEN", "\n".join(code_lines(INSTALLERS, os_job)), os_job)
             self.assertNotIn("secrets.", "\n".join(code_lines(INSTALLERS, os_job)), os_job)
         win_text = "\n".join(step.get("run", "") for step in jobs["windows"]["steps"])

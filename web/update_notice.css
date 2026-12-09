@@ -27,6 +27,7 @@ body[data-screen="room"] .upd-strip .u-room { display: block; }
 .upd-strip .u-ac { display: flex; flex-wrap: wrap; gap: 10px; flex: 0 0 auto; margin-left: auto; }
 .upd-strip .u-b { min-height: 40px; padding: 4px 16px; }
 body > .upd-strip { width: 100%; max-width: 1280px; margin-bottom: 16px; }            /* (the game page: the strip is as wide as its bar) */
+.screen > .upd-strip { width: min(1220px, calc(100% - 32px)); margin: 12px auto 0; } /* (site pages with full-bleed topnav: align strip to .wrap) */
 @media (max-width: 719px) { .upd-strip { padding: 10px 12px; } }
 @media (max-width: 359px) { .upd .u-b { padding: 6px 14px; } .upd-strip .u-tx { flex-basis: 100%; } .upd-strip .u-ac { margin-left: 0; width: 100%; } .upd-strip .u-ac .u-b { flex: 1 1 0; } }
 

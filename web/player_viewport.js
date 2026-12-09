@@ -58,38 +58,107 @@ function isInCountdown() {
     }
 }
 
-// Render scale, DPR, and explicit Web Render Resolution ("1920x1080" by default, or "auto" / "WxH")
+// Render scale, DPR, and aspect-matched Web Render Resolution ("auto" by default, or height tier "720p".."2160p")
 var ANTS_WEB_RES_KEY = 'ants.web_res.v1';
-var ANTS_WEB_RES_DEFAULT = (typeof antsIsMobileDevice === 'function' && antsIsMobileDevice())
-    ? '1280x720'
-    : ((typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : '1920x1080');
+var ANTS_WEB_RES_DEFAULT = (typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : 'auto';
 var webRenderScale = 1.0;
 var webMaxPixels = 0;         // 0 = uncapped native physical pixels
 var webMaxDpr = 2.0;
+var webRenderScaleSet = false;
 var lastAppliedW = 0;
 var lastAppliedH = 0;
+var lastTargetBacking = { w: 0, h: 0, capped: false };
+var lastAutoBacking = { w: 0, h: 0, capped: false };
+var webResWatchers = [];
+
+function parseWebResolution(raw) {
+    if (typeof raw !== 'string') return '';
+    var s = raw.trim().toLowerCase().replace(',', 'x');
+    if (!s) return '';
+    var valid = (s === 'auto' || s === 'native' || s === '4k' ||
+        s === '720p' || s === '900p' || s === '1080p' || s === '1440p' || s === '2160p');
+    if (!valid) {
+        var m = /^(\d{3,5})\s*[x\u00d7]\s*(\d{3,5})$/.exec(s);
+        if (!m) return '';
+        var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+        if (w < 640 || h < 480 || w > 100000 || h > 100000) return '';
+        if (typeof AntsShapes === 'undefined' || typeof AntsShapes.normalizeWebResolution !== 'function') {
+            return w + 'x' + h;
+        }
+    }
+    if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.normalizeWebResolution === 'function') {
+        return AntsShapes.normalizeWebResolution(s);
+    }
+    return s === 'native' ? 'auto' : (s === '4k' ? '2160p' : s);
+}
 
 function normalizeWebResolution(raw) {
-    if (typeof raw !== 'string') return ANTS_WEB_RES_DEFAULT;
-    var s = raw.trim().toLowerCase();
-    if (!s) return ANTS_WEB_RES_DEFAULT;
-    if (s === 'auto' || s === 'native') return 'auto';
-    var m = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(s);
-    if (!m) return ANTS_WEB_RES_DEFAULT;
-    var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-    if (w < 640 || h < 480 || w > 7680 || h > 4320) return ANTS_WEB_RES_DEFAULT;
-    return w + 'x' + h;
+    if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.normalizeWebResolution === 'function') {
+        return AntsShapes.normalizeWebResolution(raw);
+    }
+    return parseWebResolution(raw) || ANTS_WEB_RES_DEFAULT;
+}
+
+function notifyWebResWatchers() {
+    webResWatchers.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
 }
 
 var webResolution = (function () {
+    var fromIni = typeof antsReadIniSetting === 'function' ? parseWebResolution(antsReadIniSetting('web_resolution')) : '';
+    if (fromIni) {
+        try { window.localStorage.setItem(ANTS_WEB_RES_KEY, fromIni); } catch (e) {}
+        return fromIni;
+    }
     var stored = '';
     try { stored = window.localStorage.getItem(ANTS_WEB_RES_KEY) || ''; } catch (e) {}
-    if (!stored && typeof antsReadIniSetting === 'function') stored = antsReadIniSetting('web_resolution');
     return normalizeWebResolution(stored);
 })();
 
 window.antsGetWebResolution = function () {
     return webResolution;
+};
+
+window.antsOnWebResolution = function (fn) {
+    if (typeof fn !== 'function') return function () {};
+    webResWatchers.push(fn);
+    return function () { var at = webResWatchers.indexOf(fn); if (at !== -1) webResWatchers.splice(at, 1); };
+};
+
+window.antsGetWebResolutionState = function () {
+    var autoW = lastAutoBacking.w, autoH = lastAutoBacking.h, autoCapped = !!lastAutoBacking.capped;
+    if (!(autoW > 0 && autoH > 0) && stageElement && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function') {
+        var style = window.getComputedStyle(stageElement);
+        var availW = stageElement.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+        var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+        if (availW > 0 && availH > 0) {
+            var dpr = window.devicePixelRatio || 1;
+            var fit = ANTS_PAGE.fitBox(availW, availH, Math.min(dpr, webMaxDpr), ANTS_ASPECT);
+            var est = AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr);
+            autoW = est.w; autoH = est.h; autoCapped = !!est.capped;
+        }
+    }
+    return {
+        value: webResolution,
+        aspect: ANTS_ASPECT,
+        w: lastTargetBacking.w,
+        h: lastTargetBacking.h,
+        autoW: autoW,
+        autoH: autoH,
+        autoCapped: autoCapped,
+        maxPixels: webMaxPixels,
+        maxDpr: webMaxDpr,
+        scaleSet: webRenderScaleSet
+    };
+};
+
+window.antsDescribeWebResolution = function (val) {
+    var id = normalizeWebResolution(val !== undefined ? val : webResolution);
+    if (typeof AntsShapes === 'undefined') return id;
+    if (id === 'auto') {
+        var st = window.antsGetWebResolutionState();
+        return AntsShapes.webResolutionAutoLabel(window, ANTS_ASPECT, (st.autoW > 0 && st.autoH > 0) ? { w: st.autoW, h: st.autoH } : null);
+    }
+    return AntsShapes.webResolutionLabel(id, ANTS_ASPECT) || id;
 };
 
 window.antsPickWebResolution = function (id, persist) {
@@ -100,6 +169,7 @@ window.antsPickWebResolution = function (id, persist) {
         if (typeof antsWriteIniSetting === 'function') antsWriteIniSetting('web_resolution', next);
     }
     layoutBox(true);
+    notifyWebResWatchers();
 };
 
 window.antsSetRenderScale = function (scale, maxPixels, maxDpr) {
@@ -118,37 +188,41 @@ window.antsSetRenderScale = function (scale, maxPixels, maxDpr) {
         var parsedDpr = Number(maxDpr);
         if (isFinite(parsedDpr) && parsedDpr > 0) md = Math.max(1.0, Math.min(3.0, parsedDpr));
     }
-    if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels && Math.abs(md - webMaxDpr) < 1e-4) return;
+    var wasSet = webRenderScaleSet;
+    webRenderScaleSet = true;
+    if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels && Math.abs(md - webMaxDpr) < 1e-4) {
+        if (!wasSet) notifyWebResWatchers();
+        return;
+    }
     webRenderScale = n;
     webMaxPixels = mp;
     webMaxDpr = md;
     layoutBox(true);
+    notifyWebResWatchers();
 };
 
 function computeTargetBackingSize(fitCssW, fitCssH, dpr, is3dView) {
     if (!is3dView) {
-        return { w: Math.max(1, Math.round(fitCssW * dpr)), h: Math.max(1, Math.round(fitCssH * dpr)) };
+        return { w: Math.max(1, Math.round(fitCssW * dpr)), h: Math.max(1, Math.round(fitCssH * dpr)), capped: false };
     }
-    var aspect = fitCssW / Math.max(1, fitCssH);
-    var scaledW, scaledH;
-    if (webResolution !== 'auto') {
-        var parts = webResolution.split('x');
-        var rw = parseInt(parts[0], 10) || 1920;
-        var rh = parseInt(parts[1], 10) || 1080;
-        var targetPixels = rw * rh;
-        scaledW = Math.max(1, Math.round(Math.sqrt(targetPixels * aspect)));
-        scaledH = Math.max(1, Math.round(Math.sqrt(targetPixels / aspect)));
-    } else {
-        var effectiveDpr = Math.min(dpr, webMaxDpr);
-        scaledW = Math.max(1, Math.round(fitCssW * effectiveDpr * webRenderScale));
-        scaledH = Math.max(1, Math.round(fitCssH * effectiveDpr * webRenderScale));
-        if (webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
-            var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
-            scaledW = Math.max(1, Math.round(scaledW * capFactor));
-            scaledH = Math.max(1, Math.round(scaledH * capFactor));
-        }
+    if (webResolution !== 'auto' && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionSize === 'function') {
+        var fixed = AntsShapes.webResolutionSize(webResolution, ANTS_ASPECT);
+        if (fixed) return { w: fixed.w, h: fixed.h, capped: false };
     }
-    return { w: scaledW, h: scaledH };
+    if (typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function') {
+        return AntsShapes.webResolutionAutoSize(fitCssW, fitCssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr);
+    }
+    var effectiveDpr = Math.min(dpr, webMaxDpr);
+    var scaledW = Math.max(1, Math.round(fitCssW * effectiveDpr * webRenderScale));
+    var scaledH = Math.max(1, Math.round(fitCssH * effectiveDpr * webRenderScale));
+    var capped = false;
+    if (webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
+        var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
+        scaledW = Math.max(1, Math.round(scaledW * capFactor));
+        scaledH = Math.max(1, Math.round(scaledH * capFactor));
+        capped = true;
+    }
+    return { w: scaledW, h: scaledH, capped: capped };
 }
 
 function layoutBox(force) {
@@ -161,7 +235,13 @@ function layoutBox(force) {
     var is3dView = !(document.body && document.body.classList && document.body.classList.contains('view-2d'));
     var fitDpr = is3dView ? Math.min(dpr, webMaxDpr) : dpr;
     var fit = ANTS_PAGE.fitBox(availW, availH, fitDpr, ANTS_ASPECT);
+    var autoTarget = (is3dView && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function')
+        ? AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr)
+        : { w: fit.bw, h: fit.bh, capped: false };
+    var prevAutoW = lastAutoBacking.w, prevAutoH = lastAutoBacking.h, prevAutoCapped = lastAutoBacking.capped;
+    lastAutoBacking = autoTarget;
     var target = computeTargetBackingSize(fit.cssW, fit.cssH, dpr, is3dView);
+    lastTargetBacking = target;
     var key = fit.bw + 'x' + fit.bh + '@' + fitDpr + ':' + target.w + 'x' + target.h + ':' + webResolution;
     var cssW = fit.cssW + 'px';
     var cssH = fit.cssH + 'px';
@@ -194,6 +274,9 @@ function layoutBox(force) {
     snapBox();
     refreshCanvasRect();
     if (told) keepLockedCursor();
+    if (prevAutoW !== autoTarget.w || prevAutoH !== autoTarget.h || prevAutoCapped !== autoTarget.capped) {
+        notifyWebResWatchers();
+    }
 }
 
 function snapBox() {

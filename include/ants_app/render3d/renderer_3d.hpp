@@ -206,6 +206,10 @@ public:
         return 0.0f;
     }
 
+    static constexpr bool web_use_fxaa_for(GraphicsQuality quality) noexcept {
+        return quality > GraphicsQuality::Low;
+    }
+
     Renderer3D() = default;
     ~Renderer3D();
 
@@ -355,6 +359,7 @@ private:
     std::vector<WaterRipple> ripples_;
     std::vector<InstanceData3D> carried_lunchboxes_;
     VfxFrameData vfx_data_;
+    StormLightningAnchor storm_lightning_anchor_{};
 
     uint64_t frame_id_{0};
     Render3DStats stats_{};

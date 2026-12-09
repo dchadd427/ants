@@ -27,27 +27,14 @@
     ];
     // SHAPE_TABLE_END
 
-    // Standard web 3D internal render resolutions (descending by pixel count, prefixed by `auto`).
+    // Aspect-agnostic 3D render resolution tiers (heights are multiples of 90 = LCM(3,2,5,9) so every shape snaps cleanly).
     var WEB_RESOLUTION_PRESETS = [
-        { id: 'auto', name: 'auto', label: 'Auto (Native)', width: 0, height: 0, tag: 'Native', place: 'auto' },
-        { id: '5120x1440', name: '5120x1440', label: '5120 \u00d7 1440 (DQHD)', width: 5120, height: 1440, tag: 'DQHD', place: 0 },
-        { id: '3840x2160', name: '3840x2160', label: '3840 \u00d7 2160 (4K UHD)', width: 3840, height: 2160, tag: '4K UHD', place: 1 },
-        { id: '3840x1600', name: '3840x1600', label: '3840 \u00d7 1600 (UW4K)', width: 3840, height: 1600, tag: 'UW4K', place: 2 },
-        { id: '3440x1440', name: '3440x1440', label: '3440 \u00d7 1440 (UWQHD)', width: 3440, height: 1440, tag: 'UWQHD', place: 3 },
-        { id: '2560x1600', name: '2560x1600', label: '2560 \u00d7 1600 (WQXGA)', width: 2560, height: 1600, tag: 'WQXGA', place: 4 },
-        { id: '2560x1440', name: '2560x1440', label: '2560 \u00d7 1440 (QHD)', width: 2560, height: 1440, tag: 'QHD', place: 5 },
-        { id: '2560x1080', name: '2560x1080', label: '2560 \u00d7 1080 (UWFHD)', width: 2560, height: 1080, tag: 'UWFHD', place: 6 },
-        { id: '1920x1200', name: '1920x1200', label: '1920 \u00d7 1200 (WUXGA)', width: 1920, height: 1200, tag: 'WUXGA', place: 7 },
-        { id: '1920x1080', name: '1920x1080', label: '1920 \u00d7 1080 (Full HD)', width: 1920, height: 1080, tag: 'Full HD', place: 8 },
-        { id: '1680x1050', name: '1680x1050', label: '1680 \u00d7 1050 (WSXGA+)', width: 1680, height: 1050, tag: 'WSXGA+', place: 9 },
-        { id: '1600x900', name: '1600x900', label: '1600 \u00d7 900 (HD+)', width: 1600, height: 900, tag: 'HD+', place: 10 },
-        { id: '1440x900', name: '1440x900', label: '1440 \u00d7 900 (WXGA+)', width: 1440, height: 900, tag: 'WXGA+', place: 11 },
-        { id: '1366x768', name: '1366x768', label: '1366 \u00d7 768 (WXGA)', width: 1366, height: 768, tag: 'WXGA', place: 12 },
-        { id: '1280x1024', name: '1280x1024', label: '1280 \u00d7 1024 (SXGA)', width: 1280, height: 1024, tag: 'SXGA', place: 13 },
-        { id: '1280x800', name: '1280x800', label: '1280 \u00d7 800 (WXGA)', width: 1280, height: 800, tag: 'WXGA', place: 14 },
-        { id: '1280x720', name: '1280x720', label: '1280 \u00d7 720 (HD)', width: 1280, height: 720, tag: 'HD', place: 15 },
-        { id: '1024x768', name: '1024x768', label: '1024 \u00d7 768 (XGA)', width: 1024, height: 768, tag: 'XGA', place: 16 },
-        { id: '800x600', name: '800x600', label: '800 \u00d7 600 (SVGA)', width: 800, height: 600, tag: 'SVGA', place: 17 }
+        { id: 'auto', name: 'auto', label: 'Auto (Native)', height: 0, tag: 'Native', place: 'auto' },
+        { id: '720p', name: '720p', label: '720p', height: 720, tag: 'HD', place: 0 },
+        { id: '900p', name: '900p', label: '900p', height: 900, tag: 'HD+', place: 1 },
+        { id: '1080p', name: '1080p', label: '1080p', height: 1080, tag: 'Full HD', place: 2 },
+        { id: '1440p', name: '1440p', label: '1440p', height: 1440, tag: 'QHD', place: 3 },
+        { id: '2160p', name: '2160p', label: '4K', height: 2160, tag: '4K UHD', place: 4 }
     ];
 
     // Two questions about a screen, asked of every row of the table (a row added later counts with no other change): forScreen, the selector's "fills your screen" tag, which has a cutoff
@@ -55,7 +42,7 @@
     var FILLS_WITHIN = 0.08;
     var FALLBACK = '16:9';
     var AUTO = 'auto';                       // the name that the settings list gives its Automatic row (no shape is called so)
-    var DEFAULT_WEB_RESOLUTION = '1920x1080'; // default internal WebGL render resolution (user can switch to Auto or any preset)
+    var DEFAULT_WEB_RESOLUTION = 'auto';     // default internal WebGL render resolution (Auto follows screen shape and Graphics quality cap)
     var WAIT_MS = 300;                       // the quiet that a change of the window's size or way needs before the picture is picked again
 
     function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
@@ -80,47 +67,78 @@
     }
 
     function normalizeWebResolution(raw) {
-        var text = typeof raw === 'string' ? raw.trim().toLowerCase().replace(',', 'x') : '';
-        if (!text) return DEFAULT_WEB_RESOLUTION;
-        if (text === AUTO) return AUTO;
-        var m = /^(\d{3,5})x(\d{3,5})$/.exec(text);
+        var t = typeof raw === 'string' ? raw.trim().toLowerCase().replace(',', 'x') : '';
+        if (!t || t === AUTO || t === 'native') return AUTO;
+        if (t === '4k' || t === '2160p') return '2160p';
+        if (t === '720p' || t === '900p' || t === '1080p' || t === '1440p') return t;
+        var m = /^(\d{3,5})\s*[x\u00d7]\s*(\d{3,5})$/.exec(t);
         if (!m) return DEFAULT_WEB_RESOLUTION;
         var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-        if (!isFinite(w) || !isFinite(h) || w < 640 || h < 480 || w > 100000 || h > 100000) return DEFAULT_WEB_RESOLUTION;
-        return w + 'x' + h;
+        if (!isSize(w, h) || w < 640 || h < 480 || w > 100000 || h > 100000) return DEFAULT_WEB_RESOLUTION;
+        return h <= 810 ? '720p' : h <= 990 ? '900p' : h <= 1260 ? '1080p' : h <= 1800 ? '1440p' : '2160p';
+    }
+
+    function shapeForRes(name) { return rowOf(parse(name) || FALLBACK) || rowOf(FALLBACK); }
+    function resRowOf(id) { return Object.prototype.hasOwnProperty.call(WEB_RES_BY_NAME, id) ? WEB_RES_BY_NAME[id] : null; }
+
+    function webResolutionSize(tierId, aspectName) {
+        var e = resRowOf(normalizeWebResolution(tierId));
+        if (!e || !(e.height > 0)) return null;
+        var s = shapeForRes(aspectName), k = Math.max(1, Math.round(e.height / s.stepH));
+        return { w: k * s.stepW, h: k * s.stepH, k: k };
+    }
+
+    function webResolutionAutoSize(fitW, fitH, dpr, aspectName, scale, maxPx, maxDpr) {
+        var s = shapeForRes(aspectName), realDpr = dpr > 0 && isFinite(dpr) ? dpr : 1;
+        var eff = Math.min(realDpr, maxDpr > 0 && isFinite(maxDpr) ? maxDpr : 2.0);
+        var sc = scale > 0 && isFinite(scale) ? scale : 1.0;
+        var kNat = Math.max(1, Math.round(Math.min(Math.max(1, fitW * realDpr) / s.stepW, Math.max(1, fitH * realDpr) / s.stepH)));
+        var k = Math.max(1, Math.round(Math.min(Math.max(1, fitW * eff * sc) / s.stepW, Math.max(1, fitH * eff * sc) / s.stepH)));
+        var hasCap = maxPx > 0 && isFinite(maxPx), capped = hasCap && k < kNat;
+        if (hasCap && k * s.stepW * k * s.stepH > maxPx) {
+            var capK = Math.max(1, Math.floor(Math.sqrt(maxPx / (s.stepW * s.stepH))));
+            if (capK < k) { k = capK; capped = true; }
+        }
+        return { w: k * s.stepW, h: k * s.stepH, k: k, capped: capped };
+    }
+
+    function webResolutionLabel(tierId, aspectName) {
+        var e = resRowOf(normalizeWebResolution(tierId)), sz = e ? webResolutionSize(e.name, aspectName) : null;
+        return e && sz ? (e.label + ' \u00b7 ' + sz.w + ' \u00d7 ' + sz.h) : '';
     }
 
     function nativePhysicalSize(win) {
         try {
             if (!win || !win.screen) return null;
             var dpr = (typeof win.devicePixelRatio === 'number' && isFinite(win.devicePixelRatio) && win.devicePixelRatio > 0) ? win.devicePixelRatio : 1;
-            var w = Math.round(win.screen.width * dpr);
-            var h = Math.round(win.screen.height * dpr);
+            var w = Math.round(win.screen.width * dpr), h = Math.round(win.screen.height * dpr);
             return isSize(w, h) ? { w: w, h: h } : null;
-        } catch (e) {
-            return null;
-        }
+        } catch (e) { return null; }
     }
 
-    function webResolutionAutoLabel(win) {
-        var sz = nativePhysicalSize(win);
+    function webResolutionAutoLabel(win, aspectName, backing) {
+        var has = backing && isSize(backing.w, backing.h), sz = has ? backing : nativePhysicalSize(win);
+        if (sz && !has && aspectName) {
+            var s = shapeForRes(aspectName), k = Math.max(1, Math.floor(Math.min(sz.w / s.stepW, sz.h / s.stepH)));
+            sz = { w: k * s.stepW, h: k * s.stepH };
+        }
         return sz ? ('Auto (Native \u2014 ' + sz.w + ' \u00d7 ' + sz.h + ')') : 'Auto (Native)';
     }
 
-    var WEB_RES_ROWS = WEB_RESOLUTION_PRESETS.slice(1).map(function (entry, idx) {
-        return { name: entry.name, label: entry.label, text: entry.label, width: entry.width, height: entry.height, tag: entry.tag, place: idx };
+    var WEB_RES_ROWS = WEB_RESOLUTION_PRESETS.slice(1).map(function (e, idx) {
+        return { name: e.name, label: e.label, text: e.label, height: e.height, tag: e.tag, place: idx };
     });
     var WEB_RES_BY_NAME = {};
-    WEB_RES_ROWS.forEach(function (entry) { WEB_RES_BY_NAME[entry.name] = entry; });
+    WEB_RES_ROWS.forEach(function (e) { WEB_RES_BY_NAME[e.name] = e; });
 
-    function webResolutionTable() {
-        return {
-            AUTO: AUTO,
-            rows: WEB_RES_ROWS,
-            rowOf: function (name) {
-                return (typeof name === 'string' && Object.prototype.hasOwnProperty.call(WEB_RES_BY_NAME, name)) ? WEB_RES_BY_NAME[name] : null;
-            }
-        };
+    function webResolutionTable(aspectName) {
+        var by = {}, rows = WEB_RES_ROWS.map(function (e) {
+            var sz = webResolutionSize(e.name, aspectName);
+            var r = { name: e.name, label: e.label, text: sz ? (e.label + ' \u00b7 ' + sz.w + ' \u00d7 ' + sz.h) : e.label, width: sz ? sz.w : 0, height: sz ? sz.h : e.height, tag: e.tag, place: e.place };
+            by[r.name] = r;
+            return r;
+        });
+        return { AUTO: AUTO, rows: rows, rowOf: function (n) { return (typeof n === 'string' && Object.prototype.hasOwnProperty.call(by, n)) ? by[n] : null; } };
     }
 
     // The row of a shape's name, or null for a text that is no shape (a number, a blank behind a name, a name of the object's own: nothing but the names counts)
@@ -232,5 +250,5 @@
         return { stop: function () { if (timer !== null) win.clearTimeout(timer); timer = null; ends.forEach(function (end) { end(); }); ends = []; } };
     }
 
-    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, labelFor: labelFor, autoLabel: autoLabel, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO, DEFAULT_WEB_RESOLUTION: DEFAULT_WEB_RESOLUTION, defaultWebResolution: DEFAULT_WEB_RESOLUTION, ANTS_WEB_RESOLUTIONS: WEB_RESOLUTION_PRESETS, webResolutions: WEB_RESOLUTION_PRESETS, webResolutionTable: webResolutionTable, normalizeWebResolution: normalizeWebResolution, nativePhysicalSize: nativePhysicalSize, webResolutionAutoLabel: webResolutionAutoLabel };
+    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, labelFor: labelFor, autoLabel: autoLabel, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO, DEFAULT_WEB_RESOLUTION: DEFAULT_WEB_RESOLUTION, defaultWebResolution: DEFAULT_WEB_RESOLUTION, ANTS_WEB_RESOLUTIONS: WEB_RESOLUTION_PRESETS, webResolutions: WEB_RESOLUTION_PRESETS, webResolutionTable: webResolutionTable, normalizeWebResolution: normalizeWebResolution, webResolutionSize: webResolutionSize, webResolutionAutoSize: webResolutionAutoSize, webResolutionLabel: webResolutionLabel, nativePhysicalSize: nativePhysicalSize, webResolutionAutoLabel: webResolutionAutoLabel };
 });

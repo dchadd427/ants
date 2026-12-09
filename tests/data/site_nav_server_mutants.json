@@ -95,9 +95,9 @@
   },
   {
    "id": "the_open_page_is_not_marked",
-   "file": "web/matches.html",
-   "old": "<a class=\"btn\" href=\"/matches\" aria-current=\"page\">Matches</a>",
-   "new": "<a class=\"btn\" href=\"/matches\">Matches</a>",
+   "file": "web/mapmaker.html",
+   "old": "<a class=\"btn\" href=\"/mapmaker\" aria-current=\"page\">Map maker</a>",
+   "new": "<a class=\"btn\" href=\"/mapmaker\">Map maker</a>",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
   },
   {
@@ -180,8 +180,8 @@
   {
    "id": "footer_back_on_the_matches_page",
    "file": "web/matches.html",
-   "old": "<script src=\"site_nav.js\"></script>",
-   "new": "<footer class=\"bar\"><div class=\"bar-in\"></div></footer>\n<script src=\"site_nav.js\"></script>",
+   "old": "<script src=\"/site_topnav.js\"></script>",
+   "new": "<footer class=\"bar\"><div class=\"bar-in\"></div></footer>\n<script src=\"/site_topnav.js\"></script>",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_web_site_nav"
   },
   {

@@ -172,12 +172,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   content: ""; position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px;
   border-radius: 50%; background: #22c55e; border: 2px solid #0e1318;
 }
-.role-badge {
-  display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 4px;
-  font-size: 9px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; margin-left: 5px; vertical-align: middle;
-}
-.role-badge.admin { background: rgba(220, 38, 38, 0.24); border: 1px solid rgba(248, 113, 113, 0.5); color: #fca5a5; }
-.role-badge.mod { background: rgba(240, 188, 86, 0.2); border: 1px solid rgba(240, 188, 86, 0.5); color: var(--gold); }
+/* .role-badge / .role-badge.admin / .role-badge.mod live in web/front/topnav.css (single home) */
 
 /* ==================== WORKSPACE & SIDEBAR ==================== */
 .workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
@@ -445,7 +440,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .view-tiles .lobby-card {
   position: relative; overflow: hidden;
   background: var(--glass-card); border: 1px solid var(--border); border-radius: 10px;
-  padding: 12px; display: flex; gap: 10px; align-items: center; min-height: 110px;
+  padding: 12px; display: flex; gap: 10px; align-items: center; min-height: 152px;
 }
 .view-tiles .lobby-card > *:not(.tile-art-bg) { position: relative; z-index: 1; }
 .view-tiles .lobby-card:hover { background: var(--glass-hover); }
@@ -3090,7 +3085,7 @@ dialog.map-picker-dialog[open] {
 }
 
 .name-sheet-modal {
-  width: min(468px, calc(100vw - 28px));
+  width: min(500px, calc(100vw - 28px));
   max-height: calc(100vh - 36px);
   display: flex;
   flex-direction: column;
@@ -3131,6 +3126,8 @@ dialog.map-picker-dialog[open] {
   color: #c7d2fe;
 }
 .ns-body {
+  flex: 1 1 auto;
+  min-height: 0;
   padding: 16px 18px;
   display: flex;
   flex-direction: column;
@@ -3438,12 +3435,21 @@ dialog.map-picker-dialog[open] {
 }
 
 .ns-foot {
+  height: auto;
+  min-height: 58px;
+  flex-shrink: 0;
   padding: 12px 18px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+}
+.ns-foot .modal-foot-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  max-width: 100%;
 }
 .ns-kbd-hint {
   font-size: 11px;
@@ -3506,6 +3512,8 @@ dialog.map-picker-dialog[open] {
 /* ==================== FIRST-LOAD GUEST WELCOME CARD (PREVIEW 10) ==================== */
 .guest-welcome-modal {
   width: min(432px, 92vw);
+  max-height: calc(100vh - 36px);
+  max-height: calc(100dvh - 36px);
   border-radius: 14px;
   overflow: hidden;
   background: var(--modal-bg, linear-gradient(165deg, #131b27 0%, #0b1119 100%));
@@ -3518,6 +3526,9 @@ dialog.map-picker-dialog[open] {
   outline: none;
 }
 .gw-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
   padding: 26px 26px 20px;
   display: flex;
   flex-direction: column;
@@ -3680,6 +3691,7 @@ dialog.map-picker-dialog[open] {
   flex-shrink: 0;
 }
 .gw-foot {
+  flex-shrink: 0;
   padding: 12px 20px;
   border-top: 1px solid var(--border);
   background: var(--modal-foot-bg, rgba(7, 11, 16, 0.58));

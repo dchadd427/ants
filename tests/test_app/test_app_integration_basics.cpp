@@ -2195,6 +2195,26 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_FALSE(mixer.is_music_playing());                                   // nor does the activation of the program: the device was already closed
     } TEST_END();
 
+    TEST_CASE("9.11b Music: Launching With --map And --play Starts In-Game Music Immediately And Never Overwrites It With INTRO.mp3") {
+        Application app;
+        ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.start_menu = false;
+        cfg.skip_intro = true;
+        cfg.play_at_once = true;
+        cfg.default_map_path = "Original-Ants/Maps/TREASURE.LVL";
+        ASSERT_TRUE(app.init(cfg));
+        ASSERT_EQ(static_cast<int>(app.state()), static_cast<int>(AppState::Playing));
+        auto& mixer = app.audio_mixer();
+        ASSERT_TRUE(mixer.is_music_playing());
+        const std::string track = mixer.music_filepath();
+        ASSERT_TRUE(track.find("INTRO") == std::string::npos);
+        ASSERT_TRUE(track.find("ANTS2A.mp3") != std::string::npos ||
+                    track.find("ANTS2B.mp3") != std::string::npos ||
+                    track.find("ANTSFUN3.mp3") != std::string::npos);
+    } TEST_END();
+
     TEST_CASE("9.12 Options: Every Setting Is Written When Its Callback Runs And The Next Start Reads It (FUN_0100c20c, FUN_0100a2c9)") {
         const std::filesystem::path dir = temp_path_of_this_run("ants_test_settings");
         std::filesystem::remove_all(dir);

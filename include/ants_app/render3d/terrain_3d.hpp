@@ -61,6 +61,19 @@ public:
     static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
     static constexpr int32_t kMaxWebSlots = 28;
     static constexpr int32_t kPrebakeMaxChunks = 9;
+    static constexpr int32_t kDetailLutSize = 256;
+    static constexpr int32_t kDetailLutLayers = 3;
+    static constexpr int32_t kBakedLandTexSize = 384;  // WebGL2-only pre-baked chunk land albedo+roughness (384x384x28 RGBA8 = 15.75 MiB)
+
+    static constexpr uint64_t web_baked_land_vram_bytes(int32_t slots) noexcept {
+        return slots > 0
+            ? static_cast<uint64_t>(slots) * static_cast<uint64_t>(kBakedLandTexSize) *
+              static_cast<uint64_t>(kBakedLandTexSize) * 4ull
+            : 0ull;
+    }
+
+    /// Deterministically bakes a periodic 256x256x3 RGBA8 procedural detail LUT (Gravel, Slate, Water/Caustics).
+    static std::vector<uint8_t> build_detail_lut_256x3();
 
     TerrainRenderer3D() = default;
     ~TerrainRenderer3D();
@@ -108,6 +121,9 @@ public:
     uint32_t last_chunks_baked() const noexcept { return last_chunks_baked_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
     static const char* ground_fs_source() noexcept;
+    static const char* pond_bank_fs_source() noexcept;
+    static const char* land_bake_fs_source() noexcept;
+    static const char* mask_quad_vs_source() noexcept;
 
 private:
     struct ChunkSlot {
@@ -152,6 +168,9 @@ private:
     GlShaderProgram basin_prog_;
     GlShaderProgram stitch_prog_;
     GlShaderProgram blur_prog_;
+#if defined(__EMSCRIPTEN__)
+    GlShaderProgram land_bake_prog_;
+#endif
 
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
@@ -169,6 +188,7 @@ private:
     gl::GLuint atlas_tex_{0};
     gl::GLuint mask_atlas_tex_{0};
     gl::GLuint noise_tex_{0};
+    gl::GLuint detail_lut_tex_{0};
     gl::GLuint map_tex_{0};
     gl::GLuint fog_tex_{0};
 
@@ -176,6 +196,9 @@ private:
     gl::GLuint scratch_a_{0};
     gl::GLuint scratch_b_{0};
     gl::GLuint mask_array_{0};
+#if defined(__EMSCRIPTEN__)
+    gl::GLuint baked_land_array_{0};
+#endif
     int32_t mask_slots_allocated_{0};
     std::vector<ChunkSlot> lru_;
     std::vector<VisibleChunk> visible_chunks_;

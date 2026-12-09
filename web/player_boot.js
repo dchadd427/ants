@@ -271,10 +271,10 @@ var ANTS_PAGE = (function () {
         var map = (q.get('map') || '').toLowerCase();
         if (Object.prototype.hasOwnProperty.call(LOCAL_MAPS, map)) {
             out.map = map;
-            out.args.push('--map', 'Original-Ants/Maps/' + LOCAL_MAPS[map], '--play');
+            out.args.push('--map', 'assets/maps/' + LOCAL_MAPS[map], '--play');
         }
         if (!out.map && window.AntsMapFiles && (out.file = window.AntsMapFiles.communityFile(q.get('mapfile')))) {
-            out.args.push('--map', 'Original-Ants/Maps/' + out.file, '--play');
+            out.args.push('--map', 'assets/maps/' + out.file, '--play');
         }
         var test = !out.map && !out.file && window.AntsTestGame ? window.AntsTestGame.fromAddress(q.get('testmap'), q.get('seats')) : null;
         if (test) { out.test = test; test.args.forEach(function (a) { out.args.push(a); }); }
@@ -808,12 +808,10 @@ var Module = {
                             if (Object.prototype.hasOwnProperty.call(attrs, k)) merged[k] = attrs[k];
                         }
                     }
-                    var urlQ = '';
-                    try { urlQ = String(new URLSearchParams(window.location.search).get('quality') || '').trim().toLowerCase(); } catch (e) {}
-                    var savedQ = urlQ || antsReadIniSetting('graphics_quality').toLowerCase();
-                    var isMobile = antsIsMobileDevice();
+                    // Disable 4x MSAA on WebGL2 default FBO 0: FXAA / linear blit handles AA cleanly
+                    // without paying 4x MSAA color+depth+resolve bandwidth on every pixel.
                     merged.powerPreference = 'high-performance';
-                    merged.antialias = !isMobile && (savedQ !== 'low' && savedQ !== '0');
+                    merged.antialias = false;
                     merged.alpha = false;
                     merged.desynchronized = false;
                     var ctx = origGetContext.call(this, type, merged);
@@ -825,7 +823,7 @@ var Module = {
         }
         if (c) {
             c.addEventListener('webglcontextlost', function (e) {
-                alert('WebGL context lost. Please reload the page.');
+                antsQuietly(function () { alert('WebGL context lost. Please reload the page.'); });
                 e.preventDefault();
             }, false);
         }
@@ -852,6 +850,7 @@ var Module = {
 };
 
 function clearCacheAndReload() {
+    if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm();
     if ('caches' in window) {
         caches.keys().then(function (names) { names.forEach(function (name) { caches.delete(name); }); });
     }
@@ -1087,14 +1086,13 @@ function antsResetWebGamePrefs() {
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
         if (typeof window.antsPickWebResolution === 'function') {
-            var defWebRes = antsIsMobileDevice()
-                ? '1280x720'
-                : ((window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || '1920x1080');
+            var defWebRes = (window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || 'auto';
             window.antsPickWebResolution(defWebRes, false);
         }
         var st = window.localStorage;
         if (st) {
-            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1'].forEach(function (k) {
+            var aspectKey = typeof ANTS_ASPECT_KEY === 'string' ? ANTS_ASPECT_KEY : 'ants.aspect.v3';
+            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
                 st.removeItem(k);
             });
             var rawClient = st.getItem('ants_uncles_settings_v2');
@@ -1105,6 +1103,26 @@ function antsResetWebGamePrefs() {
                 if (parsed && parsed.usernameConfigured !== undefined) kept.usernameConfigured = Boolean(parsed.usernameConfigured);
                 if (Object.keys(kept).length) st.setItem('ants_uncles_settings_v2', JSON.stringify(kept));
                 else st.removeItem('ants_uncles_settings_v2');
+            }
+        }
+    } catch (e) {}
+    try {
+        if (window.location && typeof window.location.search === 'string' && window.history && typeof window.history.replaceState === 'function') {
+            var qs = new URLSearchParams(window.location.search);
+            var changed = false;
+            ['quality', 'shadows', 'zoom_enabled'].forEach(function (param) {
+                if (qs.has(param)) {
+                    qs.delete(param);
+                    changed = true;
+                }
+            });
+            if (changed) {
+                var nextSearch = qs.toString();
+                window.history.replaceState(
+                    window.history.state || null,
+                    '',
+                    (window.location.pathname || '') + (nextSearch ? '?' + nextSearch : '') + (window.location.hash || '')
+                );
             }
         }
     } catch (e) {}
@@ -1134,6 +1152,7 @@ function antsLoadGameMenu(again) {
             isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; },
             automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape,
             getWebResolution: window.antsGetWebResolution, pickWebResolution: window.antsPickWebResolution,
+            onWebResolution: window.antsOnWebResolution, webResolutionState: window.antsGetWebResolutionState,
             lock: antsLock, stage: stageElement, canvas: canvas, toast: toast,
             query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; },
             ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE,

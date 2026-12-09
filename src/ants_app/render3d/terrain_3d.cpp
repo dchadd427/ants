@@ -77,7 +77,226 @@ gl::GLuint create_noise_lut_256() {
     return tex;
 }
 
+inline int32_t lut_pos_mod(int32_t v, int32_t p) noexcept {
+    const int32_t r = v % p;
+    return r < 0 ? r + p : r;
+}
+
+inline float lut_hash01(int32_t x, int32_t y, uint32_t seed) noexcept {
+    uint32_t h = static_cast<uint32_t>(x) * 374761393u +
+                 static_cast<uint32_t>(y) * 668265263u +
+                 seed * 1442695041u;
+    h = (h ^ (h >> 13u)) * 1274126177u;
+    h ^= (h >> 16u);
+    return static_cast<float>(h & 0x00FFFFFFu) * (1.0f / 16777216.0f);
+}
+
+inline float lut_smoothstep(float e0, float e1, float x) noexcept {
+    const float t = std::clamp((x - e0) / (e1 - e0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline float lut_pnoise_d(float u, float v, int32_t px, int32_t py, uint32_t seed,
+                          float& gx_out, float& gy_out) noexcept {
+    const float qx = (u - std::floor(u)) * static_cast<float>(px);
+    const float qy = (v - std::floor(v)) * static_cast<float>(py);
+    const int32_t ix = static_cast<int32_t>(std::floor(qx));
+    const int32_t iy = static_cast<int32_t>(std::floor(qy));
+    const float fx = qx - static_cast<float>(ix);
+    const float fy = qy - static_cast<float>(iy);
+    const float ux = fx * fx * (3.0f - 2.0f * fx);
+    const float uy = fy * fy * (3.0f - 2.0f * fy);
+    const float dux = 6.0f * fx * (1.0f - fx);
+    const float duy = 6.0f * fy * (1.0f - fy);
+    const int32_t x0 = lut_pos_mod(ix, px), x1 = lut_pos_mod(ix + 1, px);
+    const int32_t y0 = lut_pos_mod(iy, py), y1 = lut_pos_mod(iy + 1, py);
+    const float a = lut_hash01(x0, y0, seed);
+    const float b = lut_hash01(x1, y0, seed);
+    const float c = lut_hash01(x0, y1, seed);
+    const float d = lut_hash01(x1, y1, seed);
+    const float k1 = b - a, k2 = c - a, k3 = a - b - c + d;
+    gx_out = dux * (k1 + k3 * uy);
+    gy_out = duy * (k2 + k3 * ux);
+    return a + k1 * ux + k2 * uy + k3 * ux * uy;
+}
+
+inline float lut_pnoise(float u, float v, int32_t px, int32_t py, uint32_t seed) noexcept {
+    float gx = 0.0f, gy = 0.0f;
+    return lut_pnoise_d(u, v, px, py, seed, gx, gy);
+}
+
+inline uint8_t lut_u8(float v) noexcept {
+    return static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+}
+
+gl::GLuint create_detail_lut_256x3() {
+    const std::vector<uint8_t> data = TerrainRenderer3D::build_detail_lut_256x3();
+    gl::GLuint tex = 0u;
+    gl::gen_textures(1, &tex);
+    if (tex == 0u) return 0u;
+    gl::bind_texture(gl::kTexture2DArray, tex);
+    gl::pixel_store_i(gl::kUnpackAlignment, 1);
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinearMipmapLinear));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kRepeat));
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kRepeat));
+    gl::apply_anisotropy(gl::kTexture2DArray, 4.0f);
+    gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
+                     TerrainRenderer3D::kDetailLutSize, TerrainRenderer3D::kDetailLutSize,
+                     TerrainRenderer3D::kDetailLutLayers, 0,
+                     gl::kRgba, gl::kUnsignedByte, data.data());
+    gl::generate_mipmap(gl::kTexture2DArray);
+    gl::bind_texture(gl::kTexture2DArray, 0u);
+    return tex;
+}
+
 }  // namespace
+
+std::vector<uint8_t> TerrainRenderer3D::build_detail_lut_256x3() {
+    constexpr int32_t kN = kDetailLutSize;
+    constexpr size_t kLayerBytes = static_cast<size_t>(kN) * static_cast<size_t>(kN) * 4u;
+    std::vector<uint8_t> out(kLayerBytes * static_cast<size_t>(kDetailLutLayers), 0u);
+    constexpr float kInvN = 1.0f / static_cast<float>(kN);
+
+    auto eval_gravel = [](float u, float v, int32_t period, float density, uint32_t seed,
+                          float& mask_o, float& dome_o, float& rim_o, float& tint_o) noexcept {
+        const float qx = u * static_cast<float>(period);
+        const float qy = v * static_cast<float>(period);
+        const int32_t ix = static_cast<int32_t>(std::floor(qx));
+        const int32_t iy = static_cast<int32_t>(std::floor(qy));
+        const float fx = qx - static_cast<float>(ix);
+        const float fy = qy - static_cast<float>(iy);
+        float best_norm2 = 64.0f;
+        float best_tint = 0.5f;
+        for (int32_t dj = -1; dj <= 1; ++dj) {
+            const int32_t cy = lut_pos_mod(iy + dj, period);
+            for (int32_t di = -1; di <= 1; ++di) {
+                const int32_t cx = lut_pos_mod(ix + di, period);
+                const float hx = lut_hash01(cx, cy, seed);
+                const float hy = lut_hash01(cx, cy, seed + 1u);
+                const float present = lut_hash01(cx, cy, seed + 2u);
+                if (present < (1.0f - density)) continue;
+                const float dvx = fx - (static_cast<float>(di) + 0.5f + (hx - 0.5f) * 0.52f);
+                const float dvy = fy - (static_cast<float>(dj) + 0.5f + (hy - 0.5f) * 0.52f);
+                const float avx = (hx - 0.5f) * 1.7f + 0.01f;
+                const float avy = (hy - 0.5f) * 1.3f + 0.02f;
+                const float inv_len = 1.0f / std::sqrt(avx * avx + avy * avy);
+                const float ax = avx * inv_len, ay = avy * inv_len;
+                const float rx = dvx * ax + dvy * ay;
+                const float ry = (-dvx * ay + dvy * ax) * (1.0f + 0.50f * present);
+                const float rad = 0.16f + 0.21f * hy;
+                const float norm2 = (rx * rx + ry * ry) / (rad * rad);
+                if (norm2 < best_norm2) {
+                    best_norm2 = norm2;
+                    best_tint = lut_hash01(cx, cy, seed + 3u);
+                }
+            }
+        }
+        const float best_norm = std::sqrt(best_norm2);
+        mask_o = lut_smoothstep(1.05f, 0.68f, best_norm);
+        dome_o = std::sqrt(std::max(0.0f, 1.0f - std::min(best_norm2, 1.0f))) * mask_o;
+        rim_o = lut_smoothstep(0.74f, 1.04f, best_norm) * (1.0f - lut_smoothstep(1.04f, 1.46f, best_norm));
+        tint_o = best_tint;
+    };
+
+    for (int32_t y = 0; y < kN; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) * kInvN;
+        for (int32_t x = 0; x < kN; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) * kInvN;
+            const size_t pix = (static_cast<size_t>(y) * static_cast<size_t>(kN) + static_cast<size_t>(x)) * 4u;
+
+            // Layer 0: Periodic 2-layer Gravel (mask, domeH, rimAo, continuousMineralTint)
+            float cm = 0.0f, cd = 0.0f, cr = 0.0f, ct = 0.5f;
+            float fm = 0.0f, fd = 0.0f, fr = 0.0f, ft = 0.5f;
+            eval_gravel(u, v, 10, 0.72f, 11u, cm, cd, cr, ct);
+            eval_gravel(u, v, 20, 0.78f, 23u, fm, fd, fr, ft);
+            const float g_mask = std::clamp(std::max(cm, fm * 0.62f), 0.0f, 1.0f);
+            const float g_dome = std::clamp(cd * 0.78f + fd * 0.34f, 0.0f, 1.0f);
+            const float g_rim = std::clamp(cr + fr * 0.55f, 0.0f, 1.0f);
+            const float w_sum = cm + fm * 0.62f;
+            const float g_tint = (w_sum > 1e-4f) ? ((ct * cm + ft * fm * 0.62f) / w_sum) : ct;
+            out[pix + 0u] = lut_u8(g_mask);
+            out[pix + 1u] = lut_u8(g_dome);
+            out[pix + 2u] = lut_u8(g_rim);
+            out[pix + 3u] = lut_u8(g_tint);
+
+            // Layer 1: Periodic Slate Flagstone (joint, slabTint, bevelStrataH, crack)
+            const float wu = u + (lut_pnoise(u, v, 12, 12, 31u) - 0.5f) * (0.16f / 6.0f);
+            const float wv = v + (lut_pnoise(u, v, 12, 12, 37u) - 0.5f) * (0.16f / 6.0f);
+            const float sqx = (wu - std::floor(wu)) * 6.0f;
+            const float sqy = (wv - std::floor(wv)) * 6.0f;
+            const int32_t six = static_cast<int32_t>(std::floor(sqx));
+            const int32_t siy = static_cast<int32_t>(std::floor(sqy));
+            const float sfx = sqx - static_cast<float>(six);
+            const float sfy = sqy - static_cast<float>(siy);
+            float sd1 = 8.0f, sd2 = 8.0f, slab_tint = 0.5f;
+            for (int32_t dj = -1; dj <= 1; ++dj) {
+                const int32_t cy = lut_pos_mod(siy + dj, 6);
+                for (int32_t di = -1; di <= 1; ++di) {
+                    const int32_t cx = lut_pos_mod(six + di, 6);
+                    const float hx = lut_hash01(cx, cy, 41u);
+                    const float hy = lut_hash01(cx, cy, 43u);
+                    const float ox = static_cast<float>(di) + 0.16f + 0.68f * hx - sfx;
+                    const float oy = static_cast<float>(dj) + 0.16f + 0.68f * hy - sfy;
+                    const float d = ox * ox + oy * oy;
+                    if (d < sd1) { sd2 = sd1; sd1 = d; slab_tint = lut_hash01(cx, cy, 47u); }
+                    else if (d < sd2) { sd2 = d; }
+                }
+            }
+            const float sedge = std::sqrt(sd2) - std::sqrt(sd1);
+            const float s_joint = 1.0f - lut_smoothstep(0.012f, 0.044f, sedge);
+            const float s_bevel = lut_smoothstep(0.012f, 0.092f, sedge);
+            const float strata = lut_pnoise(u * 2.0f + v, -u + v * 2.0f, 4, 12, 51u);
+            const float cu = u + (lut_pnoise(u, v, 6, 6, 53u) - 0.5f) * 0.08f;
+            const float cv = v + (lut_pnoise(u, v, 6, 6, 59u) - 0.5f) * 0.08f;
+            const float cn = lut_pnoise(cu, cv, 18, 18, 61u);
+            const float s_crack = std::pow(std::clamp(1.0f - std::abs(2.0f * cn - 1.0f), 0.0f, 1.0f), 7.5f);
+            const size_t p1 = kLayerBytes + pix;
+            out[p1 + 0u] = lut_u8(s_joint);
+            out[p1 + 1u] = lut_u8(slab_tint);
+            out[p1 + 2u] = lut_u8(s_bevel * 0.72f + strata * 0.28f);
+            out[p1 + 3u] = lut_u8(s_crack);
+
+            // Layer 2: Periodic Water Wave + Caustics (waveH, dH/dx, dH/dz, causticsEdge)
+            float gx1 = 0.0f, gy1 = 0.0f, rx2 = 0.0f, ry2 = 0.0f;
+            const float wh1 = lut_pnoise_d(u, v, 6, 10, 71u, gx1, gy1);
+            const float wh2 = lut_pnoise_d(u + v, -u + v, 8, 14, 73u, rx2, ry2);
+            const float w_h = std::clamp(wh1 * 0.62f + wh2 * 0.38f, 0.0f, 1.0f);
+            const float w_gx = gx1 * 0.62f + (rx2 - ry2) * 0.28f;
+            const float w_gy = gy1 * 0.62f + (rx2 + ry2) * 0.28f;
+            const float cwu = u + (lut_pnoise(u, v, 4, 4, 79u) - 0.5f) * 0.045f;
+            const float cwv = v + (lut_pnoise(u, v, 4, 4, 83u) - 0.5f) * 0.045f;
+            const float cqx = (cwu - std::floor(cwu)) * 8.0f;
+            const float cqy = (cwv - std::floor(cwv)) * 8.0f;
+            const int32_t cix = static_cast<int32_t>(std::floor(cqx));
+            const int32_t ciy = static_cast<int32_t>(std::floor(cqy));
+            const float cfx = cqx - static_cast<float>(cix);
+            const float cfy = cqy - static_cast<float>(ciy);
+            float cd1 = 8.0f, cd2 = 8.0f;
+            for (int32_t dj = -1; dj <= 1; ++dj) {
+                const int32_t cy = lut_pos_mod(ciy + dj, 8);
+                for (int32_t di = -1; di <= 1; ++di) {
+                    const int32_t cx = lut_pos_mod(cix + di, 8);
+                    const float hx = lut_hash01(cx, cy, 89u);
+                    const float hy = lut_hash01(cx, cy, 97u);
+                    const float ox = static_cast<float>(di) + 0.15f + 0.70f * hx - cfx;
+                    const float oy = static_cast<float>(dj) + 0.15f + 0.70f * hy - cfy;
+                    const float d = ox * ox + oy * oy;
+                    if (d < cd1) { cd2 = cd1; cd1 = d; }
+                    else if (d < cd2) { cd2 = d; }
+                }
+            }
+            const float cedge = std::sqrt(cd2) - std::sqrt(cd1);
+            const float caust = std::pow(std::clamp(1.0f - lut_smoothstep(0.0f, 0.24f, cedge), 0.0f, 1.0f), 2.2f);
+            const size_t p2 = kLayerBytes * 2u + pix;
+            out[p2 + 0u] = lut_u8(w_h);
+            out[p2 + 1u] = lut_u8(0.5f + w_gx * 0.38f);
+            out[p2 + 2u] = lut_u8(0.5f + w_gy * 0.38f);
+            out[p2 + 3u] = lut_u8(caust);
+        }
+    }
+    return out;
+}
 
 TerrainRenderer3D::~TerrainRenderer3D() {
     shutdown();
@@ -96,7 +315,11 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         !bank_prog_.compile("terrain_pond_banks", kPondBankVs, kPondBankFs, error_out) ||
         !basin_prog_.compile("terrain_basin", kBasinSealVs, kBasinSealFs, error_out) ||
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
-        !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)) {
+        !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
+#if defined(__EMSCRIPTEN__)
+        || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
+#endif
+    ) {
         shutdown();
         return false;
     }
@@ -122,7 +345,8 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     atlas_tex_ = create_rgba_tex_linear(g_img.rgba.data(), g_img.width, g_img.height);
     mask_atlas_tex_ = create_rgba_tex_linear(m_img.rgba.data(), m_img.width, m_img.height);
     noise_tex_ = create_noise_lut_256();
-    if (atlas_tex_ == 0u || mask_atlas_tex_ == 0u || noise_tex_ == 0u) {
+    detail_lut_tex_ = create_detail_lut_256x3();
+    if (atlas_tex_ == 0u || mask_atlas_tex_ == 0u || noise_tex_ == 0u || detail_lut_tex_ == 0u) {
         if (error_out != nullptr) *error_out = "failed to upload terrain PNG atlases";
         shutdown();
         return false;
@@ -211,6 +435,10 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         prog.set_int("u_shadowMap", 3);
         prog.set_int("u_fogTex", 4);
         prog.set_int("u_noiseTex", 5);
+        prog.set_int("u_detailLut", 6);
+#if defined(__EMSCRIPTEN__)
+        prog.set_int("u_bakedLandArray", 7);
+#endif
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
     init_ground_samplers(land_prog_);
@@ -219,6 +447,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 
     bank_prog_.use();
     bank_prog_.set_int("u_fogTex", 4);
+    bank_prog_.set_int("u_detailLut", 6);
 
     basin_prog_.use();
     basin_prog_.set_int("u_fogTex", 4);
@@ -230,12 +459,21 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
 
     blur_prog_.use();
     blur_prog_.set_int("u_srcTex", 0);
+#if defined(__EMSCRIPTEN__)
+    land_bake_prog_.use();
+    land_bake_prog_.set_int("u_mapTex", 0);
+    land_bake_prog_.set_int("u_maskArray", 1);
+    land_bake_prog_.set_int("u_noiseTex", 2);
+    land_bake_prog_.set_int("u_detailLut", 3);
+#endif
     gl::use_program(0u);
 
     static_vram_bytes_ =
         static_cast<uint64_t>(g_img.width) * static_cast<uint64_t>(g_img.height) * 4ull +
         static_cast<uint64_t>(m_img.width) * static_cast<uint64_t>(m_img.height) * 4ull +
         256ull * 256ull * 4ull +
+        (static_cast<uint64_t>(kDetailLutSize) * static_cast<uint64_t>(kDetailLutSize) *
+         static_cast<uint64_t>(kDetailLutLayers) * 4ull * 4ull) / 3ull +
         static_cast<uint64_t>(kScratchSize) * static_cast<uint64_t>(kScratchSize) * 8ull;
     vram_bytes_ = static_vram_bytes_;
     return true;
@@ -464,10 +702,16 @@ void TerrainRenderer3D::destroy_map_resources() noexcept {
         if (map_tex_ != 0u) gl::delete_textures(1, &map_tex_);
         if (fog_tex_ != 0u) gl::delete_textures(1, &fog_tex_);
         if (mask_array_ != 0u) gl::delete_textures(1, &mask_array_);
+#if defined(__EMSCRIPTEN__)
+        if (baked_land_array_ != 0u) gl::delete_textures(1, &baked_land_array_);
+#endif
     }
     map_tex_ = 0u;
     fog_tex_ = 0u;
     mask_array_ = 0u;
+#if defined(__EMSCRIPTEN__)
+    baked_land_array_ = 0u;
+#endif
     mask_slots_allocated_ = 0;
     lru_.clear();
     visible_chunks_.clear();
@@ -508,6 +752,7 @@ void TerrainRenderer3D::shutdown() noexcept {
         if (atlas_tex_ != 0u) gl::delete_textures(1, &atlas_tex_);
         if (mask_atlas_tex_ != 0u) gl::delete_textures(1, &mask_atlas_tex_);
         if (noise_tex_ != 0u) gl::delete_textures(1, &noise_tex_);
+        if (detail_lut_tex_ != 0u) gl::delete_textures(1, &detail_lut_tex_);
         if (water_chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &water_chunk_inst_vbo_);
         if (water_quad_vao_ != 0u) gl::delete_vertex_arrays(1, &water_quad_vao_);
         if (chunk_inst_vbo_ != 0u) gl::delete_buffers(1, &chunk_inst_vbo_);
@@ -516,7 +761,7 @@ void TerrainRenderer3D::shutdown() noexcept {
         if (empty_vao_ != 0u) gl::delete_vertex_arrays(1, &empty_vao_);
     }
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
-    atlas_tex_ = mask_atlas_tex_ = noise_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
+    atlas_tex_ = mask_atlas_tex_ = noise_tex_ = detail_lut_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
     chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
     chunk_inst_vbo_cap_ = 0u;
     water_chunk_inst_vbo_cap_ = 0u;
@@ -527,6 +772,9 @@ void TerrainRenderer3D::shutdown() noexcept {
     basin_prog_.destroy();
     stitch_prog_.destroy();
     blur_prog_.destroy();
+#if defined(__EMSCRIPTEN__)
+    land_bake_prog_.destroy();
+#endif
     static_vram_bytes_ = 0u;
     vram_bytes_ = 0u;
     tile_water_4x4_.fill(0u);
@@ -576,10 +824,25 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
     };
     gl::bind_texture(gl::kTexture2DArray, mask_array_);
     set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+#if !defined(__EMSCRIPTEN__)
     gl::apply_anisotropy(gl::kTexture2DArray, 8.0f);
+#endif
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kChunkTexSize, kChunkTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);
+#if defined(__EMSCRIPTEN__)
+    if (baked_land_array_ != 0u) gl::delete_textures(1, &baked_land_array_);
+    gl::gen_textures(1, &baked_land_array_);
+    if (baked_land_array_ == 0u) {
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        return false;
+    }
+    gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+    set_tex_clamp(gl::kTexture2DArray, gl::kLinear);
+    gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
+                     kBakedLandTexSize, kBakedLandTexSize, want_slots, 0,
+                     gl::kRgba, gl::kUnsignedByte, nullptr);
+#endif
     gl::bind_texture(gl::kTexture2DArray, 0u);
 
     mask_slots_allocated_ = want_slots;
@@ -639,7 +902,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         vram_bytes_ = static_vram_bytes_ +
                       static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
                       static_cast<uint64_t>(mask_slots_allocated_) * static_cast<uint64_t>(kChunkTexSize) *
-                      static_cast<uint64_t>(kChunkTexSize) * 4ull;
+                      static_cast<uint64_t>(kChunkTexSize) * 4ull
+#if defined(__EMSCRIPTEN__)
+                      + web_baked_land_vram_bytes(mask_slots_allocated_)
+#endif
+                      ;
     }
 
     const size_t total_cells = static_cast<size_t>(cols) * static_cast<size_t>(rows);
@@ -883,7 +1150,11 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             vram_bytes_ = static_vram_bytes_ + bank_vram_bytes_ +
                           static_cast<uint64_t>(cols) * static_cast<uint64_t>(rows) * 5ull +
                           static_cast<uint64_t>(mask_slots_allocated_) * static_cast<uint64_t>(kChunkTexSize) *
-                          static_cast<uint64_t>(kChunkTexSize) * 4ull;
+                          static_cast<uint64_t>(kChunkTexSize) * 4ull
+#if defined(__EMSCRIPTEN__)
+                          + web_baked_land_vram_bytes(mask_slots_allocated_)
+#endif
+                          ;
         }
     }
     }
@@ -952,6 +1223,36 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
     blur_prog_.set_int("u_final", 1);
     gl::bind_texture(gl::kTexture2D, scratch_b_);
     gl::draw_arrays(gl::kTriangles, 0, 3);
+
+#if defined(__EMSCRIPTEN__)
+    // Pass 4 (WebGL2 only): Pre-bake static chunk land albedo (RGB = sqrt(albedo)) + roughness/water cutout (A)
+    // into baked_land_array_ layer `slot` so per-frame TERRAIN_PASS_LAND needs only 1 texture fetch.
+    if (baked_land_array_ != 0u && land_bake_prog_) {
+        gl::viewport(0, 0, kBakedLandTexSize, kBakedLandTexSize);
+        gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, baked_land_array_, 0, slot);
+        land_bake_prog_.use();
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, map_tex_);
+        gl::active_texture(gl::kTexture1);
+        gl::bind_texture(gl::kTexture2DArray, mask_array_);
+        gl::active_texture(gl::kTexture2);
+        gl::bind_texture(gl::kTexture2D, noise_tex_);
+        gl::active_texture(gl::kTexture3);
+        gl::bind_texture(gl::kTexture2DArray, detail_lut_tex_);
+        land_bake_prog_.set_vec2("u_mapSize", static_cast<float>(cols_), static_cast<float>(rows_));
+        land_bake_prog_.set_vec2("u_chunkOrigin", origin_x, origin_y);
+        land_bake_prog_.set_float("u_chunkHalo", static_cast<float>(kChunkHalo));
+        land_bake_prog_.set_float("u_chunkSpan", static_cast<float>(kChunkTiles + kChunkHalo * 2));
+        land_bake_prog_.set_float("u_chunkLayer", static_cast<float>(slot));
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+        // Unbind mask_array_ before any subsequent chunk bake attaches mask_array_ to mask_fbo_ (prevents WebGL2 feedback loop).
+        gl::active_texture(gl::kTexture1);
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        gl::active_texture(gl::kTexture3);
+        gl::bind_texture(gl::kTexture2DArray, 0u);
+        gl::active_texture(gl::kTexture0);
+    }
+#endif
 
     gl::bind_vertex_array(0u);
 }
@@ -1108,6 +1409,12 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     gl::active_texture(gl::kTexture3); gl::bind_texture(gl::kTexture2D, shadow_tex);
     gl::active_texture(gl::kTexture4); gl::bind_texture(gl::kTexture2D, fog_bind_tex);
     gl::active_texture(gl::kTexture5); gl::bind_texture(gl::kTexture2D, noise_tex_ != 0u ? noise_tex_ : atlas_tex_);
+    gl::active_texture(gl::kTexture6); gl::bind_texture(gl::kTexture2DArray, detail_lut_tex_ != 0u ? detail_lut_tex_ : mask_array_);
+#if defined(__EMSCRIPTEN__)
+    if (pass == 0 && baked_land_array_ != 0u) {
+        gl::active_texture(gl::kTexture7); gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+    }
+#endif
 
     prog.set_mat4("u_viewProj", view_proj);
     prog.set_mat4("u_lightViewProj", light_view_proj);
@@ -1208,5 +1515,8 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
 }
 
 const char* TerrainRenderer3D::ground_fs_source() noexcept { return kTileGroundFs; }
+const char* TerrainRenderer3D::pond_bank_fs_source() noexcept { return kPondBankFs; }
+const char* TerrainRenderer3D::land_bake_fs_source() noexcept { return kLandBakeFs; }
+const char* TerrainRenderer3D::mask_quad_vs_source() noexcept { return kMaskQuadVs; }
 
 }  // namespace ants::app::render3d

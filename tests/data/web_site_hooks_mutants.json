@@ -15,8 +15,8 @@
   {
    "id": "the_game_page_has_no_counter",
    "file": "web/site/site_hooks.js",
-   "old": "'player_topnav.js', 'analytics.js', 'hub_here.js'",
-   "new": "'player_topnav.js', 'hub_here.js'",
+   "old": "'site_topnav.js', 'analytics.js', 'hub_here.js'",
+   "new": "'site_topnav.js', 'hub_here.js'",
    "test": "node tests/scripts/web_site_hooks_check.js web/site/site_hooks.js web/site/mapmaker_site.js web/site_hooks.js",
    "why": "the visits of the game page are not counted"
   },

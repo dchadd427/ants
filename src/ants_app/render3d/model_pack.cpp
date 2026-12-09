@@ -670,21 +670,30 @@ bool parse_item_metrics(std::string_view json_text,
     return !items_out.empty();
 }
 
-std::string discover_models_3d_dir(const std::string& data_root, const std::string& override_dir) {
+std::string discover_models_3d_dir(const std::string& data_root,
+                                   const std::string& override_dir,
+                                   const std::string& program_dir) {
     namespace fs = std::filesystem;
     std::vector<fs::path> candidates;
-    if (!override_dir.empty()) candidates.emplace_back(override_dir);
-    if (!data_root.empty()) candidates.emplace_back(fs::path(data_root) / "assets" / "models_3d");
+    if (!override_dir.empty()) candidates.emplace_back(fs::u8path(override_dir));
+    if (!data_root.empty()) candidates.emplace_back(fs::u8path(data_root) / "assets" / "models_3d");
     candidates.emplace_back(fs::path("assets") / "models_3d");
 
-    const std::string prog = program_folder();
+    const std::string prog = program_dir.empty() ? program_folder() : program_dir;
     if (!prog.empty()) {
-        candidates.emplace_back(fs::path(prog) / "assets" / "models_3d");
-        candidates.emplace_back(fs::path(prog).parent_path() / "assets" / "models_3d");
+        fs::path here = fs::u8path(prog);
+        if (!here.has_filename()) here = here.parent_path();
+        if (!here.empty()) {
+            candidates.emplace_back(here / "assets" / "models_3d");
+            const fs::path parent = here.parent_path();
+            if (!parent.empty() && parent != here) {
+                candidates.emplace_back(parent / "assets" / "models_3d");
+            }
+        }
     }
     const std::string user_dir = ConfigStore::default_folder();
     if (!user_dir.empty()) {
-        candidates.emplace_back(fs::path(user_dir) / "models_3d");
+        candidates.emplace_back(fs::u8path(user_dir) / "models_3d");
     }
 
     for (const fs::path& cand : candidates) {

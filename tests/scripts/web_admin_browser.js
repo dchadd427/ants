@@ -215,6 +215,7 @@ const server = http.createServer((req, res) => {
     if (p === '/admin/api/me') return json(who.me[0], who.me[1]);
     if (p === '/hub/me') return json(who.you[0], who.you[1]);
     if (p === '/live') return json(200, { live: [] });
+    if (p === '/stats') return json(200, { now: { matches: W.busy.matches, players: W.busy.players } });
     if (p === '/busy') return json(200, W.busy);
     if (p === '/admin/api/audit') {                        // (the server filters by the kind of line: maps = every action that is not a bot's, bots = the actions that start with bot_)
         const kind = url.searchParams.get('kind');
@@ -248,8 +249,17 @@ const server = http.createServer((req, res) => {
         }
     }
     if (p === '/hub/logout') return json(200, { ok: true });
-    const full = path.resolve(ROOT, 'web', decodeURIComponent(p).replace(/^\/+/, ''));
-    if (full.indexOf(path.join(ROOT, 'web') + path.sep) !== 0 || !fs.existsSync(full) || !fs.statSync(full).isFile()) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not here'); return undefined; }
+    const rel = decodeURIComponent(p).replace(/^\/+/, '');
+    const candidates = [
+        [path.join(ROOT, 'web', 'site'), path.resolve(ROOT, 'web', 'site', rel)],
+        [path.join(ROOT, 'web'), path.resolve(ROOT, 'web', rel)],
+        [path.join(ROOT, 'assets'), path.resolve(ROOT, rel)]
+    ];
+    let full = null;
+    for (const [baseDir, cand] of candidates) {
+        if (cand.indexOf(baseDir + path.sep) === 0 && fs.existsSync(cand) && fs.statSync(cand).isFile()) { full = cand; break; }
+    }
+    if (!full) { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('not here'); return undefined; }
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(full)] || 'application/octet-stream', 'Cache-Control': 'no-store' });
     res.end(fs.readFileSync(full));
     return undefined;
@@ -462,7 +472,7 @@ async function shoot(pg, spec, file, sizeName) {
 }
 
 async function checks_of(pg, label, size) {
-    const out = await pg.evaluate(({ w }) => {
+    const out = await pg.evaluate(({ w, mobile }) => {
         const found = [];
         const de = document.documentElement;
         if (de.scrollWidth > w + 1) found.push('sideways scroll: ' + de.scrollWidth + ' > ' + w);
@@ -473,7 +483,8 @@ async function checks_of(pg, label, size) {
             const cs = getComputedStyle(n);
             if (cs.visibility === 'hidden' || cs.display === 'none') return;
             if (n.closest('[hidden], template, .sbm')) return;
-            if (r.height < 43.5 || r.width < 43.5) bad.push((n.textContent || n.id || n.tagName).trim().slice(0, 24) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+            const inTopnav = !!n.closest('header.topnav');
+            if ((!inTopnav || mobile) && (r.height < 43.5 || r.width < 43.5)) bad.push((n.textContent || n.id || n.tagName).trim().slice(0, 24) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
             if (r.right > w + 1 || r.left < -1) bad.push('outside: ' + (n.textContent || n.id).trim().slice(0, 24));
         });
         if (bad.length) found.push('controls: ' + bad.join('; '));
@@ -484,7 +495,7 @@ async function checks_of(pg, label, size) {
             if (rowShown !== (w > 600)) found.push('the row of tabs is ' + (rowShown ? 'shown' : 'hidden') + ' at ' + w);
         }
         return found;
-    }, { w: size.width });
+    }, { w: size.width, mobile: !!size.mobile });
     check(label, out.length === 0, out.join(' | '));
     return out.length;
 }

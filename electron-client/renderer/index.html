@@ -84,7 +84,7 @@
         <div id="navStatsChip" class="stats-chip" title="Live server status">
           <span id="navConnDot" class="dot-live"></span>
           <span><b id="navMatchesCount">0</b> live</span>
-          <span style="opacity:.35">&middot;</span>
+          <span class="stats-sep" aria-hidden="true">&middot;</span>
           <span><b id="navOnlineCount">0</b> online</span>
         </div>
 
@@ -124,6 +124,25 @@
           Sign Out
         </button>
       </div>
+
+      <button id="btnMobileNavToggle" class="nav-hamburger-btn" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="mobileNavDrawer">
+        <span class="nav-hamburger-bars" aria-hidden="true">
+          <span class="nav-hamburger-bar"></span>
+          <span class="nav-hamburger-bar"></span>
+          <span class="nav-hamburger-bar"></span>
+        </span>
+      </button>
+
+      <div id="mobileNavBackdrop" class="mobile-nav-backdrop" aria-hidden="true"></div>
+
+      <div id="mobileNavDrawer" class="mobile-nav-drawer" aria-label="Mobile navigation menu">
+        <div class="mobile-nav-profile-card">
+          <div class="mobile-nav-profile-row"></div>
+          <div class="mobile-nav-auth-row"></div>
+        </div>
+        <div class="mobile-nav-links"></div>
+        <div class="mobile-nav-footer"></div>
+      </div>
     </header>
 
     <!-- Active-Room Banner (shown when user has an open lobby and is browsing another view) -->
@@ -154,7 +173,7 @@
             <div class="filter-pills" id="hubFilterPills">
               <button class="pill active" type="button" data-filter="all">All</button>
               <button class="pill" type="button" data-filter="open">Open &amp; Waiting (<span id="countOpenPill">0</span>)</button>
-              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">50</span>)</button>
+              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">25</span>)</button>
               <button class="pill" type="button" data-filter="live">In-Progress (<span id="countLivePill">0</span>)</button>
             </div>
             <div class="hub-actions">
@@ -168,7 +187,17 @@
             </div>
           </div>
 
-          <section id="openGamesSection">
+          <section id="allRoomsSection">
+            <div class="section-head">
+              <div class="section-label">
+                <span class="bar open"></span>
+                <span>All Lobbies</span>
+              </div>
+            </div>
+            <div id="allRoomsGrid" class="lobby-list-container"></div>
+          </section>
+
+          <section id="openGamesSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar open"></span>
@@ -178,7 +207,7 @@
             <div id="openGamesGrid" class="lobby-list-container"></div>
           </section>
 
-          <section id="emptyRoomsSection">
+          <section id="emptyRoomsSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar"></span>
@@ -188,7 +217,7 @@
             <div id="emptyRoomsGrid" class="empty-list-container"></div>
           </section>
 
-          <section id="liveGamesSection">
+          <section id="liveGamesSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar live"></span>
@@ -970,7 +999,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.24.4</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.24.5</span></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
                   <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>

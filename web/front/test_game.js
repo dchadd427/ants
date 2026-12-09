@@ -21,7 +21,7 @@
     // e, m or h (a bot of that level: at least one) or n (nobody). { id, seats, you, bots: [[seat, letter]], args } or null; nothing of the address reaches the game but these words
     function fromAddress(id, seats) {
         if (typeof id !== 'string' || !/^[a-z0-9]{6,32}$/.test(id) || typeof seats !== 'string' || !/^[yemhn]{4}$/.test(seats)) return null;
-        var you = -1, bots = [], args = ['--map', 'Original-Ants/Maps/' + FILE, '--play'];
+        var you = -1, bots = [], args = ['--map', 'assets/maps/' + FILE, '--play'];
         for (var s = 0; s < 4; s++) {
             var c = seats.charAt(s);
             if (c === 'y') { if (you >= 0) return null; you = s; } else if (c !== 'n') bots.push([s, c]);
@@ -85,6 +85,7 @@
 
     // "Back to editor" asks once; the tab then closes (the map maker's tab is still there, as it was), or, when this tab was not opened from a map maker, goes to the map maker
     function leave(win, id) {
+        if (win.antsPlayerLeave && typeof win.antsPlayerLeave.disarm === 'function') win.antsPlayerLeave.disarm();
         try { if (win.opener && !win.opener.closed && typeof win.opener.antsTestGameBack === 'function') win.opener.antsTestGameBack(id); } catch (e) { /* the editor's tab does not answer: it is still there */ }
         try { win.close(); } catch (e) { /* the browser keeps a tab that it did not open for a script */ }
         win.setTimeout(function () { if (!win.closed) win.location.assign(EDITOR); }, 300);

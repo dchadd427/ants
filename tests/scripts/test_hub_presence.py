@@ -714,6 +714,62 @@ class WhatAPageSays(WorldTest):
         self.w.here(self.a, "wait", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr")
         self.assertEqual((self.a.sent, self.a.strikes, self.a.charges), ([], 0, 0))
 
+    def test_valid_here_ping_is_emitted_in_who_rows_across_states(self):
+        self.w.here(self.a, "look", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr", ping=27)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "look", "ping": 27})
+        self.w.here(self.a, "look", ping=0)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "look", "ping": 0})
+        self.w.here(self.a, "wait", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr", ping=42)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "wait", "pub": True, "map": "TREASURE.LVL", "n": 2, "of": 4, "code": "c1v3rr", "ping": 42})
+        self.w.here(self.a, "wait", pub=False, ping=88)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "wait", "priv": True, "ping": 88})
+        self.w.here(self.a, "play", solo=True, map="ISLANDS.LVL", ping=9999)
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "play", "solo": True, "map": "ISLANDS.LVL", "ping": 9999})
+        self.w.here(self.a, "look")
+        self.assertNotIn("ping", self.row())
+        self.w.here(self.a, "look", ping=None)
+        self.assertNotIn("ping", self.row())
+        self.assertEqual((self.a.codes(), self.a.strikes), ([], 0))
+
+    def test_invalid_here_ping_is_a_mistake_and_changes_nothing(self):
+        self.w.here(self.a, "look", ping=35)
+        self.assertEqual(self.row()["ping"], 35)
+        for bad in (-1, 10000, True, False, 12.5, "42", [10], {"ms": 10}):
+            before = self.a.strikes
+            self.w.here(self.a, "look", ping=bad)
+            self.assertEqual(self.a.codes()[-1:], ["here"], repr(bad))
+            self.assertEqual(self.a.strikes, before + 1, repr(bad))
+        self.assertEqual({k: v for k, v in self.row().items() if k != "i"}, {"name": "alice", "at": "look", "ping": 35})
+
+    def test_two_sockets_of_one_account_preserve_newest_valid_ping_when_winning_socket_omits_it(self):
+        front1 = self.a
+        front2 = self.w.join(person(1, "alice"))
+        game = self.w.join(person(1, "alice"))
+        self.w.here(front1, "look", ping=24)
+        self.w.here(front2, "look", ping=38)
+        self.w.here(game, "play", pub=True, map="ISLANDS.LVL", n=2)
+        r = self.row()
+        self.assertEqual((r["at"], r["map"], r.get("ping")), ("play", "ISLANDS.LVL", 38), "winning play socket without ping preserves newest ping from another open socket")
+        self.w.here(game, "play", pub=True, map="ISLANDS.LVL", n=2, ping=19)
+        self.assertEqual(self.row().get("ping"), 19, "winning socket's own ping takes precedence")
+        self.w.here(game, "play", pub=True, map="ISLANDS.LVL", n=2)
+        self.w.leave(front2)
+        self.assertEqual(self.row().get("ping"), 24, "falls back to remaining open socket with valid ping")
+        self.w.leave(front1)
+        self.assertNotIn("ping", self.row(), "once no open socket has ping, row omits ping")
+
+    def test_async_here_validates_and_stores_ping(self):
+        import asyncio
+
+        async def run_db(fn):
+            return fn()
+
+        asyncio.run(self.w.chat.on_text_async(self.a, json.dumps({"t": "here", "at": "look", "ping": 51}), run_db))
+        self.assertEqual(self.row().get("ping"), 51)
+        asyncio.run(self.w.chat.on_text_async(self.a, json.dumps({"t": "here", "at": "look", "ping": 10000}), run_db))
+        self.assertEqual(self.a.codes()[-1:], ["here"])
+        self.assertEqual(self.row().get("ping"), 51)
+
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 # who may chat (a banned, a muted and a too new account may not: what they say about a room is not shown)
@@ -761,6 +817,19 @@ class WhoMayChat(WorldTest):
         self.w.here(a, "play", **self.ROOM)
         self.assertEqual(self.rows()["alice"], {"name": "alice", "at": "play"})
         self.assertEqual(a.codes(), [])
+
+    def test_a_muted_or_too_new_account_omits_ping_even_across_multiple_tabs(self):
+        a1, a2 = self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
+        y = self.w.join(person(2, "newbie", young=True))
+        self.w.here(a1, "look", ping=25)
+        self.w.here(a2, "play", **self.ROOM)
+        self.w.here(y, "look", ping=18)
+        self.w.store.mute("1001", 10, "9001", "alice")
+        rows = self.rows()
+        self.assertEqual(rows["alice"], {"name": "alice", "at": "play"})
+        self.assertEqual(rows["newbie"], {"name": "newbie", "at": "look"})
+        self.w.store.mute("1001", 0, "9001")
+        self.assertEqual(self.rows()["alice"]["ping"], 25)
 
     def test_a_banned_account_is_a_guest_counted_and_never_named_and_is_named_again_when_it_may_speak(self):
         a, b = self.w.join(person(1, "alice")), self.w.join(person(2, "bob"))
@@ -1765,6 +1834,16 @@ class TheAwayRows(unittest.TestCase):
         w.leave(a)
         self.assertEqual(self.rows()["alice"], {"i": self.rows()["alice"]["i"], "name": "alice", "at": "away"})
         self.assertNotIn("c1v3rr", json.dumps(self.watcher.peer.sent))
+
+    def test_away_row_omits_ping(self):
+        w = self.make()
+        a = w.join(person(1, "alice"))
+        w.here(a, "look", ping=33)
+        self.assertEqual(self.rows()["alice"]["ping"], 33)
+        w.leave(a)
+        row = self.rows()["alice"]
+        self.assertEqual(row, {"i": row["i"], "name": "alice", "at": "away"})
+        self.assertNotIn("ping", row)
 
     def test_a_change_of_a_row_to_away_is_one_small_change_and_never_sooner_than_the_sends(self):
         w = self.make()

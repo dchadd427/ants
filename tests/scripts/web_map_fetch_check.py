@@ -39,7 +39,7 @@ from devtools_client import find_browser, free_port                          # n
 from web_rejoin_check import Player, Server, wait_for, REPO                    # noqa: E402
 
 PARTS = ("match", "missing", "differs")
-MAPS_FOLDER = "Original-Ants/Maps"
+MAPS_FOLDER = "assets/maps"
 SERVER_DOOR = (b"/live", b"/replays", b"/maps", b"/busy", b"/stats", b"/history")
 
 

@@ -366,6 +366,7 @@ function parseDeepLinkUrlSafe(rawUrl) {
 
 const HUB_CHAT_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}(?:\.t)?\.(?:jpg|png|gif)$/;
 const HUB_CHAT_FULL_IMAGE_PATH_RE = /^\/hub\/img\/[0-9a-f]{32}\.(?:jpg|png|gif)$/;
+const HUB_PIC_PATH_RE = /^\/hub\/pic\/[0-9a-f]{32}\.png$/;
 const HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 
 function isHubChatImageUrl(rawUrl, serverOrigin, fullOnly) {
@@ -384,6 +385,23 @@ function isHubChatImageUrl(rawUrl, serverOrigin, fullOnly) {
   if (parsed.origin !== serverOrigin.trim()) return false;
   const re = fullOnly ? HUB_CHAT_FULL_IMAGE_PATH_RE : HUB_CHAT_IMAGE_PATH_RE;
   return re.test(parsed.pathname);
+}
+
+function isHubPictureUrl(rawUrl, serverOrigin) {
+  if (typeof rawUrl !== 'string' || typeof serverOrigin !== 'string' || !serverOrigin.trim()) {
+    return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.includes('\\') || /[\x00-\x1f\x7f]/.test(trimmed)) return false;
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false;
+  if (parsed.origin !== serverOrigin.trim()) return false;
+  return HUB_PIC_PATH_RE.test(parsed.pathname);
 }
 
 function hasValidChatImageMagic(rawBytes) {
@@ -492,13 +510,13 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     return headers;
   }
 
-  // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> on serverOrigin
+  // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> or /hub/pic/<32hex>.png on serverOrigin
   const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
   const isImgResource = !rtype || rtype === 'image' || rtype === 'xhr';
   if (
     isImgResource &&
     (!mainFrame || details.frame === mainFrame) &&
-    isHubChatImageUrl(details.url, httpOrigin, false)
+    (isHubChatImageUrl(details.url, httpOrigin, false) || isHubPictureUrl(details.url, httpOrigin))
   ) {
     deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
     headers['Sec-Fetch-Site'] = 'same-origin';
@@ -572,9 +590,10 @@ function applyDesktopResponseHeaders(details, options) {
   if (
     (rtype === 'image' || rtype === 'xhr') &&
     (!mainFrame || details.frame === mainFrame) &&
-    isHubChatImageUrl(details.url, serverOrigin || parsed.origin, false)
+    (isHubChatImageUrl(details.url, serverOrigin || parsed.origin, false) ||
+      isHubPictureUrl(details.url, serverOrigin || parsed.origin))
   ) {
-    // Allow file:// Electron renderer to render validated hub images while keeping CSP sandbox & nosniff intact.
+    // Allow file:// Electron renderer to render validated hub images and avatars while keeping CSP sandbox & nosniff intact.
     deleteHeaderCaseInsensitive(headers, 'cross-origin-resource-policy');
     headers['Cross-Origin-Resource-Policy'] = ['cross-origin'];
     return headers;
@@ -646,6 +665,57 @@ function findGameBinarySafe(options) {
   return '';
 }
 
+const RELEASE_REPO_BASE_URL = 'https://github.com/dchadd427/ants-dist/releases';
+const RELEASE_LATEST_URL = `${RELEASE_REPO_BASE_URL}/latest`;
+const RELEASE_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const RELEASE_PATH_RE = /^\/dchadd427\/ants-dist\/releases\/(?:latest|tag\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/;
+
+function parseCodesignHasDeveloperId(output) {
+  if (typeof output !== 'string' || !output.trim()) return false;
+  const normalized = output.replace(/\r\n?/g, '\n');
+  if (/^Signature=adhoc(?:\s|$)/mi.test(normalized)) return false;
+  return /^Authority=Developer ID Application:/m.test(normalized);
+}
+
+function buildValidatedReleaseUrl(version) {
+  if (typeof version === 'string') {
+    const cleaned = version.trim().replace(/^v/i, '');
+    if (RELEASE_SEMVER_RE.test(cleaned)) {
+      return `${RELEASE_REPO_BASE_URL}/tag/v${cleaned}`;
+    }
+  }
+  return RELEASE_LATEST_URL;
+}
+
+function isAllowedReleaseDownloadUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return false;
+  if (/[\x00-\x1f\x7f]/.test(rawUrl)) return false;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 256) return false;
+  if (trimmed.includes('\\')) return false;
+  if (trimmed.includes('?') || trimmed.includes('#')) return false;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch (_err) {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.username || parsed.password) return false;
+  if (parsed.hostname.toLowerCase() !== 'github.com') return false;
+  if (parsed.port) return false;
+  if (parsed.search || parsed.hash) return false;
+  return RELEASE_PATH_RE.test(parsed.pathname);
+}
+
+function shouldUseManualMacUpdate(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  if (opts.platform !== 'darwin') return false;
+  if (!opts.isPackaged) return false;
+  return !Boolean(opts.hasDeveloperIdCert);
+}
+
 module.exports = {
   ALLOWED_SETTINGS_KEYS,
   ALLOWED_CLOSE_ACTIONS,
@@ -667,11 +737,17 @@ module.exports = {
   parseDeepLinkUrlSafe,
   HUB_CHAT_IMAGE_PATH_RE,
   HUB_CHAT_FULL_IMAGE_PATH_RE,
+  HUB_PIC_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
   isHubChatImageUrl,
+  isHubPictureUrl,
   hasValidChatImageMagic,
   applyDesktopWsBeforeSendHeaders,
   applyMapMakerEmbedResponseHeaders,
   applyDesktopResponseHeaders,
   findGameBinarySafe,
+  parseCodesignHasDeveloperId,
+  buildValidatedReleaseUrl,
+  isAllowedReleaseDownloadUrl,
+  shouldUseManualMacUpdate,
 };

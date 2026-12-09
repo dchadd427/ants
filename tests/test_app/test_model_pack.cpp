@@ -19,7 +19,9 @@
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -311,6 +313,73 @@ int main(int argc, char* argv[]) {
         ModelPackBundle bundle;
         ASSERT_FALSE(bundle.load_from_dir("/nonexistent/ants_models_3d_dir_404", true, &err));
         ASSERT_FALSE(bundle.valid());
+    } TEST_END();
+
+    TEST_CASE("discover_models_3d_dir normalizes trailing separator on program_dir to find ../assets/models_3d") {
+        namespace fs = std::filesystem;
+        std::random_device rd;
+        fs::path scratch;
+        for (int attempt = 0; attempt < 100; ++attempt) {
+            const fs::path cand = fs::temp_directory_path() /
+                ("ants_models_disc_" + std::to_string(static_cast<unsigned>(rd() & 0xFFFFFFu)));
+            std::error_code ec;
+            if (fs::create_directory(cand, ec) && !ec) {
+                scratch = fs::canonical(cand, ec);
+                if (ec) scratch = cand;
+                break;
+            }
+        }
+        ASSERT_FALSE(scratch.empty());
+
+        struct Cleanup {
+            fs::path dir;
+            fs::path old_cwd;
+            ~Cleanup() {
+                std::error_code ec;
+                if (!old_cwd.empty()) fs::current_path(old_cwd, ec);
+                if (!dir.empty()) fs::remove_all(dir, ec);
+            }
+        } cleanup{scratch, fs::current_path()};
+
+        const fs::path empty_cwd = scratch / "cwd";
+        const fs::path res_dir = scratch / "resources";
+        const fs::path bin_dir = res_dir / "bin";
+        const fs::path packs_dir = res_dir / "assets" / "models_3d";
+        fs::create_directories(empty_cwd);
+        fs::create_directories(bin_dir);
+        fs::create_directories(packs_dir);
+
+        static constexpr const char* kPackFiles[5] = {
+            "manifest_3d.json",
+            "textures_3d.pack",
+            "ants_3d.pack",
+            "items_3d.pack",
+            "terrain_3d.pack"
+        };
+        for (const char* name : kPackFiles) {
+            std::ofstream(packs_dir / name, std::ios::binary) << "stub";
+        }
+
+        fs::current_path(empty_cwd);
+
+        const std::string with_slash = (bin_dir / "").u8string();
+        const std::string found_slash = discover_models_3d_dir({}, {}, with_slash);
+        ASSERT_FALSE(found_slash.empty());
+        ASSERT_TRUE(fs::equivalent(fs::path(found_slash), packs_dir));
+
+        const std::string with_posix_slash = bin_dir.generic_u8string() + "/";
+        const std::string found_posix = discover_models_3d_dir({}, {}, with_posix_slash);
+        ASSERT_FALSE(found_posix.empty());
+        ASSERT_TRUE(fs::equivalent(fs::path(found_posix), packs_dir));
+
+        const std::string without_slash = bin_dir.u8string();
+        const std::string found_noslash = discover_models_3d_dir({}, {}, without_slash);
+        ASSERT_FALSE(found_noslash.empty());
+        ASSERT_TRUE(fs::equivalent(fs::path(found_noslash), packs_dir));
+
+        // Removing any required pack file must cause discovery to reject the incomplete folder.
+        fs::remove(packs_dir / "terrain_3d.pack");
+        ASSERT_TRUE(discover_models_3d_dir({}, {}, with_slash).empty());
     } TEST_END();
 
     TEST_CASE("preprocess_glsl emits #version 330 core for desktop and #version 300 es for WebGL2") {

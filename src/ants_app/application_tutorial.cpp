@@ -345,6 +345,11 @@ void Application::on_tutorial_sim_events(const std::vector<sim::AudioEvent>& aud
     tutorial_->observe_news_events(news_events);
 }
 
+void Application::on_tutorial_tactical_ping(PingKind kind, float world_x, float world_y) {
+    if (!tutorial_active()) return;
+    tutorial_->notify_tactical_ping(kind, world_x, world_y);
+}
+
 void Application::update_tutorial(float dt) {
     if (!tutorial_active() || state_ != AppState::Playing) {
         if (renderer_) renderer_->set_tutorial_beacons(nullptr);

@@ -488,6 +488,7 @@ class Hub:
             if peer is not None:
                 peer.closed = True
                 self.chat.peers.discard(peer)
+                self.chat.on_close(peer)
                 self.per_address.remove(peer.key)
                 self.log.event("gone", tag=peer.tag, sockets=len(self.chat.peers))
             writer.close()
@@ -631,6 +632,7 @@ class Hub:
             if peer is not None:
                 peer.closed = True
                 self.chat.peers.discard(peer)
+                self.chat.on_close(peer)
             raise
         self.log.event("open", tag=peer.tag, sockets=len(self.chat.peers), account="yes" if peer.identity else "no")
         return peer

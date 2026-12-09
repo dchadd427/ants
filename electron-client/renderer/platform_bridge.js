@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const APP_VERSION = '0.24.4';
+  const APP_VERSION = '0.24.5';
   const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
@@ -14,18 +14,67 @@
   const DEFAULT_WEB_RESOLUTION = '1920x1080';
   const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
 
-  function normalizeWebResolution(raw) {
+  function isMobileWebBrowser() {
+    try {
+      const ua = root.navigator && typeof root.navigator.userAgent === 'string' ? root.navigator.userAgent : '';
+      if (/android|iphone|ipad|ipod|mobile/i.test(ua)) return true;
+      if (typeof root.matchMedia === 'function' && root.matchMedia('(pointer: coarse)').matches) return true;
+    } catch (_err) {}
+    return false;
+  }
+
+  function defaultWebResolution() {
+    return isMobileWebBrowser() ? '1280x720' : DEFAULT_WEB_RESOLUTION;
+  }
+
+  function parseExplicitWebResolution(raw) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
-    if (!val) return DEFAULT_WEB_RESOLUTION;
+    if (!val) return '';
     if (val === 'auto') return 'auto';
     const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
-    if (!m) return DEFAULT_WEB_RESOLUTION;
+    if (!m) return '';
     const w = Number(m[1]);
     const h = Number(m[2]);
     if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 640 || h < 480 || w > 100000 || h > 100000) {
-      return DEFAULT_WEB_RESOLUTION;
+      return '';
     }
     return `${w}x${h}`;
+  }
+
+  function normalizeWebResolution(raw, fallback) {
+    const parsed = parseExplicitWebResolution(raw);
+    if (parsed) return parsed;
+    return fallback !== undefined ? fallback : defaultWebResolution();
+  }
+
+  function parseIniBool(raw, fallback) {
+    if (typeof raw !== 'string') return fallback;
+    const v = raw.trim().toLowerCase();
+    if (!v) return fallback;
+    return v !== 'off' && v !== '0' && v !== 'false';
+  }
+
+  function webViewportOrientation() {
+    if (root.AntsShapes && typeof root.AntsShapes.wayOf === 'function') {
+      return root.AntsShapes.wayOf(root);
+    }
+    try {
+      const type = root.screen && root.screen.orientation && root.screen.orientation.type;
+      if (typeof type === 'string' && /^(portrait|landscape)/.test(type)) {
+        return type.indexOf('portrait') === 0 ? 'upright' : 'sideways';
+      }
+    } catch (_err) {}
+    try {
+      if (typeof root.orientation === 'number') {
+        return Math.abs(root.orientation) === 90 ? 'sideways' : 'upright';
+      }
+    } catch (_err) {}
+    try {
+      if (typeof root.matchMedia === 'function') {
+        return root.matchMedia('(orientation: landscape)').matches ? 'sideways' : 'upright';
+      }
+    } catch (_err) {}
+    return 'sideways';
   }
 
   function readWebResolutionPick() {
@@ -33,7 +82,7 @@
       if (!root.localStorage) return null;
       const raw = root.localStorage.getItem(ANTS_WEB_RES_KEY);
       if (typeof raw === 'string' && raw.trim()) {
-        return normalizeWebResolution(raw);
+        return parseExplicitWebResolution(raw) || null;
       }
     } catch (_err) {}
     return null;
@@ -42,12 +91,9 @@
   function writeWebResolutionPick(resVal) {
     try {
       if (!root.localStorage) return;
-      const norm = normalizeWebResolution(resVal);
-      if (norm === 'auto') {
-        root.localStorage.setItem(ANTS_WEB_RES_KEY, 'auto');
-      } else {
-        root.localStorage.setItem(ANTS_WEB_RES_KEY, norm);
-      }
+      const norm = parseExplicitWebResolution(resVal);
+      if (!norm) return;
+      root.localStorage.setItem(ANTS_WEB_RES_KEY, norm);
     } catch (_err) {}
   }
 
@@ -57,8 +103,9 @@
       const raw = root.localStorage.getItem(ANTS_ASPECT_KEY);
       if (!raw) return null;
       const data = JSON.parse(raw);
-      if (data && typeof data.sideways === 'string' && VALID_WEB_ASPECTS.has(data.sideways)) {
-        return data.sideways;
+      const way = webViewportOrientation();
+      if (data && typeof data[way] === 'string' && VALID_WEB_ASPECTS.has(data[way])) {
+        return data[way];
       }
     } catch (_err) {}
     return null;
@@ -68,15 +115,16 @@
     try {
       if (!root.localStorage) return;
       const norm = String(aspectVal || '').trim().toLowerCase();
+      const way = webViewportOrientation();
       let data = {};
       try {
         const parsed = JSON.parse(root.localStorage.getItem(ANTS_ASPECT_KEY) || '{}');
-        if (parsed && typeof parsed === 'object') data = parsed;
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) data = parsed;
       } catch (_err) {}
       if (VALID_WEB_ASPECTS.has(norm)) {
-        data.sideways = norm;
+        data[way] = norm;
       } else {
-        delete data.sideways;
+        delete data[way];
       }
       if (data.sideways || data.upright) {
         root.localStorage.setItem(ANTS_ASPECT_KEY, JSON.stringify(data));
@@ -355,7 +403,7 @@
     if (root.AntsLobbyPool && typeof root.AntsLobbyPool.computeLobbyPool === 'function') {
       return root.AntsLobbyPool.computeLobbyPool(takenCount, baseSize, stepSize);
     }
-    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 50;
+    const base = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : 25;
     const step = Number.isInteger(stepSize) && stepSize > 0 ? stepSize : 10;
     const taken = typeof takenCount === 'number' && Number.isFinite(takenCount) && takenCount > 0 ? Math.floor(takenCount) : 0;
     const totalSlots = taken < base ? base : base + (Math.floor((taken - base) / step) + 1) * step;
@@ -398,15 +446,24 @@
     const lobbyList = Array.isArray(lobbies) ? lobbies : [];
     const liveList = Array.isArray(live) ? live : [];
     const pool = computeLobbyPool(lobbyList.length + liveList.length, baseSize, stepSize);
+    const assignedLobbies = lobbyList.map((r, i) => ({ ...r, slot: i + 1 }));
+    const assignedLive = liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 }));
     const emptySlotNumbers = [];
-    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) emptySlotNumbers.push(n);
+    const slots = [];
+    for (const room of assignedLobbies) slots.push({ slot: room.slot, kind: 'open', item: room });
+    for (const match of assignedLive) slots.push({ slot: match.slot, kind: 'live', item: match });
+    for (let n = pool.takenCount + 1; n <= pool.totalSlots; n++) {
+      emptySlotNumbers.push(n);
+      slots.push({ slot: n, kind: 'empty', item: null });
+    }
     return {
       ...pool,
       emptySlotNumbers,
       occupiedSlots: [],
       firstAvailableSlot: pool.takenCount + 1,
-      lobbies: lobbyList.map((r, i) => ({ ...r, slot: i + 1 })),
-      live: liveList.map((m, i) => ({ ...m, slot: lobbyList.length + i + 1 })),
+      lobbies: assignedLobbies,
+      live: assignedLive,
+      slots,
     };
   }
 
@@ -487,16 +544,21 @@
   function createWebBridge() {
     const statusListeners = new Set();
 
-    function readJsonStorage(key, defaults) {
+    function readRawJsonStorage(key) {
       try {
         const raw = root.localStorage ? root.localStorage.getItem(key) : null;
-        if (!raw) return { ...defaults };
+        if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          return { ...defaults, ...parsed };
+          return parsed;
         }
       } catch (_err) {}
-      return { ...defaults };
+      return null;
+    }
+
+    function readJsonStorage(key, defaults) {
+      const parsed = readRawJsonStorage(key);
+      return parsed ? { ...defaults, ...parsed } : { ...defaults };
     }
 
     function writeJsonStorage(key, defaults, patch) {
@@ -581,11 +643,15 @@
         return () => {};
       },
       async loadSettings() {
-        const s = readJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS);
+        const rawClient = readRawJsonStorage(SETTINGS_STORAGE_KEY);
+        const s = { ...DEFAULT_SETTINGS, webResolution: defaultWebResolution(), ...(rawClient || {}) };
+        delete s.pointerLock;
         s.theme = normalizeTheme(s.theme);
         s.closeAction = normalizeCloseAction(s.closeAction);
         s.hideTutorialBanner = Boolean(s.hideTutorialBanner);
         s.graphicsQualityExplicit = Boolean(s.graphicsQualityExplicit);
+        s.showFps = Boolean(s.showFps);
+        s.showPing = Boolean(s.showPing);
         let iniHasWebRes = false;
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
@@ -596,15 +662,23 @@
               const fromIni = iniApi.mapToGameSettings(iniMap);
               if (iniMap.has('hide_tutorial_banner')) s.hideTutorialBanner = Boolean(fromIni.hideTutorialBanner);
               if (iniMap.has('graphics_quality')) {
-                s.graphicsQuality = fromIni.graphicsQuality;
-                s.graphicsQualityExplicit = true;
+                const normQ = normalizeGraphicsQuality(iniMap.get('graphics_quality'));
+                if (normQ) {
+                  s.graphicsQuality = normQ;
+                  s.graphicsQualityExplicit = true;
+                }
               }
               if (iniMap.has('web_resolution')) {
-                iniHasWebRes = true;
-                s.webResolution = normalizeWebResolution(fromIni.webResolution);
+                const explicitRes = parseExplicitWebResolution(iniMap.get('web_resolution'));
+                if (explicitRes) {
+                  iniHasWebRes = true;
+                  s.webResolution = explicitRes;
+                }
               }
               if (iniMap.has('shadows')) s.shadows = fromIni.shadows !== false;
               if (iniMap.has('zoom_enabled')) s.zoomEnabled = fromIni.zoomEnabled !== false;
+              if (iniMap.has('show_fps')) s.showFps = Boolean(fromIni.showFps);
+              if (iniMap.has('show_ping')) s.showPing = Boolean(fromIni.showPing);
             }
           } catch (_err) {}
         }
@@ -612,6 +686,8 @@
           const storedWebRes = readWebResolutionPick();
           if (storedWebRes) {
             s.webResolution = storedWebRes;
+          } else {
+            s.webResolution = parseExplicitWebResolution(rawClient && rawClient.webResolution) || defaultWebResolution();
           }
         }
         s.webResolution = normalizeWebResolution(s.webResolution);
@@ -636,7 +712,13 @@
         delete clean.serverUrl;
         delete clean.devMode;
         delete clean.gameBinaryPath;
-        const saved = writeJsonStorage(SETTINGS_STORAGE_KEY, DEFAULT_SETTINGS, clean);
+        delete clean.pointerLock;
+        const base = readJsonStorage(SETTINGS_STORAGE_KEY, { ...DEFAULT_SETTINGS, webResolution: defaultWebResolution() });
+        delete base.pointerLock;
+        const saved = { ...base, ...clean };
+        try {
+          if (root.localStorage) root.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(saved));
+        } catch (_err) {}
         saved.theme = normalizeTheme(saved.theme);
         saved.closeAction = normalizeCloseAction(saved.closeAction);
         saved.hideTutorialBanner = Boolean(saved.hideTutorialBanner);
@@ -645,29 +727,34 @@
         return saved;
       },
       async loadGameSettings() {
-        const jsonStored = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, {
+        const rawJsonStored = readRawJsonStorage(GAME_SETTINGS_STORAGE_KEY);
+        const jsonStored = {
           ...DEFAULT_GAME_SETTINGS,
+          webResolution: defaultWebResolution(),
           hotkeys: cloneDefaultHotkeys(),
-        });
+          ...(rawJsonStored || {}),
+        };
         let loaded = { ...jsonStored };
         let iniHasWebRes = false;
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
           try {
             const rawIni = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY);
-            if (typeof rawIni === 'string' && rawIni.trim()) {
+            if (typeof rawIni === 'string') {
               const iniMap = iniApi.parseIniText(rawIni);
               const fromIni = iniApi.mapToGameSettings(iniMap);
-              iniHasWebRes = iniMap.has('web_resolution');
+              const iniWebRes = iniMap.has('web_resolution') ? parseExplicitWebResolution(iniMap.get('web_resolution')) : '';
+              const iniQuality = iniMap.has('graphics_quality') ? normalizeGraphicsQuality(iniMap.get('graphics_quality')) : '';
+              iniHasWebRes = Boolean(iniWebRes);
               loaded = {
                 ...fromIni,
-                graphicsQuality: iniMap.has('graphics_quality')
-                  ? fromIni.graphicsQuality
-                  : (jsonStored.graphicsQuality || DEFAULT_GRAPHICS_QUALITY),
-                graphicsQualityExplicit: iniMap.has('graphics_quality') || jsonStored.graphicsQualityExplicit === true,
+                graphicsQuality: iniQuality
+                  ? iniQuality
+                  : (normalizeGraphicsQuality(rawJsonStored && rawJsonStored.graphicsQuality) || DEFAULT_GRAPHICS_QUALITY),
+                graphicsQualityExplicit: Boolean(iniQuality) || (rawJsonStored && rawJsonStored.graphicsQualityExplicit === true),
                 webResolution: iniHasWebRes
-                  ? normalizeWebResolution(fromIni.webResolution)
-                  : normalizeWebResolution(jsonStored.webResolution || DEFAULT_WEB_RESOLUTION),
+                  ? iniWebRes
+                  : (parseExplicitWebResolution(rawJsonStored && rawJsonStored.webResolution) || defaultWebResolution()),
                 hotkeys: normalizeHotkeys(fromIni.hotkeys),
               };
             }
@@ -704,6 +791,8 @@
           if (normQ) {
             clean.graphicsQuality = normQ;
             clean.graphicsQualityExplicit = true;
+          } else {
+            delete clean.graphicsQuality;
           }
         }
         if (clean.hotkeys !== undefined) {
@@ -717,13 +806,20 @@
         delete iniClean.resolution;
         delete iniClean.graphicsQualityExplicit;
 
-        const saved = writeJsonStorage(
-          GAME_SETTINGS_STORAGE_KEY,
-          { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys() },
-          clean
-        );
+        // Merge onto live loadGameSettings() state (which reflects ants.settings) so partial patches
+        // such as { name } or { hideTutorialBanner } never overwrite the JSON mirror with factory defaults.
+        const currentLive = await this.loadGameSettings();
+        const saved = {
+          ...currentLive,
+          ...clean,
+        };
         saved.hotkeys = normalizeHotkeys(saved.hotkeys);
         saved.webResolution = normalizeWebResolution(saved.webResolution);
+        try {
+          if (root.localStorage) {
+            root.localStorage.setItem(GAME_SETTINGS_STORAGE_KEY, JSON.stringify(saved));
+          }
+        } catch (_err) {}
         if (clean.aspect !== undefined) {
           writeWebAspectPick(clean.aspect);
         }
@@ -750,23 +846,27 @@
         const preservedConfigured = Boolean(current.usernameConfigured);
         clearUiPreferenceStorage();
 
+        const resetWebRes = defaultWebResolution();
         const resetClient = {
           ...DEFAULT_SETTINGS,
+          webResolution: resetWebRes,
           graphicsQualityExplicit: false,
           playerName: preservedName,
           usernameConfigured: preservedConfigured,
           serverUrl: WEB_SERVER_URL,
           devMode: IS_LOCAL_WEB_DEV,
         };
+        delete resetClient.pointerLock;
         const resetGame = {
           ...DEFAULT_GAME_SETTINGS,
+          webResolution: resetWebRes,
           graphicsQualityExplicit: false,
           hotkeys: cloneDefaultHotkeys(),
         };
         try {
           if (root.localStorage) {
             root.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(resetClient));
-            root.localStorage.setItem(GAME_SETTINGS_STORAGE_KEY, JSON.stringify(resetGame));
+            root.localStorage.removeItem(GAME_SETTINGS_STORAGE_KEY);
             const iniApi = root.AntsSettingsIni;
             const existingIni = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '';
             if (iniApi && typeof iniApi.resetIniText === 'function') {
@@ -801,7 +901,7 @@
             lobbies: [],
             live: [],
             stats: null,
-            pool: computeLobbyPool(0, 50, 10),
+            pool: computeLobbyPool(0, 25, 10),
             fetchedAt: Date.now(),
             error: lobbiesRes.error || 'Offline',
           };
@@ -821,7 +921,7 @@
           lobbies,
           live,
           stats,
-          pool: computeLobbyPool(lobbies.length + live.length, 50, 10),
+          pool: computeLobbyPool(lobbies.length + live.length, 25, 10),
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };
@@ -883,65 +983,99 @@
       async launchGame(options) {
         const baseUrl = WEB_SERVER_URL;
         const opts = options && typeof options === 'object' ? options : {};
-        const storedGame = readJsonStorage(GAME_SETTINGS_STORAGE_KEY, DEFAULT_GAME_SETTINGS);
+        const rawStoredGame = readRawJsonStorage(GAME_SETTINGS_STORAGE_KEY);
         const lighting = normalizeLightingPreset(opts.lighting);
         const iniApi = root.AntsSettingsIni;
+        let rawIniVal = null;
         let existingIniMap = null;
-        if (iniApi && root.localStorage) {
+        if (root.localStorage) {
           try {
-            existingIniMap = iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
+            rawIniVal = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY);
           } catch (_err) {}
         }
-        const explicitQuality = Boolean(
-          (opts.graphicsQuality !== undefined && normalizeGraphicsQuality(opts.graphicsQuality)) ||
-          storedGame.graphicsQualityExplicit === true ||
-          (existingIniMap && existingIniMap.has('graphics_quality'))
-        );
-        const graphicsQuality = explicitQuality
-          ? normalizeGraphicsQuality(
-              opts.graphicsQuality !== undefined
-                ? opts.graphicsQuality
-                : (existingIniMap && existingIniMap.has('graphics_quality')
-                    ? existingIniMap.get('graphics_quality')
-                    : storedGame.graphicsQuality)
-            )
-          : '';
-        const webResolution = normalizeWebResolution(
-          opts.webResolution !== undefined
-            ? opts.webResolution
-            : (existingIniMap && existingIniMap.has('web_resolution')
-                ? existingIniMap.get('web_resolution')
-                : (readWebResolutionPick() || storedGame.webResolution || DEFAULT_WEB_RESOLUTION))
-        );
-        const shadowsEnabled =
-          typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;
-        const zoomEnabled =
-          typeof opts.zoomEnabled === 'boolean' ? opts.zoomEnabled : storedGame.zoomEnabled !== false;
-        // Flush latest Web Lobby settings into `ants.settings` before navigating to `/play` without writing
-        // desktop display_mode/fullscreen keys (which would trick Emscripten SDL into desktop fullscreen).
+        const hasIniStorage = typeof rawIniVal === 'string';
         if (iniApi && root.localStorage) {
           try {
-            const iniMap = existingIniMap || iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
-            const webFlush = {
-              ...storedGame,
-              webResolution,
-              shadows: shadowsEnabled,
-              zoomEnabled,
-            };
-            delete webFlush.displayMode;
-            delete webFlush.fullscreen;
-            delete webFlush.monitor;
-            delete webFlush.resolution;
-            delete webFlush.graphicsQualityExplicit;
-            if (graphicsQuality) {
-              webFlush.graphicsQuality = graphicsQuality;
-            } else {
-              delete webFlush.graphicsQuality;
+            existingIniMap = iniApi.parseIniText(rawIniVal || '');
+          } catch (_err) {}
+        }
+
+        // Single source of truth on Web: localStorage['ants.settings'] (`existingIniMap`) takes precedence
+        // over both legacy JSON caches and potentially stale in-memory opts.* from app.js.
+        const iniQuality =
+          existingIniMap && existingIniMap.has('graphics_quality')
+            ? normalizeGraphicsQuality(existingIniMap.get('graphics_quality'))
+            : '';
+        const legacyQuality =
+          !hasIniStorage && rawStoredGame && rawStoredGame.graphicsQualityExplicit === true
+            ? normalizeGraphicsQuality(rawStoredGame.graphicsQuality)
+            : '';
+        const optsQuality =
+          opts.graphicsQuality !== undefined ? normalizeGraphicsQuality(opts.graphicsQuality) : '';
+        const graphicsQuality = iniQuality || legacyQuality || optsQuality || '';
+
+        const iniHasShadows = Boolean(existingIniMap && existingIniMap.has('shadows'));
+        const shadowsEnabled = iniHasShadows
+          ? parseIniBool(existingIniMap.get('shadows'), true)
+          : (typeof opts.shadows === 'boolean'
+              ? opts.shadows
+              : (!hasIniStorage && rawStoredGame && typeof rawStoredGame.shadows === 'boolean'
+                  ? rawStoredGame.shadows
+                  : true));
+
+        const iniHasZoom = Boolean(existingIniMap && existingIniMap.has('zoom_enabled'));
+        const zoomEnabled = iniHasZoom
+          ? parseIniBool(existingIniMap.get('zoom_enabled'), true)
+          : (typeof opts.zoomEnabled === 'boolean'
+              ? opts.zoomEnabled
+              : (!hasIniStorage && rawStoredGame && typeof rawStoredGame.zoomEnabled === 'boolean'
+                  ? rawStoredGame.zoomEnabled
+                  : true));
+
+        const iniWebRes =
+          existingIniMap && existingIniMap.has('web_resolution')
+            ? parseExplicitWebResolution(existingIniMap.get('web_resolution'))
+            : '';
+        const pickedWebRes = readWebResolutionPick() || '';
+        const resolvedWebRes = iniWebRes || pickedWebRes;
+
+        // Preserve live `ants.settings` without flushing factory defaults or stale JSON mirror keys over it.
+        // Only perform legacy migration from raw `ants_uncles_game_settings_v1` when `ants.settings` does not exist yet
+        // (once `ants.settings` exists, an absent key means default — e.g., a hotkey reset in `/play`).
+        if (iniApi && root.localStorage) {
+          try {
+            const iniMap = existingIniMap || iniApi.parseIniText(rawIniVal || '');
+            let dirty = false;
+            if (!hasIniStorage && rawStoredGame) {
+              const legacyPatch = { ...rawStoredGame };
+              delete legacyPatch.displayMode;
+              delete legacyPatch.fullscreen;
+              delete legacyPatch.monitor;
+              delete legacyPatch.resolution;
+              delete legacyPatch.webResolution;
+              delete legacyPatch.graphicsQualityExplicit;
+              if (rawStoredGame.graphicsQualityExplicit !== true) {
+                delete legacyPatch.graphicsQuality;
+              }
+              iniApi.applyGameSettingsToMap(iniMap, legacyPatch);
+              dirty = true;
             }
-            iniApi.applyGameSettingsToMap(iniMap, webFlush);
-            iniMap.delete('display_mode');
-            iniMap.delete('fullscreen');
-            root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, iniApi.serializeIniMap(iniMap));
+            // Keep `ants.settings` (`web_resolution`) and `ants.web_res.v1` synced ONLY when explicitly set;
+            // leave both unset otherwise so `/play` chooses desktop (1920x1080) vs mobile (1280x720) default cleanly.
+            if (resolvedWebRes) {
+              if (iniMap.get('web_resolution') !== resolvedWebRes) {
+                iniMap.set('web_resolution', resolvedWebRes);
+                dirty = true;
+              }
+              writeWebResolutionPick(resolvedWebRes);
+            }
+            if (iniMap.delete('display_mode')) dirty = true;
+            if (iniMap.delete('fullscreen')) dirty = true;
+            if (dirty) {
+              const serialized = iniApi.serializeIniMap(iniMap);
+              if (serialized) root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, serialized);
+              else root.localStorage.removeItem(ANTS_SETTINGS_INI_KEY);
+            }
           } catch (_err) {}
         }
         const appendGraphicsParams = (params) => {

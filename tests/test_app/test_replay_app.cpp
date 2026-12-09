@@ -1820,6 +1820,52 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(alike);
     } TEST_END();
 
+    TEST_CASE("RA9.4 Replay audio: seeks stop active SFX channels, backward scrubs keep continuous in-game BGM, and restart after match end starts a fresh in-game track (never INTRO.mp3)") {
+        ASSERT_FALSE(bot_match().bytes.empty());
+        Viewer v(bot_match().bytes);
+        ASSERT_TRUE(v.ok);
+        AudioMixer& mixer = v.app.audio_mixer();
+        ASSERT_TRUE(mixer.is_music_playing());
+        const std::string initial_track = mixer.music_filepath();
+        ASSERT_TRUE(initial_track.find("INTRO") == std::string::npos);
+
+        // Advance replay a bit so we can seek backward and forward
+        const uint32_t total = static_cast<uint32_t>(v.app.replay_value(ReplayValue::Total));
+        ASSERT_GT(total, 60u);
+        const uint32_t mid = total / 2;
+        // Start an SFX channel and seek forward: stop_all() must silence active SFX
+        const int sfx_fwd = mixer.play_sfx(0);
+        ASSERT_GE(sfx_fwd, 0);
+        ASSERT_GT(mixer.active_channel_count(), 0u);
+        v.app.replay_control(ReplayControl::Seek, static_cast<int>(mid));
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        for (int i = 0; i < 60 && v.app.replay_state() == ReplayState::Jumping; ++i) v.app.update_simulation(0.05f);
+        ASSERT_EQ(static_cast<uint32_t>(v.app.replay_value(ReplayValue::Turn)), mid);
+        ASSERT_TRUE(mixer.is_music_playing());
+        ASSERT_TRUE(mixer.music_filepath() == initial_track);
+
+        // Start an SFX channel and seek backward: stop_all() must silence SFX AND continuous BGM must keep playing the same track
+        const int sfx_back = mixer.play_sfx(0);
+        ASSERT_GE(sfx_back, 0);
+        ASSERT_GT(mixer.active_channel_count(), 0u);
+        v.app.replay_control(ReplayControl::Seek, static_cast<int>(mid / 2));
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        ASSERT_TRUE(mixer.is_music_playing());
+        ASSERT_TRUE(mixer.music_filepath() == initial_track);
+        ASSERT_TRUE(mixer.music_filepath().find("INTRO") == std::string::npos);
+
+        // After match end closes music, restarting the replay clears SFX and starts an in-game track (never INTRO.mp3)
+        mixer.stop_music();
+        ASSERT_FALSE(mixer.is_music_playing());
+        const int sfx_end = mixer.play_sfx(0);
+        ASSERT_GE(sfx_end, 0);
+        ASSERT_GT(mixer.active_channel_count(), 0u);
+        v.app.replay_control(ReplayControl::Restart, 0);
+        ASSERT_EQ(mixer.active_channel_count(), 0u);
+        ASSERT_TRUE(mixer.is_music_playing());
+        ASSERT_TRUE(mixer.music_filepath().find("INTRO") == std::string::npos);
+    } TEST_END();
+
     TEST_CASE("RA8.9 A recording is watched with the Auto camera by default: the camera locks on fights and follows them, stays at least the dwell on each, never moves faster than its limit, the minimap's ring is whole, and the match is the same one (every hash of the file and the end)") {
         ASSERT_FALSE(bot_match().bytes.empty());
         Viewer v(bot_match().bytes);

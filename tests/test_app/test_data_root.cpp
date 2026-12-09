@@ -21,6 +21,16 @@
 #include <vector>
 #include "../common/test_assert.hpp"
 
+#if defined(__has_include)
+  #if __has_include(<SDL.h>)
+    #include <SDL.h>
+  #elif __has_include(<SDL2/SDL.h>)
+    #include <SDL2/SDL.h>
+  #endif
+#else
+  #include <SDL2/SDL.h>
+#endif
+
 #if defined(_WIN32)
 #include <process.h>
 #define getpid _getpid
@@ -265,6 +275,109 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(started);
         ASSERT_TRUE(log.str().find("Numbers font: " + with_separator(pkg) + "Original-Ants/LibreFranklin-Black.ttf") != std::string::npos);
         ASSERT_TRUE(everything_under(pkg) == before);                                                // (nothing is written into the package: the settings and the rejoin keys go to the per-user folder)
+    } TEST_END();
+
+    TEST_CASE("DR3.2 Interactive 3D Application::init fails closed when 3D view init fails on a metadata-only archive with no CHD fallback, while headless and CHD fallback succeed") {
+        struct ScopedEnv {
+            std::string name;
+            std::string saved;
+            bool had{false};
+            ScopedEnv(const char* key, const char* val) : name(key) {
+                if (const char* cur = std::getenv(key); cur != nullptr) {
+                    had = true;
+                    saved = cur;
+                }
+                SDL_setenv(key, val, 1);
+            }
+            ~ScopedEnv() {
+                if (had) {
+                    SDL_setenv(name.c_str(), saved.c_str(), 1);
+                } else {
+#if defined(_WIN32)
+                    _putenv_s(name.c_str(), "");
+#else
+                    unsetenv(name.c_str());
+#endif
+                }
+            }
+            ScopedEnv(const ScopedEnv&) = delete;
+            ScopedEnv& operator=(const ScopedEnv&) = delete;
+        };
+
+        const ScopedEnv vid_dummy("SDL_VIDEODRIVER", "dummy");
+        const ScopedEnv aud_dummy("SDL_AUDIODRIVER", "dummy");
+
+        const fs::path pkg = scratch().fresh("app_pkg_3d_meta_only");
+        const fs::path src_root = fs::path(ANTS_SOURCE_DIR);
+        fs::create_directories(pkg / "bin");
+        fs::create_directories(pkg / "assets" / "metadata");
+        fs::create_directories(pkg / "assets" / "maps");
+        fs::create_directories(pkg / "assets" / "fonts");
+        fs::copy_file(src_root / "assets" / "metadata" / "anim_meta.bin", pkg / kDataMarker3D);
+        fs::copy_file(src_root / "assets" / "maps" / "TINY.LVL", pkg / "assets" / "maps" / "TINY.LVL");
+        for (const char* file : {"LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf", "LibreBaskerville-Regular.ttf"}) {
+            fs::copy_file(src_root / "assets" / "fonts" / file, pkg / "assets" / "fonts" / file);
+        }
+
+        const fs::path elsewhere = scratch().fresh("app_cwd_3d_meta_only");
+        const fs::path tmp_ini = scratch().fresh("app_ini_3d_meta_only") / "settings.ini";
+        const InFolder in(elsewhere);
+
+        const std::string root = find_data_root(std::string(), with_separator(pkg / "bin"));
+        ASSERT_EQ(root, with_separator(pkg));
+
+        // 1. Interactive 3D launch with metadata-only assets and no CHD fallback MUST fail closed instead of opening a blank 2D viewport.
+        {
+            ApplicationConfig cfg;
+            cfg.headless = false;
+            cfg.gl_backend = false;  // deterministically forces enable_view_3d() failure under both dummy and GPU drivers
+            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
+            cfg.view_mode_given = true;
+            cfg.fullscreen = false;
+            cfg.has_window_size = true;
+            cfg.window_w = 640;
+            cfg.window_h = 360;
+            cfg.lan_port = 0;
+            cfg.settings_path = tmp_ini.string();
+            cfg.use_data_root(root);
+
+            Application app;
+            ASSERT_FALSE(app.init(cfg));
+        }
+
+        // 2. Headless 3D launch with metadata-only assets continues cleanly so headless simulation/UI tests are unaffected.
+        {
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
+            cfg.view_mode_given = true;
+            cfg.lan_port = 0;
+            cfg.use_data_root(root);
+
+            Application app;
+            ASSERT_TRUE(app.init(cfg));
+        }
+
+        // 3. When Original-Ants/ants.chd IS present alongside anim_meta.bin, interactive 3D failure loads the 2D CHD archive and falls back cleanly.
+        fs::create_directories(pkg / "Original-Ants");
+        fs::copy_file(fs::path(ORIGINAL_ASSETS_DIR) / "ants.chd", pkg / kDataMarker);
+        {
+            ApplicationConfig cfg;
+            cfg.headless = false;
+            cfg.gl_backend = false;
+            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
+            cfg.view_mode_given = true;
+            cfg.fullscreen = false;
+            cfg.has_window_size = true;
+            cfg.window_w = 640;
+            cfg.window_h = 360;
+            cfg.lan_port = 0;
+            cfg.settings_path = tmp_ini.string();
+            cfg.use_data_root(root);
+
+            Application app;
+            ASSERT_TRUE(app.init(cfg));
+        }
     } TEST_END();
 
     std::cout << "\n" << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

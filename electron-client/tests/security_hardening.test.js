@@ -290,6 +290,90 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', true), false, 'fullOnly must reject .t.jpg');
   assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org', true), true);
   assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://play.playants.org', false), false);
+
+  // /hub/pic/<32hex>.png Discord avatar before-send & response headers scope strictly to mainWindow + mainFrame + serverOrigin
+  const picUrl = 'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.png';
+  assert.equal(guards.HUB_PIC_PATH_RE.test('/hub/pic/0123456789abcdef0123456789abcdef.png'), true);
+  assert.equal(guards.isHubPictureUrl(picUrl, 'https://play.playants.org'), true);
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcde.png', 'https://play.playants.org'), false, '31-hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef0.png', 'https://play.playants.org'), false, '33-hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789ABCDEF0123456789abcdef.png', 'https://play.playants.org'), false, 'uppercase hex pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg', 'https://play.playants.org'), false, 'non-.png pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.svg', 'https://play.playants.org'), false, 'svg pic must fail');
+  assert.equal(guards.isHubPictureUrl(`${picUrl}?x=1`, 'https://play.playants.org'), false, 'query-bearing pic must fail');
+  assert.equal(guards.isHubPictureUrl(`${picUrl}#frag`, 'https://play.playants.org'), false, 'hash-bearing pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://user:pass@play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org'), false, 'userinfo pic must fail');
+  assert.equal(guards.isHubPictureUrl('https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org'), false, 'foreign origin pic must fail');
+
+  const picReqMain = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+  );
+  assert.equal(picReqMain['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(picReqMain.Cookie, undefined, '/hub/pic must never attach session cookies');
+
+  const picReqSubFrame = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 10, frame: subFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+  );
+  assert.equal(picReqSubFrame['Sec-Fetch-Site'], 'cross-site', 'subFrame must not get same-origin rewrite for /hub/pic');
+
+  const picReqOtherWin = guards.applyDesktopWsBeforeSendHeaders(
+    { webContentsId: 99, frame: mainFrame, resourceType: 'image', url: picUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+  );
+  assert.equal(picReqOtherWin['Sec-Fetch-Site'], 'cross-site', 'non-mainWindow must not get same-origin rewrite for /hub/pic');
+
+  for (const badPicUrl of [
+    'https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png',
+    `${picUrl}?v=1`,
+    'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg',
+    'https://play.playants.org/hub/pic/0123456789abcdef.png',
+  ]) {
+    const req = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: badPicUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
+    );
+    assert.equal(req['Sec-Fetch-Site'], 'cross-site', `invalid /hub/pic URL must not be rewritten: ${badPicUrl}`);
+  }
+
+  const picRespMain = guards.applyDesktopResponseHeaders(
+    {
+      webContentsId: 10,
+      frame: mainFrame,
+      resourceType: 'image',
+      url: picUrl,
+      responseHeaders: {
+        'Cross-Origin-Resource-Policy': ['same-origin'],
+        'Content-Security-Policy': ["default-src 'none'; sandbox"],
+        'X-Content-Type-Options': ['nosniff'],
+      },
+    },
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
+  );
+  assert.deepEqual(picRespMain['Cross-Origin-Resource-Policy'], ['cross-origin']);
+  assert.deepEqual(picRespMain['Content-Security-Policy'], ["default-src 'none'; sandbox"], 'sandbox CSP on /hub/pic must stay intact');
+  assert.deepEqual(picRespMain['X-Content-Type-Options'], ['nosniff'], 'nosniff on /hub/pic must stay intact');
+
+  for (const badCase of [
+    { frame: subFrame, webContentsId: 10, url: picUrl, why: 'subFrame' },
+    { frame: mainFrame, webContentsId: 99, url: picUrl, why: 'other window' },
+    { frame: mainFrame, webContentsId: 10, url: 'https://evil.example/hub/pic/0123456789abcdef0123456789abcdef.png', why: 'foreign origin' },
+    { frame: mainFrame, webContentsId: 10, url: `${picUrl}?x=1`, why: 'query string' },
+    { frame: mainFrame, webContentsId: 10, url: 'https://play.playants.org/hub/pic/0123456789abcdef0123456789abcdef.jpg', why: 'wrong extension' },
+  ]) {
+    const resp = guards.applyDesktopResponseHeaders(
+      {
+        webContentsId: badCase.webContentsId,
+        frame: badCase.frame,
+        resourceType: 'image',
+        url: badCase.url,
+        responseHeaders: { 'Cross-Origin-Resource-Policy': ['same-origin'] },
+      },
+      { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
+    );
+    assert.deepEqual(resp['Cross-Origin-Resource-Policy'], ['same-origin'], `/hub/pic CORP must stay same-origin for ${badCase.why}`);
+  }
 });
 
 test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {
@@ -586,6 +670,27 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
     assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
   }
+  const rootExtra = Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];
+  const assetsExtra = rootExtra.find((e) => e && e.from === '../assets' && e.to === 'assets');
+  assert.ok(assetsExtra, 'build.extraResources must stage ../assets to assets');
+  assert.ok(
+    Array.isArray(assetsExtra.filter) && assetsExtra.filter.includes('!models_3d/*.gz'),
+    'build.extraResources assets filter must exclude !models_3d/*.gz'
+  );
+  assert.equal(pkg.build.nsis && pkg.build.nsis.include, 'build/installer.nsh', 'build.nsis.include must reference build/installer.nsh');
+  const installerNsh = readClient('build/installer.nsh');
+  assert.ok(installerNsh.includes('!macro customInstall'), 'installer.nsh must define customInstall macro');
+  assert.ok(installerNsh.includes('!macro customUnInstall'), 'installer.nsh must define customUnInstall macro');
+  assert.ok(
+    installerNsh.includes('CreateShortcut "$DESKTOP\\Ants.lnk" "$INSTDIR\\resources\\bin\\ants.exe" \'--data-root "$INSTDIR\\resources"\' "$INSTDIR\\resources\\assets\\ui_3d\\ants_3d.ico"'),
+    'installer.nsh must create Desktop Ants.lnk targeting ants.exe with --data-root'
+  );
+  assert.ok(
+    installerNsh.includes('CreateShortcut "$SMPROGRAMS\\Ants.lnk" "$INSTDIR\\resources\\bin\\ants.exe" \'--data-root "$INSTDIR\\resources"\' "$INSTDIR\\resources\\assets\\ui_3d\\ants_3d.ico"'),
+    'installer.nsh must create Start Menu Ants.lnk targeting ants.exe with --data-root'
+  );
+  assert.ok(installerNsh.includes('Delete "$DESKTOP\\Ants.lnk"'), 'installer.nsh must remove Desktop Ants.lnk on uninstall');
+  assert.ok(installerNsh.includes('Delete "$SMPROGRAMS\\Ants.lnk"'), 'installer.nsh must remove Start Menu Ants.lnk on uninstall');
   assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
@@ -776,4 +881,295 @@ test('auth_popup_done.js notifies BroadcastChannel and localStorage, auto-closes
 
   clickHandler();
   assert.equal(closeCalls, 2, 'clicking #close-btn must call window.close()');
+});
+
+test('security_guards: parseCodesignHasDeveloperId detects Developer ID and rejects ad-hoc/unsigned', () => {
+  const validDevId = [
+    'Executable=/Applications/Ants & Uncles.app/Contents/MacOS/Ants & Uncles',
+    'Identifier=org.playants.ants3d',
+    'Format=app bundle with Mach-O universal (x86_64 arm64)',
+    'Authority=Developer ID Application: Ants Studio LLC (ABCDE12345)',
+    'Authority=Developer ID Certification Authority',
+    'Authority=Apple Root CA',
+  ].join('\n');
+  assert.equal(guards.parseCodesignHasDeveloperId(validDevId), true);
+  assert.equal(guards.parseCodesignHasDeveloperId(validDevId.replace(/\n/g, '\r\n')), true);
+
+  const adhocOutput = [
+    'Executable=/Applications/Ants & Uncles.app/Contents/MacOS/Ants & Uncles',
+    'Identifier=org.playants.ants3d',
+    'Signature=adhoc',
+    'Info.plist=not bound',
+  ].join('\n');
+  assert.equal(guards.parseCodesignHasDeveloperId(adhocOutput), false);
+
+  const adhocSpoofed = 'Signature=adhoc\nAuthority=Developer ID Application: Spoofed\n';
+  assert.equal(guards.parseCodesignHasDeveloperId(adhocSpoofed), false);
+
+  const devCert = 'Authority=Apple Development: Dev Name (XYZ123)\n';
+  assert.equal(guards.parseCodesignHasDeveloperId(devCert), false);
+
+  assert.equal(guards.parseCodesignHasDeveloperId('code object is not signed at all'), false);
+  assert.equal(guards.parseCodesignHasDeveloperId(''), false);
+  assert.equal(guards.parseCodesignHasDeveloperId(null), false);
+});
+
+test('security_guards: buildValidatedReleaseUrl and isAllowedReleaseDownloadUrl strictly pin GitHub releases', () => {
+  assert.equal(
+    guards.buildValidatedReleaseUrl('0.24.5'),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.5'
+  );
+  assert.equal(
+    guards.buildValidatedReleaseUrl('v1.2.3-beta.1'),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v1.2.3-beta.1'
+  );
+  assert.equal(
+    guards.buildValidatedReleaseUrl('  0.24.4  '),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4'
+  );
+
+  for (const badVer of ['', null, undefined, 123, '../evil', '0.24.5?x=1', '0.24.5#frag', '0.24', 'latest']) {
+    const built = guards.buildValidatedReleaseUrl(badVer);
+    assert.equal(built, 'https://github.com/dchadd427/ants-dist/releases/latest');
+    assert.equal(guards.isAllowedReleaseDownloadUrl(built), true);
+  }
+
+  const allowed = [
+    'https://github.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v1.0.0-rc.2',
+  ];
+  for (const url of allowed) {
+    assert.equal(guards.isAllowedReleaseDownloadUrl(url), true, `must allow ${url}`);
+  }
+
+  const blocked = [
+    'http://github.com/dchadd427/ants-dist/releases/latest',
+    'https://evil.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/other/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?download=1',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4#top',
+    'https://user:pass@github.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/../evil',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/extra',
+    'https://github.com/dchadd427/ants-dist/releases/download/v0.24.4/Ants.dmg',
+    'https://github.com\\dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/latest\n',
+    '',
+    null,
+  ];
+  for (const url of blocked) {
+    assert.equal(guards.isAllowedReleaseDownloadUrl(url), false, `must reject ${String(url)}`);
+  }
+});
+
+test('security_guards: shouldUseManualMacUpdate triggers only for packaged unsigned darwin builds', () => {
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: true, hasDeveloperIdCert: false }), true);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: true, hasDeveloperIdCert: true }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: false, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'win32', isPackaged: true, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'linux', isPackaged: true, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate(null), false);
+});
+
+async function withMainUpdaterHarness({ platform, codesignStderr, codesignStatus = 0 }, fn) {
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+  const os = require('node:os');
+  const childProcess = require('node:child_process');
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-updater-test-'));
+  const rendererFileUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
+  const ipcHandlers = new Map();
+  const sentMessages = [];
+  const externalOpens = [];
+  let quitAndInstallCalls = 0;
+  let codesignCalls = 0;
+
+  const mainFrame = { url: rendererFileUrl };
+  const fakeWebContents = Object.assign(new EventEmitter(), {
+    id: 1,
+    mainFrame,
+    isDestroyed: () => false,
+    getURL: () => rendererFileUrl,
+    send: (channel, payload) => sentMessages.push({ channel, payload }),
+    setWindowOpenHandler: () => {},
+    openDevTools: () => {},
+  });
+
+  class FakeBrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = fakeWebContents;
+    }
+    loadFile() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    show() {}
+    hide() {}
+    focus() {}
+    restore() {}
+    minimize() {}
+    setMenuBarVisibility() {}
+    setTitle() {}
+  }
+
+  class FakeTray extends EventEmitter {
+    setToolTip() {}
+    setContextMenu() {}
+    destroy() {}
+    isDestroyed() { return false; }
+  }
+
+  const fakeApp = Object.assign(new EventEmitter(), {
+    isPackaged: true,
+    getVersion: () => '0.24.4',
+    getPath: () => userDataDir,
+    requestSingleInstanceLock: () => true,
+    setAsDefaultProtocolClient: () => true,
+    whenReady: () => Promise.resolve(),
+    quit: () => {},
+    exit: () => {},
+    dock: { show: () => {}, hide: () => {} },
+  });
+
+  const fakeUpdater = Object.assign(new EventEmitter(), {
+    autoDownload: false,
+    autoInstallOnAppQuit: false,
+    checkForUpdates: async () => {},
+    quitAndInstall: () => { quitAndInstallCalls += 1; },
+  });
+
+  const fakeElectron = {
+    app: fakeApp,
+    BrowserWindow: FakeBrowserWindow,
+    ipcMain: { handle: (ch, handler) => ipcHandlers.set(ch, handler), on: () => {} },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) },
+    nativeImage: { createEmpty: () => ({ isEmpty: () => true }), createFromPath: () => ({ isEmpty: () => true }) },
+    powerMonitor: new EventEmitter(),
+    screen: { getAllDisplays: () => [], getPrimaryDisplay: () => ({ id: 1, bounds: { width: 1920, height: 1080 } }) },
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler: () => {},
+        setPermissionCheckHandler: () => {},
+        cookies: { get: async () => [], remove: async () => {} },
+        webRequest: { onBeforeRequest: () => {}, onHeadersReceived: () => {}, onBeforeSendHeaders: () => {} },
+      },
+    },
+    shell: { openExternal: async (url) => { externalOpens.push(url); } },
+    Tray: FakeTray,
+  };
+
+  const fakeChildProcess = {
+    ...childProcess,
+    spawnSync: (cmd, args, opts) => {
+      if (cmd === 'codesign') {
+        codesignCalls += 1;
+        return { status: codesignStatus, stdout: '', stderr: codesignStderr, error: null };
+      }
+      return childProcess.spawnSync(cmd, args, opts);
+    },
+  };
+
+  const mainPath = path.join(CLIENT_DIR, 'main.js');
+  const origLoad = Module._load;
+  const origPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+  const prevNoWatch = process.env.ANTS_NO_WATCH;
+  const origSetTimeout = global.setTimeout;
+  const scheduledTimers = [];
+  global.setTimeout = (cb, ms, ...rest) => {
+    const t = origSetTimeout(cb, ms, ...rest);
+    if (typeof t.unref === 'function') t.unref();
+    scheduledTimers.push(t);
+    return t;
+  };
+  process.env.ANTS_NO_WATCH = '1';
+  delete require.cache[mainPath];
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return fakeElectron;
+    if (request === 'electron-updater') return { autoUpdater: fakeUpdater };
+    if (request === 'child_process') return fakeChildProcess;
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    require(mainPath);
+    await new Promise((r) => origSetTimeout(r, 20));
+    await fn({
+      ipcHandlers,
+      fakeUpdater,
+      sentMessages,
+      externalOpens,
+      authEvent: { sender: fakeWebContents, senderFrame: mainFrame },
+      getQuitAndInstallCalls: () => quitAndInstallCalls,
+      getCodesignCalls: () => codesignCalls,
+    });
+  } finally {
+    for (const t of scheduledTimers) clearTimeout(t);
+    global.setTimeout = origSetTimeout;
+    Module._load = origLoad;
+    if (origPlatformDesc) Object.defineProperty(process, 'platform', origPlatformDesc);
+    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    delete require.cache[mainPath];
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+}
+
+test('main.js updater: unsigned packaged macOS disables autoDownload and opens validated GitHub Releases URL', async () => {
+  await withMainUpdaterHarness(
+    { platform: 'darwin', codesignStderr: 'Signature=adhoc\n', codesignStatus: 0 },
+    async ({ ipcHandlers, fakeUpdater, sentMessages, externalOpens, authEvent, getQuitAndInstallCalls, getCodesignCalls }) => {
+      const checkRes = await ipcHandlers.get('updater:check')(authEvent);
+      assert.equal(checkRes.ok, true);
+      assert.equal(fakeUpdater.autoDownload, false);
+      assert.equal(fakeUpdater.autoInstallOnAppQuit, false);
+      assert.equal(getCodesignCalls(), 1, 'codesign check should be cached after first invocation');
+
+      fakeUpdater.emit('update-available', { version: '0.25.0' });
+      const availMsg = sentMessages.find((m) => m.channel === 'updater:status' && m.payload.status === 'available');
+      assert.ok(availMsg, 'must emit updater:status available');
+      assert.equal(availMsg.payload.manualDownload, true);
+      assert.equal(availMsg.payload.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
+
+      const installRes = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(installRes.ok, true);
+      assert.equal(installRes.manualDownload, true);
+      assert.equal(installRes.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
+      assert.deepEqual(externalOpens, ['https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0']);
+      assert.equal(getQuitAndInstallCalls(), 0);
+      assert.equal(getCodesignCalls(), 1, 'codesign result remains cached across install');
+
+      fakeUpdater.emit('update-not-available', { version: '0.24.4' });
+      const noUpdateInstall = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(noUpdateInstall.ok, false);
+      assert.equal(getQuitAndInstallCalls(), 0);
+    }
+  );
+});
+
+test('main.js updater: Developer ID signed packaged macOS keeps native autoDownload and quitAndInstall', async () => {
+  await withMainUpdaterHarness(
+    { platform: 'darwin', codesignStderr: 'Authority=Developer ID Application: Ants Studio LLC (TEAM123)\n', codesignStatus: 0 },
+    async ({ ipcHandlers, fakeUpdater, sentMessages, externalOpens, authEvent, getQuitAndInstallCalls }) => {
+      const checkRes = await ipcHandlers.get('updater:check')(authEvent);
+      assert.equal(checkRes.ok, true);
+      assert.equal(fakeUpdater.autoDownload, true);
+      assert.equal(fakeUpdater.autoInstallOnAppQuit, true);
+
+      fakeUpdater.emit('update-available', { version: '0.25.0' });
+      const availMsg = sentMessages.find((m) => m.channel === 'updater:status' && m.payload.status === 'available');
+      assert.ok(availMsg);
+      assert.equal(availMsg.payload.manualDownload, undefined);
+
+      const installRes = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(installRes.ok, true);
+      assert.equal(getQuitAndInstallCalls(), 1);
+      assert.deepEqual(externalOpens, []);
+    }
+  );
 });

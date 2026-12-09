@@ -1,6 +1,6 @@
 {
   "name": "ants-and-uncles-client",
-  "version": "0.24.4",
+  "version": "0.24.5",
   "private": true,
   "description": "Ants & Uncles cross-platform Electron desktop hub",
   "main": "main.js",
@@ -54,7 +54,8 @@
         "to": "assets",
         "filter": [
           "**/*",
-          "!ui_3d/mapmaker_atlas_3d/**"
+          "!ui_3d/mapmaker_atlas_3d/**",
+          "!models_3d/*.gz"
         ]
       },
       {
@@ -87,6 +88,9 @@
           "to": "bin/SDL2_ttf.dll"
         }
       ]
+    },
+    "nsis": {
+      "include": "build/installer.nsh"
     },
     "mac": {
       "target": [

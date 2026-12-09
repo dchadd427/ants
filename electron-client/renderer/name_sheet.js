@@ -438,6 +438,8 @@
     let baselineDisplay = '';
     let baselineRole = 'none';
     let baselineAvatarUrl = '';
+    let renderedAvatarKey = '';
+    let failedAvatarUrl = '';
     let cooldownUntilSec = 0;
 
     let seq = 0;
@@ -625,19 +627,39 @@
       const av = $('nameSheetPreviewAvatar');
       if (av) {
         av.classList.toggle('is-guest', mode === 'guest');
-        clearNode(av);
         const initial = getAvatarInitial(displayNick);
-        if (mode === 'signed' && baselineAvatarUrl) {
-          const img = doc.createElement('img');
-          img.src = baselineAvatarUrl;
-          img.alt = displayNick;
-          img.onerror = () => {
-            clearNode(av);
+        const useImg = mode === 'signed' && Boolean(baselineAvatarUrl) && failedAvatarUrl !== baselineAvatarUrl;
+        const desiredKey = useImg ? `img:${baselineAvatarUrl}` : `txt:${initial}`;
+        const hasRenderedContent = Boolean(av.firstChild || av.textContent);
+        if (renderedAvatarKey !== desiredKey || !hasRenderedContent) {
+          clearNode(av);
+          renderedAvatarKey = desiredKey;
+          if (useImg) {
+            const targetUrl = baselineAvatarUrl;
+            const img = doc.createElement('img');
+            img.alt = displayNick;
+            img.onerror = () => {
+              failedAvatarUrl = targetUrl;
+              if (renderedAvatarKey !== desiredKey) return;
+              const cur = getCurrentInputs();
+              const curNick = mode === 'guest'
+                ? (cur.normNick || baselineNick || resolveDefaultGuestLabel())
+                : (cur.normNick || baselineNick || baselineDisplay || resolveDefaultGuestLabel());
+              const curInitial = getAvatarInitial(curNick);
+              clearNode(av);
+              renderedAvatarKey = `txt:${curInitial}`;
+              av.appendChild(doc.createTextNode(curInitial));
+            };
+            img.src = targetUrl;
+            av.appendChild(img);
+          } else {
             av.appendChild(doc.createTextNode(initial));
-          };
-          av.appendChild(img);
-        } else {
-          av.appendChild(doc.createTextNode(initial));
+          }
+        } else if (useImg) {
+          const existingImg = av.firstChild;
+          if (existingImg && existingImg.tagName === 'IMG' && existingImg.alt !== displayNick) {
+            existingImg.alt = displayNick;
+          }
         }
       }
 
@@ -1113,6 +1135,7 @@
         baselineDisplay = user.name || '';
         baselineRole = user.role || 'none';
         baselineAvatarUrl = user.avatarUrl || '';
+        if (failedAvatarUrl && failedAvatarUrl !== baselineAvatarUrl) failedAvatarUrl = '';
         cooldownUntilSec = user.nickfree || 0;
         const nowLocked = isNickLocked();
         syncLockedUi();
@@ -1145,6 +1168,7 @@
       baselineDisplay = user.name || '';
       baselineRole = user.role || 'none';
       baselineAvatarUrl = user.avatarUrl || '';
+      if (failedAvatarUrl && failedAvatarUrl !== baselineAvatarUrl) failedAvatarUrl = '';
       cooldownUntilSec = user.signedIn && user.nickfree > nowSec() ? user.nickfree : 0;
 
       checkInFlight = false;

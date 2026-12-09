@@ -606,7 +606,7 @@ test('Live dev_stack.js enforces desktop OAuth handoff, rejects ?user= spoof & f
     const welcome = desktopWs.msgs.find((m) => m.t === 'welcome');
     assert.equal(welcome.you.name, 'DevAlice');
 
-    desktopWs.ws.send(JSON.stringify({ t: 'here', at: 'look' }));
+    desktopWs.ws.send(JSON.stringify({ t: 'here', at: 'look', ping: 37 }));
     desktopWs.ws.send(JSON.stringify({ t: 'who' }));
     desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg one' }));
     desktopWs.ws.send(JSON.stringify({ t: 'say', text: 'msg one' })); // 30s duplicate -> err:rate
@@ -617,7 +617,12 @@ test('Live dev_stack.js enforces desktop OAuth handoff, rejects ?user= spoof & f
 
     const lineOne = desktopWs.msgs.find((m) => m.t === 'line' && m.text === 'msg one');
     assert.ok(lineOne && lineOne.who === 'DevAlice' && lineOne.name === 'DevAlice', 'line emits both who and name');
-    assert.ok(desktopWs.msgs.some((m) => m.t === 'who' && m.full === true && Array.isArray(m.rows)), 'emits prod t:who');
+    assert.ok(
+      desktopWs.msgs.some(
+        (m) => m.t === 'who' && m.full === true && Array.isArray(m.rows) && m.rows.some((r) => r.name === 'DevAlice' && r.ping === 37)
+      ),
+      'emits prod t:who with row ping'
+    );
     assert.ok(desktopWs.msgs.some((m) => m.t === 'online' && typeof m.n === 'number'), 'emits prod online.n');
     const rateErrors = desktopWs.msgs.filter((m) => m.t === 'err' && m.code === 'rate');
     assert.ok(rateErrors.length >= 2, `expected duplicate + burst rate errors, got ${rateErrors.length}`);

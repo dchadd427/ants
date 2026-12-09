@@ -9,21 +9,9 @@
 #include "ants_app/hotkeys.hpp"
 #include "ants_app/window_layout.hpp"
 
-#if defined(__EMSCRIPTEN__)
-extern "C" int ants_web_is_mobile();
-#endif
-
 namespace ants::app::game_menu {
 
 namespace {
-
-const char* default_web_resolution_str() noexcept {
-#if defined(__EMSCRIPTEN__)
-    return ants_web_is_mobile() != 0 ? kDefaultMobileWebResolution : kDefaultWebResolution;
-#else
-    return kDefaultWebResolution;
-#endif
-}
 
 constexpr uint8_t kBoth = kShowWeb | kShowDesktop;
 
@@ -60,9 +48,9 @@ constexpr std::array<Row, 28> kRows = {{
     {kDesktopAspect, "desktop_aspect", Section::Video, Kind::Cycle, 0, static_cast<int>(kAspectTable.size()), 0, kShowDesktop | kShowWatch | kShowNew, "Aspect ratio", "Auto matches your display with zero letterboxing", ""},
     {kFullscreen, "fullscreen", Section::Video, Kind::Button, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen", "Same as the Fullscreen button; Alt+Enter in the desktop app", "Enter fullscreen|Leave fullscreen"},
     {kPicture, "picture", Section::Video, Kind::Choice, 0, static_cast<int>(kAspectTable.size()) - 1, aspect_place(kWebDefaultAspect), kShowWeb | kShowWatch | kShowPage, "Picture shape", "The shape of the picture; the match goes on", kPictureWords.chars},
-    {kWebResolution, "web_resolution", Section::Video, Kind::Choice, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Render resolution", "Internal rendering resolution (Auto uses native display resolution)", "Auto"},
+    {kWebResolution, "web_resolution", Section::Video, Kind::Choice, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Render resolution", "Sharpness for active shape; Auto uses quality cap", "Auto"},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
-    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High|Ultra"},
+    {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow, shader detail, and Auto resolution cap", "Low|Medium|High|Ultra"},
     {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, kDefaultShadows ? 1 : 0, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
     {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
     {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
@@ -93,8 +81,8 @@ constexpr std::array<SectionName, 5> kSections = {{
 }};
 
 constexpr std::array<ControlLine, 6> kMouse = {{{"Left click", "Select, order", false}, {"Right click", "Special order, move", false}, {"Drag", "Rubber band", false}, {"Wheel", "Zoom", false},
-                                                  {"Middle button", "Zoom 1", false}, {"Screen edge", "Scroll the map", false}}};
-constexpr std::array<ControlLine, 4> kMouseWatch = {{{"Wheel", "Zoom", false}, {"Middle button", "Zoom 1", false}, {"Screen edge", "Scroll the map", false}, {"Minimap", "Move the view", false}}};
+                                                  {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}}};
+constexpr std::array<ControlLine, 4> kMouseWatch = {{{"Wheel", "Zoom", false}, {"Middle button", "Reset zoom", false}, {"Screen edge", "Scroll the map", false}, {"Minimap", "Move the view", false}}};
 constexpr std::array<ControlLine, 5> kTouch = {{{"Tap", "Select or order", false}, {"Hold, then lift", "Right click", false}, {"Drag", "Rubber band", false}, {"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}}};
 constexpr std::array<ControlLine, 3> kTouchWatch = {{{"Two fingers", "Move the map", false}, {"Pinch", "Zoom", false}, {"Minimap", "Move the view", false}}};
 constexpr std::array<ControlLine, 10> kKeys = {{{"Esc", "Deselect; then this menu", false}, {"Enter", "Send chat", true}, {"Ctrl|A", "Select all ants", true},
@@ -389,6 +377,48 @@ const char* chat_filter_word(ChatFilter filter) noexcept {
     return "all";
 }
 
+std::string normalize_web_resolution(const std::string& raw) {
+    size_t start = 0;
+    while (start < raw.size() && std::isspace(static_cast<unsigned char>(raw[start])) != 0) ++start;
+    size_t end = raw.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(raw[end - 1])) != 0) --end;
+    if (start >= end) return kDefaultWebResolution;
+
+    std::string text;
+    text.reserve(end - start);
+    for (size_t i = start; i < end; ++i) {
+        const unsigned char c = static_cast<unsigned char>(raw[i]);
+        if (c == ',') {
+            text.push_back('x');
+        } else if (c == 0xC3u && i + 1 < end && static_cast<unsigned char>(raw[i + 1]) == 0x97u) {
+            text.push_back('x');
+            ++i;
+        } else {
+            text.push_back(static_cast<char>(std::tolower(c)));
+        }
+    }
+    if (text == "auto" || text == "native") return "auto";
+    if (text == "720p" || text == "900p" || text == "1080p" || text == "1440p" || text == "2160p") return text;
+    if (text == "4k") return "2160p";
+
+    std::string compact;
+    compact.reserve(text.size());
+    for (char c : text) {
+        if (std::isspace(static_cast<unsigned char>(c)) == 0) compact.push_back(c);
+    }
+    int32_t rw = 0;
+    int32_t rh = 0;
+    std::string why;
+    if (parse_window_size(compact, rw, rh, why) && rw >= 640 && rh >= 480 && rw <= 100000 && rh <= 100000) {
+        if (rh <= 810) return "720p";
+        if (rh <= 990) return "900p";
+        if (rh <= 1260) return "1080p";
+        if (rh <= 1800) return "1440p";
+        return "2160p";
+    }
+    return kDefaultWebResolution;
+}
+
 const char* MenuSettings::key(int row_id) noexcept {
     switch (row_id) {
         case kMaster:          return "master";
@@ -441,21 +471,9 @@ void MenuSettings::load(const ConfigStore& store) {
             resolution = std::to_string(rw) + "x" + std::to_string(rh);
         }
     }
-    web_resolution = default_web_resolution_str();
+    web_resolution = kDefaultWebResolution;
     if (store.has(key(kWebResolution))) {
-        const std::string raw = store.get_string(key(kWebResolution), "", 24);
-        if (raw.empty()) {
-            web_resolution = default_web_resolution_str();
-        } else if (is_auto_aspect_word(raw)) {
-            web_resolution = "auto";
-        } else {
-            int32_t rw = 0;
-            int32_t rh = 0;
-            std::string why;
-            if (parse_window_size(raw, rw, rh, why) && rw >= 640 && rh >= 480) {
-                web_resolution = std::to_string(rw) + "x" + std::to_string(rh);
-            }
-        }
+        web_resolution = normalize_web_resolution(store.get_string(key(kWebResolution), "", 24));
     }
     aspect = "auto";
     if (store.has(key(kDesktopAspect))) {
@@ -523,7 +541,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;
         case kWebResolution:
-            store.set_string(key(kWebResolution), web_resolution.empty() ? default_web_resolution_str() : web_resolution);
+            store.set_string(key(kWebResolution), normalize_web_resolution(web_resolution));
             break;
         case kDesktopAspect:
             store.set_string(key(kDesktopAspect), aspect.empty() ? "auto" : aspect);
@@ -545,7 +563,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
 
 void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
     *this = MenuSettings{};
-    web_resolution = default_web_resolution_str();
+    web_resolution = kDefaultWebResolution;
     static constexpr const char* kResetKeys[] = {
         // Audio
         "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",

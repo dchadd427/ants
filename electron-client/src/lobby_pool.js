@@ -9,7 +9,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  const DEFAULT_BASE_SIZE = 50;
+  const DEFAULT_BASE_SIZE = 25;
   const DEFAULT_STEP_SIZE = 10;
   const DEFAULT_BATCH_SIZE = DEFAULT_BASE_SIZE;
   const PRIVATE_ROOM_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
@@ -57,10 +57,10 @@
 
   /**
    * Computes the dynamic lobby slot pool for Ants & Uncles.
-   * Starts with `baseSize` (50) total slots. While fewer than `baseSize` rooms
-   * are taken, the pool stays at `baseSize` (50). Once all `baseSize` slots fill,
-   * the pool expands in increments of `stepSize` (10): 50 -> 60 -> 70 -> 80 -> ...
-   * When active rooms dip back below `baseSize`, the pool returns to `baseSize` (50).
+   * Starts with `baseSize` (25) total slots. While fewer than `baseSize` rooms
+   * are taken, the pool stays at `baseSize` (25). Once all `baseSize` slots fill,
+   * the pool expands in increments of `stepSize` (10): 25 -> 35 -> 45 -> 55 -> ...
+   * When active rooms dip back below `baseSize`, the pool returns to `baseSize` (25).
    */
   function computeLobbyPool(takenCount, baseSize = DEFAULT_BASE_SIZE, stepSize = DEFAULT_STEP_SIZE) {
     const safeBase = Number.isInteger(baseSize) && baseSize > 0 ? baseSize : DEFAULT_BASE_SIZE;
@@ -181,9 +181,24 @@
       totalSlots = safeBase + Math.ceil((maxOccupied - safeBase) / safeStep) * safeStep;
     }
 
+    const slotMap = new Map();
+    for (const room of assignedLobbies) {
+      slotMap.set(room.slot, { slot: room.slot, kind: 'open', item: room });
+    }
+    for (const match of assignedLive) {
+      slotMap.set(match.slot, { slot: match.slot, kind: 'live', item: match });
+    }
+
     const emptySlotNumbers = [];
+    const slots = [];
     for (let n = 1; n <= totalSlots; n++) {
-      if (!occupied.has(n)) emptySlotNumbers.push(n);
+      const existing = slotMap.get(n);
+      if (existing) {
+        slots.push(existing);
+      } else {
+        emptySlotNumbers.push(n);
+        slots.push({ slot: n, kind: 'empty', item: null });
+      }
     }
 
     let firstAvailableSlot = 1;
@@ -198,6 +213,7 @@
       firstAvailableSlot,
       lobbies: assignedLobbies,
       live: assignedLive,
+      slots,
     };
   }
 

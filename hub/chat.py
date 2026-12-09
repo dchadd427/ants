@@ -53,6 +53,8 @@ LINE_WORD = re.compile(r"#[0-9]{1,9}\Z")     # a person named by the number of o
 ROW_WORD = re.compile(r"row:[0-9]{1,9}\Z")   # ... or by the number of their row in the list of the front page (no username has a `:`)
 PICS_REFUSED = "pics"                       # the code of the `err` for a `pics` that is not done
 PICK_REFUSED = "pick"                       # the code of the `err` for a `pick` that is not done (a page that reads the codes of its lines must not take it for one)
+ROOM_COLOR = re.compile(r"#[0-9a-fA-F]{6}\Z")
+ROOM_COLORS_MAX = 500
 _UNSET = object()                           # distinguishes omitted nick_row (query store) from pre-fetched None (no nickname row; never re-query on-loop)
 
 
@@ -107,6 +109,9 @@ class Chat:
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
         self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
+        self.room_colors = collections.OrderedDict()
+        self.room_color_owners = collections.OrderedDict()
+        self.color_rooms = {}
         self.secret = None                          # the key of the pseudonymous references (store.secret(), read at the first use)
         self.run_db = None                          # optional async DB offloader set by Hub when MariaDB is active
         self.ring = collections.deque(maxlen=limits.history_lines)
@@ -362,6 +367,13 @@ class Chat:
     def online(self):
         self.broadcast({"t": "online", "n": self.presence.people()})
 
+    def _reply_ping(self, peer, msg):
+        ts = msg.get("ts")
+        if presencemod.whole(ts, 0, 9_999_999_999_999):
+            peer.send_text(dumps({"t": "online", "n": self.presence.people(), "ts": ts}))
+        else:
+            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))      # the answer to a ping is the online count: the page learns that the hub is alive
+
     # ---- messages from a peer -------------------------------------------------------------------------------------------------------------
 
     def on_text(self, peer, raw):
@@ -374,7 +386,7 @@ class Chat:
             return self.mistake(peer, "bad")
         kind = msg.get("t")
         if kind == "ping":
-            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))      # the answer to a ping is the online count: the page learns that the hub is alive
+            self._reply_ping(peer, msg)
         elif kind == "say":
             self.on_say(peer, msg.get("text"), msg.get("img"))
         elif kind == "delimg":
@@ -383,6 +395,10 @@ class Chat:
             self.presence.on_who(peer)
         elif kind == "here":
             self.presence.on_here(peer, msg)
+        elif kind == "room_colors_sync":
+            self.on_room_colors_sync(peer, msg)
+        elif kind == "room_colors":
+            self.on_room_colors(peer, msg)
         elif kind == "pick":
             self.on_pick(peer, msg)
         elif kind == "name":
@@ -410,7 +426,7 @@ class Chat:
             return self.mistake(peer, "bad")
         kind = msg.get("t")
         if kind == "ping":
-            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))
+            self._reply_ping(peer, msg)
         elif kind == "say":
             await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db)
         elif kind == "delimg":
@@ -419,6 +435,10 @@ class Chat:
             await self.presence.on_who_async(peer, run_db)
         elif kind == "here":
             await self._on_here_async(peer, msg, run_db)
+        elif kind == "room_colors_sync":
+            self.on_room_colors_sync(peer, msg)
+        elif kind == "room_colors":
+            await self.on_room_colors_async(peer, msg, run_db)
         elif kind == "pick":
             await self.on_pick_async(peer, msg, run_db)
         elif kind == "name":
@@ -592,6 +612,101 @@ class Chat:
         if state == before:
             nick_row = await run_db(self.nicknames.row, who.account_id) if who.nick else None
             peer.send_text(dumps({"t": "you", "you": self.you_of(who, nick_row=nick_row)}))
+
+    def _peer_in_room(self, peer, room):
+        if self.color_rooms.get(peer) == room:
+            return True
+        where = self.presence.where.get(peer)
+        return where is not None and where.code == room
+
+    def _release_room_owner_if_unused(self, room, account, exclude=None):
+        if not room or not account or self.room_color_owners.get(room) != account:
+            return
+        for p in self.peers:
+            if p is exclude or getattr(p, "closed", False):
+                continue
+            if p.identity is not None and p.identity.account_id == account and self._peer_in_room(p, room):
+                return
+        self.room_color_owners.pop(room, None)
+
+    def on_close(self, peer):
+        prev = self.color_rooms.pop(peer, None)
+        where = self.presence.where.get(peer)
+        if peer.identity is not None:
+            for room in {prev, where.code if where is not None else None} - {None, ""}:
+                self._release_room_owner_if_unused(room, peer.identity.account_id, exclude=peer)
+
+    def on_room_colors_sync(self, peer, msg):
+        room = msg.get("room")
+        if not isinstance(room, str) or (room != "" and not presencemod.ROOM_CODE.match(room)):
+            return self.mistake(peer, "bad")
+        prev = self.color_rooms.get(peer)
+        if room:
+            self.color_rooms[peer] = room
+        else:
+            self.color_rooms.pop(peer, None)
+        if prev and prev != room and peer.identity is not None:
+            self._release_room_owner_if_unused(prev, peer.identity.account_id)
+        if room:
+            saved = self.room_colors.get(room)
+            if saved is not None:
+                self.room_colors.move_to_end(room)
+            peer.send_text(dumps({"t": "room_colors", "room": room, "colors": list(saved) if saved else ["", "", "", ""]}))
+
+    def _apply_room_colors(self, peer, who, msg):
+        room, raw = msg.get("room"), msg.get("colors")
+        if not isinstance(room, str) or not presencemod.ROOM_CODE.match(room) or not isinstance(raw, list) or len(raw) != 4:
+            return self.mistake(peer, "bad")
+        if not all(isinstance(c, str) and (c == "" or ROOM_COLOR.match(c)) for c in raw):
+            return self.mistake(peer, "bad")
+        colors = [c.lower() for c in raw]
+        owner = self.room_color_owners.get(room)
+        if owner is not None and owner != who.account_id:
+            if any(not getattr(p, "closed", False) and p.identity is not None and p.identity.account_id == owner and self._peer_in_room(p, room) for p in self.peers):
+                return self.mistake(peer, "power")
+        self.room_color_owners[room] = who.account_id
+        self.room_color_owners.move_to_end(room)
+        while len(self.room_color_owners) > ROOM_COLORS_MAX:
+            self.room_colors.pop(self.room_color_owners.popitem(last=False)[0], None)
+        prev = self.color_rooms.get(peer)
+        self.color_rooms[peer] = room
+        if prev and prev != room:
+            self._release_room_owner_if_unused(prev, who.account_id)
+        if any(colors):
+            self.room_colors[room] = colors
+            self.room_colors.move_to_end(room)
+            while len(self.room_colors) > ROOM_COLORS_MAX:
+                self.room_color_owners.pop(self.room_colors.popitem(last=False)[0], None)
+        else:
+            self.room_colors.pop(room, None)
+        payload = dumps({"t": "room_colors", "room": room, "colors": colors})
+        for p in list(self.peers):
+            if not getattr(p, "closed", False) and self._peer_in_room(p, room):
+                p.send_text(payload)
+
+    def on_room_colors(self, peer, msg):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        try:
+            if self.store.is_banned(who.account_id):
+                return self.mistake(peer, "banned")
+        except StoreError as e:
+            return self.trouble(peer, e, "rate")
+        self._apply_room_colors(peer, who, msg)
+
+    async def on_room_colors_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        try:
+            if await run_db(self.store.is_banned, who.account_id):
+                return self.mistake(peer, "banned")
+        except StoreError as e:
+            return self.trouble(peer, e, "rate")
+        if getattr(peer, "closed", False) or peer not in self.peers:
+            return
+        self._apply_room_colors(peer, who, msg)
 
     @staticmethod
     def refuse_constant(name):
@@ -1185,6 +1300,7 @@ class Chat:
         for peer in sockets:
             peer.send_text(dumps({"t": "bye", "why": why}))
             peer.close(1000, why)
+            self.on_close(peer)
             if peer.identity is not None:
                 self.presence.forget(peer.identity.account_id)       # (a person who was kicked or banned is not kept as Away)
 

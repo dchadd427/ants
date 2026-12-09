@@ -797,6 +797,311 @@ void run_cpu_tests() {
         }
     } TEST_END();
 
+    TEST_CASE("Rain Storm lightning world-anchoring survives pan/zoom, multi-stage timeline, far cull+return, and FoW/reset") {
+        auto extract_by_kind_bb = [](const std::vector<VfxBillboard3D>& v, float target_kind) {
+            std::vector<VfxBillboard3D> res;
+            for (const auto& b : v) {
+                if (std::fabs(b.kind - target_kind) < 0.1f) res.push_back(b);
+            }
+            return res;
+        };
+        auto extract_by_kind_disc = [](const std::vector<VfxGroundDisc3D>& v, float target_kind) {
+            std::vector<VfxGroundDisc3D> res;
+            for (const auto& d : v) {
+                if (std::fabs(d.kind - target_kind) < 0.1f) res.push_back(d);
+            }
+            return res;
+        };
+        auto same_bytes = [](const auto& a, const auto& b) {
+            if (a.size() != b.size()) return false;
+            return a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(a[0])) == 0;
+        };
+
+        const StormLightningSample peak = evaluate_storm_lightning(22.090f, 42u);
+        const StormLightningSample ret = evaluate_storm_lightning(22.230f, 42u);
+        const StormLightningSample tail = evaluate_storm_lightning(22.800f, 42u);
+        const StormLightningSample idle = evaluate_storm_lightning(1.200f, 42u);
+        ASSERT_TRUE(peak.is_ground_strike);
+        ASSERT_TRUE(ret.is_ground_strike);
+        ASSERT_TRUE(tail.is_ground_strike);
+        ASSERT_EQ(peak.strike_index, ret.strike_index);
+        ASSERT_EQ(peak.strike_index, tail.strike_index);
+        ASSERT_GE(tail.strike_age_sec, 0.50f);
+        ASSERT_LT(tail.strike_age_sec, 1.15f);
+        ASSERT_FALSE(idle.is_ground_strike);
+
+        // 1. Pan & zoom invariance at the same strike age (return-stroke peak activates ALL 6 stages at once):
+        //    bit-for-bit identical beams, bloom/sparks/crackle, shockwaves/glow discs, scorch, steam wisps, and TerrainGlow.
+        {
+            StormLightningAnchor anchor{};
+            VfxFrameData base{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, nullptr, base, &ret, &anchor);
+            ASSERT_TRUE(anchor.valid);
+            ASSERT_TRUE(anchor.has_target);
+            ASSERT_FALSE(anchor.landed_on_water);
+            ASSERT_EQ(base.counts.lightning_strikes, 1u);
+            ASSERT_GT(base.lightning_beams.size(), 20u);
+            ASSERT_GT(base.additive_billboards.size(), 15u);
+            ASSERT_GT(base.additive_discs.size(), 2u);
+            ASSERT_EQ(base.glows.size(), 1u);
+            const auto base_scorch = extract_by_kind_disc(base.alpha_discs, 0.0f);
+            const auto base_wisps = extract_by_kind_bb(base.alpha_billboards, 1.0f);
+            ASSERT_EQ(base_scorch.size(), 1u);
+            ASSERT_EQ(base_wisps.size(), 4u);
+
+            const StormLightningAnchor frozen_anchor = anchor;
+            struct ViewBox { float x0, x1, z0, z1; };
+            const ViewBox views[] = {
+                {26.0f, 50.0f, 20.0f, 44.0f},                                          // pan +X
+                {15.0f, 39.0f, 20.0f, 44.0f},                                          // pan -X
+                {20.0f, 44.0f, 25.0f, 49.0f},                                          // pan +Z
+                {20.0f, 44.0f, 14.0f, 38.0f},                                          // pan -Z
+                {anchor.sx - 6.0f, anchor.sx + 6.0f, anchor.sz - 6.0f, anchor.sz + 6.0f},   // zoom in (half_h halved)
+                {anchor.sx - 24.0f, anchor.sx + 24.0f, anchor.sz - 24.0f, anchor.sz + 24.0f}, // zoom out (half_h doubled)
+            };
+            for (const ViewBox& vb : views) {
+                VfxFrameData moved{};
+                collect_storm_rain_vfx(vb.x0, vb.x1, vb.z0, vb.z1, 128.0f, 128.0f, 22.230f, 2, ret.flash, nullptr, moved, &ret, &anchor);
+                ASSERT_EQ(anchor.valid, frozen_anchor.valid);
+                ASSERT_EQ(anchor.has_target, frozen_anchor.has_target);
+                ASSERT_EQ(anchor.strike_index, frozen_anchor.strike_index);
+                ASSERT_EQ(anchor.strike_seed, frozen_anchor.strike_seed);
+                ASSERT_NEAR(anchor.sx, frozen_anchor.sx, 0.0f);
+                ASSERT_NEAR(anchor.sz, frozen_anchor.sz, 0.0f);
+                ASSERT_NEAR(anchor.view_scale, frozen_anchor.view_scale, 0.0f);
+                ASSERT_NEAR(anchor.bolt_h, frozen_anchor.bolt_h, 0.0f);
+                ASSERT_NEAR(anchor.y_vis_top, frozen_anchor.y_vis_top, 0.0f);
+                ASSERT_NEAR(anchor.fork_scale, frozen_anchor.fork_scale, 0.0f);
+                ASSERT_EQ(moved.counts.lightning_strikes, 1u);
+                ASSERT_TRUE(same_bytes(moved.lightning_beams, base.lightning_beams));
+                ASSERT_TRUE(same_bytes(moved.additive_billboards, base.additive_billboards));
+                ASSERT_TRUE(same_bytes(moved.additive_discs, base.additive_discs));
+                ASSERT_TRUE(same_bytes(moved.glows, base.glows));
+                ASSERT_TRUE(same_bytes(extract_by_kind_disc(moved.alpha_discs, 0.0f), base_scorch));
+                ASSERT_TRUE(same_bytes(extract_by_kind_bb(moved.alpha_billboards, 1.0f), base_wisps));
+            }
+        }
+
+        // 1b. Water-strike WaterRipple & ground_y anchoring invariance across pan and zoom
+        {
+            ants::sim::WorldState water_world{};
+            water_world.width = 128u;
+            water_world.height = 128u;
+            water_world.cells.resize(128u * 128u);
+            for (auto& cell : water_world.cells) {
+                cell.terrain_type = ants::sim::TERRAIN_WATER;
+                cell.surface_type = ants::sim::SurfaceType::Water;
+            }
+            StormLightningAnchor w_anchor{};
+            VfxFrameData w_base{}, w_panned{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, &water_world, w_base, &ret, &w_anchor);
+            ASSERT_TRUE(w_anchor.valid && w_anchor.has_target && w_anchor.landed_on_water);
+            ASSERT_NEAR(w_anchor.ground_y, 0.006f, 1e-6f);
+            ASSERT_EQ(w_base.ripples.size(), 1u);
+            ASSERT_NEAR(w_base.ripples[0].x, w_anchor.sx, 1e-6f);
+            ASSERT_NEAR(w_base.ripples[0].z, w_anchor.sz, 1e-6f);
+
+            collect_storm_rain_vfx(27.0f, 39.0f, 16.0f, 40.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, &water_world, w_panned, &ret, &w_anchor);
+            ASSERT_EQ(w_panned.counts.lightning_strikes, 1u);
+            ASSERT_TRUE(same_bytes(w_panned.ripples, w_base.ripples));
+            ASSERT_TRUE(same_bytes(w_panned.lightning_beams, w_base.lightning_beams));
+        }
+
+        // 2. Multi-stage timeline pan (primary peak 22.090 s -> return stroke 22.230 s -> scorch/wisp/ember tail 22.800 s)
+        {
+            StormLightningAnchor anchor{};
+            VfxFrameData f_peak{}, f_ret{}, f_tail{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, nullptr, f_peak, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            const float ax = anchor.sx;
+            const float az = anchor.sz;
+            ASSERT_EQ(f_peak.counts.lightning_strikes, 1u);
+            ASSERT_GT(f_peak.lightning_beams.size(), 20u);
+
+            // Pan east & south during return stroke
+            collect_storm_rain_vfx(25.0f, 49.0f, 23.0f, 47.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, nullptr, f_ret, &ret, &anchor);
+            ASSERT_NEAR(anchor.sx, ax, 0.0f);
+            ASSERT_NEAR(anchor.sz, az, 0.0f);
+            ASSERT_EQ(f_ret.counts.lightning_strikes, 1u);
+            ASSERT_GT(f_ret.lightning_beams.size(), 20u);
+            for (const VfxLightningBeam3D& bm : f_ret.lightning_beams) {
+                ASSERT_NEAR(bm.strike_x, ax, 1e-6f);
+                ASSERT_NEAR(bm.strike_z, az, 1e-6f);
+            }
+            for (const VfxGroundDisc3D& dc : f_ret.additive_discs) {
+                ASSERT_NEAR(dc.x, ax, 1e-6f);
+                ASSERT_NEAR(dc.z, az, 1e-6f);
+            }
+            ASSERT_EQ(f_ret.glows.size(), 1u);
+            ASSERT_NEAR(f_ret.glows[0].glow.x, ax, 1e-6f);
+            ASSERT_NEAR(f_ret.glows[0].glow.z, az, 1e-6f);
+
+            // Pan west & south during scorch/ember/steam tail (bolt ended, residual crater/glow/wisps stay anchored)
+            collect_storm_rain_vfx(16.0f, 40.0f, 26.0f, 50.0f, 128.0f, 128.0f, 22.800f, 2, tail.flash, nullptr, f_tail, &tail, &anchor);
+            ASSERT_NEAR(anchor.sx, ax, 0.0f);
+            ASSERT_NEAR(anchor.sz, az, 0.0f);
+            ASSERT_EQ(f_tail.counts.lightning_strikes, 1u);
+            ASSERT_TRUE(f_tail.lightning_beams.empty());
+            const auto tail_scorch = extract_by_kind_disc(f_tail.alpha_discs, 0.0f);
+            const auto tail_wisps = extract_by_kind_bb(f_tail.alpha_billboards, 1.0f);
+            ASSERT_EQ(tail_scorch.size(), 1u);
+            ASSERT_NEAR(tail_scorch[0].x, ax, 1e-6f);
+            ASSERT_NEAR(tail_scorch[0].z, az, 1e-6f);
+            ASSERT_EQ(f_tail.additive_discs.size(), 1u);
+            ASSERT_NEAR(f_tail.additive_discs[0].x, ax, 1e-6f);
+            ASSERT_NEAR(f_tail.additive_discs[0].z, az, 1e-6f);
+            ASSERT_EQ(tail_wisps.size(), 4u);
+            for (const VfxBillboard3D& w : tail_wisps) {
+                ASSERT_LT(std::hypot(w.x - ax, w.z - az), 1.0f);
+            }
+            ASSERT_EQ(f_tail.glows.size(), 1u);
+            ASSERT_NEAR(f_tail.glows[0].glow.x, ax, 1e-6f);
+            ASSERT_NEAR(f_tail.glows[0].glow.z, az, 1e-6f);
+        }
+
+        // 3. Far minimap jump (+80 tiles) culls cleanly; oblique north-pan keeps sky bolt visible;
+        //    panning back before 1.45 s restores the exact same anchored strike; mid-strike FoW loss hides it.
+        {
+            StormLightningAnchor anchor{};
+            VfxFrameData f_spawn{}, f_north{}, f_far{}, f_back{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, nullptr, f_spawn, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            const float ax = anchor.sx;
+            const float az = anchor.sz;
+
+            // Pan north so ground contact `az` is just south of `hi_z` while sky bolt (`az - bolt_h * kLift`) is still on screen
+            const float hi_z_north = az - 4.0f;
+            collect_storm_rain_vfx(ax - 12.0f, ax + 12.0f, hi_z_north - 24.0f, hi_z_north, 128.0f, 128.0f, 22.090f, 2, peak.flash, nullptr, f_north, &peak, &anchor);
+            ASSERT_EQ(f_north.counts.lightning_strikes, 1u);
+            ASSERT_TRUE(same_bytes(f_north.lightning_beams, f_spawn.lightning_beams));
+
+            // Minimap jump +80 tiles away -> completely culled, anchor preserved
+            collect_storm_rain_vfx(100.0f, 124.0f, 100.0f, 124.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, nullptr, f_far, &ret, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            ASSERT_NEAR(anchor.sx, ax, 0.0f);
+            ASSERT_NEAR(anchor.sz, az, 0.0f);
+            ASSERT_EQ(f_far.counts.lightning_strikes, 0u);
+            ASSERT_TRUE(f_far.lightning_beams.empty());
+            ASSERT_TRUE(f_far.additive_billboards.empty());
+            ASSERT_TRUE(f_far.additive_discs.empty());
+            ASSERT_TRUE(f_far.glows.empty());
+            ASSERT_TRUE(f_far.ripples.empty());
+            ASSERT_TRUE(extract_by_kind_disc(f_far.alpha_discs, 0.0f).empty());
+            ASSERT_TRUE(extract_by_kind_bb(f_far.alpha_billboards, 1.0f).empty());
+
+            // Jump back before 1.45 s -> exact same anchored residual strike reappears
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.800f, 2, tail.flash, nullptr, f_back, &tail, &anchor);
+            ASSERT_EQ(f_back.counts.lightning_strikes, 1u);
+            ASSERT_EQ(f_back.glows.size(), 1u);
+            ASSERT_NEAR(f_back.glows[0].glow.x, ax, 1e-6f);
+            ASSERT_NEAR(f_back.glows[0].glow.z, az, 1e-6f);
+            const auto back_scorch = extract_by_kind_disc(f_back.alpha_discs, 0.0f);
+            ASSERT_EQ(back_scorch.size(), 1u);
+            ASSERT_NEAR(back_scorch[0].x, ax, 1e-6f);
+            ASSERT_NEAR(back_scorch[0].z, az, 1e-6f);
+
+            // Strict FoW re-check on anchored tile: shrouding (ax, az) mid-strike suppresses all emission
+            ants::sim::WorldState dyn_fog{};
+            dyn_fog.width = 128u;
+            dyn_fog.height = 128u;
+            dyn_fog.fog_of_war_enabled = true;
+            dyn_fog.fog_revealed.assign(128u * 128u, 1u);
+            const size_t tile_idx = static_cast<size_t>(static_cast<int32_t>(std::floor(az))) * 128u +
+                                    static_cast<size_t>(static_cast<int32_t>(std::floor(ax)));
+            dyn_fog.fog_revealed[tile_idx] = 0u;
+            VfxFrameData f_fow_hidden{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, &dyn_fog, f_fow_hidden, &ret, &anchor);
+            ASSERT_EQ(f_fow_hidden.counts.lightning_strikes, 0u);
+            ASSERT_TRUE(f_fow_hidden.lightning_beams.empty());
+            ASSERT_TRUE(f_fow_hidden.glows.empty());
+        }
+
+        // 4. 100%-FoW spawn latches has_target=false (no mid-strike pop-in on pan), and idle/expired/next-strike reset cleanly
+        {
+            ants::sim::WorldState split_fog{};
+            split_fog.width = 128u;
+            split_fog.height = 128u;
+            split_fog.fog_of_war_enabled = true;
+            split_fog.fog_revealed.assign(128u * 128u, 0u);
+            for (uint32_t y = 60u; y < 84u; ++y) {
+                for (uint32_t x = 60u; x < 84u; ++x) {
+                    split_fog.fog_revealed[static_cast<size_t>(y) * 128u + static_cast<size_t>(x)] = 1u;
+                }
+            }
+
+            StormLightningAnchor anchor{};
+            VfxFrameData f_shrouded{}, f_panned_revealed{};
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, &split_fog, f_shrouded, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid);
+            ASSERT_FALSE(anchor.has_target);
+            ASSERT_EQ(anchor.strike_index, peak.strike_index);
+            ASSERT_EQ(anchor.strike_seed, peak.strike_seed);
+            ASSERT_EQ(f_shrouded.counts.lightning_strikes, 0u);
+            ASSERT_TRUE(f_shrouded.lightning_beams.empty());
+
+            // Panning onto revealed terrain mid-strike MUST NOT spawn a late bolt
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 22.230f, 2, ret.flash, &split_fog, f_panned_revealed, &ret, &anchor);
+            ASSERT_TRUE(anchor.valid);
+            ASSERT_FALSE(anchor.has_target);
+            ASSERT_EQ(f_panned_revealed.counts.lightning_strikes, 0u);
+            ASSERT_TRUE(f_panned_revealed.lightning_beams.empty());
+            ASSERT_TRUE(f_panned_revealed.glows.empty());
+
+            // Idle frame clears the anchor
+            VfxFrameData f_idle{};
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 1.200f, 2, idle.flash, &split_fog, f_idle, &idle, &anchor);
+            ASSERT_FALSE(anchor.valid);
+            ASSERT_FALSE(anchor.has_target);
+
+            // Expired age (>= 1.45 s) and nullptr strike also clear an active anchor
+            VfxFrameData f_active{}, f_expired{}, f_null{};
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, &split_fog, f_active, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            StormLightningSample expired = peak;
+            expired.strike_age_sec = 1.46f;
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 23.510f, 2, 0.0f, &split_fog, f_expired, &expired, &anchor);
+            ASSERT_FALSE(anchor.valid);
+            ASSERT_FALSE(anchor.has_target);
+            ASSERT_EQ(f_expired.counts.lightning_strikes, 0u);
+
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, &split_fog, f_active, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, 22.090f, 2, 0.0f, &split_fog, f_null, nullptr, &anchor);
+            ASSERT_FALSE(anchor.valid);
+            ASSERT_FALSE(anchor.has_target);
+
+            // Next ground strike re-latches cleanly (even transitioning directly without an idle frame)
+            StormLightningSample next_strike{};
+            float next_t = 0.0f;
+            for (int step = 250; step <= 900; ++step) {
+                const float t = static_cast<float>(step) * 0.1f;
+                const StormLightningSample cand = evaluate_storm_lightning(t, 42u);
+                if (cand.is_ground_strike && cand.strike_index > peak.strike_index && cand.bolt_intensity > 0.5f) {
+                    next_strike = cand;
+                    next_t = t;
+                    break;
+                }
+            }
+            ASSERT_TRUE(next_strike.is_ground_strike);
+            ASSERT_GT(next_strike.strike_index, peak.strike_index);
+
+            // Seed anchor with old shrouded strike, then immediately step to next_strike over revealed [60, 84]
+            collect_storm_rain_vfx(20.0f, 44.0f, 20.0f, 44.0f, 128.0f, 128.0f, 22.090f, 2, peak.flash, &split_fog, f_shrouded, &peak, &anchor);
+            ASSERT_TRUE(anchor.valid && !anchor.has_target);
+            VfxFrameData f_next{};
+            collect_storm_rain_vfx(60.0f, 84.0f, 60.0f, 84.0f, 128.0f, 128.0f, next_t, 2, next_strike.flash, &split_fog, f_next, &next_strike, &anchor);
+            ASSERT_TRUE(anchor.valid && anchor.has_target);
+            ASSERT_EQ(anchor.strike_index, next_strike.strike_index);
+            ASSERT_EQ(anchor.strike_seed, next_strike.strike_seed);
+            ASSERT_GE(anchor.sx, 60.0f);
+            ASSERT_LE(anchor.sx, 84.0f);
+            ASSERT_GE(anchor.sz, 60.0f);
+            ASSERT_LE(anchor.sz, 84.0f);
+            ASSERT_EQ(f_next.counts.lightning_strikes, 1u);
+            ASSERT_GT(f_next.lightning_beams.size(), 20u);
+        }
+    } TEST_END();
+
     TEST_CASE("Swimmer dive splash delays to 560ms surface impact and bridge build/remove emit directional ballistic VFX") {
         auto collect_one = [](const ants::app::SceneAnt& ant, const ants::sim::WorldState* fog = nullptr) {
             ants::app::SceneList sc{};
@@ -877,6 +1182,139 @@ void run_cpu_tests() {
         const VfxFrameData hidden_work = collect_one(worker, &shrouded);
         ASSERT_TRUE(hidden_work.alpha_billboards.empty());
         ASSERT_TRUE(hidden_work.alpha_discs.empty());
+    } TEST_END();
+
+    TEST_CASE("WebGL2 terrain detail LUT generator periodicity, variance, shader preprocessing, and Web Medium LOD0 policy") {
+        // 1. Determinism and exact 256x256x3 RGBA8 layout
+        const std::vector<uint8_t> lut_a = TerrainRenderer3D::build_detail_lut_256x3();
+        const std::vector<uint8_t> lut_b = TerrainRenderer3D::build_detail_lut_256x3();
+        constexpr int32_t kN = TerrainRenderer3D::kDetailLutSize;
+        constexpr int32_t kLayers = TerrainRenderer3D::kDetailLutLayers;
+        constexpr size_t kLayerBytes = static_cast<size_t>(kN) * static_cast<size_t>(kN) * 4u;
+        ASSERT_EQ(lut_a.size(), kLayerBytes * static_cast<size_t>(kLayers));
+        ASSERT_TRUE(lut_a == lut_b);
+
+        // 2. Non-trivial variance and seamless wrap continuity (0 vs 255) across all 3 layers & 4 channels
+        for (int32_t layer = 0; layer < kLayers; ++layer) {
+            const size_t base = static_cast<size_t>(layer) * kLayerBytes;
+            for (int32_t ch = 0; ch < 4; ++ch) {
+                uint8_t min_v = 255u, max_v = 0u;
+                double sum = 0.0, sum_sq = 0.0;
+                for (int32_t y = 0; y < kN; ++y) {
+                    for (int32_t x = 0; x < kN; ++x) {
+                        const uint8_t v = lut_a[base + (static_cast<size_t>(y) * static_cast<size_t>(kN) + static_cast<size_t>(x)) * 4u + static_cast<size_t>(ch)];
+                        min_v = std::min(min_v, v);
+                        max_v = std::max(max_v, v);
+                        sum += static_cast<double>(v);
+                        sum_sq += static_cast<double>(v) * static_cast<double>(v);
+                    }
+                }
+                const double n_px = static_cast<double>(kN * kN);
+                const double mean = sum / n_px;
+                const double var = (sum_sq / n_px) - mean * mean;
+                ASSERT_GT(static_cast<int>(max_v) - static_cast<int>(min_v), 80);
+                ASSERT_GT(var, 40.0);
+
+                // Mean absolute difference across periodic wrap seam (0 vs 255) must match smooth interior steps
+                double seam_x = 0.0, seam_y = 0.0, mid_x = 0.0, mid_y = 0.0;
+                for (int32_t i = 0; i < kN; ++i) {
+                    const uint8_t x0 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + 0u) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t x1 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN - 1)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t xm0 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN / 2 - 1)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t xm1 = lut_a[base + (static_cast<size_t>(i) * static_cast<size_t>(kN) + static_cast<size_t>(kN / 2)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t y0 = lut_a[base + (0u * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t y1 = lut_a[base + (static_cast<size_t>(kN - 1) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t ym0 = lut_a[base + (static_cast<size_t>(kN / 2 - 1) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    const uint8_t ym1 = lut_a[base + (static_cast<size_t>(kN / 2) * static_cast<size_t>(kN) + static_cast<size_t>(i)) * 4u + static_cast<size_t>(ch)];
+                    seam_x += std::abs(static_cast<int>(x0) - static_cast<int>(x1));
+                    seam_y += std::abs(static_cast<int>(y0) - static_cast<int>(y1));
+                    mid_x += std::abs(static_cast<int>(xm0) - static_cast<int>(xm1));
+                    mid_y += std::abs(static_cast<int>(ym0) - static_cast<int>(ym1));
+                }
+                const double avg_sx = seam_x / static_cast<double>(kN);
+                const double avg_sy = seam_y / static_cast<double>(kN);
+                const double avg_mx = mid_x / static_cast<double>(kN);
+                const double avg_my = mid_y / static_cast<double>(kN);
+                ASSERT_LT(avg_sx, std::max(avg_mx * 1.85 + 3.0, 26.0));
+                ASSERT_LT(avg_sy, std::max(avg_my * 1.85 + 3.0, 26.0));
+            }
+        }
+
+        // 3. WebGL2 300 ES preprocessed terrain shaders declare precision highp sampler2DArray & u_detailLut;
+        //    Desktop 330 Core does not define ANTS_WEBGL.
+        const char* terrain_sources[2] = {
+            TerrainRenderer3D::ground_fs_source(),
+            TerrainRenderer3D::pond_bank_fs_source(),
+        };
+        for (const char* src : terrain_sources) {
+            ASSERT_TRUE(src != nullptr);
+            const std::string desktop = preprocess_glsl(src, ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
+            const std::string webgl2 = preprocess_glsl(src, ShaderStage::Fragment, true, "#define TERRAIN_PASS_LAND 1\n");
+            ASSERT_TRUE(desktop.find("#version 330 core") == 0u);
+            ASSERT_TRUE(desktop.find("#define ANTS_WEBGL 1") == std::string::npos);
+            ASSERT_TRUE(webgl2.find("#version 300 es") == 0u);
+            ASSERT_TRUE(webgl2.find("precision highp sampler2DArray;") != std::string::npos);
+            ASSERT_TRUE(webgl2.find("#define ANTS_WEBGL 1") != std::string::npos);
+            ASSERT_TRUE(webgl2.find("uniform sampler2DArray u_detailLut;") != std::string::npos);
+        }
+
+        // 4. Desktop Web Medium unlocks close-up LOD0 at zoom >= 0.55; Low & Mobile Medium keep LOD1.
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.80f, 0, false), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.80f, 1, true), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.54f, 1, false), 1u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.55f, 1, false), 0u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.52f, 2, false), 0u);
+        ASSERT_EQ(UnitsRenderer3D::web_lod_for(0.51f, 2, false), 1u);
+    } TEST_END();
+
+    TEST_CASE("WebGL2 Track A + Track B: FXAA Low blit policy, PBR/terrain shader preprocessing, and baked land VRAM budget") {
+        // 1. WebGL2 Low uses hardware linear blit (FXAA off); Medium/High/Ultra keep FXAA when scene_fbo_ is active.
+        ASSERT_TRUE(!Renderer3D::web_use_fxaa_for(GraphicsQuality::Low));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Medium));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::High));
+        ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Ultra));
+
+        // 2. WebGL2 pre-baked chunk land texture array VRAM stays compact (15.75 MiB for 28 slots at 384x384 RGBA8)
+        //    and combined terrain chunk arrays + static terrain textures remain well under the 256 MiB WebGL2 budget.
+        ASSERT_EQ(TerrainRenderer3D::web_baked_land_vram_bytes(0), 0ull);
+        const uint64_t baked_bytes = TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
+        const uint64_t expected_baked = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
+                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) *
+                                        static_cast<uint64_t>(TerrainRenderer3D::kBakedLandTexSize) * 4ull;
+        ASSERT_EQ(baked_bytes, expected_baked);
+        const uint64_t mask_bytes = static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
+                                    static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) * 4ull;
+        ASSERT_LT(baked_bytes + mask_bytes, 128ull * 1024ull * 1024ull);
+
+        // 3. Terrain land & bake shader preprocessing: Desktop 330 Core does not define ANTS_WEBGL;
+        //    WebGL2 300 ES defines ANTS_WEBGL and uses u_bakedLandArray.
+        const std::string desktop_land = preprocess_glsl(
+            TerrainRenderer3D::ground_fs_source(), ShaderStage::Fragment, false, "#define TERRAIN_PASS_LAND 1\n");
+        const std::string webgl_land = preprocess_glsl(
+            TerrainRenderer3D::ground_fs_source(), ShaderStage::Fragment, true, "#define TERRAIN_PASS_LAND 1\n");
+        ASSERT_TRUE(desktop_land.find("#version 330 core") == 0u);
+        ASSERT_TRUE(desktop_land.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_land.find("#version 300 es") == 0u);
+        ASSERT_TRUE(webgl_land.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("uniform sampler2DArray u_bakedLandArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("texture(u_bakedLandArray,") != std::string::npos);
+
+        ASSERT_TRUE(TerrainRenderer3D::mask_quad_vs_source() != nullptr);
+        ASSERT_TRUE(TerrainRenderer3D::land_bake_fs_source() != nullptr);
+        const std::string webgl_bake = preprocess_glsl(
+            TerrainRenderer3D::land_bake_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(webgl_bake.find("#version 300 es") == 0u);
+        ASSERT_TRUE(webgl_bake.find("precision highp sampler2DArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_maskArray;") != std::string::npos);
+        ASSERT_TRUE(webgl_bake.find("uniform sampler2DArray u_detailLut;") != std::string::npos);
+
+        // 4. PBR shader preprocessing: WebGL2 300 ES defines ANTS_WEBGL; Desktop 330 Core does not.
+        const std::string desktop_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, false);
+        const std::string webgl_pbr = preprocess_glsl(Renderer3D::pbr_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(desktop_pbr.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
     } TEST_END();
 }
 
@@ -1391,6 +1829,37 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
             measure_view("EXT 1024x256 2k 0.5x", ext_world, ext_grid, 0.5f, 8);
         }
         std::cout << "    ";
+    } TEST_END();
+
+    TEST_CASE("WebGL2 chunk land bake shader compiles, links, cleans up, and fits 256 MiB WebGL2 VRAM budget") {
+        GlShaderProgram bake_prog;
+        std::string bake_err;
+        ASSERT_TRUE(bake_prog.compile("terrain_land_bake_test",
+                                      TerrainRenderer3D::mask_quad_vs_source(),
+                                      TerrainRenderer3D::land_bake_fs_source(),
+                                      &bake_err));
+        ASSERT_TRUE(bake_err.empty());
+        ASSERT_TRUE(static_cast<bool>(bake_prog));
+        bake_prog.destroy();
+        ASSERT_TRUE(!static_cast<bool>(bake_prog));
+
+        ASSERT_TRUE(renderer.renderer_3d() != nullptr);
+        // Project WebGL2 High VRAM from Desktop High EXT 1024x256:
+        // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), 28 vs 26 mask slots (+5.7 MiB),
+        // and 384x384x28 RGBA8 baked_land_array_ (+15.75 MiB).
+        const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
+        const uint64_t shadow_savings =
+            (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
+                                 static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
+        const uint64_t extra_mask_slots =
+            static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots - TerrainRenderer3D::kMaxDesktopSlots) *
+            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
+            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) * 4ull;
+        const uint64_t web_projected_vram =
+            (desktop_vram > shadow_savings ? desktop_vram - shadow_savings : 0ull) +
+            extra_mask_slots +
+            TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
+        ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();
 
     renderer.shutdown();

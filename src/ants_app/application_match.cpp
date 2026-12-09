@@ -26,6 +26,7 @@ EM_JS(int, ants_page_is_a_frame, (), {
 // The tab goes to the front page, the site's menu: the address that the page's Menu button has too
 extern "C" {
 EM_JS(void, ants_go_to_front_page, (), {
+    if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm();
     window.location.assign('/');
 });
 // The match of a lobby room is over and the page holds this player's seat for the rematch (web/front/rematch.js, window.antsLeaveToRoom): it takes the tab back to the room and says so. 0: it does not (no such
@@ -188,10 +189,12 @@ void Application::enter_match(bool rejoin) {
     connections_press_ = false;
     // In-Game Music: Shuffle between ANTS2A, ANTS2B, ANTSFUN3. A match that begins while the page is hidden (a background step) starts no music and no sound effect: the page
     // is not heard; the music starts when it is shown (apply_pending_music). A match that is rejoined is not announced: no start sound, no "Get ready" dialog below.
+    const bool keep_replay_music = replay_mode_ && music_open_ && audio_mixer_.is_music_playing() &&
+                                   audio_mixer_.music_filepath().find("INTRO") == std::string::npos;
     if (background_stepping_) {
-        pending_music_ = PendingMusic::InGame;
+        if (!keep_replay_music) pending_music_ = PendingMusic::InGame;
     } else {
-        play_next_ingame_music();
+        if (!keep_replay_music) play_next_ingame_music();
         // Play authentic random game startup sound (rndm1..6.wav / Sound IDs 7..12)
         if (!rejoin) play_startup_sound();
     }
@@ -684,7 +687,7 @@ void Application::quit() {
         return_to_map_select();
     } else {
         if (net_) net_->leave();
-        emscripten_run_script("window.location.reload();");
+        emscripten_run_script("if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm(); window.location.reload();");
     }
 #else
     // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving

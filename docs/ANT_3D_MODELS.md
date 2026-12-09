@@ -48,7 +48,13 @@ python3 -m tools.ant_models.build_all --only worker --out /tmp/ant_models_out
 python3 -m tools.ant_models.build_all --render-preview /tmp/ants_sheet.png --team green
 ```
 
-Generated pack files in `assets/models_3d/` and standalone `.glb` outputs in `tools/ant_models/models/` are gitignored and never committed; CI and the web Docker image build the game packs deterministically during assembly.
+Generated pack files in `assets/models_3d/` and standalone `.glb` outputs in `tools/ant_models/models/` are gitignored and never committed; CI, desktop installer builds, and the web Docker image build the game packs deterministically during assembly.
+
+## Desktop Electron installers
+
+`.github/workflows/release-installers.yml` builds full-detail desktop 3D packs (`lod0` + `lod1`, without `--web`) once in its `assets-3d` job (`python3 -m tools.ant_models.build_game_pack --out assets/models_3d`), strips the `.pack.gz` companions, and downloads `manifest_3d.json`, `textures_3d.pack`, `ants_3d.pack`, `items_3d.pack`, and `terrain_3d.pack` into `assets/models_3d/` before running `electron-builder` for Windows, macOS, and Linux. `electron-client/package.json` also excludes `!models_3d/*.gz` from `extraResources`.
+
+When packaging an Electron installer locally (`cd electron-client && npm run dist`), generate `assets/models_3d/` first with `python3 -m tools.ant_models.build_game_pack --out assets/models_3d`.
 
 ## Docker build stage
 
