@@ -116,35 +116,37 @@ class ThePlayer(unittest.TestCase):
     """The game page for a file of your own (play.html?local=<id>): the address is read in the places that read the other two, the file comes from the record and never from the site, nothing starts without
     one, and the pieces that need the site (Copy link, Stats, Download) are not there."""
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    boot = read("web", "player_boot.js")
+    glue = read("web", "player_replay.js")
 
     def test_the_address_is_read_where_the_other_two_are_and_a_replay_wins(self):
         has(self, "(replay|live|local)=", self.page)
         self.assertIn("if (/(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)) document.body.className += ' ownfile';", self.page)
-        self.assertEqual(self.page.count("ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)"), 1)
-        has(self, "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE &&", self.page)
-        has(self, "&& !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.page)       # (a file of your own is never the frame of a match page)
+        self.assertEqual(self.boot.count("ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)"), 1)
+        has(self, "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE &&", self.boot)
+        has(self, "&& !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)       # (a file of your own is never the frame of a match page)
 
     def test_the_file_is_the_record_and_nothing_is_fetched_for_it(self):
         has(self, "fetched = OWN ? OWN.read() : Promise.resolve({ error: 'gone' });", self.glue)
         self.assertEqual(re.findall(r"fetch\(([^,)]*)", self.glue), ["'/live/' + LIVE_ID", "'/replays/' + file", "'/replays/' + FILE"])      # (the list of the page's own requests: none of them is made for a file of your own; the list of the kept matches is the site's hook's)
         has(self, "if (got.error) return;                    // (its card is up already)", self.glue)                    # (no record, no game)
         has(self, "if (got.error === 'gone' || got.error === 'again') card(got.error);", self.glue)
-        has(self, "var OWN = ", self.glue.replace("var LIVE_ID = ANTS_LIVE_ID, OWN = ", "var OWN = "))
+        has(self, "var OWN = ", self.glue)
         self.assertIn("ANTS_OWN_MODE ? R.ownPageOf(window, ", self.glue)
 
     @unittest.skipUnless(NODE, "node is not installed: the page's asking of the site for the stats of a recording was NOT run (tests/scripts/web_seam_check.js)")
     def test_the_site_is_asked_for_the_stats_of_a_recording_of_its_own_store_and_never_of_a_file_of_yours(self):
         """the page's line that asks the site's hook is RUN on fakes (web_seam_check.js): the stats are asked for by the server's own file name, which a local address has none of"""
-        done = subprocess.run([NODE, SEAM_CHECK, os.path.join(REPO, "web", "site_hooks.js"), os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([NODE, SEAM_CHECK, os.path.join(REPO, "web", "site_hooks.js"), os.path.join(REPO, "web", "player_boot.js"), os.path.join(REPO, "web", "player_replay.js")], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_a_file_of_your_own_has_no_copy_link_no_stats_and_no_download(self):
-        has(self, "body.ownfile [data-dl], body.ownfile #copy-btn, body.ownfile #stats-btn { display: none !important; }", self.page)
+        has(self, "body.ownfile [data-dl], body.ownfile #copy-btn, body.ownfile #stats-btn { display: none !important; }", self.css)
         for ident in ("copy-btn", "stats-btn"):
             self.assertEqual(len(re.findall(r'\bid="%s"' % ident, self.page)), 1, ident)
         self.assertEqual(len(re.findall(r'data-dl=""', self.page)), 1)                                    # (the one Download: the bar's; the Menu's line presses it)
-        has(self, ".pill.own {", self.page)
+        has(self, ".pill.own {", self.css)
 
     def test_the_words_of_the_cards_come_from_one_place_and_the_glue_takes_them_whole(self):
         self.assertIn("plan = OWN ? OWN.card(kind, { made: made, version: pageVersion(), map: info && info.map ? info.map : OWN.map(), why: why }) : null;", self.glue)
@@ -188,9 +190,9 @@ class ThePlayer(unittest.TestCase):
         has(self, "function isPlantTile(id) { return (id >= 404 && id <= 408) || (id >= 410 && id <= 416) || id === 420 || id === 421; }", read("web", "map_files.js"))
 
     def test_nothing_in_the_game_page_can_make_it_scroll_sideways_for_a_name_that_cannot_wrap_and_a_file_name_is_a_unit(self):
-        has(self, ".rhead { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;", self.page)           # (the chips: the track may be as narrow as the window)
-        has(self, "gap: 0 12px; color: var(--text); overflow-wrap: anywhere; }", self.page)                                                    # (the title: the map's name and the file's)
-        has(self, ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }", self.page)  # (the cards: the map's name, the reason)
+        has(self, ".rhead { flex: 1 1 200px; min-width: 0;", self.css)                                       # (the chips: the track may be as narrow as the window)
+        has(self, "gap: 0 10px; color: var(--text); overflow-wrap: anywhere; }", self.css)                   # (the title: the map's name and the file's)
+        has(self, ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }", self.css)  # (the cards: the map's name, the reason)
         script = read("web", "replay_page.js")
         has(self, "if (name) small.appendChild(mk(doc, 'bdi', '', name));", script)                      # (a name that reads right to left is a unit: the length after it stays after it)
         lacks(self, "' ' + [name, seconds", script)
@@ -248,7 +250,7 @@ class TheFixture(unittest.TestCase):
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/replay_open_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make its checks fail, and the copy
     with nothing changed must pass"""
-    FILES = ("web/replay_page.js", "web/matches.html", "web/matches.css", "web/shell.html", "web/map_files.js", "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes",
+    FILES = ("web/replay_page.js", "web/matches.html", "web/matches.css", "web/shell.html", "web/player.css", "web/player_boot.js", "web/player_replay.js", "web/map_files.js", "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes",
              "include/ants_replay/replay.hpp", "src/ants_replay/player.cpp", "src/ants_sim/movement_tables_data.inc",
              "web/match.html",
              "tests/scripts/web_replay_open_check.js", "tests/scripts/web_map_files_check.js", "tests/scripts/replay_file_tools.js", "tests/scripts/test_web_replay_open.py", "tests/scripts/private_files.py", "tests/scripts/web_seam_check.js", "web/site_hooks.js",
@@ -271,6 +273,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         shutil.rmtree(cls.folder, ignore_errors=True)
 
     def run_command(self, command):
+        command = command.replace("python3 ", '"%s" ' % sys.executable)
         done = subprocess.run(command, shell=True, cwd=self.folder, capture_output=True, text=True, timeout=300)
         return done.returncode, done.stdout + done.stderr
 

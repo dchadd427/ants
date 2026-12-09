@@ -226,9 +226,10 @@ class TheMatchPage(unittest.TestCase):
 
 class TheGamePagesStats(unittest.TestCase):
     page = read("web", "shell.html")
+    replay_js = read("web", "player_replay.js")
 
     def test_the_stats_are_asked_for_only_for_a_replay_of_the_servers_own_store(self):
-        self.assertIn("if (ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && ANTS_REPLAY_FILE && antsSite.replayStats) antsSite.replayStats({ file: ANTS_REPLAY_FILE, embed: ANTS_EMBED });", self.page)           # (the frame of a match page asks too, for the curve alone: tests/scripts/web_activity_check.js runs this call with the site's hook)
+        self.assertIn("if (ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && ANTS_REPLAY_FILE && antsSite.replayStats) antsSite.replayStats({ file: ANTS_REPLAY_FILE, embed: ANTS_EMBED });", self.replay_js)           # (the frame of a match page asks too, for the curve alone: tests/scripts/web_activity_check.js runs this call with the site's hook)
         hooks = read("web", "site", "site_hooks.js")
         self.assertIn("file: info.file, curveOnly: info.embed,", hooks)                                         # (the hook gives the frame's flag on: the activity curve alone, no panel)
         helpers = read("web", "history_page.js")
@@ -236,16 +237,16 @@ class TheGamePagesStats(unittest.TestCase):
         self.assertIn("env.fetch('/history/' + id, { cache: 'no-store', credentials: 'omit' })", helpers)
         self.assertIn("rec.id === id", helpers)                                                              # (an answer for another match is no stats)
         loaded = site_pages.expanded("web", "shell.html")                                                    # (the page with the tags that the site's hooks write)
-        self.assertLess(loaded.index('<script src="replay_page.js"></script>'), loaded.index("var ANTS_REPLAY_MODE"))
-        self.assertLess(loaded.index('<script src="history_page.js"></script>'), loaded.index("var ANTS_REPLAY_MODE"))
+        self.assertLess(loaded.index('<script src="replay_page.js"></script>'), loaded.index('<script src="player_boot.js"></script>'))
+        self.assertLess(loaded.index('<script src="history_page.js"></script>'), loaded.index('<script src="player_boot.js"></script>'))
 
     def test_the_pieces_are_there_once_and_closed_at_first(self):
-        for ident, markup in (("stats-btn", r'<button id="stats-btn" type="button" class="btn rep-only wide-only"[^>]*aria-expanded="false" aria-controls="mstats" hidden>Stats</button>'),
+        for ident, markup in (("stats-btn", r'<button id="stats-btn" type="button" class="btn sm rep-only wide-only"[^>]*aria-expanded="false" aria-controls="mstats" hidden>Stats</button>'),
                               ("mstats-flow", r'<section class="mstats flow rep-only" id="mstats-flow" aria-label="Match stats" hidden></section>'),
                               ("mstats", r'<aside class="mstats pop rep-only" id="mstats" role="dialog" aria-label="Match stats" hidden></aside>')):
             self.assertEqual(len(re.findall(r'\bid="%s"' % ident, self.page)), 1, ident)
             self.assertRegex(self.page, markup, ident)
-        self.assertLess(self.page.index('id="stats-btn"'), self.page.index('id="fullscreen-btn"'))        # (in the bar, before Fullscreen)
+        self.assertLess(self.page.index('id="replay-strip"'), self.page.index('id="game-stage"'))
         self.assertLess(self.page.index('id="rbar"'), self.page.index('id="mstats-flow"'))                  # (a phone's row is under the controls)
         css = read("web", "replay_stats.css")
         self.assertIn("@media (max-width: 700px) { .mstats.pop { display: none !important; } }", css)         # (the page's own phone breakpoint: the panel over the picture is for the wide screens)
@@ -259,8 +260,9 @@ class TheGamePagesStats(unittest.TestCase):
         self.assertNotIn(".mt small", read("web", "replay_stats.css"))
 
     def test_the_frame_of_a_match_page_leaves_by_telling_it(self):
-        self.assertIn("if (ANTS_EMBED && window.parent !== window) { try { window.parent.postMessage({ ants: 'replay-leave' }, window.location.origin); } catch (e) { /* the page around the frame is gone */ } return; }", self.page)
-        self.assertIn("window.location.assign('/matches');", self.page)
+        self.assertIn("if (ANTS_EMBED && window.parent !== window) {", self.replay_js)
+        self.assertIn("window.parent.postMessage({ ants: 'replay-leave' }, window.location.origin);", self.replay_js)
+        self.assertIn("window.location.assign('/matches');", self.replay_js)
 
     def test_fullscreen_of_the_match_page_is_the_games_own_not_the_frames(self):
         # the frame holds the game page, whose own Fullscreen button makes the game's stage fullscreen (the picture as large as the screen allows, the bar over it); the frame itself goes only where the page cannot be reached

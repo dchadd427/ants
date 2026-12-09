@@ -227,7 +227,7 @@
   },
   {
    "id": "the_page_fetches_the_file_for_a_local_address",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "fetched = OWN ? OWN.read() : Promise.resolve({ error: 'gone' });",
    "new": "fetched = OWN ? fetch('/replays/' + window.location.search).then(function (r) { return r.arrayBuffer(); }).then(function (b) { return { bytes: new Uint8Array(b) }; }) : Promise.resolve({ error: 'gone' });",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -235,7 +235,7 @@
   },
   {
    "id": "download_is_shown_for_a_file_of_your_own",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "body.ownfile [data-dl], body.ownfile #copy-btn,",
    "new": "body.ownfile #copy-btn,",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -243,7 +243,7 @@
   },
   {
    "id": "copy_link_is_shown_for_a_file_of_your_own",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": "body.ownfile #copy-btn, body.ownfile #stats-btn",
    "new": "body.ownfile #stats-btn",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -251,7 +251,7 @@
   },
   {
    "id": "stats_are_shown_for_a_file_of_your_own",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": ", body.ownfile #stats-btn { display: none !important; }",
    "new": " { display: none !important; }",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -259,15 +259,15 @@
   },
   {
    "id": "no_record_starts_the_game_anyway",
-   "file": "web/shell.html",
-   "old": "                    if (got.error) return;                    // (its card is up already)",
-   "new": "                    if (got.error && !OWN) return;                    // (its card is up already)",
+   "file": "web/player_replay.js",
+   "old": "            if (got.error) return;                    // (its card is up already)",
+   "new": "            if (got.error && !OWN) return;                    // (its card is up already)",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
    "why": "a game on a file that is not there"
   },
   {
    "id": "a_local_address_is_a_live_match",
-   "file": "web/shell.html",
+   "file": "web/player_boot.js",
    "old": "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);",
    "new": "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !/(^|[?&])replay=/.test(window.location.search);",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -275,7 +275,7 @@
   },
   {
    "id": "a_local_address_can_be_a_match_page_frame",
-   "file": "web/shell.html",
+   "file": "web/player_boot.js",
    "old": "&& !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);",
    "new": "&& /(^|[?&])embed=1(&|$)/.test(window.location.search);",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -283,7 +283,7 @@
   },
   {
    "id": "a_replay_does_not_win_over_a_local_address",
-   "file": "web/shell.html",
+   "file": "web/player_boot.js",
    "old": "ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);",
    "new": "ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search);",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -291,7 +291,7 @@
   },
   {
    "id": "the_stats_of_a_local_file_are_asked_for",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "ANTS_REPLAY_FILE && antsSite.replayStats) antsSite.replayStats",
    "new": "(ANTS_REPLAY_FILE || ANTS_OWN_MODE) && antsSite.replayStats) antsSite.replayStats",
    "test": "python3 tests/scripts/test_web_replay_open.py TheStrip ThePlayer",
@@ -475,7 +475,7 @@
   },
   {
    "id": "a_refused_carried_map_is_the_missing_map_card",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "failure === FAIL.nomap && OWN.lacks(text) ? 'nomap' : 'cant'",
    "new": "failure === FAIL.nomap ? 'nomap' : 'cant'",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
@@ -483,7 +483,7 @@
   },
   {
    "id": "a_carried_map_goes_to_the_game_unjudged",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "carried ? Promise.resolve(window.AntsMapFiles.carriedVerdict(carried)) : need ?",
    "new": "carried ? Promise.resolve({ ok: true, bytes: carried.bytes }) : need ?",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
@@ -499,23 +499,23 @@
   },
   {
    "id": "the_chips_may_run_off_a_phone",
-   "file": "web/shell.html",
-   "old": ".rhead { flex: 1 1 0; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px;",
-   "new": ".rhead { flex: 1 1 0; min-width: 0; display: grid; gap: 5px;",
+   "file": "web/player.css",
+   "old": ".rhead { flex: 1 1 200px; min-width: 0;",
+   "new": ".rhead { flex: 1 1 200px;",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
    "why": "four long player names make the page scroll sideways on a phone"
   },
   {
    "id": "the_title_cannot_wrap",
-   "file": "web/shell.html",
-   "old": "gap: 0 12px; color: var(--text); overflow-wrap: anywhere; }",
-   "new": "gap: 0 12px; color: var(--text); }",
+   "file": "web/player.css",
+   "old": "gap: 0 10px; color: var(--text); overflow-wrap: anywhere; }",
+   "new": "gap: 0 10px; color: var(--text); }",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",
    "why": "a file name of 100 characters or a map name of 59 makes the page scroll sideways on a phone"
   },
   {
    "id": "the_text_of_a_card_cannot_wrap",
-   "file": "web/shell.html",
+   "file": "web/player.css",
    "old": ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }",
    "new": ".rm-card p { margin: 0 0 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); }",
    "test": "python3 tests/scripts/test_web_replay_open.py ThePlayer",

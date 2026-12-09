@@ -184,20 +184,21 @@ cd "$ROOT"
 if part_enabled options; then
 # the links that START hands to the game carry the plan as ?fill=<plan> (and &start=<people>), validated, and the game page turns exactly those texts into --fill-bots, --teams and --start-when (and nothing else: an address
 # cannot put another word on the command line)
-SHELL_PAGE="$ROOT/web/shell.html"
+BOOT_SCRIPT="$ROOT/web/player_boot.js"
+VIEWPORT_SCRIPT="$ROOT/web/player_viewport.js"
 FILL_SHELL=1
-if grep -qF "out.args.push('--fill-bots', fill)" "$SHELL_PAGE" && grep -qF "var fill = antsFillPlanArg(q.get('fill'));" "$SHELL_PAGE" && grep -qF "out.args.push('--teams', teams)" "$SHELL_PAGE" && grep -qF "var teams = antsTeamsArg(q.get('teams'));" "$SHELL_PAGE" \
-    && grep -qF "out.args.push('--start-when', start)" "$SHELL_PAGE" && grep -qF "var start = antsStartArg(q.get('start'));" "$SHELL_PAGE"; then FILL_SHELL=0; fi
-check "web/shell.html gives the game --fill-bots, --teams and --start-when from antsFillPlanArg's, antsTeamsArg's and antsStartArg's answers and nothing else (the lines that take the address's text and the lines that hand it to the game)" "$FILL_SHELL"
+if grep -qF "out.args.push('--fill-bots', fill)" "$BOOT_SCRIPT" && grep -qF "var fill = antsFillPlanArg(q.get('fill'));" "$BOOT_SCRIPT" && grep -qF "out.args.push('--teams', teams)" "$BOOT_SCRIPT" && grep -qF "var teams = antsTeamsArg(q.get('teams'));" "$BOOT_SCRIPT" \
+    && grep -qF "out.args.push('--start-when', start)" "$BOOT_SCRIPT" && grep -qF "var start = antsStartArg(q.get('start'));" "$BOOT_SCRIPT"; then FILL_SHELL=0; fi
+check "web/player_boot.js gives the game --fill-bots, --teams and --start-when from antsFillPlanArg's, antsTeamsArg's and antsStartArg's answers and nothing else (the lines that take the address's text and the lines that hand it to the game)" "$FILL_SHELL"
 # The validation itself is RUN, not read: the functions are cut out of the page and given a table of addresses' values (the three words in any case, four words for the seats, a team of two seats; empty,
-# other words, spaces, line ends, look-alikes, an argument smuggled behind a word, a very long text, values that are no text): shell.html's antsFillArg, antsFillPlanArg and antsTeamsArg must answer the lower case text or nothing
+# other words, spaces, line ends, look-alikes, an argument smuggled behind a word, a very long text, values that are no text): player_boot.js's antsFillArg, antsFillPlanArg and antsTeamsArg must answer the lower case text or nothing
 if command -v node > /dev/null 2>&1; then
-    FILL_RUN="$(node "$ROOT/tests/scripts/web_fill_check.js" "$SHELL_PAGE" 2>&1)"
+    FILL_RUN="$(node "$ROOT/tests/scripts/web_fill_check.js" "$BOOT_SCRIPT" "$VIEWPORT_SCRIPT" 2>&1)"
     FILL_RUN_RC=$?
     [ "$FILL_RUN_RC" -ne 0 ] && echo "$FILL_RUN" | sed 's/^/    /'
-    check "the game page's own code for ?fill=, ?teams= and ?start= (web/shell.html antsFillArg, antsFillPlanArg, antsTeamsArg and antsStartArg), run with node on tables of values: the levels in any case and the lists of four give the lower case text, a team of two seats gives A+B, one digit 1 - 4 gives the people to wait for, everything else gives nothing" "$FILL_RUN_RC"
+    check "the game page's own code for ?fill=, ?teams= and ?start= (web/player_boot.js antsFillArg, antsFillPlanArg, antsTeamsArg and antsStartArg), run with node on tables of values: the levels in any case and the lists of four give the lower case text, a team of two seats gives A+B, one digit 1 - 4 gives the people to wait for, everything else gives nothing" "$FILL_RUN_RC"
 else
-    echo "  SKIP: node is not installed: the validation code of ?fill= and ?teams= in web/shell.html was NOT run (tests/scripts/web_fill_check.js)"
+    echo "  SKIP: node is not installed: the validation code of ?fill= and ?teams= in web/player_boot.js was NOT run (tests/scripts/web_fill_check.js)"
 fi
 # AGENTS.md rule 6: the game files of the beta site (.wasm, .data, .html, .css, .js) are revalidated, not stored away and not downloaded again: exactly Cache-Control "no-cache, must-revalidate",
 # ETags on (no `etag off`), no `no-store` (a response that may not be stored cannot be revalidated: every reload fetched 9 MB) and no `expires -1` (nginx would add a second Cache-Control

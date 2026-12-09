@@ -54,7 +54,6 @@ PAGES = {
     "mapmaker": (site_pages.expanded("web", "mapmaker.html"), "/mapmaker", "menu"),
     "admin": (read("web", "admin.html"), None, "menu"),                                                       # (its title and its tabs are drawn by its script, for a visitor who is let in: tests/scripts/test_web_admin.py)
     "catalog": (site_pages.expanded("asset_catalog", "index.html"), None, "menu"),
-    "game": (site_pages.expanded("web", "shell.html"), None, "menu"),                                                        # (the game page: a bot game, a joined match, a recording, a live view; its tools and its stamp are tests/scripts/test_web_game.py's)
 }
 CSS = read("web", "site_nav.css")
 JS = read("web", "site_nav.js")
@@ -209,7 +208,7 @@ STAMPS = {"@@GAME_VERSION@@": "v9.8.7", "@@BUILD_ID@@": "abc1234", "@@BUILD_DATE
 # The build's time is said by the visitor's own clock (web/local_time.js): 09:30 on the Pacific coast in January is 5:30 PM in UTC, which the bar writes for a visitor whose zone is not named
 ZONES = {"America/New_York": "Jan 2, 12:30 PM", "Asia/Tokyo": "Jan 3, 2:30 AM", "Europe/Berlin": "Jan 2, 6:30 PM"}
 LINKS_OF_THE_OLD_FOOTERS = ["/", "/matches", "/asset_catalog/", "/changelog", "https://github.com/dchadd427/ants", "https://github.com/dchadd427/ants/issues", "/legal"]
-BAR_PAGES = ("matches", "match", "legal", "mapmaker", "shell", "admin")      # (shell: the game page)
+BAR_PAGES = ("matches", "match", "legal", "mapmaker", "admin")
 
 
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the Menu is not run here")
@@ -223,7 +222,7 @@ class TheMenusLastLine(unittest.TestCase):
         manifest = []
 
         def add(name, text, zone=None):
-            path = os.path.join(cls.tmp, name.replace("/", "_") + ".html")
+            path = os.path.join(cls.tmp, name.replace("/", "_").replace(":", "_") + ".html")
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             manifest.append(dict({"name": name, "path": path}, **({"zone": zone} if zone else {})))
@@ -332,7 +331,7 @@ class TheLiveMark(unittest.TestCase):
     """The small red mark of the bar (docs/SITE_NAV.md "The live mark"), run with the real web/site_nav.js on the real markup of the pages, against a fake /live: shown only while at least one match
     runs, named for a screen reader, linked to the front page; not there for none, for an answer that is no list, a failure, an error status or an answer that never comes."""
 
-    PAGE_NAMES = ("matches", "legal", "mapmaker", "changelog", "catalog", "game")        # (data-live "now" on the first, "menu" on the others: both ask for the count)
+    PAGE_NAMES = ("matches", "legal", "mapmaker", "changelog", "catalog")        # (data-live "now" on the first, "menu" on the others: both ask for the count)
     CASES = [("one", {"count": 1}), ("twelve", {"count": 12}), ("none", None), ("fail", "fail"), ("status", "status"), ("never", "never"), ("notlist", "notlist"), ("many", {"count": 120})]
     # the tab comes back to the front: (case, the first answer, the answer from then on, the states fired, whether the Menu is opened)
     AGAIN = [("more", {"count": 1}, {"count": 4}, None, True), ("ended", {"count": 3}, None, None, True), ("appears", None, {"count": 2}, None, True), ("fails", {"count": 3}, "fail", None, True),

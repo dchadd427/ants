@@ -51,6 +51,8 @@ class TheGameSide(unittest.TestCase):
         cls.fetch = read("src", "ants_app", "map_fetch.cpp")
         cls.maps = read("src", "ants_app", "application_maps.cpp")
         cls.page = read("web", "shell.html")
+        cls.boot = read("web", "player_boot.js")
+        cls.replay = read("web", "player_replay.js")
         cls.script = read("web", "map_files.js")
 
     def test_the_web_fetchers_calls_are_the_scripts_functions(self):
@@ -77,11 +79,11 @@ class TheGameSide(unittest.TestCase):
 
     def test_the_page_loads_the_script_and_makes_the_object_the_game_calls(self):
         self.assertTrue('<script src="map_files.js"></script>' in self.page)
-        self.assertTrue("window.antsMapFiles = window.AntsMapFiles ? window.AntsMapFiles.forPage(window," in self.page)
-        self.assertTrue("var seen = ANTS_LIVE_MODE ? latest : got.bytes," in self.page)                                            # the bytes of the recording (the live page's newest copy)
-        self.assertTrue("window.AntsMapFiles.mapOfReplay(seen)" in self.page)                                                      # a recording of a map of the players: fetched by its name
-        self.assertTrue("window.AntsMapFiles.embeddedMapOfReplay(seen)" in self.page)                                              # a recording that carries its map: that map, nothing fetched
-        self.assertTrue("carried ? Promise.resolve(window.AntsMapFiles.carriedVerdict(carried))" in self.page)                    # (the map goes to the game unless it starts more ants than a replay is set up with: map_files.js carriedVerdict)
+        self.assertTrue("window.antsMapFiles = window.AntsMapFiles ? window.AntsMapFiles.forPage(window," in self.boot)
+        self.assertTrue("var seen = ANTS_LIVE_MODE ? latest : got.bytes;" in self.replay)                                           # the bytes of the recording (the live page's newest copy)
+        self.assertTrue("window.AntsMapFiles.mapOfReplay(seen)" in self.replay)                                                    # a recording of a map of the players: fetched by its name
+        self.assertTrue("window.AntsMapFiles.embeddedMapOfReplay(seen)" in self.replay)                                            # a recording that carries its map: that map, nothing fetched
+        self.assertTrue("carried ? Promise.resolve(window.AntsMapFiles.carriedVerdict(carried))" in self.replay)                   # (the map goes to the game unless it starts more ants than a replay is set up with: map_files.js carriedVerdict)
 
     def test_the_script_is_in_the_web_build(self):
         self.assertIn('cp -f "${SCRIPT_DIR}/web/map_files.js" "${DIST_DIR}/"', read("build_web.sh"))
@@ -125,7 +127,7 @@ class TheGamePagesWiring(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.page = read("web", "shell.html")
+        cls.page = read("web", "player_boot.js")
 
     def test_the_page_is_wired(self):
         self.assertEqual(shell_wiring_problems(self.page), [])

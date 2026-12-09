@@ -138,10 +138,13 @@ class ThePageAndTheImage(unittest.TestCase):
         scripts = Scripts()
         scripts.feed(read("web", "shell.html"))
         loaded = [i for i, (kind, what) in enumerate(scripts.found) if kind == "src" and what.split("?")[0] == "wake_lock.js"]
-        called = [i for i, (kind, what) in enumerate(scripts.found) if kind == "inline" and "WAKE_LOCK_BEGIN" in what and "WAKE_LOCK_END" in what]
+        boot_idx = [i for i, (kind, what) in enumerate(scripts.found) if kind == "src" and what.split("?")[0] == "player_boot.js"]
+        boot = read("web", "player_boot.js")
         self.assertEqual(len(loaded), 1, "the page loads wake_lock.js once")
-        self.assertEqual(len(called), 1, "the page has the marked block that the node check runs, in one script")
-        self.assertLess(loaded[0], called[0], "loaded before it is called")
+        self.assertEqual(len(boot_idx), 1, "the page loads player_boot.js once")
+        self.assertIn("WAKE_LOCK_BEGIN", boot)
+        self.assertIn("WAKE_LOCK_END", boot)
+        self.assertLess(loaded[0], boot_idx[0], "loaded before it is called")
 
     @needs("Dockerfile", "tools/web_without_docker.py")
     def test_the_image_has_the_file(self):
@@ -189,7 +192,7 @@ class ThePageAndTheImage(unittest.TestCase):
 @unittest.skipUnless(NODE, "node is not installed: the screen lock was NOT run (tests/scripts/web_wake_lock_check.js)")
 class TheCodeRuns(unittest.TestCase):
     def test_the_lock_against_fakes_for_the_browser_the_page_and_the_game(self):
-        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=300, cwd=REPO)
+        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "player_boot.js")], capture_output=True, text=True, timeout=300, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout[-4000:] + done.stderr[-2000:])
         self.assertRegex(done.stdout, r"wake_lock: \d+ checks, 0 failed")
 
@@ -203,7 +206,7 @@ class TheBrowserCheck(unittest.TestCase):
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/wake_lock_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make the check fail, and the copy
     with nothing changed must pass"""
-    FILES = ["web/wake_lock.js", "web/shell.html", "tests/scripts/web_wake_lock_check.js"]
+    FILES = ["web/wake_lock.js", "web/player_boot.js", "tests/scripts/web_wake_lock_check.js"]
 
     @classmethod
     def setUpClass(cls):
@@ -235,7 +238,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         missed = []
         for m in self.spec["mutants"]:
             path = os.path.join(self.folder, *m["file"].split("/"))
-            with open(path, encoding="utf-8", newline="") as f:
+            with open(path, encoding="utf-8") as f:
                 text = f.read()
             self.assertEqual(text.count(m["old"]), 1, "%s: %r is not in %s exactly once" % (m["id"], m["old"][:60], m["file"]))
             try:

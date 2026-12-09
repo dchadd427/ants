@@ -2,9 +2,13 @@
 
 #include "ants_app/gl_api.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 
-#if !defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+  #include <emscripten/html5.h>
+#else
   #if defined(__has_include)
     #if __has_include(<SDL.h>)
       #include <SDL.h>
@@ -21,6 +25,8 @@ namespace ants::gl {
 namespace {
 
 bool g_loaded = false;
+bool g_aniso_probed = false;
+float g_max_anisotropy = 1.0f;
 
 #if !defined(__EMSCRIPTEN__)
 Functions g_funcs{};
@@ -40,6 +46,60 @@ bool resolve_proc(const char* name, Fn& out, std::string* missing_out) {
     std::memcpy(&out, &raw, sizeof(Fn));
     return true;
 }
+
+void probe_anisotropy_locked() noexcept {
+    g_max_anisotropy = 1.0f;
+    g_aniso_probed = true;
+    if (!g_loaded || g_funcs.GetIntegerv == nullptr || g_funcs.GetStringi == nullptr ||
+        g_funcs.GetFloatv == nullptr || g_funcs.TexParameterf == nullptr || g_funcs.GetError == nullptr) {
+        return;
+    }
+    // Drain pre-existing errors so we only test our own extension query.
+    while (g_funcs.GetError() != kNoError) {}
+    GLint num_ext = 0;
+    g_funcs.GetIntegerv(kNumExtensions, &num_ext);
+    if (g_funcs.GetError() != kNoError || num_ext <= 0) return;
+
+    bool supported = false;
+    for (GLint i = 0; i < num_ext; ++i) {
+        const GLubyte* raw = g_funcs.GetStringi(kExtensions, static_cast<GLuint>(i));
+        if (raw == nullptr) continue;
+        const char* ext = reinterpret_cast<const char*>(raw);
+        if (std::strcmp(ext, "GL_EXT_texture_filter_anisotropic") == 0 ||
+            std::strcmp(ext, "GL_ARB_texture_filter_anisotropic") == 0) {
+            supported = true;
+            break;
+        }
+    }
+    if (!supported) return;
+
+    GLfloat max_val = 1.0f;
+    g_funcs.GetFloatv(kMaxTextureMaxAnisotropy, &max_val);
+    if (g_funcs.GetError() == kNoError && std::isfinite(max_val) && max_val > 1.0f) {
+        g_max_anisotropy = std::clamp(static_cast<float>(max_val), 1.0f, 16.0f);
+    }
+}
+#else
+void probe_anisotropy_locked() noexcept {
+    g_max_anisotropy = 1.0f;
+    const EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx = emscripten_webgl_get_current_context();
+    if (ctx <= 0) {
+        return;
+    }
+    g_aniso_probed = true;
+    const bool enabled =
+        (emscripten_webgl_enable_extension(ctx, "EXT_texture_filter_anisotropic") != 0) ||
+        (emscripten_webgl_enable_extension(ctx, "WEBKIT_EXT_texture_filter_anisotropic") != 0) ||
+        (emscripten_webgl_enable_extension(ctx, "MOZ_EXT_texture_filter_anisotropic") != 0);
+    if (!enabled) return;
+
+    while (::glGetError() != GL_NO_ERROR) {}
+    GLfloat max_val = 1.0f;
+    ::glGetFloatv(kMaxTextureMaxAnisotropy, &max_val);
+    if (::glGetError() == GL_NO_ERROR && std::isfinite(max_val) && max_val > 1.0f) {
+        g_max_anisotropy = std::clamp(static_cast<float>(max_val), 1.0f, 16.0f);
+    }
+}
 #endif
 
 }  // namespace
@@ -56,15 +116,36 @@ bool loaded() noexcept {
 
 void reset() noexcept {
     g_loaded = false;
+    g_aniso_probed = false;
+    g_max_anisotropy = 1.0f;
 #if !defined(__EMSCRIPTEN__)
     g_funcs = Functions{};
 #endif
 }
 
+float max_anisotropy() noexcept {
+    if (!g_loaded) return 1.0f;
+    if (!g_aniso_probed) {
+        probe_anisotropy_locked();
+    }
+    return g_max_anisotropy;
+}
+
+void apply_anisotropy(GLenum target, float desired_samples) noexcept {
+    if (!g_loaded) return;
+    const float max_val = max_anisotropy();
+    if (max_val <= 1.0f) return;
+    const float clamped = std::clamp(desired_samples, 1.0f, max_val);
+    tex_parameter_f(target, kTextureMaxAnisotropy, clamped);
+}
+
 bool load(std::string* missing_out) {
     if (missing_out != nullptr) missing_out->clear();
+    g_aniso_probed = false;
+    g_max_anisotropy = 1.0f;
 #if defined(__EMSCRIPTEN__)
     g_loaded = true;
+    probe_anisotropy_locked();
     return true;
 #else
     Functions f{};
@@ -75,7 +156,9 @@ bool load(std::string* missing_out) {
 
     load_one("glGetError", f.GetError);
     load_one("glGetIntegerv", f.GetIntegerv);
+    load_one("glGetFloatv", f.GetFloatv);
     load_one("glGetString", f.GetString);
+    resolve_proc("glGetStringi", f.GetStringi, nullptr);
     load_one("glEnable", f.Enable);
     load_one("glDisable", f.Disable);
     load_one("glBlendFunc", f.BlendFunc);
@@ -103,6 +186,7 @@ bool load(std::string* missing_out) {
     load_one("glTexImage3D", f.TexImage3D);
     load_one("glTexSubImage3D", f.TexSubImage3D);
     load_one("glTexParameteri", f.TexParameteri);
+    load_one("glTexParameterf", f.TexParameterf);
     load_one("glGenerateMipmap", f.GenerateMipmap);
     load_one("glPixelStorei", f.PixelStorei);
 
@@ -177,6 +261,7 @@ bool load(std::string* missing_out) {
     }
     g_funcs = f;
     g_loaded = true;
+    probe_anisotropy_locked();
     return true;
 #endif
 }

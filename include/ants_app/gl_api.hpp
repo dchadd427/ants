@@ -116,6 +116,8 @@ inline constexpr GLenum kMaxTextureSize         = 0x0D33u;
 inline constexpr GLenum kVendor                 = 0x1F00u;
 inline constexpr GLenum kRenderer               = 0x1F01u;
 inline constexpr GLenum kVersion                = 0x1F02u;
+inline constexpr GLenum kExtensions             = 0x1F03u;
+inline constexpr GLenum kNumExtensions          = 0x821Du;
 inline constexpr GLenum kShadingLanguageVersion = 0x8B8Cu;
 
 // Data types
@@ -155,6 +157,8 @@ inline constexpr GLenum kClampToEdge           = 0x812Fu;
 inline constexpr GLenum kTextureCompareMode    = 0x884Cu;
 inline constexpr GLenum kTextureCompareFunc    = 0x884Du;
 inline constexpr GLenum kCompareRefToTexture   = 0x884Eu;
+inline constexpr GLenum kTextureMaxAnisotropy    = 0x84FEu;
+inline constexpr GLenum kMaxTextureMaxAnisotropy = 0x84FFu;
 
 // Pixel / internal formats
 inline constexpr GLenum kRed               = 0x1903u;
@@ -201,7 +205,9 @@ struct Functions {
     // State & queries
     GLenum (ANTS_GL_APIENTRY* GetError)() = nullptr;
     void (ANTS_GL_APIENTRY* GetIntegerv)(GLenum pname, GLint* data) = nullptr;
+    void (ANTS_GL_APIENTRY* GetFloatv)(GLenum pname, GLfloat* data) = nullptr;
     const GLubyte* (ANTS_GL_APIENTRY* GetString)(GLenum name) = nullptr;
+    const GLubyte* (ANTS_GL_APIENTRY* GetStringi)(GLenum name, GLuint index) = nullptr;
     void (ANTS_GL_APIENTRY* Enable)(GLenum cap) = nullptr;
     void (ANTS_GL_APIENTRY* Disable)(GLenum cap) = nullptr;
     void (ANTS_GL_APIENTRY* BlendFunc)(GLenum sfactor, GLenum dfactor) = nullptr;
@@ -230,6 +236,7 @@ struct Functions {
     void (ANTS_GL_APIENTRY* TexImage3D)(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* TexSubImage3D)(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* TexParameteri)(GLenum target, GLenum pname, GLint param) = nullptr;
+    void (ANTS_GL_APIENTRY* TexParameterf)(GLenum target, GLenum pname, GLfloat param) = nullptr;
     void (ANTS_GL_APIENTRY* GenerateMipmap)(GLenum target) = nullptr;
     void (ANTS_GL_APIENTRY* PixelStorei)(GLenum pname, GLint param) = nullptr;
 
@@ -362,6 +369,8 @@ inline constexpr GLenum kMaxTextureSize         = GL_MAX_TEXTURE_SIZE;
 inline constexpr GLenum kVendor                 = GL_VENDOR;
 inline constexpr GLenum kRenderer               = GL_RENDERER;
 inline constexpr GLenum kVersion                = GL_VERSION;
+inline constexpr GLenum kExtensions             = GL_EXTENSIONS;
+inline constexpr GLenum kNumExtensions          = GL_NUM_EXTENSIONS;
 inline constexpr GLenum kShadingLanguageVersion = GL_SHADING_LANGUAGE_VERSION;
 
 inline constexpr GLenum kByte            = GL_BYTE;
@@ -396,9 +405,11 @@ inline constexpr GLenum kLinearMipmapLinear   = GL_LINEAR_MIPMAP_LINEAR;
 inline constexpr GLenum kRepeat               = GL_REPEAT;
 inline constexpr GLenum kMirroredRepeat       = GL_MIRRORED_REPEAT;
 inline constexpr GLenum kClampToEdge          = GL_CLAMP_TO_EDGE;
-inline constexpr GLenum kTextureCompareMode   = GL_TEXTURE_COMPARE_MODE;
-inline constexpr GLenum kTextureCompareFunc   = GL_TEXTURE_COMPARE_FUNC;
-inline constexpr GLenum kCompareRefToTexture  = GL_COMPARE_REF_TO_TEXTURE;
+inline constexpr GLenum kTextureCompareMode      = GL_TEXTURE_COMPARE_MODE;
+inline constexpr GLenum kTextureCompareFunc      = GL_TEXTURE_COMPARE_FUNC;
+inline constexpr GLenum kCompareRefToTexture     = GL_COMPARE_REF_TO_TEXTURE;
+inline constexpr GLenum kTextureMaxAnisotropy    = 0x84FEu;
+inline constexpr GLenum kMaxTextureMaxAnisotropy = 0x84FFu;
 
 inline constexpr GLenum kRed              = GL_RED;
 inline constexpr GLenum kRgb              = GL_RGB;
@@ -453,6 +464,7 @@ void reset() noexcept;
 
 inline GLenum get_error() { return ANTS_GL_CALL(GetError)(); }
 inline void get_integerv(GLenum pname, GLint* data) { ANTS_GL_CALL(GetIntegerv)(pname, data); }
+inline void get_floatv(GLenum pname, GLfloat* data) { ANTS_GL_CALL(GetFloatv)(pname, data); }
 inline const GLubyte* get_string(GLenum name) { return ANTS_GL_CALL(GetString)(name); }
 inline void enable(GLenum cap) { ANTS_GL_CALL(Enable)(cap); }
 inline void disable(GLenum cap) { ANTS_GL_CALL(Disable)(cap); }
@@ -501,7 +513,13 @@ inline void tex_sub_image_3d(GLenum target, GLint level, GLint xoffset, GLint yo
     ANTS_GL_CALL(TexSubImage3D)(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
 }
 inline void tex_parameter_i(GLenum target, GLenum pname, GLint param) { ANTS_GL_CALL(TexParameteri)(target, pname, param); }
+inline void tex_parameter_f(GLenum target, GLenum pname, GLfloat param) { ANTS_GL_CALL(TexParameterf)(target, pname, param); }
 inline void generate_mipmap(GLenum target) { ANTS_GL_CALL(GenerateMipmap)(target); }
+
+/// Queries cached hardware maximum anisotropic filtering level (`>= 1.0f`; `1.0f` when unsupported).
+float max_anisotropy() noexcept;
+/// Applies clamped anisotropic filtering to the currently bound texture on `target` when supported (no-op otherwise).
+void apply_anisotropy(GLenum target, float desired_samples) noexcept;
 inline void pixel_store_i(GLenum pname, GLint param) { ANTS_GL_CALL(PixelStorei)(pname, param); }
 
 inline void gen_buffers(GLsizei n, GLuint* buffers) { ANTS_GL_CALL(GenBuffers)(n, buffers); }

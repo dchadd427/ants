@@ -81,7 +81,7 @@ function makeWebpVp8x(width, height, animated) {
 
 test('Part A: Active-Room Banner & live IN LOBBY #N nav pill state model and UI wiring', () => {
   const html = readClient('renderer/index.html');
-  const css = readClient('renderer/styles.css');
+  const css = readClient('renderer/styles.css') + '\n' + fs.readFileSync(path.join(CLIENT_DIR, '..', 'web', 'front', 'topnav.css'), 'utf8');
   const appJs = readClient('renderer/app.js');
 
   // 1. Markup & IDs

@@ -386,7 +386,8 @@ bool Renderer3D::init(const std::string& data_root,
         !contact_shadow_prog_.compile("contact_shadow", kContactShadowVs, kContactShadowFs, error_out) ||
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
         !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
-        !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out)) {
+        !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out) ||
+        !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out)) {
         shutdown();
         return false;
     }
@@ -411,6 +412,9 @@ bool Renderer3D::init(const std::string& data_root,
 
     contact_shadow_prog_.use();
     contact_shadow_prog_.set_int("u_fogTex", 5);
+
+    fxaa_prog_.use();
+    fxaa_prog_.set_int("u_sceneTex", 0);
     gl::use_program(0u);
 
     gl::gen_buffers(1, &instance_vbo_);
@@ -510,6 +514,7 @@ void Renderer3D::shutdown() noexcept {
     sky_prog_.destroy();
     start_sky_prog_.destroy();
     apron_prog_.destroy();
+    fxaa_prog_.destroy();
     if (gl::loaded()) {
         if (shadow_fallback_tex_ != 0u) gl::delete_textures(1, &shadow_fallback_tex_);
         if (sky_vao_ != 0u) gl::delete_vertex_arrays(1, &sky_vao_);
@@ -875,7 +880,8 @@ void Renderer3D::draw_model_pass(const GlModelAsset& asset,
 
 void Renderer3D::draw_shadow_pass(size_t items_offset,
                                   const float light_view_proj[16],
-                                  bool include_grass) {
+                                  bool include_grass,
+                                  bool high_detail_units) {
     if (shadow_fbo_ == 0u || shadow_tex_ == 0u) return;
 
     gl::bind_framebuffer(gl::kFramebuffer, shadow_fbo_);
@@ -939,12 +945,14 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
 
     for (const auto& g : units_.draw_groups()) {
 #if defined(__EMSCRIPTEN__)
-        if (g.is_ambient_bug) continue;
-        const GlModelAsset* shadow_model = (g.shadow_asset != nullptr) ? g.shadow_asset : g.asset;
+        if (!high_detail_units && g.is_ambient_bug) continue;
+        const GlModelAsset* shadow_model =
+            (high_detail_units || g.shadow_asset == nullptr) ? g.asset : g.shadow_asset;
         if (shadow_model != nullptr) {
             draw_asset_shadow(*shadow_model, g.base_instance, g.instance_count);
         }
 #else
+        (void)high_detail_units;
         if (g.asset != nullptr) {
             draw_asset_shadow(*g.asset, g.base_instance, g.instance_count);
         }
@@ -1175,8 +1183,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                : ((view.lighting_preset == LightingPreset::Storm) ? 2 : 0));
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
-    const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 2);
+    const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 3);
     const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
+    const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
     if (view.shadows_enabled) {
         const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality);
         const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
@@ -1239,15 +1248,22 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
 #if defined(__EMSCRIPTEN__)
-        // Cap WebGL2 unit-motion shadow map rebuilds to 10 Hz (Low), 15 Hz (Medium), or 20 Hz (High, exact
-        // sim tick cadence) so walking ants never force redundant 60 Hz shadow FBO passes.
-        const float web_shadow_dt = (view.graphics_quality == GraphicsQuality::Low)
-            ? 0.100f
-            : ((view.graphics_quality == GraphicsQuality::Medium) ? 0.066f : 0.050f);
-        const bool web_motion_ok = !units_moved || (time_since_shadow < web_shadow_dt);
-        const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && web_motion_ok && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
-            : (last_shadow_match_ms_ == 0u && web_motion_ok && (!throttle_pan || pan_dt_ok));
+        // Throttle WebGL2 unit-motion shadow map rebuilds on Low (10 Hz) / Medium (15 Hz);
+        // High & Ultra sync immediately on unit translation steps matching desktop.
+        bool sim_unchanged = false;
+        if (view.graphics_quality <= GraphicsQuality::Medium) {
+            const float web_shadow_dt = (view.graphics_quality == GraphicsQuality::Low) ? 0.100f : 0.066f;
+            const bool web_motion_ok = !units_moved || (time_since_shadow < web_shadow_dt);
+            sim_unchanged = (world.match_time_remaining_ms > 0u)
+                ? (last_shadow_match_ms_ != UINT32_MAX && web_motion_ok && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
+                : (last_shadow_match_ms_ == 0u && web_motion_ok && (!throttle_pan || pan_dt_ok));
+        } else {
+            sim_unchanged = (world.match_time_remaining_ms > 0u)
+                ? (last_shadow_match_ms_ != UINT32_MAX && !units_moved &&
+                   (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
+                                 : (world.match_time_remaining_ms == last_shadow_match_ms_)))
+                : (last_shadow_match_ms_ == 0u && (pan_dt_ok || !units_moved));
+        }
 #else
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
         // when visible units have not moved, while syncing immediately on unit translation steps.
@@ -1269,7 +1285,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             build_shadow_light_vp(preset.terrain.key_dir, cx, cz, shadow_half, shadow_map_size_, cached_light_vp_);
             shadow_prog_.use();
             shadow_prog_.set_int("u_weatherGear", weather_gear);
-            draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows);
+            draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
             last_shadow_cx_ = cx;
             last_shadow_cz_ = cz;
             last_shadow_half_ = shadow_half;
@@ -1298,22 +1314,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #if (defined(__APPLE__) && !defined(__EMSCRIPTEN__)) || defined(__EMSCRIPTEN__)
     {
         const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
+        int64_t pixel_budget = 0;  // 0 = bypass scene_fbo_ (render directly to full-res FBO 0 with MSAA)
 #if defined(__EMSCRIPTEN__)
-        int64_t pixel_budget = 960000;
         switch (view.graphics_quality) {
-            case GraphicsQuality::Low:    pixel_budget = 640000; break;
-            case GraphicsQuality::Medium: pixel_budget = 960000; break;
-            case GraphicsQuality::High:   pixel_budget = 1500000; break;
+            case GraphicsQuality::Low:    pixel_budget = 1000000; break;
+            case GraphicsQuality::Medium: pixel_budget = 2073600; break;  // crisp 1080p cap
+            case GraphicsQuality::High:   pixel_budget = 0; break;
+            case GraphicsQuality::Ultra:  pixel_budget = 0; break;
         }
 #else
-        int64_t pixel_budget = 2400000;
         switch (view.graphics_quality) {
             case GraphicsQuality::Low:    pixel_budget = 1200000; break;
             case GraphicsQuality::Medium: pixel_budget = 1750000; break;
             case GraphicsQuality::High:   pixel_budget = 2400000; break;
+            case GraphicsQuality::Ultra:  pixel_budget = 0; break;
         }
 #endif
-        if (vp_pixels > pixel_budget) {
+        if (pixel_budget > 0 && vp_pixels > pixel_budget) {
             const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
             const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
             const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
@@ -1686,19 +1703,37 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
         &stats_.fire_spark_draw_calls);
 
-    // 9b. When rendering into the lazy macOS Retina scene FBO, linearly upscale color into FBO 0 within the 3D scissor
+    // 9b. When rendering into the offscreen scene FBO, composite into FBO 0 with lightweight FXAA (fallback: linear blit)
     if (use_scene_fbo) {
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);
-        gl::bind_framebuffer(gl::kReadFramebuffer, scene_fbo_);
-        gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+        gl::disable(gl::kDepthTest);
+        gl::depth_mask(gl::kFalse);
+        gl::disable(gl::kCullFace);
         gl::enable(gl::kScissorTest);
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
-        gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
-                             gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
-                             gl::kColorBufferBit, gl::kLinear);
-        gl::bind_framebuffer(gl::kFramebuffer, 0u);
-        gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        if (fxaa_prog_ && sky_vao_ != 0u) {
+            gl::bind_framebuffer(gl::kFramebuffer, 0u);
+            gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            fxaa_prog_.use();
+            fxaa_prog_.set_vec2("u_invTexSize",
+                                1.0f / static_cast<float>(std::max(1, scene_render_w)),
+                                1.0f / static_cast<float>(std::max(1, scene_render_h)));
+            gl::active_texture(gl::kTexture0);
+            gl::bind_texture(gl::kTexture2D, scene_color_tex_);
+            gl::bind_vertex_array(sky_vao_);
+            gl::draw_arrays(gl::kTriangles, 0, 3);
+            gl::bind_texture(gl::kTexture2D, 0u);
+            gl::use_program(0u);
+        } else {
+            gl::bind_framebuffer(gl::kReadFramebuffer, scene_fbo_);
+            gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+            gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                                 gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
+                                 gl::kColorBufferBit, gl::kLinear);
+            gl::bind_framebuffer(gl::kFramebuffer, 0u);
+            gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        }
     }
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD

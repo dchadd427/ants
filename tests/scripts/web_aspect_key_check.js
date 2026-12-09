@@ -103,12 +103,20 @@ function fakePickers() {
 const fakeCreate = (tag) => { if (tag !== 'option') throw new Error('the page made a <' + tag + '>'); return {}; };
 const SHELL_SHAPES = AntsShapes.names();                                         // the game page's dropdown, from the narrowest shape to the widest
 
-// web/shell.html: returns what the page decides and the dropdowns of its selector (the strip under the game and the replay's Picture window), with the quiet line under each
+function readPlayerSource(pathOrBoot, viewportPath) {
+    if (viewportPath) return fs.readFileSync(pathOrBoot, 'utf8') + '\n' + fs.readFileSync(viewportPath, 'utf8');
+    const raw = fs.readFileSync(pathOrBoot, 'utf8');
+    if (raw.indexOf('ANTS_PAGE_BEGIN') >= 0 && raw.indexOf('ANTS_SELECTOR_BEGIN') >= 0) return raw;
+    const dir = nodePath.dirname(pathOrBoot);
+    return fs.readFileSync(nodePath.join(dir, 'player_boot.js'), 'utf8') + '\n' + fs.readFileSync(nodePath.join(dir, 'player_viewport.js'), 'utf8');
+}
+
+// web/shell.html (player_boot.js + player_viewport.js): returns what the page decides and the dropdowns of its selector (the strip under the game and the replay's Picture window), with the quiet line under each
 function runShell(path, search, stored, options) {
-    const text = fs.readFileSync(path, 'utf8');
+    const text = readPlayerSource(path, options && options.viewportPath);
     const page = between(text, 'ANTS_PAGE_BEGIN', 'ANTS_PAGE_END', path);
     const selector = between(text, 'ANTS_SELECTOR_BEGIN', 'ANTS_SELECTOR_END', path);
-    const hook = text.match(/postRun: \[(function\(\) \{[\s\S]*?\n {12}\})\]/);                  // (the page's own postRun hook: run as it is written, not a copy of it)
+    const hook = text.match(/postRun: \[(function\s*\(\) \{[\s\S]*?\n\s*\})\]/);                  // (the page's own postRun hook: run as it is written, not a copy of it)
     if (!hook) throw new Error(path + ': the postRun hook of the Module was not found');
     const storage = makeStorage(stored);
     const win = makeWindow(search, storage, !(options && options.decline), options && options.screen, options && options.inner, options && options.framed, options && options.orient);
@@ -157,8 +165,8 @@ function runShell(path, search, stored, options) {
 }
 // what the slot's CSS reads of each shape: its steps (the shape in the smallest whole numbers) and the widest the slot gets (the classic picture is not shown wider than 960 CSS pixels)
 const SLOT_VARS = Object.fromEntries(AntsShapes.rows.map((row) => [row.name, { '--ar-w': String(row.stepW), '--ar-h': String(row.stepH), '--stage-max': row.slot + 'px' }]));
-// ... which for the shapes of the table is: the classic picture is 960 CSS pixels wide at most, the others the page's 1280, and the widest canvas, 32:9, its own 1920 (a monitor shows it at 1x)
-const SLOT_RULE = { '4:3': ['4', '3', '960px'], '3:2': ['3', '2', '1280px'], '16:10': ['8', '5', '1280px'], '16:9': ['16', '9', '1280px'], '20:9': ['20', '9', '1280px'], '21:9': ['7', '3', '1280px'], '32:9': ['32', '9', '1920px'] };
+// ... which for the shapes of the table is uncapped (7680px) so the stage scales freely across modern displays
+const SLOT_RULE = { '4:3': ['4', '3', '7680px'], '3:2': ['3', '2', '7680px'], '16:10': ['8', '5', '7680px'], '16:9': ['16', '9', '7680px'], '20:9': ['20', '9', '7680px'], '21:9': ['7', '3', '7680px'], '32:9': ['32', '9', '7680px'] };
 const checkedString = (shape) => shape;                                            // (the game page's dropdown shows the shape that the picture has)
 const tagOf = (shape) => (shape ? AntsShapes.rowOf(shape).label : '');             // (the quiet line says the shape's words: "Classic 4:3 fills your screen")
 
@@ -253,9 +261,13 @@ function expect(label, got, want) {
     }
 }
 
-const [shellPath, lobbyPath] = [process.argv[2], process.argv[3]];
-if (!shellPath) { console.log('usage: web_aspect_key_check.js shell.html [lobby.html]'); process.exit(2); }
+const shellPath = process.argv[2];
+const viewportPath = process.argv[3] && process.argv[3].endsWith('.js') ? process.argv[3] : null;
+const lobbyPath = viewportPath ? process.argv[4] : process.argv[3];
+if (!shellPath) { console.log('usage: web_aspect_key_check.js player_boot.js [player_viewport.js] [lobby.html]'); process.exit(2); }
 const WITH_LOBBY = !!lobbyPath;                                                    // (the front page is the site's: a tree that has none runs the game page's rows only)
+const _origRunShell = runShell;
+runShell = function (path, search, stored, options) { return _origRunShell(path, search, stored, Object.assign({ viewportPath }, options || {})); };
 
 try {
     // ---- the game page ----

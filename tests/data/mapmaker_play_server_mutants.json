@@ -3,14 +3,14 @@
   "mutants": [
     {
       "id": "shell_test_counted",
-      "file": "web/shell.html",
+      "file": "web/player_boot.js",
       "old": "if (typeof ANTS_TEST !== 'undefined' && ANTS_TEST) return;\n",
       "new": "\n",
       "test": "python3 -m unittest tests.scripts.test_web_report.ThePagesOwnCode"
     },
     {
       "id": "shell_everything_not_counted",
-      "file": "web/shell.html",
+      "file": "web/player_boot.js",
       "old": "if (typeof ANTS_TEST !== 'undefined' && ANTS_TEST) return;\n",
       "new": "if (true) return;\n",
       "test": "python3 -m unittest tests.scripts.test_web_report.ThePagesOwnCode"

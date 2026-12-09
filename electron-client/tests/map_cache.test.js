@@ -39,6 +39,7 @@ const {
 } = require('../src/map_catalog_cache');
 const {
   hasLocalWebDist,
+  resolveWebDistDir,
   serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,
@@ -469,6 +470,36 @@ test('dev_stack.js serveWebDistRequest serves /play, gzipped WASM with COOP/COEP
   } finally {
     await new Promise((resolve) => server.close(resolve));
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('dev_stack.js resolveWebDistDir prefers explicit override, then build_web/web_dist, then dist/', () => {
+  const repoTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-devstack-resolve-'));
+  try {
+    const buildDist = path.join(repoTmp, 'build_web', 'web_dist');
+    const siteDist = path.join(repoTmp, 'dist');
+    fs.mkdirSync(buildDist, { recursive: true });
+    fs.mkdirSync(siteDist, { recursive: true });
+
+    // Explicit env override wins regardless of local dirs
+    assert.equal(resolveWebDistDir('/custom/web_dist', repoTmp), '/custom/web_dist');
+
+    // Neither has play.html + index.wasm -> defaults to build_web/web_dist (caller falls back to :8088)
+    assert.equal(resolveWebDistDir('', repoTmp), buildDist);
+    assert.equal(hasLocalWebDist(resolveWebDistDir('', repoTmp)), false);
+
+    // dist/ has play.html + index.wasm while build_web/web_dist is empty -> falls back to dist/
+    fs.writeFileSync(path.join(siteDist, 'play.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(siteDist, 'index.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+    assert.equal(resolveWebDistDir('', repoTmp), siteDist);
+    assert.equal(hasLocalWebDist(resolveWebDistDir('', repoTmp)), true);
+
+    // Once build_web/web_dist also has play.html + index.wasm -> prefers build_web/web_dist
+    fs.writeFileSync(path.join(buildDist, 'play.html'), '<!doctype html>');
+    fs.writeFileSync(path.join(buildDist, 'index.wasm'), Buffer.from([0x00, 0x61, 0x73, 0x6d]));
+    assert.equal(resolveWebDistDir('', repoTmp), buildDist);
+  } finally {
+    fs.rmSync(repoTmp, { recursive: true, force: true });
   }
 });
 

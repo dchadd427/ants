@@ -1,0 +1,1015 @@
+/* ==========================================================================
+   Ants & Uncles — Web Player Viewport, DPR/Resolution Scaling, Fullscreen,
+   Pointer Lock, Edge Scroll, Touch & Mobile Chat Keyboard
+   Public script (export/allowlist.txt). Loaded right after player_boot.js.
+   ========================================================================== */
+
+var stageElement = document.getElementById('game-stage');
+var boxElement = document.getElementById('game-container');
+var viewportElement = document.querySelector('main.player-viewport');
+var pageBoxKey = '';
+var pageDispatching = false;
+var pageFullscreen = false;
+var cachedCanvasRect = null;
+
+function refreshCanvasRect() {
+    if (!canvas) { cachedCanvasRect = null; return null; }
+    var r = canvas.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0) cachedCanvasRect = r;
+    return cachedCanvasRect || r;
+}
+
+function getCanvasRect() {
+    if (!cachedCanvasRect || !(cachedCanvasRect.width > 0 && cachedCanvasRect.height > 0)) {
+        return refreshCanvasRect();
+    }
+    return cachedCanvasRect;
+}
+
+function isRealFullscreen() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+
+function isStageFullscreen() {
+    var el = document.fullscreenElement || document.webkitFullscreenElement;
+    return el === stageElement;
+}
+
+function isFullscreen() {
+    return isRealFullscreen() || pageFullscreen;
+}
+
+function isOverlayModalOpen() {
+    if (document.getElementById('game-menu')) return true;
+    var lm = document.getElementById('leave-modal');
+    if (lm && !lm.hidden) return true;
+    var ns = document.getElementById('name-step');
+    if (ns && !ns.hidden) return true;
+    var rm = document.getElementById('rm');
+    if (rm && !rm.hidden) return true;
+    return false;
+}
+
+function isInCountdown() {
+    try {
+        return isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_probe === 'function' && Module._ants_probe(60) >= 0;
+    } catch (e) {
+        return false;
+    }
+}
+
+// Render scale, DPR, and explicit Web Render Resolution ("1920x1080" by default, or "auto" / "WxH")
+var ANTS_WEB_RES_KEY = 'ants.web_res.v1';
+var ANTS_WEB_RES_DEFAULT = (typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : '1920x1080';
+var webRenderScale = 1.0;
+var webMaxPixels = 0;         // 0 = uncapped native physical pixels
+var webMaxDpr = 2.0;
+var lastAppliedW = 0;
+var lastAppliedH = 0;
+
+function normalizeWebResolution(raw) {
+    if (typeof raw !== 'string') return ANTS_WEB_RES_DEFAULT;
+    var s = raw.trim().toLowerCase();
+    if (!s) return ANTS_WEB_RES_DEFAULT;
+    if (s === 'auto' || s === 'native') return 'auto';
+    var m = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(s);
+    if (!m) return ANTS_WEB_RES_DEFAULT;
+    var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
+    if (w < 640 || h < 480 || w > 7680 || h > 4320) return ANTS_WEB_RES_DEFAULT;
+    return w + 'x' + h;
+}
+
+var webResolution = (function () {
+    var stored = '';
+    try { stored = window.localStorage.getItem(ANTS_WEB_RES_KEY) || ''; } catch (e) {}
+    if (!stored && typeof antsReadIniSetting === 'function') stored = antsReadIniSetting('web_resolution');
+    return normalizeWebResolution(stored);
+})();
+
+window.antsGetWebResolution = function () {
+    return webResolution;
+};
+
+window.antsPickWebResolution = function (id, persist) {
+    var next = normalizeWebResolution(id);
+    webResolution = next;
+    if (persist !== false) {
+        try { window.localStorage.setItem(ANTS_WEB_RES_KEY, next); } catch (e) {}
+        if (typeof antsWriteIniSetting === 'function') antsWriteIniSetting('web_resolution', next);
+    }
+    layoutBox(true);
+};
+
+window.antsSetRenderScale = function (scale, maxPixels, maxDpr) {
+    var n = Number(scale);
+    if (!isFinite(n)) n = 1.0;
+    n = Math.max(0.5, Math.min(1.0, n));
+    var mp = webMaxPixels;
+    if (arguments.length >= 2 && maxPixels !== undefined && maxPixels !== null) {
+        var parsedMp = Number(maxPixels);
+        if (isFinite(parsedMp)) {
+            mp = parsedMp <= 0 ? 0 : Math.max(640 * 360, Math.min(7680 * 4320, Math.round(parsedMp)));
+        }
+    }
+    var md = webMaxDpr;
+    if (arguments.length >= 3 && maxDpr !== undefined && maxDpr !== null) {
+        var parsedDpr = Number(maxDpr);
+        if (isFinite(parsedDpr) && parsedDpr > 0) md = Math.max(1.0, Math.min(3.0, parsedDpr));
+    }
+    if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels && Math.abs(md - webMaxDpr) < 1e-4) return;
+    webRenderScale = n;
+    webMaxPixels = mp;
+    webMaxDpr = md;
+    layoutBox(true);
+};
+
+function computeTargetBackingSize(fitCssW, fitCssH, dpr, is3dView) {
+    if (!is3dView) {
+        return { w: Math.max(1, Math.round(fitCssW * dpr)), h: Math.max(1, Math.round(fitCssH * dpr)) };
+    }
+    var aspect = fitCssW / Math.max(1, fitCssH);
+    var scaledW, scaledH;
+    if (webResolution !== 'auto') {
+        var parts = webResolution.split('x');
+        var rw = parseInt(parts[0], 10) || 1920;
+        var rh = parseInt(parts[1], 10) || 1080;
+        var targetPixels = rw * rh;
+        scaledW = Math.max(1, Math.round(Math.sqrt(targetPixels * aspect)));
+        scaledH = Math.max(1, Math.round(Math.sqrt(targetPixels / aspect)));
+    } else {
+        var effectiveDpr = Math.min(dpr, webMaxDpr);
+        scaledW = Math.max(1, Math.round(fitCssW * effectiveDpr * webRenderScale));
+        scaledH = Math.max(1, Math.round(fitCssH * effectiveDpr * webRenderScale));
+        if (webMaxPixels > 0 && scaledW * scaledH > webMaxPixels) {
+            var capFactor = Math.sqrt(webMaxPixels / (scaledW * scaledH));
+            scaledW = Math.max(1, Math.round(scaledW * capFactor));
+            scaledH = Math.max(1, Math.round(scaledH * capFactor));
+        }
+    }
+    return { w: scaledW, h: scaledH };
+}
+
+function layoutBox(force) {
+    if (!stageElement || !boxElement) return;
+    var style = window.getComputedStyle(stageElement);
+    var availW = stageElement.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);
+    var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
+    if (!(availW > 0 && availH > 0)) return;
+    var dpr = window.devicePixelRatio || 1;
+    var is3dView = !(document.body && document.body.classList && document.body.classList.contains('view-2d'));
+    var fitDpr = is3dView ? Math.min(dpr, webMaxDpr) : dpr;
+    var fit = ANTS_PAGE.fitBox(availW, availH, fitDpr, ANTS_ASPECT);
+    var target = computeTargetBackingSize(fit.cssW, fit.cssH, dpr, is3dView);
+    var key = fit.bw + 'x' + fit.bh + '@' + fitDpr + ':' + target.w + 'x' + target.h + ':' + webResolution;
+    var cssW = fit.cssW + 'px';
+    var cssH = fit.cssH + 'px';
+    if (boxElement.style.width !== cssW) boxElement.style.width = cssW;
+    if (boxElement.style.height !== cssH) boxElement.style.height = cssH;
+    var told = false;
+    if (force || key !== pageBoxKey) {
+        pageBoxKey = key;
+        pageDispatching = true;
+        try { window.dispatchEvent(new Event('resize')); } finally { pageDispatching = false; }
+        told = true;
+    }
+    if (is3dView && typeof canvas !== 'undefined' && canvas) {
+        var scaledW = target.w, scaledH = target.h;
+        if (isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
+            if (force || scaledW !== lastAppliedW || scaledH !== lastAppliedH || canvas.width !== scaledW || canvas.height !== scaledH) {
+                lastAppliedW = scaledW;
+                lastAppliedH = scaledH;
+                Module._ants_apply_canvas_size(scaledW, scaledH);
+            }
+            if (canvas.style) {
+                if (canvas.style.width) canvas.style.width = '';
+                if (canvas.style.height) canvas.style.height = '';
+            }
+        } else {
+            if (canvas.width !== scaledW) canvas.width = scaledW;
+            if (canvas.height !== scaledH) canvas.height = scaledH;
+        }
+    }
+    snapBox();
+    refreshCanvasRect();
+    if (told) keepLockedCursor();
+}
+
+function snapBox() {
+    if (!boxElement) return;
+    boxElement.style.left = '0px';
+    boxElement.style.top = '0px';
+    var r = boxElement.getBoundingClientRect();
+    var dx = ANTS_PAGE.snapOffset(r.left, r.width);
+    var dy = ANTS_PAGE.snapOffset(r.top, r.height);
+    if (dx) boxElement.style.left = dx + 'px';
+    if (dy) boxElement.style.top = dy + 'px';
+}
+
+var snapPending = false;
+window.addEventListener('scroll', function () {
+    if (snapPending) return;
+    snapPending = true;
+    window.requestAnimationFrame(function () { snapPending = false; snapBox(); refreshCanvasRect(); });
+}, { passive: true });
+
+var antsTouchKeys = null;
+function relayout(force) {
+    if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
+    if (antsTouchKeys) antsTouchKeys.refresh(true);
+    var strip = document.getElementById('rematch');
+    if (strip && document.body && document.body.classList) {
+        document.body.classList.toggle('strip-shown', !strip.hidden && !ANTS_REPLAY_MODE);
+    }
+    layoutBox(force);
+}
+window.antsRelayout = relayout;
+
+var relayoutRaf = 0;
+var relayoutForce = false;
+function scheduleRelayout(force) {
+    if (force) relayoutForce = true;
+    if (relayoutRaf) return;
+    var raf = window.requestAnimationFrame;
+    if (typeof raf === 'function') {
+        relayoutRaf = raf(function () {
+            var f = relayoutForce;
+            relayoutRaf = 0;
+            relayoutForce = false;
+            relayout(f);
+        });
+    } else {
+        var fNow = relayoutForce;
+        relayoutForce = false;
+        relayout(fNow);
+    }
+}
+
+window.addEventListener('resize', function () { if (!pageDispatching) scheduleRelayout(true); });
+if (window.ResizeObserver) {
+    var observer = new ResizeObserver(function () { scheduleRelayout(false); });
+    if (viewportElement) observer.observe(viewportElement);
+    if (stageElement) observer.observe(stageElement);
+    var headerEl = document.querySelector('header');
+    if (headerEl) observer.observe(headerEl);
+    var rematchEl = document.getElementById('rematch');
+    if (rematchEl) observer.observe(rematchEl);
+    var rbarEl = document.getElementById('rbar');
+    if (rbarEl) observer.observe(rbarEl);
+}
+
+var lastWatchedDpr = window.devicePixelRatio || 1;
+(function watchDeviceRatio() {
+    if (!window.matchMedia) return;
+    var query = window.matchMedia('(resolution: ' + (window.devicePixelRatio || 1) + 'dppx)');
+    var again = function () {
+        var now = window.devicePixelRatio || 1;
+        if (now !== lastWatchedDpr) { lastWatchedDpr = now; relayout(true); }
+        watchDeviceRatio();
+    };
+    if (query.addEventListener) query.addEventListener('change', again, { once: true });
+    else if (query.addListener) query.addListener(again);
+})();
+
+(function pollDeviceRatio() {
+    setInterval(function () {
+        var now = window.devicePixelRatio || 1;
+        if (now !== lastWatchedDpr) { lastWatchedDpr = now; relayout(true); }
+    }, 500);
+})();
+
+relayout(true);
+document.addEventListener('visibilitychange', function () { if (!document.hidden) relayout(true); });
+document.addEventListener('DOMContentLoaded', function () { relayout(true); });
+window.addEventListener('load', function () { relayout(true); });
+
+// Fullscreen: native Fullscreen API on #game-stage; iOS-only pseudo-fullscreen fallback
+function updateFullscreenButton() {
+    var btn = document.getElementById('fullscreen-btn');
+    if (!btn) return;
+    var on = isFullscreen();
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? 'Exit Fullscreen' : 'Enter Fullscreen';
+}
+
+function setPageFullscreen(on) {
+    if (on && isRealFullscreen()) return;
+    pageFullscreen = !!on;
+    if (stageElement) stageElement.classList.toggle('pseudo-fullscreen', pageFullscreen);
+    if (document.body) document.body.classList.toggle('pseudo-fullscreen', pageFullscreen);
+    updateFullscreenButton();
+    if (!pageFullscreen) {
+        window.scrollTo(0, 0);
+        fullscreenEnded();
+    }
+    relayout(true);
+    setTimeout(function () { relayout(true); }, 150);
+}
+
+function canUseNativeFullscreen() {
+    var enabled = document.fullscreenEnabled !== undefined ? document.fullscreenEnabled : document.webkitFullscreenEnabled;
+    if (enabled === false) return false;
+    return !!(stageElement && (stageElement.requestFullscreen || stageElement.webkitRequestFullscreen));
+}
+
+function enterFullscreen() {
+    if (!stageElement) return;
+    var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;
+    if (!canUseNativeFullscreen() || !request) {
+        setPageFullscreen(true);
+        return;
+    }
+    var result;
+    try {
+        result = request.call(stageElement);
+    } catch (e) {
+        if (document.fullscreenEnabled === false) setPageFullscreen(true);
+        else releaseLock();
+        return;
+    }
+    if (result && result.catch) {
+        result.catch(function () {
+            releaseLock();
+            if (document.fullscreenEnabled === false && !isRealFullscreen()) setPageFullscreen(true);
+        });
+    }
+    if (screen.orientation && screen.orientation.lock) {
+        screen.orientation.lock('landscape').catch(function () {});
+    }
+    if (!isInCountdown()) requestLock(null);
+}
+
+function leaveFullscreen() {
+    if (pageFullscreen) { setPageFullscreen(false); return; }
+    if (document.exitFullscreen) document.exitFullscreen().catch(function () {});
+    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+}
+
+(function () {
+    var fsBtn = document.getElementById('fullscreen-btn');
+    if (fsBtn) fsBtn.addEventListener('click', function () { if (isFullscreen()) leaveFullscreen(); else enterFullscreen(); });
+    var pseudoExit = document.getElementById('pseudo-exit');
+    if (pseudoExit) pseudoExit.addEventListener('click', leaveFullscreen);
+})();
+
+// Escape exits iOS/pseudo-fullscreen when no overlay modal is consuming it
+window.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape' || !pageFullscreen || isOverlayModalOpen()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    leaveFullscreen();
+}, true);
+
+// Pointer in fullscreen bars, windowed edge margin, and pointer lock
+var edgeForwarded = false;
+var edgeLast = { x: 0, y: 0 };
+var handingOver = false;
+var lockCursor = null;
+var lockStartAt = null;
+var lockHeldOnce = false;
+var lockRefused = false;
+var quietAfterRelease = null;
+var focusPrimed = false;
+
+function isLocked() {
+    return (document.pointerLockElement || document.webkitPointerLockElement || document.mozPointerLockElement) === canvas;
+}
+
+function handToGame(type, pixel, buttons) {
+    if (!isReadyToPlay || !canvas) return;
+    var rect = getCanvasRect();
+    if (!rect) return;
+    var at = ANTS_PAGE.clientFor(rect.left, rect.top, pixel);
+    var send = function (kind) {
+        canvas.dispatchEvent(new MouseEvent(kind, { bubbles: kind === 'mousemove', cancelable: false, view: window, clientX: at.clientX, clientY: at.clientY, buttons: buttons || 0 }));
+    };
+    handingOver = true;
+    try {
+        if (type === 'mousemove' && !focusPrimed) {
+            focusPrimed = true;
+            send('mouseleave');
+        }
+        send(type);
+    } finally {
+        handingOver = false;
+    }
+}
+
+function handLeaveToGame() {
+    edgeForwarded = false;
+    handToGame('mouseleave', edgeLast, 0);
+}
+
+window.addEventListener('pointermove', function (e) {
+    if (handingOver || e.pointerType === 'touch' || isLocked() || !isFullscreen()) return;
+    if (isOverlayModalOpen()) { if (edgeForwarded) handLeaveToGame(); return; }
+    if (!stageElement.contains(e.target) || boxElement.contains(e.target)) return;
+    if (ANTS_PAGE.overTouchKeys(e.target) || ANTS_PAGE.overControl(e.target)) {
+        if (edgeForwarded) handLeaveToGame();
+        return;
+    }
+    if (quietAfterRelease) {
+        if (quietAfterRelease.x === undefined) { quietAfterRelease = { x: e.clientX, y: e.clientY }; return; }
+        if (Math.abs(e.clientX - quietAfterRelease.x) < 1 && Math.abs(e.clientY - quietAfterRelease.y) < 1) return;
+        quietAfterRelease = null;
+    }
+    var rect = getCanvasRect();
+    if (!rect) return;
+    edgeLast = ANTS_PAGE.edgePixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY);
+    handToGame('mousemove', edgeLast, e.buttons);
+    edgeForwarded = true;
+}, true);
+
+if (canvas) {
+    canvas.addEventListener('mousemove', function (e) { if (e.isTrusted) edgeForwarded = false; }, true);
+}
+
+window.addEventListener('mouseleave', function (e) {
+    if (handingOver || e.target !== canvas || !isFullscreen()) return;
+    if (isLocked() || (e.relatedTarget && stageElement.contains(e.relatedTarget))) e.stopPropagation();
+}, true);
+
+if (stageElement) {
+    stageElement.addEventListener('mouseleave', function () {
+        if (isFullscreen() && edgeForwarded && !isLocked()) handLeaveToGame();
+    });
+    stageElement.addEventListener('wheel', function (e) {
+        var menu = document.getElementById('game-menu'), panel = menu && menu.querySelector('.gm-panel');
+        var leaveModal = document.getElementById('leave-modal');
+        if (leaveModal && !leaveModal.hidden && leaveModal.contains(e.target)) return;
+        if (isFullscreen() && !boxElement.contains(e.target) && !(panel && panel.contains(e.target) && !e.ctrlKey)) e.preventDefault();
+    }, { passive: false });
+    stageElement.addEventListener('contextmenu', function (e) { if (isFullscreen()) e.preventDefault(); });
+}
+
+function fullscreenEnded() {
+    if (pageFullscreen) {
+        pageFullscreen = false;
+        if (stageElement) stageElement.classList.remove('pseudo-fullscreen');
+        if (document.body) document.body.classList.remove('pseudo-fullscreen');
+    }
+    releaseLock();
+    lockKeys(false);
+    quietAfterRelease = null;
+    updateFullscreenButton();
+    if (edgeForwarded) handLeaveToGame();
+}
+
+// Windowed edge-scroll margin
+var ANTS_EDGE_MARGIN = 96;
+var marginLast = null;
+
+function primeFocusOverTheGame(e) {
+    if (focusPrimed || !isReadyToPlay || !canvas) return;
+    focusPrimed = true;
+    handingOver = true;
+    try {
+        canvas.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false, cancelable: false, view: window, clientX: e.clientX, clientY: e.clientY }));
+    } finally {
+        handingOver = false;
+    }
+}
+
+function windowedPointer(x, y, target, buttons) {
+    if (isOverlayModalOpen()) {
+        if (edgeForwarded) handLeaveToGame();
+        return;
+    }
+    var rect = getCanvasRect();
+    if (!rect) return;
+    var pixel = ANTS_PAGE.overControl(target) ? null : ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, x, y, ANTS_EDGE_MARGIN);
+    if (pixel && isReadyToPlay) {
+        edgeLast = pixel;
+        handToGame('mousemove', pixel, buttons);
+        edgeForwarded = true;
+    } else if (edgeForwarded) {
+        handLeaveToGame();
+    }
+}
+
+window.addEventListener('pointermove', function (e) {
+    if (handingOver || e.pointerType === 'touch' || isLocked() || isFullscreen()) return;
+    if (isOverlayModalOpen()) { if (edgeForwarded) handLeaveToGame(); return; }
+    marginLast = { x: e.clientX, y: e.clientY, buttons: e.buttons };
+    if (e.target === canvas) { primeFocusOverTheGame(e); return; }
+    windowedPointer(e.clientX, e.clientY, e.target, e.buttons);
+}, true);
+
+window.addEventListener('mouseleave', function (e) {
+    if (handingOver || e.target !== canvas || !e.relatedTarget || isLocked() || isFullscreen()) return;
+    var rect = getCanvasRect();
+    if (rect && !ANTS_PAGE.overControl(e.relatedTarget) && ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)) {
+        e.stopPropagation();
+    }
+}, true);
+
+document.documentElement.addEventListener('mouseleave', function () {
+    marginLast = null;
+    if (!isFullscreen() && edgeForwarded) handLeaveToGame();
+});
+
+function windowedAgain() {
+    refreshCanvasRect();
+    if (isFullscreen() || isLocked() || !edgeForwarded || !marginLast) return;
+    windowedPointer(marginLast.x, marginLast.y, document.elementFromPoint(marginLast.x, marginLast.y), marginLast.buttons);
+}
+window.addEventListener('scroll', windowedAgain, { passive: true });
+window.addEventListener('resize', windowedAgain);
+
+// Pointer Lock & Keyboard Lock
+// ANTS_LOCK_BEGIN
+var ANTS_LOCK_KEY = 'ants.pointerlock';
+var ANTS_POINTER_LOCK = true;
+var antsLock = {
+    available: function () { return !!(canvas && (canvas.requestPointerLock || canvas.webkitRequestPointerLock || canvas.mozRequestPointerLock)); },
+    get: function () { return ANTS_POINTER_LOCK; },
+    set: function (on) {
+        ANTS_POINTER_LOCK = !!on;
+        try { window.localStorage.setItem(ANTS_LOCK_KEY, ANTS_POINTER_LOCK ? 'on' : 'off'); } catch (e) {}
+        if (!ANTS_POINTER_LOCK && typeof releaseLock === 'function') releaseLock();
+    }
+};
+(function () {
+    var stored = null;
+    try { stored = window.localStorage.getItem(ANTS_LOCK_KEY); } catch (e) {}
+    ANTS_POINTER_LOCK = ANTS_PAGE.lockSetting(stored);
+})();
+// ANTS_LOCK_END
+
+function requestLock(startAt) {
+    var request = canvas && (canvas.requestPointerLock || canvas.webkitRequestPointerLock || canvas.mozRequestPointerLock);
+    if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger || isOverlayModalOpen() || isInCountdown()) return false;
+    lockStartAt = startAt || null;
+    try {
+        var result = request.call(canvas);
+        if (result && result.catch) result.catch(function () { lockRefused = true; lockStartAt = null; });
+    } catch (e) {
+        lockRefused = true; lockStartAt = null;
+        return false;
+    }
+    return true;
+}
+
+function releaseLock() {
+    lockStartAt = null;
+    if (!isLocked()) return;
+    var exit = document.exitPointerLock || document.webkitExitPointerLock || document.mozExitPointerLock;
+    try { if (exit) exit.call(document); } catch (e) {}
+}
+
+function lockKeys(on) {
+    var keyboard = navigator.keyboard;
+    if (!keyboard || !keyboard.lock) return;
+    try {
+        if (on) keyboard.lock(['Escape']).catch(function () {});
+        else keyboard.unlock();
+    } catch (e) {}
+}
+
+var barLock = window.AntsReplay ? window.AntsReplay.barPointer({
+    doc: document, win: window, stage: stageElement, canvas: canvas,
+    PointerEvent: window.PointerEvent, MouseEvent: window.MouseEvent,
+    replayMode: function () { return ANTS_REPLAY_MODE; },
+    handing: function () { return handingOver; },
+    leave: function () { handToGame('mouseleave', edgeLast, 0); },
+    cursorAt: function () {
+        if (!isLocked() || !lockCursor) return null;
+        var r = getCanvasRect();
+        if (!r) return null;
+        return { x: r.left + lockCursor.x, y: r.top + lockCursor.y, edge: lockCursor.x < 1 || lockCursor.y < 1 || lockCursor.x >= r.width - 1 || lockCursor.y >= r.height - 1 };
+    }
+}) : { mode: function () { return false; }, move: function () { return false; }, reset: function () {}, hideMark: function () {} };
+
+function startLockedCursor() {
+    var rect = getCanvasRect();
+    if (!rect) return;
+    lockCursor = ANTS_PAGE.moveLocked(lockStartAt || ANTS_PAGE.lockStart(rect.width, rect.height), 0, 0, rect.width, rect.height);
+    lockStartAt = null;
+    edgeForwarded = false;
+    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);
+}
+
+var lockSize = null;
+function keepLockedCursor() {
+    if (!lockCursor || !isLocked()) { lockSize = null; return; }
+    var rect = getCanvasRect();
+    if (!rect) return;
+    if (lockSize && lockSize.w > 0 && lockSize.h > 0 && (lockSize.w !== rect.width || lockSize.h !== rect.height)) {
+        lockCursor = ANTS_PAGE.moveLocked({ x: lockCursor.x * rect.width / lockSize.w, y: lockCursor.y * rect.height / lockSize.h }, 0, 0, rect.width, rect.height);
+    }
+    lockSize = { w: rect.width, h: rect.height };
+    if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);
+}
+
+['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach(function (name) {
+    window.addEventListener(name, function (e) {
+        e.stopPropagation();
+        if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
+        if (isLocked()) {
+            lockHeldOnce = true;
+            lockRefused = false;
+            quietAfterRelease = null;
+            if (!lockCursor) startLockedCursor();
+            keepLockedCursor();
+        } else {
+            if (lockCursor && isFullscreen()) quietAfterRelease = {};
+            lockCursor = null; lockSize = null; barLock.reset();
+        }
+    }, true);
+});
+
+['pointerlockerror', 'webkitpointerlockerror', 'mozpointerlockerror'].forEach(function (name) {
+    window.addEventListener(name, function (e) { e.stopPropagation(); lockRefused = true; lockStartAt = null; }, true);
+});
+
+window.addEventListener('mousemove', function (e) {
+    if (handingOver || !e.isTrusted) return;
+    var rect = getCanvasRect();
+    if (!rect) return;
+    if (!isLocked()) { if (lockStartAt) lockStartAt = { x: e.clientX - rect.left, y: e.clientY - rect.top }; return; }
+    e.stopPropagation();
+    if (!lockCursor) startLockedCursor();
+    lockCursor = ANTS_PAGE.moveLocked(lockCursor, e.movementX, e.movementY, rect.width, rect.height);
+    if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);
+    if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;
+    handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, e.buttons);
+}, true);
+
+if (canvas) {
+    canvas.addEventListener('mousedown', function (e) {
+        if (!e.isTrusted || handingOver || isLocked() || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen()) return;
+        var inMatch = false;
+        try {
+            inMatch = isReadyToPlay && !ANTS_REPLAY_MODE && typeof Module !== 'undefined' && !!Module._ants_match_running && Module._ants_match_running() === 1 && !isInCountdown();
+        } catch (err) {}
+        if (!isStageFullscreen() && !inMatch) return;
+        var rect = getCanvasRect();
+        if (!rect) return;
+        var retake = lockHeldOnce && !lockRefused;
+        if (requestLock({ x: e.clientX - rect.left, y: e.clientY - rect.top }) && retake) e.stopPropagation();
+    }, true);
+}
+
+window.addEventListener('keydown', function (e) {
+    if (!isLocked() || !ANTS_PAGE.releasesMouseLock(e)) return;
+    e.preventDefault(); e.stopPropagation(); releaseLock();
+}, true);
+
+['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) {
+    document.addEventListener(name, function () {
+        if (!isStageFullscreen()) {
+            fullscreenEnded();
+            relayout(true);
+            setTimeout(function () { relayout(true); }, 150);
+            return;
+        }
+        if (pageFullscreen) {
+            pageFullscreen = false;
+            if (stageElement) stageElement.classList.remove('pseudo-fullscreen');
+            if (document.body) document.body.classList.remove('pseudo-fullscreen');
+        }
+        updateFullscreenButton();
+        relayout(true);
+        setTimeout(function () { relayout(true); }, 150);
+        setTimeout(function () { relayout(false); }, 600);
+        if (!ANTS_POINTER_LOCK) return;
+        lockKeys(true);
+        if (!isInCountdown()) requestLock(null);
+    });
+});
+
+// ANTS_SELECTOR_BEGIN
+function antsLeaveMatch() {
+    try {
+        if (isReadyToPlay && typeof Module !== 'undefined' && Module._ants_leave_match) Module._ants_leave_match();
+    } catch (e) {}
+}
+
+function antsSyncAspect() {
+    try {
+        if (isReadyToPlay && typeof Module !== 'undefined' && Module._ants_set_aspect) return Module._ants_set_aspect(ANTS_PAGE.shapeNumber(ANTS_ASPECT));
+    } catch (e) {}
+    return -1;
+}
+
+function antsAspectOption() {
+    for (var i = 0; i < ANTS_ARGS.length; i++) {
+        if (ANTS_ARGS[i] === '--name' || ANTS_ARGS[i] === '--name-pass') { i++; continue; }
+        if (ANTS_ARGS[i] === '--aspect') return i;
+    }
+    return -1;
+}
+
+function antsAddress(shape, own) {
+    try {
+        var url = new URL(window.location.href);
+        if (shape) {
+            url.searchParams.set('aspect', shape);
+            url.search = url.search.replace('aspect=' + encodeURIComponent(shape), 'aspect=' + shape);
+        } else {
+            url.searchParams.delete('aspect');
+        }
+        window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash);
+        ANTS_ADDRESS_OWN = own ? shape : '';
+    } catch (e) {}
+}
+
+function antsSetAspect(value, pin) {
+    var shape = ANTS_PAGE.parseAspect(value);
+    if (!shape) return;
+    if (shape !== ANTS_ASPECT) {
+        ANTS_ASPECT = shape;
+        var at = antsAspectOption();
+        if (at !== -1) ANTS_ARGS[at + 1] = shape;
+        antsShowShape(stageElement, shape);
+        antsSyncAspect();
+        relayout(true);
+    }
+    antsShowPickers();
+    if (pin !== false) antsAddress(shape, true);
+}
+
+function antsAutomatic() { return AntsShapes.automatic(window); }
+var antsPickers = [];
+var antsShapeWatchers = [];
+function antsOnShape(fn) {
+    antsShapeWatchers.push(fn);
+    return function () { var at = antsShapeWatchers.indexOf(fn); if (at !== -1) antsShapeWatchers.splice(at, 1); };
+}
+function antsShowPickers() {
+    antsPickers.forEach(function (picker) { picker.set(ANTS_ASPECT, ANTS_ASPECT_SOURCE === 'default'); });
+    antsShapeWatchers.slice().forEach(function (fn) { try { fn(); } catch (e) {} });
+}
+
+function antsPickShape(value) {
+    var way = AntsShapes.wayOf(window), stored = null;
+    try { stored = window.localStorage.getItem(ANTS_ASPECT_KEY); } catch (e) {}
+    if (value === AntsShapes.AUTO) {
+        var left = AntsShapes.withPick(stored, way, null);
+        try { if (left) window.localStorage.setItem(ANTS_ASPECT_KEY, left); else window.localStorage.removeItem(ANTS_ASPECT_KEY); } catch (e) {}
+        if (typeof antsWriteIniAspect === 'function') antsWriteIniAspect('auto');
+        ANTS_ASPECT_SOURCE = 'default';
+        antsAddress(null, false);
+        antsSetAspect(AntsShapes.automatic(window), false);
+        return;
+    }
+    if (!ANTS_PAGE.parseAspect(value)) return;
+    try { window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(stored, way, value)); } catch (e) {}
+    if (typeof antsWriteIniAspect === 'function') antsWriteIniAspect(value);
+    ANTS_ASPECT_SOURCE = 'remembered';
+    antsSetAspect(value);
+}
+
+function antsAutoSettle() {
+    if (ANTS_ASPECT_SOURCE === 'address') return;
+    var held = null;
+    try { held = AntsShapes.pickFor(window.localStorage.getItem(ANTS_ASPECT_KEY), AntsShapes.wayOf(window)); } catch (e) {}
+    var next = held || AntsShapes.automatic(window);
+    ANTS_ASPECT_SOURCE = held ? 'remembered' : 'default';
+    if (ANTS_ADDRESS_OWN && ANTS_ADDRESS_OWN !== next) antsAddress(null, false);
+    antsSetAspect(next, false);
+}
+if (typeof AntsShapes !== 'undefined') AntsShapes.watch(window, antsAutoSettle);
+
+(function () {
+    var line = '';
+    try { if (typeof AntsShapes !== 'undefined') line = AntsShapes.fillsLine(window.screen.width, window.screen.height); } catch (e) {}
+    if (line) {
+        document.querySelectorAll('.fit-note').forEach(function (note) { note.textContent = line; note.hidden = false; });
+    }
+    [['pic-pick', 'picpop-h', 'pic-note', 'pic-select', 'The shape of the picture']].forEach(function (c) {
+        var host = document.getElementById(c[0]);
+        if (host && typeof AntsShapePicker !== 'undefined' && typeof AntsShapes !== 'undefined') {
+            antsPickers.push(AntsShapePicker.create(AntsShapes, {
+                doc: document, host: host, id: c[3], labelledBy: c[1], describedBy: c[2], title: c[4],
+                automatic: antsAutomatic, auto: ANTS_ASPECT_SOURCE === 'default', value: ANTS_ASPECT, onPick: antsPickShape
+            }));
+        }
+    });
+})();
+// ANTS_SELECTOR_END
+
+// Frame cap: 60 Hz for 2D mode, uncapped native display refresh for 3D mode
+(function () {
+    if (!window.requestAnimationFrame || !window.cancelAnimationFrame) return;
+    var realRequest = window.requestAnimationFrame.bind(window);
+    var realCancel = window.cancelAnimationFrame.bind(window);
+    var accept = ANTS_PAGE.makeFrameLimiter(1000 / 60);
+    var nextId = 1, live = {};
+    window.antsFrameLimiter = accept;
+    window.requestAnimationFrame = function (callback) {
+        var id = nextId++;
+        var again = function (timestamp) {
+            if (!(id in live)) return;
+            var is3d = document.body && document.body.classList && !document.body.classList.contains('view-2d');
+            if (is3d || accept(timestamp)) { delete live[id]; callback(timestamp); }
+            else { live[id] = realRequest(again); }
+        };
+        live[id] = realRequest(again);
+        return id;
+    };
+    window.cancelAnimationFrame = function (id) {
+        if (id in live) { realCancel(live[id]); delete live[id]; }
+    };
+})();
+
+if (canvas) {
+    canvas.addEventListener('mousedown', function (e) { if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault(); }, { passive: false });
+    canvas.addEventListener('auxclick', function (e) { if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault(); }, { passive: false });
+    canvas.addEventListener('wheel', function (e) { e.preventDefault(); }, { passive: false });
+}
+
+window.addEventListener('keydown', function (e) {
+    if (!isReadyToPlay || isOverlayModalOpen()) return;
+    if (ANTS_PAGE.cancelsBrowserKey(e)) e.preventDefault();
+}, false);
+
+// ANTS_TOUCH_BEGIN
+var antsGameTouches = function () { return 0; };
+(function () {
+    if (!boxElement || !canvas) return;
+    var live = {}, count = 0;
+    function inside(target) { return !!target && (target === boxElement || (typeof boxElement.contains === 'function' && boxElement.contains(target))); }
+    function eachTouch(e, fn) { var list = e && e.changedTouches; for (var i = 0; list && i < list.length; ++i) fn(list[i]); }
+    function nothingLeft(e) { if (e && e.touches && e.touches.length === 0) { live = {}; count = 0; } }
+    function tellGame() { try { if (typeof Module !== 'undefined' && Module._ants_touch_cancel) Module._ants_touch_cancel(); } catch (err) {} }
+    function othersOnTheBox(e) {
+        var all = e && e.touches;
+        var fresh = e && e.changedTouches;
+        var n = 0;
+        for (var i = 0; all && i < all.length; ++i) {
+            var isNew = false;
+            for (var j = 0; fresh && j < fresh.length; ++j) if (fresh[j].identifier === all[i].identifier) isNew = true;
+            if (!isNew && inside(all[i].target)) ++n;
+        }
+        return n;
+    }
+    boxElement.addEventListener('touchstart', function (e) {
+        if (othersOnTheBox(e) === 0) { live = {}; count = 0; tellGame(); }
+        eachTouch(e, function (t) { if (inside(t.target) && !live[t.identifier]) { live[t.identifier] = true; ++count; } });
+    }, { capture: true, passive: true });
+    window.addEventListener('touchend', function (e) {
+        eachTouch(e, function (t) { if (live[t.identifier]) { delete live[t.identifier]; --count; } });
+        nothingLeft(e);
+    }, { capture: true, passive: true });
+    window.addEventListener('touchcancel', function (e) {
+        var held = false;
+        eachTouch(e, function (t) { if (live[t.identifier]) { held = true; delete live[t.identifier]; --count; } });
+        nothingLeft(e);
+        if (held) tellGame();
+    }, { capture: true, passive: true });
+    antsGameTouches = function () { return count; };
+    boxElement.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+
+    var lastScale = 1;
+    ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (name) {
+        document.addEventListener(name, function (e) { if (count > 0 || inside(e.target)) e.preventDefault(); }, { passive: false });
+    });
+    canvas.addEventListener('gesturestart', function (e) { e.preventDefault(); lastScale = e.scale || 1; }, { passive: false });
+    canvas.addEventListener('gesturechange', function (e) {
+        e.preventDefault();
+        var scale = e.scale || 1;
+        var notches = Math.log(scale / lastScale) / Math.log(1.25);
+        lastScale = scale;
+        if (count > 0) return;
+        if (notches && typeof WheelEvent === 'function') {
+            canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: -notches * 100, deltaMode: 0, ctrlKey: true, clientX: e.clientX, clientY: e.clientY, bubbles: true, cancelable: true }));
+        }
+    }, { passive: false });
+    canvas.addEventListener('gestureend', function (e) { e.preventDefault(); }, { passive: false });
+})();
+// ANTS_TOUCH_END
+
+// ANTS_CHAT_BEGIN
+(function () {
+    var input = document.getElementById('chat-keys');
+    if (!input || !canvas || !boxElement) return;
+    var MAX = 100, TAP_MS = 400, TAP_SLOP = 10, POLL_MS = 400, NONE = -2, CHAT = -1;
+    var start = null, poll = null, composing = false;
+    function ask(what) { try { return Module._ants_chat_probe ? Module._ants_chat_probe(what) : -1; } catch (err) { return -1; } }
+    function tell(what, value) { try { return Module._ants_chat_do ? Module._ants_chat_do(what, value || 0) : -1; } catch (err) { return -1; } }
+    function takesText() { return isReadyToPlay && ask(0) === 1; }
+    function printable(text) { return String(text).replace(/[^\x20-\x7e]/g, '').slice(0, MAX); }
+    function gameLine() {
+        var n = ask(5), text = '';
+        for (var i = 0; i < n; ++i) text += String.fromCharCode(ask(100 + i));
+        return text;
+    }
+    function mirror(text) { tell(0); for (var i = 0; i < text.length; ++i) tell(1, text.charCodeAt(i)); }
+    function boxOf() { return { x: ask(1), y: ask(2), w: ask(3), h: ask(4) }; }
+    function probeGame(what) { try { return Module._ants_probe ? Module._ants_probe(what) : -1; } catch (err) { return -1; } }
+    function boxAt(clientX, clientY) {
+        var rect = canvas.getBoundingClientRect();
+        var logicalW = probeGame(40), logicalH = probeGame(41);
+        if (!(rect && rect.width > 0 && rect.height > 0 && logicalW > 0 && logicalH > 0)) return NONE;
+        var x = (clientX - rect.left) * logicalW / rect.width, y = (clientY - rect.top) * logicalH / rect.height;
+        var box = boxOf();
+        if (box.w > 0 && box.h > 0 && x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h) return CHAT;
+        return NONE;
+    }
+    function place() {
+        var rect = canvas.getBoundingClientRect(), outer = boxElement.getBoundingClientRect();
+        var logicalW = probeGame(40), logicalH = probeGame(41);
+        if (!(rect && rect.width > 0 && logicalW > 0 && logicalH > 0)) return;
+        var fx = rect.width / logicalW, fy = rect.height / logicalH, box = boxOf();
+        input.style.left = (rect.left - outer.left + box.x * fx) + 'px';
+        input.style.top = (rect.top - outer.top + box.y * fy) + 'px';
+        input.style.width = (box.w * fx) + 'px';
+        input.style.height = (box.h * fy) + 'px';
+    }
+    function isOpen() { return document.activeElement === input; }
+    function open() {
+        input.enterKeyHint = 'send';
+        input.value = gameLine();
+        place();
+        try { input.focus({ preventScroll: true }); } catch (err) { input.focus(); }
+        if (poll === null) poll = setInterval(watch, POLL_MS);
+    }
+    function close() {
+        if (poll !== null) { clearInterval(poll); poll = null; }
+        if (isOpen()) input.blur();
+        else afterBlur();
+    }
+    function afterBlur() {
+        if (poll !== null) { clearInterval(poll); poll = null; }
+        input.value = '';
+        if (typeof focusGame === 'function') focusGame();
+    }
+    function watch() {
+        if (!isOpen()) { afterBlur(); return; }
+        if (!takesText()) { close(); return; }
+        var line = gameLine();
+        if (line !== input.value && !composing) input.value = line;
+    }
+    function send() { mirror(printable(input.value)); tell(3); input.value = ''; close(); }
+    input.addEventListener('input', function (e) {
+        if (e && e.inputType === 'insertLineBreak') return;
+        var text = printable(input.value);
+        if (text !== input.value && !(e && e.isComposing) && !composing) input.value = text;
+        mirror(text);
+    });
+    input.addEventListener('beforeinput', function (e) {
+        if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') { e.preventDefault(); send(); }
+    });
+    input.addEventListener('compositionstart', function () { composing = true; });
+    input.addEventListener('compositionend', function () {
+        composing = false;
+        var text = printable(input.value);
+        if (text !== input.value) input.value = text;
+        mirror(text);
+    });
+    ['keydown', 'keypress', 'keyup'].forEach(function (name) {
+        input.addEventListener(name, function (e) {
+            e.stopPropagation();
+            if (name !== 'keydown') return;
+            if (e.key === 'Enter') { e.preventDefault(); send(); }
+            else if (e.key === 'Escape') { e.preventDefault(); close(); }
+        });
+    });
+    input.addEventListener('blur', afterBlur);
+    canvas.addEventListener('touchstart', function (e) {
+        var list = e.touches || [], t = e.changedTouches && e.changedTouches[0];
+        if (isOpen() && t && boxAt(t.clientX, t.clientY) === NONE) close();
+        start = list.length === 1 && t ? { id: t.identifier, x: t.clientX, y: t.clientY, time: e.timeStamp } : null;
+    }, { passive: true });
+    canvas.addEventListener('touchend', function (e) {
+        var t = e.changedTouches && e.changedTouches[0], tap = start;
+        start = null;
+        if (!tap || !t || t.identifier !== tap.id || (e.touches && e.touches.length > 0)) return;
+        if (e.timeStamp - tap.time > TAP_MS || Math.abs(t.clientX - tap.x) > TAP_SLOP || Math.abs(t.clientY - tap.y) > TAP_SLOP) return;
+        if (takesText() && boxAt(tap.x, tap.y) !== NONE) open();
+    }, { passive: true });
+    canvas.addEventListener('touchcancel', function () { start = null; }, { passive: true });
+})();
+// ANTS_CHAT_END
+
+// Countdown Fullscreen, HUD Fullscreen, and Touch Hotkey Rail
+if (window.AntsCountdown) {
+    window.AntsCountdown.forPage({
+        doc: document, stage: stageElement, canvas: canvas,
+        ask: function (what) { try { return Module._ants_probe ? Module._ants_probe(what) : -1; } catch (err) { return -1; } },
+        ready: function () { return isReadyToPlay; }, isFullscreen: isFullscreen, enter: enterFullscreen
+    });
+}
+
+if (window.AntsHudFullscreen) {
+    window.AntsHudFullscreen.forPage({
+        stage: stageElement,
+        rect: function () { return getCanvasRect() || canvas.getBoundingClientRect(); },
+        ask: function (what) { try { return Module._ants_probe ? Module._ants_probe(what) : -1; } catch (err) { return -1; } },
+        ready: function () { return isReadyToPlay; }, isFullscreen: isFullscreen, enter: enterFullscreen, leave: leaveFullscreen,
+        tell: function (on) { try { if (Module._ants_set_page_fullscreen) Module._ants_set_page_fullscreen(on ? 1 : 0); } catch (err) {} }
+    });
+}
+
+if (window.AntsTouchKeys && !ANTS_REPLAY_MODE) {
+    antsTouchKeys = window.AntsTouchKeys.forPage({
+        doc: document, win: window, stage: stageElement, canvas: canvas,
+        touch: function () { return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches); },
+        ready: function () { return isReadyToPlay; }, watching: function () { return ANTS_REPLAY_MODE; },
+        running: function () { try { return !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (err) { return false; } },
+        ask: function (what) { try { return Module._ants_probe ? Module._ants_probe(what) : -1; } catch (err) { return -1; } },
+        menu: function (what) { try { return Module._ants_menu_get ? Module._ants_menu_get(what) : -1; } catch (err) { return -1; } },
+        isFullscreen: isFullscreen, relayout: function () { relayout(false); }, store: function () { return window.localStorage; }
+    });
+}

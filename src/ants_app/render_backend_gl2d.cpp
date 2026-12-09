@@ -12,6 +12,10 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#if defined(__EMSCRIPTEN__)
+#include <emscripten/html5.h>
+#include <unordered_map>
+#endif
 
 namespace ants::app {
 
@@ -19,6 +23,10 @@ namespace {
 
 constexpr size_t kMaxBatchQuads = 4096;
 constexpr size_t kMaxBatchVerts = kMaxBatchQuads * 6;
+#if defined(__EMSCRIPTEN__)
+constexpr size_t kWebRingVerts = kMaxBatchVerts * 2u;
+std::unordered_map<uint32_t, size_t> g_vbo_ring_vert;
+#endif
 
 #if defined(__EMSCRIPTEN__)
   #define ANTS_GLSL_VERT_HEADER "#version 300 es\nprecision highp float;\n"
@@ -121,10 +129,9 @@ void Gl2dBackend::configure_gl_attributes() noexcept {
     SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
     SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
 #if defined(__EMSCRIPTEN__)
-    // Request an opaque, non-MSAA WebGL2 canvas backbuffer to avoid premultiplied-alpha compositing and MSAA resolve overhead.
+    // Keep the WebGL2 canvas opaque (no alpha compositing overhead); MSAA is controlled by JS
+    // WebGL2 context attributes (`antialias` in player_boot.js per GPU tier).
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 0);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 0);
-    SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 0);
 #else
     SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
 #endif
@@ -270,7 +277,13 @@ bool Gl2dBackend::init(SDL_Window* window) {
     gl::gen_buffers(1, &vbo_);
     gl::bind_vertex_array(vao_);
     gl::bind_buffer(gl::kArrayBuffer, vbo_);
+#if defined(__EMSCRIPTEN__)
+    vbo_cap_bytes_ = kWebRingVerts * sizeof(Vertex);
+    gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(vbo_cap_bytes_), nullptr, gl::kStreamDraw);
+    g_vbo_ring_vert[vbo_] = 0u;
+#else
     gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(kMaxBatchVerts * sizeof(Vertex)), nullptr, gl::kStreamDraw);
+#endif
 
     const gl::GLsizei stride = static_cast<gl::GLsizei>(sizeof(Vertex));
     gl::enable_vertex_attrib_array(0);
@@ -318,6 +331,9 @@ void Gl2dBackend::shutdown() {
         SDL_GL_DeleteContext(gl_ctx_);
     }
     textures_.clear();
+#if defined(__EMSCRIPTEN__)
+    if (vbo_ != 0) g_vbo_ring_vert.erase(vbo_);
+#endif
     gl_ctx_ = nullptr;
     window_ = nullptr;
     white_tex_ = vbo_ = vao_ = program_ = 0;
@@ -361,6 +377,16 @@ void Gl2dBackend::get_output_size(int32_t& out_w, int32_t& out_h) const noexcept
     out_w = 0;
     out_h = 0;
     if (window_ == nullptr) return;
+#if defined(__EMSCRIPTEN__)
+    int cw = 0;
+    int ch = 0;
+    if (emscripten_get_canvas_element_size("#canvas", &cw, &ch) == EMSCRIPTEN_RESULT_SUCCESS &&
+        cw > 0 && ch > 0) {
+        out_w = static_cast<int32_t>(cw);
+        out_h = static_cast<int32_t>(ch);
+        return;
+    }
+#endif
     SDL_GL_GetDrawableSize(window_, &out_w, &out_h);
     if (out_w <= 0 || out_h <= 0) SDL_GetWindowSize(window_, &out_w, &out_h);
 }
@@ -494,14 +520,9 @@ bool Gl2dBackend::update_texture_rgba(TextureHandle tex, const uint8_t* rgba_pix
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, t->gl_tex);
     gl::pixel_store_i(gl::kUnpackAlignment, 1);
-    if (t->gl_fbo == 0u) {
-        // Re-specifying level 0 lets the driver orphan in-flight texture storage instead of stalling on prior-frame reads.
-        gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), t->w, t->h, 0, gl::kRgba, gl::kUnsignedByte, upload_ptr);
-        if (t->mipmaps) {
-            gl::generate_mipmap(gl::kTexture2D);
-        }
-    } else {
-        gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    gl::tex_sub_image_2d(gl::kTexture2D, 0, 0, 0, t->w, t->h, gl::kRgba, gl::kUnsignedByte, upload_ptr);
+    if (t->gl_fbo == 0u && t->mipmaps) {
+        gl::generate_mipmap(gl::kTexture2D);
     }
     gl::bind_texture(gl::kTexture2D, 0);
     return true;
@@ -708,16 +729,26 @@ void Gl2dBackend::flush() {
     gl::bind_vertex_array(vao_);
     gl::bind_buffer(gl::kArrayBuffer, vbo_);
 #if defined(__EMSCRIPTEN__)
-    if (bytes > vbo_cap_bytes_) {
-        vbo_cap_bytes_ = std::max<size_t>(std::max(bytes, vbo_cap_bytes_ * 2u), 65536u);
+    // Ring-buffer uploads across flushes so ANGLE/D3D11 never stalls on repeated offset-0 updates;
+    // orphan once only when wrapping or expanding capacity.
+    const size_t cap_verts = vbo_cap_bytes_ / sizeof(Vertex);
+    size_t& ring_vert = g_vbo_ring_vert[vbo_];
+    if (cap_verts < count || ring_vert + count > cap_verts) {
+        const size_t next_verts = std::max<size_t>(kWebRingVerts, count * 2u);
+        vbo_cap_bytes_ = next_verts * sizeof(Vertex);
         gl::buffer_data(gl::kArrayBuffer,
                         static_cast<gl::GLsizeiptr>(vbo_cap_bytes_),
                         nullptr,
-                        gl::kDynamicDraw);
+                        gl::kStreamDraw);
+        ring_vert = 0u;
     }
-    gl::buffer_sub_data(gl::kArrayBuffer, 0,
+    const gl::GLint first_vert = static_cast<gl::GLint>(ring_vert);
+    gl::buffer_sub_data(gl::kArrayBuffer,
+                        static_cast<gl::GLintptr>(ring_vert * sizeof(Vertex)),
                         static_cast<gl::GLsizeiptr>(bytes),
                         batch_.data());
+    ring_vert += count;
+    gl::draw_arrays(gl::kTriangles, first_vert, static_cast<gl::GLsizei>(count));
 #else
     // Exact-size glBufferData(GL_STREAM_DRAW) orphans the VBO cleanly per batch, avoiding
     // synchronous macOS Metal-GL driver stalls / shadow copies on glBufferSubData.
@@ -725,8 +756,8 @@ void Gl2dBackend::flush() {
                     static_cast<gl::GLsizeiptr>(bytes),
                     batch_.data(),
                     gl::kStreamDraw);
-#endif
     gl::draw_arrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(count));
+#endif
     gl::bind_vertex_array(0);
 
     batch_.clear();

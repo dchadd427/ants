@@ -3,9 +3,9 @@
  "mutants": [
   {
    "id": "forced_colors_keeps_the_words_shadow",
-   "file": "web/shell.html",
-   "old": "--sheen: linear-gradient(#0000, #0000); --btn-text: none; } }",
-   "new": "--sheen: linear-gradient(#0000, #0000); } }",
+   "file": "web/player.css",
+   "old": "    --sheen: linear-gradient(#0000, #0000);\n    --btn-text: none;\n  }",
+   "new": "    --sheen: linear-gradient(#0000, #0000);\n  }",
    "test": "python3 -m unittest tests.scripts.test_web_buttons"
   },
   {
@@ -31,9 +31,9 @@
   },
   {
    "id": "a_transition_on_the_button",
-   "file": "web/shell.html",
-   "old": "color: var(--cream); text-shadow: var(--btn-text);",
-   "new": "color: var(--cream); text-shadow: var(--btn-text); transition: background .15s;",
+   "file": "web/front/classic.css",
+   "old": "cursor: pointer; text-shadow: var(--btn-text); }",
+   "new": "cursor: pointer; text-shadow: var(--btn-text); transition: background .15s; }",
    "test": "python3 -m unittest tests.scripts.test_web_buttons"
   },
   {

@@ -808,9 +808,9 @@ private:
     uint64_t radar_3d_frame_rev_{0};
     uint64_t radar_3d_frame_tick_{0};
     uint64_t radar_3d_frame_ants_hash_{0};
+    uint64_t radar_3d_frame_custom_hash_{0};
     uint32_t radar_3d_frame_time_ms_{0};
     size_t radar_3d_frame_fog_size_{0};
-    size_t radar_3d_frame_ants_count_{0};
     size_t radar_3d_frame_plants_count_{0};
     size_t radar_3d_frame_hills_count_{0};
     std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};

@@ -32,9 +32,9 @@ def strip(text):
     return re.sub(r"/\*.*?\*/", "", text, flags=re.S)
 
 
-ALL_CARRIERS = {"web/shell.html": "the game page", "web/matches.css": "the match pages' style sheet", "web/front/classic.css": "the changelog pages' style sheet"}
+ALL_CARRIERS = {"web/player.css": "the game page's style sheet", "web/matches.css": "the match pages' style sheet", "web/front/classic.css": "the changelog pages' style sheet"}
 CLASSIC_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path == "web/front/classic.css" and present(path)}
-THEMED_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/shell.html", "web/matches.css") and present(path)}
+THEMED_CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if path in ("web/player.css", "web/matches.css") and present(path)}
 CARRIERS = {path: where for path, where in ALL_CARRIERS.items() if present(path)}                   # (the pages of the site are in the tree that has a site: the others agree among themselves)
 REFERENCE = "web/front/classic.css"              # (the classic carrier whose weave/teal tokens classic pages are held to)
 TOKENS = ("weave", "sheen", "bevel", "bevel-sm", "bevel-dn", "btn-text", "teal-hi")
@@ -69,8 +69,8 @@ class TheTokensAgree(unittest.TestCase):
             self.assertGreaterEqual(len(values), 1, "classic carriers for --%s" % name)
             self.assertNotIn(None, values.values(), "--%s: %s" % (name, values))
             self.assertEqual(len(set(values.values())), 1, "--%s: %s" % (name, values))
-        # Themed 15-theme surfaces (web/shell.html + web/site_theme.css) share clean glass tokens with zero legacy #db4b13 orange.
-        themed_sources = [p for p in ("web/shell.html", "web/site_theme.css") if present(p)]
+        # Themed 15-theme surfaces (web/site_theme.css, linked by web/shell.html + web/player.css) share clean glass tokens with zero legacy #db4b13 orange.
+        themed_sources = [p for p in ("web/site_theme.css",) if present(p)]
         self.assertGreaterEqual(len(themed_sources), 1)
         for path in themed_sources:
             text = read(path)
@@ -79,6 +79,10 @@ class TheTokensAgree(unittest.TestCase):
             self.assertEqual(token(text, "btn-text"), "none", path)
             for name in ("bevel", "bevel-sm", "bevel-dn"):
                 self.assertIsNotNone(token(text, name), "%s missing --%s" % (path, name))
+        shell = read("web", "shell.html")
+        self.assertIn('<link rel="stylesheet" href="site_theme.css">', shell)
+        self.assertIn('<link rel="stylesheet" href="player.css">', shell)
+        self.assertNotIn("#db4b13", shell.lower())
 
     def test_the_weave_is_two_faint_diagonal_line_patterns(self):
         weave = token(read(REFERENCE), "weave")
@@ -133,7 +137,7 @@ class TheStates(unittest.TestCase):
 
     def test_the_press_is_the_deepest(self):
         pressed = {"web/matches.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translateY\(1px\); box-shadow: var\(--bevel-dn\); \}",
-                   "web/shell.html": r"\.btn:active:not\(\[disabled\]\) \{\s*transform: translateY\(1px\);[^}]*box-shadow: var\(--bevel-dn\);",
+                   "web/player.css": r"\.btn:active:not\(\[disabled\]\) \{\s*transform: translateY\(1px\);[^}]*box-shadow: var\(--bevel-dn\);",
                    "web/front/classic.css": r"\.btn:active:not\(\[disabled\]\) \{ transform: translate\(3px, 4px\); box-shadow: var\(--btn-shadow-down\); \}"}
         for path, pattern in pressed.items():
             if present(path):
@@ -153,7 +157,7 @@ class TheStates(unittest.TestCase):
 
     def test_focus_is_as_it_was_on_the_pages_that_this_tree_has(self):
         self.assertIn("a:focus-visible, button:focus-visible", strip(read("web/front/classic.css")))
-        self.assertRegex(strip(read("web/shell.html")), r"outline: [23]px solid var\(--gold\);")
+        self.assertRegex(strip(read("web/player.css")), r"outline: [23]px solid var\(--gold\);")
 
     @needs("web/matches.css")
     def test_focus_and_disabled_are_as_they_were(self):

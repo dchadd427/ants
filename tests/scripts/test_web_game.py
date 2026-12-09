@@ -113,7 +113,14 @@ def png_size(path):
 class PageCase(unittest.TestCase):
     def setUp(self):
         self.page = read("web", "shell.html")
-        self.style = style_of(self.page)
+        self.boot = read("web", "player_boot.js")
+        self.viewport = read("web", "player_viewport.js")
+        self.leave = read("web", "player_leave.js")
+        self.replay = read("web", "player_replay.js")
+        self.theme_css = re.sub(r"/\*.*?\*/", "", read("web", "site_theme.css"), flags=re.S)
+        self.topnav_css = re.sub(r"/\*.*?\*/", "", read("web", "front", "topnav.css"), flags=re.S)
+        self.player_css = re.sub(r"/\*.*?\*/", "", read("web", "player.css"), flags=re.S)
+        self.style = self.theme_css + "\n" + self.topnav_css + "\n" + self.player_css
         self.front_style = self.style
 
 
@@ -130,50 +137,54 @@ class TheLookIsTheFrontPages(PageCase):
     TOKENS = ("bg", "bg-deep", "bg-elev", "glass", "glass-card", "glass-hover", "border", "border-strong", "border-gold", "gold", "emerald", "text", "text-dim", "text-muted", "bad-bg", "bad-ink", "bad-edge", "sheen", "bevel", "bevel-sm", "bevel-dn")
 
     def test_the_colors_are_the_front_pages_token_for_token(self):
-        # The game page (web/shell.html) uses the shared 15-theme system (matching web/site_theme_sync.js) with zero legacy #db4b13 orange.
-        ours = root_rule(self.style)
+        # The game page (web/shell.html) uses the shared 15-theme system (site_theme_sync.js + site_theme.css + front/topnav.css + player.css) with zero legacy #db4b13 orange.
+        ours = root_rule(self.theme_css)
         for name in self.TOKENS:
             self.assertIn("--" + name, ours, name)
         self.assertNotIn("#db4b13", self.page.lower())
+        self.assertNotIn("#db4b13", self.player_css.lower())
+        self.assertIn('<script src="site_theme_sync.js"></script>', self.page)
+        self.assertIn('<link rel="stylesheet" href="site_theme.css">', self.page)
+        self.assertIn('<link rel="stylesheet" href="front/topnav.css">', self.page)
+        self.assertIn('<link rel="stylesheet" href="player.css">', self.page)
         sync_ids = re.findall(r"'([a-z]+-[a-z]+)':\s*\{", read("web", "site_theme_sync.js"))
         self.assertEqual(len(sync_ids), 15)
         for tid in sync_ids:
-            self.assertIn("'%s':" % tid, self.page, "missing JS theme " + tid)
-            self.assertIn('[data-theme="%s"]' % tid, self.style, "missing CSS theme " + tid)
+            self.assertIn('[data-theme="%s"]' % tid, self.theme_css, "missing CSS theme " + tid)
 
     def test_the_game_page_has_the_font_and_the_frame_over_the_page(self):
         self.assertIn('<link rel="preload" href="front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>', self.page)
-        body = rule(self.style, "body")
+        body = rule(self.player_css, "body")
         self.assertEqual(body["font-synthesis"], "none")
         self.assertEqual(body["position"], "relative")
-        self.assertEqual(body["background"], "var(--shell-bg)")
+        self.assertEqual(body["background"], "var(--bg-deep)")
+        self.assertEqual(body["overflow"], "hidden")
         self.assertIn('"Libre Franklin"', body["font"])
         self.assertNotIn("clay.png", self.page)
 
     def test_the_focused_control_of_the_game_page_shows_the_gold_outline(self):
-        self.assertRegex(self.page, r"outline: [23]px solid var\(--gold\);")                         # (the focused control shows a gold outline)
-        self.assertRegex(self.style, r"a:focus-visible, button:focus-visible, input:focus-visible, summary:focus-visible \{")
+        self.assertRegex(self.player_css, r"outline: [23]px solid var\(--gold\);")                         # (the focused control shows a gold outline)
+        self.assertRegex(self.player_css, r"a:focus-visible,\s*button:focus-visible,\s*input:focus-visible\s*\{")
 
     def test_the_teal_button_is_the_front_pages(self):
-        btn = rule(self.style, ".btn")
+        btn = rule(self.player_css, ".btn")
         self.assertEqual(btn["background"], "var(--glass-card)")
         self.assertEqual(btn["border"], "1px solid var(--border-strong)")
         self.assertEqual(btn["border-radius"], "8px")
         self.assertEqual(btn["box-shadow"], "var(--bevel)")
         self.assertEqual(btn["color"], "var(--text)")
-        self.assertEqual(rule(self.style, ".btn.sm")["min-height"], "36px")
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
-        self.assertEqual(rule(self.style, ".btn:hover:not([disabled])")["background"], "var(--glass-hover)")
+        self.assertEqual(rule(self.player_css, ".btn.sm")["min-height"], "34px")
+        self.assertEqual(rule(self.player_css, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
+        self.assertEqual(rule(self.player_css, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
+        self.assertEqual(rule(self.player_css, ".btn:hover:not([disabled])")["background"], "var(--glass-hover)")
 
     def test_the_banner_is_the_front_pages(self):
-        banner = rule(self.style, ".banner")
+        banner = rule(self.player_css, ".banner")
         self.assertEqual(banner["background"], "var(--glass)")
         self.assertEqual(banner["border"], "1px solid var(--border-gold)")
         self.assertEqual(banner["border-radius"], "10px")
-        self.assertEqual(banner["box-shadow"], "var(--shadow-card)")
         self.assertEqual(banner["color"], "var(--gold)")
-        title = rule(self.style, ".name-step-title")
+        title = rule(self.player_css, ".name-step-title")
         self.assertEqual(title["color"], "var(--gold)")
         self.assertEqual(title["border"], "1px solid var(--border-gold)")
 
@@ -200,7 +211,7 @@ class TheLookIsTheFrontPages(PageCase):
             self.assertTrue(6 <= int(found.group(1)) <= 12, "%s: %s (clearly rounded, but not a pill)" % (where, value))
         self.assertEqual(len(set(radius.values())), 1, radius)                                       # (one radius across classic pages)
         for where, sel in (("the game page's buttons", ".btn"), ("the game page's banner", ".banner"), ("the game page's pairs", ".seg button"), ("the game page's picture dropdown", ".pick-select")):
-            val = rule(self.style, sel)["border-radius"]
+            val = rule(self.player_css, sel)["border-radius"]
             found = re.fullmatch(r"(\d+)px", val)
             self.assertIsNotNone(found, "%s: %r" % (where, val))
             self.assertTrue(6 <= int(found.group(1)) <= 12, "%s: %s" % (where, val))
@@ -287,14 +298,14 @@ class TheLookIsTheFrontPages(PageCase):
             self.assertEqual(declarations["transform"], "translate(3px, 4px)", where)
             self.assertIn(declarations.get("box-shadow", "var(--btn-shadow-down)"), ("var(--bevel-dn), 0 0 0 var(--shadow)", "var(--btn-shadow-down)"), where)
         # The themed game page uses its own crisp glass bevel + 1px tactile press.
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
-        self.assertEqual(rule(self.style, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
+        self.assertEqual(rule(self.player_css, ".btn:active:not([disabled])")["transform"], "translateY(1px)")
+        self.assertEqual(rule(self.player_css, ".btn:active:not([disabled])")["box-shadow"], "var(--bevel-dn)")
         self.assertEqual(roots["the style sheet of the changelog pages"]["--btn-shadow-down"], "var(--bevel-dn), 0 0 0 var(--shadow)")
         for token, bevel_token in (("--btn-shadow", "var(--bevel)"), ("--btn-shadow-sm", "var(--bevel-sm)")):
             self.assertTrue(roots["the style sheet of the changelog pages"][token].startswith(bevel_token + ", "), token)
 
     def test_the_picture_dropdown_keeps_the_face_of_the_pages_buttons_and_the_two_state_buttons_stay_the_game_pages(self):
-        ours, button = rule(self.style, ".pick-select"), rule(self.style, ".btn")
+        ours, button = rule(self.player_css, ".pick-select"), rule(self.player_css, ".btn")
         for name in ("color", "border-radius"):
             self.assertEqual(ours[name], button[name], name)
         self.assertEqual(ours["border"].split()[1:], button["border"].split()[1:], "the frame's style and color")
@@ -302,75 +313,68 @@ class TheLookIsTheFrontPages(PageCase):
         self.assertEqual(len(re.findall(r'<div class="seg[ "][^>]*role="radiogroup"', self.page)), 1)           # (the replay bar's speed: TheReplayPage)
 
     def test_the_black_boxes_are_the_front_pages(self):
-        info = rule(self.style, "#info-panel")
-        self.assertEqual(info["background"], "var(--glass)")
-        self.assertEqual(info["border"], "1px solid var(--border)")
-        self.assertEqual(info["box-shadow"], "var(--shadow-card)")
-        pbar = rule(self.style, ".progress-bar-container")
+        pbar = rule(self.player_css, ".progress-bar-container")
         self.assertEqual(pbar["background"], "var(--input-bg)")
         self.assertEqual(pbar["border"], "1px solid var(--border-gold)")
-        field = rule(self.style, ".name-step input")
+        field = rule(self.player_css, ".name-step input")
         self.assertEqual(field["color"], "var(--text)")
         self.assertEqual(field["background"], "var(--input-bg)")
         self.assertEqual(field["border"], "1px solid var(--border-strong)")
         self.assertEqual(field["border-radius"], "8px")
 
     def test_the_picture_has_the_frame_of_the_front_pages_pictures(self):
-        ring = rule(self.style, "#game-container")["box-shadow"]
-        self.assertIn("var(--border-gold)", ring)
-        self.assertIn("var(--shadow-stage)", ring)
-        # a shadow, not a border: the box has no frame inside it (the canvas fills it exactly)
-        self.assertNotIn("border", rule(self.style, "#game-container"))
-        self.assertIn("isolation", rule(self.style, "#game-container"))
-        self.assertEqual(rule(self.style, "#game-container")["background"], "#000")
+        # no border inside the box (the canvas fills #game-container cleanly to the viewport edge)
+        self.assertNotIn("border", rule(self.player_css, "#game-container"))
+        self.assertIn("isolation", rule(self.player_css, "#game-container"))
+        self.assertEqual(rule(self.player_css, "#game-container")["background"], "#000")
 
 
 class TheBar(PageCase):
-    """The bar at the top is the site's (docs/SITE_NAV.md "The game page"): its Menu, its four links, and the page's own tools; what a match does with its links and keys is run in a browser (tests/scripts/test_web_game_bar.py)."""
+    """The bar at the top is the unified lobby navigation bar (web/front/topnav.css, hydrated by web/site/player_topnav.js); leave-game protection is tested in tests/scripts/test_web_player_leave.py."""
 
     def header(self):
-        return self.page[self.page.index('<header class="sb"'):self.page.index("</header>")]
+        return self.page[self.page.index('<header class="topnav"'):self.page.index("</header>")]
 
     def test_the_bar_is_the_sites_with_home_first_and_the_pages_tools_in_it(self):
         bar = self.header()
-        self.assertNotIn("<img", bar)
-        self.assertEqual(re.findall(r'<a class="btn[a-z ]*" href="([^"]*)"', re.search(r'<nav aria-label="Pages">(.*?)</nav>', bar, re.S).group(1)), ["/", "/matches", "/mapmaker", "https://discord.gg/WaWrXQnKPj"])
-        home = re.search(r'<a class="btn sbhome" href="/" id="menu-btn"([^>]*)>', bar)
-        self.assertIsNotNone(home)
-        self.assertNotIn("target=", home.group(1))
-        self.assertEqual(bar.count('aria-controls="sbm"'), 1)                                                  # (one Menu button)
+        for ident in ("brandHome", "tabLobbies", "tabHistory", "tabMapMaker", "btnOpenSettings", "fullscreen-btn"):
+            self.assertIn('id="%s"' % ident, bar, ident)
+        for gone in ("btnPlay", "tutorialNavPill", "btnNavTutorial"):
+            self.assertNotIn('id="%s"' % gone, bar, gone)
         for ident in ("fullscreen-btn", "all-btn", "copy-btn", "stats-btn", "r-title", "r-meta"):
             self.assertEqual(len(re.findall(r'id="%s"' % ident, self.page)), 1, ident)
-        self.assertEqual(bar.count("data-dl"), 1)
+        self.assertEqual(self.page.count("data-dl"), 1)
         self.assertEqual(len(re.findall(r"<h1[ >]", self.page)), 1)                                           # (the page keeps its heading: for a screen reader)
         self.assertEqual(len(re.findall(r'\bid="([^"]+)"', self.page)), len(set(re.findall(r'\bid="([^"]+)"', self.page))), "an id is used twice")
         self.assertNotRegex(bar, r"<script|onclick=")
 
     def test_the_old_header_the_more_lists_and_the_reset_button_are_gone(self):
-        for gone in ("more-list", "reset-btn", "home-btn", "menu-link", "watch-link", "watch-btn", "feedback-btn", "copy-more", "fullscreen-btn-r", "header-actions"):
+        for gone in ("more-list", "reset-btn", "home-btn", "menu-link", "watch-link", "watch-btn", "feedback-btn", "copy-more", "fullscreen-btn-r", "header-actions", "game_bar.js", "game_bar.css", "info-panel"):
             self.assertNotIn(gone, self.page, gone)
         self.assertNotIn("Reset", re.sub(r"<script.*?</script>", "", self.page, flags=re.S).replace("Reset Game", ""))
 
     def test_the_bar_files_load_once_the_site_hooks_first_and_before_the_page_script(self):
-        """the page's resources in the order a browser meets them (a parser reads its tags; where a site's hook stands it writes its own, so what comes before it is loaded before them)"""
+        """the page's resources in the order a browser meets them"""
         loads = loading_order(self.page)
         hooks = [n for n, x in enumerate(loads) if x == ("script", "site_hooks.js", "play")]
         self.assertEqual(len(hooks), 2, "the hook's tag: in the head and where a site's scripts come")
-        styles = [n for n, x in enumerate(loads) if x == ("link", "game_bar.css")]
-        scripts = [n for n, x in enumerate(loads) if x == ("script", "game_bar.js", "")]
-        self.assertEqual((len(styles), len(scripts)), (1, 1), "the bar's own files load once")
-        self.assertLess(hooks[0], styles[0], "a site's styles are written before the bar's own rules")
-        self.assertLess(hooks[1], scripts[0], "a site's scripts are written before the bar's own script")
-        self.assertLess(loads.index(("element", "header", "sb")), hooks[1], "a site's script for the bar comes after the bar's markup")
-        started = [n for n, x in enumerate(loads) if x[0] == "inline" and "AntsGameBar.start(" in x[1]]
-        self.assertEqual(len(started), 1)
-        self.assertLess(scripts[0], started[0], "the bar's script is there before the page's own script starts it")
+        topnav = [n for n, x in enumerate(loads) if x == ("link", "front/topnav.css")]
+        player_css = [n for n, x in enumerate(loads) if x == ("link", "player.css")]
+        boot = [n for n, x in enumerate(loads) if x == ("script", "player_boot.js", "")]
+        viewport = [n for n, x in enumerate(loads) if x == ("script", "player_viewport.js", "")]
+        leave = [n for n, x in enumerate(loads) if x == ("script", "player_leave.js", "")]
+        replay = [n for n, x in enumerate(loads) if x == ("script", "player_replay.js", "")]
+        self.assertEqual((len(topnav), len(player_css), len(boot), len(viewport), len(leave), len(replay)), (1, 1, 1, 1, 1, 1))
+        self.assertLess(topnav[0], player_css[0], "shared topnav CSS loads before player CSS")
+        self.assertLess(loads.index(("element", "header", "topnav")), hooks[1], "site hooks script comes after the topnav header")
+        self.assertLess(hooks[1], boot[0], "site scripts load before player_boot.js")
+        self.assertLess(boot[0], viewport[0])
+        self.assertLess(viewport[0], leave[0])
+        self.assertLess(leave[0], replay[0])
 
     def test_the_bar_is_as_high_as_the_header_it_replaced_so_the_picture_keeps_its_size(self):
-        css = read("web", "game_bar.css")
-        self.assertRegex(css, r"header\.sb \{[^}]*min-height: 44px;[^}]*margin: 0 0 18px;")
-        self.assertRegex(css, r"@media \(max-width: 700px\) \{ header\.sb \{ margin-bottom: 16px; \} \}")
-        self.assertRegex(css, r"@media \(min-width: 701px\) and \(max-height: 520px\) \{ header\.sb \{ margin-bottom: 14px; \} \}")
+        self.assertIn("height: 62px;", self.topnav_css)
+        self.assertNotIn("max-width: 1280px", self.player_css)
 
 
 class TheLoadingScreen(PageCase):
@@ -386,22 +390,21 @@ class TheLoadingScreen(PageCase):
             self.assertEqual(len(re.findall(r'id="%s"' % ident, splash)), 1, ident)
         self.assertIn(">Loading game assets...</div>", splash)                                                    # (the first message; the others come from the script, unchanged)
         for message in ("'Downloading game data package...'", "'Starting the game...'", "'Downloading data ('", "'The download failed, trying again ('"):
-            self.assertIn(message, self.page)
+            self.assertIn(message, self.boot)
 
     def test_the_overlay_is_the_clay_and_the_bar_is_teal_in_a_black_box(self):
-        self.assertEqual(rule(self.style, "#splash-overlay")["background"], "var(--splash-bg)")
-        fill = rule(self.style, ".progress-bar-fill")
+        self.assertIn("var(--shell-bg", rule(self.player_css, "#splash-overlay")["background"])
+        fill = rule(self.player_css, ".progress-bar-fill")
         self.assertIn("var(--emerald)", fill["background"])
         self.assertIn("var(--gold)", fill["background"])
-        self.assertIn("var(--accent-glow)", fill["box-shadow"])
-        self.assertEqual(rule(self.style, ".progress-bar-container")["background"], "var(--input-bg)")
-        self.assertEqual(rule(self.style, ".progress-bar-container")["display"], "none")                         # (the script shows it while the data downloads)
-        self.assertEqual(rule(self.style, ".splash-status")["color"], "var(--text-dim)")
-        self.assertEqual(rule(self.style, "#splash-overlay.failed")["pointer-events"], "auto")                    # (a failure's button needs the clicks)
-        self.assertEqual(rule(self.style, "#splash-overlay")["pointer-events"], "none")
+        self.assertEqual(rule(self.player_css, ".progress-bar-container")["background"], "var(--input-bg)")
+        self.assertEqual(rule(self.player_css, ".progress-bar-container")["display"], "none")                         # (the script shows it while the data downloads)
+        self.assertEqual(rule(self.player_css, ".splash-status")["color"], "var(--text-dim)")
+        self.assertEqual(rule(self.player_css, "#splash-overlay.failed")["pointer-events"], "auto")                    # (a failure's button needs the clicks)
+        self.assertEqual(rule(self.player_css, "#splash-overlay")["pointer-events"], "none")
 
     def test_the_failure_cards_are_classes_of_the_page_and_the_buttons_are_teal(self):
-        script = self.page[self.page.index("function showCacheError()"):self.page.index("window.addEventListener('error'")]
+        script = self.boot[self.boot.index("function showCacheError()"):self.boot.index("window.addEventListener('error'")]
         for old in ("#22c55e", "#f87171", "#fca5a5", "#cbd5e1", "rgba(220, 40, 40"):
             self.assertNotIn(old, script, old)
         self.assertEqual(script.count("style.cssText"), 0)
@@ -409,9 +412,9 @@ class TheLoadingScreen(PageCase):
         for text in ("Browser Cache Mismatch Detected", "Clear Cache &amp; Update", "The game could not be started", "The game's data could not be downloaded", "Reload"):
             self.assertIn(text, script, text)
         self.assertIn("box.id = 'load-failure';", script)
-        self.assertEqual(rule(self.style, ".load-failure")["background"], "var(--bad-bg)")
-        self.assertEqual(rule(self.style, ".load-failure")["color"], "var(--bad-ink)")
-        self.assertEqual(rule(self.style, "#splash-overlay.failed .splash-logo")["display"], "none")              # (the card needs the room: the box of a phone is small)
+        self.assertEqual(rule(self.player_css, ".load-failure")["background"], "var(--bad-bg)")
+        self.assertEqual(rule(self.player_css, ".load-failure")["color"], "var(--bad-ink)")
+        self.assertEqual(rule(self.player_css, "#splash-overlay.failed .splash-logo")["display"], "none")              # (the card needs the room: the box of a phone is small)
 
 
 class TheVersionStamp(PageCase):
@@ -424,12 +427,12 @@ class TheVersionStamp(PageCase):
         for placeholder in ("@@SITE_TITLE@@", "@@GAME_VERSION@@", "@@BUILD_ID@@", "@@BUILD_DATE@@", "@@BUILD_TIMESTAMP@@", "@@DATA_SIZE@@"):
             self.assertIn(placeholder, self.page, placeholder)
         self.assertNotIn("@@SITE_FOOTER@@", self.page)
-        self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', self.header_of_bar())     # (the three stamps on the bar: its Menu's last line)
+        self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', self.header_of_bar())     # (the three stamps on the bar)
         self.assertEqual(self.page.count("@@GAME_VERSION@@"), 2)                                                  # (the bar's and the stamp's)
-        self.assertIn("document.getElementById('game-version-line')", self.page)                                  # (a build that did not fill them in hides the line)
+        self.assertIn("document.getElementById('game-version-line')", self.boot)                                   # (a build that did not fill them in hides the line)
 
     def header_of_bar(self):
-        return self.page[self.page.index('<header class="sb"'):self.page.index(">", self.page.index('<header class="sb"')) + 1]
+        return self.page[self.page.index('<header class="topnav"'):self.page.index(">", self.page.index('<header class="topnav"')) + 1]
 
 
 class TheGamePageHasNoFrameModeButTheMatchPages(PageCase):
@@ -439,18 +442,16 @@ class TheGamePageHasNoFrameModeButTheMatchPages(PageCase):
     def test_the_one_frame_is_the_replay_in_a_match_page_and_asks_for_nothing_else(self):
         # play.html?replay=<file>&embed=1, in the frame of web/match.html (docs/REPLAYS.md "The match pages"): only a replay, never a match played, a room or a live match
         self.assertIn("if (/(^|[?&])replay=/.test(window.location.search) && /(^|[?&])embed=1(&|$)/.test(window.location.search)) document.body.className += ' embed';", self.page)
-        self.assertIn("var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.page)
-        self.assertNotIn("body.embed", self.style)                                                                   # (nothing of the frame mode in the page's own style: a site's stylesheet has it)
+        self.assertIn("var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)
+        self.assertIn("body.embed header.topnav", self.player_css)
 
 
 class TheFullscreenStageIsStillBlack(PageCase):
     def test_the_bars_of_a_fullscreen_stage_are_black_and_the_ring_goes(self):
-        stage = rule(self.style, "#game-stage:fullscreen, #game-stage:-webkit-full-screen, #game-stage.pseudo-fullscreen")
+        stage = rule(self.player_css, "#game-stage:fullscreen, #game-stage:-webkit-full-screen, #game-stage.pseudo-fullscreen")
         self.assertEqual((stage["background"], stage["cursor"]), ("#000", "none"))
-        ring = rule(self.style, "#game-stage:fullscreen #game-container, #game-stage:-webkit-full-screen #game-container, #game-stage.pseudo-fullscreen #game-container")
-        self.assertEqual(ring["box-shadow"], "none")
-        self.assertEqual(rule(self.style, "#game-stage.pseudo-fullscreen")["z-index"], "1000")
-        self.assertEqual(rule(self.style, "#game-stage.pseudo-fullscreen #pseudo-exit")["width"], "44px")
+        self.assertEqual(rule(self.player_css, "#game-stage.pseudo-fullscreen")["z-index"], "1000")
+        self.assertEqual(rule(self.player_css, "#game-stage.pseudo-fullscreen #pseudo-exit")["width"], "44px")
 
 
 class ThePicturesAndTheFont(PageCase):
@@ -460,12 +461,14 @@ class ThePicturesAndTheFont(PageCase):
         for name in named:
             self.assertTrue(os.path.exists(os.path.join(FRONT, name)), name)
         tags = re.findall(r"<img [^>]*>", self.page)
-        self.assertEqual(len(tags), 1)                                                                              # (the loading screen's logo: the header shows none)
+        self.assertEqual(len(tags), 2)                                                                              # (the topnav emblem and the loading screen's logo)
         for tag in tags:
-            source = re.search(r'src="front/([^"?]+)', tag).group(1)
-            width, height = int(re.search(r'width="(\d+)"', tag).group(1)), int(re.search(r'height="(\d+)"', tag).group(1))
-            self.assertEqual(png_size(os.path.join(FRONT, source)), (width, height), source)
             self.assertIn("alt=", tag)
+            m = re.search(r'src="front/([^"?]+)', tag)
+            if m:
+                source = m.group(1)
+                width, height = int(re.search(r'width="(\d+)"', tag).group(1)), int(re.search(r'height="(\d+)"', tag).group(1))
+                self.assertEqual(png_size(os.path.join(FRONT, source)), (width, height), source)
 
     def test_nothing_is_loaded_from_another_site(self):
         self.assertNotRegex(self.page, r'<link[^>]*href="(?:https?:)?//')
@@ -473,7 +476,7 @@ class ThePicturesAndTheFont(PageCase):
         self.assertNotIn("@import", self.page)
         self.assertNotRegex(self.page, r"<(?:img|iframe|video|audio|source)[^>]*src=\"(?:https?:)?//")
         for url in set(re.findall(r'href="(https?://[^"]+)"', self.page)):
-            self.assertTrue(url == GITHUB or url.startswith(GITHUB + "/") or url.startswith("https://discord.gg/"), url)       # (the bar's Discord link opens in a new tab)
+            self.assertTrue(url == GITHUB or url.startswith(GITHUB + "/") or url.startswith("https://github.com/dchadd427/ants-dist/") or url.startswith("https://discord.gg/"), url)
 
     def test_the_page_has_no_emoji_and_no_symbol_font_glyph_in_its_controls(self):
         self.assertNotRegex(self.page, "[\U0001F300-\U0001FAFF☀-➿]")
@@ -484,7 +487,11 @@ class TheColors(PageCase):
     """The text of the page is at least 4.5:1 against its background in the default dark and light themes."""
 
     def token(self, name):
-        return root_rule(self.style)["--" + name]
+        root = root_rule(self.theme_css)
+        val = root["--" + name]
+        while val.startswith("var(--") and val.endswith(")"):
+            val = root[val[4:-1]]
+        return val
 
     @staticmethod
     def luminance(color):
@@ -492,14 +499,14 @@ class TheColors(PageCase):
             v /= 255.0
             return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
         r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
-        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+        return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.722 * channel(b) if False else 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 
     def ratio(self, one, other):
         high, low = sorted((self.luminance(one), self.luminance(other)), reverse=True)
         return (high + 0.05) / (low + 0.05)
 
     def test_every_pair_of_text_and_background_on_the_page(self):
-        bg, bg_elev, text, text_dim, gold, strong, bad_ink = (self.token(k) for k in ("bg", "bg-elev", "text", "text-dim", "gold", "strong-accent", "bad-ink"))
+        bg, bg_elev, text, text_dim, gold, link, bad_ink = (self.token(k) for k in ("bg", "bg-elev", "text", "text-dim", "gold", "link", "bad-ink"))
         pairs = [
             ("text on bg", text, bg),
             ("text on bg-elev", text, bg_elev),
@@ -507,22 +514,19 @@ class TheColors(PageCase):
             ("text-dim on bg-elev", text_dim, bg_elev),
             ("gold on bg", gold, bg),
             ("gold on bg-elev", gold, bg_elev),
-            ("strong-accent on bg", strong, bg),
+            ("link on bg", link, bg),
             ("bad-ink on bg", bad_ink, bg),
         ]
         for what, fg, back in pairs:
             self.assertGreaterEqual(self.ratio(fg, back), 4.5, "%s: %s on %s" % (what, fg, back))
-        light = rule(self.style, '[data-theme="sunlit-sandstone"]')
+        light = rule(self.theme_css, '[data-theme="sunlit-sandstone"]')
         for what, fg_k in (("light text on bg", "--text"), ("light text-dim on bg", "--text-dim"), ("light gold on bg", "--gold")):
             self.assertGreaterEqual(self.ratio(light[fg_k], light["--bg"]), 4.5, "%s: %s on %s" % (what, light[fg_k], light["--bg"]))
 
     def test_the_colors_written_in_the_rules_are_the_ones_tested(self):
-        for selector, value in ((".info-col li strong", "var(--strong-accent)"), (".info-col li em", "var(--text)"), (".info-col li.note", "var(--text-muted)")):
-            self.assertIn(value, [d.get("color") for s, d in blocks(self.style) if s == selector])
-        self.assertEqual(rule(self.style, "kbd")["background"], "var(--input-bg)")
-        self.assertEqual(rule(self.style, ".mobile-tip-banner")["color"], "var(--text)")
-        self.assertEqual(rule(self.style, ".mobile-tip-banner")["background"], "var(--glass-card)")
-        self.assertEqual(rule(self.style, ".mobile-tip-banner strong")["color"], "var(--gold)")
+        self.assertEqual(rule(self.player_css, ".load-failure")["color"], "var(--bad-ink)")
+        self.assertEqual(rule(self.player_css, ".load-failure")["background"], "var(--bad-bg)")
+        self.assertEqual(rule(self.player_css, ".gpu-warn-text strong")["color"], "var(--warn)")
 
 
 if __name__ == "__main__":
