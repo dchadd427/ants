@@ -1274,6 +1274,36 @@ void run_cpu_tests() {
         ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::High));
         ASSERT_TRUE(Renderer3D::web_use_fxaa_for(GraphicsQuality::Ultra));
 
+        // 1b. Desktop Web High & Ultra respect native viewport resolution (pixel budget == 0);
+        //     Low/Medium and Mobile budgets remain capped.
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, false), 1000000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Medium, false), 1500000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, false), 0);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, false), 0);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, true), 750000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Medium, true), 1000000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, true), 1600000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
+
+        // 1c. Live-switchable WebGL2 MSAA renderbuffer policy:
+        //     Desktop High/Ultra <= 1080p standard maps -> 4x (clamped to GL_MAX_SAMPLES);
+        //     > 1080p (1440p/4K) or >= 20 chunk slots -> 2x; Low/Medium/Mobile -> 0.
+        constexpr int64_t k1080p = 1920ll * 1080ll;
+        constexpr int64_t k1440p = 2560ll * 1440ll;
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Low, false, k1080p, 4, 9), 0);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Medium, false, k1080p, 4, 9), 0);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 9), 4);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, false, k1080p, 4, 9), 4);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 2, 9), 2);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 1, 9), 0);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1440p, 4, 9), 2);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, false, k1440p, 4, 9), 2);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 20), 2);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, true, k1080p, 4, 9), 0);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, true, k1080p, 4, 9), 0);
+        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2), 1920ull * 1080ull * 2ull * 8ull);
+        ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 4), 1920ull * 1080ull * 4ull * 8ull);
+
         // 2. WebGL2 pre-baked chunk land texture array VRAM (512x512x28 RGBA8 + mipmaps = 37.33 MiB)
         //    and combined terrain chunk arrays remain well under the 256 MiB WebGL2 budget.
         ASSERT_EQ(TerrainRenderer3D::kBakedLandTexSize, 512);
@@ -1304,9 +1334,15 @@ void run_cpu_tests() {
         const size_t baked_pos = webgl_land.find("texture(u_bakedLandArray,");
         ASSERT_TRUE(baked_pos != std::string::npos);
         const size_t q2_pos = webgl_land.find("if (u_quality >= 2)", baked_pos);
+        const size_t detail_lut_pos = webgl_land.find("texture(u_detailLut, vec3(p * 0.42, 0.0))", baked_pos);
         const size_t micro_pos = webgl_land.find("tgNoise(p * 14.5)", baked_pos);
+        const size_t desktop_branch_pos = webgl_land.find("#else", baked_pos);
         ASSERT_TRUE(q2_pos != std::string::npos);
+        ASSERT_TRUE(detail_lut_pos != std::string::npos);
         ASSERT_TRUE(micro_pos != std::string::npos);
+        ASSERT_TRUE(desktop_branch_pos != std::string::npos);
+        ASSERT_TRUE(q2_pos < detail_lut_pos);
+        ASSERT_TRUE(detail_lut_pos < desktop_branch_pos);
         ASSERT_TRUE(q2_pos < micro_pos);
 
         ASSERT_TRUE(TerrainRenderer3D::mask_quad_vs_source() != nullptr);
@@ -1862,22 +1898,30 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_TRUE(!static_cast<bool>(bake_prog));
 
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
-        // Project WebGL2 High VRAM from Desktop High EXT 1024x256:
-        // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), 28 vs 26 mask slots (+5.7 MiB),
-        // and 512x512x28 RGBA8 + mipmaps baked_land_array_ (+37.33 MiB).
+        // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with MSAA FBO:
+        // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), kMaxWebSlots (20) vs kMaxDesktopSlots (26)
+        // mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps baked_land_array_ (+26.67 MiB),
+        // and 1920x1080 2x MSAA renderbuffer FBO (+31.64 MiB when mask_slots >= 20).
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
                                  static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
-        const uint64_t extra_mask_slots =
-            static_cast<uint64_t>(TerrainRenderer3D::kMaxWebSlots - TerrainRenderer3D::kMaxDesktopSlots) *
-            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) *
-            static_cast<uint64_t>(TerrainRenderer3D::kChunkTexSize) * 4ull;
-        const uint64_t web_projected_vram =
-            (desktop_vram > shadow_savings ? desktop_vram - shadow_savings : 0ull) +
-            extra_mask_slots +
-            TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots);
-        std::cout << " [WebGL2 High projected VRAM: "
+        const int64_t mask_slot_bytes =
+            static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) *
+            static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) * 4ll;
+        const int64_t mask_delta =
+            static_cast<int64_t>(TerrainRenderer3D::kMaxWebSlots - TerrainRenderer3D::kMaxDesktopSlots) * mask_slot_bytes;
+        const int32_t web_msaa = Renderer3D::web_msaa_samples_for(
+            GraphicsQuality::High, false, 1920ll * 1080ll, 4, TerrainRenderer3D::kMaxWebSlots);
+        ASSERT_EQ(web_msaa, 2);
+        const uint64_t msaa_fbo_bytes = Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, web_msaa);
+        const int64_t web_projected_signed =
+            static_cast<int64_t>(desktop_vram) - static_cast<int64_t>(shadow_savings) + mask_delta +
+            static_cast<int64_t>(TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots)) +
+            static_cast<int64_t>(msaa_fbo_bytes);
+        ASSERT_GT(web_projected_signed, 0ll);
+        const uint64_t web_projected_vram = static_cast<uint64_t>(web_projected_signed);
+        std::cout << " [WebGL2 High 1080p+" << web_msaa << "xMSAA projected VRAM: "
                   << (static_cast<double>(web_projected_vram) / (1024.0 * 1024.0)) << " MiB] ";
         ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();

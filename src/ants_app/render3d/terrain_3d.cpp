@@ -842,6 +842,7 @@ bool TerrainRenderer3D::ensure_mask_cache(uint32_t cols, uint32_t rows) {
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::apply_anisotropy(gl::kTexture2DArray, 4.0f);
     gl::tex_image_3d(gl::kTexture2DArray, 0, static_cast<gl::GLint>(gl::kRgba8),
                      kBakedLandTexSize, kBakedLandTexSize, want_slots, 0,
                      gl::kRgba, gl::kUnsignedByte, nullptr);

@@ -194,7 +194,7 @@ public:
         switch (quality) {
             case GraphicsQuality::Low:    return 1000000;
             case GraphicsQuality::Medium: return 1500000;
-            case GraphicsQuality::High:   return 2073600;  // crisp 1080p cap
+            case GraphicsQuality::High:   return 0;  // native 1:1 viewport resolution (no downscale/stretch)
             case GraphicsQuality::Ultra:  return 0;
         }
         return 1500000;
@@ -208,6 +208,24 @@ public:
 
     static constexpr bool web_use_fxaa_for(GraphicsQuality quality) noexcept {
         return quality > GraphicsQuality::Low;
+    }
+
+    static constexpr int32_t web_msaa_samples_for(GraphicsQuality quality,
+                                                  bool is_mobile,
+                                                  int64_t vp_pixels,
+                                                  int32_t max_samples = 4,
+                                                  int32_t mask_slots_allocated = 0) noexcept {
+        if (is_mobile || quality < GraphicsQuality::High || vp_pixels <= 0 || max_samples < 2) {
+            return 0;
+        }
+        const int32_t desired = (vp_pixels <= 2200000 && mask_slots_allocated < 20) ? 4 : 2;
+        return desired < max_samples ? desired : max_samples;
+    }
+
+    static constexpr uint64_t web_msaa_fbo_vram_bytes(int32_t width, int32_t height, int32_t samples) noexcept {
+        if (width <= 0 || height <= 0 || samples <= 0) return 0ull;
+        return static_cast<uint64_t>(width) * static_cast<uint64_t>(height) *
+               static_cast<uint64_t>(samples) * 8ull;
     }
 
     Renderer3D() = default;
@@ -284,6 +302,8 @@ private:
     void destroy_shadow_target() noexcept;
     bool ensure_scene_fbo(int32_t width, int32_t height);
     void destroy_scene_fbo() noexcept;
+    bool ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t samples);
+    void destroy_scene_msaa_fbo() noexcept;
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
     void draw_model_pass(const GlModelAsset& asset,
@@ -346,7 +366,7 @@ private:
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};
 
-    // Lazy offscreen 3D scene FBO for crisp macOS Retina resolution-budget scaling (2D HUD stays native Retina)
+    // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
     gl::GLuint scene_fbo_{0};
     gl::GLuint scene_color_tex_{0};
     gl::GLuint scene_depth_rbo_{0};
@@ -355,6 +375,19 @@ private:
     bool scene_fbo_failed_{false};
     int32_t failed_scene_fbo_w_{0};
     int32_t failed_scene_fbo_h_{0};
+
+    // Live-switchable WebGL2 MSAA renderbuffer FBO for native 1:1 Desktop Web High/Ultra (zero reload on quality toggle)
+    gl::GLuint scene_msaa_fbo_{0};
+    gl::GLuint scene_msaa_color_rbo_{0};
+    gl::GLuint scene_msaa_depth_rbo_{0};
+    int32_t scene_msaa_fbo_w_{0};
+    int32_t scene_msaa_fbo_h_{0};
+    int32_t scene_msaa_fbo_samples_{0};
+    bool scene_msaa_fbo_failed_{false};
+    int32_t failed_scene_msaa_w_{0};
+    int32_t failed_scene_msaa_h_{0};
+    int32_t failed_scene_msaa_samples_{0};
+    int32_t max_msaa_samples_{4};
 
     std::vector<TerrainGlow> glows_;
     std::vector<WaterRipple> ripples_;

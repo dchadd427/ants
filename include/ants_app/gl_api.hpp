@@ -113,6 +113,7 @@ inline constexpr GLenum kScissorBox             = 0x0C10u;
 inline constexpr GLenum kUnpackAlignment        = 0x0CF5u;
 inline constexpr GLenum kPackAlignment          = 0x0D05u;
 inline constexpr GLenum kMaxTextureSize         = 0x0D33u;
+inline constexpr GLenum kMaxSamples             = 0x8D57u;
 inline constexpr GLenum kVendor                 = 0x1F00u;
 inline constexpr GLenum kRenderer               = 0x1F01u;
 inline constexpr GLenum kVersion                = 0x1F02u;
@@ -305,6 +306,7 @@ struct Functions {
     void (ANTS_GL_APIENTRY* DeleteRenderbuffers)(GLsizei n, const GLuint* renderbuffers) = nullptr;
     void (ANTS_GL_APIENTRY* BindRenderbuffer)(GLenum target, GLuint renderbuffer) = nullptr;
     void (ANTS_GL_APIENTRY* RenderbufferStorage)(GLenum target, GLenum internalformat, GLsizei width, GLsizei height) = nullptr;
+    void (ANTS_GL_APIENTRY* RenderbufferStorageMultisample)(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height) = nullptr;
     void (ANTS_GL_APIENTRY* ReadPixels)(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) = nullptr;
     void (ANTS_GL_APIENTRY* Finish)() = nullptr;
     void (ANTS_GL_APIENTRY* Flush)() = nullptr;
@@ -366,6 +368,7 @@ inline constexpr GLenum kScissorBox             = GL_SCISSOR_BOX;
 inline constexpr GLenum kUnpackAlignment        = GL_UNPACK_ALIGNMENT;
 inline constexpr GLenum kPackAlignment          = GL_PACK_ALIGNMENT;
 inline constexpr GLenum kMaxTextureSize         = GL_MAX_TEXTURE_SIZE;
+inline constexpr GLenum kMaxSamples             = GL_MAX_SAMPLES;
 inline constexpr GLenum kVendor                 = GL_VENDOR;
 inline constexpr GLenum kRenderer               = GL_RENDERER;
 inline constexpr GLenum kVersion                = GL_VERSION;
@@ -607,6 +610,9 @@ inline void delete_renderbuffers(GLsizei n, const GLuint* rbos) { ANTS_GL_CALL(D
 inline void bind_renderbuffer(GLenum target, GLuint rbo) { ANTS_GL_CALL(BindRenderbuffer)(target, rbo); }
 inline void renderbuffer_storage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height) {
     ANTS_GL_CALL(RenderbufferStorage)(target, internalformat, width, height);
+}
+inline void renderbuffer_storage_multisample(GLenum target, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height) {
+    ANTS_GL_CALL(RenderbufferStorageMultisample)(target, samples, internalformat, width, height);
 }
 inline void read_pixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
     ANTS_GL_CALL(ReadPixels)(x, y, width, height, format, type, pixels);

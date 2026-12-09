@@ -250,6 +250,7 @@ bool load(std::string* missing_out) {
     load_one("glDeleteRenderbuffers", f.DeleteRenderbuffers);
     load_one("glBindRenderbuffer", f.BindRenderbuffer);
     load_one("glRenderbufferStorage", f.RenderbufferStorage);
+    load_one("glRenderbufferStorageMultisample", f.RenderbufferStorageMultisample);
     load_one("glReadPixels", f.ReadPixels);
     load_one("glFinish", f.Finish);
     load_one("glFlush", f.Flush);

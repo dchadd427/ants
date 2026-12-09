@@ -1243,4 +1243,150 @@ void Renderer3D::render_hud_lunchbox_icon(const LayoutRect& well,
     restore_gl_state_after_showcase();
 }
 
+bool Renderer3D::ensure_scene_fbo(int32_t width, int32_t height) {
+    if (width <= 0 || height <= 0 || !gl::loaded()) return false;
+    if (scene_fbo_ != 0u && scene_color_tex_ != 0u && scene_depth_rbo_ != 0u &&
+        scene_fbo_w_ == width && scene_fbo_h_ == height) {
+        return true;
+    }
+    if (scene_fbo_failed_ && failed_scene_fbo_w_ == width && failed_scene_fbo_h_ == height) {
+        return false;
+    }
+
+    destroy_scene_fbo();
+    const gl::GLsizei w = static_cast<gl::GLsizei>(width);
+    const gl::GLsizei h = static_cast<gl::GLsizei>(height);
+
+    gl::gen_textures(1, &scene_color_tex_);
+    gl::gen_renderbuffers(1, &scene_depth_rbo_);
+    gl::gen_framebuffers(1, &scene_fbo_);
+    if (scene_color_tex_ == 0u || scene_depth_rbo_ == 0u || scene_fbo_ == 0u) {
+        destroy_scene_fbo();
+        scene_fbo_failed_ = true;
+        failed_scene_fbo_w_ = width;
+        failed_scene_fbo_h_ = height;
+        return false;
+    }
+
+    gl::bind_texture(gl::kTexture2D, scene_color_tex_);
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
+    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), w, h, 0,
+                     gl::kRgba, gl::kUnsignedByte, nullptr);
+    gl::bind_texture(gl::kTexture2D, 0u);
+
+    gl::bind_renderbuffer(gl::kRenderbuffer, scene_depth_rbo_);
+    gl::renderbuffer_storage(gl::kRenderbuffer, gl::kDepthComponent24, w, h);
+    gl::bind_renderbuffer(gl::kRenderbuffer, 0u);
+
+    gl::bind_framebuffer(gl::kFramebuffer, scene_fbo_);
+    gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, scene_color_tex_, 0);
+    gl::framebuffer_renderbuffer(gl::kFramebuffer, gl::kDepthAttachment, gl::kRenderbuffer, scene_depth_rbo_);
+    const gl::GLenum color_buf = gl::kColorAttachment0;
+    gl::draw_buffers(1, &color_buf);
+    gl::read_buffer(gl::kColorAttachment0);
+    const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+
+    if (status != gl::kFramebufferComplete) {
+        destroy_scene_fbo();
+        scene_fbo_failed_ = true;
+        failed_scene_fbo_w_ = width;
+        failed_scene_fbo_h_ = height;
+        return false;
+    }
+
+    scene_fbo_w_ = width;
+    scene_fbo_h_ = height;
+    scene_fbo_failed_ = false;
+    failed_scene_fbo_w_ = 0;
+    failed_scene_fbo_h_ = 0;
+    return true;
+}
+
+void Renderer3D::destroy_scene_fbo() noexcept {
+    if (gl::loaded()) {
+        if (scene_fbo_ != 0u) gl::delete_framebuffers(1, &scene_fbo_);
+        if (scene_color_tex_ != 0u) gl::delete_textures(1, &scene_color_tex_);
+        if (scene_depth_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_depth_rbo_);
+    }
+    scene_fbo_ = 0u;
+    scene_color_tex_ = 0u;
+    scene_depth_rbo_ = 0u;
+    scene_fbo_w_ = 0;
+    scene_fbo_h_ = 0;
+    scene_fbo_failed_ = false;
+    failed_scene_fbo_w_ = 0;
+    failed_scene_fbo_h_ = 0;
+}
+
+bool Renderer3D::ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t samples) {
+    if (width <= 0 || height <= 0 || samples < 2 || !gl::loaded()) return false;
+    if (scene_msaa_fbo_ != 0u && scene_msaa_color_rbo_ != 0u && scene_msaa_depth_rbo_ != 0u &&
+        scene_msaa_fbo_w_ == width && scene_msaa_fbo_h_ == height && scene_msaa_fbo_samples_ == samples) {
+        return true;
+    }
+    if (scene_msaa_fbo_failed_ && failed_scene_msaa_w_ == width &&
+        failed_scene_msaa_h_ == height && failed_scene_msaa_samples_ == samples) {
+        return false;
+    }
+
+    destroy_scene_msaa_fbo();
+    while (gl::get_error() != gl::kNoError) {}
+    const gl::GLsizei w = static_cast<gl::GLsizei>(width);
+    const gl::GLsizei h = static_cast<gl::GLsizei>(height);
+    const gl::GLsizei s = static_cast<gl::GLsizei>(samples);
+    gl::gen_renderbuffers(1, &scene_msaa_color_rbo_);
+    gl::gen_renderbuffers(1, &scene_msaa_depth_rbo_);
+    gl::gen_framebuffers(1, &scene_msaa_fbo_);
+    if (scene_msaa_color_rbo_ == 0u || scene_msaa_depth_rbo_ == 0u || scene_msaa_fbo_ == 0u) {
+        destroy_scene_msaa_fbo();
+        scene_msaa_fbo_failed_ = true;
+        failed_scene_msaa_w_ = width;
+        failed_scene_msaa_h_ = height;
+        failed_scene_msaa_samples_ = samples;
+        return false;
+    }
+    gl::bind_renderbuffer(gl::kRenderbuffer, scene_msaa_color_rbo_);
+    gl::renderbuffer_storage_multisample(gl::kRenderbuffer, s, gl::kRgba8, w, h);
+    gl::bind_renderbuffer(gl::kRenderbuffer, scene_msaa_depth_rbo_);
+    gl::renderbuffer_storage_multisample(gl::kRenderbuffer, s, gl::kDepthComponent24, w, h);
+    gl::bind_renderbuffer(gl::kRenderbuffer, 0u);
+
+    gl::bind_framebuffer(gl::kFramebuffer, scene_msaa_fbo_);
+    gl::framebuffer_renderbuffer(gl::kFramebuffer, gl::kColorAttachment0, gl::kRenderbuffer, scene_msaa_color_rbo_);
+    gl::framebuffer_renderbuffer(gl::kFramebuffer, gl::kDepthAttachment, gl::kRenderbuffer, scene_msaa_depth_rbo_);
+    const gl::GLenum color_buf = gl::kColorAttachment0;
+    gl::draw_buffers(1, &color_buf);
+    gl::read_buffer(gl::kColorAttachment0);
+    const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
+    gl::bind_framebuffer(gl::kFramebuffer, 0u);
+    if (gl::get_error() != gl::kNoError || status != gl::kFramebufferComplete) {
+        destroy_scene_msaa_fbo();
+        scene_msaa_fbo_failed_ = true;
+        failed_scene_msaa_w_ = width;
+        failed_scene_msaa_h_ = height;
+        failed_scene_msaa_samples_ = samples;
+        return false;
+    }
+    scene_msaa_fbo_w_ = width;
+    scene_msaa_fbo_h_ = height;
+    scene_msaa_fbo_samples_ = samples;
+    return true;
+}
+
+void Renderer3D::destroy_scene_msaa_fbo() noexcept {
+    if (gl::loaded()) {
+        if (scene_msaa_fbo_ != 0u) gl::delete_framebuffers(1, &scene_msaa_fbo_);
+        if (scene_msaa_color_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_msaa_color_rbo_);
+        if (scene_msaa_depth_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_msaa_depth_rbo_);
+    }
+    scene_msaa_fbo_ = scene_msaa_color_rbo_ = scene_msaa_depth_rbo_ = 0u;
+    scene_msaa_fbo_w_ = scene_msaa_fbo_h_ = scene_msaa_fbo_samples_ = 0;
+    scene_msaa_fbo_failed_ = false;
+    failed_scene_msaa_w_ = failed_scene_msaa_h_ = failed_scene_msaa_samples_ = 0;
+}
+
 }  // namespace ants::app::render3d

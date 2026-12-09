@@ -490,6 +490,10 @@ bool Renderer3D::init(const std::string& data_root,
     // Always initialize the 1x1 depth-compare fallback texture so sampler2DShadow stays valid when shadows are disabled.
     init_shadow_fallback();
 
+    gl::GLint hw_max_samples = 0;
+    gl::get_integerv(gl::kMaxSamples, &hw_max_samples);
+    max_msaa_samples_ = std::max<int32_t>(0, static_cast<int32_t>(hw_max_samples));
+
 #if !defined(__EMSCRIPTEN__)
     // Shadow map is optional: if an exotic driver rejects depth-only FBO, proceed gracefully without shadows.
     // On Emscripten, shadows default OFF so shadow_fbo_ / shadow_tex_ are lazy-allocated in render_world() only when enabled.
@@ -512,6 +516,7 @@ void Renderer3D::shutdown() noexcept {
     tex_lib_.shutdown();
     destroy_shadow_target();
     destroy_scene_fbo();
+    destroy_scene_msaa_fbo();
     pbr_prog_.destroy();
     shadow_prog_.destroy();
     contact_shadow_prog_.destroy();
@@ -586,6 +591,9 @@ uint64_t Renderer3D::approx_vram_bytes() const noexcept {
     }
     if (scene_fbo_ != 0u && scene_fbo_w_ > 0 && scene_fbo_h_ > 0) {
         total += static_cast<uint64_t>(scene_fbo_w_) * static_cast<uint64_t>(scene_fbo_h_) * 8u;
+    }
+    if (scene_msaa_fbo_ != 0u) {
+        total += web_msaa_fbo_vram_bytes(scene_msaa_fbo_w_, scene_msaa_fbo_h_, scene_msaa_fbo_samples_);
     }
     return total;
 }
@@ -695,85 +703,6 @@ void Renderer3D::destroy_shadow_target() noexcept {
     last_shadow_units_ = 0u;
     last_shadow_items_ = 0u;
     last_shadow_pose_hash_ = 0u;
-}
-
-bool Renderer3D::ensure_scene_fbo(int32_t width, int32_t height) {
-    if (width <= 0 || height <= 0 || !gl::loaded()) return false;
-    if (scene_fbo_ != 0u && scene_color_tex_ != 0u && scene_depth_rbo_ != 0u &&
-        scene_fbo_w_ == width && scene_fbo_h_ == height) {
-        return true;
-    }
-    if (scene_fbo_failed_ && failed_scene_fbo_w_ == width && failed_scene_fbo_h_ == height) {
-        return false;
-    }
-
-    destroy_scene_fbo();
-    const gl::GLsizei w = static_cast<gl::GLsizei>(width);
-    const gl::GLsizei h = static_cast<gl::GLsizei>(height);
-
-    gl::gen_textures(1, &scene_color_tex_);
-    gl::gen_renderbuffers(1, &scene_depth_rbo_);
-    gl::gen_framebuffers(1, &scene_fbo_);
-    if (scene_color_tex_ == 0u || scene_depth_rbo_ == 0u || scene_fbo_ == 0u) {
-        destroy_scene_fbo();
-        scene_fbo_failed_ = true;
-        failed_scene_fbo_w_ = width;
-        failed_scene_fbo_h_ = height;
-        return false;
-    }
-
-    gl::bind_texture(gl::kTexture2D, scene_color_tex_);
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinear));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapS, static_cast<gl::GLint>(gl::kClampToEdge));
-    gl::tex_parameter_i(gl::kTexture2D, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kClampToEdge));
-    gl::tex_image_2d(gl::kTexture2D, 0, static_cast<gl::GLint>(gl::kRgba8), w, h, 0,
-                     gl::kRgba, gl::kUnsignedByte, nullptr);
-    gl::bind_texture(gl::kTexture2D, 0u);
-
-    gl::bind_renderbuffer(gl::kRenderbuffer, scene_depth_rbo_);
-    gl::renderbuffer_storage(gl::kRenderbuffer, gl::kDepthComponent24, w, h);
-    gl::bind_renderbuffer(gl::kRenderbuffer, 0u);
-
-    gl::bind_framebuffer(gl::kFramebuffer, scene_fbo_);
-    gl::framebuffer_texture_2d(gl::kFramebuffer, gl::kColorAttachment0, gl::kTexture2D, scene_color_tex_, 0);
-    gl::framebuffer_renderbuffer(gl::kFramebuffer, gl::kDepthAttachment, gl::kRenderbuffer, scene_depth_rbo_);
-    const gl::GLenum color_buf = gl::kColorAttachment0;
-    gl::draw_buffers(1, &color_buf);
-    gl::read_buffer(gl::kColorAttachment0);
-    const gl::GLenum status = gl::check_framebuffer_status(gl::kFramebuffer);
-    gl::bind_framebuffer(gl::kFramebuffer, 0u);
-
-    if (status != gl::kFramebufferComplete) {
-        destroy_scene_fbo();
-        scene_fbo_failed_ = true;
-        failed_scene_fbo_w_ = width;
-        failed_scene_fbo_h_ = height;
-        return false;
-    }
-
-    scene_fbo_w_ = width;
-    scene_fbo_h_ = height;
-    scene_fbo_failed_ = false;
-    failed_scene_fbo_w_ = 0;
-    failed_scene_fbo_h_ = 0;
-    return true;
-}
-
-void Renderer3D::destroy_scene_fbo() noexcept {
-    if (gl::loaded()) {
-        if (scene_fbo_ != 0u) gl::delete_framebuffers(1, &scene_fbo_);
-        if (scene_color_tex_ != 0u) gl::delete_textures(1, &scene_color_tex_);
-        if (scene_depth_rbo_ != 0u) gl::delete_renderbuffers(1, &scene_depth_rbo_);
-    }
-    scene_fbo_ = 0u;
-    scene_color_tex_ = 0u;
-    scene_depth_rbo_ = 0u;
-    scene_fbo_w_ = 0;
-    scene_fbo_h_ = 0;
-    scene_fbo_failed_ = false;
-    failed_scene_fbo_w_ = 0;
-    failed_scene_fbo_h_ = 0;
 }
 
 void Renderer3D::upload_instances(size_t& items_offset_out) {
@@ -1311,24 +1240,55 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
 
-    // 3. Configure main viewport & hard GL scissor (or lazy macOS Retina offscreen 3D scene FBO when over pixel budget)
+    // 3. Configure main viewport & hard GL scissor (or lazy offscreen scene FBO / WebGL2 MSAA FBO)
     bool use_scene_fbo = false;
+    bool use_scene_msaa_fbo = false;
     int32_t scene_render_w = gl_vp_w;
     int32_t scene_render_h = gl_vp_h;
-#if (defined(__APPLE__) && !defined(__EMSCRIPTEN__)) || defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+    {
+        const bool is_mobile = web_is_mobile_gpu();
+        const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
+        const int32_t msaa_samples = web_msaa_samples_for(
+            view.graphics_quality, is_mobile, vp_pixels, max_msaa_samples_, terrain_.mask_slots_allocated());
+        if (msaa_samples >= 2) {
+            if (ensure_scene_msaa_fbo(gl_vp_w, gl_vp_h, msaa_samples)) {
+                use_scene_msaa_fbo = true;
+                if (scene_fbo_ != 0u) destroy_scene_fbo();
+            } else if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+                use_scene_fbo = true;
+            }
+        } else {
+            if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
+            const int64_t pixel_budget = web_pixel_budget_for(view.graphics_quality, is_mobile);
+            if (pixel_budget > 0 && vp_pixels > pixel_budget) {
+                const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
+                const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
+                const int32_t target_h = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_h) * scale)), 64, gl_vp_h);
+                if (ensure_scene_fbo(target_w, target_h)) {
+                    use_scene_fbo = true;
+                    scene_render_w = target_w;
+                    scene_render_h = target_h;
+                }
+            } else if (web_use_fxaa_for(view.graphics_quality)) {
+                if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+                    use_scene_fbo = true;
+                }
+            } else if (scene_fbo_ != 0u) {
+                destroy_scene_fbo();
+            }
+        }
+    }
+#elif defined(__APPLE__)
     {
         const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
         int64_t pixel_budget = 0;  // 0 = bypass scene_fbo_ (render directly to full-res FBO 0 with MSAA)
-#if defined(__EMSCRIPTEN__)
-        pixel_budget = web_pixel_budget_for(view.graphics_quality, web_is_mobile_gpu());
-#else
         switch (view.graphics_quality) {
             case GraphicsQuality::Low:    pixel_budget = 1200000; break;
             case GraphicsQuality::Medium: pixel_budget = 1750000; break;
             case GraphicsQuality::High:   pixel_budget = 2400000; break;
             case GraphicsQuality::Ultra:  pixel_budget = 0; break;
         }
-#endif
         if (pixel_budget > 0 && vp_pixels > pixel_budget) {
             const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
             const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);
@@ -1341,8 +1301,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
     }
 #endif
-    if (use_scene_fbo) {
-        gl::bind_framebuffer(gl::kFramebuffer, scene_fbo_);
+    if (use_scene_msaa_fbo || use_scene_fbo) {
+        gl::bind_framebuffer(gl::kFramebuffer, use_scene_msaa_fbo ? scene_msaa_fbo_ : scene_fbo_);
         gl::viewport(0, 0, scene_render_w, scene_render_h);
         gl::enable(gl::kScissorTest);
         gl::scissor(0, 0, scene_render_w, scene_render_h);
@@ -1702,8 +1662,23 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         vfx_data_, view_proj, cam_right, cam_up, fog_tex, map_w, map_h, fog_enabled,
         &stats_.fire_spark_draw_calls);
 
-    // 9b. When rendering into the offscreen scene FBO, composite into FBO 0 with lightweight FXAA (fallback: linear blit)
-    if (use_scene_fbo) {
+    // 9b. Resolve offscreen MSAA FBO (GL_NEAREST 1:1 blit) or composite scene FBO with FXAA / linear blit into FBO 0
+    if (use_scene_msaa_fbo) {
+        gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
+        gl::disable(gl::kBlend);
+        gl::disable(gl::kDepthTest);
+        gl::depth_mask(gl::kFalse);
+        gl::disable(gl::kCullFace);
+        gl::enable(gl::kScissorTest);
+        gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
+        gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_fbo_);
+        gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+        gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                             gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
+                             gl::kColorBufferBit, gl::kNearest);
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+    } else if (use_scene_fbo) {
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
         gl::disable(gl::kBlend);
         gl::disable(gl::kDepthTest);
