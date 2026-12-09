@@ -60,7 +60,9 @@ function isInCountdown() {
 
 // Render scale, DPR, and explicit Web Render Resolution ("1920x1080" by default, or "auto" / "WxH")
 var ANTS_WEB_RES_KEY = 'ants.web_res.v1';
-var ANTS_WEB_RES_DEFAULT = (typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : '1920x1080';
+var ANTS_WEB_RES_DEFAULT = (typeof antsIsMobileDevice === 'function' && antsIsMobileDevice())
+    ? '1280x720'
+    : ((typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : '1920x1080');
 var webRenderScale = 1.0;
 var webMaxPixels = 0;         // 0 = uncapped native physical pixels
 var webMaxDpr = 2.0;

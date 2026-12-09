@@ -27,7 +27,21 @@
 #include <string>
 #include <vector>
 
+#if defined(__EMSCRIPTEN__)
+extern "C" int ants_web_is_mobile();
+#endif
+
 namespace ants::app::render3d {
+
+#if defined(__EMSCRIPTEN__)
+inline bool web_is_mobile_gpu() noexcept {
+    return ants_web_is_mobile() != 0;
+}
+#else
+inline constexpr bool web_is_mobile_gpu() noexcept {
+    return false;
+}
+#endif
 
 struct Render3DStats {
     uint32_t draw_calls{0};
@@ -138,16 +152,21 @@ public:
     static constexpr float kLift = render3d::kLift;
     static constexpr int32_t kShadowMapSize = 4096;
 
-    static constexpr int32_t shadow_map_size_for(GraphicsQuality quality) noexcept {
-#if defined(__EMSCRIPTEN__)
+    static constexpr int32_t web_shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
         switch (quality) {
             case GraphicsQuality::Low:    return 1024;
-            case GraphicsQuality::Medium: return 2048;
+            case GraphicsQuality::Medium: return is_mobile ? 1024 : 2048;
             case GraphicsQuality::High:   return 2048;
             case GraphicsQuality::Ultra:  return 4096;
         }
-        return 2048;
+        return is_mobile ? 1024 : 2048;
+    }
+
+    static constexpr int32_t shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
+#if defined(__EMSCRIPTEN__)
+        return web_shadow_map_size_for(quality, is_mobile);
 #else
+        (void)is_mobile;
         switch (quality) {
             case GraphicsQuality::Low:    return 1024;
             case GraphicsQuality::Medium: return 2048;
@@ -156,6 +175,31 @@ public:
         }
         return 4096;
 #endif
+    }
+
+    static constexpr int64_t web_pixel_budget_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
+        if (is_mobile) {
+            switch (quality) {
+                case GraphicsQuality::Low:    return 750000;
+                case GraphicsQuality::Medium: return 1150000;
+                case GraphicsQuality::High:   return 1600000;
+                case GraphicsQuality::Ultra:  return 0;
+            }
+            return 1150000;
+        }
+        switch (quality) {
+            case GraphicsQuality::Low:    return 1000000;
+            case GraphicsQuality::Medium: return 2073600;  // crisp 1080p cap
+            case GraphicsQuality::High:   return 0;
+            case GraphicsQuality::Ultra:  return 0;
+        }
+        return 2073600;
+    }
+
+    static constexpr float web_shadow_cadence_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
+        if (quality == GraphicsQuality::Low) return 0.100f;
+        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.100f : 0.066f;
+        return 0.0f;
     }
 
     Renderer3D() = default;

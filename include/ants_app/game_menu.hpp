@@ -50,6 +50,7 @@ enum RowId : int {
     kWebResolution = 38,    // Web internal render resolution ("1920x1080" by default, or "auto" / "WxH"), web-only, page-owned dropdown, remembered under `web_resolution`
 };
 inline constexpr const char* kDefaultWebResolution = "1920x1080";
+inline constexpr const char* kDefaultMobileWebResolution = "1280x720";
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
 #else
