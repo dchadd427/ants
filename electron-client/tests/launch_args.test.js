@@ -24,9 +24,9 @@ const BASE_SETTINGS = {
 test('toGameWsUrl converts http/https/ws/wss URLs to /ws door URL', () => {
   assert.equal(toGameWsUrl('http://127.0.0.1:8080'), 'ws://127.0.0.1:8080/ws');
   assert.equal(toGameWsUrl('http://127.0.0.1:8080/'), 'ws://127.0.0.1:8080/ws');
-  assert.equal(toGameWsUrl('https://beta.playants.org'), 'wss://beta.playants.org/ws');
+  assert.equal(toGameWsUrl('https://play.playants.org'), 'wss://play.playants.org/ws');
   assert.equal(toGameWsUrl('ws://127.0.0.1:8080/ws'), 'ws://127.0.0.1:8080/ws');
-  assert.equal(toGameWsUrl('wss://beta.playants.org/ws/'), 'wss://beta.playants.org/ws');
+  assert.equal(toGameWsUrl('wss://play.playants.org/ws/'), 'wss://play.playants.org/ws');
   assert.equal(toGameWsUrl('not-a-url'), '');
 });
 
@@ -83,12 +83,12 @@ test('buildGameArgs builds online Public/Private room creation flags without loc
 test('buildGameArgs converts legacy opts.server + opts.room into --join-url', () => {
   const args = buildGameArgs(
     {
-      server: 'https://beta.playants.org',
+      server: 'https://play.playants.org',
       room: 'abc-123',
     },
     BASE_SETTINGS
   );
-  assert.equal(args[args.indexOf('--join-url') + 1], 'wss://beta.playants.org/ws');
+  assert.equal(args[args.indexOf('--join-url') + 1], 'wss://play.playants.org/ws');
   assert.equal(args[args.indexOf('--room') + 1], 'abc-123');
   assert.ok(!args.includes('--server'));
 });
@@ -169,7 +169,7 @@ test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online 
   const validPass = '1893456000.0123456789abcdef0123456789abcdef';
   const onlineArgs = buildGameArgs(
     {
-      joinUrl: 'https://beta.playants.org',
+      joinUrl: 'https://play.playants.org',
       room: 'room-1',
       name: 'Alice',
       namePass: `  ${validPass}  `,
@@ -191,7 +191,7 @@ test('buildGameArgs passes --name-pass for valid Protocol 29 passes when online 
   for (const bad of badPasses) {
     const args = buildGameArgs(
       {
-        joinUrl: 'https://beta.playants.org',
+        joinUrl: 'https://play.playants.org',
         room: 'room-1',
         namePass: bad,
       },
@@ -215,7 +215,7 @@ test('buildGameArgs passes --lighting preset for both online and offline launche
   for (const preset of presets) {
     const onlineArgs = buildGameArgs(
       {
-        joinUrl: 'https://beta.playants.org',
+        joinUrl: 'https://play.playants.org',
         room: 'room-4',
         lighting: preset.toUpperCase(),
       },
@@ -268,8 +268,8 @@ test('buildGameArgs extracts roomMap basename for both POSIX and Windows paths',
 test('buildGameArgs passes --map-server and --map-cache across online, offline, replay, and live launches', () => {
   const scenarios = [
     { joinUrl: 'http://127.0.0.1:8080', room: 'room-1', mapServer: 'http://127.0.0.1:8080/', mapCache: '/tmp/maps-cache' },
-    { map: '/tmp/maps-cache/Arena.lvl', player: 0, mapServer: 'https://beta.playants.org/', mapCache: 'C:\\Ants\\maps-cache' },
-    { replay: '/tmp/match.antsrep', mapServer: 'https://beta.playants.org', mapCache: '/var/cache/ants' },
+    { map: '/tmp/maps-cache/Arena.lvl', player: 0, mapServer: 'https://play.playants.org/', mapCache: 'C:\\Ants\\maps-cache' },
+    { replay: '/tmp/match.antsrep', mapServer: 'https://play.playants.org', mapCache: '/var/cache/ants' },
     { replay: '/tmp/live.antsrep', replayLive: true, mapServer: 'http://127.0.0.1:8080', mapCache: '/var/cache/ants' },
   ];
 
@@ -386,7 +386,7 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
   // Reject option injection (leading '-') and control chars across CLI flags
   const injectedOnline = buildGameArgs(
     {
-      joinUrl: 'https://beta.playants.org',
+      joinUrl: 'https://play.playants.org',
       room: '--server',
       token: '--evil',
       roomTeams: '9+9',
@@ -396,7 +396,7 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
       mapCache: '--cache',
     },
     BASE_SETTINGS,
-    { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }
+    { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }
   );
   assert.ok(!injectedOnline.includes('--room'), 'leading hyphen room must be rejected');
   assert.ok(!injectedOnline.includes('--token'), 'leading hyphen token must be rejected');
@@ -407,11 +407,11 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
   assert.equal(injectedOnline[injectedOnline.indexOf('--name') + 1], 'Alice');
 
   // Reject arbitrary/cleartext/userinfo URLs under pinnedOrigin
-  assert.equal(toGameWsUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
-  assert.equal(toGameWsUrl('http://beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
-  assert.equal(toGameWsUrl('https://u:p@beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
-  assert.equal(normalizeMapServerUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
-  assert.equal(normalizeMapServerUrl('http://beta.playants.org', { allowLoopback: false, pinnedOrigin: 'https://beta.playants.org' }), '');
+  assert.equal(toGameWsUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }), '');
+  assert.equal(toGameWsUrl('http://play.playants.org', { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }), '');
+  assert.equal(toGameWsUrl('https://u:p@play.playants.org', { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }), '');
+  assert.equal(normalizeMapServerUrl('https://evil.example', { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }), '');
+  assert.equal(normalizeMapServerUrl('http://play.playants.org', { allowLoopback: false, pinnedOrigin: 'https://play.playants.org' }), '');
 
   // Reject invalid offline bots, teams, gameMode, non-.lvl map, and leading-hyphen replay
   const injectedOffline = buildGameArgs(
@@ -435,7 +435,7 @@ test('buildGameArgs enforces strict CLI allowlists, pinnedOrigin, and redactSens
 
   // Redact --name-pass, --seat-key, and --token without mutating original array
   const rawArgs = [
-    '--join-url', 'wss://beta.playants.org/ws',
+    '--join-url', 'wss://play.playants.org/ws',
     '--room', 'room-1',
     '--seat-key', 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
     '--name-pass', '1893456000.0123456789abcdef0123456789abcdef',
@@ -490,7 +490,7 @@ test('web platform bridge forwards storm and snow ambience presets in play URL a
   const storage = new Map();
   const openedUrls = [];
   const win = {
-    location: { protocol: 'https:', origin: 'https://beta.playants.org', href: 'https://beta.playants.org/', search: '', pathname: '/' },
+    location: { protocol: 'https:', origin: 'https://play.playants.org', href: 'https://play.playants.org/', search: '', pathname: '/' },
     localStorage: {
       getItem: (k) => (storage.has(k) ? storage.get(k) : null),
       setItem: (k, v) => { storage.set(k, String(v)); },

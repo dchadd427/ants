@@ -341,7 +341,7 @@ test('settings_ini UMD: 11-action hotkey contract, normalization, conflict swap,
     const iniPath = path.join(tmpDir, 'settings.ini');
     fs.writeFileSync(
       iniPath,
-      'name=Commander\nserver=wss://beta.playants.org/ws\nhp_numbers=off\nShow Quick Help at Startup=0\nQuick Chat F9=Rush!\ncustom_keep=yes\n',
+      'name=Commander\nserver=wss://play.playants.org/ws\nhp_numbers=off\nShow Quick Help at Startup=0\nQuick Chat F9=Rush!\ncustom_keep=yes\n',
       'utf8'
     );
     settingsIni.saveGameSettingsIni(iniPath, {
@@ -361,7 +361,7 @@ test('settings_ini UMD: 11-action hotkey contract, normalization, conflict swap,
     assert.deepEqual(resetRes, settingsIni.DEFAULT_GAME_SETTINGS);
     const remaining = settingsIni.parseIniText(fs.readFileSync(iniPath, 'utf8'));
     assert.equal(remaining.get('name'), 'Commander');
-    assert.equal(remaining.get('server'), 'wss://beta.playants.org/ws');
+    assert.equal(remaining.get('server'), 'wss://play.playants.org/ws');
     assert.equal(remaining.get('custom_keep'), 'yes');
     for (const erasedKey of [
       'master', 'weather_volume', 'monitor', 'hide_tutorial_banner',
@@ -410,7 +410,7 @@ test('main.js live IPC: settings:resetAll atomically resets client JSON + settin
       name: 'Commander',
     });
     // Also inject server= into settings.ini to confirm preservation
-    fs.appendFileSync(h.expectedIniPath, 'server=wss://beta.playants.org/ws\n', 'utf8');
+    fs.appendFileSync(h.expectedIniPath, 'server=wss://play.playants.org/ws\n', 'utf8');
 
     // Verify settings:save forwarded display_mode, resolution, monitor into settings.ini
     const preIni = settingsIni.parseIniText(fs.readFileSync(h.expectedIniPath, 'utf8'));
@@ -440,7 +440,7 @@ test('main.js live IPC: settings:resetAll atomically resets client JSON + settin
 
     const postIni = settingsIni.parseIniText(fs.readFileSync(h.expectedIniPath, 'utf8'));
     assert.equal(postIni.get('name'), 'Commander');
-    assert.equal(postIni.get('server'), 'wss://beta.playants.org/ws');
+    assert.equal(postIni.get('server'), 'wss://play.playants.org/ws');
     assert.equal(postIni.has('aspect'), false);
     assert.equal(postIni.has('hotkey_stop'), false);
     assert.equal(postIni.has('weather_volume'), false);
@@ -466,7 +466,7 @@ test('main.js live IPC: settings:resetAll atomically resets client JSON + settin
     assert.equal(launched.ok, true);
     assert.equal(h.spawnedChildren.length, 1);
     // Simulate ants.exe erasing all engine keys on in-game Master Reset (keeping only name & server)
-    fs.writeFileSync(h.expectedIniPath, 'name=Commander\nserver=wss://beta.playants.org/ws\n', 'utf8');
+    fs.writeFileSync(h.expectedIniPath, 'name=Commander\nserver=wss://play.playants.org/ws\n', 'utf8');
     h.spawnedChildren[0].child.emit('exit', 0, null);
     const afterNativeReset = await getSettings(ev);
     assert.equal(afterNativeReset.displayMode, 'borderless');
@@ -505,7 +505,7 @@ test('platform_bridge.js (Web): bidirectional sync with localStorage["ants.setti
     ['ants.rejoin.k7m2xq.0', '{"k":"abc"}'],
   ]);
   const bridgeWin = {
-    location: { href: 'https://beta.playants.org/', origin: 'https://beta.playants.org', protocol: 'https:', host: 'beta.playants.org' },
+    location: { href: 'https://play.playants.org/', origin: 'https://play.playants.org', protocol: 'https:', host: 'play.playants.org' },
     localStorage: {
       getItem: (k) => (localStore.has(k) ? localStore.get(k) : null),
       setItem: (k, v) => { localStore.set(k, String(v)); },

@@ -67,7 +67,7 @@ bool valid_user_code(std::string_view code) noexcept {
     return true;
 }
 
-constexpr const char* kProdHubOrigin = "https://beta.playants.org";
+constexpr const char* kProdHubOrigin = "https://play.playants.org";
 constexpr size_t kMaxHubPlainOutBytes = 4u * 1024u * 1024u;
 
 #if !defined(__EMSCRIPTEN__)
@@ -501,7 +501,7 @@ bool HubClient::start(const std::string& base_url) {
                 (void)hub_token_store_save_for_origin(active_store_path_, origin_key_, loaded);
             }
         }
-        // Seamless one-time migration of legacy unscoped hub_session.dat strictly for https://beta.playants.org.
+        // Seamless one-time migration of legacy unscoped hub_session.dat strictly for https://play.playants.org.
         if (!found && origin_key_ == kProdHubOrigin && token_store_path_.empty() &&
             !legacy_default_path.empty() && legacy_default_path != active_store_path_) {
             if (hub_token_store_load_for_origin(legacy_default_path, origin_key_, loaded, nullptr, &was_legacy)) {

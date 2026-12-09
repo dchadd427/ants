@@ -142,17 +142,17 @@ int main(int argc, char* argv[]) {
     TEST_CASE("LD1 HttpBaseUrl origin policy, ws->http derivation, and AppJson round-trip") {
         HttpBaseUrl base;
         std::string why;
-        ASSERT_TRUE(parse_http_base_url("https://beta.playants.org", base, why));
-        ASSERT_TRUE(base.tls && base.host == "beta.playants.org" && base.port == 443);
+        ASSERT_TRUE(parse_http_base_url("https://play.playants.org", base, why));
+        ASSERT_TRUE(base.tls && base.host == "play.playants.org" && base.port == 443);
         ASSERT_TRUE(is_http_origin_allowed(base));
-        ASSERT_EQ(format_http_base_url(base), std::string("https://beta.playants.org"));
-        ASSERT_TRUE(url_matches_origin("https://beta.playants.org/hub/login?desktop=abc123", base));
-        ASSERT_FALSE(url_matches_origin("http://beta.playants.org/hub/login?desktop=abc123", base));
+        ASSERT_EQ(format_http_base_url(base), std::string("https://play.playants.org"));
+        ASSERT_TRUE(url_matches_origin("https://play.playants.org/hub/login?desktop=abc123", base));
+        ASSERT_FALSE(url_matches_origin("http://play.playants.org/hub/login?desktop=abc123", base));
         ASSERT_FALSE(url_matches_origin("https://evil.playants.org/hub/login?desktop=abc123", base));
-        ASSERT_FALSE(url_matches_origin("https://beta.playants.org:8443/hub/login?desktop=abc123", base));
+        ASSERT_FALSE(url_matches_origin("https://play.playants.org:8443/hub/login?desktop=abc123", base));
 
         HttpBaseUrl remote_http;
-        ASSERT_TRUE(parse_http_base_url("http://beta.playants.org", remote_http, why));
+        ASSERT_TRUE(parse_http_base_url("http://play.playants.org", remote_http, why));
         ASSERT_FALSE(is_http_origin_allowed(remote_http));
 
         HttpBaseUrl local_http;
@@ -161,7 +161,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(url_matches_origin("http://127.0.0.1:8080/hub/login?desktop=xyz", local_http));
         ASSERT_FALSE(url_matches_origin("http://127.0.0.1:8088/hub/login?desktop=xyz", local_http));
 
-        ASSERT_EQ(derive_map_server_url("wss://beta.playants.org/ws"), std::string("https://beta.playants.org"));
+        ASSERT_EQ(derive_map_server_url("wss://play.playants.org/ws"), std::string("https://play.playants.org"));
         ASSERT_EQ(derive_map_server_url("ws://127.0.0.1:8080/ws"), std::string("http://127.0.0.1:8080"));
         ASSERT_EQ(derive_map_server_url("ws://example.org/ws"), std::string());
 
@@ -267,7 +267,7 @@ int main(int argc, char* argv[]) {
 
     TEST_CASE("LD4 LobbyDirectory refuses remote http:// and polls live loopback /lobbies + /live") {
         LobbyDirectory dir;
-        ASSERT_FALSE(dir.start("http://beta.playants.org"));
+        ASSERT_FALSE(dir.start("http://play.playants.org"));
         ASSERT_FALSE(dir.running());
 
         MockDirectoryServer srv(

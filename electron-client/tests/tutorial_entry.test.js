@@ -346,13 +346,13 @@ test('launch_args: tutorial mode emits --tutorial and strips all online, map, bo
     {
       tutorial: true,
       name: 'Rook',
-      joinUrl: 'wss://beta.playants.org/ws',
+      joinUrl: 'wss://play.playants.org/ws',
       server: 'http://127.0.0.1:8080',
       room: 'abc123',
       roomMap: 'TREASURE.LVL',
       roomSeats: 4,
       map: 'Original-Ants/Maps/TREASURE.LVL',
-      mapServer: 'https://beta.playants.org',
+      mapServer: 'https://play.playants.org',
       mapCache: '/tmp/cache',
       bots: ['hard', 'medium'],
       fillBots: 'hard',
@@ -433,7 +433,7 @@ test('main.js live IPC: hideTutorialBanner syncs with settings.ini and tutorial 
       tutorial: true,
       userInitiated: true,
       name: 'Scout',
-      joinUrl: 'wss://beta.playants.org/ws',
+      joinUrl: 'wss://play.playants.org/ws',
       server: 'http://127.0.0.1:8080',
       room: 'room99',
       map: 'TREASURE.LVL',
@@ -791,7 +791,7 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
   const bridgeSrc = readClient('renderer/platform_bridge.js');
   const localStore = new Map();
   const sessionStore = new Map();
-  const nav = { href: 'https://beta.playants.org/', origin: 'https://beta.playants.org', protocol: 'https:', host: 'beta.playants.org' };
+  const nav = { href: 'https://play.playants.org/', origin: 'https://play.playants.org', protocol: 'https:', host: 'play.playants.org' };
   const bridgeWin = {
     location: nav,
     localStorage: {
@@ -863,7 +863,7 @@ test('platform_bridge.js (Web) & web/shell.html: tutorial URL navigation, localA
   const shapes = require(path.join(REPO_ROOT, 'web', 'shapes.js'));
   const pageCtx = {
     window: {
-      location: { search: '?tutorial=1&name=Rook', protocol: 'https:', host: 'beta.playants.org', pathname: '/play', hash: '' },
+      location: { search: '?tutorial=1&name=Rook', protocol: 'https:', host: 'play.playants.org', pathname: '/play', hash: '' },
       localStorage: null,
       sessionStorage: { getItem: () => 'Rook', removeItem: () => {} },
       history: { replaceState: () => {} },

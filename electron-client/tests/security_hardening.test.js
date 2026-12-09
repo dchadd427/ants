@@ -66,8 +66,8 @@ test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo
 });
 
 test('security_guards: isAllowedAuthNavUrl restricts authWindow to server origin + HTTPS Discord hosts', () => {
-  const prodOrigin = 'https://beta.playants.org';
-  assert.equal(guards.isAllowedAuthNavUrl('https://beta.playants.org/hub/login?next=home', prodOrigin, { isPackaged: true }), true);
+  const prodOrigin = 'https://play.playants.org';
+  assert.equal(guards.isAllowedAuthNavUrl('https://play.playants.org/hub/login?next=home', prodOrigin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAuthNavUrl('https://discord.com/oauth2/authorize?client_id=1', prodOrigin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAuthNavUrl('https://discordapp.com/oauth2/authorize', prodOrigin, { isPackaged: true }), true);
   assert.equal(guards.isAllowedAuthNavUrl('https://ptb.discord.com/login', prodOrigin, { isPackaged: true }), true);
@@ -88,7 +88,7 @@ test('security_guards: isAllowedAuthNavUrl restricts authWindow to server origin
 test('security_guards: IPC origin validation, permission handler, companion Host check, and play.pass origin pinning', () => {
   const rendererUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
   const mainFrame = { url: rendererUrl };
-  const subFrame = { url: 'https://beta.playants.org/mapmaker' };
+  const subFrame = { url: 'https://play.playants.org/mapmaker' };
   const fakeWebContents = {
     mainFrame,
     getURL: () => rendererUrl,
@@ -137,11 +137,11 @@ test('security_guards: IPC origin validation, permission handler, companion Host
   assert.equal(guards.validateCompanionHost('', 41998), false);
 
   // play.pass exact-origin check
-  assert.equal(guards.isSameOriginAsBase('wss://beta.playants.org/ws', 'https://beta.playants.org'), true);
+  assert.equal(guards.isSameOriginAsBase('wss://play.playants.org/ws', 'https://play.playants.org'), true);
   assert.equal(guards.isSameOriginAsBase('ws://127.0.0.1:8080/ws', 'http://127.0.0.1:8080'), true);
-  assert.equal(guards.isSameOriginAsBase('ws://attacker.example/ws', 'https://beta.playants.org'), false);
-  assert.equal(guards.isSameOriginAsBase('ws://beta.playants.org/ws', 'https://beta.playants.org'), false);
-  assert.equal(guards.isSameOriginAsBase('wss://u:p@beta.playants.org/ws', 'https://beta.playants.org'), false);
+  assert.equal(guards.isSameOriginAsBase('ws://attacker.example/ws', 'https://play.playants.org'), false);
+  assert.equal(guards.isSameOriginAsBase('ws://play.playants.org/ws', 'https://play.playants.org'), false);
+  assert.equal(guards.isSameOriginAsBase('wss://u:p@play.playants.org/ws', 'https://play.playants.org'), false);
 
   // Deep-link room sanitization rejects leading hyphens
   assert.equal(guards.sanitizeDeepLinkRoomStrict('room-7'), 'room-7');
@@ -157,33 +157,33 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
 
   // /ws strips file:// Origin ONLY for mainWindow + mainFrame (never attaches hub session cookie)
   const wsMain = guards.applyDesktopWsBeforeSendHeaders(
-    { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    { webContentsId: 10, frame: mainFrame, url: 'wss://play.playants.org/ws', requestHeaders: { Origin: 'file://' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
   assert.equal('Cookie' in wsMain, false, '/ws must never receive hub session cookie');
 
   // /hub/ws rewrites file:// Origin + attaches hub session cookie ONLY for mainWindow + mainFrame
   const hubMain = guards.applyDesktopWsBeforeSendHeaders(
-    { webContentsId: 10, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    { webContentsId: 10, frame: mainFrame, url: 'wss://play.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
-  assert.equal(hubMain.Origin, 'https://beta.playants.org');
+  assert.equal(hubMain.Origin, 'https://play.playants.org');
   assert.equal(hubMain['Sec-Fetch-Site'], 'same-origin');
   assert.equal(hubMain.Cookie, '__Host-ants_hub=secret');
 
   // Other webContents or subFrame must NOT get forged Origin, Cookie, or X-Frame-Options stripping
   const hubOtherWc = guards.applyDesktopWsBeforeSendHeaders(
-    { webContentsId: 99, frame: mainFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    { webContentsId: 99, frame: mainFrame, url: 'wss://play.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubOtherWc.Origin, 'null');
   assert.equal(hubOtherWc['Sec-Fetch-Site'], undefined);
   assert.equal(hubOtherWc.Cookie, undefined);
 
   const hubSubFrame = guards.applyDesktopWsBeforeSendHeaders(
-    { webContentsId: 10, frame: subFrame, url: 'wss://beta.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    { webContentsId: 10, frame: subFrame, url: 'wss://play.playants.org/hub/ws', requestHeaders: { Origin: 'null' } },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
   );
   assert.equal(hubSubFrame.Origin, 'null');
   assert.equal(hubSubFrame.Cookie, undefined);
@@ -215,28 +215,28 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   assert.ok(mmOther['Content-Security-Policy'][0].includes("frame-ancestors 'none'"));
 
   // /hub/img/<32hex>(.t)?.<jpg|png|gif> before-send & response headers scope strictly to mainWindow + mainFrame + serverOrigin
-  const imgUrl = 'https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.t.jpg';
+  const imgUrl = 'https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.t.jpg';
   const imgReqMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
   );
   assert.equal(imgReqMain['Sec-Fetch-Site'], 'same-origin');
 
   const imgReqSubFrame = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: subFrame, resourceType: 'image', url: imgUrl, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
   );
   assert.equal(imgReqSubFrame['Sec-Fetch-Site'], 'cross-site', 'subFrame must not get same-origin rewrite for /hub/img');
 
   const imgReqForeign = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: 'https://evil.example/hub/img/0123456789abcdef0123456789abcdef.png', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
   );
   assert.equal(imgReqForeign['Sec-Fetch-Site'], 'cross-site', 'foreign origin /hub/img must never be rewritten');
 
   const imgReqQuery = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, resourceType: 'image', url: `${imgUrl}?x=1`, requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } },
-    { mainWindowId: 10, mainFrame, httpOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org' }
   );
   assert.equal(imgReqQuery['Sec-Fetch-Site'], 'cross-site', 'query-bearing /hub/img must never be rewritten');
 
@@ -252,7 +252,7 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
         'X-Content-Type-Options': ['nosniff'],
       },
     },
-    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
   );
   assert.deepEqual(imgRespMain['Cross-Origin-Resource-Policy'], ['cross-origin']);
   assert.deepEqual(imgRespMain['Content-Security-Policy'], ["default-src 'none'; sandbox"], 'sandbox CSP on /hub/img must stay intact');
@@ -266,7 +266,7 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
       url: imgUrl,
       responseHeaders: { 'Cross-Origin-Resource-Policy': ['same-origin'] },
     },
-    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
   );
   assert.deepEqual(imgRespSubFrame['Cross-Origin-Resource-Policy'], ['same-origin'], 'subFrame CORP must stay same-origin');
 
@@ -275,21 +275,21 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
       webContentsId: 10,
       frame: subFrame,
       resourceType: 'subFrame',
-      url: 'https://beta.playants.org/mapmaker?theme=colony-obsidian',
+      url: 'https://play.playants.org/mapmaker?theme=colony-obsidian',
       responseHeaders: {
         'X-Frame-Options': ['DENY'],
         'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
       },
     },
-    { mainWindowId: 10, mainFrame, serverOrigin: 'https://beta.playants.org' }
+    { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
   );
   assert.equal('X-Frame-Options' in mmCombinedMain, false);
   assert.ok(mmCombinedMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
 
-  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', false), true);
-  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://beta.playants.org', true), false, 'fullOnly must reject .t.jpg');
-  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://beta.playants.org', true), true);
-  assert.equal(guards.isHubChatImageUrl('https://beta.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://beta.playants.org', false), false);
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', false), true);
+  assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', true), false, 'fullOnly must reject .t.jpg');
+  assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.png', 'https://play.playants.org', true), true);
+  assert.equal(guards.isHubChatImageUrl('https://play.playants.org/hub/img/0123456789abcdef0123456789abcdef.svg', 'https://play.playants.org', false), false);
 });
 
 test('security_guards: findGameBinarySafe ignores configuredPath in packaged mode and includes resources/bin/ants on POSIX', () => {
@@ -623,7 +623,9 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(preloadJs.includes('onCloseRequested'), 'preload.js must expose onCloseRequested');
 
   // Renderer CSP, iframe sandbox, postMessage origin, room code rotation, dead code cleanup
-  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*img-src 'self' data: blob:[^"]*frame-src 'self'[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP with blob: in img-src and frame-src self');
+  assert.match(indexHtml, /<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*script-src 'self'[^"]*img-src 'self' data: blob: https:\/\/play\.playants\.org[^"]*connect-src 'self' https:\/\/play\.playants\.org wss:\/\/play\.playants\.org[^"]*frame-src 'self' https:\/\/play\.playants\.org[^"]*object-src 'none'[^"]*base-uri 'none'/, 'index.html must define strict CSP pinned to play.playants.org with blob: in img-src and frame-src self');
+  assert.ok(!indexHtml.includes('beta.playants.org'), 'index.html CSP must not reference beta.playants.org');
+  assert.ok(!indexHtml.includes('*.playants.org'), 'index.html CSP must not widen to wildcard *.playants.org');
   const iframeMatch = /<iframe\b[^>]*id="mapMakerFrame"[^>]*>/i.exec(indexHtml);
   assert.ok(iframeMatch, '#mapMakerFrame must exist');
   assert.match(iframeMatch[0], /sandbox="allow-scripts allow-same-origin allow-forms allow-downloads"/i);

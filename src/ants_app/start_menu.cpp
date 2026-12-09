@@ -206,7 +206,7 @@ bool is_url_allowed_in_build(const std::string& url, bool release_build) {
     if (end < s.size() && s[end] == '\\') return false;
     const std::string authority = s.substr(start, end - start);
     if (authority.empty() || authority.find('@') != std::string::npos) return false;
-    if (authority.front() == '[') return false;  // IPv6 literals cannot match beta.playants.org
+    if (authority.front() == '[') return false;  // IPv6 literals cannot match play.playants.org
     std::string host;
     uint16_t port = kDefaultServerPort;
     const size_t colon = authority.find(':');
@@ -231,7 +231,7 @@ bool is_url_allowed_in_build(const std::string& url, bool release_build) {
 bool parse_server(const std::string& text_in, ServerAddress& out, std::string& why) {
     std::string text = trim_blanks(text_in);
     if (text.empty()) {
-        why = "The server is empty: write HOST or wss://HOST/ws, for example wss://beta.playants.org/ws.";
+        why = "The server is empty: write HOST or wss://HOST/ws, for example wss://play.playants.org/ws.";
         return false;
     }
     for (char c : text) {

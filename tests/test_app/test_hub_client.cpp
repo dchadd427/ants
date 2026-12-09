@@ -482,7 +482,7 @@ int main(int argc, char* argv[]) {
         const std::string token_path = make_temp_token_path();
 
         HubClient hub;
-        ASSERT_FALSE(hub.start("http://beta.playants.org"));  // remote plain http refused
+        ASSERT_FALSE(hub.start("http://play.playants.org"));  // remote plain http refused
 
         hub.set_token_store_path(token_path);
         std::string opened_url;
@@ -563,48 +563,52 @@ int main(int argc, char* argv[]) {
         HttpBaseUrl prod_base;
         HttpBaseUrl dev_base;
         std::string why;
-        ASSERT_TRUE(parse_http_base_url("https://beta.playants.org", prod_base, why));
+        ASSERT_TRUE(parse_http_base_url("https://play.playants.org", prod_base, why));
         ASSERT_TRUE(parse_http_base_url("http://127.0.0.1:8080", dev_base, why));
-        ASSERT_EQ(hub_origin_key(prod_base), std::string("https://beta.playants.org"));
+        ASSERT_EQ(hub_origin_key(prod_base), std::string("https://play.playants.org"));
         ASSERT_EQ(hub_origin_key(dev_base), std::string("http://127.0.0.1:8080"));
         ASSERT_NE(hub_token_store_path_for_origin(base_path, prod_base), hub_token_store_path_for_origin(base_path, dev_base));
 
         // 1. Origin-bound v2 record refuses cross-origin loads.
         std::string err;
         std::string loaded;
-        ASSERT_TRUE(hub_token_store_save_for_origin(base_path, "https://beta.playants.org", prod_tok, &err));
-        ASSERT_TRUE(hub_token_store_load_for_origin(base_path, "https://beta.playants.org", loaded, &err));
+        ASSERT_TRUE(hub_token_store_save_for_origin(base_path, "https://play.playants.org", prod_tok, &err));
+        ASSERT_TRUE(hub_token_store_load_for_origin(base_path, "https://play.playants.org", loaded, &err));
         ASSERT_EQ(loaded, prod_tok);
+        ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "https://beta.playants.org", loaded, &err));
+        ASSERT_TRUE(loaded.empty());
         ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "http://127.0.0.1:8080", loaded, &err));
         ASSERT_TRUE(loaded.empty());
         ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "https://evil.example.org", loaded, &err));
         ASSERT_TRUE(loaded.empty());
 
-        // 2. Legacy bare 32-hex record is accepted ONLY for https://beta.playants.org (never dev/third-party origins).
+        // 2. Legacy bare 32-hex record is accepted ONLY for https://play.playants.org (never dev/old-beta/third-party origins).
         ASSERT_TRUE(hub_token_store_save(base_path, dev_tok, &err));
         bool was_legacy = false;
         ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "http://127.0.0.1:8080", loaded, &err, &was_legacy));
+        ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "https://beta.playants.org", loaded, &err, &was_legacy));
         ASSERT_FALSE(hub_token_store_load_for_origin(base_path, "https://evil.example.org", loaded, &err, &was_legacy));
-        ASSERT_TRUE(hub_token_store_load_for_origin(base_path, "https://beta.playants.org", loaded, &err, &was_legacy));
+        ASSERT_TRUE(hub_token_store_load_for_origin(base_path, "https://play.playants.org", loaded, &err, &was_legacy));
         ASSERT_TRUE(was_legacy);
         ASSERT_EQ(loaded, dev_tok);
 
         // 3. External URL and Hub login URL defense-in-depth checks.
-        ASSERT_TRUE(is_safe_external_url("https://beta.playants.org/hub/login?desktop=0123456789abcdef", true));
+        ASSERT_TRUE(is_safe_external_url("https://play.playants.org/hub/login?desktop=0123456789abcdef", true));
+        ASSERT_FALSE(is_safe_external_url("https://beta.playants.org/hub/login?desktop=0123456789abcdef", true));
         ASSERT_TRUE(is_safe_external_url("http://127.0.0.1:8080/hub/login?desktop=abc", false));
         ASSERT_FALSE(is_safe_external_url("http://127.0.0.1:8080/hub/login?desktop=abc", true));
-        ASSERT_FALSE(is_safe_external_url("http://beta.playants.org/hub/login?desktop=abc", false));
+        ASSERT_FALSE(is_safe_external_url("http://play.playants.org/hub/login?desktop=abc", false));
         ASSERT_FALSE(is_safe_external_url("file:///C:/Windows/System32/cmd.exe", false));
         ASSERT_FALSE(is_safe_external_url("ms-msdt:/id", false));
         ASSERT_FALSE(is_safe_external_url("javascript:alert(1)", false));
         ASSERT_FALSE(is_safe_external_url("\\\\server\\share\\file", false));
-        ASSERT_FALSE(is_safe_external_url("https://beta.playants.org/hub/login?desktop=abc\"&x=1", false));
-        ASSERT_FALSE(is_safe_external_url("https://beta.playants.org/hub/login?desktop=abc#frag", false));
+        ASSERT_FALSE(is_safe_external_url("https://play.playants.org/hub/login?desktop=abc\"&x=1", false));
+        ASSERT_FALSE(is_safe_external_url("https://play.playants.org/hub/login?desktop=abc#frag", false));
 
-        ASSERT_TRUE(is_valid_hub_login_url("https://beta.playants.org/hub/login?desktop=0123456789abcdef", prod_base, true));
-        ASSERT_FALSE(is_valid_hub_login_url("https://beta.playants.org/redirect?next=/hub/login?desktop=abc", prod_base, true));
-        ASSERT_FALSE(is_valid_hub_login_url("https://beta.playants.org/hub/login?desktop=abc&extra=1", prod_base, true));
-        ASSERT_FALSE(is_valid_hub_login_url("https://beta.playants.org/hub/login?desktop=", prod_base, true));
+        ASSERT_TRUE(is_valid_hub_login_url("https://play.playants.org/hub/login?desktop=0123456789abcdef", prod_base, true));
+        ASSERT_FALSE(is_valid_hub_login_url("https://play.playants.org/redirect?next=/hub/login?desktop=abc", prod_base, true));
+        ASSERT_FALSE(is_valid_hub_login_url("https://play.playants.org/hub/login?desktop=abc&extra=1", prod_base, true));
+        ASSERT_FALSE(is_valid_hub_login_url("https://play.playants.org/hub/login?desktop=", prod_base, true));
         ASSERT_FALSE(is_valid_hub_login_url("https://other.example.org/hub/login?desktop=abc", prod_base, false));
 
         std::error_code ec;

@@ -168,7 +168,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 } else {
                     const std::string normalized = format_http_base_url(parsed_http);
                     if (!is_url_allowed_in_build(normalized)) {
-                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": only https://beta.playants.org is allowed in release builds";
+                        if (cfg.startup_error.empty()) cfg.startup_error = "--map-server " + raw + ": only https://play.playants.org is allowed in release builds";
                     } else {
                         cfg.map_server_url = normalized;
                     }
@@ -282,7 +282,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 target.resize(colon);
             }
             if (ants::RELEASE_BUILD) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--join " + target + ": direct TCP joins are disabled in release builds (only wss://beta.playants.org/ws is permitted)";
+                if (cfg.startup_error.empty()) cfg.startup_error = "--join " + target + ": direct TCP joins are disabled in release builds (only wss://play.playants.org/ws is permitted)";
             } else if (net::is_non_canonical_ipv4(target)) {
                 if (cfg.startup_error.empty()) cfg.startup_error = "--join " + target + ": non-canonical IPv4 host literals are not allowed";
             }
@@ -430,7 +430,7 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             ServerAddress parsed;
             std::string why;
             if (i + 1 >= argc) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--server needs HOST[:PORT] or wss://HOST/ws, e.g. --server wss://beta.playants.org/ws";
+                if (cfg.startup_error.empty()) cfg.startup_error = "--server needs HOST[:PORT] or wss://HOST/ws, e.g. --server wss://play.playants.org/ws";
             } else {
                 cfg.server = argv[++i];
                 if (!parse_server(cfg.server, parsed, why)) {

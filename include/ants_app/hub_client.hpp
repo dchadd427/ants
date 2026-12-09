@@ -47,7 +47,7 @@ struct HubAccount {
 struct HubPlayPass {
     std::string name;
     std::string pass;          // "<unix_ts>.<32hex>" (validated with net::valid_pass_shape)
-    std::string origin;        // canonical issuing Hub origin (e.g. "https://beta.playants.org")
+    std::string origin;        // canonical issuing Hub origin (e.g. "https://play.playants.org")
     bool valid() const noexcept { return !name.empty() && !pass.empty(); }
 };
 
@@ -187,7 +187,7 @@ bool hub_token_store_save_for_origin(const std::string& path, const std::string&
 /// Loads and validates a stored 32-hex session token (decrypting DPAPI on Windows; reads both legacy and v2 records).
 bool hub_token_store_load(const std::string& path, std::string& out_token, std::string* error = nullptr);
 
-/// Loads and validates a stored 32-hex session token ONLY if bound to `expected_origin` (accepts legacy bare tokens ONLY for https://beta.playants.org).
+/// Loads and validates a stored 32-hex session token ONLY if bound to `expected_origin` (accepts legacy bare tokens ONLY for https://play.playants.org).
 bool hub_token_store_load_for_origin(const std::string& path,
                                      const std::string& expected_origin,
                                      std::string& out_token,

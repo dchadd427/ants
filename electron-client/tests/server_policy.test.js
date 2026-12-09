@@ -71,7 +71,7 @@ test('isLoopbackHost catches all IPv4, IPv6, bracketed, trailing-dot, and *.loca
   }
 
   const allowedHosts = [
-    'beta.playants.org',
+    'play.playants.org',
     'playants.org',
     '192.168.1.20',
     '10.0.0.5',
@@ -114,8 +114,8 @@ test('isLoopbackUrl detects loopback across http(s) and ws(s) URLs and allows pr
   }
 
   const allowedUrls = [
-    'https://beta.playants.org',
-    'wss://beta.playants.org/ws',
+    'https://play.playants.org',
+    'wss://play.playants.org/ws',
     'http://192.168.1.20:8080',
     'ws://10.0.0.5:4002/ws',
     '',
@@ -139,7 +139,7 @@ test('resolveServerPolicy hard-blocks local dev env, loopback URLs, and dev comp
   assert.equal(policy.isPackaged, true);
   assert.equal(policy.isDevServer, false);
   assert.equal(policy.allowLoopback, false);
-  assert.equal(policy.getActiveServerUrl(), 'https://beta.playants.org');
+  assert.equal(policy.getActiveServerUrl(), 'https://play.playants.org');
 
   for (const bad of [
     'http://127.0.0.1:8080',
@@ -149,24 +149,26 @@ test('resolveServerPolicy hard-blocks local dev env, loopback URLs, and dev comp
     'http://[::ffff:127.0.0.1]:8080',
     'http://0.0.0.0:8080',
     'http://0.1.2.3:8080',
-    'http://beta.playants.org',
+    'http://play.playants.org',
+    'https://beta.playants.org',
+    'wss://beta.playants.org/ws',
     'https://evil.example',
-    'https://user:pass@beta.playants.org',
+    'https://user:pass@play.playants.org',
     'http://192.168.1.50:8080',
     'http://169.254.169.254',
     'file:///etc/passwd',
     'not-a-url',
     '',
   ]) {
-    assert.equal(policy.normalizeServerUrl(bad), 'https://beta.playants.org', `packaged must block ${bad}`);
+    assert.equal(policy.normalizeServerUrl(bad), 'https://play.playants.org', `packaged must block ${bad}`);
     assert.equal(policy.isUrlAllowed(bad, { allowWs: true }), false, `packaged isUrlAllowed must reject ${bad}`);
   }
-  assert.equal(policy.normalizeServerUrl('https://beta.playants.org/'), 'https://beta.playants.org');
-  assert.equal(policy.isUrlAllowed('https://beta.playants.org', { allowWs: false }), true);
-  assert.equal(policy.isUrlAllowed('wss://beta.playants.org/ws', { allowWs: true }), true);
-  assert.equal(policy.isUrlAllowed('ws://beta.playants.org/ws', { allowWs: true }), false);
+  assert.equal(policy.normalizeServerUrl('https://play.playants.org/'), 'https://play.playants.org');
+  assert.equal(policy.isUrlAllowed('https://play.playants.org', { allowWs: false }), true);
+  assert.equal(policy.isUrlAllowed('wss://play.playants.org/ws', { allowWs: true }), true);
+  assert.equal(policy.isUrlAllowed('ws://play.playants.org/ws', { allowWs: true }), false);
 
-  assert.deepEqual(Array.from(policy.companionAllowedOrigins), ['https://beta.playants.org']);
+  assert.deepEqual(Array.from(policy.companionAllowedOrigins), ['https://play.playants.org']);
   assert.equal(policy.companionAllowedOrigins.has('http://127.0.0.1:8080'), false);
   assert.equal(policy.companionAllowedOrigins.has('http://localhost:8080'), false);
 });
@@ -186,7 +188,7 @@ test('resolveServerPolicy preserves dev stack URL and dev companion origins when
   assert.equal(devPolicy.getActiveServerUrl(), 'http://127.0.0.1:8080');
   assert.equal(devPolicy.companionAllowedOrigins.has('http://127.0.0.1:8080'), true);
   assert.equal(devPolicy.companionAllowedOrigins.has('http://localhost:8080'), true);
-  assert.equal(devPolicy.companionAllowedOrigins.has('https://beta.playants.org'), true);
+  assert.equal(devPolicy.companionAllowedOrigins.has('https://play.playants.org'), true);
 
   const nonDevUnpackaged = resolveServerPolicy({
     isPackaged: false,
@@ -194,7 +196,7 @@ test('resolveServerPolicy preserves dev stack URL and dev companion origins when
     defaultServerUrl: DEFAULT_SERVER_URL,
   });
   assert.equal(nonDevUnpackaged.isDevServer, false);
-  assert.equal(nonDevUnpackaged.getActiveServerUrl(), 'https://beta.playants.org');
+  assert.equal(nonDevUnpackaged.getActiveServerUrl(), 'https://play.playants.org');
 });
 
 test('launch_args enforces allowLoopback=false for packaged builds and emits --server for dev solo/menu launches', () => {
@@ -202,11 +204,11 @@ test('launch_args enforces allowLoopback=false for packaged builds and emits --s
   assert.equal(toGameWsUrl('http://127.0.0.1:8080', { allowLoopback: false }), '');
   assert.equal(toGameWsUrl('ws://localhost:8080/ws', { allowLoopback: false }), '');
   assert.equal(toGameWsUrl('ws://[::1]:8080/ws', { allowLoopback: false }), '');
-  assert.equal(toGameWsUrl('https://beta.playants.org', { allowLoopback: false }), 'wss://beta.playants.org/ws');
+  assert.equal(toGameWsUrl('https://play.playants.org', { allowLoopback: false }), 'wss://play.playants.org/ws');
 
   assert.equal(normalizeMapServerUrl('http://127.0.0.1:8080', { allowLoopback: false }), '');
   assert.equal(normalizeMapServerUrl('http://sub.localhost:8080', { allowLoopback: false }), '');
-  assert.equal(normalizeMapServerUrl('https://beta.playants.org/', { allowLoopback: false }), 'https://beta.playants.org');
+  assert.equal(normalizeMapServerUrl('https://play.playants.org/', { allowLoopback: false }), 'https://play.playants.org');
 
   const packagedArgs = buildGameArgs(
     {
@@ -224,15 +226,15 @@ test('launch_args enforces allowLoopback=false for packaged builds and emits --s
 
   const packagedProdArgs = buildGameArgs(
     {
-      joinUrl: 'https://beta.playants.org',
+      joinUrl: 'https://play.playants.org',
       room: 'room-1',
-      mapServer: 'https://beta.playants.org',
+      mapServer: 'https://play.playants.org',
     },
     BASE_SETTINGS,
     { allowLoopback: false }
   );
-  assert.equal(packagedProdArgs[packagedProdArgs.indexOf('--join-url') + 1], 'wss://beta.playants.org/ws');
-  assert.equal(packagedProdArgs[packagedProdArgs.indexOf('--map-server') + 1], 'https://beta.playants.org');
+  assert.equal(packagedProdArgs[packagedProdArgs.indexOf('--join-url') + 1], 'wss://play.playants.org/ws');
+  assert.equal(packagedProdArgs[packagedProdArgs.indexOf('--map-server') + 1], 'https://play.playants.org');
 
   // Unpackaged dev mode solo/menu launch passes --server ws://127.0.0.1:8080/ws (no --join-url)
   const devSoloArgs = buildGameArgs(

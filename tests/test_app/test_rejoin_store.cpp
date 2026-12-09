@@ -183,7 +183,7 @@ void run_text_tests() {
 
     TEST_CASE("RS1.2 The Text Of A Server Is The One NetGame Keeps In A Key (host:port, [v6]:port, The URL Of The Browser's Way)") {
         ASSERT_EQ(rejoin_server_text("10.0.0.5", 4001, ""), std::string("10.0.0.5:4001"));
-        ASSERT_EQ(rejoin_server_text("beta.playants.org", 4444, ""), std::string("beta.playants.org:4444"));
+        ASSERT_EQ(rejoin_server_text("play.playants.org", 4444, ""), std::string("play.playants.org:4444"));
         ASSERT_EQ(rejoin_server_text("::1", 4001, ""), std::string("[::1]:4001"));
         ASSERT_EQ(rejoin_server_text("", 0, "wss://play.example.org/game"), std::string("wss://play.example.org/game"));
         ASSERT_EQ(rejoin_server_text("10.0.0.5", 4001, "ws://x/y"), std::string("ws://x/y"));       // the URL wins, as it does in NetGame::server_text
