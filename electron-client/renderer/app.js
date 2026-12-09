@@ -275,15 +275,18 @@
     return label ? label.charAt(0).toUpperCase() : (['G', 'R', 'B', 'K'][seatIdx] || '?');
   }
 
+  function pingBarTier(pingMs) {
+    const rounded = normalizePingMs(pingMs);
+    if (rounded === null) return 'ping-unknown';
+    if (rounded <= 50) return 'ping-good';
+    if (rounded <= 100) return 'ping-ok';
+    if (rounded <= 180) return 'ping-fair';
+    return 'ping-poor';
+  }
+
   function buildPingBars(pingMs, unknownLabel) {
     const rounded = normalizePingMs(pingMs);
-    let cls = 'ping-unknown';
-    if (rounded !== null) {
-      if (rounded <= 50) cls = 'ping-good';
-      else if (rounded <= 100) cls = 'ping-ok';
-      else if (rounded <= 180) cls = 'ping-fair';
-      else cls = 'ping-poor';
-    }
+    const cls = pingBarTier(rounded);
     const wrap = el('span', `ping-bars ${cls}`);
     const tooltip =
       rounded !== null
@@ -407,6 +410,8 @@
     wsPingTimer: null,
     wsPingSentAt: 0,
     myPingMs: null,
+    lastHubReportedPingMs: null,
+    myWhoRowId: null,
     lastPresenceKey: '',
     desktopAppDetected: false,
     lastBeaconProbeAt: 0,
@@ -2592,12 +2597,24 @@
 
     client.on('room', (room) => {
       if (client !== state.lobbyClient) return;
+      const prevSeatRtts = Array.isArray(state.lobby.seats)
+        ? state.lobby.seats.map((s) => (s && (s.role === 'you' || s.role === 'human') ? `${s.role}:${s.name || ''}:${normalizePingMs(s.rtt)}` : ''))
+        : [];
       syncNewRoomIfLeader(room);
       applyServerRoomToState(room);
+      const nextSeatRtts = Array.isArray(state.lobby.seats)
+        ? state.lobby.seats.map((s) => (s && (s.role === 'you' || s.role === 'human') ? `${s.role}:${s.name || ''}:${normalizePingMs(s.rtt)}` : ''))
+        : [];
+      const seatRttChanged =
+        prevSeatRtts.length !== nextSeatRtts.length ||
+        nextSeatRtts.some((sig, i) => sig !== prevSeatRtts[i]);
       if (state.activeView === 'lobby') {
         renderLobbyView();
       } else {
         syncActiveRoomBar();
+      }
+      if (seatRttChanged) {
+        renderSidebarPlayers();
       }
       sendHubPresence();
     });
@@ -2920,6 +2937,7 @@
     } else {
       setActiveView('hub');
     }
+    renderSidebarPlayers();
     sendHubPresence(true);
     setTimeout(() => pollHubState(), 200);
   }
@@ -3249,12 +3267,18 @@
     }
   }
 
-  function lookupHubPlayerPing(playerName) {
-    if (typeof playerName !== 'string' || !playerName.trim()) return null;
+  function stripPlayerNameDecoration(rawName) {
+    if (typeof rawName !== 'string' || !rawName.trim()) return '';
+    const trimmed = rawName.trim();
     const stripped = window.AntsNameLetters && typeof window.AntsNameLetters.split === 'function'
-      ? (window.AntsNameLetters.split(playerName.trim()).name || playerName.trim())
-      : playerName.trim().replace(/^\[[^\]\s]{2,5}\]\s+/, '').replace(/ \(Guest\)$/, '');
-    const target = stripped.trim().toLowerCase();
+      ? (window.AntsNameLetters.split(trimmed).name || trimmed)
+      : trimmed.replace(/^\[[^\]\s]{2,5}\]\s+/, '').replace(/ \(Guest\)$/, '');
+    return stripped.trim().toLowerCase();
+  }
+
+  function lookupHubPlayerPing(playerName) {
+    const target = stripPlayerNameDecoration(playerName);
+    if (!target) return null;
     const lists = [state.onlinePlayers, state.hub && state.hub.players];
     for (const list of lists) {
       if (!Array.isArray(list)) continue;
@@ -3263,6 +3287,34 @@
           const val = normalizePingMs(p.ping);
           if (val !== null) return val;
         }
+      }
+    }
+    return null;
+  }
+
+  function isSelfWhoRow(item, myNameLower) {
+    if (!item || typeof item !== 'object') return false;
+    const hasMyRowId = Number.isInteger(state.myWhoRowId) && state.myWhoRowId > 0;
+    const hasItemRowId = Number.isInteger(item.rowId) && item.rowId > 0;
+    if (hasMyRowId && hasItemRowId) {
+      return item.rowId === state.myWhoRowId;
+    }
+    return Boolean(myNameLower && typeof item.name === 'string' && item.name.trim().toLowerCase() === myNameLower);
+  }
+
+  function lookupActiveLobbySeatPing(item, isSelfRow) {
+    if (!state.lobby || !state.lobby.connected || !Array.isArray(state.lobby.seats)) return null;
+    if (isSelfRow) {
+      const selfSeat = state.lobby.seats.find((s) => s && s.role === 'you');
+      return selfSeat ? normalizePingMs(selfSeat.rtt) : null;
+    }
+    const target = stripPlayerNameDecoration(item && item.name);
+    if (!target) return null;
+    for (const seat of state.lobby.seats) {
+      if (!seat || seat.role !== 'human') continue;
+      if (stripPlayerNameDecoration(seat.name) === target) {
+        const rtt = normalizePingMs(seat.rtt);
+        if (rtt !== null) return rtt;
       }
     }
     return null;
@@ -4523,6 +4575,7 @@
           state.whoRowsById.delete(key);
           continue;
         }
+        const rowPing = normalizePingMs(row.ping);
         state.whoRowsById.set(key, {
           ...(Number.isInteger(row.i) && row.i > 0 ? { rowId: row.i } : {}),
           name: row.name,
@@ -4535,6 +4588,7 @@
           ...(typeof row.map === 'string' && row.map ? { map: row.map } : {}),
           ...(Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
           ...(typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+          ...(rowPing !== null ? { ping: rowPing } : {}),
         });
       }
     }
@@ -4738,9 +4792,15 @@
     state.wsAuthenticated = false;
     state.wsSawWelcome = false;
     state.discordUser = null;
+    state.myWhoRowId = null;
+    state.myPingMs = null;
+    state.lastHubReportedPingMs = null;
+    state.wsPingSentAt = 0;
+    state.whoRowsById = new Map();
     state.onlineCount = 0;
     state.onlinePlayers = [];
     renderSidebarPlayers();
+    if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
     updateProfileHeader();
     updateNavStats();
   }
@@ -4782,13 +4842,28 @@
     if (patch && typeof patch.map === 'string' && patch.map) payload.map = patch.map;
     if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
     if (patch && typeof patch.code === 'string' && patch.code && payload.pub === true) payload.code = patch.code;
-    if (typeof state.myPingMs === 'number' && Number.isFinite(state.myPingMs)) {
-      payload.ping = Math.max(0, Math.min(9999, Math.round(state.myPingMs)));
+    const normalizedPing = normalizePingMs(state.myPingMs);
+    let reportedPing = normalizedPing;
+    if (
+      !force &&
+      normalizedPing !== null &&
+      state.lastHubReportedPingMs !== null &&
+      state.lastHubReportedPingMs !== undefined &&
+      pingBarTier(normalizedPing) === pingBarTier(state.lastHubReportedPingMs) &&
+      Math.abs(normalizedPing - state.lastHubReportedPingMs) < 15
+    ) {
+      reportedPing = state.lastHubReportedPingMs;
+    }
+    if (reportedPing !== null) {
+      payload.ping = reportedPing;
     }
     const serialized = JSON.stringify(payload);
     if (!force && serialized === state.lastPresenceKey) return;
     state.lastPresenceKey = serialized;
-    try { state.ws.send(serialized); } catch (_err) {}
+    try {
+      state.ws.send(serialized);
+      if (reportedPing !== null) state.lastHubReportedPingMs = reportedPing;
+    } catch (_err) {}
   }
 
   function findActiveLiveMatchForDiscord() {
@@ -4884,24 +4959,36 @@
     sendCustomPresence({ at: 'look' }, force);
   }
 
+  function recordHubPingSample(sentTs) {
+    if (typeof sentTs !== 'number' || !Number.isFinite(sentTs) || sentTs <= 0) return false;
+    const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sentTs)));
+    const prev = state.myPingMs;
+    const baseline = state.lastHubReportedPingMs === undefined ? prev : state.lastHubReportedPingMs;
+    state.myPingMs = rtt;
+    const shouldPush =
+      prev === null ||
+      baseline === null ||
+      pingBarTier(rtt) !== pingBarTier(baseline) ||
+      Math.abs(rtt - baseline) >= 15;
+    if (shouldPush) {
+      sendHubPresence(true);
+    }
+    renderSidebarPlayers();
+    if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
+    return true;
+  }
+
   function handleGlobalChatMessage(msg) {
     if (msg.t === 'pong') {
       const sent = typeof msg.ts === 'number' && msg.ts > 0 ? msg.ts : state.wsPingSentAt;
-      if (sent > 0) {
-        const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sent)));
-        const prev = state.myPingMs;
-        state.myPingMs = rtt;
-        if (prev === null || Math.abs(rtt - prev) >= 5) {
-          sendHubPresence(true);
-        }
-        renderSidebarPlayers();
-      }
+      recordHubPingSample(sent);
       return;
     }
 
     if (msg.t === 'welcome') {
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
+      state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
       state.wsAuthenticated = Boolean(msg.you && msg.you.name);
       if (state.wsAuthenticated) {
         state.discordUser = parseHubYouPayload(msg.you, state.discordUser);
@@ -4968,6 +5055,7 @@
       } else {
         state.wsAuthenticated = false;
         state.initialAuthSignedIn = false;
+        state.myWhoRowId = null;
         state.discordUser = null;
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
       }
@@ -5053,8 +5141,14 @@
       if (typeof msg.n === 'number') state.onlineCount = msg.n;
       else if (typeof msg.count === 'number') state.onlineCount = msg.count;
       else if (typeof msg.online === 'number') state.onlineCount = msg.online;
+      let rendered = false;
       if (Array.isArray(msg.players)) {
         state.onlinePlayers = msg.players;
+      }
+      if (typeof msg.ts === 'number' && Number.isFinite(msg.ts) && msg.ts > 0) {
+        rendered = recordHubPingSample(msg.ts);
+      }
+      if (!rendered && Array.isArray(msg.players)) {
         renderSidebarPlayers();
         if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
       }
@@ -5124,6 +5218,8 @@
       minWakeGapMs: HUB_MIN_WAKE_GAP_MS,
       onConnecting: () => {
         state.lastPresenceKey = '';
+        state.lastHubReportedPingMs = null;
+        state.myWhoRowId = null;
         state.ws = null;
         state.wsConnected = false;
         state.wsAuthenticated = false;
@@ -5485,10 +5581,13 @@
         const pres = item._pres || resolvePlayerPresence(item);
         const row = el('div', 'p-row is-interactive');
         row.setAttribute('tabindex', '0');
+        const isSelfRow = isSelfWhoRow(item, myNameLower);
+        const seatPing = lookupActiveLobbySeatPing(item, isSelfRow);
+        const selfPing = isSelfRow ? normalizePingMs(state.myPingMs) : null;
         const directPing = normalizePingMs(item.ping);
-        const pingVal = directPing !== null
-          ? directPing
-          : (item.name && item.name.toLowerCase() === myNameLower ? normalizePingMs(state.myPingMs) : null);
+        const pingVal = seatPing !== null
+          ? seatPing
+          : (selfPing !== null ? selfPing : directPing);
         const { node: pingBars, tooltip: pingTooltip } = buildPingBars(pingVal);
         row.title = `${pingTooltip} \u00b7 Right-click for options`;
         const playerMenuPayload = {
@@ -5538,7 +5637,6 @@
         const nameEl = el('div', 'p-name');
         nameEl.title = pingTooltip;
         appendNameWithTagSafe(nameEl, item.name || 'Player', typeof item.tag === 'string' ? item.tag : '');
-        const isSelfRow = Boolean(item.name && item.name.toLowerCase() === myNameLower);
         if (isSelfRow) {
           nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
         }

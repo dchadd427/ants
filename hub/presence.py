@@ -12,7 +12,7 @@ Messages (JSON, docs/HUB.md has the table):
                                                        may not chat (muted, too new) has none of it kept
   down  {"t":"who","full":bool,"n","g","more","rows":[row,...],"gone":[id,...]}
         the welcome of a login says `me`, the number of the row that is the account's own
-A private room or match is a row with `priv`:true (kept for an account that may not chat too: a fact, never a map, seats or code); a game against the computer is `solo`:true, with `map` where the page said one. A row is {"i": a number that names it while the person is here, "name", "at", "pic" (the public name of the account's picture, 32 hex digits, where it has one that may be shown), "mod" and "role" (`mod` or `admin`: moderators only), and for a public room "pub", "map" (a file name), "n", "of", "code"}. A socket that said nothing is looking.
+A private room or match is a row with `priv`:true (kept for an account that may not chat too: a fact, never a map, seats or code); a game against the computer is `solo`:true, with `map` where the page said one. A row is {"i": a number that names it while the person is here, "name", "at", "pic" (the public name of the account's picture, 32 hex digits, where it has one that may be shown), "mod" and "role" (`mod` or `admin`: moderators only), "ping" (optional client-reported RTT ms, 0 to 9999, never on `away` and omitted for accounts that may not chat), and for a public room "pub", "map" (a file name), "n", "of", "code"}. A socket that said nothing is looking.
 A `here` of a page that waits in a room may carry `inv` {"code","map","n","of"}: the room's code (even of an invite-only room), its map's file name and its seats, kept for invitations only (docs/HUB_PEOPLE.md) and never in a row or a frame.
 A `here` that is not what a page says is refused with the code `here` and is a mistake of the socket; a second `who` too soon is not (it costs the socket a frame more, like any refusal that is not its doing).
 """
@@ -26,6 +26,7 @@ AWAY = "away"
 WEIGHT = {"look": 0, "wait": 1, "play": 2}              # of the sockets of one account, the one that is doing the most is the account's row
 RANK = {"wait": 0, "play": 1, "look": 2, "away": 3}                # when there are more people than rows: moderators first, then those who wait (a Join is there), those who play, those who look
 SEATS = 4
+PING_MAX = 9999
 REFUSED = "here"                                        # the code of the `err` for a `here` that is not what a page says (the chat's own codes are for its lines)
 ROOM_CODE = re.compile(r"[a-z0-9_-]{1,32}\Z")           # (the codes that the game server makes for a room: lower case, the page's own rule)
 MAP_FILE = re.compile(r"[ -~]{5,64}\Z")                 # (a map's file name as the game takes it, net::valid_map_name: printable ASCII, 5 to 64 characters; double spaces and dots are fine)
@@ -33,7 +34,7 @@ NOT_IN_A_FILE_NAME = frozenset('/\\:*?"<>|')
 RESERVED_WINDOWS_NAMES = frozenset(("CON", "PRN", "AUX", "NUL") + tuple("COM%d" % i for i in range(1, 10)) + tuple("LPT%d" % i for i in range(1, 10)))
 
 Room = collections.namedtuple("Room", "code map n of seq")        # the room that a page that waits in one is in, as it told the hub for invitations (docs/HUB_PEOPLE.md): never in the list, never to a page, only in an invitation's alert
-Where = collections.namedtuple("Where", "at map n of pub code seq priv solo", defaults=(False, False))       # priv: the page said the room or match is private (a fact and nothing else); solo: a game against the computer (no room)
+Where = collections.namedtuple("Where", "at map n of pub code seq priv solo ping", defaults=(False, False, None))       # priv: the page said the room or match is private (a fact and nothing else); solo: a game against the computer (no room); ping: optional client-reported RTT ms
 
 
 def whole(value, low, high):
@@ -49,9 +50,7 @@ def map_file(value):
     return value
 
 
-def parse_here(msg, seq):
-    """What a page said it is doing, as a Where; None when it is not what a page says (a field of the wrong kind or size). Details are kept only where they belong and only for a room that
-    the page calls public: a private room is "a private room" and nothing more (no map, no seats, never a code), a match has no code, and a visitor who is looking has none of it."""
+def _parse_where(msg, seq):
     at = msg.get("at")
     if at not in AT or ("pub" in msg and not isinstance(msg["pub"], bool)) or ("solo" in msg and not isinstance(msg["solo"], bool)):
         return None
@@ -71,6 +70,18 @@ def parse_here(msg, seq):
     if at == "play":
         return Where(at, file, n, None, True, None, seq)
     return Where(at, file, n, size, True, code, seq)
+
+
+def parse_here(msg, seq):
+    """What a page said it is doing, as a Where; None when it is not what a page says (a field of the wrong kind or size). Details are kept only where they belong and only for a room that
+    the page calls public: a private room is "a private room" and nothing more (no map, no seats, never a code), a match has no code, and a visitor who is looking has none of it."""
+    ping = msg.get("ping")
+    if ping is not None and not whole(ping, 0, PING_MAX):
+        return None
+    where = _parse_where(msg, seq)
+    if where is None or ping is None:
+        return where
+    return where._replace(ping=ping)
 
 
 def parse_room(msg, seq):
@@ -118,6 +129,8 @@ def row_of(ident, name, mod, where, pic=None, tag=""):
         row["solo"] = True                      # (a game against the computer, with the map if the page said one)
         if where.map is not None:
             row["map"] = where.map
+    if where is not None and where.ping is not None and where.at != AWAY:
+        row["ping"] = where.ping
     return row
 
 
@@ -238,7 +251,7 @@ class Presence:
         """The list as it is now: the people (an account once), who of them is where, in the order that decides who is left out when there are more than `who_rows_max`. An account that is banned from the chat is
         a guest here (counted, never named); one that is muted, or too new to chat, is named and has none of the room's details: what a page says is kept for the accounts that may speak."""
         banned, muted = self.restricted()
-        best, guests = {}, 0
+        best, pings, guests = {}, {}, 0
         for peer in self.chat.peers:
             if getattr(peer, "closed", False):
                 continue
@@ -250,6 +263,14 @@ class Presence:
             key = (WEIGHT[where.at], where.seq) if where else (0, 0)
             if who.account_id not in best or key > best[who.account_id][0]:
                 best[who.account_id] = (key, (who.name, who.tag), where, who.young)
+            if where is not None and where.ping is not None:
+                prev = pings.get(who.account_id)
+                if prev is None or where.seq > prev[0]:
+                    pings[who.account_id] = (where.seq, where.ping)
+        for account, (_, ping) in pings.items():
+            entry = best.get(account)
+            if entry is not None and entry[2] is not None and entry[2].ping is None:
+                best[account] = (entry[0], entry[1], entry[2]._replace(ping=ping), entry[3])
         # (the numbers of people who left are dropped once a tick, in flush: a look between a close and the tick must not take the number of a person who is about to be Away)
         for account in banned.intersection(best):
             del best[account]

@@ -546,6 +546,30 @@ class TheRules(WorldTest):
         self.assertEqual(self.reader.sent, [{"t": "online", "n": 3}])
         self.assertEqual(self.reader.strikes, 0)
 
+    def test_a_ping_echoes_valid_ts_and_omits_invalid_ts_sync_and_async(self):
+        async def run_db(fn):
+            return fn()
+
+        for ts in (0, 1_700_000_000_000, 9_999_999_999_999):
+            sync_peer = self.w.join(None)
+            self.w.chat.on_text(sync_peer, json.dumps({"t": "ping", "ts": ts}))
+            self.assertEqual(sync_peer.sent, [{"t": "online", "n": self.w.chat.presence.people(), "ts": ts}])
+            self.assertEqual(sync_peer.strikes, 0)
+            async_peer = self.w.join(None)
+            asyncio.run(self.w.chat.on_text_async(async_peer, json.dumps({"t": "ping", "ts": ts}), run_db))
+            self.assertEqual(async_peer.sent, [{"t": "online", "n": self.w.chat.presence.people(), "ts": ts}])
+            self.assertEqual(async_peer.strikes, 0)
+
+        for bad in (None, True, False, -1, 10_000_000_000_000, 1.5, "123", [1], {"a": 1}):
+            sync_peer = self.w.join(None)
+            self.w.chat.on_text(sync_peer, json.dumps({"t": "ping", "ts": bad}))
+            self.assertEqual(sync_peer.sent, [{"t": "online", "n": self.w.chat.presence.people()}], repr(bad))
+            self.assertEqual(sync_peer.strikes, 0, repr(bad))
+            async_peer = self.w.join(None)
+            asyncio.run(self.w.chat.on_text_async(async_peer, json.dumps({"t": "ping", "ts": bad}), run_db))
+            self.assertEqual(async_peer.sent, [{"t": "online", "n": self.w.chat.presence.people()}], repr(bad))
+            self.assertEqual(async_peer.strikes, 0, repr(bad))
+
     def test_unreadable_messages_are_mistakes(self):
         deep = "[" * 1500 + "]" * 1500
         for raw in ("", "{", "null", "5", '"say"', "[]", '{"t":5}', '{"t":"nope"}', '{"text":"x"}', "NaN", '{"t":NaN}', '{"t":"say","text":Infinity}', deep, '{"t":"say","text":' + deep + "}",
