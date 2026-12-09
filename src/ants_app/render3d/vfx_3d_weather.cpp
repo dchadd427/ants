@@ -68,71 +68,124 @@ void emit_storm_ground_lightning(float lo_x, float hi_x,
                                  float lo_z, float hi_z,
                                  float map_w, float map_h,
                                  int32_t quality,
-                                 const StormLightningSample& strike,
+                                 const StormLightningSample* lightning_strike,
                                  const ants::sim::WorldState* world_fog_guard,
-                                 VfxFrameData& out) {
-    if (!strike.is_ground_strike) return;
+                                 VfxFrameData& out,
+                                 StormLightningAnchor* lightning_anchor) {
+    if (lightning_strike == nullptr || !lightning_strike->is_ground_strike) {
+        if (lightning_anchor != nullptr) *lightning_anchor = StormLightningAnchor{};
+        return;
+    }
+    const StormLightningSample& strike = *lightning_strike;
     const float age = strike.strike_age_sec;
-    if (!std::isfinite(age) || age < 0.0f || age >= 1.45f) return;
+    if (!std::isfinite(age) || age < 0.0f || age >= 1.45f) {
+        if (lightning_anchor != nullptr) *lightning_anchor = StormLightningAnchor{};
+        return;
+    }
 
-    const float mw = std::max(1.0f, map_w);
-    const float mh = std::max(1.0f, map_h);
-    if (std::min(hi_x, mw) <= std::max(lo_x, 0.0f) || std::min(hi_z, mh) <= std::max(lo_z, 0.0f)) return;
-
-    const float half_w = std::max(1.0f, 0.5f * (hi_x - lo_x));
-    const float half_h = std::max(1.0f, 0.5f * (hi_z - lo_z));
-    const float cam_cx = 0.5f * (lo_x + hi_x);
-    const float cam_cz = 0.5f * (lo_z + hi_z);
     const uint32_t seed = (strike.strike_seed != 0u) ? strike.strike_seed : 0x51A7BEEFu;
     const float bolt_int = clamp01(strike.bolt_intensity);
 
-    const float pad_x = std::min(1.5f, mw * 0.15f);
-    const float pad_z = std::min(1.5f, mh * 0.15f);
-    const float vis_x0 = std::max(lo_x + half_w * 0.16f, pad_x);
-    const float vis_x1 = std::min(hi_x - half_w * 0.16f, mw - pad_x);
-    // Keep ground contact below the top strip of the viewport so the full jagged bolt sweeps visibly from sky to earth.
-    const float vis_z0 = std::max(lo_z + half_h * 0.24f, pad_z);
-    const float vis_z1 = std::min(hi_z - half_h * 0.16f, mh - pad_z);
-    const float bx0 = (vis_x0 <= vis_x1) ? vis_x0 : std::clamp(cam_cx, pad_x, mw - pad_x);
-    const float bx1 = (vis_x0 <= vis_x1) ? vis_x1 : bx0;
-    const float bz0 = (vis_z0 <= vis_z1) ? vis_z0 : std::clamp(cam_cz, pad_z, mh - pad_z);
-    const float bz1 = (vis_z0 <= vis_z1) ? vis_z1 : bz0;
+    StormLightningAnchor local_anchor{};
+    StormLightningAnchor& anchor = (lightning_anchor != nullptr) ? *lightning_anchor : local_anchor;
 
-    // Choose a deterministic off-center strike position (15%-45% of view extent), preferring solid ground & FoW-visible tiles.
-    const float ang0 = clamp01(strike.strike_u) * kTwoPi;
-    const float r0 = 0.30f + 0.36f * clamp01(strike.strike_v);
-    float sx = cam_cx;
-    float sz = cam_cz;
-    bool found_land = false;
-    bool found_any = false;
-    bool landed_on_water = false;
-    for (uint32_t attempt = 0u; attempt < 10u; ++attempt) {
-        const float ang = (attempt == 0u) ? ang0 : (ang0 + static_cast<float>(attempt) * 2.39996323f);
-        const float r_frac = (attempt == 0u) ? r0 : (0.24f + 0.44f * hash01(seed + attempt * 37u + 11u));
-        const float cand_x = std::clamp(cam_cx + std::cos(ang) * half_w * r_frac, bx0, bx1);
-        const float cand_z = std::clamp(cam_cz + std::sin(ang) * half_h * r_frac + half_h * 0.08f, bz0, bz1);
-        if (!tile_visible(world_fog_guard, cand_x, cand_z)) continue;
-        const bool water = is_water_tile(world_fog_guard, cand_x, cand_z);
-        if (!found_any) {
-            sx = cand_x;
-            sz = cand_z;
-            found_any = true;
-            landed_on_water = water;
-        }
-        if (!water) {
-            sx = cand_x;
-            sz = cand_z;
-            found_land = true;
-            landed_on_water = false;
-            break;
+    if (!anchor.valid || anchor.strike_index != strike.strike_index || anchor.strike_seed != strike.strike_seed) {
+        anchor = StormLightningAnchor{};
+        anchor.valid = true;
+        anchor.strike_index = strike.strike_index;
+        anchor.strike_seed = strike.strike_seed;
+
+        const float mw = std::max(1.0f, map_w);
+        const float mh = std::max(1.0f, map_h);
+        if (std::min(hi_x, mw) > std::max(lo_x, 0.0f) && std::min(hi_z, mh) > std::max(lo_z, 0.0f)) {
+            const float half_w = std::max(1.0f, 0.5f * (hi_x - lo_x));
+            const float half_h = std::max(1.0f, 0.5f * (hi_z - lo_z));
+            const float cam_cx = 0.5f * (lo_x + hi_x);
+            const float cam_cz = 0.5f * (lo_z + hi_z);
+
+            const float pad_x = std::min(1.5f, mw * 0.15f);
+            const float pad_z = std::min(1.5f, mh * 0.15f);
+            const float vis_x0 = std::max(lo_x + half_w * 0.16f, pad_x);
+            const float vis_x1 = std::min(hi_x - half_w * 0.16f, mw - pad_x);
+            // Keep ground contact below the top strip of the viewport so the full jagged bolt sweeps visibly from sky to earth.
+            const float vis_z0 = std::max(lo_z + half_h * 0.24f, pad_z);
+            const float vis_z1 = std::min(hi_z - half_h * 0.16f, mh - pad_z);
+            const float bx0 = (vis_x0 <= vis_x1) ? vis_x0 : std::clamp(cam_cx, pad_x, mw - pad_x);
+            const float bx1 = (vis_x0 <= vis_x1) ? vis_x1 : bx0;
+            const float bz0 = (vis_z0 <= vis_z1) ? vis_z0 : std::clamp(cam_cz, pad_z, mh - pad_z);
+            const float bz1 = (vis_z0 <= vis_z1) ? vis_z1 : bz0;
+
+            // Choose a deterministic off-center strike position (15%-45% of view extent), preferring solid ground & FoW-visible tiles.
+            const float ang0 = clamp01(strike.strike_u) * kTwoPi;
+            const float r0 = 0.30f + 0.36f * clamp01(strike.strike_v);
+            float latched_x = cam_cx;
+            float latched_z = cam_cz;
+            bool found_any = false;
+            bool latched_water = false;
+            for (uint32_t attempt = 0u; attempt < 10u; ++attempt) {
+                const float ang = (attempt == 0u) ? ang0 : (ang0 + static_cast<float>(attempt) * 2.39996323f);
+                const float r_frac = (attempt == 0u) ? r0 : (0.24f + 0.44f * hash01(seed + attempt * 37u + 11u));
+                const float cand_x = std::clamp(cam_cx + std::cos(ang) * half_w * r_frac, bx0, bx1);
+                const float cand_z = std::clamp(cam_cz + std::sin(ang) * half_h * r_frac + half_h * 0.08f, bz0, bz1);
+                if (!tile_visible(world_fog_guard, cand_x, cand_z)) continue;
+                const bool water = is_water_tile(world_fog_guard, cand_x, cand_z);
+                if (!found_any) {
+                    latched_x = cand_x;
+                    latched_z = cand_z;
+                    found_any = true;
+                    latched_water = water;
+                }
+                if (!water) {
+                    latched_x = cand_x;
+                    latched_z = cand_z;
+                    latched_water = false;
+                    break;
+                }
+            }
+
+            if (found_any) {
+                const float latched_view_scale = std::clamp(half_h / 10.5f, 0.68f, 1.85f);
+                const float depth_r = std::max(half_h * kCosTheta + 16.0f, 32.0f);
+                const float dz_ctr = latched_z - cam_cz;
+                const float latched_lean_z = -(1.4f + 2.4f * hash01(seed + 19u));
+                const float needed_y = (1.16f * half_h + dz_ctr + latched_lean_z) / kLift;
+                const float max_safe_y = (0.90f * depth_r - std::max(0.0f, (latched_z + latched_lean_z) - cam_cz) * kCosTheta) / kSinTheta;
+                const float base_h = 18.5f + 5.5f * hash01(seed + 23u);
+                const float latched_bolt_h = std::clamp(std::max(base_h, needed_y), 18.0f, std::max(18.5f, std::min(31.0f, max_safe_y)));
+                const float latched_y_vis_top = std::clamp((half_h * 0.94f + dz_ctr) / kLift, 6.0f, latched_bolt_h * 0.88f);
+                const float latched_fork_scale = std::clamp(latched_y_vis_top / 12.0f, 0.72f, 1.48f);
+
+                anchor.has_target = true;
+                anchor.sx = latched_x;
+                anchor.sz = latched_z;
+                anchor.ground_y = latched_water ? 0.006f : 0.0f;
+                anchor.landed_on_water = latched_water;
+                anchor.view_scale = latched_view_scale;
+                anchor.bolt_h = latched_bolt_h;
+                anchor.y_vis_top = latched_y_vis_top;
+                anchor.fork_scale = latched_fork_scale;
+            }
         }
     }
-    if (!found_any) return;
-    (void)found_land;
+
+    if (!anchor.has_target) return;
+
+    const float sx = anchor.sx;
+    const float sz = anchor.sz;
+    const float ground_y = anchor.ground_y;
+    const bool landed_on_water = anchor.landed_on_water;
+    const float view_scale = anchor.view_scale;
+    const float bolt_h = anchor.bolt_h;
+    const float y_vis_top = anchor.y_vis_top;
+    const float fork_scale = anchor.fork_scale;
+
+    if (!tile_visible(world_fog_guard, sx, sz)) return;
+    if (sx < lo_x - 14.0f || sx > hi_x + 14.0f ||
+        sz < lo_z - 10.0f || sz > hi_z + bolt_h * kLift + 6.0f) {
+        return;
+    }
 
     ++out.counts.lightning_strikes;
-    const float ground_y = landed_on_water ? 0.006f : 0.0f;
-    const float view_scale = std::clamp(half_h / 10.5f, 0.68f, 1.85f);
 
     // 1. Towering 3D Jagged Cloud-to-Ground Bolt + 2-4 Secondary Forks (0..0.48 s)
     if (age < 0.48f && bolt_int > 0.015f) {
@@ -141,15 +194,9 @@ void emit_storm_ground_lightning(float lo_x, float hi_x,
             float y{0.0f};
             float z{0.0f};
         };
-        const float depth_r = std::max(half_h * kCosTheta + 16.0f, 32.0f);
-        const float dz_ctr = sz - cam_cz;
         const float lean_sign = (hash01(seed + 13u) >= 0.5f) ? 1.0f : -1.0f;
         const float lean_x = lean_sign * (1.8f + 3.0f * hash01(seed + 17u)) * std::clamp(view_scale, 0.75f, 1.55f);
         const float lean_z = -(1.4f + 2.4f * hash01(seed + 19u));
-        const float needed_y = (1.16f * half_h + dz_ctr + lean_z) / kLift;
-        const float max_safe_y = (0.90f * depth_r - std::max(0.0f, (sz + lean_z) - cam_cz) * kCosTheta) / kSinTheta;
-        const float base_h = 18.5f + 5.5f * hash01(seed + 23u);
-        const float bolt_h = std::clamp(std::max(base_h, needed_y), 18.0f, std::max(18.5f, std::min(31.0f, max_safe_y)));
 
         constexpr size_t kMaxPts = 17u;
         std::array<Pt3, kMaxPts> trunk{};
@@ -229,12 +276,10 @@ void emit_storm_ground_lightning(float lo_x, float hi_x,
             const float fork_fade = 1.0f - smooth01((age - 0.24f) / 0.18f);
             const float fork_base_int = bolt_int * fork_fade;
             if (fork_base_int > 0.02f) {
-                const float y_vis_top = std::clamp((half_h * 0.94f + dz_ctr) / kLift, 6.0f, bolt_h * 0.88f);
                 const size_t fork_count = (quality >= 2) ? 4u : 3u;
                 static constexpr float kForkFracY[4] = {0.74f, 0.54f, 0.36f, 0.88f};
                 std::array<size_t, 4> used_nodes{};
                 size_t used_count = 0u;
-                const float fork_scale = std::clamp(y_vis_top / 12.0f, 0.72f, 1.48f);
 
                 for (size_t f = 0u; f < fork_count; ++f) {
                     const uint32_t fseed = seed + 701u + static_cast<uint32_t>(f) * 97u;
@@ -524,7 +569,8 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float lightning_flash,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out,
-                            const StormLightningSample* lightning_strike) {
+                            const StormLightningSample* lightning_strike,
+                            StormLightningAnchor* lightning_anchor) {
     const int32_t q = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
     const int drops_per_cell = (q == 0) ? 4 : ((q == 1) ? 7 : 18);
@@ -622,65 +668,64 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
     const float sx1 = std::min(mw - 0.25f, hi_x + 1.0f);
     const float sz0 = std::max(0.25f, lo_z - 1.0f);
     const float sz1 = std::min(mh - 0.25f, hi_z + 1.0f);
-    if (sx1 <= sx0 || sz1 <= sz0) return;
+    if (sx1 > sx0 && sz1 > sz0) {
+        const float splash_area = (sx1 - sx0) * (sz1 - sz0);
+        const float est_splashes = (splash_area / (kCell * kCell)) * static_cast<float>(splashes_per_cell);
+        const float splash_keep = (est_splashes > static_cast<float>(max_splashes))
+            ? (static_cast<float>(max_splashes) / est_splashes)
+            : 1.0f;
+        const uint32_t splash_hard_cap = static_cast<uint32_t>(max_splashes + max_splashes / 4);
 
-    const float splash_area = (sx1 - sx0) * (sz1 - sz0);
-    const float est_splashes = (splash_area / (kCell * kCell)) * static_cast<float>(splashes_per_cell);
-    const float splash_keep = (est_splashes > static_cast<float>(max_splashes))
-        ? (static_cast<float>(max_splashes) / est_splashes)
-        : 1.0f;
-    const uint32_t splash_hard_cap = static_cast<uint32_t>(max_splashes + max_splashes / 4);
+        int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
+        int32_t scx1 = static_cast<int32_t>(std::floor(sx1 / kCell));
+        int32_t scz0 = static_cast<int32_t>(std::floor(sz0 / kCell));
+        int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
+        clamp_cell_range(scx0, scx1, 44);
+        clamp_cell_range(scz0, scz1, 44);
 
-    int32_t scx0 = static_cast<int32_t>(std::floor(sx0 / kCell));
-    int32_t scx1 = static_cast<int32_t>(std::floor(sx1 / kCell));
-    int32_t scz0 = static_cast<int32_t>(std::floor(sz0 / kCell));
-    int32_t scz1 = static_cast<int32_t>(std::floor(sz1 / kCell));
-    clamp_cell_range(scx0, scx1, 44);
-    clamp_cell_range(scz0, scz1, 44);
+        const size_t reserve_splashes = static_cast<size_t>(
+            std::min<float>(static_cast<float>(splash_hard_cap), std::ceil(est_splashes)));
+        out.alpha_discs.reserve(out.alpha_discs.size() + reserve_splashes);
 
-    const size_t reserve_splashes = static_cast<size_t>(
-        std::min<float>(static_cast<float>(splash_hard_cap), std::ceil(est_splashes)));
-    out.alpha_discs.reserve(out.alpha_discs.size() + reserve_splashes);
+        for (int32_t cz = scz0; cz <= scz1; ++cz) {
+            for (int32_t cx = scx0; cx <= scx1; ++cx) {
+                for (int j = 0; j < splashes_per_cell; ++j) {
+                    const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x52B70003u);
+                    if (splash_keep < 0.999f && hash01(base_s + 47u) > splash_keep) continue;
 
-    for (int32_t cz = scz0; cz <= scz1; ++cz) {
-        for (int32_t cx = scx0; cx <= scx1; ++cx) {
-            for (int j = 0; j < splashes_per_cell; ++j) {
-                const uint32_t base_s = weather_cell_seed(cx, cz, static_cast<uint32_t>(j), 0x52B70003u);
-                if (splash_keep < 0.999f && hash01(base_s + 47u) > splash_keep) continue;
+                    const float per = 0.44f + 0.28f * hash01(base_s + 3u);
+                    const float ph = hash01(base_s + 11u);
+                    const float raw_cyc = t / per + ph;
+                    const float fl_cyc = std::floor(raw_cyc);
+                    const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
+                    const float u = raw_cyc - fl_cyc;
+                    if (u >= 0.78f) continue;
+                    const float su = u / 0.78f;
 
-                const float per = 0.44f + 0.28f * hash01(base_s + 3u);
-                const float ph = hash01(base_s + 11u);
-                const float raw_cyc = t / per + ph;
-                const float fl_cyc = std::floor(raw_cyc);
-                const uint32_t cyc_id = static_cast<uint32_t>(static_cast<int32_t>(fl_cyc));
-                const float u = raw_cyc - fl_cyc;
-                if (u >= 0.78f) continue;
-                const float su = u / 0.78f;
+                    const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
+                    const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell;
+                    const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell;
+                    if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
+                    if (!tile_visible(world_fog_guard, sx, sz)) continue;
+                    const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
+                    if (env < 0.03f) continue;
+                    if (out.counts.rain_splashes >= splash_hard_cap) continue;
 
-                const uint32_t cs = base_s ^ (cyc_id * 0x9E3779B9u);
-                const float sx = (static_cast<float>(cx) + hash01(cs + 5u)) * kCell;
-                const float sz = (static_cast<float>(cz) + hash01(cs + 17u)) * kCell;
-                if (sx < sx0 || sx > sx1 || sz < sz0 || sz > sz1) continue;
-                if (!tile_visible(world_fog_guard, sx, sz)) continue;
-                const float env = smooth01(su / 0.16f) * (1.0f - smooth01((su - 0.26f) / 0.74f));
-                if (env < 0.03f) continue;
-                if (out.counts.rain_splashes >= splash_hard_cap) continue;
-
-                const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
-                out.alpha_discs.push_back(VfxGroundDisc3D{
-                    sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
-                    su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
-                    0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
-                    4.0f, 0.0f, 0.0f, 0.0f
-                });
-                ++out.counts.rain_splashes;
+                    const float max_r = 0.22f + 0.11f * hash01(cs + 23u);
+                    out.alpha_discs.push_back(VfxGroundDisc3D{
+                        sx, 0.04f, sz, lerpf(0.055f, max_r, std::pow(su, 0.65f)),
+                        su, hash01(cs + 31u) * kTwoPi, lerpf(0.16f, 0.07f, su), hash01(cs + 37u),
+                        0.76f + 0.16f * flash, 0.89f + 0.09f * flash, 1.00f, env * (0.42f + 0.16f * flash),
+                        4.0f, 0.0f, 0.0f, 0.0f
+                    });
+                    ++out.counts.rain_splashes;
+                }
             }
         }
     }
 
-    if (lightning_strike != nullptr && lightning_strike->is_ground_strike) {
-        emit_storm_ground_lightning(lo_x, hi_x, lo_z, hi_z, map_w, map_h, q, *lightning_strike, world_fog_guard, out);
-    }
+    emit_storm_ground_lightning(lo_x, hi_x, lo_z, hi_z, map_w, map_h, q,
+                                lightning_strike, world_fog_guard, out, lightning_anchor);
 }
 
 void collect_snow_storm_vfx(float min_tx, float max_tx,

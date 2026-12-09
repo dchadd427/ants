@@ -93,6 +93,23 @@ struct StormLightningSample {
     float strike_v{0.5f};            // deterministic [0, 1) radial placement parameter
 };
 
+/// Persistent world-space anchor latched once at cloud-to-ground strike spawn so panning/zooming
+/// keeps the bolt, forks, impact bloom, shockwaves, sparks, scorch, glow, and water ripple fixed on the map.
+struct StormLightningAnchor {
+    bool valid{false};
+    bool has_target{false};
+    uint32_t strike_index{0u};
+    uint32_t strike_seed{0u};
+    float sx{0.0f};
+    float sz{0.0f};
+    float ground_y{0.0f};
+    bool landed_on_water{false};
+    float view_scale{1.0f};
+    float bolt_h{20.0f};
+    float y_vis_top{12.0f};
+    float fork_scale{1.0f};
+};
+
 /// 64-byte instanced 3D camera-facing capsule beam segment for storm lightning bolts (4 x vec4, divisor = 1).
 struct alignas(16) VfxLightningBeam3D {
     float x0{0.0f}, y0{0.0f}, z0{0.0f}, w0{0.12f};
@@ -172,7 +189,8 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             float lightning_flash,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out,
-                            const StormLightningSample* lightning_strike = nullptr);
+                            const StormLightningSample* lightning_strike = nullptr,
+                            StormLightningAnchor* lightning_anchor = nullptr);
 
 /// Appends zoom-stable world-space gently swirling 3D soft snowflakes & subtle ground snow puffs for LightingPreset::Snow.
 /// Batched directly into `out.alpha_billboards` and `out.alpha_discs` (zero extra draw calls/shaders).

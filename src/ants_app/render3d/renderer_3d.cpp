@@ -530,6 +530,7 @@ void Renderer3D::shutdown() noexcept {
     instance_vbo_cap_ = 0u;
     combined_instances_.clear();
     vfx_data_.clear();
+    storm_lightning_anchor_ = StormLightningAnchor{};
     bundle_.clear();
     shadow_valid_ = shadow_target_failed_ = false;
     failed_shadow_size_ = 0;
@@ -554,6 +555,7 @@ void Renderer3D::on_level_changed() noexcept {
     last_shadow_quality_ = kDefaultGraphicsQuality;
     last_shadow_units_ = last_shadow_items_ = 0u;
     last_shadow_pose_hash_ = 0u;
+    storm_lightning_anchor_ = StormLightningAnchor{};
 }
 
 size_t Renderer3D::preload_level(const SceneLevelCache& level_cache,
@@ -1101,10 +1103,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (is_gameplay_storm) {
         collect_storm_rain_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
                                static_cast<int32_t>(view.graphics_quality), storm_lightning.flash, &world, vfx_data_,
-                               &storm_lightning);
-    } else if (is_gameplay_snow) {
-        collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
-                               static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
+                               &storm_lightning, &storm_lightning_anchor_);
+    } else {
+        storm_lightning_anchor_ = StormLightningAnchor{};
+        if (is_gameplay_snow) {
+            collect_snow_storm_vfx(min_tx, max_tx, min_tz, max_tz, map_w, map_h, view.time_sec,
+                                   static_cast<int32_t>(view.graphics_quality), snow_wind_gust, &world, vfx_data_);
+        }
     }
     if (!flyover && view.tutorial_beacons != nullptr && !view.tutorial_beacons->empty()) {
         collect_tutorial_beacons_vfx(*view.tutorial_beacons, view.time_sec, vfx_data_);
