@@ -87,7 +87,14 @@ class TheImage(unittest.TestCase):
 
     def test_it_copies_the_code_and_the_country_list_and_nothing_else_and_makes_the_bytecode_while_it_can_write(self):
         copies = re.findall(r"(?m)^COPY (.*)$", self.code)
-        self.assertEqual(copies, ["hub/__init__.py hub/geodata.py /build/hub/", "hub/ /app/hub/", "--from=geo /geo/ /app/geo/"])           # (the first is the build stage of the country list: only the file that makes it)
+        self.assertEqual(copies, [
+            "hub/__init__.py hub/geodata.py /build/hub/",
+            "hub/requirements.txt /app/requirements.txt",
+            "hub/ /app/hub/",
+            "--from=geo /geo/ /app/geo/",
+        ])           # (the first is the build stage of the country list; requirements.txt pins the optional MariaDB driver by hash)
+        self.assertIn("--require-hashes -r /app/requirements.txt", self.code)
+        self.assertRegex(read(os.path.join(REPO, "hub", "requirements.txt")), r"(?m)^PyMySQL==[0-9]+\.[0-9]+\.[0-9]+ \\$")
         self.assertLess(self.code.index("COPY hub/ "), self.code.index("compileall"))
         self.assertLess(self.code.index("compileall"), self.code.index("USER hub"))           # (as root: the image is run read only)
         self.assertIn("PYTHONDONTWRITEBYTECODE=1", self.code)
@@ -129,7 +136,7 @@ class TheServices(unittest.TestCase):
     def test_it_is_hardened_like_the_game_server_and_smaller(self):
         for name, text in self.files.items():
             hub = service(text, "ants-hub")
-            for line in ("read_only: true", "cap_drop: [ALL]", 'security_opt: ["no-new-privileges:true"]', "pids_limit: 32", "mem_limit: 256m", "dockerfile: Dockerfile.hub", "restart: unless-stopped"):
+            for line in ("read_only: true", "cap_drop: [ALL]", 'security_opt: ["no-new-privileges:true"]', "pids_limit: 96", "mem_limit: 256m", "dockerfile: Dockerfile.hub", "restart: unless-stopped"):
                 self.assertIn(line, hub, "%s: %s" % (name, line))
             self.assertRegex(hub, r"tmpfs:\s*\n\s+- /tmp\b")
 
@@ -171,13 +178,23 @@ class TheServices(unittest.TestCase):
         self.assertIn("ants-hub-data", top_level_keys(self.files["stack"], "volumes"))
 
     def test_the_settings_it_is_given(self):
+        db_vars = (
+            "ANTS_DB_ANALYTICS", "ANTS_DB_CA_FILE", "ANTS_DB_HOST", "ANTS_DB_HUB", "ANTS_DB_PASSWORD",
+            "ANTS_DB_PASSWORD_ANALYTICS", "ANTS_DB_PASSWORD_HUB", "ANTS_DB_POOL_SIZE", "ANTS_DB_PORT",
+            "ANTS_DB_TLS", "ANTS_DB_USER", "ANTS_DB_USER_ANALYTICS", "ANTS_DB_USER_HUB",
+        )
         for name, text in self.files.items():
             hub = service(text, "ants-hub")
-            self.assertEqual(sorted(re.findall(r"(?m)^      (ANTS_[A-Z_]+):", hub)), ["ANTS_ADMIN_GATE_SECRET", "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL", "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_CLIENT_ID", "ANTS_HUB_DISCORD_CLIENT_SECRET",
-                                                                                     "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_GAME_ADMIN_URL", "ANTS_HUB_IMAGE_CONVERTER_URL", "ANTS_HUB_IMAGE_DIR", "ANTS_HUB_MIN_ACCOUNT_DAYS", "ANTS_HUB_OWNER", "ANTS_HUB_PUBLIC_URL",
-                                                                                     "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_RECHECK_SECONDS", "ANTS_HUB_TRUSTED_PROXIES"], name)
-            for secret in ("ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_OWNER", "ANTS_ADMIN_GATE_SECRET"):
-                self.assertIn("%s: ${%s:-}\n" % (secret, secret), hub + "\n", name)                  # (the bot's token, the server and the roles: from the stack's environment only, no value in the file)
+            self.assertEqual(sorted(re.findall(r"(?m)^      (ANTS_[A-Z_]+):", hub)), sorted([
+                "ANTS_ADMIN_GATE_SECRET", *db_vars, "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL",
+                "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_CLIENT_ID", "ANTS_HUB_DISCORD_CLIENT_SECRET",
+                "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_GAME_ADMIN_URL", "ANTS_HUB_IMAGE_CONVERTER_URL", "ANTS_HUB_IMAGE_DIR",
+                "ANTS_HUB_MIN_ACCOUNT_DAYS", "ANTS_HUB_OWNER", "ANTS_HUB_PUBLIC_URL",
+                "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_RECHECK_SECONDS",
+                "ANTS_HUB_TRUSTED_PROXIES",
+            ]), name)
+            for secret in ("ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_OWNER", "ANTS_ADMIN_GATE_SECRET", *db_vars):
+                self.assertIn("%s: ${%s:-}\n" % (secret, secret), hub + "\n", name)                  # (secrets and optional external MariaDB settings come from the stack's environment only, empty by default)
             self.assertIn("ANTS_HUB_TRUSTED_PROXIES: ${ANTS_HUB_TRUSTED_PROXIES:-${ANTS_TRUSTED_PROXIES:-}}\n", hub + "\n", name)
             self.assertNotIn("ANTS_HUB_ADMIN_GATE_SECRET", hub, name)
             self.assertIn("ANTS_HUB_ROLE_RECHECK_SECONDS: ${ANTS_HUB_ROLE_RECHECK_SECONDS:-180}\n", hub + "\n", name)
@@ -257,7 +274,7 @@ class TheServices(unittest.TestCase):
             self.assertNotIn("ports", hub)
             self.assertTrue(hub["read_only"])
             self.assertEqual(hub["cap_drop"], ["ALL"])
-            self.assertEqual(hub["pids_limit"], 32)
+            self.assertEqual(hub["pids_limit"], 96)
             self.assertEqual(int(hub["mem_limit"]), 256 * 1024 * 1024)
             self.assertEqual(list(hub["tmpfs"]), ["/tmp:noexec,nosuid,nodev,size=64m"])
             self.assertEqual(hub["build"]["dockerfile"], "Dockerfile.hub")
@@ -430,7 +447,7 @@ class TheWiring(unittest.TestCase):
         web = workflow[workflow.index("\n  web:"):]
         step = web[web.index("- name: Build the chat hub image"):]
         step = step[:step.index("\n      # The stack file")]
-        for needle in ("docker buildx build --load -f Dockerfile.hub -t ants-hub:ci-$RUN_TAG .", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 32", "--memory 256m", "--tmpfs /tmp",
+        for needle in ("docker buildx build --load -f Dockerfile.hub -t ants-hub:ci-$RUN_TAG .", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", "--pids-limit 96", "--memory 256m", "--tmpfs /tmp",
                        "-v ants-hub-check-$RUN_TAG-data:/data", "State.Health.Status", "= healthy", "python -m hub.admin list", "evil.example", "docker rm -f ants-hub-check-$RUN_TAG"):
             self.assertIn(needle, step, needle)
 

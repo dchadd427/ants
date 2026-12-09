@@ -124,7 +124,7 @@ class TheSiteBuild(unittest.TestCase):
             server.server_close()
 
     def test_what_the_public_build_does_not_copy_is_there(self):
-        for name in ("styles.css", "app.js", "platform_bridge.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "asset_catalog/index.html"):
+        for name in ("styles.css", "app.js", "platform_bridge.js", "auth_popup_done.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "asset_catalog/index.html"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
         self.assertIn("v", read(os.path.join(self.dist, "map-library.html")), "the map pages are made with the stamps of the build")
         self.assertIn("--build-id sitebuild", read(os.path.join(self.dist, "map-library.html")))

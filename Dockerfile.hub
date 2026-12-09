@@ -1,7 +1,7 @@
 # =============================================================================
-# The chat hub (ants-hub): the global chat service and its login with Discord, Python 3.12 (this image's) and the standard library only (docs/HUB.md).
+# The chat hub (ants-hub): the global chat service and its login with Discord, Python 3.12 (this image's) with optional PyMySQL for an external MariaDB server (docs/HUB.md).
 #   docker build -f Dockerfile.hub -t ants-hub .
-#   docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 32 --memory 256m --tmpfs /tmp:noexec,nosuid,nodev,size=64m -v ants-hub-data:/data \
+#   docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 96 --memory 256m --tmpfs /tmp:noexec,nosuid,nodev,size=64m -v ants-hub-data:/data \
 #       -e ANTS_HUB_PUBLIC_URL=https://beta.playants.org ants-hub
 # It listens on port 4040 inside the container and is NOT published: the site's nginx reaches it over the network of the stack (wss://<site>/hub/ws and the pages /hub/login, /hub/callback,
 # /hub/me, /hub/logout and /hub/forget, docker/nginx.conf). For the login the container needs outbound https to discord.com and to cdn.discordapp.com (the one small picture of a login) and to nothing else.
@@ -35,6 +35,9 @@ RUN useradd --system --no-create-home --shell /usr/sbin/nologin hub && \
     mkdir -p /data /images /app && chown hub /data /images
 
 WORKDIR /app
+# Pure-Python MariaDB driver (pinned by version and wheel hash) used only when ANTS_DB_HOST is configured; SQLite remains the default otherwise.
+COPY hub/requirements.txt /app/requirements.txt
+RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r /app/requirements.txt
 COPY hub/ /app/hub/
 COPY --from=geo /geo/ /app/geo/
 # The bytecode is made now, as root: the image is run read-only, where Python could not write it

@@ -264,11 +264,19 @@ def run(argv, out=None, err=None, env=None):
     if args.command == "purge" and args.keep_lines is not None and not MIN_KEEP_LINES <= args.keep_lines < 2 ** 62:
         err.write("hub.admin: KEEP_LINES is %d or more\n" % MIN_KEEP_LINES)
         return 2
-    if not os.path.exists(args.db):
+    explicit_db = any(a == "--db" or a.startswith("--db=") for a in argv)
+    mariadb_cfg = None
+    if not explicit_db and (env.get("ANTS_DB_HOST") or "").strip():
+        try:
+            mariadb_cfg = storemod.config_from_env(env, schema="hub")
+        except ValueError as e:
+            err.write("hub.admin: %s\n" % e)
+            return 2
+    if mariadb_cfg is None and not os.path.exists(args.db):
         err.write("hub.admin: no database at that path (is the hub's volume mounted?)\n")
         return 1
     try:
-        store = storemod.Store(args.db)
+        store = storemod.MariaDbStore(mariadb_cfg) if mariadb_cfg is not None else storemod.Store(args.db)
     except (storemod.StoreError, RuntimeError) as e:
         err.write("hub.admin: the database cannot be opened (%s)\n" % type(e).__name__)
         return 1

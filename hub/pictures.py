@@ -154,6 +154,13 @@ class Pictures:
         self.ends = None                                     # the soonest end of a picture in `cache`: past it, the list is read again for time alone
         self.guessed = False                                 # a page was answered before the first look could be made (the database refused it)
         self.on_change = None                                # called with the set of references whose name or state changed, each time sync() finds a change (the chat tells their sockets)
+        self.run_db = None                                   # optional async DB offloader set by the hub when MariaDB is active
+        self._sync_lock = None
+
+    async def _run_db(self, fn, *args, **kwargs):
+        if self.run_db is not None:
+            return await self.run_db(fn, *args, **kwargs)
+        return fn(*args, **kwargs)
 
     # ---- the fetch ---------------------------------------------------------------------------------------------------------------------------
 
@@ -184,6 +191,35 @@ class Pictures:
         except Exception as e:                                # (a bug or a refusing database costs one picture, never the login)
             self.tell("bug", error=type(e).__name__)
 
+    async def offer_async(self, account, avatar):
+        """Async variant of offer() that offloads MariaDB store reads/writes off the event loop."""
+        if self.run_db is None:
+            self.offer(account, avatar)
+            return
+        try:
+            if self.stopping:
+                return
+
+            def _prepare():
+                self.store.picture_state(account, touch=True)
+                if not self.allowed(account):
+                    return None
+                if avatar is None:
+                    self.store.clear_picture(account)
+                    return ("none", None)
+                return ("enqueue", pseudo.reference(self.store.secret(), account))
+
+            action = await self._run_db(_prepare)
+            if action is None:
+                return
+            if action[0] == "none":
+                self.tell("none")
+                await self.sync_async()
+                return
+            self.enqueue(account, avatar, action[1])
+        except Exception as e:
+            self.tell("bug", error=type(e).__name__)
+
     def enqueue(self, account, avatar, key, quiet=False):
         """One fetch (or lookup, `avatar` is LOOKUP) waits for its turn: one for an account at a time, at most `picture_waiting` in all (the rest is dropped, and counted unless `quiet`)."""
         if key in self.queued or len(self.waiting) >= self.limits.picture_waiting:
@@ -194,15 +230,36 @@ class Pictures:
 
     # ---- refreshing: no new login ------------------------------------------------------------------------------------------------------------
 
+    def _spawn(self, coro):
+        task = asyncio.ensure_future(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
     def refresh(self, account, avatar):
         """What the roles' check hands over for a person who is here: the short code of the picture that Discord's member answer carries (None: no picture; the shape is checked by the caller). The same
         code as the copy was made from is nothing; another one, or none kept, is a fetch. Never waits, never raises."""
+        if self.run_db is not None:
+            if not self.stopping:
+                self._spawn(self.refresh_async(account, avatar))
+            return
         try:
             if self.stopping:
                 return
             key = pseudo.reference(self.store.secret(), account)
             if self.settle(account, avatar, key):
                 self.enqueue(account, avatar, key, quiet=True)
+        except Exception as e:
+            self.tell("bug", error=type(e).__name__)
+
+    async def refresh_async(self, account, avatar):
+        try:
+            if self.stopping:
+                return
+            key = pseudo.reference(await self._run_db(self.store.secret), account)
+            if await self.settle_async(account, avatar, key):
+                self.enqueue(account, avatar, key, quiet=True)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             self.tell("bug", error=type(e).__name__)
 
@@ -219,8 +276,20 @@ class Pictures:
 
     def absent(self, account):
         """The roles' check says that the person is not in the server: their profile is asked for, if that is due (`ask`)."""
+        if self.run_db is not None:
+            if not self.stopping:
+                self._spawn(self.absent_async(account))
+            return
         try:
             self.ask(account)
+        except Exception as e:
+            self.tell("bug", error=type(e).__name__)
+
+    async def absent_async(self, account):
+        try:
+            await self.ask_async(account)
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             self.tell("bug", error=type(e).__name__)
 
@@ -232,6 +301,32 @@ class Pictures:
         key, now = pseudo.reference(self.store.secret(), account), self.clock()
         last = self.looked.get(key)
         if last is None and key in self.codes and self.store.has_picture(account):
+            return self.note_look(key)
+        if last is not None and now - last < self.limits.picture_lookup_seconds:
+            return
+        self.enqueue(account, LOOKUP, key, quiet=True)
+
+    async def want_async(self, account):
+        if self.run_db is None:
+            self.want(account)
+            return
+        try:
+            roles = self.roles
+            if getattr(roles, "on", False) is True and not (roles.owner and account == roles.owner):
+                return
+            await self.ask_async(account)
+        except Exception as e:
+            self.tell("bug", error=type(e).__name__)
+
+    async def ask_async(self, account):
+        if not self.token or self.stopping:
+            return
+        if not await self._run_db(self.allowed, account):
+            return
+        key = pseudo.reference(await self._run_db(self.store.secret), account)
+        now = self.clock()
+        last = self.looked.get(key)
+        if last is None and key in self.codes and await self._run_db(self.store.has_picture, account):
             return self.note_look(key)
         if last is not None and now - last < self.limits.picture_lookup_seconds:
             return
@@ -259,6 +354,26 @@ class Pictures:
         mark, failed = self.mark(avatar), self.failed.get(key)
         if failed is not None and failed[0] == mark and self.clock() - failed[1] < self.limits.picture_lookup_seconds:
             return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)
+        return not (have and self.codes.get(key) == mark)
+
+    async def settle_async(self, account, avatar, key):
+        if self.run_db is None:
+            return self.settle(account, avatar, key)
+        if not await self._run_db(self.allowed, account):
+            return False
+        self.note_look(key)
+        have = await self._run_db(self.store.has_picture, account)
+        if avatar is None:
+            self.codes.pop(key, None)
+            if have:
+                await self._run_db(self.store.clear_picture, account)
+                self.tell("none")
+                await self.sync_async()
+            return False
+        secret = await self._run_db(self.store.secret)
+        mark, failed = pseudo.keyed(secret, "picture-code", avatar), self.failed.get(key)
+        if failed is not None and failed[0] == mark and self.clock() - failed[1] < self.limits.picture_lookup_seconds:
+            return False
         return not (have and self.codes.get(key) == mark)
 
     def give_up(self, key, avatar):
@@ -300,7 +415,7 @@ class Pictures:
 
     async def lookup(self, account, key):
         """(True, code or None) of the person's profile at Discord, or (False, None) when there is no answer to believe; one line of the log when there is not, and the token's refusal or a "wait" stops lookups."""
-        if not await self.turn() or not self.allowed(account):
+        if not await self.turn() or not await self._run_db(self.allowed, account):
             return False, None                                   # (no turn; or the picture was switched off, hidden, the person banned or logged out while the request waited: no call)
         try:
             status, data, rl = await self.discord.user(account, self.token)
@@ -351,10 +466,10 @@ class Pictures:
                 ok, avatar = await self.lookup(account, key)
                 if not ok:
                     return
-                if not self.settle(account, avatar, key):
+                if not await self.settle_async(account, avatar, key):
                     return
             await self.pace()
-            if not self.allowed(account):
+            if not await self._run_db(self.allowed, account):
                 return                                           # (the turn was long: nothing is asked of Discord's image host for a picture that went off, a banned or a logged out person)
             await self.fetch(account, avatar, key)
         except asyncio.CancelledError:
@@ -381,8 +496,8 @@ class Pictures:
             return self.tell("big" if e.kind == "big" else "down")
         if status == 404:
             self.codes.pop(key, None)
-            self.store.clear_picture(account)
-            self.sync()
+            await self._run_db(self.store.clear_picture, account)
+            await self.sync_async()
             self.give_up(key, avatar)                                # (after the look at the pictures: it forgets what it held for an account whose copy went)
             return self.tell("none")
         if status != 200:
@@ -398,11 +513,11 @@ class Pictures:
         except ShapeError:
             self.give_up(key, avatar)
             return self.tell("shape")
-        kept = self.store.set_picture(account, png, secrets.token_hex(16), self.store.clock() + self.limits.session_seconds, self.limits.pictures_rows_max, self.limits.pictures_bytes_max)
+        kept = await self._run_db(self.store.set_picture, account, png, secrets.token_hex(16), self.store.clock() + self.limits.session_seconds, self.limits.pictures_rows_max, self.limits.pictures_bytes_max)
         if kept and key is not None:
             self.remember(key, avatar)
         self.tell("ok" if kept else "none")       # (not kept: the person switched it off, the login ended or the account was banned while it was on its way)
-        self.sync()
+        await self.sync_async()
 
     def forget_idle(self, now):
         for table in (self.looked, self.failed):
@@ -421,13 +536,7 @@ class Pictures:
 
     # ---- the names ---------------------------------------------------------------------------------------------------------------------------
 
-    def sync(self):
-        """Read the pictures again when the store's counter says that something changed (here, or in another process: the command line) or when the soonest picture has run out, and tell the chat which
-        references changed (their name or their state): the hub's clock calls it once a tick, and whatever changes a picture here calls it at once. One small read when nothing changed."""
-        number = self.store.last_picture_change()
-        if self.seen == number and (self.ends is None or self.ends > self.store.clock()):
-            return
-        number, names, marks, ends = self.store.picture_look()                # (one moment of the data: the names and the marks of a look agree)
+    def apply_look(self, number, names, marks, ends):
         changed = {ref for ref in set(self.cache) | set(names) if self.cache.get(ref) != names.get(ref)} | {ref for ref in set(self.marks) | set(marks) if self.marks.get(ref) != marks.get(ref)}
         first = self.seen is None and not self.guessed            # (a page was answered "no pictures, on" before the first look: this look tells the sockets what is true)
         self.guessed = False
@@ -440,9 +549,42 @@ class Pictures:
         if changed and not first and self.on_change is not None:
             self.on_change(changed)
 
+    def sync(self):
+        """Read the pictures again when the store's counter says that something changed (here, or in another process: the command line) or when the soonest picture has run out, and tell the chat which
+        references changed (their name or their state): the hub's clock calls it once a tick, and whatever changes a picture here calls it at once. One small read when nothing changed."""
+        number = self.store.last_picture_change()
+        if self.seen == number and (self.ends is None or self.ends > self.store.clock()):
+            return
+        self.apply_look(*self.store.picture_look())               # (one moment of the data: the names and the marks of a look agree)
+
+    async def sync_async(self, run_db=None):
+        """Async variant of sync() that offloads last_picture_change() and picture_look() off the event loop."""
+        runner = run_db or self.run_db
+        if runner is None:
+            self.sync()
+            return
+        if self._sync_lock is None:
+            self._sync_lock = asyncio.Lock()
+        async with self._sync_lock:
+            number = await runner(self.store.last_picture_change)
+            if self.seen == number and (self.ends is None or self.ends > self.store.clock()):
+                return
+            look = await runner(self.store.picture_look)
+            self.apply_look(*look)
+
+    async def first_look_async(self, run_db=None):
+        if self.seen is None:
+            try:
+                await self.sync_async(run_db)
+            except StoreError:
+                self.guessed = True
+
     def first_look(self):
         """Before the hub's first look at the pictures a page that asks gets it made now; a database that refuses it leaves "no pictures, on" for this once (the clock's look tries again)."""
         if self.seen is None:
+            if self.run_db is not None:
+                self.guessed = True
+                return
             try:
                 self.sync()
             except StoreError:
@@ -473,7 +615,7 @@ class Pictures:
             return http.response(429, {"error": "rate"}, {"Retry-After": "1"})
         found = PATH.match(path)
         try:
-            png = self.store.picture(found.group(1)) if found else None
+            png = await self._run_db(self.store.picture, found.group(1)) if found else None
         except StoreError:
             return http.response(503, {"error": "busy"})
         if png is None:

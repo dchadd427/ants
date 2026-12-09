@@ -5061,6 +5061,7 @@ async function main() {
       p === '/chat_images.css' ||
       p === '/app.js' ||
       p === '/platform_bridge.js' ||
+      p === '/auth_popup_done.js' ||
       p === '/name_sheet.js' ||
       p === '/match_detail.js' ||
       p === '/match_history.js' ||

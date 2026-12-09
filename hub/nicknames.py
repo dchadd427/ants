@@ -86,9 +86,7 @@ class Nicknames:
             return who._replace(name=who.username, pick="username", other="", nick="", tag="")
         return who._replace(name=nickrules.login_shown(who.username), pick="username", other="", nick="", tag="")
 
-    def state(self, who):
-        """What a page is told of the account's own name, for `you`: the nickname and the tag when there are some, when the nickname was set, and the time when it may change again (only while it may not)."""
-        row = self.row(who.account_id)
+    def state_of_row(self, row):
         if row is None:
             return {}
         now = self.wall()
@@ -98,6 +96,10 @@ class Nicknames:
         if row.tag:
             out["tag"] = row.tag
         return out
+
+    def state(self, who):
+        """What a page is told of the account's own name, for `you`: the nickname and the tag when there are some, when the nickname was set, and the time when it may change again (only while it may not)."""
+        return self.state_of_row(self.row(who.account_id))
 
     # ---- the checks ---------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -202,6 +204,67 @@ class Nicknames:
         if saved:
             self.changed(account)
 
+    async def on_frame_async(self, peer, msg, run_db):
+        """Async variant of on_frame() offloading store reads/writes off the event loop."""
+        r = msg.get("r", 0)
+        nick, tag, guest, save = msg.get("nick"), msg.get("tag", ""), msg.get("guest", False), msg.get("save", False)
+        if not (isinstance(r, int) and not isinstance(r, bool) and 0 <= r < 1 << 31) or not isinstance(nick, str) or not isinstance(tag, str) or not isinstance(guest, bool) or not isinstance(save, bool):
+            return self.chat.mistake(peer, "bad")
+        who = peer.identity
+        if guest and save:
+            return self.chat.mistake(peer, "bad")
+        if not guest and who is None:
+            return self.chat.mistake(peer, "login")
+        mono, now = self.clock(), self.wall()
+        if not self.bucket(peer).take(mono):
+            peer.charge()
+            return self.reply(peer, r, {"ok": False, "why": "rate"})
+        if guest:
+            checked, name = await run_db(self.guest_check, nick)
+            return self.reply(peer, r, {"ok": checked["ok"], "nick": checked, "tag": None, "shown": nickrules.guest_shown(name) if name else None})
+        account = who.account_id
+        if save:
+            try:
+                if await run_db(self.chat.store.is_banned, account):
+                    peer.charge()
+                    return self.reply(peer, r, {"ok": False, "why": "banned", "saved": False})
+            except StoreError as e:
+                if self.chat.on_store_error:
+                    self.chat.on_store_error(e)
+                peer.charge()
+                return self.reply(peer, r, {"ok": False, "why": "busy", "saved": False})
+        if save and not self.saves.take(account, mono):
+            peer.charge()
+            return self.reply(peer, r, {"ok": False, "why": "rate"})
+
+        def _check_and_save():
+            nick_field, new_nick = self.check_nick(account, nick, now)
+            row = self.row(account)
+            tag_field, new_tag = self.check_tag(tag, new_nick or (row.nick if row else "")) if new_nick or row else (None, None)
+            if tag_field is None:
+                tag_field = field(True) if not tag else field(False, "nick")
+            ok = nick_field["ok"] and tag_field["ok"]
+            shown = nickrules.shown(new_nick, new_tag or "") if ok else None
+            saved = False
+            if ok and save:
+                saved, nick_field = self.save(account, new_nick, new_tag or "", now, nick_field)
+                ok = saved
+                shown = nickrules.shown(new_nick, new_tag or "") if saved else None
+            profile = None
+            new_row = None
+            if saved:
+                try:
+                    profile = self.chat.store.profile(account)
+                except StoreError:
+                    profile = None
+                new_row = self.row(account)
+            return ok, nick_field, tag_field, shown, saved, profile, new_row
+
+        ok, nick_field, tag_field, shown, saved, profile, new_row = await run_db(_check_and_save)
+        self.reply(peer, r, {"ok": ok, "nick": nick_field, "tag": tag_field, "shown": shown, "saved": saved})
+        if saved:
+            await self.changed_async(account, run_db, profile=profile, row=new_row)
+
     def save(self, account, nick, tag, now, nick_field):
         """Store the nickname and the tag in one step: (True, field), or (False, the field of the refusal): a name that somebody took in the meantime is `taken` or `lookalike`."""
         store = self.chat.store
@@ -236,6 +299,31 @@ class Nicknames:
                 bare = bare._replace(name=who.username, pick="", other="")
             peer.identity = self.dress(bare)
             peer.send_text(self.dumps({"t": "you", "you": self.chat.you_of(peer.identity)}))
+
+    async def changed_async(self, account, run_db, profile=None, row=None):
+        """Async variant of changed() offloading profile/dress store reads off the event loop."""
+        if profile is None:
+            try:
+                profile = await run_db(self.chat.store.profile, account)
+            except StoreError:
+                profile = None
+        if row is None:
+            row = await run_db(self.row, account)
+        peers = [p for p in list(self.chat.peers) if p.identity is not None and p.identity.account_id == account and not getattr(p, "closed", False)]
+        for peer in peers:
+            who = peer.identity
+            if who is None or getattr(peer, "closed", False):
+                continue
+            bare = who._replace(nick="", tag="")
+            if profile is not None and text.valid_name(profile.username):
+                display = profile.display if text.valid_shown(profile.display) else ""
+                bare = sessionmod.renamed(bare, profile.username, display, profile.pick)
+            else:
+                bare = bare._replace(name=who.username, pick="", other="")
+            dressed = await run_db(self.dress, bare)
+            if not getattr(peer, "closed", False):
+                peer.identity = dressed
+                peer.send_text(self.dumps({"t": "you", "you": self.chat.you_of(dressed, nick_row=row)}))
 
     def reset(self, account, note=None):
         """A moderator's /rename: the nickname and the tag go (and the note is in the moderators' log), the account may choose again at once. True when there was something. A store that cannot do it raises StoreError:

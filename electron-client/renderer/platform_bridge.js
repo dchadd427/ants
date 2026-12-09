@@ -1077,10 +1077,11 @@
         return { ok: true, mode: 'browser', url: localUrl };
       },
       async loginDiscord() {
-        const loginUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
-        const popup = root.open(loginUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
+        const popupUrl = `${WEB_SERVER_URL}/hub/login?next=popup`;
+        const fallbackUrl = `${WEB_SERVER_URL}/hub/login?next=home`;
+        const popup = root.open(popupUrl, 'ants_discord_login', 'width=520,height=740,menubar=no,toolbar=no,status=no');
         if (!popup) {
-          root.location.href = loginUrl;
+          root.location.href = fallbackUrl;
           return { ok: true, mode: 'browser' };
         }
         return new Promise((resolve) => {

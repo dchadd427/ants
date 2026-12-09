@@ -101,6 +101,29 @@ class Follows:
         account, name = next(iter(found.items()))
         return Person(chat.ref(account), account, name), None
 
+    async def by_handle_async(self, account, handle, run_db):
+        """Async variant of by_handle() that offloads offline profile lookups off the event loop."""
+        found = self.known.get(account, {}).get(handle)
+        if found is None:
+            return None
+        ref, name = found
+        there = self.chat.account_of_ref(ref)
+        if there is None:
+            return Person(ref, None, name)
+        here = self.chat.sockets_of(there)
+        if here:
+            shown = here[0].identity.name
+        else:
+            shown = await run_db(self.chat.profile_shown_name, there)
+        return Person(ref, there, shown or name)
+
+    async def resolve_async(self, me, word, run_db, banned_ok=False):
+        """Async variant of resolve() that offloads h:HANDLE offline profile lookups off the event loop."""
+        if HANDLE_WORD.match(word):
+            person = await self.by_handle_async(me, word[2:], run_db)
+            return (person, None) if person is not None and (banned_ok or not self.is_banned(person.ref)) else (None, "nobody")
+        return self.resolve(me, word, banned_ok=banned_ok)
+
     # ---- the list ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     def list_of(self, account):
@@ -110,6 +133,43 @@ class Follows:
         if found is None:
             found = self.lists[ref] = self.chat.store.follows(ref)
         return found
+
+    async def warm_async(self, accounts, run_db):
+        """Pre-load follow lists for `accounts` not yet cached in memory, off the event loop."""
+        missing = []
+        for account in accounts:
+            ref = self.chat.ref(account)
+            if ref not in self.lists and ref not in missing:
+                missing.append(ref)
+        if not missing:
+            return
+
+        def _load():
+            return {ref: self.chat.store.follows(ref) for ref in missing}
+
+        self.lists.update(await run_db(_load))
+
+    async def send_list_async(self, peer, run_db, force=False):
+        who = peer.identity
+        if who is None:
+            return
+        try:
+            await self.warm_async([who.account_id], run_db)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        self.send_list(peer, force=force)
+
+    async def after_refresh_async(self, run_db):
+        accounts = {p.identity.account_id for p in self.chat.peers if p.identity is not None and not getattr(p, "closed", False)}
+        try:
+            await self.warm_async(accounts, run_db)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        self.after_refresh()
 
     def rows(self, account, online=None):
         """The account's list as its pages are sent it: by name, with the number of the row of each person who is here and the key of their lines where the hub knows them. `online` is {reference: account} of the people with a socket open."""
@@ -281,3 +341,126 @@ class Follows:
         self.rooms.pop(account, None)
         self.lists = {}                              # (every list is read again: the follows of the account that went are out of the store)
         self.after_refresh()
+
+    async def forget_async(self, account, run_db):
+        self.known.pop(account, None)
+        self.rooms.pop(account, None)
+        self.lists = {}
+        await self.after_refresh_async(run_db)
+
+    async def follow_async(self, peer, word, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        say = lambda code, **fields: chat.commands.reply(peer, "follow", code, **fields)
+        try:
+            person, refusal = await self.resolve_async(me, word, run_db)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        if person is None:
+            return say(refusal)
+        mine = chat.ref(me)
+        if person.ref == mine:
+            return say("self")
+        try:
+            kept = await run_db(chat.store.follow_add, mine, person.ref, person.name, self.limits.follow_max)
+            if not kept:
+                return say("full")
+            self.lists[mine] = await run_db(chat.store.follows, mine)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        self.send_lists(me)
+        say("ok", to=person.name, n=len(self.list_of(me)))
+
+    async def unfollow_async(self, peer, word, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        say = lambda code, **fields: chat.commands.reply(peer, "unfollow", code, **fields)
+        mine = chat.ref(me)
+        try:
+            await self.warm_async([me], run_db)
+            if word.startswith("h:") or word.startswith("row:") or word.startswith("#"):
+                person, refusal = await self.resolve_async(me, word, run_db, banned_ok=True)
+                if person is None:
+                    return say("not")
+                gone = [person.ref]
+            else:
+                gone = [ref for ref, name in self.list_of(me) if name.casefold() == word.casefold()]
+                offline = []
+                for ref, name in list(self.list_of(me)):
+                    there = chat.account_of_ref(ref)
+                    if there is not None and ref not in gone:
+                        here = chat.sockets_of(there)
+                        if here:
+                            if here[0].identity.name.casefold() == word.casefold():
+                                gone.append(ref)
+                        else:
+                            offline.append((ref, there))
+                if offline:
+                    def _offline_names():
+                        return [(ref, chat.profile_shown_name(there) or "") for ref, there in offline]
+                    for ref, shown in await run_db(_offline_names):
+                        if shown.casefold() == word.casefold():
+                            gone.append(ref)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        try:
+            def _remove():
+                n = 0
+                for ref in gone:
+                    n += 1 if chat.store.follow_remove(mine, ref) else 0
+                if n:
+                    return n, chat.store.follows(mine)
+                return 0, None
+            removed, refreshed = await run_db(_remove)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        if not removed:
+            return say("not")
+        self.lists[mine] = refreshed
+        self.send_lists(me)
+        say("ok", n=len(self.list_of(me)))
+
+    async def room_opened_async(self, peer, where, run_db):
+        who = peer.identity
+        if who is None or where.at != "wait" or not where.code:
+            return
+        chat, account = self.chat, who.account_id
+        if self.rooms.get(account) == where.code:
+            return
+        self.rooms[account] = where.code
+        if who.young or account in chat.presence.restricted()[0] or account in chat.presence.restricted()[1]:
+            return
+        now = self.clock()
+        if not self.hosts.take(chat.key_of(account), now):
+            return
+        room = chat.presence.room_of(account)
+        n = where.n if where.n is not None else room.n if room is not None else None
+        size = where.of if where.of is not None else room.of if room is not None else None
+        if n is None or size is None or n >= size:
+            return
+        try:
+            followers = await run_db(chat.store.followers, chat.ref(account))
+        except StoreError as e:
+            if chat.on_store_error:
+                chat.on_store_error(e)
+            return
+        online = chat.refs_online()
+        body = {"from": who.name, "n": n, "of": size, "code": where.code, "open": 1}
+        if where.map:
+            body["map"] = where.map
+        targets = []
+        for fref in followers:
+            target = online.get(fref)
+            if target is None:
+                continue
+            if chat.presence.doing(target) == "play" or (chat.presence.room_of(target) is not None and chat.presence.room_of(target).code == where.code):
+                continue
+            if chat.commands.ignores_person(account, target):
+                continue
+            if chat.commands.ignores_person(target, account) or not self.days.take(chat.key_of(target), now):
+                continue
+            targets.append((target, fref))
+        if not targets:
+            return
+        for target, fref in targets:
+            alert = await run_db(chat.people.add, target, "room", body, account)
+            if alert is not None:
+                chat.people.deliver(target, alert, Live(account, target, fref, where.code, now))

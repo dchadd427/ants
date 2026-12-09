@@ -2004,24 +2004,41 @@ class SqliteContract(Contract):
         self.assertEqual([r[0] for r in self.store.db.execute("SELECT key FROM login_claim").fetchall()], ["stilllive"])
 
 
-# ---- the hook for a backend that needs a server (not there yet) -----------------------------------------------------------------------------
-# A SQL backend adds a class like this one. It is skipped, and the skip is shown in the run's output, while no server is configured; it must make
-# `make_store` and `refusing_writes` real before it can pass, and with a server configured but nothing wired it fails (it never passes by doing nothing).
+# ---- MariaDB live backend hook (runs when ANTS_HUB_TEST_SQL_URL is configured) --------------------------------------------------------------
+# Skipped visibly when no SQL server URL is configured; when set, resets the test schema and runs the full Contract against MariaDbStore.
 SQL_SERVER = os.environ.get("ANTS_HUB_TEST_SQL_URL", "")
 
 
 @unittest.skipUnless(SQL_SERVER, "no SQL server configured (set ANTS_HUB_TEST_SQL_URL to run the contract against one)")
 class SqlContract(Contract):
+    """The hub store contract executed against an external MariaDB server."""
+
     def test_the_hook_is_wired_to_a_backend(self):
-        self.fail("a SQL server is configured and no SQL backend is wired into this hook yet")
+        self.assertIsInstance(self.store, storemod.MariaDbStore)
 
     def make_store(self, clock):
-        self.fail("a SQL backend is configured but not wired into this hook yet")
+        from hub.store import mariadb_conn, mariadb_ddl
+
+        cfg = storemod.parse_mariadb_url(SQL_SERVER)
+        # Drop existing hub tables before opening so each store starts from a clean schema with a fresh secret.
+        reset_pool = mariadb_conn.ConnectionPool(cfg)
+        try:
+            with reset_pool.connection() as conn:
+                cur = conn.cursor()
+                try:
+                    for spec in reversed(mariadb_ddl.HUB_TABLE_SPECS):
+                        cur.execute("DROP TABLE IF EXISTS `%s`" % spec.name)
+                finally:
+                    cur.close()
+                conn.commit()
+        finally:
+            reset_pool.close()
+        return storemod.MariaDbStore(cfg, clock=clock)
 
     @contextlib.contextmanager
     def refusing_writes(self, store):
-        self.fail("a SQL backend is configured but not wired into this hook yet")
-        yield
+        with mock.patch.object(store._pool, "transaction", side_effect=base.StoreUnavailable("writes refused for contract test")):
+            yield
 
 
 if __name__ == "__main__":

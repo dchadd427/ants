@@ -284,6 +284,104 @@ class Commands:
             return self.chat.mistake(peer, args.code)
         command.run(self, peer, args)
 
+    async def run_async(self, peer, line, run_db):
+        who = peer.identity
+        word = lower(line.split(" ", 1)[0][1:])
+        command = TABLE.get(word)
+        if command is None or RANK[self.chat.roles.role_of(who.account_id)] < command.rank:
+            return self.not_yours(peer)
+        bucket = command.bucket
+        if bucket == "bots":
+            bucket = "control" if lower((line.split(" ") + [""])[1]) in ("status", "stop") else "start"
+        if bucket is not None and self.over(peer, word, bucket):
+            return
+        args = command.parse(self, line)
+        if isinstance(args, Reply):
+            return self.reply(peer, word, args.code, **args.fields)
+        if isinstance(args, Err):
+            return self.chat.mistake(peer, args.code)
+        if word == "follow":
+            return await self.chat.follows.follow_async(peer, args, run_db)
+        if word == "unfollow":
+            return await self.chat.follows.unfollow_async(peer, args, run_db)
+        if word == "msg":
+            return await self.chat.messages.open_command_async(peer, args, run_db)
+        if word == "ignore":
+            return await self.ignore_async(peer, args, run_db)
+        if word == "unignore":
+            return await self.unignore_async(peer, args, run_db)
+        if word == "invite":
+            return await self.chat.people.invite_async(peer, args, run_db)
+        if command.run is run_staff:
+            try:
+                return await self.chat.command_async(peer, args, run_db)
+            except StoreError as e:
+                return self.chat.trouble(peer, e, "bad")
+        command.run(self, peer, args)
+
+    async def ignore_async(self, peer, name, run_db):
+        chat, me = self.chat, peer.identity.account_id
+        if any(r.match(name) for r in (followsmod.ROW_WORD, followsmod.LINE_WORD, followsmod.HANDLE_WORD)):
+            try:
+                person, refusal = await chat.follows.resolve_async(me, name, run_db, banned_ok=True)
+            except StoreError as e:
+                return chat.trouble(peer, e, "bad")
+            if person is None:
+                return self.reply(peer, "ignore", refusal)
+            target, ref, shown = person.account, person.ref, person.name
+        else:
+            found = self.named(name)
+            if not found:
+                return self.reply(peer, "ignore", "nobody")
+            if len(found) > 1:
+                return self.reply(peer, "ignore", "ambiguous")
+            target, shown = next(iter(found.items()))
+            ref = chat.ref(target)
+        if ref == chat.ref(me):
+            return self.reply(peer, "ignore", "self")
+        if target is not None and (chat.roles.role_of(target) != "none" or self.is_owner(target)):
+            return self.reply(peer, "ignore", "staff")
+        try:
+            kept = await run_db(chat.store.ignore_add, chat.ref(me), ref, shown, chat.limits.ignore_max)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        if not kept:
+            return self.reply(peer, "ignore", "full")
+        mine = self.ignores.setdefault(chat.ref(me), {})
+        mine[ref] = shown
+        self.reply(peer, "ignore", "ok", n=len(mine))
+        await chat.messages.send_lists_async(me, run_db)
+
+    async def unignore_async(self, peer, name, run_db):
+        me_ref = self.chat.ref(peer.identity.account_id)
+        if followsmod.HANDLE_WORD.match(name):
+            try:
+                person = await self.chat.follows.by_handle_async(peer.identity.account_id, name[2:], run_db)
+            except StoreError as e:
+                return self.chat.trouble(peer, e, "bad")
+            mine = self.ignores.get(me_ref, {})
+            gone = [person.ref] if person is not None and person.ref in mine else []
+        else:
+            mine = self.ignores.get(me_ref, {})
+            gone = [ref for ref, shown in mine.items() if shown.casefold() == name.casefold()]
+        if not gone:
+            return self.reply(peer, "unignore", "not")
+        try:
+            def _remove():
+                for ref in gone:
+                    self.chat.store.ignore_remove(me_ref, ref)
+            await run_db(_remove)
+        except StoreError as e:
+            return self.chat.trouble(peer, e, "bad")
+        mine = self.ignores.get(me_ref)
+        if mine is not None:
+            for ref in gone:
+                mine.pop(ref, None)
+            if not mine:
+                self.ignores.pop(me_ref, None)
+        self.reply(peer, "unignore", "ok", n=len(mine) if mine else 0)
+        await self.chat.messages.send_lists_async(peer.identity.account_id, run_db)
+
     # ---- /ignore -----------------------------------------------------------------------------------------------------------------------------------------
 
     def named(self, name):
@@ -439,20 +537,62 @@ class Commands:
         if getattr(peer, "closed", None):
             return                                                  # (the socket went while it waited: nothing is done)
         try:
-            banned = chat.store.is_banned(who.account_id)
-            if banned or chat.store.muted_until(who.account_id):
-                return chat.mistake(peer, "banned" if banned else "muted")
+            if chat.run_db is not None:
+                banned, muted = await chat.run_db(lambda: (chat.store.is_banned(who.account_id), bool(chat.store.muted_until(who.account_id))))
+                if banned or muted:
+                    return chat.mistake(peer, "banned" if banned else "muted")
+            else:
+                banned = chat.store.is_banned(who.account_id)
+                if banned or chat.store.muted_until(who.account_id):
+                    return chat.mistake(peer, "banned" if banned else "muted")
         except StoreError as e:
             return chat.trouble(peer, e, "bad")
         if args.kind == "stop":
-            return self.say_stopped(peer, await self.door.stop_all(who))
+            answer = await self.door.stop_all(who)
+            return await self.say_stopped_async(peer, answer) if chat.run_db is not None else self.say_stopped(peer, answer)
         answer = await self.door.start(who, request_of(args, map_file))
         if answer[0] == 200 and "at_once" not in answer[1]:
             try:
                 answer[1]["at_once"] = (await self.door.summary(who))[1].get("at_once")           # (the number that runs at once: a start that is done is told whether or not this answers)
             except gamedoor.DoorError:
                 pass
-        self.say_started(peer, args, answer)
+        if chat.run_db is not None:
+            await self.say_started_async(peer, args, answer)
+        else:
+            self.say_started(peer, args, answer)
+
+    async def note_async(self, peer, action, detail):
+        try:
+            await self.chat.run_db(self.chat.store.log_action, (self.chat.ref(peer.identity.account_id), action, "", detail))
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+
+    async def say_started_async(self, peer, args, answer):
+        status, data = answer
+        if status != 200:
+            return self.refused(peer, status, data)
+        asked, started, queued = (small(data.get(k), 10 ** 6) for k in ("asked", "started", "queued"))
+        if None in (asked, started, queued):
+            raise gamedoor.DoorError("bad")
+        fields = {"asked": asked, "started": started, "queued": queued}
+        at_once = small(data.get("at_once"), 10 ** 6)
+        if at_once is not None:
+            fields["at_once"] = at_once
+        if small(data.get("every_s"), 10 ** 6) is not None:
+            fields["every_s"] = data["every_s"]
+        if data.get("held") in HELD_WORDS:
+            fields["held"] = data["held"]
+        await self.note_async(peer, "bots_start", "%d every %ds" % (args.count, args.every_s))
+        self.reply(peer, "bots", "started", **fields)
+
+    async def say_stopped_async(self, peer, answer):
+        status, data = answer
+        stopped, dropped = small(data.get("stopped"), 10 ** 6 - 1), small(data.get("dropped"), 10 ** 6 - 1)
+        if status != 200 or stopped is None or dropped is None:
+            raise gamedoor.DoorError("bad")
+        await self.note_async(peer, "bots_stop", "stopped %d dropped %d" % (stopped, dropped))
+        self.reply(peer, "bots", "stopped", stopped=stopped, dropped=dropped)
 
     def note(self, peer, action, detail):
         """The moderators' log gets one row for a start or a stop that the game server did: the account's reference and numbers (never a name, a map or a path)."""

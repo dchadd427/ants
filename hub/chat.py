@@ -53,6 +53,7 @@ LINE_WORD = re.compile(r"#[0-9]{1,9}\Z")     # a person named by the number of o
 ROW_WORD = re.compile(r"row:[0-9]{1,9}\Z")   # ... or by the number of their row in the list of the front page (no username has a `:`)
 PICS_REFUSED = "pics"                       # the code of the `err` for a `pics` that is not done
 PICK_REFUSED = "pick"                       # the code of the `err` for a `pick` that is not done (a page that reads the codes of its lines must not take it for one)
+_UNSET = object()                           # distinguishes omitted nick_row (query store) from pre-fetched None (no nickname row; never re-query on-loop)
 
 
 def dumps(obj):
@@ -105,7 +106,9 @@ class Chat:
         self.end_logins = None                      # end_logins(account=...): the hub's call that closes every socket of an account (a logout's and a forget's too); the hub sets it
         self.on_command_error = None                # called with the error when a command that waited for a lookup failed for a bug (the hub logs its class)
         self.busy = {}                              # peer -> the task of its command that waits for a lookup of roles (one at a time for a socket)
+        self.bg_tasks = set()                       # background tasks spawned by MariaDB callbacks (cancelled on hub stop)
         self.secret = None                          # the key of the pseudonymous references (store.secret(), read at the first use)
+        self.run_db = None                          # optional async DB offloader set by Hub when MariaDB is active
         self.ring = collections.deque(maxlen=limits.history_lines)
         for line in store.recent_lines(limits.history_lines):
             self.ring.append(line)
@@ -133,13 +136,65 @@ class Chat:
         """The accounts that have a socket open (the roles ask only about these)."""
         return {p.identity.account_id for p in self.peers if p.identity is not None and not getattr(p, "closed", False)}
 
+    def _spawn_bg(self, coro):
+        task = asyncio.ensure_future(coro)
+        self.bg_tasks.add(task)
+        task.add_done_callback(self.bg_tasks.discard)
+
+    async def _send_you_async(self, peers, send_commands=False):
+        nick_accounts = {p.identity.account_id for p in peers if p.identity is not None and p.identity.nick and not getattr(p, "closed", False)}
+        rows = await self.run_db(lambda: {a: self.nicknames.row(a) for a in nick_accounts}) if nick_accounts else {}
+        for peer in peers:
+            who = peer.identity
+            if who is None or getattr(peer, "closed", False) or peer not in self.peers:
+                continue
+            peer.send_text(dumps({"t": "you", "you": self.you_of(who, nick_row=rows.get(who.account_id))}))
+            if send_commands:
+                self.commands.send_list(peer)
+
+    async def _names_changed_async(self, account, nick, display):
+        def _update():
+            profile = self.store.profile(account)
+            if profile is None or not textrules.valid_name(profile.username):
+                return None, None
+            wanted = nick if nick and nick != profile.username else display
+            if wanted == profile.username:
+                wanted = ""
+            if wanted != profile.display:
+                self.store.set_profile(account, profile.username, wanted, self.limits.profiles_total)
+                profile = self.store.profile(account)
+            if profile is None:
+                return None, None
+            return profile, self.nicknames.row(account)
+
+        try:
+            profile, nick_row = await self.run_db(_update)
+        except StoreError as e:
+            if self.on_store_error:
+                self.on_store_error(e)
+            return
+        if profile is None:
+            return
+        display = profile.display if textrules.valid_shown(profile.display) else ""
+        peers = [p for p in list(self.peers) if p.identity is not None and p.identity.account_id == account and not getattr(p, "closed", False)]
+        if not peers:
+            return
+        dressed = await self.run_db(lambda: [self.nicknames.dress(sessionmod.renamed(p.identity, profile.username, display, profile.pick)) for p in peers])
+        for peer, now in zip(peers, dressed):
+            if getattr(peer, "closed", False) or peer not in self.peers or peer.identity is None or peer.identity.account_id != account:
+                continue
+            if now != peer.identity:
+                peer.identity = now
+                peer.send_text(dumps({"t": "you", "you": self.you_of(now, nick_row=nick_row)}))
+
     def role_changed(self, account):
         """The role of an account is not what its pages were told: every socket of it gets the whole `you` again."""
-        for peer in list(self.peers):
-            who = peer.identity
-            if who is not None and who.account_id == account and not getattr(peer, "closed", False):
-                peer.send_text(dumps({"t": "you", "you": self.you_of(who)}))
-                self.commands.send_list(peer)                  # (the commands that the account has are the commands of its new role)
+        peers = [p for p in list(self.peers) if p.identity is not None and p.identity.account_id == account and not getattr(p, "closed", False)]
+        if self.run_db is not None and any(p.identity.nick for p in peers):
+            return self._spawn_bg(self._send_you_async(peers, send_commands=True))
+        for peer in peers:
+            peer.send_text(dumps({"t": "you", "you": self.you_of(peer.identity)}))
+            self.commands.send_list(peer)                  # (the commands that the account has are the commands of its new role)
 
     def names_changed(self, account, nick, display):
         """The member answer of Discord says the account's server nickname (`nick`, '' for none that may be shown) and its display name (`display`, '' for none, None when the answer did not say). The
@@ -148,6 +203,8 @@ class Chat:
         changes). Nothing changed: nothing is written and nothing is sent. Lines that were written keep the name they were written with."""
         if display is None and not nick:
             return                                    # (nothing to say: the answer had no display name, and a nickname that is gone leaves what the profile had)
+        if self.run_db is not None:
+            return self._spawn_bg(self._names_changed_async(account, nick, display))
         try:
             profile = self.store.profile(account)
             if profile is None or not textrules.valid_name(profile.username):
@@ -176,19 +233,21 @@ class Chat:
 
     def picture_changed(self, refs):
         """The pictures of the accounts with these references arrived, went or were switched (hub/pictures.py `sync`): every socket of each gets the whole `you` again."""
-        for peer in list(self.peers):
-            who = peer.identity
-            if who is not None and not getattr(peer, "closed", False) and self.ref(who.account_id) in refs:
-                peer.send_text(dumps({"t": "you", "you": self.you_of(who)}))
+        peers = [p for p in list(self.peers) if p.identity is not None and not getattr(p, "closed", False) and self.ref(p.identity.account_id) in refs]
+        if self.run_db is not None and any(p.identity.nick for p in peers):
+            return self._spawn_bg(self._send_you_async(peers))
+        for peer in peers:
+            peer.send_text(dumps({"t": "you", "you": self.you_of(peer.identity)}))
 
     def images_changed(self, refs):
         """The posting of images of the accounts with these references changed (hub/images.py `sync`: a flag was set or lifted, here or by the command line): every socket of each gets the whole `you` again."""
         if not refs:
             return
-        for peer in list(self.peers):
-            who = peer.identity
-            if who is not None and not getattr(peer, "closed", False) and (refs is imagesmod.EVERYBODY or self.ref(who.account_id) in refs):
-                peer.send_text(dumps({"t": "you", "you": self.you_of(who)}))
+        peers = [p for p in list(self.peers) if p.identity is not None and not getattr(p, "closed", False) and (refs is imagesmod.EVERYBODY or self.ref(p.identity.account_id) in refs)]
+        if self.run_db is not None and any(p.identity.nick for p in peers):
+            return self._spawn_bg(self._send_you_async(peers))
+        for peer in peers:
+            peer.send_text(dumps({"t": "you", "you": self.you_of(peer.identity)}))
 
     def sync_images(self):
         """The flags are read again at once (after a command that sets or lifts one) and the pages of the accounts that they change are told; a database that refuses leaves it to the clock's look."""
@@ -217,14 +276,14 @@ class Chat:
                 if self.on_store_error:
                     self.on_store_error(e)
 
-    def you_of(self, who):
+    def you_of(self, who, nick_row=_UNSET):
         """What a page is told of its own account (the welcome's `you`, and /hub/me): the name that is shown, `role` (`none`, `mod` or `admin`; from Discord, never from a page), `mod` (true for
         both roles, for pages that read only that), the key of its lines `k`; and, only where the account has a display name as well and so can choose, `pick` (the name that is shown: "display"
         or "username") and `other` (the name that it is not shown by). Nothing else."""
         role = self.roles.role_of(who.account_id)
         you = {"name": who.name, "mod": role != "none", "role": role, "k": self.key_of(who.account_id)}
         if who.nick:
-            you.update(self.nicknames.state(who))                 # (the nickname and the tag, when each was set and when it may change again: hub/nicknames.py)
+            you.update(self.nicknames.state_of_row(nick_row) if nick_row is not _UNSET else self.nicknames.state(who))       # (the nickname and the tag, when each was set and when it may change again: hub/nicknames.py)
         if who.other:
             you["pick"], you["other"] = who.pick, who.other
             entry = getattr(self.roles, "entries", {}).get(who.account_id)
@@ -240,15 +299,16 @@ class Chat:
                 you["pic"] = name
         return you
 
-    def welcome(self, peer):
+    def welcome(self, peer, names=None, nick_row=_UNSET, want_picture=True):
         you = peer.identity
         if you is not None:
             self.roles.want(you.account_id)                       # (its role is asked at the front of the queue; the welcome says the last answer, and a `you` frame follows a new one)
-            if self.pictures is not None:
+            if want_picture and self.pictures is not None:
                 self.pictures.want(you.account_id)                # (where the roles' check does not say what the picture is, its profile is asked for when that is due)
         lines = [l for l in self.recent() if not self.commands.hides(l, you)]        # (what a person ignores is not in the history that it is sent)
-        names = self.usernames([l.account for l in lines]) if you is not None and self.is_mod(you.account_id) else None        # (only a moderator's welcome has the usernames)
-        welcome = {"t": "welcome", "v": PROTOCOL, "you": self.you_of(you) if you else None, "login": bool(self.login), "presence": True,
+        if names is None and you is not None and self.is_mod(you.account_id):
+            names = self.usernames([l.account for l in lines])                       # (only a moderator's welcome has the usernames)
+        welcome = {"t": "welcome", "v": PROTOCOL, "you": self.you_of(you, nick_row=nick_row) if you else None, "login": bool(self.login), "presence": True,
                    "online": self.presence.people(), "history": [self.line_of(l, names) for l in lines]}
         if you:
             welcome["me"] = self.presence.row_id(you.account_id)       # (the number of the account's own row in the list: the page leaves that row out of its groups)
@@ -339,6 +399,195 @@ class Chat:
             self.on_pics(peer, msg)
         else:
             self.mistake(peer, "bad")
+
+    async def on_text_async(self, peer, raw, run_db):
+        """Async text-frame dispatcher offloading MariaDB store calls off the event loop."""
+        try:
+            msg = json.loads(raw, parse_constant=self.refuse_constant)
+        except (ValueError, RecursionError):
+            return self.mistake(peer, "bad")
+        if not isinstance(msg, dict):
+            return self.mistake(peer, "bad")
+        kind = msg.get("t")
+        if kind == "ping":
+            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))
+        elif kind == "say":
+            await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db)
+        elif kind == "delimg":
+            await self.on_delimg_async(peer, msg, run_db)
+        elif kind == "who":
+            await self.presence.on_who_async(peer, run_db)
+        elif kind == "here":
+            await self._on_here_async(peer, msg, run_db)
+        elif kind == "pick":
+            await self.on_pick_async(peer, msg, run_db)
+        elif kind == "name":
+            await self.nicknames.on_frame_async(peer, msg, run_db)
+        elif kind == "seen":
+            await self.people.on_seen_async(peer, msg, run_db)
+        elif kind == "clearalerts":
+            await self.people.on_clear_async(peer, msg, run_db)
+        elif kind == "note":
+            await self.people.on_note_async(peer, msg, run_db)
+        elif kind in messagesmod.FRAMES:
+            await self.messages.on_frame_async(peer, kind, msg, run_db)
+        elif kind == "pics" and self.pictures is not None:
+            await self.on_pics_async(peer, msg, run_db)
+        else:
+            self.mistake(peer, "bad")
+
+    async def _on_here_async(self, peer, msg, run_db):
+        if peer.identity is None:
+            return self.mistake(peer, "login")
+        self.presence.seq += 1
+        where = presencemod.parse_here(msg, self.presence.seq)
+        room = presencemod.parse_room(msg, self.presence.seq)
+        if where is None or room is False or (room is not None and where.at != "wait"):
+            return self.mistake(peer, presencemod.REFUSED)
+        self.presence.where[peer] = where
+        if room is None:
+            self.presence.rooms.pop(peer, None)
+        else:
+            self.presence.rooms[peer] = room
+        await self.follows.room_opened_async(peer, where, run_db)
+
+    async def on_say_async(self, peer, raw, img, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        try:
+            banned, muted = await run_db(lambda: (self.store.is_banned(who.account_id), bool(self.store.muted_until(who.account_id))))
+        except StoreError as e:
+            return self.trouble(peer, e, "rate")
+        if banned:
+            return self.mistake(peer, "banned")
+        if muted:
+            return self.mistake(peer, "muted")
+        if who.young:
+            return self.mistake(peer, "young")
+        if img is not None:
+            if not (isinstance(img, str) and IMAGE_NAME.match(img)):
+                return self.mistake(peer, "bad")
+            if self.images is None or not self.images.may_post(who.account_id):
+                return self.mistake(peer, "img")
+            raw = "" if raw is None else raw
+        line, why = textrules.clean_line(raw)
+        if why == "empty" and img is not None:
+            line, why = "", None
+        if why:
+            return self.mistake(peer, why)
+        if line.startswith("//"):
+            line = line[1:]
+        elif line.startswith("/"):
+            if img is not None:
+                return self.mistake(peer, "bad")
+            return await self.commands.run_async(peer, line, run_db)
+        mod = self.is_mod(who.account_id)
+        role = self.roles.role_of(who.account_id)
+        now = self.clock()
+        try:
+            full = (await run_db(self.store.size)) >= self.limits.db_max_bytes
+        except StoreError as e:
+            return self.trouble(peer, e, "rate")
+        if not self.global_limit.ready(now) or full:
+            return self.mistake(peer, "rate", count=False)
+        counted = line if img is None else "\0" + img
+        why = self.account_limits.check(who.account_id, counted, now)
+        if why == "quota":
+            return self.mistake(peer, "quota", count=False)
+        if why:
+            return self.mistake(peer, "rate")
+        self.global_limit.take(now)
+        try:
+            entry = await run_db(
+                self.store.add_line,
+                who.account_id,
+                who.name,
+                line,
+                max(RANK[role], 1 if mod else 0),
+                image=img,
+                tag=who.tag,
+            )
+        except ImageGone:
+            self.account_limits.refund(who.account_id, counted)
+            self.global_limit.give_back()
+            return self.mistake(peer, "imgid")
+        except StoreError as e:
+            self.account_limits.refund(who.account_id, counted)
+            self.global_limit.give_back()
+            return self.trouble(peer, e, "rate")
+        self.ring.append(entry)
+        marks, named = self.people.scan(entry.text)
+        if marks:
+            self.people.remember(entry.id, marks)
+        self.send_line(entry, who.username)
+        if named:
+            await self.people.mentions_async(entry, who, named, run_db)
+
+    async def on_delimg_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        line_id = msg.get("id")
+        if set(msg) != {"t", "id"} or type(line_id) is not int or not 0 < line_id < 2 ** 62 or self.images is None or not self.images.files:
+            return self.mistake(peer, "bad")
+        if not self.delimg_limits.take(self.key_of(who.account_id), self.clock()):
+            return self.mistake(peer, "rate", count=False)
+        ref = self.ref(who.account_id)
+        try:
+            def _delete():
+                if self.store.account_of_line(line_id) != who.account_id or self.store.image_of_line(line_id) is None:
+                    return False
+                return bool(self.store.delete_line(line_id, ref))
+            ok = await run_db(_delete)
+        except StoreError as e:
+            return self.trouble(peer, e, "bad")
+        if not ok:
+            return self.mistake(peer, "bad")
+        await self.sync_deletions_async(run_db)
+
+    async def on_pick_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        pick = msg.get("pick")
+        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):
+            return self.mistake(peer, PICK_REFUSED)
+        try:
+            done = await run_db(self.store.set_pick, who.account_id, pick)
+        except StoreError as e:
+            return self.trouble(peer, e, PICK_REFUSED)
+        if not done:
+            return self.mistake(peer, PICK_REFUSED)
+        if self.end_logins:
+            self.end_logins(account=who.account_id)
+
+    async def on_pics_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        on = msg.get("on")
+        if not isinstance(on, bool) or not self.pics_limits.take(self.key_of(who.account_id), self.clock()):
+            return self.mistake(peer, PICS_REFUSED)
+        try:
+            def _toggle():
+                before = self.store.picture_state(who.account_id)
+                state = self.store.set_picture_show(who.account_id, SHOW_ON if on else SHOW_OFF)
+                return before, state
+            before, state = await run_db(_toggle)
+        except StoreError as e:
+            return self.trouble(peer, e, PICS_REFUSED)
+        if state not in (SHOW_ON, SHOW_OFF):
+            return self.mistake(peer, PICS_REFUSED)
+        try:
+            await self.pictures.sync_async(run_db)
+        except StoreError as e:
+            return self.trouble(peer, e, PICS_REFUSED)
+        if on and state == SHOW_ON and before != SHOW_ON and self.pictures is not None:
+            await self.pictures.want_async(who.account_id)
+        if state == before:
+            nick_row = await run_db(self.nicknames.row, who.account_id) if who.nick else None
+            peer.send_text(dumps({"t": "you", "you": self.you_of(who, nick_row=nick_row)}))
 
     @staticmethod
     def refuse_constant(name):
@@ -575,6 +824,14 @@ class Chat:
             if getattr(peer, "closed", None):
                 return                                              # (the socket went while it waited: nothing is written to it, nothing is done)
             who = peer.identity.account_id
+            if self.run_db is not None:
+                banned, muted = await self.run_db(lambda: (self.store.is_banned(who), bool(self.store.muted_until(who))))
+                if banned:
+                    return self.mistake(peer, "banned")
+                if muted:
+                    return self.mistake(peer, "muted")
+                await self.carry_out_async(peer, job, self.run_db)
+                return
             if self.store.is_banned(who):
                 return self.mistake(peer, "banned")
             if self.store.muted_until(who):
@@ -582,6 +839,212 @@ class Chat:
             self.carry_out(peer, job)
         except StoreError as e:
             self.trouble(peer, e, "bad")
+
+    async def aim_async(self, me, job, run_db):
+        name, arg, _ = job
+        if name in ("bans", "mutes"):
+            return [me.account_id], None, None
+        if name == "del":
+            target = await run_db(self.store.account_of_line, arg)
+            if target is None:
+                return None, None, "bad"
+            if target == "":
+                return None, None, "power"
+        else:
+            target, refusal = await self.person_of_async(arg, name, run_db)
+            if refusal:
+                return None, None, refusal
+            if target is None or (name == "kick" and not self.sockets_of(target)):
+                return None, None, "who"
+        return ([me.account_id] if target == me.account_id and name == "del" else [me.account_id, target]), target, None
+
+    async def person_of_async(self, word, name, run_db):
+        if LINE_WORD.match(word):
+            target = await run_db(self.store.account_of_line, int(word[1:]))
+            if target is None:
+                return None, "bad"
+            if target == "":
+                return None, "power"
+            return target, None
+        if ROW_WORD.match(word):
+            number = int(word[4:])
+            found = [a for a, i in self.presence.ids.items() if i == number and self.sockets_of(a)]
+            return (found[0] if len(found) == 1 else None), None
+        if not textrules.valid_name(word):
+            return None, None
+        here = {p.identity.account_id for p in self.peers if p.identity is not None and p.identity.username == word}
+        if len(here) > 1:
+            return None, None
+        if here:
+            return next(iter(here)), None
+        def _lookup():
+            return self.store.account_of_username(word) or (self.ban_named(word) if name == "unban" else self.mute_named(word) if name == "unmute" else None)
+        return await run_db(_lookup), None
+
+    async def usernames_async(self, accounts, run_db):
+        here = {p.identity.account_id: p.identity.username for p in self.peers if p.identity is not None and not getattr(p, "closed", False)}
+        found, missing = {}, []
+        for account in set(accounts):
+            name = here.get(account)
+            if name:
+                found[account] = name
+            elif account:
+                missing.append(account)
+        if missing:
+            def _load():
+                out = {}
+                for acc in missing:
+                    try:
+                        profile = self.store.profile(acc)
+                    except StoreError:
+                        profile = None
+                    if profile and profile.username:
+                        out[acc] = profile.username
+                return out
+            found.update(await run_db(_load))
+        return found
+
+    async def command_async(self, peer, job, run_db):
+        if peer in self.busy:
+            return self.mistake(peer, "rate", count=False)
+        accounts, _, refusal = await self.aim_async(peer.identity, job, run_db)
+        if refusal:
+            return self.mistake(peer, refusal)
+        if self.roles.fresh(accounts):
+            return await self.carry_out_async(peer, job, run_db)
+        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):
+            return self.mistake(peer, "rate")
+        task = asyncio.ensure_future(self.wait_and_carry_out(peer, job, accounts))
+        self.busy[peer] = task
+        task.add_done_callback(lambda done, peer=peer: self.finished(peer, done))
+
+    async def carry_out_async(self, peer, job, run_db):
+        me = peer.identity
+        name, arg, minutes = job
+        accounts, target, refusal = await self.aim_async(me, job, run_db)
+        if refusal:
+            return self.mistake(peer, refusal)
+        if not self.roles.fresh(accounts):
+            return self.mistake(peer, "role", count=False)
+        actor = self.roles.role_of(me.account_id)
+        if actor == "none":
+            return self.mistake(peer, "role", count=False)
+        if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):
+            return self.mistake(peer, "power")
+        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else ""
+        if target is not None and name in ("mute", "ban") and (LINE_WORD.match(arg) or ROW_WORD.match(arg)):
+            label = (await self.usernames_async([target], run_db)).get(target) or self.ref(target)
+        else:
+            label = arg
+        if name == "mute":
+            await run_db(self.store.mute, target, minutes, by, label, (by, "mute", whom, str(minutes)))
+            await self.presence.refresh_restricted_async(run_db)
+        elif name == "unmute":
+            ok = await run_db(lambda: bool(self.store.muted_until(target)) and (self.store.mute(target, 0, by, "", (by, "unmute", whom, "")) == 0))
+            if not ok:
+                return self.mistake(peer, "bad")
+            await self.presence.refresh_restricted_async(run_db)
+        elif name == "del":
+            def _del():
+                kind = "del_img" if self.store.image_of_line(arg) is not None else "del"
+                return bool(self.store.delete_line(arg, by, note=None if target == me.account_id else (by, kind, whom, str(arg))))
+            if not await run_db(_del):
+                return self.mistake(peer, "bad")
+            await self.sync_deletions_async(run_db)
+        elif name == "bans":
+            bans = await run_db(self.store.bans)
+            rows = [{"u": who, "at": at} for _, who, at, _ in reversed(bans)][:BANS_SHOWN]
+            return peer.send_text(dumps({"t": "bans", "rows": rows}))
+        elif name == "mutes":
+            mrows = (await run_db(self.store.mutes))[:MUTES_SHOWN]
+            missing = [a for a, stored, _, _ in mrows if not stored]
+            unames = (await self.usernames_async(missing, run_db)) if missing else {}
+            rows = []
+            for account, stored, until, _ in mrows:
+                row = {"u": stored or unames.get(account, ""), "until": until}
+                if self.sockets_of(account) and account in self.presence.ids:
+                    row["i"] = self.presence.ids[account]
+                rows.append(row)
+            return peer.send_text(dumps({"t": "mutes", "rows": rows}))
+        elif name == "unban":
+            if not await run_db(self.store.unban, target, (by, "unban", whom, "")):
+                return self.mistake(peer, "bad")
+            await self.presence.refresh_restricted_async(run_db)
+        elif name in ("nopic", "pic"):
+            def _pic():
+                setter = lambda show, note: self.store.set_picture_show(target, show, operator=True, note=(by,) + note[1:])
+                return adminmod.change_picture(self.store, name, whom, self.store.picture_state(target), setter, io.StringIO(), io.StringIO())
+            if await run_db(_pic):
+                return self.mistake(peer, "bad")
+            if self.pictures is not None:
+                await self.pictures.sync_async(run_db)
+        elif name == "rename":
+            gone = await run_db(self.store.nick_drop, target, (by, "rename", whom, ""))
+            if not gone:
+                return self.mistake(peer, "bad")
+            await self.nicknames.changed_async(target, run_db)
+        elif name in ("noimages", "images"):
+            if not await run_db(self.store.set_noimages, target, name == "noimages", by, (by, name, whom, "")):
+                return self.mistake(peer, "bad")
+            if self.images is not None and self.images.on:
+                try:
+                    self.images_changed(await self.images.sync_async(run_db))
+                except StoreError as e:
+                    if self.on_store_error:
+                        self.on_store_error(e)
+        elif name == "kick":
+            sockets = self.sockets_of(target)
+            if not sockets:
+                return self.mistake(peer, "who")
+            shown = sockets[0].identity.name
+            await run_db(self.store.end_sessions, target, (by, "kick", whom, ""))
+            if self.end_ai:
+                self.end_ai(target)
+            self.presence.forget(target)
+            self.remove(self.sockets_of(target), "kicked")
+            if self.pictures is not None:
+                await self.pictures.sync_async(run_db)
+            await self.announce_async("%s was kicked." % shown, me, run_db)
+        else:
+            here = self.sockets_of(target)
+            online_name = here[0].identity.name if here else None
+            def _ban():
+                if self.store.is_banned(target):
+                    return None
+                shown = online_name or self.profile_shown_name(target) or label or "Someone"
+                self.store.ban(target, by, label, note=(by, "ban", whom, ""))
+                return shown
+            shown = await run_db(_ban)
+            if shown is None:
+                return self.mistake(peer, "bad")
+            await self.presence.refresh_restricted_async(run_db)
+            if minutes:
+                try:
+                    await run_db(self.store.delete_lines_since, target, int(self.store.clock()) - minutes * 60, by, (by, "del", whom, "purge"))
+                    await self.sync_deletions_async(run_db)
+                except StoreError as e:
+                    if self.on_store_error:
+                        self.on_store_error(e)
+            if self.end_ai:
+                self.end_ai(target)
+            self.presence.forget(target)
+            self.remove(self.sockets_of(target), "banned")
+            if self.pictures is not None:
+                await self.pictures.sync_async(run_db)
+            await self.announce_async("%s was banned." % shown, me, run_db)
+        peer.send_text(dumps({"t": "ok", "c": name}))
+
+    async def announce_async(self, text, by, run_db):
+        if not self.named_limits.take(self.key_of(by.account_id), self.clock()):
+            return
+        try:
+            entry = await run_db(self.store.add_line, "", SYSTEM, text, False)
+        except StoreError as e:
+            if self.on_store_error:
+                self.on_store_error(e)
+            return
+        self.ring.append(entry)
+        self.broadcast(dict({"t": "line"}, **self.line_of(entry)))
 
     def aim(self, me, job):
         """(the accounts whose roles the command needs, the account it is done to or None, the code that refuses it or None): who is meant is found again every time, so that what is done is what was
@@ -721,15 +1184,18 @@ class Chat:
             if peer.identity is not None:
                 self.presence.forget(peer.identity.account_id)       # (a person who was kicked or banned is not kept as Away)
 
+    def profile_shown_name(self, account):
+        profile = self.store.profile(account)
+        if profile is None:
+            return None
+        return profile.display if profile.pick == "display" and profile.display else profile.username
+
     def shown_name(self, account):
         """The name that the account is shown by: its open socket's, else its profile's (the display name where that is the pick), else None."""
         here = self.sockets_of(account)
         if here:
             return here[0].identity.name
-        profile = self.store.profile(account)
-        if profile is None:
-            return None
-        return profile.display if profile.pick == "display" and profile.display else profile.username
+        return self.profile_shown_name(account)
 
     def announce(self, text, by):
         """A line of the hub's own to everybody (and into the history, like any line: the same time to live, the same count among the newest 200): the account is "" and the name `system`, a name that no
@@ -790,3 +1256,23 @@ class Chat:
         if rows:
             self.deleted_seq = rows[-1][0]
             self.drop_lines([line_id for _, line_id in rows])
+
+    async def drop_lines_async(self, ids, run_db):
+        gone = set(ids)
+        for line in [l for l in self.ring if l.id in gone]:
+            self.ring.remove(line)
+        await self.people.lines_gone_async(gone, run_db)
+        if self.images is not None and self.images.files:
+            try:
+                await run_db(self.images.sweep)
+            except StoreError as e:
+                if self.on_store_error:
+                    self.on_store_error(e)
+        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:
+            self.broadcast({"t": "del", "id": line_id})
+
+    async def sync_deletions_async(self, run_db):
+        rows = await run_db(self.store.deletions_since, self.deleted_seq)
+        if rows:
+            self.deleted_seq = rows[-1][0]
+            await self.drop_lines_async([line_id for _, line_id in rows], run_db)
