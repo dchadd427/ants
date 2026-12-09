@@ -95,6 +95,70 @@
         ]);
     }
 
+    function buildHamburgerButton(doc) {
+        var btn = makeEl(doc, 'button', 'nav-hamburger-btn');
+        btn.id = 'btnMobileNavToggle';
+        btn.type = 'button';
+        btn.setAttribute('aria-label', 'Open menu');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-controls', 'mobileNavDrawer');
+        var bars = makeEl(doc, 'span', 'nav-hamburger-bars');
+        bars.setAttribute('aria-hidden', 'true');
+        bars.appendChild(makeEl(doc, 'span', 'nav-hamburger-bar'));
+        bars.appendChild(makeEl(doc, 'span', 'nav-hamburger-bar'));
+        bars.appendChild(makeEl(doc, 'span', 'nav-hamburger-bar'));
+        btn.appendChild(bars);
+        return btn;
+    }
+
+    function ensureMobileNavScaffold(doc, topnav) {
+        var toggleBtn = doc.getElementById ? doc.getElementById('btnMobileNavToggle') : null;
+        if (!toggleBtn) {
+            toggleBtn = buildHamburgerButton(doc);
+            topnav.appendChild(toggleBtn);
+        }
+        var backdrop = doc.getElementById ? doc.getElementById('mobileNavBackdrop') : null;
+        if (!backdrop) {
+            backdrop = makeEl(doc, 'div', 'mobile-nav-backdrop');
+            backdrop.id = 'mobileNavBackdrop';
+            backdrop.setAttribute('aria-hidden', 'true');
+            topnav.appendChild(backdrop);
+        }
+        var drawer = doc.getElementById ? doc.getElementById('mobileNavDrawer') : null;
+        if (!drawer) {
+            drawer = makeEl(doc, 'div', 'mobile-nav-drawer');
+            drawer.id = 'mobileNavDrawer';
+            drawer.setAttribute('aria-label', 'Mobile navigation menu');
+            var profileCard = makeEl(doc, 'div', 'mobile-nav-profile-card');
+            profileCard.appendChild(makeEl(doc, 'div', 'mobile-nav-profile-row'));
+            profileCard.appendChild(makeEl(doc, 'div', 'mobile-nav-auth-row'));
+            drawer.appendChild(profileCard);
+            drawer.appendChild(makeEl(doc, 'div', 'mobile-nav-links'));
+            drawer.appendChild(makeEl(doc, 'div', 'mobile-nav-footer'));
+            topnav.appendChild(drawer);
+        }
+        return { toggleBtn: toggleBtn, backdrop: backdrop, drawer: drawer };
+    }
+
+    function nextSiblingOf(el) {
+        if (!el || !el.parentNode) return null;
+        if (el.nextSibling !== undefined) return el.nextSibling;
+        var kids = el.parentNode.children;
+        if (!kids || typeof kids.indexOf !== 'function') return null;
+        var idx = kids.indexOf(el);
+        return idx >= 0 && idx + 1 < kids.length ? kids[idx + 1] : null;
+    }
+
+    function findInteractiveAncestor(target, stopAt) {
+        var cur = target;
+        while (cur && cur !== stopAt) {
+            var tag = cur.tagName ? String(cur.tagName).toLowerCase() : '';
+            if (tag === 'a' || tag === 'button') return cur;
+            cur = cur.parentNode;
+        }
+        return null;
+    }
+
     function buildAdminLink(doc, isPlay, isAdminPage) {
         var link = makeEl(doc, 'a', 'btn-sm btn-admin' + (isAdminPage ? ' active' : ''), 'Admin');
         link.id = 'btnAdminPanel';
@@ -396,14 +460,98 @@
         var profilePill = $('profilePill');
         var loginPoll = null;
 
+        // 5a. Mobile portrait hamburger toggle + slide-down drawer (<= 768px & >= 501px height)
+        var mobileNav = ensureMobileNavScaffold(doc, topnav);
+        var mobileMenuOpen = false;
+        var mobileRestoreStack = [];
+
+        function setMobileMenuOpen(open) {
+            var next = !!open;
+            if (next === mobileMenuOpen) return;
+            mobileMenuOpen = next;
+            if (next) {
+                mobileRestoreStack.length = 0;
+                var profileRow = mobileNav.drawer.querySelector('.mobile-nav-profile-row');
+                var authRow = mobileNav.drawer.querySelector('.mobile-nav-auth-row');
+                var linksSlot = mobileNav.drawer.querySelector('.mobile-nav-links');
+                var footerSlot = mobileNav.drawer.querySelector('.mobile-nav-footer');
+                var moveInto = function (el, slot) {
+                    if (!el || !slot || el.parentNode === slot) return;
+                    mobileRestoreStack.push({ el: el, parent: el.parentNode, next: nextSiblingOf(el) });
+                    slot.appendChild(el);
+                };
+                moveInto($('profilePill'), profileRow);
+                moveInto($('btnOpenSettings'), profileRow);
+                moveInto($('btnDiscordLogin'), authRow);
+                moveInto($('btnDiscordLogout'), authRow);
+                moveInto(topnav.querySelector ? topnav.querySelector('.nav-tabs') : null, linksSlot);
+                moveInto($('btnAdminPanel'), linksSlot);
+                moveInto($('navStatsChip'), footerSlot);
+                moveInto($('webDesktopAppCta'), footerSlot);
+                moveInto($('devServerBadge'), footerSlot);
+                if (topnav.classList) topnav.classList.add('is-mobile-menu-open');
+                mobileNav.toggleBtn.setAttribute('aria-expanded', 'true');
+                mobileNav.toggleBtn.setAttribute('aria-label', 'Close menu');
+            } else {
+                if (topnav.classList) topnav.classList.remove('is-mobile-menu-open');
+                mobileNav.toggleBtn.setAttribute('aria-expanded', 'false');
+                mobileNav.toggleBtn.setAttribute('aria-label', 'Open menu');
+                for (var r = mobileRestoreStack.length - 1; r >= 0; r--) {
+                    var rec = mobileRestoreStack[r];
+                    if (!rec.el || !rec.parent) continue;
+                    if (rec.next && rec.next.parentNode === rec.parent) {
+                        rec.parent.insertBefore(rec.el, rec.next);
+                    } else {
+                        rec.parent.appendChild(rec.el);
+                    }
+                }
+                mobileRestoreStack.length = 0;
+            }
+        }
+
+        mobileNav.toggleBtn.addEventListener('click', function () {
+            setMobileMenuOpen(!mobileMenuOpen);
+        });
+        mobileNav.backdrop.addEventListener('click', function () {
+            setMobileMenuOpen(false);
+        });
+        mobileNav.drawer.addEventListener('click', function (ev) {
+            if (!mobileMenuOpen || !ev) return;
+            var hit = findInteractiveAncestor(ev.target, mobileNav.drawer);
+            if (hit) setMobileMenuOpen(false);
+        });
+        if (typeof doc.addEventListener === 'function') {
+            doc.addEventListener('keydown', function (ev) {
+                if (ev && ev.key === 'Escape' && mobileMenuOpen) {
+                    setMobileMenuOpen(false);
+                    if (typeof mobileNav.toggleBtn.focus === 'function') mobileNav.toggleBtn.focus();
+                }
+            });
+        }
+        if (typeof win.addEventListener === 'function') {
+            win.addEventListener('resize', function () {
+                if (!mobileMenuOpen) return;
+                var w = typeof win.innerWidth === 'number' ? win.innerWidth : 0;
+                var h = typeof win.innerHeight === 'number' ? win.innerHeight : 999;
+                if (w > 768 || h <= 500) setMobileMenuOpen(false);
+            });
+        }
+
         function syncAdminButton(isAdmin) {
             var existing = $('btnAdminPanel');
             if (isAdmin) {
                 if (!existing && navRight) {
                     var btn = buildAdminLink(doc, isPlayMode, pageKind === 'admin');
                     var anchor = loginBtn && loginBtn.parentNode === navRight ? loginBtn : (profilePill && profilePill.parentNode === navRight ? profilePill : null);
-                    if (anchor) navRight.insertBefore(btn, anchor);
-                    else navRight.appendChild(btn);
+                    var linksSlot = mobileMenuOpen && mobileNav.drawer.querySelector ? mobileNav.drawer.querySelector('.mobile-nav-links') : null;
+                    if (linksSlot) {
+                        mobileRestoreStack.push({ el: btn, parent: navRight, next: anchor });
+                        linksSlot.appendChild(btn);
+                    } else if (anchor) {
+                        navRight.insertBefore(btn, anchor);
+                    } else {
+                        navRight.appendChild(btn);
+                    }
                 } else if (existing && existing.classList) {
                     existing.classList.remove('hidden');
                     if (pageKind === 'admin') {
@@ -562,7 +710,12 @@
             });
         }
 
-        return { refreshStats: refreshStats, refreshMe: refreshMe, renderProfile: renderProfile };
+        return {
+            refreshStats: refreshStats,
+            refreshMe: refreshMe,
+            renderProfile: renderProfile,
+            setMobileMenuOpen: setMobileMenuOpen
+        };
     }
 
     return {

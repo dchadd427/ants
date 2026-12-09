@@ -415,6 +415,7 @@
     onlineCount: 0,
     chatChimeMuted: false,
     mobilePlayersDrawerOpen: false,
+    mobileNavDrawerOpen: false,
     mobileTab: 'games',
     mobileChatUnread: 0,
     pollTimer: null,
@@ -1028,6 +1029,63 @@
       if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
     }
     updateMobileTabBadges();
+  }
+
+  const mobileNavRestoreStack = [];
+
+  function setMobileNavDrawer(open) {
+    const topnav = document.querySelector('header.topnav');
+    const toggleBtn = $('btnMobileNavToggle');
+    const drawer = $('mobileNavDrawer');
+    if (!topnav || !drawer) return;
+    const next = Boolean(open);
+    if (next === state.mobileNavDrawerOpen) return;
+    state.mobileNavDrawerOpen = next;
+
+    if (next) {
+      mobileNavRestoreStack.length = 0;
+      const profileRow = drawer.querySelector('.mobile-nav-profile-row');
+      const authRow = drawer.querySelector('.mobile-nav-auth-row');
+      const linksSlot = drawer.querySelector('.mobile-nav-links');
+      const footerSlot = drawer.querySelector('.mobile-nav-footer');
+      const moveInto = (el, slot) => {
+        if (!el || !slot || el.parentNode === slot) return;
+        mobileNavRestoreStack.push({ el, parent: el.parentNode, next: el.nextSibling });
+        slot.appendChild(el);
+      };
+      moveInto($('profilePill'), profileRow);
+      moveInto($('btnOpenSettings'), profileRow);
+      moveInto($('btnDiscordLogin'), authRow);
+      moveInto($('btnDiscordLogout'), authRow);
+      moveInto(topnav.querySelector('.nav-tabs'), linksSlot);
+      moveInto($('tutorialNavPill'), linksSlot);
+      moveInto($('btnAdminPanel'), linksSlot);
+      moveInto($('btnUpdateReady'), linksSlot);
+      moveInto($('navStatsChip'), footerSlot);
+      moveInto($('webDesktopAppCta'), footerSlot);
+      moveInto($('devServerBadge'), footerSlot);
+      topnav.classList.add('is-mobile-menu-open');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'true');
+        toggleBtn.setAttribute('aria-label', 'Close menu');
+      }
+    } else {
+      topnav.classList.remove('is-mobile-menu-open');
+      if (toggleBtn) {
+        toggleBtn.setAttribute('aria-expanded', 'false');
+        toggleBtn.setAttribute('aria-label', 'Open menu');
+      }
+      for (let i = mobileNavRestoreStack.length - 1; i >= 0; i--) {
+        const rec = mobileNavRestoreStack[i];
+        if (!rec.el || !rec.parent) continue;
+        if (rec.next && rec.next.parentNode === rec.parent) {
+          rec.parent.insertBefore(rec.el, rec.next);
+        } else {
+          rec.parent.appendChild(rec.el);
+        }
+      }
+      mobileNavRestoreStack.length = 0;
+    }
   }
 
   function setMobilePlayersDrawer(open) {
@@ -6044,6 +6102,37 @@
         btn.addEventListener('click', () => setMobileTab(btn.dataset.mobileTab || 'games'));
       });
     }
+    const mobNavToggle = $('btnMobileNavToggle');
+    if (mobNavToggle) {
+      mobNavToggle.addEventListener('click', () => setMobileNavDrawer(!state.mobileNavDrawerOpen));
+    }
+    const mobNavBackdrop = $('mobileNavBackdrop');
+    if (mobNavBackdrop) {
+      mobNavBackdrop.addEventListener('click', () => setMobileNavDrawer(false));
+    }
+    const mobNavDrawer = $('mobileNavDrawer');
+    if (mobNavDrawer) {
+      mobNavDrawer.addEventListener('click', (ev) => {
+        if (!state.mobileNavDrawerOpen || !ev.target || typeof ev.target.closest !== 'function') return;
+        const trigger = ev.target.closest('a, button');
+        if (trigger && trigger.id !== 'btnHideNavTutorial') {
+          setMobileNavDrawer(false);
+        }
+      });
+    }
+    const brandHomeEl = $('brandHome');
+    if (brandHomeEl) {
+      brandHomeEl.addEventListener('click', () => {
+        if (state.mobileNavDrawerOpen) setMobileNavDrawer(false);
+      });
+    }
+    const btnPlayEl = $('btnPlay');
+    if (btnPlayEl) {
+      btnPlayEl.addEventListener('click', () => {
+        if (state.mobileNavDrawerOpen) setMobileNavDrawer(false);
+      });
+    }
+
     const mobPlayersBtn = $('btnMobilePlayers');
     if (mobPlayersBtn) {
       mobPlayersBtn.addEventListener('click', () => setMobilePlayersDrawer(!state.mobilePlayersDrawerOpen));
@@ -6057,11 +6146,19 @@
       mobBackdrop.addEventListener('click', () => setMobilePlayersDrawer(false));
     }
     document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && state.mobileNavDrawerOpen) {
+        setMobileNavDrawer(false);
+        const btn = $('btnMobileNavToggle');
+        if (btn && typeof btn.focus === 'function') btn.focus();
+      }
       if (ev.key === 'Escape' && state.mobilePlayersDrawerOpen) {
         setMobilePlayersDrawer(false);
       }
     });
     window.addEventListener('resize', () => {
+      if (state.mobileNavDrawerOpen && (window.innerWidth > 768 || window.innerHeight <= 500)) {
+        setMobileNavDrawer(false);
+      }
       if (state.mobilePlayersDrawerOpen && window.innerWidth > 960) {
         setMobilePlayersDrawer(false);
       }
