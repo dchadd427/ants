@@ -1,7 +1,7 @@
 """The Discord login of the chat hub (docs/HUB_LOGIN.md, "Login"): who a visitor is, from one cookie and the one scope `identify`.
 
 The pages (nginx passes these five, /hub/pic/<name>.png and /hub/ws to the hub, docker/nginx.conf):
-  GET  /hub/login?next=home|room|admin|mapmaker|matches|match[&id=<match id>]   a random state (128 bits, one use, 10 minutes) is kept here and in a short cookie, and the visitor is sent to Discord
+  GET  /hub/login?next=home|room|admin|mapmaker|matches|match|popup[&id=<match id>]   a random state (128 bits, one use, 10 minutes) is kept here and in a short cookie, and the visitor is sent to Discord
   GET  /hub/callback               Discord sends the visitor back with a code: the state of the cookie, of the address and of this hub must be one, the code is exchanged (hub/discord.py),
                                    the id, the username and the display name are kept (a login: the SHA-256 of a random cookie value, the id, the username, 30 days; and the account's
                                    profile, refreshed at every login: the username, the display name if it has a usable one, and which of the two the account is shown by) and the
@@ -48,6 +48,7 @@ NEXT["admin"] = "/admin"                    # (the admin page's "Log in with Dis
 NEXT["mapmaker"] = "/mapmaker"            # (the Map Maker's "Connect an AI" sheet: a person who is not logged in is sent back to the page that they came from, docs/MAP_AI.md)
 NEXT["matches"] = "/matches"              # (the list of matches: a heart's "Log in with Discord", docs/REPLAY_COUNTS.md)
 NEXT["match"] = "/match"                  # (one match's page: with `&id=<match id>`, which is checked, the way back is /match?id=<id>: `way_back`)
+NEXT["popup"] = "/"                       # (the web lobby's OAuth popup: finishes with POPUP_DONE_HTML instead of redirecting to /, while error pages link safely to /)
 MATCH_ID = re.compile(r"ants-[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?\Z")      # the shape of a match's id (the only thing of the request that the address of `match` is made from)
 DISCORD_EPOCH_MS = 1420070400000            # the time that the first bits of a Discord id count from
 MAX_QUERY = 1500
@@ -76,6 +77,8 @@ a:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
 """
 PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                 ("X-Frame-Options", "DENY"))
+POPUP_DONE_HEADERS = (("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
+                      ("X-Frame-Options", "DENY"))
 CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'"), ("Referrer-Policy", "strict-origin-when-cross-origin"),
                         ("X-Frame-Options", "DENY"))
 DESKTOP_CONFIRM_HTML = """<!doctype html>
@@ -99,6 +102,17 @@ main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;paddin
 h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
 p{margin:0}
 </style></head><body><main><h1>Signed in - return to Ants</h1><p>You can close this tab and return to the Ants desktop app.</p></main></body></html>
+"""
+POPUP_DONE_HTML = """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Signed in</title>
+<style>
+body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
+main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
+h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
+p{margin:0 0 16px}
+button{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:inherit;cursor:pointer;color:#f4ece2;background:#2b6357;border:2px solid #050a08;border-radius:8px;box-shadow:3px 4px 0 #9d0d17}
+button:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
+</style></head><body><main><h1>Signed in!</h1><p>You can close this window.</p><button type="button" id="close-btn">Close window</button></main><script src="/auth_popup_done.js" defer></script></body></html>
 """
 
 
@@ -539,7 +553,10 @@ class DiscordLogin(session.Sessions):
         if fresh and self.hub.analytics.collector is not None:
             await self.hub.run_analytics(self.hub.analytics.collector.signup)
         await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)
-        return http.response(302, headers=[("Location", back), ("Referrer-Policy", "no-referrer"), ("Set-Cookie", cookie_line(COOKIE, value, int(self.limits.session_seconds), "Strict")),
+        session_cookie = cookie_line(COOKIE, value, int(self.limits.session_seconds), "Strict")
+        if kept[1] == "popup":
+            return http.response(200, headers=list(POPUP_DONE_HEADERS) + [("Set-Cookie", session_cookie), ("Set-Cookie", gone[0])], page=POPUP_DONE_HTML)
+        return http.response(302, headers=[("Location", back), ("Referrer-Policy", "no-referrer"), ("Set-Cookie", session_cookie),
                                            ("Set-Cookie", gone[0])])
 
     def display_of(self, shown, username):

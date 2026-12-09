@@ -651,6 +651,7 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
     get onmessage() { return channelHandler; }
     close() {}
   }
+  let openedUrl = '';
   const fakeWindow = {
     location: { protocol: 'http:', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1', href: 'http://127.0.0.1:8080/' },
     screen: { width: 1920, height: 1080 },
@@ -664,7 +665,7 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
     addEventListener(ev, fn) { listeners.set(ev, fn); },
     removeEventListener(ev) { listeners.delete(ev); },
     // Simulate Discord's COOP header severing popup.closed = true immediately!
-    open() { return { closed: true }; },
+    open(url) { openedUrl = url; return { closed: true }; },
     localStorage: { getItem: () => null, setItem() {} },
     fetch: async (url) => {
       assert.ok(String(url).endsWith('/hub/me'));
@@ -690,6 +691,7 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
   assert.equal(platform.isElectron, false);
 
   const loginPromise = platform.loginDiscord();
+  assert.equal(openedUrl, 'http://127.0.0.1:8080/hub/login?next=popup', 'popup must open /hub/login?next=popup');
   // Wait 300ms while popup.closed is already true (old buggy code canceled at 250ms!).
   await new Promise((r) => setTimeout(r, 300));
   authed = true;
@@ -700,4 +702,72 @@ test('browser loginDiscord survives COOP-severed popup.closed and completes via 
   assert.equal(result.ok, true);
   assert.equal(result.devUser, 'WebPlayer');
   assert.equal(result.mode, 'browser');
+});
+
+test('browser loginDiscord falls back to /hub/login?next=home when popup is blocked', async () => {
+  const vm = require('vm');
+  const src = readClient('renderer/platform_bridge.js');
+  const fakeWindow = {
+    location: { protocol: 'https:', origin: 'https://beta.playants.org', hostname: 'beta.playants.org', href: 'https://beta.playants.org/' },
+    screen: { width: 1920, height: 1080 },
+    devicePixelRatio: 1,
+    open() { return null; },
+    localStorage: { getItem: () => null, setItem() {} },
+    URL,
+    URLSearchParams,
+  };
+  fakeWindow.window = fakeWindow;
+  vm.runInNewContext(src, fakeWindow);
+
+  const result = await fakeWindow.AntsPlatform.loginDiscord();
+  assert.equal(result.ok, true);
+  assert.equal(result.mode, 'browser');
+  assert.equal(fakeWindow.location.href, 'https://beta.playants.org/hub/login?next=home');
+});
+
+test('auth_popup_done.js notifies BroadcastChannel and localStorage, auto-closes, and wires Close button', () => {
+  const vm = require('vm');
+  const src = readClient('renderer/auth_popup_done.js');
+  const posted = [];
+  let bcClosed = false;
+  const stored = new Map();
+  let closeCalls = 0;
+  let clickHandler = null;
+
+  class FakeBroadcastChannel {
+    constructor(name) { this.name = name; }
+    postMessage(msg) { posted.push({ name: this.name, msg }); }
+    close() { bcClosed = true; }
+  }
+
+  const fakeWindow = {
+    BroadcastChannel: FakeBroadcastChannel,
+    localStorage: { setItem(k, v) { stored.set(k, v); } },
+    close() { closeCalls += 1; },
+    document: {
+      readyState: 'complete',
+      getElementById(id) {
+        if (id !== 'close-btn') return null;
+        return {
+          addEventListener(ev, fn) {
+            if (ev === 'click') clickHandler = fn;
+          },
+        };
+      },
+    },
+    Date,
+  };
+  fakeWindow.window = fakeWindow;
+  vm.runInNewContext(src, fakeWindow);
+
+  assert.equal(posted.length, 1);
+  assert.equal(posted[0].name, 'ants_hub_auth');
+  assert.equal(posted[0].msg && posted[0].msg.t, 'auth-done');
+  assert.equal(bcClosed, true);
+  assert.match(stored.get('ants_hub_auth_ts') || '', /^[0-9]+$/);
+  assert.equal(closeCalls, 1, 'should attempt window.close() automatically');
+  assert.equal(typeof clickHandler, 'function', 'should wire #close-btn click handler');
+
+  clickHandler();
+  assert.equal(closeCalls, 2, 'clicking #close-btn must call window.close()');
 });
