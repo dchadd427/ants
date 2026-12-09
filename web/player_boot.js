@@ -825,7 +825,7 @@ var Module = {
         }
         if (c) {
             c.addEventListener('webglcontextlost', function (e) {
-                alert('WebGL context lost. Please reload the page.');
+                antsQuietly(function () { alert('WebGL context lost. Please reload the page.'); });
                 e.preventDefault();
             }, false);
         }
@@ -852,6 +852,7 @@ var Module = {
 };
 
 function clearCacheAndReload() {
+    if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm();
     if ('caches' in window) {
         caches.keys().then(function (names) { names.forEach(function (name) { caches.delete(name); }); });
     }

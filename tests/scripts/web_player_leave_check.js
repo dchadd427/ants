@@ -226,4 +226,327 @@ function ok(cond, msg) {
     win.isReadyToPlay = true;
 })();
 
-console.log('ok: ' + checks + ' checks');
+// 3. beforeunload audio suspend, Cancel 150ms resume, pagehide cancel, rapid double-beforeunload,
+//    already-suspended/closed no-op, and throwing/rejecting suspend/resume
+let unhandledRejections = 0;
+process.on('unhandledRejection', () => { unhandledRejections++; });
+
+function makeAudioCtx(state, opts) {
+    opts = opts || {};
+    const c = { state: state, log: [] };
+    c.suspend = () => {
+        c.log.push('suspend');
+        if (opts.suspend === 'throw') throw new Error('InvalidStateError');
+        if (opts.suspend === 'reject') return Promise.reject(new Error('refused'));
+        c.state = 'suspended';
+        return Promise.resolve();
+    };
+    c.resume = () => {
+        c.log.push('resume');
+        if (opts.resume === 'throw') throw new Error('InvalidStateError');
+        if (opts.resume === 'reject') return Promise.reject(new Error('refused'));
+        c.state = 'running';
+        return Promise.resolve();
+    };
+    return c;
+}
+
+function makeAudioHarness(moduleVal, opts) {
+    opts = opts || {};
+    const byId = {};
+    function makeEl(tag, id) {
+        const el = {
+            tagName: tag.toUpperCase(),
+            id: id || '',
+            hidden: false,
+            textContent: '',
+            children: [],
+            parentNode: null,
+            classList: { add() {}, remove() {}, contains() { return false; } },
+            setAttribute() {},
+            getAttribute() { return null; },
+            appendChild(child) { child.parentNode = el; el.children.push(child); if (child.id) byId[child.id] = child; return child; },
+            addEventListener() {},
+            focus() {},
+            set innerHTML(_) {
+                [
+                    'leave-modal-title', 'leave-modal-sub', 'leave-modal-copy',
+                    'leave-modal-conseq', 'leave-modal-live',
+                    'leave-btn-close', 'leave-btn-stay', 'leave-btn-newtab', 'leave-btn-confirm'
+                ].forEach(cid => { byId[cid] = makeEl('div', cid); });
+            }
+        };
+        if (id) byId[id] = el;
+        return el;
+    }
+    makeEl('div', 'game-stage');
+    const winListeners = {};
+    const timers = [];
+    const cleared = [];
+    const mockState = { running: 1, leaveKind: 2, matchOver: false };
+    const doc = {
+        body: makeEl('body', 'body'),
+        fullscreenElement: null,
+        getElementById(id) { return byId[id] || null; },
+        querySelector() { return null; },
+        createElement(tag) { return makeEl(tag); },
+        createTextNode(t) { return { nodeType: 3, textContent: String(t) }; }
+    };
+    const win = {
+        document: doc,
+        isReadyToPlay: true,
+        ANTS_ARGS: ['--join-url', 'wss://example/ws', '--room', 'abc123'],
+        ANTS_REPLAY_MODE: false,
+        ANTS_TUTORIAL: false,
+        get __antsMatchOver() { return mockState.matchOver; },
+        Module: moduleVal,
+        location: { assign() {} },
+        open() {},
+        addEventListener(ev, fn) { (winListeners[ev] = winListeners[ev] || []).push(fn); }
+    };
+    if (moduleVal && typeof moduleVal === 'object' && !opts.rawModule) {
+        moduleVal._ants_match_running = () => mockState.running;
+        moduleVal._ants_menu_get = (what) => (what === 100 ? 0 : what === 102 ? mockState.leaveKind : -1);
+    }
+    if (!opts.noTimers) {
+        win.setTimeout = (fn, ms) => {
+            if (opts.syncTimers) {
+                fn();
+                return timers.length + 1;
+            }
+            const entry = { id: timers.length + 1, fn, ms, active: true };
+            timers.push(entry);
+            return entry.id;
+        };
+        if (!opts.noClearTimeout) {
+            win.clearTimeout = (id) => {
+                cleared.push(id);
+                const found = timers.find(t => t.id === id);
+                if (found) found.active = false;
+            };
+        }
+    }
+    const ctrl = PlayerLeave.start(win);
+    // Flush startup setTimeout(wrapLeaveHooks, 0) so only dialog timers remain tracked
+    timers.forEach(t => { if (t.active && t.ms === 0) { t.active = false; t.fn(); } });
+    timers.length = 0;
+    cleared.length = 0;
+
+    return {
+        win,
+        ctrl,
+        mockState,
+        timers,
+        cleared,
+        activeTimers() { return timers.filter(t => t.active); },
+        fireBeforeUnload() {
+            const evt = { defaultPrevented: false, returnValue: undefined, preventDefault() { this.defaultPrevented = true; } };
+            (winListeners.beforeunload || []).forEach(fn => fn(evt));
+            return evt;
+        },
+        firePageHide() {
+            (winListeners.pagehide || []).forEach(fn => fn({}));
+        },
+        fireActiveTimers() {
+            const run = timers.filter(t => t.active);
+            run.forEach(t => { t.active = false; t.fn(); });
+        }
+    };
+}
+
+async function testBeforeUnloadAudio() {
+    // 3a. Running context: beforeunload suspends synchronously and schedules 150ms Cancel resume
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true && evt.returnValue === '', 'audio suspend: beforeunload still warns');
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'audio suspend: suspends synchronously during beforeunload');
+        checks++;
+        ok(ctx.state === 'suspended', 'audio suspend: context becomes suspended');
+        const pending = h.activeTimers();
+        ok(pending.length === 1 && pending[0].ms === 150, 'audio suspend: schedules 150ms resume timer');
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend', 'resume'], 'audio cancel: 150ms timer resumes audio');
+        checks++;
+        ok(ctx.state === 'running', 'audio cancel: context running again');
+    }
+
+    // 3b. Leave confirmed (pagehide): cancels 150ms timer and keeps audio silent
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        ok(h.activeTimers().length === 1, 'pagehide cancel: timer armed before pagehide');
+        h.firePageHide();
+        ok(h.activeTimers().length === 0 && h.cleared.length === 1, 'pagehide cancel: clearTimeout cancels resume timer');
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'pagehide cancel: resume never called');
+        checks++;
+        ok(ctx.state === 'suspended', 'pagehide cancel: context stays suspended');
+    }
+
+    // 3c. pagehide without win.clearTimeout still prevents resume if timer runs later
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } }, { noClearTimeout: true });
+        h.fireBeforeUnload();
+        h.firePageHide();
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'pagehide without clearTimeout: late timer still does not resume');
+        checks++;
+    }
+
+    // 3d. User gesture resumes context before 150ms timer fires: timer does not call resume redundantly
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        ctx.state = 'running';
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'gesture resume before timer: no redundant resume()');
+        checks++;
+    }
+
+    // 3e. Already suspended / closed / interrupted context: complete no-op
+    for (const state of ['suspended', 'closed', 'interrupted']) {
+        const ctx = makeAudioCtx(state);
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true, state + ' context: beforeunload still warns');
+        assert.deepStrictEqual(ctx.log, [], state + ' context: neither suspended nor resumed');
+        checks++;
+        ok(ctx.state === state && h.activeTimers().length === 0, state + ' context: state untouched and no timer');
+    }
+
+    // 3f. Missing SDL2 / null audioContext / throwing audioContext getter: beforeunload warns cleanly
+    for (const mod of [{}, { SDL2: {} }, { SDL2: { audioContext: null } }]) {
+        const h = makeAudioHarness(mod);
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true && h.activeTimers().length === 0, 'missing audioContext: warns without error');
+    }
+    {
+        const throwingMod = {
+            _ants_match_running() { return 1; },
+            _ants_menu_get(what) { return what === 102 ? 2 : 0; },
+            get SDL2() { throw new Error('unavailable'); }
+        };
+        const h = makeAudioHarness(throwingMod, { rawModule: true });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true && h.activeTimers().length === 0, 'throwing SDL2 getter: warns without error');
+    }
+
+    // 3g. Non-warning beforeunload (disarmed or matchOver) never touches running audio
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.ctrl.disarm();
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === false && ctx.log.length === 0 && h.activeTimers().length === 0, 'disarmed beforeunload leaves running audio alone');
+    }
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.mockState.running = 0;
+        h.mockState.matchOver = true;
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === false && ctx.log.length === 0 && h.activeTimers().length === 0, 'matchOver beforeunload leaves running audio alone');
+    }
+
+    // 3h. Rapid double-beforeunload before 150ms timer fires: reschedules timer without double-suspending
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        const firstId = h.activeTimers()[0].id;
+        const evt2 = h.fireBeforeUnload();
+        ok(evt2.defaultPrevented === true, 'rapid double-beforeunload: second event still warns');
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'rapid double-beforeunload: suspend called once');
+        checks++;
+        ok(h.cleared.indexOf(firstId) !== -1, 'rapid double-beforeunload: first timer cleared');
+        const active = h.activeTimers();
+        ok(active.length === 1 && active[0].id !== firstId && active[0].ms === 150, 'rapid double-beforeunload: fresh 150ms timer scheduled');
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend', 'resume'], 'rapid double-beforeunload: Cancel resumes cleanly');
+        checks++;
+        ok(ctx.state === 'running', 'rapid double-beforeunload: context running after Cancel');
+    }
+
+    // 3i. Rapid double-beforeunload followed by pagehide stays silent
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        h.fireBeforeUnload();
+        h.firePageHide();
+        ok(h.activeTimers().length === 0, 'rapid double-beforeunload + pagehide: timer canceled');
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'rapid double-beforeunload + pagehide: stays silent');
+        checks++;
+    }
+
+    // 3j. Context closed between rapid double-beforeunload clears pending timer
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        ctx.state = 'closed';
+        h.fireBeforeUnload();
+        ok(h.activeTimers().length === 0 && h.cleared.length === 1, 'closed between double-beforeunload: pending timer cleared');
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'closed between double-beforeunload: no resume or extra suspend');
+        checks++;
+    }
+
+    // 3k. Throwing suspend: beforeunload still warns and schedules no resume
+    {
+        const ctx = makeAudioCtx('running', { suspend: 'throw' });
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true, 'throwing suspend: beforeunload still warns');
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'throwing suspend: suspend attempted once, nothing resumed');
+        checks++;
+        ok(h.activeTimers().length === 0, 'throwing suspend: no resume timer scheduled');
+    }
+
+    // 3l. Rejecting suspend: rejection swallowed, no unhandledRejection
+    {
+        const ctx = makeAudioCtx('running', { suspend: 'reject' });
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true, 'rejecting suspend: beforeunload still warns');
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend'], 'rejecting suspend: no resume when still running');
+        checks++;
+    }
+
+    // 3m. Throwing and rejecting resume: errors swallowed cleanly
+    for (const mode of ['throw', 'reject']) {
+        const ctx = makeAudioCtx('running', { resume: mode });
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } });
+        h.fireBeforeUnload();
+        h.fireActiveTimers();
+        assert.deepStrictEqual(ctx.log, ['suspend', 'resume'], mode + ' resume: attempted cleanly without throwing');
+        checks++;
+    }
+
+    // 3n. Sync setTimeout without clearTimeout (legacy fake win compatibility)
+    {
+        const ctx = makeAudioCtx('running');
+        const h = makeAudioHarness({ SDL2: { audioContext: ctx } }, { syncTimers: true, noClearTimeout: true });
+        const evt = h.fireBeforeUnload();
+        ok(evt.defaultPrevented === true, 'sync setTimeout without clearTimeout: beforeunload warns');
+        assert.deepStrictEqual(ctx.log, ['suspend', 'resume'], 'sync setTimeout without clearTimeout: suspends and resumes cleanly');
+        checks++;
+        h.firePageHide();
+        ok(ctx.state === 'running', 'sync setTimeout without clearTimeout: pagehide does not crash');
+    }
+
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setTimeout(resolve, 10));
+    ok(unhandledRejections === 0, 'no unhandled promise rejections from suspend/resume');
+}
+
+testBeforeUnloadAudio().then(
+    () => { console.log('ok: ' + checks + ' checks'); },
+    (err) => { console.error(err); process.exit(1); }
+);

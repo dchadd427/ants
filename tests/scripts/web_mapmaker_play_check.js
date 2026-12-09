@@ -307,6 +307,10 @@ function gameChecks() {
         w2.closed = true;
         w2.timers[0][0]();
         equal(w2.assigned, [], 'a tab that closed goes nowhere');
+        let disarmed = 0;
+        const w3 = windowOf(tabOf({ [ID]: { name: 'x', bytes } }), { antsPlayerLeave: { disarm() { disarmed++; } } });
+        Game.leave(w3, ID);
+        equal(disarmed, 1, 'Back to editor disarms the page\'s leave guard before closing or navigating');
     }
     // begin with no hand-over: a card, no game
     {

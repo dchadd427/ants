@@ -26,6 +26,7 @@ EM_JS(int, ants_page_is_a_frame, (), {
 // The tab goes to the front page, the site's menu: the address that the page's Menu button has too
 extern "C" {
 EM_JS(void, ants_go_to_front_page, (), {
+    if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm();
     window.location.assign('/');
 });
 // The match of a lobby room is over and the page holds this player's seat for the rematch (web/front/rematch.js, window.antsLeaveToRoom): it takes the tab back to the room and says so. 0: it does not (no such
@@ -684,7 +685,7 @@ void Application::quit() {
         return_to_map_select();
     } else {
         if (net_) net_->leave();
-        emscripten_run_script("window.location.reload();");
+        emscripten_run_script("if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm(); window.location.reload();");
     }
 #else
     // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving
