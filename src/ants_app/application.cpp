@@ -705,7 +705,7 @@ bool Application::init(const ApplicationConfig& config) {
         } else {
             enter_map_select();
         }
-        start_intro_music();             // plays once, then the random in-game pieces follow (also on the setup screen)
+        if (state_ != AppState::Playing) start_intro_music();             // plays once, then the random in-game pieces follow (also on the setup screen)
     }
 
     update_picture();                                        // (a game that starts in its match: the match screen is the whole canvas)

@@ -61,8 +61,8 @@ def lazy_problems(page):
         problems.append("the frame's address is not the replay in embed mode")
     if "frame.src = 'about:blank'" not in body or "removeChild(frame)" not in body or "frame = null" not in body:
         problems.append("closing does not take the frame away")
-    if sorted(re.findall(r"setReplay\(([^)]*)\)", script)) != ["!frame", "false", "open"]:          # (the definition, the press that toggles, the game's own Quit that closes: nothing opens it by itself)
-        problems.append("setReplay is called by something else than the press and the game's Quit")
+    if sorted(re.findall(r"setReplay\(([^)]*)\)", script)) != ["!frame", "false", "false", "open"]:  # (the definition, the press that toggles, the game's own Quit and "Own page" popout that close: nothing opens it by itself)
+        problems.append("setReplay is called by something else than the press, Own page popout, and the game's Quit")
     # the only requests of the page: the match, the sum of the map's deaths (only when "All matches on this map" is pressed), the maps (history_page.js); a recording is a link, never a request
     asked = re.findall(r"fetch\('([^']*)'", script)
     if sorted(asked) != ["/history/", "/history/deaths?map="]:
@@ -199,6 +199,7 @@ class TheMatchPage(unittest.TestCase):
         self.assertEqual(lazy_problems(self.page), [])
         self.assertIn("frame.setAttribute('allow', 'fullscreen; autoplay')", self.page)
         self.assertIn("ev.origin === window.location.origin && ev.data && ev.data.ants === 'replay-leave' && frame && ev.source === frame.contentWindow", self.page)     # (the game's own Quit)
+        self.assertIn("own.addEventListener('click', function () { setReplay(false); });", self.page)        # (opening "Own page" closes the embedded frame so audio never overlaps)
         self.assertIn("about 9 MB the first time", self.page)                                                # (the words that say what the press costs)
 
     def test_the_rule_for_the_frame_can_fail(self):

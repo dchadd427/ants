@@ -188,10 +188,12 @@ void Application::enter_match(bool rejoin) {
     connections_press_ = false;
     // In-Game Music: Shuffle between ANTS2A, ANTS2B, ANTSFUN3. A match that begins while the page is hidden (a background step) starts no music and no sound effect: the page
     // is not heard; the music starts when it is shown (apply_pending_music). A match that is rejoined is not announced: no start sound, no "Get ready" dialog below.
+    const bool keep_replay_music = replay_mode_ && music_open_ && audio_mixer_.is_music_playing() &&
+                                   audio_mixer_.music_filepath().find("INTRO") == std::string::npos;
     if (background_stepping_) {
-        pending_music_ = PendingMusic::InGame;
+        if (!keep_replay_music) pending_music_ = PendingMusic::InGame;
     } else {
-        play_next_ingame_music();
+        if (!keep_replay_music) play_next_ingame_music();
         // Play authentic random game startup sound (rndm1..6.wav / Sound IDs 7..12)
         if (!rejoin) play_startup_sound();
     }

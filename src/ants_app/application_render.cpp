@@ -208,6 +208,7 @@ void Application::render_frame() {
 
 // FUN_0100e6ce: the intro (intro.mid, `play AntsMidi from 0 notify`) plays ONCE; its end (MM_MCINOTIFY) starts the random in-game pieces (update_music).
 void Application::start_intro_music() {
+    if (state_ == AppState::Playing) return;
     music_open_ = true;
     const std::string standalone = config_.data_root + "assets/audio/music/INTRO.mp3";
     audio_mixer_.play_music(std::filesystem::exists(standalone) ? standalone : (config_.data_root + "Original-Ants/INTRO.mp3"), false);

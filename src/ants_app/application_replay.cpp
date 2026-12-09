@@ -342,6 +342,7 @@ int Application::replay_value(ReplayValue what) const noexcept {
 
 // The match of the file, set up on the engine and the screen; the first turn is next. Also the way back to it (a restart, a jump to an earlier turn): everything of the match that the screen holds is made again.
 void Application::start_replay() {
+    audio_mixer_.stop_all();
     state_ = AppState::Playing;
     match_started_ = true;
     if (!discard_sink_) discard_sink_ = std::make_unique<DiscardSink>();
@@ -427,6 +428,7 @@ void Application::replay_jump_to(uint32_t turn) {
     turn = std::min(turn, replay_limit());
     if (turn < turn_of(sim_)) start_replay();                        // (the match is played from its first turn again, the way a jump back has to go)
     if (turn == turn_of(sim_)) return;
+    audio_mixer_.stop_all();
     replay_jumping_ = true;
     replay_jump_from_ = turn_of(sim_);
     replay_jump_target_ = turn;
