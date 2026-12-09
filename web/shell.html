@@ -2831,6 +2831,40 @@
             try { window.history.replaceState(null, '', window.location.pathname + changed + window.location.hash); } catch (e) { /* the address stays as it is */ }
         };
         // ANTS_PAGE_END
+        // Bidirectional aspect sync with Lobby settings (`ants.settings` `aspect=`): when neither the URL nor
+        // `ants.aspect.v3` carries a pick, honor a valid `aspect=` saved by the Web Lobby.
+        function antsWriteIniAspect(val) {
+            try {
+                var raw = window.localStorage.getItem('ants.settings') || '';
+                var lines = raw ? raw.split(/\r?\n/) : [];
+                var out = [], found = false;
+                for (var i = 0; i < lines.length; i++) {
+                    var ln = lines[i];
+                    if (/^\s*aspect\s*=/.test(ln)) {
+                        if (!found) { out.push('aspect=' + val); found = true; }
+                    } else if (ln.length) {
+                        out.push(ln);
+                    }
+                }
+                if (!found) out.push('aspect=' + val);
+                window.localStorage.setItem('ants.settings', out.join('\n') + '\n');
+            } catch (e) { /* private window */ }
+        }
+        (function () {
+            if (ANTS_ASPECT_SOURCE !== 'default') return;
+            try {
+                var raw = window.localStorage.getItem('ants.settings') || '';
+                var m = raw.match(/^\s*aspect\s*=\s*([^\r\n#;]+)/m);
+                var iniAspect = m ? ANTS_PAGE.parseAspect(m[1].trim()) : null;
+                if (iniAspect) {
+                    ANTS_ASPECT = iniAspect;
+                    ANTS_ASPECT_SOURCE = 'remembered';
+                    var idx = ANTS_ARGS.indexOf('--aspect');
+                    if (idx !== -1 && idx + 1 < ANTS_ARGS.length) ANTS_ARGS[idx + 1] = ANTS_ASPECT;
+                    antsShowShape(document.getElementById('game-stage'), ANTS_ASPECT);
+                }
+            } catch (e) { /* private window */ }
+        })();
         // Render view ('3d' default, or '2d'), lighting preset, graphics quality, shadows, and custom team colors from the page address.
         (function () {
             var q = null;
@@ -3326,6 +3360,8 @@
 
         var webRenderScale = 1.0;
         var webMaxPixels = 1600 * 900;
+        var lastAppliedW = 0;
+        var lastAppliedH = 0;
         window.antsSetRenderScale = function (scale, maxPixels) {
             var n = Number(scale);
             if (!isFinite(n)) n = 1.0;
@@ -3371,7 +3407,11 @@
                     scaledH = Math.max(1, Math.round(scaledH * capFactor));
                 }
                 if (typeof isReadyToPlay !== 'undefined' && isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
-                    Module._ants_apply_canvas_size(scaledW, scaledH);
+                    if (force || scaledW !== lastAppliedW || scaledH !== lastAppliedH) {
+                        lastAppliedW = scaledW;
+                        lastAppliedH = scaledH;
+                        Module._ants_apply_canvas_size(scaledW, scaledH);
+                    }
                     if (canvas.style) {
                         if (canvas.style.width) canvas.style.width = '';
                         if (canvas.style.height) canvas.style.height = '';
@@ -3822,6 +3862,7 @@
             if (value === AntsShapes.AUTO) {
                 var left = AntsShapes.withPick(stored, way, null);
                 try { if (left) window.localStorage.setItem(ANTS_ASPECT_KEY, left); else window.localStorage.removeItem(ANTS_ASPECT_KEY); } catch (e) { /* private window */ }
+                if (typeof antsWriteIniAspect === 'function') antsWriteIniAspect('auto');
                 ANTS_ASPECT_SOURCE = 'default';
                 antsAddress(null, false);
                 antsSetAspect(AntsShapes.automatic(window), false);
@@ -3829,6 +3870,7 @@
             }
             if (!ANTS_PAGE.parseAspect(value)) return;
             try { window.localStorage.setItem(ANTS_ASPECT_KEY, AntsShapes.withPick(stored, way, value)); } catch (e) { /* private window: not remembered */ }
+            if (typeof antsWriteIniAspect === 'function') antsWriteIniAspect(value);
             ANTS_ASPECT_SOURCE = 'remembered';
             antsSetAspect(value);
         }
@@ -3987,8 +4029,8 @@
         // The middle button (back to the zoom 1) too: an unprevented middle press over a page that scrolls starts the browser's autoscroll (Windows: Chrome, Edge and Firefox), which would
         // swallow the press and scroll the page instead. SDL cancels the `mouseup` only, so the press (`mousedown`) and the click that follows (`auxclick`) are cancelled here, for the
         // canvas and the middle button only: the rest of the page keeps its middle button (autoscroll, a link opened in a new tab).
-        canvas.addEventListener('mousedown', function(e) { if (e.button === 1) e.preventDefault(); }, {passive: false});
-        canvas.addEventListener('auxclick', function(e) { if (e.button === 1) e.preventDefault(); }, {passive: false});
+        canvas.addEventListener('mousedown', function(e) { if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault(); }, {passive: false});
+        canvas.addEventListener('auxclick', function(e) { if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault(); }, {passive: false});
         canvas.addEventListener('wheel', function(e) { e.preventDefault(); }, {passive: false});
 
         // ANTS_TOUCH_BEGIN (tests/scripts/web_touch_check.js runs everything from here to ANTS_TOUCH_END with fakes for the page)
@@ -4283,11 +4325,22 @@
             } catch (e) { /* private window */ }
             antsRefreshCustomChords();
         }
+        function antsOnMenuSettingChanged(key) {
+            var param = key === 'graphics_quality' ? 'quality' : (key === 'shadows' ? 'shadows' : (key === 'zoom_enabled' ? 'zoom_enabled' : ''));
+            if (!param) return;
+            try {
+                var qs = new URLSearchParams(window.location.search);
+                if (!qs.has(param)) return;
+                qs.delete(param);
+                var nextSearch = qs.toString();
+                window.history.replaceState(null, '', window.location.pathname + (nextSearch ? '?' + nextSearch : '') + window.location.hash);
+            } catch (e) { /* history unavailable */ }
+        }
         // THE SETTINGS MENU (game_menu.js and game_menu.css, docs/GAME_MENU.md): fetched once the game runs (in the frame of a match page too); until it is here, or when it cannot be had (tried twice, then said in the toast), Esc is what it was
         function antsLoadGameMenu(again) {
             var script = document.createElement('script'), toast = document.getElementById('toast');
             script.src = 'game_menu.js?v=' + ANTS_BUILD_VER;
-            script.onload = function () { window.AntsGameMenu.forPage({ doc: document, win: window, shapes: window.AntsShapes, picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }, isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; }, automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape, lock: antsLock, stage: stageElement, canvas: canvas, toast: toast, query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; }, ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE, live: ANTS_LIVE_MODE, version: document.getElementById('game-version').textContent, isFullscreen: isFullscreen, enter: enterFullscreen, leave: leaveFullscreen, isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock, onHotkeysChanged: antsRefreshCustomChords, resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys, cancelsKey: ANTS_PAGE.cancelsBrowserKey }); };
+            script.onload = function () { window.AntsGameMenu.forPage({ doc: document, win: window, shapes: window.AntsShapes, picker: function (opts) { return window.AntsShapePicker.create(window.AntsShapes, opts); }, isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; }, automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape, lock: antsLock, stage: stageElement, canvas: canvas, toast: toast, query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; }, ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE, live: ANTS_LIVE_MODE, online: ANTS_ARGS.indexOf('--join-url') !== -1, version: document.getElementById('game-version').textContent, isFullscreen: isFullscreen, enter: enterFullscreen, leave: leaveFullscreen, isLocked: isLocked, releaseLock: releaseLock, requestLock: requestLock, onHotkeysChanged: antsRefreshCustomChords, onSettingChanged: antsOnMenuSettingChanged, resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys, cancelsKey: ANTS_PAGE.cancelsBrowserKey }); };
             script.onerror = function () { script.remove(); if (again) { toast.textContent = 'The settings menu could not load. Open the Menu and press Reload page to try again.'; toast.hidden = false; } else setTimeout(function () { antsLoadGameMenu(true); }, 2500); };
             document.head.appendChild(script);
         }

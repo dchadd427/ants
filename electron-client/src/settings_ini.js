@@ -114,6 +114,18 @@
     ['arrowleft', 'Left'],
     ['right', 'Right'],
     ['arrowright', 'Right'],
+    ['mouse3', 'Mouse3'],
+    ['middleclick', 'Mouse3'],
+    ['mousemiddle', 'Mouse3'],
+    ['m3', 'Mouse3'],
+    ['mouse4', 'Mouse4'],
+    ['mouseback', 'Mouse4'],
+    ['mousex1', 'Mouse4'],
+    ['m4', 'Mouse4'],
+    ['mouse5', 'Mouse5'],
+    ['mouseforward', 'Mouse5'],
+    ['mousex2', 'Mouse5'],
+    ['m5', 'Mouse5'],
   ]);
 
   const RESERVED_BASE_KEYS = new Set([
@@ -222,6 +234,22 @@
     if (ctrl) parts.push('Ctrl');
     if (alt) parts.push('Alt');
     if (shift) parts.push('Shift');
+    parts.push(baseKey);
+    return { ok: true, chord: parts.join('+'), reason: '' };
+  }
+
+  function mouseEventToHotkeyChord(ev) {
+    if (!ev || typeof ev !== 'object') return { ok: false, chord: '', reason: 'unsupported' };
+    const btn = Number(ev.button);
+    let baseKey = '';
+    if (btn === 1) baseKey = 'Mouse3';
+    else if (btn === 3) baseKey = 'Mouse4';
+    else if (btn === 4) baseKey = 'Mouse5';
+    else return { ok: false, chord: '', reason: 'reserved' };
+    const parts = [];
+    if (ev.ctrlKey || ev.metaKey) parts.push('Ctrl');
+    if (ev.altKey) parts.push('Alt');
+    if (ev.shiftKey) parts.push('Shift');
     parts.push(baseKey);
     return { ok: true, chord: parts.join('+'), reason: '' };
   }
@@ -676,6 +704,7 @@
     cloneDefaultHotkeys,
     normalizeHotkeyChord,
     eventToHotkeyChord,
+    mouseEventToHotkeyChord,
     normalizeHotkeysMap,
     bindHotkeyWithSwap,
     normalizeGraphicsQuality,

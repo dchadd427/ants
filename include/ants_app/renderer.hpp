@@ -329,6 +329,12 @@ public:
         (void)text; (void)x; (void)y; (void)box_w; (void)ink_h; (void)align; (void)color; (void)outlined;
         return false;
     }
+    /// Crisp native-DPI outlined floating world label (e.g., tutorial waypoint callouts) centered at `(center_x, y)`,
+    /// `ink_h` canvas pixels tall, never wider than `max_w`. Returns false if native DPI font rendering is unavailable.
+    virtual bool draw_world_label(const std::string& text, int32_t center_x, int32_t y, int32_t max_w, int32_t ink_h, ants::assets::ColorRGBA color) {
+        (void)text; (void)center_x; (void)y; (void)max_w; (void)ink_h; (void)color;
+        return false;
+    }
     /// The face of the new windows' sentences (Libre Baskerville, docs/VIEW_AND_HUD.md "Windows"): true when this renderer has it. Sizes are the letters' em in TENTHS of a canvas pixel (200: 20 px).
     /// A renderer without the face (the test renderers that only record, a build without the face's file) says false and the window's sentences are drawn the original's way.
     virtual bool dialog_text_ready() const { return false; }
@@ -422,6 +428,13 @@ public:
     }
     virtual bool render_3d_ant_portraits(const std::vector<render3d::AntPortraitRequest>& requests) {
         (void)requests;
+        return false;
+    }
+    /// Renders a crisp, anti-aliased directional chevron arrowhead at native display DPI pointing along unit vector (ux, uy).
+    /// Returns true if drawn; mock/headless renderers return false to trigger the logical-canvas fallback.
+    virtual bool draw_directional_arrow(float cx, float cy, float ux, float uy, float radius,
+                                        ants::assets::ColorRGBA fill, ants::assets::ColorRGBA outline) {
+        (void)cx; (void)cy; (void)ux; (void)uy; (void)radius; (void)fill; (void)outline;
         return false;
     }
     /// Draws the real 3D `lunchbox.glb` model inside a HUD badge well using scoped studio lighting
@@ -648,6 +661,9 @@ public:
     /// (the outline counted when there is one) and never wider than `box_w` (squeezed to it when wider: the draw_text_squeezed rule); `align` puts it at `x` (starting, ending or centred). false when
     /// the font numbers are off: the caller draws the old way
     bool draw_number_text(const std::string& text, int32_t x, int32_t y, int32_t box_w, int32_t ink_h, NumberAlign align, ants::assets::ColorRGBA color, bool outlined) override;
+    bool draw_world_label(const std::string& text, int32_t center_x, int32_t y, int32_t max_w, int32_t ink_h, ants::assets::ColorRGBA color) override;
+    bool draw_directional_arrow(float cx, float cy, float ux, float uy, float radius,
+                                ants::assets::ColorRGBA fill, ants::assets::ColorRGBA outline) override;
     /// (public for the tests) The output's own pixels: SDL's logical size is switched off while the numbers are drawn (`NativeFrame` keeps what to put back)
     struct NativeFrame {
         double scale{1.0};                         // output pixels per canvas pixel
@@ -1035,6 +1051,12 @@ private:
     TextureHandle particle_atlas_tex_{};
     BlendMode particle_atlas_blend_{BlendMode::Blend};
     TextureHandle ensure_particle_atlas_texture();
+    // Lazily-cached native-DPI analytic-SDF directional chevron texture (re-uploaded only when angle/size/color changes).
+    TextureHandle arrow_tex_{};
+    int32_t arrow_tex_size_{0};
+    int32_t arrow_angle_q_{0};
+    uint32_t arrow_fill_rgba_{0};
+    uint32_t arrow_outline_rgba_{0};
     // Custom 3D cursor assets (assets/ui_3d/cursors/*.png): OS hardware cursors on desktop + linear GPU textures on web/headless.
     static constexpr size_t kCursorTypeCount = 15;
     SDL_Window* sdl_window_{nullptr};

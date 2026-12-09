@@ -577,12 +577,12 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         const float du = clamp01((u - 0.62f) / 0.38f);
         const float ease = smooth01(du);
         const float rem = 1.0f - ease;
-        const float start_x = static_cast<float>(ant.tile_x) + static_cast<float>(kFacingDx[dir]) * 0.54f;
-        const float start_z = static_cast<float>(ant.tile_y) + static_cast<float>(kFacingDz[dir]) * 0.54f;
+        const float start_x = static_cast<float>(ant.tile_x) + static_cast<float>(kFacingDx[dir]) * 0.44f;
+        const float start_z = static_cast<float>(ant.tile_y) + static_cast<float>(kFacingDz[dir]) * 0.44f;
         const float anchor_x = lerpf(start_x, ftc, ease);
         const float anchor_z = lerpf(start_z, ftr, ease);
-        const float y_lift = 0.34f * rem * rem + 0.06f * std::sin(du * 3.14159265f);
-        const float sc_mul = lerpf(0.88f, 1.24f, ease);
+        const float y_lift = 0.24f * rem * rem + 0.04f * std::sin(du * 3.14159265f);
+        const float sc_mul = lerpf(0.96f, 1.24f, ease);
         const float phase = std::fmod(static_cast<float>(tc * 3 + tr * 7) * 0.43f, 1.5f);
         emit_item(item_idx, anchor_x, anchor_z, 0.0f, y_lift, sc_mul, "idle", time_sec + phase, true,
                   true, -1.0f, 1.0f, static_cast<uint8_t>(bteam));

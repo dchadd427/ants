@@ -41,7 +41,6 @@ constexpr ColorRGBA kBtnPress{10, 15, 22, 246};
 
 constexpr ColorRGBA kTextPrimary{242, 246, 252, 255};
 constexpr ColorRGBA kTextSecondary{192, 206, 222, 238};
-constexpr ColorRGBA kTextMuted{136, 152, 172, 215};
 
 ColorRGBA with_alpha(ColorRGBA c, uint8_t a) noexcept {
     return ColorRGBA{c.r, c.g, c.b, a};
@@ -282,9 +281,9 @@ void render_marquee_demo(IRenderer& renderer,
 
     const std::string text = release_flash ? std::string("Release!") : g.caption;
     if (!text.empty()) {
-        const int32_t tw = renderer.get_text_width(text, FontSize::Px10);
-        const int32_t pw = std::clamp(tw + 14, 60, 210);
-        const int32_t ph = 17;
+        const int32_t tw = renderer.get_text_width(text, FontSize::Px12);
+        const int32_t pw = std::clamp(tw + 16, 68, 224);
+        const int32_t ph = 20;
         const int32_t px = std::clamp(x0, viewport.x + 8, viewport.right() - pw - 8);
         const int32_t py = std::clamp(y0 - ph - 6, viewport.y + 8, viewport.bottom() - ph - 8);
         const LayoutRect pill{px, py, pw, ph};
@@ -296,10 +295,10 @@ void render_marquee_demo(IRenderer& renderer,
             renderer.fill_rect(pill.x, pill.y, pill.w, pill.h, with_alpha(kObsidianDeep, box_a));
             renderer.draw_rect(pill.x, pill.y, pill.w, pill.h, with_alpha(accent, box_a));
             renderer.fill_rect(pill.x + 1, pill.y + 1, 2, pill.h - 2, with_alpha(accent, box_a));
-            const int32_t ty = pill.y + (pill.h - renderer.get_text_height(FontSize::Px10)) / 2;
-            renderer.draw_text_squeezed(text, pill.x + 6, ty,
+            const int32_t ty = pill.y + (pill.h - renderer.get_text_height(FontSize::Px12)) / 2;
+            renderer.draw_text_squeezed(text, pill.x + 7, ty,
                                         with_alpha(release_flash ? kEmeraldRim : kGoldBright, box_a),
-                                        FontSize::Px10, pill.w - 10);
+                                        FontSize::Px12, pill.w - 12);
         }
     }
 }
@@ -337,6 +336,7 @@ void TutorialOverlay3D::reset() noexcept {
     pointer_y_ = -1000;
     hovered_ = ControlId::None;
     pressed_ = ControlId::None;
+    last_bottom_reserve_ = 0;
     card_rect_ = LayoutRect{};
     drawer_rect_ = LayoutRect{};
     toast_rect_ = LayoutRect{};
@@ -366,8 +366,10 @@ bool TutorialOverlay3D::shields_point(int32_t x, int32_t y) const noexcept {
 
 void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
                                        const TutorialHudSnapshot& snap,
-                                       const IRenderer* metrics) {
+                                       const IRenderer* metrics,
+                                       int32_t bottom_reserve_px) {
     last_viewport_ = viewport;
+    last_bottom_reserve_ = std::max(0, bottom_reserve_px);
     btn_lessons_ = LayoutRect{};
     btn_collapse_ = LayoutRect{};
     btn_focus_ = LayoutRect{};
@@ -403,11 +405,13 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
         right_safe = viewport.right() - 8;
     }
 
+    const int32_t bottom_pad = (last_bottom_reserve_ > 0) ? (last_bottom_reserve_ + 6) : 10;
+
     if (collapsed_) {
         const int32_t cw = std::clamp(viewport.w / 4, 196, 224);
         const int32_t ch = 24;
         const int32_t cx = std::clamp(viewport.x + (viewport.w - cw) / 2, left_safe, std::max(left_safe, right_safe - cw));
-        const int32_t cy = std::max(viewport.y + 8, viewport.bottom() - ch - 10);
+        const int32_t cy = std::max(viewport.y + 44, viewport.bottom() - ch - bottom_pad);
         card_rect_ = LayoutRect{cx, cy, cw, ch};
         const int32_t bw_exp = 20;
         const int32_t bw_les = 22;
@@ -439,7 +443,7 @@ void TutorialOverlay3D::compute_layout(const LayoutRect& viewport,
 
         const int32_t ch = std::min(viewport.h - 32, header_h + bar_h + cta_h + obj_h + tip_row_h + 5);
         const int32_t x = std::clamp(viewport.x + (viewport.w - cw) / 2, left_safe, std::max(left_safe, right_safe - cw));
-        const int32_t y = std::max(viewport.y + 8, viewport.bottom() - ch - 10);
+        const int32_t y = std::max(viewport.y + 44, viewport.bottom() - ch - bottom_pad);
         card_rect_ = LayoutRect{x, y, cw, ch};
 
         // Compact inline Row-1 controls right-aligned in the slim 22px header strip (zero bottom button bar!).
@@ -626,15 +630,15 @@ TutorialOverlayAction TutorialOverlay3D::on_mouse_up(int32_t x, int32_t y, uint8
                 if (snap.track == TutorialTrack::Advanced) drawer_track_ = TutorialTrack::Advanced;
                 else if (snap.track == TutorialTrack::Basic) drawer_track_ = TutorialTrack::Basic;
             }
-            compute_layout(last_viewport_, snap, nullptr);
+            compute_layout(last_viewport_, snap, nullptr, last_bottom_reserve_);
             break;
         case ControlId::DrawerTabBasic:
             drawer_track_ = TutorialTrack::Basic;
-            compute_layout(last_viewport_, snap, nullptr);
+            compute_layout(last_viewport_, snap, nullptr, last_bottom_reserve_);
             break;
         case ControlId::DrawerTabAdvanced:
             drawer_track_ = TutorialTrack::Advanced;
-            compute_layout(last_viewport_, snap, nullptr);
+            compute_layout(last_viewport_, snap, nullptr, last_bottom_reserve_);
             break;
         case ControlId::DrawerSandbox:
             drawer_open_ = false;
@@ -659,7 +663,7 @@ TutorialOverlayAction TutorialOverlay3D::on_mouse_up(int32_t x, int32_t y, uint8
         case ControlId::CollapseToggle:
             collapsed_ = !collapsed_;
             if (collapsed_) drawer_open_ = false;
-            compute_layout(last_viewport_, snap, nullptr);
+            compute_layout(last_viewport_, snap, nullptr, last_bottom_reserve_);
             break;
         case ControlId::Focus:
         case ControlId::OffscreenArrow:
@@ -708,22 +712,39 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
                                               const TutorialHudSnapshot& snap,
                                               float time_sec) {
     offscreen_pill_ = LayoutRect{};
-    const float bob = std::sin(time_sec * 3.8f) * 2.5f;
 
-    // Unobstructive box-free floating world labels tucked cleanly BELOW ground rings with overlap suppression
-    // so ants' bodies, heads, and health bars stay 100% unobstructed.
-    std::vector<LayoutRect> placed_labels;
-    placed_labels.reserve(snap.beacons.size());
-    for (const auto& b : snap.beacons) {
-        if (b.label.empty() && b.step_number == 0u) continue;
+    // Precompute screen-space exclusion boxes around every beacon's target tile so floating labels
+    // never land on top of a lunchbox, power-up, ant, or neighboring beacon ring (e.g. Adv 4).
+    struct ProjectedBeacon {
+        int32_t sx{0};
+        int32_t sy{0};
+        bool visible{false};
+        LayoutRect keepout{};
+    };
+    std::vector<ProjectedBeacon> projected(snap.beacons.size());
+    for (size_t i = 0; i < snap.beacons.size(); ++i) {
+        const auto& b = snap.beacons[i];
         const int32_t wx = static_cast<int32_t>(std::lround(b.tile_x * 32.0f));
         const int32_t wy = static_cast<int32_t>(std::lround(b.tile_y * 32.0f));
         int32_t sx = 0, sy = 0;
         camera.world_to_screen(wx, wy, sx, sy);
-        if (sx < viewport.x + 12 || sx > viewport.right() - 12 ||
-            sy < viewport.y + 18 || sy > viewport.bottom() - 18) {
-            continue;
-        }
+        const bool vis = (sx >= viewport.x + 12 && sx <= viewport.right() - 12 &&
+                          sy >= viewport.y + 18 && sy <= viewport.bottom() - 18);
+        const int32_t kr = std::clamp(static_cast<int32_t>(std::lround(b.radius * 26.0f)), 13, 22);
+        projected[i] = ProjectedBeacon{sx, sy, vis, LayoutRect{sx - kr, sy - kr, kr * 2, kr * 2}};
+    }
+
+    // Crisp box-free floating world labels rendered at native display DPI cleanly clear of ground rings,
+    // target props (lunchboxes, power-ups), and neighboring beacons.
+    std::vector<LayoutRect> placed_labels;
+    placed_labels.reserve(snap.beacons.size());
+    for (size_t i = 0; i < snap.beacons.size(); ++i) {
+        const auto& b = snap.beacons[i];
+        if (b.label.empty() && b.step_number == 0u) continue;
+        if (!projected[i].visible) continue;
+        const int32_t sx = projected[i].sx;
+        const int32_t sy = projected[i].sy;
+
         std::string text;
         if (b.step_number > 0u) {
             text = std::to_string(static_cast<int>(b.step_number));
@@ -731,36 +752,80 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
         } else {
             text = b.label;
         }
-        const int32_t tw = std::min(108, renderer.get_text_width(text, FontSize::Px10));
-        const int32_t th = renderer.get_text_height(FontSize::Px10);
-        const int32_t pw = tw + 4;
+        constexpr int32_t kLabelMaxW = 190;
+        constexpr int32_t kLabelInkH = 14;
+        const int32_t tw = std::min(kLabelMaxW, renderer.get_text_width(text, FontSize::Px14) + 10);
+        const int32_t th = std::max(kLabelInkH + 4, renderer.get_text_height(FontSize::Px14));
+        const int32_t pw = tw + 6;
         const int32_t ph = th + 2;
-        const int32_t px = std::clamp(sx - pw / 2, viewport.x + 6, viewport.right() - pw - 6);
-        int32_t py = std::clamp(sy + 20 + static_cast<int32_t>(std::lround(bob * 0.45f)),
-                                viewport.y + 8, viewport.bottom() - ph - 8);
-        LayoutRect lbl_rect{px, py, pw, ph};
-        auto hits_existing = [&](const LayoutRect& r) {
+
+        const auto clamp_rect = [&](int32_t rx, int32_t ry) -> LayoutRect {
+            return LayoutRect{
+                std::clamp(rx, viewport.x + 6, viewport.right() - pw - 6),
+                std::clamp(ry, viewport.y + 8, viewport.bottom() - ph - 8),
+                pw, ph
+            };
+        };
+        const auto hits_ui_or_labels = [&](const LayoutRect& r) -> bool {
             if (rects_overlap(r, card_rect_) || (drawer_open_ && rects_overlap(r, drawer_rect_))) return true;
             for (const auto& prev : placed_labels) {
                 if (rects_overlap(r, prev)) return true;
             }
             return false;
         };
-        if (hits_existing(lbl_rect)) {
-            lbl_rect.y = std::clamp(py + ph + 2, viewport.y + 8, viewport.bottom() - ph - 8);
-            if (hits_existing(lbl_rect)) continue;
+        const auto hits_any_beacon = [&](const LayoutRect& r) -> bool {
+            for (const auto& pb : projected) {
+                if (pb.visible && rects_overlap(r, pb.keepout)) return true;
+            }
+            return false;
+        };
+
+        const LayoutRect candidates[6] = {
+            clamp_rect(sx - pw / 2, sy + 21),              // 1. Cleanly below own ring
+            clamp_rect(sx - pw / 2, sy + 50),              // 2. Below an adjacent Southern ring (e.g. Adv 4 lunchbox)
+            clamp_rect(sx - pw / 2, sy - 21 - ph),         // 3. Above own ring
+            clamp_rect(sx - pw / 2, sy - 50 - ph),         // 4. Above an adjacent Northern ring
+            clamp_rect(sx + 24, sy - ph / 2),              // 5. Right of ring
+            clamp_rect(sx - 24 - pw, sy - ph / 2),         // 6. Left of ring
+        };
+        LayoutRect lbl_rect{};
+        bool found = false;
+        for (const LayoutRect& cand : candidates) {
+            if (!hits_ui_or_labels(cand) && !hits_any_beacon(cand)) {
+                lbl_rect = cand;
+                found = true;
+                break;
+            }
         }
+        if (!found) {
+            // Fallback: avoid UI & placed labels even if beacons are tightly packed on small viewports.
+            for (const LayoutRect& cand : candidates) {
+                if (!hits_ui_or_labels(cand)) {
+                    lbl_rect = cand;
+                    found = true;
+                    break;
+                }
+            }
+        }
+        if (!found) continue;
         placed_labels.push_back(lbl_rect);
         const ColorRGBA col = beacon_color(b.style);
         const ColorRGBA bright_fg{
-            static_cast<uint8_t>(std::min(255, static_cast<int>(col.r) + 32)),
-            static_cast<uint8_t>(std::min(255, static_cast<int>(col.g) + 32)),
-            static_cast<uint8_t>(std::min(255, static_cast<int>(col.b) + 32)),
-            245
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.r) + 36)),
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.g) + 36)),
+            static_cast<uint8_t>(std::min(255, static_cast<int>(col.b) + 36)),
+            255
         };
-        renderer.draw_text_squeezed(text, lbl_rect.x + 3, lbl_rect.y + 2, kTextShadow, FontSize::Px10, tw);
-        renderer.draw_text_squeezed(text, lbl_rect.x + 1, lbl_rect.y + 2, kTextShadow, FontSize::Px10, tw);
-        renderer.draw_text_squeezed(text, lbl_rect.x + 2, lbl_rect.y + 1, bright_fg, FontSize::Px10, tw);
+        const int32_t cx_lbl = lbl_rect.x + lbl_rect.w / 2;
+        if (!renderer.draw_world_label(text, cx_lbl, lbl_rect.y + 2, kLabelMaxW, kLabelInkH, bright_fg)) {
+            const int32_t fx = lbl_rect.x + 3;
+            const int32_t fy = lbl_rect.y + 1;
+            renderer.draw_text_squeezed(text, fx - 1, fy, kTextShadow, FontSize::Px14, tw);
+            renderer.draw_text_squeezed(text, fx + 1, fy, kTextShadow, FontSize::Px14, tw);
+            renderer.draw_text_squeezed(text, fx, fy - 1, kTextShadow, FontSize::Px14, tw);
+            renderer.draw_text_squeezed(text, fx, fy + 1, kTextShadow, FontSize::Px14, tw);
+            renderer.draw_text_squeezed(text, fx, fy, bright_fg, FontSize::Px14, tw);
+        }
     }
 
     if (!snap.has_primary_beacon) return;
@@ -799,8 +864,11 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
                             viewport.y + 38, viewport.bottom() - ph - 20);
     offscreen_pill_ = LayoutRect{ax, ay, pw, ph};
 
-    // Keep the off-screen guide arrow cleanly out from under the Coach Card & open drawer.
+    // Keep the off-screen guide arrow cleanly out from under the Coach Card, open drawer, & bottom Anthill card.
     LayoutRect blocker = card_rect_;
+    if (last_bottom_reserve_ > 0 && blocker.w > 0 && blocker.h > 0) {
+        blocker.h = std::max(blocker.h, viewport.bottom() - blocker.y);
+    }
     if (drawer_open_ && drawer_rect_.w > 0 && drawer_rect_.h > 0) {
         const int32_t bx0 = std::min(blocker.x, drawer_rect_.x);
         const int32_t by0 = std::min(blocker.y, drawer_rect_.y);
@@ -851,7 +919,9 @@ void TutorialOverlay3D::render_world_callouts(IRenderer& renderer,
 
     const float arrow_cx = static_cast<float>(badge.x) + static_cast<float>(badge.w) * 0.5f + ux * nudge;
     const float arrow_cy = static_cast<float>(badge.y) + static_cast<float>(badge.h) * 0.5f + uy * nudge;
-    draw_directional_chevron(renderer, arrow_cx, arrow_cy, ux, uy, 7.6f, bright, kObsidianDeep);
+    if (!renderer.draw_directional_arrow(arrow_cx, arrow_cy, ux, uy, 7.6f, bright, kObsidianDeep)) {
+        draw_directional_chevron(renderer, arrow_cx, arrow_cy, ux, uy, 7.6f, bright, kObsidianDeep);
+    }
 
     const int32_t text_x = arrow_left ? (badge.right() + 7) : (offscreen_pill_.x + 8);
     const int32_t text_max_w = std::max(24, offscreen_pill_.w - kBadgeSize - 15);
@@ -864,15 +934,17 @@ void TutorialOverlay3D::render(IRenderer& renderer,
                                const LayoutRect& viewport,
                                const ViewportCamera& camera,
                                const TutorialHudSnapshot& snap,
-                               float time_sec) {
+                               float time_sec,
+                               int32_t bottom_reserve_px) {
     if (!snap.active) {
         card_rect_ = LayoutRect{};
         drawer_rect_ = LayoutRect{};
         offscreen_pill_ = LayoutRect{};
+        last_bottom_reserve_ = 0;
         return;
     }
 
-    compute_layout(viewport, snap, &renderer);
+    compute_layout(viewport, snap, &renderer, bottom_reserve_px);
     render_marquee_demo(renderer, viewport, camera, snap, card_rect_, drawer_rect_, drawer_open_, time_sec);
     render_world_callouts(renderer, viewport, camera, snap, time_sec);
 

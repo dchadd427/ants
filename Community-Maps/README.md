@@ -9,7 +9,7 @@ Maps that players of the 1998 game made and shared (`.lvl` files, the same forma
 - `*.lvl`: the maps, under the names they were shared with (spaces and signs included; the names follow the protocol's rule for a map name).
 - `maps.json`: one line for each map: `file`, `size`, `hash` (FNV-1a 64, the identity the network protocol gives a map file), `width`, `height`, `minutes`, `players` (the teams that have a hill or a start marker: 4 for every map) and `description` (the 30 characters of the file's header that the setup screen shows as Map Info, as the maker wrote them); a repaired map has one more field, `repaired`, a sentence that says what was changed. Made by `tools/community_maps.py`.
 
-- `previews/` and `previews.json`: a picture of every map (below).
+- `previews.json`: the server's map preview index (`{"<map file>": {"hash", "picture", "encoding"}}`); the 3D preview images themselves are generated from `.lvl` files at build or runtime (below).
 
 481 of the 534 files are different maps; the other 53 are the same map shared under a second name (`AlleyAnts` and `Alley Ants`), kept because the collection lists both.
 
@@ -67,14 +67,7 @@ Odd things that the engine handles as the original does and that were kept: obje
 
 ## The previews
 
-`previews/<file name without .lvl>.webp` is the map as the game's own setup screen draws it in its map preview: `tools/map_previews.py` runs the real game headless on that screen with only that map in its Maps folder (the method of the six `web/front/preview_*.png`), cuts the preview out (300 x 300 pixels; a map that is not square has black bars, as on the screen) and saves it as a lossy WebP at quality 85 (about 16 KB each, about 9 MB in all; smaller pictures or a 16-colour PNG wiped out the small sprites). The setup screen's preview is the map, not a match: no ants, no fog, no HUD, but every food pile of the map file is drawn (the pictures were drawn again for that in v0.12.31). `previews.json` is `{"<map file>": {"hash", "picture", "encoding"}}`: the hash is the one of `maps.json`, the encoding names the size and quality; a picture is drawn again only when its map's hash or the encoding is not the listed one or the picture is missing. The dedicated server (`GET /maps`) and the web image serve them for the lobby map picker and `/map-library` (with the web Docker image rendering 3D previews via `tools/render_map_preview_3d.py`); `maps.json` is not changed.
-
-```
-cmake --build build --target ants
-python3 tools/map_previews.py --jobs 4          # Community-Maps/ into Community-Maps/previews/; --ants PROGRAM, --out DIR, --force, another FOLDER
-```
-
-One map takes about 3 seconds; all 534 with 4 jobs about 7 minutes. A run that stops goes on where it was.
+`previews.json` is `{"<map file>": {"hash", "picture", "encoding"}}`: the hash matches `maps.json` and the dedicated server (`GET /maps`) uses it to publish `/maps/previews/<name>.webp` URLs for community maps. The legacy 2D `Community-Maps/previews/` WebP captures have been retired from the repository; the web Docker image (`tools/render_map_preview_3d.py`) and the Electron desktop hub (`electron-client/src/preview_cache_3d.js`) generate 100% original 3D preview images directly from the `.lvl` layouts instead (`maps.json` is unchanged). `tools/map_previews.py` remains available for regenerating `previews.json` or offline preview bundles if needed.
 
 ## To use them
 

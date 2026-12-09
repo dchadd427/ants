@@ -76,13 +76,9 @@ void Application::apply_graphics_settings() {
         renderer_->set_shadows_3d(menu_settings_.shadows);
     }
 #if defined(__EMSCRIPTEN__)
-    if (clamped == 0) {
-        ants_set_web_render_scale(0.70, 1280 * 720);
-    } else if (clamped == 1) {
-        ants_set_web_render_scale(1.0, 1600 * 900);
-    } else {
-        ants_set_web_render_scale(1.0, 1920 * 1080);
-    }
+    // Keep the WebGL2 canvas/HUD crisp at 1x CSS (capped to 1080p); Renderer3D's offscreen scene_fbo_
+    // enforces the per-quality 3D pixel budget so 2D HUD, minimap, and tutorial text stay razor-sharp.
+    ants_set_web_render_scale(1.0, 1920 * 1080);
 #endif
 }
 
@@ -134,7 +130,10 @@ public:
     bool set(int id, int value, bool save) override { return app_.game_menu_set(id, value, save); }
     bool act(int action) override { return app_.game_menu_do(action); }
     bool fullscreen() override { return app_.fullscreen_now(); }
-    std::string version() override { return std::string("v") + std::string(ants::VERSION_STRING); }
+    std::string version() override {
+        std::string v(ants::VERSION_STRING);
+        return (!v.empty() && v[0] == 'v') ? v : ("v" + v);
+    }
     std::vector<std::string> choices(int id) override { return app_.game_menu_choices(id); }
     bool enabled(int id) override { return app_.game_menu_enabled(id); }
     std::string hotkey_get(int id) override { return app_.game_menu_hotkey_get(id); }

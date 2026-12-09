@@ -31,6 +31,12 @@ enum class HotkeyAction : uint8_t {
 
 inline constexpr size_t kHotkeyActionCount = static_cast<size_t>(HotkeyAction::Count);
 
+/// Synthetic non-SDL keycodes representing rebindable auxiliary mouse buttons (`Mouse3`/`Mouse4`/`Mouse5`).
+/// Left and Right mouse buttons remain reserved for core RTS selection/ordering and UI buttons.
+inline constexpr int32_t kHotkeyMouseMiddle = -1003; // SDL_BUTTON_MIDDLE (Mouse3)
+inline constexpr int32_t kHotkeyMouse4      = -1004; // SDL_BUTTON_X1     (Mouse4 / Back)
+inline constexpr int32_t kHotkeyMouse5      = -1005; // SDL_BUTTON_X2     (Mouse5 / Forward)
+
 /// Static catalog entry describing a single rebindable action.
 struct HotkeyMeta {
     HotkeyAction action{HotkeyAction::SelectAll};
@@ -76,6 +82,12 @@ bool is_allowed_hotkey_chord(const HotkeyChord& chord) noexcept;
 /// Converts an SDL_Keycode + SDL_Keymod pair into a normalized HotkeyChord (unifying KMOD_GUI -> ctrl).
 /// Returns an invalid chord (key == 0) if the key or combination is reserved or unsupported.
 HotkeyChord hotkey_chord_from_sdl(int32_t sdl_sym, uint16_t sdl_mod) noexcept;
+
+/// Maps an SDL mouse button (SDL_BUTTON_MIDDLE / SDL_BUTTON_X1 / SDL_BUTTON_X2) to its synthetic hotkey keycode, or 0.
+int32_t hotkey_keycode_for_mouse_button(uint8_t sdl_button) noexcept;
+
+/// Converts an SDL auxiliary mouse button + SDL_Keymod pair into a normalized HotkeyChord (invalid for Left/Right).
+HotkeyChord hotkey_chord_from_sdl_mouse(uint8_t sdl_button, uint16_t sdl_mod) noexcept;
 
 /// True when `sdl_sym` is a standalone modifier key (Ctrl, Alt, Shift, GUI) that should be ignored while waiting for a chord.
 bool is_modifier_keycode(int32_t sdl_sym) noexcept;

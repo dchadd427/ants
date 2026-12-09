@@ -553,25 +553,25 @@ def _build_fire_helmet(
 
 
 def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
-    """Build local-space brass magnifying glass parts (handle along -Y, lens centered at Y=+0.202)."""
+    """Build local-space iconic oversized 1998 brass magnifying glass (handle along -Y, large lens centered at Y=+0.284)."""
     parts: List[MeshPart] = []
     lod = get_lod()
-    lens_r = 0.090
-    lens_cy = 0.112 + lens_r  # +0.202
+    lens_r = 0.158
+    lens_cy = 0.126 + lens_r  # +0.284 (~1.9x larger hoop matching 1998 `afsf301`/`afsf901`!)
     if lod == "lod1":
-        parts.append(cylinder(0.018, 0.020, 0.22, radial_segs=8, bevel=0.0, axis="y", name=f"{prefix}_handle", material="gear_accent").translate(0.0, -0.02, 0.0))
-        parts.append(torus_arc(lens_r + 0.004, 0.014, u_segs=12, v_segs=4, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal").translate(0.0, lens_cy, 0.0))
+        parts.append(cylinder(0.024, 0.026, 0.27, radial_segs=8, bevel=0.0, axis="y", name=f"{prefix}_handle", material="gear_accent").translate(0.0, -0.03, 0.0))
+        parts.append(torus_arc(lens_r + 0.006, 0.020, u_segs=14, v_segs=4, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal").translate(0.0, lens_cy, 0.0))
         return parts
 
     handle_profile = [
-        (0.000, -0.142),
-        (0.017, -0.136),
-        (0.023, -0.115),
-        (0.021, -0.072),
-        (0.017, -0.014),
-        (0.018, +0.034),
-        (0.021, +0.060),
-        (0.000, +0.064),
+        (0.000, -0.175),
+        (0.022, -0.168),
+        (0.030, -0.140),
+        (0.027, -0.086),
+        (0.022, -0.016),
+        (0.023, +0.042),
+        (0.026, +0.072),
+        (0.000, +0.076),
     ]
     parts.append(
         lathe(
@@ -586,17 +586,17 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
     )
     if lod != "lod1":
         parts.append(
-            sphere(0.015, u_segs=12, v_segs=10, name=f"{prefix}_pommel_cap", material="gear_gold_metal")
+            sphere(0.020, u_segs=12, v_segs=10, name=f"{prefix}_pommel_cap", material="gear_gold_metal")
             .scale(1.0, 0.72, 1.0)
-            .translate(0.0, -0.138, 0.0)
+            .translate(0.0, -0.170, 0.0)
         )
         ferrule_profile = [
-            (0.022, +0.056),
-            (0.026, +0.064),
-            (0.021, +0.078),
-            (0.017, +0.094),
-            (0.023, +0.110),
-            (0.019, +0.116),
+            (0.028, +0.068),
+            (0.033, +0.078),
+            (0.027, +0.094),
+            (0.022, +0.110),
+            (0.029, +0.124),
+            (0.025, +0.132),
         ]
         parts.append(
             lathe(
@@ -611,18 +611,18 @@ def _magnifying_glass_parts(prefix: str = "mag") -> List[MeshPart]:
         )
 
     parts.append(
-        torus_arc(lens_r + 0.004, 0.0125, u_segs=34, v_segs=12, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal")
+        torus_arc(lens_r + 0.006, 0.0185, u_segs=36, v_segs=12, plane="xy", name=f"{prefix}_rim_outer", material="gear_gold_metal")
         .scale(1.0, 1.0, 0.88)
         .translate(0.0, lens_cy, 0.0)
     )
     if lod != "lod1":
         for z_sign, tag in ((+1.0, "front"), (-1.0, "back")):
             parts.append(
-                torus_arc(lens_r - 0.004, 0.0058, u_segs=30, v_segs=8, plane="xy", name=f"{prefix}_bezel_{tag}", material="gear_brass_trim")
-                .translate(0.0, lens_cy, z_sign * 0.008)
+                torus_arc(lens_r - 0.006, 0.0086, u_segs=32, v_segs=8, plane="xy", name=f"{prefix}_bezel_{tag}", material="gear_brass_trim")
+                .translate(0.0, lens_cy, z_sign * 0.011)
             )
     parts.append(
-        ellipsoid(lens_r - 0.004, lens_r - 0.004, 0.012, u_segs=28, v_segs=16, name=f"{prefix}_lens", material="glass_clear")
+        ellipsoid(lens_r - 0.006, lens_r - 0.006, 0.015, u_segs=28, v_segs=16, name=f"{prefix}_lens", material="glass_clear")
         .translate(0.0, lens_cy, 0.0)
     )
     return parts
@@ -748,10 +748,10 @@ def _build_fire_belt_and_holster(
         # ferrule sits right inside the leather belt loop, crimson handle cants slightly outward (-6 deg rz)
         # so it cleanly clears the right mid-leg femur, and the gleaming brass lens hugs his right flank!
         holster_pos = (hx - 0.022, hy - 0.001, hz - 0.004)
-        sc_g = 0.68
+        sc_g = 0.44
         for part in _magnifying_glass_parts("belt_mag"):
             placed = (
-                part.translate(0.0, -0.072, 0.0)
+                part.translate(0.0, -0.088, 0.0)
                 .scale(sc_g, sc_g, sc_g)
                 .rotate_xyz(rx=0.0, ry=84.0, rz=0.0, degrees=True)
                 .rotate_xyz(rx=-32.0, ry=0.0, rz=-6.0, degrees=True)

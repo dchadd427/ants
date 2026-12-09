@@ -9,6 +9,43 @@
   const SETTINGS_STORAGE_KEY = 'ants_uncles_settings_v2';
   const GAME_SETTINGS_STORAGE_KEY = 'ants_uncles_game_settings_v1';
   const ANTS_SETTINGS_INI_KEY = 'ants.settings';
+  const ANTS_ASPECT_KEY = 'ants.aspect.v3';
+  const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
+
+  function readWebAspectPick() {
+    try {
+      if (!root.localStorage) return null;
+      const raw = root.localStorage.getItem(ANTS_ASPECT_KEY);
+      if (!raw) return null;
+      const data = JSON.parse(raw);
+      if (data && typeof data.sideways === 'string' && VALID_WEB_ASPECTS.has(data.sideways)) {
+        return data.sideways;
+      }
+    } catch (_err) {}
+    return null;
+  }
+
+  function writeWebAspectPick(aspectVal) {
+    try {
+      if (!root.localStorage) return;
+      const norm = String(aspectVal || '').trim().toLowerCase();
+      let data = {};
+      try {
+        const parsed = JSON.parse(root.localStorage.getItem(ANTS_ASPECT_KEY) || '{}');
+        if (parsed && typeof parsed === 'object') data = parsed;
+      } catch (_err) {}
+      if (VALID_WEB_ASPECTS.has(norm)) {
+        data.sideways = norm;
+      } else {
+        delete data.sideways;
+      }
+      if (data.sideways || data.upright) {
+        root.localStorage.setItem(ANTS_ASPECT_KEY, JSON.stringify(data));
+      } else {
+        root.localStorage.removeItem(ANTS_ASPECT_KEY);
+      }
+    } catch (_err) {}
+  }
   const RESET_WEB_STORAGE_KEYS = [
     'ants_chat_chime_muted_v1',
     'ants_sidebar_width',
@@ -500,6 +537,20 @@
         s.theme = normalizeTheme(s.theme);
         s.closeAction = normalizeCloseAction(s.closeAction);
         s.hideTutorialBanner = Boolean(s.hideTutorialBanner);
+        const iniApi = root.AntsSettingsIni;
+        if (iniApi && root.localStorage) {
+          try {
+            const rawIni = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY);
+            if (typeof rawIni === 'string' && rawIni.trim()) {
+              const iniMap = iniApi.parseIniText(rawIni);
+              const fromIni = iniApi.mapToGameSettings(iniMap);
+              if (iniMap.has('hide_tutorial_banner')) s.hideTutorialBanner = Boolean(fromIni.hideTutorialBanner);
+              if (iniMap.has('graphics_quality')) s.graphicsQuality = fromIni.graphicsQuality;
+              if (iniMap.has('shadows')) s.shadows = fromIni.shadows !== false;
+              if (iniMap.has('zoom_enabled')) s.zoomEnabled = fromIni.zoomEnabled !== false;
+            }
+          } catch (_err) {}
+        }
         s.serverUrl = WEB_SERVER_URL;
         s.devMode = IS_LOCAL_WEB_DEV;
         return s;
@@ -555,6 +606,10 @@
         loaded.chatFilter = String(loaded.chatFilter || '').trim().toLowerCase() === 'team' ? 'team' : 'all';
         loaded.hideTutorialBanner = Boolean(loaded.hideTutorialBanner);
         loaded.hotkeys = normalizeHotkeys(loaded.hotkeys);
+        const webPick = readWebAspectPick();
+        if (webPick) {
+          loaded.aspect = webPick;
+        }
         return loaded;
       },
       async saveGameSettings(patch) {
@@ -574,6 +629,9 @@
           clean
         );
         saved.hotkeys = normalizeHotkeys(saved.hotkeys);
+        if (clean.aspect !== undefined) {
+          writeWebAspectPick(clean.aspect);
+        }
         const iniApi = root.AntsSettingsIni;
         if (iniApi && root.localStorage) {
           try {
@@ -731,6 +789,21 @@
           typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;
         const zoomEnabled =
           typeof opts.zoomEnabled === 'boolean' ? opts.zoomEnabled : storedGame.zoomEnabled !== false;
+        // Flush latest Web Lobby settings into `ants.settings` before navigating to `/play` so the WASM client
+        // reads consistent preferences even if the player reloads after editing in-game.
+        if (root.AntsSettingsIni && root.localStorage) {
+          try {
+            const iniApi = root.AntsSettingsIni;
+            const iniMap = iniApi.parseIniText(root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '');
+            iniApi.applyGameSettingsToMap(iniMap, {
+              ...storedGame,
+              graphicsQuality,
+              shadows: shadowsEnabled,
+              zoomEnabled,
+            });
+            root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, iniApi.serializeIniMap(iniMap));
+          } catch (_err) {}
+        }
         const appendGraphicsParams = (params) => {
           if (graphicsQuality) params.set('quality', graphicsQuality);
           params.set('shadows', shadowsEnabled ? 'on' : 'off');

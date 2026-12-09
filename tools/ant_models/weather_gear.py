@@ -328,8 +328,8 @@ _PROFILES: Dict[str, _ClassProfile] = {
     "combat": _ClassProfile(
         ant_class="combat", is_combat=True, y_bot_frac=0.20, y_top_frac=0.95, n_baffles=5, jacket_clear=0.018,
         baffle_puff=0.028, yoke_frac=0.74, tucked_hood_scale=1.12, collar_y_boost=0.006, has_winter_head_hood=False,
-        poncho_y_bot_frac=0.26, poncho_y_top_frac=0.96, poncho_neck_add=0.028, poncho_shoulder_add=0.058,
-        poncho_hem_flare=0.105, poncho_folds=8, poncho_fold_amp=0.018, poncho_arm_notch_lift=0.115,
+        poncho_y_bot_frac=0.19, poncho_y_top_frac=0.96, poncho_neck_add=0.032, poncho_shoulder_add=0.076,
+        poncho_hem_flare=0.134, poncho_folds=8, poncho_fold_amp=0.020, poncho_arm_notch_lift=0.102,
         poncho_front_v_open=True, has_head_hood=True, hood_front_z_cut=0.056, hood_top_z_peak=0.155, hood_clear=0.023,
     ),
     "bomber": _ClassProfile(
@@ -1077,7 +1077,7 @@ def _build_rain_poncho_body(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
         + prof.poncho_arm_notch_lift * arm_w
         + prof.poncho_rear_cut_lift * rear_cut_w
         + (0.048 if prof.right_hip_recess else 0.0) * hip_cut_w
-        + (0.140 if prof.poncho_front_v_open else 0.0) * front_v_w
+        + (0.075 if prof.poncho_front_v_open else 0.0) * front_v_w
         - (0.012 if prof.is_combat else 0.0075) * fold_wave * (1.0 - 0.65 * arm_w)
     )
     hem_y = np.minimum(hem_y, y_top - 0.28 * (y_top - y_bot_base))
@@ -1110,7 +1110,7 @@ def _build_rain_poncho_body(scene: SceneBuilder, prof: _ClassProfile) -> List[Me
         #   - At hem (drape_down=1.0): flares WIDE outward to max_torso_r + poncho_hem_flare with dramatic pleats!
         sh_curve = 1.0 - (1.0 - drape_down) ** 2.1
         # Extra lateral shoulder cape sweep so the poncho reads WIDE & dramatic from 53 deg overhead!
-        side_cape = (0.055 if prof.is_combat else 0.018) * (sin_t * sin_t) * (0.35 + 0.65 * sh_curve)
+        side_cape = (0.076 if prof.is_combat else 0.018) * (sin_t * sin_t) * (0.35 + 0.65 * sh_curve)
         rear_boost = prof.poncho_rear_flare_boost * np.clip(-cos_t, 0.0, 1.0) * (drape_down ** 1.1)
         r_bell = (
             (1.0 - sh_curve) * (neck_torso_r + prof.poncho_neck_add)

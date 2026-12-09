@@ -57,11 +57,13 @@ public:
     bool on_escape() noexcept;
 
     /// Renders world-space marquee guide, beacon callouts, off-screen objective arrow, Coach Card, drawer, and toast.
+    /// `bottom_reserve_px` lifts the bottom-center Coach Bar cleanly above bottom-center HUD cards (e.g. Own-Anthill Hatch card).
     void render(IRenderer& renderer,
                 const LayoutRect& viewport,
                 const ViewportCamera& camera,
                 const TutorialHudSnapshot& snap,
-                float time_sec);
+                float time_sec,
+                int32_t bottom_reserve_px = 0);
 
     // Layout rects exposed for deterministic unit tests (updated on compute_layout / render).
     LayoutRect card_rect() const noexcept { return card_rect_; }
@@ -87,7 +89,8 @@ public:
     /// Recomputes deterministic hit rectangles (can be called headless with optional renderer metrics).
     void compute_layout(const LayoutRect& viewport,
                         const TutorialHudSnapshot& snap,
-                        const IRenderer* metrics = nullptr);
+                        const IRenderer* metrics = nullptr,
+                        int32_t bottom_reserve_px = 0);
 
 private:
     enum class ControlId : uint8_t {
@@ -129,6 +132,7 @@ private:
     ControlId pressed_{ControlId::None};
 
     LayoutRect last_viewport_{0, 0, 960, 540};
+    int32_t last_bottom_reserve_{0};
     LayoutRect card_rect_{};
     LayoutRect drawer_rect_{};
     LayoutRect toast_rect_{};

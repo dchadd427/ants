@@ -54,9 +54,8 @@ function formatMapDisplayName(fileName) {
 
 function readLocalCommunityCatalog(communityDir) {
   const described = new Map();
-  const pictured = new Map();
   if (!communityDir || !fs.existsSync(communityDir)) {
-    return { described, pictured };
+    return { described };
   }
   try {
     const mapsJsonPath = path.join(communityDir, 'maps.json');
@@ -70,20 +69,7 @@ function readLocalCommunityCatalog(communityDir) {
       }
     }
   } catch (_err) {}
-  try {
-    const previewsJsonPath = path.join(communityDir, 'previews.json');
-    if (isExistingFile(previewsJsonPath)) {
-      const parsed = JSON.parse(fs.readFileSync(previewsJsonPath, 'utf8'));
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        for (const [fileName, info] of Object.entries(parsed)) {
-          if (info && typeof info.picture === 'string') {
-            pictured.set(fileName.toLowerCase(), info.picture);
-          }
-        }
-      }
-    }
-  } catch (_err) {}
-  return { described, pictured };
+  return { described };
 }
 
 function preview3DUrlForMap(baseUrl, mapName) {
@@ -107,8 +93,6 @@ function resolveUnifiedMapPreviewPath(fileName, options) {
   const cleanHash = normalizeHash16(opts.hash);
   const previews3DDir = opts.previews3DDir || '';
   const webFrontDir = opts.webFrontDir || '';
-  const communityPreviewsDir = opts.communityPreviewsDir || '';
-  const pictured = opts.pictured instanceof Map ? opts.pictured : null;
   const baseUrl = typeof opts.baseUrl === 'string' ? opts.baseUrl.trim().replace(/\/+$/, '') : '';
   const serverThumb = typeof opts.serverThumb === 'string' ? opts.serverThumb.trim() : '';
 
@@ -138,11 +122,6 @@ function resolveUnifiedMapPreviewPath(fileName, options) {
         const file3d = path.join(previews3DDir, `preview_${stem}.png`);
         if (isExistingFile(file3d)) preview3d = pathToFileURL(file3d).href;
       }
-    }
-    if (pictured && pictured.has(lower) && communityPreviewsDir) {
-      const picName = path.basename(pictured.get(lower));
-      const candidate2d = path.join(communityPreviewsDir, picName);
-      if (isExistingFile(candidate2d)) preview2d = pathToFileURL(candidate2d).href;
     }
   }
 
@@ -184,8 +163,7 @@ function scanLocalDiskMaps(options) {
   const previews3DDir = opts.previews3DDir || '';
   const webFrontDir = opts.webFrontDir || '';
   const baseUrl = opts.baseUrl || '';
-  const communityPreviewsDir = communityDir ? path.join(communityDir, 'previews') : '';
-  const { described, pictured } = readLocalCommunityCatalog(communityDir);
+  const { described } = readLocalCommunityCatalog(communityDir);
 
   const results = [];
   const seenLower = new Set();
@@ -226,8 +204,6 @@ function scanLocalDiskMaps(options) {
         hash,
         previews3DDir,
         webFrontDir,
-        communityPreviewsDir,
-        pictured,
         baseUrl,
       });
 

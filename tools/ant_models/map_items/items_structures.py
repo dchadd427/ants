@@ -313,135 +313,48 @@ def build_bluebomb() -> SceneBuilder:
 
 
 def build_wallup04() -> SceneBuilder:
-    """Blazing 3D Fire Wall: scorched charred wood & pulsing ember coal bed + GPU volumetric fire emitter (`134:wallup04`)."""
+    """Blazing 3D Fire Wall: 100% pure ground-level flames with zero black scorch base (`134:wallup04`, matching 1998 `9fire01..05`)."""
     register_item_materials()
     sc = SceneBuilder(name="item_wallup04")
     sc.set_node_transform("wallup04", translation=(0.0, 0.0, 0.0))
 
-    # 1. Grounded scorched earth crater, ash mound & charred kindling sticks matching the dark base of `134:wallup04`.
-    def _scorch_deform(pos: np.ndarray) -> np.ndarray:
+    # 1. Subtle inner flame-base core shimmer directly inside the flame plume (zero black scorch disc / zero campfire logs!).
+    def _core_deform(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
         ang = np.arctan2(p[:, 2], p[:, 0])
-        r = np.hypot(p[:, 0], p[:, 2])
-        jagged = 1.0 + 0.14 * np.sin(5.0 * ang + 0.4) + 0.08 * np.cos(8.0 * ang - 0.7)
+        jagged = 1.0 + 0.12 * np.sin(5.0 * ang + 0.4) + 0.07 * np.cos(7.0 * ang - 0.7)
         p[:, 0] *= jagged
         p[:, 2] *= jagged
-        top_mask = p[:, 1] > 0.0
-        bump = 0.018 * np.sin(p[:, 0] * 26.0 + p[:, 2] * 19.0) * np.cos(p[:, 2] * 22.0 - p[:, 0] * 13.0)
-        p[:, 1] = np.where(top_mask, p[:, 1] + bump * np.clip(1.0 - r * 1.3, 0.2, 1.0), p[:, 1] * 0.10)
+        p[:, 1] = np.where(p[:, 1] > 0.0, p[:, 1] * 0.40, 0.0)
         return p
 
-    base_parts: List[MeshPart] = []
-    scorch_bed = (
-        ellipsoid(0.41, 0.056, 0.28, u_segs=28, v_segs=12, name="fire_scorch_bed", material="item_charcoal_ember")
-        .deform(_scorch_deform)
-        .translate(0.0, 0.030, 0.0)
-    )
-    # Warm underlit radial ash-to-ember tint on the scorch mound so the fire bed glows hot in the center!
-    tint_part(
-        scorch_bed,
-        lambda pos, _nrm: np.column_stack([
-            0.38 + 0.62 * np.clip(1.0 - np.hypot(pos[:, 0] / 0.34, pos[:, 2] / 0.25), 0.0, 1.0),
-            0.26 + 0.24 * np.clip(1.0 - np.hypot(pos[:, 0] / 0.34, pos[:, 2] / 0.25), 0.0, 1.0),
-            0.20 + 0.05 * np.clip(1.0 - np.hypot(pos[:, 0] / 0.34, pos[:, 2] / 0.25), 0.0, 1.0),
-        ]),
-    )
-    base_parts.append(scorch_bed)
-
-    # Stacked charred firewood sticks & jagged burnt roots anchored around the scorch bed (`wallup04` dark brown base!).
-    kindling_specs = (
-        (-0.22, 0.036, +0.11, 0.24, 0.028, +0.20, +0.42, +0.14),
-        (+0.21, 0.036, +0.10, 0.25, 0.028, -0.18, -0.46, -0.15),
-        (-0.08, 0.048, +0.14, 0.28, 0.029, +0.15, +0.12, +0.18),
-        (+0.10, 0.044, -0.13, 0.26, 0.028, -0.14, -0.28, -0.15),
-        (-0.14, 0.042, -0.12, 0.24, 0.026, +0.18, +0.58, +0.12),
-        (+0.02, 0.030, +0.18, 0.16, 0.023, +0.08, +1.35, -0.10),
-        (-0.28, 0.028, -0.02, 0.17, 0.022, -0.10, +0.85, +0.16),
-        (+0.28, 0.028, -0.04, 0.17, 0.022, +0.12, -0.78, -0.14),
-        (0.00, 0.056, +0.02, 0.30, 0.027, +0.06, -0.22, +0.10),
-        (-0.02, 0.054, -0.03, 0.28, 0.026, -0.08, +0.62, -0.12),
-    )
-    for idx, (kx, ky, kz, klen, krad, rx, ry, rz) in enumerate(kindling_specs):
-        log = (
-            curved_tube(
-                [(-0.5 * klen, 0.0, 0.0), (0.0, 0.012, 0.008), (+0.5 * klen, -0.005, -0.005)],
-                [krad * 0.78, krad, krad * 0.62],
-                samples_per_seg=2,
-                radial_segs=8,
-                name=f"fire_char_stick_{idx}",
-                material="item_charcoal_ember",
-            )
-            .rotate_xyz(rx=rx, ry=ry, rz=rz)
-            .translate(kx, ky, kz)
-        )
-        base_parts.append(log)
-
-    # Craggy blackened charcoal lumps framing the glowing coal pit.
-    char_lumps = (
-        (-0.25, 0.042, +0.07, 0.046),
-        (+0.25, 0.042, +0.06, 0.044),
-        (-0.18, 0.046, -0.13, 0.048),
-        (+0.19, 0.046, -0.12, 0.046),
-        (-0.04, 0.040, +0.19, 0.042),
-        (+0.07, 0.040, -0.18, 0.042),
-    )
-    for idx, (lx, ly, lz, lrad) in enumerate(char_lumps):
-        base_parts.append(
-            superellipsoid(lrad, lrad * 0.62, lrad * 0.84, e1=0.62, e2=0.68, u_segs=8, v_segs=6, name=f"fire_char_lump_{idx}", material="item_charcoal_ember")
-            .rotate_xyz(rx=0.2 * idx, ry=0.9 * idx)
-            .translate(lx, ly, lz)
-        )
-    sc.add("wallup04", base_parts)
-
-    # 2. Smoldering glowing ember coals tucked deeply inside the charred kindling pit (subtle organic heat breath!).
-    coal_specs = (
-        (-0.15, 0.044, +0.08, 0.036, "item_flame_spark"),
-        (-0.07, 0.052, +0.09, 0.044, "item_flame_spark"),
-        (+0.04, 0.054, +0.08, 0.046, "item_flame_spark"),
-        (+0.14, 0.046, +0.07, 0.036, "item_flame_spark"),
-        (+0.18, 0.040, +0.01, 0.032, "item_flame_spark"),
-        (-0.18, 0.040, -0.02, 0.032, "item_flame_spark"),
-        (-0.10, 0.048, -0.09, 0.040, "item_flame_spark"),
-        (+0.08, 0.050, -0.09, 0.042, "item_flame_spark"),
-        (-0.04, 0.060, +0.01, 0.056, "item_flame_core"),
-        (+0.05, 0.058, -0.01, 0.054, "item_flame_core"),
-        (0.00, 0.058, +0.03, 0.052, "item_flame_core"),
-    )
     sc.set_node_parent("fire_coals", "wallup04")
     sc.set_node_transform("fire_coals", translation=(0.0, 0.0, 0.0))
-    coal_parts: List[MeshPart] = []
-    for idx, (cx, cy, cz, crad, cmat) in enumerate(coal_specs):
-        c_mesh = (
-            superellipsoid(crad, crad * 0.56, crad * 0.86, e1=0.64, e2=0.70, u_segs=8, v_segs=6, name=f"fire_coal_{idx}", material=cmat)
-            .rotate_xyz(ry=idx * 0.7)
-            .translate(cx, cy, cz)
-        )
-        # Glowing hot underside -> darker smoldering ash-crusted top on outer coals so they look like real burning embers!
-        if cmat == "item_flame_spark":
-            gradient_y_tint(c_mesh, (1.00, 0.52, 0.14), (0.48, 0.16, 0.06))
-        coal_parts.append(c_mesh)
-    sc.add("fire_coals", coal_parts)
+    ember_patch = (
+        ellipsoid(0.16, 0.008, 0.13, u_segs=16, v_segs=6, name="fire_ground_glow", material="item_flame_core")
+        .deform(_core_deform)
+        .translate(0.0, 0.004, 0.0)
+    )
+    sc.add("fire_coals", [ember_patch])
 
-    # 3. Data-driven 3D volumetric fire emitter envelope (`item_fire_volume`):
-    #    - Sets exact camera-framing bounds (0.78 x 0.92 x 0.56) and serves as a clean translucent flame silhouette in external glTF viewers.
-    #    - In Ants WebGL2 (`viewer_render.js`), automatically spawns 280+ real-time rising GPU fire plumes, curling wisps, smoke & rising sparks!
+    # 2. Full ground-hugging 3D volumetric fire emitter envelope (`item_fire_volume`):
+    #    Seats roaring multi-plume GPU flames directly on the terrain (matching 1998 `9fire01..05`).
     def _emitter_envelope(pos: np.ndarray) -> np.ndarray:
         p = pos.copy()
-        u = np.clip((p[:, 1] + 0.44) / 0.88, 0.0, 1.0)
-        taper = (0.82 + 0.30 * np.sin(np.minimum(1.0, u * 1.35) * math.pi * 0.65)) * ((1.0 - u) ** 0.62)
+        u = np.clip((p[:, 1] + 0.46) / 0.92, 0.0, 1.0)
+        taper = (0.90 + 0.26 * np.sin(np.minimum(1.0, u * 1.35) * math.pi * 0.65)) * ((1.0 - u) ** 0.58)
         p[:, 0] *= np.maximum(0.04, taper)
         p[:, 2] *= np.maximum(0.04, taper)
-        p[:, 1] = 0.05 + u * 0.87
+        p[:, 1] = 0.008 + u * 0.91
         return p
 
     sc.set_node_parent("fire_volume", "wallup04")
     sc.set_node_transform("fire_volume", translation=(0.0, 0.0, 0.0))
     sc.add(
         "fire_volume",
-        [ellipsoid(0.42, 0.44, 0.27, u_segs=14, v_segs=12, name="wallup04_fire_emitter", material="item_fire_volume").deform(_emitter_envelope)],
+        [ellipsoid(0.45, 0.46, 0.33, u_segs=14, v_segs=12, name="wallup04_fire_emitter", material="item_fire_volume").deform(_emitter_envelope)],
     )
 
-    # Gentle organic breathing pulse on the glowing coal hearth (actual rising fire & dissipating sparks run smoothly at 60 FPS on GPU!).
     times = [0.00, 0.35, 0.70, 1.05, 1.40]
     sc.add_animation(
         "Idle",
@@ -450,7 +363,7 @@ def build_wallup04() -> SceneBuilder:
                 "fire_coals",
                 "scale",
                 times,
-                [(1.00, 1.00, 1.00), (1.03, 1.07, 1.03), (0.98, 0.96, 0.98), (1.04, 1.08, 1.04), (1.00, 1.00, 1.00)],
+                [(1.00, 1.00, 1.00), (1.04, 1.00, 1.04), (0.96, 1.00, 0.96), (1.05, 1.00, 1.05), (1.00, 1.00, 1.00)],
             ),
         ],
         replace=True,
@@ -579,32 +492,8 @@ def _finalize_bridge(sc: SceneBuilder, *, max_footprint: float) -> SceneBuilder:
     return sc
 
 
-def _bridge_plank(
-    name: str,
-    length: float,
-    width: float,
-    height: float,
-    *,
-    mat: str = "item_wood_stick",
-    tint_rgb: Tuple[float, float, float] = (0.72, 0.62, 0.52),
-) -> MeshPart:
-    """Rough hand-laid driftwood plank / twig slat pressed into a mud bridge deck."""
-    plank = rounded_box(length, height, width, bevel=min(0.006, 0.30 * height), segs=1, name=name, material=mat)
-    return tint_part(plank, lambda p, _n, c=tint_rgb: np.tile(np.asarray(c, dtype=np.float64), (len(p), 1)))
-
-
-def _bridge_reed(name: str, x: float, y: float, z: float, height: float, lean_x: float, lean_z: float) -> MeshPart:
-    """Small pond marsh reed sprig poking out of wet bridge mud."""
-    pts = [
-        (x, y, z),
-        (x + 0.45 * lean_x, y + 0.55 * height, z + 0.45 * lean_z),
-        (x + lean_x, y + height, z + lean_z),
-    ]
-    return curved_tube(pts, [0.011, 0.008, 0.003], samples_per_seg=2, radial_segs=6, cap_rings=2, name=name, material="item_grass_blade")
-
-
 def build_bridge1() -> SceneBuilder:
-    """Stage 1 Mud Bridge: churned silt patch, emerging first mud clod, and marsh reeds (`34:bridge1`)."""
+    """Stage 1 Pure Mud Bridge: emerging wet dark-mud clod & silt ring (`34:bridge1`, zero wood planks)."""
     register_item_materials()
     sc = SceneBuilder(name="item_bridge1")
     sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
@@ -613,76 +502,84 @@ def build_bridge1() -> SceneBuilder:
             "bridge1_silt_pad",
             cx=0.0, cz=0.0, rx=0.25, rz=0.23, h_top=0.044, seed=1.1,
             scallop=False, notch_ang=0.65,
-            c_rim=(0.30, 0.34, 0.58), c_mid=(0.44, 0.44, 0.56), c_top=(0.66, 0.60, 0.56),
+            c_rim=(0.24, 0.23, 0.25), c_mid=(0.40, 0.36, 0.33), c_top=(0.58, 0.51, 0.45),
         ),
         _build_mud_lobe(
             "bridge1_clod",
-            cx=-0.04, cz=-0.03, rx=0.11, rz=0.10, h_top=0.056, seed=3.7,
-            c_rim=(0.44, 0.40, 0.38), c_mid=(0.66, 0.60, 0.55), c_top=(0.82, 0.74, 0.68),
+            cx=-0.04, cz=-0.03, rx=0.13, rz=0.11, h_top=0.058, seed=3.7,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.50, 0.44, 0.38), c_top=(0.68, 0.60, 0.52),
         ),
-        _bridge_reed("bridge1_reed_0", -0.10, 0.020, -0.06, 0.058, -0.026, -0.018),
-        _bridge_reed("bridge1_reed_1", +0.06, 0.018, -0.10, 0.052, +0.024, -0.022),
-        _bridge_reed("bridge1_reed_2", -0.05, 0.018, +0.09, 0.046, -0.018, +0.024),
+        _build_mud_lobe(
+            "bridge1_clod_b",
+            cx=+0.08, cz=+0.06, rx=0.08, rz=0.07, h_top=0.048, seed=5.2,
+            c_rim=(0.28, 0.25, 0.24), c_mid=(0.46, 0.40, 0.36), c_top=(0.62, 0.54, 0.48),
+        ),
     ]
     sc.add("bridge", parts)
     return _finalize_bridge(sc, max_footprint=0.52)
 
 
 def build_bridge2() -> SceneBuilder:
-    """Stage 2 Mud Bridge: twin wet mud clods, marsh reeds, and first rough twig planks (`35:bridge2`)."""
+    """Stage 2 Pure Mud Bridge: growing twin wet dark-mud clods packed above water (`35:bridge2`, zero wood planks)."""
     register_item_materials()
     sc = SceneBuilder(name="item_bridge2")
     sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
     parts: List[MeshPart] = [
         _build_mud_lobe(
             "bridge2_main_pad",
-            cx=-0.05, cz=-0.04, rx=0.31, rz=0.27, h_top=0.056, seed=2.3,
+            cx=-0.05, cz=-0.04, rx=0.31, rz=0.28, h_top=0.058, seed=2.3,
             scallop=False, notch_ang=0.90,
-            c_rim=(0.36, 0.36, 0.50), c_mid=(0.64, 0.58, 0.54), c_top=(0.86, 0.79, 0.72),
+            c_rim=(0.26, 0.24, 0.24), c_mid=(0.48, 0.42, 0.37), c_top=(0.66, 0.58, 0.50),
         ),
         _build_mud_lobe(
             "bridge2_clod_se",
-            cx=+0.11, cz=+0.08, rx=0.19, rz=0.17, h_top=0.064, seed=4.1,
-            c_rim=(0.44, 0.40, 0.38), c_mid=(0.72, 0.66, 0.60), c_top=(0.92, 0.84, 0.76),
+            cx=+0.11, cz=+0.08, rx=0.20, rz=0.18, h_top=0.068, seed=4.1,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.54, 0.47, 0.41), c_top=(0.72, 0.63, 0.55),
         ),
-        _bridge_plank("bridge2_plank_0", 0.34, 0.066, 0.018, tint_rgb=(0.68, 0.56, 0.44)).rotate_xyz(rx=0.04, ry=-0.42, rz=0.03).translate(-0.04, 0.056, -0.03),
-        _bridge_plank("bridge2_plank_1", 0.28, 0.058, 0.016, tint_rgb=(0.56, 0.44, 0.34)).rotate_xyz(rx=-0.03, ry=-0.28, rz=-0.04).translate(+0.05, 0.060, +0.07),
-        _bridge_reed("bridge2_reed_0", -0.22, 0.018, +0.08, 0.062, -0.030, +0.020),
-        _bridge_reed("bridge2_reed_1", +0.18, 0.016, -0.14, 0.054, +0.025, -0.022),
+        _build_mud_lobe(
+            "bridge2_clod_nw",
+            cx=-0.12, cz=-0.09, rx=0.14, rz=0.13, h_top=0.066, seed=6.4,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.52, 0.46, 0.40), c_top=(0.70, 0.61, 0.53),
+        ),
     ]
     sc.add("bridge", parts)
     return _finalize_bridge(sc, max_footprint=0.64)
 
 
 def build_bridge3() -> SceneBuilder:
-    """Stage 3 Mud Bridge: 3/4-built scalloped mud pad with SE water notch and rough planks (`36:bridge3`)."""
+    """Stage 3 Pure Mud Bridge: 3/4-built lumpy wet dark-mud causeway with SE water notch (`36:bridge3`, zero wood planks)."""
     register_item_materials()
     sc = SceneBuilder(name="item_bridge3")
     sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
     parts: List[MeshPart] = [
         _build_mud_lobe(
             "bridge3_main_pad",
-            cx=-0.03, cz=-0.02, rx=0.43, rz=0.40, h_top=0.068, seed=3.2,
+            cx=-0.03, cz=-0.02, rx=0.43, rz=0.40, h_top=0.070, seed=3.2,
             scallop=True, notch_ang=0.85,
-            c_rim=(0.42, 0.39, 0.40), c_mid=(0.74, 0.67, 0.62), c_top=(0.94, 0.86, 0.78),
+            c_rim=(0.28, 0.25, 0.24), c_mid=(0.52, 0.46, 0.40), c_top=(0.70, 0.62, 0.54),
         ),
         _build_mud_lobe(
             "bridge3_clod_sw",
-            cx=-0.14, cz=+0.10, rx=0.22, rz=0.19, h_top=0.078, seed=5.4,
-            c_rim=(0.46, 0.42, 0.40), c_mid=(0.76, 0.69, 0.63), c_top=(0.98, 0.90, 0.82),
+            cx=-0.14, cz=+0.10, rx=0.23, rz=0.20, h_top=0.082, seed=5.4,
+            c_rim=(0.32, 0.29, 0.26), c_mid=(0.56, 0.49, 0.43), c_top=(0.74, 0.66, 0.58),
         ),
-        _bridge_plank("bridge3_plank_0", 0.56, 0.086, 0.022, tint_rgb=(0.74, 0.62, 0.48)).rotate_xyz(rx=0.02, ry=-0.14, rz=0.02).translate(-0.04, 0.070, -0.14),
-        _bridge_plank("bridge3_plank_1", 0.50, 0.082, 0.021, tint_rgb=(0.68, 0.56, 0.44)).rotate_xyz(rx=-0.02, ry=+0.08, rz=-0.02).translate(-0.08, 0.074, -0.01),
-        _bridge_plank("bridge3_plank_2", 0.42, 0.078, 0.020, tint_rgb=(0.58, 0.46, 0.36)).rotate_xyz(rx=0.03, ry=-0.18, rz=0.02).translate(-0.12, 0.076, +0.13),
-        ellipsoid(0.052, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge3_pebble_0", material="item_stone_granite").translate(-0.24, 0.048, -0.20),
-        ellipsoid(0.044, 0.024, 0.038, u_segs=10, v_segs=6, name="bridge3_pebble_1", material="item_stone_granite").translate(+0.18, 0.044, -0.22),
+        _build_mud_lobe(
+            "bridge3_clod_ne",
+            cx=+0.10, cz=-0.12, rx=0.21, rz=0.18, h_top=0.080, seed=7.1,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.54, 0.47, 0.41), c_top=(0.72, 0.64, 0.56),
+        ),
+        _build_mud_lobe(
+            "bridge3_ridge_mid",
+            cx=-0.04, cz=-0.02, rx=0.18, rz=0.16, h_top=0.086, seed=1.9,
+            c_rim=(0.32, 0.28, 0.26), c_mid=(0.56, 0.50, 0.44), c_top=(0.76, 0.67, 0.59),
+        ),
     ]
     sc.add("bridge", parts)
     return _finalize_bridge(sc, max_footprint=0.86)
 
 
 def build_bridge4() -> SceneBuilder:
-    """Stage 4 Complete Mud Bridge: full 1x1 sturdy scalloped mud causeway & plank deck (`37:bridge4`)."""
+    """Stage 4 Complete Pure Mud Bridge: full 1x1 sturdy tamped wet dark-mud causeway (`37:bridge4`, zero wood planks)."""
     register_item_materials()
     sc = SceneBuilder(name="item_bridge4")
     sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
@@ -691,68 +588,65 @@ def build_bridge4() -> SceneBuilder:
             "bridge4_main_pad",
             cx=0.0, cz=0.0, rx=0.47, rz=0.47, h_top=0.076, seed=0.8,
             scallop=True, notch_ang=None,
-            c_rim=(0.44, 0.40, 0.38), c_mid=(0.75, 0.68, 0.62), c_top=(0.96, 0.88, 0.80),
+            c_rim=(0.28, 0.25, 0.24), c_mid=(0.52, 0.46, 0.40), c_top=(0.70, 0.62, 0.54),
         ),
         _build_mud_lobe(
             "bridge4_clod_nw",
-            cx=-0.15, cz=-0.13, rx=0.22, rz=0.19, h_top=0.088, seed=2.7,
-            c_rim=(0.48, 0.44, 0.40), c_mid=(0.78, 0.71, 0.64), c_top=(0.98, 0.90, 0.82),
+            cx=-0.16, cz=-0.14, rx=0.23, rz=0.20, h_top=0.090, seed=2.7,
+            c_rim=(0.32, 0.28, 0.26), c_mid=(0.56, 0.49, 0.43), c_top=(0.75, 0.66, 0.58),
         ),
         _build_mud_lobe(
             "bridge4_clod_se",
-            cx=+0.16, cz=+0.12, rx=0.21, rz=0.20, h_top=0.085, seed=6.1,
-            c_rim=(0.48, 0.44, 0.40), c_mid=(0.76, 0.69, 0.63), c_top=(0.96, 0.88, 0.80),
+            cx=+0.16, cz=+0.13, rx=0.22, rz=0.21, h_top=0.088, seed=6.1,
+            c_rim=(0.32, 0.28, 0.26), c_mid=(0.55, 0.48, 0.42), c_top=(0.74, 0.65, 0.57),
         ),
-        # Four sturdy rough-hewn timber planks pressed firmly into the mud causeway crown.
-        _bridge_plank("bridge4_plank_0", 0.68, 0.098, 0.024, tint_rgb=(0.78, 0.66, 0.52)).rotate_xyz(ry=+0.05).translate(0.0, 0.084, -0.21),
-        _bridge_plank("bridge4_plank_1", 0.72, 0.104, 0.025, tint_rgb=(0.72, 0.60, 0.46)).rotate_xyz(ry=-0.04).translate(0.0, 0.088, -0.07),
-        _bridge_plank("bridge4_plank_2", 0.72, 0.102, 0.025, tint_rgb=(0.76, 0.64, 0.50)).rotate_xyz(ry=+0.03).translate(0.0, 0.087, +0.07),
-        _bridge_plank("bridge4_plank_3", 0.66, 0.096, 0.024, tint_rgb=(0.70, 0.58, 0.45)).rotate_xyz(ry=-0.06).translate(0.0, 0.082, +0.21),
-        # Twin side stringer twigs + packed bank stones locking the planks cleanly into the mud pad.
-        _bridge_plank("bridge4_rail_l", 0.056, 0.64, 0.022, tint_rgb=(0.54, 0.42, 0.32)).translate(-0.33, 0.072, 0.0),
-        _bridge_plank("bridge4_rail_r", 0.056, 0.64, 0.022, tint_rgb=(0.54, 0.42, 0.32)).translate(+0.33, 0.072, 0.0),
-        ellipsoid(0.056, 0.030, 0.046, u_segs=10, v_segs=6, name="bridge4_stone_nw", material="item_stone_granite").translate(-0.34, 0.048, -0.32),
-        ellipsoid(0.052, 0.028, 0.044, u_segs=10, v_segs=6, name="bridge4_stone_ne", material="item_stone_granite").translate(+0.34, 0.046, -0.31),
-        ellipsoid(0.054, 0.028, 0.048, u_segs=10, v_segs=6, name="bridge4_stone_sw", material="item_stone_granite").translate(-0.33, 0.046, +0.32),
-        ellipsoid(0.050, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge4_stone_se", material="item_stone_granite").translate(+0.33, 0.044, +0.32),
+        _build_mud_lobe(
+            "bridge4_clod_ne",
+            cx=+0.14, cz=-0.15, rx=0.20, rz=0.18, h_top=0.086, seed=4.3,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.54, 0.47, 0.41), c_top=(0.72, 0.64, 0.56),
+        ),
+        _build_mud_lobe(
+            "bridge4_clod_sw",
+            cx=-0.15, cz=+0.15, rx=0.20, rz=0.19, h_top=0.085, seed=8.2,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.53, 0.47, 0.41), c_top=(0.71, 0.63, 0.55),
+        ),
+        _build_mud_lobe(
+            "bridge4_crown_mound",
+            cx=0.00, cz=0.00, rx=0.24, rz=0.22, h_top=0.092, seed=1.4,
+            c_rim=(0.34, 0.30, 0.27), c_mid=(0.58, 0.51, 0.45), c_top=(0.77, 0.68, 0.60),
+        ),
     ]
     sc.add("bridge", parts)
     return _finalize_bridge(sc, max_footprint=1.00)
 
 
 def build_bridge4b() -> SceneBuilder:
-    """Weathered Mud Bridge Variant: settled organic lobes, worn cracked planks & moss (`38:bridge4b`)."""
+    """Weathered Pure Mud Bridge Variant: settled organic dark-mud lobes (`38:bridge4b`, zero wood planks)."""
     register_item_materials()
     sc = SceneBuilder(name="item_bridge4b")
     sc.set_node_transform("bridge", translation=(0.0, 0.0, 0.0))
     parts: List[MeshPart] = [
         _build_mud_lobe(
             "bridge4b_main_pad",
-            cx=+0.01, cz=-0.01, rx=0.45, rz=0.46, h_top=0.070, seed=4.9,
-            scallop=True, notch_ang=2.35, notch_depth=0.22,
-            c_rim=(0.40, 0.37, 0.36), c_mid=(0.68, 0.63, 0.58), c_top=(0.88, 0.81, 0.74),
+            cx=+0.01, cz=-0.01, rx=0.45, rz=0.46, h_top=0.072, seed=4.9,
+            scallop=True, notch_ang=2.35, notch_depth=0.20,
+            c_rim=(0.26, 0.24, 0.23), c_mid=(0.48, 0.43, 0.38), c_top=(0.66, 0.58, 0.51),
         ),
         _build_mud_lobe(
             "bridge4b_clod_ne",
-            cx=+0.14, cz=-0.12, rx=0.21, rz=0.19, h_top=0.080, seed=7.3,
-            c_rim=(0.44, 0.40, 0.38), c_mid=(0.72, 0.66, 0.60), c_top=(0.90, 0.83, 0.76),
+            cx=+0.15, cz=-0.12, rx=0.22, rz=0.20, h_top=0.084, seed=7.3,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.52, 0.46, 0.40), c_top=(0.70, 0.62, 0.54),
         ),
         _build_mud_lobe(
             "bridge4b_clod_sw",
-            cx=-0.12, cz=+0.14, rx=0.20, rz=0.18, h_top=0.076, seed=8.8,
-            c_rim=(0.44, 0.40, 0.38), c_mid=(0.70, 0.64, 0.59), c_top=(0.88, 0.82, 0.75),
+            cx=-0.13, cz=+0.14, rx=0.21, rz=0.19, h_top=0.082, seed=8.8,
+            c_rim=(0.30, 0.27, 0.25), c_mid=(0.51, 0.45, 0.39), c_top=(0.69, 0.61, 0.53),
         ),
-        # Settled, crooked weathered timber planks with split center board and damp moss patches.
-        _bridge_plank("bridge4b_plank_0", 0.62, 0.092, 0.022, tint_rgb=(0.54, 0.45, 0.36)).rotate_xyz(rx=0.03, ry=-0.10, rz=0.04).translate(-0.02, 0.076, -0.20),
-        _bridge_plank("bridge4b_plank_1a", 0.32, 0.094, 0.022, tint_rgb=(0.50, 0.42, 0.34)).rotate_xyz(rx=-0.04, ry=+0.08, rz=-0.05).translate(-0.17, 0.078, -0.05),
-        _bridge_plank("bridge4b_plank_1b", 0.30, 0.090, 0.021, tint_rgb=(0.60, 0.50, 0.40)).rotate_xyz(rx=0.03, ry=-0.12, rz=+0.04).translate(+0.18, 0.076, -0.04),
-        _bridge_plank("bridge4b_plank_2", 0.64, 0.094, 0.022, tint_rgb=(0.56, 0.48, 0.38)).rotate_xyz(rx=-0.02, ry=+0.09, rz=-0.03).translate(+0.02, 0.078, +0.10),
-        _bridge_plank("bridge4b_plank_3", 0.54, 0.088, 0.020, tint_rgb=(0.48, 0.41, 0.34)).rotate_xyz(rx=0.04, ry=-0.14, rz=0.02).translate(+0.03, 0.072, +0.23),
-        # Damp moss patches & weathered bank pebbles showing age vs fresh `bridge4`.
-        ellipsoid(0.085, 0.024, 0.068, u_segs=10, v_segs=6, name="bridge4b_moss_nw", material="item_stone_moss").translate(-0.28, 0.056, -0.24),
-        ellipsoid(0.076, 0.022, 0.062, u_segs=10, v_segs=6, name="bridge4b_moss_se", material="item_stone_moss").translate(+0.27, 0.054, +0.24),
-        ellipsoid(0.052, 0.026, 0.044, u_segs=10, v_segs=6, name="bridge4b_stone_ne", material="item_stone_granite").translate(+0.31, 0.046, -0.28),
-        ellipsoid(0.048, 0.024, 0.042, u_segs=10, v_segs=6, name="bridge4b_stone_sw", material="item_stone_granite").translate(-0.26, 0.044, +0.28),
+        _build_mud_lobe(
+            "bridge4b_clod_nw",
+            cx=-0.14, cz=-0.13, rx=0.18, rz=0.17, h_top=0.080, seed=3.1,
+            c_rim=(0.28, 0.25, 0.24), c_mid=(0.50, 0.44, 0.38), c_top=(0.67, 0.59, 0.52),
+        ),
     ]
     sc.add("bridge", parts)
     return _finalize_bridge(sc, max_footprint=0.96)

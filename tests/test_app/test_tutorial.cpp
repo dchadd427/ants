@@ -212,7 +212,7 @@ void test_settings_game_menu_and_start_menu() {
     ASSERT_EQ(best_aspect_for(3440, 1440), Aspect::Ultra21x9);
     ASSERT_EQ(best_aspect_for(1024, 768), Aspect::Classic4x3);
 
-    // GameMenu schema checks: desktop has kTutorialBanner, kInteractiveTutorial & kDesktopAspect; LeaveKind::Tutorial needs no confirmation.
+    // GameMenu schema checks: both Desktop and Web expose kTutorialBanner & kInteractiveTutorial; kDesktopAspect stays Desktop-only.
     ASSERT_FALSE(gm::leave_needs_confirm(gm::LeaveKind::Tutorial));
     const std::string desktop_json = gm::describe_json(false, false);
     const std::string web_json = gm::describe_json(false, true);
@@ -221,8 +221,8 @@ void test_settings_game_menu_and_start_menu() {
     ASSERT_TRUE(desktop_json.find("\"id\":35") != std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":36") != std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":37") != std::string::npos);
-    ASSERT_TRUE(web_json.find("\"id\":35") == std::string::npos);
-    ASSERT_TRUE(web_json.find("\"id\":36") == std::string::npos);
+    ASSERT_TRUE(web_json.find("\"id\":35") != std::string::npos);
+    ASSERT_TRUE(web_json.find("\"id\":36") != std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":37") == std::string::npos);
 
     // StartMenu3D places Interactive Tutorial directly below Single Player (Play Offline) and emits StartTutorial.
@@ -458,6 +458,16 @@ void test_overlay_3d_layout_and_interaction() {
     ASSERT_EQ(click_btn(overlay.btn_practice_187_rect()).kind, TutorialOverlayActionKind::StartPractice187);
     ASSERT_EQ(click_btn(overlay.btn_restart_rect()).kind, TutorialOverlayActionKind::ResetSandbox);
     ASSERT_EQ(click_btn(overlay.btn_restart_tutorial_rect()).kind, TutorialOverlayActionKind::RestartTutorial);
+
+    // F12.11: When bottom-center Own-Anthill Hatch card is visible, Coach Bar lifts cleanly above it with zero overlap.
+    const LayoutRect anthill_card{330, viewport.bottom() - 70, 228, 54};
+    const LayoutRect hatch_btn{564, viewport.bottom() - 70, 64, 54};
+    const int32_t reserve_px = (viewport.bottom() - anthill_card.y) + 8;
+    overlay.compute_layout(viewport, snap, &mock, reserve_px);
+    const LayoutRect lifted = overlay.card_rect();
+    ASSERT_LE(lifted.bottom(), anthill_card.y);
+    ASSERT_LE(lifted.bottom(), hatch_btn.y);
+    ASSERT_GE(lifted.y, viewport.y + 44);
 }
 
 void test_director_basic_track_8_lessons_and_graduation() {
@@ -522,7 +532,17 @@ void test_director_basic_track_8_lessons_and_graduation() {
     tick_sim(sim, dir, sel, 2);
     ASSERT_EQ(dir.current_step(), 2u);
     ASSERT_EQ(sim.try_hatch(tmap::kPlayerTeam, sim::AntType::Worker), sim::SimulationEngine::HatchResult::Started);
+    // F12.9: Must wait during the 8s incubation AND while the newborn climbs out of the anthill hole (`kActionHatch`)!
     tick_sim(sim, dir, sel, 2);
+    ASSERT_EQ(dir.current_step(), 2u);
+    ASSERT_TRUE(sim.get_pending_hatch_count(tmap::kPlayerTeam) > 0u);
+    ASSERT_TRUE(dir.snapshot().objective.find("incubating") != std::string::npos);
+    // Tick through 8s incubation (160 ticks) -> newborn spawns in kActionHatch -> still Step 2 until emergence completes!
+    tick_sim(sim, dir, sel, 159);
+    ASSERT_EQ(dir.current_step(), 2u);
+    for (int i = 0; i < 60 && dir.current_step() == 2u; ++i) {
+        tick_sim(sim, dir, sel, 1);
+    }
     // Step 2c: Healing & 1-HP Auto-Return — wounded 2-HP Worker spawns at kBasicHealAntSpawn; entering Green Hill heals to 10 HP!
     ASSERT_EQ(dir.current_step(), 3u);
     ASSERT_EQ(dir.snapshot().step_count, 4u);
@@ -967,6 +987,12 @@ void test_director_advanced_track_7_drills_and_graduation() {
     tick_sim(sim, dir, sel, 40);
     ASSERT_EQ(dir.current_lesson(), TutorialLessonId::AdvLunchboxDup);
     ASSERT_FALSE(dir.snapshot().marquee_guide.active);  // Unaligned start: no premature drag-box guide yet!
+    // F12.12: Only the central Lunchbox beacon carries a text label (4 staging rings are label-free so they never cover the lunchbox!).
+    size_t adv4_labeled = 0u;
+    for (const auto& b : dir.beacons()) {
+        if (!b.label.empty()) ++adv4_labeled;
+    }
+    ASSERT_EQ(adv4_labeled, 1u);
     std::vector<uint32_t> dup_workers;
     for (const auto& a : sim.get_world_state().ants) {
         if (a.player_id == tmap::kPlayerTeam) dup_workers.push_back(a.id);

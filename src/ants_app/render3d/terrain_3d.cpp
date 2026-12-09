@@ -503,6 +503,8 @@ void TerrainRenderer3D::shutdown() noexcept {
     scratch_a_ = scratch_b_ = mask_fbo_ = 0u;
     atlas_tex_ = mask_atlas_tex_ = noise_tex_ = water_chunk_inst_vbo_ = water_quad_vao_ = 0u;
     chunk_inst_vbo_ = quad_vbo_ = quad_vao_ = empty_vao_ = 0u;
+    chunk_inst_vbo_cap_ = 0u;
+    water_chunk_inst_vbo_cap_ = 0u;
     land_prog_.destroy();
     bed_prog_.destroy();
     water_prog_.destroy();
@@ -955,11 +957,29 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
     }
     if (!chunk_instances_.empty()) {
         gl::bind_buffer(gl::kArrayBuffer, chunk_inst_vbo_);
-        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(chunk_instances_.size() * sizeof(ChunkInstance)), chunk_instances_.data(), gl::kStreamDraw);
+        const size_t bytes = chunk_instances_.size() * sizeof(ChunkInstance);
+#if defined(__EMSCRIPTEN__)
+        if (chunk_instances_.size() > chunk_inst_vbo_cap_) {
+            chunk_inst_vbo_cap_ = std::max<size_t>(std::max(chunk_instances_.size(), chunk_inst_vbo_cap_ * 2u), 64u);
+            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(chunk_inst_vbo_cap_ * sizeof(ChunkInstance)), nullptr, gl::kDynamicDraw);
+        }
+        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), chunk_instances_.data());
+#else
+        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(bytes), chunk_instances_.data(), gl::kStreamDraw);
+#endif
     }
     if (!water_chunk_instances_.empty()) {
         gl::bind_buffer(gl::kArrayBuffer, water_chunk_inst_vbo_);
-        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(water_chunk_instances_.size() * sizeof(ChunkInstance)), water_chunk_instances_.data(), gl::kStreamDraw);
+        const size_t bytes = water_chunk_instances_.size() * sizeof(ChunkInstance);
+#if defined(__EMSCRIPTEN__)
+        if (water_chunk_instances_.size() > water_chunk_inst_vbo_cap_) {
+            water_chunk_inst_vbo_cap_ = std::max<size_t>(std::max(water_chunk_instances_.size(), water_chunk_inst_vbo_cap_ * 2u), 64u);
+            gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(water_chunk_inst_vbo_cap_ * sizeof(ChunkInstance)), nullptr, gl::kDynamicDraw);
+        }
+        gl::buffer_sub_data(gl::kArrayBuffer, 0, static_cast<gl::GLsizeiptr>(bytes), water_chunk_instances_.data());
+#else
+        gl::buffer_data(gl::kArrayBuffer, static_cast<gl::GLsizeiptr>(bytes), water_chunk_instances_.data(), gl::kStreamDraw);
+#endif
     }
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 }

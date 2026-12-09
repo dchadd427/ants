@@ -91,6 +91,39 @@ function hasLocalWebDist(distDir) {
   }
 }
 
+function checkWebDistStaleness(distDir) {
+  try {
+    const playPath = path.join(distDir, 'play.html');
+    const wasmPath = path.join(distDir, 'index.wasm');
+    if (!fs.existsSync(playPath) || !fs.existsSync(wasmPath)) return null;
+    const distMtime = Math.min(fs.statSync(playPath).mtimeMs, fs.statSync(wasmPath).mtimeMs);
+    const probes = [
+      path.join(REPO_ROOT, 'web', 'shell.html'),
+      path.join(REPO_ROOT, 'web', 'game_menu.js'),
+      path.join(REPO_ROOT, 'src', 'ants_app', 'game_menu.cpp'),
+      path.join(REPO_ROOT, 'src', 'ants_app', 'application_tutorial.cpp'),
+    ];
+    let newestPath = '';
+    let newestMtime = distMtime;
+    for (const p of probes) {
+      if (!fs.existsSync(p)) continue;
+      const mt = fs.statSync(p).mtimeMs;
+      if (mt > newestMtime + 2000) {
+        newestMtime = mt;
+        newestPath = path.relative(REPO_ROOT, p);
+      }
+    }
+    if (!newestPath) return null;
+    return {
+      stale: true,
+      newestSource: newestPath,
+      distTime: new Date(distMtime).toISOString(),
+    };
+  } catch (_err) {
+    return null;
+  }
+}
+
 function serveWebDistRequest(req, res, pathname, parsedUrl, distDir) {
   if (req.method !== 'GET' && req.method !== 'HEAD') return false;
   let relPath = pathname;
@@ -5185,6 +5218,14 @@ async function main() {
       ? `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play (serving local build_web/web_dist — single port)`
       : `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`
   );
+  if (localWeb) {
+    const staleInfo = checkWebDistStaleness(WEB_DIST_DIR);
+    if (staleInfo && staleInfo.stale) {
+      console.warn(
+        `[dev_stack]   WARNING: build_web/web_dist (${staleInfo.distTime}) is older than ${staleInfo.newestSource} — rebuild WASM to update /play!`
+      );
+    }
+  }
   console.log(`[dev_stack]   Game WS:   ws://${HOST}:${PROXY_PORT}/ws -> ${HOST}:${WS_PORT}`);
   console.log(`[dev_stack]   Dev Hub:   ws://${HOST}:${PROXY_PORT}/hub/ws (login: http://${HOST}:${PROXY_PORT}/hub/login)`);
   console.log(
@@ -5228,6 +5269,7 @@ module.exports = {
   LISTEN_HOST,
   resolveSafeSubpath,
   hasLocalWebDist,
+  checkWebDistStaleness,
   serveWebDistRequest,
   resolveLocalMapFile,
   serveLocalMapFileRequest,

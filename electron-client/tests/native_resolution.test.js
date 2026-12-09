@@ -454,3 +454,42 @@ test('main.js platform:info snaps fractional Windows DPI scaling to exact physic
     fs.rmSync(userDataDir, { recursive: true, force: true });
   }
 });
+
+test('openSettingsModal works cleanly when #setMonitor.childNodes is a browser NodeList (no .some method)', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-nodelist-settings-'));
+  const iniPath = path.join(tmpDir, 'settings.ini');
+  try {
+    const h = mountSettingsModal({
+      displays: [{ index: 0, label: 'Display 1', width: 1920, height: 1080, primary: true }],
+      iniPath,
+    });
+    const monSelect = h.$('setMonitor');
+    // Wrap childNodes in a real browser-like NodeList object (iterable, length, indexed, NO Array.prototype.some)
+    const rawList = [];
+    const nodeListLike = {
+      get length() { return rawList.length; },
+      [Symbol.iterator]() { return rawList[Symbol.iterator](); },
+    };
+    const origAppend = monSelect.appendChild.bind(monSelect);
+    monSelect.appendChild = (c) => {
+      const idx = rawList.length;
+      rawList.push(c);
+      Object.defineProperty(nodeListLike, idx, { configurable: true, enumerable: true, get: () => rawList[idx] });
+      c.parentNode = monSelect;
+      return c;
+    };
+    Object.defineProperty(monSelect, 'firstChild', { configurable: true, get: () => rawList[0] || null });
+    monSelect.removeChild = (c) => {
+      const i = rawList.indexOf(c);
+      if (i >= 0) rawList.splice(i, 1);
+      return c;
+    };
+    monSelect.childNodes = nodeListLike;
+    assert.equal(typeof monSelect.childNodes.some, 'undefined');
+
+    await h.ctrl.openSettingsModal('appearance');
+    assert.equal(h.$('settingsOverlay').classList.contains('hidden'), false, 'settings overlay must open with real NodeList childNodes');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

@@ -142,9 +142,9 @@ def _attach_fire_mag_glass(
             p.normals.copy(),
             p.indices.copy(),
         )
-        .scale(1.16, 1.16, 1.16)
+        .scale(1.18, 1.18, 1.18)
         .rotate_xyz(rx=78.0, ry=8.0, rz=-14.0, degrees=True)
-        .translate(0.0, 0.0, 0.055)
+        .translate(0.0, 0.010, 0.078)
         for p in raw_parts
     ]
     rh = anchors["right_hand"]
@@ -359,8 +359,8 @@ def _add_start_fire(scene: SceneBuilder, hand_local: Vec3) -> AnimationClip:
     r_al0 = _rest_r(scene, "arm_left")
     r_fl0 = _rest_r(scene, "forearm_left")
 
-    # Target ground ignition spot mathematically aligned dead-center beneath `fire_mag_lens` during f7-f17!
-    spot_pos: Vec3 = (0.008, 0.002, 0.546)
+    # Target ground ignition spot mathematically aligned dead-center beneath the oversized `fire_mag_lens` during f7-f17!
+    spot_pos: Vec3 = (0.012, 0.002, 0.648)
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), [(bx, by + r[1], bz + r[2]) for r in rows]),

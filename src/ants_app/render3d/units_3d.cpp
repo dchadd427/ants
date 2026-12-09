@@ -18,13 +18,13 @@ constexpr const char* kAntClassNames[UnitsRenderer3D::kAntClassCount] = {
     "worker", "bomber", "fire", "thief", "combat", "swimmer"
 };
 
-// Per-class visual scale multipliers matched to original 2D sprite proportions (Combat chunkier, tall headgear balanced)
+// Per-class visual scale multipliers matched to original 1998 2D sprite proportions (Combat compact hunched height)
 constexpr float kAntClassScaleMul[UnitsRenderer3D::kAntClassCount] = {
     1.015f,  // 0: Worker
     0.985f,  // 1: Bomber
     0.960f,  // 2: Fire
     0.985f,  // 3: Thief
-    1.085f,  // 4: Combat
+    0.945f,  // 4: Combat
     0.960f   // 5: Swimmer
 };
 
@@ -35,7 +35,7 @@ constexpr float kStrideTilesPerCycle[UnitsRenderer3D::kAntClassCount] = {
     0.798f,  // 1: Bomber
     0.889f,  // 2: Fire
     0.880f,  // 3: Thief
-    0.976f,  // 4: Combat
+    0.850f,  // 4: Combat
     0.796f   // 5: Swimmer
 };
 
@@ -628,9 +628,21 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               float time_sec,
                               std::vector<WaterRipple>& ripples_out,
                               std::vector<InstanceData3D>& carried_lunchboxes_out,
-                              const ants::sim::Grid* grid) {
+                              const ants::sim::Grid* grid,
+                              int32_t quality) {
     ++collect_epoch_;
+#if defined(__EMSCRIPTEN__)
+    if (quality <= 0) {
+        active_lod_ = 1u;
+    } else if (quality == 1) {
+        active_lod_ = (zoom >= 1.15f) ? 0u : 1u;
+    } else {
+        active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
+    }
+#else
+    (void)quality;
     active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
+#endif
     for (auto& b : buckets_) b.clear();
     ambient_bug_bucket_.clear();
     ant_skeleton_bucket_.clear();
@@ -1231,19 +1243,53 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             const float sock_wy = y_base + mp_y * ant_scale;
             const float sock_wz = render_wz + (-mp_x * sn + mp_z * cs) * ant_scale;
 
+            // Natural side-pendulum swing tilt aligned strictly to the ant's travel axis (compensating lunchbox.glb's
+            // -24 deg bake) with exact top-handle pivot math so the handle stays locked inside the swinging hand!
+            constexpr float kTwoPi = 6.283185307f;
+            const bool is_carry_walk = (std::strcmp(clip_key, "carrywalk") == 0);
+            float swing_fwd = 0.0f;
+            float swing_out = 0.06f;
+            if (is_carry_walk) {
+                const float ph = kTwoPi * clip_u;
+                swing_fwd = 0.50f * std::sin(ph - 0.28f);  // ~ +/-29 deg fore-and-aft pendulum swing at the side
+                swing_out = 0.09f + 0.035f * std::cos(2.0f * ph);
+            } else {
+                swing_fwd = 0.065f * std::sin(time_sec * 2.6f + static_cast<float>(ant.id) * 1.13f);
+            }
+            // Decompose ant-local (swing_fwd along +Z, swing_out along +X) into lunchbox.glb local (roll, pitch)
+            // accounting for lunchbox.glb's -24 deg bake (cos(-24)=0.913545, sin(-24)=-0.406737).
+            const float roll_rad = -0.913545f * swing_fwd - 0.406737f * swing_out;
+            const float pitch_rad = -0.406737f * swing_fwd + 0.913545f * swing_out;
+            const float box_yaw = yaw + kLunchboxSideYawOffset;
+
+            // Exact top-handle grip `(0, kLunchboxHandleGripY, 0)` after shader's roll -> pitch -> yaw -> scale.
+            const float cr = std::cos(roll_rad);
+            const float sr = std::sin(roll_rad);
+            const float cp = std::cos(pitch_rad);
+            const float sp = std::sin(pitch_rad);
+            const float hx = -kLunchboxHandleGripY * sr;
+            const float hy1 = kLunchboxHandleGripY * cr;
+            const float hy = hy1 * cp;
+            const float hz = -hy1 * sp;
+            const float cby = std::cos(box_yaw);
+            const float sby = std::sin(box_yaw);
+            const float rot_hx = (hx * cby + hz * sby) * box_scale;
+            const float rot_hy = hy * box_scale;
+            const float rot_hz = (-hx * sby + hz * cby) * box_scale;
+
             InstanceData3D box{};
-            box.x = sock_wx;
-            box.y = std::max(hill_y + 0.015f, sock_wy - kLunchboxHandleGripY * box_scale);
-            box.z = sock_wz;
-            box.yaw = yaw + kLunchboxSideYawOffset;
+            box.x = sock_wx - rot_hx;
+            box.y = std::max(hill_y + 0.015f, sock_wy - rot_hy);
+            box.z = sock_wz - rot_hz;
+            box.yaw = box_yaw;
             box.pose_row = 0.0f;
             box.clip_max_row = 0.0f;
             box.scale = box_scale;
-            box.extra = 0.0f;
+            box.extra = pitch_rad;
             box.team_id = 0.0f;
             box.allow_underwater = 0.0f;
-            box.flags = 1.0f;  // fog_exempt with carrier ant
-            box.phase = 0.0f;
+            box.flags = 2.0f;  // fog_exempt (>= 0.5) + per-instance pitch/roll tilt (> 1.5) in PBR & shadow passes
+            box.phase = roll_rad;
             carried_lunchboxes_out.push_back(box);
         }
     }
@@ -1313,26 +1359,32 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
             const uint32_t count = static_cast<uint32_t>(buckets_[cls].size());
             flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
-            draw_groups_.push_back(DrawGroup{&models_[cls][active_lod_], base, count});
+            const GlModelAsset* main_asset = &models_[cls][active_lod_];
+#if defined(__EMSCRIPTEN__)
+            const GlModelAsset* shadow_asset = models_[cls][1u].valid() ? &models_[cls][1u] : main_asset;
+#else
+            const GlModelAsset* shadow_asset = main_asset;
+#endif
+            draw_groups_.push_back(DrawGroup{main_asset, shadow_asset, base, count, false});
         }
     }
     if (!ambient_bug_bucket_.empty() && ambient_bug_model_.valid()) {
         const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
         const uint32_t count = static_cast<uint32_t>(ambient_bug_bucket_.size());
         flat_instances_.insert(flat_instances_.end(), ambient_bug_bucket_.begin(), ambient_bug_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&ambient_bug_model_, base, count});
+        draw_groups_.push_back(DrawGroup{&ambient_bug_model_, &ambient_bug_model_, base, count, true});
     }
     if (!ant_skeleton_bucket_.empty() && ant_skeleton_model_.valid()) {
         const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
         const uint32_t count = static_cast<uint32_t>(ant_skeleton_bucket_.size());
         flat_instances_.insert(flat_instances_.end(), ant_skeleton_bucket_.begin(), ant_skeleton_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&ant_skeleton_model_, base, count});
+        draw_groups_.push_back(DrawGroup{&ant_skeleton_model_, &ant_skeleton_model_, base, count, false});
     }
     if (!combat_skeleton_bucket_.empty() && combat_skeleton_model_.valid()) {
         const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
         const uint32_t count = static_cast<uint32_t>(combat_skeleton_bucket_.size());
         flat_instances_.insert(flat_instances_.end(), combat_skeleton_bucket_.begin(), combat_skeleton_bucket_.end());
-        draw_groups_.push_back(DrawGroup{&combat_skeleton_model_, base, count});
+        draw_groups_.push_back(DrawGroup{&combat_skeleton_model_, &combat_skeleton_model_, base, count, false});
     }
 }
 

@@ -61,6 +61,11 @@
             if (!b || (e.altKey && b === 'F4') || ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && b === 'Delete')) return { r: 'no' };
             return { ok: true, c: (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + b };
         }
+        function mouseChord(e) {
+            var b = e.button === 1 ? 'Mouse3' : e.button === 3 ? 'Mouse4' : e.button === 4 ? 'Mouse5' : '';
+            if (!b) return null;
+            return (e.ctrlKey || e.metaKey ? 'Ctrl+' : '') + (e.altKey ? 'Alt+' : '') + (e.shiftKey ? 'Shift+' : '') + b;
+        }
         function describe() {
             var m = mod();
             if (!m || typeof m._ants_menu_describe !== 'function' || typeof m.UTF8ToString !== 'function') return null;
@@ -189,7 +194,7 @@
                 var b = el('button', 'btn gm-opt', word);
                 b.type = 'button';
                 b.setAttribute('role', 'radio');
-                b.addEventListener('click', function () { write(values[i]); mark(); });
+                b.addEventListener('click', function () { write(values[i]); mark(); if (page.onSettingChanged) page.onSettingChanged(row.key, values[i]); });
                 items.push(b);
                 group.appendChild(b);
             });
@@ -218,6 +223,9 @@
                 state.fsWords = row.words;
                 b.textContent = row.words[page.isFullscreen && page.isFullscreen() ? 1 : 0];
                 b.addEventListener('click', function () { if (page.isFullscreen()) page.leave(); else page.enter(); });
+            } else if (row.key === 'interactive_tutorial') {
+                if (get(103) === 1 || page.online) { b.disabled = true; }
+                else { b.addEventListener('click', function () { close({ relock: false }); call('_ants_menu_do', 4); }); }
             }
             return b;
         }
@@ -272,9 +280,9 @@
                 info.hotkeys.forEach(function (hk) {
                     if (watching && hk.playOnly) return;
                     var ch = getHk(hk.id, hk.chord || hk.def), cap = state.cap === hk.id, ln = el('div', 'gm-row gm-krow'), ctl = el('div', 'gm-ctl gm-hkc');
-                    var kb = el('button', 'btn gm-hk-btn' + (cap ? ' on' : ''), cap ? 'Press a key...' : ch);
+                    var kb = el('button', 'btn gm-hk-btn' + (cap ? ' on' : ''), cap ? 'Press key / mouse...' : ch);
                     kb.type = 'button';
-                    kb.addEventListener('click', function () { state.cap = cap ? -1 : hk.id; state.hm = cap ? 'Canceled.' : 'Press key (Esc cancels).'; fillPane('controls'); });
+                    kb.addEventListener('click', function () { state.cap = cap ? -1 : hk.id; state.hm = cap ? 'Canceled.' : 'Press key or Mouse3/4/5 (Esc cancels).'; fillPane('controls'); });
                     var rs = el('button', 'btn gm-hk-reset', '\u21ba'); rs.type = 'button'; rs.disabled = !hk.def || ch === hk.def;
                     rs.addEventListener('click', function () { state.cap = -1; setHk(hk.id, hk.def); info = describe() || info; if (page.onHotkeysChanged) page.onHotkeysChanged(); state.hm = 'Reset to ' + hk.def; fillPane('controls'); });
                     ctl.appendChild(kb); ctl.appendChild(rs); ln.appendChild(el('div', 'gm-lab', hk.label)); ln.appendChild(ctl); hg.appendChild(ln);
@@ -297,11 +305,6 @@
             if (id === 'controls') { pane.appendChild(controlsList(watching)); return; }
             var n = 0;
             info.rows.forEach(function (row) { if (row.sec === id) { var line = rowOf(row, ++n); if (line) pane.appendChild(line); } });
-            if (id === 'game' && hasHk()) {
-                var bar = el('div', 'gm-rb'), rb = el('button', 'btn gm-reset-all', 'Reset All Settings');
-                rb.type = 'button'; rb.addEventListener('click', function () { showAsk(true, true); });
-                bar.appendChild(rb); pane.appendChild(bar);
-            }
         }
 
         function selectTab(id, focus) {
@@ -384,6 +387,11 @@
             if (!lite) note.appendChild(clock);
             if (lite) { note.id = 'gm-note'; panel.setAttribute('aria-describedby', 'gm-note'); }
             note.appendChild(el('span', '', lite ? (page.replay ? (page.live ? SMALL_NOTE_LIVE : SMALL_NOTE_REPLAY) : SMALL_NOTE) : watching ? (page.live ? w.noteLive : w.noteReplay) : w.note));
+            if (!lite && hasHk()) {
+                var rb = el('button', 'btn gm-reset-all', 'Reset Defaults');
+                rb.type = 'button'; rb.addEventListener('click', function () { showAsk(true, true); });
+                note.appendChild(rb);
+            }
             panel.appendChild(note);
             var btns = el('div', 'gm-btns');
             state.resume = el('button', 'btn gm-resume', lite ? SMALL_CLOSE : w.resume);
@@ -574,6 +582,21 @@
                 call('_ants_menu_open', 1);
                 if (page.releaseLock) page.releaseLock();
                 watchKeys();
+                listen(doc, 'mousedown', function (e) {
+                    if (!state || state.cap < 0 || ask) return;
+                    var mc = mouseChord(e);
+                    if (!mc) return;
+                    e.preventDefault(); e.stopPropagation();
+                    var rc = setHk(state.cap, mc);
+                    state.cap = -1;
+                    if (rc) { info = describe() || info; if (page.onHotkeysChanged) page.onHotkeysChanged(); state.hm = rc === 2 ? 'Bound ' + mc + ' (swapped).' : 'Bound ' + mc + '.'; }
+                    else state.hm = 'Could not bind.';
+                    fillPane('controls');
+                }, true);
+                listen(doc, 'auxclick', function (e) {
+                    if (!state || state.cap < 0 || ask) return;
+                    if (mouseChord(e)) { e.preventDefault(); e.stopPropagation(); }
+                }, true);
                 ['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach(function (name) { if (win.addEventListener) listen(win, name, keepPointerFree, true); }); // (the window in the capture phase, as the page's own handler: it stops the event before the document's)
                 ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) { listen(doc, name, function () { refresh(); }, false); });
                 state.resume.focus();

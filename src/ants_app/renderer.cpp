@@ -309,6 +309,14 @@ void Renderer::shutdown() {
     }
     particle_atlas_tex_ = TextureHandle{};
     particle_atlas_blend_ = BlendMode::Blend;
+    if (arrow_tex_ && backend_) {
+        backend_->destroy_texture(arrow_tex_);
+    }
+    arrow_tex_ = TextureHandle{};
+    arrow_tex_size_ = 0;
+    arrow_angle_q_ = 0;
+    arrow_fill_rgba_ = 0;
+    arrow_outline_rgba_ = 0;
     sdl_window_ = nullptr;
     drop_cursors_3d();
     drop_art_textures();

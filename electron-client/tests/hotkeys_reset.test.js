@@ -955,13 +955,28 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
   assert.equal(hkState[4], 'Ctrl+D');
   assert.equal(hotkeysChangedCalls, 1);
 
+  // F12.17: Web /play game_menu.js captures Mouse3 / Mouse4 / Mouse5 during hotkey capture
+  gmStage.querySelectorAll('.gm-hk-btn')[1].click();
+  let m4Prevented = false;
+  (gmDocListeners.mousedown || []).forEach((fn) =>
+    fn({ button: 3, preventDefault() { m4Prevented = true; }, stopPropagation() {} })
+  );
+  assert.equal(m4Prevented, true, 'Mouse4 capture prevents browser Back navigation');
+  assert.equal(hkState[4], 'Mouse4', 'Mouse4 binds cleanly in Web /play');
+  assert.equal(settingsIni.normalizeHotkeyChord('m4'), 'Mouse4');
+  assert.equal(settingsIni.normalizeHotkeyChord('Shift+Mouse5'), 'Shift+Mouse5');
+  assert.equal(settingsIni.normalizeHotkeyChord('MiddleClick'), 'Mouse3');
+  assert.equal(settingsIni.mouseEventToHotkeyChord({ button: 0 }).ok, false, 'Left click stays reserved');
+  assert.equal(settingsIni.mouseEventToHotkeyChord({ button: 2 }).ok, false, 'Right click stays reserved');
+  assert.equal(settingsIni.mouseEventToHotkeyChord({ button: 4, ctrlKey: true }).chord, 'Ctrl+Mouse5');
+
   // Reset Hotkeys button calls _ants_menu_do(7)
   gmStage.querySelectorAll('.gm-hk-reset-all')[0].click();
   assert.equal(doCalls.at(-1), 7);
   assert.equal(hkState[4], 'Ctrl+S');
 
-  // Switch to Game tab -> Reset All Settings -> confirm calls _ants_menu_do(6) + resetPagePrefs
-  gmDoc.getElementById('gm-tab-game').click();
+  // Footer Reset Defaults is visible on every tab (even Sound tab) and calls _ants_menu_do(6) + resetPagePrefs
+  gmDoc.getElementById('gm-tab-sound').click();
   gmStage.querySelectorAll('.gm-reset-all')[0].click();
   const askBtns = gmStage.querySelectorAll('.gm-leave');
   askBtns[askBtns.length - 1].click();

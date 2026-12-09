@@ -128,17 +128,12 @@ private:
     int32_t paint_controls_section_3d(IRenderer* renderer, const IRenderer* metrics,
                                       const LayoutRect& pane, bool hover_blocked,
                                       std::vector<Item>* items);
-    int32_t paint_reset_all_row_2d(IRenderer* renderer, const IRenderer* metrics,
-                                   const LayoutRect& pane, int32_t y, bool hover_blocked,
-                                   std::vector<Item>* items);
-    int32_t paint_reset_all_row_3d(IRenderer* renderer, const IRenderer* metrics,
-                                   const LayoutRect& pane, int32_t y, bool hover_blocked,
-                                   std::vector<Item>* items);
     void paint_reset_all_modal_2d(IRenderer* renderer, const IRenderer* metrics,
                                   std::vector<Item>* items);
     void paint_reset_all_modal_3d(IRenderer* renderer, const IRenderer* metrics,
                                   std::vector<Item>* items);
     bool handle_hotkey_capture_key(int32_t key, bool repeat, uint16_t mod);
+    bool handle_hotkey_capture_mouse(uint8_t button, uint16_t mod);
     void cancel_hotkey_capture() noexcept;
     void fire_controls_or_reset(const Item& item);
     void clamp_scroll();

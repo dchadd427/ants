@@ -1171,8 +1171,33 @@ void Application::handle_mouse_button(const SDL_MouseButtonEvent& button) {
     if (handle_vote_mouse(button)) return;                               // a press and a release on a button of the vote block are that choice (nothing of it reaches the map)
     if (handle_tutorial_mouse_button(button)) return;                    // Interactive Tutorial Coach Card & Jump-to-Lesson drawer consume their own pointer events
 
-    if (button.button == SDL_BUTTON_MIDDLE) {                            // the original has no use for it; the remake's: back to the zoom 1, towards the pointer (the release is nobody's)
-        if (button.type == SDL_MOUSEBUTTONDOWN && view_zoom_allowed(button.x, button.y)) set_zoom(zoom::kNormal, button.x, button.y);
+    // Check custom auxiliary mouse-button hotkeys (Mouse3 / Mouse4 / Mouse5) before built-in Middle-Click zoom reset.
+    if (const int32_t mkey = hotkey_keycode_for_mouse_button(button.button); mkey != 0) {
+        if (button.type == SDL_MOUSEBUTTONDOWN) {
+            const uint16_t mmod = static_cast<uint16_t>(SDL_GetModState());
+            bool matched_hotkey = false;
+            for (size_t i = 0; i < kHotkeyActionCount; ++i) {
+                if (hotkeys_.matches(static_cast<HotkeyAction>(i), mkey, mmod)) {
+                    matched_hotkey = true;
+                    break;
+                }
+            }
+            if (matched_hotkey) {
+                SDL_KeyboardEvent synth{};
+                synth.type = SDL_KEYDOWN;
+                synth.timestamp = button.timestamp;
+                synth.windowID = button.windowID;
+                synth.state = SDL_PRESSED;
+                synth.repeat = 0;
+                synth.keysym.sym = mkey;
+                synth.keysym.mod = mmod;
+                handle_key_down(synth);
+                return;
+            }
+            if (button.button == SDL_BUTTON_MIDDLE && view_zoom_allowed(button.x, button.y)) {
+                set_zoom(zoom::kNormal, button.x, button.y);
+            }
+        }
         return;
     }
 

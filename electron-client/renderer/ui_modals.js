@@ -382,14 +382,47 @@
 
     function syncCloseActionVisual(rawVal) {
       const action = normalizeCloseAction(rawVal);
+      const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
       const row = $('gameplayCloseActionRow');
       if (row) {
-        row.classList.toggle('hidden', !ctx.platform.isElectron);
+        row.classList.toggle('hidden', !isDesktop);
+      }
+      const winCard = $('gameplayWindowCard');
+      if (winCard) {
+        winCard.classList.toggle('hidden', !isDesktop);
       }
       const group = $('setCloseActionGroup');
       if (!group) return;
       group.querySelectorAll('.seg-close-btn').forEach((b) => {
         const active = b.dataset.value === action;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+    }
+
+    function readWebPointerLockPref() {
+      try {
+        if (window.localStorage) {
+          return window.localStorage.getItem('ants.pointerlock') === 'off' ? 'off' : 'on';
+        }
+      } catch (_err) {}
+      return 'on';
+    }
+
+    function writeWebPointerLockPref(val) {
+      try {
+        if (window.localStorage) {
+          window.localStorage.setItem('ants.pointerlock', val === 'off' ? 'off' : 'on');
+        }
+      } catch (_err) {}
+    }
+
+    function syncPointerLockVisual(rawVal) {
+      const val = rawVal === 'off' ? 'off' : 'on';
+      const group = $('setPointerLockGroup');
+      if (!group) return;
+      group.querySelectorAll('.seg-btn').forEach((b) => {
+        const active = b.dataset.value === val;
         b.classList.toggle('active', active);
         b.setAttribute('aria-pressed', active ? 'true' : 'false');
       });
@@ -441,6 +474,21 @@
       }
 
       // Video
+      const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
+      if ($('setDisplayModeGroup')) $('setDisplayModeGroup').classList.toggle('hidden', !isDesktop);
+      if ($('setDesktopDisplayGrid')) $('setDesktopDisplayGrid').classList.toggle('hidden', !isDesktop);
+      if ($('setWebPointerLockField')) $('setWebPointerLockField').classList.toggle('hidden', isDesktop);
+      if ($('videoCardDesc')) {
+        $('videoCardDesc').textContent = isDesktop
+          ? 'Configure display mode, resolution, monitor target, and aspect ratio.'
+          : 'Configure picture shape and fullscreen mouse behavior.';
+      }
+      if (!isDesktop) {
+        if (s.pointerLock !== 'on' && s.pointerLock !== 'off') {
+          s.pointerLock = readWebPointerLockPref();
+        }
+        syncPointerLockVisual(s.pointerLock);
+      }
       const validModes = ['windowed', 'borderless', 'fullscreen'];
       const rawMode = String(s.displayMode || g.displayMode || (g.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
       const dispMode = validModes.includes(rawMode) ? rawMode : 'borderless';
@@ -468,7 +516,7 @@
       }
       if (activeDisplay) {
         monSelect.value = String(activeDisplay.index);
-        if (monSelect.childNodes && monSelect.childNodes.length && !monSelect.childNodes.some((c) => c.selected)) {
+        if (monSelect.childNodes && monSelect.childNodes.length && !Array.from(monSelect.childNodes).some((c) => c.selected)) {
           monSelect.childNodes[0].selected = true;
         }
       }
@@ -736,6 +784,9 @@
         usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
       };
 
+      if (!ctx.platform.isElectron && (settingsDraft.pointerLock === 'on' || settingsDraft.pointerLock === 'off')) {
+        writeWebPointerLockPref(settingsDraft.pointerLock);
+      }
       await ctx.platform.saveGameSettings(gamePatch);
       const saved = await ctx.platform.saveSettings(clientPatch);
       previewTheme(chosenTheme);
@@ -1038,6 +1089,15 @@
           resetAspectDraftToAuto();
         });
       }
+      const pointerLockGroup = $('setPointerLockGroup');
+      if (pointerLockGroup) {
+        pointerLockGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            settingsDraft.pointerLock = btn.dataset.value === 'off' ? 'off' : 'on';
+            syncPointerLockVisual(settingsDraft.pointerLock);
+          });
+        });
+      }
       const gfxGroup = $('setGraphicsQualityGroup');
       if (gfxGroup) {
         gfxGroup.querySelectorAll('.seg-btn').forEach((btn) => {
@@ -1241,6 +1301,21 @@
           }
         });
       }
+
+      window.addEventListener('mousedown', (ev) => {
+        if (settingsOpen && hotkeysCtrl && hotkeysCtrl.isCapturing() && typeof hotkeysCtrl.handleMouseDown === 'function') {
+          hotkeysCtrl.handleMouseDown(ev);
+        }
+      }, true);
+      window.addEventListener('auxclick', (ev) => {
+        if (settingsOpen && hotkeysCtrl && hotkeysCtrl.isCapturing()) {
+          const btn = ev && typeof ev.button === 'number' ? ev.button : -1;
+          if (btn === 1 || btn === 3 || btn === 4) {
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+          }
+        }
+      }, true);
 
       window.addEventListener('keydown', (ev) => {
         if (settingsOpen && hotkeysCtrl && hotkeysCtrl.isCapturing()) {

@@ -91,6 +91,6 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 
 ### Community-Maps (`Community-Maps/`)
 
-- Where: `Community-Maps/*.lvl`, `Community-Maps/maps.json`, and generated preview thumbnails in `Community-Maps/previews/`.
+- Where: `Community-Maps/*.lvl`, `Community-Maps/maps.json`, and `Community-Maps/previews.json` (legacy 2D `Community-Maps/previews/` captures have been removed; 3D previews are rendered from `.lvl` files).
 - What: player-created maps curated for *Ants* and *Ants 3D*.
 - Attribution: each community map belongs to the player who created it (makers were not recorded systematically in `Community-Maps/maps.json`, though some map descriptions name their author; see `Community-Maps/README.md`). If you created a map here and want attribution updated or the map removed, open an issue at the project repository.

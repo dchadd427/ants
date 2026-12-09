@@ -452,12 +452,15 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
     hide_origin: Vec3 = (bx, by, bz)
 
     bomb_node = "bomber_held_bomb"
-    h = 0.126
+    h = 0.146
     lod = get_lod()
     if lod == "lod1":
+        # Match placed ground bomb (`items_structures.py`): team-colored tapered cup + hot-magenta top charge!
         b_parts: List[MeshPart] = [
-            cylinder(0.55 * h, 0.62 * h, 1.56 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0),
-            cylinder(0.60 * h, 0.64 * h, 0.38 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.64 * h, 0.0),
+            cylinder(0.56 * h, 0.62 * h, 0.24 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_base", material="gear_dark").translate(0.0, 0.12 * h, 0.0),
+            cylinder(0.60 * h, 0.88 * h, 1.16 * h, radial_segs=12, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.80 * h, 0.0),
+            cylinder(0.88 * h, 0.92 * h, 0.26 * h, radial_segs=12, bevel=0.0, axis="y", name="hb_collar", material="chitin_team").translate(0.0, 1.50 * h, 0.0),
+            cylinder(0.58 * h, 0.50 * h, 0.14 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_charge", material="bomb_charge").translate(0.0, 1.66 * h, 0.0),
         ]
         for p in b_parts:
             scene.add(bomb_node, p)
@@ -469,21 +472,26 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
         scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
         return bomb_node, puff_node, hide_origin
     if lod == "lod0":
-        # Cast-iron held ordnance canister with crisp team-colored painted belly band & top crown collar!
+        # Match placed ground bomb (`items_structures.py`) 1:1 so handoff to `items_3d.cpp` has ZERO black->team snap:
+        # narrow dark base skirt -> tapered team-colored cup -> dark shoulder ring -> wide team collar -> hot-magenta top charge + S-fuse!
         b_parts = [
-            cylinder(0.52 * h, 0.64 * h, 1.56 * h, radial_segs=14, bevel=0.03 * h, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 0.80 * h, 0.0),
-            cylinder(0.62 * h, 0.66 * h, 0.40 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.60 * h, 0.0),
-            cylinder(0.46 * h, 0.28 * h, 0.16 * h, radial_segs=14, bevel=0.0, axis="y", name="hb_top", material="chitin_team").translate(0.0, 1.58 * h, 0.0),
+            cylinder(0.54 * h, 0.61 * h, 0.22 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_base", material="gear_dark").translate(0.0, 0.11 * h, 0.0),
+            cylinder(0.60 * h, 0.88 * h, 1.14 * h, radial_segs=12, bevel=0.0, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.78 * h, 0.0),
+            cylinder(0.90 * h, 0.90 * h, 0.07 * h, radial_segs=12, bevel=0.0, axis="y", name="hb_band", material="gear_dark").translate(0.0, 1.36 * h, 0.0),
+            cylinder(0.88 * h, 0.93 * h, 0.25 * h, radial_segs=12, bevel=0.0, axis="y", name="hb_collar", material="chitin_team").translate(0.0, 1.49 * h, 0.0),
+            cylinder(0.64 * h, 0.64 * h, 0.06 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_bezel", material="gear_dark").translate(0.0, 1.61 * h, 0.0),
+            cylinder(0.58 * h, 0.50 * h, 0.14 * h, radial_segs=10, bevel=0.0, axis="y", name="hb_charge", material="bomb_charge").translate(0.0, 1.64 * h, 0.0),
+            cylinder(0.15 * h, 0.13 * h, 0.08 * h, radial_segs=6, bevel=0.0, axis="y", name="hb_sock", material="gear_gold_metal").translate(0.0, 1.71 * h, 0.0),
             curved_tube(
-                [(0.0, 1.62 * h, 0.0), (0.20 * h, 2.24 * h, -0.08 * h), (0.58 * h, 2.54 * h, -0.04 * h)],
+                [(0.0, 1.72 * h, 0.0), (0.20 * h, 2.28 * h, -0.08 * h), (0.56 * h, 2.58 * h, -0.04 * h)],
                 [0.052 * h, 0.046 * h, 0.038 * h],
                 samples_per_seg=2,
-                radial_segs=7,
+                radial_segs=6,
                 cap_rings=1,
                 name="hb_fuse",
                 material="fuse_white",
             ),
-            sphere(0.12 * h, u_segs=8, v_segs=6, name="hb_spark", material="gear_yellow_plastic").translate(0.58 * h, 2.54 * h, -0.04 * h),
+            sphere(0.12 * h, u_segs=6, v_segs=5, name="hb_spark", material="gear_yellow_plastic").translate(0.56 * h, 2.58 * h, -0.04 * h),
         ]
         for p in b_parts:
             scene.add(bomb_node, p)
@@ -500,22 +508,23 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
         scene.set_node_parent(puff_node, "root")
         scene.set_node_transform(puff_node, translation=hide_origin, scale=_TINY)
         return bomb_node, puff_node, hide_origin
-    # Cast-iron ordnance canister with crisp painted team waist band + top finial collar!
-    # resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
+    # Showcase held team-colored cup-bomb with hot-magenta top charge matching placed ground bomb (`items_structures.py`)!
+    # Resting with bottom at local Y = 0.0 so placing at Y = 0.0 sits flush on ground!
     b_parts: List[MeshPart] = [
-        cylinder(0.50 * h, 0.54 * h, 0.18 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_bot", material="gear_dark").translate(0.0, 0.09 * h, 0.0),
-        cylinder(0.55 * h, 0.62 * h, 0.66 * h, radial_segs=18, bevel=0.012 * h, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.49 * h, 0.0),
-        cylinder(0.62 * h, 0.66 * h, 0.16 * h, radial_segs=18, bevel=0.008 * h, axis="y", name="hb_top", material="gear_dark").translate(0.0, 0.90 * h, 0.0),
-        torus_arc(0.65 * h, 0.068 * h, u_segs=20, v_segs=8, plane="xz", name="hb_rim", material="gear_dark").translate(0.0, 1.00 * h, 0.0),
-        cylinder(0.68 * h, 0.54 * h, 0.72 * h, radial_segs=20, bevel=0.048 * h, axis="y", name="hb_drum", material="gear_dark").translate(0.0, 1.24 * h, 0.0),
-        cylinder(0.42 * h, 0.28 * h, 0.12 * h, radial_segs=16, bevel=0.012 * h, axis="y", name="hb_collar", material="chitin_team").translate(0.0, 1.56 * h, 0.0),
-        cylinder(0.14 * h, 0.12 * h, 0.08 * h, radial_segs=12, bevel=0.008 * h, axis="y", name="hb_sock", material="gear_gold_metal").translate(0.0, 1.62 * h, 0.0),
+        cylinder(0.54 * h, 0.61 * h, 0.22 * h, radial_segs=20, bevel=0.012 * h, axis="y", name="hb_bot", material="gear_dark").translate(0.0, 0.11 * h, 0.0),
+        torus_arc(0.61 * h, 0.036 * h, u_segs=20, v_segs=8, plane="xz", name="hb_base_ring", material="gear_dark").translate(0.0, 0.21 * h, 0.0),
+        cylinder(0.60 * h, 0.88 * h, 1.14 * h, radial_segs=22, bevel=0.016 * h, axis="y", name="hb_wall", material="chitin_team").translate(0.0, 0.78 * h, 0.0),
+        torus_arc(0.89 * h, 0.038 * h, u_segs=22, v_segs=8, plane="xz", name="hb_rim", material="gear_dark").translate(0.0, 1.36 * h, 0.0),
+        cylinder(0.88 * h, 0.94 * h, 0.25 * h, radial_segs=22, bevel=0.026 * h, axis="y", name="hb_collar", material="chitin_team").translate(0.0, 1.49 * h, 0.0),
+        torus_arc(0.61 * h, 0.038 * h, u_segs=20, v_segs=8, plane="xz", name="hb_bezel", material="gear_dark").translate(0.0, 1.61 * h, 0.0),
+        cylinder(0.59 * h, 0.51 * h, 0.14 * h, radial_segs=20, bevel=0.028 * h, axis="y", name="hb_charge", material="bomb_charge").translate(0.0, 1.63 * h, 0.0),
+        cylinder(0.16 * h, 0.13 * h, 0.08 * h, radial_segs=14, bevel=0.008 * h, axis="y", name="hb_sock", material="gear_gold_metal").translate(0.0, 1.71 * h, 0.0),
         curved_tube(
             [
-                (0.0, 1.62 * h, 0.0),
-                (0.08 * h, 2.02 * h, -0.06 * h),
-                (0.32 * h, 2.38 * h, -0.10 * h),
-                (0.58 * h, 2.54 * h, -0.04 * h),
+                (0.0, 1.72 * h, 0.0),
+                (0.08 * h, 2.08 * h, -0.06 * h),
+                (0.32 * h, 2.42 * h, -0.10 * h),
+                (0.56 * h, 2.58 * h, -0.04 * h),
             ],
             [0.052 * h, 0.048 * h, 0.044 * h, 0.038 * h],
             samples_per_seg=3,
@@ -524,11 +533,11 @@ def _add_bomber_ability_props(scene: SceneBuilder) -> Tuple[str, str, Vec3]:
             name="hb_fuse",
             material="fuse_white",
         ),
-        sphere(0.115 * h, u_segs=10, v_segs=8, name="hb_spark", material="gear_yellow_plastic").translate(0.58 * h, 2.54 * h, -0.04 * h),
-        sphere(0.072 * h, u_segs=8, v_segs=6, name="hb_spark_core", material="eye_catchlight").translate(0.58 * h, 2.54 * h, -0.04 * h),
-        ellipsoid(0.22 * h, 0.042 * h, 0.042 * h, u_segs=8, v_segs=6, name="hb_spark_ray_x", material="gear_gold").translate(0.58 * h, 2.54 * h, -0.04 * h),
-        ellipsoid(0.042 * h, 0.22 * h, 0.042 * h, u_segs=8, v_segs=6, name="hb_spark_ray_y", material="gear_gold").translate(0.58 * h, 2.54 * h, -0.04 * h),
-        ellipsoid(0.042 * h, 0.042 * h, 0.22 * h, u_segs=8, v_segs=6, name="hb_spark_ray_z", material="gear_gold").translate(0.58 * h, 2.54 * h, -0.04 * h),
+        sphere(0.115 * h, u_segs=10, v_segs=8, name="hb_spark", material="gear_yellow_plastic").translate(0.56 * h, 2.58 * h, -0.04 * h),
+        sphere(0.072 * h, u_segs=8, v_segs=6, name="hb_spark_core", material="eye_catchlight").translate(0.56 * h, 2.58 * h, -0.04 * h),
+        ellipsoid(0.22 * h, 0.042 * h, 0.042 * h, u_segs=8, v_segs=6, name="hb_spark_ray_x", material="gear_gold").translate(0.56 * h, 2.58 * h, -0.04 * h),
+        ellipsoid(0.042 * h, 0.22 * h, 0.042 * h, u_segs=8, v_segs=6, name="hb_spark_ray_y", material="gear_gold").translate(0.56 * h, 2.58 * h, -0.04 * h),
+        ellipsoid(0.042 * h, 0.042 * h, 0.22 * h, u_segs=8, v_segs=6, name="hb_spark_ray_z", material="gear_gold").translate(0.56 * h, 2.58 * h, -0.04 * h),
     ]
     for p in b_parts:
         scene.add(bomb_node, p)
@@ -760,8 +769,8 @@ def _add_bomber_plant_bomb(scene: SceneBuilder, bomb_node: str, hide_origin: Vec
     )
     if is_game_lod:
         bomb_sc: List[Vec3] = [
-            _TINY, (0.86, 0.86, 0.86), _ONE, _ONE, _ONE, _ONE, _ONE,
-            (0.85, 0.85, 0.85), _TINY, _TINY, _TINY, _TINY, _TINY, _TINY,
+            _TINY, (0.94, 0.94, 0.94), _ONE, _ONE, _ONE, _ONE, _ONE,
+            _TINY, _TINY, _TINY, _TINY, _TINY, _TINY, _TINY,
         ]
     else:
         bomb_sc = [

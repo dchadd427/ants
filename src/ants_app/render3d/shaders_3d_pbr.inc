@@ -220,15 +220,24 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     if (u_quality <= 0) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
+#ifdef ANTS_WEBGL
+    if (u_quality == 1) {
+        vec2 off = vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
+        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
+                      texture(u_shadowMap, vec3(proj.xy - off, z)));
+    }
+#endif
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float cs = cos(ang);
     float sn = sin(ang);
     mat2 rot = mat2(cs, sn, -sn, cs);
+#ifndef ANTS_WEBGL
     if (u_quality == 1) {
         vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
         return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
                       texture(u_shadowMap, vec3(proj.xy - off, z)));
     }
+#endif
 #ifdef ANTS_WEBGL
     float rad = u_shadowTexel * 1.45 * soft;
     float vis = 0.0;

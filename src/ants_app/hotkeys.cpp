@@ -24,7 +24,7 @@ struct KeyNameEntry {
     const char* name;
 };
 
-constexpr std::array<KeyNameEntry, 71> kAllowedKeys = {{
+constexpr std::array<KeyNameEntry, 74> kAllowedKeys = {{
     {SDLK_a, "A"}, {SDLK_b, "B"}, {SDLK_c, "C"}, {SDLK_d, "D"}, {SDLK_e, "E"},
     {SDLK_f, "F"}, {SDLK_g, "G"}, {SDLK_h, "H"}, {SDLK_i, "I"}, {SDLK_j, "J"},
     {SDLK_k, "K"}, {SDLK_l, "L"}, {SDLK_m, "M"}, {SDLK_n, "N"}, {SDLK_o, "O"},
@@ -59,6 +59,9 @@ constexpr std::array<KeyNameEntry, 71> kAllowedKeys = {{
     {SDLK_DOWN, "Down"},
     {SDLK_LEFT, "Left"},
     {SDLK_RIGHT, "Right"},
+    {kHotkeyMouseMiddle, "Mouse3"},
+    {kHotkeyMouse4, "Mouse4"},
+    {kHotkeyMouse5, "Mouse5"},
 }};
 
 constexpr std::array<HotkeyMeta, kHotkeyActionCount> kCatalog = {{
@@ -124,6 +127,15 @@ std::string_view trim_sv(std::string_view s) noexcept {
 int32_t sym_for_key_name(std::string_view token) noexcept {
     for (const KeyNameEntry& e : kAllowedKeys) {
         if (iequals_sv(token, e.name)) return e.sym;
+    }
+    if (iequals_sv(token, "middleclick") || iequals_sv(token, "mousemiddle") || iequals_sv(token, "m3")) {
+        return kHotkeyMouseMiddle;
+    }
+    if (iequals_sv(token, "mouseback") || iequals_sv(token, "mousex1") || iequals_sv(token, "m4")) {
+        return kHotkeyMouse4;
+    }
+    if (iequals_sv(token, "mouseforward") || iequals_sv(token, "mousex2") || iequals_sv(token, "m5")) {
+        return kHotkeyMouse5;
     }
     return 0;
 }
@@ -194,6 +206,21 @@ HotkeyChord hotkey_chord_from_sdl(int32_t sdl_sym, uint16_t sdl_mod) noexcept {
     };
     if (!is_allowed_hotkey_chord(candidate)) return HotkeyChord{};
     return candidate;
+}
+
+int32_t hotkey_keycode_for_mouse_button(uint8_t sdl_button) noexcept {
+    switch (sdl_button) {
+        case SDL_BUTTON_MIDDLE: return kHotkeyMouseMiddle;
+        case SDL_BUTTON_X1:     return kHotkeyMouse4;
+        case SDL_BUTTON_X2:     return kHotkeyMouse5;
+        default:                return 0;
+    }
+}
+
+HotkeyChord hotkey_chord_from_sdl_mouse(uint8_t sdl_button, uint16_t sdl_mod) noexcept {
+    const int32_t sym = hotkey_keycode_for_mouse_button(sdl_button);
+    if (sym == 0) return HotkeyChord{};
+    return hotkey_chord_from_sdl(sym, sdl_mod);
 }
 
 std::string format_hotkey_chord(const HotkeyChord& chord) {

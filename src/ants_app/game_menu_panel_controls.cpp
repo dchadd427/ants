@@ -21,7 +21,7 @@ constexpr int32_t kWellX = kInX + 140, kWellY = kInY + 52, kWellW = kInR - kWell
 constexpr int32_t kRowPad = 14, kButtonH = 26;
 
 constexpr int32_t kWellX3D = 180, kWellY3D = 64, kWellW3D = 522;
-constexpr int32_t kFootBtnH3D = 30, kBtnH3D = 26;
+constexpr int32_t kFootBtnH3D = 30;
 
 constexpr ColorRGBA kGlassShadow3D{4, 7, 10, 188};
 constexpr ColorRGBA kGlassBorder3D{160, 178, 198, 72};
@@ -48,7 +48,6 @@ constexpr ColorRGBA kTextMuted3D{132, 146, 162, 208};
 const ColorRGBA kCream{244, 236, 226, 255};
 const ColorRGBA kDim{168, 194, 184, 255};
 const ColorRGBA kGold{246, 208, 88, 255};
-const ColorRGBA kRule{43, 58, 54, 255};
 const ColorRGBA kSteel{60, 110, 98, 255};
 
 LayoutRect clip_rect(const LayoutRect& a, const LayoutRect& b) noexcept {
@@ -205,6 +204,31 @@ bool GameMenuPanel::handle_hotkey_capture_key(int32_t key, bool repeat, uint16_t
         hotkey_notice_error_ = false;
     } else {
         hotkey_notice_ = "Reserved key - press another key or Esc to cancel.";
+        hotkey_notice_error_ = true;
+    }
+    return true;
+}
+
+bool GameMenuPanel::handle_hotkey_capture_mouse(uint8_t button, uint16_t mod) {
+    if (capturing_hotkey_ < 0) return false;
+    const HotkeyChord chord = hotkey_chord_from_sdl_mouse(button, mod);
+    if (!chord.valid()) return false;
+    const std::string formatted = format_hotkey_chord(chord);
+    std::string swapped_label;
+    const int res = host_.hotkey_set(capturing_hotkey_, formatted, &swapped_label);
+    const HotkeyMeta* meta = hotkey_meta_by_id(capturing_hotkey_);
+    if (res == 2) {
+        capturing_hotkey_ = -1;
+        hotkey_notice_ = swapped_label.empty()
+            ? ("Bound to " + formatted + " (swapped)")
+            : ("Swapped with " + swapped_label);
+        hotkey_notice_error_ = false;
+    } else if (res == 1) {
+        capturing_hotkey_ = -1;
+        hotkey_notice_ = std::string(meta != nullptr ? meta->label : "Hotkey") + " set to " + formatted;
+        hotkey_notice_error_ = false;
+    } else {
+        hotkey_notice_ = "Could not bind mouse button - try another key or Esc to cancel.";
         hotkey_notice_error_ = true;
     }
     return true;
@@ -470,83 +494,6 @@ int32_t GameMenuPanel::paint_controls_section_3d(IRenderer* renderer, const IRen
     }
     y += 22;
     return y - (kWellY3D + 8 - scroll_);
-}
-
-int32_t GameMenuPanel::paint_reset_all_row_2d(IRenderer* renderer, const IRenderer* metrics,
-                                              const LayoutRect& pane, int32_t y, bool hover_blocked,
-                                              std::vector<Item>* items) {
-    const GameMenuScale& s = scale_;
-    UnitMeter meter(*metrics, s.f);
-    std::unique_ptr<UnitPen> pen;
-    if (renderer != nullptr) pen = std::make_unique<UnitPen>(*renderer, s.f);
-    DrawCtx t{renderer, metrics, s, meter, pen.get()};
-
-    const int32_t left = kWellX + kRowPad;
-    const int32_t right = kWellX + kWellW - kRowPad;
-    const int32_t btn_w = 132;
-    const std::vector<std::string> hint = wrap_lines(
-        t, "Restores audio, video, interface, gameplay, and hotkeys (keeps name & server).",
-        right - left - btn_w - 12, 10.0);
-    const int32_t height = std::max<int32_t>(48, 26 + static_cast<int32_t>(hint.size()) * 12 + 4);
-    const LayoutRect row_rect = s.rect(kWellX, y, kWellW, height);
-    const bool shown = row_rect.y < pane.bottom() && row_rect.bottom() > pane.y;
-
-    if (renderer != nullptr && shown) {
-        t.fill(kWellX + 10, y, kWellW - 20, 1, kRule);
-        t.text("Reset all settings", left, y + 16, ColorRGBA{255, 174, 174, 255}, 14.0);
-        for (size_t i = 0; i < hint.size(); ++i) {
-            t.text(hint[i], left, y + 31 + static_cast<int32_t>(i) * 12, kDim, 10.0);
-        }
-    }
-    const LayoutRect btn_hit = clip_rect(s.rect(right - btn_w, y + 10, btn_w, kButtonH), pane);
-    if (shown && btn_hit.w > 0 && btn_hit.h > 0) {
-        if (items != nullptr) items->push_back(Item{Part::ResetAll, btn_hit, 0, 0});
-        if (renderer != nullptr) {
-            const bool prs = pressing_ && pressed_.part == Part::ResetAll;
-            const bool hov = !hover_blocked && btn_hit.contains(pointer_x_, pointer_y_);
-            t.strip(right - btn_w, y + 10, btn_w, kButtonH, "Reset all", prs ? 2 : (hov ? 1 : 0), 13.0);
-        }
-    }
-    return height;
-}
-
-int32_t GameMenuPanel::paint_reset_all_row_3d(IRenderer* renderer, const IRenderer* metrics,
-                                              const LayoutRect& pane, int32_t y, bool hover_blocked,
-                                              std::vector<Item>* items) {
-    const GameMenuScale& s = scale_;
-    UnitMeter meter(*metrics, s.f);
-    std::unique_ptr<UnitPen> pen;
-    if (renderer != nullptr) pen = std::make_unique<UnitPen>(*renderer, s.f);
-    DrawCtx t{renderer, metrics, s, meter, pen.get()};
-
-    const int32_t left = kWellX3D + 16;
-    const int32_t right = kWellX3D + kWellW3D - 18;
-    const int32_t btn_w = 140;
-    const std::vector<std::string> hint = wrap_lines(
-        t, "Restores audio, video, interface, gameplay, and hotkeys (keeps name & server).",
-        std::max(80, right - left - btn_w - 14), 10.0);
-    const int32_t height = std::max<int32_t>(52, 28 + static_cast<int32_t>(hint.size()) * 12 + 6);
-    const LayoutRect row_rect = s.rect(kWellX3D, y, kWellW3D, height);
-    const bool shown = row_rect.y < pane.bottom() && row_rect.bottom() > pane.y;
-
-    if (renderer != nullptr && shown) {
-        t.fill(kWellX3D + 14, y, kWellW3D - 28, 1, ColorRGBA{226, 86, 92, 82});
-        t.text("Reset all settings", left, y + 18, ColorRGBA{255, 186, 186, 255}, 13.5);
-        for (size_t i = 0; i < hint.size(); ++i) {
-            t.text(hint[i], left, y + 33 + static_cast<int32_t>(i) * 12, kTextMuted3D, 10.0);
-        }
-    }
-    const int32_t cy = y + (height - kBtnH3D) / 2;
-    const LayoutRect btn_hit = clip_rect(s.rect(right - btn_w, cy, btn_w, kBtnH3D), pane);
-    if (shown && btn_hit.w > 0 && btn_hit.h > 0) {
-        if (items != nullptr) items->push_back(Item{Part::ResetAll, btn_hit, 0, 0});
-        if (renderer != nullptr) {
-            const bool prs = pressing_ && pressed_.part == Part::ResetAll;
-            const bool hov = !hover_blocked && btn_hit.contains(pointer_x_, pointer_y_);
-            t.glass_btn(right - btn_w, cy, btn_w, kBtnH3D, "Reset all", false, hov, prs, false, true, 12.0);
-        }
-    }
-    return height;
 }
 
 void GameMenuPanel::paint_reset_all_modal_2d(IRenderer* renderer, const IRenderer* metrics,

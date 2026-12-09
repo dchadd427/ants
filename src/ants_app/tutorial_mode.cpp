@@ -485,6 +485,7 @@ void TutorialDirector::setup_lesson(sim::SimulationEngine& sim, TutorialLessonId
     adv6_last_enemy_hp_ = 10u;
     adv6_mud_order_issued_ = false;
     adv7_lit_mask_ = 0u;
+    lesson2_hatch_started_ = false;
     pending_select_ant_id_ = 0u;
     pending_clear_selection_ = false;
     last_selection_ = TutorialSelectionView{};
@@ -598,6 +599,7 @@ void TutorialDirector::setup_current_step(sim::SimulationEngine& sim, bool show_
 
         case TutorialLessonId::FoodAndHatching:
             if (step_ == 2u) {
+                lesson2_hatch_started_ = false;
                 baseline_eggs_ = sim.get_player_eggs(tmap::kPlayerTeam);
                 if (baseline_eggs_ == 0u) {
                     sim.set_player_eggs(tmap::kPlayerTeam, tmap::kStartingEggs);
@@ -734,6 +736,7 @@ void TutorialDirector::setup_lesson_1_select_move(sim::SimulationEngine& sim) {
 }
 
 void TutorialDirector::setup_lesson_2_food_hatching(sim::SimulationEngine& sim) {
+    lesson2_hatch_started_ = false;
     sim.set_player_eggs(tmap::kPlayerTeam, tmap::kStartingEggs);
     sim.set_player_score(tmap::kPlayerTeam, tmap::kLesson2TargetScore - static_cast<int32_t>(tmap::kFoodPointsPerUnit));
     baseline_eggs_ = sim.get_player_eggs(tmap::kPlayerTeam);
@@ -966,8 +969,24 @@ void TutorialDirector::tick_lesson_2(sim::SimulationEngine& sim, const TutorialS
             advance_step(sim, "200 pts reached! Select your Anthill and click Hatch.");
         }
     } else if (step_ == 2u) {
-        if (sim.get_player_eggs(tmap::kPlayerTeam) < baseline_eggs_) {
-            advance_step(sim, "Egg hatching! Now send your wounded Worker (2 HP) into your Anthill to heal.");
+        const bool hatching_now = sim.get_pending_hatch_count(tmap::kPlayerTeam) > 0u;
+        if (!lesson2_hatch_started_) {
+            if (hatching_now || sim.get_player_eggs(tmap::kPlayerTeam) < baseline_eggs_) {
+                lesson2_hatch_started_ = true;
+                show_toast("Egg incubating! Watch your Green Anthill for your new Worker to emerge...",
+                           TutorialToastTone::InfoGold, 4.2f);
+            }
+        } else if (!hatching_now) {
+            bool still_emerging = false;
+            for (const auto& a : world.ants) {
+                if (a.player_id == tmap::kPlayerTeam && a.hp > 0u && a.action == sim::AntUnit::kActionHatch) {
+                    still_emerging = true;
+                    break;
+                }
+            }
+            if (!still_emerging) {
+                advance_step(sim, "New Worker hatched! Now send your wounded Worker (2 HP) into your Anthill to heal.");
+            }
         }
     } else if (step_ == 3u) {
         if (!ant_alive(hero)) {

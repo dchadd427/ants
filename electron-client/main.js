@@ -436,8 +436,6 @@ function resolveMapPreviewPath(fileName, options) {
     hash: opts.hash || '',
     previews3DDir: opts.previews3DDir || resolveResourcePath('assets', 'ui_3d', 'map_previews_3d'),
     webFrontDir: opts.webFrontDir || resolveResourcePath('web', 'front'),
-    communityPreviewsDir: opts.communityPreviewsDir || path.join(resolveResourcePath('Community-Maps'), 'previews'),
-    pictured: opts.pictured instanceof Map ? opts.pictured : null,
     baseUrl: typeof opts.baseUrl === 'string' ? opts.baseUrl : '',
     serverThumb: typeof opts.serverThumb === 'string' ? opts.serverThumb : '',
   });

@@ -174,10 +174,16 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
                 s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::PrimaryGold, 1.10f, true, 2u, "Green Hill"));
                 set_primary(tmap::kGreenHillEntrance);
             } else if (step_ == 2u) {
-                s.objective = "Select your Green Anthill and click Hatch at the bottom card.";
-                s.tip = "Hatching spends 1 egg + up to 200 pts for a new Worker in 8s.";
-                s.chips.push_back({hints_.select_hill(), "Open hill -> Hatch"});
-                s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.15f, true, 3u, "Hatch Egg"));
+                if (lesson2_hatch_started_) {
+                    s.objective = "Egg incubating... Watch your Green Anthill as your new Worker emerges!";
+                    s.tip = "Each egg takes 8s to hatch; you can only incubate one egg at a time.";
+                    s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.15f, false, 0u, "Hatching..."));
+                } else {
+                    s.objective = "Select your Green Anthill and click Hatch at the bottom card.";
+                    s.tip = "Hatching spends 1 egg + up to 200 pts for a new Worker in 8s.";
+                    s.chips.push_back({hints_.select_hill(), "Open hill -> Hatch"});
+                    s.beacons.push_back(make_beacon(tmap::kGreenHillEntrance, TutorialBeaconStyle::CompleteEmerald, 1.15f, true, 3u, "Hatch Egg"));
+                }
                 set_primary(tmap::kGreenHillEntrance);
             } else {
                 s.objective = "Send your wounded Worker (2 HP) into your Green Anthill to heal to 10 HP! At 1 HP, ants auto-retreat home (overrideable).";
@@ -444,13 +450,13 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
                 s.beacons.push_back(make_beacon(
                     st,
                     occupied ? TutorialBeaconStyle::CompleteEmerald : TutorialBeaconStyle::ChainCyan,
-                    0.55f, false, 0u, occupied ? "Ready" : "Line Up"));
+                    0.44f, false, 0u, ""));
             }
             const bool all_staged = (staged_adjacent >= 4u);
             s.beacons.push_back(make_beacon(
                 tmap::kAdv4LunchboxTile,
                 TutorialBeaconStyle::PrimaryGold,
-                0.72f, all_staged, 1u, all_staged ? "Duplicate!" : "Lunchbox"));
+                0.56f, all_staged, 1u, all_staged ? "Duplicate!" : "Lunchbox"));
             set_primary(tmap::kAdv4LunchboxTile);
 
             if (!all_staged && !s.celebrating) {
@@ -559,7 +565,6 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             s.tip = "Regular Workers knock 1 tile (1 HP) with zero auto-engage — click the partner as Red lands (finish the 1-HP flee!).";
             s.chips.push_back({hints_.attack_order(), "Alternate Worker A <-> B"});
             s.beacons.push_back(make_beacon(ep, TutorialBeaconStyle::AlertCrimson, 0.62f, false, 0u, "Bounce"));
-            s.beacons.push_back(make_beacon(tmap::kAdv6aWorkerBSpawn, TutorialBeaconStyle::ChainCyan, 0.54f, false, 0u, "B"));
             set_primary(ep);
             break;
         }

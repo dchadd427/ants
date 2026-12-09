@@ -195,14 +195,14 @@ function makeDocument() {
 // ---- the game: the model of Module._ants_menu_* --------------------------------------------------------------------------------------------------------------------------------
 function makeGame(json) {
     const g = {
-        where: 0, needsAnswer: 0, leave: 2, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100 },
+        where: 0, needsAnswer: 0, leave: 2, tutorial: 0, opened: false, calls: [],
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1 },
         describes: 0, saves: [],
     };
     g.module = {
         UTF8ToString: (p) => p,
         _ants_menu_describe: () => { g.describes++; return json; },
-        _ants_menu_get: (what) => (what === 100 ? g.where : what === 101 ? g.needsAnswer : what === 102 ? g.leave : (what in g.values ? g.values[what] : -1)),
+        _ants_menu_get: (what) => (what === 100 ? g.where : what === 101 ? g.needsAnswer : what === 102 ? g.leave : what === 103 ? g.tutorial : (what in g.values ? g.values[what] : -1)),
         _ants_menu_set: (id, v, save) => { g.calls.push(['set', id, v]); g.saves.push([id, v, save]); if (!(id in g.values)) return 0; g.values[id] = v; return 1; },
         _ants_menu_do: (what) => { g.calls.push(['do', what]); return 1; },
         _ants_menu_open: (on) => { g.calls.push(['open', on]); g.opened = !!on; },
@@ -576,7 +576,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('interface');
     const iface = p.qa('[role=radiogroup]');
-    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only']]);
+    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On']]);
     expect('Ant health starts on the game\'s value (Hurt ants), Show health as on Bar', [iface[0], iface[1]].map((g) => g.children.map((b) => b.getAttribute('aria-checked'))), [['true', 'false', 'false'], ['true', 'false']]);
     iface[0].children[2].click();
     expect('Ant health is row 8, and its words are its values in their order (Off is 2), shown pressed in', [p.game.calls[0], iface[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 8, 2], ['false', 'false', 'true']]);
@@ -615,13 +615,31 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Match chat Team only is row 32, value 1, shown pressed in, and kept at once', [p.game.calls[12], iface[6].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 32, 1], ['false', 'true'], [32, 1, 1]]);
     iface[6].children[0].click();
     expect('Match chat All chat is row 32, value 0', [p.game.calls[13], iface[6].children.map((b) => b.getAttribute('aria-checked'))], [['set', 32, 0], ['true', 'false']]);
+    expect('Tutorial banner starts On (value 1)', iface[7].children.map((b) => b.getAttribute('aria-checked')), ['false', 'true']);
+    iface[7].children[0].click();
+    expect('Tutorial banner Off is row 35, value 0, shown pressed in, and kept at once', [p.game.calls[14], iface[7].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 35, 0], ['true', 'false'], [35, 0, 1]]);
+    iface[7].children[1].click();
+    expect('Tutorial banner On is row 35, value 1', [p.game.calls[15], iface[7].children.map((b) => b.getAttribute('aria-checked'))], [['set', 35, 1], ['false', 'true']]);
 
     p.tab('game');
     const game = p.qa('[role=radiogroup]');
     expect('the Game section has one switch (Participate in chat)', game.length, 1);
     game[0].children[0].click();
     expect('Participate in chat is row 10', p.game.calls.slice(-1), [['set', 10, 0]]);
-    expect('the Game section has no act buttons (Quick help and legacy options window are gone)', p.qa('.gm-act').length, 0);
+    const acts = p.qa('.gm-act');
+    expect('the Game section has one act button (Start tutorial)', acts.map((b) => b.textContent), ['Start tutorial']);
+    expect('Start tutorial is enabled offline outside tutorial', acts[0].disabled, false);
+    acts[0].click();
+    expect('clicking Start tutorial closes menu and asks action 4', p.game.calls.slice(-1), [['do', 4]]);
+    p.open();
+    p.game.tutorial = 1;
+    p.tab('game');
+    expect('Start tutorial is disabled while already in tutorial', p.qa('.gm-act')[0].disabled, true);
+    p.game.tutorial = 0;
+    p.page.online = true;
+    p.tab('game');
+    expect('Start tutorial is disabled during online match', p.qa('.gm-act')[0].disabled, true);
+    p.page.online = false;
     p.menu.close();
     const w = makePage({ watch: true }).ready();
     w.open();

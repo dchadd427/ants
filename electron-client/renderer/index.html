@@ -642,7 +642,7 @@
                 </div>
                 <div class="slider-row">
                   <div class="slider-head">
-                    <label class="rule-label" for="sliderWeatherVol">Weather Volume</label>
+                    <label class="rule-label" for="sliderWeatherVol">Ambient Sound</label>
                     <span id="valWeatherVol" class="slider-val">50%</span>
                   </div>
                   <input id="sliderWeatherVol" class="ui-range" type="range" min="0" max="100" value="50" />
@@ -664,7 +664,7 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Display &amp; Window</div>
-                    <div class="s-card-desc">Configure display mode, resolution, monitor target, and aspect ratio.</div>
+                    <div id="videoCardDesc" class="s-card-desc">Configure display mode, resolution, monitor target, and aspect ratio.</div>
                   </div>
                 </div>
                 <div class="seg-2" id="setDisplayModeGroup" style="grid-template-columns: repeat(3, 1fr);">
@@ -672,7 +672,7 @@
                   <button class="seg-btn active" type="button" data-value="borderless">Borderless</button>
                   <button class="seg-btn" type="button" data-value="fullscreen">Fullscreen</button>
                 </div>
-                <div class="field-grid-2">
+                <div id="setDesktopDisplayGrid" class="field-grid-2">
                   <div class="s-field">
                     <label class="rule-label" for="setResolution" id="lblResolution">Resolution</label>
                     <select id="setResolution" class="ui-select">
@@ -705,6 +705,14 @@
                     <option value="21:9">21:9 (Ultrawide)</option>
                     <option value="32:9">32:9 (Super Ultrawide)</option>
                   </select>
+                </div>
+                <div id="setWebPointerLockField" class="s-field hidden">
+                  <label class="rule-label">Fullscreen Mouse</label>
+                  <div class="toggle-sub" style="margin-bottom: 6px;">Hold the mouse inside the game picture while playing fullscreen in the browser</div>
+                  <div class="seg-2" id="setPointerLockGroup" role="group" aria-label="Fullscreen Mouse">
+                    <button class="seg-btn active" type="button" data-value="on" aria-pressed="true">Locked</button>
+                    <button class="seg-btn" type="button" data-value="off" aria-pressed="false">Free</button>
+                  </div>
                 </div>
               </div>
 

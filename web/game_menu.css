@@ -87,8 +87,7 @@
 .gm-hk-reset { min-width: 32px; min-height: 32px; padding: 3px 7px; font-size: 13px; }
 .gm-hk-reset:disabled { opacity: .4; }
 .gm-hk-reset-all { min-height: 30px; padding: 3px 10px; font-size: 12.5px; }
-.gm-rb { display: flex; justify-content: flex-end; padding-top: 10px; border-top: 1px solid #16242b; margin-top: 8px; }
-.gm-reset-all { min-height: 36px; padding: 5px 14px; font-size: 14px; background: var(--sheen) #7a141c; }
+.gm-reset-all { margin-left: auto; flex: 0 0 auto; min-height: 32px; padding: 4px 12px; font-size: 13px; white-space: nowrap; background: var(--sheen) #7a141c; }
 
 /* the foot: the note, Resume, Leave game (a deeper red) */
 .gm-note { grid-area: note; display: flex; align-items: center; gap: 12px; padding: 10px 14px; font-size: 16px; background: #05090c; border: 1px solid #1d2a30; border-radius: 8px; }

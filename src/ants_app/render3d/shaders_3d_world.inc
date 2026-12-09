@@ -533,21 +533,28 @@ float sampleTileShadow(vec3 wp) {
 #endif
         return texture(u_shadowMap, vec3(proj.xy, z0));
     }
+#ifdef ANTS_WEBGL
+    if (u_quality == 1) {
+        float soft = min(softRaw, 1.85);
+        float z1 = proj.z - (0.00060 + 0.00014 * (soft - 1.0));
+        vec2 off = vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
+        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z1)) +
+                      texture(u_shadowMap, vec3(proj.xy - off, z1)));
+    }
+#endif
     float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
     float cs = cos(ang);
     float sn = sin(ang);
     mat2 rot = mat2(cs, sn, -sn, cs);
+#ifndef ANTS_WEBGL
     if (u_quality == 1) {
         float soft = min(softRaw, 1.85);
-#ifdef ANTS_WEBGL
-        float z1 = proj.z - (0.00060 + 0.00014 * (soft - 1.0));
-#else
         float z1 = proj.z - (0.00045 + 0.00014 * (soft - 1.0));
-#endif
         vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
         return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z1)) +
                       texture(u_shadowMap, vec3(proj.xy - off, z1)));
     }
+#endif
 #ifdef ANTS_WEBGL
     float soft = min(softRaw, 2.50);
     float z = proj.z - (0.00060 + 0.00014 * (soft - 1.0));
@@ -611,10 +618,12 @@ void main() {
     float rawDepth = b0;
     if (u_quality >= 1) {
 #ifdef ANTS_WEBGL
-        float b1 = 0.25 * (
-            sampleMaskRaw(p + vec2(0.95, 0.62)).a + sampleMaskRaw(p - vec2(0.95, 0.62)).a +
-            sampleMaskRaw(p + vec2(-0.62, 0.95)).a + sampleMaskRaw(p - vec2(-0.62, 0.95)).a);
-        rawDepth = b0 * 0.36 + b1 * 0.64;
+        if (u_quality >= 2) {
+            float b1 = 0.25 * (
+                sampleMaskRaw(p + vec2(0.95, 0.62)).a + sampleMaskRaw(p - vec2(0.95, 0.62)).a +
+                sampleMaskRaw(p + vec2(-0.62, 0.95)).a + sampleMaskRaw(p - vec2(-0.62, 0.95)).a);
+            rawDepth = b0 * 0.36 + b1 * 0.64;
+        }
 #else
         if (u_quality == 1) {
             float b1 = 0.25 * (
@@ -646,7 +655,11 @@ void main() {
     vec3 shallowSand = mix(vec3(0.115, 0.112, 0.082), vec3(0.205, 0.188, 0.132), bedTex);
     vec3 deepSilt = mix(vec3(0.022, 0.056, 0.064), vec3(0.048, 0.088, 0.086), bedTex);
     vec3 bedAlbedo = mix(shallowSand, deepSilt, smoothstep(0.08, 0.88, bedDepth));
+#ifdef ANTS_WEBGL
+    if (u_quality >= 2 && aaPeb > 0.03) {
+#else
     if (u_quality >= 1 && aaPeb > 0.03) {
+#endif
         vec4 peb = tgGravelLayer(pRefr * 3.8, mix(0.72, 0.42, bedDepth));
         vec3 pebCol = tgGravelColor(peb.z) * vec3(0.54, 0.58, 0.52) * (0.82 + 0.30 * peb.y);
         bedAlbedo *= (1.0 - peb.w * aaPeb * 0.22);
@@ -698,10 +711,12 @@ void main() {
     float wDeep = smoothstep(0.16, 0.96, w0);
     if (u_quality >= 1) {
 #ifdef ANTS_WEBGL
-        float w1 = 0.25 * (
-            sampleMaskRaw(p + vec2(0.95, 0.62)).a + sampleMaskRaw(p - vec2(0.95, 0.62)).a +
-            sampleMaskRaw(p + vec2(-0.62, 0.95)).a + sampleMaskRaw(p - vec2(-0.62, 0.95)).a);
-        wDeep = smoothstep(0.16, 0.96, w0 * 0.36 + w1 * 0.64);
+        if (u_quality >= 2) {
+            float w1 = 0.25 * (
+                sampleMaskRaw(p + vec2(0.95, 0.62)).a + sampleMaskRaw(p - vec2(0.95, 0.62)).a +
+                sampleMaskRaw(p + vec2(-0.62, 0.95)).a + sampleMaskRaw(p - vec2(-0.62, 0.95)).a);
+            wDeep = smoothstep(0.16, 0.96, w0 * 0.36 + w1 * 0.64);
+        }
 #else
         if (u_quality == 1) {
             float w1 = 0.25 * (
@@ -783,17 +798,28 @@ void main() {
     vec3 R = reflect(-V, N);
     float rElev = clamp(R.y, 0.0, 1.0);
     vec3 skyZenith = u_skyColor * 0.72 + u_fillColor * 0.25;
-    vec3 skyHorizon = u_skyColor * 1.14 + u_keyColor * 0.34;
-    vec3 reflSky = mix(skyHorizon, skyZenith, pow(rElev, 0.52));
+    vec3 skyHorizon = u_skyColor * 1.08 + u_keyColor * 0.16;
+    vec3 reflSky = mix(skyHorizon, skyZenith, sqrt(rElev));
     float sunRefl = max(dot(R, u_keyDir), 0.0);
+    float sr2 = sunRefl * sunRefl;
+    float sr4 = sr2 * sr2;
+    float sr5 = sr4 * sunRefl;
+    float sr10 = sr5 * sr5;
+    float sr20 = sr10 * sr10;
     float stormOvercast = 1.0 - clamp(u_stormParams.x, 0.0, 1.0) * 0.65 - clamp(u_snowParams.x, 0.0, 1.0) * 0.40;
-    reflSky += u_keyColor * (pow(sunRefl, 5.0) * 0.24 + pow(sunRefl, 20.0) * 0.42) * sh * max(stormOvercast, 0.15);
+    // Gentle sky-lobe tint (kept subtle so direct-mirror presets like Moonlight/Snow never wash out the pond).
+    reflSky += u_keyColor * (sr5 * 0.07 + sr20 * 0.12) * sh * max(stormOvercast, 0.15);
     reflSky *= mix(0.46, 1.0, sh);
 
     vec3 H = normalize(u_keyDir + V);
     float NoH = max(dot(N, H), 0.0);
-    float specTight = tgDggx(NoH, 0.052) * 0.085 * sh * (0.55 + 0.45 * aaPeb);
-    float specBroad = tgDggx(NoH, 0.160) * 0.052 * sh;
+    // Soft-knee energy-conserving specular glints modulated by wavelet slope so even when light crosses the
+    // 53-deg camera's mirror reflection angle (Moonlight, Snow, Storm), ponds shimmer delicately instead of glaring white.
+    float crestBreak = 0.38 + 0.62 * smoothstep(0.04, 0.24, length(waveGrad));
+    float rawTight = tgDggx(NoH, 0.072) * 0.042 * sh * (0.55 + 0.45 * aaPeb) * crestBreak;
+    float rawBroad = tgDggx(NoH, 0.175) * 0.026 * sh * (0.65 + 0.35 * crestBreak);
+    float specTight = rawTight / (1.0 + rawTight * 1.15);
+    float specBroad = rawBroad / (1.0 + rawBroad * 1.25);
     float specTotal = (specTight + specBroad) * smoothstep(0.46, 0.64, waterW) *
                       mix(1.0, 0.42, clamp(u_stormParams.x, 0.0, 1.0)) *
                       mix(1.0, 0.68, clamp(u_snowParams.x, 0.0, 1.0));
@@ -801,7 +827,7 @@ void main() {
     float shShade = mix(1.0 - u_shadowStrength * 0.80, 1.0, sh);
     vec3 bodyLit = waterBody * (u_keyColor * (NoL / max(u_keyDir.y, 0.28)) * shShade * 0.28 +
                                 u_skyColor * 0.22 * u_lightMix.x + u_fillColor * NoF * 0.12);
-    vec3 surfaceLit = bodyLit + reflSky * (fres * 1.85 * u_lightMix.x) + u_keyColor * (specTotal * 1.45);
+    vec3 surfaceLit = bodyLit + reflSky * (fres * 1.22 * u_lightMix.x) + u_keyColor * (specTotal * 0.68);
     surfaceLit += (u_skyColor * 0.10 * u_lightMix.x + u_keyColor * (0.03 * sh)) * meniscus;
     surfaceLit += (u_skyColor * 0.45 * u_lightMix.x + u_keyColor * (0.20 * sh)) * wakeSheen * 0.58;
     if (u_stormParams.w > 0.001) {
@@ -829,9 +855,9 @@ void main() {
 
     float shadowAlpha = (1.0 - sh) * u_shadowStrength * 0.36;
     float baseAlpha = mix(0.11, 0.26, wDeep);
-    float reflAlpha = clamp(fres * 1.45, 0.0, 0.66);
-    float specAlpha = clamp(specTotal * 0.88, 0.0, 0.78);
-    float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.94);
+    float reflAlpha = clamp(fres * 1.18, 0.0, 0.56);
+    float specAlpha = clamp(specTotal * 0.36, 0.0, 0.32);
+    float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
     float outAlpha = shoreAlpha * surfAlpha * fogVis;
 
     vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z)), v_worldPos);

@@ -309,6 +309,7 @@ private:
     uint32_t program_{0};
     uint32_t vao_{0};
     uint32_t vbo_{0};
+    size_t vbo_cap_bytes_{0u};
     uint32_t white_tex_{0};
     int32_t u_proj_size_{-1};
     int32_t u_flip_y_{-1};

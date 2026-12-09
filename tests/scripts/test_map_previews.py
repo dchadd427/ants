@@ -3,7 +3,7 @@
 
   - the pure logic on a made-up folder with a fake renderer (no game): the picture's name, the hash bookkeeping of previews.json, resumability (a second run draws nothing, an
     interrupted run goes on), a changed map is drawn again, a missing picture is drawn again, a map that is gone loses its picture, --force, a damaged index, parallel runs;
-  - the folder of the repository: previews.json lists exactly the maps of maps.json with their hashes, and every picture exists and is a WebP of the expected size (read from its header: the folder checks need no Pillow).
+  - the folder of the repository: previews.json lists exactly the maps of maps.json with their hashes, and the retired legacy 2D previews/ folder is absent (all previews are generated in 3D from .lvl files).
 """
 import json
 import os
@@ -186,18 +186,9 @@ class TheFolder(unittest.TestCase):
             self.assertEqual(entry["hash"], self.maps[file]["hash"], file)
             self.assertEqual(entry["picture"], map_previews.picture_name(file), file)
 
-    def test_every_picture_exists_is_a_webp_of_the_expected_size_and_nothing_else_is_there(self):
-        folder = os.path.join(FOLDER, "previews")
-        self.assertEqual(sorted(os.listdir(folder)), sorted(e["picture"] for e in self.index.values()))
-        for entry in self.index.values():
-            with open(os.path.join(folder, entry["picture"]), "rb") as f:
-                head = f.read(12)
-            self.assertTrue(head[:4] == b"RIFF" and head[8:12] == b"WEBP", entry["picture"])
-            self.assertEqual(map_previews.webp_size(os.path.join(folder, entry["picture"])), (map_previews.SIZE, map_previews.SIZE), entry["picture"])
-
-    def test_the_pictures_are_small(self):
-        folder = os.path.join(FOLDER, "previews")
-        self.assertLess(sum(os.path.getsize(os.path.join(folder, n)) for n in os.listdir(folder)), 10 * 1024 * 1024)
+    def test_legacy_2d_previews_folder_is_retired(self):
+        self.assertFalse(os.path.exists(os.path.join(FOLDER, "previews")),
+                         "Legacy 2D Community-Maps/previews/ folder should stay removed; 3D previews are rendered from .lvl files.")
 
 
 if __name__ == "__main__":

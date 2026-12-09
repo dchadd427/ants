@@ -60,9 +60,9 @@ constexpr std::array<Row, 28> kRows = {{
     {kZoomEnabled, "zoom_enabled", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Map zoom", "Wheel and pinch zoom; Off locks view to original 1:1 field of view", "Off|On"},
     {kCursorSize, "cursor_size", Section::Interface, Kind::Slider, 0, 99, 50, kBoth | kShowWatch | kShowLive | kShowNew, "Cursor size", "Size of the 3D pointer (18 to 64 px)", ""},
     {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
-    {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kShowDesktop | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
+    {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
-    {kInteractiveTutorial, "interactive_tutorial", Section::Game, Kind::Button, 0, 0, 0, kShowDesktop | kShowNew, "Interactive tutorial", "Learn controls, power-ups, and all 6 ant classes offline", "Start tutorial"},
+    {kInteractiveTutorial, "interactive_tutorial", Section::Game, Kind::Button, 0, 0, 0, kBoth | kShowNew, "Interactive tutorial", "Learn controls, power-ups, and all 6 ant classes offline", "Start tutorial"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
 

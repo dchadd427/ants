@@ -779,14 +779,26 @@ void Renderer3D::upload_instances(size_t& items_offset_out) {
     }
     if (total == 0u) return;
 
-    // Exact-size glBufferData(GL_STREAM_DRAW) orphans cleanly per frame, eliminating macOS GPU stalls on buffer_sub_data.
     gl::bind_buffer(gl::kArrayBuffer, instance_vbo_);
+#if defined(__EMSCRIPTEN__)
+    if (total > instance_vbo_cap_) {
+        instance_vbo_cap_ = std::max<size_t>(std::max(total, instance_vbo_cap_ * 2u), 512u);
+        gl::buffer_data(gl::kArrayBuffer,
+                        static_cast<gl::GLsizeiptr>(instance_vbo_cap_ * sizeof(InstanceData3D)),
+                        nullptr, gl::kDynamicDraw);
+    }
+    gl::buffer_sub_data(gl::kArrayBuffer, 0,
+                        static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
+                        combined_instances_.data());
+#else
+    // Exact-size glBufferData(GL_STREAM_DRAW) orphans cleanly per frame, eliminating macOS GPU stalls on buffer_sub_data.
     if (total > instance_vbo_cap_) {
         instance_vbo_cap_ = std::max(total, instance_vbo_cap_ * 2u);
     }
     gl::buffer_data(gl::kArrayBuffer,
                     static_cast<gl::GLsizeiptr>(total * sizeof(InstanceData3D)),
                     combined_instances_.data(), gl::kStreamDraw);
+#endif
     gl::bind_buffer(gl::kArrayBuffer, 0u);
 }
 
@@ -926,9 +938,17 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
     };
 
     for (const auto& g : units_.draw_groups()) {
+#if defined(__EMSCRIPTEN__)
+        if (g.is_ambient_bug) continue;
+        const GlModelAsset* shadow_model = (g.shadow_asset != nullptr) ? g.shadow_asset : g.asset;
+        if (shadow_model != nullptr) {
+            draw_asset_shadow(*shadow_model, g.base_instance, g.instance_count);
+        }
+#else
         if (g.asset != nullptr) {
             draw_asset_shadow(*g.asset, g.base_instance, g.instance_count);
         }
+#endif
     }
     for (const auto& g : items_.draw_groups()) {
         if (g.asset != nullptr && !g.skip_shadow && (include_grass || !g.is_grass)) {
@@ -1049,7 +1069,8 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         preload_level(level_cache, archive, &grid);
     }
 
-    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid);
+    units_.collect(scene, z, min_tx, max_tx, min_tz, max_tz, view.time_sec, ripples_, carried_lunchboxes_, &grid,
+                   static_cast<int32_t>(view.graphics_quality));
     items_.collect(bundle_, tex_lib_, instance_vbo_, world, archive, scene, view.hud_team_id,
                    min_tx, max_tx, min_tz, max_tz, view.time_sec, carried_lunchboxes_);
 
@@ -1218,9 +1239,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
 #if defined(__EMSCRIPTEN__)
+        // Cap WebGL2 unit-motion shadow map rebuilds to 10 Hz (Low), 15 Hz (Medium), or 20 Hz (High, exact
+        // sim tick cadence) so walking ants never force redundant 60 Hz shadow FBO passes.
+        const float web_shadow_dt = (view.graphics_quality == GraphicsQuality::Low)
+            ? 0.100f
+            : ((view.graphics_quality == GraphicsQuality::Medium) ? 0.066f : 0.050f);
+        const bool web_motion_ok = !units_moved || (time_since_shadow < web_shadow_dt);
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && !units_moved && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
-            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || !units_moved));
+            ? (last_shadow_match_ms_ != UINT32_MAX && web_motion_ok && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
+            : (last_shadow_match_ms_ == 0u && web_motion_ok && (!throttle_pan || pan_dt_ok));
 #else
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
         // when visible units have not moved, while syncing immediately on unit translation steps.
@@ -1268,15 +1295,24 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     bool use_scene_fbo = false;
     int32_t scene_render_w = gl_vp_w;
     int32_t scene_render_h = gl_vp_h;
-#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
+#if (defined(__APPLE__) && !defined(__EMSCRIPTEN__)) || defined(__EMSCRIPTEN__)
     {
         const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
+#if defined(__EMSCRIPTEN__)
+        int64_t pixel_budget = 960000;
+        switch (view.graphics_quality) {
+            case GraphicsQuality::Low:    pixel_budget = 640000; break;
+            case GraphicsQuality::Medium: pixel_budget = 960000; break;
+            case GraphicsQuality::High:   pixel_budget = 1500000; break;
+        }
+#else
         int64_t pixel_budget = 2400000;
         switch (view.graphics_quality) {
             case GraphicsQuality::Low:    pixel_budget = 1200000; break;
             case GraphicsQuality::Medium: pixel_budget = 1750000; break;
             case GraphicsQuality::High:   pixel_budget = 2400000; break;
         }
+#endif
         if (vp_pixels > pixel_budget) {
             const double scale = std::sqrt(static_cast<double>(pixel_budget) / static_cast<double>(vp_pixels));
             const int32_t target_w = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(gl_vp_w) * scale)), 64, gl_vp_w);

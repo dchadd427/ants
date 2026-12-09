@@ -243,6 +243,27 @@ void test_conflict_swap_and_reset() {
     ASSERT_TRUE(bad.status == HotkeyBindStatus::Invalid);
     ASSERT_EQ(map.formatted(HotkeyAction::Stop), std::string("Ctrl+S"));
 
+    // F12.17: Auxiliary mouse buttons (Mouse3 / Mouse4 / Mouse5 + aliases & modifiers) bind, match, and swap cleanly;
+    // Left & Right mouse buttons stay reserved for core RTS selection/orders.
+    ASSERT_EQ(hotkey_keycode_for_mouse_button(SDL_BUTTON_LEFT), 0);
+    ASSERT_EQ(hotkey_keycode_for_mouse_button(SDL_BUTTON_RIGHT), 0);
+    ASSERT_EQ(hotkey_keycode_for_mouse_button(SDL_BUTTON_MIDDLE), kHotkeyMouseMiddle);
+    ASSERT_EQ(hotkey_keycode_for_mouse_button(SDL_BUTTON_X1), kHotkeyMouse4);
+    ASSERT_EQ(hotkey_keycode_for_mouse_button(SDL_BUTTON_X2), kHotkeyMouse5);
+    const HotkeyChord m4 = hotkey_chord_from_sdl_mouse(SDL_BUTTON_X1, 0);
+    ASSERT_TRUE(m4.valid());
+    ASSERT_EQ(format_hotkey_chord(m4), std::string("Mouse4"));
+    const HotkeyChord sm5 = hotkey_chord_from_sdl_mouse(SDL_BUTTON_X2, KMOD_SHIFT);
+    ASSERT_EQ(format_hotkey_chord(sm5), std::string("Shift+Mouse5"));
+    ASSERT_TRUE(map.set_from_string(HotkeyAction::Stop, "Mouse4").status == HotkeyBindStatus::Bound);
+    ASSERT_TRUE(map.matches(HotkeyAction::Stop, kHotkeyMouse4, 0));
+    ASSERT_FALSE(map.matches(HotkeyAction::Stop, kHotkeyMouse5, 0));
+    ASSERT_TRUE(map.set_from_string(HotkeyAction::QuickPing, "m4").status == HotkeyBindStatus::Swapped);
+    ASSERT_EQ(map.formatted(HotkeyAction::QuickPing), std::string("Mouse4"));
+    ASSERT_EQ(map.formatted(HotkeyAction::Stop), std::string("G"));
+    ASSERT_TRUE(map.set_from_string(HotkeyAction::HomeHill, "MiddleClick").status == HotkeyBindStatus::Bound);
+    ASSERT_EQ(map.formatted(HotkeyAction::HomeHill), std::string("Mouse3"));
+
     map.reset_all();
     ASSERT_FALSE(map.any_modified());
     ASSERT_EQ(map.formatted(HotkeyAction::SelectAll), std::string("Ctrl+A"));

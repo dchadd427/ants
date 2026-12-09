@@ -518,4 +518,170 @@ bool Renderer::draw_number_text(const std::string& text, int32_t x, int32_t y, i
     return drawn;
 }
 
+bool Renderer::draw_world_label(const std::string& text, int32_t center_x, int32_t y, int32_t max_w, int32_t ink_h, ants::assets::ColorRGBA color) {
+    if (text.empty() || number_path_.empty() || ink_h < 2 || max_w < 2) return false;
+    const NativeFrame f = begin_native();
+    if (!f.on) return false;
+    bool drawn = false;
+    const int32_t height_px = std::max(6, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * f.scale)));
+    const int32_t outline_px = std::max(2, health::number_outline_px(f.scale));
+    const NumberPicture* pic = number_picture(text, height_px, outline_px);
+    if (pic != nullptr && pic->texture) {
+        const SDL_Rect at = placed(center_x, y, 0, 0);
+        const int32_t avail = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(max_w) * f.scale)));
+        const double k = pic->box_w > avail ? static_cast<double>(avail) / static_cast<double>(pic->box_w) : 1.0;
+        const int32_t shown_w = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(pic->box_w) * k)));
+        const int32_t left = f.x + static_cast<int32_t>(std::lround(static_cast<double>(at.x) * f.scale)) - shown_w / 2;
+        const int32_t mid = f.y + static_cast<int32_t>(std::lround((static_cast<double>(at.y) + static_cast<double>(ink_h) * 0.5) * f.scale));
+        const SDL_Rect dst{
+            left - static_cast<int32_t>(std::lround(static_cast<double>(pic->box_x) * k)),
+            mid - pic->box_h / 2 - pic->box_y,
+            static_cast<int32_t>(std::lround(static_cast<double>(pic->w) * k)),
+            pic->h
+        };
+        backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
+        backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));
+        backend_->copy(pic->texture, nullptr, &dst);
+        drawn = true;
+    }
+    end_native(f);
+    return drawn;
+}
+
+bool Renderer::draw_directional_arrow(float cx, float cy, float ux, float uy, float radius,
+                                      ants::assets::ColorRGBA fill, ants::assets::ColorRGBA outline) {
+    if (!backend_ || radius < 1.5f) return false;
+    const float ulen = std::hypot(ux, uy);
+    if (ulen < 1e-4f) return false;
+    const float nx = ux / ulen;
+    const float ny = uy / ulen;
+    const float px_axis = -ny;
+    const float py_axis = nx;
+
+    const NativeFrame f = begin_native();
+    if (!f.on) return false;
+
+    const float scale = static_cast<float>(std::max(0.5, f.scale));
+    const float r_px = std::clamp(radius * scale, 5.0f, 96.0f);
+    const float outline_px = std::max(1.5f, 1.35f * scale);
+    const int32_t half_dim = static_cast<int32_t>(std::ceil(r_px + outline_px + 3.0f));
+    const int32_t dim = std::clamp(half_dim * 2, 16, 256);
+
+    const auto pack_rgba = [](ants::assets::ColorRGBA c) noexcept -> uint32_t {
+        return (static_cast<uint32_t>(c.r) << 24) | (static_cast<uint32_t>(c.g) << 16) |
+               (static_cast<uint32_t>(c.b) << 8) | static_cast<uint32_t>(c.a);
+    };
+    const int32_t angle_q = static_cast<int32_t>(std::lround(std::atan2(ny, nx) * 512.0f));
+    const uint32_t fill_key = pack_rgba(fill);
+    const uint32_t out_key = pack_rgba(outline);
+
+    if (!arrow_tex_ || arrow_tex_size_ != dim || arrow_angle_q_ != angle_q ||
+        arrow_fill_rgba_ != fill_key || arrow_outline_rgba_ != out_key) {
+        if (arrow_tex_ && arrow_tex_size_ != dim) {
+            backend_->destroy_texture(arrow_tex_);
+            arrow_tex_ = TextureHandle{};
+        }
+        std::vector<uint8_t> rgba(static_cast<size_t>(dim) * static_cast<size_t>(dim) * 4u, 0u);
+        const float half = static_cast<float>(dim) * 0.5f;
+
+        // Exact symmetric chevron half-profile in arrow-local space (lx forward, ay = |ly| lateral):
+        //   V0 = tip (+R, 0), V1 = wing (-0.78 R, +0.76 R), V2 = recessed notch (-0.26 R, 0).
+        const float v0x = r_px;
+        const float v0y = 0.0f;
+        const float v1x = -0.78f * r_px;
+        const float v1y = 0.76f * r_px;
+        const float v2x = -0.26f * r_px;
+        const float v2y = 0.0f;
+        const float corner_r = std::max(0.55f, 0.075f * r_px);
+
+        const auto dist_seg = [](float qx, float qy, float ax, float ay, float bx, float by) noexcept -> float {
+            const float abx = bx - ax;
+            const float aby = by - ay;
+            const float len2 = abx * abx + aby * aby;
+            const float t = (len2 > 1e-6f) ? std::clamp(((qx - ax) * abx + (qy - ay) * aby) / len2, 0.0f, 1.0f) : 0.0f;
+            return std::hypot(qx - (ax + abx * t), qy - (ay + aby * t));
+        };
+        const auto smooth01 = [](float edge0, float edge1, float x) noexcept -> float {
+            const float t = std::clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+            return t * t * (3.0f - 2.0f * t);
+        };
+
+        // Precompute inward half-space normals for edges V0->V1 and V1->V2 (interior has cross >= 0).
+        const float e01x = v1x - v0x, e01y = v1y - v0y;
+        const float e12x = v2x - v1x, e12y = v2y - v1y;
+        const float aa = 0.70f;
+
+        for (int32_t y = 0; y < dim; ++y) {
+            const float dy = (static_cast<float>(y) + 0.5f) - half;
+            for (int32_t x = 0; x < dim; ++x) {
+                const float dx = (static_cast<float>(x) + 0.5f) - half;
+                const float lx = dx * nx + dy * ny;
+                const float ay = std::abs(dx * px_axis + dy * py_axis);
+
+                const float d01 = dist_seg(lx, ay, v0x, v0y, v1x, v1y);
+                const float d12 = dist_seg(lx, ay, v1x, v1y, v2x, v2y);
+                const float d_edge = std::min(d01, d12);
+
+                // In 2D (lx, ay >= 0), V0=(+R,0), V1=(-0.78R,+0.76R), V2=(-0.26R,0) is counter-clockwise,
+                // so a point on the interior lies to the left of V0->V1 (cross >= 0) AND left of V1->V2 (cross >= 0).
+                const float c01 = e01x * (ay - v0y) - e01y * (lx - v0x);
+                const float c12 = e12x * (ay - v1y) - e12y * (lx - v1x);
+                const bool inside = (c01 >= 0.0f) && (c12 >= 0.0f);
+                const float sdf = (inside ? -d_edge : d_edge) - corner_r;
+
+                const float outer_cov = 1.0f - smooth01(-aa, aa, sdf - outline_px);
+                if (outer_cov <= 0.002f) continue;
+
+                const float inner_cov = 1.0f - smooth01(-aa, aa, sdf);
+                // Crisp metallic directional sheen: bright gleaming tip tapering subtly toward wingtips.
+                const float sheen = std::clamp(1.0f + 0.14f * (lx / r_px) - 0.10f * (ay / r_px), 0.84f, 1.14f);
+                const float fr = std::min(255.0f, static_cast<float>(fill.r) * sheen);
+                const float fg = std::min(255.0f, static_cast<float>(fill.g) * sheen);
+                const float fb = std::min(255.0f, static_cast<float>(fill.b) * sheen);
+
+                const float out_r = static_cast<float>(outline.r) * (1.0f - inner_cov) + fr * inner_cov;
+                const float out_g = static_cast<float>(outline.g) * (1.0f - inner_cov) + fg * inner_cov;
+                const float out_b = static_cast<float>(outline.b) * (1.0f - inner_cov) + fb * inner_cov;
+                const float out_a = (static_cast<float>(outline.a) * (1.0f - inner_cov) + static_cast<float>(fill.a) * inner_cov) * outer_cov;
+
+                uint8_t* dst = rgba.data() + (static_cast<size_t>(y) * static_cast<size_t>(dim) + static_cast<size_t>(x)) * 4u;
+                dst[0] = static_cast<uint8_t>(std::clamp(std::lround(out_r), 0l, 255l));
+                dst[1] = static_cast<uint8_t>(std::clamp(std::lround(out_g), 0l, 255l));
+                dst[2] = static_cast<uint8_t>(std::clamp(std::lround(out_b), 0l, 255l));
+                dst[3] = static_cast<uint8_t>(std::clamp(std::lround(out_a), 0l, 255l));
+            }
+        }
+
+        if (!arrow_tex_) {
+            arrow_tex_ = backend_->create_texture_rgba(dim, dim, TextureAccess::Streaming, rgba.data(), dim * 4);
+            if (arrow_tex_) {
+                backend_->set_texture_blend_mode(arrow_tex_, BlendMode::Blend);
+                backend_->set_texture_scale_mode(arrow_tex_, ScaleMode::Linear);
+            }
+        } else {
+            backend_->update_texture_rgba(arrow_tex_, rgba.data(), dim * 4);
+        }
+        arrow_tex_size_ = dim;
+        arrow_angle_q_ = angle_q;
+        arrow_fill_rgba_ = fill_key;
+        arrow_outline_rgba_ = out_key;
+    }
+
+    bool drawn = false;
+    if (arrow_tex_) {
+        const float pic_cx = static_cast<float>(picture_.x) + cx;
+        const float pic_cy = static_cast<float>(picture_.y) + cy;
+        const float nat_cx = static_cast<float>(f.x) + pic_cx * static_cast<float>(f.scale);
+        const float nat_cy = static_cast<float>(f.y) + pic_cy * static_cast<float>(f.scale);
+        const float fdim = static_cast<float>(dim);
+        const SDL_FRect dst{nat_cx - fdim * 0.5f, nat_cy - fdim * 0.5f, fdim, fdim};
+        backend_->set_texture_color_mod(arrow_tex_, 255, 255, 255);
+        backend_->set_texture_alpha_mod(arrow_tex_, alpha_scale_);
+        backend_->copy_f(arrow_tex_, nullptr, &dst);
+        drawn = true;
+    }
+    end_native(f);
+    return drawn;
+}
+
 }  // namespace ants::app

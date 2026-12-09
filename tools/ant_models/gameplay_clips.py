@@ -300,24 +300,22 @@ def _carry_arm_scales(ant_class: str) -> Tuple[float, float]:
 
 
 def _carry_left_grip_pose(ant_class: str) -> Tuple[Vec3, Vec3]:
-    """Return `(arm_left_base_euler, forearm_left_base_euler)` positioning the left hand beside the left hip.
+    """Return `(arm_left_base_euler, forearm_left_base_euler)` letting the left arm hang naturally at the left side.
 
-    Calibrated per class so `lunchbox_socket` (wrapped by the left hand's pincer claws / Combat fist)
-    sits cleanly outside the left hip (`x` clears thorax, legs, and Swimmer flippers with zero clipping)
-    and at `y ~= 0.41..0.48` so the carried lunchbox hangs naturally from the hand with bottom well above
-    Y=0 across the full stride.
+    Calibrated per class so the left arm hangs down alongside the hip (never held out in front like a lantern)
+    while `lunchbox_socket` stays cleanly outside the thighs/flippers with zero clipping across the full swing.
     """
     if ant_class == "combat":
-        return (-0.66, +0.16, +0.12), (-0.80, +0.12, +0.04)
+        return (-0.10, +0.08, +0.16), (-0.16, +0.06, +0.02)
     if ant_class == "fire":
-        return (-0.28, +0.64, +0.20), (+0.02, +0.64, +0.02)
+        return (+0.08, +0.16, +0.26), (-0.12, +0.08, -0.05)
     if ant_class == "thief":
-        return (-0.30, +1.14, -0.34), (+0.02, +0.68, -0.06)
+        return (+0.06, +0.22, +0.20), (-0.12, +0.10, -0.04)
     if ant_class == "bomber":
-        return (-0.26, +0.76, +0.08), (+0.04, +0.64, +0.02)
+        return (+0.08, +0.18, +0.26), (-0.12, +0.08, -0.05)
     if ant_class == "swimmer":
-        return (-0.26, +0.72, +0.34), (+0.04, +0.84, +0.02)
-    return (-0.22, +0.76, +0.20), (+0.04, +0.64, +0.02)
+        return (+0.08, +0.18, +0.34), (-0.10, +0.10, -0.04)
+    return (+0.08, +0.16, +0.26), (-0.12, +0.08, -0.05)
 
 
 def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
@@ -352,17 +350,17 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         ub_d.append((+0.11 + 0.055 * bob, -0.105 * s1, +0.042 * s1 - 0.026))
         hd_d.append((-0.08 - 0.036 * bob, +0.075 * s1, -0.030 * s1 + 0.018))
         gs_d.append((-0.07 + 0.13 * c2, +0.10 * s1, 0.0))
-        # Left arm grips the lunchbox handle firmly beside the left hip (`lunchbox_socket` on `forearm_left`),
-        # swinging smoothly fore-and-aft (`-ry` drives the outstretched left hand forward along +Z as s1 > 0)
-        # while maintaining full lateral & vertical clearance so the lunchbox never clips legs or ground.
+        # Left arm hangs naturally at the left hip and swings freely back and forth (`rx` fore-and-aft pendulum
+        # in natural counter-phase to `arm_right`), carrying the swinging lunchbox beside the leg with clean clearance.
+        l_swing = -0.54 * l_sc * s1
         al_d.append((
-            al_rx - l_sc * (0.12 * s1 + 0.03 * abs(s1)),
-            al_ry - l_sc * 0.22 * s1,
-            al_rz + l_sc * (0.04 * bob + 0.03 * max(0.0, -s1)),
+            al_rx + l_swing,
+            al_ry - l_sc * 0.08 * s1,
+            al_rz + l_sc * (0.04 * bob + 0.04 * abs(s1)),
         ))
         fl_d.append((
-            fl_rx - l_sc * 0.05 * s1,
-            fl_ry - l_sc * 0.05 * s1,
+            fl_rx - l_sc * (0.16 * max(0.0, -l_swing) - 0.06 * max(0.0, l_swing)),
+            fl_ry,
             fl_rz,
         ))
         # Right arm swings freely in natural walking counter-phase (forward when left lunchbox hand swings back).
@@ -430,8 +428,8 @@ def _add_carry_idle(scene: SceneBuilder, ant_class: str) -> AnimationClip:
         ub_d.append((+0.05 + 0.022 * dip, -0.020 * s1, -0.024 - 0.014 * s1))
         hd_d.append((-0.04 - 0.016 * dip, +0.058 * s1, +0.018 + 0.014 * s1))
         gs_d.append((-0.04 + 0.030 * dip, 0.0, 0.0))
-        # Left arm holds the lunchbox handle firmly beside the left hip with gentle breathing heft.
-        al_d.append((al_rx - l_sc * 0.03 * s1, al_ry - l_sc * 0.02 * s1, al_rz + l_sc * 0.025 * dip))
+        # Left arm hangs relaxed beside the left hip holding the lunchbox handle with gentle breathing sway.
+        al_d.append((al_rx - l_sc * 0.04 * s1, al_ry - l_sc * 0.015 * s1, al_rz + l_sc * 0.020 * dip))
         fl_d.append((fl_rx - l_sc * 0.025 * dip, fl_ry, fl_rz))
         # Right arm relaxed & balanced at the side (shovel/magnifying glass held steadily).
         ar_d.append((r_sc * (-0.04 + 0.04 * dip), 0.0, r_sc * (-0.10 - 0.03 * dip)))
@@ -844,7 +842,7 @@ def _add_swimmer_bridge_demolish(scene: SceneBuilder, clip_name: str, dur: float
         if node_n in scene.nodes and scene.get_node(node_n):
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
 
-    # Reuse Swimmer's hidden dirt/water toss FX prop to show pried planks/spray flying upward-back!
+    # Reuse Swimmer's hidden dirt/water toss FX prop to show dug mud clods/spray flying upward-back!
     toss_node = "swimmer_water_toss" if water else "swimmer_dirt_toss"
     if toss_node in scene.nodes:
         hide_origin = _rest_t(scene, toss_node)

@@ -310,6 +310,7 @@ private:
 
     // Per-step baseline counters & latched event flags
     uint32_t baseline_eggs_{0};
+    bool lesson2_hatch_started_{false};
     uint32_t baseline_green_ants_{0};
     uint32_t baseline_green_score_{0};
     uint32_t baseline_bombs_defused_{0};

@@ -413,8 +413,20 @@ void Application::update_tutorial(float dt) {
 
 void Application::render_tutorial_overlay() {
     if (!tutorial_active() || !tutorial_overlay_ || !renderer_ || state_ != AppState::Playing) return;
-    tutorial_overlay_->render(*renderer_, layout_.view(), renderer_->camera(),
-                              tutorial_->snapshot(), renderer_->animation_time_sec());
+    int32_t bottom_reserve_px = 0;
+    const LayoutRect view = layout_.view();
+    if (hud_.hud_3d().selection_visible()) {
+        const auto& hl = hud_.hud_3d().layout();
+        int32_t top_y = view.bottom();
+        if (hl.selection_card.h > 0) top_y = std::min(top_y, hl.selection_card.y);
+        if (hl.btn_hatch.h > 0) top_y = std::min(top_y, hl.btn_hatch.y);
+        if (top_y < view.bottom()) {
+            bottom_reserve_px = (view.bottom() - top_y) + 8;
+        }
+    }
+    tutorial_overlay_->render(*renderer_, view, renderer_->camera(),
+                              tutorial_->snapshot(), renderer_->animation_time_sec(),
+                              bottom_reserve_px);
 }
 
 bool Application::handle_tutorial_mouse_motion(int32_t x, int32_t y) {

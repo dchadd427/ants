@@ -1157,14 +1157,14 @@ void emit_fire_preignition(const SceneAnt& ant,
         });
     }
 
-    // 2. Growing scorch mark with glowing ember veins (connects directly into wallup04 charcoal bed)
+    // 2. Warm golden-amber heat shimmer directly on the terrain (zero black scorch base under flames)
     if (u >= 0.32f) {
         const float su = smooth01((u - 0.32f) / 0.68f);
-        out.alpha_discs.push_back(VfxGroundDisc3D{
-            fx, 0.016f, fz, lerpf(0.16f, 0.56f, su),
-            su, hash01(base_seed + 7u) * kTwoPi, 0.20f, hash01(base_seed + 11u),
-            0.06f, 0.04f, 0.03f, su * 0.78f,
-            0.0f, su * 1.10f, 0.0f, 0.0f
+        out.additive_discs.push_back(VfxGroundDisc3D{
+            fx, 0.018f, fz, lerpf(0.14f, 0.44f, su),
+            su, hash01(base_seed + 7u) * kTwoPi, 0.22f, hash01(base_seed + 11u),
+            1.00f, 0.62f, 0.16f, su * 0.44f,
+            5.0f, 0.0f, 0.0f, 0.0f
         });
     }
 

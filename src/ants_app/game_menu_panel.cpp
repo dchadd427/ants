@@ -686,31 +686,34 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
             }
             y += height;
         }
-        if (section == game_menu::Section::Game) {
-            y += paint_reset_all_row_2d(renderer, metrics, pane, y, hover_blocked, items);
-        }
         content = y - (kWellY + 6 - scroll_) + 6;
     }
     if (renderer != nullptr) renderer->clear_clip_rect();
     content_h_ = content;
-    // the foot: the note and the action buttons
+    // the foot: always-visible Reset Defaults + the note and the action buttons
     const bool in_tutorial = (host_.get(game_menu::kFactTutorial) == 1);
+    const int32_t reset_w = in_tutorial ? 112 : 116;
+    const LayoutRect reset_r = s.rect(kInX, kFootY, reset_w, kButtonH);
+    add(Part::ResetAll, reset_r, 0, 0);
+    if (renderer != nullptr) {
+        t.strip(kInX, kFootY, reset_w, "Reset Defaults", is_pressed(Part::ResetAll, 0, 0) ? 2 : (over(reset_r) && !hover_blocked ? 1 : 0), 12.0);
+    }
     const LayoutRect resume = s.rect(kInR - 118 - 8 - 128, kFootY, 118, kButtonH), leave = s.rect(kInR - 128, kFootY, 128, kButtonH);
     if (in_tutorial) {
-        const LayoutRect restart = s.rect(kInR - 118 - 8 - 128 - 8 - 122, kFootY, 122, kButtonH);
-        const LayoutRect restart_all = s.rect(kInR - 118 - 8 - 128 - 8 - 122 - 8 - 128, kFootY, 128, kButtonH);
+        const LayoutRect restart = s.rect(kInR - 118 - 8 - 128 - 8 - 118, kFootY, 118, kButtonH);
+        const LayoutRect restart_all = s.rect(kInR - 118 - 8 - 128 - 8 - 118 - 8 - 126, kFootY, 126, kButtonH);
         add(Part::RestartTutorial, restart_all, 0, 0);
         add(Part::RestartLesson, restart, 0, 0);
         if (renderer != nullptr) {
-            t.strip(kInR - 118 - 8 - 128 - 8 - 122 - 8 - 128, kFootY, 128, "Restart Tutorial", is_pressed(Part::RestartTutorial, 0, 0) ? 2 : (over(restart_all) && !hover_blocked ? 1 : 0), 12.5);
-            t.strip(kInR - 118 - 8 - 128 - 8 - 122, kFootY, 122, "Restart Lesson", is_pressed(Part::RestartLesson, 0, 0) ? 2 : (over(restart) && !hover_blocked ? 1 : 0), 12.5);
+            t.strip(kInR - 118 - 8 - 128 - 8 - 118 - 8 - 126, kFootY, 126, "Restart Tutorial", is_pressed(Part::RestartTutorial, 0, 0) ? 2 : (over(restart_all) && !hover_blocked ? 1 : 0), 12.0);
+            t.strip(kInR - 118 - 8 - 128 - 8 - 118, kFootY, 118, "Restart Lesson", is_pressed(Part::RestartLesson, 0, 0) ? 2 : (over(restart) && !hover_blocked ? 1 : 0), 12.0);
         }
     }
     add(Part::Resume, resume, 0, 0);
     add(Part::Leave, leave, 0, 0);
     if (renderer != nullptr) {
         if (!in_tutorial) {
-            t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.", kInX, kInB - 8, ColorRGBA{31, 23, 51, 255}, 12.0);
+            t.text(watching_ ? "Replay keeps playing." : "Game keeps running.", kInX + reset_w + 10, kInB - 8, ColorRGBA{31, 23, 51, 255}, 11.5);
         }
         t.strip(kInR - 118 - 8 - 128, kFootY, 118, "Resume", is_pressed(Part::Resume, 0, 0) ? 2 : (over(resume) && !hover_blocked ? 1 : 0), 15.0);
         t.strip(kInR - 128, kFootY, 128, in_tutorial ? "Exit Tutorial" : "Leave game", is_pressed(Part::Leave, 0, 0) ? 2 : (over(leave) && !hover_blocked ? 1 : 0), 15.0);
@@ -1119,9 +1122,6 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
             }
             y += height;
         }
-        if (section == game_menu::Section::Game) {
-            y += paint_reset_all_row_3d(renderer, metrics, pane, y, hover_blocked, items);
-        }
         content = y - (kWellY3D + 8 - scroll_) + 8;
     }
 
@@ -1141,46 +1141,63 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
         t.fill(track_x, thumb_y, 3, thumb_h, ColorRGBA{240, 188, 86, 165});
     }
 
-    // 4. Footer bar (context-aware: Main Menu shows Done; In Match / Watch shows Resume + Leave game)
+    // 4. Footer bar (always-visible Reset Defaults across all tabs + context-aware Done / Resume / Leave game)
     if (renderer != nullptr) {
         t.fill(18, kFootTop3D, kMenuPanelW - 36, 1, ColorRGBA{160, 178, 198, 48});
     }
     if (from_start_menu_) {
-        const LayoutRect done_r = s.rect(kMenuPanelW - 18 - 128, kFootBtnY3D, 128, kFootBtnH3D);
+        const int32_t done_x = kMenuPanelW - 18 - 128;
+        const int32_t reset_w = 136;
+        const int32_t reset_x = done_x - 10 - reset_w;
+        const LayoutRect reset_r = s.rect(reset_x, kFootBtnY3D, reset_w, kFootBtnH3D);
+        const LayoutRect done_r = s.rect(done_x, kFootBtnY3D, 128, kFootBtnH3D);
+        add(Part::ResetAll, reset_r, 0, 0);
         add(Part::Resume, done_r, 0, 0);
         if (renderer != nullptr) {
             t.text("Changes are saved automatically.", 22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
-            draw_glass_btn(kMenuPanelW - 18 - 128, kFootBtnY3D, 128, kFootBtnH3D, "Done",
+            const bool rhov = over(reset_r) && !hover_blocked;
+            const bool rprs = is_pressed(Part::ResetAll, 0, 0);
+            draw_glass_btn(reset_x, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
+                           false, rhov, rprs, false, rhov || rprs, 12.0);
+            draw_glass_btn(done_x, kFootBtnY3D, 128, kFootBtnH3D, "Done",
                            false, over(done_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
         }
     } else {
         const bool in_tut = (host_.get(game_menu::kFactTutorial) == 1);
+        const int32_t reset_w = in_tut ? 122 : 128;
+        const LayoutRect reset_r = s.rect(18, kFootBtnY3D, reset_w, kFootBtnH3D);
+        add(Part::ResetAll, reset_r, 0, 0);
         const int32_t leave_x = kMenuPanelW - 18 - 128;
-        const int32_t resume_x = leave_x - 10 - 118;
-        const LayoutRect resume_r = s.rect(resume_x, kFootBtnY3D, 118, kFootBtnH3D);
+        const int32_t resume_w = in_tut ? 110 : 118;
+        const int32_t resume_x = leave_x - 10 - resume_w;
+        const LayoutRect resume_r = s.rect(resume_x, kFootBtnY3D, resume_w, kFootBtnH3D);
         const LayoutRect leave_r = s.rect(leave_x, kFootBtnY3D, 128, kFootBtnH3D);
         if (in_tut) {
-            const int32_t restart_x = resume_x - 8 - 126;
-            const int32_t restart_all_x = restart_x - 8 - 132;
-            const LayoutRect restart_r = s.rect(restart_x, kFootBtnY3D, 126, kFootBtnH3D);
-            const LayoutRect restart_all_r = s.rect(restart_all_x, kFootBtnY3D, 132, kFootBtnH3D);
+            const int32_t restart_x = resume_x - 8 - 120;
+            const int32_t restart_all_x = restart_x - 8 - 126;
+            const LayoutRect restart_r = s.rect(restart_x, kFootBtnY3D, 120, kFootBtnH3D);
+            const LayoutRect restart_all_r = s.rect(restart_all_x, kFootBtnY3D, 126, kFootBtnH3D);
             add(Part::RestartTutorial, restart_all_r, 0, 0);
             add(Part::RestartLesson, restart_r, 0, 0);
             if (renderer != nullptr) {
-                draw_glass_btn(restart_all_x, kFootBtnY3D, 132, kFootBtnH3D, "Restart Tutorial",
-                               false, over(restart_all_r) && !hover_blocked, is_pressed(Part::RestartTutorial, 0, 0), false, false, 12.0);
-                draw_glass_btn(restart_x, kFootBtnY3D, 126, kFootBtnH3D, "Restart Lesson",
-                               false, over(restart_r) && !hover_blocked, is_pressed(Part::RestartLesson, 0, 0), false, false, 12.0);
+                draw_glass_btn(restart_all_x, kFootBtnY3D, 126, kFootBtnH3D, "Restart Tutorial",
+                               false, over(restart_all_r) && !hover_blocked, is_pressed(Part::RestartTutorial, 0, 0), false, false, 11.5);
+                draw_glass_btn(restart_x, kFootBtnY3D, 120, kFootBtnH3D, "Restart Lesson",
+                               false, over(restart_r) && !hover_blocked, is_pressed(Part::RestartLesson, 0, 0), false, false, 11.5);
             }
         }
         add(Part::Resume, resume_r, 0, 0);
         add(Part::Leave, leave_r, 0, 0);
         if (renderer != nullptr) {
+            const bool rhov = over(reset_r) && !hover_blocked;
+            const bool rprs = is_pressed(Part::ResetAll, 0, 0);
+            draw_glass_btn(18, kFootBtnY3D, reset_w, kFootBtnH3D, "Reset Defaults",
+                           false, rhov, rprs, false, rhov || rprs, 11.5);
             if (!in_tut) {
-                t.text(watching_ ? "The replay keeps playing." : "The game keeps running while this menu is open.",
-                       22, kFootBtnY3D + 19, kTextMuted3D, 11.5);
+                t.text(watching_ ? "The replay keeps playing." : "The game keeps running.",
+                       18 + reset_w + 12, kFootBtnY3D + 19, kTextMuted3D, 11.0);
             }
-            draw_glass_btn(resume_x, kFootBtnY3D, 118, kFootBtnH3D, "Resume",
+            draw_glass_btn(resume_x, kFootBtnY3D, resume_w, kFootBtnH3D, "Resume",
                            false, over(resume_r) && !hover_blocked, is_pressed(Part::Resume, 0, 0), true, false, 13.5);
             draw_glass_btn(leave_x, kFootBtnY3D, 128, kFootBtnH3D, in_tut ? "Exit Tutorial" : "Leave game",
                            false, over(leave_r) && !hover_blocked, is_pressed(Part::Leave, 0, 0), false, true, 13.0);
@@ -1391,10 +1408,14 @@ bool GameMenuPanel::on_mouse_down(int32_t x, int32_t y, uint8_t button) {
     if (!open_) return false;
     pointer_x_ = x;
     pointer_y_ = y;
-    if (button != 1) return true;                                       // (SDL_BUTTON_LEFT: only the left button acts)
+    const bool modal_up = asking_ || asking_reset_all_;
+    if (capturing_hotkey_ >= 0 && !modal_up && hotkey_keycode_for_mouse_button(button) != 0) {
+        handle_hotkey_capture_mouse(button, static_cast<uint16_t>(SDL_GetModState()));
+        return true;
+    }
+    if (button != 1) return true;                                       // (SDL_BUTTON_LEFT: only the left button acts for UI)
     const std::vector<Item> list = items();
     const int at = item_at(list, x, y);
-    const bool modal_up = asking_ || asking_reset_all_;
     if (dropdown_row_ >= 0 && !modal_up) {
         pressing_ = false;
         dragging_ = false;

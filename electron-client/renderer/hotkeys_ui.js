@@ -89,7 +89,7 @@
       capturingAction = actionKey;
       const found = getActions().find((a) => a.action === actionKey);
       const label = found ? found.label : actionKey;
-      setStatus(`Press any key combination for "${label}" (Esc to cancel).`, 'info');
+      setStatus(`Press a key or Mouse3/4/5 for "${label}" (Esc to cancel).`, 'info');
       render();
     }
 
@@ -161,6 +161,35 @@
       return true;
     }
 
+    function handleMouseDown(ev) {
+      if (!capturingAction || !ini || typeof ini.mouseEventToHotkeyChord !== 'function') return false;
+      const btn = ev && typeof ev.button === 'number' ? ev.button : -1;
+      if (btn !== 1 && btn !== 3 && btn !== 4) return false;
+      if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+      if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+      if (ev && typeof ev.stopImmediatePropagation === 'function') ev.stopImmediatePropagation();
+
+      const parsed = ini.mouseEventToHotkeyChord(ev);
+      if (!parsed.ok) return true;
+      const targetAction = capturingAction;
+      const found = getActions().find((a) => a.action === targetAction);
+      const res = ini.bindHotkeyWithSwap(getHotkeys(), targetAction, parsed.chord);
+      if (!res.ok) {
+        setStatus('Could not bind that mouse button. Try another key or Esc to cancel.', 'warn');
+        return true;
+      }
+      capturingAction = '';
+      setHotkeys(res.hotkeys);
+      const label = found ? found.label : targetAction;
+      if (res.swappedWith) {
+        setStatus(`Bound "${label}" to ${res.chord} (swapped with "${res.swappedWith.label}").`, 'ok');
+      } else {
+        setStatus(`Bound "${label}" to ${res.chord}.`, 'ok');
+      }
+      render();
+      return true;
+    }
+
     function renderChordVisual(parent, chord) {
       const parts = String(chord || '').split('+').filter(Boolean);
       parts.forEach((part, idx) => {
@@ -215,7 +244,7 @@
           keyBtn.dataset.hotkeyAction = item.action;
           keyBtn.setAttribute('aria-label', `${item.label}: ${chord}. Click to rebind.`);
           if (isCapturingThis) {
-            keyBtn.appendChild(createEl('span', 'hk-listen-txt', 'Press a key...'));
+            keyBtn.appendChild(createEl('span', 'hk-listen-txt', 'Press key / mouse...'));
           } else {
             renderChordVisual(keyBtn, chord);
           }
@@ -263,6 +292,7 @@
       wireEvents,
       render,
       handleKeyDown,
+      handleMouseDown,
       startCapture,
       cancelCapture,
       resetOne,

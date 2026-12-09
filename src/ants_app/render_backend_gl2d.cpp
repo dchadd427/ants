@@ -321,6 +321,7 @@ void Gl2dBackend::shutdown() {
     gl_ctx_ = nullptr;
     window_ = nullptr;
     white_tex_ = vbo_ = vao_ = program_ = 0;
+    vbo_cap_bytes_ = 0u;
     u_proj_size_ = u_flip_y_ = u_tex_ = -1;
     current_target_ = TextureHandle{0};
     default_clip_enabled_ = false;
@@ -702,15 +703,29 @@ void Gl2dBackend::flush() {
     gl::active_texture(gl::kTexture0);
     gl::bind_texture(gl::kTexture2D, batch_tex_);
 
-    // Exact-size glBufferData(GL_STREAM_DRAW) orphans the VBO cleanly per batch, avoiding
-    // synchronous macOS Metal-GL driver stalls / shadow copies on glBufferSubData.
     const size_t count = batch_.size();
+    const size_t bytes = count * sizeof(Vertex);
     gl::bind_vertex_array(vao_);
     gl::bind_buffer(gl::kArrayBuffer, vbo_);
+#if defined(__EMSCRIPTEN__)
+    if (bytes > vbo_cap_bytes_) {
+        vbo_cap_bytes_ = std::max<size_t>(std::max(bytes, vbo_cap_bytes_ * 2u), 65536u);
+        gl::buffer_data(gl::kArrayBuffer,
+                        static_cast<gl::GLsizeiptr>(vbo_cap_bytes_),
+                        nullptr,
+                        gl::kDynamicDraw);
+    }
+    gl::buffer_sub_data(gl::kArrayBuffer, 0,
+                        static_cast<gl::GLsizeiptr>(bytes),
+                        batch_.data());
+#else
+    // Exact-size glBufferData(GL_STREAM_DRAW) orphans the VBO cleanly per batch, avoiding
+    // synchronous macOS Metal-GL driver stalls / shadow copies on glBufferSubData.
     gl::buffer_data(gl::kArrayBuffer,
-                    static_cast<gl::GLsizeiptr>(count * sizeof(Vertex)),
+                    static_cast<gl::GLsizeiptr>(bytes),
                     batch_.data(),
                     gl::kStreamDraw);
+#endif
     gl::draw_arrays(gl::kTriangles, 0, static_cast<gl::GLsizei>(count));
     gl::bind_vertex_array(0);
 

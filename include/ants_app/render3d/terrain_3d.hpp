@@ -156,8 +156,10 @@ private:
     gl::GLuint quad_vao_{0};
     gl::GLuint quad_vbo_{0};
     gl::GLuint chunk_inst_vbo_{0};
+    size_t chunk_inst_vbo_cap_{0u};
     gl::GLuint water_quad_vao_{0};
     gl::GLuint water_chunk_inst_vbo_{0};
+    size_t water_chunk_inst_vbo_cap_{0u};
     gl::GLuint empty_vao_{0};
     gl::GLuint bank_vao_{0};
     gl::GLuint bank_vbo_{0};

@@ -46,8 +46,10 @@ public:
 
     struct DrawGroup {
         const GlModelAsset* asset{nullptr};
+        const GlModelAsset* shadow_asset{nullptr};
         uint32_t base_instance{0};
         uint32_t instance_count{0};
+        bool is_ambient_bug{false};
     };
 
     UnitsRenderer3D() = default;
@@ -75,7 +77,8 @@ public:
                  float time_sec,
                  std::vector<WaterRipple>& ripples_out,
                  std::vector<InstanceData3D>& carried_lunchboxes_out,
-                 const ants::sim::Grid* grid = nullptr);
+                 const ants::sim::Grid* grid = nullptr,
+                 int32_t quality = 2);
 
     const GlUniformBuffer& team_ubo() const noexcept { return team_ubo_; }
     /// Updates the TeamColorBlock GPU UBO live from optional per-seat RGB overrides (empty slots keep default presets).

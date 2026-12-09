@@ -94,13 +94,13 @@ HEAD_CENTER: Vec3 = (0.0, 0.878, 0.152)
 HEAD_SCALE = 1.00
 EYE_OFFSET: Vec3 = (0.098, -0.002, 0.128)  # left eye relative to head center
 
-# Wide-sweeping curved gorilla arm path (left +X; right -X mirrors cleanly; tightened S/SE/SW stance).
+# Wide-sweeping curved gorilla arm path (left +X; right -X mirrors cleanly; athletic compact 1998 silhouette).
 ARM_PTS_LEFT: List[Vec3] = [
-    (0.320, 0.680, -0.015),   # broad rounded shoulder socket
-    (0.482, 0.560, 0.028),    # bulging outer ape bicep
-    (0.514, 0.372, 0.092),    # sweeping muscular outer elbow/forearm
-    (0.442, 0.236, 0.185),    # heavy beveled gauntlet wrist
-    (0.392, 0.190, 0.228),    # low crouched dark fist center
+    (0.282, 0.680, -0.015),   # broad muscular shoulder socket
+    (0.428, 0.562, 0.025),    # muscular outer ape bicep
+    (0.458, 0.376, 0.088),    # sweeping muscular outer elbow/forearm
+    (0.398, 0.240, 0.176),    # heavy beveled gauntlet wrist
+    (0.354, 0.194, 0.216),    # low crouched dark fist center
 ]
 
 
@@ -218,86 +218,85 @@ def _sculpted_ribbon_mesh(
 # ---------------------------------------------------------------------------
 
 def _upright_torso_deform(pos: np.ndarray) -> np.ndarray:
-    """Sculpt a big, powerful armored commando upper back & lats tapering to hips (with room for proud neck)."""
+    """Sculpt an athletic V-tapered armored commando upper back & lats tapering cleanly to a compact waist."""
     p = pos.copy()
     x, y, z = p[:, 0], p[:, 1], p[:, 2]
     upper = np.clip((y + 0.04) / 0.24, 0.0, 1.0)
     lower = np.clip(-y / 0.24, 0.0, 1.0)
-    p[:, 0] = x * (1.0 + 0.11 * upper - 0.24 * (lower ** 1.45))
-    p[:, 2] = z * (1.0 - 0.14 * (lower ** 1.35))
-    # Fuller, deeper muscular upper back & lats curving smoothly down behind the elevated neck.
+    p[:, 0] = x * (1.0 + 0.10 * upper - 0.30 * (lower ** 1.40))
+    p[:, 2] = z * (1.0 - 0.22 * (lower ** 1.30))
     back_swell = np.clip((-z) / 0.22, 0.0, 1.0) * np.exp(-((y - 0.04) / 0.18) ** 2)
-    p[:, 2] -= 0.030 * back_swell
+    p[:, 2] -= 0.018 * back_swell
     spine = np.exp(-(x / 0.024) ** 2) * np.clip((-z) / 0.18, 0.0, 1.0)
-    p[:, 2] += 0.009 * spine
+    p[:, 2] += 0.008 * spine
     return p
 
 
 def _build_torso(scene: SceneBuilder) -> np.ndarray:
-    """Build powerful broad commando torso with big upper back, elevated dark neck, pauldrons, and gaster."""
+    """Build athletic V-tapered commando torso with muscular upper back, elevated dark neck, pauldrons, and gaster."""
     lod = get_lod()
-    core = superellipsoid(0.248, 0.214, 0.206, e1=0.84, e2=0.88, u_segs=20, v_segs=14, name="thorax_core", material="chitin_dark").translate(0.0, 0.505, -0.026)
-    # Massive, powerful armored upper back & lats (~0.835 shoulder crown, sitting cleanly below elevated neck!).
+    core = superellipsoid(0.208, 0.202, 0.168, e1=0.84, e2=0.88, u_segs=20, v_segs=14, name="thorax_core", material="chitin_dark").translate(0.0, 0.505, -0.022)
+    # Muscular V-tapered armored upper back & lats (leaner depth & tighter waist matching 1998 `acst`).
     dorsal = (
-        superellipsoid(0.336, 0.232, 0.248, e1=0.82, e2=0.86, u_segs=26, v_segs=18, name="dorsal_carapace", material="chitin_team")
+        superellipsoid(0.288, 0.222, 0.206, e1=0.82, e2=0.86, u_segs=26, v_segs=18, name="dorsal_carapace", material="chitin_team")
         .deform(_upright_torso_deform)
         .rotate_xyz(rx=0.08)
-        .translate(0.0, 0.608, -0.056)
+        .translate(0.0, 0.608, -0.048)
     )
-    chest = superellipsoid(0.266, 0.196, 0.160, e1=0.82, e2=0.86, u_segs=20, v_segs=14, name="barrel_chest", material="chitin_team").rotate_xyz(rx=0.08).translate(0.0, 0.540, 0.072)
+    chest = superellipsoid(0.226, 0.184, 0.132, e1=0.82, e2=0.86, u_segs=20, v_segs=14, name="barrel_chest", material="chitin_team").rotate_xyz(rx=0.08).translate(0.0, 0.542, 0.056)
     scene.add("body", [core, dorsal, chest])
     shell: List[MeshPart] = [core, dorsal, chest]
     if lod != "lod1":
-        pec_l = superellipsoid(0.132, 0.104, 0.068, e1=0.82, e2=0.84, u_segs=16, v_segs=12, name="pectoral_plate", material="chitin_team").rotate_xyz(rx=0.14, ry=0.28, rz=-0.06).translate(0.118, 0.576, 0.148)
+        pec_l = superellipsoid(0.114, 0.094, 0.058, e1=0.82, e2=0.84, u_segs=16, v_segs=12, name="pectoral_plate", material="chitin_team").rotate_xyz(rx=0.14, ry=0.28, rz=-0.06).translate(0.104, 0.578, 0.122)
         left_pec, right_pec = scene.add_mirrored("body", pec_l)
         shell.extend([left_pec, right_pec])
 
-    # Rounded segmented lower abdominal plates tapering neatly into the crouched pelvis.
+    # Lean segmented lower abdominal plates tapering neatly into the crouched pelvis.
     abs_parts: List[MeshPart] = []
     if lod != "lod1":
-        for i, (y, rx, rz, z) in enumerate(((0.394, 0.172, 0.112, 0.068), (0.336, 0.140, 0.094, 0.046))):
-            plate = superellipsoid(rx, 0.038, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
+        for i, (y, rx, rz, z) in enumerate(((0.394, 0.140, 0.088, 0.052), (0.336, 0.116, 0.074, 0.036))):
+            plate = superellipsoid(rx, 0.036, rz, e1=0.76, e2=0.82, u_segs=18, v_segs=10, name=f"ab_plate_{i}", material="chitin_team").rotate_xyz(rx=0.14).translate(0.0, y, z)
             abs_parts.append(plate)
-            seam = torus_arc(rx * 0.94, 0.0065, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.020, z)
+            seam = torus_arc(rx * 0.94, 0.0060, u_segs=18, v_segs=6, plane="xz", name=f"ab_seam_{i}", material="chitin_dark").scale(1.0, 1.0, rz / rx).rotate_xyz(rx=0.14).translate(0.0, y - 0.018, z)
             scene.add("body", seam)
         scene.add("body", abs_parts)
 
-    pelvis = superellipsoid(0.165, 0.096, 0.142, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.055)
-    # Thick muscular dark neck tucked snugly between massive squared shoulders (zero thin neck gap).
-    neck = superellipsoid(0.162, 0.112, 0.162, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.752, 0.094)
+    pelvis = superellipsoid(0.142, 0.090, 0.118, e1=0.86, e2=0.88, u_segs=18, v_segs=12, name="pelvis_core", material="chitin_dark").translate(0.0, 0.300, -0.048)
+    # Thick muscular dark neck tucked snugly between broad shoulders (zero thin neck gap).
+    neck = superellipsoid(0.154, 0.110, 0.150, e1=0.68, e2=0.80, u_segs=18, v_segs=12, name="neck_collar", material="chitin_dark").rotate_xyz(rx=0.32).translate(0.0, 0.752, 0.088)
     scene.add("body", [pelvis, neck])
     if lod != "lod1":
-        neck_ring = torus_arc(0.152, 0.014, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.768, 0.106)
+        neck_ring = torus_arc(0.146, 0.013, u_segs=20, v_segs=8, plane="xz", name="neck_band", material="chitin_dark").scale(1.04, 1.0, 0.94).rotate_xyz(rx=0.32).translate(0.0, 0.768, 0.100)
         scene.add("body", neck_ring)
         sh_socket = (
-            ellipsoid(0.056, 0.084, 0.086, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
+            ellipsoid(0.052, 0.080, 0.080, u_segs=14, v_segs=10, name="shoulder_socket", material="chitin_dark")
             .rotate_xyz(rz=-0.24)
-            .translate(0.324, 0.672, -0.014)
+            .translate(0.282, 0.672, -0.014)
         )
         scene.add_mirrored("body", sh_socket)
 
     # Compact pointed 3-step gaster tucked tightly down-back behind the hips (keeps 901 E depth tight!).
     gaster_profile = [
-        (0.000, 0.000), (0.030, 0.018), (0.068, 0.050), (0.060, 0.056),
-        (0.094, 0.084), (0.106, 0.118), (0.096, 0.125),
-        (0.112, 0.148), (0.108, 0.192), (0.078, 0.228), (0.000, 0.248),
+        (0.000, 0.000), (0.028, 0.018), (0.064, 0.048), (0.056, 0.054),
+        (0.088, 0.082), (0.098, 0.114), (0.090, 0.120),
+        (0.104, 0.144), (0.100, 0.186), (0.072, 0.220), (0.000, 0.238),
     ]
     tilt = -0.34
     gaster = (
         lathe(gaster_profile, radial_segs=22, cap_bottom=False, cap_top=False, axis="z", name="gaster", material="chitin_team")
-        .scale(1.06, 0.94, 1.0)
+        .scale(1.02, 0.92, 1.0)
         .rotate_xyz(rx=tilt)
-        .translate(0.0, 0.195, -0.345)
+        .translate(0.0, 0.195, -0.305)
     )
     scene.add("gaster", gaster)
     if lod != "lod1":
-        for idx, (s_local, maj_r) in enumerate(((0.125, 0.100), (0.056, 0.064))):
+        for idx, (s_local, maj_r) in enumerate(((0.120, 0.094), (0.054, 0.060))):
             ring = (
-                torus_arc(maj_r, 0.0068, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
+                torus_arc(maj_r, 0.0064, u_segs=24, v_segs=8, plane="xy", name=f"gaster_seam_{idx}", material="chitin_dark")
                 .translate(0.0, 0.0, s_local)
-                .scale(1.06, 0.94, 1.0)
+                .scale(1.02, 0.92, 1.0)
                 .rotate_xyz(rx=tilt)
-                .translate(0.0, 0.195, -0.345)
+                .translate(0.0, 0.195, -0.305)
             )
             scene.add("gaster", ring)
 
@@ -563,9 +562,9 @@ def _build_arms(scene: SceneBuilder) -> Tuple[np.ndarray, np.ndarray, List[MeshP
         f_r_parts.append(part.mirror_x(f"{part.name}_right"))
 
     deltoid_l = (
-        superellipsoid(0.126, 0.118, 0.126, e1=0.68, e2=0.72, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
+        superellipsoid(0.114, 0.108, 0.114, e1=0.68, e2=0.72, u_segs=18, v_segs=12, name="deltoid_cap", material="chitin_team")
         .rotate_xyz(rz=-0.46)
-        .translate(0.402, 0.676, -0.004)
+        .translate(0.354, 0.676, -0.004)
     )
     deltoid_r = deltoid_l.mirror_x("deltoid_cap_right")
     if lod != "lod1":
