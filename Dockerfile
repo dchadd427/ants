@@ -237,6 +237,23 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     done && \
     test -s /src/robots.txt && test -s /src/sitemap.xml && test -s /src/sitemap-library.xml
 
+# Stamp local CSS/JS references across all built HTML pages with a deterministic content hash so browsers never serve stale stylesheets or scripts after a deploy.
+COPY tools/stamp_web_assets.py /src/tools/stamp_web_assets.py
+COPY electron-client/renderer/*.css electron-client/renderer/*.js /src/electron-client/renderer/
+COPY electron-client/src/*.js /src/electron-client/src/
+RUN python3 tools/stamp_web_assets.py \
+        --auto-hash /src/web \
+        --auto-hash /src/electron-client \
+        /src/build_web/src/ants_app/index.html \
+        /src/lobby.html \
+        /src/matches.html \
+        /src/match.html \
+        /src/legal.html \
+        /src/mapmaker.html \
+        /src/web/admin.html \
+        /src/changelog/changelog.html \
+        --root /src/map_site/html
+
 
 # The skills that teach a person's own AI to make maps (docs/MAP_AI.md, "The skills"): the committed folders of ai_skills/ packed by tools/make_ai_skills.py --build (Python standard library only; it reads nothing but
 # ai_skills/, the tests hold the numbers inside the skills to their sources) into one zip for each skill, all.zip, the folders and index.json, served at /ai/skills/. After the compile layers, so that it does not rebuild the game.
