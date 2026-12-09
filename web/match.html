@@ -126,7 +126,9 @@
         var s = panel('replay', 'rep-h'); s.hidden = true; s.setAttribute('tabindex', '-1');
         var head = el('div', 'rhead'), h2 = el('h2', '', 'Replay'); h2.id = 'rep-h'; head.appendChild(h2);
         var r = el('div', 'r'), full = el('button', 'btn sm', 'Fullscreen'); full.type = 'button'; full.id = 'rep-full'; r.appendChild(full);
-        var own = el('a', 'btn sm', 'Own page ↗'); own.href = '/play?replay=' + encodeURIComponent(st.file); own.target = '_blank'; own.rel = 'noopener noreferrer'; r.appendChild(own);
+        var own = el('a', 'btn sm', 'Own page ↗'); own.href = '/play?replay=' + encodeURIComponent(st.file); own.target = '_blank'; own.rel = 'noopener noreferrer';
+        own.addEventListener('click', function () { setReplay(false); });
+        r.appendChild(own);
         head.appendChild(r); s.appendChild(head);
         s.appendChild(el('div', 'player', undefined)); s.lastChild.id = 'rep-player';
         s.appendChild(el('p', 'lgd', 'The game page loads when you press Show replay (about 9 MB the first time, kept by your browser after that) and plays this match from its recording.'));

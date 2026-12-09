@@ -74,11 +74,14 @@
 .gm-slide input[type=range]::-moz-range-thumb { width: 22px; height: 28px; background: var(--sheen) var(--teal, #1f4f40); border: 2px solid var(--edge, #050a08); border-radius: 6px; box-shadow: var(--bevel-sm), 2px 3px 0 var(--shadow, #9d0d17); }
 
 /* the Controls list */
-@media (min-width: 701px) { .gm-kgrid { display: grid; grid-template-columns: 1fr 1fr; column-gap: 30px; } }
+@media (min-width: 701px) {
+    .gm-kgrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; }
+    .gm-kgrid:has(.gm-hkc) { grid-template-columns: minmax(0, 1fr); }
+}
 .gm-gh { margin: 12px 0 2px; font-size: 13px; font-weight: 600; letter-spacing: .1em; color: var(--gold, #f6d058); }
-.gm-krow { padding: 5px 0; }
-.gm-krow .gm-lab { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; white-space: nowrap; }
-.gm-krow .gm-kbd { min-width: 22px; padding: 1px 6px; font-size: 12.5px; }
+.gm-krow { padding: 5px 0; gap: 4px 10px; }
+.gm-krow .gm-lab { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; white-space: normal; }
+.gm-krow .gm-kbd { min-width: 22px; padding: 1px 6px; font-size: 12.5px; white-space: nowrap; }
 .gm-input { font-size: 14px; }
 .gm-plus { color: #b7c4c9; }
 .gm-what { text-align: right; font-size: 13.5px; }
@@ -113,6 +116,13 @@
 .gm-ask-n { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font-size: 14px; color: #b7c4c9; }
 .gm-ask-btns { display: flex; flex-wrap: wrap; gap: 14px; }
 .gm-ask-btns .btn { min-width: 150px; flex: 1 1 150px; font-size: 18px; }
+
+/* a tablet: keep Sound / Video / Interface controls narrow enough that labels stay readable */
+@media (min-width: 701px) and (max-width: 840px) {
+    .gm-select { width: 220px; max-width: 100%; }
+    .gm-slide { width: 205px; }
+    .gm-note { flex-wrap: wrap; }
+}
 
 /* a computer has the Esc hint; a touch screen and a narrow window the cross */
 @media (hover: none), (max-width: 700px) { .gm-esc { display: none; } .gm-x { display: inline-flex; } }
