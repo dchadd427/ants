@@ -370,6 +370,63 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             break;
         }
 
+        case TutorialLessonId::TacticalPings: {
+            s.step_count = 3u;
+            s.title = "Teammate Pings";
+            if (step_ == 0u) {
+                if (step_dwell_timer_sec_ > 0.0f) {
+                    s.objective = "Danger ping received! Watch your Blue ally Worker retreat to safety.";
+                    s.tip = "Teammate pings are team-only — enemies never see or hear them.";
+                } else {
+                    s.objective = "Red is approaching your Blue ally! Send a DANGER ping near the threat (tap or drag UP).";
+                    s.tip = "Works on the battlefield or minimap; only allied teammates receive your pings.";
+                    s.chips.push_back({hints_.ping_wheel_key(), "Tap / Drag UP -> Danger"});
+                }
+                tmap::TilePos threat = tmap::kLesson9DangerThreatTile;
+                if (const auto* e = find_ant(world, target_enemy_id_); ant_alive(e)) {
+                    threat = tmap::TilePos{e->tile_x, e->tile_y};
+                }
+                s.beacons.push_back(make_beacon(threat, TutorialBeaconStyle::AlertCrimson, 0.78f, true, 1u, "Ping Danger"));
+                if (const auto* ally = find_ant(world, partner_ant_id_); ant_alive(ally)) {
+                    s.beacons.push_back(make_beacon(tmap::TilePos{ally->tile_x, ally->tile_y},
+                                                    TutorialBeaconStyle::ChainCyan, 0.62f, false, 0u, "Blue Ally"));
+                }
+                set_primary(threat, "Ping Danger");
+            } else if (step_ == 1u) {
+                if (step_dwell_timer_sec_ > 0.0f) {
+                    s.objective = "Assist ping received! Your Blue Combat Ant is charging in to rescue you!";
+                    s.tip = "Hold and drag Right on the 4-way ping wheel whenever you need backup.";
+                } else {
+                    s.objective = "Red is pressuring your Worker! Hold " + hints_.ping_wheel_key() +
+                                  " near your Green ant and drag RIGHT for ASSIST!";
+                    s.tip = "Your allied Blue Combat Ant is standing by nearby and will rush in when pinged.";
+                    s.chips.push_back({hints_.ping_wheel_key(), "Drag RIGHT -> Assist"});
+                }
+                tmap::TilePos hero_pos = tmap::kLesson9HelpPlayerSpawn;
+                if (const auto* h = find_ant(world, hero_ant_id_); ant_alive(h)) {
+                    hero_pos = tmap::TilePos{h->tile_x, h->tile_y};
+                }
+                s.beacons.push_back(make_beacon(hero_pos, TutorialBeaconStyle::PrimaryGold, 0.78f, true, 2u, "Ping Assist"));
+                if (const auto* ally = find_ant(world, partner_ant_id_); ant_alive(ally)) {
+                    s.beacons.push_back(make_beacon(tmap::TilePos{ally->tile_x, ally->tile_y},
+                                                    TutorialBeaconStyle::ChainCyan, 0.62f, false, 0u, "Blue Backup"));
+                }
+                set_primary(hero_pos, "Ping Assist");
+            } else {
+                s.objective = "Coordinate an attack! Hold " + hints_.ping_wheel_key() +
+                              " on the Red target and drag DOWN for ATTACK!";
+                s.tip = "4-way wheel: Up = Danger, Right = Assist, Down = Attack, Left = Missing.";
+                s.chips.push_back({hints_.ping_wheel_key(), "Drag DOWN -> Attack"});
+                tmap::TilePos enemy_pos = tmap::kLesson9AttackEnemySpawn;
+                if (const auto* e = find_ant(world, target_enemy_id_); ant_alive(e)) {
+                    enemy_pos = tmap::TilePos{e->tile_x, e->tile_y};
+                }
+                s.beacons.push_back(make_beacon(enemy_pos, TutorialBeaconStyle::AlertCrimson, 0.80f, true, 3u, "Ping Attack"));
+                set_primary(enemy_pos, "Ping Attack");
+            }
+            break;
+        }
+
         // ====================================================================
         // ADVANCED TECH TRACK (6 Pro 1998 Drills)
         // ====================================================================
@@ -636,7 +693,7 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             s.step_count = 1u;
             if (graduation_mode_ == TutorialGraduationMode::BasicComplete) {
                 s.title = "Basic Training Complete!";
-                s.objective = "All 8 Basic lessons cleared! Level up with 8 Pro 1998 Tech drills, fight Easy Bots, or test on the Immortal Dummy.";
+                s.objective = "All 9 Basic lessons cleared! Level up with 8 Pro 1998 Tech drills, fight Easy Bots, or test on the Immortal Dummy.";
                 s.tip = "Click Continue to Advanced Tech to master Walk-Over, Guiding, Duplication, Bomb-Jumps, Ping-Pong, Mud Humping & Base Firing!";
             } else if (graduation_mode_ == TutorialGraduationMode::AdvancedComplete) {
                 s.title = "Advanced Tech Complete!";

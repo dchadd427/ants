@@ -882,4 +882,290 @@ void TutorialDirector::tick_adv_8_fire_base(sim::SimulationEngine& sim, float dt
     }
 }
 
+// ============================================================================
+// Basic Track Lesson 9: Teammate Pings (Danger, Assistance, Attack) & Sandbox
+// ============================================================================
+
+void TutorialDirector::notify_tactical_ping(PingKind kind, float world_x, float world_y) {
+    if (!active_ || lesson_ != TutorialLessonId::TacticalPings) return;
+    if (celebrate_timer_sec_ > 0.0f || step_dwell_timer_sec_ > 0.0f) return;
+    const float inv_tile = 1.0f / static_cast<float>(sim::TILE_PIXELS);
+    pending_ping_ = PendingPing{true, kind, world_x * inv_tile, world_y * inv_tile};
+}
+
+void TutorialDirector::setup_lesson_9_tactical_pings(sim::SimulationEngine& sim) {
+    sim.form_alliance(tmap::kPlayerTeam, tmap::kBlueTeam);
+    setup_lesson_9_step(sim);
+}
+
+void TutorialDirector::setup_lesson_9_step(sim::SimulationEngine& sim) {
+    pending_ping_ = PendingPing{};
+    if (hero_ant_id_ != 0u) {
+        sim.remove_unit_silent(hero_ant_id_);
+        hero_ant_id_ = 0u;
+    }
+    if (partner_ant_id_ != 0u) {
+        sim.remove_unit_silent(partner_ant_id_);
+        partner_ant_id_ = 0u;
+    }
+    if (target_enemy_id_ != 0u) {
+        sim.remove_unit_silent(target_enemy_id_);
+        target_enemy_id_ = 0u;
+    }
+
+    if (step_ == 0u) {
+        // Step 1 (Danger): Allied Blue Worker near food; enemy Red Combat Ant marches in from East.
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kLesson9ObserverSpawn), false);
+        partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Worker, to_coord(tmap::kLesson9AllyWorkerSpawn), false);
+        sim.set_unit_holding_for_scenario(partner_ant_id_, 50);
+        target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Combat, to_coord(tmap::kLesson9DangerEnemySpawn), false);
+        sim.issue_scenario_move(target_enemy_id_, to_coord(tmap::kLesson9DangerThreatTile));
+        pending_clear_selection_ = true;
+    } else if (step_ == 1u) {
+        // Step 2 (Assistance): Red Worker pressures player's wounded Green Worker; Blue Combat Ant stands ready nearby.
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kLesson9HelpPlayerSpawn), false);
+        sim.set_unit_hp_for_scenario(hero_ant_id_, 6);
+        partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AllyCombatSpawn), false);
+        target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson9HelpEnemySpawn), false);
+        sim.issue_scenario_move(target_enemy_id_, to_coord(tmap::kLesson9HelpApproachTile));
+        pending_select_ant_id_ = hero_ant_id_;
+    } else {
+        // Step 3 (Attack): Player & Allied Blue Combat Ants coordinate on an enemy Red Combat Ant target.
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackPlayerSpawn), false);
+        partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackAllySpawn), false);
+        target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackEnemySpawn), false);
+        pending_select_ant_id_ = hero_ant_id_;
+    }
+}
+
+void TutorialDirector::tick_lesson_9_tactical_pings(sim::SimulationEngine& sim, float dt_seconds) {
+    if (sim.alliance_of(tmap::kPlayerTeam) != tmap::kBlueTeam) {
+        sim.form_alliance(tmap::kPlayerTeam, tmap::kBlueTeam);
+    }
+
+    // Hold briefly after valid Danger / Assistance ping so player watches their Blue ally retreat or charge in!
+    if (step_dwell_timer_sec_ > 0.0f) {
+        step_dwell_timer_sec_ -= dt_seconds;
+        pending_ping_ = PendingPing{};
+        if (step_dwell_timer_sec_ <= 1e-4f) {
+            step_dwell_timer_sec_ = 0.0f;
+            const char* next_msg = (step_ == 0u)
+                ? "Next: Drag RIGHT on the ping wheel to call your Blue ally for Assistance!"
+                : "Next: Drag DOWN on the ping wheel to mark the Red target for Attack!";
+            advance_step(sim, next_msg);
+        }
+        return;
+    }
+
+    const auto& world = sim.get_world_state();
+    const auto* hero = find_ant(world, hero_ant_id_);
+    const auto* ally = find_ant(world, partner_ant_id_);
+    const auto* enemy = find_ant(world, target_enemy_id_);
+
+    // Soft-lock safety nets: keep step actors alive until the ping completes.
+    if (step_ == 0u) {
+        if (!ant_alive(ally)) {
+            partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Worker, to_coord(tmap::kLesson9AllyWorkerSpawn), false);
+            sim.set_unit_holding_for_scenario(partner_ant_id_, 50);
+            ally = find_ant(sim.get_world_state(), partner_ant_id_);
+        }
+        if (!ant_alive(enemy)) {
+            target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Combat, to_coord(tmap::kLesson9DangerEnemySpawn), false);
+            sim.issue_scenario_move(target_enemy_id_, to_coord(tmap::kLesson9DangerThreatTile));
+            enemy = find_ant(sim.get_world_state(), target_enemy_id_);
+        }
+    } else if (step_ == 1u) {
+        if (!ant_alive(hero)) {
+            hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kLesson9HelpPlayerSpawn), false);
+            sim.set_unit_hp_for_scenario(hero_ant_id_, 6);
+            pending_select_ant_id_ = hero_ant_id_;
+            hero = find_ant(sim.get_world_state(), hero_ant_id_);
+        } else if (hero->hp < 4u) {
+            sim.set_unit_hp_for_scenario(hero_ant_id_, 6);
+        }
+        if (!ant_alive(ally)) {
+            partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AllyCombatSpawn), false);
+            ally = find_ant(sim.get_world_state(), partner_ant_id_);
+        }
+        if (!ant_alive(enemy)) {
+            target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson9HelpEnemySpawn), false);
+            sim.issue_scenario_move(target_enemy_id_, to_coord(tmap::kLesson9HelpApproachTile));
+            enemy = find_ant(sim.get_world_state(), target_enemy_id_);
+        }
+    } else {
+        if (!ant_alive(hero)) {
+            hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackPlayerSpawn), false);
+            pending_select_ant_id_ = hero_ant_id_;
+        }
+        if (!ant_alive(ally)) {
+            partner_ant_id_ = sim.spawn_unit(tmap::kBlueTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackAllySpawn), false);
+            ally = find_ant(sim.get_world_state(), partner_ant_id_);
+        }
+        if (!ant_alive(enemy)) {
+            target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Combat, to_coord(tmap::kLesson9AttackEnemySpawn), false);
+            enemy = find_ant(sim.get_world_state(), target_enemy_id_);
+        }
+    }
+
+    if (!pending_ping_.valid) return;
+    const PendingPing ping = pending_ping_;
+    pending_ping_ = PendingPing{};
+
+    const PingKind expected_kind = (step_ == 0u) ? PingKind::Danger
+                                 : (step_ == 1u) ? PingKind::Assistance
+                                                 : PingKind::Attack;
+    if (ping.kind != expected_kind) {
+        const std::string got = ping_label(ping.kind);
+        if (step_ == 0u) {
+            show_toast("Sent " + got + " — tap or drag UP for DANGER near the approaching Red ant!",
+                       TutorialToastTone::WarnCrimson, 3.0f);
+        } else if (step_ == 1u) {
+            show_toast("Sent " + got + " — drag RIGHT on the wheel for ASSIST near your Green ant!",
+                       TutorialToastTone::WarnCrimson, 3.0f);
+        } else {
+            show_toast("Sent " + got + " — drag DOWN on the wheel for ATTACK on the Red target!",
+                       TutorialToastTone::WarnCrimson, 3.0f);
+        }
+        emit_sfx(TutorialSfx::ToastWarn);
+        return;
+    }
+
+    tmap::TilePos target_tile = tmap::kLesson9DangerThreatTile;
+    if (step_ == 0u) {
+        target_tile = ant_alive(enemy) ? tmap::TilePos{enemy->tile_x, enemy->tile_y} : tmap::kLesson9DangerThreatTile;
+    } else if (step_ == 1u) {
+        target_tile = ant_alive(hero) ? tmap::TilePos{hero->tile_x, hero->tile_y} : tmap::kLesson9HelpPlayerSpawn;
+    } else {
+        target_tile = ant_alive(enemy) ? tmap::TilePos{enemy->tile_x, enemy->tile_y} : tmap::kLesson9AttackEnemySpawn;
+    }
+
+    const float dx = ping.tile_x - (static_cast<float>(target_tile.x) + 0.5f);
+    const float dy = ping.tile_y - (static_cast<float>(target_tile.y) + 0.5f);
+    const float dist = std::hypot(dx, dy);
+    if (dist > tmap::kLesson9PingRadiusTiles) {
+        if (step_ == 0u) {
+            show_toast("Ping DANGER closer to the approaching Red ant!", TutorialToastTone::WarnCrimson, 2.8f);
+        } else if (step_ == 1u) {
+            show_toast("Ping ASSIST closer to your Green ant!", TutorialToastTone::WarnCrimson, 2.8f);
+        } else {
+            show_toast("Ping ATTACK closer to the Red target!", TutorialToastTone::WarnCrimson, 2.8f);
+        }
+        emit_sfx(TutorialSfx::ToastWarn);
+        return;
+    }
+
+    // Valid ping! Trigger reactive Blue ally order immediately.
+    if (step_ == 0u) {
+        if (ant_alive(ally)) {
+            sim.issue_scenario_move(partner_ant_id_, to_coord(tmap::kLesson9AllyRetreatTile));
+        }
+        show_toast("Danger ping sent! Your Blue ally retreated to safety.", TutorialToastTone::SuccessEmerald, 2.8f);
+        emit_sfx(TutorialSfx::StepComplete);
+        step_dwell_timer_sec_ = 1.2f;
+    } else if (step_ == 1u) {
+        if (ant_alive(ally)) {
+            const sim::TileCoord charge_tile = ant_alive(enemy)
+                ? sim::TileCoord{enemy->tile_x, enemy->tile_y}
+                : to_coord(tmap::kLesson9HelpPlayerSpawn);
+            if (sim.issue_group_attack_order({partner_ant_id_}, charge_tile) == 0u) {
+                sim.issue_scenario_move(partner_ant_id_, charge_tile);
+            }
+        }
+        show_toast("Assistance ping sent! Your Blue Combat Ant is rushing to rescue you!", TutorialToastTone::SuccessEmerald, 2.8f);
+        emit_sfx(TutorialSfx::StepComplete);
+        step_dwell_timer_sec_ = 1.4f;
+    } else {
+        if (ant_alive(ally)) {
+            const sim::TileCoord attack_tile = ant_alive(enemy)
+                ? sim::TileCoord{enemy->tile_x, enemy->tile_y}
+                : to_coord(tmap::kLesson9AttackEnemySpawn);
+            if (sim.issue_group_attack_order({partner_ant_id_}, attack_tile) == 0u) {
+                sim.issue_scenario_move(partner_ant_id_, attack_tile);
+            }
+        }
+        show_toast("Attack ping sent! Your Blue ally is charging the target alongside you!", TutorialToastTone::SuccessEmerald, 2.8f);
+        complete_lesson(sim);
+    }
+}
+
+void TutorialDirector::setup_lesson_sandbox(sim::SimulationEngine& sim) {
+    sim.set_player_eggs(tmap::kPlayerTeam, tmap::kStartingEggs);
+    if (sim.get_player_score(tmap::kPlayerTeam) < 400) {
+        sim.set_player_score(tmap::kPlayerTeam, 400);
+    }
+    sim.set_player_score(tmap::kEnemyTeam, tmap::kLesson8EnemyScore);
+
+    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson3aPowerupTile));
+    sim.grid_mut().place_powerup(tmap::kLesson3aPowerupTile.x, tmap::kLesson3aPowerupTile.y, tmap::kPuTypeCombat);
+    for (size_t i = 0; i < tmap::kLesson3bCausewayTiles.size(); ++i) {
+        const auto p = tmap::kLesson3bCausewayTiles[i];
+        sim.clear_cell_interactive_silent(to_coord(p));
+        sim.grid_mut().place_powerup(p.x, p.y, tmap::kLesson3bCausewayPuTypes[i]);
+    }
+    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson3cPowerupTile));
+    sim.grid_mut().place_powerup(tmap::kLesson3cPowerupTile.x, tmap::kLesson3cPowerupTile.y, tmap::kPuTypeThief);
+    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson5DefuseTarget));
+    sim.grid_mut().place_bomb(static_cast<uint32_t>(tmap::kLesson5DefuseTarget.x),
+                              static_cast<uint32_t>(tmap::kLesson5DefuseTarget.y),
+                              tmap::kEnemyTeam);
+    sim.clear_cell_interactive_silent(to_coord(tmap::kLesson6ExtinguishTarget));
+    sim.grid_mut().place_firewall(static_cast<uint32_t>(tmap::kLesson6ExtinguishTarget.x),
+                                  static_cast<uint32_t>(tmap::kLesson6ExtinguishTarget.y),
+                                  tmap::kEnemyTeam);
+
+    static constexpr std::array<sim::AntType, 6> kAllClasses = {{
+        sim::AntType::Worker, sim::AntType::Combat, sim::AntType::Bomber,
+        sim::AntType::Fire,   sim::AntType::Swimmer, sim::AntType::Thief
+    }};
+    for (size_t i = 0; i < kAllClasses.size(); ++i) {
+        const int32_t ox = static_cast<int32_t>(i % 3u) * 2 - 2;
+        const int32_t oy = static_cast<int32_t>(i / 3u) * 2 - 1;
+        const uint32_t id = sim.spawn_unit(tmap::kPlayerTeam, kAllClasses[i],
+                                           sim::TileCoord{tmap::kSandboxPlayerSpawn.x + ox, tmap::kSandboxPlayerSpawn.y + oy}, false);
+        if (i == 0u) hero_ant_id_ = id;
+        squad_ant_ids_.push_back(id);
+    }
+    target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kSandboxEnemySpawn), false);
+    sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson4EnemySpawn), false);
+    pending_clear_selection_ = true;
+}
+
+void TutorialDirector::tick_lesson_sandbox(sim::SimulationEngine& sim, float dt_seconds) {
+    // Immortal Practice Dummy: keep target_enemy_id_ alive forever on dry ground so punches, knockback,
+    // bombs, and burns register visibly on its HP bar; if drowned in water, immediately respawn dry!
+    {
+        const auto& world = sim.get_world_state();
+        const auto* dummy = find_ant(world, target_enemy_id_);
+        if (ant_alive(dummy)) {
+            if (dummy->hp < 4u) {
+                sim.set_unit_hp_for_scenario(target_enemy_id_, static_cast<int32_t>(sim::AntUnit::MAX_HP));
+            }
+        } else {
+            target_enemy_id_ = sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kSandboxEnemySpawn), false);
+        }
+    }
+
+    sandbox_respawn_sec_ += dt_seconds;
+    if (sandbox_respawn_sec_ < 4.5f) return;
+    sandbox_respawn_sec_ = 0.0f;
+
+    const auto& world = sim.get_world_state();
+    uint32_t red_targets = 0u;
+    uint32_t green_alive = 0u;
+    for (const auto& a : world.ants) {
+        if (!ant_alive(&a)) continue;
+        if (a.player_id == tmap::kEnemyTeam && a.id != anchor_red_id_) ++red_targets;
+        if (a.player_id == tmap::kPlayerTeam) ++green_alive;
+    }
+    if (red_targets < 2u) {
+        sim.spawn_unit(tmap::kEnemyTeam, sim::AntType::Worker, to_coord(tmap::kLesson4EnemySpawn), false);
+    }
+    if (green_alive == 0u) {
+        hero_ant_id_ = sim.spawn_unit(tmap::kPlayerTeam, sim::AntType::Worker, to_coord(tmap::kSandboxPlayerSpawn), false);
+    }
+    if (sim.get_player_score(tmap::kEnemyTeam) < tmap::kLesson8StealAmount) {
+        sim.set_player_score(tmap::kEnemyTeam, tmap::kLesson8EnemyScore);
+    }
+}
+
 }  // namespace ants::app

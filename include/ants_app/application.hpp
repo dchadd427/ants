@@ -78,6 +78,7 @@ namespace ants::app {
 class TutorialDirector;
 class TutorialOverlay3D;
 enum class TutorialLessonId : uint8_t;
+enum class PingKind : uint8_t;
 struct TutorialCameraRequest;
 
 enum class AppState {
@@ -1282,6 +1283,7 @@ private:
     void tutorial_apply_camera_request(const TutorialCameraRequest& req);
     void on_tutorial_sim_events(const std::vector<sim::AudioEvent>& audio_events,
                                 const std::vector<sim::NewsEvent>& news_events);
+    void on_tutorial_tactical_ping(PingKind kind, float world_x, float world_y);
     void update_tutorial(float dt);
     void render_tutorial_overlay();
     bool handle_tutorial_mouse_motion(int32_t x, int32_t y);

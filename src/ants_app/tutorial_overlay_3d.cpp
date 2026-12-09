@@ -1125,7 +1125,7 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         }
     }
 
-    // 2. Two-Track Jump-to-Lesson Drawer (Basic (8) | Advanced (8) tabs + Sandbox / Restart / 187 Practice)
+    // 2. Two-Track Jump-to-Lesson Drawer (Basic (9) | Advanced (8) tabs + Sandbox / Restart / 187 Practice)
     if (drawer_open_ && drawer_rect_.w > 0 && drawer_rect_.h > 0) {
         const bool adv_tab = (drawer_track_ == TutorialTrack::Advanced);
         const ColorRGBA drawer_accent = adv_tab ? kCyanAccent : kGoldAccent;
@@ -1133,7 +1133,7 @@ void TutorialOverlay3D::render(IRenderer& renderer,
         renderer.fill_rect(drawer_rect_.x, drawer_rect_.y, drawer_rect_.w, drawer_rect_.h, kObsidianDeep);
         renderer.draw_rect(drawer_rect_.x, drawer_rect_.y, drawer_rect_.w, drawer_rect_.h, with_alpha(drawer_accent, 185));
 
-        draw_glass_button(renderer, drawer_tab_basic_, "Basic (8)",
+        draw_glass_button(renderer, drawer_tab_basic_, "Basic (9)",
                           hovered_ == ControlId::DrawerTabBasic, pressed_ == ControlId::DrawerTabBasic,
                           false, false, !adv_tab, FontSize::Px10, false);
         draw_glass_button(renderer, drawer_tab_advanced_, "Advanced (8)",
