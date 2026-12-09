@@ -87,6 +87,48 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(r3d.initialized());
     } TEST_END();
 
+    TEST_CASE("Mobile WebGL2 quality budgets, shadow map sizes, and cadences keep desktop/native unchanged") {
+        using ants::app::render3d::GraphicsQuality;
+        using ants::app::render3d::Renderer3D;
+
+        ASSERT_FALSE(ants::app::render3d::web_is_mobile_gpu());
+
+        // Native shadow map sizes remain untouched regardless of is_mobile parameter.
+        ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Low, false), 1024);
+        ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Medium, false), 2048);
+        ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::High, false), 4096);
+        ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Ultra, false), 4096);
+        ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Medium, true), 2048);
+
+        // Web shadow map sizes: mobile Medium stays at 1024x1024; desktop Medium stays at 2048x2048.
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Low, false), 1024);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, false), 2048);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false), 2048);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, false), 4096);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Low, true), 1024);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, true), 1024);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, true), 2048);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, true), 4096);
+
+        // Web pixel budgets: mobile scales Low/Medium/High; desktop stays identical.
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, false), 1000000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Medium, false), 2073600);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, false), 0);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, false), 0);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, true), 750000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Medium, true), 1150000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, true), 1600000);
+        ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
+
+        // Web shadow rebuild cadence: mobile Medium stays at 10 Hz (0.100s); desktop Medium stays at 15 Hz (0.066s).
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.100f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.066f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, false), 0.0f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.100f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.100f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, true), 0.0f, 1e-5f);
+    } TEST_END();
+
     TEST_CASE("Procedural Standard and Combat 3D Ant Skeletons have 3 neutral materials, 10 nodes, sky-facing heads, and full ground absorption") {
         using namespace ants::app::render3d;
 

@@ -43,6 +43,19 @@ EM_JS(int, ants_web_gpu_tier, (), {
     } catch (e) {}
     return 1;
 });
+
+// Returns 1 when running on a mobile browser/GPU (populated by web/player_boot.js on context creation), 0 otherwise.
+EM_JS(int, ants_web_is_mobile, (), {
+    try {
+        if (typeof window !== "undefined" && window.__antsGpuInfo && typeof window.__antsGpuInfo.isMobile === "boolean") {
+            return window.__antsGpuInfo.isMobile ? 1 : 0;
+        }
+        if (typeof antsIsMobileDevice === "function") {
+            return antsIsMobileDevice() ? 1 : 0;
+        }
+    } catch (e) {}
+    return 0;
+});
 }
 EM_JS_DEPS(match_over, "$UTF8ToString");
 

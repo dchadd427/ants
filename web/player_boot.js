@@ -709,6 +709,15 @@ function antsReportLocalGame() {
 // ANTS_REPORT_END
 
 // GPU capability & SwiftShader software renderer detection (sets window.__antsGpuInfo)
+function antsIsMobileDevice() {
+    try {
+        return /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '') ||
+            !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    } catch (e) {
+        return false;
+    }
+}
+
 function antsClassifyGpu(gl) {
     var renderer = '', vendor = '';
     try {
@@ -721,14 +730,13 @@ function antsClassifyGpu(gl) {
         if (!vendor) vendor = String(gl.getParameter(gl.VENDOR) || '');
     } catch (e) {}
     var isSoftware = /swiftshader|software|llvmpipe|basic render|mesa offscreen|warp/i.test(renderer);
-    var isMobile = /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '') ||
-        !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    var isMobile = antsIsMobileDevice();
     var isDiscrete = !isMobile && /rtx|gtx|geforce|radeon rx|radeon pro|arc |quadro|titan|apple m[1-9]/i.test(renderer);
     var tier = 1;
     if (isSoftware) tier = 0;
     else if (isDiscrete) tier = 3;
     else if (!isMobile) tier = 2;
-    var info = { renderer: renderer, vendor: vendor, tier: tier, isSoftware: isSoftware };
+    var info = { renderer: renderer, vendor: vendor, tier: tier, isSoftware: isSoftware, isMobile: isMobile };
     window.__antsGpuInfo = info;
     if (isSoftware) antsShowSoftwareGpuBanner(renderer);
     return info;
@@ -803,8 +811,9 @@ var Module = {
                     var urlQ = '';
                     try { urlQ = String(new URLSearchParams(window.location.search).get('quality') || '').trim().toLowerCase(); } catch (e) {}
                     var savedQ = urlQ || antsReadIniSetting('graphics_quality').toLowerCase();
+                    var isMobile = antsIsMobileDevice();
                     merged.powerPreference = 'high-performance';
-                    merged.antialias = (savedQ !== 'low' && savedQ !== '0');
+                    merged.antialias = !isMobile && (savedQ !== 'low' && savedQ !== '0');
                     merged.alpha = false;
                     merged.desynchronized = false;
                     var ctx = origGetContext.call(this, type, merged);
@@ -1078,7 +1087,9 @@ function antsResetWebGamePrefs() {
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
         if (typeof window.antsPickWebResolution === 'function') {
-            var defWebRes = (window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || '1920x1080';
+            var defWebRes = antsIsMobileDevice()
+                ? '1280x720'
+                : ((window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || '1920x1080');
             window.antsPickWebResolution(defWebRes, false);
         }
         var st = window.localStorage;

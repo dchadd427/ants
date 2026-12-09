@@ -9,9 +9,21 @@
 #include "ants_app/hotkeys.hpp"
 #include "ants_app/window_layout.hpp"
 
+#if defined(__EMSCRIPTEN__)
+extern "C" int ants_web_is_mobile();
+#endif
+
 namespace ants::app::game_menu {
 
 namespace {
+
+const char* default_web_resolution_str() noexcept {
+#if defined(__EMSCRIPTEN__)
+    return ants_web_is_mobile() != 0 ? kDefaultMobileWebResolution : kDefaultWebResolution;
+#else
+    return kDefaultWebResolution;
+#endif
+}
 
 constexpr uint8_t kBoth = kShowWeb | kShowDesktop;
 
@@ -429,11 +441,11 @@ void MenuSettings::load(const ConfigStore& store) {
             resolution = std::to_string(rw) + "x" + std::to_string(rh);
         }
     }
-    web_resolution = kDefaultWebResolution;
+    web_resolution = default_web_resolution_str();
     if (store.has(key(kWebResolution))) {
         const std::string raw = store.get_string(key(kWebResolution), "", 24);
         if (raw.empty()) {
-            web_resolution = kDefaultWebResolution;
+            web_resolution = default_web_resolution_str();
         } else if (is_auto_aspect_word(raw)) {
             web_resolution = "auto";
         } else {
@@ -511,7 +523,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;
         case kWebResolution:
-            store.set_string(key(kWebResolution), web_resolution.empty() ? kDefaultWebResolution : web_resolution);
+            store.set_string(key(kWebResolution), web_resolution.empty() ? default_web_resolution_str() : web_resolution);
             break;
         case kDesktopAspect:
             store.set_string(key(kDesktopAspect), aspect.empty() ? "auto" : aspect);
@@ -533,6 +545,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
 
 void MenuSettings::reset_all_to_defaults(ConfigStore& store) {
     *this = MenuSettings{};
+    web_resolution = default_web_resolution_str();
     static constexpr const char* kResetKeys[] = {
         // Audio
         "master", "Music Volume", "Sound Volume", "weather_volume", "cant_go_volume", "mute",

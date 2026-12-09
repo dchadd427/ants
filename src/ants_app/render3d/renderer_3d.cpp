@@ -491,7 +491,7 @@ bool Renderer3D::init(const std::string& data_root,
 
     // Shadow map is optional: if an exotic driver rejects depth-only FBO, proceed gracefully without shadows.
     std::string shadow_err;
-    if (!init_shadow_target(shadow_map_size_for(kDefaultGraphicsQuality), &shadow_err)) {
+    if (!init_shadow_target(shadow_map_size_for(kDefaultGraphicsQuality, web_is_mobile_gpu()), &shadow_err)) {
         destroy_shadow_target();
     }
 
@@ -1187,7 +1187,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
     const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
     if (view.shadows_enabled) {
-        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality);
+        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality, web_is_mobile_gpu());
         const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
         if (!failed_this_size && (shadow_fbo_ == 0u || shadow_tex_ == 0u || shadow_map_size_ != desired_shadow_size)) {
             std::string shadow_err;
@@ -1248,11 +1248,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
 #if defined(__EMSCRIPTEN__)
-        // Throttle WebGL2 unit-motion shadow map rebuilds on Low (10 Hz) / Medium (15 Hz);
+        // Throttle WebGL2 unit-motion shadow map rebuilds on Low (10 Hz) / Mobile Medium (10 Hz) / Desktop Medium (15 Hz);
         // High & Ultra sync immediately on unit translation steps matching desktop.
         bool sim_unchanged = false;
         if (view.graphics_quality <= GraphicsQuality::Medium) {
-            const float web_shadow_dt = (view.graphics_quality == GraphicsQuality::Low) ? 0.100f : 0.066f;
+            const float web_shadow_dt = web_shadow_cadence_for(view.graphics_quality, web_is_mobile_gpu());
             const bool web_motion_ok = !units_moved || (time_since_shadow < web_shadow_dt);
             sim_unchanged = (world.match_time_remaining_ms > 0u)
                 ? (last_shadow_match_ms_ != UINT32_MAX && web_motion_ok && match_delta_ms < 100u && (!throttle_pan || pan_dt_ok))
@@ -1316,12 +1316,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
         int64_t pixel_budget = 0;  // 0 = bypass scene_fbo_ (render directly to full-res FBO 0 with MSAA)
 #if defined(__EMSCRIPTEN__)
-        switch (view.graphics_quality) {
-            case GraphicsQuality::Low:    pixel_budget = 1000000; break;
-            case GraphicsQuality::Medium: pixel_budget = 2073600; break;  // crisp 1080p cap
-            case GraphicsQuality::High:   pixel_budget = 0; break;
-            case GraphicsQuality::Ultra:  pixel_budget = 0; break;
-        }
+        pixel_budget = web_pixel_budget_for(view.graphics_quality, web_is_mobile_gpu());
 #else
         switch (view.graphics_quality) {
             case GraphicsQuality::Low:    pixel_budget = 1200000; break;
