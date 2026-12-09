@@ -105,8 +105,11 @@ bool parse_item_metrics(std::string_view json_text,
 /// Discovers a directory containing `manifest_3d.json` and all 4 `.pack` files.
 /// Search order: `override_dir`, `data_root + "assets/models_3d"`, `"assets/models_3d"`,
 /// executable folder `assets/models_3d` and `../assets/models_3d`, and user config cache `models_3d/`.
-/// Returns empty string when no complete 3D pack folder is found (clean 2D fallback).
-std::string discover_models_3d_dir(const std::string& data_root, const std::string& override_dir = {});
+/// `program_dir` overrides `program_folder()` when non-empty (UTF-8, with or without a trailing separator; used by tests).
+/// Returns empty string when no complete 3D pack folder is found.
+std::string discover_models_3d_dir(const std::string& data_root,
+                                   const std::string& override_dir = {},
+                                   const std::string& program_dir = {});
 
 /// Complete validated set of all 4 `ANTS3DPK` v1 packs plus parsed manifest & 221 item metrics.
 class ModelPackBundle {

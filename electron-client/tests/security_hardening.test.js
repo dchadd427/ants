@@ -670,6 +670,13 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
     assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
   }
+  const rootExtra = Array.isArray(pkg.build.extraResources) ? pkg.build.extraResources : [];
+  const assetsExtra = rootExtra.find((e) => e && e.from === '../assets' && e.to === 'assets');
+  assert.ok(assetsExtra, 'build.extraResources must stage ../assets to assets');
+  assert.ok(
+    Array.isArray(assetsExtra.filter) && assetsExtra.filter.includes('!models_3d/*.gz'),
+    'build.extraResources assets filter must exclude !models_3d/*.gz'
+  );
   assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
