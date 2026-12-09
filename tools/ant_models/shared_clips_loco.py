@@ -268,7 +268,7 @@ def _interp_rows(rows: Sequence[Tuple[float, ...]], u: float) -> Tuple[float, ..
 # Tuple: (stride_z, lift_y, bounce_y, sway_x, lean_rx, twist_ry, roll_rz, arm_swing, rear_lead, lr_asym, duty, hip_swivel).
 _WALK_GAIT_CFG: Dict[str, Tuple[float, ...]] = {
     "worker":  (0.174, 0.110, 0.046, 0.015, 0.14, 0.140, 0.048, 0.88, 0.28, 0.04, 0.54, 0.20),
-    "combat":  (0.180, 0.106, 0.042, 0.020, 0.16, 0.175, 0.064, 0.78, 0.34, 0.05, 0.56, 0.22),
+    "combat":  (0.180, 0.106, 0.032, 0.007, 0.16, 0.095, 0.022, 0.78, 0.34, 0.05, 0.56, 0.12),
     "thief":   (0.166, 0.102, 0.040, 0.012, 0.20, 0.145, 0.044, 0.82, 0.38, 0.06, 0.52, 0.24),
     "bomber":  (0.162, 0.104, 0.044, 0.018, 0.14, 0.135, 0.056, 0.74, 0.32, 0.05, 0.56, 0.18),
     "swimmer": (0.160, 0.114, 0.040, 0.016, 0.12, 0.130, 0.052, 0.72, 0.36, 0.05, 0.54, 0.22),
@@ -321,8 +321,10 @@ def solve_walk_leg_channels(
                 swing = 0.0
                 z_off = stride_z * (1.0 - 2.0 * st_u)
             y_off = lift_y * (swing ** 1.05)
-            # Crisp outward swing arc so overhead cameras clearly see each leg stepping & clearing!
-            x_off = side * 0.026 * swing
+            # Crisp outward swing arc so overhead cameras clearly see each leg stepping & clearing
+            # (tighter lateral swing on Combat keeps his heavy stride grounded without waddling).
+            lat_arc = 0.012 if ant_class == "combat" else 0.026
+            x_off = side * lat_arc * swing
             t_cur = np.array([lt0[0] + x_off, lt0[1] + y_off, lt0[2] + z_off], dtype=np.float64)
             s_cur = ls0.copy()
             q_swivel = quat_from_euler_xyz(ry=side * hip_swivel * swing) if swing > 1e-4 else (0.0, 0.0, 0.0, 1.0)

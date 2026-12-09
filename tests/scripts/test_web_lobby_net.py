@@ -33,7 +33,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 SCRIPTS = os.path.join(REPO, "tests", "scripts")
 MODULE = os.path.join(REPO, "web", "front", "lobby_net.js")
-SHELL = os.path.join(REPO, "web", "shell.html")
+PLAYER_BOOT = os.path.join(REPO, "web", "player_boot.js")
 GOLDEN = os.path.join(REPO, "tests", "data", "lobby_messages.txt")
 NODE = shutil.which("node")
 
@@ -79,7 +79,7 @@ class TheChecksThatNodeRuns(unittest.TestCase):
         self.assertRegex(out, r"\b[1-9][0-9]* checks, 0 failed")
 
     def test_the_entry_the_page_writes_is_the_one_the_game_page_reads(self):
-        status, out = run_node(os.path.join(SCRIPTS, "web_lobby_entry_check.js"), MODULE, SHELL)
+        status, out = run_node(os.path.join(SCRIPTS, "web_lobby_entry_check.js"), MODULE, PLAYER_BOOT)
         self.assertEqual(status, 0, out)
         self.assertRegex(out, r"\b[1-9][0-9]* checks, 0 failed")
 

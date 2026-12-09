@@ -42,8 +42,8 @@ THEMED = {
 # The colors that a page must share with the stylesheet to be in the look without linking it (the names of the front page's own :root).
 TOKENS = ("clay", "ink", "teal", "teal-hi", "teal-lo", "edge", "cream", "inset", "frame", "frame-hi", "frame-lo", "shadow", "gold", "bad-bg", "bad-ink", "bad-edge")
 LINK = re.compile(r'<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bhref="/front/classic\.css")[^>]*>')
-THEME_CSS_LINK = re.compile(r'<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bhref="/site_theme\.css")[^>]*>')
-THEME_SYNC_SCRIPT = re.compile(r'<script\b[^>]*\bsrc="/site_theme_sync\.js"[^>]*>')
+THEME_CSS_LINK = re.compile(r'<link\b(?=[^>]*\brel="stylesheet")(?=[^>]*\bhref="/?site_theme\.css")[^>]*>')
+THEME_SYNC_SCRIPT = re.compile(r'<script\b[^>]*\bsrc="/?site_theme_sync\.js"[^>]*>')
 LEGACY_HEX = ("#db4b13", "#9d0d17", "#2b5f43")
 
 
@@ -68,17 +68,11 @@ def is_themed(page, name=""):
     theme_ids = re.findall(r"'([a-z]+-[a-z]+)':\s*\{", sync_js)
     if len(theme_ids) != 15:
         return False, "web/site_theme_sync.js defines %d themes instead of 15" % len(theme_ids)
-    if name == "web/shell.html":
-        missing_css = [tid for tid in theme_ids if ('[data-theme="%s"]' % tid) not in clean]
-        missing_js = [tid for tid in theme_ids if ("'%s':" % tid) not in clean]
-        if missing_css or missing_js:
-            return False, "inline 15-theme shell is missing themes (css=%s js=%s)" % (missing_css[:3], missing_js[:3])
-        return True, "it carries all 15 inline themes with zero legacy orange"
     if not THEME_SYNC_SCRIPT.search(clean):
         return False, "missing <script src=\"/site_theme_sync.js\">"
     if not THEME_CSS_LINK.search(clean):
         return False, "missing <link rel=\"stylesheet\" href=\"/site_theme.css\">"
-    return True, "it links /site_theme_sync.js and /site_theme.css with zero legacy orange"
+    return True, "it links site_theme_sync.js and site_theme.css with zero legacy orange"
 
 
 def is_classic(page):

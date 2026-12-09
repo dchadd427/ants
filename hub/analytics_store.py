@@ -212,3 +212,14 @@ class Store:
     def first_day(self):
         row = self.db.execute("SELECT MIN(day) FROM (SELECT day FROM days UNION SELECT day FROM events)").fetchone()
         return row[0] if row else None
+
+
+def open_store(target, clock, *, connect_fn=None):
+    """Open either MariaDbAnalyticsStore (for MariaDbConfig or mariadb:// URL) or SQLite Store (default)."""
+    from .store.mariadb_conn import MariaDbConfig
+
+    if isinstance(target, MariaDbConfig) or (isinstance(target, str) and target.lower().startswith(("mariadb://", "mysql://", "mariadb+pymysql://", "mysql+pymysql://"))):
+        from .analytics_mariadb import MariaDbAnalyticsStore
+
+        return MariaDbAnalyticsStore(target, clock, connect_fn=connect_fn)
+    return Store(target, clock)

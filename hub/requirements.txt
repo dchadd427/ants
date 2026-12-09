@@ -1,0 +1,4 @@
+# Optional pure-Python MariaDB driver used only when ANTS_DB_HOST is configured (SQLite remains the default otherwise).
+# Pinned by version and wheel SHA-256 hash; Dockerfile.hub installs it with --only-binary=:all: --require-hashes.
+PyMySQL==1.1.1 \
+    --hash=sha256:4de15da4c61dc132f4fb9ab763063e693d521a80fd0e87943b9a453dd4c19d6c

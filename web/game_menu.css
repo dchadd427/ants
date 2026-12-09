@@ -56,6 +56,11 @@
 .gm-opt, .gm-act { min-height: 44px; padding: 6px 14px; font-size: 15px; }
 .gm-select { width: 300px; min-height: 44px; }
 .gm-pick .pick-opt { min-height: 44px; }
+.pick-opt[aria-selected="true"] { color: var(--gold, #f6d058); background: var(--accent-soft, rgba(240, 188, 86, 0.14)); font-weight: 700; }
+.pick-opt.pick-opt-act { background: var(--glass-hover, rgba(24, 36, 52, 0.92)); }
+.gm-pick .pick-opt[aria-selected="true"].pick-opt-act,
+.pick-opt[aria-selected="true"].pick-opt-act { background: var(--glass-hover, rgba(24, 36, 52, 0.92)); color: var(--gold, #f6d058); }
+@media (forced-colors: active) { .pick-opt.pick-opt-act { outline: 2px solid Highlight; outline-offset: -2px; } }
 .gm-fits { margin-top: 4px; font-size: 13px; color: #b7c4c9; }
 .gm-opt.on { color: #f6dc86; background: #102b25; transform: translate(1px, 2px); box-shadow: inset 0 2px 0 #000, inset 0 0 0 1px #0a1a16, 1px 1px 0 var(--shadow, #9d0d17); cursor: default; }
 

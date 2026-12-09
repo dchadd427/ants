@@ -2,9 +2,10 @@
 // antsFillArg / antsFillPlanArg / antsTeamsArg / antsStartArg / antsRoomMapArg / antsRoomSeatsArg / antsRoomLeaderStartArg / antsPlatformArg (what may reach the game's arguments as --fill-bots, --teams, --start-when,
 // --room-map, --room-seats, --room-leader-start and --platform; ?roomteams= is read by antsTeamsArg, like ?teams=). The functions are cut
 // out of the page between their marker comments and run as they are.
-// usage: node web_fill_check.js web/shell.html     (exit 0: every row of the table holds; the first differing row is printed)
+// usage: node web_fill_check.js web/player_boot.js [web/player_viewport.js]     (exit 0: every row of the table holds; the first differing row is printed)
 'use strict';
 const fs = require('fs');
+const pathMod = require('path');
 
 function extract(path, begin, end, names) {
     const text = fs.readFileSync(path, 'utf8');
@@ -102,7 +103,7 @@ const run = (label, fn, rows) => {
 };
 let functionCount = 0;
 for (const [path, begin, end, names] of [[process.argv[2], 'ANTS_FILL_BEGIN', 'ANTS_FILL_END', ['antsFillArg', 'antsFillPlanArg', 'antsTeamsArg', 'antsStartArg', 'antsRoomMapArg', 'antsRoomSeatsArg', 'antsRoomLeaderStartArg', 'antsPlatformArg']]]) {
-    if (!path) { console.log('usage: web_fill_check.js shell.html'); process.exit(2); }
+    if (!path) { console.log('usage: web_fill_check.js player_boot.js [player_viewport.js]'); process.exit(2); }
     let fns;
     try { fns = extract(path, begin, end, names); } catch (e) { console.log('FAIL ' + e.message); failed++; continue; }
     functionCount += names.length;
@@ -117,41 +118,39 @@ for (const [path, begin, end, names] of [[process.argv[2], 'ANTS_FILL_BEGIN', 'A
     if (names[7]) run(names[7], fns[names[7]], platformTable);
     // (the room's teams are read by the one function of ?teams=: the same table, whatever the parameter is called)
 }
-// The meeting of ?fill= and the mouse-wheel zoom in one page (web/shell.html carries both): the page cancels the wheel and Safari's pinch over the game's CANVAS only (nothing on window,
+// The meeting of ?fill= and the mouse-wheel zoom in one page (player_boot.js + player_viewport.js): the page cancels the wheel and Safari's pinch over the game's CANVAS only (nothing on window,
 // document or body, so the title, the selector and the guide scroll as usual) and the game's own wheel handler has the page to itself. The setup screen's chat input is drawn on the canvas by the game: nothing of the page's is added for it.
-for (const [path, isShell] of [[process.argv[2], true]]) {
-    const text = fs.readFileSync(path, 'utf8');
+{
+    const bootPath = process.argv[2];
+    const viewportPath = process.argv[3] || (fs.existsSync(pathMod.join(pathMod.dirname(bootPath), 'player_viewport.js')) ? pathMod.join(pathMod.dirname(bootPath), 'player_viewport.js') : bootPath);
+    const bootText = fs.readFileSync(bootPath, 'utf8');
+    const text = fs.readFileSync(viewportPath, 'utf8');
     const receivers = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"](wheel|mousewheel|DOMMouseScroll|gesturestart|gesturechange|gestureend)['"]/g)].map((m) => m[1] + ':' + m[2]);
     const onattr = /\bonwheel\b|\bonmousewheel\b/.test(text);
-    if (isShell) {
-        // (the one other receiver is the fullscreen STAGE's wheel: the black bars around the picture of a screen of another shape; it cancels the wheel only in fullscreen and only
-        // outside the picture's box, so the page scrolls as usual otherwise: web_edge_check.py checks it in a real browser)
-        const wrong = receivers.filter((r) => !r.startsWith('canvas:') && r !== 'stageElement:wheel');
-        const kinds = new Set(receivers.map((r) => r.split(':')[1]));
-        if (wrong.length || onattr || !kinds.has('wheel') || !kinds.has('gesturestart') || !kinds.has('gesturechange') || !kinds.has('gestureend')) {
-            console.log('FAIL ' + path + ': wheel / pinch listeners must all be on the canvas (and the stage\'s, in fullscreen over a bar), wheel and the three gesture events: ' + JSON.stringify(receivers) + (onattr ? ' (and an on-wheel attribute)' : ''));
-            failed++;
-        }
-        const stageWheel = /stageElement\.addEventListener\('wheel',[^\n]*/.exec(text);
-        if (receivers.indexOf('stageElement:wheel') !== -1 && !(stageWheel && /isFullscreen\(\)/.test(stageWheel[0]) && /!boxElement\.contains\(e\.target\)/.test(stageWheel[0]))) {
-            console.log('FAIL ' + path + ': the stage\'s wheel listener must act in fullscreen only, and only outside the picture\'s box');
-            failed++;
-        }
-        // the middle button (back to the zoom 1): its press and its click are cancelled on the canvas, and only there, and only for button 1 (an unprevented press over a page that scrolls starts
-        // the browser's autoscroll on Windows); web_aspect_check.py --wheel checks it in a real browser
-        const auxclicks = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]auxclick['"][^\n]*button === 1/g)].map((m) => m[1]);
-        const anyAux = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]auxclick['"]/g)].map((m) => m[1]);
-        const downs = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]mousedown['"][^\n]*button === 1/g)].map((m) => m[1]);
-        if (auxclicks.join() !== 'canvas' || anyAux.join() !== 'canvas' || downs.join() !== 'canvas') {
-            console.log('FAIL ' + path + ': the middle button must be cancelled on the canvas only (button === 1): mousedown ' + JSON.stringify(downs) + ', auxclick ' + JSON.stringify(anyAux));
-            failed++;
-        }
-        const joinsWithFill = /joinArguments/.test(text) && /--fill-bots/.test(text);
-        if (!joinsWithFill) { console.log('FAIL ' + path + ': the page does not pass ?fill= on as --fill-bots'); failed++; }
-    } else if (receivers.length || onattr || /\bauxclick\b/.test(text)) {
-        console.log('FAIL ' + path + ': the games\' page must not handle the wheel or the middle button itself: ' + JSON.stringify(receivers));
+    // (the one other receiver is the fullscreen STAGE's wheel: the black bars around the picture of a screen of another shape; it cancels the wheel only in fullscreen and only
+    // outside the picture's box, so the page scrolls as usual otherwise: web_edge_check.py checks it in a real browser)
+    const wrong = receivers.filter((r) => !r.startsWith('canvas:') && r !== 'stageElement:wheel');
+    const kinds = new Set(receivers.map((r) => r.split(':')[1]));
+    if (wrong.length || onattr || !kinds.has('wheel') || !kinds.has('gesturestart') || !kinds.has('gesturechange') || !kinds.has('gestureend')) {
+        console.log('FAIL ' + viewportPath + ': wheel / pinch listeners must all be on the canvas (and the stage\'s, in fullscreen over a bar), wheel and the three gesture events: ' + JSON.stringify(receivers) + (onattr ? ' (and an on-wheel attribute)' : ''));
         failed++;
     }
+    const stageWheel = /stageElement\.addEventListener\('wheel',[\s\S]*?\{ passive: false \}\);/.exec(text);
+    if (receivers.indexOf('stageElement:wheel') !== -1 && !(stageWheel && /isFullscreen\(\)/.test(stageWheel[0]) && /!boxElement\.contains\(e\.target\)/.test(stageWheel[0]))) {
+        console.log('FAIL ' + viewportPath + ': the stage\'s wheel listener must act in fullscreen only, and only outside the picture\'s box');
+        failed++;
+    }
+    // the middle button (back to the zoom 1): its press and its click are cancelled on the canvas, and only there, and only for button 1 (an unprevented press over a page that scrolls starts
+    // the browser's autoscroll on Windows); web_aspect_check.py --wheel checks it in a real browser
+    const auxclicks = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]auxclick['"][^\n]*button === 1/g)].map((m) => m[1]);
+    const anyAux = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]auxclick['"]/g)].map((m) => m[1]);
+    const downs = [...text.matchAll(/([A-Za-z_$][\w$.]*)\.addEventListener\(\s*['"]mousedown['"][^\n]*button === 1/g)].map((m) => m[1]);
+    if (auxclicks.join() !== 'canvas' || anyAux.join() !== 'canvas' || downs.join() !== 'canvas') {
+        console.log('FAIL ' + viewportPath + ': the middle button must be cancelled on the canvas only (button === 1): mousedown ' + JSON.stringify(downs) + ', auxclick ' + JSON.stringify(anyAux));
+        failed++;
+    }
+    const joinsWithFill = /joinArguments/.test(bootText) && /--fill-bots/.test(bootText);
+    if (!joinsWithFill) { console.log('FAIL ' + bootPath + ': the page does not pass ?fill= on as --fill-bots'); failed++; }
 }
 
 console.log(failed === 0 ? 'ok: ' + (table.length + planTable.length + teamsTable.length + startTable.length + roomMapTable.length + roomSeatsTable.length + roomLeaderStartTable.length + platformTable.length) + ' values, ' + functionCount + ' functions, the wheel handlers of the pages' : failed + ' rows differ');

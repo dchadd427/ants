@@ -64,7 +64,8 @@ StormLightningSample evaluate_storm_lightning(float time_sec, uint32_t session_s
 enum class GraphicsQuality : uint8_t {
     Low = 0,
     Medium = 1,
-    High = 2
+    High = 2,
+    Ultra = 3
 };
 
 #if defined(__EMSCRIPTEN__)
@@ -135,25 +136,23 @@ public:
     static constexpr float kSin53 = kSinTheta;
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
-#if defined(__EMSCRIPTEN__)
-    static constexpr int32_t kShadowMapSize = 1024;
-#else
     static constexpr int32_t kShadowMapSize = 4096;
-#endif
 
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality) noexcept {
 #if defined(__EMSCRIPTEN__)
         switch (quality) {
-            case GraphicsQuality::Low:    return 512;
-            case GraphicsQuality::Medium: return 768;
-            case GraphicsQuality::High:   return 1024;
+            case GraphicsQuality::Low:    return 1024;
+            case GraphicsQuality::Medium: return 2048;
+            case GraphicsQuality::High:   return 2048;
+            case GraphicsQuality::Ultra:  return 4096;
         }
-        return 768;
+        return 2048;
 #else
         switch (quality) {
             case GraphicsQuality::Low:    return 1024;
             case GraphicsQuality::Medium: return 2048;
             case GraphicsQuality::High:   return 4096;
+            case GraphicsQuality::Ultra:  return 4096;
         }
         return 4096;
 #endif
@@ -243,7 +242,8 @@ private:
                          uint32_t& draw_calls_io);
     void draw_shadow_pass(size_t items_offset,
                           const float light_view_proj[16],
-                          bool include_grass);
+                          bool include_grass,
+                          bool high_detail_units = true);
 
     ModelPackBundle bundle_;
     TextureLibrary3D tex_lib_;
@@ -259,6 +259,7 @@ private:
     GlShaderProgram sky_prog_;
     GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
+    GlShaderProgram fxaa_prog_;
     gl::GLuint sky_vao_{0};
 
     gl::GLuint instance_vbo_{0};

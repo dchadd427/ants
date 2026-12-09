@@ -268,7 +268,10 @@ def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
     """Attach hidden handheld crimson fire extinguisher (`fire_extinguisher`) & billowing foam (`fire_foam`)."""
     lod = get_lod()
     if lod == "lod1":
-        ext_parts = [cylinder(0.052, 0.052, 0.22, radial_segs=8, bevel=0.0, axis="z", name="ext_tank", material="gear_accent")]
+        ext_parts = [
+            cylinder(0.083, 0.083, 0.352, radial_segs=8, bevel=0.0, axis="z", name="ext_tank", material="gear_accent"),
+            cone(0.067, 0.152, radial_segs=6, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
+        ]
         scene.add("fire_extinguisher", ext_parts, parent="upper_body")
         scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
         scene.add("fire_foam", ellipsoid(0.10, 0.08, 0.18, u_segs=8, v_segs=6, name="ext_foam_0", material="eye_white").translate(0.0, 0.0, 0.20))
@@ -276,9 +279,9 @@ def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
         return "fire_extinguisher", "fire_foam"
     if lod == "lod0":
         ext_parts = [
-            cylinder(0.052, 0.052, 0.21, radial_segs=12, bevel=0.014, axis="z", name="ext_tank", material="gear_accent"),
-            cylinder(0.022, 0.026, 0.044, radial_segs=10, bevel=0.0, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.125),
-            cone(0.042, 0.095, radial_segs=10, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.175),
+            cylinder(0.083, 0.083, 0.336, radial_segs=12, bevel=0.022, axis="z", name="ext_tank", material="gear_accent"),
+            cylinder(0.035, 0.042, 0.070, radial_segs=10, bevel=0.0, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.200),
+            cone(0.067, 0.152, radial_segs=10, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
         ]
         scene.add("fire_extinguisher", ext_parts, parent="upper_body")
         scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
@@ -291,14 +294,14 @@ def _attach_fire_extinguisher_and_foam(scene: SceneBuilder) -> Tuple[str, str]:
         scene.set_node_transform("fire_foam", translation=_HIDE_POS, scale=_HIDE_SCALE)
         return "fire_extinguisher", "fire_foam"
     ext_parts: List[MeshPart] = [
-        # Compact crimson pressurized tank gripped horizontally/angled across hands (`afxf301`/`901 f4-f7`).
-        cylinder(0.052, 0.052, 0.185, radial_segs=18, bevel=0.012, axis="z", name="ext_tank", material="gear_accent"),
-        sphere(0.052, u_segs=14, v_segs=10, name="ext_dome_front", material="gear_accent").scale(1.0, 1.0, 0.65).translate(0.0, 0.0, +0.092),
-        sphere(0.052, u_segs=14, v_segs=10, name="ext_dome_back", material="gear_accent").scale(1.0, 1.0, 0.55).translate(0.0, 0.0, -0.092),
+        # Chunky ~1.6x crimson pressurized tank gripped horizontally/angled across hands (`afxf301`/`901 f4-f7`).
+        cylinder(0.083, 0.083, 0.296, radial_segs=18, bevel=0.019, axis="z", name="ext_tank", material="gear_accent"),
+        sphere(0.083, u_segs=14, v_segs=10, name="ext_dome_front", material="gear_accent").scale(1.0, 1.0, 0.65).translate(0.0, 0.0, +0.147),
+        sphere(0.083, u_segs=14, v_segs=10, name="ext_dome_back", material="gear_accent").scale(1.0, 1.0, 0.55).translate(0.0, 0.0, -0.147),
         # Brass valve collar & steel trigger lever + flared discharge horn pointing straight +Z.
-        cylinder(0.022, 0.026, 0.042, radial_segs=14, bevel=0.004, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.125),
-        torus_arc(0.032, 0.008, u_segs=16, v_segs=8, plane="yz", name="ext_handle", material="gear_steel").translate(0.0, +0.042, +0.070),
-        cone(0.042, 0.095, radial_segs=14, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.175),
+        cylinder(0.035, 0.042, 0.067, radial_segs=14, bevel=0.006, axis="z", name="ext_valve", material="gear_gold_metal").translate(0.0, 0.0, +0.200),
+        torus_arc(0.051, 0.013, u_segs=16, v_segs=8, plane="yz", name="ext_handle", material="gear_steel").translate(0.0, +0.067, +0.112),
+        cone(0.067, 0.152, radial_segs=14, name="ext_horn", material="gear_steel").rotate_xyz(rx=-90.0, degrees=True).translate(0.0, 0.0, +0.280),
     ]
     scene.add("fire_extinguisher", ext_parts, parent="upper_body")
     scene.set_node_transform("fire_extinguisher", translation=(0.0, 0.05, 0.0), scale=_HIDE_SCALE)
@@ -396,15 +399,15 @@ def _add_extinguish(scene: SceneBuilder) -> AnimationClip:
     # (t, dy, dz, ub_rx, head_rx, gaster_rx, arm_rx, arm_ry, arm_rz, fore_rx, squint, ext_s, foam_s_xz, foam_s_z, foam_ry)
     rows = [
         (0.00, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1e-4, 1e-4, 1e-4, 0.00),
-        (0.12, -0.022, +0.022, +0.44, +0.16, +0.14, +0.26, -0.18, +0.28, -0.26, 0.15, 1e-4, 1e-4, 1e-4, 0.00),  # f1: bend to grab nozzle
-        (0.24, -0.028, +0.028, +0.58, +0.18, +0.18, +0.12, -0.34, +0.22, -0.36, 0.25, 0.88, 1e-4, 1e-4, 0.00),  # f2: lift extinguisher
-        (0.36, -0.004, -0.012, -0.06, -0.04, -0.06, -0.48, -0.42, +0.18, -0.34, 0.35, 1.00, 0.72, 0.65, +0.08),  # f3-f4: PSHHH start!
-        (0.48, +0.012, -0.026, -0.18, -0.08, -0.12, -0.56, -0.46, +0.22, -0.38, 0.48, 1.02, 1.15, 1.22, -0.10),  # f5: peak heroic foam blast!
-        (0.60, +0.006, -0.020, -0.12, -0.06, -0.08, -0.52, -0.44, +0.20, -0.36, 0.42, 1.00, 0.96, 1.04, +0.12),  # f6: sweeping foam jet
-        (0.72, +0.014, -0.028, -0.20, -0.10, -0.14, -0.58, -0.46, +0.24, -0.38, 0.45, 1.02, 1.12, 1.18, -0.08),  # f7: second blast pulse!
-        (0.84, -0.014, +0.014, +0.26, +0.10, +0.08, -0.16, -0.20, +0.22, -0.22, 0.18, 0.78, 0.48, 0.45, +0.04),  # f8: foam fading
-        (0.98, -0.020, +0.020, +0.36, +0.14, +0.12, +0.14, -0.10, +0.18, -0.18, 0.08, 1e-4, 1e-4, 1e-4, 0.00),  # f9-f10: stow extinguisher
-        (1.10, -0.006, +0.006, +0.10, +0.04, +0.04, +0.04, -0.04, +0.06, -0.06, 0.00, 1e-4, 1e-4, 1e-4, 0.00),  # f11: rising
+        (0.12, -0.022, +0.022, +0.44, +0.16, +0.14, +0.22, -0.06, +0.34, -0.22, 0.15, 1e-4, 1e-4, 1e-4, 0.00),  # f1: bend to grab nozzle
+        (0.24, -0.024, +0.026, +0.42, +0.14, +0.14, +0.06, -0.14, +0.32, -0.26, 0.25, 0.88, 1e-4, 1e-4, 0.00),  # f2: lift extinguisher
+        (0.36, -0.004, -0.012, -0.06, -0.04, -0.06, -0.32, -0.14, +0.32, -0.20, 0.35, 1.00, 0.72, 0.65, +0.08),  # f3-f4: PSHHH start!
+        (0.48, +0.012, -0.026, -0.18, -0.08, -0.12, -0.38, -0.15, +0.36, -0.22, 0.48, 1.02, 1.15, 1.22, -0.10),  # f5: peak heroic foam blast!
+        (0.60, +0.006, -0.020, -0.12, -0.06, -0.08, -0.35, -0.14, +0.34, -0.20, 0.42, 1.00, 0.96, 1.04, +0.12),  # f6: sweeping foam jet
+        (0.72, +0.014, -0.028, -0.20, -0.10, -0.14, -0.40, -0.15, +0.38, -0.22, 0.45, 1.02, 1.12, 1.18, -0.08),  # f7: second blast pulse!
+        (0.84, -0.014, +0.014, +0.26, +0.10, +0.08, -0.10, -0.10, +0.30, -0.18, 0.18, 0.78, 0.48, 0.45, +0.04),  # f8: foam fading
+        (0.98, -0.020, +0.020, +0.36, +0.14, +0.12, +0.14, -0.06, +0.22, -0.16, 0.08, 1e-4, 1e-4, 1e-4, 0.00),  # f9-f10: stow extinguisher
+        (1.10, -0.006, +0.006, +0.10, +0.04, +0.04, +0.04, -0.03, +0.08, -0.06, 0.00, 1e-4, 1e-4, 1e-4, 0.00),  # f11: rising
         (1.20, +0.000, +0.000, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, +0.00, 0.00, 1e-4, 1e-4, 1e-4, 0.00),
     ]
     times = [round(r[0], 4) for r in rows]
@@ -419,11 +422,11 @@ def _add_extinguish(scene: SceneBuilder) -> AnimationClip:
         AnimationChannel("head_group", "rotation", list(times), _align_quats([quat_mul(r_hd0, quat_from_euler_xyz(rx=r[4])) for r in rows])),
         AnimationChannel("gaster_group", "rotation", list(times), _align_quats([quat_mul(r_gs0, quat_from_euler_xyz(rx=r[5])) for r in rows])),
         # Handheld extinguisher sits tucked cleanly in front of Fire's gripped hands during f2..f8!
-        AnimationChannel("fire_extinguisher", "translation", list(times), [(0.0, 0.02, 0.22) if r[11] > 1e-3 else (0.0, 0.05, 0.0) for r in rows]),
+        AnimationChannel("fire_extinguisher", "translation", list(times), [(0.0, 0.02, 0.295) if r[11] > 1e-3 else (0.0, 0.05, 0.0) for r in rows]),
         AnimationChannel("fire_extinguisher", "rotation", list(times), _align_quats([quat_from_euler_xyz(rx=+0.22, ry=r[14]) for r in rows])),
         AnimationChannel("fire_extinguisher", "scale", list(times), [(r[11], r[11], r[11]) for r in rows]),
         # Frothy white foam blast shooting forward & downward toward the fire wall (`min_y >= 0.04`!).
-        AnimationChannel("fire_foam", "translation", list(times), [(0.0, 0.30, 0.34) if r[12] > 1e-3 else _HIDE_POS for r in rows]),
+        AnimationChannel("fire_foam", "translation", list(times), [(0.0, 0.30, 0.52) if r[12] > 1e-3 else _HIDE_POS for r in rows]),
         AnimationChannel("fire_foam", "rotation", list(times), _align_quats([quat_from_euler_xyz(rx=+0.34, ry=r[14]) for r in rows])),
         AnimationChannel("fire_foam", "scale", list(times), [(r[12], r[12], r[13]) for r in rows]),
     ]

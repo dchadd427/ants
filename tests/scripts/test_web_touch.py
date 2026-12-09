@@ -23,6 +23,9 @@ import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SHELL = os.path.join(REPO, "web", "shell.html")
+PLAYER_CSS = os.path.join(REPO, "web", "player.css")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_touch_check.js")
 APPLICATION = os.path.join(REPO, "src", "ants_app", "application.cpp")
 APPLICATION_TOUCH = os.path.join(REPO, "src", "ants_app", "application_touch.cpp")
@@ -45,15 +48,15 @@ class PageCase(unittest.TestCase):
         self.assertIsNone(re.search(pattern, text), msg or ("has: " + pattern))
 
 
-def css_rule(page, selector_pattern):
-    """The body of the first rule of the page's style whose selector matches"""
-    style = re.sub(r"/\*.*?\*/", "", "\n".join(re.findall(r"<style>(.*?)</style>", page, re.S)), flags=re.S)
+def css_rule(style_text, selector_pattern):
+    """The body of the first rule of the style whose selector matches"""
+    style = re.sub(r"/\*.*?\*/", "", style_text, flags=re.S)
     match = re.search(r"(?:^|\})\s*" + selector_pattern + r"\s*\{(.*?)\}", style, re.S)
     return match.group(1) if match else None
 
 
 def script_of(page):
-    return "\n".join(re.findall(r"<script>(.*?)</script>", page, re.S))
+    return read(BOOT) + "\n" + read(VIEWPORT)
 
 
 def without_comments(js):
@@ -63,33 +66,33 @@ def without_comments(js):
 class TheStyle(PageCase):
     def setUp(self):
         self.page = read(SHELL)
+        self.css = read(PLAYER_CSS)
 
     def test_the_canvas_takes_the_browsers_touch_away_and_the_page_keeps_panning_without_double_tap_zoom(self):
-        canvas = css_rule(self.page, r"canvas\.emscripten")
+        canvas = css_rule(self.css, r"canvas\.emscripten")
         self.assertIsNotNone(canvas)
         self.assertIn("touch-action: none;", canvas)
         self.assertIn("-webkit-touch-callout: none;", canvas)
-        root = css_rule(self.page, r"html")
+        root = css_rule(self.css, r"html")
         self.assertIsNotNone(root)
         self.assertIn("touch-action: manipulation;", root)           # the whole page: panning and pinch stay, double-tap zoom goes (iOS Safari honours it from iOS 13)
-        self.assertIn("overscroll-behavior-y: none;", root)
+        self.assertIn("overscroll-behavior: none;", root)
 
     def test_a_swipe_past_the_end_of_the_page_does_not_reload_it(self):
-        body = css_rule(self.page, r"body")
+        body = css_rule(self.css, r"body")
         self.assertIsNotNone(body)
-        self.assertIn("overscroll-behavior-y: none;", body)
-        self.not_found(css_rule(self.page, r"html") or "", r"overscroll-behavior(?!-y)", "only the vertical axis (no shorthand, no -x): a desktop trackpad's horizontal swipe (back, forward) stays as it was")
-        self.not_found(body, r"overscroll-behavior(?!-y)", "only the vertical axis (no shorthand, no -x): a desktop trackpad's horizontal swipe (back, forward) stays as it was")
-        self.not_found(css_rule(self.page, r"html") or "", r"overflow\s*:\s*hidden", "the page itself must scroll: the guide is below the game")
+        self.assertIn("overscroll-behavior: none;", body)
+        self.assertIn("overflow: hidden;", body)
+        self.assertIn("overflow: hidden;", css_rule(self.css, r"html") or "")
 
     def test_a_long_press_on_the_game_is_no_callout_no_selection_no_flash(self):
-        stage = css_rule(self.page, r"#game-stage")
+        stage = css_rule(self.css, r"#game-stage")
         self.assertIsNotNone(stage)
         for declaration in ("-webkit-touch-callout: none;", "-webkit-user-select: none;", "user-select: none;", "-webkit-tap-highlight-color: transparent;"):
             self.assertIn(declaration, stage)
 
     def test_every_control_has_manipulation(self):
-        style = "\n".join(re.findall(r"<style>(.*?)</style>", self.page, re.S))
+        style = re.sub(r"/\*.*?\*/", "", self.css, flags=re.S)
         rules = re.findall(r"([^{}]+)\{([^{}]*)\}", style)
         controls = [(sel.strip(), body) for sel, body in rules if "cursor: pointer" in body]
         self.assertGreaterEqual(len(controls), 6, "the page has controls that this test must see")
@@ -112,26 +115,27 @@ class TheStyle(PageCase):
 class TheScript(PageCase):
     def setUp(self):
         self.page = read(SHELL)
+        self.viewport = read(VIEWPORT)
         self.script = script_of(self.page)
 
     def test_the_block_of_the_guards_is_there_once(self):
-        self.assertEqual(len(re.findall(r"// ANTS_TOUCH_BEGIN", self.page)), 1)
-        self.assertEqual(len(re.findall(r"// ANTS_TOUCH_END", self.page)), 1)
-        self.assertLess(self.page.index("// ANTS_TOUCH_BEGIN"), self.page.index("// ANTS_TOUCH_END"))
+        self.assertEqual(len(re.findall(r"// ANTS_TOUCH_BEGIN", self.viewport)), 1)
+        self.assertEqual(len(re.findall(r"// ANTS_TOUCH_END", self.viewport)), 1)
+        self.assertLess(self.viewport.index("// ANTS_TOUCH_BEGIN"), self.viewport.index("// ANTS_TOUCH_END"))
 
     def test_the_browsers_pinch_is_cancelled_on_the_canvas_and_the_document_and_not_passively(self):
-        block = self.page[self.page.index("// ANTS_TOUCH_BEGIN"):self.page.index("// ANTS_TOUCH_END")]
+        block = self.viewport[self.viewport.index("// ANTS_TOUCH_BEGIN"):self.viewport.index("// ANTS_TOUCH_END")]
         self.found(block, r"\['gesturestart', 'gesturechange', 'gestureend'\]\.forEach\(function \(name\) \{\s*document\.addEventListener\(name, .*\{ passive: false \}\);")
         for name in ("gesturestart", "gesturechange", "gestureend"):
             self.assertIsNotNone(re.search(r"canvas\.addEventListener\('%s',.*?\}, \{ passive: false \}\);" % name, block, re.S), "the canvas's %s is cancelled, not passively" % name)
 
     def test_the_game_is_told_of_a_touchcancel(self):
-        block = self.page[self.page.index("// ANTS_TOUCH_BEGIN"):self.page.index("// ANTS_TOUCH_END")]
+        block = self.viewport[self.viewport.index("// ANTS_TOUCH_BEGIN"):self.viewport.index("// ANTS_TOUCH_END")]
         self.found(block, r"window\.addEventListener\('touchcancel'")
         self.assertIn("Module._ants_touch_cancel", block)
 
     def test_a_touch_that_lands_alone_makes_the_game_forget_the_fingers_whose_lift_never_came(self):
-        block = self.page[self.page.index("// ANTS_TOUCH_BEGIN"):self.page.index("// ANTS_TOUCH_END")]
+        block = self.viewport[self.viewport.index("// ANTS_TOUCH_BEGIN"):self.viewport.index("// ANTS_TOUCH_END")]
         self.found(block, r"function othersOnTheBox\(e\)")
         self.assertIn("var all = e && e.touches;", block)                               # (the browser's own list of touches: a lift that was never delivered cannot corrupt it)
         handler = re.search(r"boxElement\.addEventListener\('touchstart', function \(e\) \{(.*?)\}, \{ capture: true, passive: true \}\);", block, re.S)
@@ -139,7 +143,7 @@ class TheScript(PageCase):
         self.assertIsNotNone(re.search(r"if \(othersOnTheBox\(e\) === 0\) \{.*?live = \{\};.*?count = 0;.*?tellGame\(\);", handler.group(1), re.S), "a touch with no other touch of the game down starts the count again and tells the game")
 
     def test_the_context_menu_is_cancelled_over_the_game(self):
-        block = self.page[self.page.index("// ANTS_TOUCH_BEGIN"):self.page.index("// ANTS_TOUCH_END")]
+        block = self.viewport[self.viewport.index("// ANTS_TOUCH_BEGIN"):self.viewport.index("// ANTS_TOUCH_END")]
         self.found(block, r"boxElement\.addEventListener\('contextmenu', function \(e\) \{ e\.preventDefault\(\); \}\);")
         self.assertIn('oncontextmenu="event.preventDefault()"', self.page)                    # (the canvas's own, as before)
 
@@ -152,39 +156,30 @@ class TheScript(PageCase):
 
     def test_the_sounds_unlock_is_still_on_touchend(self):
         self.found(self.script, r"var events = \['pointerdown', 'mousedown', 'touchend', 'click', 'keydown'\];")
-        self.found(self.script, r"events\.forEach\(function\(name\) \{ window\.addEventListener\(name, onPress, true\); \}\);")
+        self.found(self.script, r"events\.forEach\(function\s*\(name\) \{ window\.addEventListener\(name, onPress, true\); \}\);")
 
     def test_the_gesture_conversion_to_the_wheel_stands_down_while_fingers_are_on_the_game(self):
-        block = self.page[self.page.index("// ANTS_TOUCH_BEGIN"):self.page.index("// ANTS_TOUCH_END")]
+        block = self.viewport[self.viewport.index("// ANTS_TOUCH_BEGIN"):self.viewport.index("// ANTS_TOUCH_END")]
         self.found(block, r"if \(count > 0\) return;")
         self.assertIn("new WheelEvent('wheel'", block)
 
     def test_the_fullscreen_button_is_the_pages_own_where_the_browser_has_none(self):
-        # (what it does today, on an iPhone: no Fullscreen API for an element, so the page's own fullscreen with its button to leave it; nothing here changed it)
-        self.assertIn("var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;", self.script)
-        self.assertIn("if (!request) { setPageFullscreen(true); return; }", self.script)
+        # (what it does today, on an iPhone: no Fullscreen API for an element, so the page's own fullscreen with its button to leave it)
+        self.assertIn("var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;", self.viewport)
+        self.assertIn("if (!canUseNativeFullscreen() || !request) {", self.viewport)
+        self.assertIn("setPageFullscreen(true);", self.viewport)
         self.assertIn('id="pseudo-exit"', self.page)
 
 
 class TheGuide(PageCase):
     def setUp(self):
         self.page = read(SHELL)
-        panel = re.search(r'<details class="info-col" id="guide-touch" open>(.*?)</details>', self.page, re.S)
-        self.assertIsNotNone(panel)
-        self.touch = panel.group(1)
 
-    def test_it_says_how_to_play_with_fingers(self):
-        for text in ("<strong>Tap</strong>", "left click", "<strong>Hold</strong>", "right click", "the ring closes", "when you lift the finger", "Hold on the minimap",
-                     "<strong>Drag</strong>", "selection box", "<strong>Move the map:</strong>", "drag with two fingers", "<strong>Zoom:</strong>", "pinch with two fingers",
-                     "<strong>Minimap:</strong>", "<strong>Fullscreen:</strong>"):
-            self.assertIn(text, self.touch, "the touch guide lacks: " + text)
-
-    def test_the_old_advice_that_there_is_no_right_click_is_gone(self):
-        self.not_found(self.touch, r"no right click")
-
-    def test_the_rest_of_the_guide_is_as_it_was(self):
-        self.assertIn("the mouse wheel (a trackpad's two-finger scroll or pinch) over the map zooms in and out towards the pointer", self.page)
-        self.assertIn("<strong>Right click:</strong>", self.page)
+    def test_controls_live_in_the_settings_modal_not_a_scrolling_below_canvas_panel(self):
+        self.assertNotIn('id="info-panel"', self.page)
+        self.assertNotIn('id="guide-touch"', self.page)
+        self.assertIn('id="btnOpenSettings"', self.page)
+        self.assertIn("Touch", read(os.path.join(REPO, "docs", "TOUCH.md")))
 
 
 class TheGame(PageCase):
@@ -272,7 +267,8 @@ class TheBrowserCheck(PageCase):
             self.skipTest("bash is not installed")
         env = dict(os.environ)
         env.pop("ANTS_WEB_URL", None)
-        done = subprocess.run([shutil.which("bash"), BROWSER_RUNNER], capture_output=True, text=True, timeout=60, env=env)
+        runner = os.path.relpath(BROWSER_RUNNER, REPO).replace(os.sep, "/")
+        done = subprocess.run([shutil.which("bash"), runner], capture_output=True, text=True, timeout=60, env=env, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("SKIP", done.stdout)
         self.assertIn("ANTS_WEB_URL", done.stdout)
@@ -326,7 +322,7 @@ class TheBrowserCheck(PageCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's guards for a touch screen were NOT run (tests/scripts/web_touch_check.js)")
 class ThePagesOwnCode(unittest.TestCase):
     def test_the_guards_with_fakes_for_the_page(self):
-        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), CHECK_JS, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 

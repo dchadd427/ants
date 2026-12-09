@@ -97,23 +97,23 @@ ANT_FACING_YAWS: Tuple[Tuple[str, float], ...] = (
     ("SE", 45.0),
 )
 
-# Vibrant authentic colony chitin palettes (sRGB) matching our 3D game & lobby art
+# Vibrant authentic colony chitin palettes (sRGB) synced to tools/ant_models/materials.py TEAM_COLORS
 TEAM_PALETTES_SRGB: Dict[str, Dict[str, Tuple[float, float, float]]] = {
     "green": {
-        "chitin_team": (0.17, 0.58, 0.25),
-        "chitin_dark": (0.07, 0.29, 0.12),
+        "chitin_team": (0.30, 0.62, 0.42),
+        "chitin_dark": (0.19, 0.44, 0.29),
     },
     "red": {
-        "chitin_team": (0.78, 0.16, 0.18),
-        "chitin_dark": (0.37, 0.06, 0.08),
+        "chitin_team": (0.68, 0.18, 0.20),
+        "chitin_dark": (0.48, 0.11, 0.13),
     },
     "blue": {
-        "chitin_team": (0.16, 0.49, 0.92),
-        "chitin_dark": (0.07, 0.21, 0.52),
+        "chitin_team": (0.18, 0.44, 0.86),
+        "chitin_dark": (0.12, 0.31, 0.66),
     },
     "black": {
-        "chitin_team": (0.23, 0.24, 0.28),
-        "chitin_dark": (0.10, 0.11, 0.13),
+        "chitin_team": (0.27, 0.27, 0.28),
+        "chitin_dark": (0.18, 0.18, 0.20),
     },
 }
 
@@ -940,6 +940,15 @@ def _blender_polish_imported_materials(bpy_mod, perm_mats, team: Optional[str] =
                 nt.links.new(mix_sh.outputs["Shader"], out.inputs["Surface"])
 
 
+def _blender_is_weather_obj(obj) -> bool:
+    cur = obj
+    while cur is not None:
+        if cur.name.lower().startswith("weather_"):
+            return True
+        cur = cur.parent
+    return False
+
+
 def _blender_prune_imported_helpers(bpy_mod, perm_objs) -> List[Any]:
     bpy_mod.context.view_layer.update()
     to_remove = []
@@ -948,7 +957,12 @@ def _blender_prune_imported_helpers(bpy_mod, perm_objs) -> List[Any]:
             continue
         low = obj.name.lower()
         s = obj.matrix_world.to_scale()
-        if "emitter" in low or "socket" in low or min(abs(s.x), abs(s.y), abs(s.z)) < 0.005:
+        if (
+            _blender_is_weather_obj(obj)
+            or "emitter" in low
+            or "socket" in low
+            or min(abs(s.x), abs(s.y), abs(s.z)) < 0.005
+        ):
             to_remove.append(obj)
     for obj in to_remove:
         bpy_mod.data.objects.remove(obj, do_unlink=True)

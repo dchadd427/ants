@@ -497,12 +497,15 @@ void Renderer::apply_hardware_cursor_3d(CursorType type) {
 #if defined(__EMSCRIPTEN__)
     if (!view_3d_active_ || !hw_cursors_ready_) return;
     if (ants_web_pointer_locked() != 0) {
-        ants_web_cursor_restore();
-        hw_cursor_applied_ = -1;
+        if (hw_cursor_applied_ >= 0) {
+            ants_web_cursor_restore();
+            hw_cursor_applied_ = -1;
+        }
         return;
     }
     size_t idx = static_cast<size_t>(type);
     if (idx >= kCursorTypeCount) idx = 0;
+    if (static_cast<int32_t>(idx) == hw_cursor_applied_) return;
     ants_web_cursor_apply(static_cast<int>(idx));
     hw_cursor_applied_ = static_cast<int32_t>(idx);
 #else

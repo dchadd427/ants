@@ -127,17 +127,27 @@ class People:
             row["name"], row["seat"] = body["name"], body["seat"]
         return row
 
-    def rows(self, account):
-        """The account's list as it goes to a page, newest first. An invitation that was open when the hub started is closed now (the hub does not know its room any more)."""
-        ref = self.chat.ref(account)
+    def fetch_alerts(self, ref, live_ids):
+        """Read alerts from the store and close any invite/room not in `live_ids` (safe to run off-loop)."""
         out = []
         for alert in self.chat.store.alerts(ref, self.limits.alerts_keep, self.limits.alerts_days):
-            if alert.kind in ("invite", "room") and alert.id not in self.live:
+            if alert.kind in ("invite", "room") and alert.id not in live_ids:
                 self.close(ref, alert)
+            out.append(alert)
+        return out
+
+    def rows_from(self, account, alerts):
+        out = []
+        for alert in alerts:
             row = self.row_of(alert, account)
             if row is not None:
                 out.append(row)
         return out
+
+    def rows(self, account):
+        """The account's list as it goes to a page, newest first. An invitation that was open when the hub started is closed now (the hub does not know its room any more)."""
+        ref = self.chat.ref(account)
+        return self.rows_from(account, self.fetch_alerts(ref, self.live))
 
     def close(self, ref, alert):
         """An invitation that has ended: its room's code goes from the stored body, so that nothing of an invite-only room stays in the database."""
@@ -179,6 +189,51 @@ class People:
         """Every account that has a socket open is sent its list again (what a forgotten account or a deleted line took out of the others' lists)."""
         for account in {p.identity.account_id for p in self.chat.peers if p.identity is not None and not getattr(p, "closed", False)}:
             self.send_lists(account)
+
+    async def send_list_async(self, peer, run_db, force=True):
+        who = peer.identity
+        if who is None:
+            return
+        ref = self.chat.ref(who.account_id)
+        live_ids = frozenset(self.live)
+        try:
+            alerts = await run_db(self.fetch_alerts, ref, live_ids)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        if getattr(peer, "closed", False):
+            return
+        rows = self.rows_from(who.account_id, alerts)
+        if rows or force:
+            peer.send_text(self.dumps({"t": "alerts", "rows": rows}))
+
+    async def send_lists_async(self, account, run_db):
+        sockets = self.chat.presence.sockets(account)
+        if not sockets:
+            return
+        ref = self.chat.ref(account)
+        live_ids = frozenset(self.live)
+        try:
+            alerts = await run_db(self.fetch_alerts, ref, live_ids)
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        rows = self.rows_from(account, alerts)
+        frame = self.dumps({"t": "alerts", "rows": rows})
+        for peer in self.chat.presence.sockets(account):
+            peer.send_text(frame)
+
+    async def refresh_all_async(self, run_db):
+        accounts = {p.identity.account_id for p in self.chat.peers if p.identity is not None and not getattr(p, "closed", False)}
+        for account in accounts:
+            await self.send_lists_async(account, run_db)
+
+    async def store_dropped_async(self, run_db):
+        if self.chat.store.alerts_dropped != self.dropped_seen:
+            self.dropped_seen = self.chat.store.alerts_dropped
+            await self.refresh_all_async(run_db)
 
     def add(self, account, kind, body, from_account=None, line=None, unread=1, replace=False):
         """Keep an alert for the account: the new Alert, or None when the database refused it (the page that asked is not told: an alert is news, and a lost one is not a wrong answer). With `replace`, the account's alerts of this kind from
@@ -285,6 +340,80 @@ class People:
         if alert is not None:
             self.deliver(who.account_id, alert)
 
+    async def on_seen_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.chat.mistake(peer, "login")
+        upto = msg.get("upto")
+        if set(msg) != {"t", "upto"} or type(upto) is not int or not 0 <= upto < 2 ** 62:
+            return self.chat.mistake(peer, "bad")
+        try:
+            changed = await run_db(self.chat.store.read_alerts, self.chat.ref(who.account_id), upto)
+        except StoreError as e:
+            return self.chat.trouble(peer, e, "bad")
+        if changed:
+            await self.send_lists_async(who.account_id, run_db)
+
+    async def on_clear_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.chat.mistake(peer, "login")
+        if set(msg) != {"t"}:
+            return self.chat.mistake(peer, "bad")
+        try:
+            gone = await run_db(self.chat.store.clear_alerts, self.chat.ref(who.account_id))
+        except StoreError as e:
+            return self.chat.trouble(peer, e, "bad")
+        for alert_id in [i for i, live in self.live.items() if live.target == who.account_id]:
+            del self.live[alert_id]
+        if gone:
+            await self.send_lists_async(who.account_id, run_db)
+
+    async def on_note_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.chat.mistake(peer, "login")
+        if msg.get("k") == "over":
+            return await self.on_over_async(peer, who, msg, run_db)
+        name, seat = msg.get("name"), msg.get("seat")
+        if set(msg) != {"t", "k", "name", "seat"} or msg.get("k") != "join" or seat not in SEATS:
+            return self.chat.mistake(peer, "bad")
+        text, why = textrules.clean_line(name)
+        if why or len(text) > textrules.MAX_SHOWN:
+            return self.chat.mistake(peer, "bad", count=False)
+        if not self.notes.take(self.chat.key_of(who.account_id), self.clock()):
+            return self.chat.mistake(peer, "rate", count=False)
+        alert = await run_db(self.add, who.account_id, "join", {"name": text, "seat": seat})
+        if alert is not None:
+            self.deliver(who.account_id, alert)
+
+    async def on_over_async(self, peer, who, msg, run_db):
+        chat = self.chat
+        file, place, match = msg.get("map"), msg.get("place"), msg.get("match")
+        if not set(msg) <= {"t", "k", "map", "place", "match"} or not isinstance(file, str) or map_file(file) is None:
+            return chat.mistake(peer, "bad")
+        if place is not None and not (type(place) is int and 1 <= place <= 4):
+            return chat.mistake(peer, "bad")
+        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):
+            return chat.mistake(peer, "bad")
+        now, key = self.clock(), chat.key_of(who.account_id)
+        if not self.overs.take(key, now):
+            return chat.mistake(peer, "rate", count=False)
+        body = {"map": file}
+        if place is not None:
+            body["place"] = place
+        if match is not None:
+            body["match"] = match
+            try:
+                alerts = await run_db(self.fetch_alerts, chat.ref(who.account_id), frozenset(self.live))
+            except StoreError as e:
+                return chat.trouble(peer, e, "bad")
+            if any(r.get("match") == match for r in self.rows_from(who.account_id, alerts) if r["k"] == "over"):
+                return
+        alert = await run_db(self.add, who.account_id, "over", body, None, None, 0)
+        if alert is not None:
+            self.deliver(who.account_id, alert)
+
     # ---- invitations -------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     def target_of(self, word):
@@ -351,19 +480,87 @@ class People:
                 self.deliver(target, alert, Live(who.account_id, target, tref, room.code, now))
         say("ok", to=shown)
 
-    def sweep(self, now):
-        """Once a tick: an invitation ends when its room has not been seen (open, with a free seat, the inviter's page saying it is in it) for the grace, and in an hour whatever happens."""
+    def sweep_due(self, now):
+        due = []
         for alert_id, live in list(self.live.items()):
             room = self.chat.presence.room_of(live.inviter)
             here = room is not None and room.code == live.code and room.n < room.of
             if now - live.at >= self.limits.invite_live_seconds:
-                self.end(alert_id, live)
+                due.append((alert_id, live))
             elif here:
                 live.missing = None
             elif live.missing is None:
                 live.missing = now
             elif now - live.missing >= self.limits.invite_grace_seconds:
-                self.end(alert_id, live)
+                due.append((alert_id, live))
+        return due
+
+    def sweep(self, now):
+        """Once a tick: an invitation ends when its room has not been seen (open, with a free seat, the inviter's page saying it is in it) for the grace, and in an hour whatever happens."""
+        for alert_id, live in self.sweep_due(now):
+            self.end(alert_id, live)
+
+    async def sweep_async(self, now, run_db):
+        due = self.sweep_due(now)
+        if not due:
+            return
+        for alert_id, live in due:
+            self.live.pop(alert_id, None)
+            try:
+                def _close_one(aid=alert_id, lv=live):
+                    for alert in self.chat.store.alerts(lv.ref, self.limits.alerts_keep, self.limits.alerts_days):
+                        if alert.id == aid:
+                            self.close(lv.ref, alert)
+                            break
+                await run_db(_close_one)
+            except StoreError as e:
+                if self.chat.on_store_error:
+                    self.chat.on_store_error(e)
+                continue
+            await self.send_lists_async(live.target, run_db)
+
+    async def invite_async(self, peer, word, run_db):
+        chat, who = self.chat, peer.identity
+        say = lambda code, **fields: chat.commands.reply(peer, "invite", code, **fields)
+        room = chat.presence.room_of(who.account_id)
+        if room is None:
+            return say("noroom")
+        if room.n >= room.of:
+            return say("full", n=room.n, of=room.of)
+        key, now = chat.key_of(who.account_id), self.clock()
+
+        def probe(code, **fields):
+            if not self.totals.take(key, now):
+                return say("total", wait=self.totals.wait_seconds(key, now))
+            say(code, **fields)
+
+        try:
+            target, refusal, said = self.target_of(word)
+        except StoreError as e:
+            return chat.trouble(peer, e, "bad")
+        if refusal or target is None:
+            return probe(refusal or "nobody")
+        if target == who.account_id:
+            return say("self")
+        shown = said or chat.shown_name(target) or word
+        if chat.presence.doing(target) == "play":
+            return probe("busy", to=shown)
+        tref = chat.ref(target)
+        last = self.invited.get((key, tref))
+        if last is not None and now - last < self.limits.invite_person_seconds:
+            return say("person", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))
+        if not self.totals.take(key, now):
+            return say("total", wait=self.totals.wait_seconds(key, now))
+        self.invited[(key, tref)] = now
+        there = chat.presence.room_of(target)
+        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):
+            body = {"from": who.name, "n": room.n, "of": room.of, "code": room.code, "open": 1}
+            if room.map:
+                body["map"] = room.map
+            alert = await run_db(self.add, target, "invite", body, who.account_id)
+            if alert is not None:
+                self.deliver(target, alert, Live(who.account_id, target, tref, room.code, now))
+        say("ok", to=shown)
 
     def end(self, alert_id, live):
         self.live.pop(alert_id, None)
@@ -385,6 +582,11 @@ class People:
             del self.live[alert_id]
         self.refresh_all()
 
+    async def forget_async(self, account, run_db):
+        for alert_id in [i for i, live in self.live.items() if account in (live.inviter, live.target)]:
+            del self.live[alert_id]
+        await self.refresh_all_async(run_db)
+
     def lines_gone(self, ids):
         """Chat lines were deleted (a moderator's /del, a ban's purge, a forget): their marks go, and so do the alerts that were of them; the accounts whose list changed are sent it again."""
         for line_id in ids:
@@ -400,6 +602,20 @@ class People:
                 who = peer.identity
                 if who is not None and not getattr(peer, "closed", False) and self.chat.ref(who.account_id) in refs:
                     self.send_list(peer)
+
+    async def lines_gone_async(self, ids, run_db):
+        for line_id in ids:
+            self.marks.pop(line_id, None)
+        try:
+            refs = await run_db(self.chat.store.drop_alerts_of_lines, list(ids))
+        except StoreError as e:
+            if self.chat.on_store_error:
+                self.chat.on_store_error(e)
+            return
+        if refs:
+            accounts = {p.identity.account_id for p in list(self.chat.peers) if p.identity is not None and not getattr(p, "closed", False) and self.chat.ref(p.identity.account_id) in refs}
+            for account in accounts:
+                await self.send_lists_async(account, run_db)
 
     # ---- mentions ----------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -464,6 +680,27 @@ class People:
                 continue
             self.pairs[(sref, tref)] = now
             alert = self.add(account, "mention", {"from": who.name, "text": quote}, from_account=sender, line=entry.id)
+            if alert is not None:
+                self.deliver(account, alert)
+
+    async def mentions_async(self, entry, who, accounts, run_db):
+        chat = self.chat
+        sender, now = who.account_id, self.clock()
+        sref, quote = chat.ref(sender), quote_of(entry.text)
+        targets = []
+        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:
+            tref = chat.ref(account)
+            if chat.commands.ignores_person(account, sender):
+                continue
+            last = self.pairs.get((sref, tref))
+            if last is not None and now - last < self.limits.mention_pair_seconds:
+                continue
+            if not self.hours.take(tref, now):
+                continue
+            self.pairs[(sref, tref)] = now
+            targets.append(account)
+        for account in targets:
+            alert = await run_db(self.add, account, "mention", {"from": who.name, "text": quote}, sender, entry.id)
             if alert is not None:
                 self.deliver(account, alert)
 

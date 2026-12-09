@@ -913,9 +913,9 @@
     },
     {
       "id": "shell_test_after_community",
-      "file": "web/shell.html",
-      "old": "ANTS_LOCAL_FILE = local.file; ANTS_TEST = local.test;",
-      "new": "ANTS_LOCAL_FILE = local.file;",
+      "file": "web/player_boot.js",
+      "old": "        ANTS_LOCAL_FILE = local.file;\n        ANTS_TEST = local.test;",
+      "new": "        ANTS_LOCAL_FILE = local.file;",
       "test": "python3 -m unittest tests.scripts.test_web_mapmaker_play.ThePageWiring"
     },
     {
@@ -990,16 +990,16 @@
     },
     {
       "id": "shell_test_not_started",
-      "file": "web/shell.html",
-      "old": "else if (ANTS_TEST && !window.AntsTestGame.begin(ANTS_TEST, window, function () { return Module; })) { /* a card says why the test game cannot start */ } else window.AntsMapFiles",
-      "new": "else window.AntsMapFiles",
+      "file": "web/player_boot.js",
+      "old": "} else if (ANTS_TEST && window.AntsTestGame && !window.AntsTestGame.begin(ANTS_TEST, window, function () { return Module; })) {\n            /* test_game card explains why it cannot start */\n        } else if (window.AntsMapFiles) {",
+      "new": "} else if (window.AntsMapFiles) {",
       "test": "python3 -m unittest tests.scripts.test_web_mapmaker_play.ThePageWiring"
     },
     {
       "id": "shell_test_started_when_card",
-      "file": "web/shell.html",
-      "old": "else if (ANTS_TEST && !window.AntsTestGame.begin(",
-      "new": "else if (ANTS_TEST && window.AntsTestGame.begin(",
+      "file": "web/player_boot.js",
+      "old": "} else if (ANTS_TEST && window.AntsTestGame && !window.AntsTestGame.begin(",
+      "new": "} else if (ANTS_TEST && window.AntsTestGame && window.AntsTestGame.begin(",
       "test": "python3 -m unittest tests.scripts.test_web_mapmaker_play.ThePageWiring"
     },
     {

@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -22,7 +23,8 @@ def read(*parts):
 
 class TheStyleAndTheMarkup(unittest.TestCase):
     page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    css = read("web", "player.css")
+    glue = read("web", "player_replay.js")
 
     def test_the_handle_is_a_focusable_button_with_the_state_in_aria_and_the_chevron_says_it_too(self):
         self.assertRegex(self.page, r'<button class="rhandle rep-only" type="button" id="b-handle" aria-label="Show the bar" aria-controls="rbar" aria-expanded="false"[^>]*hidden>')
@@ -31,28 +33,28 @@ class TheStyleAndTheMarkup(unittest.TestCase):
         self.assertNotIn("Keep the bar open", self.page)                                                     # (no handle over a shown bar: nothing to keep open with it)
 
     def test_the_handle_is_thin_big_enough_to_hit_and_leaves_the_picture_to_the_game(self):
-        rule = re.search(r"\.rhandle \{([^}]*)\}", self.page).group(1)
+        rule = re.search(r"\.rhandle \{([^}]*)\}", self.css).group(1)
         for text in ("width: 48px;", "height: 16px;", "bottom: env(safe-area-inset-bottom, 0px);", "touch-action: none;"):
             self.assertIn(text, rule)
-        self.assertRegex(self.page, r'\.rhandle::before \{ content: ""; position: absolute; left: -12px; right: -12px; top: -30px; bottom: 0; \}')       # (a hit area of 44 px high, invisible)
+        self.assertRegex(self.css, r'\.rhandle::before \{ content: ""; position: absolute; left: -12px; right: -12px; top: -30px; bottom: 0; \}')       # (a hit area of 44 px high, invisible)
         self.assertIn("$('b-handle').hidden = !(bar.classList.contains('over') && zone.mode() === 'hidden');", self.glue)       # (the handle shows only while the bar is hidden: never a second arrow over a shown bar, and no tall hit area over its controls)
-        self.assertRegex(self.page, r"\.rhandle:focus-visible \{ outline: [23]px solid var\(--gold\); outline-offset: 2px; \}")
-        self.assertIn(".rhandle[hidden]", self.page)                                                         # (no markup of the handle shows while the attribute is there)
-        self.assertNotIn("rzone", self.page)                                                                 # (the hot zone is a rectangle that the script reads: no element lies over the picture)
+        self.assertRegex(self.css, r"\.rhandle:focus-visible \{ outline: [23]px solid var\(--gold\); outline-offset: 2px; \}")
+        self.assertIn(".rhandle[hidden]", self.css)                                                          # (no markup of the handle shows while the attribute is there)
+        self.assertNotIn("rzone", self.page + self.css + self.glue)                                          # (the hot zone is a rectangle that the script reads: no element lies over the picture)
 
     def test_a_hidden_bar_is_not_there_at_all(self):
-        rule = re.search(r"\.rbar\.over\.gone \{([^}]*)\}", self.page).group(1)
+        rule = re.search(r"\.rbar\.over\.gone \{([^}]*)\}", self.css).group(1)
         for text in ("opacity: 0;", "visibility: hidden;", "pointer-events: none;", "transform: translateX(-50%) translateY(14px);"):
             self.assertIn(text, rule)                                                                        # (visibility: no focus and no screen reader reads it)
 
     def test_reduced_motion_and_forced_colors_have_their_rules(self):
-        self.assertIn("@media (prefers-reduced-motion: reduce) { .rbar.over, .rbar.over.gone { transition: none; } }", self.page)
-        self.assertRegex(self.page, r"@media \(forced-colors: active\) \{ \.rhandle \{ color: ButtonText; background: ButtonFace; border-color: ButtonText; \}")
+        self.assertIn("@media (prefers-reduced-motion: reduce) { .rbar.over, .rbar.over.gone { transition: none; } }", self.css)
+        self.assertRegex(self.css, r"@media \(forced-colors: active\) \{ \.rhandle \{ color: ButtonText; background: ButtonFace; border-color: ButtonText; \}")
 
 
 class TheGlue(unittest.TestCase):
-    page = read("web", "shell.html")
-    glue = page[page.index("<!-- BEGIN replay glue"):page.index("<!-- END replay glue")]
+    viewport = read("web", "player_viewport.js")
+    glue = read("web", "player_replay.js")
 
     def test_the_states_are_the_state_machines_and_the_zone_reads_the_picture_not_an_element(self):
         self.assertIn("var zone = R.barZone({", self.glue)
@@ -63,7 +65,7 @@ class TheGlue(unittest.TestCase):
     def test_the_zone_gives_the_games_logical_height_not_the_canvas_pixels(self):
         """The canvas of the real game holds device pixels (1080, 1440, 2160 high) while the game's picture is 540 rows: the glue asks the game (probe 41), and the bottom gap then follows the scale."""
         start = self.glue.index("zone: function () {") + len("zone: ")
-        end = self.glue.index(", bar: function () {", start)
+        end = re.search(r",\s*bar: function \(\) \{", self.glue[start:]).start() + start
         script = """
 const R = require(process.argv[1]);
 const zoneSource = process.argv[2];
@@ -102,7 +104,7 @@ console.log(JSON.stringify(out));
             self.assertIn(line, self.glue, line)
 
     def test_the_chevron_and_the_handle_are_part_of_the_bar_and_a_finger_swipes_up_on_the_handle(self):
-        for line in ("bar: function () { var a = $('rbar').getBoundingClientRect(), t = $('b-tab').getBoundingClientRect(), h = $('b-handle').hidden ? null : $('b-handle').getBoundingClientRect(); return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, h ? h.bottom : a.bottom) }; },",
+        for line in ("bar: function () { var a = $('rbar').getBoundingClientRect(), t = $('b-tab').getBoundingClientRect(), h = $('b-handle').hidden ? null : $('b-handle').getBoundingClientRect(); return { left: Math.min(a.left, t.left, h ? h.left : a.left), right: Math.max(a.right, t.right, h ? h.right : a.right), top: Math.min(a.top, t.top, h ? h.top : a.top), bottom: Math.max(a.bottom, t.bottom, h ? h.bottom : a.bottom) }; },",
                      "if (handleFrom && ev.pointerId === handleFrom.id && handleFrom.y - ev.clientY >= EDGE_SWIPE) { handleFrom = null; showBar(false); }",
                      "if (touchSeen && !noteShown) { noteShown = true; $('rnote').textContent = 'Tap the handle, or swipe it up, to bring the bar back'; $('rnote').hidden = false;"):
             self.assertIn(line, self.glue, line)
@@ -117,9 +119,9 @@ console.log(JSON.stringify(out));
         self.assertIn("zone.settle(); wake(); }", self.glue)                                                  # (fullscreen ended: a peek goes back)
 
     def test_the_locked_cursor_feeds_the_zone_before_the_bar_takes_it(self):
-        line = [l for l in self.page.split("\n") if "window.antsReplayZone(" in l and "barLock.move(e.buttons)" in l]
-        self.assertEqual(len(line), 1)
-        self.assertLess(line[0].index("window.antsReplayZone("), line[0].index("barLock.move(e.buttons)"))
+        self.assertIn("window.antsReplayZone(", self.viewport)
+        self.assertIn("barLock.move(e.buttons)", self.viewport)
+        self.assertLess(self.viewport.index("window.antsReplayZone("), self.viewport.index("barLock.move(e.buttons)"))
         self.assertIn("window.antsReplayZone = function (x, y, buttons) {", self.glue)
 
     def test_a_hidden_bar_is_no_target_for_the_locked_cursor(self):
@@ -143,7 +145,7 @@ class TheStateMachine(unittest.TestCase):
 @unittest.skipUnless(NODE, "node is not installed: the mutants of the bar's hiding were NOT run (tests/data/replay_bar_hide_mutants.json)")
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/replay_bar_hide_mutants.json on a COPY of the files, one at a time: each must make its test fail, and the copy with nothing changed must pass"""
-    FILES = ("web/replay_page.js", "web/shell.html", "docs/REPLAYS.md", "tools/check_hygiene.py", "tests/scripts/web_replay_bar_check.js", "tests/scripts/test_web_replay_bar.py")
+    FILES = ("web/replay_page.js", "web/shell.html", "web/player.css", "web/player_viewport.js", "web/player_replay.js", "docs/REPLAYS.md", "tools/check_hygiene.py", "tests/scripts/web_replay_bar_check.js", "tests/scripts/test_web_replay_bar.py")
     COMMAND = "python3 -m unittest tests.scripts.test_web_replay_bar.TheStyleAndTheMarkup tests.scripts.test_web_replay_bar.TheGlue tests.scripts.test_web_replay_bar.TheStateMachine tests.scripts.test_web_replay_bar.TheDocs"
 
     @classmethod
@@ -161,6 +163,8 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         shutil.rmtree(cls.folder, ignore_errors=True)
 
     def run_command(self, command):
+        if command.startswith("python3 "):
+            command = '"%s" %s' % (sys.executable, command[len("python3 "):])
         done = subprocess.run(command, shell=True, cwd=self.folder, capture_output=True, text=True, timeout=300)
         return done.returncode, done.stdout + done.stderr
 

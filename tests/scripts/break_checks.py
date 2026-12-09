@@ -41,8 +41,8 @@ def lobby_net(data):
             "tests/data/lobby_messages.txt", "include/ants_net/flood.hpp") + PAGES + RIG
 
 
-GAME_MENU = ("tests/scripts/test_web_game_menu.py", "tests/data/game_menu*mutants.json", "web/shell.html", "web/game_menu.*", "web/shapes.js", "web/shape_picker.js",
-             "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json")
+GAME_MENU = ("tests/scripts/test_web_game_menu.py", "tests/data/game_menu*mutants.json", "web/shell.html", "web/player_boot.js", "web/player_viewport.js",
+             "web/game_menu.*", "web/shapes.js", "web/shape_picker.js", "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json")
 
 MAP = {
     "test_bot_names.TheMutants": ("tests/scripts/test_bot_names.py", "web/front/bot_names.js", "tests/scripts/web_bot_names_check.js", "tools/bot_names.txt", "tools/gen_bot_names.py",
@@ -53,10 +53,8 @@ MAP = {
     "test_web_analytics.TheChecksAreNotVacuous": ("tests/scripts/test_web_analytics.py", "tests/data/web_analytics*mutants.json", "web/analytics.js", "web/admin_analytics.js",
                                                   "web/local_time.js", "tests/scripts/web_analytics_check.js", "tests/scripts/web_admin_analytics_check.js", "tests/scripts/site_pages.py",
                                                   "tools/changelog_to_html.py") + SIZES + MAPMAKER_NODE,
-    "test_web_edge.TheMouseSettingMutants": ("tests/scripts/test_web_edge.py", "tests/data/pointer_lock*mutants.json", "web/shell.html", "web/shapes.js", "web/front/name_letters.js",
-                                             "tests/scripts/web_edge_check.js", "tests/scripts/web_menu_handover_check.js"),
-    "test_web_game_bar.TheMutants": ("tests/scripts/test_web_game_bar.py", "tests/data/game_bar*mutants.json", "web/*.js", "web/*.css", "web/shell.html", "web/front/name_letters.js",
-                                     "tests/scripts/web_game_bar_check.js", "tests/scripts/web_edge_check.js", "tools/size_limits*.py"),
+    "test_web_edge.TheMouseSettingMutants": ("tests/scripts/test_web_edge.py", "tests/data/pointer_lock*mutants.json", "web/shell.html", "web/player_boot.js", "web/player_viewport.js",
+                                             "web/shapes.js", "web/front/name_letters.js", "tests/scripts/web_edge_check.js", "tests/scripts/web_menu_handover_check.js"),
     "test_web_game_menu.TheMutants": GAME_MENU,
     "test_web_game_menu.TheScrollingMutants": GAME_MENU,
     "test_web_game_menu.TheStyleMutants": GAME_MENU,
@@ -75,20 +73,20 @@ MAP = {
                                                       "web/front/*.js", "web/local_time.js", "Original-Ants/Maps/**", "Community-Maps/**") + MAPMAKER_NODE,
     "test_web_player_name.TheChecksAreNotVacuous": ("tests/scripts/test_web_player_name.py", "tests/data/player_name*mutants.json", "tests/scripts/web_*name*", "tests/scripts/web_lobby_*",
                                                     "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp", "Original-Ants/Maps/**") + PAGES + RIG,
-    "test_web_plays.TheChecksAreNotVacuous": ("tests/scripts/test_web_plays.py", "tests/data/replay_plays*mutants.json", "web/replay_plays.js", "web/shell.html", "web/history_page.js",
-                                              "include/ants_app/replay_view.hpp", "web/site/site_hooks.js", "tests/scripts/web_plays_check.js") + WAKE_LOCK_HELPERS,
+    "test_web_plays.TheChecksAreNotVacuous": ("tests/scripts/test_web_plays.py", "tests/data/replay_plays*mutants.json", "web/replay_plays.js", "web/shell.html", "web/player_replay.js",
+                                              "web/history_page.js", "include/ants_app/replay_view.hpp", "web/site/site_hooks.js", "tests/scripts/web_plays_check.js") + WAKE_LOCK_HELPERS,
     "test_web_rematch.TheChecksAreNotVacuous": ("tests/scripts/test_web_rematch.py", "tests/data/rematch*mutants.json", "tests/scripts/web_rematch*", "tests/scripts/web_lobby_*",
                                                 "tests/data/*.json", "tests/data/*.txt", "include/ants_net/*.hpp") + PAGES + RIG,
-    "test_web_replay_bar.TheChecksAreNotVacuous": ("tests/scripts/test_web_replay_bar.py", "tests/data/replay_bar_hide*mutants.json", "web/replay_page.js", "web/shell.html",
-                                                   "docs/REPLAYS.md", "tools/check_hygiene.py", "tools/hygiene_private.py", "tests/scripts/web_replay_bar_check.js", "tests/scripts/web_replay_check.js",
-                                                   "tests/scripts/quiet_time.js", "web/local_time.js") + SIZES,
+    "test_web_replay_bar.TheChecksAreNotVacuous": ("tests/scripts/test_web_replay_bar.py", "tests/data/replay_bar_hide*mutants.json", "web/replay_page.js", "web/shell.html", "web/player.css",
+                                                   "web/player_viewport.js", "web/player_replay.js", "docs/REPLAYS.md", "tools/check_hygiene.py", "tools/hygiene_private.py",
+                                                   "tests/scripts/web_replay_bar_check.js", "tests/scripts/web_replay_check.js", "tests/scripts/quiet_time.js", "web/local_time.js") + SIZES,
     "test_web_replay_open.TheChecksAreNotVacuous": ("tests/scripts/test_web_replay_open.py", "tests/data/replay_open*mutants.json", "web/*.js", "web/*.html", "web/*.css",
                                                     "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes", "include/ants_replay/replay.hpp",
                                                     "src/ants_replay/player.cpp", "src/ants_sim/movement_tables_data.inc", "tests/scripts/web_replay_open_check.js",
                                                     "tests/scripts/web_map_files_check.js", "tests/scripts/replay_file_tools.js", "tests/scripts/web_seam_check.js",
                                                     "tests/scripts/site_pages.py", "tools/hygiene_private.py", "tests/data/replay_*", "Original-Ants/Maps/**", "Community-Maps/**") + SIZES,
-    "test_web_seam.TheChecksAreNotVacuous": ("tests/scripts/test_web_seam.py", "tests/data/seam_stub*mutants.json", "web/site_hooks.js", "web/shell.html", "web/front/mapmaker_app.js",
-                                             "tests/scripts/web_seam_check.js"),
+    "test_web_seam.TheChecksAreNotVacuous": ("tests/scripts/test_web_seam.py", "tests/data/seam_stub*mutants.json", "web/site_hooks.js", "web/shell.html", "web/player_boot.js",
+                                             "web/player_replay.js", "web/front/mapmaker_app.js", "tests/scripts/web_seam_check.js"),
     "test_web_shapes.TheMutantsOfThePicker": ("tests/scripts/test_web_shapes.py", "tests/data/shape_picker*mutants.json", "web/shape_picker.js", "web/shapes.js",
                                               "tests/scripts/web_shape_picker_check.js"),
     "test_web_shapes.TheMutantsOfTheTable": ("tests/scripts/test_web_shapes.py", "tests/data/shape_table*mutants.json", "web/**", "src/**/*.cpp", "include/**/*.hpp", "Dockerfile",
@@ -97,12 +95,12 @@ MAP = {
     "test_web_site_hooks.TheChecksAreNotVacuous": ("tests/scripts/test_web_site_hooks.py", "tests/data/web_site_hooks*mutants.json", "web/site/*", "web/site_hooks.js",
                                                    "tests/scripts/web_site_hooks_check.js", "tests/scripts/site_pages.py", "tests/scripts/test_web_game.py") + WAKE_LOCK_HELPERS,
     "test_web_touch_keys.TheMutants": ("tests/scripts/test_web_touch_keys.py", "tests/data/touch_keys*mutants.json", "web/touch_keys.*", "web/game_menu.js", "web/shell.html",
-                                       "web/shapes.js", "web/shape_picker.js", "web/front/name_letters.js", "tests/scripts/web_touch_keys*.js", "tests/scripts/web_edge_check.js",
-                                       "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json") + SIZES,
+                                       "web/player_boot.js", "web/player_viewport.js", "web/shapes.js", "web/shape_picker.js", "web/front/name_letters.js",
+                                       "tests/scripts/web_touch_keys*.js", "tests/scripts/web_edge_check.js", "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json") + SIZES,
     "test_web_update_notice.TheChecksAreNotVacuous": ("tests/scripts/test_web_update_notice.py", "tests/data/update_notice*mutants.json", "web/update_notice.js", "web/shell.html",
-                                                     "tests/scripts/web_update_notice_check.js", "tools/changelog_to_html.py") + SIZES + MAPMAKER_NODE,
+                                                     "web/player_boot.js", "tests/scripts/web_update_notice_check.js", "tools/changelog_to_html.py") + SIZES + MAPMAKER_NODE,
     "test_web_wake_lock.TheChecksAreNotVacuous": ("tests/scripts/test_web_wake_lock.py", "tests/data/wake_lock*mutants.json", "web/wake_lock.js", "web/shell.html",
-                                                  "tests/scripts/web_wake_lock_check.js") + WAKE_LOCK_HELPERS,
+                                                  "web/player_boot.js", "tests/scripts/web_wake_lock_check.js") + WAKE_LOCK_HELPERS,
 }
 
 _COMPILED = {}

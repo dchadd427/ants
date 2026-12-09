@@ -824,6 +824,23 @@ private:
         }
     };
 
+    struct TextWidthKey {
+        std::string text;
+        int32_t font_key{0};
+
+        bool operator==(const TextWidthKey& o) const noexcept {
+            return font_key == o.font_key && text == o.text;
+        }
+    };
+
+    struct TextWidthKeyHash {
+        size_t operator()(const TextWidthKey& k) const noexcept {
+            return std::hash<std::string>{}(k.text) ^ (std::hash<int32_t>{}(k.font_key) << 1);
+        }
+    };
+
+    void evict_oldest_half_text_cache(std::unordered_map<std::string, CachedTextEntry>& cache);
+    mutable std::unordered_map<TextWidthKey, int32_t, TextWidthKeyHash> text_width_cache_;
     mutable int8_t dialog_face_ok_{-1};                           // whether that file opens: -1 not asked, 0 no, 1 yes
     mutable std::unordered_map<int32_t, TTF_Font*> dialog_fonts_;  // by em in tenths of a pixel, opened at twice the size (the 2x supersampling of draw_text)
     std::unordered_map<std::string, CachedTextEntry> dialog_cache_;

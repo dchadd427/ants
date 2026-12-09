@@ -36,7 +36,7 @@ enum RowId : int {
     kShowPing = 18,         // "ping NN ms" in the corner of a network game (On, Off: latency_corner.hpp), remembered; no key; in a match of a seat, not in a recording
     kShowFps = 19,          // the frame rate and its graph in the corner (On, Off), remembered; no key; off until a player switches it on; the version stays
     kCursorSize = 25,       // 3D pointer size slider (0..99, default 50 = 32 px @ 1x DPI), remembered; live-updating
-    kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High; default Medium on web, High on desktop), remembered; live-updating
+    kGraphicsQuality = 26,  // 3D graphics quality preset (Low, Medium, High, Ultra; default Medium on web unless GPU-detected, High on desktop), remembered; live-updating
     kShadows = 27,          // 3D dynamic sun shadows (On, Off; default On), remembered; live-updating
     kZoomEnabled = 28,      // Map wheel/pinch zoom enabled (On, Off; default On; Off locks view to original 1:1 FOV), remembered; live-updating
     kCantGoVolume = 29,     // Ant can't-go volume slider (0..100, default 50; 0 mutes all ant CantGo, 1..100 ducks repeats within 3.5s), remembered
@@ -46,9 +46,10 @@ enum RowId : int {
     kWeatherVolume = 33,    // Ambient sound volume slider (0..100, default 50; 0 mutes nature, rain, snow wind, and thunder independently from SFX), remembered; live-updating
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
     kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
-    kInteractiveTutorial = 36,  // Offline Interactive Tutorial launch button in Game section (disabled in online matches / while already in tutorial), desktop-only
     kDesktopAspect = 37,    // Desktop canvas aspect ratio selector (Auto, Classic 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9), desktop-only, remembered under `aspect`
+    kWebResolution = 38,    // Web internal render resolution ("1920x1080" by default, or "auto" / "WxH"), web-only, page-owned dropdown, remembered under `web_resolution`
 };
+inline constexpr const char* kDefaultWebResolution = "1920x1080";
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
 #else
@@ -62,9 +63,9 @@ bool parse_display_mode(const std::string& text, DisplayMode& out) noexcept;
 /// Canonical settings word ("windowed", "borderless", "fullscreen") for a display mode value.
 const char* display_mode_word(DisplayMode mode) noexcept;
 
-/// Parses a 3D graphics quality word ("low", "medium", "high", or "0", "1", "2"; case-insensitive). Leaves `out` unchanged on failure.
+/// Parses a 3D graphics quality word ("low", "medium", "high", "ultra", or "0", "1", "2", "3"; case-insensitive). Leaves `out` unchanged on failure.
 bool parse_graphics_quality(const std::string& text, int32_t& out) noexcept;
-/// Canonical settings word ("low", "medium", "high") for a clamped graphics quality value (0..2).
+/// Canonical settings word ("low", "medium", "high", "ultra") for a clamped graphics quality value (0..3).
 const char* graphics_quality_word(int32_t quality) noexcept;
 
 /// Match chat visibility filter: All chat (0) or Team only (1). News Flashes always stay visible.
@@ -180,13 +181,15 @@ struct MenuSettings {
     bool show_ping{false};          // "ping NN ms" in the corner of a network game (docs/MULTIPLAYER.md): off until a player switches it on
     bool show_fps{false};           // the frame rate and its graph in the corner: off until a player switches it on (the version stays)
     int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
-    int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High (default Medium on web, High on desktop)
+    int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
+    bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
     bool shadows{true};             // 3D dynamic sun shadows: on until a player switches them off
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
     int32_t monitor{0};                                 // desktop target monitor index (0 .. 15, clamped to connected displays)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
+    std::string web_resolution{kDefaultWebResolution};    // web internal render resolution ("1920x1080" by default, or "auto" / "WxH", stored under `web_resolution`)
     std::string aspect{"auto"};                         // desktop aspect ratio ("auto" or a kAspectTable name like "16:10", "16:9", "4:3")
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
     bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)

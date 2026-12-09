@@ -719,8 +719,8 @@ test('hotkeys_ui.js & ui_modals.js: Controls tab capture/Esc/swap, Weather Volum
 });
 
 test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html cancelsBrowserKey, and touch_keys.js rebound chords', () => {
-  // 1. web/shell.html cancelsBrowserKey with custom chords
-  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'shell.html'), 'utf8');
+  // 1. web/player_boot.js cancelsBrowserKey with custom chords
+  const shellText = fs.readFileSync(path.join(REPO_ROOT, 'web', 'player_boot.js'), 'utf8');
   const at = shellText.indexOf('ANTS_PAGE_BEGIN');
   const from = shellText.indexOf('\n', at) + 1;
   const stop = shellText.indexOf('ANTS_PAGE_END', from);
@@ -751,10 +751,10 @@ test('Web /play: game_menu.js interactive hotkeys + Master Reset, shell.html can
   assert.equal(P.cancelsBrowserKey({ key: 'F4', code: 'F4', ctrlKey: true, altKey: true }, custom), false, 'Ctrl+Alt+F4 never hijacked');
   assert.equal(P.cancelsBrowserKey({ key: 's', code: 'KeyS' }, custom), false, 'plain letter S not hijacked');
 
-  // 1b. web/shell.html antsResetWebGamePrefs clears stale Web Lobby & UI pref storage while preserving identity/ignore/rejoin
+  // 1b. web/player_boot.js antsResetWebGamePrefs clears stale Web Lobby & UI pref storage while preserving identity/ignore/rejoin
   const resetFnStart = shellText.indexOf('function antsResetWebGamePrefs()');
-  const resetFnEnd = shellText.indexOf('// THE SETTINGS MENU', resetFnStart);
-  assert.ok(resetFnStart > 0 && resetFnEnd > resetFnStart, 'antsResetWebGamePrefs found in web/shell.html');
+  const resetFnEnd = shellText.indexOf('function antsOnMenuSettingChanged(', resetFnStart);
+  assert.ok(resetFnStart > 0 && resetFnEnd > resetFnStart, 'antsResetWebGamePrefs found in web/player_boot.js');
   const shellStore = new Map([
     ['ants_uncles_game_settings_v1', JSON.stringify({ master: 10, graphicsQuality: 'low', hotkeys: { stop: 'S' } })],
     ['ants_uncles_settings_v2', JSON.stringify({ playerName: 'Wren', usernameConfigured: true, theme: 'meadow-morning', hideTutorialBanner: true, graphicsQuality: 'low' })],

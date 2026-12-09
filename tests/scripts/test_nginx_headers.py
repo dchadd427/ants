@@ -441,6 +441,7 @@ LIVE_ROWS = [
     ("a script", "GET", "/shapes.js", (), 200, "plain"),
     ("the lobby style sheet", "GET", "/styles.css", (), 200, "plain"),
     ("the lobby script", "GET", "/app.js", (), 200, "plain"),
+    ("the login popup script", "GET", "/auth_popup_done.js", (), 200, "plain"),
     ("the lobby shared script", "GET", "/src/themes.js", (), 200, "plain"),
     ("a front script via web/front", "GET", "/web/front/lobby_net.js", (), 200, "plain"),
     ("the 3D lobby icon", "GET", "/assets/ui_3d/app_icon_3d.png", (), 200, "plain"),
@@ -535,7 +536,7 @@ def docroot_files():
     files = {name: page % name for name in ("lobby.html", "index.html", "play.html", "matches.html", "match.html", "legal.html", "changelog.html", "mapmaker.html", "admin.html")}
     files.update({"404.html": stats.read("web", "404.html"), "50x.html": stats.read("web", "50x.html")})                  # (the real error pages)
     files.update({"robots.txt": seo_files.robots_txt(SITE_ORIGIN), "sitemap.xml": seo_files.sitemap_xml(SITE_ORIGIN), "sitemap-library.xml": seo_files.sitemap_xml(SITE_ORIGIN, ["/map-library", "/map/treasure"])})   # (the real files' text, as the build makes them)
-    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
+    files.update({"front/classic.css": "body { color: #222; }\n" * 80, "front/big.css": ".a { color: red; }\n" * 400, "shapes.js": "var shapes = 1;\n" * 80, "styles.css": "body { margin: 0; }\n" * 80, "app.js": "var app = 1;\n" * 80, "auth_popup_done.js": "var done = 1;\n" * 80, "src/themes.js": "var themes = 1;\n" * 80, "front/lobby_net.js": "var net = 1;\n" * 80,
                   "assets/ui_3d/app_icon_3d.png": "\x89PNG stand-in", "assets/ui_3d/map_previews_3d/preview_treasure.png": "\x89PNG stand-in",
                   "front/logo.png": "\x89PNG stand-in", "front/LibreFranklin-OFL.txt": "a stand-in for a font's licence text\n", "whats_new.json": WHATS_NEW, "favicon.png": "\x89PNG stand-in", "favicon.ico": "ico stand-in", "front/click.wav": "RIFF stand-in", "mapmaker_atlas_3d/atlas.json": '{"v":1}', "mapmaker_atlas_3d/ground.png": "\x89PNG stand-in",
                   "lvl_core.wasm": "\0asm stand-in", "index.js": big[:50000], "index.wasm": big[:120000], "index.data": big})

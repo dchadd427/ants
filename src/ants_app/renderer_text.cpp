@@ -168,36 +168,37 @@ void Renderer::draw_text(const std::string& text, int32_t x, int32_t y, ants::as
     TTF_Font* font = font_for(size);
 
     if (font) {
-        uint32_t c_u32 = (static_cast<uint32_t>(color.r) << 24) |
-                         (static_cast<uint32_t>(color.g) << 16) |
-                         (static_cast<uint32_t>(color.b) << 8)  |
-                         static_cast<uint32_t>(color.a);
-        TextCacheKey key{text, c_u32, static_cast<uint8_t>(size)};
+        const uint8_t eff_alpha = scaled_alpha(color.a);
+        if (eff_alpha == 0u) return;
+        // Key by RGB only; apply alpha via set_texture_alpha_mod so fading text (chat, pings, cards) reuses one texture.
+        const uint32_t c_rgb = (static_cast<uint32_t>(color.r) << 16) |
+                               (static_cast<uint32_t>(color.g) << 8)  |
+                               static_cast<uint32_t>(color.b);
+        TextCacheKey key{text, c_rgb, static_cast<uint8_t>(size)};
         auto it = text_cache_.find(key);
         if (it != text_cache_.end()) {
             it->second.last_frame = text_frame_counter_;
             const SDL_Rect dst = placed(x, y, squeezed(it->second.width), it->second.height);
-            if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, alpha_scale_);          // (the countdown card, see-through: the cached text is the same, its opacity is the copy's)
+            backend_->set_texture_alpha_mod(it->second.texture, eff_alpha);
             backend_->copy(it->second.texture, nullptr, &dst);
-            if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(it->second.texture, 255);
             return;
         }
 
-        SDL_Color sc{color.r, color.g, color.b, color.a};
+        SDL_Color sc{color.r, color.g, color.b, 255};
         SDL_Surface* surf = TTF_RenderUTF8_Blended(font, text.c_str(), sc);
         if (surf) {
             const TextureHandle tex = backend_->create_texture_from_surface(surf);
             if (tex) {
                 backend_->set_texture_scale_mode(tex, ScaleMode::Linear);
+                backend_->set_texture_blend_mode(tex, BlendMode::Blend);
                 // 2x ptsize mapped to logical canvas size:
                 int32_t lw = (surf->w + 1) / 2;
                 int32_t lh = (surf->h + 1) / 2;
                 CachedTextEntry entry{tex, lw, lh, text_frame_counter_};
                 text_cache_[key] = entry;
                 const SDL_Rect dst = placed(x, y, squeezed(lw), lh);
-                if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(tex, alpha_scale_);
+                backend_->set_texture_alpha_mod(tex, eff_alpha);
                 backend_->copy(tex, nullptr, &dst);
-                if (alpha_scale_ != 255) backend_->set_texture_alpha_mod(tex, 255);
                 SDL_FreeSurface(surf);
                 return;
             }
@@ -246,9 +247,15 @@ int32_t Renderer::get_text_width(const std::string& text, FontSize size) const {
 #ifdef ANTS_ENABLE_SDL_TTF
     TTF_Font* font = font_for(size);
     if (font) {
+        const TextWidthKey key{text, -1 - static_cast<int32_t>(font_index(size))};
+        const auto it = text_width_cache_.find(key);
+        if (it != text_width_cache_.end()) return it->second;
         int w = 0, h = 0;
         if (TTF_SizeUTF8(font, text.c_str(), &w, &h) == 0) {
-            return (w + 1) / 2;
+            const int32_t logical_w = (w + 1) / 2;
+            if (text_width_cache_.size() >= 1024u) text_width_cache_.clear();
+            text_width_cache_.emplace(key, logical_w);
+            return logical_w;
         }
     }
 #endif

@@ -55,7 +55,7 @@
       {
         "from": "../web/front",
         "to": "web/front",
-        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf"]
+        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf", "topnav.css"]
       }
     ],
     "win": {

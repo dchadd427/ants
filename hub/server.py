@@ -5,12 +5,16 @@ docs/HUB.md). Every refusal is an HTTP answer before the upgrade: 403 for an Ori
 Discord login (hub/login.py) are the other five paths that nginx passes: each is one request and one answer, and a hub without the login has none of them.
 """
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import functools
+import json
 import os
 import signal
 import sys
+import threading
 import time
 
-from . import admindoor, aidoor, analyticsdoor, chat as chatmod, config as configmod, gamedoor, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, store as storemod, text as textrules, ws
+from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -18,6 +22,7 @@ PICTURE_PREFIX = "/hub/pic/"                          # the pictures (hub/pictur
 DESKTOP_PREFIX = "/hub/desktop/"                      # the native desktop login handoff and Bearer session routes (hub/login.py)
 CONFIRM_PATH = "/hub/login/confirm"                   # the desktop login confirmation form POST (hub/login.py)
 HEALTH_PATH = "/hub/healthz"
+MAX_ASYNC_DB_WORKERS = 16                             # cap hub MariaDB worker threads well below the container pids_limit (96)
 
 
 class Peer:
@@ -94,7 +99,10 @@ class Peer:
                 if not self.frames.take(now):
                     self.strike()
                 elif opcode == ws.TEXT:
-                    self.hub.chat.on_text(self, payload)
+                    if self.hub.db_adapter is not None:
+                        await self.hub.chat.on_text_async(self, payload, self.hub.run_db)
+                    else:
+                        self.hub.chat.on_text(self, payload)
                 elif opcode == ws.PING:
                     self.write(ws.encode_frame(ws.PONG, payload))
                 elif opcode == ws.CLOSE:
@@ -102,6 +110,107 @@ class Peer:
             if self.parser.error and not self.closed:
                 self.hub.log.event("protocol", code=self.parser.error.code, tag=self.tag)
                 self.close(self.parser.error.code, self.parser.error.reason)
+
+
+class _LockedCollector:
+    """Serializes blocking Collector methods under an RLock while keeping admit/refuse off the DB lock."""
+
+    def __init__(self, collector, lock):
+        object.__setattr__(self, "_collector", collector)
+        object.__setattr__(self, "_lock", lock)
+        object.__setattr__(self, "_fast_lock", threading.Lock())
+        object.__setattr__(self, "_refused_pending", 0)
+
+    def admit(self):
+        collector = object.__getattribute__(self, "_collector")
+        with object.__getattribute__(self, "_fast_lock"):
+            return collector.bucket.take(collector.clock())
+
+    def refuse(self):
+        with object.__getattribute__(self, "_fast_lock"):
+            n = object.__getattribute__(self, "_refused_pending")
+            object.__setattr__(self, "_refused_pending", n + 1)
+
+    def _drain_refused(self):
+        with object.__getattribute__(self, "_fast_lock"):
+            n = object.__getattribute__(self, "_refused_pending")
+            if n:
+                object.__setattr__(self, "_refused_pending", 0)
+        if n:
+            object.__getattribute__(self, "_collector").pending["refused"] += n
+
+    def __getattr__(self, name):
+        collector = object.__getattribute__(self, "_collector")
+        lock = object.__getattribute__(self, "_lock")
+        attr = getattr(collector, name)
+        if not callable(attr):
+            return attr
+
+        @functools.wraps(attr)
+        def synced(*args, **kwargs):
+            with lock:
+                self._drain_refused()
+                return attr(*args, **kwargs)
+
+        return synced
+
+    def __setattr__(self, name, value):
+        setattr(object.__getattribute__(self, "_collector"), name, value)
+
+
+class _AsyncAnalyticsDoor:
+    """Wraps analyticsdoor.Door so MariaDB analytics writes never block the asyncio loop."""
+
+    def __init__(self, door, run_analytics):
+        self._door = door
+        self._run_analytics = run_analytics
+
+    @property
+    def collector(self):
+        return self._door.collector
+
+    def forget_idle(self, now):
+        self._door.forget_idle(now)
+
+    async def serve(self, request, reader, address, ip, client_header=analyticsdoor._RAW_HEADER):
+        door = self._door
+        try:
+            if request.split()[0] != analyticsdoor.PATH or "?" in request.path:
+                return door.fail(404, "not_found")
+            if request.method != "POST":
+                return door.fail(405, "method", {"Allow": "POST"})
+            header_addr = request.headers.get("x-client-address") if client_header is analyticsdoor._RAW_HEADER else client_header
+            if limitmod.address_key(header_addr, "") == "unknown":
+                door.address_missing()
+                return door.fail(400, "address")
+            if not door.rate.take(address, door.hub.clock()) or not door.collector.admit():
+                return door.fail(429, "rate", {"Retry-After": "5"})
+            h = request.headers
+            if h.get("origin") != door.hub.cfg.origin or not door.hub.cfg.origin or h.get("sec-fetch-site") != "same-origin":
+                return door.refused(403, "origin")
+            if h.get("content-type", "").split(";")[0].strip().lower() not in analyticsdoor.TYPES:
+                return door.refused(415, "type")
+            length = h.get("content-length", "")
+            if "transfer-encoding" in h or not analyticsdoor.DIGITS.match(length) or int(length) < 1:
+                return door.refused(400, "body")
+            if int(length) > analyticsdoor.MAX_BODY:
+                return door.refused(413, "body")
+            body = await asyncio.wait_for(reader.readexactly(int(length)), door.hub.limits.handshake_seconds)
+            try:
+                data = json.loads(body.decode("utf-8"), parse_constant=analyticsdoor.refuse_constant, object_pairs_hook=analyticsdoor.no_duplicates)
+            except (ValueError, UnicodeDecodeError, RecursionError):
+                return door.refused(400, "body")
+            answer = await self._run_analytics(door.collector.accept, ip, h.get("user-agent", ""), door.untracked(h), data)
+            if answer == "shape":
+                return door.fail(400, "shape")
+            if answer == "busy":
+                return door.fail(503, "busy")
+            return http.response(204)
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError):
+            return door.refused(400, "body")
+        except Exception as e:
+            door.hub.log.event("error", kind=type(e).__name__, where="analytics")
+            return door.fail(500, "error")
 
 
 class Hub:
@@ -137,7 +246,16 @@ class Hub:
         self.next_deletions = self.next_forget = self.next_purge = self.next_checkpoint = self.next_crowded = self.next_room = float("-inf")
         self.pruning = False                        # True while the oldest lines are being deleted to make room (from prune_from_percent of the limit down to prune_to_percent)
         self.routes = getattr(sessions, "routes", None) or {}
-        self.analytics = analyticsdoor.make(self)        # (the counter of the site's visits and its door, /hub/a: hub/analyticsdoor.py, docs/ANALYTICS.md; Off when it is switched off)
+        if isinstance(store, storemod.MariaDbStore):
+            pool_size = cfg.mariadb_hub.pool_size if cfg.mariadb_hub is not None else getattr(getattr(store, "config", None), "pool_size", 8)
+            self.db_adapter = storemod.AsyncStoreAdapter(store, max_workers=max(1, min(int(pool_size), MAX_ASYNC_DB_WORKERS)))
+            self.chat.run_db = self.run_db
+            self.chat.presence.sync_restricted = False
+        else:
+            self.db_adapter = None
+        self._analytics_lock = threading.RLock()
+        self._analytics_executor = None
+        self.analytics = self._make_analytics()        # (the counter of the site's visits and its door, /hub/a: hub/analyticsdoor.py, docs/ANALYTICS.md; Off when it is switched off)
         self.admin = admindoor.Door(self)                # (the admin page's door: hub/admindoor.py)
         self.likes = likedoor.Door(self)                 # (the likes' gate, and Forget me's call to the counts door: hub/likedoor.py)
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
@@ -151,23 +269,102 @@ class Hub:
         self.chat.commands.door = gamedoor.GameDoor(cfg.game_admin_url, cfg.admin_gate_secret if cfg.admin_gate_on else "", self.limits, clock, store.clock, self.chat.ref, self.admin.is_owner)       # (`/bots`: hub/gamedoor.py)
         if hasattr(sessions, "attach"):
             sessions.attach(self)
+        if self.db_adapter is not None and getattr(sessions, "pictures", None) is not None and hasattr(sessions.pictures, "run_db"):
+            sessions.pictures.run_db = self.run_db
+
+    def _make_analytics(self):
+        cfg = self.cfg
+        if cfg.mariadb_analytics is None:
+            return analyticsdoor.make(self)
+        if not cfg.analytics:
+            return analyticsdoor.Off()
+        astore = None
+        try:
+            astore = analytics_store.open_store(cfg.mariadb_analytics, self.store.clock)
+            collector = _LockedCollector(
+                analyticsmod.Collector(astore, geodata.Geo.open(cfg.geo_file), cfg.origin, self.store.clock, self.log),
+                self._analytics_lock,
+            )
+        except Exception as e:
+            if astore is not None:
+                astore.close()
+            self.log.event("warning", what="analytics_off_its_file_cannot_be_opened", kind=type(e).__name__)
+            return analyticsdoor.Off()
+        self._analytics_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ants-analytics")
+        return _AsyncAnalyticsDoor(analyticsdoor.Door(self, collector), self.run_analytics)
+
+    async def run_db(self, fn, *args, **kwargs):
+        """Run a blocking store call off the asyncio loop when MariaDB is active."""
+        if self.db_adapter is not None:
+            return await self.db_adapter.run(fn, *args, **kwargs)
+        return fn(*args, **kwargs)
+
+    async def run_analytics(self, fn, *args, **kwargs):
+        """Run a blocking analytics call off the asyncio loop (serialized) when MariaDB is active."""
+        if self._analytics_executor is None:
+            return fn(*args, **kwargs)
+
+        def locked():
+            with self._analytics_lock:
+                return fn(*args, **kwargs)
+
+        return await asyncio.get_running_loop().run_in_executor(self._analytics_executor, locked)
+
+    async def ensure_secret_async(self):
+        if self.db_adapter is not None and self.chat.secret is None:
+            self.chat.secret = await self.run_db(self.store.secret)
+
+    async def you_of_async(self, who):
+        await self.ensure_secret_async()
+        nick_row = await self.run_db(self.chat.nicknames.row, who.account_id) if who.nick else None
+        return self.chat.you_of(who, nick_row=nick_row)
+
+    async def sync_pictures_async(self):
+        pictures = getattr(self.sessions, "pictures", None)
+        if pictures is not None:
+            try:
+                await pictures.sync_async(self.run_db)
+            except storemod.StoreError as e:
+                self.store_trouble(e)
+
+    async def sync_images_async(self):
+        if self.images.on:
+            try:
+                changed = await self.images.sync_async(self.run_db)
+                self.chat.images_changed(changed)
+            except storemod.StoreError as e:
+                self.store_trouble(e)
+
+    async def sync_deletions_async(self):
+        await self.chat.sync_deletions_async(self.run_db)
 
     async def start(self, host, port):
         self.server = await asyncio.start_server(self.handle, host, port, limit=8192, backlog=128)
         self.port = self.server.sockets[0].getsockname()[1]
         await self.converter.resolve_peers()
+        if self.db_adapter is not None:
+            try:
+                await self.ensure_secret_async()
+            except Exception as e:
+                self.store_trouble(e)
+            try:
+                await self.chat.presence.refresh_restricted_async(self.run_db)
+            except Exception as e:
+                self.presence_trouble(self.clock(), e)
         self.ticker = asyncio.ensure_future(self.tick())
         self.chat.roles.start()
         if self.images.files:
             try:
                 if self.images.on:
-                    self.images.sync()                                     # (the flags are read before the first socket: until they are, nobody but the operator's account may post)
-                self.images.sweep()                                        # (what a crash left: the files of the images whose lines are gone)
+                    await self.images.sync_async(self.run_db)                               # (the flags are read before the first socket: until they are, nobody but the operator's account may post)
+                await self.run_db(self.images.sweep)                                        # (what a crash left: the files of the images whose lines are gone)
             except Exception as e:
                 self.images_trouble(self.clock(), e)
         return self.port
 
     async def stop(self):
+        if self.server:
+            self.server.close()
         if self.ticker:
             self.ticker.cancel()
         self.chat.roles.stop()
@@ -175,16 +372,20 @@ class Hub:
             self.sessions.pictures.stop()
         for task in list(self.chat.busy.values()):
             task.cancel()
+        for task in list(self.chat.bg_tasks):
+            task.cancel()
         self.chat.commands.stop()
         self.likes.stop()
         self.ai.relay.stop()
-        if self.analytics.collector is not None:
-            self.analytics.collector.stop()
-        if self.server:
-            self.server.close()
         for peer in list(self.chat.peers):
             peer.close(1001, "the hub restarts")
         await asyncio.sleep(0.05)
+        if self.analytics.collector is not None:
+            await self.run_analytics(self.analytics.collector.stop)
+        if self._analytics_executor is not None:
+            self._analytics_executor.shutdown(wait=True)
+        if self.db_adapter is not None:
+            self.db_adapter.close(close_store=False)
 
     # ---- one connection -------------------------------------------------------------------------------------------------------------------
 
@@ -388,14 +589,42 @@ class Hub:
             identity = await self.identify(h)
             if len(self.chat.peers) >= self.limits.sockets_total:      # (others were let in while the login layer was asked)
                 raise http.HttpError(503, "full", {"Retry-After": "30"})
-            peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
-            self.chat.peers.add(peer)
-            writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
-            peer.send_text(chatmod.dumps(self.chat.welcome(peer)))
-            self.chat.commands.send_list(peer)                       # (the commands that the account has: none for a reader)
-            self.chat.people.send_list(peer, force=False)            # (the account's alerts, for the bell: none for a reader, and nothing when the list is empty)
-            self.chat.follows.send_list(peer)                        # (the people that the account follows, to its own sockets: nothing for a reader, and nothing when the list is empty)
-            self.chat.messages.send_list(peer)                       # (its private conversations: the same)
+            if self.db_adapter is not None:
+                await self.ensure_secret_async()
+                pictures = getattr(self.sessions, "pictures", None)
+                if pictures is not None and pictures.seen is None:
+                    await pictures.first_look_async(self.run_db)
+                if self.chat.presence.limited_seq is None:
+                    await self.chat.presence.refresh_restricted_async(self.run_db)
+                nick_row = None
+                names = None
+                if identity is not None:
+                    if identity.nick:
+                        nick_row = await self.run_db(self.chat.nicknames.row, identity.account_id)
+                    if self.chat.is_mod(identity.account_id):
+                        lines = [l for l in self.chat.recent() if not self.chat.commands.hides(l, identity)]
+                        names = await self.chat.usernames_async([l.account for l in lines], self.run_db)
+                if len(self.chat.peers) >= self.limits.sockets_total:
+                    raise http.HttpError(503, "full", {"Retry-After": "30"})
+                peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
+                self.chat.peers.add(peer)
+                writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
+                peer.send_text(chatmod.dumps(self.chat.welcome(peer, names=names, nick_row=nick_row, want_picture=False)))
+                self.chat.commands.send_list(peer)
+                await self.chat.people.send_list_async(peer, self.run_db, force=False)
+                await self.chat.follows.send_list_async(peer, self.run_db)
+                await self.chat.messages.send_list_async(peer, self.run_db)
+                if identity is not None and pictures is not None:
+                    await pictures.want_async(identity.account_id)
+            else:
+                peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
+                self.chat.peers.add(peer)
+                writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
+                peer.send_text(chatmod.dumps(self.chat.welcome(peer)))
+                self.chat.commands.send_list(peer)                       # (the commands that the account has: none for a reader)
+                self.chat.people.send_list(peer, force=False)            # (the account's alerts, for the bell: none for a reader, and nothing when the list is empty)
+                self.chat.follows.send_list(peer)                        # (the people that the account follows, to its own sockets: nothing for a reader, and nothing when the list is empty)
+                self.chat.messages.send_list(peer)                       # (its private conversations: the same)
         except BaseException:
             self.per_address.remove(address)
             if peer is not None:
@@ -469,7 +698,7 @@ class Hub:
         try:
             who = await asyncio.wait_for(self.sessions.identify(headers), self.limits.identify_seconds)
             if who is not None and self.believable(who):
-                return self.chat.nicknames.dress(who)             # (a nickname and a tag, when the account has them: docs/HUB_NICKNAMES.md)
+                return await self.run_db(self.chat.nicknames.dress, who)             # (a nickname and a tag, when the account has them: docs/HUB_NICKNAMES.md)
         except Exception as e:                                       # (a login that fails or is late, or hands out what is not an identity: the visitor reads, and cannot write)
             self.log.event("error", kind=type(e).__name__, where="session")
         return None
@@ -480,9 +709,122 @@ class Hub:
         while True:
             await asyncio.sleep(self.limits.tick_seconds)
             try:
-                self.on_tick(self.clock())
+                await self.on_tick_async(self.clock())
             except Exception as e:
                 self.log.event("error", kind=type(e).__name__, where="tick")
+
+    async def on_tick_async(self, now):
+        """Async clock step: uses sync on_tick for SQLite, or offloads MariaDB maintenance off the loop."""
+        if self.db_adapter is None and self._analytics_executor is None:
+            self.on_tick(now)
+            return
+        wall = self.store.clock()
+        for peer in list(self.chat.peers):
+            if peer.closed:
+                if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds:
+                    peer.writer.transport.abort()
+            elif peer.identity is not None and peer.identity.expires and wall >= peer.identity.expires:
+                peer.close(1000, "the login ran out")
+                self.chat.presence.forget(peer.identity.account_id)
+            elif now - peer.last_rx >= self.limits.silence_seconds:
+                peer.close(1001, "silent")
+            elif now - peer.last_ping >= self.limits.ping_seconds:
+                peer.last_ping = now
+                peer.write(ws.encode_frame(ws.PING))
+        try:
+            self.chat.roles.on_tick(now)
+        except Exception as e:
+            self.roles_trouble(now, e)
+        try:
+            self.ai.relay.on_tick(now)
+        except Exception as e:
+            self.log.event("error", kind=type(e).__name__, where="ai")
+        try:
+            self.likes.on_tick(now)
+        except Exception as e:
+            self.log.event("error", kind=type(e).__name__, where="likes")
+        pictures = getattr(self.sessions, "pictures", None)
+        if pictures is not None:
+            try:
+                if hasattr(pictures, "sync_async"):
+                    await pictures.sync_async(self.run_db)
+                else:
+                    pictures.sync()
+            except Exception as e:
+                self.pictures_trouble(now, e)
+        if self.analytics.collector is not None:
+            try:
+                await self.run_analytics(self.analytics.collector.on_tick)
+            except Exception as e:
+                self.log.event("error", kind=type(e).__name__, where="analytics")
+        try:
+            if self.images.on:
+                changed = await self.images.sync_async(self.run_db)
+                self.chat.images_changed(changed)
+            await self.run_db(self.images.on_tick, now)
+        except Exception as e:
+            self.images_trouble(now, e)
+        try:
+            await self.chat.presence.refresh_restricted_async(self.run_db)
+            count = self.chat.presence.people()
+            if count != self.online_shown and now - self.online_at >= self.limits.online_seconds:
+                self.online_shown, self.online_at = count, now
+                self.chat.online()
+            await self.chat.presence.flush_async(now, self.run_db)
+            await self.chat.people.sweep_async(now, self.run_db)
+        except Exception as e:
+            self.presence_trouble(now, e)
+        if now >= self.next_deletions:
+            self.next_deletions = now + self.limits.deletions_seconds
+            await self.chat.sync_deletions_async(self.run_db)
+        if now >= self.next_forget:
+            self.next_forget = now + 60.0
+            for lim in (
+                self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
+                self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
+                self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
+                self.admin, self.likes, self.analytics, self.ai,
+            ):
+                lim.forget_idle(now)
+            if hasattr(self.sessions, "forget_idle_async"):
+                await self.sessions.forget_idle_async(now, wall)
+            elif hasattr(self.sessions, "forget_idle"):
+                self.sessions.forget_idle(now, wall)
+        if now >= self.next_purge:
+            self.next_purge = now + self.limits.purge_failure_seconds
+            gone = await self.run_db(self.store.purge, self.limits.purge_chunk)
+            self.next_purge = now + (self.limits.tick_seconds if gone >= self.limits.purge_chunk else self.limits.purge_seconds)
+            self.next_checkpoint = now + self.limits.checkpoint_retry_seconds
+            if gone:
+                self.log.event("purge", lines=gone)
+            await self.chat.people.store_dropped_async(self.run_db)
+            await self.chat.messages.after_purge_async(self.run_db)
+        elif self.store.unsettled and now >= self.next_checkpoint:
+            self.next_checkpoint = now + self.limits.checkpoint_retry_seconds
+            await self.run_db(self.store.checkpoint)
+        if now >= self.next_room:
+            self.next_room = now + self.limits.tick_seconds
+            used = await self.run_db(self.store.size)
+            if self.pruning or used >= self.limits.prune_from_bytes:
+                self.next_room = now + self.limits.purge_failure_seconds
+                gone = await self.run_db(self.store.make_room, self.limits.prune_to_bytes, self.limits.purge_chunk, self.limits.keep_lines)
+                self.pruning = gone > 0
+                self.next_room = now + self.limits.tick_seconds
+                if gone:
+                    self.log.event("prune", lines=gone)
+                    await self.chat.people.store_dropped_async(self.run_db)
+                else:
+                    after = await self.run_db(self.store.size)
+                    if after >= self.limits.prune_from_bytes:
+                        held = self.store.unsettled
+                        self.next_room = now + (self.limits.checkpoint_retry_seconds if held else self.limits.purge_failure_seconds)
+                        if after >= self.limits.db_max_bytes:
+                            self.log.event("warning", what="database_full_a_reader_holds_the_log_file" if held else "database_full_and_no_line_to_delete")
+        if now >= self.next_crowded:
+            self.next_crowded = now + self.limits.crowded_log_seconds
+            biggest = max(self.per_address.counts.values(), default=0)
+            if biggest > self.limits.crowded_sockets:
+                self.log.event("crowded", sockets=biggest, groups=len(self.per_address.counts))
 
     def on_tick(self, now):
         wall = self.store.clock()
@@ -637,9 +979,13 @@ def main(env=None):
         log.event("warning", what="forget_me_cannot_reach_the_likes_no_good_admin_key")
     if cfg.roles_partial:
         log.event("warning", what="discord_roles_off_needs_token_server_and_a_role")
-    store = storemod.Store(cfg.db, busy_ms=300)                      # (the one thread of the hub waits at most this long for another process's write)
+    if cfg.mariadb_hub is not None:
+        store = storemod.MariaDbStore(cfg.mariadb_hub)
+    else:
+        store = storemod.Store(cfg.db, busy_ms=300)                      # (the one thread of the hub waits at most this long for another process's write)
     try:
-        store.checkpoint()                  # (what a crash left in the log file)
+        if cfg.mariadb_hub is None:
+            store.checkpoint()                  # (what a crash left in the log file)
         asyncio.run(serve(cfg, store, sessionmod.make(cfg), log))
     finally:
         store.close()

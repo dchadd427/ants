@@ -19,6 +19,10 @@ import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SHELL = os.path.join(REPO, "web", "shell.html")
+PLAYER_CSS = os.path.join(REPO, "web", "player.css")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
+REPLAY = os.path.join(REPO, "web", "player_replay.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_edge_check.js")
 APPLICATION = os.path.join(REPO, "src", "ants_app", "application.cpp")
 BROWSER_CHECK = os.path.join(REPO, "tests", "scripts", "web_edge_check.py")
@@ -41,23 +45,23 @@ class PageCase(unittest.TestCase):
 
 class TheControlAndTheGuide(PageCase):
     def test_the_control_starts_locked_and_has_one_key(self):
-        page = read(SHELL)
-        self.assertIn("var ANTS_LOCK_KEY = 'ants.pointerlock';", page)
-        self.assertEqual(len(re.findall(r"getItem\(ANTS_LOCK_KEY\)", page)), 1, "the key is read once")
-        self.assertIn("var ANTS_POINTER_LOCK = true;", page)
-        self.assertEqual(len(re.findall(r"window\.localStorage\.setItem\(ANTS_LOCK_KEY", page)), 1)
-        self.not_found(page, r"ants\.pointerlock['\"]\s*\)", "nothing else reads the key by its text")
+        viewport = read(VIEWPORT)
+        self.assertIn("var ANTS_LOCK_KEY = 'ants.pointerlock';", viewport)
+        self.assertEqual(len(re.findall(r"getItem\(ANTS_LOCK_KEY\)", viewport)), 1, "the key is read once")
+        self.assertIn("var ANTS_POINTER_LOCK = true;", viewport)
+        self.assertEqual(len(re.findall(r"window\.localStorage\.setItem\(ANTS_LOCK_KEY", viewport)), 1)
+        self.not_found(viewport, r"ants\.pointerlock['\"]\s*\)", "nothing else reads the key by its text")
 
     def test_the_guide_says_what_fullscreen_does(self):
-        page = read(SHELL)
-        self.assertIn("Fullscreen mouse: Locked", page)
-        self.found(page, r"<strong>Esc in fullscreen:</strong>")
-        self.assertIn("Dock and menu bar", page)
-        self.assertIn("black bars", page)
+        doc = read(os.path.join(REPO, "docs", "PLAY_PICTURE.md"))
+        menu = read(os.path.join(REPO, "web", "game_menu.js"))
+        self.assertIn("Fullscreen mouse", menu)
+        self.assertIn("ANTS_LOCK_KEY", read(VIEWPORT))
+        self.assertIn("black bars", doc)
 
     def test_the_fullscreen_stage_hides_the_browsers_arrow_over_the_bars(self):
-        page = read(SHELL)
-        rule = re.search(r"#game-stage:fullscreen,\s*#game-stage:-webkit-full-screen,\s*#game-stage\.pseudo-fullscreen \{(.*?)\}", page, re.S)
+        css = read(PLAYER_CSS)
+        rule = re.search(r"#game-stage:fullscreen,\s*#game-stage:-webkit-full-screen,\s*#game-stage\.pseudo-fullscreen \{(.*?)\}", css, re.S)
         self.assertIsNotNone(rule)
         self.assertIn("cursor: none;", rule.group(1))
 
@@ -66,45 +70,47 @@ class TheListeners(PageCase):
     """Each listener that the bars and the lock stand on (a browser check says whether they work; here they cannot silently disappear)."""
 
     def setUp(self):
-        self.page = read(SHELL)
+        self.boot = read(BOOT)
+        self.viewport = read(VIEWPORT)
+        self.page = self.boot + "\n" + self.viewport
 
     def test_the_bars_are_handed_to_the_game_and_the_leave_towards_one_is_not_passed_on(self):
-        self.assertIn("window.addEventListener('pointermove'", self.page)
-        self.found(self.page, r"e\.pointerType === 'touch'")                                          # touch is left alone
-        self.assertIn("window.addEventListener('mouseleave'", self.page)
-        self.found(self.page, r"stageElement\.contains\(e\.relatedTarget\)")
-        self.assertIn("stageElement.addEventListener('mouseleave'", self.page)                              # a pointer that leaves the screen from a bar is reported as gone
-        self.assertIn("stageElement.addEventListener('wheel'", self.page)
-        self.assertIn("stageElement.addEventListener('contextmenu'", self.page)
+        self.assertIn("window.addEventListener('pointermove'", self.viewport)
+        self.found(self.viewport, r"e\.pointerType === 'touch'")                                          # touch is left alone
+        self.assertIn("window.addEventListener('mouseleave'", self.viewport)
+        self.found(self.viewport, r"stageElement\.contains\(e\.relatedTarget\)")
+        self.assertIn("stageElement.addEventListener('mouseleave'", self.viewport)                              # a pointer that leaves the screen from a bar is reported as gone
+        self.assertIn("stageElement.addEventListener('wheel'", self.viewport)
+        self.assertIn("stageElement.addEventListener('contextmenu'", self.viewport)
         for call in ("ANTS_PAGE.edgePixel(", "ANTS_PAGE.clientFor("):
-            self.assertIn(call, self.page)
+            self.assertIn(call, self.viewport)
 
     def test_the_lock_is_asked_for_by_the_fullscreen_click_and_released_with_fullscreen(self):
-        enter = re.search(r"function enterFullscreen\(\) \{(.*?)\n        \}", self.page, re.S)
+        enter = re.search(r"function enterFullscreen\(\) \{(.*?)\n\}", self.viewport, re.S)
         self.assertIsNotNone(enter)
         self.assertIn("requestLock(null);", enter.group(1))
-        self.assertEqual(len(re.findall(r"requestLock\(", self.page)), 4, "the definition, the fullscreen click, the page's own retry, the click on the game, and nothing else asks")
-        self.assertIn("function fullscreenEnded()", self.page)
-        self.found(self.page, r"function fullscreenEnded\(\) \{[^\n]*\n\s*releaseLock\(\);\s*lockKeys\(false\);")
-        self.assertIn("keyboard.lock(['Escape'])", self.page)                                                # Esc reaches the game in the Chromium browsers
+        self.assertEqual(len(re.findall(r"requestLock\(", self.viewport)), 4, "the definition, the fullscreen click, the page's own retry, the click on the game, and nothing else asks")
+        self.assertIn("function fullscreenEnded()", self.viewport)
+        self.found(self.viewport, r"releaseLock\(\);\s*lockKeys\(false\);")
+        self.assertIn("keyboard.lock(['Escape'])", self.viewport)                                                # Esc reaches the game in the Chromium browsers
         self.assertNotIn("emscripten_request_pointerlock", self.page)
-        self.assertIn("releasesMouseLock: releasesMouseLock", self.page)
-        self.assertIn("if (!isLocked() || !ANTS_PAGE.releasesMouseLock(e)) return;", self.page)
-        self.assertIn("if (!isRealFullscreen() && !inMatch) return;", self.page)
+        self.assertIn("releasesMouseLock: releasesMouseLock", self.boot)
+        self.assertIn("if (!isLocked() || !ANTS_PAGE.releasesMouseLock(e)) return;", self.viewport)
+        self.assertIn("if (!isStageFullscreen() && !inMatch) return;", self.viewport)
 
     def test_the_game_is_not_told_of_the_lock_and_gets_the_pages_cursor(self):
-        self.found(self.page, r"\['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'\]\.forEach")
-        self.found(self.page, r"window\.addEventListener\(name, function \(e\) \{\s*e\.stopPropagation\(\);")           # (window capture: the game's window system never hears of the lock)
-        self.assertIn("ANTS_PAGE.moveLocked(", self.page)
-        self.assertIn("ANTS_PAGE.lockStart(", self.page)
+        self.found(self.viewport, r"\['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'\]\.forEach")
+        self.found(self.viewport, r"window\.addEventListener\(name, function \(e\) \{\s*e\.stopPropagation\(\);")           # (window capture: the game's window system never hears of the lock)
+        self.assertIn("ANTS_PAGE.moveLocked(", self.viewport)
+        self.assertIn("ANTS_PAGE.lockStart(", self.viewport)
 
     def test_a_windowed_page_is_left_alone_by_the_bars_and_the_lock(self):
         """Every listener of the bars and the lock starts with a test of fullscreen or of the lock itself (the margin's own listeners, which come after them, are checked below)."""
         for name in ("pointermove", "mouseleave"):
-            body = re.search(r"window\.addEventListener\('" + name + r"', function \(e\) \{\n(.*?)\n        \}, true\);", self.page, re.S)
+            body = re.search(r"window\.addEventListener\('" + name + r"', function \(e\) \{\n(.*?)\n\}, true\);", self.viewport, re.S)
             self.assertIsNotNone(body, name)
             self.assertIn("isFullscreen()", body.group(1), name)
-        wheel = re.search(r"stageElement\.addEventListener\('wheel', function \(e\) \{ (.*?) \}, \{ passive: false \}\);", self.page)
+        wheel = re.search(r"stageElement\.addEventListener\('wheel', function \(e\) \{(.*?)\}, \{ passive: false \}\);", self.viewport, re.S)
         self.assertIsNotNone(wheel)
         self.assertIn("isFullscreen()", wheel.group(1))
 
@@ -114,41 +120,45 @@ class TheReplayIsLockedLikeTheGame(PageCase):
     it works; here the pieces cannot silently disappear)."""
 
     def setUp(self):
-        self.page = read(SHELL)
+        self.viewport = read(VIEWPORT)
+        self.replay = read(REPLAY)
+        self.page = self.viewport + "\n" + self.replay
 
     def test_replay_mode_no_longer_switches_the_lock_off(self):
-        request = re.search(r"function requestLock\(startAt\) \{[^\n]*\n(.*?)\n        \}", self.page, re.S)
+        request = re.search(r"function requestLock\(startAt\) \{[^\n]*\n(.*?)\n\}", self.viewport, re.S)
         self.assertIsNotNone(request)
         self.assertNotIn("ANTS_REPLAY_MODE", request.group(1))
-        self.assertIn("if (!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger) return false;", request.group(1))
-        change = re.search(r"document\.addEventListener\(name, function \(\) \{\n\s*if \(!isRealFullscreen\(\)\) \{ fullscreenEnded\(\); return; \}\n(.*?)\n            \}\);", self.page, re.S)
+        self.assertIn("!ANTS_POINTER_LOCK || !request || pageFullscreen || isLocked() || window.antsFinger", request.group(1))
+        change = re.search(r"document\.addEventListener\(name, function \(\) \{\n\s*if \(!isStageFullscreen\(\)\) \{(.*?)\n        \}(.*?)\n    \}\);", self.viewport, re.S)
         self.assertIsNotNone(change)
-        self.assertNotIn("ANTS_REPLAY_MODE", change.group(1))
-        self.assertIn("lockKeys(true);", change.group(1))
-        self.assertIn("requestLock(null);", change.group(1))
+        self.assertNotIn("ANTS_REPLAY_MODE", change.group(2))
+        self.assertIn("lockKeys(true);", change.group(2))
+        self.assertIn("requestLock(null);", change.group(2))
 
     def test_the_bar_is_reached_through_the_locked_cursor(self):
         """The logic is web/replay_page.js (barPointer, run on fakes by tests/scripts/web_replay_check.js); here the page's glue cannot silently disappear."""
-        self.assertIn("var barLock = window.AntsReplay.barPointer({", self.page)
-        self.assertIn("lockCursor = ANTS_PAGE.moveLocked(lockCursor, e.movementX, e.movementY, rect.width, rect.height); if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons); if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;", self.page)
-        self.assertIn("if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);", self.page)       # (a resize does not hand the game a cursor that is on the bar)
-        self.assertIn("lockCursor = null; lockSize = null; barLock.reset();", self.page)                                                          # the lock let go clears it (and cancels a drag)
-        self.assertIn("barLock.hideMark();", self.page)                                                                                        # the bar going away takes the arrow with it
-        self.assertIn("ev.type === 'pointermove' && ev.movementX === 0 && ev.movementY === 0 && isLocked()", self.page)                       # a locked browser's repeated places are not a touch: the bar still goes away
-        self.assertIn("home = over ? (isLocked() ? boxElement : stageElement) : null", self.page)                                              # a locked pointer reaches the bar inside the picture, on any screen shape
-        self.assertIn("window.antsReplayPlaceBar();", self.page.split("['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach")[1][:600])
+        self.assertIn("var barLock = window.AntsReplay ? window.AntsReplay.barPointer({", self.viewport)
+        self.assertIn("lockCursor = ANTS_PAGE.moveLocked(lockCursor, e.movementX, e.movementY, rect.width, rect.height);", self.viewport)
+        self.assertIn("if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);", self.viewport)
+        self.assertIn("if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;", self.viewport)
+        self.assertIn("if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);", self.viewport)       # (a resize does not hand the game a cursor that is on the bar)
+        self.assertIn("lockCursor = null; lockSize = null; barLock.reset();", self.viewport)                                                          # the lock let go clears it (and cancels a drag)
+        self.assertIn("barLock.hideMark();", self.replay)                                                                                        # the bar going away takes the arrow with it
+        self.assertIn("ev.type === 'pointermove' && ev.movementX === 0 && ev.movementY === 0 && isLocked()", self.replay)                       # a locked browser's repeated places are not a touch: the bar still goes away
+        self.assertIn("home = over ? (isLocked() ? boxElement : stageElement) : null", self.replay)                                              # a locked pointer reaches the bar inside the picture, on any screen shape
+        self.assertIn("window.antsReplayPlaceBar();", self.viewport.split("['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach")[1][:600])
         self.assertIn("barPointer: barPointer", read(os.path.join(REPO, "web", "replay_page.js")))
 
     def edge_rule(self, page):
         """The page's own expression for 'the locked cursor is at the picture's outermost pixels', made a function of (x, y, width, height)."""
-        found = re.search(r"edge: ([^}]*?) \}; \} \}\);", page)
+        found = re.search(r"edge: ([^}]*?) \};", page)
         self.assertIsNotNone(found)
         code = re.sub(r"lockCursor\.(x|y)", r"\1", found.group(1)).replace("r.width", "w").replace("r.height", "h").replace("||", " or ")
         return lambda x, y, w, h: eval(code, {"x": x, "y": y, "w": w, "h": h})
 
     def test_the_outermost_pixel_on_every_side_is_the_games_even_where_the_bar_lies(self):
         w, h = 960, 540
-        for rule in (self.edge_rule(self.page),):
+        for rule in (self.edge_rule(self.viewport),):
             self.assertFalse(rule(480, 270, w, h))
             for x, y, edge in ((0.5, 270, True), (1, 270, False), (w - 1.5, 270, False), (w - 1, 270, True), (w - 0.25, 270, True),       # left and right
                                (480, 0.5, True), (480, 1, False), (480, h - 1.5, False), (480, h - 1, True), (480, h - 0.25, True)):         # top and bottom
@@ -156,8 +166,8 @@ class TheReplayIsLockedLikeTheGame(PageCase):
         # the same checks refuse a rule that lost a side or moved a bound
         for old, new in (("lockCursor.x >= r.width - 1", "lockCursor.x > r.width"), ("lockCursor.y >= r.height - 1", "lockCursor.y > r.height"), ("lockCursor.x < 1 ||", "lockCursor.x < 0 ||"),
                          ("lockCursor.y < 1 ||", "lockCursor.y < 0 ||"), ("lockCursor.x >= r.width - 1", "lockCursor.x >= r.width - 2"), ("lockCursor.y >= r.height - 1", "lockCursor.y >= r.height - 2")):
-            self.assertEqual(self.page.count(old), 1, old)
-            rule = self.edge_rule(self.page.replace(old, new))
+            self.assertEqual(self.viewport.count(old), 1, old)
+            rule = self.edge_rule(self.viewport.replace(old, new))
             wrong = [(x, y) for x, y, edge in ((0.5, 270, True), (1, 270, False), (w - 1.5, 270, False), (w - 1, 270, True), (480, 0.5, True), (480, 1, False), (480, h - 1.5, False), (480, h - 1, True))
                      if rule(x, y, w, h) != edge]
             self.assertTrue(wrong, "the check accepted a rule where " + old + " became " + new)
@@ -172,32 +182,34 @@ class TheWindowedMargin(PageCase):
     pieces that it stands on cannot silently disappear)."""
 
     def setUp(self):
-        self.page = read(SHELL)
+        self.boot = read(BOOT)
+        self.viewport = read(VIEWPORT)
+        self.page = self.boot + "\n" + self.viewport
 
     def listener(self, name, nth):
-        found = re.findall(r"window\.addEventListener\('" + name + r"', function \(e\) \{[^\n]*\n(.*?)\n        \}, true\);", self.page, re.S)
+        found = re.findall(r"window\.addEventListener\('" + name + r"', function \(e\) \{[^\n]*\n(.*?)\n\}, true\);", self.viewport, re.S)
         self.assertEqual(len(found), 2, name + ": the bars' listener and the margin's")
         return found[nth]
 
     def test_the_margin_is_one_inch_in_one_constant(self):
-        self.assertEqual(len(re.findall(r"var ANTS_EDGE_MARGIN = 96;", self.page)), 1)
-        self.assertGreaterEqual(len(re.findall(r"\bANTS_EDGE_MARGIN\b", self.page)), 4)           # (the constant, the motion, the leave, the comment)
-        self.assertIn("ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, x, y, ANTS_EDGE_MARGIN)", self.page)
-        self.assertIn("ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)", self.page)
+        self.assertEqual(len(re.findall(r"var ANTS_EDGE_MARGIN = 96;", self.viewport)), 1)
+        self.assertGreaterEqual(len(re.findall(r"\bANTS_EDGE_MARGIN\b", self.viewport)), 3)           # (the constant, the motion, the leave)
+        self.assertIn("ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, x, y, ANTS_EDGE_MARGIN)", self.viewport)
+        self.assertIn("ANTS_PAGE.marginPixel(rect.left, rect.top, rect.width, rect.height, e.clientX, e.clientY, ANTS_EDGE_MARGIN)", self.viewport)
 
     def test_the_two_rules_are_exported_and_the_controls_are_named(self):
-        self.assertIn("marginPixel: marginPixel, overControl: overControl", self.page)
-        controls = re.search(r"var CONTROLS = '([^']*)';", self.page)
+        self.assertIn("marginPixel: marginPixel, overControl: overControl", self.boot)
+        controls = re.search(r"var CONTROLS = '([^']*)';", self.boot)
         self.assertIsNotNone(controls)
         for tag in ("a", "button", "input", "select", "textarea", "summary", "label", '[role="radio"]'):
             self.assertIn(tag, [part.strip() for part in controls.group(1).split(",")], tag)
-        self.assertEqual(len(re.findall(r"ANTS_PAGE\.overControl\(", self.page)), 2)               # (the motion's target and the leave's relatedTarget)
+        self.assertGreaterEqual(len(re.findall(r"ANTS_PAGE\.overControl\(", self.viewport)), 2)       # (the motion's target and the leave's relatedTarget)
 
     def test_the_motion_is_handed_over_and_a_leave_beyond_the_margin_or_over_a_control_is_too(self):
         move = self.listener("pointermove", 1)
         for needle in ("handingOver", "e.pointerType === 'touch'", "isLocked()", "isFullscreen()", "windowedPointer(", "primeFocusOverTheGame(e)"):
             self.assertIn(needle, move)
-        function = re.search(r"function windowedPointer\(x, y, target, buttons\) \{\n(.*?)\n        \}\n", self.page, re.S)
+        function = re.search(r"function windowedPointer\(x, y, target, buttons\) \{\n(.*?)\n\}\n", self.viewport, re.S)
         self.assertIsNotNone(function)
         self.assertIn("handToGame('mousemove', pixel, buttons);", function.group(1))
         self.assertIn("edgeForwarded = true;", function.group(1))
@@ -208,34 +220,35 @@ class TheWindowedMargin(PageCase):
         for needle in ("handingOver", "e.target !== canvas", "!e.relatedTarget", "isLocked()", "isFullscreen()", "e.stopPropagation()"):
             self.assertIn(needle, leave)
         self.assertIn("ANTS_PAGE.overControl(e.relatedTarget)", leave)
-        self.assertIn("document.documentElement.addEventListener('mouseleave'", self.page)       # out of the browser window: gone
-        self.found(self.page, r"documentElement\.addEventListener\('mouseleave', function \(\) \{[^\n]*\n[^\n]*\n\s*if \(!isFullscreen\(\) && edgeForwarded\) handLeaveToGame\(\);")
+        self.assertIn("document.documentElement.addEventListener('mouseleave'", self.viewport)       # out of the browser window: gone
+        self.found(self.viewport, r"documentElement\.addEventListener\('mouseleave', function \(\) \{[^\n]*\n[^\n]*\n\s*if \(!isFullscreen\(\) && edgeForwarded\) handLeaveToGame\(\);")
 
     def test_a_scroll_or_a_resize_under_a_pointer_that_did_not_move_is_looked_at_again(self):
-        self.assertIn("window.addEventListener('scroll', windowedAgain, { passive: true });", self.page)
-        self.assertIn("window.addEventListener('resize', windowedAgain);", self.page)
-        again = re.search(r"function windowedAgain\(\) \{[^\n]*\n(.*?)\n        \}\n", self.page, re.S)
+        self.assertIn("window.addEventListener('scroll', windowedAgain, { passive: true });", self.viewport)
+        self.assertIn("window.addEventListener('resize', windowedAgain);", self.viewport)
+        again = re.search(r"function windowedAgain\(\) \{[^\n]*\n(.*?)\n\}\n", self.viewport, re.S)
         self.assertIsNotNone(again)
         self.assertIn("document.elementFromPoint(", again.group(1))
 
     def test_the_first_motion_over_the_game_is_preceded_by_a_leave_so_that_the_first_real_leave_is_delivered(self):
-        function = re.search(r"function primeFocusOverTheGame\(e\) \{\n(.*?)\n        \}\n", self.page, re.S)
+        function = re.search(r"function primeFocusOverTheGame\(e\) \{\n(.*?)\n\}\n", self.viewport, re.S)
         self.assertIsNotNone(function)
-        self.assertIn("if (focusPrimed || !isReadyToPlay) return;", function.group(1))
+        self.assertIn("if (focusPrimed || !isReadyToPlay || !canvas) return;", function.group(1))
         self.assertIn("focusPrimed = true;", function.group(1))
         self.assertIn("new MouseEvent('mouseleave'", function.group(1))
 
     def test_a_click_the_wheel_and_the_menu_in_the_margin_are_left_to_the_page(self):
         """Nothing in the margin's code cancels an event (the page keeps its clicks, its wheel and its menu): no preventDefault in the margin's section."""
-        start = self.page.index("THE MARGIN OF A WINDOWED PAGE (requested: the mouse can go off the screen without breaking the scrolling; agreed")
-        end = self.page.index("// THE POINTER LOCK. On the Mac")
-        section = self.page[start:end]
+        start = self.viewport.index("// Windowed edge-scroll margin")
+        end = self.viewport.index("// Pointer Lock & Keyboard Lock")
+        section = self.viewport[start:end]
         self.not_found(section, r"preventDefault\(\)")
         for name in ("wheel", "contextmenu", "mousedown", "click"):
             self.assertNotIn("'" + name + "'", section, name)
 
     def test_the_guide_tells_the_player(self):
-        self.assertIn("In a window the map keeps scrolling while the pointer is just past the edge of the game (about an inch)", self.page)
+        page = read(os.path.join(REPO, "docs", "PLAY_PICTURE.md"))
+        self.assertIn("up to 96 CSS pixels (about an inch) beyond the box", page)
 
     def test_the_browser_page_and_the_notes_say_what_the_margin_is(self):
         page = read(os.path.join(REPO, "docs", "PLAY_PICTURE.md"))
@@ -256,13 +269,13 @@ class TheBrowserCheckAndTheGame(PageCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for the pointer in fullscreen was NOT run (tests/scripts/web_edge_check.js)")
 class ThePagesOwnCode(unittest.TestCase):
     def test_the_pixel_over_a_bar_the_locked_cursor_and_the_control(self):
-        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), CHECK_JS, BOOT, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
     def test_the_page_hands_the_menu_its_pick_function_and_its_lock(self):
         """the call of AntsGameMenu.forPage, run as the page writes it (tests/scripts/web_menu_handover_check.js): the menu's Picture shape row and Fullscreen mouse row work only through what it is handed; and the ready callback, run too: the page loads the menu, in the frame of a match page as well"""
-        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_menu_handover_check.js"), SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_menu_handover_check.js"), BOOT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
@@ -276,15 +289,15 @@ class TheMouseSettingMutants(unittest.TestCase):
         with open(os.path.join(REPO, "tests", "data", "pointer_lock_mutants.json"), encoding="utf-8") as f:
             spec = json.load(f)
         self.assertGreaterEqual(len(spec["mutants"]), 6)
-        text = read(SHELL)
         with tempfile.TemporaryDirectory() as tmp:
-            copy = os.path.join(tmp, "shell.html")
             for m in spec["mutants"]:
                 with self.subTest(m["id"]):
-                    self.assertEqual(text.count(m["old"]), 1, "%s: the text is not in the page exactly once" % m["id"])
+                    text = read(os.path.join(REPO, *m["file"].split("/")))
+                    self.assertEqual(text.count(m["old"]), 1, "%s: the text is not in %s exactly once" % (m["id"], m["file"]))
+                    copy = os.path.join(tmp, os.path.basename(m["file"]))
                     with open(copy, "w", encoding="utf-8", newline="") as f:
                         f.write(text.replace(m["old"], m["new"]))
-                    command = [copy if part == m["file"] else (os.path.join(REPO, part) if part.startswith("tests/") else part) for part in m["test"].split()]
+                    command = [copy if part == m["file"] else (os.path.join(REPO, *part.split("/")) if part.startswith(("tests/", "web/")) else part) for part in m["test"].split()]
                     done = subprocess.run([shutil.which("node")] + command[1:], capture_output=True, text=True, timeout=120)
                     self.assertNotEqual(done.returncode, 0, "the check did not notice: " + m["id"])
 

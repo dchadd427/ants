@@ -128,7 +128,7 @@ class TheLegalPage(unittest.TestCase):
             "a protocol-relative style sheet": ('<link rel="stylesheet" href="/front/classic.css">', '<link rel="stylesheet" href="/front/classic.css"><link rel="stylesheet" href="//cdn.example/x.css">', "//cdn.example/x.css"),
             "a protocol-relative image": ('<div class="pt">', '<img src="//cdn.example/logo.png"><div class="pt">', "//cdn.example/logo.png"),
             "an image of another site": ('<div class="pt">', '<img src="https://cdn.example/logo.png"><div class="pt">', "https://cdn.example/logo.png"),
-            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=1860f9fd">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
+            "a plain http address": ('<link rel="icon" type="image/png" href="/favicon.png?v=0f8ec6d3">', '<link rel="icon" type="image/png" href="http://cdn.example/f.png">', "http://cdn.example/f.png"),
             "an address that only starts like the repository's": ('href="https://github.com/dchadd427/ants/issues"', 'href="https://github.com/dchadd427/ants.evil.example/issues"', "ants.evil.example"),
             "an @import of a quoted address": ("main { margin: 26px 0 32px; }", '@import "https://cdn.example/x.css";\nmain { margin: 26px 0 32px; }', "@import"),
             "an @import url()": ("main { margin: 26px 0 32px; }", "@import url(//cdn.example/x.css);\nmain { margin: 26px 0 32px; }", "@import"),
@@ -321,7 +321,7 @@ class TheFooterLinks(unittest.TestCase):
 
     def test_the_bar_of_the_game_page_has_it_in_its_menu_only(self):
         game = read("web", "shell.html")
-        header = game[game.index('<header class="sb"'):game.index("</header>")]
+        header = game[game.index('<header class="topnav"'):game.index("</header>")]
         self.assertNotIn("legal", header.lower())
         self.assertIn("['Legal', '/legal']", read("web", "site_nav.js"))
 

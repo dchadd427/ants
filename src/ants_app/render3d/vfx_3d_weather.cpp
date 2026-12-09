@@ -525,12 +525,12 @@ void collect_storm_rain_vfx(float min_tx, float max_tx,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out,
                             const StormLightningSample* lightning_strike) {
-    const int32_t q = std::clamp(quality, 0, 2);
+    const int32_t q = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
-    const int drops_per_cell = (q == 0) ? 4 : ((q == 1) ? 7 : 11);
-    const int max_drops = (q == 0) ? 190 : ((q == 1) ? 350 : 580);
-    const int splashes_per_cell = (q == 0) ? 1 : ((q == 1) ? 2 : 3);
-    const int max_splashes = (q == 0) ? 34 : ((q == 1) ? 58 : 90);
+    const int drops_per_cell = (q == 0) ? 4 : ((q == 1) ? 7 : 18);
+    const int max_drops = (q == 0) ? 190 : ((q == 1) ? 350 : 960);
+    const int splashes_per_cell = (q == 0) ? 1 : ((q == 1) ? 2 : 5);
+    const int max_splashes = (q == 0) ? 34 : ((q == 1) ? 58 : 150);
 #else
     const int drops_per_cell = (q == 0) ? 6 : ((q == 1) ? 11 : 18);
     const int max_drops = (q == 0) ? 320 : ((q == 1) ? 580 : 960);
@@ -691,12 +691,12 @@ void collect_snow_storm_vfx(float min_tx, float max_tx,
                             float wind_gust,
                             const ants::sim::WorldState* world_fog_guard,
                             VfxFrameData& out) {
-    const int32_t q = std::clamp(quality, 0, 2);
+    const int32_t q = std::clamp(quality, 0, 3);
 #if defined(__EMSCRIPTEN__)
-    const int flakes_per_cell = (q == 0) ? 3 : ((q == 1) ? 6 : 10);
-    const int max_flakes = (q == 0) ? 170 : ((q == 1) ? 310 : 530);
-    const int puffs_per_cell = (q == 0) ? 1 : ((q == 1) ? 1 : 2);
-    const int max_puffs = (q == 0) ? 22 : ((q == 1) ? 40 : 66);
+    const int flakes_per_cell = (q == 0) ? 3 : ((q == 1) ? 6 : 17);
+    const int max_flakes = (q == 0) ? 170 : ((q == 1) ? 310 : 880);
+    const int puffs_per_cell = (q == 0) ? 1 : ((q == 1) ? 1 : 3);
+    const int max_puffs = (q == 0) ? 22 : ((q == 1) ? 40 : 108);
 #else
     const int flakes_per_cell = (q == 0) ? 5 : ((q == 1) ? 10 : 17);
     const int max_flakes = (q == 0) ? 280 : ((q == 1) ? 520 : 880);
