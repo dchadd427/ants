@@ -136,31 +136,31 @@
   },
   {
    "id": "page_gives_a_mouse_the_buttons",
-   "file": "web/shell.html",
+   "file": "web/player_viewport.js",
    "old": "touch: function () { return !!window.antsFinger || !!(window.matchMedia && window.matchMedia('(hover: none)').matches); },",
    "new": "touch: function () { return true; },",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "page_shows_the_buttons_to_a_watcher",
-   "file": "web/shell.html",
+   "file": "web/player_viewport.js",
    "old": "watching: function () { return ANTS_REPLAY_MODE; },",
    "new": "watching: function () { return false; },",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "page_takes_any_match_for_running",
-   "file": "web/shell.html",
-   "old": "try { return !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (err) { return false; } },\n                ask:",
-   "new": "try { return true; } catch (err) { return false; } },\n                ask:",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_viewport.js",
+   "old": "running: function () { try { return !!Module._ants_match_running && Module._ants_match_running() === 1; } catch (err) { return false; } },",
+   "new": "running: function () { try { return true; } catch (err) { return false; } },",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "page_does_not_hand_the_menu_the_buttons",
-   "file": "web/shell.html",
-   "old": "touchKeys: antsTouchKeys, cancelsKey: ANTS_PAGE.cancelsBrowserKey });",
-   "new": "cancelsKey: ANTS_PAGE.cancelsBrowserKey });",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_boot.js",
+   "old": "resetPagePrefs: antsResetWebGamePrefs, touchKeys: antsTouchKeys,",
+   "new": "resetPagePrefs: antsResetWebGamePrefs,",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "touch_row_offered_to_a_mouse",
@@ -172,8 +172,8 @@
   {
    "id": "touch_row_writes_the_other_way",
    "file": "web/game_menu.js",
-   "old": "write: function (i) { page.touchKeys.set(i === 0); }",
-   "new": "write: function (i) { page.touchKeys.set(i !== 0); }",
+   "old": "write: function (i) { page.touchKeys.set(i === 1); }",
+   "new": "write: function (i) { page.touchKeys.set(i !== 1); }",
    "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
   },
   {
@@ -262,31 +262,31 @@
   },
   {
    "id": "mouse_over_the_rail_scrolls_the_map_in_the_page",
-   "file": "web/shell.html",
-   "old": "[role=\"option\"], .pick-list, .rbar, .sb, .sbm, .tk, .tk-shield';",
-   "new": "[role=\"option\"], .pick-list, .rbar, .sb, .sbm';",
-   "test": "node tests/scripts/web_edge_check.js web/shell.html"
+   "file": "web/player_boot.js",
+   "old": ".leave-scrim, .gpu-warn-banner, .tk, .tk-shield';",
+   "new": ".leave-scrim, .gpu-warn-banner';",
+   "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "mouse_over_the_rail_scrolls_the_map_in_fullscreen",
-   "file": "web/shell.html",
-   "old": "            if (ANTS_PAGE.overTouchKeys(e.target)) {",
-   "new": "            if (false) {",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_viewport.js",
+   "old": "    if (ANTS_PAGE.overTouchKeys(e.target) || ANTS_PAGE.overControl(e.target)) {",
+   "new": "    if (false) {",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "fullscreen_rule_forgets_the_pointer_that_was_an_edge",
-   "file": "web/shell.html",
-   "old": "                if (edgeForwarded) handLeaveToGame();\n                return;\n            }\n            if (quietAfterRelease) {",
-   "new": "                return;\n            }\n            if (quietAfterRelease) {",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_viewport.js",
+   "old": "        if (edgeForwarded) handLeaveToGame();\n        return;\n    }\n    if (quietAfterRelease) {",
+   "new": "        return;\n    }\n    if (quietAfterRelease) {",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "rail_is_no_touch_keys_target",
-   "file": "web/shell.html",
-   "old": "target.closest('.tk, .tk-shield'));\n            }\n",
-   "new": "target.closest('.tk'));\n            }\n",
-   "test": "node tests/scripts/web_edge_check.js web/shell.html"
+   "file": "web/player_boot.js",
+   "old": "target.closest('.tk, .tk-shield'));\n    }\n",
+   "new": "target.closest('.tk'));\n    }\n",
+   "test": "node tests/scripts/web_edge_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "button_presses_a_held_control",
@@ -381,24 +381,24 @@
   },
   {
    "id": "page_fits_before_the_buttons_are_laid_out",
-   "file": "web/shell.html",
-   "old": "            if (antsTouchKeys) antsTouchKeys.refresh(true);\n            measureChrome();\n            layoutBox(force);",
-   "new": "            measureChrome();\n            layoutBox(force);\n            if (antsTouchKeys) antsTouchKeys.refresh(true);",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_viewport.js",
+   "old": "    if (antsTouchKeys) antsTouchKeys.refresh(true);\n    var strip = document.getElementById('rematch');\n    if (strip && document.body && document.body.classList) {\n        document.body.classList.toggle('strip-shown', !strip.hidden && !ANTS_REPLAY_MODE);\n    }\n    layoutBox(force);",
+   "new": "    layoutBox(force);\n    if (antsTouchKeys) antsTouchKeys.refresh(true);",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "fit_ignores_the_stages_padding",
-   "file": "web/shell.html",
+   "file": "web/player_viewport.js",
    "old": "var availW = stageElement.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0);",
    "new": "var availW = stageElement.clientWidth;",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "fit_ignores_the_stages_bottom_padding",
-   "file": "web/shell.html",
+   "file": "web/player_viewport.js",
    "old": "var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);",
    "new": "var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0);",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "seven_targets_need_344_not_356",
@@ -479,10 +479,10 @@
   },
   {
    "id": "relayout_leaves_the_buttons_for_later",
-   "file": "web/shell.html",
-   "old": "            if (antsTouchKeys) antsTouchKeys.refresh(true);\n            measureChrome();",
-   "new": "            measureChrome();\n            if (antsTouchKeys) antsTouchKeys.refresh(true);",
-   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/shell.html"
+   "file": "web/player_viewport.js",
+   "old": "    if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();\n    if (antsTouchKeys) antsTouchKeys.refresh(true);",
+   "new": "    if (antsTouchKeys) antsTouchKeys.refresh(true);\n    if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();",
+   "test": "node tests/scripts/web_touch_keys_wiring_check.js web/player_boot.js web/player_viewport.js"
   },
   {
    "id": "six_targets_need_294_not_306",

@@ -635,7 +635,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     if (quality <= 0) {
         active_lod_ = 1u;
     } else if (quality == 1) {
-        active_lod_ = (zoom >= 1.15f) ? 0u : 1u;
+        active_lod_ = (zoom >= 0.55f) ? 0u : 1u;
     } else {
         active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
     }
@@ -1361,7 +1361,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             flat_instances_.insert(flat_instances_.end(), buckets_[cls].begin(), buckets_[cls].end());
             const GlModelAsset* main_asset = &models_[cls][active_lod_];
 #if defined(__EMSCRIPTEN__)
-            const GlModelAsset* shadow_asset = models_[cls][1u].valid() ? &models_[cls][1u] : main_asset;
+            const GlModelAsset* shadow_asset =
+                (quality >= 2 || !models_[cls][1u].valid()) ? main_asset : &models_[cls][1u];
 #else
             const GlModelAsset* shadow_asset = main_asset;
 #endif

@@ -110,6 +110,11 @@ gl::GLuint create_empty_array(uint32_t layers, bool srgb) {
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureWrapT, static_cast<gl::GLint>(gl::kRepeat));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMagFilter, static_cast<gl::GLint>(gl::kLinear));
     gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMinFilter, static_cast<gl::GLint>(gl::kLinearMipmapLinear));
+    // Apply anisotropic filtering only to sRGB albedo arrays; keep isotropic trilinear filtering on linear
+    // normal/roughness maps so grazing wet/clearcoat surfaces avoid specular aliasing and normal darkening.
+    if (srgb) {
+        gl::apply_anisotropy(gl::kTexture2DArray, 8.0f);
+    }
     gl::bind_texture(gl::kTexture2DArray, 0u);
     return tex;
 }

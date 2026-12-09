@@ -8,8 +8,15 @@
 'use strict';
 const fs = require('fs');
 const path = process.argv[2];
-if (!path) { console.log('usage: web_touch_keys_wiring_check.js shell.html'); process.exit(2); }
-const text = fs.readFileSync(path, 'utf8');
+const viewportPath = process.argv[3];
+if (!path) { console.log('usage: web_touch_keys_wiring_check.js player_boot.js [player_viewport.js]'); process.exit(2); }
+const text = (function () {
+    if (viewportPath) return fs.readFileSync(path, 'utf8') + '\n' + fs.readFileSync(viewportPath, 'utf8');
+    const raw = fs.readFileSync(path, 'utf8');
+    if (raw.indexOf('AntsTouchKeys.forPage(') >= 0 && raw.indexOf('AntsGameMenu.forPage(') >= 0) return raw;
+    const dir = require('path').dirname(path);
+    return fs.readFileSync(require('path').join(dir, 'player_boot.js'), 'utf8') + '\n' + fs.readFileSync(require('path').join(dir, 'player_viewport.js'), 'utf8');
+})();
 function callOf(start) {
     const from = text.indexOf(start);
     if (from < 0) { console.log('FAIL the page has no call of ' + start); process.exit(1); }
@@ -63,7 +70,7 @@ expect('relayout() is the page\'s, not forced', relayouts, [false]);
 const m = (function () {
     let captured = null;
     const fakeWindow = { AntsGameMenu: { forPage(p) { captured = p; } }, AntsShapes: marker('AntsShapes'), AntsShapePicker: { create() { return null; } } };
-    const scope = new Proxy({}, { has: () => true, get: (t, name) => (name === Symbol.unscopables ? undefined : name === 'window' ? fakeWindow : name === 'document' ? { getElementById() { return { textContent: 'v0.0.0' }; } } : name === 'undefined' ? undefined : name === 'ANTS_PAGE' ? { cancelsBrowserKey: marker('cancelsBrowserKey') } : marker(String(name))) });
+    const scope = new Proxy({}, { has: () => true, get: (t, name) => (name === Symbol.unscopables ? undefined : name === 'window' ? fakeWindow : name === 'document' ? { getElementById() { return { textContent: 'v0.0.0' }; } } : name === 'undefined' ? undefined : name === 'ANTS_ARGS' ? [] : name === 'ANTS_PAGE' ? { cancelsBrowserKey: marker('cancelsBrowserKey') } : marker(String(name))) });
     new Function('scope', 'with (scope) { ' + callOf('AntsGameMenu.forPage(').replace(/^AntsGameMenu/, 'window.AntsGameMenu') + '; }')(scope);
     return captured;
 })();
@@ -88,18 +95,20 @@ function runFunction(name, vars) {
 }
 {
     const log = [];
-    const relayout = runFunction('relayout', { window: { antsReplayPlaceBar: () => log.push('replay bar') }, antsTouchKeys: { refresh: (quiet) => log.push('buttons ' + quiet) }, measureChrome: () => log.push('chrome'), layoutBox: (force) => log.push('fit ' + force) });
+    const relayout = runFunction('relayout', { window: { antsReplayPlaceBar: () => log.push('replay bar') }, document: { getElementById: () => null }, ANTS_REPLAY_MODE: false, antsTouchKeys: { refresh: (quiet) => log.push('buttons ' + quiet) }, layoutBox: (force) => log.push('fit ' + force) });
     relayout(true);
-    expect('the page\'s layout round: the buttons are laid out first (quietly: the page is laying out itself), then the chrome is measured, then the picture is fitted', log, ['replay bar', 'buttons true', 'chrome', 'fit true']);
+    expect('the page\'s layout round: the buttons are laid out first (quietly: the page is laying out itself), then the picture is fitted', log, ['replay bar', 'buttons true', 'fit true']);
     log.length = 0;
-    runFunction('relayout', { window: {}, antsTouchKeys: null, measureChrome: () => log.push('chrome'), layoutBox: () => log.push('fit') })(false);
-    expect('...and a page without the buttons (a recording) lays out as before', log, ['chrome', 'fit']);
+    runFunction('relayout', { window: {}, document: { getElementById: () => null }, ANTS_REPLAY_MODE: false, antsTouchKeys: null, layoutBox: () => log.push('fit') })(false);
+    expect('...and a page without the buttons (a recording) lays out as before', log, ['fit']);
     const fits = [];
     const box = { style: {} };
     const layoutBox = runFunction('layoutBox', {
         stageElement: { clientWidth: 800, clientHeight: 400 }, boxElement: box, pageBoxKey: '', pageDispatching: false, ANTS_ASPECT: 'aspect',
+        document: { body: { classList: { contains: () => false } } }, webMaxDpr: 2, webResolution: 'auto', isReadyToPlay: false,
         window: { getComputedStyle: () => ({ paddingLeft: '72px', paddingRight: '2px', paddingTop: '3px', paddingBottom: '56px' }), devicePixelRatio: 2, dispatchEvent: () => true },
-        Event: function () {}, snapBox: () => {}, keepLockedCursor: () => {},
+        Event: function () {}, snapBox: () => {}, refreshCanvasRect: () => {}, keepLockedCursor: () => {},
+        computeTargetBackingSize: (w, h) => ({ w, h }),
         ANTS_PAGE: { fitBox: (w, h, dpr, aspect) => { fits.push([w, h, dpr, aspect]); return { bw: 1, bh: 1, cssW: w, cssH: h }; } },
     });
     layoutBox(false);
@@ -111,15 +120,15 @@ function runFunction(name, vars) {
     const marker = "if (handingOver || e.pointerType === 'touch' || isLocked() || !isFullscreen()) return;";
     const at = text.indexOf(marker);
     const from = text.lastIndexOf("window.addEventListener('pointermove', function (e) {", at);
-    const to = text.indexOf('\n        }, true);', at);
+    const to = text.indexOf('\n}, true);', at);
     if (at < 0 || from < 0 || to < 0) { failed++; console.log('FAIL the page has no fullscreen pointer rule of the shape this check reads'); }
     else {
-        const source = text.slice(from, to + '\n        }'.length).replace(/^window\.addEventListener\('pointermove', /, 'capture(');
+        const source = text.slice(from, to + '\n}'.length).replace(/^window\.addEventListener\('pointermove', /, 'capture(');
         const run2 = (target, edgeForwarded) => {
             const calls = [];
-            const vars = { handingOver: false, quietAfterRelease: null, edgeForwarded, edgeLast: null, isLocked: () => false, isFullscreen: () => true,
-                stageElement: { contains: () => true }, boxElement: { contains: (t) => t === 'box' }, canvas: { getBoundingClientRect: () => ({ left: 100, top: 0, width: 600, height: 300 }) },
-                ANTS_PAGE: { overTouchKeys: (t) => !!(t && t.keys), edgePixel: () => ({ x: 0, y: 150 }) },
+            const vars = { handingOver: false, quietAfterRelease: null, edgeForwarded, edgeLast: null, isLocked: () => false, isFullscreen: () => true, isOverlayModalOpen: () => false,
+                stageElement: { contains: () => true }, boxElement: { contains: (t) => t === 'box' }, getCanvasRect: () => ({ left: 100, top: 0, width: 600, height: 300 }),
+                ANTS_PAGE: { overTouchKeys: (t) => !!(t && t.keys), overControl: () => false, edgePixel: () => ({ x: 0, y: 150 }) },
                 handToGame: (type) => calls.push(['hand', type]), handLeaveToGame: () => calls.push(['leave']) };
             let fn = null;
             const scope = new Proxy(vars, { has: () => true, get: (t, name) => (name === Symbol.unscopables ? undefined : name === 'capture' ? (f) => { fn = f; } : name in t ? t[name] : undefined), set: (t, name, v) => { t[name] = v; return true; } });
@@ -135,21 +144,21 @@ function runFunction(name, vars) {
 }
 
 // A change of the picture's shape (Automatic on a turn of the phone, a pick) lays the hotkey buttons out again: antsSetAspect asks for a forced relayout(), and the page's relayout() refreshes the
-// buttons (rail or row) BEFORE it measures the chrome and fits the picture, so the fit leaves out the stage's padding that the new layout has. Both functions are RUN as the page writes them.
+// buttons (rail or row) BEFORE it fits the picture, so the fit leaves out the stage's padding that the new layout has. Both functions are RUN as the page writes them.
 {
     const body = (name) => { const from = text.indexOf('function ' + name + '('); if (from < 0) { failed++; console.log('FAIL the page has no ' + name); return null; } let d = 0; for (let i = text.indexOf('{', from); i < text.length; i++) { if (text[i] === '{') d++; else if (text[i] === '}' && --d === 0) return text.slice(from, i + 1); } return null; };
     const relayoutSrc = body('relayout'), setSrc = body('antsSetAspect');
     if (relayoutSrc && setSrc) {
         const log = [];
         const touch = { refresh: (quiet) => log.push('touch.refresh(' + quiet + ')') };
-        const code = 'var antsTouchKeys = touch, ANTS_ASPECT = "16:9", ANTS_ARGS = [], stageElement = {}; ' + relayoutSrc + '\n' + setSrc + '\nreturn { set: antsSetAspect, relayout: relayout };';
-        const api = new Function('touch', 'log', 'window', 'ANTS_PAGE', 'antsShowShape', 'antsSyncAspect', 'antsShowPickers', 'antsAddress', 'antsAspectOption', 'measureChrome', 'layoutBox',
-            code)(touch, log, {}, { parseAspect: (v) => v }, () => log.push('show'), () => {}, () => {}, () => {}, () => -1, () => log.push('measure'), (f) => log.push('layoutBox(' + f + ')'));
+        const code = 'var antsTouchKeys = touch, ANTS_ASPECT = "16:9", ANTS_ARGS = [], ANTS_REPLAY_MODE = false, stageElement = {}; ' + relayoutSrc + '\n' + setSrc + '\nreturn { set: antsSetAspect, relayout: relayout };';
+        const api = new Function('touch', 'log', 'window', 'document', 'ANTS_PAGE', 'antsShowShape', 'antsSyncAspect', 'antsShowPickers', 'antsAddress', 'antsAspectOption', 'layoutBox',
+            code)(touch, log, {}, { getElementById: () => null }, { parseAspect: (v) => v }, () => log.push('show'), () => {}, () => {}, () => {}, () => -1, (f) => log.push('layoutBox(' + f + ')'));
         api.relayout(false);
-        expect('relayout: the buttons are laid out first, then the chrome is measured, then the picture is fitted', log, ['touch.refresh(true)', 'measure', 'layoutBox(false)']);
+        expect('relayout: the buttons are laid out first, then the picture is fitted', log, ['touch.refresh(true)', 'layoutBox(false)']);
         log.length = 0;
         api.set('20:9', false);
-        expect('a new shape (Automatic on a turn of the phone): shown, then a forced relayout that lays the buttons out again', log, ['show', 'touch.refresh(true)', 'measure', 'layoutBox(true)']);
+        expect('a new shape (Automatic on a turn of the phone): shown, then a forced relayout that lays the buttons out again', log, ['show', 'touch.refresh(true)', 'layoutBox(true)']);
         log.length = 0;
         api.set('20:9', false);
         expect('the same shape again: nothing is laid out again', log, []);

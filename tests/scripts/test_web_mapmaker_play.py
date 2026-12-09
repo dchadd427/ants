@@ -118,7 +118,7 @@ class ThePlayChecks(unittest.TestCase):
         site_checks = {"python3 -m unittest tests.scripts.test_web_report.ThePagesOwnCode"}       # (of the mutants that tests/data/mapmaker_play_server_mutants.json holds, a tree that has them)
         self.assertEqual(tests, checks | site_checks if present("tests/data/mapmaker_play_server_mutants.json") else checks)
         for m in spec["mutants"]:
-            if m["file"] in ("web/shell.html", "web/front/mapmaker_app.js", "web/mapmaker.html", "web/front/mapmaker_dialog.js"):
+            if m["file"] in ("web/shell.html", "web/player_boot.js", "web/front/mapmaker_app.js", "web/mapmaker.html", "web/front/mapmaker_dialog.js"):
                 self.assertNotIn("play_check", m["test"], m["id"])
 
 
@@ -172,6 +172,7 @@ class ThePageWiring(unittest.TestCase):
         cls.play = read("web", "front", "mapmaker_play.js")
         cls.game = read("web", "front", "test_game.js")
         cls.shell = read("web", "shell.html")
+        cls.boot = read("web", "player_boot.js")
         cls.dialog = read("web", "front", "mapmaker_dialog.js")
 
     def play_function(self):
@@ -223,18 +224,18 @@ class ThePageWiring(unittest.TestCase):
         self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', conf.split("location = /catalog")[0], "set for the whole server: the map maker and the game page keep their opener")
 
     def test_the_game_page_takes_the_test_game_through_its_whitelist_and_its_own_start(self):
-        shell = self.shell
-        self.assertIn('<script src="front/test_game.js"></script>', shell)
-        self.assertRegex(shell, r"var test = !out\.map && !out\.file && window\.AntsTestGame \? window\.AntsTestGame\.fromAddress\(q\.get\('testmap'\), q\.get\('seats'\)\) : null;")
-        self.assertIn("var levels = test ? null : localBots(q.get('bots'));", shell, "the front page's bots are not mixed into a test game")
-        self.assertIn("ANTS_LOCAL_FILE = local.file; ANTS_TEST = local.test;", shell)
-        self.assertIn("else if (ANTS_TEST && !window.AntsTestGame.begin(ANTS_TEST, window, function () { return Module; })) { /* a card says why the test game cannot start */ } else window.AntsMapFiles.beforeLocalGame(", shell, "a test game that cannot start shows its card and starts nothing; otherwise it goes through the page's one gate like every game on this computer")
-        self.assertEqual(len(re.findall(r"ANTS_NAME_GATE\.when\(startGame\)", shell)), 2, "no third way to start a game")
+        self.assertIn('<script src="front/test_game.js"></script>', self.shell)
+        boot = self.boot
+        self.assertRegex(boot, r"var test = !out\.map && !out\.file && window\.AntsTestGame \? window\.AntsTestGame\.fromAddress\(q\.get\('testmap'\), q\.get\('seats'\)\) : null;")
+        self.assertIn("var levels = test ? null : localBots(q.get('bots'));", boot, "the front page's bots are not mixed into a test game")
+        self.assertRegex(boot, r"ANTS_LOCAL_FILE = local\.file;\s*ANTS_TEST = local\.test;")
+        self.assertRegex(boot, r"else if \(ANTS_TEST && window\.AntsTestGame && !window\.AntsTestGame\.begin\(ANTS_TEST, window, function \(\) \{ return Module; \}\)\) \{\s*/\* test_game card explains why it cannot start \*/\s*\} else if \(window\.AntsMapFiles\) \{\s*window\.AntsMapFiles\.beforeLocalGame\(", "a test game that cannot start shows its card and starts nothing; otherwise it goes through the page's one gate like every game on this computer")
+        self.assertEqual(len(re.findall(r"ANTS_NAME_GATE\.when\(startGame\)", boot)), 3, "only the replay, map-file, and fallback paths start a game")
 
     @unittest.skipUnless(NODE, "node is not installed: the page's report of a game on this computer was NOT run (tests/scripts/web_seam_check.js)")
     def test_a_test_game_is_not_reported_to_the_site_that_counts_games_for_the_front_page(self):
         """the page's own function is RUN with a site that counts its calls (web_seam_check.js): a game on this computer is reported once, a test game from the map maker never"""
-        done = subprocess.run([NODE, os.path.join(REPO, "tests", "scripts", "web_seam_check.js"), os.path.join(REPO, "web", "site_hooks.js"), os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=WATCHDOG_S)
+        done = subprocess.run([NODE, os.path.join(REPO, "tests", "scripts", "web_seam_check.js"), os.path.join(REPO, "web", "site_hooks.js"), os.path.join(REPO, "web", "player_boot.js"), os.path.join(REPO, "web", "player_replay.js")], capture_output=True, text=True, timeout=WATCHDOG_S)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_the_way_back_and_the_strip_say_their_words(self):

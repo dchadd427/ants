@@ -30,7 +30,7 @@ from test_web_wake_lock import Scripts, image_holds, location_of, words_of  # no
 
 SCRIPT = os.path.join(REPO, "web", "replay_plays.js")
 CHECK = os.path.join(REPO, "tests", "scripts", "web_plays_check.js")
-COMMAND = "node tests/scripts/web_plays_check.js web/replay_plays.js web/shell.html web/history_page.js include/ants_app/replay_view.hpp web/site/site_hooks.js"
+COMMAND = "node tests/scripts/web_plays_check.js web/replay_plays.js web/player_replay.js web/history_page.js include/ants_app/replay_view.hpp web/site/site_hooks.js"
 NODE = shutil.which("node")
 
 
@@ -49,7 +49,7 @@ class ThePageAndTheImage(unittest.TestCase):
         hooks = read("web", "site", "site_hooks.js")
         self.assertEqual(hooks.count("// PLAYS_BEGIN"), 1, "the site's hooks have the marked block that the node check runs")
         self.assertEqual(hooks.count("// PLAYS_END"), 1)
-        self.assertEqual(read("web", "shell.html").count("antsSite.playCounter("), 1, "the game page asks the hook in one place")
+        self.assertEqual(read("web", "player_replay.js").count("antsSite.playCounter("), 1, "the game page asks the hook in one place")
 
     def test_the_image_has_the_file(self):
         with open(SCRIPT, "rb") as f:
@@ -84,7 +84,7 @@ class ThePageAndTheImage(unittest.TestCase):
 @unittest.skipUnless(NODE, "node is not installed: the play counter was NOT run (tests/scripts/web_plays_check.js)")
 class TheCodeRuns(unittest.TestCase):
     def test_the_counter_against_fakes_for_the_clock_the_storage_the_door_and_the_game(self):
-        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "shell.html"), os.path.join(REPO, "web", "history_page.js"), os.path.join(REPO, "include", "ants_app", "replay_view.hpp"),
+        done = subprocess.run([NODE, CHECK, SCRIPT, os.path.join(REPO, "web", "player_replay.js"), os.path.join(REPO, "web", "history_page.js"), os.path.join(REPO, "include", "ants_app", "replay_view.hpp"),
                                os.path.join(REPO, "web", "site", "site_hooks.js")], capture_output=True, text=True, timeout=300, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout[-4000:] + done.stderr[-2000:])
         self.assertRegex(done.stdout, r"plays: \d+ checks, 0 failed")
@@ -93,7 +93,7 @@ class TheCodeRuns(unittest.TestCase):
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/replay_plays_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make the check fail, and the copy
     with nothing changed must pass"""
-    FILES = ["web/replay_plays.js", "web/shell.html", "web/history_page.js", "include/ants_app/replay_view.hpp", "web/site/site_hooks.js", "tests/scripts/web_plays_check.js"]
+    FILES = ["web/replay_plays.js", "web/player_replay.js", "web/history_page.js", "include/ants_app/replay_view.hpp", "web/site/site_hooks.js", "tests/scripts/web_plays_check.js"]
 
     @classmethod
     def setUpClass(cls):
@@ -127,7 +127,7 @@ class TheChecksAreNotVacuous(unittest.TestCase):
         missed = []
         for m in self.spec["mutants"]:
             path = os.path.join(self.folder, *m["file"].split("/"))
-            with open(path, encoding="utf-8", newline="") as f:
+            with open(path, encoding="utf-8") as f:
                 text = f.read()
             self.assertEqual(text.count(m["old"]), 1, "%s: %r is not in %s exactly once" % (m["id"], m["old"][:60], m["file"]))
             try:

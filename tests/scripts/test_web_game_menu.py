@@ -27,6 +27,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs  # noqa: E402
 SHELL = os.path.join(REPO, "web", "shell.html")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 SCRIPT = os.path.join(REPO, "web", "game_menu.js")
 STYLE = os.path.join(REPO, "web", "game_menu.css")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_game_menu_check.js")
@@ -59,8 +61,10 @@ def table_keys(web_only=False):
 class ThePage(unittest.TestCase):
     def setUp(self):
         self.page = read(SHELL)
-        start = self.page.index("function antsLoadGameMenu(again) {")
-        self.loader = self.page[start:self.page.index("\n        }\n", start) + 10]
+        self.boot = read(BOOT)
+        self.viewport = read(VIEWPORT)
+        start = self.boot.index("function antsLoadGameMenu(again) {")
+        self.loader = self.boot[start:self.boot.index("\n}\n", start) + 3]
 
     def test_the_page_has_no_tag_and_no_markup_of_the_menu(self):
         self.assertNotIn('src="game_menu', self.page, "the script is fetched once the game runs, not by a tag")
@@ -69,27 +73,26 @@ class ThePage(unittest.TestCase):
             self.assertNotIn('class="%s' % name, self.page)
 
     def test_it_is_fetched_once_the_game_runs(self):
-        self.assertEqual(len(re.findall(r"antsLoadGameMenu\(", self.page)), 3, "the definition, its retry and the one call")
+        self.assertEqual(len(re.findall(r"antsLoadGameMenu\(", self.boot)), 3, "the definition, its retry and the one call")
         self.assertIn("script.src = 'game_menu.js?v=' + ANTS_BUILD_VER;", self.loader)
         self.assertIn("document.head.appendChild(script);", self.loader)
 
     def test_a_script_that_fails_is_tried_once_more_and_then_said_in_the_toast(self):
         self.assertIn("setTimeout(function () { antsLoadGameMenu(true); }, 2500)", self.loader)
-        self.assertIn("if (again) { toast.textContent = 'The settings menu could not load. Open the Menu and press Reload page to try again.'; toast.hidden = false; }", self.loader)
+        self.assertIn("if (toast) { toast.textContent = 'The settings menu could not load. Reload the page to try again.'; toast.hidden = false; }", self.loader)
 
     def test_it_is_called_with_the_pieces_of_the_page_that_it_needs(self):
         for part in ("stage: stageElement", "canvas: canvas", "toast: toast", "module: function () { return Module; }", "ready: function () { return isReadyToPlay; }", "replay: ANTS_REPLAY_MODE", "live: ANTS_LIVE_MODE",
                      "isFullscreen: isFullscreen", "enter: enterFullscreen", "leave: leaveFullscreen", "isLocked: isLocked", "releaseLock: releaseLock", "requestLock: requestLock"):
             self.assertIn(part, self.loader)
-        self.assertEqual(self.page.count("AntsGameMenu.forPage("), 1)
+        self.assertEqual(self.boot.count("AntsGameMenu.forPage("), 1)
 
     def test_the_page_has_no_escape_handler_for_the_menu_the_game_asks(self):
-        self.assertNotIn("antsGameMenuAsk", self.page, "the script defines the function that the game calls when Esc has nothing to cancel; the page adds no key handler for it")
+        self.assertNotIn("antsGameMenuAsk", self.page + self.boot + self.viewport, "the script defines the function that the game calls when Esc has nothing to cancel; the page adds no key handler for it")
 
     def test_the_help_text_says_what_esc_does(self):
-        self.assertIn("with nothing to deselect open the settings menu", self.page)
-        self.assertIn("a phone has no Esc, so there you leave fullscreen first to open the settings menu", self.page)
-        self.assertIn("<kbd>Esc</kbd>&#8197;deselect, then the settings menu", self.page)
+        self.assertIn('id="btnOpenSettings"', self.page)
+        self.assertIn('title="Settings &amp; Controls (Esc)"', self.page)
 
     def test_the_web_build_carries_the_script_and_the_style(self):
         self.assertIn('web/game_menu.js" "${SCRIPT_DIR}/web/game_menu.css" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
@@ -158,7 +161,7 @@ class TheScript(unittest.TestCase):
         for name in re.findall(r"row\.key === '(\w+)'", self.script):
             if name not in own:
                 self.assertIn(name, keys)
-        self.assertEqual(set(re.findall(r"^\s{12}(\w+): \{$", self.script, re.M)), {"picture", "lockmouse"} | own)
+        self.assertEqual(set(re.findall(r"^\s{12}(\w+): \{$", self.script, re.M)), {"picture", "web_resolution", "lockmouse"} | own)
 
     def test_it_draws_what_the_table_says_and_has_no_row_of_its_own(self):
         for label in ("Master volume", "Mute everything", "Sound effects volume", "Participate in chat", "Map scroll speed"):
@@ -387,7 +390,7 @@ class TheScrolling(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("node"), "node is not installed: the stage's wheel listener was NOT run")
     def test_the_stages_wheel_listener_lets_the_panel_scroll_in_fullscreen_and_still_cancels_the_bars(self):
-        self.assertEqual(wheel_failures(read(SHELL)), [])
+        self.assertEqual(wheel_failures(read(VIEWPORT)), [])
 
     def test_the_pane_is_the_one_scrolling_box_held_to_the_panel(self):
         self.assertEqual(pane_failures(read(STYLE)), [])
@@ -404,7 +407,7 @@ class TheScrollingMutants(unittest.TestCase):
         """the mutants of tests/data/game_menu_mutants.json that break the scrolling (tools/mutate.py runs the same ones against `TheScrolling`)"""
         import mutant_specs  # noqa: E402  (here and not at the top: the copies in which the mutants run have this file but not that one)
         spec = mutant_specs.load(os.path.join(DATA, "game_menu_mutants.json"))
-        mine = mutants_of(spec, "TheScrolling", ("web/shell.html", "web/game_menu.css"))
+        mine = mutants_of(spec, "TheScrolling", ("web/player_viewport.js", "web/game_menu.css"))
         self.assertGreaterEqual(len(mine), 6)
         for m in mine:
             with self.subTest(m["id"]):
@@ -412,7 +415,7 @@ class TheScrollingMutants(unittest.TestCase):
                 text = read(path)
                 self.assertEqual(text.count(m["old"]), 1, "%s: the text is not in the file exactly once" % m["id"])
                 broken = text.replace(m["old"], m["new"])
-                found = wheel_failures(broken) if m["file"] == "web/shell.html" else pane_failures(broken)
+                found = wheel_failures(broken) if m["file"] == "web/player_viewport.js" else pane_failures(broken)
                 self.assertTrue(found, "the check did not notice: " + m["id"])
 
 
@@ -448,8 +451,8 @@ class TheTable(unittest.TestCase):
 
     def test_the_new_rows_are_tagged_and_only_they(self):
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter", "hide_tutorial_banner", "interactive_tutorial"])
-        self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "lockmouse"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter", "hide_tutorial_banner"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "web_resolution", "lockmouse"])
         self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "weather_volume", "cursor_size"])
 
     def test_the_game_asks_for_the_menu_through_the_pages_function(self):

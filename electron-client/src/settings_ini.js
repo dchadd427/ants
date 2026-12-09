@@ -17,7 +17,7 @@
   const VALID_ASPECTS = new Set(['auto', '16:9', '16:10', '3:2', '4:3', '20:9', '21:9', '32:9']);
   const VALID_ANT_HEALTH = new Set(['hurt', 'all', 'off']);
   const VALID_HEALTH_STYLE = new Set(['bar', 'number']);
-  const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high']);
+  const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high', 'ultra']);
   const VALID_DISPLAY_MODES = new Set(['windowed', 'borderless', 'fullscreen']);
   const VALID_CHAT_FILTERS = new Set(['all', 'team']);
 
@@ -47,8 +47,8 @@
   const ENGINE_RESET_KEYS = Object.freeze([
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
-    // Video (7)
-    'display_mode', 'fullscreen', 'monitor', 'resolution', 'graphics_quality', 'shadows', 'aspect',
+    // Video (8)
+    'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'aspect',
     // Interface (12)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
@@ -315,7 +315,15 @@
     if (val === '0' || val === 'low') return 'low';
     if (val === '1' || val === 'medium') return 'medium';
     if (val === '2' || val === 'high') return 'high';
+    if (val === '3' || val === 'ultra') return 'ultra';
     return fallback;
+  }
+
+  function normalizeWebResolution(raw, fallback) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
+    if (val === 'auto') return 'auto';
+    const res = normalizeResolution(val, '');
+    return res || fallback;
   }
 
   function normalizeDisplayMode(raw, fallback) {
@@ -357,6 +365,7 @@
     displayMode: 'borderless',
     monitor: 0,
     resolution: '',
+    webResolution: '1920x1080',
     fullscreen: true,
     aspect: 'auto',
     graphicsQuality: 'high',
@@ -492,6 +501,7 @@
     const fullscreen = displayMode !== 'windowed';
     const monitor = getIniInt(map, 'monitor', DEFAULT_GAME_SETTINGS.monitor, 0, 16);
     const resolution = normalizeResolution(map.get('resolution'), DEFAULT_GAME_SETTINGS.resolution);
+    const webResolution = normalizeWebResolution(map.get('web_resolution'), DEFAULT_GAME_SETTINGS.webResolution);
     const chatFilter = normalizeChatFilter(map.get('chat_filter'), DEFAULT_GAME_SETTINGS.chatFilter);
 
     const rawHotkeys = {};
@@ -512,6 +522,7 @@
       displayMode,
       monitor,
       resolution,
+      webResolution,
       fullscreen,
       aspect,
       graphicsQuality,
@@ -570,6 +581,10 @@
         const res = normalizeResolution(patch.resolution, '');
         if (res) map.set('resolution', res);
       }
+    }
+    if (patch.webResolution !== undefined) {
+      const wr = normalizeWebResolution(patch.webResolution, '');
+      if (wr) map.set('web_resolution', wr);
     }
     if (patch.aspect !== undefined) {
       const aspectVal = typeof patch.aspect === 'string' ? patch.aspect.trim().toLowerCase() : '';
@@ -711,6 +726,7 @@
     normalizeDisplayMode,
     normalizeChatFilter,
     normalizeResolution,
+    normalizeWebResolution,
     parseIniText,
     serializeIniMap,
     mapToGameSettings,

@@ -151,10 +151,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
 
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+
+
 def serve(dist, port, maps):
     """(server, address): a server on 127.0.0.1 that serves the folder dist; start it with serve_forever()"""
     handler = functools.partial(type("ServeWebHandler", (Handler,), {"maps": maps}), directory=dist)
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", port), handler)
+    server = Server(("127.0.0.1", port), handler)
     return server, "http://127.0.0.1:%d/" % server.server_address[1]
 
 

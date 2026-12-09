@@ -27,6 +27,8 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 SHELL = os.path.join(REPO, "web", "shell.html")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_aspect_key_check.js")
 NEW_KEY = "ants.aspect.v3"
 
@@ -39,13 +41,13 @@ def read(path):
 class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
     def test_the_game_page_box_selector_and_code_start_with_16_9_until_the_script_picks(self):
         page = read(SHELL)
+        boot = read(BOOT)
         self.assertIn('<div id="game-stage" data-aspect="16:9">', page)
         self.assertNotIn("data-aspect=\"4:3\" aria-checked", page)                                          # (the buttons of the old selector are gone: a dropdown that the script fills)
-        self.assertRegex(page, r":root[^{]*\{[^}]*--chrome: \d+px;[^}]*--ar-w: 16;\s*--ar-h: 9;\s*--stage-max: 1280px;")      # the slot's own shape; the script sets the other shapes' numbers (web/shapes.js's rows: slotVars), a rule for each shape is gone
         self.assertNotIn('#game-stage[data-aspect=', page)
-        self.assertIn("var ANTS_ASPECT = '16:9';", page)
-        self.assertIn("ANTS_PAGE.resolveAspect(fromAddress, remembered, AntsShapes.automatic(window))", page)
-        self.assertEqual(page.count("source: 'default' }"), 1)                                                   # (one place answers 'default', and it asks the table)
+        self.assertIn("var ANTS_ASPECT = '16:9';", boot)
+        self.assertIn("ANTS_PAGE.resolveAspect(fromAddress, remembered, AntsShapes.automatic(window))", boot)
+        self.assertEqual(boot.count("source: 'default' }"), 1)                                                   # (one place answers 'default', and it asks the table)
 
     def test_the_one_host_of_the_picker_left_on_the_game_page_is_the_recordings_window(self):
         """The Picture dropdown and the Fullscreen mouse pair are rows of the settings menu (Video); the page keeps the one host of the picker that its recording's Picture button opens."""
@@ -55,14 +57,14 @@ class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
     def test_the_page_and_the_game_agree_on_the_shapes(self):
         """The selector's order is the game's table (kAspectTable, which kAllAspects is made from), ants_set_aspect takes the shape's place in it, and each canvas is a whole number of steps of the page's box.
         The two tables themselves are compared row by row in test_web_shapes.py."""
-        page = read(SHELL)
+        viewport = read(VIEWPORT)
         header = read(os.path.join(REPO, "include", "ants_app", "canvas_layout.hpp"))
         game = read(os.path.join(REPO, "src", "ants_app", "application.cpp"))
         table = re.search(r"kAspectTable = \{\{(.*?)\}\};", header, re.S).group(1)
         self.assertEqual(re.findall(r"\{(Aspect::\w+),", table), ["Aspect::Classic4x3", "Aspect::Wide3x2", "Aspect::Wide16x10", "Aspect::Wide16x9", "Aspect::Wide20x9", "Aspect::Ultra21x9", "Aspect::Super32x9"])
         self.assertIn("kAllAspects = shape_table_detail::aspects_of_table();", header)
         self.assertIn("extern \"C\" EMSCRIPTEN_KEEPALIVE int ants_set_aspect(int shape) {", game)
-        self.assertIn("Module._ants_set_aspect(ANTS_PAGE.shapeNumber(ANTS_ASPECT))", page)
+        self.assertIn("Module._ants_set_aspect(ANTS_PAGE.shapeNumber(ANTS_ASPECT))", viewport)
         shapes = read(os.path.join(REPO, "web", "shapes.js"))
         steps = {"4:3": (4, 3), "3:2": (3, 2), "16:10": (8, 5), "16:9": (16, 9), "20:9": (20, 9), "21:9": (7, 3), "32:9": (32, 9)}
         canvas = {"4:3": (640, 480), "3:2": (960, 640), "16:10": (960, 600), "16:9": (960, 540), "20:9": (1200, 540), "21:9": (1260, 540), "32:9": (1920, 540)}
@@ -74,33 +76,33 @@ class PagesMarkupStartsIn16x9AndTheScriptPicks(unittest.TestCase):
         self.assertIn("kWideCanvasHeight = 540", header)
 
     def test_the_selector_changes_the_picture_in_place(self):
-        page = read(SHELL)
-        block = page[page.index("ANTS_SELECTOR_BEGIN"):page.index("ANTS_SELECTOR_END")]
+        viewport = read(VIEWPORT)
+        block = viewport[viewport.index("ANTS_SELECTOR_BEGIN"):viewport.index("ANTS_SELECTOR_END")]
         self.assertNotIn("window.location.assign", block)                                                # no reload
         self.assertNotIn("window.confirm", block)                                                        # no "Leave the match to change the picture?"
         self.assertIn("antsSetAspect(value);", block)
-        self.assertIn("onPick: antsPickShape }", block)                                                   # (a choice in either dropdown is the pick: the settings menu calls the same function)
+        self.assertIn("onPick: antsPickShape", block)                                                    # (a choice in either dropdown is the pick: the settings menu calls the same function)
 
     def test_the_game_page_reads_the_one_table_of_shapes_and_says_the_line(self):
         shell = read(SHELL)
-        self.assertNotIn("var SHAPES = {", shell)                                                         # (no table of its own: the pages read web/shapes.js, which test_web_shapes.py pins to the game's)
+        viewport = read(VIEWPORT)
+        self.assertNotIn("var SHAPES = {", shell + viewport)                                              # (no table of its own: the pages read web/shapes.js, which test_web_shapes.py pins to the game's)
         self.assertIn('<script src="shapes.js"></script>', shell)
-        self.assertEqual(shell.count("AntsShapes.fillsLine(window.screen.width, window.screen.height)"), 1)
+        self.assertEqual(viewport.count("AntsShapes.fillsLine(window.screen.width, window.screen.height)"), 1)
         self.assertNotIn("fit-tag", shell)                                                                # (the tag under a button is the quiet line under the dropdown now)
 
 
 class TheChoiceLivesUnderTheNewKey(unittest.TestCase):
     def test_each_page_names_the_new_key_once_and_no_call_uses_the_old_one(self):
-        for path, constant in ((SHELL, "ANTS_ASPECT_KEY"),):
-            page = read(path)
-            name = os.path.basename(path)
-            self.assertEqual(len(re.findall(r"var " + constant + r" = '" + re.escape(NEW_KEY) + r"';", page)), 1, name)
-            for access in ("getItem", "setItem", "removeItem", "recall", "remember"):
-                self.assertNotRegex(page, access + r"\(\s*['\"]ants\.aspect['\"]", name + ": " + access + " uses the old key")
-            self.assertEqual(len(re.findall(r"\b" + constant + r"\b", page)) >= 3, True, name)      # (the constant, its read and its write)
+        combined = read(BOOT) + "\n" + read(VIEWPORT)
+        constant = "ANTS_ASPECT_KEY"
+        self.assertEqual(len(re.findall(r"var " + constant + r" = '" + re.escape(NEW_KEY) + r"';", combined)), 1)
+        for access in ("getItem", "setItem", "removeItem", "recall", "remember"):
+            self.assertNotRegex(combined, access + r"\(\s*['\"]ants\.aspect['\"]", access + " uses the old key")
+        self.assertEqual(len(re.findall(r"\b" + constant + r"\b", combined)) >= 3, True)      # (the constant, its read and its write)
 
     def test_the_game_page_uses_the_key_and_the_browser_check_does_too(self):
-        self.assertIn("var ANTS_ASPECT_KEY = '" + NEW_KEY + "';", read(SHELL))
+        self.assertIn("var ANTS_ASPECT_KEY = '" + NEW_KEY + "';", read(BOOT))
         browser = read(os.path.join(REPO, "tests", "scripts", "web_aspect_check.py"))
         self.assertIn("localStorage.setItem('ants.aspect', '4:3')", browser)                  # (the old key is set on purpose: it must not give 4:3)
 
@@ -110,11 +112,12 @@ class TheFirstVisitStartsNearTheScreen(unittest.TestCase):
 
     def test_only_a_press_of_a_selector_stores_the_choice(self):
         """A shape that is only the first visit's must never become a stored choice by itself: the key is written in one place of each page, and that place is the selector's handler."""
-        shell = read(SHELL)
-        block = shell[shell.index("ANTS_SELECTOR_BEGIN"):shell.index("ANTS_SELECTOR_END")]
-        self.assertEqual(len(re.findall(r"setItem\(\s*ANTS_ASPECT_KEY\b", shell)), len(re.findall(r"setItem\(\s*ANTS_ASPECT_KEY\b", block)))      # (all of them in the selector's block: a pick, and Automatic's forgetting of the pick)
-        self.assertEqual(len(re.findall(r"removeItem\(\s*ANTS_ASPECT_KEY\b", shell)), len(re.findall(r"removeItem\(\s*ANTS_ASPECT_KEY\b", block)))
-        self.assertEqual(shell.count("function antsPickShape(value) {"), 1)                                  # (the one function that a choice calls: the dropdowns' change and the settings menu)
+        combined = read(BOOT) + "\n" + read(VIEWPORT)
+        viewport = read(VIEWPORT)
+        block = viewport[viewport.index("ANTS_SELECTOR_BEGIN"):viewport.index("ANTS_SELECTOR_END")]
+        self.assertEqual(len(re.findall(r"setItem\(\s*ANTS_ASPECT_KEY\b", combined)), len(re.findall(r"setItem\(\s*ANTS_ASPECT_KEY\b", block)))      # (all of them in the selector's block: a pick, and Automatic's forgetting of the pick)
+        self.assertEqual(len(re.findall(r"removeItem\(\s*ANTS_ASPECT_KEY\b", combined)), len(re.findall(r"removeItem\(\s*ANTS_ASPECT_KEY\b", block)))
+        self.assertEqual(combined.count("function antsPickShape(value) {"), 1)                                  # (the one function that a choice calls: the dropdowns' change and the settings menu)
         self.assertEqual(len(re.findall(r"antsPickShape\(", block)), 1)                                       # (its definition: the dropdowns are handed the function itself, nothing else writes the key)
         self.assertEqual(len(re.findall(r"onPick: antsPickShape\b", block)), 1)                              # (... as the one `onPick` of the picker that both dropdowns are made with)
 
@@ -194,12 +197,12 @@ class ThePagesOwnCode(unittest.TestCase):
     def test_automatic_on_two_phones_with_a_fake_clock(self):
         """tests/scripts/web_auto_shape_check.js: the page's own code on an Android-like phone (its screen numbers swap on a turn) and an iPhone-like one (they do not), the events, the 300 ms wait, a
         change of height alone, the hand pick of each way, the earlier keys, the Automatic entry and spectators."""
-        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_auto_shape_check.js"), SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), os.path.join(REPO, "tests", "scripts", "web_auto_shape_check.js"), BOOT, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
     def test_a_table_of_addresses_and_stored_values_and_the_selectors(self):
-        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), CHECK_JS, BOOT, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 

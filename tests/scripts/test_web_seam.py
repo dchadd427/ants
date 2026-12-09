@@ -21,7 +21,8 @@ import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 STUB = os.path.join(REPO, "web", "site_hooks.js")
-SHELL = os.path.join(REPO, "web", "shell.html")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+REPLAY = os.path.join(REPO, "web", "player_replay.js")
 APP = os.path.join(REPO, "web", "front", "mapmaker_app.js")
 CHECK = os.path.join(REPO, "tests", "scripts", "web_seam_check.js")
 MUTANTS = os.path.join(REPO, "tests", "data", "seam_stub_mutants.json")
@@ -69,7 +70,7 @@ def named_files(page, text):
         found += ["/front/" + m for m in re.findall(r"\bscript\('([A-Za-z_]+\.js)'\)", app)]
         found += ["/front/mapmaker_%s.js" % m for m in re.findall(r"\['Map[A-Za-z]+', '([a-z]+)'\]", app)]
     if page.endswith("shell.html"):
-        found += re.findall(r"\.src = '([A-Za-z_/]+\.js)\?v='", text)
+        found += re.findall(r"\.src = '([A-Za-z_/]+\.js)\?v='", text + read(BOOT) + read(REPLAY))
     out = []
     for url in found:
         url = url.split("?")[0].split("#")[0]
@@ -80,7 +81,7 @@ def named_files(page, text):
         elif url.startswith("/"):
             out.append((url, "web" + url))
         else:
-            out.append((url, os.path.relpath(os.path.join(here, url), REPO)))
+            out.append((url, os.path.relpath(os.path.join(here, url), REPO).replace(os.sep, "/")))
     return out
 
 
@@ -109,7 +110,7 @@ class ThePagesNameOnlyFilesOfThePublicTree(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the stub and the page's part of the seam were NOT run (tests/scripts/web_seam_check.js)")
 class TheStubAlone(unittest.TestCase):
     def test_every_hook_does_nothing_and_the_game_page_works_with_it(self):
-        done = subprocess.run([shutil.which("node"), CHECK, STUB, SHELL, APP], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), CHECK, STUB, BOOT, REPLAY, APP], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertRegex(done.stdout, r"ok: \d+ checks")
 
@@ -136,9 +137,10 @@ class TheChecksAreNotVacuous(unittest.TestCase):
                     with open(mutated, "w", encoding="utf-8", newline="") as f:
                         f.write(text.replace(m["old"], m["new"]))
                     stub = mutated if m["file"].endswith("site_hooks.js") else STUB
-                    shell = mutated if m["file"].endswith("shell.html") else SHELL
+                    boot = mutated if m["file"].endswith("player_boot.js") else BOOT
+                    replay = mutated if m["file"].endswith("player_replay.js") else REPLAY
                     app = mutated if m["file"].endswith("mapmaker_app.js") else APP
-                    done = subprocess.run([shutil.which("node"), CHECK, stub, shell, app], capture_output=True, text=True, timeout=120)
+                    done = subprocess.run([shutil.which("node"), CHECK, stub, boot, replay, app], capture_output=True, text=True, timeout=120)
                     self.assertNotEqual(done.returncode, 0, "the check did not notice: " + m["id"])
 
 

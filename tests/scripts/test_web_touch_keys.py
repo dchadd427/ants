@@ -30,6 +30,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs  # noqa: E402
 
 SHELL = os.path.join(REPO, "web", "shell.html")
+BOOT = os.path.join(REPO, "web", "player_boot.js")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 SCRIPT = os.path.join(REPO, "web", "touch_keys.js")
 STYLE = os.path.join(REPO, "web", "touch_keys.css")
 CHECK = os.path.join(REPO, "tests", "scripts", "web_touch_keys_check.js")
@@ -79,7 +81,7 @@ class ThePagesOwnCode(unittest.TestCase):
         self.assertRegex(done.stdout, r"\d+ checks, 0 failures")
 
     def test_the_pages_call_as_the_page_writes_it(self):
-        done = subprocess.run([shutil.which("node"), WIRING, SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), WIRING, BOOT, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
@@ -133,7 +135,8 @@ class TheBrowserCheck(unittest.TestCase):
     def test_the_runner_says_skip_without_a_page(self):
         env = dict(os.environ)
         env.pop("ANTS_WEB_URL", None)
-        done = subprocess.run(["bash", BROWSER_RUNNER], capture_output=True, text=True, timeout=60, env=env)
+        runner = os.path.relpath(BROWSER_RUNNER, REPO).replace(os.sep, "/")
+        done = subprocess.run(["bash", runner], capture_output=True, text=True, timeout=60, env=env, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("SKIP", done.stdout)
 

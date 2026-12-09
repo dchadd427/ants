@@ -150,7 +150,7 @@
   },
   {
    "id": "share_link_with_html",
-   "file": "web/shell.html",
+   "file": "web/player_replay.js",
    "old": "window.location.origin + (FILE ? '/play?replay='",
    "new": "window.location.origin + (FILE ? '/play.html?replay='",
    "test": "python3 -I tests/scripts/test_nginx_clean_urls.py -f"

@@ -18,7 +18,7 @@ NODE = shutil.which("node")
 @unittest.skipUnless(NODE, "node is not installed: the game page's sound around a box was NOT run (tests/scripts/web_quiet_dialog_check.js)")
 class TheCodeRuns(unittest.TestCase):
     def test_the_sound_is_paused_while_a_box_is_open(self):
-        done = subprocess.run([NODE, CHECK, os.path.join(REPO, "web", "shell.html")], capture_output=True, text=True, timeout=120, cwd=REPO)
+        done = subprocess.run([NODE, CHECK, os.path.join(REPO, "web", "player_boot.js")], capture_output=True, text=True, timeout=120, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout[-4000:] + done.stderr[-2000:])
         self.assertRegex(done.stdout, r"quiet_dialog: \d+ checks, 0 failed")
 

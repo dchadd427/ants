@@ -196,7 +196,7 @@ class TheMap(unittest.TestCase):
         for other in ("test_web_local_time.TheMutantsAreNoticed", "test_bot_names.TheMutants", "test_web_likes.TheChecksAreNotVacuous", "test_web_seam.TheChecksAreNotVacuous"):
             self.assertNotIn(other, wake)
         self.assertIn("test_web_wake_lock.TheChecksAreNotVacuous", ran("tests/data/wake_lock_mutants.json"))
-        self.assertIn("test_web_game_bar.TheMutants", ran("tests/data/game_bar_server_mutants.json"))
+        self.assertIn("test_web_game_menu.TheMutants", ran("tests/data/game_menu_server_mutants.json"))
 
 
 class ItFailsSafe(unittest.TestCase):

@@ -1121,14 +1121,14 @@
     {
       "id": "picture_dropdown_destroyed_without_asking",
       "file": "web/game_menu.js",
-      "old": "function dropPicker() { if (state && state.picker) { state.picker.destroy(); state.picker = null; } }",
-      "new": "function dropPicker() { if (state && state.picker) { state.picker = null; } }",
+      "old": "for (var i = 0; i < state.pickers.length; i++) state.pickers[i].destroy();",
+      "new": "for (var i = 0; i < state.pickers.length; i++) {}",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
     {
       "id": "picture_dropdown_not_kept_for_the_section",
       "file": "web/game_menu.js",
-      "old": "            state.picker = picker;\n",
+      "old": "            state.picker = picker;\n            state.pickers.push(picker);\n",
       "new": "",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },
@@ -1265,35 +1265,35 @@
     },
     {
       "id": "wheel_cancelled_over_panel",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": " && !(panel && panel.contains(e.target) && !e.ctrlKey)) e.preventDefault();",
       "new": ") e.preventDefault();",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
     },
     {
       "id": "ctrl_wheel_over_panel_not_cancelled",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "panel.contains(e.target) && !e.ctrlKey",
       "new": "panel.contains(e.target)",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
     },
     {
       "id": "wheel_over_bars_not_cancelled_in_fullscreen",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (isFullscreen() && !boxElement.contains(e.target) && !(panel && panel.contains(e.target) && !e.ctrlKey))",
       "new": "if (isFullscreen() && !boxElement.contains(e.target) && !(panel && !e.ctrlKey))",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
     },
     {
       "id": "wheel_cancelled_when_windowed",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (isFullscreen() && !boxElement.contains(e.target) && !(panel",
       "new": "if (!boxElement.contains(e.target) && !(panel",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
     },
     {
       "id": "wheel_over_the_game_cancelled",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "if (isFullscreen() && !boxElement.contains(e.target) && !(panel",
       "new": "if (isFullscreen() && !(panel",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
@@ -1342,7 +1342,7 @@
     },
     {
       "id": "wheel_over_the_dimmed_margin_not_cancelled",
-      "file": "web/shell.html",
+      "file": "web/player_viewport.js",
       "old": "!(panel && panel.contains(e.target) && !e.ctrlKey)",
       "new": "!(menu && menu.contains(e.target) && !e.ctrlKey)",
       "test": "python3 tests/scripts/test_web_game_menu.py TheScrolling"
@@ -1470,7 +1470,7 @@
     {
       "id": "small_form_offered_without_a_page_row",
       "file": "web/game_menu.js",
-      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.lockmouse.has()) && ",
+      "old": "(PAGE_ROWS.picture.has() || PAGE_ROWS.web_resolution.has() || PAGE_ROWS.lockmouse.has()) && ",
       "new": "",
       "test": "node tests/scripts/web_game_menu_check.js web/game_menu.js tests/data"
     },

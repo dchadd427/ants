@@ -26,6 +26,17 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.24.4 - 2026-12-08 - Web player quality, scaling, FPS, and modular top bar
+
+**For players:**
+- Browser games now use the shared lobby top bar with a non-blocking Leave Game confirmation window so you do not accidentally drop out of a match or waiting room.
+- Added a Render resolution picker (`Auto (Native)` plus 18 standard and ultrawide presets) and desktop-parity Graphics quality (`Ultra` / `High` / `Medium` / `Low`) with GPU auto-detection and a notice when running in software rendering.
+- Improved browser 3D frame rate and responsiveness with faster terrain rendering, cleaner audio mixing, and crisp HiDPI graphics.
+
+**Fixes:**
+- Fixed HiDPI canvas scaling, hover targeting, and `Escape` fullscreen exit so the game view stays aligned across window resizes and fullscreen toggles.
+- Fixed the top-bar options button in replay mode and restored consistent top-bar styling across desktop screen sizes.
+
 ## v0.24.3 - 2026-12-03 - 3D model downloads and matte ant finish
 
 **For players:**

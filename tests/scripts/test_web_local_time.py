@@ -95,7 +95,7 @@ class TheGamePageAndTheImage(unittest.TestCase):
         page = read("web", "shell.html")
         tags = list(re.finditer(r'<script src="local_time\.js"></script>', page))
         self.assertEqual(len(tags), 1)
-        for later in ('<script src="replay_page.js"></script>', '<script src="site_hooks.js" data-page="play"></script><script src="game_bar.js">', "var ANTS_BUILD_VER"):
+        for later in ('<script src="replay_page.js"></script>', '<script src="site_hooks.js" data-page="play"></script><script src="update_notice.js"', '<script src="player_boot.js"></script>'):
             self.assertIn(later, page)
             self.assertLess(tags[0].start(), page.index(later), later)
 

@@ -55,7 +55,7 @@ const HOST = '127.0.0.1';
 const LISTEN_HOST = process.env.ANTS_DEV_LISTEN_HOST || '127.0.0.1';
 const PROXY_PORT = Number(process.env.ANTS_DEV_PORT || 8080);
 const WEB_UPSTREAM_PORT = Number(process.env.ANTS_WEB_UPSTREAM_PORT || 8088);
-const WEB_DIST_DIR = process.env.ANTS_WEB_DIST_DIR || path.join(REPO_ROOT, 'build_web', 'web_dist');
+const EXPLICIT_WEB_DIST_DIR = process.env.ANTS_WEB_DIST_DIR || '';
 const TCP_PORT = 4001;
 const WS_PORT = 4002;
 const CTL_PORT = 4010;
@@ -89,6 +89,17 @@ function hasLocalWebDist(distDir) {
   } catch (_err) {
     return false;
   }
+}
+
+function resolveWebDistDir(explicitDir, repoRoot) {
+  const override = typeof explicitDir === 'string' ? explicitDir.trim() : '';
+  if (override) return override;
+  const rootDir = repoRoot || REPO_ROOT;
+  const buildDist = path.join(rootDir, 'build_web', 'web_dist');
+  if (hasLocalWebDist(buildDist)) return buildDist;
+  const siteDist = path.join(rootDir, 'dist');
+  if (hasLocalWebDist(siteDist)) return siteDist;
+  return buildDist;
 }
 
 function checkWebDistStaleness(distDir) {
@@ -5004,7 +5015,8 @@ async function main() {
 
     // 4. Dev stack health/info
     if (p === '/dev/health') {
-      const localWeb = hasLocalWebDist(WEB_DIST_DIR);
+      const activeDistDir = resolveWebDistDir(EXPLICIT_WEB_DIST_DIR, REPO_ROOT);
+      const localWeb = hasLocalWebDist(activeDistDir);
       sendJson(req, res, 200, {
         ok: true,
         dev: true,
@@ -5125,10 +5137,11 @@ async function main() {
       if (target && serveStaticFile(res, target)) return;
     }
 
-    // 6. Serve WebAssembly game (/play, /index.wasm, /index.js, /index.data, etc.) directly from local build_web/web_dist
+    // 6. Serve WebAssembly game (/play, /index.wasm, /index.js, /index.data, etc.) directly from local build_web/web_dist or dist/
     // (single-port :8080 dev server — falls back to WEB_UPSTREAM_PORT ONLY for safe read methods/paths)
-    if (hasLocalWebDist(WEB_DIST_DIR)) {
-      if (serveWebDistRequest(req, res, p, parsedUrl, WEB_DIST_DIR)) return;
+    const activeWebDistDir = resolveWebDistDir(EXPLICIT_WEB_DIST_DIR, REPO_ROOT);
+    if (hasLocalWebDist(activeWebDistDir)) {
+      if (serveWebDistRequest(req, res, p, parsedUrl, activeWebDistDir)) return;
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not found');
       return;
@@ -5211,19 +5224,21 @@ async function main() {
   }
 
   const discordCfg = getDiscordOAuthConfig();
-  const localWeb = hasLocalWebDist(WEB_DIST_DIR);
+  const activeDistDir = resolveWebDistDir(EXPLICIT_WEB_DIST_DIR, REPO_ROOT);
+  const localWeb = hasLocalWebDist(activeDistDir);
+  const distLabel = path.relative(REPO_ROOT, activeDistDir) || activeDistDir;
   console.log(`[dev_stack] Unified local server ready at http://${HOST}:${PROXY_PORT}`);
   console.log(`[dev_stack]   Web Lobby: http://${HOST}:${PROXY_PORT}/ (new lobby UI in Chrome)`);
   console.log(
     localWeb
-      ? `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play (serving local build_web/web_dist — single port)`
+      ? `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play (serving local ${distLabel} — single port)`
       : `[dev_stack]   WASM Game: http://${HOST}:${PROXY_PORT}/play -> ${HOST}:${WEB_UPSTREAM_PORT}`
   );
   if (localWeb) {
-    const staleInfo = checkWebDistStaleness(WEB_DIST_DIR);
+    const staleInfo = checkWebDistStaleness(activeDistDir);
     if (staleInfo && staleInfo.stale) {
       console.warn(
-        `[dev_stack]   WARNING: build_web/web_dist (${staleInfo.distTime}) is older than ${staleInfo.newestSource} — rebuild WASM to update /play!`
+        `[dev_stack]   WARNING: ${distLabel} (${staleInfo.distTime}) is older than ${staleInfo.newestSource} — rebuild WASM to update /play!`
       );
     }
   }
@@ -5270,6 +5285,7 @@ module.exports = {
   LISTEN_HOST,
   resolveSafeSubpath,
   hasLocalWebDist,
+  resolveWebDistDir,
   checkWebDistStaleness,
   serveWebDistRequest,
   resolveLocalMapFile,

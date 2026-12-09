@@ -321,7 +321,7 @@ class TheFooterLinks(unittest.TestCase):
 
     def test_the_bar_of_the_game_page_has_it_in_its_menu_only(self):
         game = read("web", "shell.html")
-        header = game[game.index('<header class="sb"'):game.index("</header>")]
+        header = game[game.index('<header class="topnav"'):game.index("</header>")]
         self.assertNotIn("legal", header.lower())
         self.assertIn("['Legal', '/legal']", read("web", "site_nav.js"))
 

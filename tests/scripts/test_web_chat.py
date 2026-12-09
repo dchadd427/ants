@@ -19,6 +19,8 @@ import unittest
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SHELL = os.path.join(REPO, "web", "shell.html")
+PLAYER_CSS = os.path.join(REPO, "web", "player.css")
+VIEWPORT = os.path.join(REPO, "web", "player_viewport.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_chat_check.js")
 BROWSER_CHECK = os.path.join(REPO, "tests", "scripts", "web_chat_check.py")
 BROWSER_RUNNER = os.path.join(REPO, "tests", "scripts", "test_web_chat.sh")
@@ -37,7 +39,7 @@ def block_of(page):
 class TheField(unittest.TestCase):
     def setUp(self):
         self.page = read(SHELL)
-        style = re.sub(r"/\*.*?\*/", "", "\n".join(re.findall(r"<style>(.*?)</style>", self.page, re.S)), flags=re.S)
+        style = re.sub(r"/\*.*?\*/", "", read(PLAYER_CSS), flags=re.S)
         found = re.search(r"#chat-keys\s*\{(.*?)\}", style, re.S)
         self.assertIsNotNone(found, "the field has a rule")
         self.rule = found.group(1)
@@ -67,7 +69,7 @@ class TheField(unittest.TestCase):
 
 class TheScript(unittest.TestCase):
     def setUp(self):
-        self.page = read(SHELL)
+        self.page = read(VIEWPORT)
         self.block = block_of(self.page)
 
     def test_the_block_is_there_once(self):
@@ -101,7 +103,7 @@ class TheScript(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node"), "node is not installed: the page's code for a phone's keyboard was NOT run (tests/scripts/web_chat_check.js)")
 class ThePagesOwnCode(unittest.TestCase):
     def test_the_keyboard_with_fakes_for_the_page(self):
-        done = subprocess.run([shutil.which("node"), CHECK_JS, SHELL], capture_output=True, text=True, timeout=120)
+        done = subprocess.run([shutil.which("node"), CHECK_JS, VIEWPORT], capture_output=True, text=True, timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("0 failures", done.stdout)
 
@@ -115,7 +117,8 @@ class TheBrowserCheck(unittest.TestCase):
     def test_the_runner_says_skip_without_a_page(self):
         env = dict(os.environ)
         env.pop("ANTS_WEB_URL", None)
-        done = subprocess.run(["bash", BROWSER_RUNNER], capture_output=True, text=True, timeout=60, env=env)
+        runner = os.path.relpath(BROWSER_RUNNER, REPO).replace(os.sep, "/")
+        done = subprocess.run(["bash", runner], capture_output=True, text=True, timeout=60, env=env, cwd=REPO)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn("SKIP", done.stdout)
 

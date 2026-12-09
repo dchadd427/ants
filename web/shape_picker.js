@@ -28,10 +28,15 @@
 
     function create(shapes, opts) {
         var AUTO = shapes.AUTO;          // the name that the Automatic row has in onPick (no shape is called so)
-        var ROWS = shapes.rows.map(function (row) { return { name: row.name, text: row.text, place: row.place }; }), doc = opts.doc, win = opts.win || doc.defaultView, host = opts.host, id = opts.id;
+        var srcRows = Array.isArray(opts.rows) ? opts.rows : shapes.rows;
+        var ROWS = srcRows.map(function (row, idx) {
+            var label = typeof opts.labelFor === 'function' ? opts.labelFor(row) : row.text;
+            return { name: row.name, text: label, place: row.place !== undefined ? row.place : idx };
+        }), doc = opts.doc, win = opts.win || doc.defaultView, host = opts.host, id = opts.id;
         var shown = false, mark = -1, current = -1, typed = '', typedAt = 0, taken = {}, clock = opts.now || function () { return Date.now(); };
-        var button = doc.createElement('button'), list = doc.createElement('ul'), options = [], autoNow = opts.automatic;
-        if (autoNow) ROWS.unshift({ name: AUTO, text: '', place: 'auto' });
+        var button = doc.createElement('button'), list = doc.createElement('ul'), options = [], autoNow = opts.automatic, autoLabel = opts.autoLabel;
+        var hasAuto = !!(autoNow || typeof autoLabel === 'function');
+        if (hasAuto) ROWS.unshift({ name: AUTO, text: '', place: 'auto' });
         button.type = 'button';
         button.id = id;
         button.className = 'pick-select' + (opts.className ? ' ' + opts.className : '');
@@ -63,16 +68,22 @@
 
         // the words of Automatic's row: the shape that it gives now
         function words() {
-            if (!autoNow) return;
+            if (!hasAuto) return;
+            if (typeof autoLabel === 'function') {
+                var custom = ''; try { custom = autoLabel(); } catch (e) { /* no label */ }
+                ROWS[0].text = custom || 'Automatic';
+                options[0].textContent = ROWS[0].text;
+                return;
+            }
             var now = ''; try { now = autoNow(); } catch (e) { /* no shape to name */ }
-            var named = shapes.rowOf(now);                                                    // (the row's own words: "Classic 4:3", the others by their names)
+            var named = shapes.rowOf ? shapes.rowOf(now) : null;                              // (the row's own words: "Classic 4:3", the others by their names)
             ROWS[0].text = 'Automatic (now ' + (named ? named.label : now) + ')';
             options[0].textContent = ROWS[0].text;
         }
         // what the page has now: the button says it and its row is the selected one (`auto`: Automatic is in use, and `name` is the shape that it shows)
         function set(name, auto) {
             words();
-            current = auto && autoNow ? 0 : indexOf(name);
+            current = auto && hasAuto ? 0 : indexOf(name);
             button.textContent = current < 0 ? '' : ROWS[current].text;
             options.forEach(function (item, i) { item.setAttribute('aria-selected', i === current ? 'true' : 'false'); });
         }
@@ -86,13 +97,13 @@
             else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
         }
 
-        function setMark(i) {
-            if (mark >= 0) options[mark].classList.remove('act');
+        function setMark(i, shouldReveal) {
+            if (mark >= 0) options[mark].classList.remove('pick-opt-act');
             mark = i;
             if (i < 0) { button.removeAttribute('aria-activedescendant'); return; }
-            options[i].classList.add('act');
+            options[i].classList.add('pick-opt-act');
             button.setAttribute('aria-activedescendant', options[i].id);
-            reveal(options[i]);
+            if (shouldReveal !== false) reveal(options[i]);
         }
 
         // The list lies over the page (position: fixed, at the button's edge); the place of a fixed box is measured at 0, 0 first, because a bar that is moved with a transform or a container is the box's frame, not the screen
@@ -102,7 +113,9 @@
             list.style.top = '0px';
             list.style.maxHeight = '';
             list.style.minWidth = at.width + 'px';
-            var origin = list.getBoundingClientRect(), full = list.offsetHeight, across = list.offsetWidth;
+            var origin = list.getBoundingClientRect();
+            var full = Math.ceil(origin && isFinite(origin.height) && origin.height > 0 ? origin.height : list.offsetHeight);
+            var across = Math.ceil(origin && isFinite(origin.width) && origin.width > 0 ? origin.width : list.offsetWidth);
             var below = high - at.bottom - GAP - EDGE, above = at.top - GAP - EDGE;
             var up = full > below && above > below;
             var height = Math.max(Math.min(full, up ? above : below), 0);
@@ -193,7 +206,7 @@
         // a press on a row must not take the focus from the button; the list's own touches and presses are not the bar's swipe or the game's
         list.addEventListener('mousedown', function (e) { e.preventDefault(); });
         ['pointerdown', 'pointerup'].forEach(function (name) { list.addEventListener(name, function (e) { e.stopPropagation(); }); });
-        list.addEventListener('pointermove', function (e) { var i = options.indexOf(e.target); if (i >= 0 && i !== mark) setMark(i); });
+        list.addEventListener('pointermove', function (e) { var i = options.indexOf(e.target); if (i >= 0 && i !== mark) setMark(i, false); });
         list.addEventListener('click', function (e) { var i = options.indexOf(e.target); if (i >= 0) choose(i); });
 
         function destroy() {

@@ -217,7 +217,7 @@ bool parse_wav_file(const std::filesystem::path& path, uint32_t sound_id, ants::
     if (end_pos < std::streampos{44}) return false;
     std::vector<uint8_t> buf(static_cast<size_t>(end_pos));
     f.seekg(0, std::ios::beg);
-    if (!f.read(reinterpret_cast<char*>(buf.data()), end_pos)) return false;
+    if (!f.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(end_pos))) return false;
 
     if (std::memcmp(buf.data(), "RIFF", 4) != 0 || std::memcmp(buf.data() + 8, "WAVE", 4) != 0) {
         return false;
@@ -1148,10 +1148,22 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
         return static_cast<float>(static_cast<int32_t>(s)) * (1.0f / 2147483648.0f);
     };
     const auto wrap_phase = [](float& p) noexcept {
-        if (p >= kTwoPi) {
-            p -= kTwoPi * std::floor(p * kInvTwoPi);
-        }
+        if (p >= kTwoPi) p -= kTwoPi * std::floor(p * kInvTwoPi);
     };
+    constexpr float kHalfPi = 0.5f * kPi;
+    // Fast branchless sine/cosine (<0.0011 max error) for ambient synthesis without per-sample libm trig.
+    const auto fast_sin = [](float x) noexcept -> float {
+        float t = x * kInvTwoPi;
+        t -= std::floor(t);
+        const float u = t * 2.0f - 1.0f;
+        const float y = -4.0f * u * (1.0f - std::fabs(u));
+        return 0.225f * (y * std::fabs(y) - y) + y;
+    };
+    const auto fast_cos = [&](float x) noexcept -> float { return fast_sin(x + kHalfPi); };
+    float rain_gust_l = 0.94f, rain_gust_r = 0.94f;
+    float snow_gust_l = 0.74f, snow_gust_r = 0.74f, snow_svf_fl = 0.05f, snow_svf_fr = 0.05f;
+    float nat_gust_l = 0.85f, nat_gust_r = 0.85f, cic_mod_l = 0.5f, cic_mod_r = 0.5f;
+    bool rain_gust_init = false, snow_gust_init = false, nat_gust_init = false, cic_init = false;
     const auto rand_u32 = [](uint32_t& s) noexcept -> uint32_t {
         uint32_t x = s;
         x ^= x << 13u;
@@ -1257,10 +1269,13 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         storm_.drop_y2_r = storm_.drop_y1_r;
                         storm_.drop_y1_r = d_r;
 
-                        const float gust_l = 0.94f + 0.10f * std::sin(storm_.gust_phase);
-                        const float gust_r = 0.94f + 0.10f * std::cos(storm_.gust_phase * 0.77f + 1.1f);
-                        sl += (storm_.lp_l * 0.22f + d_l * 0.06f) * gust_l * storm_.gain_now;
-                        sr_out += (storm_.lp_r * 0.22f + d_r * 0.06f) * gust_r * storm_.gain_now;
+                        if (!rain_gust_init || (f & 15u) == 0u) {
+                            rain_gust_l = 0.94f + 0.10f * fast_sin(storm_.gust_phase);
+                            rain_gust_r = 0.94f + 0.10f * fast_cos(storm_.gust_phase * 0.77f + 1.1f);
+                            rain_gust_init = true;
+                        }
+                        sl += (storm_.lp_l * 0.22f + d_l * 0.06f) * rain_gust_l * storm_.gain_now;
+                        sr_out += (storm_.lp_r * 0.22f + d_r * 0.06f) * rain_gust_r * storm_.gain_now;
                     }
                     if (storm_.thunder_active) {
                         if (!storm_.enabled && storm_.gain_now <= 1e-6f) {
@@ -1274,7 +1289,7 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                 const float u = tt / storm_.thunder_dur;
                                 const float atk = std::clamp(tt / 0.18f, 0.0f, 1.0f);
                                 const float dec = std::exp(-tt * 0.68f);
-                                const float roll = 0.52f + 0.48f * (0.5f + 0.5f * std::sin(tt * 4.8f + storm_.thunder_phase) * std::cos(tt * 2.1f));
+                                const float roll = 0.52f + 0.48f * (0.5f + 0.5f * fast_sin(tt * 4.8f + storm_.thunder_phase) * fast_cos(tt * 2.1f));
                                 const float tail = 1.0f - std::clamp((u - 0.78f) / 0.22f, 0.0f, 1.0f);
                                 const float env = atk * dec * roll * tail * storm_.thunder_amp * storm_.gain_now;
                                 storm_.th_lp1_l += storm_th_a * (wl - storm_.th_lp1_l);
@@ -1323,22 +1338,21 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         storm_.snow_lp1_r += snow_lp_a * (sbr - storm_.snow_lp1_r);
                         storm_.snow_lp2_r += snow_lp_a * (storm_.snow_lp1_r - storm_.snow_lp2_r);
 
-                        // Slow stereo gust swell + gentle sweeping SVF wind whistle (Q ~ 4.5, breathy & soft)
-                        const float gust_l = 0.74f + 0.20f * std::sin(storm_.snow_gust_phase_a) + 0.10f * std::cos(storm_.snow_gust_phase_b);
-                        const float gust_r = 0.74f + 0.20f * std::cos(storm_.snow_gust_phase_a * 0.85f + 1.2f) + 0.10f * std::sin(storm_.snow_gust_phase_b * 1.15f);
-                        const float fc_l = 410.0f + 115.0f * std::sin(storm_.snow_whistle_phase) + 55.0f * std::sin(storm_.snow_gust_phase_a);
-                        const float fc_r = 465.0f + 115.0f * std::cos(storm_.snow_whistle_phase * 0.87f + 0.9f) + 55.0f * std::cos(storm_.snow_gust_phase_b);
-                        const float svf_f_l = std::clamp(fc_l * snow_two_pi_dt, 0.002f, 0.45f);
-                        const float svf_f_r = std::clamp(fc_r * snow_two_pi_dt, 0.002f, 0.45f);
+                        // Slow stereo gust swell + gentle sweeping SVF wind whistle (control-rate every 16 samples)
+                        if (!snow_gust_init || (f & 15u) == 0u) {
+                            snow_gust_l = 0.74f + 0.20f * fast_sin(storm_.snow_gust_phase_a) + 0.10f * fast_cos(storm_.snow_gust_phase_b);
+                            snow_gust_r = 0.74f + 0.20f * fast_cos(storm_.snow_gust_phase_a * 0.85f + 1.2f) + 0.10f * fast_sin(storm_.snow_gust_phase_b * 1.15f);
+                            const float fc_l = 410.0f + 115.0f * fast_sin(storm_.snow_whistle_phase) + 55.0f * fast_sin(storm_.snow_gust_phase_a);
+                            const float fc_r = 465.0f + 115.0f * fast_cos(storm_.snow_whistle_phase * 0.87f + 0.9f) + 55.0f * fast_cos(storm_.snow_gust_phase_b);
+                            snow_svf_fl = std::clamp(fc_l * snow_two_pi_dt, 0.002f, 0.45f);
+                            snow_svf_fr = std::clamp(fc_r * snow_two_pi_dt, 0.002f, 0.45f);
+                            snow_gust_init = true;
+                        }
                         constexpr float kSnowSvfDamp = 0.22f;
-
-                        storm_.snow_svf_lp_l += svf_f_l * storm_.snow_svf_bp_l;
-                        const float svf_hp_l = sbl - storm_.snow_svf_lp_l - kSnowSvfDamp * storm_.snow_svf_bp_l;
-                        storm_.snow_svf_bp_l += svf_f_l * svf_hp_l;
-
-                        storm_.snow_svf_lp_r += svf_f_r * storm_.snow_svf_bp_r;
-                        const float svf_hp_r = sbr - storm_.snow_svf_lp_r - kSnowSvfDamp * storm_.snow_svf_bp_r;
-                        storm_.snow_svf_bp_r += svf_f_r * svf_hp_r;
+                        storm_.snow_svf_lp_l += snow_svf_fl * storm_.snow_svf_bp_l;
+                        storm_.snow_svf_bp_l += snow_svf_fl * (sbl - storm_.snow_svf_lp_l - kSnowSvfDamp * storm_.snow_svf_bp_l);
+                        storm_.snow_svf_lp_r += snow_svf_fr * storm_.snow_svf_bp_r;
+                        storm_.snow_svf_bp_r += snow_svf_fr * (sbr - storm_.snow_svf_lp_r - kSnowSvfDamp * storm_.snow_svf_bp_r);
 
                         // Subtle crisp cold-air snow shimmer (2.4..5.2 kHz soft filtered whisper)
                         storm_.snow_air_hp_l += snow_air_hp_a * (spl - storm_.snow_air_hp_l);
@@ -1346,10 +1360,10 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         storm_.snow_air_hp_r += snow_air_hp_a * (spr - storm_.snow_air_hp_r);
                         storm_.snow_air_lp_r += snow_air_lp_a * ((spr - storm_.snow_air_hp_r) - storm_.snow_air_lp_r);
 
-                        const float whistle_l = 0.055f + 0.035f * std::max(0.0f, gust_l - 0.65f);
-                        const float whistle_r = 0.055f + 0.035f * std::max(0.0f, gust_r - 0.65f);
-                        sl += (storm_.snow_lp2_l * 0.24f + storm_.snow_svf_bp_l * whistle_l + storm_.snow_air_lp_l * 0.055f) * gust_l * storm_.snow_gain_now;
-                        sr_out += (storm_.snow_lp2_r * 0.24f + storm_.snow_svf_bp_r * whistle_r + storm_.snow_air_lp_r * 0.055f) * gust_r * storm_.snow_gain_now;
+                        const float whistle_l = 0.055f + 0.035f * std::max(0.0f, snow_gust_l - 0.65f);
+                        const float whistle_r = 0.055f + 0.035f * std::max(0.0f, snow_gust_r - 0.65f);
+                        sl += (storm_.snow_lp2_l * 0.24f + storm_.snow_svf_bp_l * whistle_l + storm_.snow_air_lp_l * 0.055f) * snow_gust_l * storm_.snow_gain_now;
+                        sr_out += (storm_.snow_lp2_r * 0.24f + storm_.snow_svf_bp_r * whistle_r + storm_.snow_air_lp_r * 0.055f) * snow_gust_r * storm_.snow_gain_now;
                     }
                 }
                 if (nature_running) {
@@ -1406,12 +1420,14 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         const float b1_w = g_day * 0.054f + g_sunset * 0.072f + g_night * 0.028f + g_twilight * 0.044f + g_overcast * 0.042f;
                         const float b2_w = g_day * 0.068f + g_sunset * 0.028f + g_night * 0.012f + g_twilight * 0.032f + g_overcast * 0.032f;
                         const float b3_w = g_day * 0.016f + g_sunset * 0.006f + g_night * 0.012f + g_twilight * 0.018f + g_overcast * 0.046f;
-                        const float calm_frac = std::clamp((g_overcast + g_night) / std::max(g_total, 1e-4f), 0.0f, 1.0f);
-                        const float gust_depth = 1.0f - 0.55f * calm_frac;
-                        const float gust_base = 0.78f + 0.08f * calm_frac;
-                        const float nat_gust_l = gust_base + gust_depth * (0.16f * std::sin(nat.gust_phase_a) + 0.08f * std::cos(nat.gust_phase_b));
-                        const float nat_gust_r = gust_base + gust_depth * (0.16f * std::cos(nat.gust_phase_a * 0.83f + 1.3f) + 0.08f * std::sin(nat.gust_phase_b * 1.11f + 0.5f));
-
+                        if (!nat_gust_init || (f & 15u) == 0u) {
+                            const float calm_frac = std::clamp((g_overcast + g_night) / std::max(g_total, 1e-4f), 0.0f, 1.0f);
+                            const float gust_depth = 1.0f - 0.55f * calm_frac;
+                            const float gust_base = 0.78f + 0.08f * calm_frac;
+                            nat_gust_l = gust_base + gust_depth * (0.16f * fast_sin(nat.gust_phase_a) + 0.08f * fast_cos(nat.gust_phase_b));
+                            nat_gust_r = gust_base + gust_depth * (0.16f * fast_cos(nat.gust_phase_a * 0.83f + 1.3f) + 0.08f * fast_sin(nat.gust_phase_b * 1.11f + 0.5f));
+                            nat_gust_init = true;
+                        }
                         sl += (nat.lp520_l * b1_w + nat.lp1900_l * b2_w + nat.lp3800_l * b3_w) * nat_gust_l;
                         sr_out += (nat.lp520_r * b1_w + nat.lp1900_r * b2_w + nat.lp3800_r * b3_w) * nat_gust_r;
 
@@ -1521,7 +1537,7 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                         }
                                     } else {
                                         const float u = bv.note_time / std::max(1e-4f, bv.note_dur);
-                                        const float sin_u = std::sin(kPi * u);
+                                        const float sin_u = fast_sin(kPi * u);
                                         float freq = bv.base_freq;
                                         if (bv.style == 3u) {
                                             const float sm = u * u * (3.0f - 2.0f * u);
@@ -1532,14 +1548,14 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                         }
                                         bv.vib_phase += kTwoPi * bv.vibrato_rate * storm_dt;
                                         wrap_phase(bv.vib_phase);
-                                        freq *= (1.0f + bv.vibrato_depth * std::sin(bv.vib_phase) * sin_u);
+                                        freq *= (1.0f + bv.vibrato_depth * fast_sin(bv.vib_phase) * sin_u);
                                         if (freq < nyquist_safe_hz) {
                                             bv.phase += kTwoPi * freq * storm_dt;
                                             wrap_phase(bv.phase);
                                             const float env = sin_u * sin_u * (1.25f - 0.35f * u);
                                             const float h2 = (bv.mood == 0u) ? 0.12f : ((bv.mood == 1u) ? 0.07f : 0.04f);
-                                            const float harmonic = (freq * 2.0f < nyquist_safe_hz) ? (h2 * std::sin(bv.phase * 2.0f)) : 0.0f;
-                                            raw = (std::sin(bv.phase) + harmonic) * env * bv.amp;
+                                            const float harmonic = (freq * 2.0f < nyquist_safe_hz) ? (h2 * fast_sin(bv.phase * 2.0f)) : 0.0f;
+                                            raw = (fast_sin(bv.phase) + harmonic) * env * bv.amp;
                                         }
                                     }
                                 }
@@ -1578,15 +1594,13 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                     const float p_idx = std::floor(cv.cycle_t / spec.pulse_period);
                                     const float in_pulse = cv.cycle_t - p_idx * spec.pulse_period;
                                     if (in_pulse < spec.pulse_on) {
-                                        const float pu = in_pulse / spec.pulse_on;
-                                        const float pe = std::sin(kPi * pu);
-                                        const float bu = cv.cycle_t / burst_dur;
-                                        const float burst_env = 0.75f + 0.25f * std::sin(kPi * bu);
-                                        const float freq = spec.base_hz + 22.0f * std::sin(cv.drift_phase);
-                                        const float amp_mod = 0.85f + 0.15f * std::sin(cv.drift_phase * 0.73f + 0.9f);
+                                        const float pe = fast_sin(kPi * (in_pulse / spec.pulse_on));
+                                        const float burst_env = 0.75f + 0.25f * fast_sin(kPi * (cv.cycle_t / burst_dur));
+                                        const float freq = spec.base_hz + 22.0f * fast_sin(cv.drift_phase);
+                                        const float amp_mod = 0.85f + 0.15f * fast_sin(cv.drift_phase * 0.73f + 0.9f);
                                         cv.carrier_phase += kTwoPi * freq * storm_dt;
                                         wrap_phase(cv.carrier_phase);
-                                        const float cs = std::sin(cv.carrier_phase) * (pe * pe) * burst_env * amp_mod * spec.gain * cricket_mix;
+                                        const float cs = fast_sin(cv.carrier_phase) * (pe * pe) * burst_env * amp_mod * spec.gain * cricket_mix;
                                         sl += cs * spec.pan_l;
                                         sr_out += cs * spec.pan_r;
                                     }
@@ -1597,31 +1611,21 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                         // 4. Subtle warm golden-hour evening cicada shimmer (Sunset & faint dusk blend in Twilight)
                         const float cicada_mix = std::clamp(g_sunset + 0.22f * g_twilight, 0.0f, 1.0f);
                         if (cicada_mix > 1e-5f && 3890.0f < nyquist_safe_hz) {
-                            nat.cicada_phase_l1 += kTwoPi * 3380.0f * storm_dt;
-                            nat.cicada_phase_l2 += kTwoPi * 3720.0f * storm_dt;
-                            nat.cicada_phase_r1 += kTwoPi * 3510.0f * storm_dt;
-                            nat.cicada_phase_r2 += kTwoPi * 3890.0f * storm_dt;
-                            nat.cicada_flutter_l += kTwoPi * 18.5f * storm_dt;
-                            nat.cicada_flutter_r += kTwoPi * 21.3f * storm_dt;
-                            nat.cicada_swell_l += kTwoPi * 0.19f * storm_dt;
-                            nat.cicada_swell_r += kTwoPi * 0.14f * storm_dt;
-                            wrap_phase(nat.cicada_phase_l1);
-                            wrap_phase(nat.cicada_phase_l2);
-                            wrap_phase(nat.cicada_phase_r1);
-                            wrap_phase(nat.cicada_phase_r2);
-                            wrap_phase(nat.cicada_flutter_l);
-                            wrap_phase(nat.cicada_flutter_r);
-                            wrap_phase(nat.cicada_swell_l);
-                            wrap_phase(nat.cicada_swell_r);
-
-                            const float fl_l = 0.78f + 0.22f * std::sin(nat.cicada_flutter_l);
-                            const float fl_r = 0.78f + 0.22f * std::sin(nat.cicada_flutter_r);
-                            const float sw_l = 0.45f + 0.55f * (0.5f + 0.5f * std::sin(nat.cicada_swell_l));
-                            const float sw_r = 0.45f + 0.55f * (0.5f + 0.5f * std::cos(nat.cicada_swell_r));
-                            const float c_l = (0.58f * std::sin(nat.cicada_phase_l1) + 0.42f * std::sin(nat.cicada_phase_l2)) * fl_l * sw_l;
-                            const float c_r = (0.58f * std::sin(nat.cicada_phase_r1) + 0.42f * std::sin(nat.cicada_phase_r2)) * fl_r * sw_r;
-                            sl += c_l * (0.0068f * cicada_mix);
-                            sr_out += c_r * (0.0068f * cicada_mix);
+                            nat.cicada_phase_l1 += kTwoPi * 3380.0f * storm_dt; wrap_phase(nat.cicada_phase_l1);
+                            nat.cicada_phase_l2 += kTwoPi * 3720.0f * storm_dt; wrap_phase(nat.cicada_phase_l2);
+                            nat.cicada_phase_r1 += kTwoPi * 3510.0f * storm_dt; wrap_phase(nat.cicada_phase_r1);
+                            nat.cicada_phase_r2 += kTwoPi * 3890.0f * storm_dt; wrap_phase(nat.cicada_phase_r2);
+                            nat.cicada_flutter_l += kTwoPi * 18.5f * storm_dt;  wrap_phase(nat.cicada_flutter_l);
+                            nat.cicada_flutter_r += kTwoPi * 21.3f * storm_dt;  wrap_phase(nat.cicada_flutter_r);
+                            nat.cicada_swell_l += kTwoPi * 0.19f * storm_dt;    wrap_phase(nat.cicada_swell_l);
+                            nat.cicada_swell_r += kTwoPi * 0.14f * storm_dt;    wrap_phase(nat.cicada_swell_r);
+                            if (!cic_init || (f & 15u) == 0u) {
+                                cic_mod_l = (0.78f + 0.22f * fast_sin(nat.cicada_flutter_l)) * (0.45f + 0.55f * (0.5f + 0.5f * fast_sin(nat.cicada_swell_l)));
+                                cic_mod_r = (0.78f + 0.22f * fast_sin(nat.cicada_flutter_r)) * (0.45f + 0.55f * (0.5f + 0.5f * fast_cos(nat.cicada_swell_r)));
+                                cic_init = true;
+                            }
+                            sl += (0.58f * fast_sin(nat.cicada_phase_l1) + 0.42f * fast_sin(nat.cicada_phase_l2)) * cic_mod_l * (0.0068f * cicada_mix);
+                            sr_out += (0.58f * fast_sin(nat.cicada_phase_r1) + 0.42f * fast_sin(nat.cicada_phase_r2)) * cic_mod_r * (0.0068f * cicada_mix);
                         }
 
                         // 5. Occasional gentle distant low owl hoot (~370 Hz -> 310 Hz two-note hoot every ~14-22 s, Night only)
@@ -1647,7 +1651,7 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                 float owl_freq = 330.0f;
                                 if (nat.owl_time < 0.24f) {
                                     const float u = nat.owl_time / 0.24f;
-                                    const float su = std::sin(kPi * u);
+                                    const float su = fast_sin(kPi * u);
                                     owl_freq = 372.0f - 14.0f * u + 8.0f * su;
                                     owl_env = su * su * 0.72f;
                                 } else if (nat.owl_time < 0.42f) {
@@ -1655,10 +1659,10 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                 } else if (nat.owl_time < 1.12f) {
                                     const float u = (nat.owl_time - 0.42f) / 0.70f;
                                     const float sm = u * u * (3.0f - 2.0f * u);
-                                    const float su = std::sin(kPi * u);
+                                    const float su = fast_sin(kPi * u);
                                     nat.owl_vib_phase += kTwoPi * 4.6f * storm_dt;
                                     wrap_phase(nat.owl_vib_phase);
-                                    owl_freq = 344.0f - 36.0f * sm + 2.2f * std::sin(nat.owl_vib_phase);
+                                    owl_freq = 344.0f - 36.0f * sm + 2.2f * fast_sin(nat.owl_vib_phase);
                                     owl_env = su * su * (1.22f - 0.34f * u);
                                 } else {
                                     nat.owl_active = false;
@@ -1666,7 +1670,7 @@ void AudioMixer::mix_samples_i16(int16_t* out_stereo, size_t num_frames) {
                                 if (owl_env > 1e-6f && owl_freq < nyquist_safe_hz) {
                                     nat.owl_phase += kTwoPi * owl_freq * storm_dt;
                                     wrap_phase(nat.owl_phase);
-                                    const float owl_s = (0.95f * std::sin(nat.owl_phase) + 0.05f * std::sin(nat.owl_phase * 2.0f)) * owl_env * 0.032f * g_night;
+                                    const float owl_s = (0.95f * fast_sin(nat.owl_phase) + 0.05f * fast_sin(nat.owl_phase * 2.0f)) * owl_env * 0.032f * g_night;
                                     sl += owl_s * nat.owl_pan_l;
                                     sr_out += owl_s * nat.owl_pan_r;
                                 }

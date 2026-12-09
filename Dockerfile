@@ -21,7 +21,7 @@ RUN apt-get update && \
 
 COPY docker/emsdk_warm.cpp /warm/emsdk_warm.cpp
 RUN cd /warm && \
-    em++ -O3 -DNDEBUG -std=c++17 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
+    em++ -O3 -DNDEBUG -std=c++17 -msimd128 emsdk_warm.cpp -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sMIN_WEBGL_VERSION=2 -sMAX_WEBGL_VERSION=2 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456 -sMAXIMUM_MEMORY=536870912 -sWASM=1 -sFORCE_FILESYSTEM=1 "-sEXPORTED_RUNTIME_METHODS=['FS','UTF8ToString']" -o warm_game.html && \
     em++ -Oz -flto -fwasm-exceptions -std=c++17 -DWARM_CORE emsdk_warm.cpp --no-entry -sMODULARIZE=1 -sEXPORT_NAME=createWarm -sENVIRONMENT=web,worker,node -sFILESYSTEM=0 -sALLOW_MEMORY_GROWTH=1 -sMALLOC=emmalloc -sEXPORTED_FUNCTIONS=_warm_core -o warm_core.js && \
     test -s warm_game.wasm && test -s warm_core.wasm && \
     rm -rf /warm
@@ -309,14 +309,18 @@ COPY web/site_theme_sync.js /usr/share/nginx/html/site_theme_sync.js
 # part of the site beside it (both at the root of the site), so that the pages name no file of the site
 COPY web/site/site_hooks.js /usr/share/nginx/html/site_hooks.js
 COPY web/site/mapmaker_site.js /usr/share/nginx/html/mapmaker_site.js
+COPY web/site/player_topnav.js /usr/share/nginx/html/player_topnav.js
 # The update notice (docs/SITE_NAV.md "The update notice"): the strip and the "What's new" window that every page with the version stamped loads (update_notice.js, update_notice.css); the data file whats_new.json is made below, with the changelog
 COPY web/update_notice.css /usr/share/nginx/html/update_notice.css
 COPY web/update_notice.js /usr/share/nginx/html/update_notice.js
 # The counter of the site's visits (docs/ANALYTICS.md): the one small script that every public page loads (the game page and the Map Maker through the site's hooks); it sends a few beacons to the chat hub's door /hub/a and keeps nothing in the browser
 COPY web/analytics.js /usr/share/nginx/html/analytics.js
-# The bar of the game page (docs/SITE_NAV.md "The game page"): the game page's own rules for the site bar and its part of the bar's script (the links that ask first during a match, the keys, the Menu's own lines)
-COPY web/game_bar.css /usr/share/nginx/html/game_bar.css
-COPY web/game_bar.js /usr/share/nginx/html/game_bar.js
+# The modular web player page styles and scripts (viewport-locked stage under the shared lobby top bar, GPU detection, resolution scaling, fullscreen, leave-game modal, replay controller)
+COPY web/player.css /usr/share/nginx/html/player.css
+COPY web/player_boot.js /usr/share/nginx/html/player_boot.js
+COPY web/player_viewport.js /usr/share/nginx/html/player_viewport.js
+COPY web/player_leave.js /usr/share/nginx/html/player_leave.js
+COPY web/player_replay.js /usr/share/nginx/html/player_replay.js
 COPY web/match_stats.css /usr/share/nginx/html/match_stats.css
 COPY web/replay_page.js /usr/share/nginx/html/replay_page.js
 COPY web/history_page.js /usr/share/nginx/html/history_page.js
