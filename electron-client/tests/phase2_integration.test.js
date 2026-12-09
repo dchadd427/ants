@@ -2004,3 +2004,300 @@ test('Discord avatars: non-teardown of unchanged #profileAvatar & sidebar .p-av,
   assert.equal(api.isAvatarUrlFailed(newestUrl, nowMs + 500), true);
   assert.equal(api.isAvatarUrlFailed(newestUrl, nowMs + 224 + api.AVATAR_FAIL_TTL_MS), false, 'cache entry must expire after TTL');
 });
+
+test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, welcome.me disambiguation, lobby seat RTT cross-population, and dev_stack parity', async () => {
+  const vm = require('node:vm');
+  const http = require('node:http');
+  const { WebSocket } = require('ws');
+  const devStackMod = require('../scripts/dev_stack');
+  const appJs = readText('renderer/app.js');
+
+  // 1. Live dev_stack.js /hub/ws emits ping in t:"who" rows for dev/prod parity
+  const hub = devStackMod.createDevHub();
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  try {
+    const connectClient = (user) =>
+      new Promise((resolve, reject) => {
+        const token = hub.issueSessionToken(user);
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const msgs = [];
+        ws.on('message', (d) => {
+          try { msgs.push(JSON.parse(String(d))); } catch (_err) {}
+        });
+        ws.once('open', () => resolve({ ws, msgs }));
+        ws.once('error', reject);
+      });
+    const alice = await connectClient('PingAlice');
+    const bob = await connectClient('PingBob');
+    alice.ws.send(JSON.stringify({ t: 'here', at: 'look', ping: 24 }));
+    bob.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', ping: 0 }));
+    await new Promise((r) => setTimeout(r, 50));
+
+    const lastWho = alice.msgs.filter((m) => m.t === 'who').pop();
+    assert.ok(lastWho && Array.isArray(lastWho.rows), 'dev_stack must emit t:who frames');
+    const aliceRow = lastWho.rows.find((r) => r.name === 'PingAlice');
+    const bobRow = lastWho.rows.find((r) => r.name === 'PingBob');
+    assert.equal(aliceRow && aliceRow.ping, 24, 'dev_stack who row must preserve numeric ping');
+    assert.equal(bobRow && bobRow.ping, 0, 'dev_stack who row must preserve 0 ms localhost ping');
+    alice.ws.close();
+    bob.ws.close();
+  } finally {
+    hub.close();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+
+  // 2. Behavioral VM execution of app.js ping, who, welcome.me, and sidebar rendering logic
+  const extractFn = (name) => {
+    const re = new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n  \\}`);
+    const m = re.exec(appJs);
+    assert.ok(m, `extract ${name} from app.js`);
+    return m[0];
+  };
+
+  const makeNode = (tag, cls = '', text = '') => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      className: cls || '',
+      textContent: text || '',
+      title: '',
+      attrs: {},
+      style: {},
+      childNodes: [],
+      get firstChild() { return this.childNodes[0] || null; },
+      appendChild(c) { this.childNodes.push(c); return c; },
+      setAttribute(k, v) { this.attrs[k] = String(v); },
+      addEventListener() {},
+    };
+    return node;
+  };
+  const findByClass = (root, clsSub) => {
+    const out = [];
+    const walk = (n) => {
+      if (!n || typeof n !== 'object') return;
+      if (typeof n.className === 'string' && n.className.split(/\s+/).includes(clsSub)) out.push(n);
+      for (const c of n.childNodes || []) walk(c);
+    };
+    walk(root);
+    return out;
+  };
+
+  const playerListNode = makeNode('div');
+  let fakeNow = 1_700_000_000_000;
+  let presenceCalls = 0;
+  let seatCardRenders = 0;
+  let sidebarRenders = 0;
+  const sentFrames = [];
+
+  const state = {
+    activeView: 'lobby',
+    sidebarFilter: 'all',
+    ws: { readyState: 1, send: (s) => sentFrames.push(JSON.parse(s)) },
+    wsConnected: true,
+    wsAuthenticated: true,
+    wsSawWelcome: false,
+    wsPingSentAt: 0,
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    myWhoRowId: null,
+    lastPresenceKey: '',
+    discordUser: { name: 'Maple Leaf', nick: 'Maple Leaf', tag: '' },
+    playIdentity: { name: '', pass: '', fetchedAt: 0 },
+    onlinePlayers: [],
+    onlineCount: 0,
+    whoRowsById: new Map(),
+    globalChatLines: [],
+    colorPopover: { el: null },
+    settings: { serverUrl: 'https://beta.playants.org' },
+    hub: { online: true, lobbies: [], live: [] },
+    lobby: {
+      connected: true,
+      roomCode: 'r1',
+      seats: [
+        { role: 'you', name: 'Maple Leaf', rtt: 18 },
+        { role: 'human', name: '[ANT] Bob', rtt: 46 },
+        { role: 'open' },
+        { role: 'open' },
+      ],
+    },
+    lobbyClient: null,
+  };
+
+  const sandbox = {
+    RTT_UNKNOWN_SENTINEL: 0xffff,
+    WebSocket: { OPEN: 1 },
+    Date: { now: () => fakeNow },
+    window: { AntsNameLetters: null },
+    document: { createElement: (t) => makeNode(t), createTextNode: (t) => ({ textContent: String(t) }) },
+    platform: { normalizeServerUrl: (u) => u },
+    chatPlusCtrl: null,
+    chatImagesCtrl: null,
+    nameSheetCtrl: null,
+    state,
+    $: (id) => (id === 'playerList' ? playerListNode : makeNode('div')),
+    el: (tag, cls, text) => makeNode(tag, cls, text),
+    clearNode: (n) => { n.childNodes.length = 0; },
+    getActivePlayerName: () => 'Maple Leaf',
+    isAdminRole: (r) => r === 'admin',
+    isModRole: (r) => r === 'mod',
+    resolvePlayerPresence: (p) => ({
+      dotCls: p.state || 'look',
+      statusCls: p.state === 'look' ? '' : p.state || '',
+      isActive: p.state === 'wait' || p.state === 'play',
+      detail: p.state === 'wait' ? 'In lobby' : 'Looking for a game',
+      joinCode: '',
+      slot: 0,
+    }),
+    getAvatarInitialSafe: (n) => String(n || '?').charAt(0).toUpperCase(),
+    resolveSafeAvatarUrl: () => '',
+    appendNameWithTagSafe: (elNode, name, tag) => {
+      elNode.textContent += tag ? `[${tag}] ${name}` : name;
+    },
+    appendRoleBadge: () => {},
+    parseHubYouPayload: (y) => ({ name: y.name, nick: y.name, tag: '' }),
+    markInitialAuthResolved: () => {},
+    notifyBrowserAuthPopupComplete: () => {},
+    renderPinnedBanner: () => {},
+    updateProfileHeader: () => {},
+    updateNavStats: () => {},
+    refreshPlayIdentity: () => {},
+    renderLobbyView: () => {},
+    renderSeatCards: () => { seatCardRenders++; },
+    sendHubPresence: (force) => {
+      presenceCalls++;
+      sandbox.out.sendCustomPresence({ at: 'look' }, force);
+    },
+    renderSidebarPlayers: () => {
+      sidebarRenders++;
+      sandbox.out.renderSidebarPlayersReal();
+    },
+  };
+
+  const script = [
+    extractFn('normalizePingMs'),
+    extractFn('pingBarTier'),
+    extractFn('buildPingBars'),
+    extractFn('stripPlayerNameDecoration'),
+    extractFn('isSelfWhoRow'),
+    extractFn('lookupActiveLobbySeatPing'),
+    extractFn('applyWhoRowsMessage'),
+    extractFn('clearOnlinePresenceOnDisconnect'),
+    extractFn('sendCustomPresence'),
+    extractFn('recordHubPingSample'),
+    extractFn('handleGlobalChatMessage'),
+    extractFn('renderSidebarPlayers').replace('function renderSidebarPlayers()', 'function renderSidebarPlayersReal()'),
+    'this.out = { normalizePingMs, pingBarTier, buildPingBars, stripPlayerNameDecoration, isSelfWhoRow, lookupActiveLobbySeatPing, applyWhoRowsMessage, clearOnlinePresenceOnDisconnect, sendCustomPresence, recordHubPingSample, handleGlobalChatMessage, renderSidebarPlayersReal };',
+  ].join('\n');
+  vm.runInNewContext(script, sandbox);
+
+  // Welcome captures authoritative row id `me`
+  sandbox.out.handleGlobalChatMessage({ t: 'welcome', login: true, you: { name: 'Maple Leaf' }, me: 7, online: 4 });
+  assert.equal(state.myWhoRowId, 7, 'welcome.me must set state.myWhoRowId');
+
+  // Unsolicited `online` broadcast without `ts` must NEVER touch myPingMs
+  presenceCalls = 0;
+  sandbox.out.handleGlobalChatMessage({ t: 'online', n: 5 });
+  assert.equal(state.myPingMs, null, 'unsolicited online without ts must not set myPingMs');
+  assert.equal(presenceCalls, 0, 'unsolicited online must not push presence');
+
+  // Direct reply `online` WITH `ts` measures RTT, pushes presence on first reading, and refreshes sidebar + seat cards
+  seatCardRenders = 0;
+  sidebarRenders = 0;
+  sandbox.out.handleGlobalChatMessage({ t: 'online', n: 5, ts: fakeNow - 24 });
+  assert.equal(state.myPingMs, 24, 'online with ts must measure myPingMs');
+  assert.equal(presenceCalls, 1, 'first ping reading must push presence');
+  assert.equal(sentFrames[sentFrames.length - 1].ping, 24, 'here frame must include measured ping');
+  assert.ok(sidebarRenders >= 1 && seatCardRenders >= 1, 'ping update must refresh sidebar and lobby seat cards');
+
+  // Small jitter within < 15 ms & same bar tier must NOT churn sendHubPresence
+  presenceCalls = 0;
+  sandbox.out.handleGlobalChatMessage({ t: 'online', n: 5, ts: fakeNow - 31 });
+  assert.equal(state.myPingMs, 31);
+  assert.equal(presenceCalls, 0, 'small delta within same tier must not trigger here churn');
+
+  // Crossing ping bar bucket (<=50 ping-good -> 54 ping-ok) MUST push presence
+  sandbox.out.handleGlobalChatMessage({ t: 'online', n: 5, ts: fakeNow - 54 });
+  assert.equal(state.myPingMs, 54);
+  assert.equal(presenceCalls, 1, 'bar tier change must push presence');
+
+  // Delta >= 15 ms within same tier (54 -> 72) MUST push presence (also verifies pong path)
+  presenceCalls = 0;
+  sandbox.out.handleGlobalChatMessage({ t: 'pong', n: 5, ts: fakeNow - 72 });
+  assert.equal(state.myPingMs, 72);
+  assert.equal(presenceCalls, 1, '>= 15 ms delta must push presence');
+
+  // applyWhoRowsMessage preserves valid ping (including 0 ms), drops invalid sentinels, and removes away rows
+  sandbox.out.handleGlobalChatMessage({
+    t: 'who',
+    full: true,
+    n: 5,
+    g: 0,
+    more: 0,
+    rows: [
+      { i: 7, name: 'Maple Leaf', at: 'wait', ping: 72 },
+      { i: 8, name: 'Maple Leaf', at: 'look', ping: 135 }, // same display name, different account!
+      { i: 9, name: 'Bob', tag: 'ANT', at: 'wait', ping: 95 },
+      { i: 10, name: 'Carol', at: 'look', ping: 0 },
+      { i: 11, name: 'Legacy', at: 'look', ping: 65535 },
+      { i: 12, name: 'GoneAway', at: 'away', ping: 20 },
+    ],
+  });
+
+  const byId = Object.fromEntries(state.onlinePlayers.map((p) => [p.rowId, p]));
+  assert.equal(byId[7].ping, 72);
+  assert.equal(byId[8].ping, 135);
+  assert.equal(byId[9].ping, 95);
+  assert.equal(byId[10].ping, 0, 'applyWhoRowsMessage must preserve 0 ms ping');
+  assert.equal(byId[11].ping, undefined, 'applyWhoRowsMessage must filter 0xFFFF sentinel');
+  assert.equal(byId[12], undefined, 'away row must be dropped');
+
+  // Sidebar ping priority: seatPing ?? (isSelfRow ? myPingMs : null) ?? directHubPing
+  const renderedRows = findByClass(playerListNode, 'p-row');
+  assert.equal(renderedRows.length, 5);
+  const rowInfo = renderedRows.map((r) => {
+    const nameEl = findByClass(r, 'p-name')[0];
+    const bars = findByClass(r, 'ping-bars')[0];
+    const youBadge = findByClass(r, 'p-you-badge');
+    return { text: nameEl.textContent, isYou: youBadge.length > 0, barsCls: bars.className, title: bars.title };
+  });
+
+  const selfRendered = rowInfo.find((r) => r.text === 'Maple Leaf' && r.isYou);
+  const otherMaple = rowInfo.find((r) => r.text === 'Maple Leaf' && !r.isYou);
+  const bobRendered = rowInfo.find((r) => r.text === '[ANT] Bob');
+  const carolRendered = rowInfo.find((r) => r.text === 'Carol');
+  const legacyRendered = rowInfo.find((r) => r.text === 'Legacy');
+
+  assert.equal(selfRendered && selfRendered.title, 'Ping: 18 ms', 'self row in connected room must match seat.rtt (18 ms)');
+  assert.equal(selfRendered && selfRendered.barsCls, 'ping-bars ping-good');
+  assert.equal(otherMaple && otherMaple.title, 'Ping: 135 ms', 'duplicate display name with different rowId must keep its own hub ping and not YOU badge');
+  assert.equal(otherMaple && otherMaple.barsCls, 'ping-bars ping-fair');
+  assert.equal(bobRendered && bobRendered.title, 'Ping: 46 ms', 'room peer row (with clan tag) must cross-populate active lobby seat.rtt (46 ms)');
+  assert.equal(bobRendered && bobRendered.barsCls, 'ping-bars ping-good');
+  assert.equal(carolRendered && carolRendered.title, 'Ping: <1 ms', '0 ms hub ping renders as <1 ms green');
+  assert.equal(legacyRendered && legacyRendered.barsCls, 'ping-bars ping-unknown', 'player without ping renders ping-unknown');
+
+  // Disconnecting from lobby falls back to self myPingMs (72 ms) and Bob direct hub ping (95 ms)
+  state.lobby.connected = false;
+  sandbox.out.renderSidebarPlayersReal();
+  const afterLeaveRows = findByClass(playerListNode, 'p-row').map((r) => ({
+    text: findByClass(r, 'p-name')[0].textContent,
+    isYou: findByClass(r, 'p-you-badge').length > 0,
+    title: findByClass(r, 'ping-bars')[0].title,
+  }));
+  assert.equal(afterLeaveRows.find((r) => r.text === 'Maple Leaf' && r.isYou).title, 'Ping: 72 ms');
+  assert.equal(afterLeaveRows.find((r) => r.text === '[ANT] Bob').title, 'Ping: 95 ms');
+
+  // clearOnlinePresenceOnDisconnect resets authoritative row id and cached ping state
+  sandbox.out.clearOnlinePresenceOnDisconnect();
+  assert.equal(state.myWhoRowId, null);
+  assert.equal(state.myPingMs, null);
+  assert.equal(state.lastHubReportedPingMs, null);
+
+  // client.on('room') refreshes sidebar when seat RTT changes
+  const roomHandlerMatch = /client\.on\('room', \(room\) => \{[\s\S]*?\n    \}\);/.exec(appJs);
+  assert.ok(roomHandlerMatch && roomHandlerMatch[0].includes('renderSidebarPlayers()'), "client.on('room') must refresh sidebar on seat RTT updates");
+});

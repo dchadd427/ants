@@ -2298,6 +2298,7 @@ function createDevHub(hubOpts) {
       ...(p.map ? { map: p.map } : {}),
       ...(p.slot ? { slot: p.slot } : {}),
       ...(p.code ? { code: p.code } : {}),
+      ...(typeof p.ping === 'number' ? { ping: p.ping } : {}),
     }));
     return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
   }

@@ -362,6 +362,13 @@ class Chat:
     def online(self):
         self.broadcast({"t": "online", "n": self.presence.people()})
 
+    def _reply_ping(self, peer, msg):
+        ts = msg.get("ts")
+        if presencemod.whole(ts, 0, 9_999_999_999_999):
+            peer.send_text(dumps({"t": "online", "n": self.presence.people(), "ts": ts}))
+        else:
+            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))      # the answer to a ping is the online count: the page learns that the hub is alive
+
     # ---- messages from a peer -------------------------------------------------------------------------------------------------------------
 
     def on_text(self, peer, raw):
@@ -374,7 +381,7 @@ class Chat:
             return self.mistake(peer, "bad")
         kind = msg.get("t")
         if kind == "ping":
-            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))      # the answer to a ping is the online count: the page learns that the hub is alive
+            self._reply_ping(peer, msg)
         elif kind == "say":
             self.on_say(peer, msg.get("text"), msg.get("img"))
         elif kind == "delimg":
@@ -410,7 +417,7 @@ class Chat:
             return self.mistake(peer, "bad")
         kind = msg.get("t")
         if kind == "ping":
-            peer.send_text(dumps({"t": "online", "n": self.presence.people()}))
+            self._reply_ping(peer, msg)
         elif kind == "say":
             await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db)
         elif kind == "delimg":
