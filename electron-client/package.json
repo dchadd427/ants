@@ -1,6 +1,6 @@
 {
   "name": "ants-and-uncles-client",
-  "version": "0.24.3",
+  "version": "0.24.4",
   "private": true,
   "description": "Ants & Uncles cross-platform Electron desktop hub",
   "main": "main.js",
@@ -25,7 +25,9 @@
     "protocols": [
       {
         "name": "Ants & Uncles",
-        "schemes": ["ants3d"]
+        "schemes": [
+          "ants3d"
+        ]
       }
     ],
     "publish": [
@@ -50,16 +52,26 @@
       {
         "from": "../assets",
         "to": "assets",
-        "filter": ["**/*", "!ui_3d/mapmaker_atlas_3d/**"]
+        "filter": [
+          "**/*",
+          "!ui_3d/mapmaker_atlas_3d/**"
+        ]
       },
       {
         "from": "../web/front",
         "to": "web/front",
-        "filter": ["name_letters.js", "lobby_net.js", "LibreFranklin-Medium.ttf", "topnav.css"]
+        "filter": [
+          "name_letters.js",
+          "lobby_net.js",
+          "LibreFranklin-Medium.ttf",
+          "topnav.css"
+        ]
       }
     ],
     "win": {
-      "target": ["nsis"],
+      "target": [
+        "nsis"
+      ],
       "icon": "../assets/ui_3d/ants_3d.ico",
       "extraResources": [
         {
@@ -77,7 +89,10 @@
       ]
     },
     "mac": {
-      "target": ["dmg", "zip"],
+      "target": [
+        "dmg",
+        "zip"
+      ],
       "icon": "../assets/ui_3d/app_icon_3d.png",
       "extraResources": [
         {
@@ -87,7 +102,9 @@
       ]
     },
     "linux": {
-      "target": ["AppImage"],
+      "target": [
+        "AppImage"
+      ],
       "icon": "../assets/ui_3d/app_icon_3d.png",
       "extraResources": [
         {
