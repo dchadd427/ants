@@ -1094,7 +1094,8 @@ function antsResetWebGamePrefs() {
         }
         var st = window.localStorage;
         if (st) {
-            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1'].forEach(function (k) {
+            var aspectKey = typeof ANTS_ASPECT_KEY === 'string' ? ANTS_ASPECT_KEY : 'ants.aspect.v3';
+            ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1', aspectKey].forEach(function (k) {
                 st.removeItem(k);
             });
             var rawClient = st.getItem('ants_uncles_settings_v2');
@@ -1105,6 +1106,26 @@ function antsResetWebGamePrefs() {
                 if (parsed && parsed.usernameConfigured !== undefined) kept.usernameConfigured = Boolean(parsed.usernameConfigured);
                 if (Object.keys(kept).length) st.setItem('ants_uncles_settings_v2', JSON.stringify(kept));
                 else st.removeItem('ants_uncles_settings_v2');
+            }
+        }
+    } catch (e) {}
+    try {
+        if (window.location && typeof window.location.search === 'string' && window.history && typeof window.history.replaceState === 'function') {
+            var qs = new URLSearchParams(window.location.search);
+            var changed = false;
+            ['quality', 'shadows', 'zoom_enabled'].forEach(function (param) {
+                if (qs.has(param)) {
+                    qs.delete(param);
+                    changed = true;
+                }
+            });
+            if (changed) {
+                var nextSearch = qs.toString();
+                window.history.replaceState(
+                    window.history.state || null,
+                    '',
+                    (window.location.pathname || '') + (nextSearch ? '?' + nextSearch : '') + (window.location.hash || '')
+                );
             }
         }
     } catch (e) {}

@@ -55,15 +55,17 @@ public:
 
     /// The file's text (for the tests and the web store)
     std::string serialise() const;
+    /// Serialises for web storage while preserving live page-owned keys (`web_resolution`, `aspect`)
+    /// from `live_storage_text` unless this store wrote or erased them since the last load/save.
+    std::string serialise_preserving_web_keys(const std::string& live_storage_text) const;
     void parse(const std::string& text);
 
 private:
     std::string location_;
     std::map<std::string, std::string> values_;
     bool graphics_quality_explicit_{false};
-#if defined(__EMSCRIPTEN__)
     mutable bool web_resolution_dirty_{false};
-#endif
+    mutable bool aspect_dirty_{false};
 };
 
 }  // namespace ants::app

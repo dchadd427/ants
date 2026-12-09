@@ -894,7 +894,7 @@
       fullscreen: state.settings.displayMode !== 'windowed',
       windowed: state.settings.displayMode === 'windowed',
       windowSize: state.settings.resolution,
-      ...(platform.isElectron ? {} : { webResolution: state.settings.webResolution || '1920x1080' }),
+      ...(platform.isElectron || !state.settings.webResolution ? {} : { webResolution: state.settings.webResolution }),
       display: Number(state.settings.displayIndex) || 0,
       ...(includeGraphicsQuality
         ? { graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality }
@@ -6375,6 +6375,41 @@
       wakeOnlineConnections('focus');
       if (!platform.isElectron) probeLocalDesktopApp(false);
     });
+
+    if (!platform.isElectron && typeof platform.loadSettings === 'function') {
+      const WEB_SETTINGS_STORAGE_KEYS = new Set([
+        'ants.settings',
+        'ants_uncles_settings_v2',
+        'ants.web_res.v1',
+        'ants.pointerlock',
+      ]);
+      const refreshWebSettingsFromStorage = () => {
+        platform.loadSettings().then((reloaded) => {
+          if (!reloaded || typeof reloaded !== 'object') return;
+          const prevTheme = state.settings.theme;
+          state.settings = { ...platform.DEFAULT_SETTINGS, ...reloaded };
+          if (state.settings.theme !== prevTheme) {
+            state.settings.theme = applyTheme(state.settings.theme);
+          }
+          syncTutorialNavBanner();
+          updateLaunchSummary();
+        }).catch(() => {});
+        if (typeof platform.loadGameSettings === 'function') {
+          platform.loadGameSettings().then((reloadedGame) => {
+            if (!reloadedGame || typeof reloadedGame !== 'object') return;
+            state.gameSettings = { ...state.gameSettings, ...reloadedGame };
+          }).catch(() => {});
+        }
+      };
+      window.addEventListener('pageshow', () => {
+        refreshWebSettingsFromStorage();
+      });
+      window.addEventListener('storage', (ev) => {
+        if (!ev || ev.key === null || WEB_SETTINGS_STORAGE_KEYS.has(ev.key)) {
+          refreshWebSettingsFromStorage();
+        }
+      });
+    }
 
     const chatStatusEl = $('globalChatStatus');
     if (chatStatusEl) {

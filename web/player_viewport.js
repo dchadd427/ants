@@ -69,22 +69,30 @@ var webMaxDpr = 2.0;
 var lastAppliedW = 0;
 var lastAppliedH = 0;
 
-function normalizeWebResolution(raw) {
-    if (typeof raw !== 'string') return ANTS_WEB_RES_DEFAULT;
+function parseWebResolution(raw) {
+    if (typeof raw !== 'string') return '';
     var s = raw.trim().toLowerCase();
-    if (!s) return ANTS_WEB_RES_DEFAULT;
+    if (!s) return '';
     if (s === 'auto' || s === 'native') return 'auto';
-    var m = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(s);
-    if (!m) return ANTS_WEB_RES_DEFAULT;
+    var m = /^(\d{3,4})\s*[x\u00d7]\s*(\d{3,4})$/.exec(s);
+    if (!m) return '';
     var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-    if (w < 640 || h < 480 || w > 7680 || h > 4320) return ANTS_WEB_RES_DEFAULT;
+    if (w < 640 || h < 480 || w > 7680 || h > 4320) return '';
     return w + 'x' + h;
 }
 
+function normalizeWebResolution(raw) {
+    return parseWebResolution(raw) || ANTS_WEB_RES_DEFAULT;
+}
+
 var webResolution = (function () {
+    var fromIni = typeof antsReadIniSetting === 'function' ? parseWebResolution(antsReadIniSetting('web_resolution')) : '';
+    if (fromIni) {
+        try { window.localStorage.setItem(ANTS_WEB_RES_KEY, fromIni); } catch (e) {}
+        return fromIni;
+    }
     var stored = '';
     try { stored = window.localStorage.getItem(ANTS_WEB_RES_KEY) || ''; } catch (e) {}
-    if (!stored && typeof antsReadIniSetting === 'function') stored = antsReadIniSetting('web_resolution');
     return normalizeWebResolution(stored);
 })();
 
