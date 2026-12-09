@@ -89,11 +89,13 @@
     }
 
     function webResolutionAutoSize(fitW, fitH, dpr, aspectName, scale, maxPx, maxDpr) {
-        var s = shapeForRes(aspectName), eff = Math.min(dpr > 0 && isFinite(dpr) ? dpr : 1, maxDpr > 0 && isFinite(maxDpr) ? maxDpr : 2.0);
+        var s = shapeForRes(aspectName), realDpr = dpr > 0 && isFinite(dpr) ? dpr : 1;
+        var eff = Math.min(realDpr, maxDpr > 0 && isFinite(maxDpr) ? maxDpr : 2.0);
         var sc = scale > 0 && isFinite(scale) ? scale : 1.0;
+        var kNat = Math.max(1, Math.round(Math.min(Math.max(1, fitW * realDpr) / s.stepW, Math.max(1, fitH * realDpr) / s.stepH)));
         var k = Math.max(1, Math.round(Math.min(Math.max(1, fitW * eff * sc) / s.stepW, Math.max(1, fitH * eff * sc) / s.stepH)));
-        var capped = false;
-        if (maxPx > 0 && isFinite(maxPx) && k * s.stepW * k * s.stepH > maxPx) {
+        var hasCap = maxPx > 0 && isFinite(maxPx), capped = hasCap && k < kNat;
+        if (hasCap && k * s.stepW * k * s.stepH > maxPx) {
             var capK = Math.max(1, Math.floor(Math.sqrt(maxPx / (s.stepW * s.stepH))));
             if (capK < k) { k = capK; capped = true; }
         }

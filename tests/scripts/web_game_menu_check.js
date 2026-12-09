@@ -1544,6 +1544,12 @@ function sdlModel(p) {
     expect('webResolutionAutoSize caps 16:10 Low to exact 8:5 multiple (1208x755)', [autoLow16x10.w, autoLow16x10.h, autoLow16x10.capped], [1208, 755, true]);
     const autoHigh16x10 = AntsShapes.webResolutionAutoSize(1920, 1200, 1, '16:10', 1.0, 2560 * 1440, 2.0);
     expect('webResolutionAutoSize keeps 16:10 High native at 1920x1200 uncapped', [autoHigh16x10.w, autoHigh16x10.h, autoHigh16x10.capped], [1920, 1200, false]);
+    const autoRetinaLow = AntsShapes.webResolutionAutoSize(1280, 720, 2, '16:9', 1.0, 1280 * 720, 1.0);
+    expect('webResolutionAutoSize marks HiDPI Retina Low DPR-clamp as capped', [autoRetinaLow.w, autoRetinaLow.h, autoRetinaLow.capped], [1280, 720, true]);
+    const autoPhoneLow = AntsShapes.webResolutionAutoSize(840, 378, 3, '20:9', 1.0, 1280 * 720, 1.0);
+    expect('webResolutionAutoSize marks mobile phone Low DPR-clamp as capped', [autoPhoneLow.w, autoPhoneLow.h, autoPhoneLow.capped], [840, 378, true]);
+    const autoUltraDpr = AntsShapes.webResolutionAutoSize(1280, 720, 3, '16:9', 1.0, 0, 2.0);
+    expect('webResolutionAutoSize keeps Ultra (maxPixels=0) uncapped', [autoUltraDpr.w, autoUltraDpr.h, autoUltraDpr.capped], [2560, 1440, false]);
 
     // Leaving Video tab destroys BOTH pickers cleanly (0 leaked keydown/keyup listeners)
     expect('Video tab registers keydown listeners for both dropdowns', win.count('keydown'), 2);
@@ -1551,13 +1557,23 @@ function sdlModel(p) {
     expect('Leaving Video tab destroys both pickers (0 leaked listeners)', [win.count('keydown'), win.count('keyup')], [0, 0]);
     menu.close();
 
-    // Small form (outside match) includes Render resolution in 3D view, and hides it in 2D view
+    // Small form (outside match) includes Render resolution in 3D view, avoids false Ultra note before scaleSet, and hides it in 2D view
     doc.fullscreenElement = canvas; // canvas fullscreen falls back to stage
     game.where = -1;
+    resState.maxPixels = 0; resState.scaleSet = false; resState.autoCapped = false;
     intervals.forEach((i) => i.fn());
     topGear.click();
     ok('Canvas fullscreenElement falls back to mounting #game-menu inside stage', doc.getElementById('game-menu').parentNode === stage);
     ok('Small form includes Render resolution in 3D view', !!doc.getElementById('gm-web-resolution'));
+    expect('Small form with scaleSet=false and maxPixels=0 shows neutral Auto note instead of Ultra',
+        doc.querySelector('.gm-k-web_resolution .gm-fits').textContent,
+        'Auto follows screen resolution and Graphics quality');
+    menu.close();
+    resState.scaleSet = true;
+    topGear.click();
+    expect('Small form with scaleSet=true and maxPixels=0 shows Ultra uncapped note',
+        doc.querySelector('.gm-k-web_resolution .gm-fits').textContent,
+        'Auto uses native pixels (Ultra \u2014 uncapped)');
     menu.close();
     doc.body.classList.add('view-2d');
     topGear.click();

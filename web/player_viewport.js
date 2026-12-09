@@ -64,6 +64,7 @@ var ANTS_WEB_RES_DEFAULT = (typeof AntsShapes !== 'undefined' && AntsShapes.DEFA
 var webRenderScale = 1.0;
 var webMaxPixels = 0;         // 0 = uncapped native physical pixels
 var webMaxDpr = 2.0;
+var webRenderScaleSet = false;
 var lastAppliedW = 0;
 var lastAppliedH = 0;
 var lastTargetBacking = { w: 0, h: 0, capped: false };
@@ -120,7 +121,8 @@ window.antsGetWebResolutionState = function () {
         autoH: autoH,
         autoCapped: autoCapped,
         maxPixels: webMaxPixels,
-        maxDpr: webMaxDpr
+        maxDpr: webMaxDpr,
+        scaleSet: webRenderScaleSet
     };
 };
 
@@ -161,7 +163,12 @@ window.antsSetRenderScale = function (scale, maxPixels, maxDpr) {
         var parsedDpr = Number(maxDpr);
         if (isFinite(parsedDpr) && parsedDpr > 0) md = Math.max(1.0, Math.min(3.0, parsedDpr));
     }
-    if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels && Math.abs(md - webMaxDpr) < 1e-4) return;
+    var wasSet = webRenderScaleSet;
+    webRenderScaleSet = true;
+    if (Math.abs(n - webRenderScale) < 1e-4 && mp === webMaxPixels && Math.abs(md - webMaxDpr) < 1e-4) {
+        if (!wasSet) notifyWebResWatchers();
+        return;
+    }
     webRenderScale = n;
     webMaxPixels = mp;
     webMaxDpr = md;

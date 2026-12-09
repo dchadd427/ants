@@ -294,7 +294,7 @@
                 if (q === 1) return { name: 'Medium', cap: '1080p', uncapped: false };
                 if (q === 2) return { name: 'High', cap: '1440p', uncapped: false };
                 if (q === 3) return { name: 'Ultra', cap: '', uncapped: true };
-                if (st && typeof st.maxPixels === 'number') {
+                if (st && st.scaleSet !== false && typeof st.maxPixels === 'number') {
                     if (st.maxPixels <= 0) return { name: 'Ultra', cap: '', uncapped: true };
                     if (st.maxPixels <= 1280 * 720) return { name: 'Low', cap: '720p', uncapped: false };
                     if (st.maxPixels <= 1920 * 1080) return { name: 'Medium', cap: '1080p', uncapped: false };

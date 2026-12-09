@@ -238,6 +238,9 @@ class TheTablesFunctions(unittest.TestCase):
             "const sz1610 = ['720p','900p','1080p','1440p','2160p'].map(t => S.webResolutionLabel(t, '16:10'));"
             "const sz219 = ['720p','900p','1080p','1440p','2160p'].map(t => S.webResolutionLabel(t, '21:9'));"
             "const autoLow = S.webResolutionAutoSize(1920, 1200, 1, '16:10', 1.0, 1280 * 720, 1.0);"
+            "const autoRetinaLow = S.webResolutionAutoSize(1280, 720, 2, '16:9', 1.0, 1280 * 720, 1.0);"
+            "const autoPhoneLow = S.webResolutionAutoSize(840, 378, 3, '20:9', 1.0, 1280 * 720, 1.0);"
+            "const autoUltra = S.webResolutionAutoSize(1280, 720, 3, '16:9', 1.0, 0, 2.0);"
             "console.log(JSON.stringify({"
             "  l3d: [S.labelFor(r16, false), S.labelFor(r43, false)],"
             "  l2d: [S.labelFor(r16, true), S.labelFor(r43, true)],"
@@ -249,6 +252,9 @@ class TheTablesFunctions(unittest.TestCase):
             "  sz1610: sz1610,"
             "  sz219: sz219,"
             "  autoLow: [autoLow.w, autoLow.h, autoLow.capped],"
+            "  autoRetinaLow: [autoRetinaLow.w, autoRetinaLow.h, autoRetinaLow.capped],"
+            "  autoPhoneLow: [autoPhoneLow.w, autoPhoneLow.h, autoPhoneLow.capped],"
+            "  autoUltra: [autoUltra.w, autoUltra.h, autoUltra.capped],"
             "  autoLbl: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1080 }, devicePixelRatio: 2 }),"
             "  autoLbl21: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1200 }, devicePixelRatio: 1 }, '21:9')"
             "}));"
@@ -275,6 +281,9 @@ class TheTablesFunctions(unittest.TestCase):
             "4K \u00b7 5040 \u00d7 2160",
         ])
         self.assertEqual(got["autoLow"], [1208, 755, True])
+        self.assertEqual(got["autoRetinaLow"], [1280, 720, True])
+        self.assertEqual(got["autoPhoneLow"], [840, 378, True])
+        self.assertEqual(got["autoUltra"], [2560, 1440, False])
         self.assertEqual(got["autoLbl"], "Auto (Native \u2014 3840 \u00d7 2160)")
         self.assertEqual(got["autoLbl21"], "Auto (Native \u2014 1918 \u00d7 822)")
 
