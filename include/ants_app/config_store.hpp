@@ -43,7 +43,7 @@ public:
     /// Removes a key from the store (returns true if the key existed). Saves immediately when `save_now` is true.
     bool erase(const std::string& key, bool save_now = true);
 
-    /// Web render resolution stored under `web_resolution` ("1920x1080" by default).
+    /// Web render resolution stored under `web_resolution` ("auto" by default, or height tier "720p".."2160p").
     std::string web_resolution() const;
     void set_web_resolution(const std::string& value, bool save_now = true);
     /// True when `graphics_quality=` was explicitly present in loaded config or written by the user.

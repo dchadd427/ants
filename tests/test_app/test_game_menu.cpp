@@ -152,7 +152,7 @@ void test_table() {
         const gm::Row* wres = gm::find_row(gm::kWebResolution);
         check(wres != nullptr && std::string(wres->key) == "web_resolution" && wres->section == gm::Section::Video && wres->kind == gm::Kind::Choice &&
                   std::string(wres->label) == "Render resolution" &&
-                  std::string(wres->hint) == "Internal rendering resolution (Auto uses native display resolution)" &&
+                  std::string(wres->hint) == "Sharpness for active shape; Auto uses quality cap" &&
                   (wres->show & gm::kShowWeb) && !(wres->show & gm::kShowDesktop) && (wres->show & gm::kShowWatch) && (wres->show & gm::kShowPage) && !(wres->show & gm::kShowNew),
               "Render resolution row: web-only page-owned choice in Video");
         size_t pic_at = count, wres_at = count;
@@ -317,8 +317,8 @@ void test_table() {
             Json reader(json);
             check(reader.valid(), std::string("the JSON is valid (watching ") + (watching ? "yes" : "no") + ", " + (web ? "web" : "desktop") + ")");
             check(has(json, "\"key\":\"master\"") && has(json, "\"key\":\"weather_volume\"") && has(json, "\"key\":\"cant_go_volume\"") && has(json, "\"key\":\"mute\"") && has(json, "\"key\":\"ant_health\"") && has(json, "\"key\":\"ant_health_style\"") && has(json, "\"key\":\"health_changes\"") && !has(json, "\"key\":\"hud_art\"") && has(json, "\"key\":\"graphics_quality\"") && has(json, "\"key\":\"shadows\"") && has(json, "\"key\":\"zoom_enabled\"") && !has(json, "hp_numbers") && has(json, "\"key\":\"scroll\""), "the sound, video and interface rows are there");
-            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":3,\"def\":1"
-                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow and shader detail; Low scales WebGL resolution\",\"min\":0,\"max\":3,\"def\":2"),
+            check(has(json, web ? "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow, shader detail, and Auto resolution cap\",\"min\":0,\"max\":3,\"def\":1"
+                                : "\"key\":\"graphics_quality\",\"sec\":\"video\",\"kind\":\"choice\",\"label\":\"Graphics quality\",\"hint\":\"3D shadow, shader detail, and Auto resolution cap\",\"min\":0,\"max\":3,\"def\":2"),
                   "Graphics quality JSON default is Medium (1) on web and High (2) on desktop, with max 3 (Ultra)");
             check(has(json, "\"key\":\"show_ping\"") == !watching, "Show ping is in a match of a seat and not in a recording, in both skins");
             check(has(json, "\"key\":\"chat_filter\"") == !watching, "Match chat filter is in a match and not in a recording, in both skins");
@@ -478,9 +478,9 @@ void test_settings() {
         m.load(folder);
         check(m.master == 100 && m.health_changes, "...and defaults are loaded");
     }
-    {   // Graphics quality, web_resolution & Shadows: defaults, explicit tracking, round trips, numeric/case-insensitive parsing, and invalid fallbacks
-        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && !defaults.graphics_quality_explicit && defaults.web_resolution == "1920x1080" && defaults.shadows,
-              "graphics_quality defaults to platform preset (not explicit), web_resolution defaults to 1920x1080, and shadows default on");
+    {   // Graphics quality, web_resolution & Shadows: defaults, explicit tracking, round trips, numeric/case-insensitive parsing, legacy migration, and invalid fallbacks
+        check(defaults.graphics_quality == gm::kDefaultGraphicsQuality && !defaults.graphics_quality_explicit && defaults.web_resolution == "auto" && defaults.shadows,
+              "graphics_quality defaults to platform preset (not explicit), web_resolution defaults to auto, and shadows default on");
         check(std::string(gm::MenuSettings::key(gm::kGraphicsQuality)) == "graphics_quality" &&
                   std::string(gm::MenuSettings::key(gm::kWebResolution)) == "web_resolution" &&
                   std::string(gm::MenuSettings::key(gm::kShadows)) == "shadows",
@@ -488,7 +488,7 @@ void test_settings() {
         const std::pair<int32_t, const char*> qualities[] = {{0, "low"}, {1, "medium"}, {2, "high"}, {3, "ultra"}};
         for (const auto& q : qualities) {
             ConfigStore each;
-            check(!each.graphics_quality_explicit() && each.web_resolution() == "1920x1080", "fresh ConfigStore has graphics_quality_explicit=false and web_resolution=1920x1080");
+            check(!each.graphics_quality_explicit() && each.web_resolution() == "auto", "fresh ConfigStore has graphics_quality_explicit=false and web_resolution=auto");
             gm::MenuSettings out;
             out.graphics_quality = q.first;
             out.write(each, gm::kGraphicsQuality);
@@ -524,18 +524,30 @@ void test_settings() {
             in.load(numeric);
             check(in.graphics_quality == gm::kDefaultGraphicsQuality && !in.graphics_quality_explicit && in.shadows, "invalid graphics_quality and shadows fall back to defaults without explicit flag");
             numeric.parse("web_resolution=2560x1440\n");
-            check(!numeric.graphics_quality_explicit() && numeric.web_resolution() == "2560x1440", "ConfigStore::parse tracks absent graphics_quality and preserves web_resolution");
+            check(!numeric.graphics_quality_explicit() && numeric.web_resolution() == "1440p", "ConfigStore::parse tracks absent graphics_quality and migrates legacy WxH web_resolution");
             in.load(numeric);
-            check(in.web_resolution == "2560x1440" && !in.graphics_quality_explicit, "MenuSettings loads explicit web_resolution");
+            check(in.web_resolution == "1440p" && !in.graphics_quality_explicit, "MenuSettings migrates legacy 2560x1440 to 1440p");
             numeric.set_web_resolution("3840x2160", false);
             in.load(numeric);
-            check(in.web_resolution == "3840x2160", "ConfigStore::set_web_resolution updates stored web_resolution");
+            check(in.web_resolution == "2160p", "ConfigStore::set_web_resolution migrates legacy 3840x2160 to 2160p");
+            numeric.set_web_resolution("4k", false);
+            in.load(numeric);
+            check(in.web_resolution == "2160p", "4k alias normalizes to 2160p");
+            numeric.set_web_resolution("1280x720", false);
+            in.load(numeric);
+            check(in.web_resolution == "720p", "legacy 1280x720 migrates to 720p");
+            numeric.set_web_resolution("1600x900", false);
+            in.load(numeric);
+            check(in.web_resolution == "900p", "legacy 1600x900 migrates to 900p");
+            numeric.set_web_resolution("1920x1080", false);
+            in.load(numeric);
+            check(in.web_resolution == "1080p", "legacy 1920x1080 migrates to 1080p");
             numeric.set_web_resolution("auto", false);
             in.load(numeric);
             check(in.web_resolution == "auto", "explicit web_resolution=auto remains selectable");
             numeric.set_string("web_resolution", "bogus", false);
             in.load(numeric);
-            check(in.web_resolution == "1920x1080", "invalid web_resolution falls back to 1920x1080");
+            check(in.web_resolution == "auto", "invalid web_resolution falls back to auto");
             numeric.set_string("graphics_quality", "ultra", false);
             check(numeric.graphics_quality_explicit(), "set_string graphics_quality marks explicit");
             numeric.erase("graphics_quality", false);

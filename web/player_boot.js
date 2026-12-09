@@ -1087,9 +1087,7 @@ function antsResetWebGamePrefs() {
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
         if (typeof window.antsPickWebResolution === 'function') {
-            var defWebRes = antsIsMobileDevice()
-                ? '1280x720'
-                : ((window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || '1920x1080');
+            var defWebRes = (window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || 'auto';
             window.antsPickWebResolution(defWebRes, false);
         }
         var st = window.localStorage;
@@ -1134,6 +1132,7 @@ function antsLoadGameMenu(again) {
             isAutomatic: function () { return ANTS_ASPECT_SOURCE === 'default'; },
             automatic: antsAutomatic, onShape: antsOnShape, pickShape: antsPickShape,
             getWebResolution: window.antsGetWebResolution, pickWebResolution: window.antsPickWebResolution,
+            onWebResolution: window.antsOnWebResolution, webResolutionState: window.antsGetWebResolutionState,
             lock: antsLock, stage: stageElement, canvas: canvas, toast: toast,
             query: '?v=' + ANTS_BUILD_VER, module: function () { return Module; },
             ready: function () { return isReadyToPlay; }, replay: ANTS_REPLAY_MODE,

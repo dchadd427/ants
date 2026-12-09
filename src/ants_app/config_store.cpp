@@ -8,9 +8,10 @@
 #include <random>
 #include <system_error>
 
+#include "ants_app/game_menu.hpp"
+
 #if defined(__EMSCRIPTEN__)
   #include <emscripten.h>
-extern "C" int ants_web_is_mobile();
 #else
   #if defined(__has_include)
     #if __has_include(<SDL.h>)
@@ -26,14 +27,6 @@ extern "C" int ants_web_is_mobile();
 namespace ants::app {
 
 namespace {
-
-const char* default_web_resolution() noexcept {
-#if defined(__EMSCRIPTEN__)
-    return ants_web_is_mobile() != 0 ? "1280x720" : "1920x1080";
-#else
-    return "1920x1080";
-#endif
-}
 
 #if defined(__EMSCRIPTEN__)
 const char* const kWebStorageKey = "ants.settings";
@@ -250,13 +243,12 @@ bool ConfigStore::erase(const std::string& key, bool save_now) {
 }
 
 std::string ConfigStore::web_resolution() const {
-    const std::string fallback = default_web_resolution();
-    const std::string raw = get_string("web_resolution", fallback, 24);
-    return raw.empty() ? fallback : raw;
+    const std::string raw = get_string("web_resolution", game_menu::kDefaultWebResolution, 24);
+    return game_menu::normalize_web_resolution(raw);
 }
 
 void ConfigStore::set_web_resolution(const std::string& value, bool save_now) {
-    set_string("web_resolution", value.empty() ? std::string(default_web_resolution()) : value, save_now);
+    set_string("web_resolution", game_menu::normalize_web_resolution(value), save_now);
 }
 
 }  // namespace ants::app
