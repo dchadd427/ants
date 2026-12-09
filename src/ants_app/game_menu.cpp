@@ -35,7 +35,7 @@ constexpr PictureText picture_words() {
 constexpr PictureText kPictureWords = picture_words();
 
 // The table. Texts are plain ASCII with no markup (a skin puts them in with its text calls). The original's own names stay in the hints, so that a player who knows the options window finds them.
-constexpr std::array<Row, 29> kRows = {{
+constexpr std::array<Row, 28> kRows = {{
     {kMaster, "master", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch | kShowLive | kShowNew, "Master volume", "Everything you hear", ""},
     {kMusic, "music", Section::Sound, Kind::Slider, 0, 100, 65, kBoth | kShowWatch, "Music volume", "The original's \"Music Volume\"", ""},
     {kEffects, "effects", Section::Sound, Kind::Slider, 0, 100, 100, kBoth | kShowWatch, "Sound effects volume", "The original's \"Sound Volume\"", ""},
@@ -63,7 +63,6 @@ constexpr std::array<Row, 29> kRows = {{
     {kChatFilter, "chat_filter", Section::Interface, Kind::Choice, 0, 1, 0, kBoth | kShowNew, "Match chat", "Show all match chat or only messages with your team", "All chat|Team only"},
     {kTutorialBanner, "hide_tutorial_banner", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Tutorial banner", "Show the Interactive Tutorial shortcut in the lobby bar", "Off|On"},
     {kChat, "chat", Section::Game, Kind::Switch, 0, 1, 1, kBoth, "Participate in chat", "The original's option", "Off|On"},
-    {kInteractiveTutorial, "interactive_tutorial", Section::Game, Kind::Button, 0, 0, 0, kBoth | kShowNew, "Interactive tutorial", "Learn controls, power-ups, and all 6 ant classes offline", "Start tutorial"},
     {kVersion, "version", Section::Game, Kind::Info, 0, 0, 0, kBoth, "Version", "", ""},
 }};
 
@@ -430,10 +429,12 @@ void MenuSettings::load(const ConfigStore& store) {
             resolution = std::to_string(rw) + "x" + std::to_string(rh);
         }
     }
-    web_resolution = "auto";
+    web_resolution = kDefaultWebResolution;
     if (store.has(key(kWebResolution))) {
         const std::string raw = store.get_string(key(kWebResolution), "", 24);
-        if (raw.empty() || is_auto_aspect_word(raw)) {
+        if (raw.empty()) {
+            web_resolution = kDefaultWebResolution;
+        } else if (is_auto_aspect_word(raw)) {
             web_resolution = "auto";
         } else {
             int32_t rw = 0;
@@ -510,7 +511,7 @@ void MenuSettings::write(ConfigStore& store, int row_id) const {
             if (!resolution.empty()) store.set_string(key(kResolution), resolution);
             break;
         case kWebResolution:
-            store.set_string(key(kWebResolution), web_resolution.empty() ? "auto" : web_resolution);
+            store.set_string(key(kWebResolution), web_resolution.empty() ? kDefaultWebResolution : web_resolution);
             break;
         case kDesktopAspect:
             store.set_string(key(kDesktopAspect), aspect.empty() ? "auto" : aspect);

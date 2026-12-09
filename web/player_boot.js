@@ -1064,7 +1064,10 @@ function antsResetWebGamePrefs() {
         if (typeof antsLock !== 'undefined' && antsLock && antsLock.set) antsLock.set(true);
         if (typeof antsTouchKeys !== 'undefined' && antsTouchKeys && antsTouchKeys.set) antsTouchKeys.set(true);
         if (window.AntsShapes && typeof antsPickShape === 'function') antsPickShape(window.AntsShapes.AUTO);
-        if (typeof window.antsPickWebResolution === 'function') window.antsPickWebResolution('auto');
+        if (typeof window.antsPickWebResolution === 'function') {
+            var defWebRes = (window.AntsShapes && window.AntsShapes.DEFAULT_WEB_RESOLUTION) || '1920x1080';
+            window.antsPickWebResolution(defWebRes, false);
+        }
         var st = window.localStorage;
         if (st) {
             ['ants_uncles_game_settings_v1', 'ants_chat_chime_muted_v1', 'ants_sidebar_width', 'ants_chat_height', 'ants.chat.animate', 'ants.alerts.v1', 'ants.cam', 'ants.mapview', 'ants.lobby.gameType', 'ants.web_res.v1'].forEach(function (k) {

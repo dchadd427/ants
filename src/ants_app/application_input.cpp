@@ -436,6 +436,13 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
             if (aspect_auto_) sync_auto_aspect_for_current_display();
             renderer_->refit_canvas();                           // SDL's logical size applied again for the window's size now: the picture is scaled to what fits, centred
         }
+#if defined(__APPLE__)
+        // Cocoa keeps the previous mouse confinement rect when a grabbed window resizes or switches display mode;
+        // release before update_mouse_grab() so SDL2 refreshes the grab bounds to the new window/display dimensions.
+        if (window_ && !config_.headless && (SDL_GetWindowFlags(window_) & SDL_WINDOW_MOUSE_GRABBED) != 0) {
+            SDL_SetWindowMouseGrab(window_, SDL_FALSE);
+        }
+#endif
         update_mouse_grab();
     }
 }
@@ -819,6 +826,12 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
     const bool sdl_fullscreen = (flags & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
     if (!sdl_fullscreen && os_fullscreen(window_) && mode == game_menu::DisplayMode::Windowed) {
         return true;                                     // macOS fullscreen Space: left via OS controls
+    }
+
+    // Release active mouse grab before switching display mode / fullscreen / window size so SDL2 Cocoa
+    // never retains a stale confinement rect from the previous smaller window size.
+    if ((flags & SDL_WINDOW_MOUSE_GRABBED) != 0) {
+        SDL_SetWindowMouseGrab(window_, SDL_FALSE);
     }
 
     const int display = effective_display_index();

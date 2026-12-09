@@ -347,7 +347,7 @@ void test_config_store_roundtrip_and_master_reset() {
     ASSERT_FALSE(ms.display_mode_explicit);
     ASSERT_EQ(ms.monitor, 0);
     ASSERT_TRUE(ms.resolution.empty());
-    ASSERT_EQ(ms.web_resolution, std::string("auto"));
+    ASSERT_EQ(ms.web_resolution, std::string("1920x1080"));
     ASSERT_EQ(ms.graphics_quality, gm::kDefaultGraphicsQuality);
     ASSERT_FALSE(ms.graphics_quality_explicit);
     ASSERT_TRUE(ms.shadows);

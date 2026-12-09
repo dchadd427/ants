@@ -199,39 +199,66 @@ uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
 out vec4 fragColor;
 
-// Hardware 2x2 bilinear depth-compare PCF (single TMU fetch) + quality-scaled IGN Poisson disk.
+// Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
 float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float softRaw = max(u_shadowSoftness, 1.0);
-    float softCap = (u_quality <= 0) ? 1.0 : ((u_quality == 1) ? 1.85 : 5.50);
-    float soft = min(softRaw, softCap);
-    vec4 lp = u_lightViewProj * vec4(wp + N * (0.032 + 0.008 * (soft - 1.0)), 1.0);
+    float extraSpan = 0.0;
+    if (u_quality == 1) {
+        extraSpan = max(clamp(softRaw, 1.0, 1.75) * 0.70 - 0.70, 0.0);
+    } else if (u_quality == 2) {
+        extraSpan = max(clamp(softRaw * 0.75, 0.75, 3.80) - 0.75, 0.0);
+    } else if (u_quality >= 3) {
+        extraSpan = max(clamp(softRaw * 0.65, 0.70, 2.75) * 1.35 - 0.70, 0.0);
+    }
+    vec4 lp = u_lightViewProj * vec4(wp + N * (0.028 + 0.012 * extraSpan), 1.0);
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
-    float bias = max(0.00065 * (1.0 - max(dot(N, L), 0.0)), 0.00035) + 0.00012 * (soft - 1.0);
+    float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
     if (u_quality <= 0) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
-    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
-    float cs = cos(ang);
-    float sn = sin(ang);
-    mat2 rot = mat2(cs, sn, -sn, cs);
     if (u_quality == 1) {
-        vec2 off = rot * vec2(0.62, 0.36) * (u_shadowTexel * 1.15 * soft);
-        return 0.5 * (texture(u_shadowMap, vec3(proj.xy + off, z)) +
-                      texture(u_shadowMap, vec3(proj.xy - off, z)));
+        float s = u_shadowTexel * clamp(softRaw, 1.0, 1.75);
+        float vis = texture(u_shadowMap, vec3(proj.xy + vec2( 0.65,  0.25) * s, z))
+                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.65, -0.25) * s, z))
+                  + texture(u_shadowMap, vec3(proj.xy + vec2(-0.25,  0.65) * s, z))
+                  + texture(u_shadowMap, vec3(proj.xy + vec2( 0.25, -0.65) * s, z));
+        return vis * 0.25;
     }
-    float rad = u_shadowTexel * 1.65 * soft;
-    float vis = texture(u_shadowMap, vec3(proj.xy, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.96,  0.14) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.92, -0.26) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.18,  0.94) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.22, -0.95) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.62, -0.64) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.64,  0.60) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2( 0.44,  0.36) * rad, z));
-    vis += texture(u_shadowMap, vec3(proj.xy + rot * vec2(-0.42, -0.38) * rad, z));
-    return vis * (1.0 / 9.0);
+    if (u_quality == 2) {
+        float s = u_shadowTexel * clamp(softRaw * 0.75, 0.75, 3.80);
+        float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s, -s), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2( s, -s), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2(-s,  s), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2( s,  s), z)))
+                  + (texture(u_shadowMap, vec3(proj.xy + vec2(0.0, -s), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2( -s, 0.0), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2(  s, 0.0), z))
+                   + texture(u_shadowMap, vec3(proj.xy + vec2(0.0,  s), z))) * 2.0
+                  +  texture(u_shadowMap, vec3(proj.xy, z)) * 4.0;
+        return vis * (1.0 / 16.0);
+    }
+    float stepF = clamp(softRaw * 0.65, 0.70, 2.75);
+    float s0 = u_shadowTexel * (0.5 * stepF);
+    float s1 = u_shadowTexel * (1.5 * stepF);
+    float vis = (texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s1), z)))
+              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1, -s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s1, -s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2(-s1,  s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s1,  s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s1), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s1), z))) * 3.0
+              + (texture(u_shadowMap, vec3(proj.xy + vec2(-s0, -s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s0, -s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z))
+               + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z))) * 9.0;
+    return vis * (1.0 / 64.0);
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {

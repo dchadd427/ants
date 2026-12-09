@@ -1320,9 +1320,6 @@ void GameMenuPanel::fire(const Item& item) {
         case Part::Button:
             if (item.row == game_menu::kFullscreen) {
                 host_.act(game_menu::kActFullscreen);
-            } else if (item.row == game_menu::kInteractiveTutorial && host_.enabled(item.row)) {
-                close();
-                host_.act(game_menu::kActStartTutorial);
             }
             break;
         case Part::Dropdown: {

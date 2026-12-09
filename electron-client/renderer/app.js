@@ -894,7 +894,7 @@
       fullscreen: state.settings.displayMode !== 'windowed',
       windowed: state.settings.displayMode === 'windowed',
       windowSize: state.settings.resolution,
-      ...(platform.isElectron ? {} : { webResolution: state.settings.webResolution || 'auto' }),
+      ...(platform.isElectron ? {} : { webResolution: state.settings.webResolution || '1920x1080' }),
       display: Number(state.settings.displayIndex) || 0,
       ...(includeGraphicsQuality
         ? { graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality }

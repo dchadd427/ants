@@ -186,7 +186,7 @@
 
     const raw = String(currentValue == null ? '' : currentValue).trim().toLowerCase();
     const parsedCurrent = raw && raw !== 'auto' ? parseResolutionDims(raw) : null;
-    const selectedValue = parsedCurrent ? parsedCurrent.value : 'auto';
+    const selectedValue = raw === 'auto' ? 'auto' : (parsedCurrent ? parsedCurrent.value : '1920x1080');
     if (parsedCurrent && !byKey.has(parsedCurrent.value)) {
       byKey.set(parsedCurrent.value, {
         w: parsedCurrent.w,
@@ -640,7 +640,7 @@
           $('lblResolution').textContent = dispMode === 'borderless' ? 'Resolution (Native in Borderless)' : 'Resolution';
         }
       } else {
-        populateWebResolutionOptions(knownDisplays.length ? activeDisplay : null, g.webResolution || s.webResolution || 'auto');
+        populateWebResolutionOptions(knownDisplays.length ? activeDisplay : null, g.webResolution || s.webResolution || '1920x1080');
         resSelect.disabled = false;
         if ($('lblResolution')) {
           $('lblResolution').textContent = 'Render Resolution';
@@ -720,7 +720,7 @@
       if (gameSettingsDraft.resolution) {
         settingsDraft.resolution = gameSettingsDraft.resolution;
       }
-      settingsDraft.webResolution = gameSettingsDraft.webResolution || settingsDraft.webResolution || 'auto';
+      settingsDraft.webResolution = gameSettingsDraft.webResolution || settingsDraft.webResolution || '1920x1080';
       settingsDraft.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
       settingsDraft.shadows = gameSettingsDraft.shadows !== false;
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
@@ -892,7 +892,7 @@
         gamePatch.fullscreen = isFullscreen;
         gamePatch.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
       } else {
-        gamePatch.webResolution = chosenRes || 'auto';
+        gamePatch.webResolution = chosenRes || '1920x1080';
         if (graphicsQualityTouched || gameSettingsDraft.graphicsQualityExplicit) {
           gamePatch.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
         }
@@ -903,7 +903,7 @@
         theme: chosenTheme,
         displayMode: dispMode,
         resolution: isDesktop ? chosenRes : (settingsDraft.resolution || ''),
-        webResolution: isDesktop ? (settingsDraft.webResolution || 'auto') : (chosenRes || 'auto'),
+        webResolution: isDesktop ? (settingsDraft.webResolution || '1920x1080') : (chosenRes || '1920x1080'),
         displayIndex: Number($('setMonitor').value) || 0,
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
         graphicsQualityExplicit: isDesktop ? true : Boolean(graphicsQualityTouched || gameSettingsDraft.graphicsQualityExplicit),

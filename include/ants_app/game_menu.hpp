@@ -46,10 +46,10 @@ enum RowId : int {
     kWeatherVolume = 33,    // Ambient sound volume slider (0..100, default 50; 0 mutes nature, rain, snow wind, and thunder independently from SFX), remembered; live-updating
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
     kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
-    kInteractiveTutorial = 36,  // Offline Interactive Tutorial launch button in Game section (disabled in online matches / while already in tutorial), desktop-only
     kDesktopAspect = 37,    // Desktop canvas aspect ratio selector (Auto, Classic 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9), desktop-only, remembered under `aspect`
-    kWebResolution = 38,    // Web internal render resolution ("auto" or "WxH"), web-only, page-owned dropdown, remembered under `web_resolution`
+    kWebResolution = 38,    // Web internal render resolution ("1920x1080" by default, or "auto" / "WxH"), web-only, page-owned dropdown, remembered under `web_resolution`
 };
+inline constexpr const char* kDefaultWebResolution = "1920x1080";
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
 #else
@@ -189,7 +189,7 @@ struct MenuSettings {
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
     int32_t monitor{0};                                 // desktop target monitor index (0 .. 15, clamped to connected displays)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
-    std::string web_resolution{"auto"};                 // web internal render resolution ("auto" or "WxH", stored under `web_resolution`)
+    std::string web_resolution{kDefaultWebResolution};    // web internal render resolution ("1920x1080" by default, or "auto" / "WxH", stored under `web_resolution`)
     std::string aspect{"auto"};                         // desktop aspect ratio ("auto" or a kAspectTable name like "16:10", "16:9", "4:3")
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
     bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)

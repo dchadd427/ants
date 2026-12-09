@@ -246,7 +246,8 @@ class TheTablesFunctions(unittest.TestCase):
             "  has1440: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '2560x1440'),"
             "  hasUw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '3440x1440'),"
             "  hasSuw: S.ANTS_WEB_RESOLUTIONS.some(r => r.id === '5120x1440'),"
-            "  norm: [S.normalizeWebResolution('AUTO'), S.normalizeWebResolution('2560x1440'), S.normalizeWebResolution('bad')],"
+            "  defaultRes: S.DEFAULT_WEB_RESOLUTION,"
+            "  norm: [S.normalizeWebResolution(''), S.normalizeWebResolution('AUTO'), S.normalizeWebResolution('2560x1440'), S.normalizeWebResolution('bad')],"
             "  autoLbl: S.webResolutionAutoLabel({ screen: { width: 1920, height: 1080 }, devicePixelRatio: 2 })"
             "}));"
         )
@@ -257,7 +258,8 @@ class TheTablesFunctions(unittest.TestCase):
         self.assertEqual(got["resLen"], 19)
         self.assertEqual(got["firstId"], "auto")
         self.assertTrue(got["has4k"] and got["has1440"] and got["hasUw"] and got["hasSuw"])
-        self.assertEqual(got["norm"], ["auto", "2560x1440", "auto"])
+        self.assertEqual(got["defaultRes"], "1920x1080")
+        self.assertEqual(got["norm"], ["1920x1080", "auto", "2560x1440", "1920x1080"])
         self.assertEqual(got["autoLbl"], "Auto (Native \u2014 3840 \u00d7 2160)")
 
 

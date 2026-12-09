@@ -473,8 +473,8 @@ int test_menu_panel(int& checks) {
         rig.tab(4);
         const std::vector<Item> list = rig.items();
         check(find_item(list, Part::Word, gm::kChat, 0) != nullptr &&
-              find_item(list, Part::Button, gm::kInteractiveTutorial, 0) != nullptr,
-              "Game: Participate in chat switch and Interactive Tutorial button");
+              find_item(list, Part::Button) == nullptr,
+              "Game: Participate in chat switch and Version, with no Start tutorial button");
     }
 
     // ---- the keys: Esc closes (not a held one), Enter is Resume, Up and Down walk the sections

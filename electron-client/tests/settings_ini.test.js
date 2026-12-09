@@ -311,8 +311,8 @@ test('aspect defaults to auto, round-trips auto and explicit ratios, and falls b
   }
 });
 
-test('web_resolution defaults to auto, round-trips auto and WxH values, and falls back to auto on invalid values', () => {
-  assert.equal(DEFAULT_GAME_SETTINGS.webResolution, 'auto');
+test('web_resolution defaults to 1920x1080, round-trips auto and WxH values, and falls back to 1920x1080 on invalid values', () => {
+  assert.equal(DEFAULT_GAME_SETTINGS.webResolution, '1920x1080');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-webres-'));
   const iniPath = path.join(dir, 'settings.ini');
   try {
@@ -329,7 +329,7 @@ test('web_resolution defaults to auto, round-trips auto and WxH values, and fall
     fs.writeFileSync(iniPath, 'web_resolution=AUTO\n', 'utf8');
     assert.equal(loadGameSettingsIni(iniPath).webResolution, 'auto');
     fs.writeFileSync(iniPath, 'web_resolution=100x50\n', 'utf8');
-    assert.equal(loadGameSettingsIni(iniPath).webResolution, 'auto');
+    assert.equal(loadGameSettingsIni(iniPath).webResolution, '1920x1080');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

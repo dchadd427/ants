@@ -19,8 +19,10 @@ class PlayerLeaveWiring(unittest.TestCase):
     def test_shell_loads_player_leave_and_marks_guarded_nav_links(self):
         shell = read("web", "shell.html")
         self.assertIn('<script src="player_leave.js"></script>', shell)
-        for nav_id in ('id="brandHome"', 'id="btnPlay"', 'id="btnNavTutorial"', 'id="tabLobbies"', 'id="tabHistory"', 'id="tabMapMaker"'):
+        for nav_id in ('id="brandHome"', 'id="tabLobbies"', 'id="tabHistory"', 'id="tabMapMaker"'):
             self.assertIn(nav_id, shell)
+        for removed_id in ('id="btnPlay"', 'id="tutorialNavPill"', 'id="btnNavTutorial"'):
+            self.assertNotIn(removed_id, shell)
         self.assertIn('data-nav-href="/"', shell)
         self.assertIn('data-nav-href="/?view=history"', shell)
         # Non-navigation controls must not carry data-nav-href

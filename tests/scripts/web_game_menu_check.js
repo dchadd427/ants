@@ -647,19 +647,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     game[0].children[0].click();
     expect('Participate in chat is row 10', p.game.calls.slice(-1), [['set', 10, 0]]);
     const acts = p.qa('.gm-act');
-    expect('the Game section has one act button (Start tutorial)', acts.map((b) => b.textContent), ['Start tutorial']);
-    expect('Start tutorial is enabled offline outside tutorial', acts[0].disabled, false);
-    acts[0].click();
-    expect('clicking Start tutorial closes menu and asks action 4', p.game.calls.slice(-1), [['do', 4]]);
-    p.open();
-    p.game.tutorial = 1;
-    p.tab('game');
-    expect('Start tutorial is disabled while already in tutorial', p.qa('.gm-act')[0].disabled, true);
-    p.game.tutorial = 0;
-    p.page.online = true;
-    p.tab('game');
-    expect('Start tutorial is disabled during online match', p.qa('.gm-act')[0].disabled, true);
-    p.page.online = false;
+    expect('the Game section has no Start tutorial action button', acts.length, 0);
     p.menu.close();
     const w = makePage({ watch: true }).ready();
     w.open();
@@ -1445,7 +1433,7 @@ function sdlModel(p) {
     const game = makeGame(JSON.stringify(rich));
     game.values[26] = 3; // Ultra
 
-    let currentWebRes = 'auto';
+    let currentWebRes = '';
     const pickedWebRes = [];
     win.antsGetWebResolution = () => currentWebRes;
     win.antsPickWebResolution = (v) => { currentWebRes = v; pickedWebRes.push(v); };
@@ -1480,12 +1468,17 @@ function sdlModel(p) {
     expect('Video tab renders both Picture shape and Render resolution dropdowns', pickers.map((b) => b.id), ['gm-picture', 'gm-web-resolution']);
     const resBtn = doc.getElementById('gm-web-resolution');
     const resOpts = doc.querySelectorAll('#gm-web-resolution-list [role=option]');
-    expect('Render resolution starts on Auto (Native — 3840 × 2160) with 19 options', [resBtn.textContent, resOpts.length], ['Auto (Native \u2014 3840 \u00d7 2160)', 19]);
+    expect('Render resolution defaults to 1920 x 1080 (Full HD) with 19 options', [resBtn.textContent, resOpts.length], ['1920 \u00d7 1080 (Full HD)', 19]);
+    resBtn.click();
+    const autoOpt = resOpts.find((o) => o.getAttribute('data-shape') === 'auto');
+    ok('Render resolution list keeps Auto (Native) selectable', !!autoOpt && autoOpt.textContent === 'Auto (Native \u2014 3840 \u00d7 2160)');
+    autoOpt.click();
+    expect('Choosing Auto (Native) calls antsPickWebResolution("auto") and updates button text', [pickedWebRes.slice(-1), resBtn.textContent], [['auto'], 'Auto (Native \u2014 3840 \u00d7 2160)']);
     resBtn.click();
     const qhdOpt = resOpts.find((o) => o.getAttribute('data-shape') === '2560x1440');
     ok('Render resolution list includes 2560x1440 (QHD)', !!qhdOpt);
     qhdOpt.click();
-    expect('Choosing 2560x1440 calls antsPickWebResolution and updates button text', [pickedWebRes, resBtn.textContent], [['2560x1440'], '2560 \u00d7 1440 (QHD)']);
+    expect('Choosing 2560x1440 calls antsPickWebResolution and updates button text', [pickedWebRes, resBtn.textContent], [['auto', '2560x1440'], '2560 \u00d7 1440 (QHD)']);
 
     // Graphics quality renders all 4 options including Ultra (3)
     const gqBtns = doc.querySelectorAll('.gm-k-graphics_quality .gm-opt');

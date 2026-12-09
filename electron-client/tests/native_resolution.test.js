@@ -496,8 +496,10 @@ test('openSettingsModal works cleanly when #setMonitor.childNodes is a browser N
   }
 });
 
-test('buildWebResolutionOptions lists Auto (Native) + all 18 standard/ultrawide resolutions and preserves custom WxH', () => {
+test('buildWebResolutionOptions lists Auto (Native) + all 18 standard/ultrawide resolutions, defaults unset to 1920x1080, and preserves explicit auto/custom WxH', () => {
   const ctx = mountSettingsModal({ displays: [], iniPath: '' });
+  const webDef = ctx.AntsModals.buildWebResolutionOptions({ width: 3840, height: 2160 }, '');
+  assert.equal(webDef.selectedValue, '1920x1080');
   const webRes = ctx.AntsModals.buildWebResolutionOptions({ width: 3840, height: 2160 }, 'auto');
   assert.equal(webRes.selectedValue, 'auto');
   assert.equal(webRes.options[0].value, 'auto');
@@ -578,6 +580,11 @@ test('platform_bridge.js (Web) reports DPR-scaled physical resolution, strips de
   await bridge.resetAllSettings();
   assert.equal(mockStorage.getItem('ants.web_res.v1'), null);
   const gReset = await bridge.loadGameSettings();
-  assert.equal(gReset.webResolution, 'auto');
+  assert.equal(gReset.webResolution, '1920x1080');
   assert.equal(gReset.graphicsQualityExplicit, false);
+
+  // Explicit auto remains selectable and persists across loads
+  await bridge.saveGameSettings({ webResolution: 'auto' });
+  assert.equal(mockStorage.getItem('ants.web_res.v1'), 'auto');
+  assert.equal((await bridge.loadGameSettings()).webResolution, 'auto');
 });

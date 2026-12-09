@@ -58,8 +58,9 @@ function isInCountdown() {
     }
 }
 
-// Render scale, DPR, and explicit Web Render Resolution ("auto" or "WxH")
+// Render scale, DPR, and explicit Web Render Resolution ("1920x1080" by default, or "auto" / "WxH")
 var ANTS_WEB_RES_KEY = 'ants.web_res.v1';
+var ANTS_WEB_RES_DEFAULT = (typeof AntsShapes !== 'undefined' && AntsShapes.DEFAULT_WEB_RESOLUTION) ? AntsShapes.DEFAULT_WEB_RESOLUTION : '1920x1080';
 var webRenderScale = 1.0;
 var webMaxPixels = 0;         // 0 = uncapped native physical pixels
 var webMaxDpr = 2.0;
@@ -67,13 +68,14 @@ var lastAppliedW = 0;
 var lastAppliedH = 0;
 
 function normalizeWebResolution(raw) {
-    if (typeof raw !== 'string') return 'auto';
+    if (typeof raw !== 'string') return ANTS_WEB_RES_DEFAULT;
     var s = raw.trim().toLowerCase();
-    if (!s || s === 'auto' || s === 'native') return 'auto';
+    if (!s) return ANTS_WEB_RES_DEFAULT;
+    if (s === 'auto' || s === 'native') return 'auto';
     var m = /^(\d{3,4})\s*[x×]\s*(\d{3,4})$/.exec(s);
-    if (!m) return 'auto';
+    if (!m) return ANTS_WEB_RES_DEFAULT;
     var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-    if (w < 640 || h < 480 || w > 7680 || h > 4320) return 'auto';
+    if (w < 640 || h < 480 || w > 7680 || h > 4320) return ANTS_WEB_RES_DEFAULT;
     return w + 'x' + h;
 }
 
@@ -88,14 +90,13 @@ window.antsGetWebResolution = function () {
     return webResolution;
 };
 
-window.antsPickWebResolution = function (id) {
+window.antsPickWebResolution = function (id, persist) {
     var next = normalizeWebResolution(id);
     webResolution = next;
-    try {
-        if (next === 'auto') window.localStorage.removeItem(ANTS_WEB_RES_KEY);
-        else window.localStorage.setItem(ANTS_WEB_RES_KEY, next);
-    } catch (e) {}
-    if (typeof antsWriteIniSetting === 'function') antsWriteIniSetting('web_resolution', next);
+    if (persist !== false) {
+        try { window.localStorage.setItem(ANTS_WEB_RES_KEY, next); } catch (e) {}
+        if (typeof antsWriteIniSetting === 'function') antsWriteIniSetting('web_resolution', next);
+    }
     layoutBox(true);
 };
 

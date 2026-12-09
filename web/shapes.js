@@ -55,6 +55,7 @@
     var FILLS_WITHIN = 0.08;
     var FALLBACK = '16:9';
     var AUTO = 'auto';                       // the name that the settings list gives its Automatic row (no shape is called so)
+    var DEFAULT_WEB_RESOLUTION = '1920x1080'; // default internal WebGL render resolution (user can switch to Auto or any preset)
     var WAIT_MS = 300;                       // the quiet that a change of the window's size or way needs before the picture is picked again
 
     function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
@@ -80,11 +81,12 @@
 
     function normalizeWebResolution(raw) {
         var text = typeof raw === 'string' ? raw.trim().toLowerCase().replace(',', 'x') : '';
-        if (!text || text === AUTO) return AUTO;
+        if (!text) return DEFAULT_WEB_RESOLUTION;
+        if (text === AUTO) return AUTO;
         var m = /^(\d{3,5})x(\d{3,5})$/.exec(text);
-        if (!m) return AUTO;
+        if (!m) return DEFAULT_WEB_RESOLUTION;
         var w = parseInt(m[1], 10), h = parseInt(m[2], 10);
-        if (!isFinite(w) || !isFinite(h) || w < 640 || h < 480 || w > 100000 || h > 100000) return AUTO;
+        if (!isFinite(w) || !isFinite(h) || w < 640 || h < 480 || w > 100000 || h > 100000) return DEFAULT_WEB_RESOLUTION;
         return w + 'x' + h;
     }
 
@@ -230,5 +232,5 @@
         return { stop: function () { if (timer !== null) win.clearTimeout(timer); timer = null; ends.forEach(function (end) { end(); }); ends = []; } };
     }
 
-    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, labelFor: labelFor, autoLabel: autoLabel, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO, ANTS_WEB_RESOLUTIONS: WEB_RESOLUTION_PRESETS, webResolutions: WEB_RESOLUTION_PRESETS, webResolutionTable: webResolutionTable, normalizeWebResolution: normalizeWebResolution, nativePhysicalSize: nativePhysicalSize, webResolutionAutoLabel: webResolutionAutoLabel };
+    return { rows: ROWS, names: names, rowOf: rowOf, parse: parse, placeOf: placeOf, labelFor: labelFor, autoLabel: autoLabel, forScreen: forScreen, fillsLine: fillsLine, wayOf: wayOf, automatic: automatic, picks: picks, pickFor: pickFor, withPick: withPick, watch: watch, closest: closest, FILLS_WITHIN: FILLS_WITHIN, FALLBACK: FALLBACK, WAIT_MS: WAIT_MS, AUTO: AUTO, DEFAULT_WEB_RESOLUTION: DEFAULT_WEB_RESOLUTION, defaultWebResolution: DEFAULT_WEB_RESOLUTION, ANTS_WEB_RESOLUTIONS: WEB_RESOLUTION_PRESETS, webResolutions: WEB_RESOLUTION_PRESETS, webResolutionTable: webResolutionTable, normalizeWebResolution: normalizeWebResolution, nativePhysicalSize: nativePhysicalSize, webResolutionAutoLabel: webResolutionAutoLabel };
 });

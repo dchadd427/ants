@@ -365,7 +365,7 @@
     displayMode: 'borderless',
     monitor: 0,
     resolution: '',
-    webResolution: 'auto',
+    webResolution: '1920x1080',
     fullscreen: true,
     aspect: 'auto',
     graphicsQuality: 'high',

@@ -212,17 +212,17 @@ void test_settings_game_menu_and_start_menu() {
     ASSERT_EQ(best_aspect_for(3440, 1440), Aspect::Ultra21x9);
     ASSERT_EQ(best_aspect_for(1024, 768), Aspect::Classic4x3);
 
-    // GameMenu schema checks: both Desktop and Web expose kTutorialBanner & kInteractiveTutorial; kDesktopAspect stays Desktop-only.
+    // GameMenu schema checks: both Desktop and Web expose kTutorialBanner; Start tutorial (id 36) is removed from Settings; kDesktopAspect stays Desktop-only.
     ASSERT_FALSE(gm::leave_needs_confirm(gm::LeaveKind::Tutorial));
     const std::string desktop_json = gm::describe_json(false, false);
     const std::string web_json = gm::describe_json(false, true);
     ASSERT_TRUE(desktop_json.find("{\"kind\":5,\"asks\":0}") != std::string::npos);
     ASSERT_TRUE(web_json.find("{\"kind\":5,\"asks\":0}") != std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":35") != std::string::npos);
-    ASSERT_TRUE(desktop_json.find("\"id\":36") != std::string::npos);
+    ASSERT_TRUE(desktop_json.find("\"id\":36") == std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":37") != std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":35") != std::string::npos);
-    ASSERT_TRUE(web_json.find("\"id\":36") != std::string::npos);
+    ASSERT_TRUE(web_json.find("\"id\":36") == std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":37") == std::string::npos);
 
     // StartMenu3D places Interactive Tutorial directly below Single Player (Play Offline) and emits StartTutorial.

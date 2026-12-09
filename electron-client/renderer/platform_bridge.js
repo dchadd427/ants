@@ -11,17 +11,19 @@
   const ANTS_SETTINGS_INI_KEY = 'ants.settings';
   const ANTS_ASPECT_KEY = 'ants.aspect.v3';
   const ANTS_WEB_RES_KEY = 'ants.web_res.v1';
+  const DEFAULT_WEB_RESOLUTION = '1920x1080';
   const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
 
   function normalizeWebResolution(raw) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
-    if (!val || val === 'auto') return 'auto';
+    if (!val) return DEFAULT_WEB_RESOLUTION;
+    if (val === 'auto') return 'auto';
     const m = /^(\d{3,5})x(\d{3,5})$/.exec(val);
-    if (!m) return 'auto';
+    if (!m) return DEFAULT_WEB_RESOLUTION;
     const w = Number(m[1]);
     const h = Number(m[2]);
     if (!Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 640 || h < 480 || w > 100000 || h > 100000) {
-      return 'auto';
+      return DEFAULT_WEB_RESOLUTION;
     }
     return `${w}x${h}`;
   }
@@ -156,7 +158,7 @@
     gameBinaryPath: '',
     displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
     resolution: '',
-    webResolution: 'auto',
+    webResolution: DEFAULT_WEB_RESOLUTION,
     displayIndex: 0,
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
@@ -179,7 +181,7 @@
     displayMode: HAS_ELECTRON_BRIDGE ? 'borderless' : 'windowed',
     monitor: 0,
     resolution: '',
-    webResolution: 'auto',
+    webResolution: DEFAULT_WEB_RESOLUTION,
     fullscreen: HAS_ELECTRON_BRIDGE,
     aspect: 'auto',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
@@ -665,7 +667,7 @@
                 graphicsQualityExplicit: iniMap.has('graphics_quality') || jsonStored.graphicsQualityExplicit === true,
                 webResolution: iniHasWebRes
                   ? normalizeWebResolution(fromIni.webResolution)
-                  : normalizeWebResolution(jsonStored.webResolution || 'auto'),
+                  : normalizeWebResolution(jsonStored.webResolution || DEFAULT_WEB_RESOLUTION),
                 hotkeys: normalizeHotkeys(fromIni.hotkeys),
               };
             }
@@ -909,7 +911,7 @@
             ? opts.webResolution
             : (existingIniMap && existingIniMap.has('web_resolution')
                 ? existingIniMap.get('web_resolution')
-                : (readWebResolutionPick() || storedGame.webResolution || 'auto'))
+                : (readWebResolutionPick() || storedGame.webResolution || DEFAULT_WEB_RESOLUTION))
         );
         const shadowsEnabled =
           typeof opts.shadows === 'boolean' ? opts.shadows : storedGame.shadows !== false;

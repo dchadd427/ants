@@ -241,12 +241,12 @@ bool ConfigStore::erase(const std::string& key, bool save_now) {
 }
 
 std::string ConfigStore::web_resolution() const {
-    const std::string raw = get_string("web_resolution", "auto", 24);
-    return raw.empty() ? std::string("auto") : raw;
+    const std::string raw = get_string("web_resolution", "1920x1080", 24);
+    return raw.empty() ? std::string("1920x1080") : raw;
 }
 
 void ConfigStore::set_web_resolution(const std::string& value, bool save_now) {
-    set_string("web_resolution", value.empty() ? std::string("auto") : value, save_now);
+    set_string("web_resolution", value.empty() ? std::string("1920x1080") : value, save_now);
 }
 
 }  // namespace ants::app

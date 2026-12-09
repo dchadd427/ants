@@ -763,9 +763,6 @@ bool Application::game_menu_enabled(int id) const {
     if (id == game_menu::kResolution) {
         return current_display_mode() != game_menu::DisplayMode::Borderless;
     }
-    if (id == game_menu::kInteractiveTutorial) {
-        return !network_active() && !replay_mode_ && !tutorial_active();
-    }
     return true;
 }
 

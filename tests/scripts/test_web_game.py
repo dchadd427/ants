@@ -337,8 +337,10 @@ class TheBar(PageCase):
 
     def test_the_bar_is_the_sites_with_home_first_and_the_pages_tools_in_it(self):
         bar = self.header()
-        for ident in ("brandHome", "btnPlay", "tabLobbies", "tabHistory", "tabMapMaker", "btnOpenSettings", "fullscreen-btn"):
+        for ident in ("brandHome", "tabLobbies", "tabHistory", "tabMapMaker", "btnOpenSettings", "fullscreen-btn"):
             self.assertIn('id="%s"' % ident, bar, ident)
+        for gone in ("btnPlay", "tutorialNavPill", "btnNavTutorial"):
+            self.assertNotIn('id="%s"' % gone, bar, gone)
         for ident in ("fullscreen-btn", "all-btn", "copy-btn", "stats-btn", "r-title", "r-meta"):
             self.assertEqual(len(re.findall(r'id="%s"' % ident, self.page)), 1, ident)
         self.assertEqual(self.page.count("data-dl"), 1)

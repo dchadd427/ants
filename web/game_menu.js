@@ -126,7 +126,7 @@
             web_resolution: {
                 dropdown: 'resolution',
                 has: function () { return !is2dView() && typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(); },
-                read: function () { var fn = getWebResFn(); return fn ? (fn() || 'auto') : 'auto'; },
+                read: function () { var def = (page.shapes && page.shapes.DEFAULT_WEB_RESOLUTION) || '1920x1080', fn = getWebResFn(); return fn ? (fn() || def) : def; },
                 write: function (val) { var fn = pickWebResFn(); if (fn) fn(val); }
             },
             touchkeys: {
@@ -281,12 +281,13 @@
                 var sh = win && win.screen ? Math.round(win.screen.height * dpr) : 0;
                 return (sw > 0 && sh > 0) ? ('Auto (Native \u2014 ' + sw + ' \u00d7 ' + sh + ')') : 'Auto (Native)';
             }
+            var defRes = (page.shapes && page.shapes.DEFAULT_WEB_RESOLUTION) || '1920x1080';
             var rows = table.rows.slice();
-            var cur = own.read() || 'auto';
+            var cur = own.read() || defRes;
             if (cur !== 'auto' && !table.rowOf(cur)) {
                 var customMatch = /^(\d{3,5})x(\d{3,5})$/.exec(cur);
                 if (customMatch) rows.unshift({ name: cur, label: customMatch[1] + ' \u00d7 ' + customMatch[2], text: customMatch[1] + ' \u00d7 ' + customMatch[2], place: 'custom' });
-                else cur = 'auto';
+                else cur = defRes;
             }
             var createPicker = (win && win.AntsShapePicker && typeof win.AntsShapePicker.create === 'function')
                 ? function (opts) { return win.AntsShapePicker.create(table, opts); }
@@ -296,12 +297,12 @@
                 rows: rows, autoLabel: autoLabel, auto: cur === 'auto', value: cur,
                 onPick: function (val) {
                     own.write(val);
-                    var next = own.read() || 'auto';
+                    var next = own.read() || defRes;
                     picker.set(next, next === 'auto');
                     if (page.onSettingChanged) page.onSettingChanged(row.key, next);
                 }
             });
-            if (page.onWebResolution) removers.push(page.onWebResolution(function () { var v = own.read() || 'auto'; picker.set(v, v === 'auto'); }));
+            if (page.onWebResolution) removers.push(page.onWebResolution(function () { var v = own.read() || defRes; picker.set(v, v === 'auto'); }));
             state.pickers.push(picker);
             return wrap;
         }
@@ -315,9 +316,6 @@
                 state.fsWords = row.words;
                 b.textContent = row.words[page.isFullscreen && page.isFullscreen() ? 1 : 0];
                 b.addEventListener('click', function () { if (page.isFullscreen()) page.leave(); else page.enter(); });
-            } else if (row.key === 'interactive_tutorial') {
-                if (get(103) === 1 || page.online) { b.disabled = true; }
-                else { b.addEventListener('click', function () { close({ relock: false }); call('_ants_menu_do', 4); }); }
             }
             return b;
         }
