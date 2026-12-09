@@ -632,10 +632,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                               int32_t quality) {
     ++collect_epoch_;
 #if defined(__EMSCRIPTEN__)
-    if (quality <= 0) {
+    if (quality <= 1) {
         active_lod_ = 1u;
-    } else if (quality == 1) {
-        active_lod_ = (zoom >= 0.55f) ? 0u : 1u;
     } else {
         active_lod_ = (zoom >= kLodSwitchZoom) ? 0u : 1u;
     }

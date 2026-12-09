@@ -1042,7 +1042,11 @@ private:
     render3d::LightingPreset lighting_preset_3d_{};
     uint32_t storm_seed_3d_{0u};
     render3d::GraphicsQuality graphics_quality_3d_{};
+#if defined(__EMSCRIPTEN__)
+    bool shadows_enabled_3d_{false};
+#else
     bool shadows_enabled_3d_{true};
+#endif
     CustomTeamColors custom_team_colors_{};
     render3d::FlyoverCamera3D flyover_camera_{};
     const std::vector<render3d::TutorialBeacon3D>* tutorial_beacons_{nullptr};

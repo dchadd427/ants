@@ -275,6 +275,7 @@ class TheWebImage(unittest.TestCase):
                 self.assertFalse(source.startswith("docs"), "ant-models never copies docs/ (excluded by .dockerignore): %s" % source)
         run = " ".join(s.text for s in self.ant_models if s.op == "RUN")
         self.assertIn("tools.ant_models.build_game_pack", run, "ant-models builds the ANTS3DPK v1 game packs for index.data")
+        self.assertIn("--web", run, "ant-models builds the low-poly Web packs for index.data")
         self.assertIn("manifest_3d.json", run)
         self.assertIn("ants_3d.pack", run)
         self.assertIn("render_map_preview_3d.py", run)

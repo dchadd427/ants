@@ -140,7 +140,7 @@ struct ApplicationConfig {
     bool graphics_quality_given{false};
     bool graphics_quality_explicit{false};
     /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
-    bool shadows{true};
+    bool shadows{game_menu::kDefaultShadows};
     bool shadows_given{false};
     /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
     bool zoom_enabled{true};

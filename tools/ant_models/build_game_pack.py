@@ -503,6 +503,7 @@ def build_game_packs(
     out_dir: Path,
     *,
     max_texture_size: int = DEFAULT_MAX_TEXTURE_SIZE,
+    web: bool = False,
     verbose: bool = True,
 ) -> Dict[str, Any]:
     """Build all 4 deterministic `.pack` + `.pack.gz` archives and `manifest_3d.json`."""
@@ -523,6 +524,8 @@ def build_game_packs(
     out_dir.mkdir(parents=True, exist_ok=True)
     repo_root = _repo_root()
     texture_registry: Dict[str, bytes] = {}
+    ant_lod_map: Dict[str, str] = {"lod0": "lod1", "lod1": "web_ant"} if web else {"lod0": "lod0", "lod1": "lod1"}
+    item_lod = "web_item" if web else "item_game"
 
     # 1. Build all 6 ant classes x (lod0, lod1) with external textures + team_slot metadata.
     ant_entries: Dict[str, bytes] = {}
@@ -531,7 +534,7 @@ def build_game_packs(
     for cls in ANT_CLASSES:
         ant_manifest[cls] = {}
         for lod in ANT_LODS:
-            scene = build_scene_for(cls, lod=lod)
+            scene = build_scene_for(cls, lod=ant_lod_map[lod])
             glb = scene_to_glb_bytes(
                 scene,
                 embed_textures=False,
@@ -556,11 +559,11 @@ def build_game_packs(
             if lod == "lod0":
                 total_ant_clips += len(info["animations"])
 
-    # 2. Build all 221 map items (including 5 bridges) under `item_game` LOD + `item_metrics.json`.
+    # 2. Build all 221 map items (including 5 bridges) under `item_game` (or `web_item`) LOD + `item_metrics.json`.
     item_entries: Dict[str, bytes] = {}
     item_sizes: Dict[str, List[float]] = {}
     item_proj: Dict[str, Tuple[float, float, float, float]] = {}
-    with lod_profile("item_game"):
+    with lod_profile(item_lod):
         for spec in MAP_ITEM_SPECS:
             scene = resolve_builder(spec)()
             glb = scene_to_glb_bytes(
@@ -671,9 +674,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=DEFAULT_MAX_TEXTURE_SIZE,
         help="Max shared PBR texture dimension in px (default: 256)",
     )
+    ap.add_argument(
+        "--web",
+        action="store_true",
+        help="Build low-poly Web packs (lod0=lod1, lod1=web_ant, items=web_item)",
+    )
     ap.add_argument("--quiet", action="store_true", help="Suppress progress summary")
     args = ap.parse_args(argv)
-    build_game_packs(Path(args.out), max_texture_size=args.max_texture_size, verbose=not args.quiet)
+    build_game_packs(
+        Path(args.out),
+        max_texture_size=args.max_texture_size,
+        web=args.web,
+        verbose=not args.quiet,
+    )
     return 0
 
 

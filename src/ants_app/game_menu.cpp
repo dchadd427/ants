@@ -63,7 +63,7 @@ constexpr std::array<Row, 28> kRows = {{
     {kWebResolution, "web_resolution", Section::Video, Kind::Choice, 0, 0, 0, kShowWeb | kShowWatch | kShowPage, "Render resolution", "Internal rendering resolution (Auto uses native display resolution)", "Auto"},
     {kLockMouse, "lockmouse", Section::Video, Kind::Choice, 0, 1, 0, kShowWeb | kShowWatch | kShowPage, "Fullscreen mouse", "Browser only; holds the mouse inside the picture", "Locked|Free"},
     {kGraphicsQuality, "graphics_quality", Section::Video, Kind::Choice, 0, 3, kDefaultGraphicsQuality, kBoth | kShowWatch | kShowNew, "Graphics quality", "3D shadow and shader detail; Low scales WebGL resolution", "Low|Medium|High|Ultra"},
-    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
+    {kShadows, "shadows", Section::Video, Kind::Switch, 0, 1, kDefaultShadows ? 1 : 0, kBoth | kShowWatch | kShowNew, "Shadows", "Dynamic 3D sun shadows under ants, hills and plants", "Off|On"},
     {kAntHealth, "ant_health", Section::Interface, Kind::Choice, 0, 2, static_cast<int>(health::When::Hurt), kBoth | kShowWatch | kShowNew, "Ant health", "Shows hit points: a bar over the ant, or a number at its lower right. Every ant has 10 at most.", "Hurt ants|All ants|Off"},
     {kHealthStyle, "ant_health_style", Section::Interface, Kind::Choice, 0, 1, static_cast<int>(health::Style::Bar), kBoth | kShowWatch | kShowNew, "Show health as", "A small bar over the ant, or a number at its lower right", "Bar|Number"},
     {kHealthChanges, "health_changes", Section::Interface, Kind::Switch, 0, 1, 1, kBoth | kShowWatch | kShowNew, "Damage & heal numbers", "A small -N over an ant that loses hit points and +N over one that is healed at its hill", "Off|On"},
@@ -490,7 +490,7 @@ void MenuSettings::load(const ConfigStore& store) {
             graphics_quality_explicit = true;
         }
     }
-    std::string shadows_raw = store.get_string(key(kShadows), "on", 8);
+    std::string shadows_raw = store.get_string(key(kShadows), kDefaultShadows ? "on" : "off", 8);
     for (char& c : shadows_raw) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     shadows = shadows_raw != "off" && shadows_raw != "0" && shadows_raw != "false";
     std::string zoom_enabled_raw = store.get_string(key(kZoomEnabled), "on", 8);

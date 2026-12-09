@@ -489,11 +489,14 @@ bool Renderer3D::init(const std::string& data_root,
     // Always initialize the 1x1 depth-compare fallback texture so sampler2DShadow stays valid when shadows are disabled.
     init_shadow_fallback();
 
+#if !defined(__EMSCRIPTEN__)
     // Shadow map is optional: if an exotic driver rejects depth-only FBO, proceed gracefully without shadows.
+    // On Emscripten, shadows default OFF so shadow_fbo_ / shadow_tex_ are lazy-allocated in render_world() only when enabled.
     std::string shadow_err;
     if (!init_shadow_target(shadow_map_size_for(kDefaultGraphicsQuality, web_is_mobile_gpu()), &shadow_err)) {
         destroy_shadow_target();
     }
+#endif
 
     initialized_ = true;
     return true;
@@ -1185,9 +1188,13 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
     const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 3);
     const bool is_mobile_web = web_is_mobile_gpu();
-    // On mobile WebGL2 Medium, keep the terrain fragment shader on the fast Low tier (avoids Mali/Adreno
-    // register spills from 3x3 Voronoi gravel & 4-tap mud/water loops) while keeping Medium ants/shadows/FXAA.
+#if defined(__EMSCRIPTEN__)
+    // On WebGL2 Low & Medium, keep the terrain fragment shader on the fast Low tier (skips 3x3 Voronoi
+    // gravel & 4-tap mud/water loops across all browsers); High & Ultra keep full procedural terrain.
+    const int32_t terrain_quality = (quality_int <= 1) ? 0 : quality_int;
+#else
     const int32_t terrain_quality = (is_mobile_web && quality_int == 1) ? 0 : quality_int;
+#endif
     const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
     const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
     if (view.shadows_enabled) {
