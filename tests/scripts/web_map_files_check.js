@@ -327,7 +327,7 @@ const rejects = () => Promise.reject(new Error('offline'));
     {
         const r = rig([Promise.resolve(response(200, BYTES))]);
         same('nothing asked: pending', r.maps.status(NAME), M.PENDING);
-        r.maps.request('Original-Ants/Maps', NAME, HASH);
+        r.maps.request('assets/maps', NAME, HASH);
         same('on its way: pending', r.maps.status(NAME), M.PENDING);
         await settle();
         same('arrived: ready', r.maps.status(NAME), M.READY);
@@ -335,16 +335,16 @@ const rejects = () => Promise.reject(new Error('offline'));
         same('the address', r.calls[0].url, '/maps/files/Test%20Players%20Map%20%281%29.lvl');
         same('same origin', r.calls[0].init.credentials, 'same-origin');
         check('through the browser cache (no cache option)', r.calls[0].init.cache === undefined);
-        same('written under the folder and name', Object.keys(r.written), ['Original-Ants/Maps/' + NAME]);
-        check('written bytes are the file', Buffer.compare(Buffer.from(r.written['Original-Ants/Maps/' + NAME]), Buffer.from(BYTES)) === 0);
+        same('written under the folder and name', Object.keys(r.written), ['assets/maps/' + NAME]);
+        check('written bytes are the file', Buffer.compare(Buffer.from(r.written['assets/maps/' + NAME]), Buffer.from(BYTES)) === 0);
         // asked again: kept in memory, no second download; written again when the file system lost it
-        r.maps.request('Original-Ants/Maps', NAME, HASH);
+        r.maps.request('assets/maps', NAME, HASH);
         await settle();
         same('asked again: still one download', r.calls.length, 1);
         same('asked again: ready', r.maps.status(NAME), M.READY);
-        delete r.written['Original-Ants/Maps/' + NAME];
-        r.maps.request('Original-Ants/Maps', NAME, HASH);
-        check('the file system is given the kept file again', r.written['Original-Ants/Maps/' + NAME] !== undefined && r.calls.length === 1);
+        delete r.written['assets/maps/' + NAME];
+        r.maps.request('assets/maps', NAME, HASH);
+        check('the file system is given the kept file again', r.written['assets/maps/' + NAME] !== undefined && r.calls.length === 1);
     }
     // 2. a prefetch (no hash) and then the Start's hash: no second download when right, a download that skips the cache when wrong
     {
@@ -508,7 +508,7 @@ const rejects = () => Promise.reject(new Error('offline'));
         const win = { fetch: () => Promise.resolve(response(404, new Uint8Array(0))), setTimeout: (f, ms) => { timers.push({ f, ms }); return timers.length; }, clearTimeout() {}, AbortController: undefined };
         let module = null;
         const maps = M.forPage(win, () => module, toast);
-        maps.request('Original-Ants/Maps', NAME, HASH);
+        maps.request('assets/maps', NAME, HASH);
         await settle();
         same('the game is not running: the toast says the map could not be had', [toast.hidden, /not on the server/.test(toast.textContent)], [false, true]);
         const hide = timers.filter((t) => t.ms === 15000).pop();
@@ -517,15 +517,15 @@ const rejects = () => Promise.reject(new Error('offline'));
         same('the toast is hidden again', toast.hidden, true);
         module = { FS: { writeFile(path, bytes) { written[path] = bytes; } } };
         win.fetch = () => Promise.resolve(response(200, BYTES));
-        maps.request('Original-Ants/Maps', NAME, HASH);
+        maps.request('assets/maps', NAME, HASH);
         await settle();
-        same('the game runs: the file is in its file system', [maps.status(NAME), Object.keys(written)], [M.READY, ['Original-Ants/Maps/' + NAME]]);
+        same('the game runs: the file is in its file system', [maps.status(NAME), Object.keys(written)], [M.READY, ['assets/maps/' + NAME]]);
         const made = [];
         M.writer(() => ({ mkdirTree: (d) => made.push(d), writeFile: (p) => made.push(p) }), NAME, BYTES)();
-        same('a recording\'s map: the folder, then the file', made, ['Original-Ants/Maps', 'Original-Ants/Maps/' + NAME]);
+        same('a recording\'s map: the folder, then the file', made, ['assets/maps', 'assets/maps/' + NAME]);
         let wrote = '';
         M.writer(() => ({ mkdirTree: () => { throw new Error('exists'); }, writeFile: (p) => { wrote = p; } }), NAME, BYTES)();
-        same('a folder that is there is no error', wrote, 'Original-Ants/Maps/' + NAME);
+        same('a folder that is there is no error', wrote, 'assets/maps/' + NAME);
     }
 
     // 11. the front page only warms the cache: one request for a good name, none for a bad one or a browser without fetch, never a throw
@@ -586,7 +586,7 @@ const rejects = () => Promise.reject(new Error('offline'));
         };
         same('no map of the players: the game starts at once, nothing is fetched', await run(null, ''), ['go']);
         const r = rig([Promise.resolve(response(200, BYTES))]);
-        same('a map of the players: fetched without a hash, written into the maps folder by the game\'s preRun, then the game starts', await run(r.maps, NAME), ['go', 'write Original-Ants/Maps/' + NAME]);
+        same('a map of the players: fetched without a hash, written into the maps folder by the game\'s preRun, then the game starts', await run(r.maps, NAME), ['go', 'write assets/maps/' + NAME]);
         same('... and the fetch asked for that file', r.calls.map((c) => c.url), [M.fileUrl(NAME)]);
         const gone = rig([Promise.resolve(response(404, new Uint8Array(0)))]);
         const lost = await run(gone.maps, NAME);

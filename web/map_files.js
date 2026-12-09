@@ -1,5 +1,5 @@
 // The players' maps in the browser (docs/PLAY_MATCH_SETUP.md "Players' maps"): the game's virtual file system holds the six originals only, so a map of the community is fetched from the site (/maps/files/<name>),
-// checked against the hash that the room's Start (or the recording's head) names, and written where the game looks for maps (the game's --maps-dir, Original-Ants/Maps) before the match loads.
+// checked against the hash that the room's Start (or the recording's head) names, and written where the game looks for maps (the game's --maps-dir, assets/maps) before the match loads.
 //   * ES5 and no module system, as the site's other scripts: a page gets the global AntsMapFiles, node gets module.exports (tests/scripts/web_map_files_check.js runs it with fakes).
 //   * The game (src/ants_app/map_fetch.cpp) asks through request / status / message and polls: the network lock-step never waits on a promise inside the wasm.
 //   * A file is fetched once per page (kept in memory, as bytes that were checked; the browser's own HTTP cache serves a reload); a failure is never kept, so asking again is a retry.
@@ -376,7 +376,7 @@
 
     // A game that has not started has no file system yet: its preRun function writes the checked bytes where the game looks (the maps folder; its parents are made when the data package has not yet)
     function writer(FSOf, name, bytes) {
-        return function () { var FS = FSOf(); try { FS.mkdirTree('Original-Ants/Maps'); } catch (e) { /* it is there */ } FS.writeFile('Original-Ants/Maps/' + name, bytes); };
+        return function () { var FS = FSOf(); try { FS.mkdirTree('assets/maps'); } catch (e) { /* it is there */ } FS.writeFile('assets/maps/' + name, bytes); };
     }
 
     // A game for one on a map of the players (the game page's ?mapfile=): the file name when the game takes it and it is none of the six originals' files, else ''
