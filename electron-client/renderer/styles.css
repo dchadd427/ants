@@ -445,7 +445,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .view-tiles .lobby-card {
   position: relative; overflow: hidden;
   background: var(--glass-card); border: 1px solid var(--border); border-radius: 10px;
-  padding: 12px; display: flex; gap: 10px; align-items: center; min-height: 110px;
+  padding: 12px; display: flex; gap: 10px; align-items: center; min-height: 152px;
 }
 .view-tiles .lobby-card > *:not(.tile-art-bg) { position: relative; z-index: 1; }
 .view-tiles .lobby-card:hover { background: var(--glass-hover); }

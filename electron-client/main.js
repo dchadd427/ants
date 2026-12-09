@@ -549,7 +549,7 @@ async function fetchHubState() {
       lobbies: [],
       live: [],
       stats: null,
-      pool: computeLobbyPool(0, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10),
+      pool: computeLobbyPool(0, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10),
       fetchedAt: Date.now(),
       error: lobbiesRes.error || 'Offline',
     };
@@ -572,7 +572,7 @@ async function fetchHubState() {
   const stats = statsRes.ok && statsRes.data && typeof statsRes.data === 'object' ? statsRes.data : null;
 
   const takenCount = lobbies.length + live.length;
-  const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 50, DEFAULT_STEP_SIZE || 10);
+  const pool = computeLobbyPool(takenCount, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10);
 
   if (online && discordClientIdDiscovery) {
     discordClientIdDiscovery.discover().catch(() => {});

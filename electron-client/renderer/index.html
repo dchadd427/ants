@@ -154,7 +154,7 @@
             <div class="filter-pills" id="hubFilterPills">
               <button class="pill active" type="button" data-filter="all">All</button>
               <button class="pill" type="button" data-filter="open">Open &amp; Waiting (<span id="countOpenPill">0</span>)</button>
-              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">50</span>)</button>
+              <button class="pill" type="button" data-filter="empty">Empty Rooms (<span id="countEmptyPill">25</span>)</button>
               <button class="pill" type="button" data-filter="live">In-Progress (<span id="countLivePill">0</span>)</button>
             </div>
             <div class="hub-actions">
@@ -168,7 +168,17 @@
             </div>
           </div>
 
-          <section id="openGamesSection">
+          <section id="allRoomsSection">
+            <div class="section-head">
+              <div class="section-label">
+                <span class="bar open"></span>
+                <span>All Lobbies</span>
+              </div>
+            </div>
+            <div id="allRoomsGrid" class="lobby-list-container"></div>
+          </section>
+
+          <section id="openGamesSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar open"></span>
@@ -178,7 +188,7 @@
             <div id="openGamesGrid" class="lobby-list-container"></div>
           </section>
 
-          <section id="emptyRoomsSection">
+          <section id="emptyRoomsSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar"></span>
@@ -188,7 +198,7 @@
             <div id="emptyRoomsGrid" class="empty-list-container"></div>
           </section>
 
-          <section id="liveGamesSection">
+          <section id="liveGamesSection" class="hidden">
             <div class="section-head">
               <div class="section-label">
                 <span class="bar live"></span>
