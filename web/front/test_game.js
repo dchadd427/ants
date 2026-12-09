@@ -85,6 +85,7 @@
 
     // "Back to editor" asks once; the tab then closes (the map maker's tab is still there, as it was), or, when this tab was not opened from a map maker, goes to the map maker
     function leave(win, id) {
+        if (win.antsPlayerLeave && typeof win.antsPlayerLeave.disarm === 'function') win.antsPlayerLeave.disarm();
         try { if (win.opener && !win.opener.closed && typeof win.opener.antsTestGameBack === 'function') win.opener.antsTestGameBack(id); } catch (e) { /* the editor's tab does not answer: it is still there */ }
         try { win.close(); } catch (e) { /* the browser keeps a tab that it did not open for a script */ }
         win.setTimeout(function () { if (!win.closed) win.location.assign(EDITOR); }, 300);

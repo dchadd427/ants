@@ -439,16 +439,86 @@
         if (typeof doc.addEventListener === 'function') doc.addEventListener('DOMContentLoaded', wrapLeaveHooks);
         if (typeof win.setTimeout === 'function') win.setTimeout(wrapLeaveHooks, 0);
 
+        var quietTimer = null;
+        var quietCtx = null;
+
+        function audioContext() {
+            try {
+                return (win.Module && win.Module.SDL2 && win.Module.SDL2.audioContext) || null;
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function clearQuietResume() {
+            if (quietTimer !== null) {
+                if (typeof win.clearTimeout === 'function') {
+                    try { win.clearTimeout(quietTimer); } catch (e) {}
+                }
+                quietTimer = null;
+            }
+            quietCtx = null;
+        }
+
+        function resumeAfterDialog() {
+            var ctx = quietCtx;
+            quietTimer = null;
+            quietCtx = null;
+            if (!ctx || ctx.state === 'running' || ctx.state === 'closed' || typeof ctx.resume !== 'function') return;
+            try {
+                var go = ctx.resume();
+                if (go && typeof go.catch === 'function') go.catch(function () {});
+            } catch (e) {}
+        }
+
+        function silenceForUnloadDialog() {
+            var ctx = audioContext();
+            if (!ctx || ctx.state === 'closed') {
+                clearQuietResume();
+                return;
+            }
+            var paused = false;
+            if (ctx.state === 'running' && typeof ctx.suspend === 'function') {
+                try {
+                    var stop = ctx.suspend();
+                    paused = true;
+                    if (stop && typeof stop.catch === 'function') stop.catch(function () {});
+                } catch (e) {
+                    paused = false;
+                }
+            } else if (ctx === quietCtx) {
+                paused = true;
+            }
+            if (!paused) {
+                clearQuietResume();
+                return;
+            }
+            if (quietTimer !== null) {
+                if (typeof win.clearTimeout === 'function') {
+                    try { win.clearTimeout(quietTimer); } catch (e) {}
+                }
+                quietTimer = null;
+            }
+            quietCtx = ctx;
+            if (typeof win.setTimeout === 'function') {
+                var timer = win.setTimeout(resumeAfterDialog, 150);
+                if (quietCtx === ctx) quietTimer = timer;
+            }
+        }
+
         // Accidental close / refresh / back-button guard (NEVER calls _ants_leave_match() so rejoin key survives!)
         win.addEventListener('beforeunload', function (e) {
             if (confirmedLeave) return;
             var state = readLiveState(win);
             var v = verdict(state);
             if (!v.warn) return;
+            silenceForUnloadDialog();
             e.preventDefault();
             e.returnValue = '';
             return '';
         });
+
+        win.addEventListener('pagehide', clearQuietResume);
 
         var controller = {
             requestNavigation: requestNavigation,
