@@ -777,3 +777,294 @@ test('auth_popup_done.js notifies BroadcastChannel and localStorage, auto-closes
   clickHandler();
   assert.equal(closeCalls, 2, 'clicking #close-btn must call window.close()');
 });
+
+test('security_guards: parseCodesignHasDeveloperId detects Developer ID and rejects ad-hoc/unsigned', () => {
+  const validDevId = [
+    'Executable=/Applications/Ants & Uncles.app/Contents/MacOS/Ants & Uncles',
+    'Identifier=org.playants.ants3d',
+    'Format=app bundle with Mach-O universal (x86_64 arm64)',
+    'Authority=Developer ID Application: Ants Studio LLC (ABCDE12345)',
+    'Authority=Developer ID Certification Authority',
+    'Authority=Apple Root CA',
+  ].join('\n');
+  assert.equal(guards.parseCodesignHasDeveloperId(validDevId), true);
+  assert.equal(guards.parseCodesignHasDeveloperId(validDevId.replace(/\n/g, '\r\n')), true);
+
+  const adhocOutput = [
+    'Executable=/Applications/Ants & Uncles.app/Contents/MacOS/Ants & Uncles',
+    'Identifier=org.playants.ants3d',
+    'Signature=adhoc',
+    'Info.plist=not bound',
+  ].join('\n');
+  assert.equal(guards.parseCodesignHasDeveloperId(adhocOutput), false);
+
+  const adhocSpoofed = 'Signature=adhoc\nAuthority=Developer ID Application: Spoofed\n';
+  assert.equal(guards.parseCodesignHasDeveloperId(adhocSpoofed), false);
+
+  const devCert = 'Authority=Apple Development: Dev Name (XYZ123)\n';
+  assert.equal(guards.parseCodesignHasDeveloperId(devCert), false);
+
+  assert.equal(guards.parseCodesignHasDeveloperId('code object is not signed at all'), false);
+  assert.equal(guards.parseCodesignHasDeveloperId(''), false);
+  assert.equal(guards.parseCodesignHasDeveloperId(null), false);
+});
+
+test('security_guards: buildValidatedReleaseUrl and isAllowedReleaseDownloadUrl strictly pin GitHub releases', () => {
+  assert.equal(
+    guards.buildValidatedReleaseUrl('0.24.5'),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.5'
+  );
+  assert.equal(
+    guards.buildValidatedReleaseUrl('v1.2.3-beta.1'),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v1.2.3-beta.1'
+  );
+  assert.equal(
+    guards.buildValidatedReleaseUrl('  0.24.4  '),
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4'
+  );
+
+  for (const badVer of ['', null, undefined, 123, '../evil', '0.24.5?x=1', '0.24.5#frag', '0.24', 'latest']) {
+    const built = guards.buildValidatedReleaseUrl(badVer);
+    assert.equal(built, 'https://github.com/dchadd427/ants-dist/releases/latest');
+    assert.equal(guards.isAllowedReleaseDownloadUrl(built), true);
+  }
+
+  const allowed = [
+    'https://github.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v1.0.0-rc.2',
+  ];
+  for (const url of allowed) {
+    assert.equal(guards.isAllowedReleaseDownloadUrl(url), true, `must allow ${url}`);
+  }
+
+  const blocked = [
+    'http://github.com/dchadd427/ants-dist/releases/latest',
+    'https://evil.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/other/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?download=1',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4#top',
+    'https://user:pass@github.com/dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/../evil',
+    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/extra',
+    'https://github.com/dchadd427/ants-dist/releases/download/v0.24.4/Ants.dmg',
+    'https://github.com\\dchadd427/ants-dist/releases/latest',
+    'https://github.com/dchadd427/ants-dist/releases/latest\n',
+    '',
+    null,
+  ];
+  for (const url of blocked) {
+    assert.equal(guards.isAllowedReleaseDownloadUrl(url), false, `must reject ${String(url)}`);
+  }
+});
+
+test('security_guards: shouldUseManualMacUpdate triggers only for packaged unsigned darwin builds', () => {
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: true, hasDeveloperIdCert: false }), true);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: true, hasDeveloperIdCert: true }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'darwin', isPackaged: false, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'win32', isPackaged: true, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate({ platform: 'linux', isPackaged: true, hasDeveloperIdCert: false }), false);
+  assert.equal(guards.shouldUseManualMacUpdate(null), false);
+});
+
+async function withMainUpdaterHarness({ platform, codesignStderr, codesignStatus = 0 }, fn) {
+  const { EventEmitter } = require('node:events');
+  const Module = require('node:module');
+  const os = require('node:os');
+  const childProcess = require('node:child_process');
+
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-updater-test-'));
+  const rendererFileUrl = pathToFileURL(path.join(CLIENT_DIR, 'renderer', 'index.html')).href;
+  const ipcHandlers = new Map();
+  const sentMessages = [];
+  const externalOpens = [];
+  let quitAndInstallCalls = 0;
+  let codesignCalls = 0;
+
+  const mainFrame = { url: rendererFileUrl };
+  const fakeWebContents = Object.assign(new EventEmitter(), {
+    id: 1,
+    mainFrame,
+    isDestroyed: () => false,
+    getURL: () => rendererFileUrl,
+    send: (channel, payload) => sentMessages.push({ channel, payload }),
+    setWindowOpenHandler: () => {},
+    openDevTools: () => {},
+  });
+
+  class FakeBrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      this.webContents = fakeWebContents;
+    }
+    loadFile() { return Promise.resolve(); }
+    isDestroyed() { return false; }
+    isMinimized() { return false; }
+    isVisible() { return true; }
+    show() {}
+    hide() {}
+    focus() {}
+    restore() {}
+    minimize() {}
+    setMenuBarVisibility() {}
+    setTitle() {}
+  }
+
+  class FakeTray extends EventEmitter {
+    setToolTip() {}
+    setContextMenu() {}
+    destroy() {}
+    isDestroyed() { return false; }
+  }
+
+  const fakeApp = Object.assign(new EventEmitter(), {
+    isPackaged: true,
+    getVersion: () => '0.24.4',
+    getPath: () => userDataDir,
+    requestSingleInstanceLock: () => true,
+    setAsDefaultProtocolClient: () => true,
+    whenReady: () => Promise.resolve(),
+    quit: () => {},
+    exit: () => {},
+    dock: { show: () => {}, hide: () => {} },
+  });
+
+  const fakeUpdater = Object.assign(new EventEmitter(), {
+    autoDownload: false,
+    autoInstallOnAppQuit: false,
+    checkForUpdates: async () => {},
+    quitAndInstall: () => { quitAndInstallCalls += 1; },
+  });
+
+  const fakeElectron = {
+    app: fakeApp,
+    BrowserWindow: FakeBrowserWindow,
+    ipcMain: { handle: (ch, handler) => ipcHandlers.set(ch, handler), on: () => {} },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    Menu: { setApplicationMenu: () => {}, buildFromTemplate: () => ({}) },
+    nativeImage: { createEmpty: () => ({ isEmpty: () => true }), createFromPath: () => ({ isEmpty: () => true }) },
+    powerMonitor: new EventEmitter(),
+    screen: { getAllDisplays: () => [], getPrimaryDisplay: () => ({ id: 1, bounds: { width: 1920, height: 1080 } }) },
+    session: {
+      defaultSession: {
+        setPermissionRequestHandler: () => {},
+        setPermissionCheckHandler: () => {},
+        cookies: { get: async () => [], remove: async () => {} },
+        webRequest: { onBeforeRequest: () => {}, onHeadersReceived: () => {}, onBeforeSendHeaders: () => {} },
+      },
+    },
+    shell: { openExternal: async (url) => { externalOpens.push(url); } },
+    Tray: FakeTray,
+  };
+
+  const fakeChildProcess = {
+    ...childProcess,
+    spawnSync: (cmd, args, opts) => {
+      if (cmd === 'codesign') {
+        codesignCalls += 1;
+        return { status: codesignStatus, stdout: '', stderr: codesignStderr, error: null };
+      }
+      return childProcess.spawnSync(cmd, args, opts);
+    },
+  };
+
+  const mainPath = path.join(CLIENT_DIR, 'main.js');
+  const origLoad = Module._load;
+  const origPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+  const prevNoWatch = process.env.ANTS_NO_WATCH;
+  const origSetTimeout = global.setTimeout;
+  const scheduledTimers = [];
+  global.setTimeout = (cb, ms, ...rest) => {
+    const t = origSetTimeout(cb, ms, ...rest);
+    if (typeof t.unref === 'function') t.unref();
+    scheduledTimers.push(t);
+    return t;
+  };
+  process.env.ANTS_NO_WATCH = '1';
+  delete require.cache[mainPath];
+  Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+  Module._load = function patchedLoad(request) {
+    if (request === 'electron') return fakeElectron;
+    if (request === 'electron-updater') return { autoUpdater: fakeUpdater };
+    if (request === 'child_process') return fakeChildProcess;
+    return origLoad.apply(this, arguments);
+  };
+
+  try {
+    require(mainPath);
+    await new Promise((r) => origSetTimeout(r, 20));
+    await fn({
+      ipcHandlers,
+      fakeUpdater,
+      sentMessages,
+      externalOpens,
+      authEvent: { sender: fakeWebContents, senderFrame: mainFrame },
+      getQuitAndInstallCalls: () => quitAndInstallCalls,
+      getCodesignCalls: () => codesignCalls,
+    });
+  } finally {
+    for (const t of scheduledTimers) clearTimeout(t);
+    global.setTimeout = origSetTimeout;
+    Module._load = origLoad;
+    if (origPlatformDesc) Object.defineProperty(process, 'platform', origPlatformDesc);
+    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    delete require.cache[mainPath];
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+  }
+}
+
+test('main.js updater: unsigned packaged macOS disables autoDownload and opens validated GitHub Releases URL', async () => {
+  await withMainUpdaterHarness(
+    { platform: 'darwin', codesignStderr: 'Signature=adhoc\n', codesignStatus: 0 },
+    async ({ ipcHandlers, fakeUpdater, sentMessages, externalOpens, authEvent, getQuitAndInstallCalls, getCodesignCalls }) => {
+      const checkRes = await ipcHandlers.get('updater:check')(authEvent);
+      assert.equal(checkRes.ok, true);
+      assert.equal(fakeUpdater.autoDownload, false);
+      assert.equal(fakeUpdater.autoInstallOnAppQuit, false);
+      assert.equal(getCodesignCalls(), 1, 'codesign check should be cached after first invocation');
+
+      fakeUpdater.emit('update-available', { version: '0.25.0' });
+      const availMsg = sentMessages.find((m) => m.channel === 'updater:status' && m.payload.status === 'available');
+      assert.ok(availMsg, 'must emit updater:status available');
+      assert.equal(availMsg.payload.manualDownload, true);
+      assert.equal(availMsg.payload.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
+
+      const installRes = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(installRes.ok, true);
+      assert.equal(installRes.manualDownload, true);
+      assert.equal(installRes.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
+      assert.deepEqual(externalOpens, ['https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0']);
+      assert.equal(getQuitAndInstallCalls(), 0);
+      assert.equal(getCodesignCalls(), 1, 'codesign result remains cached across install');
+
+      fakeUpdater.emit('update-not-available', { version: '0.24.4' });
+      const noUpdateInstall = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(noUpdateInstall.ok, false);
+      assert.equal(getQuitAndInstallCalls(), 0);
+    }
+  );
+});
+
+test('main.js updater: Developer ID signed packaged macOS keeps native autoDownload and quitAndInstall', async () => {
+  await withMainUpdaterHarness(
+    { platform: 'darwin', codesignStderr: 'Authority=Developer ID Application: Ants Studio LLC (TEAM123)\n', codesignStatus: 0 },
+    async ({ ipcHandlers, fakeUpdater, sentMessages, externalOpens, authEvent, getQuitAndInstallCalls }) => {
+      const checkRes = await ipcHandlers.get('updater:check')(authEvent);
+      assert.equal(checkRes.ok, true);
+      assert.equal(fakeUpdater.autoDownload, true);
+      assert.equal(fakeUpdater.autoInstallOnAppQuit, true);
+
+      fakeUpdater.emit('update-available', { version: '0.25.0' });
+      const availMsg = sentMessages.find((m) => m.channel === 'updater:status' && m.payload.status === 'available');
+      assert.ok(availMsg);
+      assert.equal(availMsg.payload.manualDownload, undefined);
+
+      const installRes = await ipcHandlers.get('updater:install')(authEvent);
+      assert.equal(installRes.ok, true);
+      assert.equal(getQuitAndInstallCalls(), 1);
+      assert.deepEqual(externalOpens, []);
+    }
+  );
+});

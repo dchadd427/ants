@@ -6,7 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { pathToFileURL } = require('url');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { app, BrowserWindow, ipcMain, dialog, Menu, nativeImage, powerMonitor, screen, session, shell, Tray } = require('electron');
 const { computeLobbyPool, DEFAULT_BASE_SIZE, DEFAULT_STEP_SIZE } = require('./src/lobby_pool');
 const {
@@ -52,6 +52,10 @@ const {
   applyDesktopWsBeforeSendHeaders,
   applyDesktopResponseHeaders,
   findGameBinarySafe,
+  parseCodesignHasDeveloperId,
+  buildValidatedReleaseUrl,
+  isAllowedReleaseDownloadUrl,
+  shouldUseManualMacUpdate,
 } = require('./src/security_guards');
 const {
   createDiscordRpcClient,
@@ -162,6 +166,8 @@ let adminWindow = null;
 let adminWindowOrigin = '';
 let autoUpdaterInstance = null;
 let updaterWired = false;
+let cachedMacHasDeveloperId = null;
+let pendingManualReleaseUrl = '';
 let companionServer = null;
 let pendingDeepLinkRoom = '';
 let lastExternalDeepLink = { room: '', at: 0 };
@@ -1807,21 +1813,74 @@ function getAutoUpdater() {
   return autoUpdaterInstance;
 }
 
+function detectMacHasDeveloperIdCert() {
+  if (cachedMacHasDeveloperId !== null) return cachedMacHasDeveloperId;
+  if (process.platform !== 'darwin' || !app.isPackaged) {
+    cachedMacHasDeveloperId = false;
+    return false;
+  }
+  try {
+    const appBundlePath = path.resolve(process.execPath, '..', '..', '..');
+    // codesign -dv writes signature details to stderr on exit 0; spawnSync captures both streams.
+    const res = spawnSync('codesign', ['-dv', appBundlePath], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 3000,
+    });
+    if (res && !res.error && res.status === 0) {
+      const combined = `${res.stdout || ''}\n${res.stderr || ''}`;
+      cachedMacHasDeveloperId = parseCodesignHasDeveloperId(combined);
+    } else {
+      cachedMacHasDeveloperId = false;
+    }
+  } catch (_err) {
+    cachedMacHasDeveloperId = false;
+  }
+  return cachedMacHasDeveloperId;
+}
+
+function isManualMacUpdateMode() {
+  if (process.platform !== 'darwin' || !app.isPackaged) return false;
+  return shouldUseManualMacUpdate({
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    hasDeveloperIdCert: detectMacHasDeveloperIdCert(),
+  });
+}
+
 function setupAutoUpdater() {
   if (updaterWired) return getAutoUpdater();
   const updater = getAutoUpdater();
   if (!updater) return null;
   updaterWired = true;
-  updater.autoDownload = true;
-  updater.autoInstallOnAppQuit = true;
+  const manualMacUpdate = isManualMacUpdateMode();
+  if (manualMacUpdate) {
+    updater.autoDownload = false;
+    updater.autoInstallOnAppQuit = false;
+  } else {
+    updater.autoDownload = true;
+    updater.autoInstallOnAppQuit = true;
+  }
 
   updater.on('checking-for-update', () => {
     sendUpdaterStatus({ status: 'checking', version: app.getVersion() });
   });
   updater.on('update-available', (info) => {
-    sendUpdaterStatus({ status: 'available', version: (info && info.version) || '' });
+    const version = (info && info.version) || '';
+    if (manualMacUpdate) {
+      pendingManualReleaseUrl = buildValidatedReleaseUrl(version);
+      sendUpdaterStatus({
+        status: 'available',
+        version,
+        manualDownload: true,
+        releaseUrl: pendingManualReleaseUrl,
+      });
+      return;
+    }
+    sendUpdaterStatus({ status: 'available', version });
   });
   updater.on('update-not-available', (info) => {
+    if (manualMacUpdate) pendingManualReleaseUrl = '';
     sendUpdaterStatus({ status: 'not-available', version: (info && info.version) || app.getVersion() });
   });
   updater.on('download-progress', (progress) => {
@@ -2526,6 +2585,13 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('updater:install', (event) => {
     assertAuthorizedIpc(event);
+    if (isManualMacUpdateMode()) {
+      if (pendingManualReleaseUrl && isAllowedReleaseDownloadUrl(pendingManualReleaseUrl)) {
+        shell.openExternal(pendingManualReleaseUrl);
+        return { ok: true, manualDownload: true, releaseUrl: pendingManualReleaseUrl };
+      }
+      return { ok: false, error: 'No update release available.' };
+    }
     const updater = getAutoUpdater();
     if (updater && app.isPackaged) {
       isQuitting = true;
