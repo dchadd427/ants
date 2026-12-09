@@ -1184,10 +1184,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 
     // 2. Camera- and sim-tick-cached, strictly fog-gated shadow depth pass (gated by quality & shadows toggle)
     const int32_t quality_int = std::clamp(static_cast<int32_t>(view.graphics_quality), 0, 3);
+    const bool is_mobile_web = web_is_mobile_gpu();
+    // On mobile WebGL2 Medium, keep the terrain fragment shader on the fast Low tier (avoids Mali/Adreno
+    // register spills from 3x3 Voronoi gravel & 4-tap mud/water loops) while keeping Medium ants/shadows/FXAA.
+    const int32_t terrain_quality = (is_mobile_web && quality_int == 1) ? 0 : quality_int;
     const bool include_grass_shadows = (view.graphics_quality >= GraphicsQuality::High);
     const bool high_detail_unit_shadows = (view.graphics_quality >= GraphicsQuality::High);
     if (view.shadows_enabled) {
-        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality, web_is_mobile_gpu());
+        const int32_t desired_shadow_size = shadow_map_size_for(view.graphics_quality, is_mobile_web);
         const bool failed_this_size = shadow_target_failed_ && failed_shadow_size_ == desired_shadow_size;
         if (!failed_this_size && (shadow_fbo_ == 0u || shadow_tex_ == 0u || shadow_map_size_ != desired_shadow_size)) {
             std::string shadow_err;
@@ -1401,10 +1405,10 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 4. Terrain Pass 0 (opaque land Y=0) + Pass 1 (recessed pond bed, shoreline banks & basin seal) + decorative outer meadow apron
     stats_.terrain_draw_calls += terrain_.draw_pass(
         0, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
     stats_.terrain_draw_calls += terrain_.draw_pass(
         1, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
 
     auto draw_meadow_apron = [&](float span_tiles, bool alpha_feather) {
         if (!apron_prog_ || sky_vao_ == 0u) return;
@@ -1653,7 +1657,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     // 7. Terrain Pass 2 (translucent animated water surface Y=+0.004 over recessed pond bed & swimmers)
     stats_.terrain_draw_calls += terrain_.draw_pass(
         2, view_proj, cached_light_vp_, view_dir, preset.terrain,
-        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, quality_int);
+        shadow_bind_tex, shadow_texel, use_shadow, fog_enabled, view.time_sec, glows_, ripples_, fly_ptr, terrain_quality);
 
     // 8. Blend 3D Ants + Blend 3D Items (glass, translucent jelly)
     if (!combined_instances_.empty()) {

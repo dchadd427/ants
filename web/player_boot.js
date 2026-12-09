@@ -733,7 +733,7 @@ function antsClassifyGpu(gl) {
     var isMobile = antsIsMobileDevice();
     var isDiscrete = !isMobile && /rtx|gtx|geforce|radeon rx|radeon pro|arc |quadro|titan|apple m[1-9]/i.test(renderer);
     var tier = 1;
-    if (isSoftware) tier = 0;
+    if (isSoftware || isMobile) tier = 0;
     else if (isDiscrete) tier = 3;
     else if (!isMobile) tier = 2;
     var info = { renderer: renderer, vendor: vendor, tier: tier, isSoftware: isSoftware, isMobile: isMobile };
