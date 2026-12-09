@@ -53,8 +53,10 @@ inline constexpr const char* kDefaultWebResolution = "1920x1080";
 inline constexpr const char* kDefaultMobileWebResolution = "1280x720";
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
+inline constexpr bool kDefaultShadows = false;         // Real-time shadow maps off by default on Web (contact shadows stay on)
 #else
 inline constexpr int32_t kDefaultGraphicsQuality = 2;  // High
+inline constexpr bool kDefaultShadows = true;
 #endif
 
 /// Desktop display mode: Windowed (0), Borderless fullscreen (1), or exclusive Fullscreen (2).
@@ -184,7 +186,7 @@ struct MenuSettings {
     int32_t cursor_size{50};        // 3D pointer size slider, 0 .. 99 (0 -> 18 px, 50 -> 32 px, 99 -> 64 px @ 1x DPI)
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
-    bool shadows{true};             // 3D dynamic sun shadows: on until a player switches them off
+    bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)

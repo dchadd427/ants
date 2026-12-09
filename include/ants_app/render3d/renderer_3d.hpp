@@ -107,7 +107,11 @@ struct Render3DViewParams {
     bool show_tile_grid{false};
     LightingPreset lighting_preset{LightingPreset::Day};
     GraphicsQuality graphics_quality{kDefaultGraphicsQuality};
+#if defined(__EMSCRIPTEN__)
+    bool shadows_enabled{false};
+#else
     bool shadows_enabled{true};
+#endif
     uint32_t storm_seed{0u};
     FlyoverCamera3D flyover{};
     const std::vector<TutorialBeacon3D>* tutorial_beacons{nullptr};
@@ -181,19 +185,19 @@ public:
         if (is_mobile) {
             switch (quality) {
                 case GraphicsQuality::Low:    return 750000;
-                case GraphicsQuality::Medium: return 1150000;
+                case GraphicsQuality::Medium: return 1000000;
                 case GraphicsQuality::High:   return 1600000;
                 case GraphicsQuality::Ultra:  return 0;
             }
-            return 1150000;
+            return 1000000;
         }
         switch (quality) {
             case GraphicsQuality::Low:    return 1000000;
-            case GraphicsQuality::Medium: return 2073600;  // crisp 1080p cap
-            case GraphicsQuality::High:   return 0;
+            case GraphicsQuality::Medium: return 1500000;
+            case GraphicsQuality::High:   return 2073600;  // crisp 1080p cap
             case GraphicsQuality::Ultra:  return 0;
         }
-        return 2073600;
+        return 1500000;
     }
 
     static constexpr float web_shadow_cadence_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
