@@ -340,16 +340,21 @@ def _add_carry_walk(scene: SceneBuilder, ant_class: str) -> AnimationClip:
     tail_nodes = [n for n in ("bandana_tails", "bandana_tail_lower") if n in scene.nodes and scene.get_node(n)]
     tail_d: Dict[str, List[Vec3]] = {n: [] for n in tail_nodes}
 
+    is_combat = ant_class == "combat"
+    sway_m = 0.45 if is_combat else 1.0
+    twist_m = 0.55 if is_combat else 1.0
+    bob_m = 0.78 if is_combat else 1.0
+
     for k in range(n_steps + 1):
         ph = 2.0 * math.pi * (k / n_steps)
         s1, c1 = math.sin(ph), math.cos(ph)
         s2, c2 = math.sin(2.0 * ph), math.cos(2.0 * ph)
         bob = 0.5 * (1.0 - c2)
         # Subtle counter-lean (-rz leans slightly right to counterbalance lunchbox weight on the left!)
-        ub_t.append((bx + 0.012 * s1, by - 0.010 + 0.038 * bob, bz + 0.010 + 0.008 * s2))
-        ub_d.append((+0.11 + 0.055 * bob, -0.105 * s1, +0.042 * s1 - 0.026))
-        hd_d.append((-0.08 - 0.036 * bob, +0.075 * s1, -0.030 * s1 + 0.018))
-        gs_d.append((-0.07 + 0.13 * c2, +0.10 * s1, 0.0))
+        ub_t.append((bx + 0.012 * sway_m * s1, by - 0.010 + 0.038 * bob_m * bob, bz + 0.010 + 0.008 * s2))
+        ub_d.append((+0.11 + 0.055 * bob_m * bob, -0.105 * twist_m * s1, +0.042 * sway_m * s1 - 0.026 * sway_m))
+        hd_d.append((-0.08 - 0.036 * bob_m * bob, +0.075 * twist_m * s1, -0.030 * sway_m * s1 + 0.018 * sway_m))
+        gs_d.append((-0.07 + 0.13 * bob_m * c2, +0.10 * twist_m * s1, 0.0))
         # Left arm hangs naturally at the left hip and swings freely back and forth (`rx` fore-and-aft pendulum
         # in natural counter-phase to `arm_right`), carrying the swinging lunchbox beside the leg with clean clearance.
         l_swing = -0.54 * l_sc * s1
@@ -650,7 +655,7 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
         root_eulers.append(_lerp3(r_prone, r_upright, peek))
 
         root_z_com.append((1.0 - peek) * (0.012 * s2))
-        air_prone = 0.118 + 0.022 * s2
+        air_prone = 0.024 + 0.014 * s2
         air_upright = 0.020 + 0.026 * peek_bob
         min_air_y.append(air_prone + (air_upright - air_prone) * peek)
 
@@ -680,8 +685,8 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
         fr_upright = (-0.14 + 0.06 * peek_bob, 0.0, -0.06)
         fr_d.append(_lerp3(fr_prone, fr_upright, peek))
 
-        ant_l_d.append(_lerp3((-0.18 + 0.06 * s2, 0.0, +0.05 * s2), (-0.08 + 0.09 * peek_bob, 0.0, +0.11 * look_s), peek))
-        ant_r_d.append(_lerp3((-0.18 - 0.06 * s2, 0.0, -0.05 * s2), (-0.08 - 0.09 * peek_bob, 0.0, -0.11 * look_s), peek))
+        ant_l_d.append(_lerp3((+1.18 + 0.06 * s2, 0.0, +0.05 * s2), (-0.08 + 0.09 * peek_bob, 0.0, +0.11 * look_s), peek))
+        ant_r_d.append(_lerp3((+1.18 - 0.06 * s2, 0.0, -0.05 * s2), (-0.08 - 0.09 * peek_bob, 0.0, -0.11 * look_s), peek))
 
         for ln, phase in (
             ("leg_mid_left", 0.0),
@@ -731,74 +736,180 @@ def _add_swimmer_idle_water(scene: SceneBuilder) -> AnimationClip:
 
 
 def _add_swimmer_bridge_demolish(scene: SceneBuilder, clip_name: str, dur: float, *, water: bool) -> AnimationClip:
-    """Attach Swimmer's authentic 1998 reverse-pry bridge demolition clip (`asdbl` 0.48s / `asdbw` 0.50s)."""
+    """Attach Swimmer's authentic 1998 forward-dig & rearward scoop-back bridge removal clips (`asdbl` 0.48s / `asdbw` 0.50s)."""
     fracs = [0.00, 0.125, 0.25, 0.375, 0.50, 0.625, 0.75, 0.875, 1.00]
     times = [round(dur * f, 5) for f in fracs]
     bx, by, bz = _rest_t(scene, "upper_body")
-    depth = 1.22 if water else 1.00
 
-    # Wedge shovel low under bridge planks (f1..f2) -> explosive rearward pry & plank rip (f3..f5) -> reset.
-    ub_t = [
-        (bx, by + dy * depth, bz + dz)
-        for dy, dz in (
-            (0.000, 0.000),
-            (-0.024, +0.022),
-            (-0.036, +0.032),
-            (-0.012, -0.010),
-            (+0.016, -0.028),
-            (+0.022, -0.032),
-            (+0.008, -0.016),
-            (-0.004, -0.004),
-            (0.000, 0.000),
-        )
-    ]
-    ub_e = [
-        (0.00, 0.00, 0.00),
-        (+0.38, -0.14, +0.04),
-        (+0.54, -0.20, +0.06),
-        (+0.10, +0.06, -0.04),
-        (-0.24, +0.24, -0.10),
-        (-0.32, +0.30, -0.12),
-        (-0.18, +0.18, -0.06),
-        (-0.05, +0.05, -0.02),
-        (0.00, 0.00, 0.00),
-    ]
-    hd_e = [(-0.45 * rx, -0.55 * ry, 0.0) for rx, ry, _ in ub_e]
-    ar_d = [
-        (0.00, 0.00, 0.00),
-        (+0.18, -0.12, -0.10),
-        (+0.32, -0.18, -0.16),
-        (-0.24, -0.08, -0.24),
-        (-0.78, +0.06, -0.44),
-        (-0.92, +0.10, -0.52),
-        (-0.62, +0.06, -0.34),
-        (-0.20, 0.00, -0.10),
-        (0.00, 0.00, 0.00),
-    ]
-    fr_d = [
-        (0.00, 0.00, 0.00),
-        (+0.14, -0.08, -0.08),
-        (+0.22, -0.12, -0.12),
-        (-0.16, +0.08, +0.10),
-        (-0.34, +0.16, +0.24),
-        (-0.40, +0.20, +0.28),
-        (-0.24, +0.12, +0.16),
-        (-0.08, +0.04, +0.04),
-        (0.00, 0.00, 0.00),
-    ]
-    al_d = [
-        (0.00, 0.00, 0.00),
-        (-0.16, +0.14, +0.22),
-        (-0.26, +0.20, +0.30),
-        (-0.22, -0.08, +0.36),
-        (-0.14, -0.24, +0.50),
-        (-0.10, -0.30, +0.58),
-        (-0.12, -0.18, +0.38),
-        (-0.06, -0.06, +0.14),
-        (0.00, 0.00, 0.00),
-    ]
+    if water:
+        # Authentic 1998 underwater bridge remove (`9asdw701..906.bmp`, 500 ms, shovelwater.wav at 180 ms):
+        # Head/goggles/snorkel/antennae stay cleanly submerged below Y = +0.004 at depth_frac = -0.98, while
+        # ONLY the yellow shovel rises out (`+0.30..+0.55`), reaches FORWARD onto the bridge, digs & scoops BACKWARD!
+        ub_t = [
+            (bx, by + dy, bz + dz)
+            for dy, dz in (
+                (-0.012, +0.006),  # f0 submerged start
+                (+0.020, +0.028),  # f1 rising shovel lunges forward onto bridge
+                (+0.036, +0.036),  # f2 shovel digs/wedges forward into bridge!
+                (+0.048, +0.010),  # f3 lifting scoop out (shovelwater.wav 180 ms)
+                (+0.054, -0.020),  # f4 high rearward scoop-back crest!
+                (+0.036, -0.026),  # f5 flinging dug bridge debris backward!
+                (+0.008, -0.012),  # f6 dipping back underwater
+                (-0.008, -0.002),  # f7 resetting
+                (-0.012, +0.006),  # loop wrap
+            )
+        ]
+        ub_e = [
+            (+0.22, +0.08, +0.02),
+            (+0.28, +0.20, +0.06),
+            (+0.32, +0.26, +0.08),
+            (+0.22, +0.04,  0.00),
+            (+0.14, -0.24, -0.08),
+            (+0.18, -0.30, -0.10),
+            (+0.24, -0.14, -0.04),
+            (+0.22, -0.02,  0.00),
+            (+0.22, +0.08, +0.02),
+        ]
+        hd_e = [
+            (+0.56, -0.04, 0.0),
+            (+0.64, -0.12, 0.0),
+            (+0.68, -0.16, 0.0),
+            (+0.74, -0.02, 0.0),
+            (+0.78, +0.16, 0.0),
+            (+0.72, +0.20, 0.0),
+            (+0.62, +0.08, 0.0),
+            (+0.58, +0.02, 0.0),
+            (+0.56, -0.04, 0.0),
+        ]
+        ar_d = [
+            (-1.35, +0.08, -0.44),  # f0 submerged preload
+            (-1.58, +0.24, -0.42),  # f1 shovel rises reaching FORWARD onto bridge!
+            (-1.66, +0.28, -0.40),  # f2 dig/wedge forward into bridge!
+            (-1.82, +0.08, -0.48),  # f3 pry & heave UP out of water (shovelwater.wav)!
+            (-1.90, -0.20, -0.50),  # f4 high rearward scoop-back!
+            (-1.72, -0.28, -0.46),  # f5 fling debris backward!
+            (-1.46, -0.12, -0.44),  # f6 dipping back down
+            (-1.38,  0.00, -0.44),  # f7 reset
+            (-1.35, +0.08, -0.44),
+        ]
+        fr_d = [
+            (-0.10, +0.04,  0.00),
+            (+0.16, +0.14, +0.14),  # extend forward into bridge
+            (+0.22, +0.18, +0.18),  # dig bite!
+            (-0.08,  0.00,  0.00),  # curl scoop upward
+            (-0.34, -0.18, -0.18),  # snap wrist BACKWARD tossing debris!
+            (-0.38, -0.20, -0.22),
+            (-0.22, -0.08, -0.08),
+            (-0.14,  0.00,  0.00),
+            (-0.10, +0.04,  0.00),
+        ]
+        al_d = [
+            (-0.36, -0.06, +0.36),
+            (-0.50, -0.18, +0.44),
+            (-0.56, -0.22, +0.48),
+            (-0.42,  0.00, +0.40),
+            (-0.24, +0.22, +0.48),
+            (-0.20, +0.26, +0.52),
+            (-0.28, +0.12, +0.42),
+            (-0.34, +0.02, +0.38),
+            (-0.36, -0.06, +0.36),
+        ]
+        sh_t0 = _rest_t(scene, "shovel")
+        sh_r0 = _rest_r(scene, "shovel")
+        sh_reach = [0.12, 0.28, 0.34, 0.40, 0.42, 0.32, 0.18, 0.12, 0.12]
+        sh_pitch = [+0.06, +0.24, +0.30, +0.06, -0.24, -0.30, -0.10, 0.00, +0.06]
+        sh_pos = [(sh_t0[0], sh_t0[1], sh_t0[2] + dz) for dz in sh_reach]
+        sh_rot = _quat_track(sh_r0, [(rx, 0.0, 0.0) for rx in sh_pitch])
+        ant_sweep = +1.18
+        toss_pos: List[Vec3] = [
+            _rest_t(scene, "swimmer_water_toss"),
+            _rest_t(scene, "swimmer_water_toss"),
+            (-0.14, 1.08, +0.68),  # f2 pried off bridge tile ahead!
+            (-0.16, 1.28, +0.36),  # f3 hauled up & backward!
+            (-0.14, 1.40, -0.02),  # f4 high rearward scoop-back crest!
+            (-0.12, 1.28, -0.34),  # f5 flying backward into pond!
+            (-0.10, 1.06, -0.54),  # f6 splashing behind swimmer
+            _rest_t(scene, "swimmer_water_toss"),
+            _rest_t(scene, "swimmer_water_toss"),
+        ]
+    else:
+        # Grounded bank-side bridge REMOVE (`asdbl`, 0.48 s, shovelgravel.wav at 240 ms):
+        # Lunge FAR FORWARD (+Z) onto bridge tile to dig/pick up dirt (f1-f2) -> yank HARD BACKWARD (-Z) scooping dirt behind (f3-f6)!
+        ub_t = [
+            (bx, by + dy, bz + dz)
+            for dy, dz in (
+                ( 0.000,  0.000),
+                (-0.028, +0.032),  # f1 lunge forward toward bridge
+                (-0.042, +0.046),  # f2 deep forward dig into bridge tile!
+                (-0.014, +0.004),  # f3 breaking dirt loose
+                (+0.020, -0.034),  # f4 explosive REARWARD haul & scoop-back (shovelgravel.wav)!
+                (+0.024, -0.042),  # f5 full rearward toss over right shoulder!
+                (+0.010, -0.020),  # f6 follow-through
+                (-0.004, -0.004),  # f7 reset
+                ( 0.000,  0.000),
+            )
+        ]
+        ub_e = [
+            ( 0.00,  0.00,  0.00),
+            (+0.44, +0.16, +0.06),  # reach forward into bridge!
+            (+0.58, +0.22, +0.08),  # deep forward dig wedge
+            (+0.12, -0.04, -0.02),
+            (-0.30, -0.28, -0.12),  # heavy rearward haul & twist back!
+            (-0.38, -0.34, -0.14),  # scoop-back throw apex!
+            (-0.20, -0.20, -0.08),
+            (-0.06, -0.06, -0.02),
+            ( 0.00,  0.00,  0.00),
+        ]
+        hd_e = [(-0.45 * rx, -0.55 * ry, 0.0) for rx, ry, _ in ub_e]
+        ar_d = [
+            ( 0.00,  0.00,  0.00),
+            (-0.24, +0.20, -0.12),  # thrust shovel forward onto bridge!
+            (-0.36, +0.26, -0.16),  # dig deep into forward bridge dirt
+            (-0.18, +0.06, -0.22),  # lifting loaded bridge dirt
+            (+0.24, -0.26, -0.44),  # YANK shovel BACKWARD & UP scooping dirt behind!
+            (+0.38, -0.34, -0.52),  # rearward toss apex!
+            (+0.18, -0.20, -0.34),
+            (+0.04, -0.06, -0.12),
+            ( 0.00,  0.00,  0.00),
+        ]
+        fr_d = [
+            ( 0.00,  0.00,  0.00),
+            (+0.18, +0.12, +0.10),  # reach blade straight forward
+            (+0.26, +0.16, +0.14),  # wedge under bridge dirt
+            (-0.16, -0.04, -0.04),
+            (-0.44, -0.20, -0.24),  # whip wrist BACKWARD flinging dirt behind!
+            (-0.50, -0.24, -0.28),
+            (-0.28, -0.12, -0.14),
+            (-0.08, -0.04, -0.04),
+            ( 0.00,  0.00,  0.00),
+        ]
+        al_d = [
+            ( 0.00,  0.00,  0.00),
+            (+0.16, -0.14, +0.22),  # left arm counter-balances forward lunge
+            (+0.24, -0.20, +0.30),
+            (-0.10, +0.04, +0.36),
+            (-0.38, +0.26, +0.48),  # left arm swings forward as counterweight to rearward haul!
+            (-0.46, +0.32, +0.54),
+            (-0.26, +0.18, +0.38),
+            (-0.08, +0.06, +0.14),
+            ( 0.00,  0.00,  0.00),
+        ]
+        sh_pos = None
+        sh_rot = None
+        ant_sweep = 0.0
+        toss_pos = [
+            _rest_t(scene, "swimmer_dirt_toss"),
+            _rest_t(scene, "swimmer_dirt_toss"),
+            (-0.18, 0.14, +0.76),  # f2 picked up from bridge tile ahead!
+            (-0.22, 0.32, +0.46),  # f3 hauled back off bridge!
+            (-0.20, 0.52, +0.10),  # f4 high rearward scoop-back (shovelgravel.wav)!
+            (-0.16, 0.54, -0.26),  # f5 flying behind swimmer!
+            (-0.12, 0.30, -0.50),  # f6 landing behind swimmer!
+            _rest_t(scene, "swimmer_dirt_toss"),
+            _rest_t(scene, "swimmer_dirt_toss"),
+        ]
 
-    # Floor safety guard: ensure shovel tip & body never clip below Y = 0.0 during low pry keyframes.
+    # Floor safety guard: ensure shovel tip & body never clip below Y = 0.0 during low dig keyframes.
     node_verts = _visible_node_verts(scene)
     ub_qs = _quat_track(_rest_r(scene, "upper_body"), ub_e)
     hd_qs = _quat_track(_rest_r(scene, "head_group"), hd_e)
@@ -818,6 +929,8 @@ def _add_swimmer_bridge_demolish(scene: SceneBuilder, clip_name: str, dur: float
             ov["forearm_right"] = {"rotation": fr_qs[k]}
         if al_qs:
             ov["arm_left"] = {"rotation": al_qs[k]}
+        if sh_pos is not None and sh_rot is not None and "shovel" in scene.nodes:
+            ov["shovel"] = {"translation": sh_pos[k], "rotation": sh_rot[k]}
         my = _eval_pose_min_y(scene, ov, node_verts)
         if my < 0.004:
             py += 0.006 - my
@@ -841,28 +954,23 @@ def _add_swimmer_bridge_demolish(scene: SceneBuilder, clip_name: str, dur: float
     for node_n, deltas in (("arm_right", ar_d), ("forearm_right", fr_d), ("arm_left", al_d)):
         if node_n in scene.nodes and scene.get_node(node_n):
             channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), deltas)))
+    if sh_pos is not None and sh_rot is not None and "shovel" in scene.nodes:
+        channels.append(AnimationChannel("shovel", "translation", list(times), sh_pos))
+        channels.append(AnimationChannel("shovel", "rotation", list(times), sh_rot))
+    for node_n, side in (("antenna_left", +1.0), ("antenna_right", -1.0)):
+        if node_n in scene.nodes and scene.get_node(node_n):
+            ant_del = [(ant_sweep - 0.16 * rx, 0.0, side * 0.10 * ry) for rx, ry, _ in ub_e]
+            channels.append(AnimationChannel(node_n, "rotation", list(times), _quat_track(_rest_r(scene, node_n), ant_del)))
 
     # Reuse Swimmer's hidden dirt/water toss FX prop to show dug mud clods/spray flying upward-back!
     toss_node = "swimmer_water_toss" if water else "swimmer_dirt_toss"
     if toss_node in scene.nodes:
-        hide_origin = _rest_t(scene, toss_node)
-        toss_pos: List[Vec3] = [
-            hide_origin,
-            hide_origin,
-            (-0.26, 0.14, +0.34),
-            (-0.22, 0.34, +0.24),
-            (-0.16, 0.52, +0.08),
-            (-0.12, 0.58, -0.10),
-            (-0.08, 0.36, -0.26),
-            hide_origin,
-            hide_origin,
-        ]
         toss_sc: List[Vec3] = [
             _TINY,
             _TINY,
             (0.65, 0.65, 0.65),
             (1.05, 1.05, 1.05),
-            (1.22, 1.15, 1.22) if water else (1.10, 1.05, 1.10),
+            (1.22, 1.15, 1.22) if water else (1.12, 1.08, 1.12),
             (1.15, 1.10, 1.15),
             (0.65, 0.65, 0.65),
             _TINY,

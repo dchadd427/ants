@@ -10,9 +10,10 @@ zero 1998 sprite reuse):
      - Invokes Blender Cycles (`--blender-render`, transparent film, fixed seed)
        to pose the Worker head in a charismatic 3/4-front hero portrait with
        rich emerald-green satin chitin, conformal warm-yellow eye rims, bold
-       glossy pupils + crisp catchlights, dark charcoal bent antennae & sculpted
-       mandibles, mounted directly in front of a bold 3D beveled crimson-red
-       spiky starburst backing that catches a soft real Cycles contact shadow.
+       glossy pupils + crisp catchlights, deep emerald `chitin_dark` bent
+       antennae & sculpted mandibles, mounted directly in front of a bold 3D
+       beveled crimson-red spiky starburst backing that catches a soft real
+       Cycles contact shadow.
      - Post-processes with 3x premultiplied Lanczos SSAA into:
          * `assets/ui_3d/app_icon_3d.png` (512x512 RGBA PNG, transparent outer)
          * `assets/ui_3d/ants_3d.ico`     (16, 32, 48, 64, 256 RGBA ICO)
@@ -334,10 +335,10 @@ def _build_emerald_chitin_material(bpy_mod):
     return mat
 
 
-def _build_charcoal_chitin_material(
-    bpy_mod, name: str, *, base_lo: RGB, base_hi: RGB, rough_lo: float = 0.28, rough_hi: float = 0.38, coat: float = 0.42,
+def _build_dark_chitin_material(
+    bpy_mod, name: str, *, base_lo: RGB, base_hi: RGB, rough_lo: float = 0.28, rough_hi: float = 0.38, coat: float = 0.40,
 ):
-    """Deep obsidian-charcoal satin chitin for antennae, mandibles, and socket eyeliner."""
+    """Deep emerald `chitin_dark` satin chitin for antennae, mandibles, neck, and socket eyeliner."""
     mat = bpy_mod.data.materials.new(name)
     mat.use_nodes = True
     nt = mat.node_tree
@@ -354,10 +355,10 @@ def _build_charcoal_chitin_material(
     col = _mix_rgba(nt, _map_range(nt, lw.outputs["Facing"], 0.42, 0.92, 0.0, 0.46), base_lo, base_hi)
     nt.links.new(col, bsdf.inputs["Base Color"])
     nt.links.new(_map_range(nt, n_micro, 0.25, 0.75, rough_lo, rough_hi), bsdf.inputs["Roughness"])
-    _set_input(bsdf, "Metallic", 0.05)
-    _set_input(bsdf, "Specular IOR Level", 0.48)
+    _set_input(bsdf, "Metallic", 0.0)
+    _set_input(bsdf, "Specular IOR Level", 0.44)
     _set_input(bsdf, "Coat Weight", coat)
-    _set_input(bsdf, "Coat Roughness", 0.15)
+    _set_input(bsdf, "Coat Roughness", 0.16)
 
     bump = nt.nodes.new("ShaderNodeBump")
     bump.inputs["Strength"].default_value = 0.05
@@ -623,17 +624,19 @@ def _import_worker_head_in_blender(bpy_mod, meta_path: Path):
     npz = np.load(meta_path.with_suffix(".npz"))
 
     mat_emerald = _build_emerald_chitin_material(bpy_mod)
-    mat_antenna = _build_charcoal_chitin_material(
-        bpy_mod, "AntennaCharcoal", base_lo=(0.010, 0.013, 0.015), base_hi=(0.056, 0.072, 0.070), rough_lo=0.28, rough_hi=0.38, coat=0.44,
+    # Deep emerald `chitin_dark` aligned with tools/ant_models/materials.py TEAM_COLORS["green"]["chitin_dark"]
+    # (sRGB [0.19, 0.44, 0.29] -> linear (0.030, 0.162, 0.068)) so antennae, mandibles, and neck match live 3D ants.
+    mat_antenna = _build_dark_chitin_material(
+        bpy_mod, "AntennaEmeraldDark", base_lo=(0.014, 0.082, 0.034), base_hi=(0.042, 0.215, 0.090), rough_lo=0.28, rough_hi=0.38, coat=0.40,
     )
-    mat_mandible = _build_charcoal_chitin_material(
-        bpy_mod, "MandibleCharcoal", base_lo=(0.008, 0.010, 0.012), base_hi=(0.054, 0.064, 0.062), rough_lo=0.26, rough_hi=0.36, coat=0.42,
+    mat_mandible = _build_dark_chitin_material(
+        bpy_mod, "MandibleEmeraldDark", base_lo=(0.016, 0.090, 0.038), base_hi=(0.045, 0.230, 0.096), rough_lo=0.26, rough_hi=0.36, coat=0.40,
     )
-    mat_socket = _build_charcoal_chitin_material(
-        bpy_mod, "EyeSocketLiner", base_lo=(0.004, 0.016, 0.008), base_hi=(0.012, 0.036, 0.018), rough_lo=0.45, rough_hi=0.55, coat=0.10,
+    mat_socket = _build_dark_chitin_material(
+        bpy_mod, "EyeSocketLiner", base_lo=(0.005, 0.026, 0.011), base_hi=(0.016, 0.064, 0.028), rough_lo=0.45, rough_hi=0.55, coat=0.10,
     )
-    mat_neck = _build_charcoal_chitin_material(
-        bpy_mod, "NeckCharcoal", base_lo=(0.006, 0.018, 0.010), base_hi=(0.028, 0.052, 0.034), rough_lo=0.40, rough_hi=0.50, coat=0.20,
+    mat_neck = _build_dark_chitin_material(
+        bpy_mod, "NeckEmeraldDark", base_lo=(0.012, 0.068, 0.029), base_hi=(0.030, 0.162, 0.068), rough_lo=0.38, rough_hi=0.48, coat=0.24,
     )
     mat_sclera = _build_sclera_with_yellow_rim_material(bpy_mod)
     mat_pupil = _build_pupil_material(bpy_mod)
