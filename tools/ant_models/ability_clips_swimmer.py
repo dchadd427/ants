@@ -376,8 +376,8 @@ def _add_swimmer_swim(scene: SceneBuilder) -> AnimationClip:
         s2 = math.sin(2.0 * ph)
         root_eulers.append((+1.16 + 0.04 * c1, 0.04 * s1, 0.09 * s1))
         root_z_com.append(0.015 * s2)
-        min_air_y.append(0.115 + 0.024 * s1)
-        # Head lifts cleanly forward so mask looks ahead & yellow snorkel stands vertically upright!
+        min_air_y.append(0.022 + 0.014 * s1)
+        # Head lifts cleanly forward so mask looks ahead & ONLY the yellow snorkel protrudes (`3snork1..6.bmp`)!
         head_eulers.append((-0.78 - 0.05 * c1, -0.05 * s1, -0.06 * s1))
         gaster_eulers.append((-0.34 + 0.14 * s2, 0.0, 0.0))
         # Left arm executes a smooth rhythmic freestyle/breaststroke paddle stroke!
@@ -389,8 +389,9 @@ def _add_swimmer_swim(scene: SceneBuilder) -> AnimationClip:
         # Dolphin-kick flutter on `legs` (each flipper rides directly on its individual `leg_*` foot node).
         kick = 0.13 * s2
         legs_eulers.append((kick, 0.0, 0.05 * s1))
-        ant_l_eulers.append((-0.24 + 0.10 * c1, 0.0, +0.08 * s1))
-        ant_r_eulers.append((-0.24 - 0.10 * c1, 0.0, -0.08 * s1))
+        # Sweep antennae hydrodynamically flat beneath the waterline so only the yellow snorkel protrudes!
+        ant_l_eulers.append((+1.18 + 0.08 * c1, 0.0, +0.08 * s1))
+        ant_r_eulers.append((+1.18 - 0.08 * c1, 0.0, -0.08 * s1))
 
     channels: List[AnimationChannel] = [
         AnimationChannel("head_group", "rotation", list(times), quat_track(rest_r(scene, "head_group"), head_eulers)),
@@ -418,9 +419,10 @@ def _add_swimmer_swim(scene: SceneBuilder) -> AnimationClip:
 
 
 def _add_swimmer_dive(scene: SceneBuilder, splash_node: str, hide_origin: Vec3) -> AnimationClip:
-    """Attach Swimmer's authentic 1998 1.04s (`asdi`, 16f) springing swan-dive & splash `"Dive"` clip."""
+    """Attach Swimmer's authentic 1998 1.04s (`asdi`, 16f) springing swan-dive gliding cleanly into prone `Swim`."""
+    del splash_node, hide_origin  # surface plunge splash is rendered at waterline by VfxRenderer3D (never sunken underwater)
     # Exact 1998 asdi 16-frame cadence [60x6, 80, 100, 80, 60x7] ms = 1.04 s:
-    # f0-f2 crouch windup -> f3-f6 explosive spring up -> f7-f8 head-first plunge -> f9-f13 splash ring -> f14-f15 wrap.
+    # f0-f2 crouch windup -> f3-f6 explosive spring up -> f7-f8 head-first plunge -> f9-f15 full-scale glide into Swim!
     times = [0.00, 0.06, 0.14, 0.24, 0.36, 0.44, 0.54, 0.62, 0.70, 0.78, 0.88, 0.98, 1.04]
     bx, by, bz = rest_t(scene, "upper_body")
 
@@ -432,12 +434,12 @@ def _add_swimmer_dive(scene: SceneBuilder, splash_node: str, hide_origin: Vec3) 
         (0.0,  0.000,  0.000),  # 0.36 soaring upward arch
         (0.0,  0.000,  0.000),  # 0.44 apex swan-dive!
         (0.0,  0.000,  0.000),  # 0.54 head-first plunge!
-        (0.0,  0.000,  0.000),  # 0.62 entering water surface!
-        (0.0,  0.000,  0.000),  # 0.70 splash entry (compact scale on Y=0)
-        (0.0,  0.000,  0.000),  # 0.78 splash ring expands
-        (0.0,  0.000,  0.000),  # 0.88 ripples settle
-        (0.0,  0.000,  0.000),  # 0.98 underwater hold
-        (0.0,  0.000,  0.000),  # 1.04 clean rest wrap
+        (0.0,  0.000,  0.000),  # 0.62 breaking water surface!
+        (0.0,  0.000,  0.000),  # 0.70 underwater glide entry
+        (0.0,  0.000,  0.000),  # 0.78 leveling underwater
+        (0.0,  0.000,  0.000),  # 0.88 settling into prone swim
+        (0.0,  0.000,  0.000),  # 0.98 prone swim posture
+        (0.0,  0.000,  0.000),  # 1.04 seamless handoff to Swim k=0
     ]
     ub_rx = [0.00, +0.34, +0.44, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00]
     root_eulers: List[Vec3] = [
@@ -448,36 +450,27 @@ def _add_swimmer_dive(scene: SceneBuilder, splash_node: str, hide_origin: Vec3) 
         (+0.92, 0.0, 0.0),  # soaring arch
         (+1.48, 0.0, 0.0),  # swan-dive apex
         (+1.96, 0.0, 0.0),  # head-first plunge!
-        (+2.18, 0.0, 0.0),  # breaking surface!
-        (+2.10, 0.0, 0.0),  # splash entry
-        (+1.80, 0.0, 0.0),
-        (+1.10, 0.0, 0.0),
-        (+0.30, 0.0, 0.0),
-        ( 0.00, 0.0, 0.0),
+        (+2.06, 0.0, 0.0),  # breaking surface!
+        (+1.78, 0.0, 0.0),  # underwater glide leveling
+        (+1.48, 0.0, 0.0),
+        (+1.28, 0.0, 0.0),
+        (+1.21, 0.0, 0.0),
+        (+1.20, 0.0, 0.0),  # matches Swim k=0 (+1.16 + 0.04)
     ]
     root_z_com = [0.00, 0.00, 0.00, +0.05, +0.10, +0.14, +0.16, +0.14, +0.10, +0.06, +0.03, +0.01, 0.00]
-    min_air_y = [0.000, 0.000, 0.000, 0.140, 0.300, 0.340, 0.180, 0.025, 0.002, 0.002, 0.002, 0.002, 0.000]
-    root_scales: List[Vec3] = [
-        _ONE, _ONE, _ONE, _ONE, _ONE, _ONE, _ONE,
-        (0.86, 0.86, 0.86),
-        (0.18, 0.18, 0.18),  # submerged beneath splash ring at Y=0!
-        (0.08, 0.08, 0.08),
-        (0.08, 0.08, 0.08),
-        (0.45, 0.45, 0.45),
-        _ONE,
-    ]
-    head_rx = [0.00, +0.16, +0.20, -0.22, -0.34, -0.24, -0.10, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00]
-    gaster_rx = [0.00, -0.22, -0.28, +0.16, +0.22, +0.14, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00]
+    min_air_y = [0.000, 0.000, 0.000, 0.140, 0.300, 0.340, 0.180, 0.040, 0.028, 0.024, 0.022, 0.022, 0.022]
+    head_rx = [0.00, +0.16, +0.20, -0.22, -0.34, -0.24, -0.18, -0.34, -0.54, -0.70, -0.80, -0.82, -0.83]
+    gaster_rx = [0.00, -0.22, -0.28, +0.16, +0.22, +0.14, +0.02, -0.10, -0.22, -0.30, -0.34, -0.34, -0.34]
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), [(bx + dx, by + dy, bz + dz) for dx, dy, dz in ub_d]),
-        AnimationChannel("upper_body", "rotation", list(times), quat_track(rest_r(scene, "upper_body"), [(rx, 0.0, 0.0) for rx in ub_rx])),
-        AnimationChannel("head_group", "rotation", list(times), quat_track(rest_r(scene, "head_group"), [(rx, 0.0, 0.0) for rx in head_rx])),
+        AnimationChannel("upper_body", "rotation", list(times), quat_track(rest_r(scene, "upper_body"), [(rx, 0.0, 0.0) for rx in ub_rx], close_loop=False)),
+        AnimationChannel("head_group", "rotation", list(times), quat_track(rest_r(scene, "head_group"), [(rx, 0.0, 0.0) for rx in head_rx], close_loop=False)),
     ]
     if "gaster_group" in scene.nodes:
-        channels.append(AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx])))
+        channels.append(AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx], close_loop=False)))
 
-    # Arms swing back on crouch, reach overhead streamlined for swan-dive, shovel tucked cleanly!
+    # Arms swing back on crouch, reach overhead streamlined for swan-dive, then settle cleanly into Swim k=0!
     if "arm_left" in scene.nodes:
         al_d = [
             ( 0.00,  0.00,  0.00),
@@ -487,14 +480,22 @@ def _add_swimmer_dive(scene: SceneBuilder, splash_node: str, hide_origin: Vec3) 
             (-1.45, +0.12, +0.14),
             (-1.55, +0.14, +0.10),
             (-1.55, +0.14, +0.10),
-            (-1.40, +0.10, +0.12),
-            (-1.10,  0.00, +0.14),
-            (-0.60,  0.00, +0.10),
-            (-0.30,  0.00, +0.06),
-            (-0.10,  0.00, +0.02),
-            ( 0.00,  0.00,  0.00),
+            (-1.38, +0.12, +0.22),
+            (-1.12, +0.10, +0.40),
+            (-0.88, +0.09, +0.58),
+            (-0.72, +0.09, +0.68),
+            (-0.66, +0.09, +0.72),
+            (-0.65, +0.09, +0.73),
         ]
-        channels.append(AnimationChannel("arm_left", "rotation", list(times), quat_track(rest_r(scene, "arm_left"), al_d)))
+        channels.append(AnimationChannel("arm_left", "rotation", list(times), quat_track(rest_r(scene, "arm_left"), al_d, close_loop=False)))
+    if "forearm_left" in scene.nodes:
+        fl_d = [
+            ( 0.00, 0.0, 0.0), ( 0.00, 0.0, 0.0), ( 0.00, 0.0, 0.0),
+            (-0.08, 0.0, 0.0), (-0.06, 0.0, 0.0), (-0.04, 0.0, 0.0),
+            (-0.04, 0.0, 0.0), (-0.05, 0.0, 0.0), (-0.05, 0.0, 0.0),
+            (-0.05, 0.0, 0.0), (-0.05, 0.0, 0.0), (-0.05, 0.0, 0.0), (-0.05, 0.0, 0.0),
+        ]
+        channels.append(AnimationChannel("forearm_left", "rotation", list(times), quat_track(rest_r(scene, "forearm_left"), fl_d, close_loop=False)))
     if "arm_right" in scene.nodes:
         ar_d = [
             ( 0.00,  0.00,  0.00),
@@ -503,37 +504,32 @@ def _add_swimmer_dive(scene: SceneBuilder, splash_node: str, hide_origin: Vec3) 
             (-0.85,  0.00, -0.22),
             (-1.05,  0.00, -0.24),
             (-1.15,  0.00, -0.24),
-            (-1.10,  0.00, -0.22),
-            (-0.95,  0.00, -0.20),
-            (-0.75,  0.00, -0.16),
-            (-0.45,  0.00, -0.10),
-            (-0.22,  0.00, -0.06),
-            (-0.08,  0.00, -0.02),
-            ( 0.00,  0.00,  0.00),
+            (-1.10,  0.00, -0.26),
+            (-1.02,  0.00, -0.32),
+            (-0.96,  0.00, -0.38),
+            (-0.92,  0.00, -0.42),
+            (-0.89,  0.00, -0.45),
+            (-0.88,  0.00, -0.46),
+            (-0.88,  0.00, -0.46),
         ]
-        channels.append(AnimationChannel("arm_right", "rotation", list(times), quat_track(rest_r(scene, "arm_right"), ar_d)))
-
-    # Aqua splash ring bursts cleanly at Y = 0 right as Swimmer breaks the water surface (0.62..0.98 s)!
-    sp_ground: Vec3 = (0.0, 0.0, +0.12)
-    sp_pos = [
-        hide_origin, hide_origin, hide_origin, hide_origin, hide_origin, hide_origin, hide_origin,
-        sp_ground, sp_ground, sp_ground, sp_ground, hide_origin, hide_origin,
-    ]
-    sp_sc: List[Vec3] = [
-        _TINY, _TINY, _TINY, _TINY, _TINY, _TINY, _TINY,
-        (0.55, 0.70, 0.55),
-        (1.05, 1.25, 1.05),
-        (1.38, 0.85, 1.38),
-        (1.55, 0.32, 1.55),
-        _TINY,
-        _TINY,
-    ]
-    channels.append(AnimationChannel(splash_node, "translation", list(times), sp_pos))
-    channels.append(AnimationChannel(splash_node, "scale", list(times), sp_sc))
+        channels.append(AnimationChannel("arm_right", "rotation", list(times), quat_track(rest_r(scene, "arm_right"), ar_d, close_loop=False)))
+    if "forearm_right" in scene.nodes:
+        fr_d = [
+            ( 0.00, 0.0,  0.00), ( 0.00, 0.0,  0.00), ( 0.00, 0.0,  0.00),
+            (-0.10, 0.0, -0.02), (-0.14, 0.0, -0.04), (-0.18, 0.0, -0.05),
+            (-0.22, 0.0, -0.06), (-0.28, 0.0, -0.08), (-0.34, 0.0, -0.09),
+            (-0.38, 0.0, -0.10), (-0.40, 0.0, -0.10), (-0.40, 0.0, -0.10), (-0.40, 0.0, -0.10),
+        ]
+        channels.append(AnimationChannel("forearm_right", "rotation", list(times), quat_track(rest_r(scene, "forearm_right"), fr_d, close_loop=False)))
+    ant_dive = [0.00, +0.10, +0.14, +0.25, +0.42, +0.58, +0.76, +0.94, +1.08, +1.18, +1.24, +1.26, +1.26]
+    if "antenna_left" in scene.nodes:
+        channels.append(AnimationChannel("antenna_left", "rotation", list(times), quat_track(rest_r(scene, "antenna_left"), [(rx, 0.0, 0.0) for rx in ant_dive], close_loop=False)))
+    if "antenna_right" in scene.nodes:
+        channels.append(AnimationChannel("antenna_right", "rotation", list(times), quat_track(rest_r(scene, "antenna_right"), [(rx, 0.0, 0.0) for rx in ant_dive], close_loop=False)))
 
     clip = scene.add_animation("Dive", channels, replace=True)
     sync_leg_flex_to_clip(scene, "Dive", knee_bow=1.05, splay=0.25, swivel=0.0)
-    _solve_root_pose(scene, clip, times, root_eulers, root_z_com, min_air_y, root_scales=root_scales, com_y=0.45, close_loop=True)
+    _solve_root_pose(scene, clip, times, root_eulers, root_z_com, min_air_y, root_scales=None, com_y=0.45, close_loop=False)
     return clip
 
 
@@ -618,44 +614,223 @@ def _add_swimmer_shovel_variant(
     hide_origin: Vec3,
     deep_scoop: bool,
 ) -> AnimationClip:
-    """Build Swimmer's grounded beach-shovel digging (`Shovel`) or water-scooping (`ShovelWater`) loop."""
+    """Build Swimmer's bridge-building shovel clips:
+    - `Shovel` (`asbbl`, 0.48 s): grounded bank-side scoop -> bold FORWARD throw (`+Z`) onto target bridge.
+    - `ShovelWater` (`asbbw`, 0.50 s, `9asdw701..906.bmp`): head/body stay cleanly submerged at `-0.98` while
+      ONLY the yellow beach shovel rises proudly above the water (`+0.30..+0.55`) and throws mud/spray forward!
+    """
     bx, by, bz = rest_t(scene, "upper_body")
-    d_mult = 1.18 if deep_scoop else 1.00
 
-    ub_d: List[Vec3] = [
-        (0.0,  0.000,           0.000),           # f0 start
-        (0.0, -0.028 * d_mult, +0.016 * d_mult),  # f1 plunge down
-        (0.0, -0.044 * d_mult, +0.026 * d_mult),  # f2 deep dig / scoop
-        (0.0, -0.046 * d_mult, +0.028 * d_mult),  # f3 scoop load
-        (0.0, -0.012,          +0.006),           # f4 heave upward
-        (0.0, +0.008,          -0.008),           # f5 vigorous flick & toss!
-        (0.0, +0.004,          -0.004),           # f6 follow-through
-        (0.0, -0.008,          +0.004),           # f7 return down
-        (0.0,  0.000,           0.000),           # loop wrap
-    ]
-    ub_eulers: List[Vec3] = [
-        ( 0.00,           0.00,  0.00),
-        (+0.38 * d_mult, -0.18, -0.08),
-        (+0.54 * d_mult, -0.24, -0.12),
-        (+0.56 * d_mult, -0.14, -0.08),
-        (+0.18,          +0.12, +0.06),
-        (-0.10,          +0.28, +0.12),
-        (-0.04,          +0.20, +0.08),
-        (+0.12,          +0.04,  0.00),
-        ( 0.00,           0.00,  0.00),
-    ]
-    head_eulers: List[Vec3] = [
-        ( 0.00,  0.00, 0.0),
-        (+0.16, +0.10, 0.0),
-        (+0.22, +0.14, 0.0),
-        (+0.20, +0.08, 0.0),
-        (-0.06, -0.08, 0.0),
-        (-0.18, -0.16, 0.0),
-        (-0.10, -0.12, 0.0),
-        (+0.04, -0.02, 0.0),
-        ( 0.00,  0.00, 0.0),
-    ]
-    gaster_rx = [0.00, -0.20, -0.28, -0.30, -0.08, +0.12, +0.06, -0.06, 0.00]
+    if deep_scoop:
+        # Authentic 1998 underwater bridge build (`9asdw701..906.bmp`, 500 ms, shovelwater.wav at 180 ms):
+        # Head/goggles/snorkel/antennae stay submerged beneath Y = +0.004 while the yellow shovel surges
+        # high above the waterline (`+0.32..+0.52`) and whips FORWARD (+Z) flinging mud & spray onto the bridge!
+        ub_d: List[Vec3] = [
+            (0.0, -0.014, -0.010),  # f0 submerged start
+            (0.0, -0.022, -0.016),  # f1 deep pond-bed scoop load
+            (0.0, +0.018, -0.006),  # f2 rising shovel breaks surface!
+            (0.0, +0.044, +0.014),  # f3 shovel surges high (shovelwater.wav 180 ms)
+            (0.0, +0.056, +0.028),  # f4 peak forward throw arc!
+            (0.0, +0.036, +0.026),  # f5 forward follow-through
+            (0.0, +0.006, +0.008),  # f6 dipping back into pond
+            (0.0, -0.010, -0.006),  # f7 settling underwater
+            (0.0, -0.014, -0.010),  # loop wrap
+        ]
+        ub_eulers: List[Vec3] = [
+            (+0.22, -0.10, -0.04),
+            (+0.30, -0.22, -0.08),
+            (+0.22, -0.12, -0.04),
+            (+0.16, +0.10, +0.04),
+            (+0.18, +0.26, +0.08),
+            (+0.24, +0.22, +0.06),
+            (+0.28, +0.08, +0.02),
+            (+0.24, -0.04, -0.02),
+            (+0.22, -0.10, -0.04),
+        ]
+        # Tuck head & snorkel steadily forward beneath the waterline so ONLY the yellow shovel breaks the surface!
+        head_eulers: List[Vec3] = [
+            (+0.54, +0.06, 0.0),
+            (+0.50, +0.12, 0.0),
+            (+0.62, +0.06, 0.0),
+            (+0.74, -0.06, 0.0),
+            (+0.78, -0.14, 0.0),
+            (+0.70, -0.10, 0.0),
+            (+0.60, -0.04, 0.0),
+            (+0.56, +0.02, 0.0),
+            (+0.54, +0.06, 0.0),
+        ]
+        gaster_rx = [-0.14, -0.22, -0.16, -0.08, -0.06, -0.12, -0.18, -0.16, -0.14]
+        ar_d = [
+            (-1.25, +0.00, -0.45),  # f0 submerged preload
+            (-1.40, -0.14, -0.40),  # f1 scoop low behind/under
+            (-1.68, -0.08, -0.46),  # f2 yellow blade breaks water!
+            (-1.82, +0.04, -0.48),  # f3 high surge (shovelwater.wav)
+            (-1.74, +0.18, -0.44),  # f4 whip FORWARD throwing mud/spray!
+            (-1.58, +0.20, -0.40),  # f5 forward dump follow-through
+            (-1.42, +0.10, -0.42),  # f6 lowering back down
+            (-1.30, +0.04, -0.44),  # f7 returning underwater
+            (-1.25, +0.00, -0.45),
+        ]
+        fr_d = [
+            (-0.18, 0.00, 0.00),
+            (-0.24, -0.08, -0.08),
+            (-0.12, -0.04, -0.04),
+            (-0.04, +0.08, +0.08),
+            (+0.18, +0.16, +0.18),  # snappy forward-downward wrist dump!
+            (+0.22, +0.14, +0.14),
+            (+0.06, +0.04, +0.04),
+            (-0.10, 0.00, 0.00),
+            (-0.18, 0.00, 0.00),
+        ]
+        al_d = [
+            (-0.34, +0.10, +0.34),
+            (-0.26, +0.18, +0.42),
+            (-0.42, +0.06, +0.38),
+            (-0.56, -0.14, +0.48),
+            (-0.62, -0.24, +0.54),
+            (-0.50, -0.18, +0.46),
+            (-0.38, -0.06, +0.38),
+            (-0.34, +0.04, +0.35),
+            (-0.34, +0.10, +0.34),
+        ]
+        fl_d = [(-0.22, 0.0, 0.0)] * len(times)
+        # Grip slides cleanly to the D-handle end (`+z` shaft reach) so the yellow shovel blade & neck rise
+        # cleanly `+0.30..+0.54` above the water surface while the arm & head stay submerged!
+        sh_t0 = rest_t(scene, "shovel")
+        sh_r0 = rest_r(scene, "shovel")
+        sh_reach = [0.10, 0.08, 0.24, 0.38, 0.42, 0.34, 0.20, 0.12, 0.10]
+        sh_pitch = [-0.08, -0.14, -0.06, +0.06, +0.26, +0.34, +0.14, -0.02, -0.08]
+        sh_pos = [(sh_t0[0], sh_t0[1], sh_t0[2] + dz) for dz in sh_reach]
+        sh_rot = quat_track(sh_r0, [(rx, 0.0, 0.0) for rx in sh_pitch])
+        # Arc water/mud clods FORWARD above the waterline (`model_y = 1.05..1.38` -> `world_y = +0.09..+0.54`)!
+        toss_pos: List[Vec3] = [
+            hide_origin,           # f0 hidden
+            hide_origin,           # f1 hidden
+            (-0.18, 1.04, +0.18),  # f2 breaking surface on blade
+            (-0.14, 1.24, +0.36),  # f3 surging upward (shovelwater.wav)
+            (-0.08, 1.38, +0.62),  # f4 peak forward throw arc!
+            (-0.03, 1.26, +0.88),  # f5 arcing onto target bridge tile!
+            ( 0.00, 1.08, +1.08),  # f6 landing splash on bridge
+            hide_origin,           # f7 vanished
+            hide_origin,           # loop wrap
+        ]
+        toss_sc: List[Vec3] = [
+            _TINY, _TINY,
+            (0.65, 0.65, 0.65),
+            (1.05, 1.02, 1.08),
+            (1.25, 1.18, 1.32),
+            (1.12, 1.06, 1.22),
+            (0.65, 0.65, 0.72),
+            _TINY,
+            _TINY,
+        ]
+        ant_sweep = +1.18
+    else:
+        # Grounded bank-side bridge BUILD (`asbbl`, 0.48 s, shovelgravel.wav at 240 ms):
+        # Crouch & scoop bank dirt low beside right flank (f1-f2) -> heave & THROW dirt FORWARD (+Z) onto bridge (f3-f6)!
+        ub_d = [
+            (0.0,  0.000,  0.000),  # f0 start
+            (0.0, -0.034, -0.010),  # f1 crouch back-right to load shovel
+            (0.0, -0.048, -0.016),  # f2 deep bank-dirt scoop beside flank
+            (0.0, -0.022, +0.008),  # f3 heave loaded shovel forward!
+            (0.0, +0.010, +0.032),  # f4 explosive FORWARD throw (shovelgravel.wav)!
+            (0.0, +0.014, +0.040),  # f5 full forward throw extension onto bridge!
+            (0.0, +0.004, +0.022),  # f6 follow-through
+            (0.0, -0.008, +0.006),  # f7 reset back
+            (0.0,  0.000,  0.000),  # loop wrap
+        ]
+        ub_eulers = [
+            ( 0.00,  0.00,  0.00),
+            (+0.34, -0.26, -0.10),  # twist right-back to dig bank
+            (+0.48, -0.34, -0.14),  # full right-side scoop load
+            (+0.26, -0.04, -0.02),  # swinging forward
+            (+0.12, +0.30, +0.10),  # powerful FORWARD throw twist!
+            (+0.22, +0.36, +0.12),  # follow-through leaning toward bridge!
+            (+0.18, +0.24, +0.08),
+            (+0.08, +0.06, +0.02),
+            ( 0.00,  0.00,  0.00),
+        ]
+        head_eulers = [
+            ( 0.00,  0.00, 0.0),
+            (+0.14, +0.16, 0.0),
+            (+0.20, +0.22, 0.0),
+            (+0.06, +0.02, 0.0),
+            (-0.10, -0.22, 0.0),
+            (-0.08, -0.26, 0.0),
+            (-0.04, -0.16, 0.0),
+            (+0.02, -0.04, 0.0),
+            ( 0.00,  0.00, 0.0),
+        ]
+        gaster_rx = [0.00, -0.18, -0.26, -0.14, +0.12, +0.16, +0.08, -0.04, 0.00]
+        ar_d = [
+            ( 0.00,  0.00,  0.00),
+            (+0.14, -0.22, -0.18),  # reach low back-right into bank dirt
+            (+0.20, -0.28, -0.22),  # full dirt load beside right hip
+            (-0.28, -0.10, -0.26),  # heave shovel upward-forward!
+            (-0.82, +0.14, -0.36),  # WHIP shovel FORWARD & UP throwing dirt onto bridge!
+            (-0.96, +0.22, -0.40),  # forward throw apex (mask 100% clear!)
+            (-0.70, +0.14, -0.30),  # follow-through
+            (-0.24, +0.04, -0.12),
+            ( 0.00,  0.00,  0.00),
+        ]
+        fr_d = [
+            ( 0.00,  0.00,  0.00),
+            (-0.16, -0.10, -0.12),
+            (-0.24, -0.14, -0.16),
+            (-0.18, +0.04, +0.04),
+            (+0.08, +0.18, +0.22),  # crisp forward wrist flick dumping dirt ahead!
+            (+0.18, +0.22, +0.28),
+            (+0.08, +0.12, +0.14),
+            (-0.04, +0.02,  0.00),
+            ( 0.00,  0.00,  0.00),
+        ]
+        al_d = [
+            ( 0.00,  0.00,  0.00),
+            (-0.20, +0.18, +0.24),
+            (-0.32, +0.26, +0.34),
+            (-0.24, +0.08, +0.36),
+            (+0.12, -0.24, +0.46),  # left arm sweeps back as counterweight to forward throw!
+            (+0.20, -0.30, +0.52),
+            (+0.10, -0.18, +0.36),
+            (-0.04, -0.04, +0.14),
+            ( 0.00,  0.00,  0.00),
+        ]
+        fl_d = [
+            ( 0.00, 0.00, 0.0),
+            (-0.14, -0.10, 0.0),
+            (-0.22, -0.14, 0.0),
+            (-0.16, -0.06, 0.0),
+            (-0.08, +0.10, 0.0),
+            (-0.06, +0.14, 0.0),
+            (-0.08, +0.08, 0.0),
+            (-0.04, +0.02, 0.0),
+            ( 0.00, 0.00, 0.0),
+        ]
+        sh_pos = None
+        sh_rot = None
+        # Arc bank dirt clods decisively FORWARD (+Z) onto the bridge tile ahead!
+        toss_pos = [
+            hide_origin,           # f0 hidden
+            hide_origin,           # f1 hidden
+            (-0.26, 0.14, +0.18),  # f2 dirt loading on blade
+            (-0.22, 0.28, +0.36),  # f3 launching forward!
+            (-0.12, 0.48, +0.58),  # f4 high forward arc (shovelgravel.wav)!
+            (-0.04, 0.50, +0.84),  # f5 flying onto target bridge tile!
+            ( 0.00, 0.28, +1.06),  # f6 landing on bridge!
+            hide_origin,           # f7 vanished
+            hide_origin,           # loop wrap
+        ]
+        toss_sc = [
+            _TINY, _TINY,
+            (0.60, 0.60, 0.60),
+            (1.00, 0.98, 1.00),
+            (1.16, 1.12, 1.16),
+            (1.10, 1.06, 1.12),
+            (0.68, 0.68, 0.74),
+            _TINY,
+            _TINY,
+        ]
+        ant_sweep = 0.0
 
     channels: List[AnimationChannel] = [
         AnimationChannel("upper_body", "translation", list(times), [(bx + dx, by + dy, bz + dz) for dx, dy, dz in ub_d]),
@@ -664,91 +839,23 @@ def _add_swimmer_shovel_variant(
     ]
     if "gaster_group" in scene.nodes:
         channels.append(AnimationChannel("gaster_group", "rotation", list(times), quat_track(rest_r(scene, "gaster_group"), [(rx, 0.0, 0.0) for rx in gaster_rx])))
-
-    # Right arm drives the handheld yellow beach shovel cleanly: low dig -> scoop -> vigorous outward toss flick!
-    # Flared cleanly outward (`rz < 0`) on heave so the blade never crosses in front of Swimmer's dive mask.
     if "arm_right" in scene.nodes:
-        ar_d = [
-            ( 0.00,  0.00,  0.00),
-            (-0.08, -0.14, -0.14),  # plunge down toward ground
-            (-0.22, -0.18, -0.18),  # low dig / scoop skim
-            (-0.38, -0.14, -0.22),  # lift load from ground
-            (-0.66, -0.10, -0.38),  # heave scoop up & outward!
-            (-0.78, -0.06, -0.46),  # crisp outward toss apex (mask 100% clear!)
-            (-0.60, -0.04, -0.36),  # follow-through
-            (-0.20,  0.00, -0.12),
-            ( 0.00,  0.00,  0.00),
-        ]
         channels.append(AnimationChannel("arm_right", "rotation", list(times), quat_track(rest_r(scene, "arm_right"), ar_d)))
     if "forearm_right" in scene.nodes:
-        fr_d = [
-            ( 0.00,  0.00,  0.00),
-            (-0.08, -0.08, -0.12),
-            (-0.14, -0.14, -0.18),
-            (-0.22, -0.08, -0.12),
-            (-0.16, +0.10, +0.12),  # wrist scoop lift
-            (-0.08, +0.16, +0.24),  # snappy outward toss flick!
-            (-0.10, +0.10, +0.14),
-            (-0.06, +0.02,  0.00),
-            ( 0.00,  0.00,  0.00),
-        ]
         channels.append(AnimationChannel("forearm_right", "rotation", list(times), quat_track(rest_r(scene, "forearm_right"), fr_d)))
-
-    # Left arm braces & counter-swings naturally for balance.
     if "arm_left" in scene.nodes:
-        al_d = [
-            ( 0.00,  0.00,  0.00),
-            (-0.22, +0.16, +0.26),
-            (-0.34, +0.24, +0.36),
-            (-0.30, +0.18, +0.32),
-            (-0.18, -0.14, +0.44),
-            (-0.12, -0.28, +0.56),
-            (-0.14, -0.18, +0.42),
-            (-0.08, -0.04, +0.16),
-            ( 0.00,  0.00,  0.00),
-        ]
         channels.append(AnimationChannel("arm_left", "rotation", list(times), quat_track(rest_r(scene, "arm_left"), al_d)))
     if "forearm_left" in scene.nodes:
-        fl_d = [
-            ( 0.00, 0.00, 0.0),
-            (-0.14, -0.10, 0.0),
-            (-0.22, -0.14, 0.0),
-            (-0.20, -0.10, 0.0),
-            (-0.12, +0.10, 0.0),
-            (-0.08, +0.16, 0.0),
-            (-0.10, +0.10, 0.0),
-            (-0.04, +0.04, 0.0),
-            ( 0.00, 0.00, 0.0),
-        ]
         channels.append(AnimationChannel("forearm_left", "rotation", list(times), quat_track(rest_r(scene, "forearm_left"), fl_d)))
+    if sh_pos is not None and sh_rot is not None and "shovel" in scene.nodes:
+        channels.append(AnimationChannel("shovel", "translation", list(times), sh_pos))
+        channels.append(AnimationChannel("shovel", "rotation", list(times), sh_rot))
 
     for node_n, side in (("antenna_left", +1.0), ("antenna_right", -1.0)):
         if node_n in scene.nodes and scene.get_node(node_n):
-            ant_del = [(-0.20 * urx, 0.0, side * 0.10 * ury) for urx, ury, _ in ub_eulers]
+            ant_del = [(ant_sweep - 0.16 * urx, 0.0, side * 0.10 * ury) for urx, ury, _ in ub_eulers]
             channels.append(AnimationChannel(node_n, "rotation", list(times), quat_track(rest_r(scene, node_n), ant_del)))
 
-    # Arc dirt clods (`Shovel`) or aqua water fan (`ShovelWater`) smoothly out of the shovel blade!
-    toss_pos: List[Vec3] = [
-        hide_origin,           # f0 hidden
-        hide_origin,           # f1 hidden
-        (-0.28, 0.14, +0.34),  # f2 loading on blade
-        (-0.26, 0.18, +0.38),  # f3 lifting in scoop
-        (-0.20, 0.36, +0.48),  # f4 launched upward!
-        (-0.12, 0.48, +0.62),  # f5 peak toss arc!
-        (-0.06, 0.34, +0.74),  # f6 arcing forward/down!
-        hide_origin,           # f7 vanished
-        hide_origin,           # loop wrap
-    ]
-    toss_sc: List[Vec3] = [
-        _TINY, _TINY,
-        (0.55, 0.55, 0.55),
-        (0.95, 0.95, 0.95),
-        (1.12, 1.08, 1.12),
-        (1.22, 1.15, 1.28) if deep_scoop else (1.08, 1.05, 1.08),
-        (0.68, 0.68, 0.78),
-        _TINY,
-        _TINY,
-    ]
     channels.append(AnimationChannel(toss_node, "translation", list(times), toss_pos))
     channels.append(AnimationChannel(toss_node, "scale", list(times), toss_sc))
 

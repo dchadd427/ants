@@ -796,6 +796,88 @@ void run_cpu_tests() {
             ASSERT_TRUE(webgl2.find("precision highp float;") != std::string::npos);
         }
     } TEST_END();
+
+    TEST_CASE("Swimmer dive splash delays to 560ms surface impact and bridge build/remove emit directional ballistic VFX") {
+        auto collect_one = [](const ants::app::SceneAnt& ant, const ants::sim::WorldState* fog = nullptr) {
+            ants::app::SceneList sc{};
+            sc.map_width = 32u;
+            sc.map_height = 32u;
+            sc.ants.push_back(ant);
+            VfxFrameData out{};
+            collect_vfx_frame(sc, fog, 0.0f, 32.0f, 0.0f, 32.0f, 1.0f, nullptr, nullptr, out, false);
+            return out;
+        };
+
+        // 1. Dive splash stays silent during crouch/leap (120 ms, 500 ms) and bursts cleanly at surface break (620 ms).
+        ants::app::SceneAnt diver{};
+        diver.id = 51u;
+        diver.type = ants::sim::AntType::Swimmer;
+        diver.state = ants::sim::UnitState::DivingInWater;
+        diver.facing = 4u;  // South (+Z)
+        diver.draw_x = 12 * 32 + 16;
+        diver.draw_y = 12 * 32 + 16;
+        diver.clip_elapsed_ms = 120u;
+        ASSERT_EQ(collect_one(diver).counts.dsplashes, 0u);
+        diver.clip_elapsed_ms = 500u;
+        ASSERT_EQ(collect_one(diver).counts.dsplashes, 0u);
+        diver.clip_elapsed_ms = 620u;
+        const VfxFrameData splash_vfx = collect_one(diver);
+        ASSERT_EQ(splash_vfx.counts.dsplashes, 1u);
+        ASSERT_GT(splash_vfx.alpha_billboards.size(), 8u);
+        ASSERT_GT(splash_vfx.alpha_discs.size(), 0u);
+
+        // 2. Build (forward throw onto bridge) vs Remove (scoop backward from bridge) on both land & water.
+        auto mean_z = [](const VfxFrameData& f) {
+            double s = 0.0;
+            for (const auto& b : f.alpha_billboards) s += b.z;
+            return f.alpha_billboards.empty() ? 0.0 : s / static_cast<double>(f.alpha_billboards.size());
+        };
+        ants::app::SceneAnt worker = diver;
+        worker.facing = 4u;  // South (+Z): target bridge is at z = 13.5, behind swimmer is z < 12.5
+        worker.state = ants::sim::UnitState::BuildingBridge;
+        worker.is_swimming = false;
+        worker.loco_clip = 1042u;  // asbbl301 (480 ms)
+        worker.clip_elapsed_ms = 390u;  // late ballistic arc -> clods near target bridge ahead (+Z)
+        const VfxFrameData build_land = collect_one(worker);
+        ASSERT_GT(build_land.alpha_billboards.size(), 5u);
+        ASSERT_EQ(build_land.counts.dsplashes, 0u);
+        ASSERT_GT(mean_z(build_land), 13.15);
+
+        worker.state = ants::sim::UnitState::DemolishingBridge;
+        worker.loco_clip = 1032u;  // asdbl301 (480 ms)
+        worker.clip_elapsed_ms = 390u;  // late scoop-back -> clods flying behind swimmer (-Z)
+        const VfxFrameData rem_land = collect_one(worker);
+        ASSERT_GT(rem_land.alpha_billboards.size(), 5u);
+        ASSERT_LT(mean_z(rem_land), mean_z(build_land) - 0.55);
+
+        // Water build/remove emits both water droplets + wet mud clods + surface ripple rings.
+        worker.is_swimming = true;
+        worker.state = ants::sim::UnitState::BuildingBridge;
+        worker.loco_clip = 1041u;  // asbbw301 (500 ms)
+        worker.clip_elapsed_ms = 420u;  // late ballistic arc -> clods/spray near bridge ahead (+Z)
+        const VfxFrameData build_water = collect_one(worker);
+        ASSERT_GT(build_water.alpha_billboards.size(), 8u);
+        ASSERT_GT(build_water.alpha_discs.size(), 0u);
+        ASSERT_GT(mean_z(build_water), 13.30);
+
+        worker.state = ants::sim::UnitState::DemolishingBridge;
+        worker.loco_clip = 1036u;  // asdbw301 (500 ms)
+        const VfxFrameData rem_water = collect_one(worker);
+        ASSERT_GT(rem_water.alpha_billboards.size(), 8u);
+        ASSERT_GT(rem_water.alpha_discs.size(), 0u);
+        ASSERT_LT(mean_z(rem_water), 12.50);
+        ASSERT_LT(mean_z(rem_water), mean_z(build_water) - 0.85);
+
+        // Strict Fog-of-War gating: shrouded map emits 0 bridge-work VFX.
+        ants::sim::WorldState shrouded{};
+        shrouded.width = 32u;
+        shrouded.height = 32u;
+        shrouded.fog_of_war_enabled = true;
+        shrouded.fog_revealed.assign(32u * 32u, 0u);
+        const VfxFrameData hidden_work = collect_one(worker, &shrouded);
+        ASSERT_TRUE(hidden_work.alpha_billboards.empty());
+        ASSERT_TRUE(hidden_work.alpha_discs.empty());
+    } TEST_END();
 }
 
 void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {

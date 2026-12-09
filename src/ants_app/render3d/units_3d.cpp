@@ -880,6 +880,9 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         const bool is_walk_clip = (std::strcmp(clip_key, "walk") == 0 || std::strcmp(clip_key, "carrywalk") == 0);
+        const bool is_bridge_work =
+            (ant.state == ants::sim::UnitState::BuildingBridge ||
+             ant.state == ants::sim::UnitState::DemolishingBridge);
         float pose_row = 0.0f;
         float clip_max_row = 0.0f;
         float clip_u = 0.0f;
@@ -887,6 +890,16 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         if (clip != nullptr && clip->frame_count > 1u && clip->duration > 1e-4f) {
             if (is_walk_clip) {
                 clip_u = walk_phase;
+            } else if (is_bridge_work) {
+                // Sync shovel build/remove cycle directly to sim clip_elapsed_ms (matching gravel/water audio & VFX).
+                const auto mc = ants::sim::movement::clip_by_chd(ant.loco_clip, ant.loco_mirrored);
+                const float sim_dur = (mc.valid() && mc.total_duration_ms() > 0u)
+                    ? (static_cast<float>(mc.total_duration_ms()) * 0.001f)
+                    : clip->duration;
+                const float denom = std::max(0.05f, sim_dur);
+                const float elapsed_sec = static_cast<float>(ant.clip_elapsed_ms) * 0.001f;
+                const float local_t = std::fmod(std::max(0.0f, elapsed_sec), denom);
+                clip_u = std::clamp(local_t / denom, 0.0f, 1.0f);
             } else if (loops) {
                 const float phase = std::fmod(static_cast<float>(ant.id) * 0.61803399f, 1.0f);
                 const float local_t = std::fmod(std::max(0.0f, time_sec + phase * clip->duration), clip->duration);
@@ -985,7 +998,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         } else if (is_diving) {
             const float plunge = smooth01((clip_u - 0.52f) / 0.43f);
             water_y_offset = lerpf(0.0f, kSwimmerSwimDepthFrac * ant_scale, plunge);
-            com_back_frac = 0.25f * std::sin(clamp01((clip_u - 0.20f) / 0.48f) * 3.14159265f);
+            const float arch_back = 0.25f * std::sin(clamp01((clip_u - 0.20f) / 0.48f) * 3.14159265f);
+            com_back_frac = lerpf(arch_back, 0.42f, plunge);
             shore_w = plunge;
             z_anchor_offset = lerpf(kGroundAnchorZOffset, shore.parallax_z, plunge);
         } else if (is_exiting) {
