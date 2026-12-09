@@ -453,7 +453,7 @@
     try {
       return new URL(url).host;
     } catch (_err) {
-      return String(url || 'beta.playants.org').replace(/^https?:\/\//i, '');
+      return String(url || 'play.playants.org').replace(/^https?:\/\//i, '');
     }
   }
 

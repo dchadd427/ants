@@ -35,7 +35,7 @@ struct ScopedBytesWipe {
     ~ScopedBytesWipe() noexcept { wipe_bytes(ref); }
 };
 
-/// Parsed HTTP/HTTPS base URL (e.g. "https://beta.playants.org" or "http://127.0.0.1:8080").
+/// Parsed HTTP/HTTPS base URL (e.g. "https://play.playants.org" or "http://127.0.0.1:8080").
 struct HttpBaseUrl {
     bool tls{false};
     std::string host;       // lowercase; IPv6 without brackets

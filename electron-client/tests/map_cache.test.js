@@ -731,7 +731,7 @@ test('Unified catalog manager: offline 6-official-map fallback without Community
     };
     const updatedEvents = [];
     const warmMgr = createUnifiedCatalogManager({
-      baseUrl: 'https://beta.playants.org',
+      baseUrl: 'https://play.playants.org',
       cacheDir,
       assetsMapsDir: path.join(repoRoot, 'assets', 'maps'),
       originalMapsDir: path.join(tmpDir, 'NO_ORIGINAL_ANTS'),
@@ -759,7 +759,7 @@ test('Unified catalog manager: offline 6-official-map fallback without Community
     assert.ok(approvedEntry);
     assert.equal(approvedEntry.hash, 'fedcba9876543210');
     assert.equal(approvedEntry.size, 88000);
-    assert.equal(approvedEntry.previewPath, 'https://beta.playants.org/maps/previews_3d/Brand%20New%20Approved.png');
+    assert.equal(approvedEntry.previewPath, 'https://play.playants.org/maps/previews_3d/Brand%20New%20Approved.png');
 
     // Disk catalog.json now reflects refreshed live server payload
     const persisted = loadCachedCatalog(cacheDir);

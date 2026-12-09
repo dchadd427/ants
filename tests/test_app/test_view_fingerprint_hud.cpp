@@ -688,7 +688,7 @@ void menu_scenarios(const assets::AssetArchive& arc) {
         key(m, SDLK_DOWN);
         key(m, SDLK_RETURN);
         menu_frame("screen.menu.connecting", m);
-        m.connection_failed("There is no room with the code k7m2xq on beta.playants.org:4001. Check the code (capital letters matter).");
+        m.connection_failed("There is no room with the code k7m2xq on play.playants.org:4001. Check the code (capital letters matter).");
         menu_frame("screen.menu.join.error", m);
     }
     {

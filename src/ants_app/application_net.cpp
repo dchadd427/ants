@@ -1028,7 +1028,7 @@ bool Application::online_hub_active() const noexcept {
 }
 
 std::string Application::online_services_base_url() const {
-    if (ants::RELEASE_BUILD) return "https://beta.playants.org";
+    if (ants::RELEASE_BUILD) return "https://play.playants.org";
     const ServerAddress& srv = start_menu_.server();
     if (!srv.tcp) {
         const std::string derived = derive_map_server_url(server_url(srv));
@@ -1038,7 +1038,7 @@ std::string Application::online_services_base_url() const {
     if (srv.tcp && net::is_strict_dev_loopback(srv.host)) {
         return "http://127.0.0.1:8080";
     }
-    return "https://beta.playants.org";
+    return "https://play.playants.org";
 }
 
 void Application::start_online_services_if_needed() {

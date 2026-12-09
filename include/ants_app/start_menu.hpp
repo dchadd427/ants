@@ -40,9 +40,9 @@ namespace ants::app {
 
 // ---- what the menu remembers ---------------------------------------------------------------------------------------------------------------------------
 
-/// The game server that Join and Host use when nothing else is said (--server, the settings key `server`): the public beta server's encrypted door, wss://beta.playants.org/ws (the site's port 443). The
+/// The game server that Join and Host use when nothing else is said (--server, the settings key `server`): the public server's encrypted door, wss://play.playants.org/ws (the site's port 443). The
 /// desktop game talks to a server on the Internet through TLS only; plain TCP (the server's game port, 4001) is for a server on this machine or the local network.
-inline constexpr const char* kDefaultServerHost = "beta.playants.org";
+inline constexpr const char* kDefaultServerHost = "play.playants.org";
 inline constexpr uint16_t kDefaultServerPort = 443;
 inline constexpr const char* kDefaultServerPath = "/ws";
 inline constexpr uint16_t kLocalServerPort = 4001;
@@ -75,16 +75,16 @@ bool parse_server(const std::string& text, ServerAddress& out, std::string& why)
 std::string server_label(const ServerAddress& server);
 /// The wss URL of the encrypted door of `server`; empty for a plain TCP server
 std::string server_url(const ServerAddress& server);
-/// What the screens call the server in their lines ("Server: beta.playants.org", "Connecting to beta.playants.org..."): the host of an encrypted door that has the default port and path (the host with ":port" and
+/// What the screens call the server in their lines ("Server: play.playants.org", "Connecting to play.playants.org..."): the host of an encrypted door that has the default port and path (the host with ":port" and
 /// the path when it has others), host:port for plain TCP. Not a key: server_label is the written form that names the server for the rejoin keys.
 std::string server_display(const ServerAddress& server);
 
 /// True when `host` names a loopback or unspecified local-machine address (localhost, *.localhost, 127.0.0.0/8, 0.0.0.0/8, ::1, ::, expanded IPv6 forms, IPv4-mapped/translated, and non-canonical IPv4 literals).
 /// Public domains and private LAN IPs (192.168.x.x, 10.x.x.x, 172.16-31.x.x, fe80::/10) return false.
 bool is_loopback_host(const std::string& host);
-/// True when `server` is permitted in this build: always true for dev builds; strictly pinned to wss://beta.playants.org (port 443, TLS) in release builds (-DANTS_RELEASE_BUILD=ON).
+/// True when `server` is permitted in this build: always true for dev builds; strictly pinned to wss://play.playants.org (port 443, TLS) in release builds (-DANTS_RELEASE_BUILD=ON).
 bool is_server_allowed_in_build(const ServerAddress& server, bool release_build = ants::RELEASE_BUILD);
-/// True when `url` (http(s):// or ws(s)://) is permitted in this build: always true for dev builds; strictly pinned to https://beta.playants.org / wss://beta.playants.org (port 443, TLS) in release builds (-DANTS_RELEASE_BUILD=ON).
+/// True when `url` (http(s):// or ws(s)://) is permitted in this build: always true for dev builds; strictly pinned to https://play.playants.org / wss://play.playants.org (port 443, TLS) in release builds (-DANTS_RELEASE_BUILD=ON).
 bool is_url_allowed_in_build(const std::string& url, bool release_build = ants::RELEASE_BUILD);
 
 /// A match that this machine can take its seat in again: the first panel's "Rejoin your match (CODE)" (the newest key that the application's store holds for a server that the menu can reach: a

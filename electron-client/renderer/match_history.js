@@ -193,7 +193,7 @@
       if (root && root.location && /^https?:$/i.test(root.location.protocol)) {
         return root.location.origin.replace(/\/+$/, '');
       }
-      return 'https://beta.playants.org';
+      return 'https://play.playants.org';
     }
 
     function bindNavigationShortcuts() {

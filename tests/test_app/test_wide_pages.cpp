@@ -1275,8 +1275,8 @@ void test_host_panel(const assets::AssetArchive& arc) {
             }
         }
         // the failures that the application reports, in the notice that takes the note's place (two lines of the 14 px text in a box of 520 px less its padding)
-        for (const std::string& message : {std::string("Cannot reach beta.playants.org:4001. Check the server's address and your connection."),
-                                           std::string("The server beta.playants.org:4001 did not answer. Check the server's address and your connection."), std::string("The server is busy."),
+        for (const std::string& message : {std::string("Cannot reach play.playants.org:4001. Check the server's address and your connection."),
+                                           std::string("The server play.playants.org:4001 did not answer. Check the server's address and your connection."), std::string("The server is busy."),
                                            std::string("The connection to the server was lost.")}) {
             StartMenu menu;
             menu.set_wide_layout(wide);
@@ -1879,11 +1879,12 @@ constexpr Golden kGolden[] = {
     {"screen.wide.pages.results.classic_rows", 0x9e0737830f145ffa, 201ull},
     {"screen.wide.pages.menu_main", 0x0af18420436d3565, 160ull},
     {"screen.wide.pages.menu_single", 0x1dda6d1c99ab9185, 232ull},
-    {"screen.wide.pages.menu_join", 0x05126529c24f4015, 162ull},
+    // menu_join, menu_host, and menu_connecting moved deliberately when kDefaultServerHost switched from beta.playants.org to play.playants.org (same draw-call counts and pixels).
+    {"screen.wide.pages.menu_join", 0xa6fe17ad47b2d641, 162ull},
     // menu_host moved deliberately in bot games part B (network protocol 13): the panel has a row for each seat after the leader's and the Teams row (see test_view_fingerprint_hud.cpp, screen.menu.host.*),
     // so its draw calls (224 -> 296), its pixels outside the text (the mock-up's digest above is the panel as it is now), its notice state and the control under every pixel changed.
-    {"screen.wide.pages.menu_host", 0x7dc309ccaf93742d, 296ull},
-    {"screen.wide.pages.menu_connecting", 0x872fac204e4a4ec3, 128ull},
+    {"screen.wide.pages.menu_host", 0x12c7d872eb2a74d9, 296ull},
+    {"screen.wide.pages.menu_connecting", 0x0dd48e6d8555e6cf, 128ull},
     {"screen.wide.pages.menu_room", 0x06c87b0b905546b1, 164ull},
     {"px.wide.pages.loading.t0", 0xc849e041f5dc9132, 518400ull},
     {"px.wide.pages.loading.t14", 0x94eabba28aea947e, 518400ull},

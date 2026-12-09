@@ -450,7 +450,7 @@ int main(int argc, char* argv[]) {
 
         MapCatalogClient client;
         // TLS enforcement: plain http:// to non-loopback host is strictly refused.
-        ASSERT_FALSE(client.start("http://beta.playants.org", tmp.str()));
+        ASSERT_FALSE(client.start("http://play.playants.org", tmp.str()));
         ASSERT_FALSE(client.running());
 
         // Instant offline cache load without any server.
@@ -522,7 +522,7 @@ int main(int argc, char* argv[]) {
 
         const std::string base = "http://127.0.0.1:" + std::to_string(srv.port());
         MapThumbFetcher fetcher;
-        ASSERT_FALSE(fetcher.start("http://beta.playants.org", tmp.str()));
+        ASSERT_FALSE(fetcher.start("http://play.playants.org", tmp.str()));
         ASSERT_TRUE(fetcher.start(base, tmp.str(), 1u));  // 1 worker makes priority ordering deterministic!
 
         const uint64_t ha = 0xaaaa000000000001ULL;

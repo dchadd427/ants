@@ -215,13 +215,13 @@ test('chat_images.js validates metadata, pins URLs strictly, checks magic bytes,
   const validHex = '0123456789abcdef0123456789abcdef';
   const urls = chatImages.buildChatImageUrls(
     { n: validHex, x: 'png', w: 1280, h: 720, tw: 360, th: 203 },
-    'https://beta.playants.org/'
+    'https://play.playants.org/'
   );
   assert.ok(urls);
   assert.equal(urls.thumbPath, `/hub/img/${validHex}.t.jpg`);
   assert.equal(urls.fullPath, `/hub/img/${validHex}.png`);
-  assert.equal(urls.thumbUrl, `https://beta.playants.org/hub/img/${validHex}.t.jpg`);
-  assert.equal(urls.fullUrl, `https://beta.playants.org/hub/img/${validHex}.png`);
+  assert.equal(urls.thumbUrl, `https://play.playants.org/hub/img/${validHex}.t.jpg`);
+  assert.equal(urls.fullUrl, `https://play.playants.org/hub/img/${validHex}.png`);
   assert.equal(urls.meta.a, false);
 
   const gifUrls = chatImages.buildChatImageUrls(
@@ -244,9 +244,9 @@ test('chat_images.js validates metadata, pins URLs strictly, checks magic bytes,
     { n: validHex, x: 'png', w: 100.5, h: 100, tw: 100, th: 100 },
   ];
   for (const bad of badMetaCases) {
-    assert.equal(chatImages.buildChatImageUrls(bad, 'https://beta.playants.org'), null);
+    assert.equal(chatImages.buildChatImageUrls(bad, 'https://play.playants.org'), null);
   }
-  for (const badOrigin of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'https://u:p@beta.playants.org']) {
+  for (const badOrigin of ['javascript:alert(1)', 'data:text/html,x', 'file:///etc/passwd', 'https://u:p@play.playants.org']) {
     assert.equal(
       chatImages.buildChatImageUrls({ n: validHex, x: 'jpg', w: 10, h: 10, tw: 10, th: 10 }, badOrigin),
       null,
@@ -663,7 +663,7 @@ test('chat_images controller renders pinned thumbnails, GIF badge, safe textCont
     const toasts = [];
     const ctrl = chatImages.createChatImagesController({
       getSelf: () => ({ authenticated: true, role: 'none', k: 'abcdef123456', img: 'on' }),
-      getBaseOrigin: () => 'https://beta.playants.org',
+      getBaseOrigin: () => 'https://play.playants.org',
       getActiveChatTab: () => 'global',
       sendWsFrame: (f) => { sentFrames.push(f); return true; },
       showToast: (t) => toasts.push(t),
@@ -686,10 +686,10 @@ test('chat_images controller renders pinned thumbnails, GIF badge, safe textCont
     const btn = wrap.children[0];
     const imgEl = btn.children[0];
     const badge = btn.children[1];
-    assert.equal(imgEl.getAttribute('src'), `https://beta.playants.org/hub/img/${hex}.t.jpg`);
+    assert.equal(imgEl.getAttribute('src'), `https://play.playants.org/hub/img/${hex}.t.jpg`);
     assert.equal(imgEl.getAttribute('loading'), 'lazy');
     assert.equal(imgEl.getAttribute('alt'), '<script>alert(1)</script>');
-    assert.equal(imgEl.dataset.animSrc, `https://beta.playants.org/hub/img/${hex}.gif`);
+    assert.equal(imgEl.dataset.animSrc, `https://play.playants.org/hub/img/${hex}.gif`);
     assert.equal(badge.textContent, 'GIF');
 
     // Lightbox opens into document.body and auto-closes when WS del arrives for line 77

@@ -79,7 +79,7 @@ test('Track 17 app.js & bridge: Map Maker stays embedded with unified top bar an
       getPlatformInfo: async () => ({}),
       openAdminWindow: async () => {
         ipcCalled++;
-        return { ok: true, url: 'https://beta.playants.org/admin' };
+        return { ok: true, url: 'https://play.playants.org/admin' };
       },
     },
     URL,
@@ -132,7 +132,7 @@ test('web/site_theme_sync.js & site_theme.css: ?embed=1 sets data-embed="1" and 
 test('security_guards: /mapmaker* subFrame relaxes both frame-ancestors none & self while /admin stays strictly untouched; adminWindow nav is locked', () => {
   const mainFrame = { id: 'main' };
   const subFrame = { id: 'sub' };
-  const origin = 'https://beta.playants.org';
+  const origin = 'https://play.playants.org';
 
   // /mapmaker with frame-ancestors 'none' + X-Frame-Options DENY
   const mmNone = guards.applyDesktopResponseHeaders(
@@ -225,7 +225,7 @@ test('security_guards: /mapmaker* subFrame relaxes both frame-ancestors none & s
     'http://discord.com/oauth2/authorize',
     'file:///etc/passwd',
     'javascript:alert(1)',
-    'http://beta.playants.org/admin',
+    'http://play.playants.org/admin',
   ]) {
     assert.equal(guards.isAllowedAdminNavUrl(blocked, origin, { isPackaged: true }), false, `admin nav must block ${blocked}`);
   }

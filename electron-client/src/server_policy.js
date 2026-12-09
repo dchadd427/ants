@@ -1,6 +1,6 @@
 'use strict';
 
-const DEFAULT_SERVER_URL = 'https://beta.playants.org';
+const DEFAULT_SERVER_URL = 'https://play.playants.org';
 const DEV_COMPANION_ORIGINS = ['http://127.0.0.1:8080', 'http://localhost:8080'];
 
 function parseIpv4Bytes(host) {

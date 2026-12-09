@@ -300,7 +300,7 @@ void test_config_store_roundtrip_and_master_reset() {
 
     // Master Reset All Settings erases all engine & hotkey keys while preserving name & server
     store.set_string("name", "CommanderAnt", false);
-    store.set_string("server", "beta.playants.org", false);
+    store.set_string("server", "play.playants.org", false);
     store.set_int("master", 42);
     store.set_int("Music Volume", 20);
     store.set_int("Sound Volume", 30);
@@ -363,7 +363,7 @@ void test_config_store_roundtrip_and_master_reset() {
         ASSERT_FALSE(store.has(erased));
     }
     ASSERT_EQ(store.get_string("name", "", 64), std::string("CommanderAnt"));
-    ASSERT_EQ(store.get_string("server", "", 64), std::string("beta.playants.org"));
+    ASSERT_EQ(store.get_string("server", "", 64), std::string("play.playants.org"));
 }
 
 void test_describe_json_hotkeys() {
@@ -460,7 +460,7 @@ void test_application_single_key_3d_and_master_reset() {
     {
         std::ofstream out(tmp_ini, std::ios::binary | std::ios::trunc);
         out << "name=AntAce\n"
-            << "server=beta.playants.org\n"
+            << "server=play.playants.org\n"
             << "master=35\n"
             << "mute=on\n"
             << "Music Volume=15\n"
@@ -538,7 +538,7 @@ void test_application_single_key_3d_and_master_reset() {
     after.set_location(tmp_ini.string());
     ASSERT_TRUE(after.load());
     ASSERT_EQ(after.get_string("name", "", 64), std::string("AntAce"));
-    ASSERT_EQ(after.get_string("server", "", 64), std::string("beta.playants.org"));
+    ASSERT_EQ(after.get_string("server", "", 64), std::string("play.playants.org"));
     ASSERT_FALSE(after.has("master"));
     ASSERT_FALSE(after.has("mute"));
     ASSERT_FALSE(after.has("Music Volume"));
