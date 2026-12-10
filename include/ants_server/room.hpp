@@ -225,10 +225,18 @@ struct ListedSeats {
 
 /// One row of the public list of games (GET /lobbies, docs/SERVER.md "Lobby rooms"; Room::listing): a public lobby room that a newcomer can join now. Only what the list shows: the room's code (the link, public on purpose), the
 /// leader's name, the map's file name, the game mode and numbers; never an address, a key, a platform, another person's name or the plan's letters.
+struct LobbySeat {
+    uint8_t seat{0};
+    std::string name;
+    bool bot{false};
+    bool host{false};
+};
+
 struct LobbyListing : ListedSeats {
     std::string code;
     std::string title;                      // protocol 32: custom lobby title (public listings ONLY; never on PrivateListing)
     uint32_t age_ms{0};                     // how long the room has been public, in ms
+    std::vector<LobbySeat> players;         // seated players and planned bots in seat order (public listings ONLY)
 };
 
 /// One row of the same list for a PRIVATE lobby room (Room::private_listing): shown as a locked card that nobody joins from. Nothing but ListedSeats: no code, no key, no id, no age (docs/PUBLIC_ROOMS.md "Private rooms in the list").

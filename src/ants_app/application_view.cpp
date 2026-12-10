@@ -635,13 +635,18 @@ void Application::choose_aspect() {
     aspect_ = config_.aspect;
     aspect_auto_ = false;
     if (!config_.aspect_given) {
+#if !defined(__EMSCRIPTEN__)
+        // Interactive native desktop always auto-matches the active display/resolution
+        // (ignoring any legacy settings.ini `aspect=` entry). Headless runs keep config_.aspect
+        // or honour settings.ini `aspect=` for deterministic tests.
+        if (!config_.headless) {
+            aspect_auto_ = true;
+            return;
+        }
+#endif
         if (config_store_.has("aspect")) {
             const std::string text = config_store_.get_string("aspect", "", 16);
-            if (is_auto_aspect_word(text)) {
-#if !defined(__EMSCRIPTEN__)
-                aspect_auto_ = !config_.headless;
-#endif
-            } else {
+            if (!is_auto_aspect_word(text)) {
                 std::string why;
                 Aspect from_settings = Aspect::Classic4x3;
                 if (parse_aspect(text, from_settings, why)) {
@@ -650,12 +655,6 @@ void Application::choose_aspect() {
                     std::cerr << "[Application] settings: aspect=" << why << " (ignored)" << std::endl;
                 }
             }
-        } else {
-#if !defined(__EMSCRIPTEN__)
-            // Interactive native desktop without explicit --aspect or settings.ini aspect matches the active display/resolution.
-            // Headless runs keep config_.aspect (16:9 from parse_arguments / 4:3 from manual test configs).
-            if (!config_.headless) aspect_auto_ = true;
-#endif
         }
     }
 }

@@ -1288,6 +1288,24 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
     out.title = lobby_.room_title();
     list_seats(out, free_now);
     out.age_ms = lobby_.listed_age_ms(now_ms);
+    const net::RoomMsg& rm = lobby_.room();
+    const uint8_t leader = lobby_.leader();
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if (rm.slots[s].state == net::SlotState::Client || rm.slots[s].state == net::SlotState::Host) {
+            const std::string& nm = rm.slots[s].name;
+            out.players.push_back(LobbySeat{
+                s,
+                nm.empty() ? ("Player " + std::to_string(static_cast<unsigned>(s) + 1u)) : nm,
+                false,
+                s == leader,
+            });
+        } else if (rm.plan[s] == net::PlanKind::Easy || rm.plan[s] == net::PlanKind::Medium || rm.plan[s] == net::PlanKind::Hard) {
+            const char* lvl = rm.plan[s] == net::PlanKind::Easy ? "Easy Bot"
+                            : rm.plan[s] == net::PlanKind::Medium ? "Medium Bot"
+                            : "Hard Bot";
+            out.players.push_back(LobbySeat{s, lvl, true, false});
+        }
+    }
     return true;
 }
 

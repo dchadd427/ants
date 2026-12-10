@@ -46,12 +46,21 @@ enum RowId : int {
     kWeatherVolume = 33,    // Ambient sound volume slider (0..100, default 50; 0 mutes nature, rain, snow wind, and thunder independently from SFX), remembered; live-updating
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
     kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
-    kDesktopAspect = 37,    // Desktop canvas aspect ratio selector (Auto, Classic 4:3, 3:2, 16:10, 16:9, 20:9, 21:9, 32:9), desktop-only, remembered under `aspect`
     kWebResolution = 38,    // Web internal render resolution ("auto" by default, or height tier "720p".."2160p"), web-only, page-owned dropdown, remembered under `web_resolution`
+    kFpsLimit = 39,         // Frame rate limit (Unlimited = 0 with adaptive VSync, or 30 / 60 / 120 / 144 FPS), both desktop and web, remembered under `fps_limit`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
+inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (adaptive VSync on desktop, native rAF on web)
 /// Normalizes a stored web_resolution value ("auto", "720p".."2160p", "4k", or legacy "WxH") into a canonical tier token.
 std::string normalize_web_resolution(const std::string& raw);
+/// Maps a Frame rate limit choice index (0..4) to a cap in FPS (0 = Unlimited, 30, 60, 120, 144).
+int32_t fps_limit_from_index(int index) noexcept;
+/// Maps a cap in FPS (0, 30, 60, 120, 144) to a choice index (0..4). Unknown values return 0 (Unlimited).
+int fps_limit_to_index(int32_t fps) noexcept;
+/// Parses a frame rate limit word ("unlimited", "off", "0", "30", "60", "120", "144"; case-insensitive). Leaves `out` unchanged on failure.
+bool parse_fps_limit(const std::string& text, int32_t& out) noexcept;
+/// Canonical settings word ("unlimited", "30", "60", "120", "144") for a frame rate limit value.
+const char* fps_limit_word(int32_t fps) noexcept;
 #if defined(__EMSCRIPTEN__)
 inline constexpr int32_t kDefaultGraphicsQuality = 1;  // Medium
 inline constexpr bool kDefaultShadows = false;         // Real-time shadow maps off by default on Web (contact shadows stay on)
@@ -188,13 +197,13 @@ struct MenuSettings {
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
     bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
+    int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (adaptive VSync), else 30, 60, 120, or 144
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
     int32_t monitor{0};                                 // desktop target monitor index (0 .. 15, clamped to connected displays)
     std::string resolution{};                           // desktop window / exclusive fullscreen resolution ("WxH", empty = auto)
     std::string web_resolution{kDefaultWebResolution};    // web internal render resolution ("auto" by default, or height tier "720p".."2160p", stored under `web_resolution`)
-    std::string aspect{"auto"};                         // desktop aspect ratio ("auto" or a kAspectTable name like "16:10", "16:9", "4:3")
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
     bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)
 

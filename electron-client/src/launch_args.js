@@ -440,6 +440,16 @@ function buildGameArgs(options, settings, policyOpts) {
     args.push('--no-shadows');
   }
 
+  const rawFpsLimit = opts.fpsLimit !== undefined ? opts.fpsLimit : cfg.fpsLimit;
+  const cleanFpsLimit = String(rawFpsLimit == null ? '' : rawFpsLimit).trim().toLowerCase().replace(/\s*fps$/, '');
+  if (cleanFpsLimit === '30' || cleanFpsLimit === '60' || cleanFpsLimit === '120' || cleanFpsLimit === '144') {
+    args.push('--fps-limit', cleanFpsLimit);
+  } else if (cleanFpsLimit === 'unlimited' || cleanFpsLimit === '0') {
+    if (opts.fpsLimit !== undefined || cfg.fpsLimit !== undefined) {
+      args.push('--fps-limit', 'unlimited');
+    }
+  }
+
   const zoomEnabled =
     typeof opts.zoomEnabled === 'boolean'
       ? opts.zoomEnabled

@@ -290,32 +290,16 @@ test('Settings modal switches (Native) marker live when changing #setMonitor and
     assert.equal(nativeOpts[0].value, '1920x1080');
     assert.equal(nativeOpts[0].textContent, '1920 \u00d7 1080 (Native)');
 
-    // Aspect ratio defaults to 'auto' and persists aspect=auto into settings.ini
+    // Desktop Electron hides Aspect Ratio and always forces aspect=auto into settings.ini
     assert.equal(h.$('setAspectRatio').value, 'auto');
-    assert.match(indexHtml, /<select id="setAspectRatio"[^>]*>\s*<option value="auto">Auto \(Match Display\)<\/option>/);
     await h.$('btnSaveSettings').listeners.click[0]();
     assert.ok(fs.readFileSync(iniPath, 'utf8').includes('aspect=auto\n'));
     assert.equal(settingsIni.loadGameSettingsIni(iniPath).aspect, 'auto');
 
-    // Changing Resolution, Display Mode, or Monitor clears any legacy explicit aspect (e.g. 16:9) back to 'auto'
+    // Even if a legacy explicit aspect (e.g. 16:9) was in settings.ini, desktop modal keeps it auto and saves auto
     settingsIni.saveGameSettingsIni(iniPath, { aspect: '16:9', displayMode: 'windowed', resolution: '1920x1080' });
     await h.ctrl.openSettingsModal('video');
-    assert.equal(h.$('setAspectRatio').value, '16:9');
-    resSelect.value = '2560x1600';
-    resSelect.dispatch('change');
-    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing resolution resets aspect to auto');
-
-    h.$('setAspectRatio').value = '4:3';
-    h.$('setAspectRatio').dispatch('change');
-    h.$('setDisplayModeGroup').childNodes[1].click(); // Borderless
-    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing display mode resets aspect to auto');
-
-    h.$('setAspectRatio').value = '21:9';
-    h.$('setAspectRatio').dispatch('change');
-    monSelect.value = '1';
-    monSelect.dispatch('change');
-    assert.equal(h.$('setAspectRatio').value, 'auto', 'changing monitor resets aspect to auto');
-
+    assert.equal(h.$('setAspectRatio').value, 'auto', 'desktop always locks aspect to auto');
     await h.$('btnSaveSettings').listeners.click[0]();
     assert.equal(settingsIni.loadGameSettingsIni(iniPath).aspect, 'auto');
   } finally {

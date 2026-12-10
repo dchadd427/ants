@@ -647,6 +647,13 @@ void Application::step_replay_activity_pass() {
 }
 
 void Application::sync_replay_dock_hud() {
+#if defined(__EMSCRIPTEN__)
+    // Web replays and live spectate use the HTML #rbar timeline overlay; never draw a duplicate native 3D dock underneath it.
+    if (hud_.hud_3d().replay_dock_visible()) {
+        hud_.set_replay_dock_state(hud_3d::ReplayDockState{});
+    }
+    return;
+#else
     if (!replay_mode_ || !replay_file_ || replay_failure_ != ReplayFailure::None || scorecard_.is_open()) {
         if (hud_.hud_3d().replay_dock_visible()) {
             hud_.set_replay_dock_state(hud_3d::ReplayDockState{});
@@ -671,6 +678,7 @@ void Application::sync_replay_dock_hud() {
     ds.team_names = replay_file_->head.names;
     ds.activity = &replay_activity_curve_;
     hud_.set_replay_dock_state(ds);
+#endif
 }
 
 void Application::handle_replay_dock_command(const hud_3d::ReplayDockCommand& cmd) {

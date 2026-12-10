@@ -125,7 +125,7 @@ void run_public_room_tests() {
         ASSERT_EQ(door(w, "GET").body, R"({"format":1,"lobbies":[{"private":true,"host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4}],"count":0})");      // (a new room is private: it is a locked row, with no code, and not a public one)
         say_visibility(w, pia, true);
         ASSERT_TRUE(w.status("gam00001").lobby_public && pia.lobby->room_is_public());
-        ASSERT_EQ(door(w, "GET").body, R"({"format":1,"lobbies":[{"code":"gam00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age":0}],"count":1})");
+        ASSERT_EQ(door(w, "GET").body, R"({"format":1,"lobbies":[{"code":"gam00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":false,"people":1,"bots":0,"free":3,"size":4,"age":0,"players":[{"seat":0,"name":"Pia","bot":false,"host":true}]}],"count":1})");
         // the numbers follow the people: Bob joins
         Client& bob = w.connect_page("Bob", "gam00001", lobby_block_of());
         w.run(300);
@@ -155,8 +155,9 @@ void run_public_room_tests() {
         const ctl::JsonValue list = list_of(w);
         ASSERT_TRUE(list.size() == 3 && list.key_at(0) == "format" && list.key_at(1) == "lobbies" && list.key_at(2) == "count");
         const ctl::JsonValue& first = list.get("lobbies").at(0);
-        const std::vector<std::string> want = {"code", "host", "map", "mode", "fog", "people", "bots", "free", "size", "age"};
+        const std::vector<std::string> want = {"code", "host", "map", "mode", "fog", "people", "bots", "free", "size", "age", "players"};
         ASSERT_TRUE(first.keys() == want);
+        ASSERT_TRUE(first.get("players").size() == 2 && first.get("players").at(0).get("name").str() == "Pia" && first.get("players").at(1).get("name").str() == "Bob");
         ASSERT_TRUE(list.get("format").as_int_or(0) == 1 && list.get("count").as_int_or(-1) == 1);
         // the leader goes: the next person leads, and the room is private (Bob never made it public): the list is empty. Bob chooses for himself, and the list says his name
         pia.lobby->leave();
@@ -197,7 +198,7 @@ void run_public_room_tests() {
         say_visibility(w, pia, true);
         ctl::JsonValue row = row_of(w, "gam00001");
         ASSERT_TRUE(row.get("fog").is_bool() && row.get("fog").as_bool_or(false) && row.get("people").as_int_or(-1) == 1 && row.get("size").as_int_or(-1) == 3);
-        ASSERT_EQ(door(w, "GET").body, R"({"format":1,"lobbies":[{"code":"gam00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":true,"people":1,"bots":0,"free":2,"size":3,"age":0}],"count":1})");
+        ASSERT_EQ(door(w, "GET").body, R"({"format":1,"lobbies":[{"code":"gam00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":true,"people":1,"bots":0,"free":2,"size":3,"age":0,"players":[{"seat":0,"name":"Pia","bot":false,"host":true}]}],"count":1})");
         w.run(1000);
         plan.fog = false;
         ASSERT_TRUE(pia.lobby->request_plan(plan));

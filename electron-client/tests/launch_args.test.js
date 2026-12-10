@@ -616,3 +616,15 @@ test('web platform bridge opens spectate, replay, and admin in a single tab with
   assert.equal(adminBlocked.ok, true);
   assert.equal(winBlocked.location.href, 'https://play.playants.org/admin');
 });
+
+test('buildGameArgs emits --fps-limit for valid caps and ignores invalid values', () => {
+  for (const val of ['unlimited', '30', '60', '120', '144']) {
+    const args = buildGameArgs({ map: 'TREASURE.LVL', fpsLimit: val }, BASE_SETTINGS);
+    assert.equal(args[args.indexOf('--fps-limit') + 1], val);
+  }
+  const fromSettings = buildGameArgs({ map: 'TREASURE.LVL' }, { ...BASE_SETTINGS, fpsLimit: '60' });
+  assert.equal(fromSettings[fromSettings.indexOf('--fps-limit') + 1], '60');
+
+  const invalid = buildGameArgs({ map: 'TREASURE.LVL', fpsLimit: '999' }, BASE_SETTINGS);
+  assert.ok(!invalid.includes('--fps-limit'));
+});

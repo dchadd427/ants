@@ -591,10 +591,13 @@
       const monSelect = $('setMonitor');
       const monField = monSelect && typeof monSelect.closest === 'function' ? monSelect.closest('.s-field') : null;
       if (monField) monField.classList.toggle('hidden', !isDesktop);
+      const aspectEl = $('setAspectRatio');
+      const aspectField = $('setAspectRatioField') || (aspectEl && typeof aspectEl.closest === 'function' ? aspectEl.closest('.s-field') : null);
+      if (aspectField) aspectField.classList.toggle('hidden', isDesktop);
       if ($('setWebPointerLockField')) $('setWebPointerLockField').classList.toggle('hidden', isDesktop);
       if ($('videoCardDesc')) {
         $('videoCardDesc').textContent = isDesktop
-          ? 'Configure display mode, resolution, monitor target, and aspect ratio.'
+          ? 'Configure display mode, resolution, and monitor target.'
           : 'Configure render resolution, aspect ratio, and fullscreen mouse behavior.';
       }
       if (!isDesktop) {
@@ -648,7 +651,9 @@
           $('lblResolution').textContent = 'Render Resolution';
         }
       }
-      $('setAspectRatio').value = g.aspect || 'auto';
+      if ($('setAspectRatio')) {
+        $('setAspectRatio').value = isDesktop ? 'auto' : (g.aspect || 'auto');
+      }
 
       const gfxQuality = String(
         g.graphicsQuality || s.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality || 'high'
@@ -661,6 +666,13 @@
         });
       }
       setSwitchVisual($('toggleShadows'), g.shadows !== false);
+      const fpsVal = String(g.fpsLimit || s.fpsLimit || 'unlimited').toLowerCase();
+      const fpsGroup = $('setFpsLimitGroup');
+      if (fpsGroup) {
+        fpsGroup.querySelectorAll('.seg-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.value === fpsVal);
+        });
+      }
 
       setSwitchVisual($('toggleShowFps'), Boolean(g.showFps));
       setSwitchVisual($('toggleShowPing'), Boolean(g.showPing));
@@ -725,6 +737,7 @@
       settingsDraft.webResolution = gameSettingsDraft.webResolution || settingsDraft.webResolution || '1920x1080';
       settingsDraft.graphicsQuality = gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality;
       settingsDraft.shadows = gameSettingsDraft.shadows !== false;
+      settingsDraft.fpsLimit = gameSettingsDraft.fpsLimit || 'unlimited';
       settingsDraft.zoomEnabled = gameSettingsDraft.zoomEnabled !== false;
       settingsDraft.showFps = Boolean(gameSettingsDraft.showFps);
       settingsDraft.showPing = Boolean(gameSettingsDraft.showPing);
@@ -881,8 +894,9 @@
           ? Number($('sliderWeatherVol').value)
           : (gameSettingsDraft.weatherVolume !== undefined ? gameSettingsDraft.weatherVolume : 50),
         cantGoVolume: $('sliderCantGoVol') ? Number($('sliderCantGoVol').value) : 50,
-        aspect: $('setAspectRatio').value || 'auto',
+        aspect: isDesktop ? 'auto' : (($('setAspectRatio') && $('setAspectRatio').value) || 'auto'),
         shadows: gameSettingsDraft.shadows !== false,
+        fpsLimit: gameSettingsDraft.fpsLimit || 'unlimited',
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
         showPing: Boolean(gameSettingsDraft.showPing),
@@ -920,6 +934,7 @@
         graphicsQuality: gameSettingsDraft.graphicsQuality || ctx.platform.DEFAULT_GAME_SETTINGS.graphicsQuality,
         graphicsQualityExplicit: isDesktop ? true : Boolean(graphicsQualityTouched || gameSettingsDraft.graphicsQualityExplicit),
         shadows: gameSettingsDraft.shadows !== false,
+        fpsLimit: gameSettingsDraft.fpsLimit || 'unlimited',
         zoomEnabled: gameSettingsDraft.zoomEnabled !== false,
         showFps: Boolean(gameSettingsDraft.showFps),
         showPing: Boolean(gameSettingsDraft.showPing),
@@ -1274,6 +1289,17 @@
           gameSettingsDraft.shadows = !(gameSettingsDraft.shadows !== false);
           settingsDraft.shadows = gameSettingsDraft.shadows;
           setSwitchVisual(toggleShadows, gameSettingsDraft.shadows);
+        });
+      }
+      const fpsGroup = $('setFpsLimitGroup');
+      if (fpsGroup) {
+        fpsGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const val = btn.dataset.value || 'unlimited';
+            gameSettingsDraft.fpsLimit = val;
+            settingsDraft.fpsLimit = val;
+            populateSettingsForm();
+          });
         });
       }
       const toggleMapZoom = $('toggleMapZoom');

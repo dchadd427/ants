@@ -338,12 +338,12 @@ void run_lobby_rematch_tests() {
         ASSERT_TRUE(!room.host.occupied(0) && room.host.hold_expiries() == 1u && !room.host.any_reserved());
     } TEST_END();
 
-    TEST_CASE("N4.45 Whose Seat Is Kept: A Game In A Browser And A Game That Did Not Say What It Runs On Keep Their Seats, A Game Of The Desktop Or A Phone's App (No \"Back To The Lobby\" There) Keeps None: Its Color Is Open In The Lobby That Follows And It Joins By The Code Like Anybody Once Somebody Is Back; A Stranger Never Takes A Kept Color (Asked For, Or The Last Open One: Full), A Key Of Another Room Is A Stranger's; Two Tabs With One Key: The Later Takes The Seat (The Other Is Superseded), The Person Stays Back And Leads; A Reservation Lasts Three Hours On The Room's Clock; A Results Screen That Says Leave Gives The Seat Up") {
-        {   // the match of Ann (a game in a browser), Bob (a game of the desktop) and Cat (a game that did not say)
+    TEST_CASE("N4.45 Whose Seat Is Kept: A Game In A Browser, On The Desktop (Electron), And One That Did Not Say What It Runs On Keep Their Seats, A Phone's App (No \"Back To The Lobby\" There) Keeps None: Its Color Is Open In The Lobby That Follows And It Joins By The Code Like Anybody Once Somebody Is Back; A Stranger Never Takes A Kept Color (Asked For, Or The Last Open One: Full), A Key Of Another Room Is A Stranger's; Two Tabs With One Key: The Later Takes The Seat (The Other Is Superseded), The Person Stays Back And Leads; A Reservation Lasts Three Hours On The Room's Clock; A Results Screen That Says Leave Gives The Seat Up") {
+        {   // the match of Ann (a game in a browser), Bob (a phone's app) and Cat (a game on the desktop)
             Room room(lobby_room_config(154));
-            const auto keys = play_three_to_begun(room, plan_of({K::Open, K::Open, K::Open, K::Hard}), {static_cast<uint8_t>(kPlatformBrowser | kOsOther), kOsWindows, kPlatformUnknown});
+            const auto keys = play_three_to_begun(room, plan_of({K::Open, K::Open, K::Open, K::Hard}), {static_cast<uint8_t>(kPlatformBrowser | kOsOther), kOsAndroid, kOsWindows});
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
-            ASSERT_TRUE(room.host.room().slots[0].platform == (kPlatformBrowser | kOsOther) && room.host.room().slots[1].platform == kOsWindows && room.host.room().slots[2].platform == kPlatformUnknown);
+            ASSERT_TRUE(room.host.room().slots[0].platform == (kPlatformBrowser | kOsOther) && room.host.room().slots[1].platform == kOsAndroid && room.host.room().slots[2].platform == kOsWindows);
             const Rematch r = room.host.rematch();
             ASSERT_EQ(r.people.size(), size_t{2});
             ASSERT_TRUE(r.people[0].seat == 0 && key_matches(r.people[0].key, keys[0]) && r.people[1].seat == 2 && key_matches(r.people[1].key, keys[2]));
@@ -354,21 +354,21 @@ void run_lobby_rematch_tests() {
             ASSERT_EQ(layout(next.host.room()), std::string("Ann@0 Cat@2"));
             ASSERT_EQ(games_text(next.host.room()), std::string("1010"));
             ASSERT_TRUE(next.host.reserved(0) && !next.host.occupied(1) && next.host.reserved(2));
-            // Bob's game of the desktop joins by the code (no key: the match's key is over): turned away while nobody of the match is back, like anybody
-            ClientLobby::Config desktop;
-            desktop.name = "Bob";
-            desktop.platform = kOsWindows;
-            const size_t early = join_with(next, desktop);
+            // Bob's phone app joins by the code (no key: the match's key is over): turned away while nobody of the match is back, like anybody
+            ClientLobby::Config phone;
+            phone.name = "Bob";
+            phone.platform = kOsAndroid;
+            const size_t early = join_with(next, phone);
             next.run(200);
             ASSERT_TRUE(next.guests[early].lobby->phase() == ClientLobby::Phase::Rejected && next.guests[early].lobby->reject_reason() == RejectReason::MatchRunning);
             // Ann is back: Bob comes in like anybody, at the lowest open color (his own)
             const size_t ann = join_with(next, page_with_key("Ann", keys[0]));
             next.run(200);
-            const size_t bob = join_with(next, desktop);
+            const size_t bob = join_with(next, phone);
             next.run(200);
             ASSERT_TRUE(next.guests[bob].lobby->phase() == ClientLobby::Phase::InRoom && next.guests[bob].lobby->my_seat() == 1);
             ASSERT_EQ(layout(next.host.room()), std::string("Ann@0 Bob@1 Cat@2"));
-            ASSERT_EQ(games_text(next.host.room()), std::string("0110"));                              // (a game of the desktop is a game in the room; Cat's color is kept)
+            ASSERT_EQ(games_text(next.host.room()), std::string("0110"));                              // (a phone app is a game in the room; Cat's color is kept)
             ASSERT_TRUE(next.guests[ann].lobby->is_leader() && !next.host.reserved(1) && next.host.reserved(2));
             // START waits for Cat only
             ASSERT_TRUE(next.guests[ann].lobby->request_start());
@@ -389,9 +389,9 @@ void run_lobby_rematch_tests() {
             next.run(200);
             ASSERT_TRUE(next.guests[cat].lobby->is_leader() && !next.host.any_reserved());
         }
-        {   // the games of a phone's apps and of the desktop: nobody to keep a seat for (the server opens no lobby then)
+        {   // the games of phone apps: nobody to keep a seat for (the server opens no lobby then)
             Room room(lobby_room_config(156));
-            play_three_to_begun(room, plan_of({K::Open, K::Open, K::Open, K::Nobody}), {kOsAndroid, kOsIos, kOsMacos});
+            play_three_to_begun(room, plan_of({K::Open, K::Open, K::Open, K::Nobody}), {kOsAndroid, kOsIos, kOsAndroid});
             ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
             ASSERT_TRUE(room.host.rematch().people.empty());
         }
@@ -679,7 +679,7 @@ void run_lobby_rematch_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("N4.48 The Notice Of Who Is Not Back Fits A Line Of Chat (100 Characters) With Whole Names: When The Names Do Not Fit, As Many As Fit And \"And N More\"") {
+    TEST_CASE("N4.48 The Notice Of Who Is Not Back Fits A Line Of Chat With Whole Names: Three Max-Length Names All Fit Within kMaxChatChars") {
         const std::string n1 = "Bartholomew Montgomery-Fairweath";          // 32 characters each (the longest name)
         const std::string n2 = "Constance Wilhelmina Featherston";
         const std::string n3 = "Dmitri Alexandrovich Vasilyevski";
@@ -695,14 +695,14 @@ void run_lobby_rematch_tests() {
         ClientLobby& ap = *room.guests[ann].lobby;
         ASSERT_TRUE(ap.request_start());
         room.run(200);
-        const std::string three = std::string(kNoticeNotBackMany) + n1 + " and 2 more.";
+        const std::string three = std::string(kNoticeNotBackMany) + n1 + ", " + n2 + " and " + n3 + ".";
         ASSERT_TRUE(three.size() <= kMaxChatChars);
         ASSERT_EQ(notices_of(ap), (std::vector<std::string>{three}));
-        join_with(room, page_with_key("Dmitri", key_with(4)));                                         // two are left: still too long for both names
+        join_with(room, page_with_key("Dmitri", key_with(4)));                                         // two are left: both names fit
         room.run(200);
         ASSERT_TRUE(ap.request_start());
         room.run(200);
-        ASSERT_EQ(notices_of(ap), (std::vector<std::string>{std::string(kNoticeNotBackMany) + n1 + " and 1 more."}));
+        ASSERT_EQ(notices_of(ap), (std::vector<std::string>{std::string(kNoticeNotBackMany) + n1 + " and " + n2 + "."}));
         join_with(room, page_with_key("Bart", key_with(2)));                                           // one: the whole name
         room.run(200);
         ASSERT_TRUE(ap.request_start());

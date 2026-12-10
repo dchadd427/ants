@@ -35,10 +35,11 @@ const seq = (first) => Uint8Array.from(Array.from({ length: 16 }, (_, i) => (fir
 // ---- a scripted server side: the messages that the C++ server writes (the Room message is checked against the C++ bytes in web_lobby_net_check.js; this builder is the check's own) -----------------
 
 function str8(w, s) { w.push(s.length); for (let i = 0; i < s.length; i++) w.push(s.charCodeAt(i)); }
+function str16(w, s) { w.push(s.length & 255, (s.length >>> 8) & 255); for (let i = 0; i < s.length; i++) w.push(s.charCodeAt(i)); }
 function welcome(player, key, flags) { return Uint8Array.from([2, player, 4].concat(Array.from(key), [flags || 0])); }
 function reject(reason) { return Uint8Array.from([3, reason]); }
 function ping(nonce, sent) { return Uint8Array.from([10, nonce & 255, (nonce >>> 8) & 255, (nonce >>> 16) & 255, nonce >>> 24, sent & 255, (sent >>> 8) & 255, (sent >>> 16) & 255, sent >>> 24]); }
-function chatFromRoom(text) { const w = [9, 255, 0]; str8(w, text); return Uint8Array.from(w); }
+function chatFromRoom(text) { const w = [9, 255, 0]; str16(w, text); return Uint8Array.from(w); }
 const E = N.SLOT.Empty, C = N.SLOT.Client, B = N.SLOT.Bot;
 // seats: [state, name] x 4
 function room(seats, o) {
@@ -168,7 +169,7 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     // a line of the room itself is a notice
     w.last().receive(chatFromRoom('Sam\'s game did not come in time.'));
     same('a line of the room is a notice', events(c, 'notice'), [{ text: 'Sam\'s game did not come in time.' }]);
-    w.last().receive(Uint8Array.from([9, 1, 0, 2, 104, 105]));
+    w.last().receive(Uint8Array.from([9, 1, 0, 2, 0, 104, 105]));
     same('a line of a player is chat', events(c, 'chat'), [{ sender: 1, team: false, text: 'hi' }]);
 }
 
@@ -1127,10 +1128,10 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
     const w2 = world();
     const d = client(w2);
     online(w2, d);
-    for (const bytes of [[9, 4, 0, 2, 104, 105], [9, 254, 0, 2, 104, 105], [9, 1, 0, 0], [9, 255, 0, 0]]) w2.last().receive(Uint8Array.from(bytes));
+    for (const bytes of [[9, 4, 0, 2, 0, 104, 105], [9, 254, 0, 2, 0, 104, 105], [9, 1, 0, 0, 0], [9, 255, 0, 0, 0]]) w2.last().receive(Uint8Array.from(bytes));
     check('a line from a seat that no player holds (4 to 254) and an empty line are no chat and no notice (the game\'s own client drops them too)', events(d, 'chat').length === 0 && events(d, 'notice').length === 0);
-    w2.last().receive(Uint8Array.from([9, 3, 1, 2, 104, 105]));
-    w2.last().receive(Uint8Array.from([9, 255, 0, 2, 104, 105]));
+    w2.last().receive(Uint8Array.from([9, 3, 1, 2, 0, 104, 105]));
+    w2.last().receive(Uint8Array.from([9, 255, 0, 2, 0, 104, 105]));
     same('a line from a player and a line of the room are heard', [events(d, 'chat'), events(d, 'notice')], [[{ sender: 3, team: true, text: 'hi' }], [{ text: 'hi' }]]);
 }
 
@@ -1221,7 +1222,7 @@ const online = (w, c, seats, o) => {            // a client that is in its room:
         check('... and after ten minutes of rest the budget is full again, to its burst and no further', [0, 1, 2, 3, 4].filter(() => c.setPublic(true)).length === 2);
     }
     {   // the codec knows the type: 41 is the last message, the flag is 8, the protocol is the one of the golden file
-        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 41 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
+        check('PROTOCOL, MSG.Last and the Visibility encoder', N.PROTOCOL === GOLDEN_PROTOCOL && N.MSG.Visibility === 35 && N.MSG.Last === 44 && hex(N.encodeVisibility(true)) === '2301' && hex(N.encodeVisibility(false)) === '2300' && hex(N.encodeVisibility(7)) === '2301');
     }
 }
 
@@ -1428,13 +1429,13 @@ const exactMoments = (kind) => {
     check('welcomed but no Room message yet: nothing is said', c.say('hi') === false && w.last().sent.length === 1);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 }));
     const sent = () => w.last().sent.length - 1;
-    check('a line is the Chat message of this seat, no team, as the C++ encoder writes it', c.say('hello there') === true && hex(w.last().sent[1]) === hex(N.encodeChat(0, false, 'hello there')) && hex(w.last().sent[1]) === '0900000b68656c6c6f207468657265');
+    check('a line is the Chat message of this seat, no team, as the C++ encoder writes it', c.say('hello there') === true && hex(w.last().sent[1]) === hex(N.encodeChat(0, false, 'hello there')) && hex(w.last().sent[1]) === '0900000b0068656c6c6f207468657265');
     check('the sender byte is the seat that the room gave (the server stamps it anyway)', (() => { const x = world(); const d = client(x); online(x, d, [[C, 'A'], [C, 'B'], [C, 'Priya'], [E, '']], { you: 2, leader: 0 }); return d.say('x') === true && x.last().sent[1][1] === 2; })());
     // what is no line
     const before = sent();
-    for (const bad of ['', '   ', 'caf\u00e9', '\u263a', 'a\tb', 'a\nb', 'a\x7f', 'x'.repeat(101), null, undefined, 42, {}]) check('a line that is no line (' + JSON.stringify(bad) + ') is refused and sends nothing', c.say(bad) === false);
+    for (const bad of ['', '   ', 'caf\u00e9', '\u263a', 'a\tb', 'a\nb', 'a\x7f', 'x'.repeat(501), null, undefined, 42, {}]) check('a line that is no line (' + JSON.stringify(bad) + ') is refused and sends nothing', c.say(bad) === false);
     check('(nothing was sent for any of them)', sent() === before);
-    check('a line of 100 characters is whole', c.say('y'.repeat(100)) === true && w.last().sent[w.last().sent.length - 1].length === 4 + 100);
+    check('a line of 500 characters is whole', c.say('y'.repeat(500)) === true && w.last().sent[w.last().sent.length - 1].length === 5 + 500);
     // the pace: the first 4 at once (two are gone already), the fifth is refused and spends nothing: the server's bucket holds 5, the page's holds 4, so that the server has a line in hand for a line that
     // arrives early (the page paced exactly at the server's rate once lost a line to a delay of a few ms: the server drops it without a word)
     check('lines 3 and 4 go at once', c.say('3') && c.say('4'));
@@ -1514,7 +1515,7 @@ const exactMoments = (kind) => {
         const x = world();
         const g = client(x);
         online(x, g, [[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 });
-        x.last().receive(Uint8Array.from([9, 0, 0, 2, 104, 105]));
+        x.last().receive(Uint8Array.from([9, 0, 0, 2, 0, 104, 105]));
         same('the line comes back as the room\'s: sender, no team, the text', events(g, 'chat'), [{ sender: 0, team: false, text: 'hi' }]);
     }
 }

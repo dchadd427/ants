@@ -220,6 +220,7 @@
     displayIndex: 0,
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
+    fpsLimit: 'unlimited',
     zoomEnabled: true,
     showFps: false,
     showPing: false,
@@ -244,6 +245,7 @@
     aspect: 'auto',
     graphicsQuality: DEFAULT_GRAPHICS_QUALITY,
     shadows: true,
+    fpsLimit: 'unlimited',
     zoomEnabled: true,
     showFps: false,
     showPing: false,
@@ -686,6 +688,7 @@
                 }
               }
               if (iniMap.has('shadows')) s.shadows = fromIni.shadows !== false;
+              if (iniMap.has('fps_limit')) s.fpsLimit = fromIni.fpsLimit || 'unlimited';
               if (iniMap.has('zoom_enabled')) s.zoomEnabled = fromIni.zoomEnabled !== false;
               if (iniMap.has('show_fps')) s.showFps = Boolean(fromIni.showFps);
               if (iniMap.has('show_ping')) s.showPing = Boolean(fromIni.showPing);
@@ -1033,6 +1036,22 @@
                   ? rawStoredGame.shadows
                   : true));
 
+        const normalizeFpsLimitVal = (raw) => {
+          const v = String(raw == null ? '' : raw).trim().toLowerCase().replace(/\s*fps$/, '');
+          if (v === 'unlimited' || v === 'off' || v === 'none' || v === '0') return 'unlimited';
+          if (v === '30' || v === '60' || v === '120' || v === '144') return v;
+          return '';
+        };
+        const iniFpsLimit =
+          existingIniMap && existingIniMap.has('fps_limit')
+            ? normalizeFpsLimitVal(existingIniMap.get('fps_limit'))
+            : '';
+        const fpsLimitVal =
+          iniFpsLimit ||
+          normalizeFpsLimitVal(opts.fpsLimit) ||
+          (!hasIniStorage && rawStoredGame ? normalizeFpsLimitVal(rawStoredGame.fpsLimit) : '') ||
+          'unlimited';
+
         const iniHasZoom = Boolean(existingIniMap && existingIniMap.has('zoom_enabled'));
         const zoomEnabled = iniHasZoom
           ? parseIniBool(existingIniMap.get('zoom_enabled'), true)
@@ -1091,6 +1110,7 @@
         const appendGraphicsParams = (params) => {
           if (graphicsQuality) params.set('quality', graphicsQuality);
           params.set('shadows', shadowsEnabled ? 'on' : 'off');
+          if (fpsLimitVal && fpsLimitVal !== 'unlimited') params.set('fps_limit', fpsLimitVal);
           params.set('zoom_enabled', zoomEnabled ? 'on' : 'off');
         };
         const teamColorsSpec = normalizeTeamColorsSpec(opts.teamColors);

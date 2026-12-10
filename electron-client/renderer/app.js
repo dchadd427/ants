@@ -959,6 +959,7 @@
         ? { graphicsQuality: state.settings.graphicsQuality || platform.DEFAULT_SETTINGS.graphicsQuality }
         : {}),
       shadows: state.settings.shadows !== false,
+      fpsLimit: state.settings.fpsLimit || 'unlimited',
       zoomEnabled: state.settings.zoomEnabled !== false,
       showFps: Boolean(state.settings.showFps),
       showPing: Boolean(state.settings.showPing),
@@ -2215,8 +2216,42 @@
     return el('div', 'map-thumb-fallback', formatMapLabel(mapName).slice(0, 2).toUpperCase());
   }
 
-  function buildOpenRoomCard(room, myRoomCodeLower) {
+  function buildLobbyRosterGrid(entries, maxSlots) {
     const colors = ['g', 'r', 'b', 'k'];
+    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
+    const roster = el('div', 'card-roster');
+    const total = Math.max(entries.length, Math.min(4, maxSlots || 0));
+    for (let i = 0; i < total; i++) {
+      const entry = entries[i] || null;
+      if (!entry) {
+        const emptyChip = el('div', 'seat-chip empty-seat');
+        emptyChip.appendChild(el('span', 'seat-dot empty'));
+        emptyChip.appendChild(el('span', 'seat-name', 'Open slot'));
+        roster.appendChild(emptyChip);
+        continue;
+      }
+      const seatIdx = Number.isInteger(entry.seat) && entry.seat >= 0 ? entry.seat : i;
+      const chip = el('div', entry.bot ? 'seat-chip bot-seat' : 'seat-chip');
+      chip.appendChild(el('span', `seat-dot dot-${colors[seatIdx % 4]}`));
+      const nameSpan = el('span', 'seat-name');
+      appendNameWithTagSafe(nameSpan, entry.name || 'Player', '');
+      chip.appendChild(nameSpan);
+      if (entry.bot) {
+        chip.appendChild(el('span', 'seat-bot-tag', 'BOT'));
+      } else if (entry.host) {
+        const star = el('span', 'seat-host-star', '\u2605');
+        star.title = 'Host';
+        chip.appendChild(star);
+      }
+      if (entry.scoreText) {
+        chip.appendChild(el('span', `seat-score ${scoreCls[seatIdx % 4]}`, entry.scoreText));
+      }
+      roster.appendChild(chip);
+    }
+    return roster;
+  }
+
+  function buildOpenRoomCard(room, myRoomCodeLower) {
     const isPrivate = room && room.private === true;
     const isYourRoom = Boolean(
       myRoomCodeLower &&
@@ -2230,13 +2265,19 @@
       : (isYourRoom ? 'lobby-card open-card your-room-card' : 'lobby-card open-card');
     const card = el('div', cardCls);
     card.appendChild(buildTileArtImg(slotNum));
-    card.appendChild(buildMapThumb(room.map));
 
-    const body = el('div', 'card-body');
-    const primary = el('div', 'card-primary');
+    const people = Number(room.people) || 0;
+    const bots = Number(room.bots) || 0;
+    const size = Math.max(2, Math.min(4, Number(room.size) || 4));
+    const filled = Math.min(size, people + bots);
+
+    const header = el('div', 'card-header');
+    header.appendChild(buildMapThumb(room.map));
+
+    const headText = el('div', 'card-head-text');
     const top = el('div', 'card-top');
     const titleGroup = el('div', 'card-title-group');
-    titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+    titleGroup.appendChild(el('span', 'slot-num-pill', `#${slotNum}`));
     const customTitle = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
     if (customTitle) {
       titleGroup.appendChild(el('span', 'card-room-title', customTitle));
@@ -2244,59 +2285,66 @@
       titleGroup.appendChild(el('span', 'card-map', formatMapLabel(room.map)));
     }
     top.appendChild(titleGroup);
+    headText.appendChild(top);
 
-    const people = Number(room.people) || 0;
-    const bots = Number(room.bots) || 0;
-    const size = Number(room.size) || 4;
-    const filled = Math.min(size, people + bots);
-
-    if (isYourRoom) top.appendChild(el('span', 'badge your-room', 'YOUR ROOM'));
-    if (isPrivate) top.appendChild(el('span', 'badge locked', 'Private'));
-    else if (room.mode === '187') top.appendChild(el('span', 'badge mode', '187'));
-    else top.appendChild(el('span', 'badge open', `${filled}/${size}`));
-    primary.appendChild(top);
-
-    const meta = el('div', 'card-meta');
-    if (customTitle) {
-      meta.appendChild(el('span', '', `Map: ${formatMapLabel(room.map)}`));
-      meta.appendChild(document.createTextNode(' \u00b7 '));
-    }
-    const hostSpan = el('span');
-    const hostBold = el('b');
-    appendNameWithTagSafe(hostBold, room.host || 'Player', '');
-    hostSpan.appendChild(hostBold);
-    meta.appendChild(hostSpan);
-    meta.appendChild(document.createTextNode(' \u00b7 '));
     const modeLabel = room.mode === '187' ? 'Mode 187' : 'Highest Score';
-    meta.appendChild(el('span', '', room.fog ? `${modeLabel} \u00b7 Fog` : modeLabel));
-    primary.appendChild(meta);
-    body.appendChild(primary);
+    const subParts = [];
+    if (customTitle) subParts.push(formatMapLabel(room.map));
+    subParts.push(modeLabel);
+    if (room.fog) subParts.push('Fog');
+    headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
+    header.appendChild(headText);
 
-    const right = el('div', 'card-right');
-    const pips = el('div', 'seat-pips');
-    for (let i = 0; i < size; i++) {
-      const cls = i < people ? `pip ${colors[i % 4]}` : i < people + bots ? `pip ${colors[i % 4]} bot` : 'pip empty';
-      pips.appendChild(el('span', cls));
+    const badges = el('div', 'card-badges');
+    if (isYourRoom) badges.appendChild(el('span', 'badge your-room', 'YOUR ROOM'));
+    if (isPrivate) badges.appendChild(el('span', 'badge locked', 'Private'));
+    else badges.appendChild(el('span', 'badge open', `${filled}/${size} OPEN`));
+    header.appendChild(badges);
+    card.appendChild(header);
+
+    // Build 2x2 seated player roster (public GET /lobbies provides `room.players`; fallback gracefully for private/legacy)
+    const rosterEntries = [];
+    if (!isPrivate && Array.isArray(room.players) && room.players.length > 0) {
+      for (const p of room.players.slice(0, 4)) {
+        if (!p || typeof p.name !== 'string') continue;
+        rosterEntries.push({
+          seat: Number.isInteger(p.seat) ? p.seat : rosterEntries.length,
+          name: p.name,
+          bot: Boolean(p.bot),
+          host: Boolean(p.host),
+        });
+      }
+    } else {
+      rosterEntries.push({ seat: 0, name: room.host || 'Player', bot: false, host: true });
+      for (let i = 1; i < people && rosterEntries.length < size; i++) {
+        rosterEntries.push({ seat: rosterEntries.length, name: isPrivate ? 'Private Player' : `Player ${i + 1}`, bot: false, host: false });
+      }
+      for (let i = 0; i < bots && rosterEntries.length < size; i++) {
+        rosterEntries.push({ seat: rosterEntries.length, name: 'Bot', bot: true, host: false });
+      }
     }
-    right.appendChild(pips);
+    card.appendChild(buildLobbyRosterGrid(rosterEntries, size));
+
+    const footer = el('div', 'card-footer');
+    const openSeats = Math.max(0, size - filled);
+    footer.appendChild(el('span', 'card-foot-note', openSeats === 1 ? '1 open seat' : `${openSeats} open seats`));
 
     if (isYourRoom) {
       const returnBtn = el('button', 'btn-sm btn-gold-outline btn-return-room', 'RETURN');
       returnBtn.type = 'button';
       returnBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       returnBtn.addEventListener('click', () => setActiveView('lobby'));
-      right.appendChild(returnBtn);
+      footer.appendChild(returnBtn);
     } else if (isPrivate) {
-      right.appendChild(el('span', 'section-note', 'Code required'));
+      footer.appendChild(el('span', 'section-note', 'Code required'));
     } else {
       const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
       joinBtn.type = 'button';
       joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
       joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum));
-      right.appendChild(joinBtn);
+      footer.appendChild(joinBtn);
     }
-    body.appendChild(right);
-    card.appendChild(body);
+    card.appendChild(footer);
     return card;
   }
 
@@ -2349,17 +2397,17 @@
   }
 
   function buildLiveMatchCard(match) {
-    const scoreCls = ['sc-g', 'sc-r', 'sc-b', 'sc-k'];
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const card = el('div', 'lobby-card live-card');
     card.appendChild(buildTileArtImg(slotNum));
-    card.appendChild(buildMapThumb(match.map));
 
-    const body = el('div', 'card-body');
-    const primary = el('div', 'card-primary');
+    const header = el('div', 'card-header');
+    header.appendChild(buildMapThumb(match.map));
+
+    const headText = el('div', 'card-head-text');
     const top = el('div', 'card-top');
     const titleGroup = el('div', 'card-title-group');
-    titleGroup.appendChild(el('span', 'slot-num-pill', `Lobby #${slotNum}`));
+    titleGroup.appendChild(el('span', 'slot-num-pill', `#${slotNum}`));
     const liveTitle = typeof match.title === 'string' ? match.title.trim() : '';
     if (liveTitle) {
       titleGroup.appendChild(el('span', 'card-room-title', liveTitle));
@@ -2367,34 +2415,50 @@
       titleGroup.appendChild(el('span', 'card-map', formatMapLabel(match.map)));
     }
     top.appendChild(titleGroup);
+    headText.appendChild(top);
+
+    const players = Array.isArray(match.players) ? match.players : [];
+    const scores = Array.isArray(match.scores) ? match.scores : [];
+    const is187 = match.mode === '187';
+    const subParts = [];
+    if (liveTitle) subParts.push(formatMapLabel(match.map));
+    subParts.push(is187 ? 'Mode 187' : 'Highest Score');
+    headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
+    header.appendChild(headText);
 
     const liveBadge = el('span', 'badge live');
     liveBadge.appendChild(el('span', 'dot-red'));
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
     liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
-    top.appendChild(liveBadge);
-    primary.appendChild(top);
+    header.appendChild(liveBadge);
+    card.appendChild(header);
 
-    const players = Array.isArray(match.players) ? match.players : [];
-    const is187 = match.mode === '187';
-    const liveMetaPrefix = liveTitle ? `Map: ${formatMapLabel(match.map)} \u00b7 ` : '';
-    primary.appendChild(el('div', 'card-meta', `${liveMetaPrefix}${players.length || 2} Players \u00b7 ${is187 ? 'Mode 187' : 'Highest Score'}`));
-    body.appendChild(primary);
-
-    const right = el('div', 'card-right');
-    const scoresWrap = el('div', 'score-strip');
-    if (is187) {
-      const activeCount = players.length || (Array.isArray(match.scores) ? match.scores.length : 2);
-      scoresWrap.appendChild(el('span', 'score-status-187', `Last Colony Standing \u00b7 ${activeCount} active`));
-    } else if (Array.isArray(match.scores) && match.scores.length) {
-      match.scores.slice(0, 4).forEach((sc, idx) => {
-        const val = typeof sc === 'number' ? sc.toLocaleString() : '-';
-        scoresWrap.appendChild(el('span', scoreCls[idx % 4], val));
-      });
-    } else {
-      scoresWrap.appendChild(el('span', '', 'In progress'));
+    const rosterEntries = players.slice(0, 4).map((rawName, idx) => {
+      const nameStr = typeof rawName === 'string' ? rawName : 'Player';
+      const isBot = /\(bot\b/i.test(nameStr);
+      const cleanName = isBot ? nameStr.replace(/\s*\(bot[^)]*\)\s*$/i, '').trim() : nameStr;
+      const sc = !is187 && idx < scores.length && typeof scores[idx] === 'number'
+        ? scores[idx].toLocaleString()
+        : '';
+      return {
+        seat: idx,
+        name: cleanName || nameStr,
+        bot: isBot,
+        host: false,
+        scoreText: sc,
+      };
+    });
+    if (rosterEntries.length > 0) {
+      card.appendChild(buildLobbyRosterGrid(rosterEntries, rosterEntries.length));
     }
-    right.appendChild(scoresWrap);
+
+    const footer = el('div', 'card-footer');
+    if (is187) {
+      const activeCount = players.length || scores.length || 2;
+      footer.appendChild(el('span', 'score-status-187', `Last Colony \u00b7 ${activeCount} active`));
+    } else {
+      footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
+    }
 
     const specBtn = el('button', 'btn-sm btn-spectate');
     specBtn.type = 'button';
@@ -2402,10 +2466,9 @@
     specBtn.appendChild(createEyeIconSvg());
     specBtn.appendChild(document.createTextNode('Spectate'));
     specBtn.addEventListener('click', () => spectateLiveMatch(match));
-    right.appendChild(specBtn);
+    footer.appendChild(specBtn);
 
-    body.appendChild(right);
-    card.appendChild(body);
+    card.appendChild(footer);
     return card;
   }
 
@@ -2463,6 +2526,9 @@
     const seatsSig = Array.isArray(room.seats)
       ? room.seats.map((s) => `${(s && s.name) || ''}:${(s && s.kind) || ''}`).join(',')
       : '';
+    const playersSig = Array.isArray(room.players)
+      ? room.players.map((p) => `${p && p.seat}:${(p && p.name) || ''}:${p && p.bot ? 1 : 0}:${p && p.host ? 1 : 0}`).join(',')
+      : '';
     return [
       'open',
       slotNum,
@@ -2478,6 +2544,7 @@
       isPrivate ? 1 : 0,
       isYourRoom ? 1 : 0,
       seatsSig,
+      playersSig,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
       state.hubFilter || '',
@@ -2633,10 +2700,11 @@
     }
   }
 
-  function captureLobbyReturnSnapshot(mode, codeOverride) {
+  function captureLobbyReturnSnapshot(mode, codeOverride, seatKeyOverride) {
     return {
       mode,
       code: codeOverride || state.lobby.roomCode || '',
+      seatKey: typeof seatKeyOverride === 'string' ? seatKeyOverride : '',
       slotNumber: state.lobby.slotNumber,
       visibility: state.lobby.visibility || 'public',
       wasLeader: Boolean(state.lobby.isLeader),
@@ -2829,6 +2897,7 @@
     code,
     visibility,
     isJoining,
+    seatKey = '',
     returningFromMatch = false,
     allowRetry = false,
     returnRetryCount = 0,
@@ -2855,6 +2924,11 @@
 
     const playName = getActivePlayDisplayName();
     const playPass = state.wsAuthenticated && state.playIdentity && state.playIdentity.pass ? state.playIdentity.pass : '';
+    const keyHex = typeof seatKey === 'string' ? seatKey.trim().toLowerCase() : '';
+    const keyBytes =
+      /^[0-9a-f]{32}$/.test(keyHex) && !/^0{32}$/.test(keyHex) && typeof NET.bytesOfHex === 'function'
+        ? NET.bytesOfHex(keyHex)
+        : null;
     const client = new NET.LobbyClient({
       url: wsUrl,
       code,
@@ -2862,6 +2936,7 @@
       title: state.lobby.roomTitle,
       name: playName,
       pass: playPass,
+      key: keyBytes,
       join: Boolean(isJoining),
       platform: getLocalPlatformByte(),
     });
@@ -3016,8 +3091,8 @@
       const launchLighting = state.lobby.lighting;
       const launchTeamColors = state.lobby.customColors.slice();
 
-      // Save lobby snapshot so post-match "Back to Lobby" returns cleanly to this room.
-      state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online', roomCode);
+      // Save lobby snapshot so post-match "Back to Lobby" returns cleanly to this room with our seat key.
+      state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online', roomCode, seatKey);
 
       // Quiet disconnect so ants_server holds the reserved seat for our key.
       closeColorPopover();
@@ -3086,6 +3161,7 @@
               code,
               visibility,
               isJoining: false,
+              seatKey,
               returningFromMatch: true,
               allowRetry: true,
               returnRetryCount: nextAttempt,
@@ -3247,7 +3323,14 @@
 
     const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
     if (canConnectOnline) {
-      connectLobbyClient({ code, visibility: vis, isJoining });
+      connectLobbyClient({
+        code,
+        visibility: vis,
+        isJoining,
+        seatKey: typeof options.seatKey === 'string' ? options.seatKey : '',
+        returningFromMatch: Boolean(options.returningFromMatch),
+        allowRetry: Boolean(options.returningFromMatch),
+      });
     } else {
       appendRoomChatLine('System', 'Offline lobby ready. Pick bots, rules, and map, then click START GAME.', 'sys');
     }
@@ -3344,14 +3427,37 @@
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
     const room = state.lobby.serverRoom;
+    const leaderSeat = isConnected && room ? room.leader : (state.lobby.youSeat >= 0 ? state.lobby.youSeat : 0);
+    const hasAssignedHost = !isConnected || (room && leaderSeat !== 255 && room.slots[leaderSeat] && room.slots[leaderSeat].name);
     let hostName = getActivePlayerName();
-    if (isConnected && room && room.leader !== 255 && room.slots[room.leader] && room.slots[room.leader].name) {
-      hostName = room.slots[room.leader].name;
+    if (isConnected && room) {
+      hostName = hasAssignedHost ? room.slots[leaderSeat].name : 'Waiting for host...';
+    }
+    const hostCard = $('lobbyHostCard');
+    const hostNameEl = $('lobbyHostName');
+    const hostSwatchEl = $('lobbyHostSwatch');
+    if (hostCard && hostNameEl) {
+      hostCard.classList.toggle('is-waiting', !hasAssignedHost);
+      const youHostSuffix = hasAssignedHost && isLeader ? ' (You)' : '';
+      hostNameEl.textContent = `${hostName}${youHostSuffix}`;
+      hostCard.title = hasAssignedHost
+        ? `Lobby Host: ${hostName}${youHostSuffix}`
+        : 'Waiting for a returning player to take host';
+      if (hostSwatchEl) {
+        if (hasAssignedHost && leaderSeat >= 0 && leaderSeat < 4) {
+          const customHostHex = sanitizeCustomColorHex(state.lobby.customColors[leaderSeat]);
+          const fallbackColors = ['#22c55e', '#ef4444', '#3b82f6', '#6b7280'];
+          hostSwatchEl.style.background = customHostHex ? `#${customHostHex}` : fallbackColors[leaderSeat];
+          hostSwatchEl.classList.remove('hidden');
+        } else {
+          hostSwatchEl.classList.add('hidden');
+        }
+      }
     }
 
     const vis = state.lobby.visibility;
     const slotSuffix = state.lobby.slotNumber ? ` (Room #${state.lobby.slotNumber})` : '';
-    const fallbackTitle = `${hostName}'s Game Lobby${slotSuffix}`;
+    const fallbackTitle = hasAssignedHost ? `${hostName}'s Game Lobby${slotSuffix}` : `Game Lobby${slotSuffix}`;
     const titleEl = $('lobbyTitle');
     const titleInput = $('lobbyTitleInput');
     if (isLeader && titleInput) {
@@ -4097,7 +4203,8 @@
       else if (seat.role.startsWith('bot-')) botCount++;
       else if (seat.role === 'open') openCount++;
 
-      const card = el('div', `seat-card ${meta.cls}${seat.role === 'empty' || seat.role === 'open' ? ' is-empty' : ''}`);
+      const isHostSeat = (seat.role === 'you' || seat.role === 'human') && (isConnected ? Boolean(seat.isLeader) : seat.role === 'you');
+      const card = el('div', `seat-card ${meta.cls}${seat.role === 'empty' || seat.role === 'open' ? ' is-empty' : ''}${isHostSeat ? ' is-host' : ''}`);
       card.dataset.seat = String(idx);
 
       const head = el('div', 'seat-head');
@@ -4139,8 +4246,8 @@
         seatPingTooltip = tooltip;
         card.title = tooltip;
         headRight.appendChild(bars);
-        if (seat.isLeader && isConnected) {
-          headRight.appendChild(el('span', 'badge mode seat-status-badge', seat.role === 'you' ? 'Host \u00b7 You' : 'Host'));
+        if (isHostSeat) {
+          headRight.appendChild(el('span', 'badge host-crown seat-status-badge', seat.role === 'you' ? '\u2655 Host \u00b7 You' : '\u2655 Host'));
         } else if (seat.role === 'you' && isConnected && !isLeader && seat.mustReady) {
           const rowReadyBtn = el(
             'button',
@@ -4222,6 +4329,15 @@
             }
           });
           actions.appendChild(swapBtn);
+
+          const makeHostBtn = el('button', 'seat-mini-btn', 'Make Host');
+          makeHostBtn.type = 'button';
+          makeHostBtn.title = `Transfer lobby ownership to ${occupantName}`;
+          makeHostBtn.addEventListener('click', () => {
+            if (!state.lobbyClient || typeof state.lobbyClient.transferLeader !== 'function') return;
+            state.lobbyClient.transferLeader(idx, state.lobbyClient.guardNow());
+          });
+          actions.appendChild(makeHostBtn);
 
           const kickBtn = el('button', 'seat-mini-btn danger', 'Kick');
           kickBtn.type = 'button';
@@ -5279,17 +5395,22 @@
       };
     } else if ((state.lobbyClient || state.activeView === 'lobby') && state.lobby.roomCode) {
       const seats = Array.isArray(state.lobby.seats) ? state.lobby.seats : [];
-      const openOrFilled = seats.filter((s) => s && s.kind !== 'closed').length;
-      const occupied = seats.filter((s) => s && (s.kind === 'human' || s.kind === 'bot')).length;
+      const openOrFilled = seats.filter((s) => s && s.role !== 'empty').length;
+      const occupied = seats.filter((s) => {
+        if (!s) return false;
+        const role = typeof s.role === 'string' ? s.role : '';
+        return role === 'you' || role === 'human' || role.startsWith('bot-');
+      }).length;
       const online = Boolean(state.lobbyClient && state.lobby.connected);
+      const maxPlayers = Math.max(2, Math.min(4, openOrFilled || 4));
       payload = {
         mode: 'lobby',
         map: state.lobby.selectedMapName || '',
         roomCode: state.lobby.roomCode,
         slotNumber: Number.isInteger(state.lobby.slotNumber) ? state.lobby.slotNumber : 0,
         visibility: online ? (state.lobby.visibility === 'public' ? 'public' : 'invite') : 'offline',
-        playerCount: Math.max(1, occupied),
-        maxPlayers: Math.max(2, Math.min(4, openOrFilled || 4)),
+        playerCount: Math.max(1, Math.min(maxPlayers, occupied)),
+        maxPlayers,
         gameMode: state.lobby.gameMode || 'highest-score',
         online,
       };
@@ -7021,6 +7142,7 @@
               code: snap.code,
               visibility: state.lobby.visibility,
               isJoining: false,
+              seatKey: snap.seatKey || '',
               returningFromMatch: true,
               allowRetry: exitAction === 'back_to_lobby',
               returnRetryCount: 0,
@@ -7155,6 +7277,27 @@
   }
 
   function applyInitialDeepLinks() {
+    if (!platform.isElectron) {
+      // Check post-match "Back to the room" handoff written by web/front/rematch.js (sessionStorage['ants.lobby']).
+      try {
+        const rawHandover = window.sessionStorage ? window.sessionStorage.getItem('ants.lobby') : null;
+        if (rawHandover) {
+          window.sessionStorage.removeItem('ants.lobby');
+          const parsed = JSON.parse(rawHandover);
+          const handCode = parsed && typeof parsed.c === 'string' ? parsed.c.trim().toLowerCase() : '';
+          const handKey = parsed && typeof parsed.k === 'string' ? parsed.k.trim().toLowerCase() : '';
+          if (handCode) {
+            openUnifiedLobby({
+              visibility: 'invite',
+              joinCode: handCode,
+              seatKey: /^[0-9a-f]{32}$/.test(handKey) ? handKey : '',
+              returningFromMatch: true,
+            });
+            return;
+          }
+        }
+      } catch (_err) {}
+    }
     if (!platform.isElectron && window.location && window.location.search) {
       try {
         const params = new URLSearchParams(window.location.search);

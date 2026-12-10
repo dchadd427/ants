@@ -236,14 +236,15 @@ void run_lobby_names_tests() {
         line.text = "hello " + kZoe;
         bytes = encode(line);                                                                   // (the encoder keeps printable ASCII of a person's line)
         ASSERT_TRUE(decode(bytes.data(), bytes.size(), back) && back.text == "hello [NT] Zo");
-        std::vector<uint8_t> raw = {static_cast<uint8_t>(MsgType::Chat), 1, 0, 2, 0xC3, 0xAB};      // a person's line with a letter on the wire is no line
+        std::vector<uint8_t> raw = {static_cast<uint8_t>(MsgType::Chat), 1, 0, 2, 0, 0xC3, 0xAB};      // a person's line with a letter on the wire is no line
         ASSERT_FALSE(decode(raw.data(), raw.size(), back));
-        raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, 2, 0xC3, 0xAB};
+        raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, 2, 0, 0xC3, 0xAB};
         ASSERT_TRUE(decode(raw.data(), raw.size(), back) && back.text == "\xC3\xAB");
-        raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, 2, 0xCE, 0x91};              // Greek letters are no letters of the table, in a notice too
+        raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, 2, 0, 0xCE, 0x91};              // Greek letters are no letters of the table, in a notice too
         ASSERT_FALSE(decode(raw.data(), raw.size(), back));
         for (const size_t letters : {size_t{80}, size_t{81}}) {                                  // a notice has 240 bytes at the most: 80 letters of three bytes, not 81
-            raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, static_cast<uint8_t>(letters * 3)};
+            const uint16_t nbytes = static_cast<uint16_t>(letters * 3);
+            raw = {static_cast<uint8_t>(MsgType::Chat), kRoomSender, 0, static_cast<uint8_t>(nbytes & 0xFF), static_cast<uint8_t>(nbytes >> 8)};
             for (size_t i = 0; i < letters; ++i) {
                 for (const uint8_t b : {uint8_t{0xE1}, uint8_t{0xBA}, uint8_t{0xA0}}) raw.push_back(b);
             }

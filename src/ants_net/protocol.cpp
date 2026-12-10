@@ -425,7 +425,7 @@ std::vector<uint8_t> encode(const ChatMsg& m) {
     w.u8(static_cast<uint8_t>(MsgType::Chat));
     w.u8(m.sender);
     w.u8(m.team ? 1 : 0);
-    w.str8(m.sender == kRoomSender ? clip_wire_name(m.text, kMaxChatChars, kMaxNoticeBytes) : clip(m.text, kMaxChatChars));       // (protocol 29: the room's own notices name people, so they may hold a name's letters)
+    w.str16(m.sender == kRoomSender ? clip_wire_name(m.text, kMaxChatChars, kMaxNoticeBytes) : clip(m.text, kMaxChatChars));       // (protocol 29/34: u16 length prefix for 500-char room chat and UTF-8 room notices)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, ChatMsg& out) {
@@ -435,7 +435,7 @@ bool decode(const uint8_t* data, size_t size, ChatMsg& out) {
     ChatMsg m;
     m.sender = r->u8();
     const uint8_t team = r->u8();
-    m.text = r->str8();
+    m.text = r->str16();
     if (!r->done() || team > 1) return false;
     if (m.sender == kRoomSender) {
         if (!valid_wire_name(m.text, kMaxChatChars, kMaxNoticeBytes)) return false;                      // (protocol 29: the room's own notices name people)
@@ -878,6 +878,26 @@ bool decode(const uint8_t* data, size_t size, RemoveMsg& out) {
     m.seat = r->u8();
     m.guard = r->u32();
     if (!r->done() || m.seat >= sim::MAX_PLAYERS || m.guard == 0) return false;       // a seat of the room and a guard that was computed
+    out = m;
+    return true;
+}
+
+std::vector<uint8_t> encode(const TransferLeaderMsg& m) {
+    std::vector<uint8_t> out;
+    ByteWriter w(out);
+    w.u8(static_cast<uint8_t>(MsgType::TransferLeader));
+    w.u8(m.seat);
+    w.u32(m.guard);
+    return out;
+}
+bool decode(const uint8_t* data, size_t size, TransferLeaderMsg& out) {
+    ByteReader storage(nullptr, 0);
+    ByteReader* r = nullptr;
+    if (!open(data, size, MsgType::TransferLeader, r, storage)) return false;
+    TransferLeaderMsg m;
+    m.seat = r->u8();
+    m.guard = r->u32();
+    if (!r->done() || m.seat >= sim::MAX_PLAYERS || m.guard == 0) return false;
     out = m;
     return true;
 }

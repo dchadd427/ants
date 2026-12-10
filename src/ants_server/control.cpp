@@ -552,6 +552,16 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("size", JsonValue::make_int(l.size));
         e.set("age", JsonValue::make_int(l.age_ms / 1000));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
+        JsonValue seated = JsonValue::make_array();
+        for (const LobbySeat& p : l.players) {
+            JsonValue pe = JsonValue::make_object();
+            pe.set("seat", JsonValue::make_int(p.seat));
+            pe.set("name", JsonValue::make_string(p.name));
+            pe.set("bot", JsonValue::make_bool(p.bot));
+            if (p.host) pe.set("host", JsonValue::make_bool(true));
+            seated.push_back(std::move(pe));
+        }
+        e.set("players", std::move(seated));
         list.push_back(std::move(e));
     }
     const int64_t count = static_cast<int64_t>(list.items().size());

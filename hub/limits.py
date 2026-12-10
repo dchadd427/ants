@@ -7,9 +7,9 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class Limits:
-    frame_max: int = 16384              # bytes of a frame's payload that a client may send: the page's frame for the longest line is about 4 KB (4,000 bytes of text and the envelope), and a client that writes every character as a \u escape (a pair for each emoji) needs 12 KB
-    line_code_points: int = 1000        # a chat line, after the text rules (NFC)
-    line_bytes: int = 4000              # ... and in UTF-8 (four times the code points: the longest a code point is)
+    frame_max: int = 32768              # bytes of a frame's payload that a client may send: supports 2,000-char (8,000-byte UTF-8) chat lines plus JSON/escape overhead
+    line_code_points: int = 2000        # a chat line, after the text rules (NFC); matches Discord's standard message limit
+    line_bytes: int = 8000              # ... and in UTF-8 (four times the code points: the longest a code point is)
     history_lines: int = 50             # lines sent on connect, kept in memory
     deleted_announce_max: int = 100     # `del` frames for one bulk deletion (a forget, a run of deletions from the command line): the pages keep 100 lines, ids only grow, so only the newest 100 can be on a screen
     retention_days: int = 7             # lines kept in the database for moderation
@@ -34,7 +34,7 @@ class Limits:
     tick_seconds: float = 1.0
     deletions_seconds: float = 2.0      # how often the lines that the command line deleted are looked for
     purge_seconds: float = 3600.0       # how often the lines past their 7 days, or past the newest 200, are deleted
-    write_buffer_max: int = 262144      # a socket that has this much unsent is dropped (it cannot keep up): more than the largest welcome (50 lines of 4,000 bytes and their names, about 212,000 bytes), and 8 more lines, so that a reader on a slow link is not dropped for the history that it was just sent. The welcome and the longest list of players together (about 280,000 bytes) are more than that: a reader whose connection took none of them is dropped, and connects again. The cost of the limit is in `sockets_total`
+    write_buffer_max: int = 524288      # a socket that has this much unsent is dropped (it cannot keep up): accommodates 50 history lines of up to 8,000 bytes plus envelope and player list
     close_grace_seconds: float = 5.0    # a socket that was closed with output unsent is cut after this long
     identify_seconds: float = 5.0       # the login layer has this long to say who is at the other end of a handshake
     global_burst: int = 100             # lines that all accounts together may say at once (ten people who each use their burst of 10) ...
