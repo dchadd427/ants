@@ -395,8 +395,37 @@
             <div class="section-label">
               <span class="bar"></span>
               <span>Match History</span>
+              <span id="historyCountChip" class="history-count-chip hidden"></span>
             </div>
             <button id="btnRefreshHistory" class="btn-sm btn-gold-outline" type="button">Refresh</button>
+          </div>
+          <div id="historyFilterControls" class="history-controls-bar" role="region" aria-label="Match History filters">
+            <div id="historyWhoTabs" class="seg-mini history-who-seg" role="group" aria-label="Filter by player type">
+              <button class="active" type="button" data-who="all" aria-pressed="true">All</button>
+              <button type="button" data-who="people" aria-pressed="false">Real Players</button>
+              <button type="button" data-who="computers" aria-pressed="false">Bots Only</button>
+            </div>
+            <input id="historySearchInput" class="history-search-input" type="search" maxlength="40" placeholder="Search player or map..." aria-label="Search matches by player or map" />
+            <select id="historyModeSelect" class="history-select" aria-label="Filter by game mode">
+              <option value="all">Any Mode</option>
+              <option value="highest-score">Highest Score</option>
+              <option value="187">Mode 187</option>
+            </select>
+            <select id="historyFormatSelect" class="history-select" aria-label="Filter by match format">
+              <option value="all">Any Format</option>
+              <option value="1v1">1v1</option>
+              <option value="team">Teams</option>
+              <option value="ffa">Free for All</option>
+            </select>
+            <select id="historySortSelect" class="history-select" aria-label="Sort matches">
+              <option value="new">Newest</option>
+              <option value="old">Oldest</option>
+              <option value="score">Highest Score</option>
+              <option value="kills">Most KOs</option>
+              <option value="long">Longest</option>
+              <option value="plays">Most Watched</option>
+            </select>
+            <button id="btnClearHistoryFilters" class="btn-sm btn-ghost hidden" type="button">Clear</button>
           </div>
           <div id="historyPlayerFilterBar" class="history-filter-bar hidden"></div>
           <div id="historyList" class="history-list"></div>

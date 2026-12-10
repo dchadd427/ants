@@ -118,6 +118,67 @@
     return false;
   }
 
+  function seatIsBot(seat) {
+    if (!seat || typeof seat !== 'object') return false;
+    if (seat.bot) return true;
+    if (String(seat.kind || '').toLowerCase() === 'bot') return true;
+    return false;
+  }
+
+  function matchHasRealPlayer(item) {
+    if (!item || typeof item !== 'object') return false;
+    if (Array.isArray(item.seats) && item.seats.length > 0) {
+      return item.seats.some((s) => s && !seatIsBot(s));
+    }
+    if (Array.isArray(item.players) && item.players.length > 0) {
+      return item.players.some((p) => {
+        if (typeof p === 'string') return !/\(bot\b|\b(?:easy|medium|hard|bot)\)/i.test(p);
+        return Boolean(p && typeof p === 'object' && !seatIsBot(p));
+      });
+    }
+    return false;
+  }
+
+  function matchIsBotsOnly(item) {
+    if (!item || typeof item !== 'object') return false;
+    const hasSeats = (Array.isArray(item.seats) && item.seats.length > 0) ||
+                     (Array.isArray(item.players) && item.players.length > 0);
+    return hasSeats && !matchHasRealPlayer(item);
+  }
+
+  function matchesCustomFilters(item, filters) {
+    if (!item || typeof item !== 'object') return false;
+    const f = filters && typeof filters === 'object' ? filters : {};
+    if (f.who === 'people' && !matchHasRealPlayer(item)) return false;
+    if (f.who === 'computers' && !matchIsBotsOnly(item)) return false;
+    if (f.mode && f.mode !== 'all') {
+      const itemMode = item.mode === '187' || item.mode === 1 ? '187' : 'highest-score';
+      if (itemMode !== f.mode) return false;
+    }
+    if (f.format && f.format !== 'all') {
+      const fmt = String(item.format || '').toLowerCase();
+      if (f.format === '1v1' && fmt !== '1v1') return false;
+      if (f.format === 'team' && !['2v2', '2v1', '2v1v1', '3v1'].includes(fmt)) return false;
+      if (f.format === 'ffa' && !fmt.startsWith('ffa')) return false;
+    }
+    const q = String(f.q || '').trim().toLowerCase();
+    if (q) {
+      const mapText = String(item.map || '').toLowerCase();
+      let hit = mapText.includes(q);
+      if (!hit && Array.isArray(item.seats)) {
+        hit = item.seats.some((s) => s && typeof s.name === 'string' && s.name.toLowerCase().includes(q));
+      }
+      if (!hit && Array.isArray(item.players)) {
+        hit = item.players.some((p) => {
+          const text = typeof p === 'string' ? p : (p && p.name ? String(p.name) : '');
+          return text.toLowerCase().includes(q);
+        });
+      }
+      if (!hit) return false;
+    }
+    return true;
+  }
+
   function buildHistoryThumb(mapName, helpers) {
     const src = helpers && typeof helpers.toImageSrc === 'function' ? helpers.toImageSrc('', mapName) : '';
     const label = helpers && typeof helpers.formatMapLabel === 'function' ? helpers.formatMapLabel(mapName) : String(mapName || 'Map');
@@ -136,12 +197,16 @@
 
   function createMatchHistoryController(ctx) {
     let items = [];
+    let totalCount = 0;
     let source = 'none';
     let serverUrl = '';
     let loading = false;
     let lastError = '';
     let activeMatchId = '';
     let playerFilter = '';
+    let filters = { who: 'all', q: '', mode: 'all', format: 'all', sort: 'new' };
+    let searchTimer = null;
+    let filterListenersBound = false;
     let savedScrollTop = 0;
     let activeDetailHandle = null;
     let navListenersBound = false;
@@ -269,23 +334,139 @@
       const head = getHistoryHeader();
       const detail = document.getElementById('historyDetail');
       const filterBar = document.getElementById('historyPlayerFilterBar');
+      const controlsBar = document.getElementById('historyFilterControls');
       const showingDetail = Boolean(activeMatchId);
       if (list) list.classList.toggle('hidden', showingDetail);
       if (head) head.classList.toggle('hidden', showingDetail);
+      if (controlsBar) controlsBar.classList.toggle('hidden', showingDetail);
       if (filterBar) filterBar.classList.toggle('hidden', showingDetail || !playerFilter);
       if (detail) detail.classList.toggle('hidden', !showingDetail);
+    }
+
+    function hasActiveCustomFilters() {
+      return Boolean(
+        filters.who !== 'all' ||
+        filters.q ||
+        filters.mode !== 'all' ||
+        filters.format !== 'all' ||
+        filters.sort !== 'new'
+      );
+    }
+
+    function syncFilterControlsUi() {
+      const whoTabs = document.getElementById('historyWhoTabs');
+      if (whoTabs) {
+        whoTabs.querySelectorAll('button[data-who]').forEach((btn) => {
+          const on = btn.getAttribute('data-who') === filters.who;
+          btn.classList.toggle('active', on);
+          btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+      }
+      const searchIn = document.getElementById('historySearchInput');
+      if (searchIn && searchIn.value !== filters.q) searchIn.value = filters.q;
+      const modeSel = document.getElementById('historyModeSelect');
+      if (modeSel && modeSel.value !== filters.mode) modeSel.value = filters.mode;
+      const fmtSel = document.getElementById('historyFormatSelect');
+      if (fmtSel && fmtSel.value !== filters.format) fmtSel.value = filters.format;
+      const sortSel = document.getElementById('historySortSelect');
+      if (sortSel && sortSel.value !== filters.sort) sortSel.value = filters.sort;
+      const clearBtn = document.getElementById('btnClearHistoryFilters');
+      if (clearBtn) clearBtn.classList.toggle('hidden', !hasActiveCustomFilters() && !playerFilter);
+    }
+
+    function resetAllFilters() {
+      if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+      playerFilter = '';
+      filters = { who: 'all', q: '', mode: 'all', format: 'all', sort: 'new' };
+      syncFilterControlsUi();
+      refresh();
+    }
+
+    function bindFilterControls() {
+      if (filterListenersBound || typeof document === 'undefined') return;
+      const bar = document.getElementById('historyFilterControls');
+      if (!bar) return;
+      filterListenersBound = true;
+
+      const whoTabs = document.getElementById('historyWhoTabs');
+      if (whoTabs) {
+        whoTabs.addEventListener('click', (ev) => {
+          const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-who]') : null;
+          if (!btn) return;
+          const nextWho = btn.getAttribute('data-who') || 'all';
+          if (filters.who === nextWho) return;
+          filters.who = nextWho;
+          syncFilterControlsUi();
+          refresh();
+        });
+      }
+
+      const searchIn = document.getElementById('historySearchInput');
+      if (searchIn) {
+        const triggerSearch = (immediate) => {
+          if (searchTimer) { clearTimeout(searchTimer); searchTimer = null; }
+          const run = () => {
+            const q = String(searchIn.value || '').replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+            if (q === filters.q) return;
+            filters.q = q;
+            syncFilterControlsUi();
+            refresh();
+          };
+          if (immediate) run();
+          else searchTimer = setTimeout(run, 350);
+        };
+        searchIn.addEventListener('input', () => triggerSearch(false));
+        searchIn.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') { ev.preventDefault(); triggerSearch(true); }
+        });
+      }
+
+      const modeSel = document.getElementById('historyModeSelect');
+      if (modeSel) {
+        modeSel.addEventListener('change', () => {
+          filters.mode = modeSel.value || 'all';
+          syncFilterControlsUi();
+          refresh();
+        });
+      }
+
+      const fmtSel = document.getElementById('historyFormatSelect');
+      if (fmtSel) {
+        fmtSel.addEventListener('change', () => {
+          filters.format = fmtSel.value || 'all';
+          syncFilterControlsUi();
+          refresh();
+        });
+      }
+
+      const sortSel = document.getElementById('historySortSelect');
+      if (sortSel) {
+        sortSel.addEventListener('change', () => {
+          filters.sort = sortSel.value || 'new';
+          syncFilterControlsUi();
+          refresh();
+        });
+      }
+
+      const clearBtn = document.getElementById('btnClearHistoryFilters');
+      if (clearBtn) {
+        clearBtn.addEventListener('click', () => resetAllFilters());
+      }
+      syncFilterControlsUi();
     }
 
     function setPlayerFilter(name) {
       const clean = String(name || '').trim();
       playerFilter = clean;
       if (activeMatchId) closeMatch();
+      syncFilterControlsUi();
       render();
     }
 
     function clearPlayerFilter() {
       if (!playerFilter) return;
       playerFilter = '';
+      syncFilterControlsUi();
       render();
     }
 
@@ -370,19 +551,30 @@
 
     async function refresh() {
       bindNavigationShortcuts();
+      bindFilterControls();
       loading = true;
       lastError = '';
       render();
       try {
-        const res = await ctx.platform.fetchMatchHistory({ limit: playerFilter ? 100 : 50 });
+        const queryOpts = {
+          limit: (playerFilter || hasActiveCustomFilters()) ? 100 : 50,
+          who: filters.who,
+          mode: filters.mode,
+          format: filters.format,
+          sort: filters.sort,
+          q: playerFilter || filters.q,
+        };
+        const res = await ctx.platform.fetchMatchHistory(queryOpts);
         if (res && typeof res.serverUrl === 'string' && res.serverUrl.trim()) {
           serverUrl = res.serverUrl.trim().replace(/\/+$/, '');
         }
         if (res && res.ok) {
           items = Array.isArray(res.items) ? res.items : [];
+          totalCount = typeof res.total === 'number' ? res.total : items.length;
           source = res.source || 'history';
         } else {
           items = [];
+          totalCount = 0;
           source = 'none';
           lastError = (res && res.error) || 'Match history is unavailable.';
         }
@@ -545,13 +737,30 @@
     }
 
     function render() {
+      bindFilterControls();
+      syncFilterControlsUi();
       const list = document.getElementById('historyList');
       if (!list) return;
       clearNode(list);
 
-      const visibleItems = playerFilter
-        ? items.filter((item) => matchesPlayerFilter(item, playerFilter))
-        : items;
+      let visibleItems = items;
+      if (playerFilter) {
+        visibleItems = visibleItems.filter((item) => matchesPlayerFilter(item, playerFilter));
+      }
+      if (hasActiveCustomFilters()) {
+        visibleItems = visibleItems.filter((item) => matchesCustomFilters(item, filters));
+      }
+
+      const countChip = document.getElementById('historyCountChip');
+      if (countChip) {
+        if (!loading && (visibleItems.length > 0 || hasActiveCustomFilters() || playerFilter)) {
+          const totalLabel = totalCount > visibleItems.length ? ` of ${totalCount}` : '';
+          countChip.textContent = `${visibleItems.length}${totalLabel}`;
+          countChip.classList.remove('hidden');
+        } else {
+          countChip.classList.add('hidden');
+        }
+      }
 
       renderFilterBar(visibleItems.length, items.length);
 
@@ -561,19 +770,22 @@
         return;
       }
 
-      if (!items.length) {
+      if (!items.length && !hasActiveCustomFilters() && !playerFilter) {
         const msg = lastError || 'No completed matches recorded on the server yet.';
         list.appendChild(el('div', 'empty-state-box', msg));
         syncVisibility();
         return;
       }
 
-      if (playerFilter && !visibleItems.length) {
+      if ((playerFilter || hasActiveCustomFilters()) && !visibleItems.length) {
         const box = el('div', 'empty-state-box');
-        box.appendChild(el('span', '', `No recent matches found for ${playerFilter}.`));
-        const clearBtn = el('button', 'btn-sm btn-gold-outline', 'Show All Matches');
+        const label = playerFilter
+          ? `No recent matches found for ${playerFilter}.`
+          : 'No matches match the selected filters.';
+        box.appendChild(el('span', '', label));
+        const clearBtn = el('button', 'btn-sm btn-gold-outline', playerFilter ? 'Show All Matches' : 'Clear Filters');
         clearBtn.type = 'button';
-        clearBtn.addEventListener('click', () => clearPlayerFilter());
+        clearBtn.addEventListener('click', () => (playerFilter ? clearPlayerFilter() : resetAllFilters()));
         box.appendChild(clearBtn);
         list.appendChild(box);
         syncVisibility();
@@ -593,6 +805,8 @@
       closeMatch,
       setPlayerFilter,
       clearPlayerFilter,
+      resetAllFilters,
+      getFilters: () => ({ ...filters }),
       getPlayerFilter: () => playerFilter,
       getActiveMatchId: () => activeMatchId,
       getSource: () => source,
@@ -604,6 +818,9 @@
     extractMatchId,
     matchesPlayerFilter,
     matchInvolvesPlayer: matchesPlayerFilter,
+    matchHasRealPlayer,
+    matchIsBotsOnly,
+    matchesCustomFilters,
     stripClanTag,
   };
 });

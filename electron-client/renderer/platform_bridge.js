@@ -962,8 +962,23 @@
       },
       async fetchMatchHistory(options) {
         const baseUrl = WEB_SERVER_URL;
-        const limit = options && Number.isInteger(options.limit) ? options.limit : 50;
-        const historyRes = await fetchJson(`${baseUrl}/history?limit=${limit}`, 6000);
+        const limit = options && Number.isInteger(options.limit) && options.limit >= 1 && options.limit <= 100 ? options.limit : 50;
+        const params = new URLSearchParams();
+        params.set('limit', String(limit));
+        if (options && typeof options === 'object') {
+          if (options.who === 'people' || options.who === 'computers') params.set('who', options.who);
+          if (options.mode === 'highest-score' || options.mode === '187') params.set('mode', options.mode);
+          if (options.format === '1v1' || options.format === 'team' || options.format === 'ffa') params.set('format', options.format);
+          if (options.result === 'decided' || options.result === 'draw' || options.result === 'cut') params.set('result', options.result);
+          if (['old', 'score', 'kills', 'hatched', 'long', 'short', 'plays', 'likes'].includes(options.sort)) {
+            params.set('sort', options.sort);
+          }
+          if (typeof options.q === 'string') {
+            const cleanQ = options.q.replace(/[^\x20-\x7e]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
+            if (cleanQ) params.set('q', cleanQ);
+          }
+        }
+        const historyRes = await fetchJson(`${baseUrl}/history?${params.toString()}`, 6000);
         if (historyRes.ok && historyRes.data && Array.isArray(historyRes.data.history)) {
           return { ok: true, source: 'history', serverUrl: baseUrl, items: historyRes.data.history, total: historyRes.data.total || historyRes.data.history.length, error: '' };
         }
