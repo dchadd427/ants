@@ -590,7 +590,7 @@ int main(int argc, char** argv) {
 #else
             const char* protection = "owner-only";
 #endif
-            log("control secret made now and stored in " + secret_info.path + " (" + protection + "); it is shown here this once: " + secret_info.secret);
+            log("control secret made now and stored in " + secret_info.path + " (" + protection + "); read it from that file (never logged)");
         }
     }
 

@@ -23,3 +23,14 @@ Please try things on your own copy of the code where you can. On the public site
 ## What to expect
 
 We aim to acknowledge your report within a few days, to tell you whether we can reproduce it, and to keep you posted until it is fixed. If you would like credit once the fix is out, say so in your report. There is no bounty. Please give us a reasonable time to fix a problem before you share it.
+
+## Threat model and trust boundaries
+
+Key assets protected by the architecture: player accounts and Discord sessions, admin/moderator actions, server availability and fair matchmaking, integrity of downloaded maps/replays, and desktop client update integrity.
+
+- **Browser & Electron client:** Untrusted network peer; all player-supplied strings (names, map metadata, chat) are rendered as plain text (`textContent`), Electron runs with `contextIsolation` and `sandbox` enabled (`nodeIntegration` disabled), and native TLS validates certificates and hostnames.
+- **Edge proxy & nginx (`ants-beta`):** Terminates TLS, enforces rate limits, CSP/HSTS/COOP/COEP headers, strips client-forged forwarding headers, and is the only container exposed on `proxy-network`.
+- **Chat hub (`ants-hub`):** Isolated on `ants-internal`; enforces Origin/`Sec-Fetch-Site`, `__Host-` cookies, constant-time hashed session/AI keys, parameterized SQL, and per-IP rate limits from trusted proxies only.
+- **Game server (`ants-server`):** Isolated on `ants-internal`; stamps every gameplay command with the connection's seat, validates map/replay/protocol payloads, and never logs generated control secrets.
+- **Image converter (`ants-img`):** Walled inside `img-network` (`internal: true`, no secrets, no volumes, no egress); re-encodes uploaded images in bounded child processes with pixel, memory, and time caps.
+- **CI & desktop distribution (`ants-dist`):** Dependencies are pinned by digest/hash/commit; release installers and update manifests are published exclusively from maintainer-controlled releases.
