@@ -50,6 +50,28 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|AppleClang|GNU")
     if(ANTS_WERROR)
         add_compile_options(-Werror)
     endif()
+    # Linux Release binary hardening (FORTIFY, stack protector/clash, CET on x86_64, PIE, full RELRO)
+    if(UNIX AND NOT APPLE AND NOT EMSCRIPTEN AND NOT ENABLE_ASAN)
+        set(_ants_fortify_level 2)
+        if((CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0) OR
+           (CMAKE_CXX_COMPILER_ID STREQUAL "Clang" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14.0))
+            set(_ants_fortify_level 3)
+        endif()
+        add_compile_options(
+            $<$<CONFIG:Release,RelWithDebInfo>:-U_FORTIFY_SOURCE>
+            $<$<CONFIG:Release,RelWithDebInfo>:-D_FORTIFY_SOURCE=${_ants_fortify_level}>
+            $<$<CONFIG:Release,RelWithDebInfo>:-fstack-protector-strong>
+            $<$<CONFIG:Release,RelWithDebInfo>:-fstack-clash-protection>
+            $<$<CONFIG:Release,RelWithDebInfo>:-fPIE>
+        )
+        if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
+            add_compile_options($<$<CONFIG:Release,RelWithDebInfo>:-fcf-protection=full>)
+        endif()
+        add_link_options(
+            $<$<CONFIG:Release,RelWithDebInfo>:-pie>
+            $<$<CONFIG:Release,RelWithDebInfo>:-Wl,-z,relro,-z,now>
+        )
+    endif()
 elseif(MSVC)
     add_compile_definitions(NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
     # (C and C++ only: the resource compiler, which builds src/ants_app/ants_3d.rc, takes none of these options)

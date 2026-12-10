@@ -169,13 +169,22 @@ class TheServices(unittest.TestCase):
         self.assertNotIn("ANTS_HUB_TEST_LOGIN", local)
 
     def test_its_volume_and_network_are_its_own(self):
-        stack_hub = service(self.files["stack"], "ants-hub")
+        stack = self.files["stack"]
+        stack_web = service(stack, "ants-beta")
+        stack_server = service(stack, "ants-server")
+        stack_hub = service(stack, "ants-hub")
+        self.assertIn("- proxy-network", stack_web)
+        self.assertIn("- ants-internal", stack_web)
+        self.assertIn("- ants-internal", stack_server)
+        self.assertNotIn("- proxy-network", stack_server)
         self.assertIn("- ants-hub-data:/data", stack_hub)
-        self.assertIn("- proxy-network", stack_hub)
+        self.assertIn("- ants-internal", stack_hub)
+        self.assertNotIn("- proxy-network", stack_hub)
         self.assertIn("- img-network", stack_hub)
         self.assertIn("- ants-hub-images:/images", stack_hub)
         self.assertIn("container_name: ants-and-uncles\n", stack_hub + "\n")
-        self.assertIn("ants-hub-data", top_level_keys(self.files["stack"], "volumes"))
+        self.assertIn("ants-hub-data", top_level_keys(stack, "volumes"))
+        self.assertIn("ants-internal", top_level_keys(stack, "networks"))
 
     def test_the_settings_it_is_given(self):
         db_vars = (

@@ -2,8 +2,8 @@
 # in the stack's "Environment variables" (they are NOT part of the repository):
 #
 #   ANTS_SERVER_SECRET=<a long random secret>       the bearer secret of the control interface (optional: without it the server makes one the first time it
-#                                                   starts, prints it once in its log and keeps it in the file /results/control-secret of the volume
-#                                                   ants-server-results: docker exec ants-server cat /results/control-secret)
+#                                                   starts and keeps it in the file /results/control-secret of the volume
+#                                                   ants-server-results without logging it: docker exec ants-server cat /results/control-secret)
 #   ANTS_MAPS_DIR=/path/on/the/host/to/the/maps     a folder of .lvl files that rooms may use instead of the six maps of the original game (optional; without it
 #                                                   the server uses the volume "ants-maps", which is filled from the image the first time: to refresh it after an
 #                                                   update that changes those six, remove that volume; to add maps, copy them into it. The players' maps are not in this volume: the image holds them in /community-maps
@@ -111,6 +111,7 @@ services:
       - "${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${ANTS_PORT:-19980}:80"
     networks:
       - proxy-network
+      - ants-internal
     read_only: true
     cap_drop: [ALL]
     cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
@@ -169,7 +170,7 @@ services:
       - "127.0.0.1:${ANTS_SERVER_WS_PORT:-4002}:4002"
       - "127.0.0.1:${ANTS_SERVER_CTL_PORT:-4010}:4010"
     networks:
-      - proxy-network
+      - ants-internal
     # the program needs nothing but its sockets and the results folder
     read_only: true
     cap_drop: [ALL]
@@ -243,7 +244,7 @@ services:
       - ants-hub-data:/data
       - ants-hub-images:/images
     networks:
-      - proxy-network
+      - ants-internal
       - img-network
     read_only: true
     cap_drop: [ALL]
@@ -294,6 +295,8 @@ volumes:
 networks:
   proxy-network:
     external: true
+  # stack-private network shared only by ants-beta, ants-server and ants-hub (isolates internal doors from unrelated containers on proxy-network)
+  ants-internal:
   # the hub and the image converter, and nothing else; `internal`: no way out of it (docs/HUB_IMAGES.md)
   img-network:
     internal: true

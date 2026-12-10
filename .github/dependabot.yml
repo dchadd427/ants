@@ -6,7 +6,9 @@
 version: 2
 updates:
   - package-ecosystem: pip
-    directory: /imgconv
+    directories:
+      - /imgconv
+      - /hub
     target-branch: home-next
     schedule:
       interval: weekly
