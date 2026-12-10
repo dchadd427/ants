@@ -227,7 +227,8 @@ public:
         if (is_mobile || quality < GraphicsQuality::High || vp_pixels <= 0 || max_samples < 2) {
             return 0;
         }
-        const int32_t desired = (vp_pixels <= 2200000 && mask_slots_allocated < 20) ? 4 : 2;
+        const int32_t desired =
+            (quality >= GraphicsQuality::Ultra && vp_pixels <= 2200000 && mask_slots_allocated < 20) ? 4 : 2;
         return desired < max_samples ? desired : max_samples;
     }
 

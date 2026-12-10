@@ -813,10 +813,9 @@ var Module = {
                     merged.powerPreference = 'high-performance';
                     merged.antialias = false;
                     merged.alpha = false;
-                    var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
-                    // Enable low-latency desynchronized presentation on Windows/Linux Chromium
-                    // (keep false on Android/macOS/iOS/Firefox to avoid compositor overlay flicker).
-                    merged.desynchronized = !/Android|Mac|iPhone|iPad|iPod/i.test(ua) && !/Firefox/i.test(ua);
+                    // Keep desynchronized false on all browsers to prevent compositor black flashes
+                    // when frame times cross vsync (ANGLE/D3D11 on Windows, Android, macOS, iOS, Firefox).
+                    merged.desynchronized = false;
                     var ctx = origGetContext.call(this, type, merged);
                     if (ctx && !window.__antsGpuInfo) antsClassifyGpu(ctx);
                     return ctx;
