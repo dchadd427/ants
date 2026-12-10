@@ -785,7 +785,7 @@ void Hud3D::render(IRenderer& renderer,
     }
 
     const bool animating_in = entrance_progress_ < 0.999f;
-    const bool show_score_popover = scores_hovered_ && !animating_in && !params.menu_latched &&
+    const bool show_score_popover = (scores_hovered_ || score_tab_held_) && !animating_in && !params.menu_latched &&
                                     !params.modal_open && layout_.score_group_count > 0u;
     const float off = animating_in ? (1.0f - std::clamp(entrance_progress_, 0.0f, 1.0f)) : 0.0f;
     const int32_t hud_alpha = animating_in
@@ -812,7 +812,7 @@ void Hud3D::render(IRenderer& renderer,
         for (uint8_t i = 0; i < layout_.score_group_count; ++i) {
             const Layout::ScoreGroup& g = layout_.score_groups[i];
             const LayoutRect& pr = layout_.score_pills[i];
-            const bool pill_hovered = show_score_popover && (hovered_score_group_ == static_cast<int8_t>(i));
+            const bool pill_hovered = scores_hovered_ && show_score_popover && (hovered_score_group_ == static_cast<int8_t>(i));
 
             if (g.is_allied) {
                 const bool is_local = seat_is_local(g.team_a) || seat_is_local(g.team_b);
@@ -1163,8 +1163,9 @@ void Hud3D::render(IRenderer& renderer,
 
     // 7. Individual Scores Hover Popover (drawn last so it floats cleanly above carry_badge and every HUD chrome widget).
     if (show_score_popover) {
+        const int8_t popover_highlight_group = (score_tab_held_ && !scores_hovered_) ? int8_t{-1} : hovered_score_group_;
         draw_score_hover_popover(renderer, layout_, world, params, custom_team_colors_,
-                                 replay_dock_state_, hovered_score_group_);
+                                 replay_dock_state_, popover_highlight_group);
     }
 }
 

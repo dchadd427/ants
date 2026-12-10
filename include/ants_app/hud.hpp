@@ -131,6 +131,7 @@ public:
     const std::string& map_name() const noexcept { return hud_3d_.map_name(); }
     void set_hud_3d_entrance_progress(float progress) noexcept { hud_3d_.set_entrance_progress(progress); }
     const hud_3d::Hud3D& hud_3d() const noexcept { return hud_3d_; }
+    hud_3d::Hud3D& hud_3d() noexcept { return hud_3d_; }
     void set_replay_dock_state(const hud_3d::ReplayDockState& state) noexcept {
         hud_3d_.set_replay_dock_state(state);
         sync_hud_3d_layout();

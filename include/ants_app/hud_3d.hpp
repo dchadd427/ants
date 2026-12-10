@@ -261,7 +261,10 @@ public:
     void clear_score_hover() noexcept {
         scores_hovered_ = false;
         hovered_score_group_ = -1;
+        score_tab_held_ = false;
     }
+    void set_score_tab_held(bool held) noexcept { score_tab_held_ = held; }
+    bool score_tab_held() const noexcept { return score_tab_held_; }
     bool is_scores_hovered() const noexcept { return scores_hovered_; }
     int8_t hovered_score_group() const noexcept { return hovered_score_group_; }
 
@@ -311,6 +314,7 @@ private:
     bool chat_hovered_{false};
     bool chip_hovered_{false};
     bool scores_hovered_{false};
+    bool score_tab_held_{false};
     int8_t hovered_score_group_{-1};
     bool chat_activity_initialized_{false};
     bool chat_wake_pending_{false};
