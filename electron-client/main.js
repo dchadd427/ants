@@ -63,6 +63,11 @@ const {
   createClientIdDiscovery,
   isValidClientId,
 } = require('./src/discord_rpc');
+const {
+  PERIODIC_UPDATE_CHECK_INTERVAL_MS,
+  checkGithubLatestReleaseFallback,
+  createPeriodicUpdateChecker,
+} = require('./src/updater_fallback');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -165,7 +170,9 @@ let authWindow = null;
 let adminWindow = null;
 let adminWindowOrigin = '';
 let autoUpdaterInstance = null;
+let autoUpdaterLoadError = null;
 let updaterWired = false;
+let periodicUpdateChecker = null;
 let cachedMacHasDeveloperId = null;
 let pendingManualReleaseUrl = '';
 let companionServer = null;
@@ -1807,10 +1814,61 @@ function getAutoUpdater() {
   try {
     const mod = require('electron-updater');
     autoUpdaterInstance = mod && mod.autoUpdater ? mod.autoUpdater : null;
-  } catch (_err) {
+    if (autoUpdaterInstance) {
+      autoUpdaterLoadError = null;
+    } else {
+      autoUpdaterLoadError = 'electron-updater module did not export autoUpdater.';
+    }
+  } catch (err) {
     autoUpdaterInstance = null;
+    autoUpdaterLoadError = err && err.message ? err.message : String(err);
   }
   return autoUpdaterInstance;
+}
+
+async function runUpdateCheck({ interactive = false } = {}) {
+  const currentVersion = app.getVersion();
+  if (!app.isPackaged) {
+    const payload = { ok: true, status: 'dev', version: currentVersion };
+    if (interactive) sendUpdaterStatus(payload);
+    return payload;
+  }
+  const updater = setupAutoUpdater();
+  if (updater) {
+    try {
+      await updater.checkForUpdates();
+      return { ok: true, status: 'checking', version: currentVersion };
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      if (interactive) sendUpdaterStatus({ status: 'error', error: message });
+      return { ok: false, status: 'error', error: message };
+    }
+  }
+  if (interactive) {
+    sendUpdaterStatus({ status: 'checking', version: currentVersion });
+  }
+  const fallback = await checkGithubLatestReleaseFallback({ currentVersion });
+  if (fallback.status === 'available' && fallback.releaseUrl && isAllowedReleaseDownloadUrl(fallback.releaseUrl)) {
+    pendingManualReleaseUrl = fallback.releaseUrl;
+    sendUpdaterStatus(fallback);
+    return fallback;
+  }
+  if (fallback.status === 'not-available') {
+    pendingManualReleaseUrl = '';
+    if (interactive) sendUpdaterStatus(fallback);
+    return fallback;
+  }
+  const errMsg = fallback.error || autoUpdaterLoadError || 'Auto-updater unavailable.';
+  const errPayload = { ok: false, status: 'error', error: errMsg };
+  if (interactive) sendUpdaterStatus(errPayload);
+  return errPayload;
+}
+
+function stopPeriodicUpdateChecker() {
+  if (periodicUpdateChecker) {
+    try { periodicUpdateChecker.stop(); } catch (_err) {}
+    periodicUpdateChecker = null;
+  }
 }
 
 function detectMacHasDeveloperIdCert() {
@@ -2564,33 +2622,15 @@ function registerIpcHandlers() {
   });
   ipcMain.handle('updater:check', async (event) => {
     assertAuthorizedIpc(event);
-    if (!app.isPackaged) {
-      const payload = { ok: true, status: 'dev', version: app.getVersion() };
-      sendUpdaterStatus(payload);
-      return payload;
-    }
-    const updater = setupAutoUpdater();
-    if (!updater) {
-      const payload = { ok: false, status: 'error', error: 'Auto-updater unavailable.' };
-      sendUpdaterStatus(payload);
-      return payload;
-    }
-    try {
-      await updater.checkForUpdates();
-      return { ok: true, status: 'checking', version: app.getVersion() };
-    } catch (err) {
-      const message = err && err.message ? err.message : String(err);
-      sendUpdaterStatus({ status: 'error', error: message });
-      return { ok: false, status: 'error', error: message };
-    }
+    return runUpdateCheck({ interactive: true });
   });
   ipcMain.handle('updater:install', (event) => {
     assertAuthorizedIpc(event);
+    if (pendingManualReleaseUrl && isAllowedReleaseDownloadUrl(pendingManualReleaseUrl)) {
+      shell.openExternal(pendingManualReleaseUrl);
+      return { ok: true, manualDownload: true, releaseUrl: pendingManualReleaseUrl };
+    }
     if (isManualMacUpdateMode()) {
-      if (pendingManualReleaseUrl && isAllowedReleaseDownloadUrl(pendingManualReleaseUrl)) {
-        shell.openExternal(pendingManualReleaseUrl);
-        return { ok: true, manualDownload: true, releaseUrl: pendingManualReleaseUrl };
-      }
       return { ok: false, error: 'No update release available.' };
     }
     const updater = getAutoUpdater();
@@ -2754,10 +2794,12 @@ if (!gotSingleInstanceLock) {
     }
 
     if (app.isPackaged) {
-      const updater = setupAutoUpdater();
-      if (updater) {
-        updater.checkForUpdates().catch(() => {});
-      }
+      runUpdateCheck({ interactive: false }).catch(() => {});
+      periodicUpdateChecker = createPeriodicUpdateChecker({
+        intervalMs: PERIODIC_UPDATE_CHECK_INTERVAL_MS,
+        isMatchRunning: () => activeGameChild !== null,
+        checkUpdate: () => runUpdateCheck({ interactive: false }),
+      });
     }
 
     app.on('activate', () => {
@@ -2771,10 +2813,12 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    stopPeriodicUpdateChecker();
   });
 
   app.on('will-quit', () => {
     isQuitting = true;
+    stopPeriodicUpdateChecker();
     destroyDiscordRpc();
     destroySystemTray();
     if (companionServer) {
