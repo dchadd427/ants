@@ -6032,9 +6032,32 @@
     state.updaterStatus = payload;
     const statusLabel = $('updaterStatusLabel');
     const pill = $('btnUpdateReady');
+    const checkBtn = $('btnCheckUpdates');
+    const installBtn = $('btnSettingsInstallUpdate');
     const st = payload.status || 'idle';
-    if (st === 'checking' && statusLabel) statusLabel.textContent = 'Checking for updates...';
-    else if (st === 'available') {
+    const setSettingsButtons = (mode) => {
+      if (checkBtn) {
+        checkBtn.classList.toggle('hidden', mode === 'install' || mode === 'manual');
+        checkBtn.disabled = mode === 'busy';
+      }
+      if (installBtn) {
+        if (mode === 'install') {
+          installBtn.textContent = '\u21bb Restart & Update';
+          installBtn.title = 'Restart to install update';
+          installBtn.classList.remove('hidden');
+        } else if (mode === 'manual') {
+          installBtn.textContent = 'Download Update';
+          installBtn.title = 'Download update from GitHub Releases';
+          installBtn.classList.remove('hidden');
+        } else {
+          installBtn.classList.add('hidden');
+        }
+      }
+    };
+    if (st === 'checking') {
+      if (statusLabel) statusLabel.textContent = 'Checking for updates...';
+      setSettingsButtons('busy');
+    } else if (st === 'available') {
       if (payload.manualDownload) {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
         if (pill) {
@@ -6042,25 +6065,35 @@
           pill.title = 'Download update from GitHub Releases';
           pill.classList.remove('hidden');
         }
+        setSettingsButtons('manual');
         showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
-      } else if (statusLabel) {
-        statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+      } else {
+        if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
+        setSettingsButtons('busy');
       }
-    } else if (st === 'downloading' && statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
-    else if (st === 'downloaded') {
+    } else if (st === 'downloading') {
+      if (statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+      setSettingsButtons('busy');
+    } else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
       if (pill) {
         pill.textContent = '\u21bb Update Ready \u2014 Restart';
         pill.title = 'Restart to install update';
         pill.classList.remove('hidden');
       }
-      showToast(`Update v${payload.version || ''} ready — click Update Ready to restart.`);
-    } else if (st === 'not-available' && statusLabel) {
-      statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.24.3'}).`;
-    } else if (st === 'dev' && statusLabel) {
-      statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.24.3'}).`;
-    } else if (st === 'error' && statusLabel) {
-      statusLabel.textContent = payload.error || 'Could not check for updates.';
+      setSettingsButtons('install');
+      showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
+    } else if (st === 'not-available') {
+      if (statusLabel) statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      setSettingsButtons('idle');
+    } else if (st === 'dev') {
+      if (statusLabel) statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      setSettingsButtons('idle');
+    } else if (st === 'error') {
+      if (statusLabel) statusLabel.textContent = payload.error || 'Could not check for updates.';
+      setSettingsButtons('idle');
+    } else {
+      setSettingsButtons('idle');
     }
   }
 
@@ -7123,6 +7156,8 @@
       if (res) applyUpdaterStatus(res);
     });
     $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
+    const settingsInstallBtn = $('btnSettingsInstallUpdate');
+    if (settingsInstallBtn) settingsInstallBtn.addEventListener('click', () => { platform.installUpdate(); });
     platform.onUpdaterStatus(applyUpdaterStatus);
 
     $('globalChatForm').addEventListener('submit', (ev) => {
