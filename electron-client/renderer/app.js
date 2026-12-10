@@ -430,6 +430,7 @@
     onlinePlayers: [],
     lastSidebarPlayersSig: '',
     onlineCount: 0,
+    onlineGuests: 0,
     chatChimeMuted: false,
     mobilePlayersDrawerOpen: false,
     mobileNavDrawerOpen: false,
@@ -2405,73 +2406,220 @@
     return card;
   }
 
-  function renderAllRoomsUnified(layout) {
-    const container = $('allRoomsGrid');
+  function reconcileCards(container, entries) {
     if (!container) return;
-    clearNode(container);
-
-    const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
-    const slots = Array.isArray(layout && layout.slots) ? layout.slots : [];
-    for (const entry of slots) {
-      if (entry.kind === 'open' && entry.item) {
-        container.appendChild(buildOpenRoomCard(entry.item, myRoomCodeLower));
-      } else if (entry.kind === 'live' && entry.item) {
-        container.appendChild(buildLiveMatchCard(entry.item));
+    const existingByKey = new Map();
+    const children = Array.from(container.children || []);
+    for (let i = 0; i < children.length; i++) {
+      const ch = children[i];
+      const key = ch && ch.dataset ? ch.dataset.cardKey : '';
+      if (key && !existingByKey.has(key)) {
+        existingByKey.set(key, ch);
+      }
+    }
+    const desired = [];
+    const keptSet = new Set();
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      const existing = existingByKey.get(entry.key);
+      if (existing && existing.dataset && existing.dataset.cardSig === entry.sig) {
+        desired.push(existing);
+        keptSet.add(existing);
       } else {
-        container.appendChild(buildEmptySlotCard(entry.slot));
+        const node = entry.build();
+        if (node && node.dataset) {
+          node.dataset.cardKey = entry.key;
+          node.dataset.cardSig = entry.sig;
+        }
+        desired.push(node);
+      }
+    }
+    for (let i = 0; i < children.length; i++) {
+      const ch = children[i];
+      if (!keptSet.has(ch) && ch.parentNode === container) {
+        container.removeChild(ch);
+      }
+    }
+    let cursor = container.firstElementChild || container.firstChild || null;
+    for (let i = 0; i < desired.length; i++) {
+      const node = desired[i];
+      if (node === cursor) {
+        cursor = cursor.nextElementSibling || cursor.nextSibling || null;
+      } else {
+        container.insertBefore(node, cursor);
       }
     }
   }
 
+  function buildOpenRoomCardSig(room, myRoomCodeLower) {
+    const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
+    const isPrivate = room && room.private === true;
+    const code = room && typeof room.code === 'string' ? room.code : '';
+    const isYourRoom = Boolean(myRoomCodeLower && code && code.trim().toLowerCase() === myRoomCodeLower);
+    const title = !isPrivate && typeof room.title === 'string' ? room.title.trim() : '';
+    const seatsSig = Array.isArray(room.seats)
+      ? room.seats.map((s) => `${(s && s.name) || ''}:${(s && s.kind) || ''}`).join(',')
+      : '';
+    return [
+      'open',
+      slotNum,
+      code,
+      title,
+      room.map || '',
+      room.host || '',
+      room.mode || '',
+      room.fog ? 1 : 0,
+      Number(room.people) || 0,
+      Number(room.bots) || 0,
+      Number(room.size) || 4,
+      isPrivate ? 1 : 0,
+      isYourRoom ? 1 : 0,
+      seatsSig,
+      state.hub.online ? 1 : 0,
+      state.hubViewMode || '',
+      state.hubFilter || '',
+    ].join('\x1f');
+  }
+
+  function buildLiveMatchCardSig(match) {
+    const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
+    const title = typeof match.title === 'string' ? match.title.trim() : '';
+    const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
+    const playersSig = Array.isArray(match.players) ? match.players.join(',') : '';
+    const scoresSig = Array.isArray(match.scores) ? match.scores.join(',') : '';
+    return [
+      'live',
+      slotNum,
+      match.id || match.code || '',
+      title,
+      match.map || '',
+      match.mode || '',
+      formatMatchClock(secs),
+      playersSig,
+      scoresSig,
+      state.hub.online ? 1 : 0,
+      state.hubViewMode || '',
+      state.hubFilter || '',
+    ].join('\x1f');
+  }
+
+  function buildEmptySlotCardSig(slotNumber) {
+    return ['empty', slotNumber, state.hub.online ? 1 : 0, state.hubViewMode || '', state.hubFilter || ''].join('\x1f');
+  }
+
+  function renderAllRoomsUnified(layout) {
+    const container = $('allRoomsGrid');
+    if (!container) return;
+
+    const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
+    const slots = Array.isArray(layout && layout.slots) ? layout.slots : [];
+    const entries = [];
+    for (const entry of slots) {
+      if (entry.kind === 'open' && entry.item) {
+        const room = entry.item;
+        const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : entry.slot;
+        entries.push({
+          key: `open:${slotNum}:${room.code || slotNum}`,
+          sig: buildOpenRoomCardSig(room, myRoomCodeLower),
+          build: () => buildOpenRoomCard(room, myRoomCodeLower),
+        });
+      } else if (entry.kind === 'live' && entry.item) {
+        const match = entry.item;
+        const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : entry.slot;
+        entries.push({
+          key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+          sig: buildLiveMatchCardSig(match),
+          build: () => buildLiveMatchCard(match),
+        });
+      } else {
+        const slotNum = entry.slot;
+        entries.push({
+          key: `empty:${slotNum}`,
+          sig: buildEmptySlotCardSig(slotNum),
+          build: () => buildEmptySlotCard(slotNum),
+        });
+      }
+    }
+    reconcileCards(container, entries);
+  }
+
   function renderOpenGames(lobbies) {
     const container = $('openGamesGrid');
-    clearNode(container);
+    if (!container) return;
 
     if (!lobbies.length) {
-      const box = el('div', 'empty-state-box');
-      box.style.gridColumn = '1 / -1';
-      box.appendChild(el('span', '', state.hub.online
-        ? 'No open rooms waiting right now. Host one in an empty room below!'
-        : 'Server offline — host a Private game with bots below.'));
-      const btn = el('button', 'btn-sm btn-emerald', '+ Quick Host');
-      btn.type = 'button';
-      btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
-      box.appendChild(btn);
-      container.appendChild(box);
+      const onlineFlag = state.hub.online ? '1' : '0';
+      reconcileCards(container, [{
+        key: 'empty-state:open',
+        sig: `empty-state:open:${onlineFlag}`,
+        build: () => {
+          const box = el('div', 'empty-state-box');
+          box.style.gridColumn = '1 / -1';
+          box.appendChild(el('span', '', state.hub.online
+            ? 'No open rooms waiting right now. Host one in an empty room below!'
+            : 'Server offline — host a Private game with bots below.'));
+          const btn = el('button', 'btn-sm btn-emerald', '+ Quick Host');
+          btn.type = 'button';
+          btn.addEventListener('click', () => modalsCtrl.openHostPrompt(null));
+          box.appendChild(btn);
+          return box;
+        },
+      }]);
       return;
     }
 
     const myRoomCodeLower = state.lobby.roomCode ? state.lobby.roomCode.trim().toLowerCase() : '';
-    for (const room of lobbies) {
-      container.appendChild(buildOpenRoomCard(room, myRoomCodeLower));
-    }
+    const entries = lobbies.map((room) => {
+      const slotNum = Number.isInteger(room.slot) && room.slot >= 1 ? room.slot : 1;
+      return {
+        key: `open:${slotNum}:${room.code || slotNum}`,
+        sig: buildOpenRoomCardSig(room, myRoomCodeLower),
+        build: () => buildOpenRoomCard(room, myRoomCodeLower),
+      };
+    });
+    reconcileCards(container, entries);
   }
 
   function renderEmptyRoomsPool(layout) {
     const container = $('emptyRoomsGrid');
-    clearNode(container);
+    if (!container) return;
 
     const slotNumbers = Array.isArray(layout && layout.emptySlotNumbers) ? layout.emptySlotNumbers : [];
-    for (const slotNumber of slotNumbers) {
-      container.appendChild(buildEmptySlotCard(slotNumber));
-    }
+    const entries = slotNumbers.map((slotNumber) => ({
+      key: `empty:${slotNumber}`,
+      sig: buildEmptySlotCardSig(slotNumber),
+      build: () => buildEmptySlotCard(slotNumber),
+    }));
+    reconcileCards(container, entries);
   }
 
   function renderLiveGames(liveList) {
     const container = $('liveGamesGrid');
-    clearNode(container);
+    if (!container) return;
 
     if (!liveList.length) {
-      const box = el('div', 'empty-state-box');
-      box.style.gridColumn = '1 / -1';
-      box.appendChild(el('span', '', 'No live matches in progress right now.'));
-      container.appendChild(box);
+      reconcileCards(container, [{
+        key: 'empty-state:live',
+        sig: 'empty-state:live',
+        build: () => {
+          const box = el('div', 'empty-state-box');
+          box.style.gridColumn = '1 / -1';
+          box.appendChild(el('span', '', 'No live matches in progress right now.'));
+          return box;
+        },
+      }]);
       return;
     }
 
-    for (const match of liveList) {
-      container.appendChild(buildLiveMatchCard(match));
-    }
+    const entries = liveList.map((match) => {
+      const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
+      return {
+        key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+        sig: buildLiveMatchCardSig(match),
+        build: () => buildLiveMatchCard(match),
+      };
+    });
+    reconcileCards(container, entries);
   }
 
   // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
@@ -4805,8 +4953,11 @@
       }
     }
     state.onlinePlayers = Array.from(state.whoRowsById.values());
+    if (typeof msg.g === 'number') {
+      state.onlineGuests = Math.max(0, Math.floor(msg.g));
+    }
     if (typeof msg.n === 'number') {
-      const guests = typeof msg.g === 'number' ? msg.g : 0;
+      const guests = typeof msg.g === 'number' ? state.onlineGuests : 0;
       state.onlineCount = Math.max(state.onlinePlayers.length, msg.n + guests);
       updateNavStats();
     }
@@ -5010,6 +5161,7 @@
     state.wsPingSentAt = 0;
     state.whoRowsById = new Map();
     state.onlineCount = 0;
+    state.onlineGuests = 0;
     state.onlinePlayers = [];
     renderSidebarPlayers();
     if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
@@ -5382,7 +5534,7 @@
         if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
       }
       updateNavStats();
-    } else if (msg.t === 'who') {
+    } else if (msg.t === 'who' || msg.t === 'who_d') {
       applyWhoRowsMessage(msg);
     } else if (msg.t === 'players' && Array.isArray(msg.players)) {
       state.onlinePlayers = msg.players;
@@ -5898,6 +6050,11 @@
       preparedGroups.push({ title, total: items.length, rows });
     }
 
+    const guestCount = state.sidebarFilter !== 'active' && state.onlineGuests > 0 ? state.onlineGuests : 0;
+    if (guestCount > 0) {
+      sigParts.push(`G:Guests:${guestCount}`);
+    }
+
     const sidebarSig = sigParts.join('\x1e');
     if (list.firstChild && state.lastSidebarPlayersSig === sidebarSig) {
       return;
@@ -6022,6 +6179,31 @@
         row.appendChild(rightMeta);
         group.appendChild(row);
       }
+      list.appendChild(group);
+    }
+
+    if (guestCount > 0) {
+      const group = el('div', 'p-group-guests');
+      const head = el('div', 'p-group-label');
+      head.appendChild(el('span', '', 'Guests'));
+      head.appendChild(el('span', '', String(guestCount)));
+      group.appendChild(head);
+
+      const row = el('div', 'p-row p-row-guest');
+      const av = el('div', 'p-av p-av-guest');
+      av.appendChild(document.createTextNode('G'));
+      av.appendChild(el('span', 'p-dot look'));
+      row.appendChild(av);
+
+      const info = el('div', 'p-info');
+      const nameEl = el('div', 'p-name');
+      const label = `${guestCount} ${guestCount === 1 ? 'guest' : 'guests'} online`;
+      nameEl.appendChild(el('span', 'p-name-text', label));
+      info.appendChild(nameEl);
+      info.appendChild(el('div', 'p-status', 'Browsing \u00b7 Not signed in'));
+      row.appendChild(info);
+
+      group.appendChild(row);
       list.appendChild(group);
     }
 
