@@ -1,60 +1,59 @@
-/* The update notice: the strip at the top of every page and the "What's new" window (web/update_notice.js). The look of the site: black inset boxes with the green frame, a gold line for
-   a notice, teal bevelled buttons with the red shadow. Every color is the page's own token with the same value as a fallback, so one file serves every page (the pages that have no token are the admin page and the changelog:
-   the first allows no inline style, so nothing here is set from script). */
+/* The update notice: the strip at the top of every page and the "What's new" window (web/update_notice.js). Dark-navy/gold/emerald design system with CSS variable fallbacks so one file harmonizes with all lobby themes and standalone pages (admin allows no inline style, so nothing here is set from script). */
 .upd, .upd * { box-sizing: border-box; }
-.upd { --u-inset: var(--inset, #070b0f); --u-frame: var(--frame, #2b6b4f); --u-hi: var(--frame-hi, #3b976f); --u-lo: var(--frame-lo, #13634b); --u-gold: var(--gold, #f6d058); --u-cream: var(--cream, #f4ece2);
-    --u-edge: var(--edge, #050a08); --u-shadow: var(--shadow, #9d0d17); --u-muted: var(--muted, #8fb3a6); --u-teal: var(--teal, #2b6357);
-    font-family: "Libre Franklin", "Franklin Gothic Medium", "Liberation Sans", Arial, sans-serif; font-weight: 500; font-size: 16px; line-height: 1.35; color: var(--u-cream); text-align: left; }
+.upd { --u-panel: var(--bg-panel, #111824); --u-card: var(--bg-card, #0c121c); --u-border: var(--border, rgba(255, 255, 255, .08)); --u-border-gold: var(--border-gold, rgba(232, 184, 75, .34));
+    --u-gold: var(--gold, #e8b84b); --u-text: var(--text, #eef3f9); --u-muted: var(--text-muted, #9aa8bc);
+    font-family: "Libre Franklin", "Franklin Gothic Medium", "Liberation Sans", Arial, sans-serif; font-weight: 500; font-size: 16px; line-height: 1.35; color: var(--u-text); text-align: left; }
 .upd p { margin: 0; }
 .upd :focus-visible { outline: 3px solid var(--u-gold); outline-offset: 3px; }
 
-/* the buttons: the teal bevel of the game */
-.upd .u-b { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 6px 18px; font: inherit; font-size: 16px; line-height: 1.1; white-space: nowrap; cursor: pointer; color: var(--u-cream);
-    background: linear-gradient(180deg, rgba(255, 255, 255, .12) 0, rgba(255, 255, 255, 0) 18%, rgba(0, 0, 0, .28) 100%) var(--u-teal); border: 2px solid var(--u-edge); border-radius: 8px;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .38), inset 0 0 0 3px rgba(0, 0, 0, .38), inset 0 -3px 0 3px rgba(0, 0, 0, .14), 2px 3px 0 var(--u-shadow); text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
-.upd .u-b:hover { background-color: #2f6f5a; }
-.upd .u-b:active { transform: translate(2px, 3px); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .5), inset 0 5px 8px 1px rgba(0, 0, 0, .65), 0 0 0 var(--u-shadow); }
-.upd .u-b.u-go { background-color: #2d7a5a; }
-.upd .u-nn { color: var(--u-muted); font-size: 15px; line-height: 1.35; }
+/* modern flat/subtle-gradient buttons: emerald primary, slate secondary */
+.upd .u-b { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 6px 18px; font: inherit; font-size: 15px; font-weight: 600; line-height: 1.1; white-space: nowrap; cursor: pointer;
+    color: var(--u-text); background: rgba(148, 163, 184, .14); border: 1px solid rgba(148, 163, 184, .28); border-radius: 8px; transition: background-color .15s ease, border-color .15s ease, transform .1s ease; }
+.upd .u-b:hover { background: rgba(148, 163, 184, .24); border-color: rgba(148, 163, 184, .44); }
+.upd .u-b:active { transform: translateY(1px); }
+.upd .u-b.u-go { color: #f4fdf8; background: linear-gradient(180deg, #1f8a5e 0%, #176c49 100%); border-color: rgba(52, 211, 153, .42); }
+.upd .u-b.u-go:hover { background: linear-gradient(180deg, #259e6d 0%, #1b7d55 100%); border-color: rgba(52, 211, 153, .62); }
+.upd .u-nn { color: var(--u-muted); font-size: 14px; line-height: 1.35; }
 
 /* the strip: in the strips that the front page keeps at its top (the room's other messages are there), under the bar of every other page */
-.upd-strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 14px; padding: 10px 14px; background: var(--u-inset); border: 3px solid var(--u-gold); border-radius: 4px;
-    box-shadow: 0 0 0 2px var(--u-edge), 3px 4px 0 2px var(--u-shadow); }
-.upd-strip .u-tx { flex: 1 1 260px; min-width: 0; display: grid; gap: 1px; }
-.upd-strip .u-tt { color: var(--u-cream); font-size: 16px; line-height: 1.25; }
+.upd-strip { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin: 0 0 14px; padding: 10px 14px; background: var(--u-panel);
+    border: 1px solid rgba(232, 184, 75, .45); border-left: 3px solid var(--u-gold); border-radius: 10px; box-shadow: 0 10px 28px rgba(0, 0, 0, .42); }
+.upd-strip .u-tx { flex: 1 1 260px; min-width: 0; display: grid; gap: 2px; }
+.upd-strip .u-tt { color: var(--u-text); font-size: 15px; font-weight: 600; line-height: 1.25; }
 .upd-strip .u-room { display: none; }
 body[data-screen="room"] .upd-strip .u-room { display: block; }
 .upd-strip .u-ac { display: flex; flex-wrap: wrap; gap: 10px; flex: 0 0 auto; margin-left: auto; }
-.upd-strip .u-b { min-height: 40px; padding: 4px 16px; }
+.upd-strip .u-b { min-height: 38px; padding: 4px 16px; }
 body > .upd-strip { width: 100%; max-width: 1280px; margin-bottom: 16px; }            /* (the game page: the strip is as wide as its bar) */
 .screen > .upd-strip { width: min(1220px, calc(100% - 32px)); margin: 12px auto 0; } /* (site pages with full-bleed topnav: align strip to .wrap) */
 @media (max-width: 719px) { .upd-strip { padding: 10px 12px; } }
 @media (max-width: 359px) { .upd .u-b { padding: 6px 14px; } .upd-strip .u-tx { flex-basis: 100%; } .upd-strip .u-ac { margin-left: 0; width: 100%; } .upd-strip .u-ac .u-b { flex: 1 1 0; } }
 
 /* the window: What's new */
-.upd-win { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); background: rgba(2, 6, 5, .66); }
-.upd-win .upd-box { width: 580px; max-width: 100%; max-height: min(86vh, 760px); max-height: min(86dvh, 760px); display: flex; flex-direction: column; overflow: hidden; background: var(--u-inset); border: 3px solid var(--u-hi);
-    border-color: var(--u-hi) var(--u-lo) var(--u-lo) var(--u-hi); border-radius: 4px; box-shadow: 0 0 0 2px var(--u-edge), 3px 4px 0 2px var(--u-shadow); }
-.upd-win .u-wh { padding: 16px 22px 12px; border-bottom: 1px solid #1d3a31; }
-.upd-win .u-wh h2 { margin: 0; font-size: 24px; font-weight: 500; line-height: 1.2; color: var(--u-cream); }
-.upd-win .u-wh .u-nn { margin-top: 2px; }
-.upd-win .u-wb { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 6px 22px 8px; }
-.upd-win .u-wf { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px 16px; border-top: 1px solid #1d3a31; background: #050b0e; }
-.upd-win .u-wf a { color: #8fe0c0; font-size: 16px; text-underline-offset: 3px; padding: 10px 0; }
+.upd-win { position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    background: rgba(5, 8, 14, .72); backdrop-filter: blur(8px); }
+.upd-win .upd-box { width: 580px; max-width: 100%; max-height: min(86vh, 760px); max-height: min(86dvh, 760px); display: flex; flex-direction: column; overflow: hidden;
+    background: var(--u-panel); border: 1px solid var(--u-border-gold); border-radius: 12px; box-shadow: 0 24px 64px rgba(0, 0, 0, .65); }
+.upd-win .u-wh { padding: 18px 22px 14px; border-bottom: 1px solid var(--u-border); }
+.upd-win .u-wh h2 { margin: 0; font-size: 22px; font-weight: 700; line-height: 1.2; color: var(--u-text); letter-spacing: -.01em; }
+.upd-win .u-wh .u-nn { margin-top: 4px; }
+.upd-win .u-wb { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 22px 10px; }
+.upd-win .u-wf { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 22px 16px; border-top: 1px solid var(--u-border); background: var(--u-card); }
+.upd-win .u-wf a { color: var(--u-gold); font-size: 15px; font-weight: 600; text-underline-offset: 3px; padding: 10px 0; }
 .upd-win .u-wf a:hover { color: #fff; }
 .upd-win .u-wf .u-b { margin-left: auto; min-width: 96px; }
-.upd-win .u-rel { padding: 14px 0 6px; border-top: 1px solid #12282a; }
+.upd-win .u-rel { padding: 14px 0 6px; border-top: 1px solid var(--u-border); }
 .upd-win .u-rel:first-child { border-top: 0; }
-.upd-win .u-rh { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0 0 8px; }
-.upd-win .u-rv { display: inline-block; padding: 0 12px; font-size: 17px; line-height: 1.5; color: var(--u-cream); background: linear-gradient(180deg, rgba(255, 255, 255, .12) 0, rgba(255, 255, 255, 0) 18%, rgba(0, 0, 0, .28) 100%) var(--u-teal);
-    border: 2px solid var(--u-edge); border-radius: 8px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3), 2px 2px 0 var(--u-shadow); text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
-.upd-win .u-rt { flex: 1 1 200px; min-width: 0; font-size: 17px; line-height: 1.3; color: var(--u-gold); }
-.upd-win .u-rd { font-size: 14px; color: var(--u-muted); white-space: nowrap; }
+.upd-win .u-rh { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; }
+.upd-win .u-rv { display: inline-block; padding: 2px 12px; font-size: 14px; font-weight: 700; line-height: 1.45; color: var(--u-gold);
+    background: rgba(232, 184, 75, .14); border: 1px solid rgba(232, 184, 75, .42); border-radius: 999px; box-shadow: none; }
+.upd-win .u-rt { flex: 1 1 200px; min-width: 0; font-size: 16px; font-weight: 600; line-height: 1.3; color: var(--u-gold); }
+.upd-win .u-rd { font-size: 13px; color: var(--u-muted); white-space: nowrap; }
 .upd-win ul { margin: 0 0 6px; padding: 0 0 0 20px; }
-.upd-win li { margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: #e9e2d8; overflow-wrap: anywhere; }
+.upd-win li { margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: var(--u-text); overflow-wrap: anywhere; }
 .upd-win li::marker { color: var(--u-gold); }
-.upd-win li b { font-weight: 500; color: #fff; -webkit-text-stroke: .5px currentColor; }
-.upd-win .u-fx { margin: 4px 0; font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--u-muted); }
+.upd-win li b { font-weight: 700; color: #fff; }
+.upd-win .u-fx { margin: 6px 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--u-muted); }
 
 /* the older releases are folded to one line each (their first line and how many more); a press opens one */
 .upd-win .u-fold > summary { list-style: none; cursor: pointer; min-height: 44px; margin: 0; padding: 4px 0; }
@@ -67,10 +66,10 @@ body > .upd-strip { width: 100%; max-width: 1280px; margin-bottom: 16px; }      
     .upd-win { padding: 10px 10px calc(10px + env(safe-area-inset-bottom, 0px)); }
     .upd-win .upd-box { max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); }
     .upd-win .u-wh { padding: 14px 16px 10px; }
-    .upd-win .u-wh h2 { font-size: 22px; }
+    .upd-win .u-wh h2 { font-size: 20px; }
     .upd-win .u-wb { padding: 4px 16px 6px; }
     .upd-win .u-wf { padding: 10px 16px 12px; }
-    .upd-win .u-rt { font-size: 16px; }
+    .upd-win .u-rt { font-size: 15px; }
 }
 @media (display-mode: fullscreen) { .upd-win .upd-box { max-height: min(calc(100dvh - 28px), calc(100svh - 28px)); } }       /* (a fullscreen window: the smaller height, so the Close button is never below the window; the bug: 100vh is the height without the browser bar, so on a phone the foot with Close was cut off) */
 @media (forced-colors: active) { .upd-strip, .upd-win .upd-box { border: 2px solid CanvasText; box-shadow: none; } .upd .u-b { border: 2px solid ButtonText; } }

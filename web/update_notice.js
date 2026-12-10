@@ -109,7 +109,7 @@
     }
     function focusables(box) { return [].slice.call(box.querySelectorAll('summary, a, button, .u-wb')).filter(function (n) { return n.offsetParent !== null; }); }
     function openWindow(shown, since, more) {
-        var wrap = el('div', 'upd upd-win'), box = el('div', 'upd-box'), head = el('div', 'u-wh'), body = el('div', 'u-wb'), foot = el('div', 'u-wf'), h = el('h2', '', 'What’s new in Ants'), back = d.activeElement, close, down = false, i, a;
+        var wrap = el('div', 'upd upd-win'), box = el('div', 'upd-box'), head = el('div', 'u-wh'), body = el('div', 'u-wb'), foot = el('div', 'u-wf'), h = el('h2', '', 'What’s new in Ants & Uncles'), back = d.activeElement, close, down = false, i, a;
         h.id = 'upd-win-title';
         box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', h.id);
         head.appendChild(h);
