@@ -489,6 +489,20 @@
                 moveInto($('navStatsChip'), footerSlot);
                 moveInto($('webDesktopAppCta'), footerSlot);
                 moveInto($('devServerBadge'), footerSlot);
+                if (footerSlot && !footerSlot.querySelector('.mobile-nav-legal')) {
+                    var legalRow = makeEl(doc, 'div', 'mobile-nav-legal');
+                    legalRow.style.cssText = 'display:flex;gap:8px;justify-content:center;font-size:12px;margin-top:6px;opacity:0.8;';
+                    [['Legal', '/legal'], ['Privacy', '/legal#privacy'], ['Terms', '/legal#terms']].forEach(function (pair, idx) {
+                        if (idx > 0) legalRow.appendChild(doc.createTextNode('·'));
+                        var a = makeEl(doc, 'a', '', pair[0]);
+                        a.setAttribute('href', pair[1]);
+                        a.setAttribute('target', '_blank');
+                        a.setAttribute('rel', 'noopener noreferrer');
+                        a.style.color = 'inherit';
+                        legalRow.appendChild(a);
+                    });
+                    footerSlot.appendChild(legalRow);
+                }
                 if (topnav.classList) topnav.classList.add('is-mobile-menu-open');
                 mobileNav.toggleBtn.setAttribute('aria-expanded', 'true');
                 mobileNav.toggleBtn.setAttribute('aria-label', 'Close menu');
