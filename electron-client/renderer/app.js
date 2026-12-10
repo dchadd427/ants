@@ -3144,13 +3144,14 @@
       const reasonMessages = {
         [NET.REJECT.Full]: `Room "${code}" is full.`,
         [NET.REJECT.NoSuchRoom]: `Room "${code}" was not found.`,
-        [NET.REJECT.VersionMismatch]: 'Client protocol version does not match the server.',
+        [NET.REJECT.VersionMismatch]: 'Update required: your client version does not match the server. Click Check for Updates in Settings.',
         [NET.REJECT.BadRequest]: 'Room request was rejected by the server.',
         [NET.REJECT.MatchRunning]: `Match in "${code}" is already in progress.`,
       };
+      const isVersionMismatch = reason === NET.REJECT.VersionMismatch;
       const errMsg = reasonMessages[reason] || (ev && ev.error) || `Could not connect to room ${code}.`;
       showToast(errMsg, true);
-      if (isJoining) {
+      if (isJoining || isVersionMismatch) {
         state.lobby.roomCode = '';
         state.lobby.slotNumber = null;
         setActiveView('hub');
@@ -3158,6 +3159,11 @@
         renderLobbyView();
       }
       sendHubPresence(true);
+      if (isVersionMismatch && platform && typeof platform.checkForUpdates === 'function') {
+        Promise.resolve(platform.checkForUpdates())
+          .then((res) => { if (res) applyUpdaterStatus(res); })
+          .catch(() => {});
+      }
     });
 
     client.on('status', (st) => {
