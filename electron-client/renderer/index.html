@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://play.playants.org https://cdn.discordapp.com http://127.0.0.1:* http://localhost:*; font-src 'self'; connect-src 'self' https://play.playants.org wss://play.playants.org http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*; frame-src 'self' https://play.playants.org http://127.0.0.1:* http://localhost:*; object-src 'none'; base-uri 'none'; form-action 'self';" />
   <title>Ants &amp; Uncles</title>
   <meta name="description" content="Play the 1998 RTS classic Ants in 3D — free in your browser or on Windows, macOS, and Linux. Gather food, hatch your colony, grab power-ups, and battle rival colonies in Highest Score or 187." />
@@ -461,12 +461,12 @@
                 <polyline points="21 15 16 10 5 21"></polyline>
               </svg>
             </button>
-            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="2000" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
+            <textarea id="globalChatInput" class="chat-input-field" rows="1" maxlength="2000" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)"></textarea>
             <span id="globalChatCharCount" class="chat-char-count hidden"></span>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
           <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
-            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="500" placeholder="Message room... (/ commands, @ mention)" />
+            <textarea id="roomChatInput" class="chat-input-field" rows="1" maxlength="500" placeholder="Message room... (/ commands, @ mention)"></textarea>
             <span id="roomChatCharCount" class="chat-char-count hidden"></span>
             <button id="roomChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
@@ -525,6 +525,7 @@
           <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
         </svg>
         <span id="mobileTabGamesLabel" class="mobile-tab-label">Games</span>
+        <span id="mobileTabGamesBadge" class="mobile-tab-badge hidden">0</span>
       </button>
 
       <button id="mobileTabChat" class="mobile-tab-btn" type="button" role="tab" aria-selected="false" data-mobile-tab="chat">
@@ -1022,7 +1023,7 @@
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.25.0</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.26.0</span></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
                   <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>

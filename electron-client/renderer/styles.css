@@ -317,10 +317,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .chat-author.blue { color: #7dd3fc; }
 .chat-author.sys { color: #f0bc56; font-style: italic; }
 .chat-text { color: #dce6ef; word-break: break-word; }
-.chat-input-bar { height: 38px; padding: 4px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: center; flex-shrink: 0; }
+.chat-input-bar { height: auto; min-height: 38px; padding: 5px 14px; border-top: 1px solid var(--border); display: flex; gap: 8px; align-items: flex-end; flex-shrink: 0; }
 .chat-input-field {
-  flex: 1; height: 28px; padding: 0 12px; border-radius: 6px; outline: none;
-  background: rgba(7, 11, 16, 0.92); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text); font-size: 12px;
+  flex: 1; min-height: 28px; max-height: 120px; padding: 5px 12px; border-radius: 6px; outline: none;
+  background: rgba(7, 11, 16, 0.92); border: 1px solid rgba(255, 255, 255, 0.12); color: var(--text);
+  font-size: 12px; font-family: inherit; line-height: 1.4; resize: none; overflow-y: hidden;
+  box-sizing: border-box;
 }
 .chat-input-field:focus { border-color: var(--border-gold); }
 .chat-input-field::placeholder { color: var(--text-muted); }
@@ -2389,8 +2391,10 @@ dialog.map-picker-dialog[open] {
     padding: 6px 10px;
   }
   .chat-input-field {
-    height: 36px;
+    min-height: 36px;
+    max-height: 128px;
     font-size: 14px;
+    padding: 7px 12px;
   }
 
   /* Single-column stacked Lobby & Touch Controls */
@@ -2604,9 +2608,16 @@ dialog.map-picker-dialog[open] {
     max-width: 100vw;
     height: 100vh;
     height: 100dvh;
+    height: var(--app-vvh, 100dvh);
     display: flex;
     flex-direction: column;
     overflow: hidden;
+  }
+  html.kb-open .mobile-tab-bar {
+    display: none !important;
+  }
+  html.kb-open .chat-dock {
+    padding-bottom: 0;
   }
 
   /* Top bar 2-row phone layout lives in ../../web/front/topnav.css */
@@ -2752,8 +2763,10 @@ dialog.map-picker-dialog[open] {
     gap: 8px;
   }
   .chat-input-field {
-    height: 38px;
+    min-height: 38px;
+    max-height: 132px;
     font-size: 16px;
+    padding: 8px 12px;
   }
   .chat-input-bar .btn-sm {
     height: 38px;
