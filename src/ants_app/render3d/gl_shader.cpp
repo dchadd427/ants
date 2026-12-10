@@ -117,8 +117,13 @@ GlShaderProgram::~GlShaderProgram() {
 }
 
 GlShaderProgram::GlShaderProgram(GlShaderProgram&& other) noexcept
-    : program_(other.program_), uniform_cache_(std::move(other.uniform_cache_)) {
+    : program_(other.program_),
+      uniform_cache_(std::move(other.uniform_cache_)),
+      uniform_cache_count_(other.uniform_cache_count_),
+      uniform_gl_queries_(other.uniform_gl_queries_) {
     other.program_ = 0u;
+    other.uniform_cache_count_ = 0u;
+    other.uniform_gl_queries_ = 0u;
 }
 
 GlShaderProgram& GlShaderProgram::operator=(GlShaderProgram&& other) noexcept {
@@ -126,7 +131,11 @@ GlShaderProgram& GlShaderProgram::operator=(GlShaderProgram&& other) noexcept {
         destroy();
         program_ = other.program_;
         uniform_cache_ = std::move(other.uniform_cache_);
+        uniform_cache_count_ = other.uniform_cache_count_;
+        uniform_gl_queries_ = other.uniform_gl_queries_;
         other.program_ = 0u;
+        other.uniform_cache_count_ = 0u;
+        other.uniform_gl_queries_ = 0u;
     }
     return *this;
 }
@@ -183,6 +192,8 @@ bool GlShaderProgram::compile(const char* name,
 
     program_ = prog;
     uniform_cache_.clear();
+    uniform_cache_count_ = 0u;
+    uniform_gl_queries_ = 0u;
     return true;
 }
 
@@ -192,22 +203,62 @@ void GlShaderProgram::destroy() noexcept {
     }
     program_ = 0u;
     uniform_cache_.clear();
+    uniform_cache_count_ = 0u;
+    uniform_gl_queries_ = 0u;
 }
 
 void GlShaderProgram::use() const noexcept {
     if (program_ != 0u) gl::use_program(program_);
 }
 
+void GlShaderProgram::rehash_uniform_cache(size_t new_cap) const {
+    std::vector<UniformSlot> next(new_cap);
+    const size_t mask = new_cap - 1u;
+    for (UniformSlot& slot : uniform_cache_) {
+        if (!slot.occupied) continue;
+        size_t idx = static_cast<size_t>(slot.hash) & mask;
+        while (next[idx].occupied) {
+            idx = (idx + 1u) & mask;
+        }
+        next[idx] = std::move(slot);
+    }
+    uniform_cache_.swap(next);
+}
+
 gl::GLint GlShaderProgram::uniform_loc(const char* name) const {
-    if (program_ == 0u || name == nullptr) return -1;
-    const char first = name[0];
-    for (const UniformEntry& entry : uniform_cache_) {
-        if (!entry.name.empty() && entry.name[0] == first && std::strcmp(entry.name.c_str(), name) == 0) {
-            return entry.loc;
+    if (program_ == 0u || name == nullptr || name[0] == '\0') return -1;
+    uint64_t h = 14695981039346656037ull;
+    for (const unsigned char* p = reinterpret_cast<const unsigned char*>(name); *p != 0u; ++p) {
+        h ^= static_cast<uint64_t>(*p);
+        h *= 1099511628211ull;
+    }
+    if (!uniform_cache_.empty()) {
+        const size_t mask = uniform_cache_.size() - 1u;
+        size_t idx = static_cast<size_t>(h) & mask;
+        while (uniform_cache_[idx].occupied) {
+            if (uniform_cache_[idx].hash == h && std::strcmp(uniform_cache_[idx].name.c_str(), name) == 0) {
+                return uniform_cache_[idx].loc;
+            }
+            idx = (idx + 1u) & mask;
         }
     }
+    if (uniform_cache_.empty()) {
+        rehash_uniform_cache(64u);
+    } else if ((uniform_cache_count_ + 1u) * 2u > uniform_cache_.size()) {
+        rehash_uniform_cache(uniform_cache_.size() * 2u);
+    }
     const gl::GLint loc = gl::get_uniform_location(program_, name);
-    uniform_cache_.push_back(UniformEntry{std::string(name), loc});
+    ++uniform_gl_queries_;
+    const size_t mask = uniform_cache_.size() - 1u;
+    size_t idx = static_cast<size_t>(h) & mask;
+    while (uniform_cache_[idx].occupied) {
+        idx = (idx + 1u) & mask;
+    }
+    uniform_cache_[idx].hash = h;
+    uniform_cache_[idx].name = name;
+    uniform_cache_[idx].loc = loc;
+    uniform_cache_[idx].occupied = true;
+    ++uniform_cache_count_;
     return loc;
 }
 

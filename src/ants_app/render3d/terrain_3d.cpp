@@ -438,6 +438,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         prog.set_int("u_detailLut", 6);
 #if defined(__EMSCRIPTEN__)
         prog.set_int("u_bakedLandArray", 7);
+        prog.set_int("u_shadowDynMap", 8);
 #endif
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
@@ -1395,7 +1396,10 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       const std::vector<TerrainGlow>& glows,
                                       const std::vector<WaterRipple>& ripples,
                                       const TerrainFlyoverParams* flyover,
-                                      int quality) {
+                                      int quality,
+                                      gl::GLuint shadow_dyn_tex,
+                                      float shadow_dyn_texel,
+                                      bool use_shadow_dyn) {
     GlShaderProgram& prog = (pass == 0) ? land_prog_ : (pass == 1 ? bed_prog_ : water_prog_);
     if (visible_chunks_.empty() || !prog) return 0u;
     if (pass != 0 && water_chunk_instances_.empty()) return 0u;
@@ -1432,6 +1436,14 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
     if (pass == 0 && baked_land_array_ != 0u) {
         gl::active_texture(gl::kTexture7); gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
     }
+    gl::active_texture(gl::kTexture8);
+    gl::bind_texture(gl::kTexture2D, shadow_dyn_tex != 0u ? shadow_dyn_tex : shadow_tex);
+    prog.set_float("u_shadowDynTexel", shadow_dyn_texel);
+    prog.set_int("u_useShadowDynMap", (use_shadow_dyn && shadow_dyn_tex != 0u) ? 1 : 0);
+#else
+    (void)shadow_dyn_tex;
+    (void)shadow_dyn_texel;
+    (void)use_shadow_dyn;
 #endif
 
     prog.set_mat4("u_viewProj", view_proj);

@@ -112,7 +112,10 @@ public:
                        const std::vector<TerrainGlow>& glows,
                        const std::vector<WaterRipple>& ripples,
                        const TerrainFlyoverParams* flyover = nullptr,
-                       int quality = 2);
+                       int quality = 2,
+                       gl::GLuint shadow_dyn_tex = 0u,
+                       float shadow_dyn_texel = 1.0f / 1024.0f,
+                       bool use_shadow_dyn = false);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
     uint32_t map_cols() const noexcept { return cols_; }

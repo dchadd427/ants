@@ -158,15 +158,21 @@ public:
     static constexpr float kCos53 = kCosTheta;
     static constexpr float kLift = render3d::kLift;
     static constexpr int32_t kShadowMapSize = 4096;
+    static constexpr int32_t kWebDynShadowMapSize = 1024;
+
+    static constexpr uint64_t web_dyn_shadow_vram_bytes() noexcept {
+        return static_cast<uint64_t>(kWebDynShadowMapSize) * static_cast<uint64_t>(kWebDynShadowMapSize) * 4ull;
+    }
 
     static constexpr int32_t web_shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
+        (void)is_mobile;
         switch (quality) {
             case GraphicsQuality::Low:    return 1024;
-            case GraphicsQuality::Medium: return is_mobile ? 1024 : 2048;
+            case GraphicsQuality::Medium: return 1024;
             case GraphicsQuality::High:   return 2048;
-            case GraphicsQuality::Ultra:  return 4096;
+            case GraphicsQuality::Ultra:  return 2048;
         }
-        return is_mobile ? 1024 : 2048;
+        return 1024;
     }
 
     static constexpr int32_t shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
@@ -352,11 +358,25 @@ public:
     static const char* start_backdrop_sky_fs_source() noexcept;
     static const char* pbr_fs_source() noexcept;
     static const char* fxaa_fs_source() noexcept;
+    static const char* shadow_vs_source() noexcept;
+    static const char* shadow_fs_source() noexcept;
 
 private:
     bool init_shadow_target(int32_t size, std::string* error_out);
     bool init_shadow_fallback();
     void destroy_shadow_target() noexcept;
+#if defined(__EMSCRIPTEN__)
+    bool init_shadow_dyn_target();
+    void destroy_shadow_dyn_target() noexcept;
+    void draw_shadow_dyn_pass(const float light_view_proj[16], bool high_detail_units, int32_t weather_gear);
+    void draw_earlyz_prepass(size_t items_offset,
+                             const float view_proj[16],
+                             int32_t weather_gear,
+                             bool fog_enabled,
+                             gl::GLuint fog_tex,
+                             float map_w,
+                             float map_h);
+#endif
     bool ensure_scene_fbo(int32_t width, int32_t height);
     void destroy_scene_fbo() noexcept;
     bool ensure_scene_msaa_fbo(int32_t width, int32_t height, int32_t samples);
@@ -468,6 +488,13 @@ private:
     bool shadow_valid_{false};
     bool shadow_target_failed_{false};
     int32_t failed_shadow_size_{0};
+#if defined(__EMSCRIPTEN__)
+    gl::GLuint shadow_dyn_fbo_{0};
+    gl::GLuint shadow_dyn_tex_{0};
+    bool shadow_dyn_valid_{false};
+    bool shadow_dyn_failed_{false};
+    float last_shadow_dyn_time_sec_{-1e9f};
+#endif
 
     // Lazy offscreen 3D scene FBO for crisp macOS Retina / WebGL2 resolution-budget & FXAA scaling (2D HUD stays native)
     gl::GLuint scene_fbo_{0};

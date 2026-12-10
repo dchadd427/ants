@@ -100,15 +100,17 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Ultra, false), 4096);
         ASSERT_EQ(Renderer3D::shadow_map_size_for(GraphicsQuality::Medium, true), 2048);
 
-        // Web shadow map sizes: mobile Medium stays at 1024x1024; desktop Medium stays at 2048x2048.
+        // Web static shadow map sizes: capped at 1024 on Low/Medium and 2048 on High/Ultra (freeing 48 MiB on Ultra),
+        // paired with compact 1024x1024 dynamic ant shadow map (4 MiB).
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Low, false), 1024);
-        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, false), 2048);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, false), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false), 2048);
-        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, false), 4096);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, false), 2048);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Low, true), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Medium, true), 1024);
         ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, true), 2048);
-        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, true), 4096);
+        ASSERT_EQ(Renderer3D::web_shadow_map_size_for(GraphicsQuality::Ultra, true), 2048);
+        ASSERT_EQ(Renderer3D::web_dyn_shadow_vram_bytes(), 1024ull * 1024ull * 4ull);
 
         // Web pixel budgets: Desktop High & Ultra render at native 1:1 resolution (0); Low/Medium & Mobile stay capped.
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Low, false), 1000000);

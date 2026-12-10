@@ -202,6 +202,11 @@ uniform sampler2DArray u_normalArray;
 uniform sampler2DArray u_mrArray;
 uniform sampler2DShadow u_shadowMap;
 uniform sampler2D u_fogTex;
+#if defined(ANTS_WEBGL)
+uniform sampler2DShadow u_shadowDynMap;
+uniform float u_shadowDynTexel;
+uniform int u_useShadowDynMap;
+#endif
 out vec4 fragColor;
 
 // Deterministic noise-free weighted PCF over hardware 2x2 bilinear depth compare (sampler2DShadow + GL_LINEAR).
@@ -224,6 +229,68 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
     float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
+#if defined(ANTS_WEBGL)
+    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium, max 9 taps High/Ultra) + dynamic ant shadow split.
+    float staticSh = 1.0;
+    if (u_quality <= 0) {
+        staticSh = texture(u_shadowMap, vec3(proj.xy, z));
+    } else if (u_quality == 1) {
+        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+        vec2 uv = proj.xy * shadowSize + 0.5;
+        vec2 f = fract(uv);
+        float uw0 = 3.0 - 2.0 * f.x;
+        float uw1 = 1.0 + 2.0 * f.x;
+        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * stepF * u_shadowTexel;
+        float u1 = (f.x / uw1 + 1.0 - f.x) * stepF * u_shadowTexel;
+        float vw0 = 3.0 - 2.0 * f.y;
+        float vw1 = 1.0 + 2.0 * f.y;
+        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * stepF * u_shadowTexel;
+        float v1 = (f.y / vw1 + 1.0 - f.y) * stepF * u_shadowTexel;
+        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
+                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
+                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
+                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z));
+        staticSh = vis * (1.0 / 16.0);
+    } else {
+        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+        vec2 uv = proj.xy * shadowSize + 0.5;
+        vec2 f = fract(uv);
+        float uw0 = 4.0 - 3.0 * f.x;
+        float uw1 = 7.0;
+        float uw2 = 1.0 + 3.0 * f.x;
+        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * stepF * u_shadowTexel;
+        float u1 = ((3.0 + f.x) / uw1 - f.x) * stepF * u_shadowTexel;
+        float u2 = (f.x / uw2 + 2.0 - f.x) * stepF * u_shadowTexel;
+        float vw0 = 4.0 - 3.0 * f.y;
+        float vw1 = 7.0;
+        float vw2 = 1.0 + 3.0 * f.y;
+        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * stepF * u_shadowTexel;
+        float v1 = ((3.0 + f.y) / vw1 - f.y) * stepF * u_shadowTexel;
+        float v2 = (f.y / vw2 + 2.0 - f.y) * stepF * u_shadowTexel;
+        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
+                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
+                  + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z))
+                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
+                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z))
+                  + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), z))
+                  + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), z))
+                  + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), z))
+                  + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), z));
+        staticSh = vis * (1.0 / 144.0);
+    }
+    if (u_useShadowDynMap == 0) return staticSh;
+    float dynSh = 1.0;
+    if (u_quality <= 0) {
+        dynSh = texture(u_shadowDynMap, vec3(proj.xy, z));
+    } else {
+        float ds = u_shadowDynTexel * clamp(softRaw * 0.65, 0.75, 1.45);
+        dynSh = 0.25 * (texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.65,  0.25) * ds, z))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.65, -0.25) * ds, z))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.25,  0.65) * ds, z))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.25, -0.65) * ds, z)));
+    }
+    return min(staticSh, dynSh);
+#else
     if (u_quality <= 0) {
         return texture(u_shadowMap, vec3(proj.xy, z));
     }
@@ -267,6 +334,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z))) * 9.0;
     return vis * (1.0 / 64.0);
+#endif
 }
 
 vec3 applyNormalMap(vec3 N, vec3 pos, vec2 uv, float normLayer, float normScale, out float slope) {
@@ -677,14 +745,27 @@ uniform mat4 u_lightViewProj;
 uniform sampler2D u_poseTex;
 uniform int u_poseRows;
 uniform int u_weatherGear;
+#if defined(ANTS_WEBGL)
+uniform int u_prepassMode;
+out vec2 v_worldXZ;
+out float v_fogExempt;
+#endif
 out float v_worldY;
 out float v_allowUnderwater;
 
 void main() {
     if ((((a_meta.w & 4u) != 0u) && u_weatherGear != 1) ||
-        (((a_meta.w & 8u) != 0u) && u_weatherGear != 2)) {
+        (((a_meta.w & 8u) != 0u) && u_weatherGear != 2)
+#if defined(ANTS_WEBGL)
+        || (u_prepassMode != 0 && (a_meta.w & 2u) != 0u)
+#endif
+        ) {
         v_worldY = 0.0;
         v_allowUnderwater = 0.0;
+#if defined(ANTS_WEBGL)
+        v_worldXZ = vec2(0.0);
+        v_fogExempt = 0.0;
+#endif
         gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         return;
     }
@@ -721,6 +802,10 @@ void main() {
     vec3 wp = i_posYaw.xyz + rotP;
     v_worldY = wp.y;
     v_allowUnderwater = i_teamMeta.y;
+#if defined(ANTS_WEBGL)
+    v_worldXZ = wp.xz;
+    v_fogExempt = i_teamMeta.z;
+#endif
     gl_Position = u_lightViewProj * vec4(wp, 1.0);
 }
 )GLSL";
@@ -728,8 +813,26 @@ void main() {
 constexpr const char* kShadowInstancedFs = R"GLSL(
 in float v_worldY;
 in float v_allowUnderwater;
+#if defined(ANTS_WEBGL)
+in vec2 v_worldXZ;
+in float v_fogExempt;
+uniform sampler2D u_fogTex;
+uniform vec2 u_mapSize;
+uniform int u_fogEnabled;
+uniform int u_prepassMode;
+#endif
 
 void main() {
+#if defined(ANTS_WEBGL)
+    if (u_prepassMode != 0) {
+        if (v_allowUnderwater < 0.5 && v_worldY < -0.035) discard;
+        if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+            float rawFog = texture(u_fogTex, clamp(v_worldXZ / u_mapSize, vec2(0.001), vec2(0.999))).r;
+            if (smoothstep(0.18, 0.72, rawFog) < 0.005) discard;
+        }
+        return;
+    }
+#endif
     if (v_allowUnderwater > 0.5 && v_worldY < -0.01) discard;
 }
 )GLSL";
