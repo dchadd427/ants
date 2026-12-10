@@ -2048,6 +2048,9 @@
     } catch (_err) {
       state.hub.online = false;
     }
+    if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
+      modalsCtrl.syncHostPromptOnline();
+    }
     renderHubView();
     renderSidebarPlayers();
     updateNavStats();
@@ -5573,6 +5576,9 @@
     state.wsNextRetryAt = 0;
     renderGlobalChatStatus('connected');
     updateNavStats();
+    if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
+      modalsCtrl.syncHostPromptOnline();
+    }
     sendHubPingOn(ws);
     try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     sendHubPresence(true);

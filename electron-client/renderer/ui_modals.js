@@ -1021,11 +1021,17 @@
       return String(raw || '').replace(/[\x00-\x1f\x7f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 40);
     }
 
+    function syncHostPromptOnline() {
+      const online = Boolean(ctx.isHubOnline());
+      const btnPublic = $('btnHostPublic');
+      if (btnPublic) btnPublic.disabled = !online;
+      const btnPrivate = $('btnHostPrivate');
+      if (btnPrivate) btnPrivate.disabled = !online;
+    }
+
     function openHostPrompt(slotNumber) {
       hostPromptSlot = slotNumber || null;
-      const online = ctx.isHubOnline();
-      $('btnHostPublic').disabled = !online;
-      $('btnHostPrivate').disabled = !online;
+      syncHostPromptOnline();
       const tutBtn = $('btnHostTutorial');
       if (tutBtn) tutBtn.disabled = false;
       const titleInput = $('hostRoomTitleInput');
@@ -1571,6 +1577,7 @@
       isSettingsOpen: () => settingsOpen,
       openHostPrompt,
       closeHostPrompt,
+      syncHostPromptOnline,
       openClosePrompt,
       closeClosePrompt,
       submitClosePrompt,
