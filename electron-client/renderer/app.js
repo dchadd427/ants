@@ -2831,7 +2831,15 @@
     const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
     state.lobby.roomTitle = title;
 
-    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title });
+    const lightingNames = Array.isArray(NET.LIGHTING_NAMES) ? NET.LIGHTING_NAMES : ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
+    const lightStr = String(patch.lighting !== undefined ? patch.lighting : (state.lobby.lighting || 'day')).toLowerCase();
+    const lightIdx = lightingNames.indexOf(lightStr);
+    const lighting = lightIdx >= 0 ? lightIdx : 0;
+    const customColors = Array.isArray(patch.customColors)
+      ? patch.customColors.slice(0, 4)
+      : state.lobby.customColors.slice(0, 4);
+
+    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title, lighting, customColors });
     if (!ok && !state.planSyncTimer) {
       state.planSyncTimer = setTimeout(() => {
         state.planSyncTimer = null;
@@ -2867,6 +2875,13 @@
     state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
     const rawSeatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
     state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
+    const lightingNames = Array.isArray(NET.LIGHTING_NAMES) ? NET.LIGHTING_NAMES : ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
+    if (typeof room.lighting === 'number' && room.lighting >= 0 && room.lighting < lightingNames.length) {
+      state.lobby.lighting = lightingNames[room.lighting];
+    }
+    if (Array.isArray(room.customColors) && room.customColors.length === 4) {
+      state.lobby.customColors = room.customColors.map((c) => sanitizeCustomColorHex(c));
+    }
 
     const nextSeats = [];
     for (let s = 0; s < 4; s++) {
@@ -3519,7 +3534,11 @@
     $('lobbyModeSelect').value = state.lobby.gameMode;
     $('lobbyModeSelect').disabled = !isLeader;
     const lightSel = $('lobbyLightingSelect');
-    if (lightSel) lightSel.value = state.lobby.lighting || 'day';
+    if (lightSel) {
+      lightSel.value = state.lobby.lighting || 'day';
+      lightSel.disabled = !isLeader;
+      lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
+    }
     $('lobbyCountdownSelect').value = String(state.lobby.countdown);
     $('lobbyCountdownSelect').disabled = isConnected;
 
@@ -3808,6 +3827,9 @@
   }
 
   function broadcastRoomColors() {
+    if (state.lobby.connected && state.lobby.isLeader) {
+      pushLobbyPlan({ customColors: state.lobby.customColors.slice(0, 4) });
+    }
     const room = state.lobby.roomCode;
     if (!room || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     const isLeader = !state.lobby.connected || state.lobby.isLeader;
@@ -6732,8 +6754,15 @@
     const lightingSel = $('lobbyLightingSelect');
     if (lightingSel) {
       lightingSel.addEventListener('change', (ev) => {
+        if (state.lobby.connected && !state.lobby.isLeader) {
+          lightingSel.value = state.lobby.lighting || 'day';
+          return;
+        }
         state.lobby.lighting = ev.target.value || 'day';
         updateLaunchSummary();
+        if (state.lobby.connected && state.lobby.isLeader) {
+          pushLobbyPlan({ lighting: state.lobby.lighting });
+        }
       });
     }
     $('lobbyCountdownSelect').addEventListener('change', (ev) => { state.lobby.countdown = Number(ev.target.value); });

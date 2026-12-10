@@ -28,6 +28,8 @@ constexpr uint32_t kFieldSimRules = 16;               // optional (a reader that
 constexpr uint32_t kFieldMode = 17;                   // the game mode, one byte; written only when it is not 0 (a reader that does not know it skips it and refuses the file by its sim_rules, which is kSimRulesMode187 then)
 constexpr uint32_t kFieldHeavyOrders = 18;            // the seats that went over the budget of orders, one byte (a bit for each seat); written only when it is not 0 (a reader that does not know it skips it)
 constexpr uint32_t kFieldSeatTeams = 19;              // protocol 32: packed 2-bit per-seat teams (0=Solo, 1=Team 1, 2=Team 2), one byte; written when explicit/2v1v1 teams cannot be represented by legacy kFieldTeams alone
+constexpr uint32_t kFieldCustomColors = 20;           // protocol 35: custom colony RGB colors ([mask: u8][r,g,b]...); written only when at least one seat has a custom color
+constexpr uint32_t kFieldLighting = 21;               // protocol 35: shared match ambience preset (0=Day .. 6=Snow), one byte; written only when not 0 (Day)
 
 const std::array<uint32_t, 256>& crc_table() {
     static const std::array<uint32_t, 256> table = [] {
@@ -129,6 +131,8 @@ bool valid_head(const Header& h, std::string& error) {
         error = "the head's hash period is out of range";
     } else if (!sim::valid_game_mode(h.mode)) {
         error = "the head's game mode is not one that this build knows (the file may be of a newer build)";
+    } else if (h.lighting > 6u) {
+        error = "the head's ambience preset is out of range";
     } else if (h.mode != 0 && h.sim_rules < kSimRulesMode187Heal) {
         error = "the head names a game mode but not the simulation rules that go with it (a build that does not know the mode would play the match as another game)";
     } else if ((h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo || h.sim_rules == kSimRulesMode187BeforeNoDrops || h.sim_rules == kSimRulesMode187BeforeEndFix || h.sim_rules == kSimRulesMode187BeforeFireWall || h.sim_rules == kSimRulesMode187Heal) && h.mode != static_cast<uint8_t>(sim::GameMode::Kills187)) {
@@ -198,6 +202,25 @@ std::vector<uint8_t> head_payload(const Header& h) {
         put_field(p, kFieldSimRules, rules.data(), rules.size());
     }
     if (h.heavy_orders != 0) put_byte_field(p, kFieldHeavyOrders, h.heavy_orders);      // (last, and only when a seat went over: every other file is what it was)
+    {
+        uint8_t color_mask = 0;
+        for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+            if ((h.custom_colors[s] >> 24) == 1u) color_mask = static_cast<uint8_t>(color_mask | (1u << s));
+        }
+        if (color_mask != 0) {
+            std::vector<uint8_t> cbytes;
+            cbytes.push_back(color_mask);
+            for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+                if ((color_mask & (1u << s)) == 0) continue;
+                const uint32_t v = h.custom_colors[s];
+                cbytes.push_back(static_cast<uint8_t>((v >> 16) & 0xFFu));
+                cbytes.push_back(static_cast<uint8_t>((v >> 8) & 0xFFu));
+                cbytes.push_back(static_cast<uint8_t>(v & 0xFFu));
+            }
+            put_field(p, kFieldCustomColors, cbytes.data(), cbytes.size());
+        }
+    }
+    if (h.lighting != 0) put_byte_field(p, kFieldLighting, h.lighting);
     return p;
 }
 
@@ -360,6 +383,25 @@ bool read_head(const uint8_t* payload, size_t size, Header& h, std::string& erro
             case kFieldMode:
                 if (length != 1 || bytes[0] == 0 || !sim::valid_game_mode(bytes[0])) { error = field + " is not a game mode that this build knows (the original's game has no field)"; return false; }
                 h.mode = bytes[0];
+                break;
+            case kFieldCustomColors: {
+                if (length < 1 || bytes[0] == 0 || (bytes[0] >> sim::MAX_PLAYERS) != 0) { error = field + " has an invalid custom color mask"; return false; }
+                const uint8_t mask = bytes[0];
+                size_t count = 0;
+                for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) count += ((mask >> s) & 1u);
+                if (length != 1u + count * 3u) { error = field + " has the wrong length for custom colors"; return false; }
+                h.custom_colors.fill(0u);
+                size_t pos = 1u;
+                for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+                    if ((mask & (1u << s)) == 0) continue;
+                    h.custom_colors[s] = 0x01000000u | (static_cast<uint32_t>(bytes[pos]) << 16) | (static_cast<uint32_t>(bytes[pos + 1u]) << 8) | static_cast<uint32_t>(bytes[pos + 2u]);
+                    pos += 3u;
+                }
+                break;
+            }
+            case kFieldLighting:
+                if (length != 1 || bytes[0] == 0 || bytes[0] > 6u) { error = field + " is not a valid ambience preset"; return false; }
+                h.lighting = bytes[0];
                 break;
             default:
                 if (id >= kFieldName0 && id < kFieldName0 + sim::MAX_PLAYERS) {

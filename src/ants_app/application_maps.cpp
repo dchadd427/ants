@@ -272,7 +272,13 @@ void Application::net_finish_load() {
     if (!ok) std::cerr << "[Application] The map " << start.map_name << " here is not the host's file" << std::endl;
     ok = ok && load_match(path, start.seed, start.roster, start.fog, start.mode);
     if (ok) {
-        if (renderer_) renderer_->set_hud_team(local_player_id_);
+        if (renderer_) {
+            renderer_->set_hud_team(local_player_id_);
+            if (start.lighting <= net::kLastLighting) {
+                renderer_->set_lighting_preset_3d(static_cast<render3d::LightingPreset>(start.lighting));
+            }
+        }
+        apply_custom_team_colors(team_colors::unpack_wire_colors(start.custom_colors), false);
         apply_team_names(start.names, start.roster);
         sim::apply_start_teams(sim_, start.teams());                         // (protocol 13: the teams of the Start, with the original's own commands, after init and the names and before the first tick: every machine, the referee and a machine that comes back from nothing do the same)
         begin_net_recording();                                               // (the runner's tap, attach_net, tells it every turn from the first, a catch-up's too)

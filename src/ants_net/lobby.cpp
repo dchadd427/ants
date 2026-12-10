@@ -365,9 +365,10 @@ bool HostLobby::move_seat(uint8_t from, uint8_t to) {
     const bool swapped = room_.slots[to].state == SlotState::Client;                                      // (two guests change places)
     std::swap(guests_[from], guests_[to]);                                                                // (an empty seat is a Guest{} and a Slot{}: the swap is the move)
     std::swap(room_.slots[from], room_.slots[to]);
-    if (cfg_.lobby_room) {                                                                                // (protocol 16/32: the colors are exchanged completely: what each color is, and the team assignment, go with the person)
+    if (cfg_.lobby_room) {                                                                                // (protocol 16/32/35: the colors are exchanged completely: what each color is, the team assignment, and custom colony color go with the person)
         std::swap(room_.plan[from], room_.plan[to]);
         room_.seat_teams = sim::swap_seat_teams(room_.seat_teams, from, to);
+        std::swap(room_.custom_colors[from], room_.custom_colors[to]);
     }
     ++seat_moves_;
     // A START that was heard earlier in this pass was made for the room as it was: its plan of bots is by color, so when a player takes an empty color the bot that was to fill that color fills the
@@ -410,6 +411,7 @@ bool HostLobby::move_seat_as_host(uint8_t from, uint8_t to) {
     else if (cfg_.host_seat == to) cfg_.host_seat = from;
     if (cfg_.lobby_room) {
         std::swap(room_.plan[from], room_.plan[to]);
+        std::swap(room_.custom_colors[from], room_.custom_colors[to]);
     }
     if (room_.seat_teams != 0) {
         room_.seat_teams = sim::swap_seat_teams(room_.seat_teams, from, to);
@@ -459,6 +461,8 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
     start_.map_hash = map_hash;
     start_.fog = room_.fog;
     start_.mode = room_.mode;                                    // (protocol 17: the rules of the match, the same on every machine)
+    start_.lighting = room_.lighting;                            // (protocol 35: shared match ambience)
+    start_.custom_colors = room_.custom_colors;                  // (protocol 35: custom colony colors)
     const bool guests_link = cfg_.host_seat < sim::MAX_PLAYERS;  // (the guests of a host that holds a seat can take its place, so they need each other's addresses; a dedicated server's room relays everything and names no machine)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
         if (room_.slots[s].state == SlotState::Empty) continue;
@@ -1036,6 +1040,8 @@ Rematch HostLobby::rematch() const {
     r.mode = room_.mode;
     r.fog = room_.fog;                                                                   // (protocol 28: the lobby that follows a fog match is a fog lobby until its leader says otherwise)
     r.room_title = room_.room_title;                                                     // (protocol 32: keep the custom room title across rematch)
+    r.lighting = room_.lighting;                                                         // (protocol 35: keep shared ambience across rematch)
+    r.custom_colors = room_.custom_colors;                                               // (protocol 35: keep custom colony colors across rematch)
     r.public_by = public_ ? public_by_ : 0u;                                             // (a public room's lobby that follows is public too, for the person who made it so)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {                                     // (the seats as the Start made them: nothing moves in the lobby once its match has begun)
         if (room_.slots[s].state != SlotState::Client || key_is_zero(guests_[s].key)) continue;
@@ -1049,7 +1055,7 @@ Rematch HostLobby::rematch() const {
 
 bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     if (!cfg_.lobby_room || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
-    if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title)) return false;
+    if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title) || !valid_lighting(r.lighting) || !valid_packed_colors(r.custom_colors)) return false;
     for (const PlanKind k : r.plan) {
         if (static_cast<uint8_t>(k) > kPlanKindLast || (r.fog && plan_fill_level(k) != FillLevel::None)) return false;      // (and no bot with fog)
     }
@@ -1068,6 +1074,8 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     room_.mode = r.mode;
     room_.fog = r.fog;
     room_.room_title = r.room_title;
+    room_.lighting = r.lighting;
+    room_.custom_colors = r.custom_colors;
     for (const Rematch::Person& p : r.people) {
         Guest& g = guests_[p.seat];
         g = Guest{};
@@ -1261,6 +1269,14 @@ bool HostLobby::apply_plan(const PlanMsg& plan) {
         room_.room_title = clean_title;
         changed = true;
     }
+    if (valid_lighting(plan.lighting) && room_.lighting != plan.lighting) {              // (protocol 35)
+        room_.lighting = plan.lighting;
+        changed = true;
+    }
+    if (valid_packed_colors(plan.custom_colors) && room_.custom_colors != plan.custom_colors) {  // (protocol 35)
+        room_.custom_colors = plan.custom_colors;
+        changed = true;
+    }
     if (!changed) return true;
     ++plan_changes_;
     broadcast_room();
@@ -1384,7 +1400,7 @@ bool ClientLobby::request_seat_move(uint8_t from, uint8_t to) {
 
 bool ClientLobby::request_plan(const PlanMsg& plan) {
     if (conn_ == nullptr || phase_ != Phase::InRoom || !is_leader() || !room_.lobby() || !conn_->is_open()) return false;
-    if (!sim::valid_game_mode(plan.mode) || !sim::valid_seat_teams(plan.seat_teams)) return false;          // (a mode or team byte that this build does not know is no wish: the room would throw the sender out for it)
+    if (!sim::valid_game_mode(plan.mode) || !sim::valid_seat_teams(plan.seat_teams) || !valid_lighting(plan.lighting) || !valid_packed_colors(plan.custom_colors)) return false;          // (a mode, team, lighting or color value that this build does not know is no wish: the room would throw the sender out for it)
     PlanMsg clean = plan;
     clean.room_title = sanitize_room_title(plan.room_title);
     return conn_->send(encode(clean));

@@ -405,6 +405,8 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
         head.teams = config_.teams.explicit_teams ? sim::StartTeams::from_seat_teams(sim::pack_start_teams_plan(plan)) : config_.teams;
     }
     head.recorder_seat = local_player_id_ < sim::MAX_PLAYERS ? local_player_id_ : replay::kNoSeat;
+    head.lighting = renderer_ ? static_cast<uint8_t>(renderer_->lighting_preset_3d()) : uint8_t{0};
+    head.custom_colors = team_colors::pack_wire_colors(config_.custom_team_colors);
     begin_recording(std::move(head));
 }
 

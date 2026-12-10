@@ -102,12 +102,15 @@ void run_lobby_basics_tests() {
             ASSERT_TRUE(decode(encode(none), back) && back.room.empty() && back.token.empty());
         }
         // out of range fields
-        std::vector<uint8_t> b = encode(r);
-        b[b.size() - 2] = 4;                                              // you = 4 (only 255 or 0..3); the last byte is the leader's since protocol 7
-        ASSERT_FALSE(decode(b, r2));
-        b = encode(r);
-        b[b.size() - 1] = 4;                                              // leader = 4 (only 255 or the seat of a guest)
-        ASSERT_FALSE(decode(b, r2));
+        RoomMsg bad_room = r;
+        bad_room.you = 4;                                                 // you = 4 (only 255 or 0..3)
+        ASSERT_FALSE(decode(encode(bad_room), r2));
+        bad_room = r;
+        bad_room.leader = 4;                                              // leader = 4 (only 255 or the seat of a guest)
+        ASSERT_FALSE(decode(encode(bad_room), r2));
+        bad_room = r;
+        bad_room.lighting = 7;                                            // lighting > kLastLighting (6)
+        ASSERT_FALSE(decode(encode(bad_room), r2));
         StartMsg one;
         one.map_name = "SMALL.LVL";
         one.roster = 0x01;                                                // one player is no match

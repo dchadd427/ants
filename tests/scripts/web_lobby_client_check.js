@@ -51,6 +51,7 @@ function room(seats, o) {
     for (const k of (o.plan || [0, 0, 0, 0])) w.push(k);
     w.push(o.inGame || 0, o.mode || 0, o.ready || 0);                                 // (protocol 17: mode; protocol 27: ready mask)
     str8(w, o.title || '');                                                           // (protocol 32: optional custom room title)
+    w.push(o.lighting || 0, 0);                                                       // (protocol 35: shared ambience + empty custom color mask)
     return Uint8Array.from(w);
 }
 // the independent builder agrees with the C++ bytes of one golden Room message (tests/data/lobby_messages.txt, room-lobby-alone-no-map)
@@ -208,11 +209,11 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 }));
     const lastSent = () => w.last().sent[w.last().sent.length - 1];
     const none = { map: '', kinds: [0, 0, 0, 0], seatTeams: 0 };
-    const modeOf = () => lastSent()[lastSent().length - 3];                       // (protocol 32: the plan ends with mode, fog, empty title len)
+    const modeOf = () => lastSent()[lastSent().length - 5];                       // (protocol 35: the plan ends with mode, fog, empty title len, lighting, color mask)
     check('a plan with no mode is the original\'s game: its mode byte is 0', c.setPlan(none) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
     check('... and so is mode 0', c.setPlan(Object.assign({}, none, { mode: 0 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
     check('mode 1 ("187") is the byte before fog and title, nothing else moves', c.setPlan(Object.assign({}, none, { mode: 1 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 1, false, '')) && modeOf() === 1 &&
-          hex(lastSent().slice(0, lastSent().length - 3)) === hex(N.encodePlan('', [0, 0, 0, 0], 0).slice(0, -3)));
+          hex(lastSent().slice(0, lastSent().length - 5)) === hex(N.encodePlan('', [0, 0, 0, 0], 0).slice(0, -5)));
     const count = w.last().sent.length;
     check('a mode that the codec does not know (2, 255, -1, 1.5, "1", null, NaN) is refused and sends nothing', [2, 255, -1, 1.5, '1', null, NaN].every((m) => c.setPlan(Object.assign({}, none, { mode: m })) === false) && w.last().sent.length === count);
     check('the room\'s mode is what the Room message says, and a plan of the page does not change what it shows', c.room.mode === 0);
@@ -220,7 +221,7 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     check('a Room message of mode 1 is read with its mode', c.room.mode === 1);
     // protocol 28/32: Fog of War is before title; a plan that does not say it keeps the room's own
     {
-        const fogOf = () => lastSent()[lastSent().length - 2];
+        const fogOf = () => lastSent()[lastSent().length - 4];
         const send = (plan) => { w.advance(400); w.last().receive(ping(1, 1)); return c.setPlan(plan); };
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, mode: 0, fog: false }));
         check('fog: the room is clear, a plan that says nothing of fog sends 0', c.room.fog === false && send(none) && fogOf() === 0);
