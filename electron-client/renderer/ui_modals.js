@@ -707,10 +707,23 @@
 
       // Profile & Updates
       const customPlayerName = cleanCustomGuestName(s.playerName);
+      const signedInUser = ctx.state && ctx.state.auth && ctx.state.auth.signedIn ? ctx.state.auth.user : null;
       const nameInput = $('setPlayerName');
       if (nameInput) {
-        nameInput.value = customPlayerName;
-        nameInput.placeholder = resolveWelcomeGuestName();
+        if (signedInUser) {
+          const activeSignedName =
+            (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '') ||
+            String(signedInUser.displayName || signedInUser.username || '').trim();
+          nameInput.value = activeSignedName;
+          nameInput.placeholder = activeSignedName || 'Signed-in profile';
+          nameInput.readOnly = true;
+          nameInput.title = 'Managed by your signed-in profile — click Edit Name & Tag above';
+        } else {
+          nameInput.readOnly = false;
+          nameInput.title = '';
+          nameInput.value = customPlayerName;
+          nameInput.placeholder = resolveWelcomeGuestName();
+        }
       }
       $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
     }
@@ -871,10 +884,16 @@
     }
 
     async function saveSettingsModal() {
-      const rawTypedName = $('setPlayerName').value.trim();
+      const nameInputEl = $('setPlayerName');
+      const isSignedInReadOnly = Boolean(nameInputEl && nameInputEl.readOnly);
+      const rawTypedName = isSignedInReadOnly
+        ? String((ctx.state && ctx.state.settings && ctx.state.settings.playerName) || '')
+        : String((nameInputEl && nameInputEl.value) || '').trim();
       const customPlayerName = cleanCustomGuestName(rawTypedName);
       const activeGameName =
-        customPlayerName ||
+        (isSignedInReadOnly
+          ? (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '')
+          : customPlayerName) ||
         (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '') ||
         resolveWelcomeGuestName();
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
