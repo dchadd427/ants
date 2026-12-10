@@ -26,6 +26,21 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.27.0 - 2026-12-10 - Shared Ambience & Replay Team Colors, WebGL2 Dynamic Resolution + FSR 1, Electron 45, and Security Hardening
+
+**For players:**
+- **Host-shared ambience & custom team colors in replays:** The lobby host now picks the match ambience for all players, and both custom colony colors and match ambience are saved inside `.antsrep` replays and live spectate.
+- **WebGL2 performance upgrade:** Added dynamic resolution scaling (0.60x–1.00x targeting 12–14 ms GPU) with single-pass AMD FSR 1 upscaling, VRAM-budgeted MSAA, smoother panning (2-chunk/frame bake cap, 1-chunk prebake ring, per-layer mipmaps, static shadow pan caching), and CPU + per-pass GPU timing readout.
+- **Mobile & desktop chat improvements:** Mobile virtual keyboards no longer hide the chat composer, chat inputs auto-grow for multi-line messages, `/bots` replies display cleanly, and the mobile **Games** tab shows an active games badge.
+- **Desktop client & security upgrades:** Upgraded Electron to v45 (clearing all runtime CVEs), added external-link host confirmation dialogs in the desktop app, strengthened desktop OAuth sign-in warnings, and restored **Legal · Privacy · Terms** links across the lobby, welcome card, and settings.
+
+**Rules / network:** network protocol 35 (adds host-shared ambience and packed custom colony colors to rooms, starts, rematches, and replays): a v0.26.0 or older game cannot join.
+
+**For operators:**
+- Isolated `ants-server` and `ants-hub` onto a dedicated `ants-internal` Docker network, stopped logging newly generated control secrets, dropped `'unsafe-inline'` from the game page CSP, enabled Linux Release binary hardening flags, and added `/hub` to Dependabot.
+
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/ce5d282c7...main)
+
 ## v0.25.0 - 2026-12-10 - Neutral Map Bombs, 3v1 Teams, WebGL2 Sharpness, and Lobby Polish
 
 **For players:**
