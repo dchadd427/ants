@@ -342,6 +342,7 @@ COPY web/update_notice.js /usr/share/nginx/html/update_notice.js
 COPY web/analytics.js /usr/share/nginx/html/analytics.js
 # The modular web player page styles and scripts (viewport-locked stage under the shared lobby top bar, GPU detection, resolution scaling, fullscreen, leave-game modal, replay controller)
 COPY web/player.css /usr/share/nginx/html/player.css
+COPY web/player_init.js /usr/share/nginx/html/player_init.js
 COPY web/player_boot.js /usr/share/nginx/html/player_boot.js
 COPY web/player_viewport.js /usr/share/nginx/html/player_viewport.js
 COPY web/player_leave.js /usr/share/nginx/html/player_leave.js

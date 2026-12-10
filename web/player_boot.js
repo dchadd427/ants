@@ -4,7 +4,8 @@
    before player_viewport.js, player_leave.js, and player_replay.js.
    ========================================================================== */
 
-var ANTS_BUILD_VER = window.ANTS_BUILD_VER || String(Date.now());
+var _bodyDs = (document.body && document.body.dataset) || {};
+var ANTS_BUILD_VER = window.ANTS_BUILD_VER || _bodyDs.buildVer || String(Date.now());
 if (ANTS_BUILD_VER.indexOf('@') !== -1) ANTS_BUILD_VER = String(Date.now());
 var antsSite = window.AntsSite || {};
 
@@ -15,7 +16,7 @@ var splashOverlay = document.getElementById('splash-overlay');
 var canvas = document.getElementById('canvas');
 var isReadyToPlay = false;
 var antsDataPackage = null;
-var ANTS_DATA_SIZE = parseInt(String(window.ANTS_DATA_SIZE || '0'), 10) || 0;
+var ANTS_DATA_SIZE = parseInt(String(window.ANTS_DATA_SIZE || _bodyDs.dataSize || '0'), 10) || 0;
 window.__antsMatchOver = false;
 
 // ANTS_PAGE_BEGIN
