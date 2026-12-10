@@ -1286,19 +1286,21 @@ void run_cpu_tests() {
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
 
         // 1c. Live-switchable WebGL2 MSAA renderbuffer policy:
-        //     Desktop High/Ultra <= 1080p standard maps -> 4x (clamped to GL_MAX_SAMPLES);
+        //     Desktop High -> 2x regardless of resolution;
+        //     Desktop Ultra <= 1080p standard maps -> 4x (clamped to GL_MAX_SAMPLES),
         //     > 1080p (1440p/4K) or >= 20 chunk slots -> 2x; Low/Medium/Mobile -> 0.
         constexpr int64_t k1080p = 1920ll * 1080ll;
         constexpr int64_t k1440p = 2560ll * 1440ll;
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Low, false, k1080p, 4, 9), 0);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Medium, false, k1080p, 4, 9), 0);
-        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 9), 4);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 9), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, false, k1080p, 4, 9), 4);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 2, 9), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 1, 9), 0);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1440p, 4, 9), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, false, k1440p, 4, 9), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, false, k1080p, 4, 20), 2);
+        ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, false, k1080p, 4, 20), 2);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::High, true, k1080p, 4, 9), 0);
         ASSERT_EQ(Renderer3D::web_msaa_samples_for(GraphicsQuality::Ultra, true, k1080p, 4, 9), 0);
         ASSERT_EQ(Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, 2), 1920ull * 1080ull * (2ull * 8ull + 4ull));

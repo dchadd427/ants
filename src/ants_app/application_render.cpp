@@ -174,6 +174,9 @@ void Application::render_frame() {
     }
     renderer_->draw_text(ver_text, ver_x, text_y, {180, 190, 200, 220}, FontSize::Px12);
     if (show_fps) draw_frame_graph(*renderer_, plate, spark_x, spark_y, spark_w, spark_h, frametime_history_, frametime_index_);
+
+    connections_hit_ = LayoutRect{};                         // (set again by the corner, in a match of a network game)
+    render_latency_corner(ver_x, text_y, plate, ping_limit, ping_in_fps_place);
 #if defined(__EMSCRIPTEN__)
     if (show_fps && renderer_->renderer_3d() != nullptr) {
         const auto& gpu = renderer_->renderer_3d()->last_web_gpu_timings();
@@ -185,15 +188,17 @@ void Application::render_frame() {
                           static_cast<double>(gpu.water_ms), static_cast<double>(gpu.vfx_ms),
                           static_cast<double>(gpu.post_ms));
             const int32_t gw = renderer_->get_text_width(gpu_buf, FontSize::Px10);
-            const int32_t gx = std::max<int32_t>(4, plate.right_edge - gw);
-            const int32_t gy = std::max<int32_t>(2, plate.top - 12);
+            int32_t anchor_x = ver_x;
+            if (ping_limit && !ping_in_fps_place && last_latency_layout_ && !last_latency_layout_->stacked) {
+                anchor_x = std::min(anchor_x, last_latency_layout_->ping_x);
+            }
+            const int32_t gx = std::max<int32_t>(6, anchor_x - gw - 10);
+            const int32_t gy = text_y + 1;
+            renderer_->fill_rect(gx - 5, gy - 2, gw + 10, 14, {10, 14, 20, 175});
             renderer_->draw_text(gpu_buf, gx, gy, {180, 215, 255, 220}, FontSize::Px10);
         }
     }
 #endif
-
-    connections_hit_ = LayoutRect{};                         // (set again by the corner, in a match of a network game)
-    render_latency_corner(ver_x, text_y, plate, ping_limit, ping_in_fps_place);
     render_connections();
 
     // Authentic Software Cursor (Matching Ants.exe 0x1026c5c / 0x1027e65): the pointer is the picture's

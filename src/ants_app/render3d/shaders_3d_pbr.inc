@@ -230,11 +230,11 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
     float bias = max(0.00060 * (1.0 - max(dot(N, L), 0.0)), 0.00032) + 0.00014 * extraSpan;
     float z = proj.z - bias;
 #if defined(ANTS_WEBGL)
-    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium, max 9 taps High/Ultra) + dynamic ant shadow split.
+    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium/High, 9 taps Ultra) + 1-tap bilinear dynamic ant shadow split.
     float staticSh = 1.0;
     if (u_quality <= 0) {
         staticSh = texture(u_shadowMap, vec3(proj.xy, z));
-    } else if (u_quality == 1) {
+    } else if (u_quality <= 2) {
         float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
         vec2 uv = proj.xy * shadowSize + 0.5;
         vec2 f = fract(uv);
@@ -279,16 +279,7 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         staticSh = vis * (1.0 / 144.0);
     }
     if (u_useShadowDynMap == 0) return staticSh;
-    float dynSh = 1.0;
-    if (u_quality <= 0) {
-        dynSh = texture(u_shadowDynMap, vec3(proj.xy, z));
-    } else {
-        float ds = u_shadowDynTexel * clamp(softRaw * 0.65, 0.75, 1.45);
-        dynSh = 0.25 * (texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.65,  0.25) * ds, z))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.65, -0.25) * ds, z))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.25,  0.65) * ds, z))
-                      + texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.25, -0.65) * ds, z)));
-    }
+    float dynSh = texture(u_shadowDynMap, vec3(proj.xy, z));
     return min(staticSh, dynSh);
 #else
     if (u_quality <= 0) {
@@ -626,6 +617,25 @@ void main() {
     PBR_MP vec3 F0 = mix(baseF0, albedo, met);
     vec3 specAcc = vec3(0.0);
     PBR_MP vec3 Lo = evalLight(u_keyDir, u_keyColor * spotFocus * keyShadowMul, N, V, albedo, met, rough, F0, keyCoat, coatR, coatTint, specAcc);
+#if defined(ANTS_WEBGL)
+    if (u_quality >= 3) {
+        Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
+            + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
+    } else if (u_quality == 2) {
+        Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
+            + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
+        PBR_MP float rimNoL = max(dot(N, u_rimDir), 0.0);
+        if (rimNoL > 0.0) {
+            PBR_MP float rimNoV = max(dot(N, V), 0.0);
+            PBR_MP vec3 rimSpec = F_Schlick(rimNoV, F0) * u_rimColor * (rimNoL * (1.0 - rough) * 0.40);
+            specAcc += rimSpec;
+            Lo += rimSpec;
+        }
+    } else {
+        Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
+            + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
+    }
+#else
     if (u_quality >= 2) {
         Lo += evalLight(u_fillDir, u_fillColor, N, V, albedo, met, rough, F0, coatW * 0.22, coatR, coatTint, specAcc)
             + evalLight(u_rimDir, u_rimColor, N, V, albedo, met, rough, F0, coatW * 0.28, coatR, coatTint, specAcc);
@@ -633,6 +643,7 @@ void main() {
         Lo += evalDiffuseFill(u_fillDir, u_fillColor, N, albedo, met)
             + evalDiffuseFill(u_rimDir, u_rimColor, N, albedo, met);
     }
+#endif
 
     if (doProcNoise && matKind == 5) {
         vec3 Hk = normalize(V + u_keyDir);
