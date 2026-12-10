@@ -6793,8 +6793,12 @@
             });
         } else {
           const base = platform.normalizeServerUrl(state.settings.serverUrl);
-          const opened = window.open(`${base}/admin`, '_blank', 'noopener');
-          if (!opened) window.location.href = `${base}/admin`;
+          const opened = window.open(`${base}/admin`, '_blank');
+          if (opened) {
+            try { opened.opener = null; } catch (_err) {}
+          } else {
+            window.location.href = `${base}/admin`;
+          }
         }
       });
     }

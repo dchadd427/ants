@@ -14,6 +14,16 @@
   const DEFAULT_WEB_RESOLUTION = '1920x1080';
   const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
 
+  function openUrlInNewTabOrSelf(url) {
+    const win = typeof root.open === 'function' ? root.open(url, '_blank') : null;
+    if (win) {
+      try { win.opener = null; } catch (_err) {}
+      return true;
+    }
+    root.location.href = url;
+    return false;
+  }
+
   function isMobileWebBrowser() {
     try {
       const ua = root.navigator && typeof root.navigator.userAgent === 'string' ? root.navigator.userAgent : '';
@@ -1108,8 +1118,7 @@
           appendGraphicsParams(params);
           params.set('view', '3d');
           const watchUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          const opened = root.open(watchUrl, '_blank', 'noopener,noreferrer');
-          if (!opened) root.location.href = watchUrl;
+          openUrlInNewTabOrSelf(watchUrl);
           return { ok: true, mode: 'browser', url: watchUrl };
         }
         if (opts.replayFile) {
@@ -1119,8 +1128,7 @@
           appendGraphicsParams(params);
           params.set('view', '3d');
           const replayUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
-          const opened = root.open(replayUrl, '_blank', 'noopener,noreferrer');
-          if (!opened) root.location.href = replayUrl;
+          openUrlInNewTabOrSelf(replayUrl);
           return { ok: true, mode: 'browser', url: replayUrl };
         }
         if (opts.room || opts.joinUrl) {
@@ -1324,10 +1332,7 @@
       },
       async openAdminPage() {
         const adminUrl = `${WEB_SERVER_URL}/admin`;
-        const opened = root.open(adminUrl, '_blank', 'noopener');
-        if (!opened) {
-          root.location.href = adminUrl;
-        }
+        openUrlInNewTabOrSelf(adminUrl);
         return { ok: true, mode: 'browser', url: adminUrl };
       },
       uploadChatImage(blobOrBytes, onProgress, signal) {

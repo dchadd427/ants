@@ -47,13 +47,18 @@ test('Track 17 app.js & bridge: Map Maker stays embedded with unified top bar an
 
   // 4. Web platform_bridge.openAdminPage() opens same-origin /admin tab with noopener and falls back if blocked
   const openedCalls = [];
+  let openedChild = null;
   const fakeWin = {
     location: { protocol: 'http:', origin: 'http://127.0.0.1:8080', hostname: '127.0.0.1', href: 'http://127.0.0.1:8080/' },
     screen: { width: 1920, height: 1080 },
     devicePixelRatio: 1,
     open(url, target, features) {
       openedCalls.push({ url, target, features });
-      return openedCalls.length === 1 ? { closed: false } : null;
+      if (openedCalls.length === 1) {
+        openedChild = { closed: false, opener: 'parent' };
+        return openedChild;
+      }
+      return null;
     },
     localStorage: { getItem: () => null, setItem() {} },
     URL,
@@ -65,7 +70,9 @@ test('Track 17 app.js & bridge: Map Maker stays embedded with unified top bar an
   const res1 = await fakeWin.AntsPlatform.openAdminPage();
   assert.equal(res1.ok, true);
   assert.equal(res1.url, 'http://127.0.0.1:8080/admin');
-  assert.deepEqual(openedCalls[0], { url: 'http://127.0.0.1:8080/admin', target: '_blank', features: 'noopener' });
+  assert.deepEqual(openedCalls[0], { url: 'http://127.0.0.1:8080/admin', target: '_blank', features: undefined });
+  assert.equal(openedChild.opener, null);
+  assert.equal(fakeWin.location.href, 'http://127.0.0.1:8080/');
 
   const res2 = await fakeWin.AntsPlatform.openAdminPage();
   assert.equal(res2.ok, true);
