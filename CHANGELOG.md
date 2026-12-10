@@ -26,6 +26,13 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.25.0 - 2026-12-10 - Pre-Placed Map Bombs Neutral
+
+**For players:**
+- Pre-placed bombs in community maps (such as `BoMbZ AwAy PoPcOrN.lvl`, `Bombz Away.lvl`, and `POPcOrN.lvl`) now load as neutral hazards so no team treats them as friendly pathfinding walls; ants walk straight into pre-placed bomb fields without "Can't go" refusals, while player-planted bombs remain friendly obstacles for their owner and allies.
+
+**Rules / network:** pre-placed map-file bombs load with neutral owner (`255`) under replay rules 18 (original game) and 19 (187), with older replays (rules 5 to 17) still playable bit-identically; network protocol 33: a v0.24.5 game cannot join.
+
 ## v0.24.5 - 2026-12-09 - Stability, Performance, and UI Polish
 
 **For players:**
