@@ -19,6 +19,9 @@
     "electron-builder": "^26.18.0",
     "ws": "^8.18.0"
   },
+  "overrides": {
+    "tar": "^8.0.2"
+  },
   "build": {
     "appId": "org.playants.ants-and-uncles",
     "productName": "Ants & Uncles",
