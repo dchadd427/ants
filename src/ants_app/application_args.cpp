@@ -133,6 +133,16 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                 ++i;
                 cfg.shadows_given = true;
             }
+        } else if (std::strcmp(argv[i], "--fps-limit") == 0) {
+            int32_t parsed_fps = game_menu::kDefaultFpsLimit;
+            if (i + 1 >= argc || !game_menu::parse_fps_limit(argv[i + 1], parsed_fps)) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--fps-limit needs unlimited, 30, 60, 120 or 144";
+                if (i + 1 < argc) ++i;
+            } else {
+                ++i;
+                cfg.fps_limit = parsed_fps;
+                cfg.fps_limit_given = true;
+            }
         } else if (std::strcmp(argv[i], "--no-zoom") == 0) {
             cfg.zoom_enabled = false;
             cfg.zoom_enabled_given = true;

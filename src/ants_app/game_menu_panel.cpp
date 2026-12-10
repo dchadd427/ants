@@ -564,8 +564,8 @@ void GameMenuPanel::paint(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
-                const int32_t min_choice_w = words.size() >= 4u ? 48 : 56;
-                const int32_t pad_choice_w = words.size() >= 4u ? 18 : 26;
+                const int32_t min_choice_w = words.size() >= 5u ? 38 : (words.size() >= 4u ? 48 : 56);
+                const int32_t pad_choice_w = words.size() >= 5u ? 14 : (words.size() >= 4u ? 18 : 26);
                 for (const std::string& w : words) {
                     word_w.push_back(std::max<int32_t>(min_choice_w, static_cast<int32_t>(t.face_width(w, 13.0) / s.f) + pad_choice_w));
                     control_w += word_w.back() + 6;
@@ -927,8 +927,8 @@ void GameMenuPanel::paint_3d(IRenderer* renderer, std::vector<Item>* items) {
                     words.push_back(all.substr(pos, bar - pos));
                     pos = bar + 1;
                 }
-                const int32_t min_choice_w = words.size() >= 4u ? 48 : 56;
-                const int32_t pad_choice_w = words.size() >= 4u ? 18 : 22;
+                const int32_t min_choice_w = words.size() >= 5u ? 38 : (words.size() >= 4u ? 48 : 56);
+                const int32_t pad_choice_w = words.size() >= 5u ? 14 : (words.size() >= 4u ? 18 : 22);
                 for (const std::string& w : words) {
                     word_w.push_back(std::max<int32_t>(min_choice_w, static_cast<int32_t>(t.width(w, 12.0) / s.f) + pad_choice_w));
                     control_w += word_w.back() + 4;

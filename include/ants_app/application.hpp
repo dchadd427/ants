@@ -143,6 +143,9 @@ struct ApplicationConfig {
     /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
     bool shadows{game_menu::kDefaultShadows};
     bool shadows_given{false};
+    /// --fps-limit unlimited | 30 | 60 | 120 | 144 (the settings key `fps_limit` when the command line does not say): 0 = Unlimited (adaptive VSync).
+    int32_t fps_limit{game_menu::kDefaultFpsLimit};
+    bool fps_limit_given{false};
     /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
     bool zoom_enabled{true};
     bool zoom_enabled_given{false};
@@ -308,6 +311,9 @@ public:
     /// --headless, --fullscreen, --screenshot, ... (docs: README, Command-Line Options)
     static ApplicationConfig parse_arguments(int argc, char* argv[]);
     bool init(int argc, char* argv[]);
+    int32_t fps_limit() const noexcept { return menu_settings_.fps_limit; }
+    /// Web frame pacer for requestAnimationFrame callbacks: returns true when this callback should run a frame (always true when fps_limit == 0).
+    bool should_run_web_frame(double now_ms) noexcept;
     bool init(const ApplicationConfig& config);
     int run();
     void run_frame();
@@ -1320,6 +1326,9 @@ private:
 
     // 20 Hz Discrete Simulation Timing
     uint64_t last_frame_time_{0};
+    double web_fps_last_cb_ms_{-1.0};
+    double web_fps_accum_ms_{0.0};
+    int32_t web_fps_last_limit_{0};
     int headless_frame_count_{0};
     float tick_accumulator_{0.0f};
     double countdown_deadline_ms_{-1.0};   // protocol 21: net_time_ms_ at which the countdown ends (-1: no countdown card is up)

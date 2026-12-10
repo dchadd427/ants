@@ -12,9 +12,9 @@
     'use strict';
 
     var NL = (typeof self !== 'undefined' && self.AntsNameLetters) || (typeof globalThis !== 'undefined' && globalThis.AntsNameLetters) || null;       // (front/name_letters.js: a script tag before this one; the node checks set the global first)
-    var PROTOCOL = 33;                                             // kProtocolVersion
+    var PROTOCOL = 34;                                             // kProtocolVersion
     var LAST_GAME_MODE = 1;                                        // sim::kLastGameMode: 0 the original's highest score, 1 "187"; a byte above it is refused, never played as another mode
-    var MAX_NAME = 32, MAX_ROOM_CODE = 32, MAX_MAP_NAME = 64, MAX_CHAT = 100, MAX_NOTICE_BYTES = 240, MAX_ROOM_TITLE = 40;     // (net::kMaxNameChars, kMaxRoomCodeChars, kMaxMapNameChars, kMaxChatChars, kMaxNoticeBytes, kMaxRoomTitleChars)
+    var MAX_NAME = 32, MAX_ROOM_CODE = 32, MAX_MAP_NAME = 64, MAX_CHAT = 500, MAX_NOTICE_BYTES = 240, MAX_ROOM_TITLE = 40;     // (net::kMaxNameChars, kMaxRoomCodeChars, kMaxMapNameChars, kMaxChatChars, kMaxNoticeBytes, kMaxRoomTitleChars)
     var PLAYERS = 4;                                               // sim::MAX_PLAYERS
     var NO_TEAM = 255, NO_LEADER = 255, ROOM_SENDER = 255;
     var SEAT_TEAM = { Solo: 0, Team1: 1, Team2: 2 };
@@ -23,7 +23,7 @@
     var WELCOME_REJOIN = 1, WELCOME_CREATED = 2;                   // Welcome.flags
     var ROOM_LEADER_STARTS = 1, ROOM_LOBBY = 2, ROOM_STARTING = 4, ROOM_PUBLIC = 8; // Room.flags
 
-    var MSG = { Hello: 1, Welcome: 2, Reject: 3, Chat: 9, Ping: 10, Pong: 11, Room: 12, Start: 13, Cancel: 16, Leave: 17, StartRequest: 24, SeatMove: 31, Plan: 32, Name: 33, Remove: 34, Visibility: 35, Ready: 41, Last: 41 };
+    var MSG = { Hello: 1, Welcome: 2, Reject: 3, Chat: 9, Ping: 10, Pong: 11, Room: 12, Start: 13, Cancel: 16, Leave: 17, StartRequest: 24, SeatMove: 31, Plan: 32, Name: 33, Remove: 34, Visibility: 35, Ready: 41, TransferLeader: 44, Last: 44 };
     var REJECT = { Full: 1, VersionMismatch: 2, MatchRunning: 3, Kicked: 4, BadRequest: 5, NoSuchRoom: 6, Dropped: 7, RejoinFailed: 8, Superseded: 9 };
     var SLOT = { Empty: 0, Host: 1, Client: 2, Bot: 3 };
     var PLAN = { Open: 0, Easy: 1, Medium: 2, Hard: 3, Nobody: 4 };
@@ -39,6 +39,12 @@
     Writer.prototype.str8 = function (s) {
         var n = Math.min(s.length, 255);
         this.b.push(n);
+        for (var i = 0; i < n; i++) this.b.push(s.charCodeAt(i) & 255);
+        return this;
+    };
+    Writer.prototype.str16 = function (s) {
+        var n = Math.min(s.length, 65535);
+        this.u16(n);
         for (var i = 0; i < n; i++) this.b.push(s.charCodeAt(i) & 255);
         return this;
     };
@@ -69,6 +75,21 @@
         if (this.i + n > this.a.length) { this.bad = true; this.i = this.a.length; return ''; }
         var s = '';
         for (var k = 0; k < n; k++) s += String.fromCharCode(this.a[this.i++]);
+        return s;
+    };
+    Reader.prototype.str16 = function () {
+        var n = this.u16();
+        if (this.i + n > this.a.length) { this.bad = true; this.i = this.a.length; return ''; }
+        var s = '';
+        for (var k = 0; k < n; k++) s += String.fromCharCode(this.a[this.i++]);
+        return s;
+    };
+    Reader.prototype.strName16 = function () {
+        var n = this.u16();
+        if (this.i + n > this.a.length) { this.bad = true; this.i = this.a.length; return ''; }
+        var s = NL.fromUtf8(Array.prototype.slice.call(this.a, this.i, this.i + n));
+        this.i += n;
+        if (s === null) { this.bad = true; return ''; }
         return s;
     };
     // a name or a notice: the bytes are UTF-8 (strict), or the message is no message (the reader says so with bad)
@@ -195,6 +216,7 @@
     // a person's new name (protocol 29: with the hub's pass for it, or none)
     function encodeName(name, pass) { return new Writer().u8(MSG.Name).strName(name).str8(validPass(pass) ? pass : '').done(); }
     function encodeRemove(seat, guard) { return new Writer().u8(MSG.Remove).u8(seat).u32(guard).done(); }
+    function encodeTransferLeader(seat, guard) { return new Writer().u8(MSG.TransferLeader).u8(seat).u32(guard).done(); }
     function encodeVisibility(isPublic) { return new Writer().u8(MSG.Visibility).u8(isPublic ? 1 : 0).done(); }       // the leader's choice: the room is public (1) or private (0)
     function encodeReady(ready) { return new Writer().u8(MSG.Ready).u8(ready ? 1 : 0).done(); }       // (protocol 27) a person's choice: ready to start (1) or not (0)
     // the leader's START (protocol 32): the levels of the bots of the plan (FILL.*; Open and Nobody are none) and 1-byte seatTeams
@@ -215,7 +237,7 @@
     // (str8 writes the low byte of a code: an accent would reach the server as 0xE9, which its decoder refuses and counts as a violation); a line longer than 100 is cut, as the game's box cuts what is typed
     function encodeChat(sender, team, text) {
         if (!printable(text, Infinity)) throw new RangeError('chat text');
-        return new Writer().u8(MSG.Chat).u8(sender).u8(team ? 1 : 0).str8(text.slice(0, MAX_CHAT)).done();
+        return new Writer().u8(MSG.Chat).u8(sender).u8(team ? 1 : 0).str16(text.slice(0, MAX_CHAT)).done();
     }
 
     // ---- messages that a page hears (null: the message is no message of this protocol; { type: 'other' }: a message that a page does not use) --------------------------------------------------------------------
@@ -278,7 +300,7 @@
     }
     function decodeChat(r) {
         var sender = r.u8(), team = r.u8();
-        var m = { type: 'chat', sender: sender, team: team, text: sender === ROOM_SENDER ? r.strName() : r.str8() };         // (protocol 29: the room's own notices name people, so they may hold the letters of a name)
+        var m = { type: 'chat', sender: sender, team: team, text: sender === ROOM_SENDER ? r.strName16() : r.str16() };         // (protocol 29/34: u16 length prefix)
         if (!r.done() || m.team > 1 || (sender === ROOM_SENDER ? !NL.isWireName(m.text, MAX_CHAT, MAX_NOTICE_BYTES) : !printable(m.text, MAX_CHAT))) return null;
         m.team = m.team === 1;
         return m;
@@ -706,6 +728,13 @@
         if (guard !== undefined && guard !== now) return false;
         return this.send('remove', encodeRemove(seat, now));
     };
+    LobbyClient.prototype.transferLeader = function (seat, guard) {
+        var r = this.room;
+        if (!this.canAct() || !this.isLeader() || r.starting || !isSeat(seat) || seat === r.you || r.slots[seat].state !== SLOT.Client) return false;
+        var now = seatingHash(r);
+        if (guard !== undefined && guard !== now) return false;
+        return this.send('remove', encodeTransferLeader(seat, now));
+    };
     // A line of chat to the room (any person, the leader or not): the room sends it back to everybody, the sender too, with the seat of this connection ('chat' event). Refused (false, nothing sent,
     // nothing spent) when the link is not online, the room is no lobby room or its START waits (the pages are on their way to the game), or the line is none (validChatLine).
     LobbyClient.prototype.say = function (text) {
@@ -746,7 +775,7 @@
         NO_TEAM: NO_TEAM, NO_LEADER: NO_LEADER, ROOM_SENDER: ROOM_SENDER, MAX_NAME: MAX_NAME, MAX_CHAT: MAX_CHAT, MAX_ROOM_TITLE: MAX_ROOM_TITLE,
         validMapName: validMapName, validRoomCode: validRoomCode, publicRoomCode: publicRoomCode, validPersonName: validPersonName, validPass: validPass, validTeams: validTeams, validSeatTeams: validSeatTeams, validRoomTitle: validRoomTitle, validPlatform: validPlatform, validChatLine: validChatLine,
         encodeHello: encodeHello, encodeLeave: encodeLeave, encodePong: encodePong, encodePing: function (nonce, sentMs) { return encodePing(MSG.Ping, nonce, sentMs); },
-        encodeSeatMove: encodeSeatMove, encodePlan: encodePlan, encodeName: encodeName, encodeRemove: encodeRemove, encodeVisibility: encodeVisibility, encodeReady: encodeReady, mustReady: mustReady, waitingFor: waitingFor, encodeStartRequest: encodeStartRequest, encodeChat: encodeChat,
+        encodeSeatMove: encodeSeatMove, encodePlan: encodePlan, encodeName: encodeName, encodeRemove: encodeRemove, encodeTransferLeader: encodeTransferLeader, encodeVisibility: encodeVisibility, encodeReady: encodeReady, mustReady: mustReady, waitingFor: waitingFor, encodeStartRequest: encodeStartRequest, encodeChat: encodeChat,
         fillOfPlan: fillOfPlan, seatingHash: seatingHash, decode: decode, diffRooms: diffRooms, rejoinEntry: rejoinEntry, SEAT_MEMORY: SEAT_MEMORY, SEAT_MEMORY_MS: SEAT_MEMORY_MS, seatMemory: seatMemory, seatMemoryRead: seatMemoryRead, LobbyClient: LobbyClient,
         hexOf: hexOf, bytesOfHex: bytesOfHex, zeroKey: zeroKey, isZeroKey: isZeroKey
     };

@@ -162,10 +162,10 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(39) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(40) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
-    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kDesktopAspect)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
-    {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video
+    check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
+    {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins
         const gm::Row* dm = gm::find_row(gm::kDisplayMode);
         check(dm != nullptr && std::string(dm->key) == "display_mode" && dm->section == gm::Section::Video && dm->kind == gm::Kind::Choice &&
                   dm->min == 0 && dm->max == 2 && dm->def == static_cast<int>(gm::DisplayMode::Borderless) && std::string(dm->words) == "Windowed|Borderless|Fullscreen" &&
@@ -181,23 +181,25 @@ void test_table() {
         check(res != nullptr && std::string(res->key) == "resolution" && res->section == gm::Section::Video && res->kind == gm::Kind::Cycle &&
                   (res->show & gm::kShowDesktop) && !(res->show & gm::kShowWeb) && (res->show & gm::kShowWatch) && (res->show & gm::kShowNew),
               "Resolution row: desktop-only Cycle selector in Video");
-        const gm::Row* dasp = gm::find_row(gm::kDesktopAspect);
-        check(dasp != nullptr && std::string(dasp->key) == "desktop_aspect" && dasp->section == gm::Section::Video && dasp->kind == gm::Kind::Cycle &&
-                  (dasp->show & gm::kShowDesktop) && !(dasp->show & gm::kShowWeb) && (dasp->show & gm::kShowWatch) && (dasp->show & gm::kShowNew),
-              "Aspect ratio row: desktop-only Cycle selector in Video");
+        const gm::Row* fps = gm::find_row(gm::kFpsLimit);
+        check(fps != nullptr && std::string(fps->key) == "fps_limit" && fps->section == gm::Section::Video && fps->kind == gm::Kind::Choice &&
+                  fps->min == 0 && fps->max == 4 && fps->def == 0 && std::string(fps->words) == "Unlimited|30|60|120|144" &&
+                  (fps->show & gm::kShowDesktop) && (fps->show & gm::kShowWeb) && (fps->show & gm::kShowWatch) && (fps->show & gm::kShowNew),
+              "Frame rate limit row: 5-way choice in Video (Unlimited, 30, 60, 120, 144), both skins");
         size_t n_vrows = 0;
         const gm::Row* vall = gm::rows(n_vrows);
-        size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, dasp_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;
+        size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, sh_at = n_vrows, fps_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;
         for (size_t i = 0; i < n_vrows; ++i) {
             if (vall[i].id == gm::kDisplayMode) dm_at = i;
             if (vall[i].id == gm::kMonitor) mon_at = i;
             if (vall[i].id == gm::kResolution) res_at = i;
-            if (vall[i].id == gm::kDesktopAspect) dasp_at = i;
+            if (vall[i].id == gm::kShadows) sh_at = i;
+            if (vall[i].id == gm::kFpsLimit) fps_at = i;
             if (vall[i].id == gm::kEffects) eff_at = i;
             if (vall[i].id == gm::kWeatherVolume) wv_at = i;
             if (vall[i].id == gm::kCantGoVolume) cg_at = i;
         }
-        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1 && dasp_at == res_at + 1, "Monitor sits right after Display mode, followed by Resolution and Aspect ratio");
+        check(dm_at < n_vrows && mon_at == dm_at + 1 && res_at == mon_at + 1 && sh_at < n_vrows && fps_at == sh_at + 1, "Monitor sits right after Display mode, followed by Resolution; Frame rate limit follows Shadows");
         check(eff_at < n_vrows && wv_at == eff_at + 1 && cg_at == wv_at + 1, "Ambient sound sits right after Sound effects and before Ant can't-go volume");
         const gm::Row* wv = gm::find_row(gm::kWeatherVolume);
         check(wv != nullptr && std::string(wv->key) == "weather_volume" && std::string(wv->label) == "Ambient sound" &&
@@ -613,6 +615,17 @@ void test_settings() {
             in.load(each);
             check(in.shadows == on && each.get_string("shadows", "", 8) == (on ? "on" : "off"), std::string("round trip of shadows=") + (on ? "on" : "off"));
             check(in.zoom_enabled == on && each.get_string("zoom_enabled", "", 8) == (on ? "on" : "off"), std::string("round trip of zoom_enabled=") + (on ? "on" : "off"));
+        }
+        for (const int32_t cap : {0, 30, 60, 120, 144}) {
+            ConfigStore each;
+            gm::MenuSettings out;
+            out.fps_limit = cap;
+            out.write(each, gm::kFpsLimit);
+            gm::MenuSettings in;
+            in.fps_limit = (cap == 60 ? 30 : 60);
+            in.load(each);
+            check(in.fps_limit == cap && each.get_string("fps_limit", "", 16) == gm::fps_limit_word(cap),
+                  std::string("round trip of fps_limit=") + gm::fps_limit_word(cap));
         }
     }
     for (const When w : {When::Hurt, When::All, When::Off}) {

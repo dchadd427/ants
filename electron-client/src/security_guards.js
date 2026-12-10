@@ -14,6 +14,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'displayIndex',
   'graphicsQuality',
   'shadows',
+  'fpsLimit',
   'zoomEnabled',
   'showFps',
   'showPing',

@@ -31,6 +31,12 @@ public:
         u8(static_cast<uint8_t>(n));
         bytes(reinterpret_cast<const uint8_t*>(s.data()), n);
     }
+    /// A string of at most 65535 bytes: u16 length, bytes (longer strings are cut)
+    void str16(const std::string& s) {
+        const size_t n = s.size() > 65535 ? 65535 : s.size();
+        u16(static_cast<uint16_t>(n));
+        bytes(reinterpret_cast<const uint8_t*>(s.data()), n);
+    }
 
 private:
     std::vector<uint8_t>& out_;
@@ -76,6 +82,11 @@ public:
     }
     std::string str8() {
         const size_t n = u8();
+        const uint8_t* b = take(n);
+        return b == nullptr ? std::string() : std::string(reinterpret_cast<const char*>(b), n);
+    }
+    std::string str16() {
+        const size_t n = u16();
         const uint8_t* b = take(n);
         return b == nullptr ? std::string() : std::string(reinterpret_cast<const char*>(b), n);
     }

@@ -95,17 +95,17 @@ check('encodeName cuts a name at 32 characters (and 96 bytes), and ends with the
 // a line of chat: made from its fields it is the C++ bytes (the golden file above); a character outside printable ASCII is never put on the wire as a wrong byte (str8 writes the low byte of a code:
 // an accent is 0xE9, a byte that the server's decoder refuses and counts as a violation, and eight of them put the sender out of the room)
 {
-    const text100 = 'x'.repeat(100);
-    same('encodeChat: type, sender, team flag, the line', arr(N.encodeChat(3, true, 'hi')), [9, 3, 1, 2, 104, 105]);
-    same('encodeChat: a line of exactly 100 characters is whole', N.encodeChat(0, false, text100).length, 4 + 100);
-    same('encodeChat: a longer line is cut at 100, as the game cuts what is typed', arr(N.encodeChat(0, false, text100 + 'yz')), arr(N.encodeChat(0, false, text100)));
+    const text500 = 'x'.repeat(500);
+    same('encodeChat: type, sender, team flag, u16 length, the line', arr(N.encodeChat(3, true, 'hi')), [9, 3, 1, 2, 0, 104, 105]);
+    same('encodeChat: a line of exactly 500 characters is whole', N.encodeChat(0, false, text500).length, 5 + 500);
+    same('encodeChat: a longer line is cut at 500, as the game cuts what is typed', arr(N.encodeChat(0, false, text500 + 'yz')), arr(N.encodeChat(0, false, text500)));
     for (const bad of ['caf\u00e9', '\u263a', 'tab\there', 'line\nbreak', 'del\x7f', '\x1f', '\ud83d\ude00', 'x'.repeat(99) + '\u00e9']) {
         let threw = false;
         try { N.encodeChat(0, false, bad); } catch (e) { threw = e instanceof RangeError; }
         check('encodeChat refuses ' + JSON.stringify(bad) + ' with a RangeError (nothing is made)', threw);
     }
     check('encodeChat refuses what is no text', [null, undefined, 42, {}].every((bad) => { try { N.encodeChat(0, false, bad); return false; } catch (e) { return e instanceof RangeError; } }));
-    const table = [['hello', true], ['a', true], [' a ', true], [text100, true], [text100 + 'x', false], ['', false], ['   ', false], ['caf\u00e9', false], ['\u263a', false], ['a\tb', false], ['a\nb', false], ['a\x7f', false],
+    const table = [['hello', true], ['a', true], [' a ', true], [text500, true], [text500 + 'x', false], ['', false], ['   ', false], ['caf\u00e9', false], ['\u263a', false], ['a\tb', false], ['a\nb', false], ['a\x7f', false],
         ['~', true], [' ', false], [null, false], [undefined, false], [42, false], [{}, false]];
     for (const [text, ok] of table) check('validChatLine(' + String(JSON.stringify(text)).slice(0, 30) + ') is ' + ok, N.validChatLine(text) === ok);
     check('what validChatLine takes, encodeChat makes (and the server\'s decoder reads: the same line back)', table.filter((r) => r[1]).every(([text]) => { const m = N.decode(N.encodeChat(1, false, text)); return m !== null && m.type === 'chat' && m.text === text && m.sender === 1 && m.team === false; }));
@@ -173,14 +173,14 @@ same('pong decodes as a pong', N.decode(bytesOf('pong')), { type: 'pong', nonce:
 same('chat notice of the room', N.decode(bytesOf('chat-notice-from-room')), { type: 'chat', sender: 255, team: false, text: 'Priya\'s game did not come in time.' });
 same('chat of a player', N.decode(bytesOf('chat-plain')), { type: 'chat', sender: 0, team: false, text: 'hello there' });
 check('the server sentence of the back-off fits a chat line', (N.decode(bytesOf('chat-notice-fits')) || {}).text === 'The match could not start a few times in a row: try again in a minute.');
-{   // a notice of the room may name people, so it has up to 100 characters and 240 bytes (net::kMaxChatChars, kMaxNoticeBytes), not the 96 bytes of a name
-    const notice = (text) => { const b = Buffer.from(text, 'utf8'); return Uint8Array.from([9, 255, 0, b.length, ...b]); };
+{   // a notice of the room may name people, so it has up to 240 bytes (net::kMaxNoticeBytes)
+    const notice = (text) => { const b = Buffer.from(text, 'utf8'); return Uint8Array.from([9, 255, 0, b.length & 255, (b.length >>> 8) & 255, ...b]); };
     const got = (text) => { const m = N.decode(notice(text)); return m && m.text; };
     same('a notice of 100 characters and 100 bytes (more than a name may have) is a notice', got('x'.repeat(100)), 'x'.repeat(100));
     same('... one of 100 letters of two bytes (200 bytes) is too', got('\u00eb'.repeat(100)), '\u00eb'.repeat(100));
     same('... one of 80 letters of three bytes (240 bytes) is the longest that there is', got('\u1ea0'.repeat(80)), '\u1ea0'.repeat(80));
-    same('... one of 81 letters of three bytes (243 bytes), one of 101 characters and one with a letter outside the table are no notice', [got('\u1ea0'.repeat(81)), got('x'.repeat(101)), got('hello \u03a3')], [null, null, null]);
-    same('a line of a player is a line of printable ASCII of up to 100 characters and nothing else', [(N.decode(Uint8Array.from([9, 0, 0, 100, ...Buffer.from('y'.repeat(100))])) || {}).text, N.decode(Uint8Array.from([9, 0, 0, 2, ...Buffer.from('\u00eb')]))], ['y'.repeat(100), null]);
+    same('... one of 81 letters of three bytes (243 bytes), one of 241 ASCII bytes and one with a letter outside the table are no notice', [got('\u1ea0'.repeat(81)), got('x'.repeat(241)), got('hello \u03a3')], [null, null, null]);
+    same('a line of a player is a line of printable ASCII of up to 500 characters and nothing else', [(N.decode(Uint8Array.from([9, 0, 0, 500 & 255, (500 >>> 8) & 255, ...Buffer.from('y'.repeat(500))])) || {}).text, N.decode(Uint8Array.from([9, 0, 0, 2, 0, ...Buffer.from('\u00eb')]))], ['y'.repeat(500), null]);
 }
 same('begin is a message that a page does not use', N.decode(bytesOf('begin')), { type: 'other', code: 15 });
 same('... with the seconds of the countdown (protocol 21) it is still one', N.decode(bytesOf('begin-countdown')), { type: 'other', code: 15 });
@@ -204,7 +204,7 @@ for (const name of names) {
 }
 check('an empty message is refused', N.decode(new Uint8Array(0)) === null);
 check('type 0 is refused', N.decode(Uint8Array.from([0])) === null);
-check('type 42 is refused (41, the Ready of protocol 27, is the last message)', N.decode(Uint8Array.from([42, 1, 2])) === null && N.MSG.Last === 41);
+check('type 45 is refused (44, TransferLeader of protocol 34, is the last message)', N.decode(Uint8Array.from([45, 1, 2])) === null && N.MSG.Last === 44);
 check('type 41 is a message that a page does not use (the server never sends it)', JSON.stringify(N.decode(Uint8Array.from([41, 1]))) === JSON.stringify({ type: 'other', code: 41 }));
 check('type 35 is a message that a page does not use (the server never sends it)', JSON.stringify(N.decode(Uint8Array.from([35, 1]))) === JSON.stringify({ type: 'other', code: 35 }));
 check('type 255 is refused', N.decode(Uint8Array.from([255])) === null);

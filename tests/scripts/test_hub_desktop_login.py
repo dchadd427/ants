@@ -217,9 +217,9 @@ class TheDesktopHandoff(LoginTest):
         for secret in (token, started["poll_token"], started["user_code"], GATE_SECRET, data["play"]["pass"], "maple.leaf"):
             self.assertNotIn(secret, logs)
 
-    def test_desktop_confirmation_blocks_one_click_cross_ip_replay_and_csrf(self):
+    def test_desktop_confirmation_blocks_one_click_replay_and_csrf_and_allows_dual_stack_ip(self):
         addr = "198.51.100.90"
-        other = "198.51.100.91"
+        other = "2001:db8::91"
         started = self.start_desktop(address=addr)
 
         # 1-click GET /hub/login?desktop= renders confirmation HTML (never auto-redirects to Discord)
@@ -231,15 +231,6 @@ class TheDesktopHandoff(LoginTest):
         still_pending = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
         self.assertEqual((still_pending.status, json.loads(still_pending.body)), (200, {"done": False}))
 
-        # Cross-IP GET /hub/login?desktop= is refused
-        _, cross_get = self.open_confirm_page(started["login_url"], address=other)
-        self.assert_page(cross_get, 400, "That login has run out")
-
-        # Cross-IP POST /hub/desktop/poll is refused without deleting the real client's poll entry
-        cross_poll = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=other)
-        self.assertEqual(cross_poll.status, 404)
-        self.assertEqual(self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr).status, 200)
-
         code, csrf = self.extract_confirm_form(page.text())
         # Cross-origin POST /hub/login/confirm is refused 403
         bad_origin = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": csrf}, origin="https://evil.example", site="cross-site")
@@ -249,18 +240,11 @@ class TheDesktopHandoff(LoginTest):
         bad_csrf = self.browser_post(v, "/hub/login/confirm", {"code": code, "csrf": "0" * 32})
         self.assert_page(bad_csrf, 400, "That login has run out")
 
-        # Re-open confirmation page from same IP, then confirm with wrong IP -> refused
-        v_fresh, page2 = self.open_confirm_page(started["login_url"], address=addr)
+        # Browser on a different IP family / VPN (dual-stack IPv4->IPv6) can still open, confirm, and finish login
+        v_other, page2 = self.open_confirm_page(started["login_url"], address=other)
+        self.assertEqual(page2.status, 200)
         code2, csrf2 = self.extract_confirm_form(page2.text())
-        v_other = Visitor(self.rig.port, self.fake, address=other)
-        v_other.jar.cookies.update(v_fresh.jar.cookies)
-        cross_confirm = self.browser_post(v_other, "/hub/login/confirm", {"code": code2, "csrf": csrf2})
-        self.assert_page(cross_confirm, 400, "That login has run out")
-
-        # Fresh confirm from originating IP succeeds and atomically consumes desktop_code
-        v_ok, page3 = self.open_confirm_page(started["login_url"], address=addr)
-        code3, csrf3 = self.extract_confirm_form(page3.text())
-        ok_confirm = self.browser_post(v_ok, "/hub/login/confirm", {"code": code3, "csrf": csrf3})
+        ok_confirm = self.browser_post(v_other, "/hub/login/confirm", {"code": code2, "csrf": csrf2})
         self.assertEqual(ok_confirm.status, 302, ok_confirm.text())
         self.assertIn("prompt=consent", ok_confirm.get("location"))
 
@@ -268,13 +252,13 @@ class TheDesktopHandoff(LoginTest):
         _, replay_get = self.open_confirm_page(started["login_url"], address=addr)
         self.assert_page(replay_get, 400, "That login has run out")
 
-        # Completing callback from another IP fails even with matching OAuth state cookie
-        back = v_ok.at_discord(ok_confirm.get("location"))
-        v_wrong_cb = Visitor(self.rig.port, self.fake, address=other)
-        v_wrong_cb.jar.cookies.update(v_ok.jar.cookies)
-        wrong_cb = v_wrong_cb.callback(back)
-        self.assert_page(wrong_cb, 400, "That login has run out")
-        self.assertEqual(self.token_requests(), [])
+        # Completing callback from the browser succeeds and desktop poll retrieves the token
+        back = v_other.at_discord(ok_confirm.get("location"))
+        done = v_other.callback(back)
+        self.assertEqual(done.status, 200, done.text())
+        picked = self.desktop_call("POST", "/hub/desktop/poll", {"poll_token": started["poll_token"]}, address=addr)
+        self.assertEqual(picked.status, 200, picked.text())
+        self.assertTrue(json.loads(picked.body)["done"])
 
     def test_session_scope_isolation_between_web_and_desktop(self):
         # Mint a web session (as owner/admin candidate) and a desktop session for the same account

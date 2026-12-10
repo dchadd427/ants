@@ -485,6 +485,8 @@ private:
     /// Whether the leader could take the person of `target` out of the room now (the rule alone, no guard, no budget): the room is open (a START that waits does not forbid it), and the seat holds a person
     /// who is not the leader (an empty seat and a bot's hold nobody)
     bool can_remove(uint8_t target) const noexcept;
+    /// Whether the leader could transfer lobby ownership to `target` now: open lobby room, not starting, target holds a connected non-reserved guest who is not the leader.
+    bool can_transfer_leader(uint8_t target) const noexcept;
     // The lobby room (protocol 16)
     /// A guest sits in the seat: connected, held or reserved
     bool person(uint8_t seat) const noexcept { return guests_[seat].conn != nullptr || guests_[seat].held || guests_[seat].reserved; }
@@ -623,6 +625,8 @@ public:
     /// this machine leads an open room that the last Room message shows as a lobby room and the seat holds a person who is not this machine's own (a bot's and an empty seat hold nobody). True means the request
     /// was sent, not that the server did it: the Room message shows the seat free when it did (it says nothing to a request that it cannot honour: the seating has changed, a match loads).
     bool request_remove(uint8_t seat);
+    /// The leader of an open lobby room (protocol 34) transfers ownership to another seated player (TransferLeaderMsg).
+    bool request_transfer_leader(uint8_t seat);
     /// The leader of a lobby room (protocol 22) makes the room public or private (VisibilityMsg). False (nothing is sent) unless this machine leads an open room that the last Room message shows as a lobby room whose START does
     /// not wait. True means the request was sent, not that the server did it: the Room message shows the flag when it did. Saying public to a room that is public is the refresh that keeps it so (see (8) at the top).
     bool request_visibility(bool make_public);

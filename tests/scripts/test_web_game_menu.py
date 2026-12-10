@@ -451,7 +451,7 @@ class TheTable(unittest.TestCase):
 
     def test_the_new_rows_are_tagged_and_only_they(self):
         match = json.loads(read(os.path.join(DATA, "game_menu_match.json")))
-        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter", "hide_tutorial_banner"])
+        self.assertEqual([r["key"] for r in match["rows"] if r["new"]], ["master", "weather_volume", "cant_go_volume", "mute", "graphics_quality", "shadows", "fps_limit", "ant_health", "ant_health_style", "health_changes", "show_fps", "show_ping", "zoom_enabled", "cursor_size", "chat_filter", "hide_tutorial_banner"])
         self.assertEqual([r["key"] for r in match["rows"] if r["page"]], ["fullscreen", "picture", "web_resolution", "lockmouse"])
         self.assertEqual([r["key"] for r in match["rows"] if r["live"]], ["master", "weather_volume", "cursor_size"])
 

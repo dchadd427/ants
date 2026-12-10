@@ -374,17 +374,17 @@ class DiscordLogin(session.Sessions):
                 return self.page("expired")
             desktop_code_key = digest(raw_code)
             code_entry = self.desktop_codes.get(desktop_code_key)
-            if code_entry is None or code_entry[0] <= wall or code_entry[3] != address:
+            if code_entry is None or code_entry[0] <= wall:
                 return self.page("expired")
             poll_entry = self.desktop_polls.get(code_entry[1])
-            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
                 return self.page("expired")
             existing_cookie = cookies_of(request.headers.get("cookie", "")).get(STATE_COOKIE)
             confirm_token = None
             if existing_cookie and VALUE.match(existing_cookie):
                 existing_entry = self.desktop_confirms.get(digest(existing_cookie))
                 if (existing_entry is not None and existing_entry[0] > wall
-                        and existing_entry[1] == desktop_code_key and existing_entry[2] == address):
+                        and existing_entry[1] == desktop_code_key):
                     confirm_token = existing_cookie
             if confirm_token is None:
                 confirm_token = secrets.token_hex(16)
@@ -442,7 +442,7 @@ class DiscordLogin(session.Sessions):
         wall = self.store.clock()
         self.sweep(wall)
         await self.sweep_desktop_async(wall)
-        if confirm_entry is None or confirm_entry[0] <= wall or confirm_entry[2] != address:
+        if confirm_entry is None or confirm_entry[0] <= wall:
             return self.page("expired", NEXT["home"], gone)
         raw_code = form.get("code")
         if not isinstance(raw_code, str) or not VALUE.match(raw_code):
@@ -451,11 +451,11 @@ class DiscordLogin(session.Sessions):
         if code_key != confirm_entry[1]:
             return self.page("expired", NEXT["home"], gone)
         code_entry = self.desktop_codes.pop(code_key, None)              # (single attempt: the desktop code is consumed at confirmation)
-        if code_entry is None or code_entry[0] <= wall or code_entry[3] != address:
+        if code_entry is None or code_entry[0] <= wall:
             return self.page("expired", NEXT["home"], gone)
         poll_key = code_entry[1]
         poll_entry = self.desktop_polls.get(poll_key)
-        if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+        if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
             return self.page("expired", NEXT["home"], gone)
         state = secrets.token_hex(16)
         self.states[digest(state)] = (wall + self.limits.state_seconds, "home", "", poll_key)
@@ -502,7 +502,7 @@ class DiscordLogin(session.Sessions):
             wall = self.store.clock()
             await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
-            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
                 return self.page("expired", NEXT["home"], gone)
         try:
             account, name, shown, avatar = await self.discord.who(code)
@@ -538,7 +538,7 @@ class DiscordLogin(session.Sessions):
             wall = self.store.clock()
             await self.sweep_desktop_async(wall)
             poll_entry = self.desktop_polls.get(desktop_poll_key)
-            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"] or poll_entry["address"] != address:
+            if poll_entry is None or poll_entry["exp"] <= wall or poll_entry["done"]:
                 await self.drop_orphan_desktop_session_async(value)
                 return self.page("expired", NEXT["home"], gone)
             poll_entry["done"] = True
@@ -748,7 +748,7 @@ class DiscordLogin(session.Sessions):
         await self.sweep_desktop_async(wall)
         poll_key = digest(poll_token)
         entry = self.desktop_polls.get(poll_key)
-        if entry is None or entry["exp"] <= wall or entry["address"] != address:
+        if entry is None or entry["exp"] <= wall:
             return self.fail(404, "expired")
         if not entry["done"]:
             return http.response(200, {"done": False})

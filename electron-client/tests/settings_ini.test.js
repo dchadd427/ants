@@ -334,3 +334,23 @@ test('web_resolution defaults to 1920x1080, round-trips auto and WxH values, and
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('fps_limit defaults to unlimited, round-trips valid caps, and falls back safely on invalid values', () => {
+  assert.equal(DEFAULT_GAME_SETTINGS.fpsLimit, 'unlimited');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-fps-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    for (const val of ['30', '60', '120', '144', 'unlimited']) {
+      const saved = saveGameSettingsIni(iniPath, { fpsLimit: val });
+      assert.equal(saved.fpsLimit, val);
+      assert.equal(parseIniText(fs.readFileSync(iniPath, 'utf8')).get('fps_limit'), val);
+      assert.equal(loadGameSettingsIni(iniPath).fpsLimit, val);
+    }
+    fs.writeFileSync(iniPath, 'fps_limit=60fps\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).fpsLimit, '60');
+    fs.writeFileSync(iniPath, 'fps_limit=999\n', 'utf8');
+    assert.equal(loadGameSettingsIni(iniPath).fpsLimit, 'unlimited');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

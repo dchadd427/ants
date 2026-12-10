@@ -62,6 +62,7 @@ void Application::load_game_menu_settings() {
     }
 #endif
     if (config_.shadows_given) menu_settings_.shadows = config_.shadows;
+    if (config_.fps_limit_given) menu_settings_.fps_limit = config_.fps_limit;
     if (config_.zoom_enabled_given) menu_settings_.zoom_enabled = config_.zoom_enabled;
     if (config_.display_mode_given || config_.fullscreen_given) {
         menu_settings_.display_mode = display_mode_;
@@ -379,8 +380,6 @@ int Application::game_menu_get(int what) {
         case gm::kResolution:
             if (display_resolutions_.empty()) refresh_display_resolutions();
             return current_resolution_index();
-        case gm::kDesktopAspect:
-            return aspect_auto_ ? 0 : (aspect_place(aspect_) + 1);
         case gm::kAntHealth:       return static_cast<int>(hud_.ant_health().when);
         case gm::kHealthStyle:     return static_cast<int>(hud_.ant_health().style);
         case gm::kHealthChanges:   return menu_settings_.health_changes ? 1 : 0;
@@ -388,6 +387,7 @@ int Application::game_menu_get(int what) {
         case gm::kShowFps:         return menu_settings_.show_fps ? 1 : 0;
         case gm::kGraphicsQuality: return std::clamp<int32_t>(menu_settings_.graphics_quality, 0, 3);
         case gm::kShadows:         return menu_settings_.shadows ? 1 : 0;
+        case gm::kFpsLimit:        return gm::fps_limit_to_index(menu_settings_.fps_limit);
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
         case gm::kChatFilter:      return static_cast<int>(menu_settings_.chat_filter);
@@ -428,11 +428,7 @@ bool Application::game_menu_set(int id, int value, bool save) {
         case gm::kDisplayMode:
             if (value < 0 || value > 2) return false;
 #if !defined(__EMSCRIPTEN__)
-            if (!config_.headless) {
-                aspect_auto_ = true;
-                menu_settings_.aspect = "auto";
-                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
-            }
+            if (!config_.headless) aspect_auto_ = true;
 #endif
             return apply_display_mode(static_cast<gm::DisplayMode>(value), resolution_w_, resolution_h_, save);
         case gm::kMonitor: {
@@ -442,11 +438,7 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.monitor = value;
             if (save) menu_settings_.write(config_store_, id);
 #if !defined(__EMSCRIPTEN__)
-            if (!config_.headless) {
-                aspect_auto_ = true;
-                menu_settings_.aspect = "auto";
-                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
-            }
+            if (!config_.headless) aspect_auto_ = true;
 #endif
             return relocate_window_to_target_monitor();
         }
@@ -456,35 +448,9 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (current_display_mode() == gm::DisplayMode::Borderless) return false;
             const DisplayResolution res = display_resolutions_[static_cast<size_t>(value)];
 #if !defined(__EMSCRIPTEN__)
-            if (!config_.headless) {
-                aspect_auto_ = true;
-                menu_settings_.aspect = "auto";
-                if (save) menu_settings_.write(config_store_, gm::kDesktopAspect);
-            }
+            if (!config_.headless) aspect_auto_ = true;
 #endif
             return apply_display_mode(current_display_mode(), res.w, res.h, save);
-        }
-        case gm::kDesktopAspect: {
-            if (value < 0 || value > static_cast<int>(kAspectTable.size())) return false;
-            if (value == 0) {
-#if !defined(__EMSCRIPTEN__)
-                aspect_auto_ = !config_.headless;
-#else
-                aspect_auto_ = false;
-#endif
-                menu_settings_.aspect = "auto";
-                if (save) menu_settings_.write(config_store_, id);
-                sync_auto_aspect_for_current_display();
-                return true;
-            }
-            Aspect chosen = Aspect::Wide16x9;
-            if (!aspect_at_place(value - 1, chosen)) return false;
-            aspect_auto_ = false;
-            menu_settings_.aspect = aspect_name(chosen);
-            if (save) menu_settings_.write(config_store_, id);
-            if (renderer_) set_aspect(chosen);
-            else aspect_ = chosen;
-            return true;
         }
         case gm::kHealthChanges:
             if (value != 0 && value != 1) return false;                                  // (an On / Off word that the row does not have)
@@ -519,6 +485,14 @@ bool Application::game_menu_set(int id, int value, bool save) {
             menu_settings_.shadows = value != 0;
             if (save) menu_settings_.write(config_store_, id);
             apply_graphics_settings();
+            return true;
+        case gm::kFpsLimit:
+            if (value < 0 || value > 4) return false;                                     // (Unlimited, 30, 60, 120, 144)
+            menu_settings_.fps_limit = gm::fps_limit_from_index(value);
+            web_fps_last_cb_ms_ = -1.0;
+            web_fps_accum_ms_ = 0.0;
+            web_fps_last_limit_ = menu_settings_.fps_limit;
+            if (save) menu_settings_.write(config_store_, id);
             return true;
         case gm::kZoomEnabled:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)
@@ -745,15 +719,6 @@ std::vector<std::string> Application::game_menu_choices(int id) {
             std::string label = std::to_string(dr.w) + " x " + std::to_string(dr.h);
             if (dr.is_native) label += " (Native)";
             out.push_back(std::move(label));
-        }
-        return out;
-    }
-    if (id == game_menu::kDesktopAspect) {
-        std::vector<std::string> out;
-        out.reserve(kAspectTable.size() + 1u);
-        out.emplace_back("Auto");
-        for (const AspectRow& row : kAspectTable) {
-            out.emplace_back(row.label);
         }
         return out;
     }

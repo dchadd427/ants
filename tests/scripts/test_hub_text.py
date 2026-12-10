@@ -132,7 +132,7 @@ class TheTricks(unittest.TestCase):
 
     def test_a_huge_input_is_long_without_the_work(self):
         self.assertEqual(clean("a" * 100000), (None, "long"))
-        self.assertEqual(clean("\u200b" * 5000 + "a"), (None, "long"))         # (more than MAX_RAW code points before any is removed: refused unread)
+        self.assertEqual(clean("\u200b" * 9000 + "a"), (None, "long"))         # (more than MAX_RAW code points before any is removed: refused unread)
         self.assertEqual(clean("a" * text.MAX_RAW)[1], "long")                  # (and the line itself is over the limit)
         self.assertEqual(clean("\u200b" * (text.MAX_RAW - 1) + "a"), ("a", None))      # (the most that is read: a line of one letter in the largest raw text)
         self.assertEqual(clean("\u200b" * text.MAX_RAW + "a"), (None, "long"))
@@ -140,41 +140,41 @@ class TheTricks(unittest.TestCase):
 
 class TheLimits(unittest.TestCase):
     def test_1000_code_points_are_the_edge(self):
-        self.assertEqual((text.MAX_CODE_POINTS, text.MAX_BYTES), (1000, 4000))
-        self.assertEqual(clean("a" * 1000), ("a" * 1000, None))
-        self.assertEqual(clean("a" * 1001), (None, "long"))
-        self.assertEqual(clean("a" * 999), ("a" * 999, None))
+        self.assertEqual((text.MAX_CODE_POINTS, text.MAX_BYTES), (2000, 8000))
+        self.assertEqual(clean("a" * 2000), ("a" * 2000, None))
+        self.assertEqual(clean("a" * 2001), (None, "long"))
+        self.assertEqual(clean("a" * 1999), ("a" * 1999, None))
 
     def test_the_count_is_after_the_rules(self):
-        self.assertEqual(clean("a\u200b" * 1000)[1], None)                      # 1,000 letters and 1,000 hidden ones
-        self.assertEqual(clean("a\u200b" * 1001)[1], "long")
-        self.assertEqual(clean("a " * 500 + "     ")[0], ("a " * 500).strip())      # 999 code points with the spaces
-        self.assertEqual(clean("ab " * 333 + "a")[1], None)                     # 1,000 with the spaces
-        self.assertEqual(clean("ab " * 333 + "ab")[1], "long")                  # 1,001
+        self.assertEqual(clean("a\u200b" * 2000)[1], None)                      # 2,000 letters and 2,000 hidden ones
+        self.assertEqual(clean("a\u200b" * 2001)[1], "long")
+        self.assertEqual(clean("a " * 1000 + "     ")[0], ("a " * 1000).strip())      # 1,999 code points with the spaces
+        self.assertEqual(clean("ab " * 666 + "ab")[1], None)                    # 2,000 with the spaces
+        self.assertEqual(clean("ab " * 666 + "aba")[1], "long")                 # 2,001
 
     def test_nfc_decides_the_count(self):
-        self.assertEqual(clean("e\u0301" * 1000), ("\u00e9" * 1000, None))      # 2,000 code points typed, 1,000 after NFC
-        self.assertEqual(clean("e\u0301" * 1001)[1], "long")
+        self.assertEqual(clean("e\u0301" * 2000), ("\u00e9" * 2000, None))      # 4,000 code points typed, 2,000 after NFC
+        self.assertEqual(clean("e\u0301" * 2001)[1], "long")
 
     def test_4000_bytes_are_the_other_edge(self):
         four = "\U0001f600"                                                      # 4 bytes in UTF-8
-        self.assertEqual(clean(four * 1000), (four * 1000, None))                # 1,000 code points, exactly 4,000 bytes
+        self.assertEqual(clean(four * 2000), (four * 2000, None))                # 2,000 code points, exactly 8,000 bytes
         three = "\u4f60"
-        self.assertEqual(len((three * 1000).encode()), 3000)
-        self.assertEqual(clean(three * 1000)[1], None)
-        # a line of 1,000 code points can never be over 4,000 bytes in UTF-8, so the byte rule is the same edge; it still has to hold if the code point rule were moved
+        self.assertEqual(len((three * 2000).encode()), 6000)
+        self.assertEqual(clean(three * 2000)[1], None)
+        # a line of 2,000 code points can never be over 8,000 bytes in UTF-8, so the byte rule is the same edge; it still has to hold if the code point rule were moved
         original = text.MAX_CODE_POINTS
         try:
-            text.MAX_CODE_POINTS = 5000
-            self.assertEqual(clean(four * 1000)[1], None)
-            self.assertEqual(clean(four * 1001)[1], "long")
-            self.assertEqual(clean("a" * 4000)[1], None)
-            self.assertEqual(clean("a" * 4001)[1], "long")
+            text.MAX_CODE_POINTS = 10000
+            self.assertEqual(clean(four * 2000)[1], None)
+            self.assertEqual(clean(four * 2001)[1], "long")
+            self.assertEqual(clean("a" * 8000)[1], None)
+            self.assertEqual(clean("a" * 8001)[1], "long")
         finally:
             text.MAX_CODE_POINTS = original
 
     def test_order_of_the_verdicts(self):
-        self.assertEqual(clean("<" * 1500)[1], "long")                         # too long is said before the markup
+        self.assertEqual(clean("<" * 2500)[1], "long")                         # too long is said before the markup
         self.assertEqual(clean("<" * 300)[1], "bad")
         self.assertEqual(clean("\u200b<")[1], "bad")
         self.assertEqual(clean("\u200b")[1], "empty")
@@ -222,8 +222,8 @@ class TheLawsHold(unittest.TestCase):
             kept += 1
             self.assertTrue(out, repr(raw))
             self.assertEqual(out, unicodedata.normalize("NFC", out), repr(raw))
-            self.assertLessEqual(len(out), 1000)
-            self.assertLessEqual(len(out.encode("utf-8")), 4000)
+            self.assertLessEqual(len(out), 2000)
+            self.assertLessEqual(len(out.encode("utf-8")), 8000)
             self.assertNotIn("<", out)
             self.assertNotIn(">", out)
             self.assertNotIn("  ", out)

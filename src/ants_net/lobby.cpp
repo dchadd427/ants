@@ -355,6 +355,11 @@ bool HostLobby::can_remove(uint8_t target) const noexcept {
     return phase_ == Phase::Room && target < sim::MAX_PLAYERS && target != room_.leader && room_.slots[target].state == SlotState::Client;
 }
 
+bool HostLobby::can_transfer_leader(uint8_t target) const noexcept {
+    return phase_ == Phase::Room && !starting_.active && target < sim::MAX_PLAYERS && target != room_.leader
+        && room_.slots[target].state == SlotState::Client && guests_[target].conn != nullptr && !guests_[target].reserved;
+}
+
 bool HostLobby::move_seat(uint8_t from, uint8_t to) {
     if (!can_move_seat(from, to)) return false;
     const bool swapped = room_.slots[to].state == SlotState::Client;                                      // (two guests change places)
@@ -753,6 +758,34 @@ void HostLobby::handle_guest_message(uint8_t seat, const std::vector<uint8_t>& m
             if (++guests_[seat].ignored_removes > kIgnoredRemovesAllowed) violation(seat);
             return;
         }
+        case MsgType::TransferLeader: {                                   // (protocol 34) the leader hands lobby ownership to another seated player
+            TransferLeaderMsg m;
+            if (!cfg_.lobby_room || !decode(msg, m)) return violation(seat);
+            if (seat == room_.leader && m.guard == seating_hash(room_) && can_transfer_leader(m.seat)) {
+                switch (guests_[seat].removes.take(now_ms, kRemoveBurst, kRemovesPerSecond, kRemoveExcessBurst)) {
+                    case ChatBudget::Verdict::Relay: {
+                        const uint8_t old_leader = seat;
+                        const uint8_t next_leader = m.seat;
+                        std::swap(guests_[old_leader].join_order, guests_[next_leader].join_order);
+                        if (public_) public_by_ = guests_[next_leader].join_order;
+                        for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) guests_[s].ready = false;
+                        elect_leader();
+                        broadcast_room();
+                        const std::string& nm = room_.slots[next_leader].name;
+                        const std::string who = nm.empty() ? ("Player " + std::to_string(static_cast<unsigned>(next_leader) + 1u)) : nm;
+                        for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+                            if (guests_[s].conn != nullptr) notify(s, who + " is now the lobby leader.");
+                        }
+                        return;
+                    }
+                    case ChatBudget::Verdict::Drop: return;
+                    case ChatBudget::Verdict::Offence: return violation(seat);
+                }
+            }
+            ++ignored_removes_;
+            if (++guests_[seat].ignored_removes > kIgnoredRemovesAllowed) violation(seat);
+            return;
+        }
         case MsgType::Visibility: {                                       // (protocol 22) the leader makes a lobby room public or private
             VisibilityMsg m;
             if (!cfg_.lobby_room || !decode(msg, m)) return violation(seat);       // (a room that is no lobby room is never public: the message is garbage there)
@@ -1006,8 +1039,9 @@ Rematch HostLobby::rematch() const {
     r.public_by = public_ ? public_by_ : 0u;                                             // (a public room's lobby that follows is public too, for the person who made it so)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {                                     // (the seats as the Start made them: nothing moves in the lobby once its match has begun)
         if (room_.slots[s].state != SlotState::Client || key_is_zero(guests_[s].key)) continue;
-        const uint8_t platform = room_.slots[s].platform;                                // (what the game that took the seat over said in its Hello: a page's game says kPlatformBrowser)
-        if (platform != kPlatformUnknown && (platform & kPlatformBrowser) == 0) continue;   // (a game of the desktop or a phone's app cannot press "Back to the room": no seat waits for it)
+        const uint8_t platform = room_.slots[s].platform;                                // (what the game that took the seat over said in its Hello: browser and desktop Electron both return to the room)
+        const bool mobile_app = (platform & kPlatformBrowser) == 0 && (platform == kOsAndroid || platform == kOsIos);
+        if (mobile_app) continue;                                                        // (a native phone app cannot press "Back to the room": no seat waits for it)
         r.people.push_back(Rematch::Person{s, room_.slots[s].name, guests_[s].key, guests_[s].join_order, platform});
     }
     return r;
@@ -1369,6 +1403,12 @@ bool ClientLobby::request_remove(uint8_t seat) {
     if (conn_ == nullptr || phase_ != Phase::InRoom || !is_leader() || !room_.lobby() || !conn_->is_open()) return false;
     if (seat >= sim::MAX_PLAYERS || seat == seat_ || room_.slots[seat].state != SlotState::Client) return false;       // (a person other than this machine's own: a bot's and an empty color hold nobody)
     return conn_->send(encode(RemoveMsg{seat, seating_hash(room_)}));                                                // (the guard: the seats as this machine shows them)
+}
+
+bool ClientLobby::request_transfer_leader(uint8_t seat) {
+    if (conn_ == nullptr || phase_ != Phase::InRoom || !is_leader() || !room_.lobby() || room_.starting() || !conn_->is_open()) return false;
+    if (seat >= sim::MAX_PLAYERS || seat == seat_ || room_.slots[seat].state != SlotState::Client) return false;
+    return conn_->send(encode(TransferLeaderMsg{seat, seating_hash(room_)}));
 }
 
 bool ClientLobby::request_visibility(bool make_public) {

@@ -18,6 +18,7 @@
   const VALID_ANT_HEALTH = new Set(['hurt', 'all', 'off']);
   const VALID_HEALTH_STYLE = new Set(['bar', 'number']);
   const VALID_GRAPHICS_QUALITY = new Set(['low', 'medium', 'high', 'ultra']);
+  const VALID_FPS_LIMITS = new Set(['unlimited', '30', '60', '120', '144']);
   const VALID_DISPLAY_MODES = new Set(['windowed', 'borderless', 'fullscreen']);
   const VALID_CHAT_FILTERS = new Set(['all', 'team']);
 
@@ -47,8 +48,8 @@
   const ENGINE_RESET_KEYS = Object.freeze([
     // Audio (6)
     'master', 'Music Volume', 'Sound Volume', 'weather_volume', 'cant_go_volume', 'mute',
-    // Video (8)
-    'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'aspect',
+    // Video (9)
+    'display_mode', 'fullscreen', 'monitor', 'resolution', 'web_resolution', 'graphics_quality', 'shadows', 'fps_limit', 'aspect',
     // Interface (12)
     'ant_health', 'hp_numbers', 'ant_health_style', 'health_changes', 'show_fps', 'show_ping',
     'Scroll Speed', 'zoom_enabled', 'zoom', 'cursor_size', 'chat_filter', 'hide_tutorial_banner',
@@ -319,6 +320,13 @@
     return fallback;
   }
 
+  function normalizeFpsLimit(raw, fallback) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(/\s*fps$/, '');
+    if (val === 'unlimited' || val === 'off' || val === 'none' || val === '0') return 'unlimited';
+    if (val === '30' || val === '60' || val === '120' || val === '144') return val;
+    return fallback;
+  }
+
   function normalizeWebResolution(raw, fallback) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase().replace(',', 'x');
     if (val === 'auto') return 'auto';
@@ -370,6 +378,7 @@
     aspect: 'auto',
     graphicsQuality: 'high',
     shadows: true,
+    fpsLimit: 'unlimited',
     // Interface
     showFps: false,
     showPing: false,
@@ -477,6 +486,7 @@
     const shadows = map.has('shadows')
       ? shadowsRaw !== 'off' && shadowsRaw !== '0' && shadowsRaw !== 'false'
       : DEFAULT_GAME_SETTINGS.shadows;
+    const fpsLimit = normalizeFpsLimit(map.get('fps_limit'), DEFAULT_GAME_SETTINGS.fpsLimit);
     const zoomEnabledRaw = map.has('zoom_enabled') ? String(map.get('zoom_enabled') || '').trim().toLowerCase() : '';
     const zoomEnabled = map.has('zoom_enabled')
       ? zoomEnabledRaw !== 'off' && zoomEnabledRaw !== '0' && zoomEnabledRaw !== 'false'
@@ -527,6 +537,7 @@
       aspect,
       graphicsQuality,
       shadows,
+      fpsLimit,
       showFps: map.get('show_fps') === 'on',
       showPing: map.get('show_ping') === 'on',
       scrollSpeed: getIniInt(map, 'Scroll Speed', DEFAULT_GAME_SETTINGS.scrollSpeed, 0, 100),
@@ -595,6 +606,10 @@
       if (VALID_GRAPHICS_QUALITY.has(q)) map.set('graphics_quality', q);
     }
     if (patch.shadows !== undefined) map.set('shadows', patch.shadows ? 'on' : 'off');
+    if (patch.fpsLimit !== undefined) {
+      const fl = normalizeFpsLimit(patch.fpsLimit, '');
+      if (VALID_FPS_LIMITS.has(fl)) map.set('fps_limit', fl);
+    }
     if (patch.showFps !== undefined) map.set('show_fps', patch.showFps ? 'on' : 'off');
     if (patch.showPing !== undefined) map.set('show_ping', patch.showPing ? 'on' : 'off');
     if (patch.scrollSpeed !== undefined) map.set('Scroll Speed', String(clampInt(patch.scrollSpeed, 50, 0, 99)));

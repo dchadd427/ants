@@ -196,7 +196,7 @@ function makeDocument() {
 function makeGame(json) {
     const g = {
         where: 0, needsAnswer: 0, leave: 2, tutorial: 0, opened: false, calls: [],
-        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1 },
+        values: { 1: 100, 2: 65, 3: 100, 4: 0, 8: 0, 9: 50, 10: 1, 15: 0, 16: 1, 18: 0, 19: 0, 25: 50, 26: 1, 27: 1, 28: 1, 29: 50, 32: 0, 33: 100, 35: 1, 39: 0 },
         describes: 0, saves: [],
     };
     g.module = {
@@ -545,7 +545,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.tab('video');
     const video = p.qa('[role=radiogroup]');
     const gqFixtureRow = MATCH_ROWS.filter((r) => r.key === 'graphics_quality')[0];
-    expect('the Video section: the mouse, Graphics quality and Shadows are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words, ['Off', 'On']]);
+    expect('the Video section: the mouse, Graphics quality, Shadows and Frame rate limit are button groups (the picture\'s shape is a dropdown)', video.map((g) => g.children.map((b) => b.textContent)), [['Locked', 'Free'], gqFixtureRow.words, ['Off', 'On'], ['Unlimited', '30', '60', '120', '144']]);
     const dropdown = p.qa('.pick-select');
     expect('dropdowns in the Video panel: Picture shape (plus Render resolution when in table), the page\'s picker', [dropdown.length, dropdown[0].tagName, dropdown[0].parentNode.className + '/' + dropdown[0].parentNode.parentNode.className, dropdown[0].parentNode.parentNode.parentNode.querySelector('.gm-name').textContent], [HAS_WEB_RES_ROW ? 2 : 1, 'button', 'pick/gm-ctl gm-pick', 'Picture shape']);
     ok('...no native select is in the panel', !p.q('select') && p.qa('option').length === 0);
@@ -582,6 +582,9 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Shadows Off is row 27, value 0, shown pressed in, and kept at once', [p.game.calls[3], video[2].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 27, 0], ['true', 'false'], [27, 0, 1]]);
     video[2].children[1].click();
     expect('Shadows On is row 27, value 1', [p.game.calls[4], video[2].children.map((b) => b.getAttribute('aria-checked'))], [['set', 27, 1], ['false', 'true']]);
+    expect('Frame rate limit starts on Unlimited (value 0)', video[3].children.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false', 'false', 'false']);
+    video[3].children[2].click();
+    expect('Frame rate limit 60 is row 39, value 2, shown pressed in, and kept at once', [p.game.calls[5], video[3].children.map((b) => b.getAttribute('aria-checked')), p.game.saves[p.game.saves.length - 1]], [['set', 39, 2], ['false', 'false', 'true', 'false', 'false'], [39, 2, 1]]);
 
     p.game.calls.length = 0;
     const fsButton = p.qa('.gm-act')[0];

@@ -552,6 +552,7 @@ function antsWriteIniAspect(val) {
     var rawLighting = q ? String(q.get('lighting') || q.get('ambience') || '').trim().toLowerCase() : '';
     var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
     var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
+    var rawFpsLimit = q ? String(q.get('fps_limit') || '').trim().toLowerCase() : '';
     var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
     var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
     var view = (!ANTS_TUTORIAL && rawView === '2d') ? '2d' : '3d';
@@ -566,6 +567,9 @@ function antsWriteIniAspect(val) {
         ANTS_ARGS.push('--no-shadows');
     } else if (/^(on|1|true|yes)$/.test(rawShadows)) {
         ANTS_ARGS.push('--shadows', 'on');
+    }
+    if (/^(unlimited|0|30|60|120|144)$/.test(rawFpsLimit)) {
+        ANTS_ARGS.push('--fps-limit', rawFpsLimit === '0' ? 'unlimited' : rawFpsLimit);
     }
     if (/^(off|0|false|no)$/.test(rawZoomEnabled)) {
         ANTS_ARGS.push('--no-zoom');
@@ -1127,7 +1131,7 @@ function antsResetWebGamePrefs() {
         if (window.location && typeof window.location.search === 'string' && window.history && typeof window.history.replaceState === 'function') {
             var qs = new URLSearchParams(window.location.search);
             var changed = false;
-            ['quality', 'shadows', 'zoom_enabled'].forEach(function (param) {
+            ['quality', 'shadows', 'fps_limit', 'zoom_enabled'].forEach(function (param) {
                 if (qs.has(param)) {
                     qs.delete(param);
                     changed = true;
@@ -1147,7 +1151,7 @@ function antsResetWebGamePrefs() {
 }
 
 function antsOnMenuSettingChanged(key) {
-    var param = key === 'graphics_quality' ? 'quality' : (key === 'shadows' ? 'shadows' : (key === 'zoom_enabled' ? 'zoom_enabled' : ''));
+    var param = key === 'graphics_quality' ? 'quality' : (key === 'shadows' ? 'shadows' : (key === 'fps_limit' ? 'fps_limit' : (key === 'zoom_enabled' ? 'zoom_enabled' : '')));
     if (!param) return;
     try {
         var qs = new URLSearchParams(window.location.search);

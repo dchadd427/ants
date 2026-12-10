@@ -782,8 +782,8 @@ void run_lobby_rejoin_tests() {
             // an empty line and a line of only control characters say nothing: nothing is sent at all
             ASSERT_FALSE(room.guests[bob].lobby->chat(""));
             ASSERT_FALSE(room.guests[bob].lobby->chat(std::string("\x01\x02\x7f", 3)));
-            // a longer line is cut to 100 characters (the match's rule)
-            ASSERT_TRUE(room.guests[bob].lobby->chat(std::string(150, 'z')));
+            // a longer line is cut to kMaxChatChars characters (the match's rule)
+            ASSERT_TRUE(room.guests[bob].lobby->chat(std::string(kMaxChatChars + 50, 'z')));
             room.run(100);
             const std::vector<ChatLine> all = room.guests[ann].lobby->take_chat();
             ASSERT_EQ(all.size(), size_t{3});                                       // "x", "hi", the cut line

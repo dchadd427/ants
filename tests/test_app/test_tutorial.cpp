@@ -174,9 +174,9 @@ void test_settings_game_menu_and_start_menu() {
 
         ms.hide_tutorial_banner = true;
         ms.write(store, gm::kTutorialBanner);
-        ASSERT_EQ(ms.aspect, std::string("auto"));
-        ms.aspect = "16:10";
-        ms.write(store, gm::kDesktopAspect);
+        ASSERT_EQ(ms.fps_limit, 0);
+        ms.fps_limit = 60;
+        ms.write(store, gm::kFpsLimit);
     }
     {
         ConfigStore store;
@@ -185,12 +185,12 @@ void test_settings_game_menu_and_start_menu() {
         gm::MenuSettings ms;
         ms.load(store);
         ASSERT_TRUE(ms.hide_tutorial_banner);
-        ASSERT_EQ(ms.aspect, std::string("16:10"));
+        ASSERT_EQ(ms.fps_limit, 60);
 
         ms.hide_tutorial_banner = false;
         ms.write(store, gm::kTutorialBanner);
-        ms.aspect = "auto";
-        ms.write(store, gm::kDesktopAspect);
+        ms.fps_limit = 0;
+        ms.write(store, gm::kFpsLimit);
     }
     {
         ConfigStore store;
@@ -199,7 +199,7 @@ void test_settings_game_menu_and_start_menu() {
         gm::MenuSettings ms;
         ms.load(store);
         ASSERT_FALSE(ms.hide_tutorial_banner);
-        ASSERT_EQ(ms.aspect, std::string("auto"));
+        ASSERT_EQ(ms.fps_limit, 0);
     }
     fs::remove(tmp, ec);
 
@@ -213,7 +213,7 @@ void test_settings_game_menu_and_start_menu() {
     ASSERT_EQ(best_aspect_for(3440, 1440), Aspect::Ultra21x9);
     ASSERT_EQ(best_aspect_for(1024, 768), Aspect::Classic4x3);
 
-    // GameMenu schema checks: both Desktop and Web expose kTutorialBanner; Start tutorial (id 36) is removed from Settings; kDesktopAspect stays Desktop-only.
+    // GameMenu schema checks: both Desktop and Web expose kTutorialBanner and kFpsLimit (39); Start tutorial (36) and desktop Aspect ratio (37) are removed from Settings.
     ASSERT_FALSE(gm::leave_needs_confirm(gm::LeaveKind::Tutorial));
     const std::string desktop_json = gm::describe_json(false, false);
     const std::string web_json = gm::describe_json(false, true);
@@ -221,10 +221,12 @@ void test_settings_game_menu_and_start_menu() {
     ASSERT_TRUE(web_json.find("{\"kind\":5,\"asks\":0}") != std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":35") != std::string::npos);
     ASSERT_TRUE(desktop_json.find("\"id\":36") == std::string::npos);
-    ASSERT_TRUE(desktop_json.find("\"id\":37") != std::string::npos);
+    ASSERT_TRUE(desktop_json.find("\"id\":37") == std::string::npos);
+    ASSERT_TRUE(desktop_json.find("\"id\":39") != std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":35") != std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":36") == std::string::npos);
     ASSERT_TRUE(web_json.find("\"id\":37") == std::string::npos);
+    ASSERT_TRUE(web_json.find("\"id\":39") != std::string::npos);
 
     // StartMenu3D places Interactive Tutorial directly below Single Player (Play Offline) and emits StartTutorial.
     StartMenu model;

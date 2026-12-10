@@ -242,6 +242,16 @@
                 </div>
                 <div id="lobbySubtitle" class="room-sub">Configure seats, teams, and map &mdash; then click START GAME.</div>
               </div>
+              <div id="lobbyHostCard" class="lobby-host-card" title="Current lobby host">
+                <span class="lobby-host-crown" aria-hidden="true">&#9813;</span>
+                <div class="lobby-host-meta">
+                  <span class="lobby-host-label">LOBBY HOST</span>
+                  <div class="lobby-host-name-row">
+                    <span id="lobbyHostSwatch" class="lobby-host-dot"></span>
+                    <span id="lobbyHostName" class="lobby-host-name">You</span>
+                  </div>
+                </div>
+              </div>
               <div id="roomCodePill" class="room-code-pill hidden">
                 <span id="roomCodeText">CODE: ----</span>
                 <button id="btnCopyInvite" class="copy-link-btn" type="button">Copy Link</button>
@@ -451,12 +461,12 @@
                 <polyline points="21 15 16 10 5 21"></polyline>
               </svg>
             </button>
-            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="300" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
+            <input id="globalChatInput" class="chat-input-field" type="text" maxlength="2000" placeholder="Message Ants &amp; Uncles... (/ commands, @ mention)" />
             <span id="globalChatCharCount" class="chat-char-count hidden"></span>
             <button id="globalChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
           <form id="roomChatForm" class="chat-input-bar hidden" autocomplete="off">
-            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="100" placeholder="Message room... (/ commands, @ mention)" />
+            <input id="roomChatInput" class="chat-input-field" type="text" maxlength="500" placeholder="Message room... (/ commands, @ mention)" />
             <span id="roomChatCharCount" class="chat-char-count hidden"></span>
             <button id="roomChatSendBtn" class="btn-sm btn-emerald" type="submit">Send</button>
           </form>
@@ -707,7 +717,7 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Display &amp; Window</div>
-                    <div id="videoCardDesc" class="s-card-desc">Configure display mode, resolution, monitor target, and aspect ratio.</div>
+                    <div id="videoCardDesc" class="s-card-desc">Configure display mode, resolution, and monitor target.</div>
                   </div>
                 </div>
                 <div class="seg-2" id="setDisplayModeGroup" style="grid-template-columns: repeat(3, 1fr);">
@@ -736,7 +746,7 @@
                     <select id="setMonitor" class="ui-select"></select>
                   </div>
                 </div>
-                <div class="s-field">
+                <div id="setAspectRatioField" class="s-field">
                   <label class="rule-label" for="setAspectRatio">Aspect Ratio</label>
                   <select id="setAspectRatio" class="ui-select">
                     <option value="auto">Auto (Match Display)</option>
@@ -781,6 +791,18 @@
                     <div class="toggle-sub">Dynamic 3D sun shadows under ants, hills, and plants</div>
                   </div>
                   <button id="toggleShadows" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="s-divider"></div>
+                <div class="s-field">
+                  <label class="rule-label">Frame Rate Limit</label>
+                  <div class="toggle-sub" style="margin-bottom: 6px;">Cap frame rate (Unlimited uses adaptive VSync)</div>
+                  <div class="seg-2" id="setFpsLimitGroup" style="grid-template-columns: repeat(5, 1fr);" role="group" aria-label="Frame Rate Limit">
+                    <button class="seg-btn active" type="button" data-value="unlimited">Unlimited</button>
+                    <button class="seg-btn" type="button" data-value="30">30</button>
+                    <button class="seg-btn" type="button" data-value="60">60</button>
+                    <button class="seg-btn" type="button" data-value="120">120</button>
+                    <button class="seg-btn" type="button" data-value="144">144</button>
+                  </div>
                 </div>
               </div>
             </div>

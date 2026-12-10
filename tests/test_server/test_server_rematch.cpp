@@ -350,17 +350,17 @@ void run_rematch_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("S3.198 Whose Seat Is Kept, And When There Is No Rematch: A Game Of The Desktop Has No Seat Kept (Its Color Is Open; It Joins By The Code Like Anybody Once Somebody Is Back), A Key Of Another Room's Match Is A Stranger's, Two Tabs With One Key Are The Take-Over Of Any Lobby; A Server With No Room For Another Room (max_rooms) Opens No Lobby; With The Default Limits A Kept Seat Waits Three Hours On The Server's Clock") {
-        {   // Bob played on the desktop (Linux): only Pia's seat is kept; Bob's game joins the lobby by the code like anybody, once Pia is back
+    TEST_CASE("S3.198 Whose Seat Is Kept, And When There Is No Rematch: A Phone App Has No Seat Kept (Its Color Is Open; It Joins By The Code Like Anybody Once Somebody Is Back), A Key Of Another Room's Match Is A Stranger's, Two Tabs With One Key Are The Take-Over Of Any Lobby; A Server With No Room For Another Room (max_rooms) Opens No Lobby; With The Default Limits A Kept Seat Waits Three Hours On The Server's Clock") {
+        {   // Bob played on a native phone app (Android): only Pia's seat is kept; Bob's game joins the lobby by the code like anybody, once Pia is back
             World w(rematch_limits());
             const std::string code = "rmt00011";
             Played p;
-            play_and_quit(w, code, plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p, true, net::kOsLinux);
+            play_and_quit(w, code, plan_of({K::Open, K::Open, K::Nobody, K::Nobody}), p, true, net::kOsAndroid);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
             ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->reserved == 0x1);
             ASSERT_TRUE(lobby->names[0] == "Pia" && lobby->names[1].empty() && lobby->plan == "oonn -");
-            w.next_platform = net::kOsLinux;
-            Client& bob_early = w.connect("Bob", code);                                                // (a game's Hello with no key: the desktop's join by the code)
+            w.next_platform = net::kOsAndroid;
+            Client& bob_early = w.connect("Bob", code);                                                // (a game's Hello with no key: the phone app's join by the code)
             w.next_platform = 0;
             ASSERT_EQ(refusal_of(w, bob_early), net::RejectReason::MatchRunning);
             w.next_key = p.pia;
@@ -368,7 +368,7 @@ void run_rematch_tests() {
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(pia_back.lobby->is_leader() && lobby_of(w, code)->reserved == 0);
-            w.next_platform = net::kOsLinux;
+            w.next_platform = net::kOsAndroid;
             Client& bob = w.connect("Bob", code);
             w.next_platform = 0;
             w.run(300);

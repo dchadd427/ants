@@ -17,10 +17,10 @@ the chat shows the username, and nothing else happens.
 import re
 import unicodedata
 
-MAX_CODE_POINTS = 1000
-MAX_BYTES = 4000
+MAX_CODE_POINTS = 2000
+MAX_BYTES = 8000
 MAX_MARKS = 4
-MAX_RAW = 4096                      # more code points than this, before any is removed, are not looked at (a little over four times the longest line: the cleaning below reads every one)
+MAX_RAW = 8192                      # more code points than this, before any is removed, are not looked at (over four times the longest line: the cleaning below reads every one)
 BLANK_CATEGORIES = frozenset(("Zs", "Zl", "Zp"))
 BLANK_CONTROLS = frozenset("\t\n\r\x0b\x0c\x85")
 REMOVED_CATEGORIES = frozenset(("Cc", "Cf", "Cs", "Co", "Cn"))

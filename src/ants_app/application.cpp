@@ -1084,6 +1084,7 @@ extern "C" void emscripten_main_loop_iter(void* arg) {
     auto* app = static_cast<Application*>(arg);
     if (app && app->is_running()) {
         const double began = emscripten_get_now();
+        if (!app->should_run_web_frame(began)) return;
         app->run_frame();
         const double took = emscripten_get_now() - began;
         g_frame_work_sum_ms += took;
@@ -1238,6 +1239,36 @@ extern "C" EMSCRIPTEN_KEEPALIVE int ants_probe(int what) {
 }
 #endif
 
+bool Application::should_run_web_frame(double now_ms) noexcept {
+    const int32_t limit = menu_settings_.fps_limit;
+    if (limit <= 0) {
+        web_fps_last_cb_ms_ = now_ms;
+        web_fps_accum_ms_ = 0.0;
+        web_fps_last_limit_ = 0;
+        return true;
+    }
+    if (web_fps_last_limit_ != limit || web_fps_last_cb_ms_ < 0.0 || now_ms < web_fps_last_cb_ms_) {
+        web_fps_last_limit_ = limit;
+        web_fps_last_cb_ms_ = now_ms;
+        web_fps_accum_ms_ = 0.0;
+        return true;
+    }
+    const double dt_ms = now_ms - web_fps_last_cb_ms_;
+    web_fps_last_cb_ms_ = now_ms;
+    const double target_ms = 1000.0 / static_cast<double>(limit);
+    // Avoid dropping a 60 Hz display to 30 FPS from minor requestAnimationFrame jitter (~16.0-16.6 ms).
+    if (dt_ms >= target_ms * 0.90) {
+        web_fps_accum_ms_ = 0.0;
+        return true;
+    }
+    web_fps_accum_ms_ += dt_ms;
+    if (web_fps_accum_ms_ >= target_ms * 0.90) {
+        web_fps_accum_ms_ = std::max(0.0, std::min(web_fps_accum_ms_ - target_ms, target_ms));
+        return true;
+    }
+    return false;
+}
+
 int Application::run() {
     last_frame_time_ = SDL_GetPerformanceCounter();
     headless_frame_count_ = 0;
@@ -1256,24 +1287,19 @@ int Application::run() {
 
         run_frame_with_delta(delta_time);
 
-        // 60 FPS target frame limiter (~16.666 ms per frame) only when VSync is not pacing the swap.
-        if (!config_.headless) {
-            bool vsync_active = false;
-            if (renderer_) {
-                if (renderer_->backend_kind() == BackendKind::Gl2d) {
-                    vsync_active = (SDL_GL_GetSwapInterval() != 0);
-                } else if (SDL_Renderer* sdl_r = renderer_->get_sdl_renderer()) {
-                    SDL_RendererInfo info{};
-                    if (SDL_GetRendererInfo(sdl_r, &info) == 0) {
-                        vsync_active = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
-                    }
-                }
-            }
-            if (!vsync_active) {
-                uint64_t frame_end = SDL_GetPerformanceCounter();
-                float elapsed_ms = (static_cast<float>(frame_end - current_time) * 1000.0f) / static_cast<float>(perf_freq);
-                if (elapsed_ms < 16.666f) {
-                    SDL_Delay(static_cast<uint32_t>(16.666f - elapsed_ms));
+        // User-selected frame rate cap (0 = Unlimited: adaptive VSync paces swaps without an artificial software cap).
+        const int32_t cap_fps = menu_settings_.fps_limit;
+        if (!config_.headless && cap_fps > 0 && perf_freq > 0) {
+            const uint64_t target_ticks = static_cast<uint64_t>(
+                static_cast<double>(perf_freq) / static_cast<double>(cap_fps));
+            const uint64_t deadline = current_time + target_ticks;
+            for (;;) {
+                const uint64_t now = SDL_GetPerformanceCounter();
+                if (now >= deadline) break;
+                const double remaining_ms =
+                    (static_cast<double>(deadline - now) * 1000.0) / static_cast<double>(perf_freq);
+                if (remaining_ms > 2.0) {
+                    SDL_Delay(static_cast<uint32_t>(remaining_ms - 1.5));
                 }
             }
         }
