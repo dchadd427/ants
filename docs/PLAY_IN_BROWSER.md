@@ -65,6 +65,13 @@ The game page (`web/shell.html`), the Map Maker (`web/mapmaker.html`) and the sp
 - **A site serves its own file in its place.** That file writes the tags of its styles (in the head) and of its scripts (at the end) with `document.write`, so that they load in order and before the page's own code, and fills in the hooks. For the Map Maker it also puts the two buttons in the top bar and gives the page's parts (the map open, the dialogs, the canvas, the store) to its own code, which loads the AI's and the sender's scripts only when a player needs them.
 - The tests of a site's file read the pages as the browser builds them, with its tags written in.
 
+## WebGL2 3D rendering and performance
+
+- **Dynamic resolution and FSR 1 upscaling** (`include/ants_app/render3d/web_dynamic_res.hpp`, `Renderer3D`): On High and Ultra without an explicit resolution cap, a hysteresis controller targets 12–14 ms GPU frame time via `WebGpuTimerRing`, stepping internal scene scale between 0.60x and 1.00x in 0.05 increments (falling back to a ~1440p / 3.7M px cap on High when GPU timer queries are unavailable). When rendering below native canvas size, the resolved 3D scene is upscaled in a single pass with AMD FSR 1 (EASU + RCAS sharpening) while the 2D HUD stays 1:1 native.
+- **VRAM-budgeted MSAA**: `web_msaa_samples_for_vram_budget()` picks 4x, 2x, or 0x MSAA from the actual remaining headroom under the 256 MiB WebGL2 budget (including at dynamically scaled scene sizes).
+- **Panning and shadows**: `TerrainRenderer3D::prepare_visible_chunks()` caps newly baked chunks to 2 per frame, prebakes a 1-chunk ring ahead of the camera when budget remains, and generates mipmaps for only the newly baked layer of `baked_land_array_` via per-layer `framebuffer_texture_layer` draws instead of regenerating all 20 layers. The static shadow map stays cached while panning inside the shadow pad (rebuilding only on leaving it), Castano PCF keeps exact 1-texel weights (`stepF = 1`), and the Early-Z prepass applies `glPolygonOffset(1, 1)` to prevent depth-precision speckles.
+- **Gated GPU and CPU timing**: `WebGpuTimerRing` runs queries only when Show FPS or dynamic resolution needs them, times the 2D HUD pass alongside the 3D passes, and prints smoothed WASM CPU frame time next to the per-pass GPU readout and current scale percentage.
+
 ## See also
 
 The map core (reader, checker, writer) also runs in the browser as a module of its own, for the map maker: [`MAP_FORMAT.md`](MAP_FORMAT.md#in-the-browser). No page loads it yet.

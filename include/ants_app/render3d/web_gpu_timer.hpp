@@ -24,7 +24,8 @@ enum class WebGpuPass : int32_t {
     Blended = 5,
     Vfx     = 6,
     Post    = 7,
-    Count   = 8
+    Hud     = 8,
+    Count   = 9
 };
 
 struct WebGpuTimings {
@@ -39,6 +40,7 @@ struct WebGpuTimings {
     float blended_ms{0.0f};
     float vfx_ms{0.0f};
     float post_ms{0.0f};
+    float hud_ms{0.0f};
 };
 
 #if defined(__EMSCRIPTEN__)
@@ -47,13 +49,13 @@ extern "C" {
 
 EM_JS(int, ants_web_gpu_timer_init_js, (), {
     try {
-        var names = ['shadow', 'ground', 'models', 'sky', 'water', 'blended', 'vfx', 'post'];
+        var names = ['shadow', 'ground', 'models', 'sky', 'water', 'blended', 'vfx', 'post', 'hud'];
         var emptyResult = function (supported) {
             return {
                 supported: !!supported,
                 valid: false,
                 total_ms: 0,
-                passes: { shadow: 0, ground: 0, models: 0, sky: 0, water: 0, blended: 0, vfx: 0, post: 0 }
+                passes: { shadow: 0, ground: 0, models: 0, sky: 0, water: 0, blended: 0, vfx: 0, post: 0, hud: 0 }
             };
         };
         var gl = null;
@@ -69,14 +71,14 @@ EM_JS(int, ants_web_gpu_timer_init_js, (), {
             supported: !!(gl && ext && typeof gl.createQuery === 'function' && typeof gl.beginQuery === 'function'),
             valid: false,
             ringSize: 4,
-            passCount: 8,
+            passCount: 9,
             names: names,
             slots: [],
             writeIdx: 0,
             recording: false,
             activePass: -1,
             hasSample: false,
-            smoothed: [0, 0, 0, 0, 0, 0, 0, 0],
+            smoothed: [0, 0, 0, 0, 0, 0, 0, 0, 0],
             totalMs: 0
         };
         if (st.supported) {
@@ -119,7 +121,8 @@ EM_JS(int, ants_web_gpu_timer_init_js, (), {
                         water: r(cur.smoothed[4]),
                         blended: r(cur.smoothed[5]),
                         vfx: r(cur.smoothed[6]),
-                        post: r(cur.smoothed[7])
+                        post: r(cur.smoothed[7]),
+                        hud: r(cur.smoothed[8])
                     }
                 };
             };
@@ -296,9 +299,12 @@ public:
 #endif
     }
 
+    void set_enabled(bool enabled) noexcept { enabled_ = enabled; }
+    bool enabled() const noexcept { return enabled_; }
+
     void begin_frame() noexcept {
 #if defined(__EMSCRIPTEN__)
-        if (!timings_.supported) return;
+        if (!enabled_ || !timings_.supported) return;
         const bool valid = (ants_web_gpu_timer_begin_frame_js() != 0);
         timings_.valid = valid;
         if (valid) {
@@ -310,16 +316,17 @@ public:
             timings_.blended_ms = static_cast<float>(ants_web_gpu_timer_read_pass_js(5));
             timings_.vfx_ms     = static_cast<float>(ants_web_gpu_timer_read_pass_js(6));
             timings_.post_ms    = static_cast<float>(ants_web_gpu_timer_read_pass_js(7));
+            timings_.hud_ms     = static_cast<float>(ants_web_gpu_timer_read_pass_js(8));
             timings_.total_ms   = timings_.shadow_ms + timings_.ground_ms + timings_.models_ms +
                                   timings_.sky_ms + timings_.water_ms + timings_.blended_ms +
-                                  timings_.vfx_ms + timings_.post_ms;
+                                  timings_.vfx_ms + timings_.post_ms + timings_.hud_ms;
         }
 #endif
     }
 
     void begin_pass(WebGpuPass pass) noexcept {
 #if defined(__EMSCRIPTEN__)
-        if (timings_.supported) ants_web_gpu_timer_begin_pass_js(static_cast<int>(pass));
+        if (enabled_ && timings_.supported) ants_web_gpu_timer_begin_pass_js(static_cast<int>(pass));
 #else
         (void)pass;
 #endif
@@ -327,7 +334,7 @@ public:
 
     void end_pass(WebGpuPass pass) noexcept {
 #if defined(__EMSCRIPTEN__)
-        if (timings_.supported) ants_web_gpu_timer_end_pass_js(static_cast<int>(pass));
+        if (enabled_ && timings_.supported) ants_web_gpu_timer_end_pass_js(static_cast<int>(pass));
 #else
         (void)pass;
 #endif
@@ -335,7 +342,7 @@ public:
 
     void end_frame() noexcept {
 #if defined(__EMSCRIPTEN__)
-        if (timings_.supported) ants_web_gpu_timer_end_frame_js();
+        if (enabled_ && timings_.supported) ants_web_gpu_timer_end_frame_js();
 #endif
     }
 
@@ -343,6 +350,7 @@ public:
 
 private:
     WebGpuTimings timings_{};
+    bool enabled_{false};
 };
 
 class WebGpuPassScope {

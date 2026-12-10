@@ -61,6 +61,7 @@ public:
     static constexpr int32_t kMaxDesktopSlots = 26;  // 26 x 864x864x4 = 74.0 MiB; covers <= 26 chunks at 4K zoom-out + pan buffer within 256 MiB VRAM budget (incl. 4096 shadow map)
     static constexpr int32_t kMaxWebSlots = 20;  // 20 x (864^2*4 + 512^2*4*4/3) = 83.6 MiB; leaves room for WebGL2 MSAA FBO within 256 MiB budget
     static constexpr int32_t kPrebakeMaxChunks = 9;
+    static constexpr int32_t kMaxChunkBakesPerFrame = 2;
     static constexpr int32_t kDetailLutSize = 256;
     static constexpr int32_t kDetailLutLayers = 3;
     static constexpr int32_t kBakedLandTexSize = 512;  // WebGL2-only pre-baked chunk land albedo+roughness (512x512x20 RGBA8 + mipmaps = 26.67 MiB)
@@ -127,6 +128,7 @@ public:
     static const char* ground_fs_source() noexcept;
     static const char* pond_bank_fs_source() noexcept;
     static const char* land_bake_fs_source() noexcept;
+    static const char* land_mip_fs_source() noexcept;
     static const char* mask_quad_vs_source() noexcept;
 
 private:
@@ -161,6 +163,9 @@ private:
 
     bool ensure_mask_cache(uint32_t cols, uint32_t rows);
     void bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slot);
+#if defined(__EMSCRIPTEN__)
+    void generate_baked_land_layer_mips(int32_t slot);
+#endif
     void rebuild_pond_banks(const ants::sim::Grid& grid);
     void destroy_pond_banks() noexcept;
     void destroy_map_resources() noexcept;
@@ -174,6 +179,7 @@ private:
     GlShaderProgram blur_prog_;
 #if defined(__EMSCRIPTEN__)
     GlShaderProgram land_bake_prog_;
+    GlShaderProgram land_mip_prog_;
 #endif
 
     gl::GLuint quad_vao_{0};

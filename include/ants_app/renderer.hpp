@@ -757,6 +757,10 @@ public:
     /// Custom 3D OS hardware cursor controls (zero-latency native cursor on desktop; software texture fallback on web/headless).
     void set_hardware_cursor_enabled(bool enabled) noexcept { hw_cursor_allowed_ = enabled; }
     void set_cursor_size_3d(int slider_val);
+    void set_web_gpu_timing_flags(bool show_timings, bool defer_end) noexcept {
+        show_gpu_timings_3d_ = show_timings;
+        defer_gpu_timer_end_3d_ = defer_end;
+    }
     int cursor_size_3d() const noexcept { return cursor_size_3d_; }
     bool uses_hardware_cursor_3d() const noexcept;
     void apply_hardware_cursor_3d(CursorType type);
@@ -1045,6 +1049,8 @@ private:
     render3d::GraphicsQuality graphics_quality_3d_{};
     int32_t web_target_w_3d_{0};
     int32_t web_target_h_3d_{0};
+    bool show_gpu_timings_3d_{false};
+    bool defer_gpu_timer_end_3d_{false};
 #if defined(__EMSCRIPTEN__)
     bool shadows_enabled_3d_{false};
 #else

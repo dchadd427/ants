@@ -318,6 +318,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
 #if defined(__EMSCRIPTEN__)
         || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
+        || !land_mip_prog_.compile("terrain_land_mip", kMaskQuadVs, land_mip_fs_source(), error_out)
 #endif
     ) {
         shutdown();
@@ -466,6 +467,8 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
     land_bake_prog_.set_int("u_maskArray", 1);
     land_bake_prog_.set_int("u_noiseTex", 2);
     land_bake_prog_.set_int("u_detailLut", 3);
+    land_mip_prog_.use();
+    land_mip_prog_.set_int("u_tex", 0);
 #endif
     gl::use_program(0u);
 
@@ -775,6 +778,7 @@ void TerrainRenderer3D::shutdown() noexcept {
     blur_prog_.destroy();
 #if defined(__EMSCRIPTEN__)
     land_bake_prog_.destroy();
+    land_mip_prog_.destroy();
 #endif
     static_vram_bytes_ = 0u;
     vram_bytes_ = 0u;
@@ -1257,11 +1261,50 @@ void TerrainRenderer3D::bake_chunk_into_slot(int32_t cx, int32_t cy, int32_t slo
         gl::active_texture(gl::kTexture3);
         gl::bind_texture(gl::kTexture2DArray, 0u);
         gl::active_texture(gl::kTexture0);
+        generate_baked_land_layer_mips(slot);
     }
 #endif
 
     gl::bind_vertex_array(0u);
 }
+
+const char* TerrainRenderer3D::land_mip_fs_source() noexcept {
+    return R"GLSL(
+in vec2 v_uv;
+uniform sampler2DArray u_tex;
+uniform float u_layer;
+uniform float u_srcLevel;
+out vec4 fragColor;
+void main() {
+    fragColor = textureLod(u_tex, vec3(v_uv, u_layer), u_srcLevel);
+}
+)GLSL";
+}
+
+#if defined(__EMSCRIPTEN__)
+void TerrainRenderer3D::generate_baked_land_layer_mips(int32_t slot) {
+    if (baked_land_array_ == 0u || !land_mip_prog_) return;
+    land_mip_prog_.use();
+    land_mip_prog_.set_float("u_layer", static_cast<float>(slot));
+    gl::active_texture(gl::kTexture0);
+    gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
+    int32_t mip_size = kBakedLandTexSize >> 1;
+    int32_t max_level = 0;
+    for (int32_t level = 1; mip_size >= 1; ++level, mip_size >>= 1) {
+        max_level = level;
+        gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureBaseLevel, level - 1);
+        gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMaxLevel, level - 1);
+        gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, baked_land_array_, level, slot);
+        gl::viewport(0, 0, mip_size, mip_size);
+        land_mip_prog_.set_float("u_srcLevel", static_cast<float>(level - 1));
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+    }
+    gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, 0u, 0, 0);
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureBaseLevel, 0);
+    gl::tex_parameter_i(gl::kTexture2DArray, gl::kTextureMaxLevel, max_level);
+    gl::bind_texture(gl::kTexture2DArray, 0u);
+}
+#endif
 
 void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float min_tz, float max_tz,
                                                uint64_t frame_id, gl::GLuint restore_fbo) {
@@ -1295,50 +1338,96 @@ void TerrainRenderer3D::prepare_visible_chunks(float min_tx, float max_tx, float
             baked_any = true;
         }
     }
+
+    auto find_cached = [&](int32_t cx, int32_t cy) -> int32_t {
+        for (int32_t s = 0; s < mask_slots_allocated_; ++s) {
+            const ChunkSlot& cs = lru_[static_cast<size_t>(s)];
+            if (cs.cx == cx && cs.cy == cy) return s;
+        }
+        return -1;
+    };
+    auto find_evict_slot = [&](bool allow_current_frame) -> int32_t {
+        int32_t oldest_slot = -1;
+        uint64_t oldest_frame = UINT64_MAX;
+        for (int32_t s = 0; s < mask_slots_allocated_; ++s) {
+            const ChunkSlot& cs = lru_[static_cast<size_t>(s)];
+            if (!allow_current_frame && cs.last_used == frame_id) continue;
+            if (cs.last_used < oldest_frame) {
+                oldest_frame = cs.last_used;
+                oldest_slot = s;
+            }
+        }
+        return oldest_slot;
+    };
+
+    // 1. Touch all already-cached visible chunks first so none are evicted during this frame's bakes.
+    struct PendingChunk { int32_t cx; int32_t cy; float dist2; };
+    std::vector<PendingChunk> missing_visible;
+    const float center_cx = 0.5f * (min_tx + max_tx) / static_cast<float>(kChunkTiles);
+    const float center_cy = 0.5f * (min_tz + max_tz) / static_cast<float>(kChunkTiles);
     for (int32_t cy = cy0; cy <= cy1; ++cy) {
         for (int32_t cx = cx0; cx <= cx1; ++cx) {
-            int32_t found = -1;
-            int32_t oldest_slot = 0;
-            uint64_t oldest_frame = UINT64_MAX;
-            for (int32_t s = 0; s < mask_slots_allocated_; ++s) {
-                const ChunkSlot& cs = lru_[static_cast<size_t>(s)];
-                if (cs.cx == cx && cs.cy == cy) {
-                    found = s;
-                    break;
-                }
-                if (cs.last_used < oldest_frame) {
-                    oldest_frame = cs.last_used;
-                    oldest_slot = s;
-                }
+            const int32_t found = find_cached(cx, cy);
+            if (found >= 0) {
+                lru_[static_cast<size_t>(found)].last_used = frame_id;
+                visible_chunks_.push_back(VisibleChunk{cx, cy, found});
+            } else {
+                const float dx = (static_cast<float>(cx) + 0.5f) - center_cx;
+                const float dy = (static_cast<float>(cy) + 0.5f) - center_cy;
+                missing_visible.push_back(PendingChunk{cx, cy, dx * dx + dy * dy});
             }
-            if (found < 0) {
-                found = oldest_slot;
-                bake_chunk_into_slot(cx, cy, found);
-                lru_[static_cast<size_t>(found)].cx = cx;
-                lru_[static_cast<size_t>(found)].cy = cy;
+        }
+    }
+
+    // 2. Bake at most kMaxChunkBakesPerFrame missing visible chunks (closest to camera center first).
+    int32_t bakes_this_frame = 0;
+    if (!missing_visible.empty()) {
+        std::sort(missing_visible.begin(), missing_visible.end(),
+                  [](const PendingChunk& a, const PendingChunk& b) { return a.dist2 < b.dist2; });
+        for (const PendingChunk& pc : missing_visible) {
+            if (bakes_this_frame >= kMaxChunkBakesPerFrame) break;
+            int32_t slot = find_evict_slot(false);
+            if (slot < 0) slot = find_evict_slot(true);
+            if (slot < 0) break;
+            bake_chunk_into_slot(pc.cx, pc.cy, slot);
+            lru_[static_cast<size_t>(slot)].cx = pc.cx;
+            lru_[static_cast<size_t>(slot)].cy = pc.cy;
+            lru_[static_cast<size_t>(slot)].last_used = frame_id;
+            visible_chunks_.push_back(VisibleChunk{pc.cx, pc.cy, slot});
+            baked_any = true;
+            ++bakes_this_frame;
+            ++last_chunks_baked_;
+        }
+    }
+
+    // 3. If bake budget remains, prebake a 1-chunk ring ahead of the camera (never evicting visible chunks).
+    if (bakes_this_frame < kMaxChunkBakesPerFrame) {
+        const int32_t rx0 = std::max<int32_t>(0, cx0 - 1);
+        const int32_t rx1 = std::min<int32_t>(chunks_x - 1, cx1 + 1);
+        const int32_t ry0 = std::max<int32_t>(0, cy0 - 1);
+        const int32_t ry1 = std::min<int32_t>(chunks_y - 1, cy1 + 1);
+        for (int32_t ry = ry0; ry <= ry1 && bakes_this_frame < kMaxChunkBakesPerFrame; ++ry) {
+            for (int32_t rx = rx0; rx <= rx1 && bakes_this_frame < kMaxChunkBakesPerFrame; ++rx) {
+                if (rx >= cx0 && rx <= cx1 && ry >= cy0 && ry <= cy1) continue;
+                if (find_cached(rx, ry) >= 0) continue;
+                const int32_t slot = find_evict_slot(false);
+                if (slot < 0) break;
+                bake_chunk_into_slot(rx, ry, slot);
+                lru_[static_cast<size_t>(slot)].cx = rx;
+                lru_[static_cast<size_t>(slot)].cy = ry;
+                lru_[static_cast<size_t>(slot)].last_used = (frame_id > 0u) ? (frame_id - 1u) : 0u;
                 baked_any = true;
+                ++bakes_this_frame;
                 ++last_chunks_baked_;
             }
-            lru_[static_cast<size_t>(found)].last_used = frame_id;
-            visible_chunks_.push_back(VisibleChunk{cx, cy, found});
         }
     }
 
     if (baked_any) {
 #if defined(__EMSCRIPTEN__)
-        // Detach COLOR_ATTACHMENT0 from mask_fbo_ before unbinding and generating mipmaps
-        // so mobile WebGL2 drivers never hit a feedback-loop or stale-attachment stall.
         gl::framebuffer_texture_layer(gl::kFramebuffer, gl::kColorAttachment0, 0u, 0, 0);
 #endif
         gl::bind_framebuffer(gl::kFramebuffer, restore_fbo);
-#if defined(__EMSCRIPTEN__)
-        if (baked_land_array_ != 0u) {
-            gl::active_texture(gl::kTexture0);
-            gl::bind_texture(gl::kTexture2DArray, baked_land_array_);
-            gl::generate_mipmap(gl::kTexture2DArray);
-            gl::bind_texture(gl::kTexture2DArray, 0u);
-        }
-#endif
     }
 
     // Build and upload land + water-bearing chunk instance lists ONCE per frame (exact-size stream orphan, zero pass stalls!)

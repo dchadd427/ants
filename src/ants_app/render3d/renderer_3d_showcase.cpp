@@ -1692,6 +1692,8 @@ void Renderer3D::draw_earlyz_prepass(size_t items_offset,
     gl::enable(gl::kDepthTest);
     gl::depth_mask(gl::kTrue);
     gl::depth_func(gl::kLess);
+    gl::enable(gl::kPolygonOffsetFill);
+    gl::polygon_offset(1.0f, 1.0f);
     gl::color_mask(gl::kFalse, gl::kFalse, gl::kFalse, gl::kFalse);
 
     shadow_prog_.use();
@@ -1732,6 +1734,7 @@ void Renderer3D::draw_earlyz_prepass(size_t items_offset,
     }
 
     shadow_prog_.set_int("u_prepassMode", 0);
+    gl::disable(gl::kPolygonOffsetFill);
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
     gl::bind_vertex_array(0u);
 }
