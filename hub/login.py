@@ -102,7 +102,7 @@ DESKTOP_CONFIRM_HTML = (
     '<body><main><h1>Sign in to Ants desktop?</h1><p>Check that this code matches the one shown in the Ants desktop app before continuing to Discord:</p>'
     '<p class="code">@USER_CODE@</p><form method="POST" action="/hub/login/confirm"><input type="hidden" name="code" value="@CODE@">'
     '<input type="hidden" name="csrf" value="@CSRF@"><button type="submit">Continue to Discord</button></form>'
-    '<p class="note">If you did not start this from Ants, close this tab.</p></main></body></html>\n'
+    '<p class="note">This gives a desktop app full access to your account; continue only if you started it on your own computer. If you did not start this from Ants, close this tab.</p></main></body></html>\n'
 )
 DESKTOP_DONE_HTML = (
     '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'

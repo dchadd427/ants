@@ -37,6 +37,7 @@ const {
   resolveCloseBehavior,
   sanitizeSettingsPatch,
   isSafeExternalUrl,
+  isAllowlistedExternalUrl,
   isAllowedAuthNavUrl,
   isAllowedAdminNavUrl,
   isAllowedMainRendererUrl,
@@ -1695,6 +1696,29 @@ async function getPlatformInfo() {
   };
 }
 
+function openExternalWithPrompt(url, parentWin) {
+  if (!isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) return;
+  if (!IS_PACKAGED || isAllowlistedExternalUrl(url, { isPackaged: IS_PACKAGED })) {
+    shell.openExternal(url).catch(() => {});
+    return;
+  }
+  let host = url;
+  try { host = new URL(url).hostname; } catch (_) {}
+  const owner = parentWin && !parentWin.isDestroyed() ? parentWin : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined);
+  dialog.showMessageBox(owner, {
+    type: 'question',
+    buttons: ['Open in Browser', 'Cancel'],
+    defaultId: 1,
+    cancelId: 1,
+    noLink: true,
+    title: 'Open External Link?',
+    message: `Open external link on ${host}?`,
+    detail: `You are about to open an external website in your browser:\n\n${url}\n\nOnly continue if you trust this host.`,
+  }).then(({ response }) => {
+    if (response === 0) shell.openExternal(url).catch(() => {});
+  }).catch(() => {});
+}
+
 function createWindow() {
   const iconPath = getIconPath();
   mainWindow = new BrowserWindow({
@@ -1726,9 +1750,7 @@ function createWindow() {
     event.preventDefault();
   });
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
-      shell.openExternal(url).catch(() => {});
-    }
+    openExternalWithPrompt(url, mainWindow);
     return { action: 'deny' };
   });
 
@@ -2136,9 +2158,7 @@ async function loginDiscord() {
       }
     });
     win.webContents.setWindowOpenHandler(({ url }) => {
-      if (isSafeExternalUrl(url, { isPackaged: IS_PACKAGED })) {
-        shell.openExternal(url).catch(() => {});
-      }
+      openExternalWithPrompt(url, win);
       return { action: 'deny' };
     });
     win.webContents.on('render-process-gone', () => {

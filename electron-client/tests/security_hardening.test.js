@@ -62,6 +62,15 @@ test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo
 
   assert.equal(guards.isSafeExternalUrl('http://example.com', { isPackaged: true }), false);
   assert.equal(guards.isSafeExternalUrl('https://127.0.0.1:8443', { isPackaged: true }), false);
+
+  // L4: allowlisted external hosts open directly; arbitrary https hosts require confirmation prompt
+  assert.equal(guards.isAllowlistedExternalUrl('https://playants.org/', { isPackaged: true }), true);
+  assert.equal(guards.isAllowlistedExternalUrl('https://play.playants.org/matches', { isPackaged: true }), true);
+  assert.equal(guards.isAllowlistedExternalUrl('https://github.com/dchadd427/ants-dist/releases/latest', { isPackaged: true }), true);
+  assert.equal(guards.isAllowlistedExternalUrl('https://discord.gg/example', { isPackaged: true }), true);
+  assert.equal(guards.isAllowlistedExternalUrl('https://evil.example.com/phish', { isPackaged: true }), false);
+  assert.equal(guards.isAllowlistedExternalUrl('https://github.com/other/repo', { isPackaged: true }), false);
+  assert.equal(guards.isAllowlistedExternalUrl('https://playants.org.evil.com/', { isPackaged: true }), false);
   assert.equal(guards.isSafeExternalUrl('https://localhost/test', { isPackaged: true }), false);
 });
 

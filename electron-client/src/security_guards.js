@@ -184,6 +184,30 @@ function isSafeExternalUrl(rawUrl, options) {
   return parsed.protocol === 'https:' || parsed.protocol === 'http:';
 }
 
+const TRUSTED_EXTERNAL_HOSTS = new Set([
+  'playants.org',
+  'play.playants.org',
+  'beta.playants.org',
+  'discord.com',
+  'discord.gg',
+]);
+
+function isAllowlistedExternalUrl(rawUrl, options) {
+  if (!isSafeExternalUrl(rawUrl, options)) return false;
+  let parsed;
+  try {
+    parsed = new URL(String(rawUrl).trim());
+  } catch (_err) {
+    return false;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, '');
+  const isPackaged = Boolean(options && options.isPackaged);
+  if (!isPackaged && isLoopbackHost(host)) return true;
+  if (TRUSTED_EXTERNAL_HOSTS.has(host) || host.endsWith('.playants.org')) return true;
+  if (host === 'github.com' && /^\/dchadd427\/ants(?:-3d|-dist)?(?:\/|$)/i.test(parsed.pathname || '')) return true;
+  return false;
+}
+
 function isDiscordAuthHost(hostname) {
   const h = String(hostname || '').trim().toLowerCase().replace(/\.+$/, '');
   if (!h) return false;
@@ -726,6 +750,7 @@ module.exports = {
   resolveCloseBehavior,
   sanitizeSettingsPatch,
   isSafeExternalUrl,
+  isAllowlistedExternalUrl,
   isDiscordAuthHost,
   isAllowedAuthNavUrl,
   isAllowedAdminNavUrl,

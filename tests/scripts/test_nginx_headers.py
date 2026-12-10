@@ -344,7 +344,7 @@ def lobby_policy(host):
 
 
 def game_policy(host):
-    return dict(common_policy(host), **{"script-src": sorted(["'self'", "'unsafe-inline'", "'wasm-unsafe-eval'", "'unsafe-eval'"]), "frame-ancestors": ["'self'"]})
+    return dict(common_policy(host), **{"script-src": sorted(["'self'", "'wasm-unsafe-eval'", "'unsafe-eval'"]), "frame-ancestors": ["'self'"]})
 
 
 def csp_is(want):
