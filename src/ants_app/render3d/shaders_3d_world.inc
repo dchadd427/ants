@@ -342,6 +342,9 @@ uniform sampler2D u_noiseTex;
 #if defined(ANTS_WEBGL)
 uniform sampler2DArray u_detailLut;
 uniform sampler2DArray u_bakedLandArray;
+uniform sampler2DShadow u_shadowDynMap;
+uniform float u_shadowDynTexel;
+uniform int u_useShadowDynMap;
 #endif
 uniform mat4 u_lightViewProj;
 uniform vec2 u_mapSize;
@@ -797,6 +800,74 @@ float sampleTileShadow(vec3 wp) {
     vec3 proj = lp.xyz / lp.w * 0.5 + 0.5;
     if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z >= 0.999) return 1.0;
     float softRaw = max(u_shadowSoftness, 1.0);
+#if defined(ANTS_WEBGL)
+    // WebGL2 Castano bilinear-weighted PCF (1 tap Low, 4 taps Medium, max 9 taps High/Ultra) + dynamic ant shadow split.
+    float staticSh = 1.0;
+    if (u_quality <= 0) {
+        float z0 = proj.z - 0.00045;
+        staticSh = texture(u_shadowMap, vec3(proj.xy, z0));
+    } else if (u_quality == 1) {
+        float soft = clamp(softRaw, 1.0, 1.75);
+        float z1 = proj.z - (0.00045 + 0.00010 * (soft - 1.0));
+        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+        vec2 uv = proj.xy * shadowSize + 0.5;
+        vec2 f = fract(uv);
+        float uw0 = 3.0 - 2.0 * f.x;
+        float uw1 = 1.0 + 2.0 * f.x;
+        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * soft * u_shadowTexel;
+        float u1 = (f.x / uw1 + 1.0 - f.x) * soft * u_shadowTexel;
+        float vw0 = 3.0 - 2.0 * f.y;
+        float vw1 = 1.0 + 2.0 * f.y;
+        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * soft * u_shadowTexel;
+        float v1 = (f.y / vw1 + 1.0 - f.y) * soft * u_shadowTexel;
+        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z1))
+                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z1))
+                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z1))
+                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z1));
+        staticSh = vis * (1.0 / 16.0);
+    } else {
+        float stepF = (softRaw > 2.2) ? clamp(softRaw * 0.52, 1.0, 1.95) : clamp(softRaw * 0.75, 1.0, 1.45);
+        float z2 = proj.z - (0.00045 + 0.00014 * max(stepF - 0.75, 0.0));
+        float shadowSize = 1.0 / max(u_shadowTexel, 1e-6);
+        vec2 uv = proj.xy * shadowSize + 0.5;
+        vec2 f = fract(uv);
+        float uw0 = 4.0 - 3.0 * f.x;
+        float uw1 = 7.0;
+        float uw2 = 1.0 + 3.0 * f.x;
+        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * stepF * u_shadowTexel;
+        float u1 = ((3.0 + f.x) / uw1 - f.x) * stepF * u_shadowTexel;
+        float u2 = (f.x / uw2 + 2.0 - f.x) * stepF * u_shadowTexel;
+        float vw0 = 4.0 - 3.0 * f.y;
+        float vw1 = 7.0;
+        float vw2 = 1.0 + 3.0 * f.y;
+        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * stepF * u_shadowTexel;
+        float v1 = ((3.0 + f.y) / vw1 - f.y) * stepF * u_shadowTexel;
+        float v2 = (f.y / vw2 + 2.0 - f.y) * stepF * u_shadowTexel;
+        float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z2))
+                  + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z2))
+                  + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z2))
+                  + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z2))
+                  + uw1 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v1), z2))
+                  + uw2 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v1), z2))
+                  + uw0 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v2), z2))
+                  + uw1 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v2), z2))
+                  + uw2 * vw2 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v2), z2));
+        staticSh = vis * (1.0 / 144.0);
+    }
+    if (u_useShadowDynMap == 0) return staticSh;
+    float zDyn = proj.z - 0.00055;
+    float dynSh = 1.0;
+    if (u_quality <= 0) {
+        dynSh = texture(u_shadowDynMap, vec3(proj.xy, zDyn));
+    } else {
+        float ds = u_shadowDynTexel * clamp(softRaw * 0.65, 0.75, 1.45);
+        dynSh = 0.25 * (texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.65,  0.25) * ds, zDyn))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.65, -0.25) * ds, zDyn))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2(-0.25,  0.65) * ds, zDyn))
+                      + texture(u_shadowDynMap, vec3(proj.xy + vec2( 0.25, -0.65) * ds, zDyn)));
+    }
+    return min(staticSh, dynSh);
+#else
     if (u_quality <= 0) {
         float z0 = proj.z - 0.00045;
         return texture(u_shadowMap, vec3(proj.xy, z0));
@@ -863,6 +934,7 @@ float sampleTileShadow(vec3 wp) {
                + texture(u_shadowMap, vec3(proj.xy + vec2(-s0,  s0), z3))
                + texture(u_shadowMap, vec3(proj.xy + vec2( s0,  s0), z3))) * 9.0;
     return vis * (1.0 / 64.0);
+#endif
 }
 
 float sampleFogVis(vec2 wp) {

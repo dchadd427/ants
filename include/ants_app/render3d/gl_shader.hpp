@@ -54,6 +54,8 @@ public:
 
     void use() const noexcept;
     gl::GLint uniform_loc(const char* name) const;
+    size_t cached_uniform_count() const noexcept { return uniform_cache_count_; }
+    uint64_t uniform_gl_queries() const noexcept { return uniform_gl_queries_; }
     bool bind_uniform_block(const char* block_name, gl::GLuint binding_point) const;
 
     void set_int(const char* name, gl::GLint v) const;
@@ -68,13 +70,19 @@ public:
     void set_mat4(const char* name, const float* m16) const;
 
 private:
-    struct UniformEntry {
+    struct UniformSlot {
+        uint64_t hash{0u};
         std::string name;
         gl::GLint loc{-1};
+        bool occupied{false};
     };
 
+    void rehash_uniform_cache(size_t new_cap) const;
+
     gl::GLuint program_{0};
-    mutable std::vector<UniformEntry> uniform_cache_;
+    mutable std::vector<UniformSlot> uniform_cache_;
+    mutable size_t uniform_cache_count_{0u};
+    mutable uint64_t uniform_gl_queries_{0u};
 };
 
 /// Move-only RAII OpenGL Uniform Buffer Object (`GL_UNIFORM_BUFFER`).

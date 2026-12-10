@@ -1362,6 +1362,24 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_pbr.find("#define ANTS_WEBGL 1") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("bool doProcNoise = false;") != std::string::npos);
         ASSERT_TRUE(webgl_pbr.find("#define PBR_MP mediump") != std::string::npos);
+        // Phase 2 WebGL2 Castano PCF (max 9 taps) + dynamic ant shadow split (Desktop 330 Core untouched)
+        ASSERT_TRUE(webgl_land.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
+        ASSERT_TRUE(webgl_land.find("return min(staticSh, dynSh);") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("uniform sampler2DShadow u_shadowDynMap;") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("staticSh = vis * (1.0 / 144.0);") != std::string::npos);
+        ASSERT_TRUE(webgl_pbr.find("return min(staticSh, dynSh);") != std::string::npos);
+        // Phase 2 WebGL2 Early-Z depth prepass shader preprocessing (Desktop 330 Core leaves ANTS_WEBGL undefined)
+        const std::string desktop_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, false);
+        const std::string webgl_sh_vs = preprocess_glsl(Renderer3D::shadow_vs_source(), ShaderStage::Vertex, true);
+        const std::string desktop_sh_fs = preprocess_glsl(Renderer3D::shadow_fs_source(), ShaderStage::Fragment, false);
+        const std::string webgl_sh_fs = preprocess_glsl(Renderer3D::shadow_fs_source(), ShaderStage::Fragment, true);
+        ASSERT_TRUE(desktop_sh_vs.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(desktop_sh_fs.find("#define ANTS_WEBGL 1") == std::string::npos);
+        ASSERT_TRUE(webgl_sh_vs.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_sh_vs.find("uniform int u_prepassMode;") != std::string::npos);
+        ASSERT_TRUE(webgl_sh_fs.find("#define ANTS_WEBGL 1") != std::string::npos);
+        ASSERT_TRUE(webgl_sh_fs.find("if (u_prepassMode != 0)") != std::string::npos);
 
         const std::string desktop_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, false);
         const std::string webgl_fxaa = preprocess_glsl(Renderer3D::fxaa_fs_source(), ShaderStage::Fragment, true);
@@ -1935,18 +1953,39 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
                                       &bake_err));
         ASSERT_TRUE(bake_err.empty());
         ASSERT_TRUE(static_cast<bool>(bake_prog));
+        // Verify GlShaderProgram uniform location hash cache eliminates redundant glGetUniformLocation calls.
+        ASSERT_EQ(bake_prog.cached_uniform_count(), 0u);
+        ASSERT_EQ(bake_prog.uniform_gl_queries(), 0u);
+        const ants::gl::GLint loc_a = bake_prog.uniform_loc("u_mapSize");
+        const ants::gl::GLint loc_b = bake_prog.uniform_loc("u_chunkOrigin");
+        const ants::gl::GLint loc_missing = bake_prog.uniform_loc("u_nonexistentUniform");
+        ASSERT_GE(loc_a, 0);
+        ASSERT_GE(loc_b, 0);
+        ASSERT_EQ(loc_missing, -1);
+        ASSERT_EQ(bake_prog.cached_uniform_count(), 3u);
+        ASSERT_EQ(bake_prog.uniform_gl_queries(), 3u);
+        for (int i = 0; i < 16; ++i) {
+            ASSERT_EQ(bake_prog.uniform_loc("u_mapSize"), loc_a);
+            ASSERT_EQ(bake_prog.uniform_loc("u_chunkOrigin"), loc_b);
+            ASSERT_EQ(bake_prog.uniform_loc("u_nonexistentUniform"), -1);
+        }
+        ASSERT_EQ(bake_prog.uniform_gl_queries(), 3u);
         bake_prog.destroy();
         ASSERT_TRUE(!static_cast<bool>(bake_prog));
+        ASSERT_EQ(bake_prog.cached_uniform_count(), 0u);
+        ASSERT_EQ(bake_prog.uniform_gl_queries(), 0u);
 
         ASSERT_TRUE(renderer.renderer_3d() != nullptr);
-        // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with MSAA FBO:
-        // WebGL2 High uses 2048 shadow map vs Desktop 4096 (-48 MiB), kMaxWebSlots (20) vs kMaxDesktopSlots (26)
-        // mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps baked_land_array_ (+26.67 MiB),
-        // and 1920x1080 2x MSAA renderbuffer FBO + single-sampled RGBA8 resolve texture (+39.55 MiB when mask_slots >= 20).
+        // Project WebGL2 High VRAM from Desktop High EXT 1024x256 at native 1080p with MSAA FBO + split shadows:
+        // WebGL2 High uses 2048 static shadow map vs Desktop 4096 (-48 MiB) + 1024 dynamic ant shadow map (+4 MiB),
+        // kMaxWebSlots (20) vs kMaxDesktopSlots (26) mask slots (-17.1 MiB), 512x512x20 RGBA8 + mipmaps
+        // baked_land_array_ (+26.67 MiB), and 1920x1080 2x MSAA FBO + resolve texture (+39.55 MiB).
         const uint64_t desktop_vram = renderer.renderer_3d()->approx_vram_bytes();
         const uint64_t shadow_savings =
             (4096ull * 4096ull - static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false)) *
                                  static_cast<uint64_t>(Renderer3D::web_shadow_map_size_for(GraphicsQuality::High, false))) * 4ull;
+        const uint64_t dyn_shadow_bytes = Renderer3D::web_dyn_shadow_vram_bytes();
+        ASSERT_EQ(dyn_shadow_bytes, 4ull * 1024ull * 1024ull);
         const int64_t mask_slot_bytes =
             static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) *
             static_cast<int64_t>(TerrainRenderer3D::kChunkTexSize) * 4ll;
@@ -1957,12 +1996,13 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
         ASSERT_EQ(web_msaa, 2);
         const uint64_t msaa_fbo_bytes = Renderer3D::web_msaa_fbo_vram_bytes(1920, 1080, web_msaa);
         const int64_t web_projected_signed =
-            static_cast<int64_t>(desktop_vram) - static_cast<int64_t>(shadow_savings) + mask_delta +
+            static_cast<int64_t>(desktop_vram) - static_cast<int64_t>(shadow_savings) +
+            static_cast<int64_t>(dyn_shadow_bytes) + mask_delta +
             static_cast<int64_t>(TerrainRenderer3D::web_baked_land_vram_bytes(TerrainRenderer3D::kMaxWebSlots)) +
             static_cast<int64_t>(msaa_fbo_bytes);
         ASSERT_GT(web_projected_signed, 0ll);
         const uint64_t web_projected_vram = static_cast<uint64_t>(web_projected_signed);
-        std::cout << " [WebGL2 High 1080p+" << web_msaa << "xMSAA projected VRAM: "
+        std::cout << " [WebGL2 High 1080p+" << web_msaa << "xMSAA+SplitShadow projected VRAM: "
                   << (static_cast<double>(web_projected_vram) / (1024.0 * 1024.0)) << " MiB] ";
         ASSERT_LT(web_projected_vram, 256ull * 1024ull * 1024ull);
     } TEST_END();
