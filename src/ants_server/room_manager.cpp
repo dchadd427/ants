@@ -1078,6 +1078,14 @@ RoomManager::JobEnd RoomManager::advance(Restoring& job, uint32_t slice_ms, cons
             if (!refusal.empty()) return end_job(job, refusal, now_ms);
             job.room = std::make_unique<Room>(room_spec_of(job.rec->head), std::move(entry), std::move(level), job.rec->head.start.seed, now_ms, &log_budget_);
             job.room->set_restart_store(restart_.get());
+            const bool test_map = MapStore::is_test_map_name(job.rec->head.map);
+            const bool visitor_made = job.rec->head.public_room;
+            if (test_map) job.room->set_replay_store(nullptr, "unlisted test map");
+            else if (replays_ == nullptr) job.room->set_replay_store(nullptr, "this server keeps no replays");
+            else if (visitor_made && !replay_demo_) job.room->set_replay_store(nullptr, "this server does not keep the matches of demo rooms (--replay-demo)");
+            else job.room->set_replay_store(replays_.get());
+            job.room->set_live_board(&live_board_);
+            job.room->set_unrecorded_sink([this](UnrecordedMatch&& match) { keep_unrecorded(std::move(match)); });
             if (job.room->begin_replay(*job.rec, cfg.restart_vote_after_ms, why) != Room::ReplayBegin::Ready) return end_job(job, "ended by a restart of the server: " + why, now_ms);
             return JobEnd::More;
         }

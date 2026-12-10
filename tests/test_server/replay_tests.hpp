@@ -1,7 +1,7 @@
 // The tests of the replays that the server keeps (ants_server/replay_store.hpp, Room, RoomManager::enable_replays and the control calls GET /replays, GET and DELETE /replays/<file>): a whole match
 // through the door is kept and plays out to the same state on a fresh engine, the people's typed names are in it (and a seat that was given none is the color), a bot has its name, no address or
 // room code is, short and unrecorded matches are not kept (and the status says why, a recording that failed in its own words: S3.244, with one line in the log, and by the room's count of ticks to the tick: S3.245),
-// a server that is stopped keeps the match that runs, a room that came back from a restart record does not record, the limits show in the status and the log, and the two doors (the secret's and the
+// a server that is stopped keeps the match that runs, a room that came back from a restart record records from tick 0 and joins the live board once restored, the limits show in the status and the log, and the two doors (the secret's and the
 // public one) answer as they should. The live door (S3.176 - S3.179: GET /live and GET /live/<id> in front of real rooms: a match is listed from the moment its room starts it, its snapshot grows and plays on the real map,
 // a match with two or more people is shown 30 seconds late and nothing asked for can show more, the id says where the file is when the match ends or that it ended too soon to be kept, no room code is anywhere). The store's own rules (names, ages, sizes, a folder with other things in it) are test_replay_store.cpp, the board's (ids, the list,
 // the cache, the memory of ended matches) test_live_board.cpp. Included by test_server_files.cpp, which holds (through server_fixtures.hpp) the harness (TEST_CASE, ASSERT_*, World, PWorld, Client); test_server.cpp calls run_replay_tests().
@@ -597,7 +597,7 @@ void run_replay_tests() {
         ASSERT_TRUE(plays_out(f.rep, played) && played.turns == f.rep.total_turns);
     } TEST_END();
 
-    TEST_CASE("S3.166 A Match That Was Brought Back After A Restart Of The Server Is Not Kept (The Part Before The Restart Was Not Seen): The File Of A Server That Is Stopped Is Not Made For A Room That Stays In Its Record, And The Restored Room Says Why It Records Nothing") {
+    TEST_CASE("S3.166 A Match Brought Back From A Restart Record Preserves Its Replay From Tick 0 Through Post-Restart Play, Joins The Live Board Only After finish_replay(), And A Refused Restore Leaves No Stray Replay Or Live Entry") {
         ReplayClock clock;
         PWorld w("replay-restart");
         const ReplayConfig config = replay_config("replay-restart-folder", &clock);
@@ -609,6 +609,7 @@ void run_replay_tests() {
         std::vector<RClient*> m = play_room(w, held_spec("RST-1", 2), 36000);
         RoomStatus s = w.status("RST-1");
         ASSERT_TRUE(s.state == RoomState::Running && s.turns >= 600 && !s.restored && s.replay_note.empty() && s.record_kept);
+        const uint32_t pre_restart_turns = s.turns;
         w.stop_server(true);                                                                              // (SIGTERM: the record is made durable and stays; the room is not closed)
         ASSERT_EQ(w.kept_at_stop, size_t{1});
         {
@@ -617,25 +618,92 @@ void run_replay_tests() {
             ASSERT_TRUE(after.prepare(why));
             ASSERT_EQ(after.count(), size_t{0});                                                          // (the room waits in its record: no file of its match yet)
         }
+        {   // direct sliced restore on a Room: live_board_ must stay empty during begin_replay() and mid-replay_step(), register only on finish_replay(), and stay empty if a checkpoint refuses the record
+            const std::string rec_path = w.record_path("RST-1");
+            RestartStore rstore(w.restart);
+            std::string why;
+            ASSERT_TRUE(rstore.prepare(why));
+            ReplayStore rep_store(replay_config("replay-restart-slice-store", &clock));
+            ASSERT_TRUE(rep_store.prepare(why));
+            LiveBoard board([&]() { return clock.now; });
+            const RestartLoaded rec = read_restart_record(rec_path, 1ull << 30, RestartRead::Streaming);
+            ASSERT_TRUE(rec.ok() && rec.turn_count >= 600 && !rec.checks.empty());
+            MapStore maps(maps_dir());
+            MapEntry entry;
+            ASSERT_TRUE(maps.find(rec.head.map, entry));
+            assets::LevelData level;
+            ASSERT_TRUE(level.load_from_file(entry.path));
+            {   // successful sliced restore: live board gets the match only when replay_step finishes (finish_replay)
+                auto room = std::make_unique<Room>(room_spec_of(rec.head), entry, level, rec.head.start.seed, 500, nullptr);
+                room->set_restart_store(&rstore);
+                room->set_replay_store(&rep_store);
+                room->set_live_board(&board);
+                ASSERT_TRUE(room->begin_replay(rec, 90000, why) == Room::ReplayBegin::Ready);
+                ASSERT_TRUE(board.list().empty() && room->live_id().empty());
+                uint32_t fake_ms = 0;
+                const auto tick_clock = [&]() { return fake_ms++; };
+                const Room::ReplayStep first = room->replay_step(1, tick_clock, why);
+                ASSERT_TRUE(first == Room::ReplayStep::More);
+                ASSERT_TRUE(board.list().empty() && room->live_id().empty());
+                Room::ReplayStep step = first;
+                while (step == Room::ReplayStep::More) step = room->replay_step(10000, tick_clock, why);
+                ASSERT_MSG(step == Room::ReplayStep::Replayed, why);
+                const std::vector<LiveMatch> listed = board.list();
+                ASSERT_EQ(listed.size(), size_t{1});
+                ASSERT_TRUE(!room->live_id().empty() && listed[0].id == room->live_id());
+                ASSERT_EQ(listed[0].turns, rec.turn_count);
+                ASSERT_TRUE(listed[0].scores.known);
+            }
+            ASSERT_TRUE(board.list().empty());
+            {   // refused mid-replay (bad checkpoint hash): no live-board entry and no stray replay
+                RestartLoaded bad = read_restart_record(rec_path, 1ull << 30, RestartRead::Streaming);
+                ASSERT_TRUE(bad.ok() && !bad.checks.empty());
+                bad.checks[0].hash ^= 1ull;
+                auto room = std::make_unique<Room>(room_spec_of(bad.head), entry, level, bad.head.start.seed, 500, nullptr);
+                room->set_restart_store(&rstore);
+                room->set_replay_store(&rep_store);
+                room->set_live_board(&board);
+                ASSERT_TRUE(room->begin_replay(bad, 90000, why) == Room::ReplayBegin::Ready);
+                ASSERT_TRUE(board.list().empty() && room->live_id().empty());
+                const Room::ReplayStep step = room->replay_step(100000, []() { return 0u; }, why);
+                ASSERT_TRUE(step == Room::ReplayStep::Refused);
+                ASSERT_TRUE(board.list().empty() && room->live_id().empty());
+                ASSERT_EQ(rep_store.count(), size_t{0});
+            }
+        }
         w.start_server(500);
         s = w.status("RST-1");
         ASSERT_TRUE(s.state == RoomState::Running && s.restored);
-        ASSERT_TRUE(!s.replay_kept && s.replay_note.find("restart record") != std::string::npos);
-        {   // the list of rooms leaves out the replay of a room that is not kept (a thousand restored rooms are ONE answer of at most 1 MiB: the restore check of tests/scripts/test_ants_server.sh), the room's own call has it
+        ASSERT_TRUE(!s.replay_kept && s.replay_note.empty());
+        {   // the live board shows the restored match with its restored turns and initial scores; GET /rooms leaves out "replay" while not yet kept (1,000 restored rooms still fit under kMaxResponseBytes)
+            const std::vector<LiveMatch> live = w.mgr->live_board().list();
+            ASSERT_EQ(live.size(), size_t{1});
+            ASSERT_EQ(live[0].turns, s.restored_turns);
+            ASSERT_TRUE(live[0].scores.known);
             const ctl::JsonValue list = replay_json_of(replay_call(*w.mgr, "GET", "/rooms"));
             ASSERT_TRUE(list.get("rooms").size() == 1 && list.get("rooms").at(0).get("code").str() == "RST-1" && !list.get("rooms").at(0).has("replay"));
-            ASSERT_TRUE(replay_json_of(replay_call(*w.mgr, "GET", "/rooms/RST-1")).get("replay").get("note").str().find("restart record") != std::string::npos);
+            ASSERT_TRUE(replay_json_of(replay_call(*w.mgr, "GET", "/rooms/RST-1")).get("replay").get("note").str().empty());
             ASSERT_TRUE(ctl::to_json(list.get("rooms").at(0)).size() * 1000 < ctl::HttpServer::kMaxResponseBytes);       // (and the thousand of the script fit)
         }
         ASSERT_TRUE(w.until([&]() { return !w.status("RST-1").paused; }, 90000));
         w.play_to_the_end("RST-1");
         const RoomStatus end = w.status("RST-1");
-        ASSERT_TRUE(end.state == RoomState::Finished && end.restored);
-        ASSERT_TRUE(!end.replay_kept && end.replay_file.empty() && end.replay_note.find("restart record") != std::string::npos);
-        ASSERT_EQ(w.mgr->replay_store()->count(), size_t{0});
-        ASSERT_TRUE(fs::is_empty(config.dir));
+        ASSERT_TRUE(end.state == RoomState::Finished && end.restored && end.turns > pre_restart_turns);
+        ASSERT_TRUE(end.replay_kept && !end.replay_file.empty() && end.replay_note.empty());
+        ASSERT_TRUE(w.mgr->live_board().list().empty());
+        ASSERT_EQ(w.mgr->replay_store()->count(), size_t{1});
+        {
+            const StoredReplay f = load_stored(*w.mgr->replay_store(), end.replay_file);
+            ASSERT_TRUE(f.ok && f.rep.complete && f.rep.match_over);
+            ASSERT_MSG(f.rep.total_turns >= end.ticks && f.rep.total_turns <= end.ticks + 2,
+                       "turns " + std::to_string(f.rep.total_turns) + " ticks " + std::to_string(end.ticks));
+            ASSERT_TRUE(f.rep.total_turns > pre_restart_turns);
+            ASSERT_EQ(f.rep.final_hash, end.referee_hash);
+            replay::Outcome played;
+            ASSERT_TRUE(plays_out(f.rep, played) && played.complete && played.match_over && played.turns == f.rep.total_turns && played.hashes_checked > 5 && played.hash == end.referee_hash);
+        }
         (void)m;
-        {   // a record that this server cannot bring back (it was written under another network protocol) makes a failed room: it says that no match of it was recorded, and the store holds nothing
+        {   // a record that this server cannot bring back (it was written under another network protocol) makes a failed room: it says that no match of it was recorded, and neither the store nor the live board holds anything
             PWorld r("replay-refused");
             const ReplayConfig refused_config = replay_config("replay-refused-folder", &clock);
             r.configure = [&](RoomManager& mgr) {
@@ -654,6 +722,7 @@ void run_replay_tests() {
             ASSERT_TRUE(f.replay_note.find("not brought back from its restart record") != std::string::npos);
             ASSERT_TRUE(replay_json_of(replay_call(*r.mgr, "GET", "/rooms/RST-2")).get("replay").get("note").str().find("not brought back") != std::string::npos);
             ASSERT_EQ(r.mgr->replay_store()->count(), size_t{0});
+            ASSERT_TRUE(r.mgr->live_board().list().empty());
         }
     } TEST_END();
 
