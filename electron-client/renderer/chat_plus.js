@@ -79,6 +79,7 @@
     Object.freeze({ name: 'bans', usage: '/bans', desc: 'List currently banned players', category: 'admin', minRole: 'admin', argType: '' }),
     Object.freeze({ name: 'noimages', usage: '/noimages <player>', desc: 'Revoke chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
     Object.freeze({ name: 'images', usage: '/images <player>', desc: 'Restore chat image posting for a player', category: 'admin', minRole: 'admin', argType: 'player' }),
+    Object.freeze({ name: 'bots', usage: '/bots <count|status|stop> [opts]', desc: 'Start, check, or stop server bot matches', category: 'admin', minRole: 'admin', argType: '' }),
   ]);
 
   function getVisibleCommands(role) {
@@ -1514,6 +1515,11 @@
               const noArgCmds = new Set(['help', 'who', 'online', 'flip', 'shrug', 'roll', 'clear', 'ignored', 'host', 'unpin', 'mutes', 'bans']);
               if (selected && exactTyped === `/${selected.name}` && noArgCmds.has(selected.name)) {
                 closePopup();
+                if (input.tagName === 'TEXTAREA' && form) {
+                  ev.preventDefault();
+                  if (typeof form.requestSubmit === 'function') form.requestSubmit();
+                  else form.dispatchEvent(new Event('submit', { cancelable: true }));
+                }
                 return; // let form submit execute
               }
             }
@@ -1526,6 +1532,14 @@
             closePopup();
             return;
           }
+        }
+
+        // Submit multi-line textarea on Enter (Shift+Enter inserts newline)
+        if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && input.tagName === 'TEXTAREA' && form) {
+          ev.preventDefault();
+          if (typeof form.requestSubmit === 'function') form.requestSubmit();
+          else form.dispatchEvent(new Event('submit', { cancelable: true }));
+          return;
         }
 
         // Escape cancels active reply quote bar
@@ -1849,7 +1863,7 @@
 
       // Mod/Admin commands — forward to hub WS (authorized server-side as well)
       const modSet = new Set(['mute', 'unmute', 'kick', 'announce', 'pin', 'unpin', 'mutes', 'rename', 'inspect', 'del']);
-      const adminSet = new Set(['ban', 'unban', 'bans', 'noimages', 'images']);
+      const adminSet = new Set(['ban', 'unban', 'bans', 'noimages', 'images', 'bots']);
       if (modSet.has(cmd) || adminSet.has(cmd)) {
         const needed = adminSet.has(cmd) ? 3 : 2;
         if (roleRank(self.role) < needed) {

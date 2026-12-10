@@ -1047,6 +1047,19 @@
         chatBadge.classList.add('hidden');
       }
     }
+    const gamesBadge = $('mobileTabGamesBadge');
+    if (gamesBadge) {
+      const lobbiesCount = Array.isArray(state.hub && state.hub.lobbies) ? state.hub.lobbies.length : 0;
+      const liveCount = Array.isArray(state.hub && state.hub.live) ? state.hub.live.length : 0;
+      const activeGames = lobbiesCount + liveCount;
+      if (activeGames > 0) {
+        gamesBadge.textContent = activeGames > 99 ? '99+' : String(activeGames);
+        gamesBadge.classList.remove('hidden');
+      } else {
+        gamesBadge.textContent = '0';
+        gamesBadge.classList.add('hidden');
+      }
+    }
     const playersBadge = $('mobileTabPlayersBadge');
     if (playersBadge) {
       const statsOnline = state.hub && state.hub.stats && typeof state.hub.stats.online === 'number' ? state.hub.stats.online : 0;
@@ -5603,7 +5616,42 @@
       if (chatImagesCtrl) chatImagesCtrl.onLineDeleted(msg.id);
       renderGlobalChat();
     } else if (msg.t === 'reply') {
-      const text = msg.text || (msg.c === 'help' ? 'Commands: /help, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans' : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`);
+      let text = msg.text || '';
+      if (!text && msg.c === 'bots') {
+        const r = msg.r || '';
+        if (r === 'started') {
+          const held = msg.held ? ` (waiting: ${msg.held})` : '';
+          const every = msg.every_s ? ` every ${msg.every_s}s` : '';
+          text = `/bots: started ${msg.started || 0}, queued ${msg.queued || 0} of ${msg.asked || 0}${every}${held}.`;
+        } else if (r === 'stopped') {
+          text = `/bots: stopped ${msg.stopped || 0} running, dropped ${msg.dropped || 0} queued.`;
+        } else if (r === 'status') {
+          const qs = Array.isArray(msg.queues) ? msg.queues : [];
+          const summary = `/bots status: ${msg.running || 0} running, ${msg.waiting || 0} queued (cap ${msg.at_once || 0}, busy ${msg.busy || 0}).`;
+          if (qs.length > 0) {
+            const parts = qs.map((q) => `${q.by || 'admin'}: ${q.running || 0} run / ${q.remaining || 0} left / ${q.finished || 0} done${q.held ? ` [${q.held}]` : ''}`);
+            text = `${summary} Queues: ${parts.join('; ')}`;
+          } else {
+            text = summary;
+          }
+        } else if (r === 'usage') {
+          text = 'Usage: /bots COUNT [every MIN] [rules highest|187] [bots 2|3|4] [levels easy|medium|hard|mixed|any] [teams free|12-34|...] [map NAME] | /bots status | /bots stop';
+        } else if (r === 'off') {
+          text = '/bots: game server admin door is not enabled on this hub.';
+        } else if (r === 'rate') {
+          text = '/bots: slow down — wait a moment before running another /bots command.';
+        } else if (r === 'queue_full') {
+          text = `/bots: queue is full (${msg.waiting || 0}/${msg.max || 0} waiting).`;
+        } else if (r === 'bad_map' && Array.isArray(msg.close) && msg.close.length > 0) {
+          text = `/bots: map not found. Did you mean: ${msg.close.join(', ')}?`;
+        } else {
+          text = `/bots: ${r || 'done'}`;
+        }
+      } else if (!text) {
+        text = msg.c === 'help'
+          ? 'Commands: /help, /bots, /pin TEXT, /unpin, /mute NAME MIN, /unmute NAME, /kick NAME, /del ID, /noimages NAME, /images NAME, /ban NAME, /unban NAME, /mutes, /bans'
+          : `/${msg.c || 'cmd'}: ${msg.r || 'done'}`;
+      }
       appendGlobalChatLine('System', text, 'sys');
     } else if (msg.t === 'ok') {
       const okCode = msg.c || msg.action || 'ok';
@@ -6753,11 +6801,45 @@
       }
     }
 
+    const autoResizeChatInput = (el) => {
+      if (!el || el.tagName !== 'TEXTAREA') return;
+      el.style.height = 'auto';
+      const maxH = window.innerWidth <= 768 ? 132 : 120;
+      const nextH = Math.min(el.scrollHeight || 0, maxH);
+      if (nextH > 0) el.style.height = `${nextH}px`;
+      el.style.overflowY = (el.scrollHeight || 0) > maxH ? 'auto' : 'hidden';
+    };
+
+    const gChatIn = $('globalChatInput');
+    const rChatIn = $('roomChatInput');
+    if (gChatIn) gChatIn.addEventListener('input', () => autoResizeChatInput(gChatIn));
+    if (rChatIn) rChatIn.addEventListener('input', () => autoResizeChatInput(rChatIn));
+
+    // Keep chat input visible above mobile virtual keyboards (Android Chrome & iOS Safari)
+    if (window.visualViewport) {
+      const syncViewportHeight = () => {
+        const vv = window.visualViewport;
+        if (!vv || !vv.height) return;
+        const h = Math.round(vv.height);
+        document.documentElement.style.setProperty('--app-vvh', `${h}px`);
+        const kbOpen = window.innerHeight - vv.height > 120;
+        document.documentElement.classList.toggle('kb-open', kbOpen);
+        if (kbOpen) {
+          const activeFeed = state.activeChatTab === 'room' ? $('roomChatFeed') : $('globalChatFeed');
+          if (activeFeed) activeFeed.scrollTop = activeFeed.scrollHeight;
+        }
+      };
+      window.visualViewport.addEventListener('resize', syncViewportHeight);
+      window.visualViewport.addEventListener('scroll', syncViewportHeight);
+      syncViewportHeight();
+    }
+
     $('roomChatForm').addEventListener('submit', (ev) => {
       ev.preventDefault();
-      const raw = $('roomChatInput').value.trim();
+      const raw = $('roomChatInput').value.replace(/[\r\n]+/g, ' ').trim();
       if (!raw) return;
       $('roomChatInput').value = '';
+      autoResizeChatInput($('roomChatInput'));
       if (roomComposerCtrl) roomComposerCtrl.recordHistory(raw);
       if (chatPlusCtrl) {
         chatPlusCtrl.handleComposerSubmit('room', raw);
@@ -7020,6 +7102,7 @@
       }
       if (!text) return;
       $('globalChatInput').value = '';
+      autoResizeChatInput($('globalChatInput'));
       if (globalComposerCtrl) globalComposerCtrl.recordHistory(text);
       if (chatPlusCtrl) {
         chatPlusCtrl.handleComposerSubmit('global', text);
