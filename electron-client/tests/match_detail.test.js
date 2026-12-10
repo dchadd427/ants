@@ -1122,3 +1122,46 @@ test('match_detail and match_history contain zero XSS sinks, zero legacy orange,
     assert.ok(!src.toLowerCase().includes(forbidden), 'No forbidden term in ' + path.basename(file));
   }
 });
+
+test('match_history custom filters: Real Players vs Bots Only, player/map search, mode, and format', () => {
+  const matchHistory = require('../renderer/match_history.js');
+  const humanVsBot = {
+    id: 'm1',
+    map: 'TREASURE.LVL',
+    mode: 'highest-score',
+    format: '2v2',
+    seats: [
+      { name: '[bLiNd] dAwGy', bot: '' },
+      { name: 'Arlo', bot: 'Hard' },
+    ],
+  };
+  const botsOnly = {
+    id: 'm2',
+    map: 'TINY.LVL',
+    mode: '187',
+    format: 'ffa4',
+    seats: [
+      { name: 'Arlo', bot: 'Hard' },
+      { name: 'Wren', bot: 'Medium' },
+    ],
+  };
+
+  assert.equal(matchHistory.matchHasRealPlayer(humanVsBot), true);
+  assert.equal(matchHistory.matchIsBotsOnly(humanVsBot), false);
+  assert.equal(matchHistory.matchHasRealPlayer(botsOnly), false);
+  assert.equal(matchHistory.matchIsBotsOnly(botsOnly), true);
+
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { who: 'people' }), true);
+  assert.equal(matchHistory.matchesCustomFilters(botsOnly, { who: 'people' }), false);
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { who: 'computers' }), false);
+  assert.equal(matchHistory.matchesCustomFilters(botsOnly, { who: 'computers' }), true);
+
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { q: 'dawgy' }), true);
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { q: 'treasure' }), true);
+  assert.equal(matchHistory.matchesCustomFilters(botsOnly, { q: 'dawgy' }), false);
+
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { mode: 'highest-score', format: 'team' }), true);
+  assert.equal(matchHistory.matchesCustomFilters(humanVsBot, { mode: '187' }), false);
+  assert.equal(matchHistory.matchesCustomFilters(botsOnly, { mode: '187', format: 'ffa' }), true);
+  assert.equal(matchHistory.matchesCustomFilters(botsOnly, { format: '1v1' }), false);
+});
