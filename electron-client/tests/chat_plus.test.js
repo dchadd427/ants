@@ -861,7 +861,13 @@ test('Section 26: Mobile long-press reveals out-of-flow actions, cancels on move
   const row2Author = findClass(row2, 'chat-author')[0];
   assert.ok(row2Author, 'consecutive message must still render colored .chat-author');
   assert.equal(row2Author.classList.contains('gold'), true, 'consecutive message author must retain gold color class');
-  assert.equal(findClass(row2, 'admin').length, 1, 'consecutive admin message must retain ADMIN badge');
+  assert.equal(findClass(row1, 'admin').length, 0, 'admin message must not render inline ADMIN badge');
+  assert.equal(findClass(row2, 'admin').length, 0, 'consecutive admin message must not render inline ADMIN badge');
+
+  const modLine1 = { id: 103, ts: '12:02', tsMs: 3000, author: 'Bob', kind: 'gold', role: 'mod', text: 'Mod first' };
+  const modLine2 = { id: 104, ts: '12:02', tsMs: 4000, author: 'Bob', kind: 'gold', role: 'mod', text: 'Mod second' };
+  const modRow2 = ctrl.renderMessageRow(modLine2, modLine1, { channel: 'global', knownNames: [] });
+  assert.equal(findClass(modRow2, 'mod').length, 1, 'consecutive mod message must retain MOD badge');
 
   // Long-press 400ms opens actions; >10px move cancels; Escape dismisses
   row1.dispatch('pointerdown', { isPrimary: true, button: 0, clientX: 50, clientY: 50, target: row1 });

@@ -220,6 +220,8 @@ add_executable(ants
 if(MSVC)
     enable_language(RC)
     target_sources(ants PRIVATE ants_3d.rc)
+    set_target_properties(ants PROPERTIES WIN32_EXECUTABLE TRUE)
+    target_link_options(ants PRIVATE "/ENTRY:mainCRTStartup")
 endif()
 
 target_link_libraries(ants PRIVATE

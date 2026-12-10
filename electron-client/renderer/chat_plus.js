@@ -1122,9 +1122,7 @@
       const meta = createEl('div', 'player-ctx-meta');
       const nameRow = createEl('div', 'player-ctx-name');
       appendFormattedAuthor(nameRow, enriched.name, enriched.tag || '');
-      if (isAdminRole(enriched.role)) {
-        nameRow.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
-      } else if (isModRole(enriched.role)) {
+      if (isModRole(enriched.role) && !isAdminRole(enriched.role)) {
         nameRow.appendChild(createEl('span', 'role-badge mod', 'MOD'));
       }
       meta.appendChild(nameRow);
@@ -1416,8 +1414,7 @@
             const left = createEl('div', 'chat-ac-main');
             const nameLine = createEl('div', 'chat-ac-cmd-line');
             nameLine.appendChild(createEl('span', 'chat-ac-cmd', item.name));
-            if (isAdminRole(item.role)) nameLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
-            else if (isModRole(item.role)) nameLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+            if (isModRole(item.role) && !isAdminRole(item.role)) nameLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
             left.appendChild(nameLine);
             left.appendChild(createEl('div', 'chat-ac-desc', item.detail || 'Online'));
             row.appendChild(left);
@@ -2113,9 +2110,7 @@
           });
           mainLine.appendChild(authorBtn);
 
-          if (isAdminRole(line.role)) {
-            mainLine.appendChild(createEl('span', 'role-badge admin', 'ADMIN'));
-          } else if (isModRole(line.role) || line.mod) {
+          if (!isAdminRole(line.role) && (isModRole(line.role) || line.mod)) {
             mainLine.appendChild(createEl('span', 'role-badge mod', 'MOD'));
           }
         }

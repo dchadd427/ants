@@ -1758,9 +1758,7 @@
   }
 
   function appendRoleBadge(parent, role) {
-    if (isAdminRole(role)) {
-      parent.appendChild(el('span', 'role-badge admin', 'ADMIN'));
-    } else if (isModRole(role)) {
+    if (isModRole(role) && !isAdminRole(role)) {
       parent.appendChild(el('span', 'role-badge mod', 'MOD'));
     }
   }
