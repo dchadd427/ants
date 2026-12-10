@@ -6482,6 +6482,12 @@
   }
 
   function renderWebDesktopAppCta() {
+    if (platform.isElectron) {
+      const origin = String((state.settings && state.settings.serverUrl) || 'https://play.playants.org').replace(/\/+$/, '');
+      document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
+        a.setAttribute('href', `${origin}${a.getAttribute('data-legal-path') || '/legal'}`);
+      });
+    }
     const wrap = $('webDesktopAppCta');
     if (!wrap || platform.isElectron) return;
     wrap.classList.remove('hidden');

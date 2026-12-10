@@ -4368,3 +4368,38 @@ dialog.map-picker-dialog[open] {
     flex-wrap: wrap;
   }
 }
+
+/* Legal / Privacy / Terms links */
+.legal-links-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.legal-links-inline {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.gw-legal-links {
+  margin-top: 8px;
+  font-size: 11px;
+}
+.legal-link {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+.legal-link:hover {
+  color: var(--gold);
+  text-decoration: underline;
+}
