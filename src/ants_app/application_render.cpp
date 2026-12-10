@@ -130,11 +130,17 @@ void Application::render_frame() {
         sync_game_menu_settings();                           // (Ctrl+L flipped the health marks: remembered)
         renderer_->set_health_marks(hud_.ant_health(), hud_.ant_health().when == health::When::Off ? 1.0 : canvas_density().per_css, kPhoneDigits);
         renderer_->set_health_changes(menu_settings_.health_changes ? &health_changes_ : nullptr, static_cast<int64_t>(health_clock_ms_));
+#if defined(__EMSCRIPTEN__)
+        renderer_->set_web_gpu_timing_flags(menu_settings_.show_fps, true);
+#endif
         renderer_->render_world(world, view.grid(), static_cast<int32_t>(hud_.get_selected_ant_id()),
                                 hud_.get_selected_ant_ids(), false, show_tile_grid_,
                                 mouse_screen_x_, mouse_screen_y_,
                                 hud_.get_selected_base_team_id(),
                                 tick_accumulator_);
+#if defined(__EMSCRIPTEN__)
+        if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->begin_web_hud_gpu_pass();
+#endif
         if (replay_mode_) sync_replay_dock_hud();
         hud_.render(*renderer_, assets_, world, renderer_->camera());
         render_tutorial_overlay();
@@ -179,24 +185,30 @@ void Application::render_frame() {
     render_latency_corner(ver_x, text_y, plate, ping_limit, ping_in_fps_place);
 #if defined(__EMSCRIPTEN__)
     if (show_fps && renderer_->renderer_3d() != nullptr) {
+        extern double ants_web_cpu_frame_ms() noexcept;
+        const double cpu_ms = ants_web_cpu_frame_ms();
         const auto& gpu = renderer_->renderer_3d()->last_web_gpu_timings();
+        const int scale_pct = static_cast<int>(std::lround(renderer_->renderer_3d()->web_dynamic_res_scale() * 100.0f));
+        char gpu_buf[192];
         if (gpu.valid) {
-            char gpu_buf[128];
-            std::snprintf(gpu_buf, sizeof(gpu_buf), "GPU %.1fms (sh %.1f g %.1f m %.1f w %.1f v %.1f p %.1f)",
-                          static_cast<double>(gpu.total_ms), static_cast<double>(gpu.shadow_ms),
+            std::snprintf(gpu_buf, sizeof(gpu_buf),
+                          "CPU %.1fms | GPU %.1fms (sh %.1f g %.1f m %.1f w %.1f v %.1f p %.1f h %.1f) %d%%",
+                          cpu_ms, static_cast<double>(gpu.total_ms), static_cast<double>(gpu.shadow_ms),
                           static_cast<double>(gpu.ground_ms), static_cast<double>(gpu.models_ms),
                           static_cast<double>(gpu.water_ms), static_cast<double>(gpu.vfx_ms),
-                          static_cast<double>(gpu.post_ms));
-            const int32_t gw = renderer_->get_text_width(gpu_buf, FontSize::Px10);
-            int32_t anchor_x = ver_x;
-            if (ping_limit && !ping_in_fps_place && last_latency_layout_ && !last_latency_layout_->stacked) {
-                anchor_x = std::min(anchor_x, last_latency_layout_->ping_x);
-            }
-            const int32_t gx = std::max<int32_t>(6, anchor_x - gw - 10);
-            const int32_t gy = text_y + 1;
-            renderer_->fill_rect(gx - 5, gy - 2, gw + 10, 14, {10, 14, 20, 175});
-            renderer_->draw_text(gpu_buf, gx, gy, {180, 215, 255, 220}, FontSize::Px10);
+                          static_cast<double>(gpu.post_ms), static_cast<double>(gpu.hud_ms), scale_pct);
+        } else {
+            std::snprintf(gpu_buf, sizeof(gpu_buf), "CPU %.1fms | %d%%", cpu_ms, scale_pct);
         }
+        const int32_t gw = renderer_->get_text_width(gpu_buf, FontSize::Px10);
+        int32_t anchor_x = ver_x;
+        if (ping_limit && !ping_in_fps_place && last_latency_layout_ && !last_latency_layout_->stacked) {
+            anchor_x = std::min(anchor_x, last_latency_layout_->ping_x);
+        }
+        const int32_t gx = std::max<int32_t>(6, anchor_x - gw - 10);
+        const int32_t gy = text_y + 1;
+        renderer_->fill_rect(gx - 5, gy - 2, gw + 10, 14, {10, 14, 20, 175});
+        renderer_->draw_text(gpu_buf, gx, gy, {180, 215, 255, 220}, FontSize::Px10);
     }
 #endif
     render_connections();
@@ -226,6 +238,9 @@ void Application::render_frame() {
         renderer_->render_software_cursor(cur, mouse_screen_x_, mouse_screen_y_, static_cast<uint32_t>(sim_.current_tick()));
     }
 
+#if defined(__EMSCRIPTEN__)
+    if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->end_web_hud_gpu_pass_and_frame();
+#endif
     renderer_->end_frame();
     felt_delay_.on_frame_end(frame_ms());                    // (an order whose effect is in this frame is felt now)
 }

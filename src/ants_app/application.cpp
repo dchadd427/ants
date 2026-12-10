@@ -1077,8 +1077,13 @@ namespace {
 // with the canvas afterwards
 double g_frame_work_sum_ms = 0.0;
 double g_frame_work_max_ms = 0.0;
+double g_frame_work_ema_ms = 0.0;
 uint32_t g_frame_work_frames = 0;
 }  // namespace
+
+double ants_web_cpu_frame_ms() noexcept {
+    return g_frame_work_ema_ms;
+}
 
 extern "C" void emscripten_main_loop_iter(void* arg) {
     auto* app = static_cast<Application*>(arg);
@@ -1089,6 +1094,7 @@ extern "C" void emscripten_main_loop_iter(void* arg) {
         const double took = emscripten_get_now() - began;
         g_frame_work_sum_ms += took;
         g_frame_work_max_ms = std::max(g_frame_work_max_ms, took);
+        g_frame_work_ema_ms = (g_frame_work_frames == 0u) ? took : (g_frame_work_ema_ms * 0.85 + took * 0.15);
         ++g_frame_work_frames;
     }
 }

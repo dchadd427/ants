@@ -707,6 +707,8 @@ void Renderer::render_world(const ants::sim::WorldState& world,
         vp.graphics_quality = graphics_quality_3d_;
         vp.shadows_enabled = shadows_enabled_3d_;
         vp.storm_seed = storm_seed_3d_;
+        vp.show_gpu_timings = show_gpu_timings_3d_;
+        vp.defer_gpu_timer_end = !flyover && defer_gpu_timer_end_3d_;
         vp.flyover = flyover_camera_;
         vp.tutorial_beacons = flyover ? nullptr : tutorial_beacons_;
 

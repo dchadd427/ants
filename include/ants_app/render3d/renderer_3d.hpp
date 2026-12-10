@@ -15,6 +15,7 @@
 #include "ants_app/render3d/tutorial_beacons_3d.hpp"
 #include "ants_app/render3d/units_3d.hpp"
 #include "ants_app/render3d/vfx_3d.hpp"
+#include "ants_app/render3d/web_dynamic_res.hpp"
 #include "ants_app/render3d/web_gpu_timer.hpp"
 #include "ants_app/scene_list.hpp"
 #include "ants_app/screen_layout.hpp"
@@ -116,6 +117,8 @@ struct Render3DViewParams {
     bool shadows_enabled{true};
 #endif
     uint32_t storm_seed{0u};
+    bool show_gpu_timings{false};
+    bool defer_gpu_timer_end{false};
     FlyoverCamera3D flyover{};
     const std::vector<TutorialBeacon3D>* tutorial_beacons{nullptr};
 };
@@ -279,6 +282,41 @@ public:
         return {false, vp_w, vp_h};
     }
 
+    /// Extends compute_web_scene_fbo_target with dynamic resolution scaling (0.60..1.00) or the
+    /// High ~1440p fallback cap when GPU timers are unavailable.
+    static SceneFboTarget compute_web_scaled_fbo_target(int32_t vp_w,
+                                                        int32_t vp_h,
+                                                        int32_t output_w,
+                                                        int32_t output_h,
+                                                        GraphicsQuality quality,
+                                                        bool is_mobile,
+                                                        int32_t explicit_target_w,
+                                                        int32_t explicit_target_h,
+                                                        float dyn_scale,
+                                                        bool timers_supported) noexcept {
+        SceneFboTarget base = compute_web_scene_fbo_target(
+            vp_w, vp_h, output_w, output_h, quality, is_mobile, explicit_target_w, explicit_target_h);
+        if (vp_w <= 0 || vp_h <= 0) return base;
+        if (explicit_target_w > 0 && explicit_target_h > 0) return base;
+        if (!timers_supported && !is_mobile && quality == GraphicsQuality::High) {
+            const int64_t vp_px = static_cast<int64_t>(vp_w) * static_cast<int64_t>(vp_h);
+            if (vp_px > kWebHighFallbackPixelCap) {
+                const double sc = std::sqrt(static_cast<double>(kWebHighFallbackPixelCap) / static_cast<double>(vp_px));
+                const int32_t tw = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_w) * sc)), 64, vp_w);
+                const int32_t th = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(vp_h) * sc)), 64, vp_h);
+                if (tw < vp_w || th < vp_h) return {true, tw, th};
+            }
+            return base;
+        }
+        const float clamped = std::clamp(dyn_scale, WebDynamicResController::kMinScale, WebDynamicResController::kMaxScale);
+        if (clamped < 0.995f) {
+            const int32_t tw = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base.width) * clamped)), 64, vp_w);
+            const int32_t th = std::clamp(static_cast<int32_t>(std::lround(static_cast<double>(base.height) * clamped)), 64, vp_h);
+            if (tw < vp_w || th < vp_h) return {true, tw, th};
+        }
+        return base;
+    }
+
     void set_web_resolution_cap(int32_t target_w, int32_t target_h) noexcept {
         if (target_w > 0 && target_h > 0) {
             web_target_w_ = target_w;
@@ -291,6 +329,12 @@ public:
     int32_t web_target_w() const noexcept { return web_target_w_; }
     int32_t web_target_h() const noexcept { return web_target_h_; }
     const WebGpuTimings& last_web_gpu_timings() const noexcept { return web_gpu_timer_.timings(); }
+    float web_dynamic_res_scale() const noexcept { return web_dyn_res_.scale(); }
+    void begin_web_hud_gpu_pass() noexcept { web_gpu_timer_.begin_pass(WebGpuPass::Hud); }
+    void end_web_hud_gpu_pass_and_frame() noexcept {
+        web_gpu_timer_.end_pass(WebGpuPass::Hud);
+        web_gpu_timer_.end_frame();
+    }
 
     Renderer3D() = default;
     ~Renderer3D();
@@ -359,6 +403,7 @@ public:
     static const char* start_backdrop_sky_fs_source() noexcept;
     static const char* pbr_fs_source() noexcept;
     static const char* fxaa_fs_source() noexcept;
+    static const char* fsr1_fs_source() noexcept { return kWebFsr1Fs; }
     static const char* shadow_vs_source() noexcept;
     static const char* shadow_fs_source() noexcept;
 
@@ -427,6 +472,24 @@ private:
         scene_fxaa_fbo_w_ = 0; scene_fxaa_fbo_h_ = 0;
         scene_fxaa_fbo_failed_ = false; failed_scene_fxaa_fbo_w_ = 0; failed_scene_fxaa_fbo_h_ = 0;
     }
+    void draw_web_fsr1_upscale(gl::GLuint src_tex, int32_t src_w, int32_t src_h,
+                               int32_t vp_x, int32_t vp_y, int32_t vp_w, int32_t vp_h,
+                               float sharpness = 0.25f) noexcept {
+        gl::bind_framebuffer(gl::kFramebuffer, 0u);
+        gl::viewport(vp_x, vp_y, vp_w, vp_h);
+        fsr1_prog_.use();
+        fsr1_prog_.set_vec2("u_srcSize", static_cast<float>(std::max(1, src_w)), static_cast<float>(std::max(1, src_h)));
+        fsr1_prog_.set_vec2("u_invSrcSize",
+                            1.0f / static_cast<float>(std::max(1, src_w)),
+                            1.0f / static_cast<float>(std::max(1, src_h)));
+        fsr1_prog_.set_float("u_sharpness", sharpness);
+        gl::active_texture(gl::kTexture0);
+        gl::bind_texture(gl::kTexture2D, src_tex);
+        gl::bind_vertex_array(sky_vao_);
+        gl::draw_arrays(gl::kTriangles, 0, 3);
+        gl::bind_texture(gl::kTexture2D, 0u);
+        gl::use_program(0u);
+    }
 #endif
     void upload_instances(size_t& items_offset_out);
     void bind_instance_attribs(const GlModelAsset& asset, uint32_t base_instance);
@@ -457,6 +520,7 @@ private:
     GlShaderProgram start_sky_prog_;
     GlShaderProgram apron_prog_;
     GlShaderProgram fxaa_prog_;
+    GlShaderProgram fsr1_prog_;
     gl::GLuint sky_vao_{0};
 
     gl::GLuint instance_vbo_{0};
@@ -518,6 +582,8 @@ private:
     int32_t failed_scene_fxaa_fbo_h_{0};
 #endif
     WebGpuTimerRing web_gpu_timer_{};
+    WebDynamicResController web_dyn_res_{};
+    GraphicsQuality last_web_dyn_quality_{kDefaultGraphicsQuality};
 
     // Live-switchable WebGL2 MSAA renderbuffer FBO + matching RGBA8 single-sampled resolve FBO (zero reload on toggle)
     gl::GLuint scene_msaa_fbo_{0};

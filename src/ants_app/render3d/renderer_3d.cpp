@@ -391,7 +391,8 @@ bool Renderer3D::init(const std::string& data_root,
         !sky_prog_.compile("atmosphere_sky", kAtmosphereSkyVs, kAtmosphereSkyFs, error_out) ||
         !start_sky_prog_.compile("start_backdrop_sky", kAtmosphereSkyVs, kStartBackdropSkyFs, error_out) ||
         !apron_prog_.compile("meadow_apron", kMeadowApronVs, kMeadowApronFs, error_out) ||
-        !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out)) {
+        !fxaa_prog_.compile("scene_fxaa", kSceneFxaaVs, kSceneFxaaFs, error_out) ||
+        !fsr1_prog_.compile("scene_fsr1", kSceneFxaaVs, kWebFsr1Fs, error_out)) {
         shutdown();
         return false;
     }
@@ -426,6 +427,8 @@ bool Renderer3D::init(const std::string& data_root,
 
     fxaa_prog_.use();
     fxaa_prog_.set_int("u_sceneTex", 0);
+    fsr1_prog_.use();
+    fsr1_prog_.set_int("u_sceneTex", 0);
     gl::use_program(0u);
 
     gl::gen_buffers(1, &instance_vbo_);
@@ -539,6 +542,8 @@ void Renderer3D::shutdown() noexcept {
     start_sky_prog_.destroy();
     apron_prog_.destroy();
     fxaa_prog_.destroy();
+    fsr1_prog_.destroy();
+    web_dyn_res_.reset();
     if (gl::loaded()) {
         if (shadow_fallback_tex_ != 0u) gl::delete_textures(1, &shadow_fallback_tex_);
         if (sky_vao_ != 0u) gl::delete_vertex_arrays(1, &sky_vao_);
@@ -1056,6 +1061,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
 #endif
     }
+#if defined(__EMSCRIPTEN__)
+    const bool web_dyn_res_active = (view.graphics_quality >= GraphicsQuality::High) &&
+                                    (web_target_w_ <= 0 || web_target_h_ <= 0) &&
+                                    web_gpu_timer_.timings().supported;
+    web_gpu_timer_.set_enabled(view.show_gpu_timings || web_dyn_res_active);
+#endif
     const float shadow_half = std::clamp(std::max(half_w, half_h) * 1.15f + 3.5f, 8.0f, 38.0f);
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
@@ -1101,21 +1112,15 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const float pan_dz = std::fabs(cz - last_shadow_cz_);
         const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
-        const bool throttle_pan = is_panning && within_shadow_pad;
-        const float time_since_shadow = std::fabs(view.time_sec - last_shadow_time_sec_);
-        const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
-            ? (world.match_time_remaining_ms - last_shadow_match_ms_)
-            : (last_shadow_match_ms_ - world.match_time_remaining_ms);
-        const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
 #if defined(__EMSCRIPTEN__)
-        // Split WebGL2 shadows: static shadow_tex_ (hills, props, items, grass) never rebuilds when ants move;
-        // compact 1024^2 shadow_dyn_tex_ renders ONLY ants on pose changes (cadence-throttled on Low/Medium).
+        // Split WebGL2 shadows: static shadow_tex_ (hills, props, items, grass) stays cached while
+        // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants.
         const bool split_dyn = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
         const float web_shadow_dt = web_shadow_cadence_for(view.graphics_quality, web_is_mobile_gpu());
         const float time_since_dyn = std::fabs(view.time_sec - last_shadow_dyn_time_sec_);
         const bool web_motion_ok = !units_moved || (web_shadow_dt > 0.0f && time_since_dyn < web_shadow_dt);
         const bool static_unchanged =
-            shadow_valid_ && !flyover && within_shadow_pad && (!throttle_pan || pan_dt_ok) &&
+            shadow_valid_ && !flyover && within_shadow_pad &&
             (is_panning || item_count == last_shadow_items_) &&
             world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
             view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
@@ -1157,6 +1162,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             stats_.shadow_updated_this_frame = true;
         }
 #else
+        const bool throttle_pan = is_panning && within_shadow_pad;
+        const float time_since_shadow = std::fabs(view.time_sec - last_shadow_time_sec_);
+        const uint32_t match_delta_ms = (world.match_time_remaining_ms > last_shadow_match_ms_)
+            ? (world.match_time_remaining_ms - last_shadow_match_ms_)
+            : (last_shadow_match_ms_ - world.match_time_remaining_ms);
+        const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
         // when visible units have not moved, while syncing immediately on unit translation steps.
         const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
@@ -1205,36 +1216,38 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
 #if defined(__EMSCRIPTEN__)
     {
         const bool is_mobile = web_is_mobile_gpu();
-        const int64_t vp_pixels = static_cast<int64_t>(gl_vp_w) * static_cast<int64_t>(gl_vp_h);
-        const SceneFboTarget fbo = compute_web_scene_fbo_target(
+        if (view.graphics_quality != last_web_dyn_quality_) {
+            web_dyn_res_.reset();
+            last_web_dyn_quality_ = view.graphics_quality;
+        }
+        const float dyn_scale = web_dyn_res_active
+            ? web_dyn_res_.update(web_gpu_timer_.timings().total_ms, web_gpu_timer_.timings().valid)
+            : 1.0f;
+        const SceneFboTarget fbo = compute_web_scaled_fbo_target(
             gl_vp_w, gl_vp_h, view.output_w, view.output_h,
-            view.graphics_quality, is_mobile, web_target_w_, web_target_h_);
-        if (fbo.use_fbo) {
-            if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
-            if (ensure_scene_fbo(fbo.width, fbo.height)) {
-                use_scene_fbo = true;
-                scene_render_w = fbo.width;
-                scene_render_h = fbo.height;
-            }
+            view.graphics_quality, is_mobile, web_target_w_, web_target_h_,
+            dyn_scale, web_gpu_timer_.timings().supported);
+        const uint64_t cur_msaa_bytes = (scene_msaa_fbo_ != 0u)
+            ? web_msaa_fbo_vram_bytes(scene_msaa_fbo_w_, scene_msaa_fbo_h_, scene_msaa_fbo_samples_) : 0ull;
+        const uint64_t non_msaa_vram = approx_vram_bytes() - cur_msaa_bytes;
+        const int32_t msaa_samples = web_msaa_samples_for_vram_budget(
+            static_cast<uint8_t>(view.graphics_quality), is_mobile,
+            fbo.width, fbo.height, max_msaa_samples_, non_msaa_vram);
+        if (msaa_samples >= 2 && ensure_scene_msaa_fbo(fbo.width, fbo.height, msaa_samples)) {
+            use_scene_msaa_fbo = true;
+            scene_render_w = fbo.width;
+            scene_render_h = fbo.height;
+            if (scene_fbo_ != 0u) destroy_scene_fbo();
         } else {
-            const int32_t msaa_samples = web_msaa_samples_for(
-                view.graphics_quality, is_mobile, vp_pixels, max_msaa_samples_, terrain_.mask_slots_allocated());
-            if (msaa_samples >= 2) {
-                if (ensure_scene_msaa_fbo(gl_vp_w, gl_vp_h, msaa_samples)) {
-                    use_scene_msaa_fbo = true;
-                    if (scene_fbo_ != 0u) destroy_scene_fbo();
-                } else if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
+            if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
+            if (fbo.use_fbo || web_use_fxaa_for(view.graphics_quality)) {
+                if (ensure_scene_fbo(fbo.width, fbo.height)) {
                     use_scene_fbo = true;
+                    scene_render_w = fbo.width;
+                    scene_render_h = fbo.height;
                 }
-            } else {
-                if (scene_msaa_fbo_ != 0u) destroy_scene_msaa_fbo();
-                if (web_use_fxaa_for(view.graphics_quality)) {
-                    if (ensure_scene_fbo(gl_vp_w, gl_vp_h)) {
-                        use_scene_fbo = true;
-                    }
-                } else if (scene_fbo_ != 0u) {
-                    destroy_scene_fbo();
-                }
+            } else if (scene_fbo_ != 0u) {
+                destroy_scene_fbo();
             }
         }
     }
@@ -1680,6 +1693,11 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                              gl::kColorBufferBit, gl::kNearest);
         gl::enable(gl::kScissorTest);
         gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
+#if defined(__EMSCRIPTEN__)
+        if ((scene_render_w < gl_vp_w || scene_render_h < gl_vp_h) && fsr1_prog_ && sky_vao_ != 0u && scene_msaa_resolve_tex_ != 0u) {
+            draw_web_fsr1_upscale(scene_msaa_resolve_tex_, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+        } else {
+#endif
         gl::bind_framebuffer(gl::kReadFramebuffer, scene_msaa_resolve_fbo_);
         gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
         gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
@@ -1687,6 +1705,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                              gl::kColorBufferBit, gl::kNearest);
         gl::bind_framebuffer(gl::kFramebuffer, 0u);
         gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+#if defined(__EMSCRIPTEN__)
+        }
+#endif
     } else if (use_scene_fbo) {
         WebGpuPassScope post_timer(web_gpu_timer_, WebGpuPass::Post);
         gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);
@@ -1718,6 +1739,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             gl::use_program(0u);
         } else {
             gl::GLuint blit_src_fbo = scene_fbo_;
+            gl::GLuint blit_src_tex = scene_color_tex_;
             if (use_fxaa && ensure_scene_fxaa_fbo(scene_render_w, scene_render_h)) {
                 gl::bind_framebuffer(gl::kFramebuffer, scene_fxaa_fbo_);
                 gl::viewport(0, 0, scene_render_w, scene_render_h);
@@ -1735,14 +1757,19 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 gl::enable(gl::kScissorTest);
                 gl::scissor(sc_x0, view.output_h - sc_y1, sc_w, sc_h);
                 blit_src_fbo = scene_fxaa_fbo_;
+                blit_src_tex = scene_fxaa_color_tex_;
             }
-            gl::bind_framebuffer(gl::kReadFramebuffer, blit_src_fbo);
-            gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
-            gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
-                                 gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
-                                 gl::kColorBufferBit, gl::kLinear);
-            gl::bind_framebuffer(gl::kFramebuffer, 0u);
-            gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            if (is_upscaling && fsr1_prog_ && sky_vao_ != 0u && blit_src_tex != 0u) {
+                draw_web_fsr1_upscale(blit_src_tex, scene_render_w, scene_render_h, gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            } else {
+                gl::bind_framebuffer(gl::kReadFramebuffer, blit_src_fbo);
+                gl::bind_framebuffer(gl::kDrawFramebuffer, 0u);
+                gl::blit_framebuffer(0, 0, scene_render_w, scene_render_h,
+                                     gl_vp_x, gl_vp_y, gl_vp_x + gl_vp_w, gl_vp_y + gl_vp_h,
+                                     gl::kColorBufferBit, gl::kLinear);
+                gl::bind_framebuffer(gl::kFramebuffer, 0u);
+                gl::viewport(gl_vp_x, gl_vp_y, gl_vp_w, gl_vp_h);
+            }
         }
 #else
         if (use_fxaa) {
@@ -1769,7 +1796,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         }
 #endif
     }
-    web_gpu_timer_.end_frame();
+    if (!view.defer_gpu_timer_end) web_gpu_timer_.end_frame();
 
     // 10. Cleanly restore GL state for subsequent 2D overlays & HUD
     gl::color_mask(gl::kTrue, gl::kTrue, gl::kTrue, gl::kTrue);

@@ -240,12 +240,12 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         vec2 f = fract(uv);
         float uw0 = 3.0 - 2.0 * f.x;
         float uw1 = 1.0 + 2.0 * f.x;
-        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * stepF * u_shadowTexel;
-        float u1 = (f.x / uw1 + 1.0 - f.x) * stepF * u_shadowTexel;
+        float u0 = ((2.0 - f.x) / uw0 - 1.0 - f.x) * u_shadowTexel;
+        float u1 = (f.x / uw1 + 1.0 - f.x) * u_shadowTexel;
         float vw0 = 3.0 - 2.0 * f.y;
         float vw1 = 1.0 + 2.0 * f.y;
-        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * stepF * u_shadowTexel;
-        float v1 = (f.y / vw1 + 1.0 - f.y) * stepF * u_shadowTexel;
+        float v0 = ((2.0 - f.y) / vw0 - 1.0 - f.y) * u_shadowTexel;
+        float v1 = (f.y / vw1 + 1.0 - f.y) * u_shadowTexel;
         float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
                   + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
                   + uw0 * vw1 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v1), z))
@@ -258,15 +258,15 @@ float samplePbrShadow(vec3 wp, vec3 N, vec3 L) {
         float uw0 = 4.0 - 3.0 * f.x;
         float uw1 = 7.0;
         float uw2 = 1.0 + 3.0 * f.x;
-        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * stepF * u_shadowTexel;
-        float u1 = ((3.0 + f.x) / uw1 - f.x) * stepF * u_shadowTexel;
-        float u2 = (f.x / uw2 + 2.0 - f.x) * stepF * u_shadowTexel;
+        float u0 = ((3.0 - 2.0 * f.x) / uw0 - 2.0 - f.x) * u_shadowTexel;
+        float u1 = ((3.0 + f.x) / uw1 - f.x) * u_shadowTexel;
+        float u2 = (f.x / uw2 + 2.0 - f.x) * u_shadowTexel;
         float vw0 = 4.0 - 3.0 * f.y;
         float vw1 = 7.0;
         float vw2 = 1.0 + 3.0 * f.y;
-        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * stepF * u_shadowTexel;
-        float v1 = ((3.0 + f.y) / vw1 - f.y) * stepF * u_shadowTexel;
-        float v2 = (f.y / vw2 + 2.0 - f.y) * stepF * u_shadowTexel;
+        float v0 = ((3.0 - 2.0 * f.y) / vw0 - 2.0 - f.y) * u_shadowTexel;
+        float v1 = ((3.0 + f.y) / vw1 - f.y) * u_shadowTexel;
+        float v2 = (f.y / vw2 + 2.0 - f.y) * u_shadowTexel;
         float vis = uw0 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u0, v0), z))
                   + uw1 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u1, v0), z))
                   + uw2 * vw0 * texture(u_shadowMap, vec3(proj.xy + vec2(u2, v0), z))

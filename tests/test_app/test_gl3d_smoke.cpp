@@ -131,6 +131,60 @@ int main(int argc, char* argv[]) {
         ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, true), 0.0f, 1e-5f);
     } TEST_END();
 
+    TEST_CASE("WebGL2 dynamic resolution, VRAM-budgeted MSAA, chunk bake cap, and FSR 1 / mip shaders") {
+        using namespace ants::app::render3d;
+
+        // Dynamic resolution hysteresis controller: deadband [11, 14] ms, step 0.05 in [0.60, 1.00]
+        WebDynamicResController dyn;
+        ASSERT_NEAR(dyn.scale(), 1.00f, 1e-5f);
+        for (int i = 0; i < 40; ++i) dyn.update(12.5f, true);
+        ASSERT_NEAR(dyn.scale(), 1.00f, 1e-5f);
+        for (int i = 0; i < WebDynamicResController::kDownFrames - 1; ++i) dyn.update(16.0f, true);
+        ASSERT_NEAR(dyn.scale(), 1.00f, 1e-5f);
+        dyn.update(16.0f, true);
+        ASSERT_NEAR(dyn.scale(), 0.95f, 1e-5f);
+        for (int i = 0; i < 500; ++i) dyn.update(18.0f, true);
+        ASSERT_NEAR(dyn.scale(), WebDynamicResController::kMinScale, 1e-5f);
+        for (int i = 0; i < 600; ++i) dyn.update(8.0f, true);
+        ASSERT_NEAR(dyn.scale(), WebDynamicResController::kMaxScale, 1e-5f);
+
+        // VRAM-budgeted MSAA picks 4 -> 2 -> 0 strictly from remaining budget under 256 MiB
+        constexpr uint64_t kCap = kWebVramBudgetBytes;
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(3u, false, 1920, 1080, 4, 100ull << 20, kCap), 4);
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(2u, false, 1920, 1080, 4, 100ull << 20, kCap), 2);
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(3u, false, 2560, 1440, 4, 150ull << 20, kCap), 2);
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(3u, false, 3840, 2160, 4, 200ull << 20, kCap), 0);
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(2u, true, 1920, 1080, 4, 50ull << 20, kCap), 0);
+        ASSERT_EQ(web_msaa_samples_for_vram_budget(1u, false, 1920, 1080, 4, 50ull << 20, kCap), 0);
+
+        // Scaled FBO target: dynamic scale < 1.0 scales down; High fallback caps > 3.7M px when timers unsupported
+        const auto scaled = Renderer3D::compute_web_scaled_fbo_target(2560, 1440, 2560, 1440, GraphicsQuality::High, false, 0, 0, 0.75f, true);
+        ASSERT_TRUE(scaled.use_fbo);
+        ASSERT_EQ(scaled.width, 1920);
+        ASSERT_EQ(scaled.height, 1080);
+        const auto fallback_4k = Renderer3D::compute_web_scaled_fbo_target(3840, 2160, 3840, 2160, GraphicsQuality::High, false, 0, 0, 1.0f, false);
+        ASSERT_TRUE(fallback_4k.use_fbo);
+        ASSERT_LE(static_cast<int64_t>(fallback_4k.width) * static_cast<int64_t>(fallback_4k.height), kWebHighFallbackPixelCap + 8000);
+        const auto native_1440 = Renderer3D::compute_web_scaled_fbo_target(2000, 1400, 2560, 1440, GraphicsQuality::High, false, 0, 0, 1.0f, false);
+        ASSERT_FALSE(native_1440.use_fbo);
+
+        // Chunk bake cap and gated GPU timer ring
+        ASSERT_EQ(TerrainRenderer3D::kMaxChunkBakesPerFrame, 2);
+        WebGpuTimerRing ring;
+        ASSERT_FALSE(ring.enabled());
+        ring.set_enabled(true);
+        ASSERT_TRUE(ring.enabled());
+
+        // FSR 1 and per-layer mipmap shaders preprocess cleanly for both Desktop 330 Core and WebGL2 ES 300
+        for (const char* src : {Renderer3D::fsr1_fs_source(), TerrainRenderer3D::land_mip_fs_source()}) {
+            ASSERT_TRUE(src != nullptr);
+            const std::string gl33 = preprocess_glsl(src, ShaderStage::Fragment, false);
+            const std::string es30 = preprocess_glsl(src, ShaderStage::Fragment, true);
+            ASSERT_NE(gl33.find("#version 330 core"), std::string::npos);
+            ASSERT_NE(es30.find("#version 300 es"), std::string::npos);
+        }
+    } TEST_END();
+
     TEST_CASE("Procedural Standard and Combat 3D Ant Skeletons have 3 neutral materials, 10 nodes, sky-facing heads, and full ground absorption") {
         using namespace ants::app::render3d;
 
