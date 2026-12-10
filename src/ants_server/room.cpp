@@ -849,7 +849,7 @@ void Room::set_replay_store(ReplayStore* store, const std::string& why_not) {
 // The recorder of the match, made from the Start message that every machine of the match got, and the tap on the referee's runner: it sees every turn that the referee executes, with the commands as they were
 // sealed (the bots' too), and only watches. The names are the Start's, what the room showed everybody: a person's seat has what was typed (replay_person_name: a seat that was given no name is left empty, and the
 // readers show the color), a computer player's seat has its display name ("Bot (Medium)"). Nothing else of the room is in the file: no address, room code, key or chat.
-void Room::replay_begin(const net::StartMsg& start) {
+void Room::replay_begin(const net::StartMsg& start, bool register_live) {
     live_end(std::string());
     recorder_.reset();
     if (MapStore::is_test_map_name(start.map_name)) {
@@ -881,7 +881,7 @@ void Room::replay_begin(const net::StartMsg& start) {
         const uint32_t turns = recorder_->turns();
         if (!live_id_.empty() && (turns == 1 || turns % net::kTurnsPerSecond == 0)) publish_live_scores();       // (after the first turn, so that a match that has run is never "no score yet", and then once a second)
     });
-    if (live_board_ != nullptr) {
+    if (register_live && live_board_ != nullptr) {
         unsigned people = 0;                                         // (the seats of the match that people hold, counted once from the room's slots, never from names: the board shows a match of two or more people late)
         for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
             const net::SlotState state = lobby_.room().slots[seat].state;
@@ -1074,7 +1074,7 @@ Room::ReplayBegin Room::begin_replay(const RestartLoaded& rec, uint32_t restart_
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if ((bot_mask & (1u << seat)) != 0) session_->add_bot_seat(seat);
     }
-    replay_note_ = "the room was brought back from a restart record: the part of its match before the restart was not recorded";   // (it never calls replay_begin, so nothing of it is recorded)
+    replay_begin(start, /*register_live=*/false);                // (the recorder watches every replayed turn from tick 0; the live board lists the match only once finish_replay succeeds)
     replay_rec_ = &rec;
     replay_reader_ = std::make_unique<RestartTurnReader>(rec);
     replay_next_check_ = 0;
@@ -1104,6 +1104,8 @@ Room::ReplayStep Room::replay_step(uint32_t slice_ms, const std::function<uint32
     net::LockstepRunner& runner = session_->runner();
     const auto refuse = [&](const std::string& reason) {
         why = reason;
+        if (session_ != nullptr) session_->runner().set_on_executed(nullptr);
+        recorder_.reset();
         end_replay();
         return ReplayStep::Refused;
     };
@@ -1127,6 +1129,8 @@ Room::ReplayStep Room::replay_step(uint32_t slice_ms, const std::function<uint32
     }
     if (replay_reader_->failed()) return refuse("the record's turns could not be read again (" + replay_reader_->why() + ")");
     if (!finish_replay(rec, replay_next_check_, why)) {
+        if (session_ != nullptr) session_->runner().set_on_executed(nullptr);
+        recorder_.reset();
         end_replay();
         return ReplayStep::Refused;
     }
@@ -1158,6 +1162,10 @@ bool Room::finish_replay(const RestartLoaded& rec, size_t next_check, std::strin
     replay_good_bytes_ = rec.good_bytes;
     replay_turns_ = rec.turn_count;
     replayed_ = true;
+    if (recorder_ != nullptr && live_board_ != nullptr) {
+        live_id_ = live_board_->begin(*recorder_, seats_in(replay_humans_), room_slot_of_code(spec_.code));
+        if (recorder_->turns() > 0) publish_live_scores();
+    }
     return true;
 }
 
@@ -1194,7 +1202,12 @@ bool Room::begin_restored(uint32_t now_ms, std::string& why) {
         sync_every_ms_ = every;
         next_sync_ms_ = now_ms + static_cast<uint32_t>(std::hash<std::string>{}(spec_.code) % every);
     }
-    if (!start_bots(seed_, why)) return false;                   // (the bots start again at the restored tick: their tasks are soft, docs/BOTS.md; a bot that was running goes on from what it sees)
+    if (!start_bots(seed_, why)) {
+        live_end(std::string());
+        if (session_ != nullptr) session_->runner().set_on_executed(nullptr);
+        recorder_.reset();
+        return false;
+    }                   // (the bots start again at the restored tick: their tasks are soft, docs/BOTS.md; a bot that was running goes on from what it sees)
     state_ = RoomState::Running;
     restored_ = true;
     restored_at_ms_ = now_ms;

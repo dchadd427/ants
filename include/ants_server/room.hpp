@@ -54,7 +54,7 @@
 // Replays (replay_store.hpp, docs/private/REPLAYS_SERVER.md "On the game server"). A room of a server that keeps replays records its match: ants_replay's Recorder watches every turn that the referee's own runner
 // executes (LockstepRunner::set_on_executed), from the first, and when the match is over, or the room fails or is closed while it runs, the recording is written as a .antsrep file and handed to the
 // server's ReplayStore. A match is kept when it ran 600 turns (30 seconds), however it ended; a seat has the name that the room showed everybody (what the person typed: replay_person_name; a seat that has no name
-// of its own is the color in the readers) or, for a computer player, its display name. A room that was brought back from a restart record does not record (the part of its match before the restart is not seen).
+// of its own is the color in the readers) or, for a computer player, its display name. A room that was brought back from a restart record records from tick 0 as its saved turns are replayed, and joins the live board once the restore finishes.
 // The status says whether the match was kept, under what name and, if not, why. A room made with `"record": false` records nothing.
 
 #include <array>
@@ -542,7 +542,7 @@ private:
     void sync_record(uint32_t now_ms);                       // the timed flush, and its pace (RestartConfig::slow_sync_ms)
     void end_replay() noexcept;                              // the replay is over (it is rebuilt or refused): the record is not read any more
     // Replays kept on the server (replay_store.hpp)
-    void replay_begin(const net::StartMsg& start);           // the recorder of the match is made and taps the referee's runner (begin_match: before the first turn)
+    void replay_begin(const net::StartMsg& start, bool register_live = true);           // the recorder of the match is made and taps the referee's runner (begin_match or begin_replay: before the first turn; register_live=false defers live_board_->begin until finish_replay)
     void replay_end();                                       // the match is over (finish, fail while it ran): the recording is made into a file and kept, or the status says why not
     std::string replay_keep(replay::Recorder& recorder);     // the part of replay_end that makes the file and sets replay_file_ or replay_note_: the file's name, "" when the match is not kept
     void publish_live_scores();                              // the score boxes of the referee's engine, as the game draws them, to the live board (after the first turn and then every second: a few reads of numbers)
