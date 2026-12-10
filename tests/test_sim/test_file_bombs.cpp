@@ -160,8 +160,12 @@ int main() {
         CHECK(!cell_at(g, at[0]).has_bomb() && !cell_at(g, at[0]).is_obstacle_overlay && cell_at(g, at[0]).interactive_id == 128);
         CHECK(!cell_at(g, at[1]).has_bomb() && !cell_at(g, at[1]).is_obstacle_overlay && cell_at(g, at[1]).interactive_id == 133);
         CHECK(cell_at(g, at[2]).has_fire() && !cell_at(g, at[2]).has_bomb());
-        CHECK(cell_at(g, at[3]).has_bomb() && cell_at(g, at[3]).interactive_id == BOMB_BLACK + 3 && cell_at(g, at[3]).interactive_owner == 0);
+        CHECK(cell_at(g, at[3]).has_bomb() && cell_at(g, at[3]).interactive_id == BOMB_BLACK + 3 && cell_at(g, at[3]).interactive_owner == 255);
         CHECK(cell_at(g, at[4]).has_bomb() && cell_at(g, at[4]).interactive_id == BOMB_BLACK + 0 && cell_at(g, at[4]).interactive_owner == 255);
+        Grid g_legacy;
+        CHECK(g_legacy.init_from_level(level, true, true, false));
+        CHECK(cell_at(g_legacy, at[3]).has_bomb() && cell_at(g_legacy, at[3]).interactive_id == BOMB_BLACK + 3 && cell_at(g_legacy, at[3]).interactive_owner == 0);
+        CHECK(cell_at(g_legacy, at[4]).has_bomb() && cell_at(g_legacy, at[4]).interactive_id == BOMB_BLACK + 0 && cell_at(g_legacy, at[4]).interactive_owner == 255);
     });
 
     run_case("FB1.3 A Level Load Is Not Cumulative: Loading A Level Without File Bombs After One With Them Leaves No Bomb", [] {
@@ -201,7 +205,7 @@ int main() {
         }
     });
 
-    run_case("FB2.2 A File Bomb Behaves Exactly Like A Planted One: The Same Order Played Twice, Once On A Level That Holds The File Bomb And Once On The Same Level With The Bomb Planted After The Load, Ends In The Same State Hash At Every Tick", [] {
+    run_case("FB2.2 (Legacy file_bombs_neutral=false) A File Bomb Behaves Exactly Like A Planted One: The Same Order Played Twice, Once On A Level That Holds The File Bomb And Once On The Same Level With The Bomb Planted After The Load, Ends In The Same State Hash At Every Tick", [] {
         for (const BombTile& b : kBombs) {
             LevelData with = open_ground();
             const std::vector<TileCoord> at = open_tiles(with, 1);
@@ -211,6 +215,7 @@ int main() {
             name_tile(with, b.id, ".");
             LevelData without = open_ground();
             SimulationEngine a, p;
+            a.set_file_bombs_neutral(false);
             a.init(with, 99, 0x0F);
             p.init(without, 99, 0x0F);
             p.grid_mut().place_bomb(static_cast<uint32_t>(at[0].x), static_cast<uint32_t>(at[0].y), b.team);
@@ -233,14 +238,17 @@ int main() {
         }
     });
 
-    run_case("FB2.3 The Bomb Of A Color Blocks The Paths Of Its Own Team (And Its Allies) And Not The Others', As Every Planted Bomb Does (R7): A Red Ant Does Not Walk Over A Red File Bomb On Its Way, A Green One Does", [] {
+    run_case("FB2.3 (Legacy file_bombs_neutral=false) The Bomb Of A Color Blocks The Paths Of Its Own Team (And Its Allies) And Not The Others', As Every Planted Bomb Does (R7): A Red Ant Does Not Walk Over A Red File Bomb On Its Way, A Green One Does", [] {
         LevelData level = open_ground();
         const std::vector<TileCoord> at = open_tiles(level, 1);
         CHECK(at.size() == 1);
         if (at.empty()) return;
         set_layer2(level, at[0], 129, 1, 1);      // red, owned by team 1
         SimulationEngine sim;
+        sim.set_file_bombs_neutral(false);
+        CHECK(!sim.file_bombs_neutral());
         sim.init(level, 5, 0x0F);
+        CHECK(!sim.file_bombs_neutral());         // preserved across init()
         const TileCell& cell = cell_at(sim.grid(), at[0]);
         CHECK(cell.has_bomb() && cell.interactive_owner == 1);
         // the planted bomb's rule, asked of the same grid: a bomb of the ant's own team is a wall for its pathing, an enemy's is not (src/ants_sim/movement_system.cpp, R7)
@@ -259,7 +267,7 @@ int main() {
         CHECK(sim.get_unit(green).hp == 8u || sim.get_unit(green).removed);
     });
 
-    run_case("FB1.4 The Owner Is The Cell's Second Word, Not The Color: 0 .. 4 As They Are, Anything Above Matches Nobody (255); The Color Stays The Tile's", [] {
+    run_case("FB1.4 Current Rules Load All Pre-Placed Map Bombs As Neutral (255) Regardless Of Properties Word While Keeping Visual Color; Legacy file_bombs_neutral=false Preserves 0 .. 4 And Maps Above To 255", [] {
         const uint16_t words[] = {0, 1, 2, 3, 4, 5, 257, 513, 22616, 65535};
         for (const uint16_t word : words) {
             LevelData level = open_ground();
@@ -267,11 +275,107 @@ int main() {
             CHECK(at.size() == 1);
             if (at.empty()) return;
             set_layer2(level, at[0], 131, 1, word);
-            Grid g;
-            CHECK(g.init_from_level(level));
-            const TileCell& c = cell_at(g, at[0]);
-            CHECK(c.has_bomb() && c.interactive_id == BOMB_BLACK + 3);
-            CHECK(c.interactive_owner == (word <= 4 ? word : 255));
+            Grid g_neutral;
+            CHECK(g_neutral.init_from_level(level));
+            const TileCell& cn = cell_at(g_neutral, at[0]);
+            CHECK(cn.has_bomb() && cn.interactive_id == BOMB_BLACK + 3);
+            CHECK(cn.interactive_owner == 255);
+            Grid g_legacy;
+            CHECK(g_legacy.init_from_level(level, true, true, false));
+            const TileCell& cl = cell_at(g_legacy, at[0]);
+            CHECK(cl.has_bomb() && cl.interactive_id == BOMB_BLACK + 3);
+            CHECK(cl.interactive_owner == (word <= 4 ? word : 255));
+        }
+    });
+
+    run_case("FB2.5 (Default file_bombs_neutral=true) Green And Red Ants Walk Straight Through Pre-Placed props==0/1 Bombs And Into A 5x5 Pre-Placed Bomb Field With No Can't Go, While Player-Planted Bombs Are Still Avoided By Friendly Ants", [] {
+        // 1) Engine default is true; set_game_mode resets false back to true
+        {
+            SimulationEngine eng;
+            CHECK(eng.file_bombs_neutral());
+            eng.set_file_bombs_neutral(false);
+            CHECK(!eng.file_bombs_neutral());
+            eng.set_game_mode(GameMode::HighestScore);
+            CHECK(eng.file_bombs_neutral());
+        }
+        // 2) Green (team 0) and Red (team 1) ants walk straight through pre-placed props==0 / props==1 bombs
+        for (const uint8_t team : {uint8_t{0}, uint8_t{1}}) {
+            LevelData level = open_ground();
+            const std::vector<TileCoord> at = open_tiles(level, 1);
+            CHECK(at.size() == 1);
+            if (at.empty()) return;
+            const uint16_t bomb_id = (team == 0) ? uint16_t{130} : uint16_t{129};
+            set_layer2(level, at[0], bomb_id, 1, team);
+            SimulationEngine sim;
+            sim.init(level, 11, 0x0F);
+            CHECK(cell_at(sim.grid(), at[0]).interactive_owner == 255);
+            const uint32_t ant = sim.spawn_unit(team, AntType::Worker, TileCoord{at[0].x - 2, at[0].y});
+            sim.issue_move_order(ant, TileCoord{at[0].x + 2, at[0].y});
+            bool detonated = false;
+            for (int t = 0; t < 200 && !detonated; ++t) {
+                sim.tick();
+                detonated = !sim.has_bomb_at(at[0]);
+            }
+            CHECK(detonated);
+            CHECK(sim.get_unit(ant).hp == 8u || sim.get_unit(ant).removed);
+        }
+        // 3) Clicking the center of a 5x5 pre-placed bomb field (props==0) with a Green ant walks straight in with no Can't go
+        {
+            LevelData level = open_ground();
+            Grid probe;
+            CHECK(probe.init_from_level(level));
+            TileCoord center{-1, -1};
+            for (int32_t y = 5; y < static_cast<int32_t>(probe.height()) - 5 && center.x < 0; ++y) {
+                for (int32_t x = 6; x < static_cast<int32_t>(probe.width()) - 5 && center.x < 0; ++x) {
+                    bool ok = true;
+                    for (int32_t dy = -3; dy <= 3 && ok; ++dy) {
+                        for (int32_t dx = -4; dx <= 3 && ok; ++dx) {
+                            const TileCell& c = probe.get_cell(static_cast<uint32_t>(x + dx), static_cast<uint32_t>(y + dy));
+                            ok = c.terrain_type == TERRAIN_WALKABLE && !probe.is_solid_object(TileCoord{x + dx, y + dy}) && c.is_empty_overlay() && c.base_owner_team == 255;
+                        }
+                    }
+                    if (ok) center = TileCoord{x, y};
+                }
+            }
+            CHECK(center.x >= 0);
+            if (center.x < 0) return;
+            for (int32_t dy = -2; dy <= 2; ++dy) {
+                for (int32_t dx = -2; dx <= 2; ++dx) {
+                    set_layer2(level, TileCoord{center.x + dx, center.y + dy}, 130, 1, 0);
+                }
+            }
+            SimulationEngine sim;
+            sim.init(level, 19, 0x0F);
+            const uint32_t green = sim.spawn_unit(0, AntType::Worker, TileCoord{center.x - 4, center.y});
+            sim.issue_move_order(green, center);
+            bool cant_go = false;
+            bool hit_bomb = false;
+            for (int t = 0; t < 200; ++t) {
+                sim.tick();
+                for (const AudioEvent& ev : sim.poll_audio_events()) {
+                    if (ev.sound_id == SoundID::CantGo) cant_go = true;
+                }
+                if (!sim.has_bomb_at(TileCoord{center.x - 2, center.y})) hit_bomb = true;
+            }
+            CHECK(!cant_go);
+            CHECK(hit_bomb);
+        }
+        // 4) Player-planted bomb via place_bomb still sets interactive_owner = team and is avoided by friendly ants
+        {
+            LevelData level = open_ground();
+            const std::vector<TileCoord> at = open_tiles(level, 1);
+            CHECK(at.size() == 1);
+            if (at.empty()) return;
+            SimulationEngine sim;
+            sim.init(level, 23, 0x0F);
+            sim.grid_mut().place_bomb(static_cast<uint32_t>(at[0].x), static_cast<uint32_t>(at[0].y), 0);
+            CHECK(cell_at(sim.grid(), at[0]).interactive_owner == 0);
+            const uint32_t green = sim.spawn_unit(0, AntType::Worker, TileCoord{at[0].x - 2, at[0].y});
+            sim.issue_move_order(green, TileCoord{at[0].x + 2, at[0].y});
+            for (int t = 0; t < 200; ++t) sim.tick();
+            CHECK(sim.has_bomb_at(at[0]));
+            CHECK(sim.get_unit(green).hp == 10u);
+            CHECK(sim.get_unit(green).pos == (TileCoord{at[0].x + 2, at[0].y}));
         }
     });
 
@@ -373,6 +477,42 @@ int main() {
             hash[run] = sim.state_hash().total;
         }
         CHECK(hash[0] == hash[1]);
+    });
+
+    run_case("FB3.3 Community Bomb Maps (BoMbZ AwAy PoPcOrN, Bombz Away, POPcOrN, Bombzzzzz away!!!): Every Pre-Placed Bomb Loads With Neutral Owner (255) While Keeping Visual Color, And Plays Deterministically", [] {
+        const char* maps[] = {
+            "BoMbZ AwAy PoPcOrN.lvl",
+            "Bombz Away.lvl",
+            "POPcOrN.lvl",
+            "Bombzzzzz away!!!.lvl",
+        };
+        for (const char* name : maps) {
+            LevelData level;
+            const std::string path = std::string(ANTS_SOURCE_DIR) + "/Community-Maps/" + name;
+            CHECK(level.load_from_file(path));
+            Grid g;
+            CHECK(g.init_from_level(level));
+            size_t bombs = 0;
+            for (uint32_t y = 0; y < g.height(); ++y) {
+                for (uint32_t x = 0; x < g.width(); ++x) {
+                    const TileCell& c = g.get_cell(x, y);
+                    if (c.has_bomb()) {
+                        ++bombs;
+                        CHECK(c.interactive_owner == 255);
+                        CHECK(c.interactive_id >= BOMB_BLACK && c.interactive_id <= BOMB_GREEN);
+                    }
+                }
+            }
+            CHECK(bombs > 0);
+            uint64_t hash[2] = {0, 0};
+            for (int run = 0; run < 2; ++run) {
+                SimulationEngine sim;
+                sim.init(level, 1337, 0x0F);
+                for (int t = 0; t < 200; ++t) sim.tick();
+                hash[run] = sim.state_hash().total;
+            }
+            CHECK(hash[0] == hash[1]);
+        }
     });
 
     std::cout << "\nfile bombs: " << g_cases << " cases, " << g_checks << " checks, " << g_failures << " failures\n";

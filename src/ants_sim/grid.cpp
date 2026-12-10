@@ -7,7 +7,7 @@ namespace ants::sim {
 
 static_assert(TILE_PIXELS == 32, "Tile pixels must be 32");
 
-bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original, bool ignore_orphan_water_block4) {
+bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original, bool ignore_orphan_water_block4, bool file_bombs_neutral) {
     width_ = level.width;
     height_ = level.height;
     if (width_ == 0 || height_ == 0) return false;
@@ -105,12 +105,12 @@ bool Grid::init_from_level(const ants::assets::LevelData& level, bool fire_wall_
 
             if (is_original_bomb_tile(c2.tile_index)) {
                 // A bomb is a tile id (FUN_01008bc6, 0x81 .. 0x84), never a dictionary name: community editors leave these entries "." and the original arms them all the same. Its COLOR is the
-                // tile's (the planted bomb's id, 100 + the color's team index); its OWNER is the cell's second word (the file's third, `properties`: the team index that credits the hits and whose
-                // ants and allies route around it), kept verbatim: 0 .. 4 as they are (4 is also "no ally", as in the original), anything above is an editor leftover that matches nobody
-                // (255). The word is not an anchor here: the cell has none, as a planted bomb has none. It is walkable (a bomb is not solid) and set off by the first ant that ends a step on
-                // it (docs/reverse_engineering/map_file_bombs.md).
+                // tile's (the planted bomb's id, 100 + the color's team index). Under current rules (file_bombs_neutral = true, replay::kSimRulesFileBombsNeutralFirst = 18), its OWNER is neutral
+                // (255) so no team treats pre-placed map bombs as friendly obstacles (player-planted bombs via place_bomb still keep interactive_owner = a.player_id). Under legacy rules (5..17,
+                // file_bombs_neutral = false), its OWNER is the cell's second word (`properties`: 0 .. 4 as they are, anything above 255). The word is not an anchor here: the cell has none, as a
+                // planted bomb has none. It is walkable (a bomb is not solid) and set off by the first ant that ends a step on it (docs/reverse_engineering/map_file_bombs.md).
                 cell.interactive_id = static_cast<uint16_t>(BOMB_BLACK + original_bomb_team(c2.tile_index));
-                cell.interactive_owner = c2.properties <= 4u ? static_cast<uint8_t>(c2.properties) : uint8_t{255};
+                cell.interactive_owner = file_bombs_neutral ? uint8_t{255} : (c2.properties <= 4u ? static_cast<uint8_t>(c2.properties) : uint8_t{255});
                 cell.anchor_x = -1;
                 cell.anchor_y = -1;
             } else if (c2.tile_index != TILE_EMPTY && c2.tile_index != 0xFFFF && c2.tile_index != 0x7FFE && movement::is_powerup_tile(c2.tile_index)) {

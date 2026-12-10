@@ -535,6 +535,12 @@ public:
     /// 1998 Ants.exe does (`FUN_01006f0e`). The same for both game modes (the loader knows no mode). It is chosen after set_game_mode (which sets it back to the rules of a match played now) and before init(), which keeps it. The state hash carries static_solid.
     void set_ignore_orphan_water_block4(bool on);
     bool ignore_orphan_water_block4() const noexcept;
+    /// The loader of the recording that is being played (replay::kSimRulesBeforeFileBombsNeutral, kSimRulesMode187BeforeFileBombsNeutral and the numbers before them): with `on` (the default, the rules of a match played now,
+    /// replay::kSimRulesFileBombsNeutralFirst = 18) pre-placed map-file bombs (layer-2 ids 129 .. 132) load with `interactive_owner = 255` (neutral) so no team treats them as friendly obstacles, while player-planted bombs keep
+    /// their owner (deliberate community-map fidelity rule: docs/reverse_engineering/map_file_bombs.md, docs/GAME_REVERSE_ENGINEERING.md); with `on` unset they keep the file's third word (`properties <= 4 ? properties : 255`).
+    /// The same for both game modes (the loader knows no mode). It is chosen after set_game_mode (which sets it back to the rule of a match played now) and before init(), which keeps it. The state hash carries interactive_owner.
+    void set_file_bombs_neutral(bool on);
+    bool file_bombs_neutral() const noexcept;
     /// The rules number of the recording that is being played (replay::kSimRulesBeforeEmptyRecord, kSimRulesMode187BeforeNoDrops and the numbers before them): with `on` (the default, the rules of a match played now) the bite
     /// of an ant that starts to harvest an anchor takes its unit from the first object of that anchor that still has one (Grid::food_object_first_with_units_at), so a lunchbox that falls on the anchor of an emptied pile is
     /// eaten once; with `on` unset it takes it from the first object of the anchor whatever it holds, as the original does (FUN_01008c63), and that lunchbox is eaten again and again. The same for both game modes (187 now has no

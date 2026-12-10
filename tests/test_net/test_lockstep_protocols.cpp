@@ -2558,7 +2558,7 @@ void run_protocol16_tests() {
     } TEST_END();
 
     TEST_CASE("N2.118 Protocol 32, Per-Seat 2-Bit Teams (FFA/2v1/2v1v1/2v2) And Custom UTF-8 Room Titles: PlanMsg, CreateBlock, RoomMsg And StartMsg Carry 1-Byte seat_teams And Lobby Room Titles With Strict Validation") {
-        ASSERT_EQ(kProtocolVersion, uint16_t{32});
+        ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
         // 2v1v1 explicit pair in PlanMsg, RoomMsg, StartMsg
         PlanMsg p;
         p.map_name = "TREASURE.LVL";

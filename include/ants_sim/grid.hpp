@@ -271,8 +271,11 @@ public:
      *        (`TERRAIN_WATER`) with no matching Block-1 plant world object (`plants_`) and empty layer 2 (`TILE_EMPTY`, 0x7FFE) does not set `static_solid` (deliberate QoL override for the five
      *        center water tiles of `ISLANDS.LVL` and affected community maps; docs/ORIGINAL_PROGRAM.md, docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37). false (rules numbers 5 to 15): every
      *        in-bounds Block-4 record unconditionally sets `static_solid = true`, matching 1998 Ants.exe (`FUN_01006f0e -> FUN_0100660c(row, col, 1)`).
+     * @param file_bombs_neutral true (the rules of a match played now, replay::kSimRulesFileBombsNeutralFirst = 18 and later): pre-placed map-file bombs (layer-2 ids 129 .. 132) load with
+     *        `interactive_owner = 255` (neutral — owned by nobody, so no team treats them as friendly pathfinding obstacles while their visual color stays intact; player-planted bombs still set
+     *        `interactive_owner = a.player_id` and remain friendly obstacles). false (rules numbers 5 to 17): preserves the file's third word (`c2.properties <= 4 ? c2.properties : 255`).
      */
-    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true);
+    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true);
 
     /// True once the solid bits come from an LVL file (init_from_level); part of the state hash
     bool exact_solid_bits() const noexcept { return exact_solid_bits_; }

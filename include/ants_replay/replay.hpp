@@ -83,10 +83,14 @@ inline constexpr uint8_t kNoSeat = 255;
 /// The original's game became 14, and 187 became 15: the path manager's answer to a walk that an event asked for, a path or "no path", is given at the start of the next tick, after the turn's commands (SimulationEngine::set_path_answers_after_commands,
 /// docs/GAME_REVERSE_ENGINEERING.md 5.40, "The gap before the path manager's answer"), so that an ant that an event has just sent is idle with no path when the commands come, and takes an order (a Stop is skipped), as the original takes
 /// a click between a GoTo and the manager's next run. It moves the plays of both modes, so each took a number: a recording of 13 (187's 12 and the numbers before them) plays with the answer at once, at the end of the tick, as it always did.
-/// The original's game is 16 now, and 187 is 17: an orphaned Block-4 record on water (no matching Block-1 plant, empty layer 2) does not set `static_solid` in `Grid::init_from_level` (SimulationEngine::set_ignore_orphan_water_block4,
+/// The original's game became 16, and 187 became 17: an orphaned Block-4 record on water (no matching Block-1 plant, empty layer 2) does not set `static_solid` in `Grid::init_from_level` (SimulationEngine::set_ignore_orphan_water_block4,
 /// deliberate QoL deviation: docs/ORIGINAL_PROGRAM.md, docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37), unblocking Swimmers and bridge digging on the five center water tiles of `ISLANDS.LVL` and affected community maps. The loader knows no mode,
 /// so each mode took a number (16 and 17): a recording of 14 (187's 15 and the numbers before them) marks every Block-4 cell solid as 1998 Ants.exe does (`FUN_01006f0e`), keeping legacy replay playback bit-identical.
-inline constexpr uint16_t kSimRules = 16;
+/// The original's game is 18 now, and 187 is 19: pre-placed map-file bombs (layer-2 ids 129 .. 132) load as neutral (`interactive_owner = 255`) in `Grid::init_from_level` (SimulationEngine::set_file_bombs_neutral,
+/// community-map fidelity rule: docs/reverse_engineering/map_file_bombs.md, docs/GAME_REVERSE_ENGINEERING.md), so no team treats pre-placed map bombs as friendly obstacles while player-planted bombs keep their owner.
+/// The loader knows no mode, so each mode took a number (18 and 19): a recording of 16 (187's 17 and the numbers before them) keeps `c2.properties <= 4 ? c2.properties : 255`, keeping legacy replay playback bit-identical.
+inline constexpr uint16_t kSimRules = 18;
+inline constexpr uint16_t kSimRulesBeforeFileBombsNeutral = 16;
 inline constexpr uint16_t kSimRulesBeforeOrphanWater = 14;
 inline constexpr uint16_t kSimRulesBeforeCantGo = 13;
 inline constexpr uint16_t kSimRulesBeforeEmptyRecord = 9;
@@ -99,16 +103,17 @@ inline constexpr uint16_t kSimRulesBeforeLastSide = 5;
 /// closed: an ant cannot enter its hill (docs/GAMEPLAY.md, "187"). kSimRulesMode187BeforeEndFix (10) is the same with a fire wall of a map file loaded as the original loads it. kSimRulesMode187BeforeNoDrops (11) is the same, and
 /// the end rule counts the teams that began and a team that has only eggs that cannot hatch is not standing (SimulationEngine::set_end_fix_187). kSimRulesMode187BeforeCantGo (12) is the same, and nothing is put on the ground, no power-up from
 /// an ant of a special type that dies or that takes another and no lunchbox (SimulationEngine::set_no_drops_187). kSimRulesMode187BeforeOrphanWater (15) is the same, and the path manager's answer to what an event asked for is given after the turn's commands (kSimRulesCantGoFirst).
-/// kSimRulesMode187 (17) is 187 now: the same, and orphaned Block-4 water records do not set `static_solid` (kSimRulesOrphanWaterFirst). This build plays all seven: a file of 6 plays with the hill open (SimulationEngine::set_hill_open_187, replay::begin_match),
-/// a file of 6 or 7 with the old loader, a file of 6, 7 or 10 without the end-rule fixes, a file of 6, 7, 10 or 11 with the drops of the original's game, a file of 6 to 12 with the path manager's answer at once, a file of 6 to 15 with 1998 Block-4 solidity on orphaned water tiles, and a match is recorded under kSimRulesMode187 (sim_rules_for_mode).
-/// The last-side rule (8) is the original's game's: 187 has its own end rule and never reads it. The loader knows no mode, so its changes took one number of each mode (9/10 and 16/17), not one for both.
+/// kSimRulesMode187BeforeFileBombsNeutral (17) is the same, and orphaned Block-4 water records do not set `static_solid` (kSimRulesOrphanWaterFirst). kSimRulesMode187 (19) is 187 now: the same, and pre-placed map-file bombs load as neutral (kSimRulesFileBombsNeutralFirst). This build plays all eight: a file of 6 plays with the hill open (SimulationEngine::set_hill_open_187, replay::begin_match),
+/// a file of 6 or 7 with the old loader, a file of 6, 7 or 10 without the end-rule fixes, a file of 6, 7, 10 or 11 with the drops of the original's game, a file of 6 to 12 with the path manager's answer at once, a file of 6 to 15 with 1998 Block-4 solidity on orphaned water tiles, a file of 6 to 17 with legacy file-bomb ownership, and a match is recorded under kSimRulesMode187 (sim_rules_for_mode).
+/// The last-side rule (8) is the original's game's: 187 has its own end rule and never reads it. The loader knows no mode, so its changes took one number of each mode (9/10, 16/17 and 18/19), not one for both.
 inline constexpr uint16_t kSimRulesMode187Heal = 6;
 inline constexpr uint16_t kSimRulesMode187BeforeFireWall = 7;
 inline constexpr uint16_t kSimRulesMode187BeforeEndFix = 10;
 inline constexpr uint16_t kSimRulesMode187BeforeNoDrops = 11;
 inline constexpr uint16_t kSimRulesMode187BeforeCantGo = 12;
 inline constexpr uint16_t kSimRulesMode187BeforeOrphanWater = 15;
-inline constexpr uint16_t kSimRulesMode187 = 17;
+inline constexpr uint16_t kSimRulesMode187BeforeFileBombsNeutral = 17;
+inline constexpr uint16_t kSimRulesMode187 = 19;
 /// The first number whose loader reads a fire wall of a map file as the original does (Grid::init_from_level): every number from here on has it, because the numbers are issued in one row and each change keeps the ones
 /// before it; the numbers below it (5 to 8) keep the remake's name-based overlay on a named fire wall. replay::begin_match asks fire_wall_as_original_rules.
 inline constexpr uint16_t kSimRulesFireWallFirst = 9;
@@ -118,9 +123,12 @@ inline constexpr uint16_t kSimRulesEmptyRecordFirst = 13;
 /// The first number whose path manager gives its answer to what an event asked for after the turn's commands (SimulationEngine::set_path_answers_after_commands): every number from here on has it, in either mode (the original's 14 and 16, 187's 15 and 17); the numbers below it
 /// (5 to 13, 187's 6, 7, 10, 11 and 12) give it at once. replay::begin_match asks path_answers_after_commands_rules.
 inline constexpr uint16_t kSimRulesCantGoFirst = 14;
-/// The first number whose loader skips setting static_solid on orphaned Block-4 water records (SimulationEngine::set_ignore_orphan_water_block4): every number from here on has it, in either mode (the original's 16, 187's 17); the numbers below it
+/// The first number whose loader skips setting static_solid on orphaned Block-4 water records (SimulationEngine::set_ignore_orphan_water_block4): every number from here on has it, in either mode (the original's 16 and 18, 187's 17 and 19); the numbers below it
 /// (5 to 14, 187's 6, 7, 10, 11, 12 and 15) set static_solid on every Block-4 cell as 1998 Ants.exe does. replay::begin_match asks ignore_orphan_water_block4_rules.
 inline constexpr uint16_t kSimRulesOrphanWaterFirst = 16;
+/// The first number whose loader makes pre-placed map-file bombs neutral (SimulationEngine::set_file_bombs_neutral): every number from here on has it, in either mode (the original's 18, 187's 19); the numbers below it
+/// (5 to 16, 187's 6, 7, 10, 11, 12, 15 and 17) keep the file's third word (c2.properties <= 4 ? c2.properties : 255). replay::begin_match asks file_bombs_neutral_rules.
+inline constexpr uint16_t kSimRulesFileBombsNeutralFirst = 18;
 /// The newest number of the row, whichever mode it belongs to: a file of a higher number is a newer build's, one of a lower number that this build does not play is an older one's
 inline constexpr uint16_t kSimRulesNewest = kSimRulesMode187 > kSimRules ? kSimRulesMode187 : kSimRules;
 static_assert(kSimRulesMode187BeforeEndFix != kSimRules && kSimRulesMode187BeforeEndFix != kSimRulesMode187 && kSimRulesMode187BeforeEndFix != kSimRulesMode187Heal && kSimRulesMode187BeforeEndFix != kSimRulesMode187BeforeFireWall
@@ -133,7 +141,7 @@ static_assert(kSimRulesMode187Heal != kSimRules && kSimRulesMode187 != kSimRules
               "a mode of its own has rules of its own");
 static_assert(kSimRulesBeforeLastSide != kSimRules && kSimRulesBeforeLastSide != kSimRulesBeforeFireWall && kSimRulesBeforeLastSide != kSimRulesMode187Heal && kSimRulesBeforeLastSide != kSimRulesMode187BeforeFireWall
                   && kSimRulesBeforeLastSide != kSimRulesMode187, "a number belongs to one mode");
-static_assert(kSimRulesNewest >= kSimRules && kSimRulesNewest >= kSimRulesMode187 && kSimRulesNewest > kSimRulesBeforeOrphanWater && kSimRulesNewest > kSimRulesMode187BeforeOrphanWater && kSimRulesNewest > kSimRulesBeforeEmptyRecord && kSimRulesNewest > kSimRulesMode187BeforeNoDrops && kSimRulesNewest > kSimRulesMode187BeforeEndFix && kSimRulesNewest > kSimRulesBeforeFireWall && kSimRulesNewest > kSimRulesMode187BeforeFireWall && kSimRulesNewest > kSimRulesMode187Heal && kSimRulesNewest > kSimRulesBeforeLastSide,
+static_assert(kSimRulesNewest >= kSimRules && kSimRulesNewest >= kSimRulesMode187 && kSimRulesNewest > kSimRulesBeforeFileBombsNeutral && kSimRulesNewest > kSimRulesMode187BeforeFileBombsNeutral && kSimRulesNewest > kSimRulesBeforeOrphanWater && kSimRulesNewest > kSimRulesMode187BeforeOrphanWater && kSimRulesNewest > kSimRulesBeforeEmptyRecord && kSimRulesNewest > kSimRulesMode187BeforeNoDrops && kSimRulesNewest > kSimRulesMode187BeforeEndFix && kSimRulesNewest > kSimRulesBeforeFireWall && kSimRulesNewest > kSimRulesMode187BeforeFireWall && kSimRulesNewest > kSimRulesMode187Heal && kSimRulesNewest > kSimRulesBeforeLastSide,
               "kSimRulesNewest is the newest number (the app calls a file of a lower number older and a higher one newer)");
 static_assert(kSimRulesBeforeEmptyRecord != kSimRules && kSimRulesBeforeEmptyRecord != kSimRulesBeforeFireWall && kSimRulesBeforeEmptyRecord != kSimRulesBeforeLastSide && kSimRulesBeforeEmptyRecord != kSimRulesMode187
                   && kSimRulesBeforeEmptyRecord != kSimRulesMode187Heal && kSimRulesBeforeEmptyRecord != kSimRulesMode187BeforeFireWall && kSimRulesBeforeEmptyRecord != kSimRulesMode187BeforeEndFix
@@ -141,11 +149,13 @@ static_assert(kSimRulesBeforeEmptyRecord != kSimRules && kSimRulesBeforeEmptyRec
 static_assert(kSimRulesEmptyRecordFirst == kSimRulesBeforeCantGo && kSimRulesEmptyRecordFirst > kSimRulesBeforeEmptyRecord && kSimRulesEmptyRecordFirst > kSimRulesMode187BeforeCantGo, "the rule of the empty record is the original's number before the path manager's");
 static_assert(kSimRulesCantGoFirst == kSimRulesBeforeOrphanWater && kSimRulesCantGoFirst > kSimRulesBeforeCantGo && kSimRulesCantGoFirst > kSimRulesMode187BeforeCantGo && kSimRulesMode187BeforeOrphanWater > kSimRulesCantGoFirst && kSimRulesMode187BeforeCantGo >= kSimRulesMode187BeforeNoDrops,
               "the path manager's rule is the original's number before the orphan water rule, and 187's number after it");
-static_assert(kSimRulesOrphanWaterFirst == kSimRules && kSimRulesOrphanWaterFirst > kSimRulesBeforeOrphanWater && kSimRulesOrphanWaterFirst > kSimRulesMode187BeforeOrphanWater && kSimRulesMode187 > kSimRulesOrphanWaterFirst,
-              "the orphan water rule is the original's newest number, and 187's number after it");
+static_assert(kSimRulesOrphanWaterFirst == kSimRulesBeforeFileBombsNeutral && kSimRulesOrphanWaterFirst > kSimRulesBeforeOrphanWater && kSimRulesOrphanWaterFirst > kSimRulesMode187BeforeOrphanWater && kSimRulesMode187BeforeFileBombsNeutral > kSimRulesOrphanWaterFirst,
+              "the orphan water rule is the original's number before the file-bombs-neutral rule, and 187's number after it");
+static_assert(kSimRulesFileBombsNeutralFirst == kSimRules && kSimRulesFileBombsNeutralFirst > kSimRulesBeforeFileBombsNeutral && kSimRulesFileBombsNeutralFirst > kSimRulesMode187BeforeFileBombsNeutral && kSimRulesMode187 > kSimRulesFileBombsNeutralFirst,
+              "the file-bombs-neutral rule is the original's newest number, and 187's number after it");
 constexpr bool rules_numbers_distinct() noexcept {       // every named number belongs to one mode and one meaning
-    const uint16_t all[] = {kSimRules, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
-                            kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187};
+    const uint16_t all[] = {kSimRules, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall, kSimRulesBeforeLastSide, kSimRulesMode187Heal, kSimRulesMode187BeforeFireWall,
+                            kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187};
     for (size_t i = 0; i < sizeof all / sizeof all[0]; ++i) {
         for (size_t j = i + 1; j < sizeof all / sizeof all[0]; ++j) {
             if (all[i] == all[j]) return false;
@@ -162,11 +172,11 @@ constexpr uint16_t sim_rules_for_mode(uint8_t mode) noexcept {
     return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? kSimRules : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? kSimRulesMode187 : uint16_t{0};
 }
 
-/// Whether this build plays a match of game mode `mode` under the rules number `rules`: the original's game under kSimRules, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall or kSimRulesBeforeLastSide, 187 under kSimRulesMode187,
-/// kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeFireWall or kSimRulesMode187Heal (a mode that this build does not know: never)
+/// Whether this build plays a match of game mode `mode` under the rules number `rules`: the original's game under kSimRules, kSimRulesBeforeFileBombsNeutral, kSimRulesBeforeOrphanWater, kSimRulesBeforeCantGo, kSimRulesBeforeEmptyRecord, kSimRulesBeforeFireWall or kSimRulesBeforeLastSide, 187 under kSimRulesMode187,
+/// kSimRulesMode187BeforeFileBombsNeutral, kSimRulesMode187BeforeOrphanWater, kSimRulesMode187BeforeCantGo, kSimRulesMode187BeforeNoDrops, kSimRulesMode187BeforeEndFix, kSimRulesMode187BeforeFireWall or kSimRulesMode187Heal (a mode that this build does not know: never)
 constexpr bool plays_mode_rules(uint8_t mode, uint16_t rules) noexcept {
-    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
-         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
+    return mode == static_cast<uint8_t>(sim::GameMode::HighestScore) ? (rules == kSimRules || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord || rules == kSimRulesBeforeFireWall || rules == kSimRulesBeforeLastSide)
+         : mode == static_cast<uint8_t>(sim::GameMode::Kills187) ? (rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo || rules == kSimRulesMode187BeforeNoDrops || rules == kSimRulesMode187BeforeEndFix || rules == kSimRulesMode187BeforeFireWall || rules == kSimRulesMode187Heal)
          : false;
 }
 
@@ -188,6 +198,11 @@ constexpr bool path_answers_after_commands_rules(uint16_t rules) noexcept {
 /// Whether a match of the rules number `rules` skips setting static_solid on orphaned Block-4 water records (SimulationEngine::set_ignore_orphan_water_block4): every number from kSimRulesOrphanWaterFirst on, in either mode
 constexpr bool ignore_orphan_water_block4_rules(uint16_t rules) noexcept {
     return rules >= kSimRulesOrphanWaterFirst;
+}
+
+/// Whether a match of the rules number `rules` loads pre-placed map-file bombs as neutral (SimulationEngine::set_file_bombs_neutral): every number from kSimRulesFileBombsNeutralFirst on, in either mode
+constexpr bool file_bombs_neutral_rules(uint16_t rules) noexcept {
+    return rules >= kSimRulesFileBombsNeutralFirst;
 }
 
 /// What the start of the match was: with the commands it is the whole match.

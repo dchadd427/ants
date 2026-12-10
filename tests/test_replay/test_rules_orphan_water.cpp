@@ -122,22 +122,23 @@ int main() {
     std::cout << "=== Rules numbers 16 (original's game) and 17 (187): orphaned Block-4 water override ===\n";
     const assets::LevelData level = scenario::level();
 
-    TEST_CASE("RP19.1 This build plays 5, 8, 9, 13, 14 and 16 for the original's game and 6, 7, 10, 11, 12, 15 and 17 for 187; only 16 and 17 ignore orphaned Block-4 water records; a refusal names all thirteen") {
-        ASSERT_TRUE(kSimRules == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesOrphanWaterFirst == 16 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
-        ASSERT_TRUE(kSimRulesMode187 == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 17);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 16 && sim_rules_for_mode(1) == 17 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
-        for (uint16_t rules = 0; rules < 20; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16);
-            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17);
+    TEST_CASE("RP19.1 This build plays 5, 8, 9, 13, 14, 16 and 18 for the original's game and 6, 7, 10, 11, 12, 15, 17 and 19 for 187; only 16+ ignore orphaned Block-4 water records; a refusal names all fifteen") {
+        ASSERT_TRUE(kSimRules == 18 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesFileBombsNeutralFirst == 18 && kSimRulesBeforeOrphanWater == 14 && kSimRulesOrphanWaterFirst == 16 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 19);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 18 && sim_rules_for_mode(1) == 19 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
+        for (uint16_t rules = 0; rules < 22; ++rules) {
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18);
+            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19);
             ASSERT_FALSE(plays_mode_rules(2, rules));
             ASSERT_EQ(ignore_orphan_water_block4_rules(rules), rules >= 16);
+            ASSERT_EQ(file_bombs_neutral_rules(rules), rules >= 18);
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 and 19"));
         Header head;
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
-        ASSERT_EQ(head.sim_rules, 16);
-        for (uint16_t rules = 0; rules < 20; ++rules) {
+        ASSERT_EQ(head.sim_rules, 18);
+        for (uint16_t rules = 0; rules < 22; ++rules) {
             for (const uint8_t mode : {uint8_t{0}, k187}) {
                 Header h = head;
                 h.set_mode(mode);
@@ -146,35 +147,37 @@ int main() {
                 r.head = h;
                 std::string error;
                 const std::vector<uint8_t> bytes = encode(r, error);
-                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17);
-                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16);
+                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19);
+                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18);
                 ASSERT_EQ(plays_here(h), mode_has_it);
                 ASSERT_EQ(!bytes.empty(), !other_mode_has_it && (mode == 0 || rules >= 6));
             }
         }
-        // begin_match configures ignore_orphan_water_block4 from the head's rules number in both modes
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}}) {
+        // begin_match configures ignore_orphan_water_block4 and file_bombs_neutral from the head's rules number in both modes
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(0, rules);
             begin_match(engine, r, level, false);
-            ASSERT_EQ(engine.ignore_orphan_water_block4(), rules == 16);
-            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanWater), rules != 16);
+            ASSERT_EQ(engine.ignore_orphan_water_block4(), rules >= 16);
+            ASSERT_EQ(engine.file_bombs_neutral(), rules >= 18);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanWater), rules < 16);
             ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedWater));
         }
-        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}}) {
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(k187, rules);
             begin_match(engine, r, level, false);
-            ASSERT_EQ(engine.ignore_orphan_water_block4(), rules == 17);
-            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanWater), rules != 17);
+            ASSERT_EQ(engine.ignore_orphan_water_block4(), rules >= 16);
+            ASSERT_EQ(engine.file_bombs_neutral(), rules >= 18);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanWater), rules < 16);
             ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedWater));
         }
         Header foreign = head;
-        foreign.sim_rules = 18;
+        foreign.sim_rules = 20;
         ASSERT_FALSE(plays_here(foreign));
-        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 18; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16 and 17") != std::string::npos);
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 20; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 and 19") != std::string::npos);
     } TEST_END();
 
     TEST_CASE("RP19.2 Recordings under 14 (original's game) and 15 (187) keep the orphaned water Block-4 tile solid: no bridge is built, the Swimmer cannot enter, and replay playback matches every hash") {
@@ -199,8 +202,8 @@ int main() {
         const Made old187 = make(k187, kSimRulesMode187BeforeOrphanWater, level);
         const Made now187 = make(k187, kSimRulesMode187, level);
 
-        ASSERT_TRUE(now0.error.empty() && !now0.file.empty() && now0.replay.complete && now0.replay.head.sim_rules == 16);
-        ASSERT_TRUE(now187.error.empty() && !now187.file.empty() && now187.replay.complete && now187.replay.head.sim_rules == 17);
+        ASSERT_TRUE(now0.error.empty() && !now0.file.empty() && now0.replay.complete && now0.replay.head.sim_rules == kSimRules);
+        ASSERT_TRUE(now187.error.empty() && !now187.file.empty() && now187.replay.complete && now187.replay.head.sim_rules == kSimRulesMode187);
         ASSERT_TRUE(!now0.orphan_solid && now0.planted_solid && now0.bridge_built && now0.swimmer_pos == scenario::kOrphanWater);
         ASSERT_TRUE(!now187.orphan_solid && now187.planted_solid && now187.bridge_built && now187.swimmer_pos == scenario::kOrphanWater);
         ASSERT_TRUE(now0.hash != old0.hash && now0.replay.hashes[0] != old0.replay.hashes[0]);
@@ -222,7 +225,7 @@ int main() {
         ASSERT_TRUE(!now187_as_old.ok && now187_as_old.first_bad_turn > 0u && now187_as_old.first_bad_turn <= 100u);
 
         // Unknown / wrong-mode rules numbers are not played
-        ASSERT_FALSE(play(with_rules(now0.replay, 18), level).ran);
+        ASSERT_FALSE(play(with_rules(now0.replay, 20), level).ran);
         ASSERT_FALSE(play(with_rules(now0.replay, 17), level).ran);
         ASSERT_FALSE(play(with_rules(now187.replay, 16), level).ran);
     } TEST_END();
