@@ -763,12 +763,24 @@ test('ui_modals.js, index.html, styles.css, themes.css, app.js: Settings toggle,
   assert.equal(toggleBtn.classList.contains('on'), true, 'Reset to Defaults unhides tutorial banner');
   ctrl.closeSettingsModal();
 
-  // 2. Host Game modal keeps Try Interactive Tutorial enabled even when hub is offline
+  // 2. Host Game modal keeps Try Interactive Tutorial enabled even when hub is offline,
+  //    and syncHostPromptOnline() live-updates Public/Private buttons when hub comes online/offline
   hubOnline = false;
   ctrl.openHostPrompt();
   assert.equal(domById.get('btnHostPublic').disabled, true);
   assert.equal(domById.get('btnHostPrivate').disabled, true);
   assert.equal(domById.get('btnHostTutorial').disabled, false, 'Try Interactive Tutorial stays enabled offline');
+
+  hubOnline = true;
+  ctrl.syncHostPromptOnline();
+  assert.equal(domById.get('btnHostPublic').disabled, false, 'syncHostPromptOnline enables Public button when hub comes online');
+  assert.equal(domById.get('btnHostPrivate').disabled, false, 'syncHostPromptOnline enables Private button when hub comes online');
+
+  hubOnline = false;
+  ctrl.syncHostPromptOnline();
+  assert.equal(domById.get('btnHostPublic').disabled, true, 'syncHostPromptOnline re-disables Public button when hub goes offline');
+  assert.equal(domById.get('btnHostPrivate').disabled, true, 'syncHostPromptOnline re-disables Private button when hub goes offline');
+
   domById.get('btnHostTutorial').click();
   assert.equal(domById.get('hostPromptOverlay').classList.contains('hidden'), true);
   assert.equal(tutorialLaunchCount, 1);
