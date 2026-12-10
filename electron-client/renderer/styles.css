@@ -263,7 +263,17 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .ping-bars.ping-fair i:nth-child(1),
 .ping-bars.ping-fair i:nth-child(2) { background: #f59e0b; }
 .ping-bars.ping-poor i:nth-child(1) { background: #ef4444; }
-.ping-bars.ping-unknown i { background: rgba(148, 163, 184, 0.22); }
+.ping-bars.ping-unknown i {
+  background: rgba(148, 163, 184, 0.24);
+  animation: pingMeasureWave 1.2s ease-in-out infinite;
+}
+.ping-bars.ping-unknown i:nth-child(2) { animation-delay: 0.15s; }
+.ping-bars.ping-unknown i:nth-child(3) { animation-delay: 0.30s; }
+.ping-bars.ping-unknown i:nth-child(4) { animation-delay: 0.45s; }
+@keyframes pingMeasureWave {
+  0%, 100% { background: rgba(148, 163, 184, 0.20); }
+  45% { background: rgba(240, 188, 86, 0.72); }
+}
 
 /* ==================== BOTTOM GLOBAL CHAT DOCK ==================== */
 .chat-dock {

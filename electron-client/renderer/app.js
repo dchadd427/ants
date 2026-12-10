@@ -302,7 +302,7 @@
         ? rounded === 0
           ? 'Ping: <1 ms'
           : `Ping: ${rounded} ms`
-        : unknownLabel || 'Ping: --';
+        : unknownLabel || 'Measuring ping...';
     wrap.title = tooltip;
     wrap.setAttribute('aria-label', tooltip);
     for (let i = 0; i < 4; i++) wrap.appendChild(document.createElement('i'));
@@ -420,6 +420,9 @@
     wsController: null,
     wsPingTimer: null,
     wsPingSentAt: 0,
+    wsPingWarmupTimer: null,
+    wsPingSamplesCount: 0,
+    wsPingWarmupFirstMs: null,
     myPingMs: null,
     lastHubReportedPingMs: null,
     myWhoRowId: null,
@@ -5322,6 +5325,9 @@
     state.myPingMs = null;
     state.lastHubReportedPingMs = null;
     state.wsPingSentAt = 0;
+    if (state.wsPingWarmupTimer) { clearTimeout(state.wsPingWarmupTimer); state.wsPingWarmupTimer = null; }
+    state.wsPingSamplesCount = 0;
+    state.wsPingWarmupFirstMs = null;
     state.whoRowsById = new Map();
     state.onlineCount = 0;
     state.onlineGuests = 0;
@@ -5510,7 +5516,25 @@
 
   function recordHubPingSample(sentTs) {
     if (typeof sentTs !== 'number' || !Number.isFinite(sentTs) || sentTs <= 0) return false;
-    const rtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sentTs)));
+    const rawRtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sentTs)));
+    state.wsPingSamplesCount = (state.wsPingSamplesCount || 0) + 1;
+    // If the very first ping after connecting is inflated by initial welcome/render congestion,
+    // keep the measuring animation up and re-probe quickly instead of flashing a fake high ping for 10s.
+    if (state.wsPingSamplesCount === 1 && rawRtt > 140) {
+      state.wsPingWarmupFirstMs = rawRtt;
+      const wsRef = state.ws;
+      if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
+      state.wsPingWarmupTimer = setTimeout(() => {
+        state.wsPingWarmupTimer = null;
+        if (wsRef && wsRef === state.ws && state.wsConnected) sendHubPingOn(wsRef);
+      }, 450);
+      return true;
+    }
+    const rtt =
+      state.wsPingSamplesCount === 2 && typeof state.wsPingWarmupFirstMs === 'number'
+        ? Math.min(rawRtt, state.wsPingWarmupFirstMs)
+        : rawRtt;
+    state.wsPingWarmupFirstMs = null;
     const prev = state.myPingMs;
     const baseline = state.lastHubReportedPingMs === undefined ? prev : state.lastHubReportedPingMs;
     state.myPingMs = rtt;
@@ -5779,7 +5803,14 @@
     if (modalsCtrl && typeof modalsCtrl.syncHostPromptOnline === 'function') {
       modalsCtrl.syncHostPromptOnline();
     }
-    sendHubPingOn(ws);
+    if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
+    state.wsPingSamplesCount = 0;
+    state.wsPingWarmupFirstMs = null;
+    // Wait briefly for the initial welcome payload & render to settle before measuring RTT
+    state.wsPingWarmupTimer = setTimeout(() => {
+      state.wsPingWarmupTimer = null;
+      if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
+    }, 450);
     try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
     sendHubPresence(true);
     if (state.activeView === 'lobby' && state.lobby.roomCode) {
@@ -5889,7 +5920,14 @@
           failSocket();
           return;
         }
-        sendHubPingOn(ws);
+        if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
+    state.wsPingSamplesCount = 0;
+    state.wsPingWarmupFirstMs = null;
+    // Wait briefly for the initial welcome payload & render to settle before measuring RTT
+    state.wsPingWarmupTimer = setTimeout(() => {
+      state.wsPingWarmupTimer = null;
+      if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
+    }, 450);
       }, HUB_PING_INTERVAL_MS);
     };
 
