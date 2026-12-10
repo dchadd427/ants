@@ -235,6 +235,9 @@ StateHash SimulationEngine::state_hash() const {
             h.u32(s.bridges_built);
             h.u32(e.stats_.get_egg_count(p));
             h.u8(e.stats_.get_alliance(p));
+            const uint8_t ally_mask = e.stats_.get_alliance_mask(p);
+            // Mix full 4-bit ally mask only when a seat has >1 ally (3v1 teams), keeping all 2-player / FFA golden hashes identical.
+            if ((ally_mask & static_cast<uint8_t>(ally_mask - 1u)) != 0u) h.u8(ally_mask);
             const AllianceInvite& inv = e.stats_.get_pending_invite(p);
             h.u8(inv.from_player);
             h.u8(inv.to_player);

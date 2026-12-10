@@ -1077,7 +1077,7 @@ claims:
     if (!cell.has_bomb()) return true;
     const uint8_t owner = cell.interactive_owner;
     if (owner == a.player_id) return false;
-    if (stats_.get_alliance(a.player_id) == owner) return false;
+    if (owner < MAX_PLAYERS ? stats_.are_allies(a.player_id, owner) : (stats_.get_alliance(a.player_id) == owner)) return false;
     return true;
 }
 
@@ -1140,8 +1140,9 @@ uint32_t SimulationEngineImpl::step_cost(const AntUnit& a, TileCoord from, TileC
             if (!ok) return kBlockedCost;
         }
         if (!(a.orig_order == AntUnit::kOrderBomb && a.orig_order_tile == to) && cell.has_bomb()) {
-            if (cell.interactive_owner == a.player_id) return kBlockedCost;
-            if (stats_.get_alliance(lt) == cell.interactive_owner) return kBlockedCost;
+            const uint8_t owner = cell.interactive_owner;
+            if (owner == a.player_id) return kBlockedCost;
+            if (owner < MAX_PLAYERS ? stats_.are_allies(lt, owner) : (stats_.get_alliance(lt) == owner)) return kBlockedCost;
         }
     }
 terrain: {

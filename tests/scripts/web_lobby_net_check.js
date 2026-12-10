@@ -252,8 +252,8 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('room: a leader that is a bot (seat 2)', N.decode(with_(L - 11, 2)) === null);
     check('room: a leader that holds nobody (seat 3)', N.decode(with_(L - 11, 3)) === null);
     check('room: no leader is fine', N.decode(with_(L - 11, 255)) !== null);
-    check('room: invalid seat_teams (value 3 in a slot, or 3 seats on Team 1) are refused', N.decode(with_(L - 10, 0x03)) === null && N.decode(with_(L - 10, 0x15)) === null && N.decode(with_(L - 10, 0x2A)) === null);
-    check('room: valid seat_teams (2v1v1 0x05 and 2v2 0xA5) are fine', (N.decode(with_(L - 10, 0x05)) || {}).seatTeams === 0x05 && (N.decode(with_(L - 10, 0xA5)) || {}).seatTeams === 0xA5);
+    check('room: invalid seat_teams (value 3 in a slot, or 4 seats on one team) are refused', N.decode(with_(L - 10, 0x03)) === null && N.decode(with_(L - 10, 0x55)) === null && N.decode(with_(L - 10, 0xAA)) === null);
+    check('room: valid seat_teams (2v1v1 0x05, 2v2 0xA5, and 3v1 0x15/0x2A) are fine', (N.decode(with_(L - 10, 0x05)) || {}).seatTeams === 0x05 && (N.decode(with_(L - 10, 0xA5)) || {}).seatTeams === 0xA5 && (N.decode(with_(L - 10, 0x15)) || {}).seatTeams === 0x15 && (N.decode(with_(L - 10, 0x2A)) || {}).seatTeams === 0x2A);
     check('room: fog = 2', N.decode(with_(L - 13, 2)) === null);
     check('room: fog with a bot in a seat is refused, though no color is a bot (protocol 28)', N.decode((() => { const c = Uint8Array.from(room); c[L - 13] = 1; c[L - 6] = 4; return c; })()) === null);
     check('room: the same room without fog is a room (a bot in seat 2, its color Nobody)', N.decode((() => { const c = Uint8Array.from(room); c[L - 6] = 4; return c; })()) !== null);
@@ -290,7 +290,7 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     const throwsFog = (f) => { try { fogWith(f); return false; } catch (e) { return e instanceof RangeError; } };
     check('plan: fog is before empty title: none and false are 0, true is 1', tail(fogWith(undefined), 2) === 0 && tail(fogWith(false), 2) === 0 && tail(fogWith(true), 2) === 1 && tail(fogWith(true), 1) === 0);
     check('plan: fog that is no boolean (1, 0, "true", null, 2) throws a RangeError', [1, 0, 'true', null, 2, NaN].every(throwsFog));
-    check('plan: invalid seatTeams throws a RangeError', [0x03, 0x15, -1, 256, '0', null].every((st) => { try { N.encodePlan('', [0, 0, 0, 0], st); return false; } catch (e) { return e instanceof RangeError; } }));
+    check('plan: invalid seatTeams throws a RangeError', [0x03, 0x55, 0xAA, -1, 256, '0', null].every((st) => { try { N.encodePlan('', [0, 0, 0, 0], st); return false; } catch (e) { return e instanceof RangeError; } }));
     // a room that shows fog and a color for a computer player is no room (the C++ decoder says the same); fog without such a color is a room that shows fog
     const lobby = Array.from(bytesOf('room-lobby-public'));
     const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 13] = 1; kinds.forEach((k, i) => { c[c.length - 8 + i] = k; }); return N.decode(c); };

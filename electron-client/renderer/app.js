@@ -3379,9 +3379,12 @@
       for (let s = 0; s < 4; s++) {
         if (api.seatTeamAt(packed, s) === def.id) members.push(s);
       }
+      const maxTeamSize = typeof api.getMaxTeamSize === 'function'
+        ? api.getMaxTeamSize(active)
+        : (active.length >= 4 ? 3 : 2);
       const teamFull = typeof api.isTeamFull === 'function'
         ? api.isTeamFull(packed, def.id, active)
-        : members.length >= 2;
+        : members.length >= maxTeamSize;
 
       const row = el(
         'div',
@@ -3391,7 +3394,7 @@
 
       const main = el('div', 'team-selector-main');
       main.appendChild(el('span', 'team-selector-label', def.label));
-      main.appendChild(el('span', 'team-selector-count', `${members.length}/2`));
+      main.appendChild(el('span', 'team-selector-count', `${members.length}/${maxTeamSize}`));
 
       const swWrap = el('div', 'team-selector-swatches');
       for (const c of [0, 3, 1, 2]) {
@@ -3432,7 +3435,7 @@
           : selected
           ? `Remove ${labels[c]} from ${def.label}`
           : isLocked
-          ? `${def.label} is full (2/2) \u2014 Max 2 per team. Uncheck one to swap.`
+          ? `${def.label} is full (${maxTeamSize}/${maxTeamSize}) \u2014 Max ${maxTeamSize} per team. Uncheck one to swap.`
           : !isLeader
           ? 'Host controls team assignments'
           : `Assign ${labels[c]} to ${def.label}`;
@@ -3460,7 +3463,7 @@
       if (teamFull) {
         const hint = el('div', 'team-row-limit-hint');
         hint.appendChild(createLockIconSvg('team-limit-lock-ico'));
-        hint.appendChild(el('span', '', 'Max 2 per team \u00b7 Uncheck one to swap'));
+        hint.appendChild(el('span', '', `Max ${maxTeamSize} per team \u00b7 Uncheck one to swap`));
         row.appendChild(hint);
       }
       swatchesEl.appendChild(row);

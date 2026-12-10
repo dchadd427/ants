@@ -402,7 +402,7 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
     for (uint8_t p = 0; p < 4; ++p) head.names[p] = ((head.roster >> p) & 1u) != 0 ? names[p] : std::string();
     if (teams_made) {
         const LocalTeamsPlan plan = plan_local_teams(config_.teams, head.roster);
-        head.teams = config_.teams.explicit_teams ? sim::StartTeams::from_seat_teams(sim::pack_start_teams_plan(plan.pairs)) : config_.teams;
+        head.teams = config_.teams.explicit_teams ? sim::StartTeams::from_seat_teams(sim::pack_start_teams_plan(plan)) : config_.teams;
     }
     head.recorder_seat = local_player_id_ < sim::MAX_PLAYERS ? local_player_id_ : replay::kNoSeat;
     begin_recording(std::move(head));

@@ -501,6 +501,7 @@ MatchReport make_match_report(const replay::MatchStats& st, const sim::MatchResu
     if (!rows.empty()) {
         if (rows[0].first < kSeats) report.winners = static_cast<uint8_t>(report.winners | (1u << rows[0].first));
         if (rows[0].has_second() && rows[0].second < kSeats) report.winners = static_cast<uint8_t>(report.winners | (1u << rows[0].second));
+        if (rows[0].has_third() && rows[0].third < kSeats) report.winners = static_cast<uint8_t>(report.winners | (1u << rows[0].third));
     }
     report.winners = static_cast<uint8_t>(report.winners & st.roster);
 

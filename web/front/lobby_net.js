@@ -132,7 +132,7 @@
     // a name that a person may go by: 1 - 32 characters of what the wire takes (printable ASCII and the letters of name_letters.js), no space at either end (NameMsg)
     function validPersonName(name) { return typeof name === 'string' && NL.isWireName(name, MAX_NAME) && name.length > 0 && name.charAt(0) !== ' ' && name.charAt(name.length - 1) !== ' '; }
     function validTeams(a, b) { return (a === NO_TEAM && b === NO_TEAM) || (isWhole(a) && isWhole(b) && a >= 0 && a < b && b < PLAYERS); }
-    // per-seat 2-bit teams byte (protocol 32): 0=Solo, 1=Team 1, 2=Team 2 (3 forbidden), at most 2 seats per team
+    // per-seat 2-bit teams byte (protocol 32+): 0=Solo, 1=Team 1, 2=Team 2 (3 forbidden), at most 3 seats per team (blocks 4v0)
     function validSeatTeams(packed) {
         if (!isWhole(packed) || packed < 0 || packed > 255) return false;
         var c1 = 0, c2 = 0, s, t;
@@ -142,7 +142,7 @@
             if (t === 1) c1++;
             else if (t === 2) c2++;
         }
-        return c1 <= 2 && c2 <= 2;
+        return c1 <= 3 && c2 <= 3;
     }
     function validRoomTitle(text) { return NL.validRoomTitle(text); }
     // a line of chat that the server's decoder reads (ChatMsg): 1 - 100 printable ASCII characters, and not only blanks (a line of blanks says nothing; the game's own box sends none)

@@ -177,7 +177,7 @@ std::vector<uint8_t> head_payload(const Header& h) {
         } else {
             const sim::StartTeamsPlan plan = sim::plan_start_teams(h.teams, h.roster);
             const unsigned seats = static_cast<unsigned>((h.roster & 1u) + ((h.roster >> 1) & 1u) + ((h.roster >> 2) & 1u) + ((h.roster >> 3) & 1u));
-            const bool legacy_compatible = (plan.pairs.size() == 2) || (plan.pairs.size() == 1 && seats == 3u);
+            const bool legacy_compatible = !plan.has_trio() && ((plan.groups.size() == 2) || (plan.groups.size() == 1 && seats == 3u));
             if (legacy_compatible) {
                 const uint8_t pair[2] = {plan.pairs[0][0], plan.pairs[0][1]};
                 put_field(p, kFieldTeams, pair, 2);

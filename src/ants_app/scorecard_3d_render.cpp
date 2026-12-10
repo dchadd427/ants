@@ -273,7 +273,8 @@ void draw_atmospheric_scrim(IRenderer& r, const Scorecard3DLayout& l, bool victo
 
 uint64_t row_damage(const MatchReport& rep, const ScorecardModal::Row& row) noexcept {
     return static_cast<uint64_t>(rep.damage_done[row.first & 3u]) +
-           (row.has_second() ? static_cast<uint64_t>(rep.damage_done[row.second & 3u]) : 0u);
+           (row.has_second() ? static_cast<uint64_t>(rep.damage_done[row.second & 3u]) : 0u) +
+           (row.has_third() ? static_cast<uint64_t>(rep.damage_done[row.third & 3u]) : 0u);
 }
 
 ants::sim::AntType play_ant_class(const MatchReport::Play& play) noexcept {
@@ -454,7 +455,14 @@ void draw_score_bar(IRenderer& r, const LayoutRect& bar, double fraction, const 
     if (bar.w <= 2 || bar.h <= 1) return;
     r.fill_rect(bar.x, bar.y, bar.w, bar.h, ColorRGBA{22, 32, 46, 220});
     const int32_t fill = std::max<int32_t>(2, static_cast<int32_t>(std::lround(static_cast<double>(bar.w) * std::clamp(fraction, 0.0, 1.0))));
-    if (row.has_second()) {
+    if (row.has_third()) {
+        const int32_t s1 = std::max<int32_t>(1, fill / 3);
+        const int32_t s2 = std::max<int32_t>(1, fill / 3);
+        const int32_t s3 = std::max<int32_t>(1, fill - s1 - s2);
+        r.fill_rect(bar.x, bar.y, s1, bar.h, kTeamAccent[row.first & 3u]);
+        r.fill_rect(bar.x + s1, bar.y, s2, bar.h, kTeamAccent[row.second & 3u]);
+        r.fill_rect(bar.x + s1 + s2, bar.y, s3, bar.h, kTeamAccent[row.third & 3u]);
+    } else if (row.has_second()) {
         const int32_t half = std::max<int32_t>(1, fill / 2);
         r.fill_rect(bar.x, bar.y, half, bar.h, kTeamAccent[row.first & 3u]);
         r.fill_rect(bar.x + half, bar.y, std::max<int32_t>(1, fill - half), bar.h, kTeamAccent[row.second & 3u]);
@@ -520,7 +528,14 @@ void draw_podium_panels(IRenderer& r,
 
     // Winner name(s) + giant warm-gold score
     int32_t wy = l.winner_card.y + 28;
-    if (win.has_second()) {
+    if (win.has_third()) {
+        const std::string n1 = fit_text(r, win.name_first + ", " + win.name_second + " &", l.winner_info_w, FontSize::Px18);
+        const std::string n2 = fit_text(r, win.name_third, l.winner_info_w, FontSize::Px18);
+        draw_text_shadowed(r, n1, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
+        wy += 19;
+        draw_text_shadowed(r, n2, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
+        wy += 22;
+    } else if (win.has_second()) {
         const std::string n1 = fit_text(r, win.name_first + " &", l.winner_info_w, FontSize::Px18);
         const std::string n2 = fit_text(r, win.name_second, l.winner_info_w, FontSize::Px18);
         draw_text_shadowed(r, n1, l.winner_info_x, wy, kTextPrimary, FontSize::Px18, l.winner_info_w);
@@ -627,7 +642,12 @@ void draw_podium_panels(IRenderer& r,
             if (is_you) place_right_badge("YOU", ColorRGBA{32, 54, 44, 225}, with_alpha(team_col, 210), kTextPrimary);
 
             const int32_t name_room = std::max(40, right_avail - rr.text_x);
-            if (row.has_second() && r.get_text_width(row.name, FontSize::Px14) > name_room) {
+            if (row.has_third() && r.get_text_width(row.name, FontSize::Px14) > name_room) {
+                draw_text_shadowed(r, fit_text(r, row.name_first + ", " + row.name_second + " &", name_room, FontSize::Px12),
+                                   rr.text_x, top_y - 2, kTextPrimary, FontSize::Px12, name_room);
+                draw_text_shadowed(r, fit_text(r, row.name_third, name_room, FontSize::Px12),
+                                   rr.text_x, top_y + 11, kTextPrimary, FontSize::Px12, name_room);
+            } else if (row.has_second() && r.get_text_width(row.name, FontSize::Px14) > name_room) {
                 draw_text_shadowed(r, fit_text(r, row.name_first + " &", name_room, FontSize::Px12),
                                    rr.text_x, top_y - 2, kTextPrimary, FontSize::Px12, name_room);
                 draw_text_shadowed(r, fit_text(r, row.name_second, name_room, FontSize::Px12),
@@ -656,9 +676,11 @@ void draw_podium_panels(IRenderer& r,
 
     // 3. Subtle floating podium stage caption pill right along the bottom edge of the open 3D showcase
     if (l.stage_window.w > 180 && l.stage_window.h > 110) {
-        const std::string cap = win.has_second()
-            ? (win.name_first + " & " + win.name_second)
-            : (win.name + " Colony");
+        const std::string cap = win.has_third()
+            ? (win.name_first + ", " + win.name_second + " & " + win.name_third)
+            : (win.has_second()
+                ? (win.name_first + " & " + win.name_second)
+                : (win.name + " Colony"));
         const int32_t cap_w = std::min(l.stage_window.w - 24, r.get_text_width(cap, FontSize::Px12) + 26);
         const LayoutRect pill{l.stage_window.x + (l.stage_window.w - cap_w) / 2, l.stage_window.bottom() - 24, cap_w, 20};
         r.fill_rect(pill.x, pill.y, pill.w, pill.h, ColorRGBA{8, 14, 22, 168});
@@ -689,6 +711,10 @@ void draw_stats_panels(IRenderer& r,
         new_group.push_back(true);
         if (row.has_second()) {
             seats.push_back(row.second);
+            new_group.push_back(false);
+        }
+        if (row.has_third()) {
+            seats.push_back(row.third);
             new_group.push_back(false);
         }
     }

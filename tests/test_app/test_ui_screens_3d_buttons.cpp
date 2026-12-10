@@ -719,7 +719,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
             }
         }
 
-        // 3. Strict Max-2 Cap on Team 1: pick seats 0 & 1 -> 2/2; clicking seat 2 MUST be blocked (no-op, never swaps!).
+        // 3. Max-3 Cap on Team 1 for 4-seat roster (3v1 allowed, 4v0 blocked!): pick seats 0, 1, 2 -> 3/3; clicking seat 3 MUST be blocked (no-op, never swaps!).
         const auto click_swatch = [&](bool t1, size_t seat) {
             const auto l = ms.current_layout(1280, 720);
             const auto& r = t1 ? l.team1_swatches[seat] : l.team2_swatches[seat];
@@ -729,34 +729,35 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         };
         ASSERT_TRUE(click_swatch(true, 0).second.kind == ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_TRUE(click_swatch(true, 1).second.kind == ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
-        const uint8_t pair_01 = ants::sim::pack_single_pair(0, 1);
-        ASSERT_EQ(ms.seat_teams(), pair_01);
+        ASSERT_EQ(ms.seat_teams(), ants::sim::pack_single_pair(0, 1));
+        ASSERT_TRUE(click_swatch(true, 2).second.kind == ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        const uint8_t trio_012 = ants::sim::pack_trio(0, 1, 2, ants::sim::kSeatTeam1);
+        ASSERT_EQ(ms.seat_teams(), trio_012);
 
-        // Attempting to add a 3rd seat (Blue=2) to Team 1 while at 2/2 is strictly blocked.
-        const auto blocked = click_swatch(true, 2);
+        // Attempting to add a 4th seat (Black=3) to Team 1 while at 3/3 (4v0) is strictly blocked.
+        const auto blocked = click_swatch(true, 3);
         ASSERT_FALSE(blocked.first);
         ASSERT_EQ(blocked.second.kind, ants::app::ui_3d::MapSelect3DActionKind::None);
-        ASSERT_EQ(ms.seat_teams(), pair_01);
+        ASSERT_EQ(ms.seat_teams(), trio_012);
 
         rec.clear();
         ms.render(rec, dummy_archive, 1280, 720, true);
-        ASSERT_TRUE(rec.has_text("2/2"));
-        ASSERT_TRUE(rec.has_text("G + R"));
-        ASSERT_TRUE(rec.has_text_substr("Max 2 per team"));
+        ASSERT_TRUE(rec.has_text("3/3"));
+        ASSERT_TRUE(rec.has_text("G + R + B"));
+        ASSERT_TRUE(rec.has_text_substr("Max 3 per team"));
 
-        // Unchecking seat 1 drops Team 1 to 1/2 and unlocks seat 2 cleanly.
+        // Unchecking seat 1 drops Team 1 to 2/3 and unlocks seat 3 cleanly.
         ASSERT_EQ(click_swatch(true, 1).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
-        ASSERT_EQ(ms.seat_teams(), ants::sim::set_seat_team(0, 0, ants::sim::kSeatTeam1));
-        ASSERT_EQ(click_swatch(true, 2).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_EQ(ms.seat_teams(), ants::sim::pack_single_pair(0, 2));
 
-        // Same strict 2/2 cap holds on Team 2 (seats 1 & 3 -> 2v2, seat 0 blocked on Team 2).
+        // Same strict 3/3 cap holds on Team 2 (seats 1, 2, 3 -> 3v1 on Team 2; seat 0 blocked on Team 2).
         ASSERT_EQ(click_swatch(false, 1).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
+        ASSERT_EQ(click_swatch(false, 2).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
         ASSERT_EQ(click_swatch(false, 3).second.kind, ants::app::ui_3d::MapSelect3DActionKind::TeamsChanged);
-        const uint8_t teams_2v2 = ms.seat_teams();
+        const uint8_t teams_t2_full = ms.seat_teams();
         const auto blocked_t2 = click_swatch(false, 0);
         ASSERT_FALSE(blocked_t2.first);
-        ASSERT_EQ(ms.seat_teams(), teams_2v2);
+        ASSERT_EQ(ms.seat_teams(), teams_t2_full);
 
         // 4. Clicking FFA clears teams to 0, emits TeamsChanged(0), and collapses Team 1 / Team 2 + summary completely.
         const auto lay_now = ms.current_layout(1280, 720);

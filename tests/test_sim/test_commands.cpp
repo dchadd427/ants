@@ -1457,16 +1457,18 @@ void run_start_team_tests() {
         ASSERT_FALSE(plan_start_teams(start_teams_for(StartTeams{true, 0, 3}, true, asked_a), 0x07).why.empty());
     } TEST_END();
 
-    TEST_CASE("N1.26 Protocol 32 Explicit Seat Teams: 2v1v1, 2v2, 2v1, Partial Lobby Selection, Toggle Helper, Parse/Format Roundtrip, And Mode Labels") {
-        // valid_seat_teams counts exactly 63 valid bytes out of 256 (3^4 - 18 where a team has >= 3 seats)
+    TEST_CASE("N1.26 Protocol 32 Explicit Seat Teams: 2v1v1, 2v2, 2v1, 3v1, Partial Lobby Selection, Toggle Helper, Parse/Format Roundtrip, And Mode Labels") {
+        // valid_seat_teams counts exactly 79 valid bytes out of 256 (3^4 - 2 where all 4 seats share Team 1 or Team 2)
         size_t valid_count = 0;
         for (int b = 0; b < 256; ++b) {
             if (valid_seat_teams(static_cast<uint8_t>(b))) ++valid_count;
         }
-        ASSERT_EQ(valid_count, size_t{63});
+        ASSERT_EQ(valid_count, size_t{79});
         ASSERT_FALSE(valid_seat_teams(0x03));                                                              // seat 0 role 3
-        ASSERT_FALSE(valid_seat_teams(0x15));                                                              // 3 seats on Team 1
-        ASSERT_FALSE(valid_seat_teams(0xAA));                                                              // 4 seats on Team 2
+        ASSERT_TRUE(valid_seat_teams(0x15));                                                               // 3 seats on Team 1 (3v1)
+        ASSERT_TRUE(valid_seat_teams(0x2A));                                                               // 3 seats on Team 2 (3v1)
+        ASSERT_FALSE(valid_seat_teams(0x55));                                                              // 4 seats on Team 1 (4v0)
+        ASSERT_FALSE(valid_seat_teams(0xAA));                                                              // 4 seats on Team 2 (4v0)
 
         // 2v1v1: only Green + Red allied; Blue and Black remain solo enemies!
         const uint8_t p2v1v1 = pack_single_pair(0, 1);
@@ -1490,7 +1492,7 @@ void run_start_team_tests() {
         ASSERT_EQ(sim_2v1v1.get_ally_id(2), uint8_t{4});
         ASSERT_EQ(sim_2v1v1.get_ally_id(3), uint8_t{4});
 
-        // Parse/format roundtrip for FFA, legacy 2v2, explicit 2v1v1 ("0+1-"), explicit 2v2 ("0+2,1+3"), and "t:ABCD"
+        // Parse/format roundtrip for FFA, legacy 2v2, explicit 2v1v1 ("0+1-"), explicit 2v2 ("0+2,1+3"), 3v1 ("0+1+2", "t:1110"), and "t:ABCD"
         StartTeams parsed;
         std::string why;
         ASSERT_TRUE(parse_start_teams("0+1-", parsed, why) && parsed.explicit_teams && parsed.packed() == pack_single_pair(0, 1));
@@ -1498,24 +1500,172 @@ void run_start_team_tests() {
         ASSERT_TRUE(parse_start_teams("0+2,1+3", parsed, why) && parsed.explicit_teams && parsed.packed() == pack_two_pairs(0, 2, 1, 3));
         ASSERT_EQ(start_teams_mode_label(parsed, 0x0F), std::string("2v2"));
         ASSERT_TRUE(parse_start_teams("t:1201", parsed, why) && parsed.explicit_teams && seat_team_at(parsed.packed(), 0) == 1 && seat_team_at(parsed.packed(), 1) == 2 && seat_team_at(parsed.packed(), 2) == 0 && seat_team_at(parsed.packed(), 3) == 1);
-        ASSERT_FALSE(parse_start_teams("t:1110", parsed, why));                                            // 3 seats on Team 1 rejected
+        ASSERT_TRUE(parse_start_teams("t:1110", parsed, why) && parsed.explicit_teams && parsed.packed() == pack_trio(0, 1, 2, kSeatTeam1));
+        ASSERT_EQ(start_teams_text(parsed), std::string("t:1110"));
+        ASSERT_EQ(start_teams_mode_label(parsed, 0x0F), std::string("3v1"));
+        ASSERT_FALSE(parse_start_teams("t:1111", parsed, why));                                            // 4v0 rejected
+        ASSERT_FALSE(parse_start_teams("t:2222", parsed, why));                                            // 4v0 rejected
         ASSERT_FALSE(parse_start_teams("t:1030", parsed, why));                                            // digit 3 rejected
 
-        // toggle_seat_in_team: max 2 per team, 1-click deselect, move across teams, 2-seat FFA enforcement
+        // toggle_seat_in_team: max 3 per team on 4-seat roster (blocks 4v0), max 2 on 3-seat roster (blocks 3v0), 1-click deselect, move across teams, 2-seat FFA enforcement
         uint8_t pk = 0;
         pk = toggle_seat_in_team(pk, 0, kSeatTeam1, 0x0F);
         ASSERT_EQ(start_teams_mode_label(StartTeams::from_seat_teams(pk), 0x0F), std::string("Team 1: 1/2"));
         pk = toggle_seat_in_team(pk, 1, kSeatTeam1, 0x0F);
         ASSERT_EQ(pk, pack_single_pair(0, 1));
-        ASSERT_EQ(toggle_seat_in_team(pk, 2, kSeatTeam1, 0x0F), pk);                                       // Team 1 full -> no-op
+        pk = toggle_seat_in_team(pk, 2, kSeatTeam1, 0x0F);                                                 // 3rd seat joins Team 1 -> 3v1
+        ASSERT_EQ(pk, pack_trio(0, 1, 2, kSeatTeam1));
+        ASSERT_EQ(toggle_seat_in_team(pk, 3, kSeatTeam1, 0x0F), pk);                                       // 4th seat blocked (no 4v0!)
+        pk = toggle_seat_in_team(pk, 2, kSeatTeam1, 0x0F);                                                 // 1-click deselect seat 2 -> back to 2v1v1
+        ASSERT_EQ(pk, pack_single_pair(0, 1));
         pk = toggle_seat_in_team(pk, 1, kSeatTeam2, 0x0F);                                                 // move seat 1 to Team 2
         ASSERT_TRUE(seat_team_at(pk, 0) == kSeatTeam1 && seat_team_at(pk, 1) == kSeatTeam2);
         pk = toggle_seat_in_team(pk, 1, kSeatTeam2, 0x0F);                                                 // 1-click deselect back to Solo
         ASSERT_EQ(seat_team_at(pk, 1), kSeatTeamSolo);
         ASSERT_EQ(toggle_seat_in_team(0, 0, kSeatTeam1, 0x03), uint8_t{0});                                // < 3 active seats -> cleared to FFA
+        // On a 3-seat roster (0x07), max per team is 2 (3v0 blocked!)
+        uint8_t pk3 = pack_single_pair(0, 1, kSeatTeam1);
+        ASSERT_EQ(toggle_seat_in_team(pk3, 2, kSeatTeam1, 0x07), pk3);
 
         // swap_seat_teams preserves roles across SeatMove
         ASSERT_EQ(swap_seat_teams(pack_single_pair(0, 1), 0, 3), pack_single_pair(1, 3));
+    } TEST_END();
+
+    TEST_CASE("N1.27 3v1 Teams: Multi-Ally Combat, Bomb Avoidance, Shared Score, Elimination/Win, Rejection, And State Hash") {
+        ants::assets::LevelData lvl;
+        ASSERT_TRUE(load_map_file("TREASURE.LVL", lvl));
+
+        const uint8_t p3v1 = pack_trio(0, 1, 2, kSeatTeam1);
+        const StartTeams st_3v1 = StartTeams::from_seat_teams(p3v1);
+        const StartTeamsPlan plan = plan_start_teams(st_3v1, 0x0F);
+        ASSERT_TRUE(plan.why.empty());
+        ASSERT_TRUE(plan.has_trio());
+        ASSERT_EQ(plan.groups.size(), size_t{1});
+        ASSERT_EQ(plan.groups[0], uint8_t{0x07});
+        ASSERT_EQ(pack_start_teams_plan(plan), p3v1);
+        ASSERT_EQ(start_teams_title(st_3v1, 0x0F), std::string("Green + Red + Blue against Black"));
+        ASSERT_TRUE(start_teams_summary_banner(st_3v1, 0x0F).find("3v1 active") != std::string::npos);
+
+        // 3v0 on a 3-seat roster (0x07) MUST be rejected
+        const StartTeamsPlan bad_3v0 = plan_start_teams(st_3v1, 0x07);
+        ASSERT_FALSE(bad_3v0.why.empty());
+        ASSERT_TRUE(bad_3v0.groups.empty());
+
+        // Apply 3v1 to SimulationEngine: verify full 3-way mutual alliance and solo opponent
+        SimulationEngine sim;
+        sim.init(lvl, 11, 0x0F);
+        apply_start_teams(sim, st_3v1);
+        ASSERT_TRUE(sim.are_allies(0, 1) && sim.are_allies(1, 0));
+        ASSERT_TRUE(sim.are_allies(0, 2) && sim.are_allies(2, 0));
+        ASSERT_TRUE(sim.are_allies(1, 2) && sim.are_allies(2, 1));
+        ASSERT_FALSE(sim.are_allies(0, 3) || sim.are_allies(1, 3) || sim.are_allies(2, 3));
+        ASSERT_EQ(sim.alliance_mask_of(0), uint8_t{(1u << 1) | (1u << 2)});
+        ASSERT_EQ(sim.alliance_mask_of(1), uint8_t{(1u << 0) | (1u << 2)});
+        ASSERT_EQ(sim.alliance_mask_of(2), uint8_t{(1u << 0) | (1u << 1)});
+        ASSERT_EQ(sim.alliance_mask_of(3), uint8_t{0});
+
+        // 3-way shared display score sums all three teammates' individual scores
+        sim.stats_manager_mut().set_individual_score(0, 100);
+        sim.stats_manager_mut().set_individual_score(1, 250);
+        sim.stats_manager_mut().set_individual_score(2, 150);
+        sim.stats_manager_mut().set_individual_score(3, 400);
+        ASSERT_EQ(sim.stats_manager().get_display_score(0), 500);
+        ASSERT_EQ(sim.stats_manager().get_display_score(1), 500);
+        ASSERT_EQ(sim.stats_manager().get_display_score(2), 500);
+        ASSERT_EQ(sim.stats_manager().get_display_score(3), 400);
+
+        // ResultRow groups all 3 teammates into ONE winning row (no duplicate or dropped 3rd seat)
+        const MatchResult res = sim.stats_manager().evaluate_victory(0x0F);
+        const auto rows = res.rows(0);
+        ASSERT_EQ(rows.size(), size_t{2});
+        ASSERT_EQ(rows[0].first, uint8_t{0});
+        ASSERT_EQ(rows[0].second, uint8_t{1});
+        ASSERT_EQ(rows[0].third, uint8_t{2});
+        ASSERT_EQ(rows[0].score, 500);
+        ASSERT_EQ(rows[1].first, uint8_t{3});
+        ASSERT_FALSE(rows[1].has_second());
+        ASSERT_EQ(rows[1].score, 400);
+        ASSERT_TRUE(res.is_winner(0) && res.is_winner(1) && res.is_winner(2) && !res.is_winner(3));
+
+        // 3-way combat non-aggression: seat 0 cannot attack seat 1 or seat 2; CAN attack seat 3
+        const auto& ws0 = sim.get_world_state();
+        uint32_t ant0 = 0, ant1 = 0, ant2 = 0, ant3 = 0;
+        for (const auto& a : ws0.ants) {
+            if (a.player_id == 0 && ant0 == 0) ant0 = a.id;
+            if (a.player_id == 1 && ant1 == 0) ant1 = a.id;
+            if (a.player_id == 2 && ant2 == 0) ant2 = a.id;
+            if (a.player_id == 3 && ant3 == 0) ant3 = a.id;
+        }
+        ASSERT_TRUE(ant0 != 0 && ant1 != 0 && ant2 != 0 && ant3 != 0);
+        AntOrder atk;
+        atk.type = OrderType::Attack;
+        atk.ant_id = ant0;
+        atk.target_entity_id = static_cast<int32_t>(ant1);
+        ASSERT_FALSE(sim.issue_order(atk));
+        atk.target_entity_id = static_cast<int32_t>(ant2);
+        ASSERT_FALSE(sim.issue_order(atk));
+
+        // 3-way planted-bomb avoidance: bomb owned by seat 2 placed between seat 0's ant and its Move destination is avoided (R7 routes around it)
+        TileCoord ant0_pos{-1, -1};
+        for (const auto& a : ws0.ants) {
+            if (a.id == ant0) { ant0_pos = TileCoord{a.tile_x, a.tile_y}; break; }
+        }
+        TileCoord bomb_tile{-1, -1};
+        TileCoord dest_tile{-1, -1};
+        const int32_t dx[4] = {1, -1, 0, 0};
+        const int32_t dy[4] = {0, 0, 1, -1};
+        auto clear_tile = [&](TileCoord t) {
+            if (!sim.grid().in_bounds(t)) return false;
+            const auto& c = sim.grid().get_cell(t);
+            return !c.static_solid && !c.is_food && !c.has_bomb() && c.occupant_ant_id < 0 && c.terrain_type == 0;
+        };
+        for (int d = 0; d < 4; ++d) {
+            TileCoord mid{ant0_pos.x + dx[d], ant0_pos.y + dy[d]};
+            TileCoord beyond{ant0_pos.x + 2 * dx[d], ant0_pos.y + 2 * dy[d]};
+            if (clear_tile(mid) && clear_tile(beyond)) {
+                bomb_tile = mid;
+                dest_tile = beyond;
+                break;
+            }
+        }
+        ASSERT_TRUE(bomb_tile.x >= 0 && dest_tile.x >= 0);
+        sim.grid_mut().get_cell_mut(bomb_tile).interactive_id = BOMB_BLUE;
+        sim.grid_mut().get_cell_mut(bomb_tile).interactive_owner = 2;
+        AntOrder mv_ally0;
+        mv_ally0.type = OrderType::Move;
+        mv_ally0.ant_id = ant0;
+        mv_ally0.target_x = dest_tile.x;
+        mv_ally0.target_y = dest_tile.y;
+        sim.issue_order(mv_ally0);
+        for (int t = 0; t < 40; ++t) sim.tick();
+        ASSERT_TRUE(sim.has_bomb_at(bomb_tile));
+        bool ant0_still_alive = false;
+        for (const auto& a : sim.get_world_state().ants) {
+            if (a.id == ant0) {
+                ant0_still_alive = true;
+                ASSERT_FALSE(a.tile_x == bomb_tile.x && a.tile_y == bomb_tile.y);
+            }
+        }
+        ASSERT_TRUE(ant0_still_alive);
+
+        // State hash differs between 2-player (0+1) and 3v1 (0+1+2) even though primary ally of seat 0 is 1 in both
+        SimulationEngine sim_2p;
+        sim_2p.init(lvl, 11, 0x0F);
+        apply_start_teams(sim_2p, StartTeams::from_seat_teams(pack_single_pair(0, 1)));
+        SimulationEngine sim_3p;
+        sim_3p.init(lvl, 11, 0x0F);
+        apply_start_teams(sim_3p, st_3v1);
+        ASSERT_NE(sim_2p.state_hash().players, sim_3p.state_hash().players);
+
+        // 3v1 match does NOT end early while 2 sides live; ends when solo opponent drops
+        sim_3p.tick();
+        ASSERT_FALSE(sim_3p.is_match_over());
+        Command drop3;
+        drop3.type = CommandType::Drop;
+        drop3.issuer = 3;
+        sim_3p.apply_command(drop3);
+        sim_3p.tick();
+        ASSERT_TRUE(sim_3p.is_match_over());
     } TEST_END();
 }
 

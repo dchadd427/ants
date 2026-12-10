@@ -83,13 +83,13 @@ bool parse_start_teams(std::string_view text, StartTeams& out, std::string& why)
         for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
             const char c = text[2u + s];
             if (c < '0' || c > '2') {
-                why = "write ffa, A+B, A+B-, A+B,C+D, or t:ABCD (each digit 0, 1, or 2; at most two per team).";
+                why = "write ffa, A+B, A+B-, A+B,C+D, or t:ABCD (each digit 0, 1, or 2; at most three per team).";
                 return false;
             }
             packed = set_seat_team(packed, s, static_cast<uint8_t>(c - '0'));
         }
         if (!valid_seat_teams(packed)) {
-            why = "at most two seats may belong to Team 1 and at most two to Team 2.";
+            why = "at most three seats may belong to Team 1 and at most three to Team 2.";
             return false;
         }
         out = StartTeams::from_seat_teams(packed);
@@ -128,9 +128,25 @@ uint8_t pack_start_teams_plan(const std::vector<std::array<uint8_t, 2>>& pairs) 
     return packed;
 }
 
+uint8_t pack_start_teams_plan(const StartTeamsPlan& plan) noexcept {
+    if (!plan.groups.empty()) {
+        uint8_t packed = 0;
+        for (size_t i = 0; i < plan.groups.size() && i < 2; ++i) {
+            const uint8_t team = (i == 0) ? kSeatTeam1 : kSeatTeam2;
+            const uint8_t mask = plan.groups[i];
+            for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+                if (((mask >> s) & 1u) != 0) packed = set_seat_team(packed, s, team);
+            }
+        }
+        return packed;
+    }
+    return pack_start_teams_plan(plan.pairs);
+}
+
 uint8_t toggle_seat_in_team(uint8_t packed, uint8_t seat, uint8_t target_team, uint8_t active_roster) noexcept {
     if (seat >= MAX_PLAYERS || (target_team != kSeatTeam1 && target_team != kSeatTeam2)) return packed;
-    if (active_seat_count(active_roster) < 3u) return 0;
+    const unsigned active = active_seat_count(active_roster);
+    if (active < 3u) return 0;
     if (((active_roster >> seat) & 1u) == 0) return mask_seat_teams_to_roster(packed, active_roster);
     uint8_t cleaned = mask_seat_teams_to_roster(packed, active_roster);
     if (!valid_seat_teams(cleaned)) cleaned = 0;
@@ -138,11 +154,12 @@ uint8_t toggle_seat_in_team(uint8_t packed, uint8_t seat, uint8_t target_team, u
     if (current == target_team) {
         return set_seat_team(cleaned, seat, kSeatTeamSolo);
     }
+    const unsigned max_per_team = (active >= 4u) ? 3u : 2u;
     unsigned target_count = 0;
     for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
         if (seat_team_at(cleaned, s) == target_team) ++target_count;
     }
-    if (target_count >= 2u) return cleaned;
+    if (target_count >= max_per_team) return cleaned;
     return set_seat_team(cleaned, seat, target_team);
 }
 
@@ -175,7 +192,11 @@ StartTeamsPlan plan_start_teams(const StartTeams& teams, uint8_t roster) {
             return plan;
         }
         plan.pairs.push_back({teams.a, teams.b});
-        if (count == 2) plan.pairs.push_back(others);                                   // (one other seat plays alone)
+        plan.groups.push_back(static_cast<uint8_t>((1u << teams.a) | (1u << teams.b)));
+        if (count == 2) {
+            plan.pairs.push_back(others);                                               // (one other seat plays alone)
+            plan.groups.push_back(static_cast<uint8_t>((1u << others[0]) | (1u << others[1])));
+        }
         return plan;
     }
 
@@ -195,6 +216,25 @@ StartTeamsPlan plan_start_teams(const StartTeams& teams, uint8_t roster) {
         return 255;
     };
 
+    if (t1.size() == 3 || t2.size() == 3) {
+        const std::vector<uint8_t>& trio = (t1.size() == 3) ? t1 : t2;
+        const uint8_t miss = first_missing(trio);
+        if (miss != 255) {
+            set_missing_seat_reason(plan, miss);
+            return plan;
+        }
+        if (active_total <= 3u) {
+            plan.why = "these are all the seats that play, and a match in which every team is allied ends at once.";
+            plan.short_why = "all playing seats are on one team: that would end the match at once.";
+            return plan;
+        }
+        const uint8_t mask = static_cast<uint8_t>((1u << trio[0]) | (1u << trio[1]) | (1u << trio[2]));
+        plan.groups.push_back(mask);
+        plan.pairs.push_back({trio[0], trio[1]});
+        plan.pairs.push_back({trio[0], trio[2]});
+        plan.pairs.push_back({trio[1], trio[2]});
+        return plan;
+    }
     if (t1.size() == 2 && t2.size() == 2) {
         const uint8_t miss1 = first_missing(t1);
         if (miss1 != 255) {
@@ -206,8 +246,10 @@ StartTeamsPlan plan_start_teams(const StartTeams& teams, uint8_t roster) {
             return plan;
         }
         plan.pairs.push_back({t1[0], t1[1]});
+        plan.groups.push_back(static_cast<uint8_t>((1u << t1[0]) | (1u << t1[1])));
         if (first_missing(t2) == 255) {
             plan.pairs.push_back({t2[0], t2[1]});
+            plan.groups.push_back(static_cast<uint8_t>((1u << t2[0]) | (1u << t2[1])));
         }
         return plan;
     }
@@ -223,6 +265,7 @@ StartTeamsPlan plan_start_teams(const StartTeams& teams, uint8_t roster) {
             return plan;
         }
         plan.pairs.push_back({pair_seats[0], pair_seats[1]});
+        plan.groups.push_back(static_cast<uint8_t>((1u << pair_seats[0]) | (1u << pair_seats[1])));
         return plan;
     }
     // Partial selection (at most one seat on T1/T2): plays as FFA with no error
@@ -291,33 +334,51 @@ std::string start_teams_title(const StartTeams& teams, uint8_t roster) {
         return others.empty() ? pair : pair + " against " + others;
     }
     const StartTeamsPlan plan = plan_start_teams(teams, roster);
-    if (plan.pairs.empty()) {
+    if (plan.groups.empty()) {
         std::vector<uint8_t> t1;
         std::vector<uint8_t> t2;
         collect_team_seats(teams.seat_teams, t1, t2);
-        if (t1.size() == 2) return seat_word(t1[0]) + " + " + seat_word(t1[1]);
-        if (t2.size() == 2) return seat_word(t2[0]) + " + " + seat_word(t2[1]);
+        const auto join_seats = [](const std::vector<uint8_t>& v) {
+            std::string s;
+            for (size_t i = 0; i < v.size(); ++i) {
+                if (i > 0) s += " + ";
+                s += seat_word(v[i]);
+            }
+            return s;
+        };
+        if (t1.size() >= 2) return join_seats(t1);
+        if (t2.size() >= 2) return join_seats(t2);
         return "Free for all";
     }
-    const std::string p0 = seat_word(plan.pairs[0][0]) + " + " + seat_word(plan.pairs[0][1]);
-    if (plan.pairs.size() >= 2) {
-        return p0 + " against " + seat_word(plan.pairs[1][0]) + " + " + seat_word(plan.pairs[1][1]);
+    auto mask_words = [](uint8_t mask) {
+        std::string s;
+        for (uint8_t seat = 0; seat < MAX_PLAYERS; ++seat) {
+            if (((mask >> seat) & 1u) == 0) continue;
+            if (!s.empty()) s += " + ";
+            s += seat_word(seat);
+        }
+        return s;
+    };
+    const std::string g0 = mask_words(plan.groups[0]);
+    if (plan.groups.size() >= 2) {
+        return g0 + " against " + mask_words(plan.groups[1]);
     }
     std::vector<uint8_t> solos;
     for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
-        if (plays(s) && s != plan.pairs[0][0] && s != plan.pairs[0][1]) solos.push_back(s);
+        if (plays(s) && ((plan.groups[0] >> s) & 1u) == 0) solos.push_back(s);
     }
-    if (solos.size() == 1) return p0 + " against " + seat_word(solos[0]);
-    if (solos.size() == 2) return p0 + " vs " + seat_word(solos[0]) + " vs " + seat_word(solos[1]);
-    return p0;
+    if (solos.size() == 1) return g0 + " against " + seat_word(solos[0]);
+    if (solos.size() == 2) return g0 + " vs " + seat_word(solos[0]) + " vs " + seat_word(solos[1]);
+    return g0;
 }
 
 std::string start_teams_mode_label(const StartTeams& teams, uint8_t roster) {
     const unsigned active = active_seat_count(roster);
     if (active < 3u || !teams.any()) return "FFA";
     const StartTeamsPlan plan = plan_start_teams(teams, roster);
-    if (plan.why.empty() && !plan.pairs.empty()) {
-        if (plan.pairs.size() >= 2) return "2v2";
+    if (plan.why.empty() && !plan.groups.empty()) {
+        if (plan.has_trio()) return "3v1";
+        if (plan.groups.size() >= 2) return "2v2";
         return active >= 4u ? "2v1v1" : "2v1";
     }
     if (teams.explicit_teams) {
@@ -340,20 +401,41 @@ std::string start_teams_summary_banner(const StartTeams& teams, uint8_t roster) 
     std::vector<uint8_t> t2;
     collect_team_seats(masked, t1, t2);
     const auto plays = [roster](uint8_t s) { return s < MAX_PLAYERS && ((roster >> s) & 1u) != 0; };
-    const auto pair_str = [](const std::vector<uint8_t>& v) { return seat_word(v[0]) + " + " + seat_word(v[1]); };
-    const bool has_t1 = t1.size() == 2 && plays(t1[0]) && plays(t1[1]);
-    const bool has_t2 = t2.size() == 2 && plays(t2[0]) && plays(t2[1]);
+    const auto group_str = [](const std::vector<uint8_t>& v) {
+        std::string s;
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i > 0) s += " + ";
+            s += seat_word(v[i]);
+        }
+        return s;
+    };
+    auto all_play = [&](const std::vector<uint8_t>& v) {
+        for (uint8_t s : v) {
+            if (!plays(s)) return false;
+        }
+        return !v.empty();
+    };
+    const bool has_t1 = t1.size() >= 2 && all_play(t1);
+    const bool has_t2 = t2.size() >= 2 && all_play(t2);
     if (has_t1 && has_t2) {
-        return "2v2 active: Team 1 (" + pair_str(t1) + ") vs Team 2 (" + pair_str(t2) + ")";
+        return "2v2 active: Team 1 (" + group_str(t1) + ") vs Team 2 (" + group_str(t2) + ")";
     }
     if (has_t1 || has_t2) {
         const std::vector<uint8_t>& p = has_t1 ? t1 : t2;
         const std::string tname = has_t1 ? "Team 1" : "Team 2";
         std::vector<uint8_t> solos;
         for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
-            if (plays(s) && s != p[0] && s != p[1]) solos.push_back(s);
+            bool in_p = false;
+            for (uint8_t m : p) {
+                if (m == s) { in_p = true; break; }
+            }
+            if (plays(s) && !in_p) solos.push_back(s);
         }
-        std::string out = (solos.size() >= 2 ? "2v1v1 active: " : "2v1 active: ") + tname + " (" + pair_str(p) + ")";
+        if (solos.empty()) return std::string();
+        const std::string prefix = (p.size() == 3)
+            ? "3v1 active: "
+            : (solos.size() >= 2 ? "2v1v1 active: " : "2v1 active: ");
+        std::string out = prefix + tname + " (" + group_str(p) + ")";
         for (const uint8_t s : solos) out += " vs " + seat_word(s);
         return out;
     }
@@ -364,17 +446,36 @@ std::string start_teams_summary_banner(const StartTeams& teams, uint8_t roster) 
 
 void apply_start_teams(SimulationEngine& engine, const StartTeams& teams) {
     const StartTeamsPlan plan = plan_start_teams(teams, engine.roster_mask());
-    for (const std::array<uint8_t, 2>& pair : plan.pairs) {
-        Command invite;
-        invite.type = CommandType::AllianceInvite;
-        invite.issuer = pair[0];
-        invite.other_player = pair[1];
-        engine.apply_command(invite);
-        Command accept;
-        accept.type = CommandType::AllianceAccept;
-        accept.issuer = pair[1];
-        accept.other_player = pair[0];
-        engine.apply_command(accept);
+    for (const uint8_t mask : plan.groups) {
+        std::vector<uint8_t> members;
+        for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+            if (((mask >> s) & 1u) != 0) members.push_back(s);
+        }
+        if (members.size() == 2) {
+            Command invite;
+            invite.type = CommandType::AllianceInvite;
+            invite.issuer = members[0];
+            invite.other_player = members[1];
+            engine.apply_command(invite);
+            Command accept;
+            accept.type = CommandType::AllianceAccept;
+            accept.issuer = members[1];
+            accept.other_player = members[0];
+            engine.apply_command(accept);
+        } else if (members.size() >= 3) {
+            // Form the initial pair through standard commands (for News Flash / audio), then add the 3rd member to the mutual team group.
+            Command invite;
+            invite.type = CommandType::AllianceInvite;
+            invite.issuer = members[0];
+            invite.other_player = members[1];
+            engine.apply_command(invite);
+            Command accept;
+            accept.type = CommandType::AllianceAccept;
+            accept.issuer = members[1];
+            accept.other_player = members[0];
+            engine.apply_command(accept);
+            engine.form_team_group(mask);
+        }
     }
 }
 

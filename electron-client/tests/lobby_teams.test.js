@@ -219,8 +219,14 @@ test('Protocol 32 seatTeams supports FFA, 2v1, 2v1v1, 2v2, partial selections, a
   assert.equal(teams.formatSeatTeamsCliArg(packed, active4), '0+1-');
   assert.equal(teams.formatSeatTeamsSummary(packed, active4), '2v1v1: Team 1 (Green + Red) vs Blue vs Black');
 
-  // Trying to add Blue (2) to full Team 1 (2/2) is ignored
-  assert.equal(teams.toggleSeatInTeam(packed, 2, teams.SEAT_TEAM.TEAM1, active4), packed);
+  // Adding Blue (2) to Team 1 on 4-seat lobby forms 3v1!
+  const p3v1 = teams.toggleSeatInTeam(packed, 2, teams.SEAT_TEAM.TEAM1, active4);
+  assert.equal(p3v1, teams.packTrio(0, 1, 2));
+  assert.equal(teams.getTeamsModeLabel(p3v1, active4), '3v1');
+  assert.equal(teams.formatSeatTeamsCliArg(p3v1, active4), 't:1110');
+  assert.equal(teams.formatSeatTeamsSummary(p3v1, active4), '3v1: Team 1 (Green + Red + Blue) vs Black');
+  // Trying to add Black (3) to full 3/3 Team 1 (4v0) is strictly blocked!
+  assert.equal(teams.toggleSeatInTeam(p3v1, 3, teams.SEAT_TEAM.TEAM1, active4), p3v1);
 
   // Add Blue (2) and Black (3) to Team 2 -> 2v2!
   packed = teams.toggleSeatInTeam(packed, 2, teams.SEAT_TEAM.TEAM2, active4);
@@ -240,80 +246,72 @@ test('Protocol 32 seatTeams supports FFA, 2v1, 2v1v1, 2v2, partial selections, a
   assert.equal(teams.formatSeatTeamsSummary(p3, active3), '2v1: Team 1 (Green + Black) vs Red');
   assert.equal(teams.formatSeatTeamsCliArg(p3, active3), '0+3-');
 
-  // Parsing CLI specs roundtrips 2v1v1, 2v2, and t:ABCD
+  // Parsing CLI specs roundtrips 2v1v1, 2v2, 3v1, and t:ABCD
   assert.equal(teams.parseTeamsSpecToPacked('0+1-'), teams.packSinglePair(0, 1));
   assert.equal(teams.parseTeamsSpecToPacked('0+1'), teams.packPair2v2(0, 1));
   assert.equal(teams.parseTeamsSpecToPacked('0+2,1+3'), teams.packTwoPairs(0, 2, 1, 3));
+  assert.equal(teams.parseTeamsSpecToPacked('t:1110'), teams.packTrio(0, 1, 2));
   assert.equal(teams.parseTeamsSpecToPacked('t:1100'), teams.packSinglePair(0, 1));
   assert.equal(teams.parseTeamsSpecToPacked('ffa'), 0);
 
-  // Validation rejects invalid 2-bit value 3 or >2 members per team
+  // Validation accepts 3v1 (0x15, 0x2A) and rejects invalid 2-bit value 3 or 4v0 (0x55, 0xAA)
   assert.equal(teams.validSeatTeams(0x03), false);
-  assert.equal(teams.validSeatTeams(0x15), false); // 3 seats on Team 1
+  assert.equal(teams.validSeatTeams(0x15), true);  // 3 seats on Team 1 (3v1)
+  assert.equal(teams.validSeatTeams(0x2A), true);  // 3 seats on Team 2 (3v1)
+  assert.equal(teams.validSeatTeams(0x55), false); // 4 seats on Team 1 (4v0)
+  assert.equal(teams.validSeatTeams(0xAA), false); // 4 seats on Team 2 (4v0)
   assert.equal(teams.validSeatTeams(teams.packSinglePair(0, 1)), true);
   assert.equal(teams.validSeatTeams(teams.packPair2v2(0, 1)), true);
 });
 
-test('Track 12: strict max-2 cap per team blocks 3rd pick (no swap, no overflow) until unchecked', () => {
+test('Section 35: 3v1 cap allows up to 3 per team on 4-seat lobby (blocks 4v0) and caps at 2 on 3-seat lobby (blocks 3v0)', () => {
   const active4 = [0, 1, 2, 3];
+  const active3 = [0, 1, 3];
   const { TEAM1, TEAM2, SOLO } = teams.SEAT_TEAM;
 
   let packed = 0;
+  assert.equal(teams.getMaxTeamSize(active4), 3);
+  assert.equal(teams.getMaxTeamSize(active3), 2);
   assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 0);
   assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
-  for (let s = 0; s < 4; s++) {
-    assert.equal(teams.canToggleSeatInTeam(packed, s, TEAM1, active4), true);
-  }
 
-  // Pick Seat 0 -> 1/2
+  // Pick Seat 0, 1, 2 -> 3/3 (full 3v1!)
   packed = teams.toggleSeatInTeam(packed, 0, TEAM1, active4);
-  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 1);
-  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
-
-  // Pick Seat 1 -> 2/2 (full!)
   packed = teams.toggleSeatInTeam(packed, 1, TEAM1, active4);
-  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 2);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
+  packed = teams.toggleSeatInTeam(packed, 2, TEAM1, active4);
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 3);
   assert.equal(teams.isTeamFull(packed, TEAM1, active4), true);
 
-  // Checked seats can still be unchecked; unchecked seats 2 and 3 are strictly blocked
+  // Checked seats can still be unchecked; 4th seat (3) is strictly blocked (no 4v0!)
   assert.equal(teams.canToggleSeatInTeam(packed, 0, TEAM1, active4), true);
   assert.equal(teams.canToggleSeatInTeam(packed, 1, TEAM1, active4), true);
-  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM1, active4), false);
+  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM1, active4), true);
   assert.equal(teams.canToggleSeatInTeam(packed, 3, TEAM1, active4), false);
-
-  // Clicking 3rd unchecked color on full Team 1 MUST be a strict no-op (never swaps or exceeds 2)
-  assert.equal(teams.toggleSeatInTeam(packed, 2, TEAM1, active4), packed);
   assert.equal(teams.toggleSeatInTeam(packed, 3, TEAM1, active4), packed);
-  assert.equal(teams.seatTeamAt(packed, 0), TEAM1);
-  assert.equal(teams.seatTeamAt(packed, 1), TEAM1);
-  assert.equal(teams.seatTeamAt(packed, 2), SOLO);
   assert.equal(teams.seatTeamAt(packed, 3), SOLO);
 
-  // Uncheck Seat 1 -> drops to 1/2, unlocking Seat 2 & Seat 3
-  packed = teams.toggleSeatInTeam(packed, 1, TEAM1, active4);
-  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 1);
-  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
-  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM1, active4), true);
-
-  // Now picking Seat 2 succeeds -> Team 1 is (0, 2) at 2/2
+  // Uncheck Seat 2 -> drops to 2/3, unlocking Seat 3
   packed = teams.toggleSeatInTeam(packed, 2, TEAM1, active4);
-  assert.equal(teams.isTeamFull(packed, TEAM1, active4), true);
-  assert.equal(teams.seatTeamAt(packed, 0), TEAM1);
-  assert.equal(teams.seatTeamAt(packed, 2), TEAM1);
-  assert.equal(teams.canToggleSeatInTeam(packed, 1, TEAM1, active4), false);
+  assert.equal(teams.getTeamMemberCount(packed, TEAM1, active4), 2);
+  assert.equal(teams.isTeamFull(packed, TEAM1, active4), false);
+  assert.equal(teams.canToggleSeatInTeam(packed, 3, TEAM1, active4), true);
 
-  // Fill Team 2 with Seats 1 & 3 -> Team 2 is also strictly capped at 2/2 (blocks Seat 0 & Seat 2)
-  packed = teams.toggleSeatInTeam(packed, 1, TEAM2, active4);
-  packed = teams.toggleSeatInTeam(packed, 3, TEAM2, active4);
-  assert.equal(teams.isTeamFull(packed, TEAM2, active4), true);
-  assert.equal(teams.canToggleSeatInTeam(packed, 0, TEAM2, active4), false);
-  assert.equal(teams.canToggleSeatInTeam(packed, 2, TEAM2, active4), false);
-  assert.equal(teams.toggleSeatInTeam(packed, 0, TEAM2, active4), packed);
+  // 3-seat lobby: strictly capped at 2/2 (blocks 3v0!)
+  let p3 = teams.toggleSeatInTeam(0, 0, TEAM1, active3);
+  p3 = teams.toggleSeatInTeam(p3, 1, TEAM1, active3);
+  assert.equal(teams.isTeamFull(p3, TEAM1, active3), true);
+  assert.equal(teams.canToggleSeatInTeam(p3, 3, TEAM1, active3), false);
+  assert.equal(teams.toggleSeatInTeam(p3, 3, TEAM1, active3), p3);
 
   // Inactive seat on 3-seat lobby is blocked from toggling
-  const active3 = [0, 1, 3];
   assert.equal(teams.canToggleSeatInTeam(0, 2, TEAM1, active3), false);
   assert.equal(teams.toggleSeatInTeam(0, 2, TEAM1, active3), 0);
+
+  // cycleSeatTeam supports 3v1 on 4-seat lobby without allowing 4v0
+  let cyc = teams.packTrio(0, 1, 2, TEAM1);
+  cyc = teams.cycleSeatTeam(cyc, 3, active4); // Team 1 full (3/3), so seat 3 cycles to Team 2
+  assert.equal(teams.seatTeamAt(cyc, 3), TEAM2);
 });
 
 test('Track 12: FFA|Teams toggle hides/shows rows cleanly, clears on FFA, and auto-expands on non-zero server teams', () => {

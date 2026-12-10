@@ -950,7 +950,10 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                     pair_abbr += seat_short_badge(s, custom_colors_);
                 }
             }
-            const bool team_full = (count >= 2u);
+            unsigned active_cnt = 0u;
+            for (uint8_t s = 0; s < 4; ++s) active_cnt += (active_mask >> s) & 1u;
+            const unsigned max_team = (active_cnt >= 4u) ? 3u : 2u;
+            const bool team_full = (count >= max_team);
             const ColorRGBA strip_bg = (count > 0)
                 ? ((team_id == sim::kSeatTeam1) ? ColorRGBA{14, 38, 28, 212} : ColorRGBA{40, 32, 14, 212})
                 : ColorRGBA{12, 18, 24, 188};
@@ -962,7 +965,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
             const int32_t top_h = 24;
             const int32_t lbl_y = row.y + (top_h - font_cell_height(FontSize::Px10)) / 2;
             renderer.draw_text(label, row.x + 8, lbl_y, accent, FontSize::Px10);
-            const std::string cnt_txt = std::to_string(count) + "/2";
+            const std::string cnt_txt = std::to_string(count) + "/" + std::to_string(max_team);
             const LayoutRect cnt_box{row.x + 50, row.y + 4, 24, top_h - 8};
             renderer.fill_rect(cnt_box.x, cnt_box.y, cnt_box.w, cnt_box.h,
                                team_full ? with_alpha(accent, 44) : ColorRGBA{16, 22, 30, 210});
@@ -998,7 +1001,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
             }
 
             if (team_full && row.h >= 32) {
-                const std::string hint = "Max 2 per team \xC2\xB7 Uncheck one to swap";
+                const std::string hint = "Max " + std::to_string(max_team) + " per team \xC2\xB7 Uncheck one to swap";
                 const int32_t max_hw = std::max(40, row.w - 24);
                 const int32_t hw = std::min(max_hw, renderer.get_text_width(hint, FontSize::Px10));
                 const int32_t hx = row.x + (row.w - (hw + 11)) / 2;

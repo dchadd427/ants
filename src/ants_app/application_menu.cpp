@@ -1017,7 +1017,7 @@ void Application::attach_net() {
             int32_t tx = 0;
             int32_t ty = 0;
             if (!decode_ping(m.text, &kind, &tx, &ty)) return;
-            if (sim_.alliance_of(m.sender) != local_player_id_) return;
+            if (!sim_.are_allies(m.sender, local_player_id_)) return;
             const int32_t gw = static_cast<int32_t>(sim_.grid().width());
             const int32_t gh = static_cast<int32_t>(sim_.grid().height());
             if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return;

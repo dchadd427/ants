@@ -60,39 +60,50 @@ LayoutRect Layout::fit_radar_rect(const LayoutRect& well, int32_t map_w, int32_t
 
 void Layout::compute_top_bar(const std::array<uint8_t, 4>* alliances,
                              uint8_t roster_mask,
-                             uint8_t dropped_mask) noexcept {
+                             uint8_t dropped_mask,
+                             const std::array<uint8_t, 4>* alliance_masks) noexcept {
     const int32_t W = std::max(canvas.w, ScreenLayout::kClassicWidth);
     constexpr int32_t kTopRightMargin = 6;  // clears the 5px top/right edge-scroll inner strips while staying ultra-compact
     const bool compact = (W < 760);
 
-    // Group seats 0..3: mutually allied active pairs combine into ONE dual-color pill;
+    // Group seats 0..3: mutually allied active seats (2 or 3) combine into ONE multi-color pill;
     // solo active seats and inactive/dropped seats each get a single-seat pill.
     auto seat_active = [roster_mask, dropped_mask](uint8_t seat) noexcept -> bool {
         const bool exists = ((roster_mask >> seat) & 1u) != 0;
         const bool dropped = ((dropped_mask >> seat) & 1u) != 0;
         return exists && !dropped;
     };
+    auto seats_allied = [alliances, alliance_masks](uint8_t a, uint8_t b) noexcept -> bool {
+        if (a >= 4u || b >= 4u || a == b) return false;
+        if (alliance_masks != nullptr && ((*alliance_masks)[a] != 0u || (*alliance_masks)[b] != 0u)) {
+            return (((*alliance_masks)[a] >> b) & 1u) != 0u && (((*alliance_masks)[b] >> a) & 1u) != 0u;
+        }
+        return alliances != nullptr && (*alliances)[a] == b && (*alliances)[b] == a;
+    };
 
     std::array<bool, 4> consumed{false, false, false, false};
     score_group_count = 0u;
-    score_groups.fill(ScoreGroup{0u, 255u, false, false});
+    score_groups.fill(ScoreGroup{0u, 255u, false, false, 255u});
     for (uint8_t t = 0; t < 4u; ++t) {
         if (consumed[t]) continue;
         const bool active_t = seat_active(t);
-        uint8_t ally = 255u;
-        if (active_t && alliances != nullptr) {
-            const uint8_t cand = (*alliances)[t];
-            if (cand < 4u && cand != t && !consumed[cand] &&
-                seat_active(cand) && (*alliances)[cand] == t) {
-                ally = cand;
+        uint8_t ally_b = 255u;
+        uint8_t ally_c = 255u;
+        if (active_t) {
+            for (uint8_t cand = static_cast<uint8_t>(t + 1u); cand < 4u; ++cand) {
+                if (!consumed[cand] && seat_active(cand) && seats_allied(t, cand)) {
+                    if (ally_b == 255u) ally_b = cand;
+                    else if (ally_c == 255u) ally_c = cand;
+                }
             }
         }
-        if (ally < 4u) {
-            score_groups[score_group_count++] = ScoreGroup{t, ally, true, true};
+        if (ally_b < 4u) {
+            score_groups[score_group_count++] = ScoreGroup{t, ally_b, true, true, ally_c};
             consumed[t] = true;
-            consumed[ally] = true;
+            consumed[ally_b] = true;
+            if (ally_c < 4u) consumed[ally_c] = true;
         } else {
-            score_groups[score_group_count++] = ScoreGroup{t, 255u, false, active_t};
+            score_groups[score_group_count++] = ScoreGroup{t, 255u, false, active_t, 255u};
             consumed[t] = true;
         }
     }
@@ -108,11 +119,17 @@ void Layout::compute_top_bar(const std::array<uint8_t, 4>* alliances,
     constexpr int32_t kGearH = 20;
     const int32_t solo_pill_w = compact ? 40 : 46;
     const int32_t allied_pill_w = compact ? 56 : 64;
+    const int32_t trio_pill_w = compact ? 66 : 74;
     const int32_t timer_w = compact ? 36 : 38;
+
+    auto pill_width = [&](const ScoreGroup& g) noexcept -> int32_t {
+        if (!g.is_allied) return solo_pill_w;
+        return g.has_third() ? trio_pill_w : allied_pill_w;
+    };
 
     int32_t pills_total_w = 0;
     for (uint8_t i = 0; i < score_group_count; ++i) {
-        pills_total_w += score_groups[i].is_allied ? allied_pill_w : solo_pill_w;
+        pills_total_w += pill_width(score_groups[i]);
         if (i + 1u < score_group_count) pills_total_w += kPillGap;
     }
     const int32_t bar_w = 5 + pills_total_w + kDivSpan + timer_w + kDivSpan + kGearW + 2;
@@ -124,11 +141,12 @@ void Layout::compute_top_bar(const std::array<uint8_t, 4>* alliances,
     const int32_t pill_y = top_bar.y + (kTopH - kPillH) / 2;
     for (uint8_t i = 0; i < score_group_count; ++i) {
         const ScoreGroup& g = score_groups[i];
-        const int32_t pw = g.is_allied ? allied_pill_w : solo_pill_w;
+        const int32_t pw = pill_width(g);
         const LayoutRect pr{cx, pill_y, pw, kPillH};
         score_pills[i] = pr;
         if (g.team_a < 4u) team_pills[g.team_a] = pr;
         if (g.is_allied && g.team_b < 4u) team_pills[g.team_b] = pr;
+        if (g.is_allied && g.team_c < 4u) team_pills[g.team_c] = pr;
         cx += pw + (i + 1u < score_group_count ? kPillGap : 0);
     }
     cx += kDivSpan;
@@ -155,7 +173,8 @@ Layout Layout::compute(const ScreenLayout& screen,
                        bool replay_dock_visible,
                        const std::array<uint8_t, 4>* alliances,
                        uint8_t roster_mask,
-                       uint8_t dropped_mask) noexcept {
+                       uint8_t dropped_mask,
+                       const std::array<uint8_t, 4>* alliance_masks) noexcept {
     Layout out;
     const int32_t W = std::max(screen.width, ScreenLayout::kClassicWidth);
     const int32_t H = std::max(screen.height, ScreenLayout::kClassicHeight);
@@ -166,7 +185,7 @@ Layout Layout::compute(const ScreenLayout& screen,
     const bool compact = (W < 760);
 
     // 1. Unified Top-Right League-of-Legends-style compact widget:
-    out.compute_top_bar(alliances, roster_mask, dropped_mask);
+    out.compute_top_bar(alliances, roster_mask, dropped_mask, alliance_masks);
 
     // 1b. Ultra-compact Top-Right Carrying Food Badge (6 px below top_bar, flush right; purely informational).
     constexpr int32_t kCarryH = 34;
@@ -465,6 +484,7 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     (void)selected_ant_ids;
     local_team_ = local_team;
     score_alliances_ = world.player_alliances;
+    score_alliance_masks_ = world.player_alliance_masks;
     score_roster_mask_ = static_cast<uint8_t>(roster_mask & 0x0Fu);
     score_dropped_mask_ = world.dropped_mask;
 
@@ -479,7 +499,8 @@ void Hud3D::sync_world(const ScreenLayout& screen,
     const int32_t mh = map_h > 0 ? map_h : static_cast<int32_t>(world.height);
     layout_ = Layout::compute(screen, mw, mh, chat_writable, chat_input_open_,
                               selection_visible_, hatch_visible_, replay_dock_state_.visible,
-                              &score_alliances_, score_roster_mask_, score_dropped_mask_);
+                              &score_alliances_, score_roster_mask_, score_dropped_mask_,
+                              &score_alliance_masks_);
     if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
         hovered_score_group_ = -1;
     }

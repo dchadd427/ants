@@ -165,14 +165,16 @@ HistoryRecord make_history_record(const std::string& id, int64_t ended_s, const 
     const sim::StartTeamsPlan plan = sim::plan_start_teams(replay.head.teams, replay.head.roster);
     if (n <= 1) rec.format = "solo";
     else if (n == 2) rec.format = "1v1";
-    else if (plan.pairs.empty()) rec.format = n == 3 ? "ffa3" : "ffa4";
-    else rec.format = plan.pairs.size() >= 2 ? "2v2" : (n >= 4 ? "2v1v1" : "2v1");
+    else if (plan.groups.empty()) rec.format = n == 3 ? "ffa3" : "ffa4";
+    else if (plan.has_trio()) rec.format = "3v1";
+    else rec.format = plan.groups.size() >= 2 ? "2v2" : (n >= 4 ? "2v1v1" : "2v1");
 
     // the rows: the engine's grouping of seats into sides (an alliance is one row), with the numbers added up, ranked by the owner's rule instead of the engine's order (see the header)
     for (const sim::ResultRow& r : outcome.result.rows(sim::PLAYER_NEUTRAL)) {
         HistoryRow row;
         row.seats.push_back(r.first);
         if (r.has_second()) row.seats.push_back(r.second);
+        if (r.has_third()) row.seats.push_back(r.third);
         row.killed = r.enemy_killed;
         row.score = kills_only ? r.enemy_killed : r.score;
         row.lost = r.friendly_lost;
@@ -208,7 +210,7 @@ bool history_rows_from_json(const std::string& text, std::vector<HistoryRow>& ro
         HistoryRow row;
         for (const JsonValue& s : item.get("seats").items()) {
             const int64_t seat = s.as_int_or(-1);
-            if (seat >= 0 && seat < sim::MAX_PLAYERS && row.seats.size() < 2) row.seats.push_back(static_cast<uint8_t>(seat));
+            if (seat >= 0 && seat < sim::MAX_PLAYERS && row.seats.size() < 3) row.seats.push_back(static_cast<uint8_t>(seat));
         }
         if (row.seats.empty()) return false;
         row.score = static_cast<int32_t>(item.get("score").as_int_or(0));

@@ -195,7 +195,7 @@ bool HostSession::hears_chat(uint8_t sender, bool team, uint8_t seat) const noex
     if (!team) return true;                          // a line for all: everybody
     if (seat == sender) return true;                 // the sender's own line comes back to it (the screens log it already and ignore it)
     // the sender's ally, by the host's own table now: the receiver's own filter says the same of every line that reaches it (HUD::receive_chat_message)
-    return sender < sim::MAX_PLAYERS && seat < sim::MAX_PLAYERS && sim_ != nullptr && sim_->alliance_of(sender) == seat;
+    return sender < sim::MAX_PLAYERS && seat < sim::MAX_PLAYERS && sender != seat && sim_ != nullptr && sim_->are_allies(sender, seat);
 }
 
 void HostSession::relay_chat(const ChatMsg& m) {

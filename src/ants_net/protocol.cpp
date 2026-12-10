@@ -603,9 +603,9 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
             if (t == sim::kSeatTeam1) ++c1;
             else if (t == sim::kSeatTeam2) ++c2;
         }
-        if ((c1 != 0 && c1 != 2) || (c2 != 0 && c2 != 2)) return false;
+        if ((c1 != 0 && c1 != 2 && c1 != 3) || (c2 != 0 && c2 != 2 && c2 != 3)) return false;
         const sim::StartTeamsPlan plan = sim::plan_start_teams(m.teams(), m.roster);
-        if (!plan.why.empty() || plan.pairs.empty()) return false;
+        if (!plan.why.empty() || plan.groups.empty()) return false;
     }
     m.fog = fog == 1;
     out = std::move(m);

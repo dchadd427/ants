@@ -89,6 +89,14 @@ uint8_t SimulationEngine::alliance_of(uint8_t player_id) const noexcept {
     return player_id < MAX_PLAYERS ? impl_->stats_.get_alliance(player_id) : ALLIANCE_NONE;
 }
 
+uint8_t SimulationEngine::alliance_mask_of(uint8_t player_id) const noexcept {
+    return player_id < MAX_PLAYERS ? impl_->stats_.get_alliance_mask(player_id) : uint8_t{0};
+}
+
+bool SimulationEngine::are_allies(uint8_t p1, uint8_t p2) const noexcept {
+    return impl_->stats_.are_allies(p1, p2);
+}
+
 uint8_t SimulationEngine::roster_mask() const noexcept {
     return impl_->roster_mask_;
 }
@@ -424,7 +432,7 @@ bool SimulationEngineImpl::checkgo_ends_for(uint8_t local) const {
         ++present;
         if (team_dropped(k) || !team_alive(k)) continue;
         any_alive = true;
-        if (k != local && stats_.get_alliance(local) != k) all_allied = false;
+        if (k != local && !stats_.are_allies(local, k)) all_allied = false;
     }
     if (!any_alive) return true;                                     // nobody has anything left
     if (!all_allied || present <= 1) return false;                   // a live enemy, or the only team of the match (no score to compare)
@@ -433,10 +441,8 @@ bool SimulationEngineImpl::checkgo_ends_for(uint8_t local) const {
     int32_t best_score = 0;
     int32_t best = -1;
     for (uint8_t j = 0; j < MAX_PLAYERS; ++j) {
-        if ((roster_mask_ & (1u << j)) == 0 || stats_.get_alliance(local) == j) continue;
-        int32_t combined = stats_.get_individual_score(j);
-        const uint8_t ally = stats_.get_alliance(j);
-        if (ally != ALLIANCE_NONE && ally < MAX_PLAYERS) combined += stats_.get_individual_score(ally);
+        if ((roster_mask_ & (1u << j)) == 0 || (j != local && stats_.are_allies(local, j))) continue;
+        const int32_t combined = stats_.get_display_score(j);
         if (combined > best_score || (combined == best_score && best == static_cast<int32_t>(local))) {
             best_score = combined;
             best = j;
@@ -460,7 +466,7 @@ bool SimulationEngineImpl::drop_leaves_winner() const {
         bool enemy = false;
         for (uint8_t k = 0; k < MAX_PLAYERS && !enemy; ++k) {
             if ((roster_mask_ & (1u << k)) == 0 || team_dropped(k) || k == local) continue;
-            enemy = stats_.get_alliance(local) != k;
+            enemy = !stats_.are_allies(local, k);
         }
         if (!enemy) return true;
     }
@@ -471,8 +477,14 @@ uint32_t SimulationEngineImpl::other_sides(uint8_t team) const {
     uint32_t count = 0;
     for (uint8_t si = 0; si < MAX_PLAYERS; ++si) {
         if ((roster_mask_ & (1u << si)) == 0 || team_dropped(si) || si == team) continue;
-        const uint8_t ally = stats_.get_alliance(si);
-        if (ally == ALLIANCE_NONE || ally == team || ally < si) ++count;
+        bool has_lower_ally = false;
+        for (uint8_t a = 0; a < si; ++a) {
+            if (a != team && (roster_mask_ & (1u << a)) != 0 && !team_dropped(a) && stats_.are_allies(si, a)) {
+                has_lower_ally = true;
+                break;
+            }
+        }
+        if (!has_lower_ally) ++count;
     }
     return count;
 }
@@ -492,9 +504,14 @@ uint32_t SimulationEngineImpl::alive_sides() const {
     uint32_t sides = 0;
     for (uint8_t k = 0; k < MAX_PLAYERS; ++k) {
         if ((roster_mask_ & (1u << k)) == 0 || team_dropped(k) || !team_alive(k)) continue;
-        const uint8_t ally = stats_.get_alliance(k);
-        // an alliance that has two live teams is one side, counted at its lower-numbered team
-        if (ally < MAX_PLAYERS && ally < k && stats_.get_alliance(ally) == k && (roster_mask_ & (1u << ally)) != 0 && !team_dropped(ally) && team_alive(ally)) continue;
+        bool counted_earlier = false;
+        for (uint8_t a = 0; a < k; ++a) {
+            if ((roster_mask_ & (1u << a)) != 0 && !team_dropped(a) && team_alive(a) && stats_.are_allies(k, a)) {
+                counted_earlier = true;
+                break;
+            }
+        }
+        if (counted_earlier) continue;
         ++sides;
     }
     return sides;
@@ -804,6 +821,11 @@ void SimulationEngine::form_alliance(uint8_t p1, uint8_t p2) {
     }
 }
 
+void SimulationEngine::form_team_group(uint8_t mask) {
+    impl_->stats_.set_team_group(mask);
+    impl_->world_state_dirty_ = true;
+}
+
 // The ants as the world state shows them (get_world_state, get_ant_snapshots)
 void SimulationEngineImpl::snapshot_ants(std::vector<AntSnapshot>& out) const {
     out.clear();
@@ -902,6 +924,7 @@ const WorldState& SimulationEngine::get_world_state() const {
             impl_->world_state_cache_.player_individual_scores[i] = impl_->stats_.get_individual_score(i);
             impl_->world_state_cache_.player_eggs[i] = impl_->stats_.get_egg_count(i);
             impl_->world_state_cache_.player_alliances[i] = impl_->stats_.get_alliance(i);
+            impl_->world_state_cache_.player_alliance_masks[i] = impl_->stats_.get_alliance_mask(i);
             const AllianceInvite& invite = impl_->stats_.get_pending_invite(i);
             impl_->world_state_cache_.pending_invite_from[i] = invite.active && invite.from_player < MAX_PLAYERS ? invite.from_player : uint8_t{255};
         }

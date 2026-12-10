@@ -355,6 +355,16 @@ struct WorldState {
     bool                                      has_individual_scores{false};
     std::array<uint32_t, MAX_PLAYERS>         player_eggs{};
     std::array<uint8_t, MAX_PLAYERS>          player_alliances{};
+    std::array<uint8_t, MAX_PLAYERS>          player_alliance_masks{};
+    bool are_allies(uint8_t p1, uint8_t p2) const noexcept {
+        if (p1 >= MAX_PLAYERS || p2 >= MAX_PLAYERS) return false;
+        if (p1 == p2) return true;
+        if (player_alliance_masks[p1] != 0 || player_alliance_masks[p2] != 0) {
+            return ((player_alliance_masks[p1] >> p2) & 1u) != 0 &&
+                   ((player_alliance_masks[p2] >> p1) & 1u) != 0;
+        }
+        return player_alliances[p1] == p2 && player_alliances[p2] == p1;
+    }
     /// [invitee]: the player whose invitation to form a team is waiting for the invitee's answer, 255 = none. The invitee's question and the
     /// proposer's waiting dialog of the match screen follow from it (docs 5.42).
     std::array<uint8_t, MAX_PLAYERS>          pending_invite_from{255, 255, 255, 255};
@@ -481,6 +491,7 @@ public:
     void break_alliance(uint8_t player_id);
     void break_alliance(uint8_t p1, uint8_t p2);
     void form_alliance(uint8_t p1, uint8_t p2);
+    void form_team_group(uint8_t mask);
 
     // State Inspection
     const WorldState& get_world_state() const;
@@ -490,6 +501,8 @@ public:
     /// The team that `player_id` is allied with now (the ally field of its team, the same value as WorldState::player_alliances[player_id]), or ALLIANCE_NONE (4) for none and for a
     /// seat that does not exist. Cheap (no snapshot of the world is built): a host that relays chat asks it for every team line (ants_net/session.hpp).
     uint8_t alliance_of(uint8_t player_id) const noexcept;
+    uint8_t alliance_mask_of(uint8_t player_id) const noexcept;
+    bool are_allies(uint8_t p1, uint8_t p2) const noexcept;
     uint32_t get_match_time_remaining_ms() const;
     void set_match_time_remaining_ms(uint32_t ms);
     bool is_match_over() const;

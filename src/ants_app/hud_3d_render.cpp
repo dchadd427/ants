@@ -563,6 +563,7 @@ void draw_score_hover_popover(IRenderer& renderer,
         if (g.is_allied) {
             measure_seat(g.team_a, true, true);
             measure_seat(g.team_b, true, true);
+            if (g.has_third()) measure_seat(g.team_c, true, true);
             const std::string ts = format_team_score(g.team_a);
             max_score_w = std::max(max_score_w, renderer.get_text_width(ts, FontSize::Px10));
         } else {
@@ -584,13 +585,16 @@ void draw_score_hover_popover(IRenderer& renderer,
     constexpr int32_t kPadBottom = 6;
     constexpr int32_t kAlliedRowH = 19;
     constexpr int32_t kAlliedFootH = 16;
-    constexpr int32_t kAlliedBlockH = 1 + kAlliedRowH + 1 + kAlliedRowH + 1 + kAlliedFootH + 1;
     constexpr int32_t kSoloRowH = 21;
     constexpr int32_t kGroupGap = 5;
+    auto allied_block_h = [](const Layout::ScoreGroup& g) noexcept -> int32_t {
+        const int32_t members = g.has_third() ? 3 : 2;
+        return 1 + members * (kAlliedRowH + 1) + kAlliedFootH + 1;
+    };
 
     int32_t body_h = 0;
     for (uint8_t idx = 0; idx < visible_count; ++idx) {
-        body_h += visible[idx].group.is_allied ? kAlliedBlockH : kSoloRowH;
+        body_h += visible[idx].group.is_allied ? allied_block_h(visible[idx].group) : kSoloRowH;
         if (idx + 1u < visible_count) body_h += kGroupGap;
     }
     const int32_t card_h = kHeaderH + 1 + kPadTop + body_h + kPadBottom;
@@ -635,9 +639,12 @@ void draw_score_hover_popover(IRenderer& renderer,
         const bool group_hovered = (hovered_score_group == static_cast<int8_t>(vg.group_index));
 
         if (g.is_allied) {
-            const bool group_local = seat_is_highlighted(g.team_a) || seat_is_highlighted(g.team_b);
+            const bool group_local = seat_is_highlighted(g.team_a) || seat_is_highlighted(g.team_b) ||
+                                     (g.has_third() && seat_is_highlighted(g.team_c));
             const ColorRGBA col_a = team_colors::accent(g.team_a, custom);
             const ColorRGBA col_b = team_colors::accent(g.team_b, custom);
+            const ColorRGBA col_c = g.has_third() ? team_colors::accent(g.team_c, custom) : col_b;
+            const int32_t block_h = allied_block_h(g);
 
             const ColorRGBA box_bg = group_hovered
                 ? ColorRGBA{26, 36, 48, 226}
@@ -645,7 +652,7 @@ void draw_score_hover_popover(IRenderer& renderer,
             const ColorRGBA box_border = group_hovered
                 ? (group_local ? ColorRGBA{255, 224, 128, 240} : ColorRGBA{198, 218, 240, 190})
                 : (group_local ? with_alpha(kAmber, 125u) : ColorRGBA{140, 160, 184, 62});
-            renderer.fill_rect(bx, cy, bw, kAlliedBlockH, box_bg);
+            renderer.fill_rect(bx, cy, bw, block_h, box_bg);
 
             auto draw_allied_member = [&](uint8_t seat, int32_t row_y, ColorRGBA accent_col) {
                 const bool is_you = seat_is_you(seat);
@@ -667,22 +674,33 @@ void draw_score_hover_popover(IRenderer& renderer,
                                             ColorRGBA{255, 255, 255, 255}, FontSize::Px12, score_col_w);
             };
 
-            const int32_t row_a_y = cy + 1;
-            const int32_t div_a_y = row_a_y + kAlliedRowH;
-            const int32_t row_b_y = div_a_y + 1;
-            const int32_t div_b_y = row_b_y + kAlliedRowH;
-            const int32_t foot_y = div_b_y + 1;
-
-            draw_allied_member(g.team_a, row_a_y, col_a);
-            renderer.fill_rect(bx + 4, div_a_y, bw - 8, 1, ColorRGBA{148, 166, 186, 28});
-            draw_allied_member(g.team_b, row_b_y, col_b);
-            renderer.fill_rect(bx + 1, div_b_y, bw - 2, 1, ColorRGBA{148, 166, 186, 46});
+            int32_t row_y = cy + 1;
+            draw_allied_member(g.team_a, row_y, col_a);
+            row_y += kAlliedRowH;
+            renderer.fill_rect(bx + 4, row_y, bw - 8, 1, ColorRGBA{148, 166, 186, 28});
+            row_y += 1;
+            draw_allied_member(g.team_b, row_y, col_b);
+            row_y += kAlliedRowH;
+            if (g.has_third()) {
+                renderer.fill_rect(bx + 4, row_y, bw - 8, 1, ColorRGBA{148, 166, 186, 28});
+                row_y += 1;
+                draw_allied_member(g.team_c, row_y, col_c);
+                row_y += kAlliedRowH;
+            }
+            renderer.fill_rect(bx + 1, row_y, bw - 2, 1, ColorRGBA{148, 166, 186, 46});
+            const int32_t foot_y = row_y + 1;
 
             // Subtle combined team subtotal strip.
             renderer.fill_rect(bx + 1, foot_y, bw - 2, kAlliedFootH, ColorRGBA{9, 13, 19, 212});
             const int32_t tick_y = foot_y + (kAlliedFootH - 3) / 2;
-            renderer.fill_rect(bx + 7, tick_y, 4, 3, col_a);
-            renderer.fill_rect(bx + 11, tick_y, 4, 3, col_b);
+            if (g.has_third()) {
+                renderer.fill_rect(bx + 6, tick_y, 3, 3, col_a);
+                renderer.fill_rect(bx + 9, tick_y, 3, 3, col_b);
+                renderer.fill_rect(bx + 12, tick_y, 3, 3, col_c);
+            } else {
+                renderer.fill_rect(bx + 7, tick_y, 4, 3, col_a);
+                renderer.fill_rect(bx + 11, tick_y, 4, 3, col_b);
+            }
             const int32_t foot_ty = foot_y + (kAlliedFootH - th10) / 2;
             const ColorRGBA team_lbl_col = group_local
                 ? ColorRGBA{236, 198, 112, 238}
@@ -696,8 +714,8 @@ void draw_score_hover_popover(IRenderer& renderer,
                 : ColorRGBA{218, 230, 244, 245};
             renderer.draw_text_squeezed(total_str, score_right - total_w, foot_ty, total_col, FontSize::Px10, score_col_w);
 
-            renderer.draw_rect(bx, cy, bw, kAlliedBlockH, box_border);
-            cy += kAlliedBlockH;
+            renderer.draw_rect(bx, cy, bw, block_h, box_border);
+            cy += block_h;
         } else {
             const uint8_t t = g.team_a;
             const bool active = g.active;
@@ -771,13 +789,15 @@ void Hud3D::render(IRenderer& renderer,
     // Keep top-bar alliance grouping strictly in sync with live world state (never render stale grouping).
     const uint8_t masked_roster = static_cast<uint8_t>(params.roster_mask & 0x0Fu);
     if (score_alliances_ != world.player_alliances ||
+        score_alliance_masks_ != world.player_alliance_masks ||
         score_roster_mask_ != masked_roster ||
         score_dropped_mask_ != world.dropped_mask) {
         score_alliances_ = world.player_alliances;
+        score_alliance_masks_ = world.player_alliance_masks;
         score_roster_mask_ = masked_roster;
         score_dropped_mask_ = world.dropped_mask;
         if (layout_.canvas.w > 0) {
-            layout_.compute_top_bar(&score_alliances_, score_roster_mask_, score_dropped_mask_);
+            layout_.compute_top_bar(&score_alliances_, score_roster_mask_, score_dropped_mask_, &score_alliance_masks_);
             if (hovered_score_group_ >= static_cast<int8_t>(layout_.score_group_count)) {
                 hovered_score_group_ = -1;
             }
@@ -815,17 +835,17 @@ void Hud3D::render(IRenderer& renderer,
             const bool pill_hovered = show_score_popover && (hovered_score_group_ == static_cast<int8_t>(i));
 
             if (g.is_allied) {
-                const bool is_local = seat_is_local(g.team_a) || seat_is_local(g.team_b);
+                const bool is_local = seat_is_local(g.team_a) || seat_is_local(g.team_b) ||
+                                      (g.has_third() && seat_is_local(g.team_c));
                 const ColorRGBA col_a = team_colors::accent(g.team_a, custom_team_colors_);
                 const ColorRGBA col_b = team_colors::accent(g.team_b, custom_team_colors_);
+                const ColorRGBA col_c = g.has_third() ? team_colors::accent(g.team_c, custom_team_colors_) : col_b;
                 const int32_t ix = pr.x + 1;
                 const int32_t iy = pr.y + 1;
                 const int32_t iw = std::max(0, pr.w - 2);
                 const int32_t ih = std::max(0, pr.h - 2);
-                const int32_t half_w = iw / 2;
-                const int32_t right_w = iw - half_w;
 
-                // Dark glass base + seamless split dual-color glass fill (left = team_a, right = team_b).
+                // Dark glass base + seamless split multi-color glass fill (2-way or 3-way).
                 // Classic Black (unoverridden seat 3) uses a deeper obsidian-slate wash so it reads as Black rather than pale gray.
                 auto split_wash_color = [&](uint8_t seat, ColorRGBA accent_col) noexcept -> ColorRGBA {
                     if (seat == 3u && !custom_team_colors_[3].has_value()) {
@@ -834,18 +854,35 @@ void Hud3D::render(IRenderer& renderer,
                     return with_alpha(accent_col, 60u);
                 };
                 renderer.fill_rect(ix, iy, iw, ih, ColorRGBA{10, 14, 19, 222});
-                renderer.fill_rect(ix, iy, half_w, ih, split_wash_color(g.team_a, col_a));
-                renderer.fill_rect(ix + half_w, iy, right_w, ih, split_wash_color(g.team_b, col_b));
+                if (g.has_third()) {
+                    const int32_t w1 = iw / 3;
+                    const int32_t w2 = iw / 3;
+                    const int32_t w3 = iw - w1 - w2;
+                    renderer.fill_rect(ix, iy, w1, ih, split_wash_color(g.team_a, col_a));
+                    renderer.fill_rect(ix + w1, iy, w2, ih, split_wash_color(g.team_b, col_b));
+                    renderer.fill_rect(ix + w1 + w2, iy, w3, ih, split_wash_color(g.team_c, col_c));
+                    if (ih >= 4) {
+                        renderer.fill_rect(ix, iy, w1, 2, with_alpha(col_a, 240u));
+                        renderer.fill_rect(ix + w1, iy, w2, 2, with_alpha(col_b, 240u));
+                        renderer.fill_rect(ix + w1 + w2, iy, w3, 2, with_alpha(col_c, 240u));
+                        renderer.fill_rect(ix, pr.bottom() - 2, w1, 1, with_alpha(col_a, 145u));
+                        renderer.fill_rect(ix + w1, pr.bottom() - 2, w2, 1, with_alpha(col_b, 145u));
+                        renderer.fill_rect(ix + w1 + w2, pr.bottom() - 2, w3, 1, with_alpha(col_c, 145u));
+                    }
+                } else {
+                    const int32_t half_w = iw / 2;
+                    const int32_t right_w = iw - half_w;
+                    renderer.fill_rect(ix, iy, half_w, ih, split_wash_color(g.team_a, col_a));
+                    renderer.fill_rect(ix + half_w, iy, right_w, ih, split_wash_color(g.team_b, col_b));
+                    if (ih >= 4) {
+                        renderer.fill_rect(ix, iy, half_w, 2, with_alpha(col_a, 240u));
+                        renderer.fill_rect(ix + half_w, iy, right_w, 2, with_alpha(col_b, 240u));
+                        renderer.fill_rect(ix, pr.bottom() - 2, half_w, 1, with_alpha(col_a, 145u));
+                        renderer.fill_rect(ix + half_w, pr.bottom() - 2, right_w, 1, with_alpha(col_b, 145u));
+                    }
+                }
                 if (pill_hovered) {
                     renderer.fill_rect(ix, iy, iw, ih, ColorRGBA{255, 255, 255, 24});
-                }
-
-                // Crisp 2 px split dual-color top accent stripe + subtle 1 px bottom split accent.
-                if (ih >= 4) {
-                    renderer.fill_rect(ix, iy, half_w, 2, with_alpha(col_a, 240u));
-                    renderer.fill_rect(ix + half_w, iy, right_w, 2, with_alpha(col_b, 240u));
-                    renderer.fill_rect(ix, pr.bottom() - 2, half_w, 1, with_alpha(col_a, 145u));
-                    renderer.fill_rect(ix + half_w, pr.bottom() - 2, right_w, 1, with_alpha(col_b, 145u));
                 }
 
                 // Warm gold highlight for local/followed alliance, clean crisp border for enemy alliances.
@@ -854,24 +891,34 @@ void Hud3D::render(IRenderer& renderer,
                     : (is_local ? with_alpha(kAmber, 225u) : ColorRGBA{175, 196, 218, 120});
                 renderer.draw_rect(pr.x, pr.y, pr.w, pr.h, border_col);
 
-                // Paired linked team dots with a crisp 2 px bright link bridge.
+                // Linked team dots (2 or 3) with crisp 2 px bright link bridge(s).
                 const int32_t dot_cy = pr.y + pr.h / 2;
                 const int32_t dot_a_x = pr.x + 7;
                 const int32_t dot_b_x = pr.x + 17;
+                const int32_t dot_c_x = pr.x + 27;
+                const ColorRGBA link_col = is_local ? ColorRGBA{255, 226, 136, 245} : ColorRGBA{222, 234, 248, 235};
                 draw_team_dot(renderer, dot_a_x, dot_cy, g.team_a, false, custom_team_colors_);
                 draw_team_dot(renderer, dot_b_x, dot_cy, g.team_b, false, custom_team_colors_);
-                const int32_t bridge_x = dot_a_x + 3;
-                const int32_t bridge_w = std::max(2, (dot_b_x - 3) - bridge_x);
-                renderer.fill_rect(bridge_x, dot_cy - 2, bridge_w, 4, ColorRGBA{4, 7, 10, 230});
-                renderer.fill_rect(bridge_x, dot_cy - 1, bridge_w, 2,
-                                   is_local ? ColorRGBA{255, 226, 136, 245} : ColorRGBA{222, 234, 248, 235});
+                const int32_t bridge1_x = dot_a_x + 3;
+                const int32_t bridge1_w = std::max(2, (dot_b_x - 3) - bridge1_x);
+                renderer.fill_rect(bridge1_x, dot_cy - 2, bridge1_w, 4, ColorRGBA{4, 7, 10, 230});
+                renderer.fill_rect(bridge1_x, dot_cy - 1, bridge1_w, 2, link_col);
+                int32_t last_dot_x = dot_b_x;
+                if (g.has_third()) {
+                    draw_team_dot(renderer, dot_c_x, dot_cy, g.team_c, false, custom_team_colors_);
+                    const int32_t bridge2_x = dot_b_x + 3;
+                    const int32_t bridge2_w = std::max(2, (dot_c_x - 3) - bridge2_x);
+                    renderer.fill_rect(bridge2_x, dot_cy - 2, bridge2_w, 4, ColorRGBA{4, 7, 10, 230});
+                    renderer.fill_rect(bridge2_x, dot_cy - 1, bridge2_w, 2, link_col);
+                    last_dot_x = dot_c_x;
+                }
 
                 // world.player_scores[team_a] ALREADY holds the combined allied score (get_display_score; never double-add).
                 const int32_t score = (g.team_a < world.player_scores.size())
                     ? std::clamp(world.player_scores[g.team_a], 0, 999999) : 0;
                 const std::string score_str = std::to_string(score);
                 const int32_t right_limit = pr.right() - 3;
-                const int32_t text_min_x = dot_b_x + 7;
+                const int32_t text_min_x = last_dot_x + 7;
                 const int32_t avail_w = std::max(10, right_limit - text_min_x);
                 const int32_t sw = std::min(avail_w, renderer.get_text_width(score_str, FontSize::Px12));
                 const int32_t sy = pr.y + (pr.h - font_cell_height(FontSize::Px12)) / 2;
