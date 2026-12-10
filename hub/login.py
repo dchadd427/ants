@@ -64,56 +64,57 @@ PAGES = {                                   # kind -> (status, heading, line)
     "busy": (429, "Too many tries", "Wait a minute and press Log in again."),
     "site": (403, "Log in from the front page", "Open the front page and press Log in there."),
 }
-TEMPLATE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Log in</title>
-<style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
-main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
-h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
-p{margin:0 0 16px}
-a{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;color:#f4ece2;background:#2b6357;border:2px solid #050a08;border-radius:8px;text-decoration:none;box-shadow:3px 4px 0 #9d0d17}
-a:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
-</style></head><body><main><h1>@HEADING@</h1><p>@LINE@</p><a href="@BACK@">Back to the front page</a></main></body></html>
-"""
+_AUTH_PAGE_CSS = (
+    "*{box-sizing:border-box}"
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+    "font:15px/1.55 Inter,system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e6edf7;"
+    "background:radial-gradient(ellipse at top,#132238 0%,#070b11 65%)}"
+    "main{width:min(460px,calc(100% - 32px));margin:16px;padding:28px 28px 26px;"
+    "background:rgba(15,23,35,.92);border:1px solid rgba(148,163,184,.2);border-radius:14px;"
+    "box-shadow:0 20px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.06)}"
+    "h1{margin:0 0 10px;font-size:21px;font-weight:700;line-height:1.3;letter-spacing:-.01em;color:#f5c542}"
+    "p{margin:0 0 18px;color:#cbd5e1}"
+    ".code{margin:18px 0;padding:14px 16px;font:700 28px/1.2 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;"
+    "letter-spacing:.14em;text-align:center;color:#fde68a;background:rgba(7,11,17,.85);"
+    "border:1px solid rgba(245,197,66,.4);border-radius:10px}"
+    "a,button{display:inline-flex;align-items:center;justify-content:center;min-height:42px;padding:0 18px;"
+    "font:600 14px/1 Inter,system-ui,sans-serif;cursor:pointer;color:#052e16;"
+    "background:linear-gradient(135deg,#22c55e,#16a34a);border:1px solid rgba(34,197,94,.55);"
+    "border-radius:9px;text-decoration:none;box-shadow:0 4px 14px rgba(34,197,94,.28);transition:filter .15s}"
+    "a:hover,button:hover{filter:brightness(1.08)}"
+    "a:focus-visible,button:focus-visible{outline:2px solid #f5c542;outline-offset:3px}"
+    ".note{margin:16px 0 0;font-size:13px;color:#94a3b8}"
+)
+TEMPLATE = (
+    '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<title>Ants &amp; Uncles - Log in</title>\n<style>' + _AUTH_PAGE_CSS + '</style></head>'
+    '<body><main><h1>@HEADING@</h1><p>@LINE@</p><a href="@BACK@">Back to the front page</a></main></body></html>\n'
+)
 PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                 ("X-Frame-Options", "DENY"))
 POPUP_DONE_HEADERS = (("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"), ("Referrer-Policy", "no-referrer"),
                       ("X-Frame-Options", "DENY"))
 CONFIRM_PAGE_HEADERS = (("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self' https://discord.com; frame-ancestors 'none'"), ("Referrer-Policy", "strict-origin-when-cross-origin"),
                         ("X-Frame-Options", "DENY"))
-DESKTOP_CONFIRM_HTML = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Confirm desktop sign in</title>
-<style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
-main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
-h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
-p{margin:0 0 14px}
-.code{margin:16px 0;padding:12px 14px;font:700 28px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.12em;text-align:center;color:#f6d058;background:#0c1a15;border:2px solid #2b6b4f;border-radius:6px}
-button{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:inherit;cursor:pointer;color:#f4ece2;background:#2b6357;border:2px solid #050a08;border-radius:8px;box-shadow:3px 4px 0 #9d0d17}
-button:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
-.note{margin:14px 0 0;font-size:14px;color:#b8c7be}
-</style></head><body><main><h1>Sign in to Ants desktop?</h1><p>Check that this code matches the one shown in the Ants desktop app before continuing to Discord:</p><p class="code">@USER_CODE@</p><form method="POST" action="/hub/login/confirm"><input type="hidden" name="code" value="@CODE@"><input type="hidden" name="csrf" value="@CSRF@"><button type="submit">Continue to Discord</button></form><p class="note">If you did not start this from Ants, close this tab.</p></main></body></html>
-"""
-DESKTOP_DONE_HTML = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Signed in</title>
-<style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
-main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
-h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
-p{margin:0}
-</style></head><body><main><h1>Signed in - return to Ants</h1><p>You can close this tab and return to the Ants desktop app.</p></main></body></html>
-"""
-POPUP_DONE_HTML = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ants! - Signed in</title>
-<style>
-body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font:18px/1.5 system-ui,sans-serif;color:#f4ece2;background:#0c1a15}
-main{box-sizing:border-box;width:min(460px,calc(100% - 32px));margin:16px;padding:20px 22px;background:#070b0f;border:3px solid #2b6b4f;border-radius:4px;box-shadow:0 0 0 2px #050a08,3px 4px 0 2px #9d0d17}
-h1{margin:0 0 8px;font-size:22px;font-weight:500;line-height:1.3;color:#f6d058}
-p{margin:0 0 16px}
-button{display:inline-flex;align-items:center;min-height:44px;padding:0 18px;font:inherit;cursor:pointer;color:#f4ece2;background:#2b6357;border:2px solid #050a08;border-radius:8px;box-shadow:3px 4px 0 #9d0d17}
-button:focus-visible{outline:3px solid #f6d058;outline-offset:3px}
-</style></head><body><main><h1>Signed in!</h1><p>You can close this window.</p><button type="button" id="close-btn">Close window</button></main><script src="/auth_popup_done.js" defer></script></body></html>
-"""
+DESKTOP_CONFIRM_HTML = (
+    '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<title>Ants &amp; Uncles - Confirm desktop sign in</title>\n<style>' + _AUTH_PAGE_CSS + '</style></head>'
+    '<body><main><h1>Sign in to Ants desktop?</h1><p>Check that this code matches the one shown in the Ants desktop app before continuing to Discord:</p>'
+    '<p class="code">@USER_CODE@</p><form method="POST" action="/hub/login/confirm"><input type="hidden" name="code" value="@CODE@">'
+    '<input type="hidden" name="csrf" value="@CSRF@"><button type="submit">Continue to Discord</button></form>'
+    '<p class="note">If you did not start this from Ants, close this tab.</p></main></body></html>\n'
+)
+DESKTOP_DONE_HTML = (
+    '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<title>Ants &amp; Uncles - Signed in</title>\n<style>' + _AUTH_PAGE_CSS + 'p{margin:0}</style></head>'
+    '<body><main><h1>Signed in - return to Ants</h1><p>You can close this tab and return to the Ants desktop app.</p></main></body></html>\n'
+)
+POPUP_DONE_HTML = (
+    '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
+    '<title>Ants &amp; Uncles - Signed in</title>\n<style>' + _AUTH_PAGE_CSS + '</style></head>'
+    '<body><main><h1>Signed in!</h1><p>You can close this window.</p><button type="button" id="close-btn">Close window</button></main>'
+    '<script src="/auth_popup_done.js" defer></script></body></html>\n'
+)
 
 
 def make_user_code():
