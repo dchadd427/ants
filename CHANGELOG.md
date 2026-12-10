@@ -26,12 +26,19 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
-## v0.25.0 - 2026-12-10 - Pre-Placed Map Bombs Neutral
+## v0.25.0 - 2026-12-10 - Neutral Map Bombs, 3v1 Teams, WebGL2 Sharpness, and Lobby Polish
 
 **For players:**
-- Pre-placed bombs in community maps (such as `BoMbZ AwAy PoPcOrN.lvl`, `Bombz Away.lvl`, and `POPcOrN.lvl`) now load as neutral hazards so no team treats them as friendly pathfinding walls; ants walk straight into pre-placed bomb fields without "Can't go" refusals, while player-planted bombs remain friendly obstacles for their owner and allies.
+- **Pre-placed map bombs are now neutral:** Pre-placed bombs in community maps (such as `BoMbZ AwAy PoPcOrN.lvl`, `Bombz Away.lvl`, and `POPcOrN.lvl`) load as neutral hazards so ants walk straight through them without "Can't go" refusals, while player-planted bombs are still avoided by teammates.
+- **3v1 team support:** Lobbies and matches now support up to 3 players per team for asymmetric 3v1 matchups.
+- **Hold `Tab` scoreboard:** Hold `Tab` during a match or replay to quickly view player names and scores.
+- **WebGL2 visual sharpness & performance:** Upgraded browser 3D rendering to 1:1 native canvas resolution with MSAA, full desktop 3D models, optimized shadows, and Early-Z depth pre-pass.
+- **Chat, lobby & desktop polish:** Added mobile long-press message actions, a full 879-emoji picker with voice-to-text, a vertical ping column, online guests count, hover-twitch fixes, and console-free native launch on Windows.
 
 **Rules / network:** pre-placed map-file bombs load with neutral owner (`255`) under replay rules 18 (original game) and 19 (187), with older replays (rules 5 to 17) still playable bit-identically; network protocol 33: a v0.24.5 game cannot join.
+
+**For operators:**
+- Cleaned up the admin player list for easier moderation.
 
 ## v0.24.5 - 2026-12-09 - Stability, Performance, and UI Polish
 
