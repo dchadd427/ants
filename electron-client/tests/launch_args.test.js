@@ -531,3 +531,88 @@ test('web platform bridge forwards storm and snow ambience presets in play URL a
   assert.equal(new URL(openedUrls[0]).searchParams.get('lighting'), 'storm');
   assert.equal(new URL(openedUrls[1]).searchParams.get('lighting'), 'snow');
 });
+
+test('web platform bridge opens spectate, replay, and admin in a single tab without double-navigating', async () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
+
+  function makeBridgeContext(openImpl) {
+    const storage = new Map();
+    const win = {
+      location: { protocol: 'https:', origin: 'https://play.playants.org', href: 'https://play.playants.org/', search: '', pathname: '/' },
+      localStorage: {
+        getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+        setItem: (k, v) => { storage.set(k, String(v)); },
+        removeItem: (k) => { storage.delete(k); },
+      },
+      open: openImpl,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      URLSearchParams,
+      URL,
+      console,
+    };
+    win.window = win;
+    win.self = win;
+    vm.runInNewContext(bridgeSrc, win);
+    return win;
+  }
+
+  // Case 1: open() succeeds and returns a WindowProxy — must not pass 'noopener' (which returns null per HTML spec),
+  // must null out opener on the returned window, and must NOT navigate location.href.
+  const openCalls = [];
+  const openedWindows = [];
+  const winAllowed = makeBridgeContext((url, target, features) => {
+    const child = { opener: 'parent-ref' };
+    openCalls.push({ url, target, features });
+    openedWindows.push(child);
+    return child;
+  });
+
+  const liveRes = await winAllowed.AntsPlatform.launchGame({ liveId: 'match-42' });
+  assert.equal(liveRes.ok, true);
+  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
+  assert.equal(openCalls.length, 1);
+  assert.equal(openCalls[0].target, '_blank');
+  assert.equal(openCalls[0].features, undefined);
+  assert.equal(openedWindows[0].opener, null);
+  assert.equal(new URL(openCalls[0].url).searchParams.get('live'), 'match-42');
+
+  const replayRes = await winAllowed.AntsPlatform.launchGame({ replayFile: 'game-99.antsrep' });
+  assert.equal(replayRes.ok, true);
+  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
+  assert.equal(openCalls.length, 2);
+  assert.equal(openCalls[1].target, '_blank');
+  assert.equal(openCalls[1].features, undefined);
+  assert.equal(openedWindows[1].opener, null);
+  assert.equal(new URL(openCalls[1].url).searchParams.get('replay'), 'game-99.antsrep');
+
+  const adminRes = await winAllowed.AntsPlatform.openAdminPage();
+  assert.equal(adminRes.ok, true);
+  assert.equal(winAllowed.location.href, 'https://play.playants.org/');
+  assert.equal(openCalls.length, 3);
+  assert.equal(openCalls[2].url, 'https://play.playants.org/admin');
+  assert.equal(openCalls[2].target, '_blank');
+  assert.equal(openCalls[2].features, undefined);
+  assert.equal(openedWindows[2].opener, null);
+
+  // Case 2: open() returns null (popup blocked) — must fall back to location.href = url.
+  const winBlocked = makeBridgeContext(() => null);
+
+  const liveBlocked = await winBlocked.AntsPlatform.launchGame({ liveId: 'match-77' });
+  assert.equal(liveBlocked.ok, true);
+  assert.equal(winBlocked.location.href, liveBlocked.url);
+  assert.equal(new URL(winBlocked.location.href).searchParams.get('live'), 'match-77');
+
+  const replayBlocked = await winBlocked.AntsPlatform.launchGame({ replayFile: 'game-88.antsrep' });
+  assert.equal(replayBlocked.ok, true);
+  assert.equal(winBlocked.location.href, replayBlocked.url);
+  assert.equal(new URL(winBlocked.location.href).searchParams.get('replay'), 'game-88.antsrep');
+
+  const adminBlocked = await winBlocked.AntsPlatform.openAdminPage();
+  assert.equal(adminBlocked.ok, true);
+  assert.equal(winBlocked.location.href, 'https://play.playants.org/admin');
+});
