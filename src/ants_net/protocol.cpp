@@ -450,6 +450,35 @@ bool decode(const uint8_t* data, size_t size, ChatMsg& out) {
     return true;
 }
 
+void write_packed_colors(ByteWriter& w, const PackedTeamColors& colors) {
+    uint8_t mask = 0;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if ((colors[s] >> 24) == 1u) mask = static_cast<uint8_t>(mask | (1u << s));
+    }
+    w.u8(mask);
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if ((mask & (1u << s)) == 0) continue;
+        const uint32_t v = colors[s];
+        w.u8(static_cast<uint8_t>((v >> 16) & 0xFFu));
+        w.u8(static_cast<uint8_t>((v >> 8) & 0xFFu));
+        w.u8(static_cast<uint8_t>(v & 0xFFu));
+    }
+}
+
+bool read_packed_colors(ByteReader& r, PackedTeamColors& out) {
+    out.fill(0u);
+    const uint8_t mask = r.u8();
+    if ((mask >> sim::MAX_PLAYERS) != 0) return false;
+    for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+        if ((mask & (1u << s)) == 0) continue;
+        const uint8_t cr = r.u8();
+        const uint8_t cg = r.u8();
+        const uint8_t cb = r.u8();
+        out[s] = 0x01000000u | (static_cast<uint32_t>(cr) << 16) | (static_cast<uint32_t>(cg) << 8) | static_cast<uint32_t>(cb);
+    }
+    return r.ok();
+}
+
 std::vector<uint8_t> encode(const RoomMsg& m) {
     std::vector<uint8_t> out;
     ByteWriter w(out);
@@ -471,6 +500,8 @@ std::vector<uint8_t> encode(const RoomMsg& m) {
     w.u8(m.mode);                                                                       // (protocol 17)
     w.u8(m.ready);                                                                      // (protocol 27)
     w.str8(m.room_title);                                                               // (protocol 32: custom lobby title)
+    w.u8(m.lighting);                                                                   // (protocol 35: shared ambience)
+    write_packed_colors(w, m.custom_colors);                                            // (protocol 35: custom colony colors)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
@@ -500,8 +531,10 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
     m.mode = r->u8();
     m.ready = r->u8();
     m.room_title = r->str8();
+    m.lighting = r->u8();
+    if (!read_packed_colors(*r, m.custom_colors)) return false;
     // an empty map name = the host has not chosen a map yet
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
     // the leader: nobody (255), or a seat that a person holds as a guest (a server's room has no host in a seat; a bot, an empty seat or the host of a LAN room never leads)
     if (m.leader != kNoLeader && (m.leader >= sim::MAX_PLAYERS || m.slots[m.leader].state != SlotState::Client)) return false;
     // protocol 32: per-seat 2-bit teams and optional lobby room title
@@ -562,6 +595,8 @@ std::vector<uint8_t> encode(const StartMsg& m) {
     w.u8(m.seat_teams);
     for (const uint8_t platform : m.platforms) w.u8(platform);                          // (protocol 15: at the end, so that a record of an older protocol reads with four zero bytes more)
     w.u8(m.mode);                                                                       // (protocol 17: after them, so that a record of protocol 15 or 16 reads with one zero byte more)
+    w.u8(m.lighting);                                                                   // (protocol 35: shared ambience)
+    write_packed_colors(w, m.custom_colors);                                            // (protocol 35: custom colony colors)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, StartMsg& out) {
@@ -586,9 +621,11 @@ bool decode(const uint8_t* data, size_t size, StartMsg& out) {
     m.seat_teams = r->u8();
     for (uint8_t& platform : m.platforms) platform = r->u8();
     m.mode = r->u8();
+    m.lighting = r->u8();
+    if (!read_packed_colors(*r, m.custom_colors)) return false;
     int players = 0;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) players += (m.roster >> p) & 1;
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 2) return false;
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_map_name(m.map_name) || (m.roster & 0xF0) != 0 || players < 2) return false;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
         if (!valid_platform(m.platforms[p]) || (m.platforms[p] != kPlatformUnknown && (m.roster & (1u << p)) == 0)) return false;     // (a seat that plays says what it runs on or nothing; one that does not play says nothing)
     }
@@ -817,6 +854,8 @@ std::vector<uint8_t> encode(const PlanMsg& m) {
     w.u8(m.mode);                                                                       // (protocol 17)
     w.u8(m.fog ? 1 : 0);                                                                // (protocol 28)
     w.str8(m.room_title);                                                               // (protocol 32)
+    w.u8(m.lighting);                                                                   // (protocol 35)
+    write_packed_colors(w, m.custom_colors);                                            // (protocol 35)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
@@ -831,7 +870,9 @@ bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
     m.mode = r->u8();
     const uint8_t fog = r->u8();
     m.room_title = r->str8();
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
+    m.lighting = r->u8();
+    if (!read_packed_colors(*r, m.custom_colors)) return false;
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
     if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;
     m.fog = fog == 1;
     for (size_t seat = 0; seat < plan.size(); ++seat) {

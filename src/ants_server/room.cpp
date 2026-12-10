@@ -868,6 +868,8 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
     head.roster = start.roster;
     head.fog = start.fog;
     head.set_mode(start.mode);                                   // (field 17 and the rules number that goes with the mode, when it is not the original's game)
+    head.lighting = start.lighting;                              // (field 21: shared match ambience)
+    head.custom_colors = start.custom_colors;                    // (field 20: custom colony RGB colors)
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if ((start.roster & (1u << seat)) == 0) continue;
         head.names[seat] = lobby_.room().slots[seat].state == net::SlotState::Bot ? ascii_text(start.names[seat], replay::kMaxTextBytes / 2) : replay_person_name(start.names[seat]);

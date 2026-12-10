@@ -115,6 +115,8 @@ struct Rematch {
     uint8_t mode{0};
     bool fog{false};                    // protocol 28: the match's Fog of War, which the lobby that follows has again
     std::string room_title;             // protocol 32: custom lobby title preserved across rematch
+    uint8_t lighting{0};                // protocol 35: shared match ambience preserved across rematch
+    PackedTeamColors custom_colors{};   // protocol 35: custom colony RGB colors preserved across rematch
     uint32_t public_by{0};              // the place in the order of the leader who made the match's room public (0: it was private): the lobby that follows is public for as long as that person leads
     std::vector<Person> people;
 };

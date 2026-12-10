@@ -118,39 +118,39 @@ const E = N.SLOT.Empty, C = N.SLOT.Client, B = N.SLOT.Bot;
 const roomWant = {
     'room-lobby-waiting': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0x12), slot(B, 'Bot (Medium)', 0, 0), slot(E, '', 0xFFFF, 0)], map: 'TREASURE.LVL', fog: false, you: 1, leader: 0, seatTeams: 0,
-        flags: 3, plan: [0, 0, 2, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
+        flags: 3, plan: [0, 0, 2, 0], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-starting': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 0xFFFF, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'ISLANDS.LVL', fog: false, you: 2, leader: 1, seatTeams: 0x99,
-        flags: 7, plan: [0, 0, 0, 3], inGame: 5, mode: 0, ready: 0, title: '', lobby: true, starting: true, leaderStarts: true, isPublic: false
+        flags: 7, plan: [0, 0, 0, 3], inGame: 5, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: true, leaderStarts: true, isPublic: false
     },
     'room-lobby-alone-no-map': {
         slots: [slot(C, 'Priya', 12, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: '', fog: false, you: 0, leader: 0, seatTeams: 0,
-        flags: 3, plan: [0, 4, 1, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
+        flags: 3, plan: [0, 4, 1, 0], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-plain-not-a-lobby': {
         slots: [slot(C, 'A', 0xFFFF, 0), slot(C, 'B', 5, 0), slot(C, 'C', 6, 0), slot(C, 'D', 7, 0)], map: 'SMALL.LVL', fog: false, you: 255, leader: 255, seatTeams: 0xA5,
-        flags: 0, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: false, starting: false, leaderStarts: false, isPublic: false
+        flags: 0, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: false, starting: false, leaderStarts: false, isPublic: false
     },
     'room-lobby-public': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 1, leader: 0, seatTeams: 0,
-        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: true
+        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: true
     },
     'room-lobby-title': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TREASURE.LVL', fog: false, you: 0, leader: 0, seatTeams: 0x05,
-        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: 'Friday 2v1v1!', lobby: true, starting: false, leaderStarts: true, isPublic: true
+        flags: 11, plan: [0, 0, 0, 0], inGame: 0, mode: 0, ready: 0, title: 'Friday 2v1v1!', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: true
     },
     'room-lobby-fog': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: true, you: 1, leader: 0, seatTeams: 0,
-        flags: 3, plan: [0, 0, 4, 0], inGame: 0, mode: 0, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
+        flags: 3, plan: [0, 0, 4, 0], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-ready': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(C, 'Juniper', 9, 0), slot(B, 'Bot (Hard)', 0, 0)], map: 'TINY.LVL', fog: false, you: 2, leader: 0, seatTeams: 0,
-        flags: 3, plan: [0, 0, 0, 3], inGame: 0, mode: 0, ready: 2, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
+        flags: 3, plan: [0, 0, 0, 3], inGame: 0, mode: 0, ready: 2, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: false
     },
     'room-lobby-187': {
         slots: [slot(C, 'Priya', 12, 0), slot(C, 'Sam', 40, 0), slot(E, '', 0xFFFF, 0), slot(E, '', 0xFFFF, 0)], map: 'TINY.LVL', fog: false, you: 0, leader: 0, seatTeams: 0,
-        flags: 3, plan: [0, 0, 0, 0], inGame: 0, mode: 1, ready: 0, title: '', lobby: true, starting: false, leaderStarts: true, isPublic: false
+        flags: 3, plan: [0, 0, 0, 0], inGame: 0, mode: 1, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], lobby: true, starting: false, leaderStarts: true, isPublic: false
     }
 };
 for (const name of Object.keys(roomWant)) {
@@ -228,9 +228,9 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
 {
     const room = bytesOf('room-lobby-waiting');
     const r = Array.from(room);
-    check('the tail of the room message is where the check thinks: flags, plan x4, in_game, mode, ready, empty title (protocol 32)', r[r.length - 9] === 3 && r[r.length - 1] === 0 && r[r.length - 2] === 0 && r[r.length - 3] === 0 && r[r.length - 4] === 0);
+    check('the tail of the room message is where the check thinks: flags, plan x4, in_game, mode, ready, empty title, lighting, colors (protocol 35)', r[r.length - 11] === 3 && r[r.length - 3] === 0 && r[r.length - 4] === 0 && r[r.length - 5] === 0 && r[r.length - 6] === 0 && r[r.length - 2] === 0 && r[r.length - 1] === 0);
     const with_ = (i, v) => { const c = Uint8Array.from(room); c[i] = v; return c; };
-    const L = r.length;
+    const L = r.length - 2;
     check('room: a state above 3', N.decode(with_(1, 4)) === null);
     check('room: a plan value of 5', N.decode(with_(L - 6, 5)) === null);
     check('room: a plan value in a room that is no lobby (flags 1)', N.decode((() => { const c = Uint8Array.from(room); c[L - 9] = 1; return c; })()) === null);
@@ -261,7 +261,7 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('room: the mode byte 2 is refused', N.decode(with_(L - 3, 2)) === null);
     check('room: the mode byte 255 is refused', N.decode(with_(L - 3, 255)) === null);
     check('room: every mode byte above the last is refused, never read as another mode', Array.from({ length: 254 }, (_, i) => i + 2).every((v) => N.decode(with_(L - 3, v)) === null) && N.LAST_GAME_MODE === 1);
-    check('room: truncated tail is no Room message', N.decode(room.subarray(0, L - 2)) === null && N.decode(room.subarray(0, L - 1)) === null);
+    check('room: truncated tail is no Room message', N.decode(room.subarray(0, room.length - 2)) === null && N.decode(room.subarray(0, room.length - 1)) === null);
     // the ready mask (protocol 27): a mark belongs to a lobby room's person who is a page and does not lead
     check('room: a mark for a person who does not lead (seat 1) is fine and decodes', (N.decode(with_(L - 2, 2)) || {}).ready === 2);
     check('room: a mark for the leader (seat 0) is refused', N.decode(with_(L - 2, 1)) === null);
@@ -272,7 +272,7 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('room: a mark in a room that is no lobby room (flags 1) is refused', N.decode((() => { const c = Uint8Array.from(room); c[L - 9] = 1; c[L - 2] = 2; for (let i = L - 8; i < L - 4; i++) c[i] = 0; return c; })()) === null);
     check('room: no leader and a mark for seat 0 is fine', (N.decode((() => { const c = Uint8Array.from(room); c[L - 11] = 255; c[L - 2] = 1; return c; })()) || {}).ready === 1);
     // room title on non-lobby room is refused
-    check('room: non-empty title on a non-lobby room is refused', N.decode((() => { const base = bytesOf('room-plain-not-a-lobby'); const c = new Uint8Array(base.length + 2); c.set(base.subarray(0, base.length - 1)); c[base.length - 1] = 2; c[base.length] = 65; c[base.length + 1] = 66; return c; })()) === null);
+    check('room: non-empty title on a non-lobby room is refused', N.decode((() => { const base = bytesOf('room-plain-not-a-lobby'); const c = new Uint8Array(base.length + 2); c.set(base.subarray(0, base.length - 3)); c[base.length - 3] = 2; c[base.length - 2] = 65; c[base.length - 1] = 66; c[base.length] = 0; c[base.length + 1] = 0; return c; })()) === null);
     // the helpers of the START's wait: who the room waits for
     const asked = N.decode(bytesOf('room-lobby-ready'));
     check('waitingFor: Juniper (seat 2) is the one who has not said Ready (the leader, a bot and Sam are not asked or have said it)', JSON.stringify(N.waitingFor(asked)) === '[2]' && N.mustReady(asked, 1) && N.mustReady(asked, 2) && !N.mustReady(asked, 0) && !N.mustReady(asked, 3));
@@ -285,19 +285,19 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     const throwsRange = (m) => { try { planWith(m); return false; } catch (e) { return e instanceof RangeError; } };
     check('plan: a mode above the last (2, 3, 255), below 0 or no whole number throws a RangeError', [2, 3, 255, 256, -1, 1.5, '1', null, NaN, Infinity].every(throwsRange));
     const tail = (bytes, back) => bytes[bytes.length - back];
-    check('plan: no mode, 0 and 1 are fine, and the mode is before fog and title (protocol 32)', [undefined, 0, 1].every((m) => !throwsRange(m)) && tail(planWith(undefined), 3) === 0 && tail(planWith(1), 3) === 1);
+    check('plan: no mode, 0 and 1 are fine, and the mode is before fog, title, lighting, colors (protocol 35)', [undefined, 0, 1].every((m) => !throwsRange(m)) && tail(planWith(undefined), 5) === 0 && tail(planWith(1), 5) === 1);
     const fogWith = (f) => N.encodePlan('', [0, 0, 0, 0], 0, 0, f);
     const throwsFog = (f) => { try { fogWith(f); return false; } catch (e) { return e instanceof RangeError; } };
-    check('plan: fog is before empty title: none and false are 0, true is 1', tail(fogWith(undefined), 2) === 0 && tail(fogWith(false), 2) === 0 && tail(fogWith(true), 2) === 1 && tail(fogWith(true), 1) === 0);
+    check('plan: fog is before empty title, lighting, colors: none and false are 0, true is 1', tail(fogWith(undefined), 4) === 0 && tail(fogWith(false), 4) === 0 && tail(fogWith(true), 4) === 1 && tail(fogWith(true), 3) === 0);
     check('plan: fog that is no boolean (1, 0, "true", null, 2) throws a RangeError', [1, 0, 'true', null, 2, NaN].every(throwsFog));
     check('plan: invalid seatTeams throws a RangeError', [0x03, 0x55, 0xAA, -1, 256, '0', null].every((st) => { try { N.encodePlan('', [0, 0, 0, 0], st); return false; } catch (e) { return e instanceof RangeError; } }));
     // a room that shows fog and a color for a computer player is no room (the C++ decoder says the same); fog without such a color is a room that shows fog
     const lobby = Array.from(bytesOf('room-lobby-public'));
-    const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 13] = 1; kinds.forEach((k, i) => { c[c.length - 8 + i] = k; }); return N.decode(c); };
-    check('room: the fog byte is 13 from the end (before you, leader, seat_teams, flags, plan, games, mode, ready, empty title)', Uint8Array.from(lobby)[lobby.length - 13] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
+    const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 15] = 1; kinds.forEach((k, i) => { c[c.length - 10 + i] = k; }); return N.decode(c); };
+    check('room: the fog byte is 15 from the end (before you, leader, seat_teams, flags, plan, games, mode, ready, empty title, lighting, colors)', Uint8Array.from(lobby)[lobby.length - 15] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
     check('room: fog with Open and Nobody colors is a room', fogRoom([0, 4, 0, 4]) !== null && fogRoom([0, 4, 0, 4]).fog === true);
     check('room: fog with an Easy, Medium or Hard color is no room', [1, 2, 3].every((k) => [0, 1, 2, 3].every((seat) => { const kinds = [0, 0, 0, 0]; kinds[seat] = k; return fogRoom(kinds) === null; })));
-    check('room: a fog byte of 2 is no room', (() => { const c = Uint8Array.from(lobby); c[c.length - 13] = 2; return N.decode(c) === null; })());
+    check('room: a fog byte of 2 is no room', (() => { const c = Uint8Array.from(lobby); c[c.length - 15] = 2; return N.decode(c) === null; })());
 }
 // a name with a character outside printable ASCII, a platform byte out of range, a platform on a bot
 {

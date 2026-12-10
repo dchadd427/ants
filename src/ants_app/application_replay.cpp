@@ -175,6 +175,8 @@ void Application::begin_net_recording() {
     head.roster = start.roster;
     head.fog = start.fog;
     head.set_mode(start.mode);
+    head.lighting = start.lighting;
+    head.custom_colors = start.custom_colors;
     for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) head.names[p] = ((start.roster >> p) & 1u) != 0 ? start.names[p] : std::string();
     head.teams = start.teams();
     head.recorder_seat = net_->my_seat() < sim::MAX_PLAYERS ? net_->my_seat() : replay::kNoSeat;
@@ -372,8 +374,12 @@ void Application::start_replay() {
     local_player_name_ = head.names[seat];
     if (renderer_) {
         renderer_->set_level(current_level_);
+        if (head.lighting <= net::kLastLighting) {
+            renderer_->set_lighting_preset_3d(static_cast<render3d::LightingPreset>(head.lighting));
+        }
         apply_match_zoom();
     }
+    apply_custom_team_colors(team_colors::unpack_wire_colors(head.custom_colors), false);
     set_local_player(seat);                                                // (the viewing player, the HUD's seat, the view at the start)
     hud_.set_roster_mask(roster);
     scorecard_.set_shown_teams(roster);

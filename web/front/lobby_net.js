@@ -12,8 +12,10 @@
     'use strict';
 
     var NL = (typeof self !== 'undefined' && self.AntsNameLetters) || (typeof globalThis !== 'undefined' && globalThis.AntsNameLetters) || null;       // (front/name_letters.js: a script tag before this one; the node checks set the global first)
-    var PROTOCOL = 34;                                             // kProtocolVersion
+    var PROTOCOL = 35;                                             // kProtocolVersion
     var LAST_GAME_MODE = 1;                                        // sim::kLastGameMode: 0 the original's highest score, 1 "187"; a byte above it is refused, never played as another mode
+    var LAST_LIGHTING = 6;                                         // protocol 35: 0=day, 1=sunset, 2=night, 3=twilight, 4=overcast, 5=storm, 6=snow
+    var LIGHTING_NAMES = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
     var MAX_NAME = 32, MAX_ROOM_CODE = 32, MAX_MAP_NAME = 64, MAX_CHAT = 500, MAX_NOTICE_BYTES = 240, MAX_ROOM_TITLE = 40;     // (net::kMaxNameChars, kMaxRoomCodeChars, kMaxMapNameChars, kMaxChatChars, kMaxNoticeBytes, kMaxRoomTitleChars)
     var PLAYERS = 4;                                               // sim::MAX_PLAYERS
     var NO_TEAM = 255, NO_LEADER = 255, ROOM_SENDER = 255;
@@ -202,16 +204,55 @@
     function encodeSeatMove(from, to, guard) { return new Writer().u8(MSG.SeatMove).u8(from).u8(to).u32(guard).done(); }
     // the leader's plan (protocol 32): the map ('' keeps the room's), what each color is (PLAN.*), per-seat 2-bit seatTeams (0..255, validSeatTeams),
     // the game mode (0..LAST_GAME_MODE), Fog of War (boolean), and optional custom UTF-8 room title ('' for none).
-    function encodePlan(map, kinds, seatTeams, mode, fog, title) {
+    function cleanColorHex(raw) {
+        if (typeof raw !== 'string') return '';
+        var s = raw.trim();
+        if (s.charAt(0) === '#') s = s.slice(1);
+        return /^[0-9a-fA-F]{6}$/.test(s) ? s.toLowerCase() : '';
+    }
+    function writeCustomColors(w, colors) {
+        var mask = 0, cleaned = ['', '', '', ''], i;
+        if (colors && colors.length === PLAYERS) {
+            for (i = 0; i < PLAYERS; i++) {
+                cleaned[i] = cleanColorHex(colors[i]);
+                if (cleaned[i] !== '') mask |= (1 << i);
+            }
+        }
+        w.u8(mask);
+        for (i = 0; i < PLAYERS; i++) {
+            if ((mask & (1 << i)) === 0) continue;
+            var h = cleaned[i];
+            w.u8(parseInt(h.slice(0, 2), 16));
+            w.u8(parseInt(h.slice(2, 4), 16));
+            w.u8(parseInt(h.slice(4, 6), 16));
+        }
+        return w;
+    }
+    function readCustomColors(r) {
+        var mask = r.u8();
+        if (r.bad || (mask & ~15) !== 0) return null;
+        var out = ['', '', '', ''];
+        for (var i = 0; i < PLAYERS; i++) {
+            if ((mask & (1 << i)) === 0) continue;
+            var cr = r.u8(), cg = r.u8(), cb = r.u8();
+            if (r.bad) return null;
+            out[i] = (cr < 16 ? '0' : '') + cr.toString(16) + (cg < 16 ? '0' : '') + cg.toString(16) + (cb < 16 ? '0' : '') + cb.toString(16);
+        }
+        return out;
+    }
+    function encodePlan(map, kinds, seatTeams, mode, fog, title, lighting, customColors) {
         var st = seatTeams === undefined ? 0 : seatTeams;
         if (!validSeatTeams(st)) throw new RangeError('seatTeams ' + seatTeams);
         var gameMode = mode === undefined ? 0 : mode;
         if (!isWhole(gameMode) || gameMode < 0 || gameMode > LAST_GAME_MODE) throw new RangeError('game mode ' + mode);
         if (fog !== undefined && typeof fog !== 'boolean') throw new RangeError('fog ' + fog);
         if (title !== undefined && typeof title !== 'string') throw new RangeError('title ' + title);
+        var light = lighting === undefined ? 0 : lighting;
+        if (!isWhole(light) || light < 0 || light > LAST_LIGHTING) throw new RangeError('lighting ' + lighting);
         var w = new Writer().u8(MSG.Plan).str8(map || '');
         for (var i = 0; i < PLAYERS; i++) w.u8(kinds[i]);
-        return w.u8(st).u8(gameMode).u8(fog ? 1 : 0).strRoomTitle(title || '').done();
+        w.u8(st).u8(gameMode).u8(fog ? 1 : 0).strRoomTitle(title || '').u8(light);
+        return writeCustomColors(w, customColors).done();
     }
     // a person's new name (protocol 29: with the hub's pass for it, or none)
     function encodeName(name, pass) { return new Writer().u8(MSG.Name).strName(name).str8(validPass(pass) ? pass : '').done(); }
@@ -263,13 +304,16 @@
             if (!validPlatform(slot.platform) || (slot.platform !== 0 && slot.state !== SLOT.Host && slot.state !== SLOT.Client)) return null;
             slots.push(slot);
         }
-        var m = { type: 'room', slots: slots, map: r.str8(), fog: r.u8(), you: r.u8(), leader: r.u8(), seatTeams: r.u8(), flags: r.u8(), plan: [], inGame: 0, mode: 0, ready: 0, title: '' };
+        var m = { type: 'room', slots: slots, map: r.str8(), fog: r.u8(), you: r.u8(), leader: r.u8(), seatTeams: r.u8(), flags: r.u8(), plan: [], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''] };
         for (var k = 0; k < PLAYERS; k++) m.plan.push(r.u8());
         m.inGame = r.u8();
         m.mode = r.u8();                                             // (protocol 17; 0 the original's highest score, 1 "187")
         m.ready = r.u8();                                            // (protocol 27: bit s: the person of seat s said Ready)
         m.title = r.strName();                                       // (protocol 32: optional custom UTF-8 room title; lobby rooms only)
-        if (!r.done() || m.mode > LAST_GAME_MODE || m.fog > 1 || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
+        m.lighting = r.u8();                                         // (protocol 35: host-controlled shared match ambience 0..6)
+        var colors = readCustomColors(r);                            // (protocol 35: host-controlled custom colony RGB colors)
+        if (!colors || !r.done() || m.mode > LAST_GAME_MODE || m.lighting > LAST_LIGHTING || m.fog > 1 || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
+        m.customColors = colors;
         if (m.leader !== NO_LEADER && (m.leader >= PLAYERS || slots[m.leader].state !== SLOT.Client)) return null;
         if (!validSeatTeams(m.seatTeams)) return null;
         if ((m.flags & ~(ROOM_LEADER_STARTS | ROOM_LOBBY | ROOM_STARTING | ROOM_PUBLIC)) !== 0) return null;
@@ -699,7 +743,10 @@
         if (typeof fog !== 'boolean' || (fog && hasBotKind(kinds))) return false;        // (bots and Fog of War never mix: the room would refuse the whole plan, so nothing is sent)
         var title = plan.title === undefined ? (r.title || '') : plan.title;
         if (typeof title !== 'string' || !NL.validRoomTitle(title)) return false;
-        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title));
+        var lighting = plan.lighting === undefined ? (r.lighting || 0) : plan.lighting;
+        if (!isWhole(lighting) || lighting < 0 || lighting > LAST_LIGHTING) return false;
+        var customColors = plan.customColors === undefined ? (r.customColors || ['', '', '', '']) : plan.customColors;
+        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title, lighting, customColors));
     };
     // The leader makes the room public (listed on the server's list of games) or private; saying public to a public room is the refresh that keeps it so (the server makes an unused public room private after 30 minutes)
     LobbyClient.prototype.setPublic = function (isPublic) {
@@ -771,7 +818,7 @@
     };
 
     return {
-        PROTOCOL: PROTOCOL, LAST_GAME_MODE: LAST_GAME_MODE, MSG: MSG, REJECT: REJECT, SLOT: SLOT, PLAN: PLAN, FILL: FILL, SEAT_TEAM: SEAT_TEAM, OS: OS, PLATFORM_BROWSER: PLATFORM_BROWSER, PLAYERS: PLAYERS,
+        PROTOCOL: PROTOCOL, LAST_GAME_MODE: LAST_GAME_MODE, LAST_LIGHTING: LAST_LIGHTING, LIGHTING_NAMES: LIGHTING_NAMES, MSG: MSG, REJECT: REJECT, SLOT: SLOT, PLAN: PLAN, FILL: FILL, SEAT_TEAM: SEAT_TEAM, OS: OS, PLATFORM_BROWSER: PLATFORM_BROWSER, PLAYERS: PLAYERS,
         NO_TEAM: NO_TEAM, NO_LEADER: NO_LEADER, ROOM_SENDER: ROOM_SENDER, MAX_NAME: MAX_NAME, MAX_CHAT: MAX_CHAT, MAX_ROOM_TITLE: MAX_ROOM_TITLE,
         validMapName: validMapName, validRoomCode: validRoomCode, publicRoomCode: publicRoomCode, validPersonName: validPersonName, validPass: validPass, validTeams: validTeams, validSeatTeams: validSeatTeams, validRoomTitle: validRoomTitle, validPlatform: validPlatform, validChatLine: validChatLine,
         encodeHello: encodeHello, encodeLeave: encodeLeave, encodePong: encodePong, encodePing: function (nonce, sentMs) { return encodePing(MSG.Ping, nonce, sentMs); },

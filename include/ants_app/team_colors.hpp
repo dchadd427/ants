@@ -85,6 +85,32 @@ inline bool has_overrides(const CustomTeamColors& overrides) noexcept {
     return false;
 }
 
+/// Packs CustomTeamColors into wire/replay format (0 = default, 0x01RRGGBB = custom RGB).
+inline std::array<uint32_t, 4> pack_wire_colors(const CustomTeamColors& overrides) noexcept {
+    std::array<uint32_t, 4> out{};
+    for (size_t s = 0; s < 4u; ++s) {
+        if (!overrides[s].has_value()) continue;
+        const assets::ColorRGBA& c = *overrides[s];
+        out[s] = 0x01000000u | (static_cast<uint32_t>(c.r) << 16) | (static_cast<uint32_t>(c.g) << 8) | static_cast<uint32_t>(c.b);
+    }
+    return out;
+}
+
+/// Unpacks wire/replay format (0 = default, 0x01RRGGBB = custom RGB) into CustomTeamColors.
+inline CustomTeamColors unpack_wire_colors(const std::array<uint32_t, 4>& packed) noexcept {
+    CustomTeamColors out{};
+    for (size_t s = 0; s < 4u; ++s) {
+        if ((packed[s] >> 24) != 1u) continue;
+        out[s] = assets::ColorRGBA{
+            static_cast<uint8_t>((packed[s] >> 16) & 0xFFu),
+            static_cast<uint8_t>((packed[s] >> 8) & 0xFFu),
+            static_cast<uint8_t>(packed[s] & 0xFFu),
+            255u,
+        };
+    }
+    return out;
+}
+
 /// Parses `--team-colors <spec>`: 1 to 4 comma-separated 6-digit RGB hex codes (optional leading `#`;
 /// empty entries keep that seat's classic preset, e.g. `,,9b59b6,f5b82e` or `#22c55e,#e83a30,#9b59b6,#f5b82e`).
 /// Rejects empty overall specs, more than 4 entries, or any malformed hex code cleanly.
