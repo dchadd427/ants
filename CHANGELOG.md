@@ -26,6 +26,17 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.27.1 - 2026-12-10 - Match History Filters, Inline Update Restart, and Profile Name Fix
+
+**For players:**
+- **Match History custom filters:** Filter matches by **All**, **Real Players**, or **Bots Only**, search by player name or map, and filter/sort by Mode, Format, and Sort order (`Newest`, `Oldest`, `Highest Score`, `Most KOs`, `Longest`, `Most Watched`).
+- **Inline Restart & Update in Settings:** Checking for updates inside **Settings → Client Updates** now shows an inline **Restart & Update** (or **Download Update**) button right in the card once ready.
+
+**Fixes:**
+- **Settings → Profile & Updates** now shows your signed-in profile name instead of a `Guest NNNNNN` placeholder when signed in with Discord.
+
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/b053199ec...main)
+
 ## v0.27.0 - 2026-12-10 - Shared Ambience & Replay Team Colors, WebGL2 Dynamic Resolution + FSR 1, Electron 45, and Security Hardening
 
 **For players:**
