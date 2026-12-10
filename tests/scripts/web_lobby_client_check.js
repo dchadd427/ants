@@ -144,7 +144,7 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     check('setPlan keeps the map with an empty name', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0 }) && hex(w.last().sent[6]) === hex(N.encodePlan('', [0, 0, 0, 0], 0)));
     check('setPlan refuses a map that is no map name', c.setPlan({ map: '../x', kinds: [0, 0, 0, 0], seatTeams: 0 }) === false);
     check('setPlan refuses a kind above Nobody', c.setPlan({ map: '', kinds: [0, 0, 0, 5], seatTeams: 0 }) === false);
-    check('setPlan refuses invalid seatTeams and invalid room titles', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x03 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x15 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0, title: '<bad>' }) === false);
+    check('setPlan refuses invalid seatTeams and invalid room titles', c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x03 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0x55 }) === false && c.setPlan({ map: '', kinds: [0, 0, 0, 0], seatTeams: 0, title: '<bad>' }) === false);
     check('rename sends a Name', c.rename('Pri') && hex(w.last().sent[7]) === hex(N.encodeName('Pri')));
     check('rename refuses a name with a space at the end, an empty one and a long one', c.rename('Pri ') === false && c.rename('') === false && c.rename('x'.repeat(33)) === false);
     check('rename refuses a name that is a computer player\'s (a Name that the server would count as a violation): "Bot (x)", "Pip (bot)", "Pip (Bot, Hard)", "x ( bot , y )" (nothing is sent)', ['Bot (x)', 'Pip (bot)', 'Pip (Bot, Hard)', 'x ( bot , y )'].every((n) => c.rename(n) === false));

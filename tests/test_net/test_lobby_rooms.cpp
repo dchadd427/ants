@@ -275,7 +275,7 @@ void run_lobby_rooms_tests() {
             sim::StartTeams three_on_t1;
             three_on_t1.set = true;
             three_on_t1.explicit_teams = true;
-            three_on_t1.seat_teams = 0x15;                                                       // 3 seats on Team 1 (invalid)
+            three_on_t1.seat_teams = 0x55;                                                       // 4 seats on Team 1 (4v0 invalid)
             sim::StartTeams bad_bits;
             bad_bits.set = true;
             bad_bits.explicit_teams = true;

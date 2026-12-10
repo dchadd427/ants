@@ -319,7 +319,7 @@ Scorecard3DLayout compute_scorecard_3d_layout(const ScorecardModal& modal,
         in.other_allied[i] = rows[i + 1].has_second();
     }
     size_t seats = 0u;
-    for (const auto& r : rows) seats += r.has_second() ? 2u : 1u;
+    for (const auto& r : rows) seats += r.has_third() ? 3u : (r.has_second() ? 2u : 1u);
     in.seat_count = std::max<size_t>(1u, seats);
     in.waiting = modal.is_waiting();
     in.report_ok = !in.waiting && modal.report().ok;
@@ -337,7 +337,7 @@ bool scorecard_row_is_quitter(const ScorecardModal& modal, size_t index) noexcep
     const uint16_t q = modal.result().quitter;
     if (q == sim::NO_QUITTER) return false;
     const auto& r = rows[index];
-    return r.first == q || (r.has_second() && r.second == q);
+    return q < sim::MAX_PLAYERS && r.contains(static_cast<uint8_t>(q));
 }
 
 bool scorecard_row_is_tied(const ScorecardModal& modal, size_t index) noexcept {
@@ -348,7 +348,7 @@ bool scorecard_row_is_tied(const ScorecardModal& modal, size_t index) noexcept {
         const uint8_t st = modal.result().standing;
         if (st >= sim::MAX_PLAYERS) return false;
         const auto& r = rows[idx];
-        return r.first == st || (r.has_second() && r.second == st);
+        return r.contains(st);
     };
     const int32_t sc = rows[index].score_value;
     const bool st_i = is_standing(index);

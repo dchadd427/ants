@@ -70,14 +70,24 @@ constexpr uint16_t NO_QUITTER = 0xFFFF;
  * @brief One row of the results screen (Ants.exe FUN_01015136): a team alone, or two allied teams together with the columns added up.
  */
 struct ResultRow {
-    uint8_t first{PLAYER_NEUTRAL};     // the team that made the row: the lower-numbered member of an alliance (the sort and the tie rule look at this one only)
-    uint8_t second{PLAYER_NEUTRAL};    // its ally; PLAYER_NEUTRAL (the original's word 0xFFFF) when the row is one team
+    uint8_t first{PLAYER_NEUTRAL};     // the team that made the row: the lowest-numbered member of an alliance (the sort and the tie rule look at this one only)
+    uint8_t second{PLAYER_NEUTRAL};    // second ally; PLAYER_NEUTRAL (the original's word 0xFFFF) when the row is one team
+    uint8_t third{PLAYER_NEUTRAL};     // third ally (3v1 teams); PLAYER_NEUTRAL for 1- or 2-seat rows
     int32_t score{0};                  // the teams' own scores added up (not the display score)
     int32_t friendly_lost{0};
     int32_t enemy_killed{0};
     int32_t new_hatched{0};
     int32_t ants_left{0};              // the living ants of the row's teams at the end (the 187 results page; 0 in every other mode)
     bool has_second() const noexcept { return second != PLAYER_NEUTRAL; }
+    bool has_third() const noexcept { return third != PLAYER_NEUTRAL; }
+    bool contains(uint8_t seat) const noexcept {
+        return seat < MAX_PLAYERS && (first == seat || second == seat || third == seat);
+    }
+    uint8_t member_count() const noexcept {
+        return static_cast<uint8_t>((first < MAX_PLAYERS ? 1u : 0u) +
+                                    (second < MAX_PLAYERS ? 1u : 0u) +
+                                    (third < MAX_PLAYERS ? 1u : 0u));
+    }
 };
 
 /**
@@ -91,7 +101,8 @@ struct MatchResult {
     std::array<int32_t, MAX_PLAYERS> final_scores{};     // the display score of each team (own score plus its ally's)
     std::array<PlayerMatchStats, MAX_PLAYERS> stats{};
     uint8_t present_mask{0x0F};               // the teams that have a row: in the match and not dropped (the builder skips NULL and dropped teams)
-    std::array<uint8_t, MAX_PLAYERS> ally{ALLIANCE_NONE, ALLIANCE_NONE, ALLIANCE_NONE, ALLIANCE_NONE};   // each team's ally field (team +0x68)
+    std::array<uint8_t, MAX_PLAYERS> ally{ALLIANCE_NONE, ALLIANCE_NONE, ALLIANCE_NONE, ALLIANCE_NONE};   // each team's primary ally field (team +0x68)
+    std::array<uint8_t, MAX_PLAYERS> ally_mask{};                                                          // 4-bit mask of each team's allies (supports 2- and 3-player teams)
     uint16_t quitter{NO_QUITTER};             // the team whose quit ended the match: its row goes last; NO_QUITTER when the clock or the rules ended it
     /// 187 only (the original's game under the rules number 8 has `tie_standing` below): the team that is the last one standing when the match ends (every other side has no ant left, no egg and no hatch). Its row, or the row of the
     /// alliance it belongs to, goes first whatever the scores are (a kill count only ranks the sides that are not the last ones standing). PLAYER_NEUTRAL otherwise.
@@ -114,24 +125,51 @@ struct MatchResult {
         return al;
     }
 
+    /// Mutual ally bitmasks (bit j set in out[k] iff both k and j are present and mutually allied).
+    /// Falls back to the legacy single-ally array when ally_mask is not populated.
+    std::array<uint8_t, MAX_PLAYERS> mutual_ally_masks() const noexcept {
+        std::array<uint8_t, MAX_PLAYERS> m = ally_mask;
+        for (uint8_t k = 0; k < MAX_PLAYERS; ++k) {
+            if (((present_mask >> k) & 1u) == 0) {
+                m[k] = 0;
+                continue;
+            }
+            if (m[k] == 0 && ally[k] < MAX_PLAYERS && ally[k] != k) {
+                m[k] = static_cast<uint8_t>(1u << ally[k]);
+            }
+            m[k] = static_cast<uint8_t>(m[k] & present_mask & ~(1u << k));
+        }
+        std::array<uint8_t, MAX_PLAYERS> out{};
+        for (uint8_t k = 0; k < MAX_PLAYERS; ++k) {
+            for (uint8_t j = 0; j < MAX_PLAYERS; ++j) {
+                if (j != k && ((m[k] >> j) & 1u) != 0 && ((m[j] >> k) & 1u) != 0) {
+                    out[k] = static_cast<uint8_t>(out[k] | (1u << j));
+                }
+            }
+        }
+        return out;
+    }
+
     /// The rows of the results screen of team `local` (FUN_01015136): one row per present team, an alliance (both sides confirmed) in one row that the
     /// lower-numbered team makes; then the exchange sort of 0x1015316: a row moves in front of an earlier row when the earlier one belongs to the quitter,
     /// or (187 only) the moving row is the one of the last team standing, or has a lower score, or an equal score while the moving row is the one of `tie_standing` or, failing that, is made by the local team (a row the quitter made never moves forward).
     std::vector<ResultRow> rows(uint8_t local) const {
-        const std::array<uint8_t, MAX_PLAYERS> al = mutual_allies();
+        const std::array<uint8_t, MAX_PLAYERS> masks = mutual_ally_masks();
         std::vector<ResultRow> out;
         for (uint8_t k = 0; k < MAX_PLAYERS; ++k) {
             if (((present_mask >> k) & 1u) == 0) continue;
             ResultRow* row = nullptr;
             for (ResultRow& r : out) {
-                if (al[k] == r.first) { row = &r; break; }
+                if (((masks[k] >> r.first) & 1u) != 0) { row = &r; break; }
             }
             if (row == nullptr) {
                 out.push_back(ResultRow{});
                 row = &out.back();
                 row->first = k;
-            } else {
+            } else if (row->second == PLAYER_NEUTRAL) {
                 row->second = k;
+            } else if (row->third == PLAYER_NEUTRAL) {
+                row->third = k;
             }
             row->score += stats[k].score;
             row->friendly_lost += static_cast<int32_t>(stats[k].friendly_lost);
@@ -139,8 +177,8 @@ struct MatchResult {
             row->new_hatched += static_cast<int32_t>(stats[k].new_hatched);
             row->ants_left += static_cast<int32_t>(ants_left[k]);
         }
-        auto stands = [this](const ResultRow& r) { return standing != PLAYER_NEUTRAL && (r.first == standing || r.second == standing); };
-        auto wins_tie = [this](const ResultRow& r) { return tie_standing != PLAYER_NEUTRAL && (r.first == tie_standing || r.second == tie_standing); };
+        auto stands = [this](const ResultRow& r) { return standing != PLAYER_NEUTRAL && r.contains(standing); };
+        auto wins_tie = [this](const ResultRow& r) { return tie_standing != PLAYER_NEUTRAL && r.contains(tie_standing); };
         for (size_t i = 0; i < out.size(); ++i) {
             for (size_t j = 0; j < i; ++j) {
                 bool move_up;
@@ -161,7 +199,7 @@ struct MatchResult {
         if (player_id >= MAX_PLAYERS) return false;
         const std::vector<ResultRow> r = rows(player_id);
         if (r.empty()) return false;
-        return r[0].first == player_id || mutual_allies()[player_id] == r[0].first;
+        return r[0].contains(player_id);
     }
 
     /// Fills winning_players / losing_players: every present team sorted by the cue that its own screen plays
@@ -199,6 +237,7 @@ public:
             stats_[i] = PlayerMatchStats{};
             eggs_[i] = 0;
             alliances_[i] = ALLIANCE_NONE;
+            ally_mask_[i] = 0;
             pending_invite_[i] = AllianceInvite{};
         }
     }
@@ -252,11 +291,13 @@ public:
 
     int32_t get_display_score(uint8_t player_id) const noexcept {
         if (player_id >= MAX_PLAYERS) return 0;
-        uint8_t ally = alliances_[player_id];
-        if (ally < MAX_PLAYERS && ally != player_id) {
-            return stats_[player_id].score + stats_[ally].score;
+        int32_t total = stats_[player_id].score;
+        for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+            if (s != player_id && are_allies(player_id, s)) {
+                total += stats_[s].score;
+            }
         }
-        return stats_[player_id].score;
+        return total;
     }
 
     // AddScore (Ants.exe 0x1010cc9) just adds: a score can go below zero (two thieves that raid a 60-point hill together take 100);
@@ -281,45 +322,73 @@ public:
         return (player_id < MAX_PLAYERS) ? alliances_[player_id] : ALLIANCE_NONE;
     }
 
+    uint8_t get_alliance_mask(uint8_t player_id) const noexcept {
+        return (player_id < MAX_PLAYERS) ? ally_mask_[player_id] : uint8_t{0};
+    }
+
     bool are_allies(uint8_t p1, uint8_t p2) const noexcept {
         if (p1 >= MAX_PLAYERS || p2 >= MAX_PLAYERS) return false;
         if (p1 == p2) return true;
-        return alliances_[p1] == p2 && alliances_[p2] == p1;
+        return ((ally_mask_[p1] >> p2) & 1u) != 0 && ((ally_mask_[p2] >> p1) & 1u) != 0;
     }
 
     void set_alliance(uint8_t p1, uint8_t p2) noexcept {
         if (p1 < MAX_PLAYERS && p2 < MAX_PLAYERS && p1 != p2) {
-            // Break existing alliance for p1's former partner if different from p2
-            if (alliances_[p1] != ALLIANCE_NONE && alliances_[p1] != p2) {
-                if (alliances_[p1] < MAX_PLAYERS) {
-                    alliances_[alliances_[p1]] = ALLIANCE_NONE;
-                }
-            }
-            // Break existing alliance for p2's former partner if different from p1
-            if (alliances_[p2] != ALLIANCE_NONE && alliances_[p2] != p1) {
-                if (alliances_[p2] < MAX_PLAYERS) {
-                    alliances_[alliances_[p2]] = ALLIANCE_NONE;
-                }
-            }
+            break_alliance(p1);
+            break_alliance(p2);
+            ally_mask_[p1] = static_cast<uint8_t>(1u << p2);
+            ally_mask_[p2] = static_cast<uint8_t>(1u << p1);
             alliances_[p1] = p2;
             alliances_[p2] = p1;
         }
     }
 
+    /// Adds a mutual alliance between p1 and p2 without breaking existing allies on either seat.
+    void add_alliance(uint8_t p1, uint8_t p2) noexcept {
+        if (p1 < MAX_PLAYERS && p2 < MAX_PLAYERS && p1 != p2) {
+            ally_mask_[p1] = static_cast<uint8_t>(ally_mask_[p1] | (1u << p2));
+            ally_mask_[p2] = static_cast<uint8_t>(ally_mask_[p2] | (1u << p1));
+            sync_primary_alliance(p1);
+            sync_primary_alliance(p2);
+        }
+    }
+
+    /// Forms full mutual alliances among all seats in `mask` (2 or 3 seats), breaking any prior external alliances.
+    void set_team_group(uint8_t mask) noexcept {
+        mask = static_cast<uint8_t>(mask & 0x0Fu);
+        uint8_t members[MAX_PLAYERS]{};
+        size_t n = 0;
+        for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+            if (((mask >> s) & 1u) != 0) members[n++] = s;
+        }
+        if (n < 2) return;
+        for (size_t i = 0; i < n; ++i) break_alliance(members[i]);
+        for (size_t i = 0; i < n; ++i) {
+            ally_mask_[members[i]] = static_cast<uint8_t>(mask & ~(1u << members[i]));
+            sync_primary_alliance(members[i]);
+        }
+    }
+
     void break_alliance(uint8_t player_id) noexcept {
         if (player_id < MAX_PLAYERS) {
-            uint8_t ally = alliances_[player_id];
+            const uint8_t old_mask = ally_mask_[player_id];
+            ally_mask_[player_id] = 0;
             alliances_[player_id] = ALLIANCE_NONE;
-            if (ally < MAX_PLAYERS) {
-                alliances_[ally] = ALLIANCE_NONE;
+            for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+                if (((old_mask >> s) & 1u) != 0) {
+                    ally_mask_[s] = static_cast<uint8_t>(ally_mask_[s] & ~(1u << player_id));
+                    sync_primary_alliance(s);
+                }
             }
         }
     }
 
     void break_alliance(uint8_t p1, uint8_t p2) noexcept {
         if (p1 < MAX_PLAYERS && p2 < MAX_PLAYERS) {
-            if (alliances_[p1] == p2) alliances_[p1] = ALLIANCE_NONE;
-            if (alliances_[p2] == p1) alliances_[p2] = ALLIANCE_NONE;
+            ally_mask_[p1] = static_cast<uint8_t>(ally_mask_[p1] & ~(1u << p2));
+            ally_mask_[p2] = static_cast<uint8_t>(ally_mask_[p2] & ~(1u << p1));
+            sync_primary_alliance(p1);
+            sync_primary_alliance(p2);
         }
     }
 
@@ -352,16 +421,31 @@ public:
             result.stats[i] = stats_[i];
             result.final_scores[i] = get_display_score(i);
             result.ally[i] = alliances_[i];
+            result.ally_mask[i] = ally_mask_[i];
         }
         result.decide_winners();
         return result;
     }
 
 private:
+    void sync_primary_alliance(uint8_t p) noexcept {
+        if (p >= MAX_PLAYERS) return;
+        const uint8_t m = static_cast<uint8_t>(ally_mask_[p] & 0x0Fu & ~(1u << p));
+        ally_mask_[p] = m;
+        for (uint8_t s = 0; s < MAX_PLAYERS; ++s) {
+            if (((m >> s) & 1u) != 0) {
+                alliances_[p] = s;
+                return;
+            }
+        }
+        alliances_[p] = ALLIANCE_NONE;
+    }
+
     std::vector<ScoreChange> score_changes_{};
     std::array<PlayerMatchStats, MAX_PLAYERS> stats_{};
     std::array<uint32_t, MAX_PLAYERS> eggs_{};
     std::array<uint8_t, MAX_PLAYERS> alliances_{};
+    std::array<uint8_t, MAX_PLAYERS> ally_mask_{};
     std::array<AllianceInvite, MAX_PLAYERS> pending_invite_{};
 };
 

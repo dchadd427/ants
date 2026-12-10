@@ -807,7 +807,7 @@ void run_protocol13_tests() {
                 ASSERT_EQ(keep.seat_teams, 0x55);
             }
         }
-        ASSERT_EQ(valid_count, size_t{63});                                                      // 3^4 - 18 invalid (>2 on a team) = 63 valid per-seat assignments
+        ASSERT_EQ(valid_count, size_t{79});                                                      // 3^4 - 2 invalid (4 on a team) = 79 valid per-seat assignments
         // the teams of a message as the model's value, and back
         for (uint8_t a = 0; a < 4; ++a) {
             for (uint8_t b = 0; b < 4; ++b) {
@@ -902,9 +902,9 @@ void run_protocol13_tests() {
                         if (t == sim::kSeatTeam1) ++c1;
                         else if (t == sim::kSeatTeam2) ++c2;
                     }
-                    if (active_ok && (c1 == 0 || c1 == 2) && (c2 == 0 || c2 == 2)) {
+                    if (active_ok && (c1 == 0 || c1 == 2 || c1 == 3) && (c2 == 0 || c2 == 2 || c2 == 3)) {
                         const sim::StartTeamsPlan plan = sim::plan_start_teams(sim::StartTeams::from_seat_teams(static_cast<uint8_t>(st_byte)), static_cast<uint8_t>(roster));
-                        can = plan.why.empty() && !plan.pairs.empty();
+                        can = plan.why.empty() && !plan.groups.empty();
                     }
                 }
                 const bool accepted = decode(encode(st), back);
@@ -928,7 +928,9 @@ void run_protocol13_tests() {
             ASSERT_FALSE(decode(encode(start_with(0x03, sim::pack_single_pair(0, 1))), back));   // two seats: team would be the whole match
             ASSERT_FALSE(decode(encode(start_with(0x07, sim::pack_single_pair(0, 3))), back));   // seat 3 does not play
             ASSERT_FALSE(decode(encode(start_with(0x0F, 0x03)), back));                          // invalid 2-bit team value 3
-            ASSERT_FALSE(decode(encode(start_with(0x0F, 0x15)), back));                          // 3 seats on Team 1
+            ASSERT_TRUE(decode(encode(start_with(0x0F, 0x15)), back));                           // 3 seats on Team 1 (valid 3v1)
+        ASSERT_FALSE(decode(encode(start_with(0x07, 0x15)), back));                          // 3 seats on Team 1 on 3-seat roster (3v0 invalid)
+        ASSERT_FALSE(decode(encode(start_with(0x0F, 0x55)), back));                          // 4 seats on Team 1 (4v0 invalid)
         }
         // ---- the notice: "No teams: " and the reason is one line of chat, whatever the teams and the seats ----
         ASSERT_EQ(std::string(kNoticeNoTeams), std::string("No teams: "));
@@ -1491,7 +1493,7 @@ void run_protocol15_tests() {
             CreateBlock bad_teams;
             bad_teams.seat_teams = 0x03;                                                                  // invalid 2-bit team value 3
             ASSERT_FALSE(valid_create_block(bad_teams));
-            bad_teams.seat_teams = 0x15;                                                                  // 3 seats on Team 1
+            bad_teams.seat_teams = 0x55;                                                                  // 4 seats on Team 1 (4v0 invalid)
             ASSERT_FALSE(valid_create_block(bad_teams));
             CreateBlock named;
             named.map_name = "TREASURE.LVL";

@@ -149,7 +149,7 @@ void run_lobby_rematch_tests() {
             no_key.people[1].key = SeatKey{};
             ASSERT_TRUE(refused(no_key, lobby_room_config(145)));                                       // a person without a key
             Rematch bad_teams = rematch_of({K::Open, K::Open, K::Open, K::Open});
-            bad_teams.seat_teams = 0x15;                                                                // 3 seats on Team 1 (invalid)
+            bad_teams.seat_teams = 0x55;                                                                // 4 seats on Team 1 (4v0 invalid)
             ASSERT_TRUE(refused(bad_teams, lobby_room_config(146)));
             bad_teams.seat_teams = 0x03;                                                                // illegal 2-bit role 3
             ASSERT_TRUE(refused(bad_teams, lobby_room_config(146)));

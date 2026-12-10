@@ -15,9 +15,9 @@
 
 namespace ants::sim {
 
-/// Packed 2-bit per-seat team assignment (protocol 32): each seat s in 0..3 occupies bits (2*s, 2*s+1).
-/// 0 = Solo (unassigned), 1 = Team 1, 2 = Team 2 (3 is invalid). At most two seats may belong to Team 1
-/// and at most two to Team 2, representing FFA, 2v1, 2v1v1, 2v2, and partial lobby selections in one byte.
+/// Packed 2-bit per-seat team assignment (protocol 32+): each seat s in 0..3 occupies bits (2*s, 2*s+1).
+/// 0 = Solo (unassigned), 1 = Team 1, 2 = Team 2 (3 is invalid). At most three seats may belong to Team 1
+/// and at most three to Team 2 (blocking 4v0), representing FFA, 2v1, 2v1v1, 2v2, 3v1, and partial lobby selections in one byte.
 inline constexpr uint8_t kSeatTeamSolo = 0;
 inline constexpr uint8_t kSeatTeam1 = 1;
 inline constexpr uint8_t kSeatTeam2 = 2;
@@ -48,7 +48,14 @@ constexpr bool valid_seat_teams(uint8_t packed) noexcept {
         if (t == kSeatTeam1) ++c1;
         else if (t == kSeatTeam2) ++c2;
     }
-    return c1 <= 2u && c2 <= 2u;
+    return c1 <= 3u && c2 <= 3u;
+}
+
+constexpr uint8_t pack_trio(uint8_t a, uint8_t b, uint8_t c, uint8_t team = kSeatTeam1) noexcept {
+    if (a >= MAX_PLAYERS || b >= MAX_PLAYERS || c >= MAX_PLAYERS) return 0;
+    if (a == b || a == c || b == c) return 0;
+    if (team != kSeatTeam1 && team != kSeatTeam2) return 0;
+    return set_seat_team(set_seat_team(set_seat_team(0, a, team), b, team), c, team);
 }
 
 constexpr uint8_t pack_single_pair(uint8_t a, uint8_t b, uint8_t team = kSeatTeam1) noexcept {
@@ -148,14 +155,14 @@ std::string start_teams_text(const StartTeams& teams);
 /// Packed 1-byte canonical `seat_teams` for the pairs of a resolved match plan (Pair 0 -> Team 1, Pair 1 -> Team 2, all others -> Solo).
 uint8_t pack_start_teams_plan(const std::vector<std::array<uint8_t, 2>>& pairs) noexcept;
 
-/// Toggle `seat` in `target_team` (1 or 2) given active seats `active_roster`. Enforces max 2 per team,
-/// 1-click deselect back to Solo, inactive-seat cleanup, and requires 3+ active seats.
+/// Toggle `seat` in `target_team` (1 or 2) given active seats `active_roster`. Enforces max 3 per team on 4-seat rosters
+/// (max 2 on 3-seat rosters so all active seats can never share one team), 1-click deselect back to Solo, inactive-seat cleanup, and requires 3+ active seats.
 uint8_t toggle_seat_in_team(uint8_t packed, uint8_t seat, uint8_t target_team, uint8_t active_roster) noexcept;
 
-/// Short mode badge for UI pills ("FFA", "2v1", "2v1v1", "2v2", or "Team 1: 1/2" / "Team 2: 1/2").
+/// Short mode badge for UI pills ("FFA", "2v1", "2v1v1", "2v2", "3v1", or "Team 1: 1/2" / "Team 2: 1/2").
 std::string start_teams_mode_label(const StartTeams& teams, uint8_t roster);
 
-/// Summary banner text for Match Setup UI (e.g. "2v1v1 active: Team 1 (Green + Red) vs Blue vs Black", or "" for FFA).
+/// Summary banner text for Match Setup UI (e.g. "3v1 active: Team 1 (Green + Red + Blue) vs Black", or "" for FFA).
 std::string start_teams_summary_banner(const StartTeams& teams, uint8_t roster);
 
 /// What a match of `roster` (bit s: seat s plays) makes of the teams: the pairs in the order they are made (the chosen pair, then the two other seats when both play), or `why` (and no pair) when a
@@ -164,10 +171,23 @@ std::string start_teams_summary_banner(const StartTeams& teams, uint8_t roster);
 /// names the seat by its color as the pages do ("Black does not play in this match."), where `why` has the digit that the command line takes ("seat 3 does not play in this match.").
 struct StartTeamsPlan {
     std::vector<std::array<uint8_t, 2>> pairs;
+    std::vector<uint8_t> groups;       // 4-bit seat masks for each resolved allied team (size 2 or 3)
     std::string why;
     std::string short_why;
+
+    bool has_trio() const noexcept {
+        for (uint8_t m : groups) {
+            unsigned n = 0;
+            for (uint8_t s = 0; s < MAX_PLAYERS; ++s) n += (m >> s) & 1u;
+            if (n >= 3u) return true;
+        }
+        return false;
+    }
 };
 StartTeamsPlan plan_start_teams(const StartTeams& teams, uint8_t roster);
+
+/// Packed 1-byte canonical `seat_teams` for a resolved StartTeamsPlan (Group 0 -> Team 1, Group 1 -> Team 2, all others -> Solo).
+uint8_t pack_start_teams_plan(const StartTeamsPlan& plan) noexcept;
 
 /// The teams that a start asks for (protocol 13): the room's own, which the room has from the create block that made it (protocol 15; net::RoomMsg::teams()), hold for EVERY start, the automatic start of a full room included; a leader's request
 /// counts only when it is what starts the match (`by_leader`) and only in a room that has none of its own. What the seats that play can make of them is plan_start_teams's business.

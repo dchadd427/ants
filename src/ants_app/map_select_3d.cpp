@@ -229,8 +229,12 @@ unsigned MapSelect3D::team_member_count(uint8_t team_id) const noexcept {
 
 MapSelect3DLayout MapSelect3D::current_layout(int32_t canvas_w, int32_t canvas_h) const noexcept {
     const bool expanded = teams_mode_expanded_ || (seat_teams_ != 0u);
-    const bool t1_full = expanded && team_member_count(sim::kSeatTeam1) >= 2u;
-    const bool t2_full = expanded && team_member_count(sim::kSeatTeam2) >= 2u;
+    const uint8_t active_mask = active_roster_mask();
+    unsigned active_cnt = 0u;
+    for (uint8_t s = 0u; s < 4u; ++s) active_cnt += (active_mask >> s) & 1u;
+    const unsigned max_team = (active_cnt >= 4u) ? 3u : 2u;
+    const bool t1_full = expanded && team_member_count(sim::kSeatTeam1) >= max_team;
+    const bool t2_full = expanded && team_member_count(sim::kSeatTeam2) >= max_team;
     return MapSelect3DLayout::compute(canvas_w, canvas_h, expanded, t1_full, t2_full);
 }
 
@@ -797,9 +801,10 @@ bool MapSelect3D::on_mouse_down(int32_t x, int32_t y, uint8_t button, int32_t ca
         unsigned active_cnt = 0u;
         for (uint8_t s = 0u; s < 4u; ++s) active_cnt += (active_mask >> s) & 1u;
         if (active_cnt < 3u || ((active_mask >> seat) & 1u) == 0u) return false;
+        const unsigned max_team = (active_cnt >= 4u) ? 3u : 2u;
         const uint8_t cleaned = sim::mask_seat_teams_to_roster(seat_teams_, active_mask);
         const bool already_on_team = (sim::seat_team_at(cleaned, seat) == target_team);
-        if (!already_on_team && team_member_count(target_team) >= 2u) {
+        if (!already_on_team && team_member_count(target_team) >= max_team) {
             pressed_ = HitTarget{};
             return false;
         }
@@ -1020,9 +1025,12 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             const uint8_t seat = static_cast<uint8_t>(now.sub_index);
             const uint8_t target_team = (now.kind == HitKind::Team1Swatch) ? sim::kSeatTeam1 : sim::kSeatTeam2;
             const uint8_t active_mask = active_roster_mask();
+            unsigned active_cnt = 0u;
+            for (uint8_t s = 0u; s < 4u; ++s) active_cnt += (active_mask >> s) & 1u;
+            const unsigned max_team = (active_cnt >= 4u) ? 3u : 2u;
             const uint8_t cleaned = sim::mask_seat_teams_to_roster(seat_teams_, active_mask);
             const bool already_on_team = (sim::seat_team_at(cleaned, seat) == target_team);
-            if (!already_on_team && team_member_count(target_team) >= 2u) return act;
+            if (!already_on_team && team_member_count(target_team) >= max_team) return act;
             const uint8_t next = sim::toggle_seat_in_team(seat_teams_, seat, target_team, active_mask);
             if (next != seat_teams_) {
                 notice_.clear();

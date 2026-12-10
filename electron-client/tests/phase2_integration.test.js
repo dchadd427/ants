@@ -928,37 +928,40 @@ test('Track 12: Lobby FFA|Teams toggle hides/shows Team 1/2 rows, enforces stric
   assert.equal(bySeat(team1Swatches, 0).style.background, '#9b59b6', 'Seat 0 swatch must reflect custom Purple hex');
   assert.equal(bySeat(team1Swatches, 1).style.background, '#ff9977', 'Seat 1 swatch must reflect custom Coral hex');
 
-  // Check Purple (0) and Coral (1) on Team 1 -> 2/2 locks Blue (2) and Black (3) with aria-disabled="true" & Max 2 per team hint
+  // Check Purple (0), Coral (1), and Blue (2) on Team 1 -> 3/3 (3v1) locks Black (3) with aria-disabled="true" & Max 3 per team hint
   bySeat(team1Swatches, 0).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
   bySeat(team1Swatches, 1).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
+  assert.equal(ids.customTeamsSummary.textContent, '2v1v1: Team 1 (Purple + Coral) vs Blue vs Black');
+
+  bySeat(team1Swatches, 2).click();
+  team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
 
   assert.equal(bySeat(team1Swatches, 0).classList.contains('is-selected'), true);
   assert.equal(bySeat(team1Swatches, 1).classList.contains('is-selected'), true);
-  assert.equal(bySeat(team1Swatches, 2).disabled, true);
-  assert.equal(bySeat(team1Swatches, 2).getAttribute('aria-disabled'), 'true');
-  assert.equal(bySeat(team1Swatches, 2).classList.contains('is-locked'), true);
+  assert.equal(bySeat(team1Swatches, 2).classList.contains('is-selected'), true);
   assert.equal(bySeat(team1Swatches, 3).disabled, true);
   assert.equal(bySeat(team1Swatches, 3).getAttribute('aria-disabled'), 'true');
+  assert.equal(bySeat(team1Swatches, 3).classList.contains('is-locked'), true);
 
   const team1Row = ids.customTeamsSwatches.childNodes[0];
   const pairLabel = team1Row.findAll((n) => n.classList.contains('team-selector-pair'))[0];
-  assert.equal(pairLabel.textContent, 'P + C', 'Team 1 pair label must live-update to P + C for Purple + Coral');
+  assert.equal(pairLabel.textContent, 'P + C + B', 'Team 1 label must live-update to P + C + B for Purple + Coral + Blue');
   const limitHint = team1Row.findAll((n) => n.classList.contains('team-row-limit-hint'))[0];
-  assert.ok(limitHint && limitHint.findAll((n) => n.textContent.includes('Max 2 per team')).length === 1, 'Full 2/2 row must show Max 2 per team hint');
-  assert.equal(ids.customTeamsSummary.textContent, '2v1v1: Team 1 (Purple + Coral) vs Blue vs Black');
+  assert.ok(limitHint && limitHint.findAll((n) => n.textContent.includes('Max 3 per team')).length === 1, 'Full 3/3 row must show Max 3 per team hint');
+  assert.equal(ids.customTeamsSummary.textContent, '3v1: Team 1 (Purple + Coral + Blue) vs Black');
 
-  // Clicking a locked 3rd swatch does NOTHING (even if click handler is invoked directly)
+  // Clicking a locked 4th swatch does NOTHING (even if click handler is invoked directly)
   const packedAtFull = state.lobby.seatTeams;
-  (bySeat(team1Swatches, 2).listeners.click || []).forEach((fn) => fn());
-  assert.equal(state.lobby.seatTeams, packedAtFull, '3rd swatch click on full 2/2 team must be strictly blocked');
+  (bySeat(team1Swatches, 3).listeners.click || []).forEach((fn) => fn());
+  assert.equal(state.lobby.seatTeams, packedAtFull, '4th swatch click on full 3/3 team must be strictly blocked');
 
-  // Unchecking Seat 1 unlocks Seat 2
-  bySeat(team1Swatches, 1).click();
+  // Unchecking Seat 2 unlocks Seat 3
+  bySeat(team1Swatches, 2).click();
   team1Swatches = ids.customTeamsSwatches.findAll((n) => n.tagName === 'BUTTON' && n.dataset.team === '1');
-  assert.equal(bySeat(team1Swatches, 2).disabled, false, 'Unchecking 1 color must unlock remaining swatches');
-  assert.equal(bySeat(team1Swatches, 2).getAttribute('aria-disabled'), 'false');
+  assert.equal(bySeat(team1Swatches, 3).disabled, false, 'Unchecking 1 color must unlock remaining swatches');
+  assert.equal(bySeat(team1Swatches, 3).getAttribute('aria-disabled'), 'false');
 
   // Clicking FFA hides Team 1/2 rows and syncs seatTeams: 0 to server
   pushedPlans.length = 0;

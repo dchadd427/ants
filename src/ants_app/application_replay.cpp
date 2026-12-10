@@ -140,7 +140,9 @@ std::string Application::match_over_json(const std::string& room, uint8_t seat, 
     const std::vector<sim::ResultRow> rows = result.rows(sim::PLAYER_NEUTRAL);
     for (size_t i = 0; i < rows.size(); ++i) {
         const sim::ResultRow& r = rows[i];
-        out += std::string(i == 0 ? "" : ",") + "{\"seats\":[" + std::to_string(static_cast<unsigned>(r.first)) + (r.has_second() ? "," + std::to_string(static_cast<unsigned>(r.second)) : std::string()) +
+        out += std::string(i == 0 ? "" : ",") + "{\"seats\":[" + std::to_string(static_cast<unsigned>(r.first)) +
+               (r.has_second() ? "," + std::to_string(static_cast<unsigned>(r.second)) : std::string()) +
+               (r.has_third() ? "," + std::to_string(static_cast<unsigned>(r.third)) : std::string()) +
                "],\"score\":" + std::to_string(r.score) + ",\"won\":" + (result.is_winner(r.first) ? "true" : "false") + "}";
     }
     return out + "]}";

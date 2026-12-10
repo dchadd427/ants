@@ -448,7 +448,7 @@ bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const s
     const sim::StartTeamsPlan plan = sim::plan_start_teams(teams, roster);
     if (teams.any() && !plan.why.empty()) return false;          // (the owner checks them first and says why: this is the last line of defence, the Start would be refused by every decoder)
     start_ = StartMsg{};
-    start_.seat_teams = sim::pack_start_teams_plan(plan.pairs);
+    start_.seat_teams = sim::pack_start_teams_plan(plan);
     start_.seed = seed;
     start_.map_name = room_.map_name;
     start_.map_hash = map_hash;

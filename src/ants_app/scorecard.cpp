@@ -60,7 +60,7 @@ void ScorecardModal::set_screen(int32_t canvas_w, int32_t canvas_h, double outpu
 int ScorecardModal::viewer_rank() const noexcept {
     if (((result_.present_mask >> (local_player_id_ & 3u)) & 1u) == 0u) return -1;
     for (size_t i = 0; i < rows_.size(); ++i) {
-        if (rows_[i].first == local_player_id_ || (rows_[i].has_second() && rows_[i].second == local_player_id_)) return static_cast<int>(i);
+        if (rows_[i].contains(local_player_id_)) return static_cast<int>(i);
     }
     return -1;
 }
@@ -115,10 +115,15 @@ void ScorecardModal::build_rows() {
         Row row;
         row.first = r.first;
         row.second = r.second;
+        row.third = r.third;
         row.score_value = r.score;
         row.name = name_of(r.first);
         row.name_first = row.name;
-        if (r.has_second()) {
+        if (r.has_third()) {
+            row.name_second = name_of(r.second);
+            row.name_third = name_of(r.third);
+            row.name = row.name_first + ", " + row.name_second + " & " + row.name_third;
+        } else if (r.has_second()) {
             row.name_second = name_of(r.second);
             row.name += " & " + row.name_second;
         }
@@ -146,9 +151,16 @@ std::string ScorecardModal::headline_187() const {
     const sim::MatchResult& r = result_;
     if (r.standing < sim::MAX_PLAYERS) {
         for (const Row& row : rows_) {
-            if (row.first != r.standing && row.second != r.standing) continue;
-            if (row.has_second() && r.ants_left[row.first] > 0 && r.ants_left[row.second] > 0) {
-                return name_of(row.first) + " and " + name_of(row.second) + " are the last colonies standing!";
+            if (!row.contains(r.standing)) continue;
+            std::vector<uint8_t> alive_members;
+            if (r.ants_left[row.first] > 0) alive_members.push_back(row.first);
+            if (row.has_second() && r.ants_left[row.second] > 0) alive_members.push_back(row.second);
+            if (row.has_third() && r.ants_left[row.third] > 0) alive_members.push_back(row.third);
+            if (alive_members.size() == 3) {
+                return name_of(alive_members[0]) + ", " + name_of(alive_members[1]) + " and " + name_of(alive_members[2]) + " are the last colonies standing!";
+            }
+            if (alive_members.size() == 2) {
+                return name_of(alive_members[0]) + " and " + name_of(alive_members[1]) + " are the last colonies standing!";
             }
             break;
         }

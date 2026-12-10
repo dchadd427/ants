@@ -39,7 +39,18 @@
       if (t === SEAT_TEAM.TEAM1) c1++;
       else if (t === SEAT_TEAM.TEAM2) c2++;
     }
-    return c1 <= 2 && c2 <= 2;
+    return c1 <= 3 && c2 <= 3;
+  }
+
+  function packTrio(a, b, c, team = SEAT_TEAM.TEAM1) {
+    if (!validSeat(a) || !validSeat(b) || !validSeat(c)) return 0;
+    if (a === b || a === c || b === c) return 0;
+    if (team !== SEAT_TEAM.TEAM1 && team !== SEAT_TEAM.TEAM2) return 0;
+    let out = 0;
+    out = setSeatTeam(out, a, team);
+    out = setSeatTeam(out, b, team);
+    out = setSeatTeam(out, c, team);
+    return out;
   }
 
   function packSinglePair(a, b) {
@@ -104,6 +115,12 @@
     return { active, cleaned, t1, t2, solo };
   }
 
+  function getMaxTeamSize(activeSeats) {
+    const active = normalizeActiveSeats(activeSeats);
+    if (active.length < 3) return 0;
+    return active.length >= 4 ? 3 : 2;
+  }
+
   function getTeamMemberCount(packed, targetTeam, activeSeats) {
     if (targetTeam !== SEAT_TEAM.TEAM1 && targetTeam !== SEAT_TEAM.TEAM2) return 0;
     const { t1, t2 } = collectTeamMembers(packed, activeSeats);
@@ -111,7 +128,9 @@
   }
 
   function isTeamFull(packed, targetTeam, activeSeats) {
-    return getTeamMemberCount(packed, targetTeam, activeSeats) >= 2;
+    const maxSize = getMaxTeamSize(activeSeats);
+    if (maxSize === 0) return true;
+    return getTeamMemberCount(packed, targetTeam, activeSeats) >= maxSize;
   }
 
   function canToggleSeatInTeam(packed, seat, targetTeam, activeSeats) {
@@ -122,7 +141,7 @@
     if (active.length < 3 || !active.includes(seat)) return false;
     const cleaned = maskSeatTeamsToActive(packed, active);
     if (seatTeamAt(cleaned, seat) === targetTeam) return true;
-    return getTeamMemberCount(cleaned, targetTeam, active) < 2;
+    return getTeamMemberCount(cleaned, targetTeam, active) < getMaxTeamSize(active);
   }
 
   function syncTeamsExpandedFromServer(currentExpanded, nextSeatTeams, isLeader, activeSeats) {
@@ -180,11 +199,12 @@
     if (current === targetTeam) {
       return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
     }
+    const maxSize = getMaxTeamSize(active);
     let count = 0;
     for (const s of active) {
       if (seatTeamAt(cleaned, s) === targetTeam) count++;
     }
-    if (count >= 2) return cleaned;
+    if (count >= maxSize) return cleaned;
     return setSeatTeam(cleaned, seat, targetTeam);
   }
 
@@ -198,6 +218,7 @@
       return maskSeatTeamsToActive(packed, active);
     }
     const cleaned = maskSeatTeamsToActive(packed, active);
+    const maxSize = getMaxTeamSize(active);
     const cur = seatTeamAt(cleaned, seat);
     let c1 = 0;
     let c2 = 0;
@@ -207,12 +228,12 @@
       else if (t === SEAT_TEAM.TEAM2) c2++;
     }
     if (cur === SEAT_TEAM.SOLO) {
-      if (c1 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM1);
-      if (c2 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
+      if (c1 < maxSize) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM1);
+      if (c2 < maxSize) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
       return cleaned;
     }
     if (cur === SEAT_TEAM.TEAM1) {
-      if (c2 < 2) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
+      if (c2 < maxSize) return setSeatTeam(cleaned, seat, SEAT_TEAM.TEAM2);
       return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
     }
     return setSeatTeam(cleaned, seat, SEAT_TEAM.SOLO);
@@ -230,6 +251,9 @@
   function getTeamsModeLabel(packed, activeSeats) {
     const { active, cleaned, t1, t2 } = collectTeamMembers(packed, activeSeats);
     if (cleaned === 0 || active.length < 3) return 'FFA';
+    if (t1.length === 3 || t2.length === 3) {
+      return active.length >= 4 ? '3v1' : 'FFA';
+    }
     const pairs = (t1.length === 2 ? 1 : 0) + (t2.length === 2 ? 1 : 0);
     if (pairs === 2) return '2v2';
     if (pairs === 1) return active.length >= 4 ? '2v1v1' : '2v1';
@@ -245,8 +269,8 @@
     if (cleaned === 0) return 'Free-for-All';
 
     const sides = [];
-    if (t1.length === 2) sides.push(`Team 1 (${names[t1[0]]} + ${names[t1[1]]})`);
-    if (t2.length === 2) sides.push(`Team 2 (${names[t2[0]]} + ${names[t2[1]]})`);
+    if (t1.length >= 2) sides.push(`Team 1 (${t1.map((s) => names[s]).join(' + ')})`);
+    if (t2.length >= 2) sides.push(`Team 2 (${t2.map((s) => names[s]).join(' + ')})`);
 
     if (sides.length === 0) {
       if (t1.length === 1) return `Pick 1 more colony for Team 1 (${names[t1[0]]} + ?)`;
@@ -260,6 +284,8 @@
     for (const s of solo) leftovers.push(s);
     leftovers.sort((x, y) => x - y);
     for (const s of leftovers) sides.push(names[s]);
+
+    if (sides.length < 2) return 'Free-for-All';
 
     const label = getTeamsModeLabel(cleaned, active);
     return `${label}: ${sides.join(' vs ')}`;
@@ -490,7 +516,9 @@
     packSinglePair,
     packPair2v2,
     packTwoPairs,
+    packTrio,
     maskSeatTeamsToActive,
+    getMaxTeamSize,
     getTeamMemberCount,
     isTeamFull,
     canToggleSeatInTeam,

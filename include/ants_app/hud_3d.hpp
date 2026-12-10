@@ -46,12 +46,14 @@ struct ChatItem {
 struct Layout {
     LayoutRect canvas{};
 
-    /// One top-bar score pill: either a single solo seat or two mutually allied active seats combined into one score.
+    /// One top-bar score pill: either a single solo seat or 2-3 mutually allied active seats combined into one score.
     struct ScoreGroup {
         uint8_t team_a{0};
         uint8_t team_b{255};
         bool is_allied{false};
         bool active{false};
+        uint8_t team_c{255};
+        bool has_third() const noexcept { return team_c < 4u; }
     };
 
     // Unified League-of-Legends-style top-right widget: grouped/solo team scores + live timer + procedural Gear icon button.
@@ -95,7 +97,8 @@ struct Layout {
     /// Recomputes top_bar, score_groups, score_pills, team_pills, timer_rect, and btn_options from current alliances/roster.
     void compute_top_bar(const std::array<uint8_t, 4>* alliances = nullptr,
                          uint8_t roster_mask = 0x0Fu,
-                         uint8_t dropped_mask = 0u) noexcept;
+                         uint8_t dropped_mask = 0u,
+                         const std::array<uint8_t, 4>* alliance_masks = nullptr) noexcept;
 
     /// Bounding rectangle spanning the top-bar score pills strip (x from first pill to last pill right, full top_bar height).
     LayoutRect scores_strip_rect() const noexcept;
@@ -110,7 +113,8 @@ struct Layout {
                           bool replay_dock_visible = false,
                           const std::array<uint8_t, 4>* alliances = nullptr,
                           uint8_t roster_mask = 0x0Fu,
-                          uint8_t dropped_mask = 0u) noexcept;
+                          uint8_t dropped_mask = 0u,
+                          const std::array<uint8_t, 4>* alliance_masks = nullptr) noexcept;
 
     /// Returns true if (x, y) lands inside any currently visible floating HUD panel (shields battlefield input).
     bool shields_point(int32_t x,
@@ -322,6 +326,7 @@ private:
     Control pressed_{Control::None};
     uint8_t local_team_{0};
     std::array<uint8_t, 4> score_alliances_{255, 255, 255, 255};
+    std::array<uint8_t, 4> score_alliance_masks_{0, 0, 0, 0};
     uint8_t score_roster_mask_{0x0Fu};
     uint8_t score_dropped_mask_{0u};
     uint32_t hatch_flash_until_ms_{0};

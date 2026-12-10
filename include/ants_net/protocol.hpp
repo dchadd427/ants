@@ -608,7 +608,7 @@ struct StartMsg {
     void set_teams(const sim::StartTeams& t) noexcept { seat_teams = t.packed(); }
     void set_teams_for_roster(const sim::StartTeams& t, uint8_t match_roster) noexcept {
         const sim::StartTeamsPlan plan = sim::plan_start_teams(t, match_roster);
-        seat_teams = plan.why.empty() ? sim::pack_start_teams_plan(plan.pairs) : uint8_t{0};
+        seat_teams = plan.why.empty() ? sim::pack_start_teams_plan(plan) : uint8_t{0};
     }
 };
 struct LoadedMsg {
