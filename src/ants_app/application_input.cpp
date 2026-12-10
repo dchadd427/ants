@@ -280,6 +280,11 @@ void Application::handle_events() {
             case SDL_KEYDOWN:
                 handle_key_down(event.key);
                 break;
+            case SDL_KEYUP:
+                if (event.key.keysym.sym == SDLK_TAB) {
+                    hud_.hud_3d().set_score_tab_held(false);
+                }
+                break;
             case SDL_MOUSEMOTION:
                 handle_mouse_motion(event.motion);
                 break;
@@ -360,6 +365,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
         if (menu_panel_) menu_panel_->cancel_press();                          // (nor a drag of the settings menu's slider that will never see its release)
         hud_.clear_hover();
+        hud_.hud_3d().set_score_tab_held(false);
         set_app_active(false);
         if (!config_.headless) {
             if (renderer_) renderer_->restore_default_cursor();
@@ -403,6 +409,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
         if (!ignore_spurious_leave) {
             pointer_outside_ = true;                                           // no more motion arrives: the last position must not keep the map scrolling
             hud_.clear_hover();
+        hud_.hud_3d().set_score_tab_held(false);
             if (!config_.headless) {
                 if (renderer_) renderer_->restore_default_cursor();
                 SDL_ShowCursor(SDL_ENABLE);
@@ -1127,6 +1134,15 @@ void Application::handle_key_down(const SDL_KeyboardEvent& key) {
 
     if (handle_way_back_key(key)) return;                    // Esc on the way back asks to leave; nothing else works on the catch-up screen
     if (handle_vote_key(key)) return;                        // F2 and F3 are the vote block's keys while a vote is open (the original's keys are F1 and F9 - F12)
+
+    if (key.keysym.sym == SDLK_TAB) {
+        const bool has_mod = (key.keysym.mod & (KMOD_ALT | KMOD_CTRL | KMOD_GUI)) != 0;
+        if (!has_mod && state_ == AppState::Playing && !game_menu_open_ &&
+            !hud_.is_modal_open() && !hud_.chat_takes_text()) {
+            hud_.hud_3d().set_score_tab_held(true);
+            return;
+        }
+    }
 
     bool ctrl_or_gui = (key.keysym.mod & KMOD_CTRL) || (key.keysym.mod & KMOD_GUI);
 

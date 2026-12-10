@@ -958,6 +958,21 @@ function hideLoadingScreen() {
     });
 })();
 
+// Prevent browser Tab focus-theft while the game canvas is active so Hold-Tab scoreboard works on Web.
+(function () {
+    window.addEventListener('keydown', function (e) {
+        if (e.key !== 'Tab' || e.ctrlKey || e.altKey || e.metaKey) return;
+        var active = document.activeElement;
+        if (active) {
+            var tag = (active.tagName || '').toUpperCase();
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable) return;
+        }
+        var canvas = document.getElementById('canvas');
+        if (!canvas || canvas.offsetParent === null) return;
+        e.preventDefault();
+    }, true);
+})();
+
 // Web Audio autoplay unlock
 (function () {
     var events = ['pointerdown', 'mousedown', 'touchend', 'click', 'keydown'];

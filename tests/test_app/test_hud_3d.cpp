@@ -1124,6 +1124,44 @@ int main(int argc, char* argv[]) {
         direct.reset_match_state();
         ASSERT_FALSE(direct.is_scores_hovered());
         ASSERT_EQ(direct.hovered_score_group(), int8_t{-1});
+
+        // 5c-4. Hold-Tab shortcut shows popover without mouse hover and clears cleanly on release/clear/chat/reset
+        ASSERT_FALSE(direct.score_tab_held());
+        w.player_alliances = {4u, 4u, 4u, 4u};
+        w.player_scores = {240, 185, 160, 120};
+        w.has_individual_scores = false;
+        rp.team_names = &ffa_names;
+        rp.roster_mask = 0x0Fu;
+        direct.sync_world(full, w, 0u, 0u, {}, -1, true, false, 32, 32, 0x0Fu);
+        direct.set_score_tab_held(true);
+        ASSERT_TRUE(direct.score_tab_held());
+        ASSERT_FALSE(direct.is_scores_hovered());
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_TRUE(rec.has_text("INDIVIDUAL SCORES"));
+        ASSERT_TRUE(rec.has_text("Dave (You)"));
+        ASSERT_TRUE(rec.has_text("Sarah"));
+        direct.set_score_tab_held(false);
+        ASSERT_FALSE(direct.score_tab_held());
+        rec.clear();
+        direct.render(rec, w, rp, {});
+        ASSERT_FALSE(rec.has_text("INDIVIDUAL SCORES"));
+
+        direct.set_score_tab_held(true);
+        direct.clear_score_hover();
+        ASSERT_FALSE(direct.score_tab_held());
+
+        direct.set_score_tab_held(true);
+        direct.clear_hover();
+        ASSERT_FALSE(direct.score_tab_held());
+
+        direct.set_score_tab_held(true);
+        direct.open_chat_input(2000u, false, false);
+        ASSERT_FALSE(direct.score_tab_held());
+
+        direct.set_score_tab_held(true);
+        direct.reset_match_state();
+        ASSERT_FALSE(direct.score_tab_held());
     } TEST_END();
 
     // 6. Redesigned modern 3D tactical minimap palette, Black-team legibility, and strict 1998 fog/bomb fairness

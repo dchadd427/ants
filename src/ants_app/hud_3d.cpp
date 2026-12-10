@@ -303,6 +303,7 @@ void Hud3D::reset_match_state() noexcept {
     chat_hovered_ = false;
     chip_hovered_ = false;
     scores_hovered_ = false;
+    score_tab_held_ = false;
     hovered_score_group_ = -1;
     chat_activity_initialized_ = false;
     chat_wake_pending_ = false;
@@ -343,6 +344,7 @@ void Hud3D::open_chat_input(uint32_t now_ms, bool force_all, bool is_on_team) no
     chat_target_explicit_ = true;
     chat_target_team_ = force_all ? false : is_on_team;
     chat_wake_pending_ = false;
+    score_tab_held_ = false;
     chat_alpha_ = 1.0f;
 }
 
@@ -562,6 +564,7 @@ void Hud3D::clear_hover() noexcept {
     chat_hovered_ = false;
     chip_hovered_ = false;
     scores_hovered_ = false;
+    score_tab_held_ = false;
     hovered_score_group_ = -1;
 }
 
