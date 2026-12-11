@@ -15,7 +15,7 @@
 //   AI51.10 the order that is given again at the waypoint of a power-up trip keeps its pick-up mark (the controller lets a move onto a power-up through only with it)
 //   AI51.11 a group that is sent round a bomb is never one command of more than 32 ants (the controller refuses a bigger one whole)
 //   AI51.12 the Hopeless rule applies only while another pile has food: when every pile is Hopeless the ants go to them as before
-//   AI51.13 the breach (Hard): the bombs that shut the thief hole of a hill worth a raid are defused by an own Bomber and the Thief raids; not without the rule, not with two guards at the hole, not without a Thief
+//   AI51.13 the breach (Hard): the bombs that shut the thief hole of a hill worth a raid are cleared, by the Bomber when it is nearer, else by the Thief stepping on one, and the Thief raids; not without the rule, not with two guards at the hole, not without a Thief
 //   AI51.9  whole matches on TREASURE (Hard, seeds 1 to 24, with and without the detour and the Bomber's route): fewer bombs walked into, and the score within 3 percent
 #include <algorithm>
 #include <array>
@@ -502,17 +502,17 @@ void run_bombs_tests() {
         ASSERT_TRUE(score[0] * 100 >= score[1] * 97);                                         // (the same score within 3 percent: under the rules number 14 the shipped bots with the detour score 100.0 percent of the bot as it was over these 24 seeds, 194,800 against 194,875, and walk into 403 bombs against 454; with the unstick batch off they scored 98.0 percent (191,630 against 195,490): 24 seeds swing about 2 percent, and over seeds 25 to 120 the same bots score 100.3 percent)
     } TEST_END();
 
-    TEST_CASE("AI51.13 The Breach (Hard; Requested After Play: A Player Bombs The Tiles In Front Of The Own Hole And No Bot Raids It Again): The Bombs That Shut The Thief Hole Of A Hill Worth A Raid Are Defused By An Own Bomber And The Thief Raids; Without The Rule Nobody Touches Them; Not With Two Enemy Ants At The Hole, Not Without A Thief") {
+    TEST_CASE("AI51.13 The Breach (Hard; Requested After Play: A Player Bombs The Tiles In Front Of The Own Hole And No Bot Raids It Again): The Bombs That Shut The Thief Hole Of A Hill Worth A Raid Are Cleared, And The Thief Raids: The Bomber Defuses One When It Is Nearer, Else The Thief Steps On One (It Is Thrown, Hurt And Stunned, Then Raids); Without The Rule Nobody Touches Them; Not With Two Enemy Ants At The Hole, Not Without A Thief") {
         const TileCoord foe = kFightHills[1];
         const std::array<TileCoord, 3> hole = {TileCoord{foe.x + 4, foe.y + 1}, TileCoord{foe.x + 4, foe.y + 2}, TileCoord{foe.x + 4, foe.y + 3}};
-        enum class Case { Breach, Off, Guarded, NoThief };
-        for (const Case k : {Case::Breach, Case::Off, Case::Guarded, Case::NoThief}) {
+        enum class Case { Breach, ThiefSteps, Off, Guarded, NoThief };
+        for (const Case k : {Case::Breach, Case::ThiefSteps, Case::Off, Case::Guarded, Case::NoThief}) {
             sim::SimulationEngine sim;
             empty_field(sim, 513);
             for (const TileCoord& t : hole) sim.grid_mut().place_bomb(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
             sim.set_player_score(1, 300);
-            sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{30, 8});
-            if (k != Case::NoThief) sim.spawn_unit(0, sim::AntType::Thief, TileCoord{32, 8});
+            sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{k == Case::ThiefSteps ? 20 : 34, 8});                  // (the one nearer to the hole opens it)
+            if (k != Case::NoThief) sim.spawn_unit(0, sim::AntType::Thief, TileCoord{k == Case::ThiefSteps ? 34 : 24, 8});
             for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{8 + i, 12});
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2, foe.y + 14});
             if (k == Case::Guarded) {
@@ -525,14 +525,16 @@ void run_bombs_tests() {
             size_t left = 0;
             for (const TileCoord& t : hole) left += sim.grid().has_bomb_at(t) ? 1u : 0u;
             const StandardBot& bot = rig.as<StandardBot>();
-            if (k == Case::Breach) {
+            if (k == Case::Breach || k == Case::ThiefSteps) {
                 ASSERT_TRUE(left < 3u);
-                ASSERT_TRUE(bot.bombs().defused() >= 1u);
+                ASSERT_EQ(bot.bombs().defused() >= 1u, k == Case::Breach);                                      // (none defused, a bomb gone: the Thief set it off)
+                ASSERT_EQ(bot.raids().breach_steps() >= 1u, k == Case::ThiefSteps);
                 ASSERT_TRUE(bot.raids().raids_ordered() >= 1u);
                 ASSERT_TRUE(sim.get_player_score(1) < 300);                                                   // (the Thief raided the hill)
             } else {
                 ASSERT_EQ(left, 3u);
                 ASSERT_EQ(bot.bombs().defused(), 0u);
+                ASSERT_EQ(bot.raids().breach_steps(), 0u);
             }
         }
         ASSERT_TRUE(plan_for(Level::Hard).breach && !plan_for(Level::Medium).breach && !plan_for(Level::Easy).breach);

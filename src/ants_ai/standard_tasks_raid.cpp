@@ -147,6 +147,20 @@ int RaidTask::breach_team(const BotView& v, const MapInfo& map, const LevelPlan&
     return best;
 }
 
+bool RaidTask::breach_by_thief(const BotView& v, const MapInfo& map, const LevelPlan& plan, int team) noexcept {
+    if (team < 0) return false;
+    const sim::TileCoord mid = east_tiles(map.hill(static_cast<uint8_t>(team)))[1];
+    int32_t thief = -1;
+    int32_t bomber = -1;
+    for (const AntView& a : v.mine()) {
+        if (a.holding || a.carried_points > 0) continue;
+        const int32_t d = a.tile.chebyshev_dist(mid);
+        if (a.type == sim::AntType::Thief && a.hp >= kBreachThiefHp && (thief < 0 || d < thief)) thief = d;
+        if (a.type == sim::AntType::Bomber && a.hp >= plan.counter_bomber_hp && (bomber < 0 || d < bomber)) bomber = d;
+    }
+    return thief >= 0 && (bomber < 0 || thief < bomber);                              // (a tie goes to the Bomber: its defuse costs no hit points)
+}
+
 bool RaidTask::hole_shut(TaskContext& c, uint8_t t, uint32_t thief_id) const { return hole_state(c, t, thief_id) != Hole::Open; }
 
 const MapInfo::NowField& RaidTask::joined_now(TaskContext& c) {
@@ -504,6 +518,30 @@ void RaidTask::step(TaskContext& c) {
             }
         }
         if (!held && !c.ledger.take(a.id, id())) continue;                              // a task of a higher rank has it
+        // (plan.breach) the hole of the hill worth a raid is shut by bombs and this Thief is nearer to it than any Bomber: it steps on the bomb nearest to it (the engine sets it off: 2 hit points,
+        // a throw of four tiles and a stun) and raids the open hole at a later look; requested after play, a Thief that hits the bomb flies a few tiles and the hole is open
+        {
+            const auto st = stepping_.find(a.id);
+            if (st != stepping_.end() && now < st->second + 120u) continue;              // (on its way to the bomb, or flying from it)
+            if (st != stepping_.end()) stepping_.erase(st);
+        }
+        if (a.hp >= kBreachThiefHp) {
+            const int breach = breach_team(v, c.map, tactics_.plan, c.seat);
+            if (breach >= 0 && breach_by_thief(v, c.map, tactics_.plan, breach)) {
+                const BombView* step = nullptr;
+                for (const BombView& b : v.bombs()) {
+                    bool on_hole = false;
+                    for (const sim::TileCoord& e : east_tiles(c.map.hill(static_cast<uint8_t>(breach)))) on_hole = on_hole || e == b.tile;
+                    if (on_hole && b.owner != c.seat && (step == nullptr || a.tile.chebyshev_dist(b.tile) < a.tile.chebyshev_dist(step->tile))) step = &b;
+                }
+                if (step != nullptr && !occupied(v, step->tile)) {
+                    c.orders.move({a.id}, step->tile, Priority::Normal);
+                    stepping_[a.id] = now;
+                    ++breach_steps_;
+                    continue;
+                }
+            }
+        }
         const bool island_play = tactics_.plan.island_endraid && tactics_.island_play;
         const auto later = nolaunch_.find(a.id);
         const bool looked = island_play && later != nolaunch_.end() && later->second > now;     // (an island Thief that found nothing to raid: the search floods the map, it waits for the next one)

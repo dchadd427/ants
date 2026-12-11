@@ -541,6 +541,12 @@ public:
     /// (plan.breach) The team whose thief hole the bot's Bomber opens: an enemy (not the ally) whose box holds at least plan.raid_min_loot, whose hole has fewer than plan.raid_min_free open tiles and a bomb
     /// of another team on one of them, with at most one enemy ant that could strike within 3 tiles of the hole, while the bot has a Thief; the one with the most in its box. -1: none
     static int breach_team(const BotView& view, const MapInfo& map, const LevelPlan& plan, uint8_t seat) noexcept;
+    /// Who opens that hole: the Thief that steps on a bomb (it sets it off, loses 2 hit points, is thrown and stunned, then raids; the original's landing rule, docs/GAME_REVERSE_ENGINEERING.md,
+    /// "Landing blocks") when a Thief with kBreachThiefHp hit points stands nearer to the hole than every Bomber with plan.counter_bomber_hp; else a Bomber defuses one (BombTask). True: the Thief
+    static bool breach_by_thief(const BotView& view, const MapInfo& map, const LevelPlan& plan, int team) noexcept;
+    static constexpr uint8_t kBreachThiefHp = 6;
+    /// Bombs that a Thief set off on purpose to open a hole (plan.breach)
+    uint32_t breach_steps() const noexcept { return breach_steps_; }
 private:
     Hole hole_state(TaskContext& context, uint8_t team, uint32_t thief) const;
     /// Whether the hole of `team` cannot be raided now by the thief `thief` (anything but Open)
@@ -581,6 +587,8 @@ private:
     std::map<uint32_t, uint64_t> nolaunch_;        // the Thieves of the island play that found no raid: not looked at again before this tick
     uint32_t homed_{0};
     uint32_t rechecks_{0};
+    uint32_t breach_steps_{0};
+    std::map<uint32_t, uint64_t> stepping_;            // a Thief sent onto a bomb of a hole to open it -> the tick of the order
     uint32_t retargets_{0};
     std::map<uint8_t, uint64_t> black_;
     uint32_t raids_ordered_{0};

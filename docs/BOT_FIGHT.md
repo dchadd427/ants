@@ -92,7 +92,19 @@ No row moves beyond its noise, and neither do kills in the base or the ticks an 
 
 **The rival** (`tools/bench_rival.hpp`, kind `rival`): the scripts above never harvest or never fight back, a person does both. The rival is the standard bot of Hard with a style drawn per match (plain; doser, one Fire Ant puts out the victim's hole walls; fire-in, one lights the victim's gate ring; bunker, one Bomber bombs the tiles in front of its own hole), and its script's ant strikes back when struck. A script that took the team's only Fire Ant left its own hole unwalled, and the Hard bots raided nearly all it banked: it takes a second Fire Ant only. With it the rival scores like a Hard bot on the same seat. `bot_arena --map shipped --seeds 1..30 --seat 0=rival:hard --seat 1=hard --seat 2=hard --seat 3=hard --tune intruders=0|1` (180 matches): the Hard bots' score per match moves -0.5 (4.9), the rival's -18 (17), the ticks an intruder stays 218 to 204, the intruders killed in the base 4.4 to 4.7 percent. Three Hard bots against each of the other benches (aggressor, aggressor2, gang, gang2, rusher, doser, saboteur; 180 matches each) move no further than two standard errors either way.
 
-**The breach** (phase 2, Hard: `LevelPlan::breach`, `--tune breach=0|1`; a report from play: a player bombs the tiles in front of the own thief hole and no bot raids that hill again). The raid task leaves a hole with no open tile alone, and the counters leave the bombs on another hill's ground alone. Now, while the bot has a Thief, the bombs on the hole of the hill with the most in its box (at least `raid_min_loot`) are the bomb task's last job (after the bombs that harm the own economy, the ally's and a busy route): an own Bomber walks to a tile beside one over no other bomb and defuses it, and the raid task raids the hole once a tile is open (`RaidTask::breach_team`). Not when two enemy ants that could strike stand within 3 tiles of the hole. Against the rival (seeds 1 to 60, 360 matches), only its bunker matches change (66): it is raided of 13.6 (6.5) more points a match and scores 54 (23) less, and the Hard bots' own score moves -7 (10). The turtle shuts its hole with fire walls, not bombs, and plays as before: a breach of walls is not built.
+**The breach** (phase 2, Hard: `LevelPlan::breach`, `--tune breach=0|1`; a report from play: a player bombs the tiles in front of the own thief hole and no bot raids that hill again). The raid task left a hole with no open tile alone, and the counters leave the bombs on another hill's ground alone. Now, while the bot has a Thief, the hole of the hill with the most in its box (at least `raid_min_loot`) is opened in one of two ways, by whichever ant stands nearer to it (`RaidTask::breach_team`, `breach_by_thief`; a tie goes to the Bomber):
+
+- the Thief (6 hit points or more) steps on a bomb of the hole: the original's landing rule sets it off (docs/GAME_REVERSE_ENGINEERING.md, "Landing blocks"), the Thief loses 2 hit points, is thrown and stunned, and raids the open hole at a later look (requested after play);
+- an own Bomber walks to a tile beside a bomb over no other bomb and defuses it: the bomb task's last job, after the bombs that harm the own economy, the ally's and a busy route.
+
+Not when two enemy ants that could strike stand within 3 tiles of the hole. Against the rival (seeds 1 to 60, 360 matches) only its bunker matches change (66), new minus old per match:
+
+| breach | bunker raided of | bunker's score | Hard bots' score |
+| --- | --- | --- | --- |
+| Bomber only | +13.6 (6.5) | -54 (23) | -7 (10) |
+| Bomber or Thief | +22.0 (9.8) | -43 (23) | -23 (14) |
+
+The Thief's way opens the hole more often, and costs the Hard bots a little of their own score (the Thief's hit points and its trips; inside two standard errors). The turtle shuts its hole with fire walls, not bombs, and plays as before: a breach of walls is not built.
 
 ### What was measured for the counters
 

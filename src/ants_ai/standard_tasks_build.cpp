@@ -509,7 +509,8 @@ void BombTask::step(TaskContext& c) {
         }
     }
     // (plan.breach) the bombs that shut the thief hole of a hill worth a raid: the last of the jobs (harm 4), after the bombs that harm the own economy, the ally's and a busy route
-    const int breach = RaidTask::breach_team(v, c.map, plan, c.seat);
+    const int breach_hill = RaidTask::breach_team(v, c.map, plan, c.seat);
+    const int breach = RaidTask::breach_by_thief(v, c.map, plan, breach_hill) ? -1 : breach_hill;   // (a Thief nearer to the hole steps on a bomb itself: RaidTask)
     const auto breach_bomb = [&](const BombView& b) {
         if (breach < 0) return false;
         for (const sim::TileCoord& e : east_tiles(c.map.hill(static_cast<uint8_t>(breach)))) {
