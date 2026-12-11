@@ -619,16 +619,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     }
 
-    // 4. Carried lunchboxes emitted by visible worker/thief ants
-    if (!carried_lunchboxes.empty() && lunchbox_item_idx_ >= 0) {
-        if (ensure_loaded(lunchbox_item_idx_, bundle, tex_lib, shared_instance_vbo) != nullptr) {
-            for (const InstanceData3D& box : carried_lunchboxes) {
-                push_instance(lunchbox_item_idx_, box);
-            }
-        }
-    }
-
-    // Flatten into single frame instance vector for one GPU upload
+    // Flatten static/map items into single frame instance vector for one GPU upload
     for (int32_t item_idx : active_item_order_) {
         const auto& vec = buckets_[item_idx];
         if (vec.empty()) continue;
@@ -645,8 +636,32 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             is_grass_[static_cast<size_t>(item_idx)] != 0u,
             asset->is_jello(),
             is_powerup_[static_cast<size_t>(item_idx)] != 0u,
-            is_canopy_[static_cast<size_t>(item_idx)] != 0u
+            is_canopy_[static_cast<size_t>(item_idx)] != 0u,
+            false
         });
+    }
+
+    // 4. Carried lunchboxes emitted by visible worker/thief ants — kept in their own dynamic-shadow
+    // draw group so WebGL2 renders them into shadow_dyn_tex_ instead of baking ghost shadows into
+    // the cached static shadow map while ants walk.
+    if (!carried_lunchboxes.empty() && lunchbox_item_idx_ >= 0) {
+        const GlModelAsset* asset = ensure_loaded(lunchbox_item_idx_, bundle, tex_lib, shared_instance_vbo);
+        if (asset != nullptr) {
+            const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
+            const uint32_t count = static_cast<uint32_t>(carried_lunchboxes.size());
+            flat_instances_.insert(flat_instances_.end(), carried_lunchboxes.begin(), carried_lunchboxes.end());
+            draw_groups_.push_back(DrawGroup{
+                asset,
+                base,
+                count,
+                skip_shadow_[static_cast<size_t>(lunchbox_item_idx_)] != 0u,
+                false,
+                asset->is_jello(),
+                false,
+                false,
+                true
+            });
+        }
     }
 }
 

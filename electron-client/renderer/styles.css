@@ -335,7 +335,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   box-sizing: border-box;
 }
 .chat-input-field:focus { border-color: var(--border-gold); }
-.chat-input-field::placeholder { color: var(--text-muted); }
+.chat-input-field::placeholder { color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* ==================== BUTTONS & BADGES ==================== */
 .btn-sm {
