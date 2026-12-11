@@ -646,7 +646,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     flat_instances_.clear();
     draw_groups_.clear();
 
-    constexpr float kCullMargin = 3.5f;
+    constexpr float kCullMargin = 4.5f;
 
     // Collect active anthill mounds so ants climb ON TOP of the 3D volcano slope & enter/hatch via the top crater
     std::vector<AnthillSurface> anthills;

@@ -808,8 +808,14 @@ void Renderer3D::draw_shadow_pass(size_t items_offset,
         }
     }
 #endif
+#if defined(__EMSCRIPTEN__)
+    const bool skip_dyn_items = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
+#else
+    const bool skip_dyn_items = false;
+#endif
     for (const auto& g : items_.draw_groups()) {
-        if (g.asset != nullptr && !g.skip_shadow && (include_grass || !g.is_grass)) {
+        if (g.asset != nullptr && !g.skip_shadow && (!skip_dyn_items || !g.is_dynamic_shadow) &&
+            (include_grass || !g.is_grass)) {
             draw_asset_shadow(*g.asset,
                               static_cast<uint32_t>(items_offset) + g.base_instance,
                               g.instance_count);
@@ -1106,29 +1112,37 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
             std::fabs(preset.terrain.key_dir[2] - last_shadow_key_dir_[2]);
-        const float pad_x = std::max(1.5f, shadow_half - half_w - 1.5f);
-        const float pad_z = std::max(1.5f, shadow_half - half_h - 1.5f);
+        // Cap pan padding strictly inside items_.collect()'s 5-tile cull margin so newly revealed
+        // props/grass/items while panning already have shadows baked in shadow_tex_ (no pop-in).
+        constexpr float kMaxShadowPanPad = 3.5f;
+        const float pad_x = std::clamp(shadow_half - half_w - 1.5f, 0.0f, kMaxShadowPanPad);
+        const float pad_z = std::clamp(shadow_half - half_h - 1.5f, 0.0f, kMaxShadowPanPad);
         const float pan_dx = std::fabs(cx - last_shadow_cx_);
         const float pan_dz = std::fabs(cz - last_shadow_cz_);
         const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
 #if defined(__EMSCRIPTEN__)
         // Split WebGL2 shadows: static shadow_tex_ (hills, props, items, grass) stays cached while
-        // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants.
+        // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants
+        // and carried lunchboxes so walking ants never bake ghost shadows into shadow_tex_.
         const bool split_dyn = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
+        const size_t static_item_count = split_dyn
+            ? (item_count >= carried_lunchboxes_.size() ? (item_count - carried_lunchboxes_.size()) : 0u)
+            : item_count;
+        const size_t dyn_unit_count = split_dyn ? (unit_count + carried_lunchboxes_.size()) : unit_count;
         const float web_shadow_dt = web_shadow_cadence_for(view.graphics_quality, web_is_mobile_gpu());
         const float time_since_dyn = std::fabs(view.time_sec - last_shadow_dyn_time_sec_);
         const bool web_motion_ok = !units_moved || (web_shadow_dt > 0.0f && time_since_dyn < web_shadow_dt);
         const bool static_unchanged =
             shadow_valid_ && !flyover && within_shadow_pad &&
-            (is_panning || item_count == last_shadow_items_) &&
+            (is_panning || static_item_count == last_shadow_items_) &&
             world.fog_of_war_enabled == last_shadow_fog_ && view.hud_team_id == last_shadow_hud_team_ &&
             view.lighting_preset == last_shadow_lighting_ && view.graphics_quality == last_shadow_quality_ &&
             include_grass_shadows == last_shadow_grass_ && sun_delta <= 0.003f &&
             std::fabs(shadow_half - last_shadow_half_) <= 0.08f;
         const bool dyn_unchanged =
             static_unchanged && (!split_dyn || shadow_dyn_valid_) && web_motion_ok &&
-            (is_panning || unit_count == last_shadow_units_);
+            (is_panning || dyn_unit_count == last_shadow_units_);
         if (!static_unchanged || (!split_dyn && !dyn_unchanged)) {
             web_gpu_timer_.begin_frame();
             {
@@ -1137,7 +1151,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 shadow_prog_.use();
                 shadow_prog_.set_int("u_weatherGear", weather_gear);
                 draw_shadow_pass(items_offset, cached_light_vp_, include_grass_shadows, high_detail_unit_shadows);
-                if (split_dyn) draw_shadow_dyn_pass(cached_light_vp_, high_detail_unit_shadows, weather_gear);
+                if (split_dyn) draw_shadow_dyn_pass(items_offset, cached_light_vp_, high_detail_unit_shadows, weather_gear);
             }
             last_shadow_cx_ = cx; last_shadow_cz_ = cz; last_shadow_half_ = shadow_half;
             last_shadow_frame_ = frame_id_; last_shadow_match_ms_ = world.match_time_remaining_ms;
@@ -1147,17 +1161,17 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             last_shadow_key_dir_[2] = preset.terrain.key_dir[2];
             last_shadow_fog_ = world.fog_of_war_enabled; last_shadow_hud_team_ = view.hud_team_id;
             last_shadow_lighting_ = view.lighting_preset; last_shadow_quality_ = view.graphics_quality;
-            last_shadow_grass_ = include_grass_shadows; last_shadow_units_ = unit_count;
-            last_shadow_items_ = item_count; last_shadow_pose_hash_ = pose_hash;
+            last_shadow_grass_ = include_grass_shadows; last_shadow_units_ = dyn_unit_count;
+            last_shadow_items_ = static_item_count; last_shadow_pose_hash_ = pose_hash;
             stats_.shadow_updated_this_frame = true;
         } else if (split_dyn && !dyn_unchanged) {
             web_gpu_timer_.begin_frame();
             {
                 WebGpuPassScope shadow_timer(web_gpu_timer_, WebGpuPass::Shadow);
-                draw_shadow_dyn_pass(cached_light_vp_, high_detail_unit_shadows, weather_gear);
+                draw_shadow_dyn_pass(items_offset, cached_light_vp_, high_detail_unit_shadows, weather_gear);
             }
             last_shadow_dyn_time_sec_ = view.time_sec;
-            last_shadow_units_ = unit_count;
+            last_shadow_units_ = dyn_unit_count;
             last_shadow_pose_hash_ = pose_hash;
             stats_.shadow_updated_this_frame = true;
         }

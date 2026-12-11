@@ -414,7 +414,7 @@ private:
 #if defined(__EMSCRIPTEN__)
     bool init_shadow_dyn_target();
     void destroy_shadow_dyn_target() noexcept;
-    void draw_shadow_dyn_pass(const float light_view_proj[16], bool high_detail_units, int32_t weather_gear);
+    void draw_shadow_dyn_pass(size_t items_offset, const float light_view_proj[16], bool high_detail_units, int32_t weather_gear);
     void draw_earlyz_prepass(size_t items_offset,
                              const float view_proj[16],
                              int32_t weather_gear,

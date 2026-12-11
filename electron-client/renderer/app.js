@@ -1817,14 +1817,31 @@
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
     const input = $('globalChatInput');
+    const roomInput = $('roomChatInput');
     const sendBtn = $('globalChatSendBtn');
     const lockBar = ensureGlobalChatAuthLock();
+    const w = (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth > 0)
+      ? window.innerWidth
+      : 1200;
 
     if (input) {
       input.disabled = !signedIn;
-      input.placeholder = signedIn
-        ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
-        : 'Sign in with Discord to chat in the main lobby';
+      if (w <= 560) {
+        input.placeholder = signedIn ? 'Message...' : 'Sign in to chat';
+      } else if (w <= 860) {
+        input.placeholder = signedIn
+          ? `Message as ${getActivePlayerName()}...`
+          : 'Sign in with Discord to chat';
+      } else {
+        input.placeholder = signedIn
+          ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
+          : 'Sign in with Discord to chat in the main lobby';
+      }
+    }
+    if (roomInput) {
+      roomInput.placeholder = w <= 860
+        ? 'Message room...'
+        : 'Message room... (/ commands, @ mention)';
     }
     if (sendBtn) {
       sendBtn.disabled = !signedIn;
@@ -7080,6 +7097,7 @@
       if (state.mobilePlayersDrawerOpen && window.innerWidth > 960) {
         setMobilePlayersDrawer(false);
       }
+      syncGlobalChatAuthLock();
     });
 
     $('btnCollapseChat').addEventListener('click', () => { state.chatExpanded = false; updateChatDockVisibility(); });

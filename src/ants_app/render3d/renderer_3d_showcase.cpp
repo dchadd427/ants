@@ -1613,7 +1613,8 @@ void Renderer3D::destroy_shadow_dyn_target() noexcept {
     last_shadow_dyn_time_sec_ = -1e9f;
 }
 
-void Renderer3D::draw_shadow_dyn_pass(const float light_view_proj[16],
+void Renderer3D::draw_shadow_dyn_pass(size_t items_offset,
+                                      const float light_view_proj[16],
                                       bool high_detail_units,
                                       int32_t weather_gear) {
     if (shadow_dyn_fbo_ == 0u || shadow_dyn_tex_ == 0u) return;
@@ -1638,19 +1639,16 @@ void Renderer3D::draw_shadow_dyn_pass(const float light_view_proj[16],
     shadow_prog_.set_int("u_prepassMode", 0);
 
     bool cull_on = true;
-    for (const auto& g : units_.draw_groups()) {
-        if (!high_detail_units && g.is_ambient_bug) continue;
-        const GlModelAsset* shadow_model =
-            (high_detail_units || g.shadow_asset == nullptr) ? g.asset : g.shadow_asset;
-        if (shadow_model == nullptr || !shadow_model->valid() || g.instance_count == 0u) continue;
-        const uint32_t pose_rows = shadow_model->pose_rows();
+    auto draw_dyn_asset = [&](const GlModelAsset& shadow_model, uint32_t base_inst, uint32_t count) {
+        if (!shadow_model.valid() || count == 0u) return;
+        const uint32_t pose_rows = shadow_model.pose_rows();
         shadow_prog_.set_int("u_poseRows", static_cast<int32_t>(pose_rows));
         gl::active_texture(gl::kTexture4);
         gl::bind_texture(gl::kTexture2D,
-                         (pose_rows > 0u && shadow_model->pose_tex() != 0u) ? shadow_model->pose_tex() : tex_lib_.fallback_white());
-        bind_instance_attribs(*shadow_model, g.base_instance);
+                         (pose_rows > 0u && shadow_model.pose_tex() != 0u) ? shadow_model.pose_tex() : tex_lib_.fallback_white());
+        bind_instance_attribs(shadow_model, base_inst);
         bool any_double = false;
-        for (const GlDrawBatch& b : shadow_model->batches()) {
+        for (const GlDrawBatch& b : shadow_model.batches()) {
             if (!b.is_blend && b.double_sided) { any_double = true; break; }
         }
         const bool want_cull = !any_double;
@@ -1659,19 +1657,32 @@ void Renderer3D::draw_shadow_dyn_pass(const float light_view_proj[16],
             else { gl::disable(gl::kCullFace); }
             cull_on = want_cull;
         }
-        if (shadow_model->opaque_index_count() > 0u) {
-            gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(shadow_model->opaque_index_count()),
-                                        gl::kUnsignedInt, nullptr, static_cast<gl::GLsizei>(g.instance_count));
+        if (shadow_model.opaque_index_count() > 0u) {
+            gl::draw_elements_instanced(gl::kTriangles, static_cast<gl::GLsizei>(shadow_model.opaque_index_count()),
+                                        gl::kUnsignedInt, nullptr, static_cast<gl::GLsizei>(count));
             ++stats_.shadow_draw_calls;
         } else {
-            for (const GlDrawBatch& b : shadow_model->batches()) {
+            for (const GlDrawBatch& b : shadow_model.batches()) {
                 if (b.is_blend || b.index_count == 0u) continue;
                 gl::draw_elements_instanced(
                     gl::kTriangles, static_cast<gl::GLsizei>(b.index_count), gl::kUnsignedInt,
                     reinterpret_cast<const void*>(static_cast<size_t>(b.first_index) * sizeof(uint32_t)),
-                    static_cast<gl::GLsizei>(g.instance_count));
+                    static_cast<gl::GLsizei>(count));
                 ++stats_.shadow_draw_calls;
             }
+        }
+    };
+    for (const auto& g : units_.draw_groups()) {
+        if (!high_detail_units && g.is_ambient_bug) continue;
+        const GlModelAsset* shadow_model =
+            (high_detail_units || g.shadow_asset == nullptr) ? g.asset : g.shadow_asset;
+        if (shadow_model != nullptr) draw_dyn_asset(*shadow_model, g.base_instance, g.instance_count);
+    }
+    for (const auto& g : items_.draw_groups()) {
+        if (g.asset != nullptr && g.is_dynamic_shadow && !g.skip_shadow) {
+            draw_dyn_asset(*g.asset,
+                           static_cast<uint32_t>(items_offset) + g.base_instance,
+                           g.instance_count);
         }
     }
     gl::disable(gl::kPolygonOffsetFill);

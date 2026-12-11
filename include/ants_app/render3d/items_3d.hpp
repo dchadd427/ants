@@ -35,6 +35,7 @@ public:
         bool is_jello{false};
         bool is_powerup{false};
         bool is_canopy{false};
+        bool is_dynamic_shadow{false};
     };
 
     ItemsRenderer3D() = default;
