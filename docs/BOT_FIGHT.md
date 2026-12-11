@@ -62,6 +62,19 @@ The numbers are in `LevelPlan` (`counter_home_radius` 6, `counter_claim_percent`
 
 **The bench bot `turtle`** (`tools/bench_turtle.hpp`, a seat for `bot_arena` and `bot_watch`, not a bot of the game) is the standard bot of Hard with every task switched off that sends an ant out of its own part of the map, and the mines round the hill on: it takes the Bomber and Fire power-ups of its side, keeps fire walls on its three hole tiles, lays bombs five to nine tiles round its hill, harvests its nearest piles, and never clears, raids or fights. `bot_watch` counts, for every seat, the defusals begun and the fires put out on ground that lies nearer another team's hill than its own, and the own ants that were blown up there (`defuses_at`, `outs_at`, `blasts_at`, by the team whose hill is nearest).
 
+**The intruder audit** (a report from play, 2026-12-11: an enemy Fire Ant puts out the walls of the bot's thief hole, or fires its gate in, and the bot relights or puts out the fires and never fights the ant). `bot_arena` counts per seat the enemy Fire and Bomber Ants that come within 6 tiles of the hill's box (`IntruderTally`, report format 11, `intruders`: intrusions, their ticks, the ones killed there; the counter changes nothing in a match). The bench bot `doser` (`tools/bench_doser.hpp`) takes a Fire and a Thief power-up, puts out every wall on the victim's three hole tiles, waits two tiles east of them, and raids when the hole is open. The baseline, one bench seat against one standard bot, two idle seats, the six shipped maps, seeds 1 to 6:
+
+| against | level | ticks an intruder stays | killed in the base |
+| --- | --- | --- | --- |
+| doser | Easy | 10,622 (Easy lights no wall: the Fire Ant stands there all match) | 0 percent |
+| doser | Medium | 2,069 | 36 percent |
+| doser | Hard | 438 | 31 percent |
+| saboteur | Easy | 1,035 | 2 percent |
+| saboteur | Medium | 665 | 23 percent |
+| saboteur | Hard | 398 | 35 percent |
+
+`bot_arena --map shipped --seeds 1..6 --seat 0=doser --seat 1=hard --seat 2=idle --seat 3=idle` repeats a row.
+
 ### What was measured for the counters
 
 `bot_arena` (the old counters are `--tune ownground=0`: the same state hash as the build before the change in 192 matches). Four Hard bots of the same plan play each map (seeds 1 to 60; 1 to 180 on TREASURE); the table gives the mean score of a seat with its standard error, the scores of the four seats added (new minus old, per match, with the standard error over the matches), and the seats that ended under 800 points.

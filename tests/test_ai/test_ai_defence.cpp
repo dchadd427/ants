@@ -10,6 +10,7 @@
 //   AI35.6  Medium and Easy as shipped are as before: the same counters and state hash whatever the numbers of the batch say; the shipped plans of every level pin the batch
 //   AI35.7  the edges: the silence that ends a fight (5 x the linger time), the walk check across a channel, carriers that are no fighters, victims beyond the number wanted, the raid tile of the own hill
 //            and of the ally's, the guard stance, the enemy ants that are weighed
+//   AI35.8  the intruder tally of the arena: an enemy Fire Ant that comes into a base is one intrusion with its ticks, its death there a kill; a Worker, an own Fire Ant and an ant far away are none
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "ai_test.hpp"
+#include "ants_ai/arena.hpp"
 #include "ants_ai/defence.hpp"
 #include "ants_ai/standard_bot.hpp"
 #include "b41_helpers.hpp"
@@ -682,5 +684,31 @@ void run_defence_tests() {
             ASSERT_TRUE(can_defend(view, *view_of(view, at_home), tactics, ledger, map));
             ASSERT_EQ(can_defend(view, *view_of(view, at_foe), tactics, ledger, map), allied);
         }
+    } TEST_END();
+
+    TEST_CASE("AI35.8 The Intruder Tally Counts An Enemy Fire Ant In A Base As One Intrusion With Its Ticks And Its Death There As A Kill; A Worker, An Own Fire Ant And A Fire Ant Far Away Are None") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 35);
+        const TileCoord hill = kFightHills[1];
+        const uint32_t intruder = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{hill.x + 5, hill.y + 2});      // in front of seat 1's thief hole
+        sim.spawn_unit(2, sim::AntType::Worker, TileCoord{hill.x + 6, hill.y + 1});                              // a worker in the base: no intruder
+        sim.spawn_unit(1, sim::AntType::Fire, TileCoord{hill.x + 5, hill.y + 3});                                // the owner's own Fire Ant
+        sim.spawn_unit(3, sim::AntType::Bomber, TileCoord{30, 30});                                              // far from every base
+        IntruderTally tally;
+        for (int t = 0; t < 200; ++t) {
+            tick_all(sim, 1);
+            tally.scan(sim);
+        }
+        ASSERT_EQ(tally.seat(1).intrusions, 1u);
+        ASSERT_TRUE(tally.seat(1).intruder_ticks >= 190 && tally.seat(1).intruder_ticks <= 200);
+        ASSERT_EQ(tally.seat(1).intruder_kills, 0u);
+        for (uint8_t s : {uint8_t{0}, uint8_t{2}, uint8_t{3}}) ASSERT_EQ(tally.seat(s).intrusions, 0u);
+        sim.kill_unit(intruder);
+        for (int t = 0; t < 40; ++t) {
+            tick_all(sim, 1);
+            tally.scan(sim);
+        }
+        ASSERT_EQ(tally.seat(1).intrusions, 1u);
+        ASSERT_EQ(tally.seat(1).intruder_kills, 1u);
     } TEST_END();
 }
