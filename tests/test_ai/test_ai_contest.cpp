@@ -974,6 +974,7 @@ void run_contest_tests() {
                 sim.spawn_unit(1, sim::AntType::Fire, ring[0]);
                 LevelPlan p = plan_for(Level::Hard);
                 p.fire_duel = false;                                                                                                      // (with the duel the own Fire Ant strikes it off its tile: AI25.2)
+                p.intruder_defence = false;                                                                                               // (and so does the fight of an intruder: AI35.10)
                 p.fire_defence_hold = hold;
                 Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(p), 4, 4);
                 rig.run(600);
@@ -996,6 +997,7 @@ void run_contest_tests() {
             sim.spawn_unit(1, sim::AntType::Fire, ring[0]);
             LevelPlan p = plan_for(Level::Hard);
             p.fire_duel = false;                                                                                                      // (with the duel the own Fire Ant strikes it off its tile: AI25.2)
+            p.intruder_defence = false;                                                                                               // (and so does the fight of an intruder: AI35.10)
             p.fire_defence_hold = 200;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(p), 4, 4);
             rig.run(600);

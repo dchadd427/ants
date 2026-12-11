@@ -190,10 +190,14 @@ void WallTask::step(TaskContext& c) {
             }
         }
     }
+    // an enemy ant works at the own thief hole (intruder_post: it puts the walls out, plants a bomb, stands on a tile of the hole): no wall is lit or renewed there while it does; the fight takes it on,
+    // the keeper with it (FightTask::start_intruder_fights), and a wall lit now would only be put out again
+    bool intruded = false;
+    for (const AntView& e : v.others()) intruded = intruded || (plan.intruder_defence && intruder_post(v, hill, e, true).x >= 0);
     int pick = -1;
     int32_t best_d = 0;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
-    if (tactics_.wall_demand && !opening && !have_counter) {
+    if (tactics_.wall_demand && !opening && !have_counter && !intruded) {
         for (int i = 0; i < 3; ++i) {
             if (st.tile[static_cast<size_t>(i)] != EastTile::Open) continue;
             const auto f = failed_until_.find(i);
@@ -206,7 +210,7 @@ void WallTask::step(TaskContext& c) {
         }
     }
     int renew = -1;
-    if (tactics_.wall_demand && pick < 0 && !have_counter && plan.renew_lead_ticks > 0) {
+    if (tactics_.wall_demand && pick < 0 && !have_counter && !intruded && plan.renew_lead_ticks > 0) {
         // calm: no thief within twelve tiles of the raid tile (it would be there before a new wall: the tile is open for about 60 ticks, a thief needs 8 per tile)
         bool calm = true;
         for (const ThiefSighting& t : tactics_.memory.thieves()) calm = calm && t.tile.chebyshev_dist(hill.raid) > 12;

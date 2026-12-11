@@ -97,6 +97,7 @@ private:
         bool ally{false};                    // a blow on an ant of the ally: only ants within ally_help_radius of the target answer
         bool offence{false};                 // a skirmish of the bot's own (plan.skirmish): no blow came first, the force is skirmish_force and the fight ends by its strength and its clock
         bool fire{false};                    // the Fire Ant that lights fire walls on the ring round the own gate (plan.fire_defence): it is hunted while the walls stand
+        bool intruder{false};                // an enemy ant that works in the own base (intruder_post, defence.hpp; plan.intruder_defence): the wall keeper joins at the hole, no cap, kept up while it works there or blows land
         bool raider{false};                  // (with fire) an enemy Fire or Bomber Ant near the own hill or a pile the own ants work (plan.raider_hunt): hunted whether or not walls stand
         bool assault{false};                 // (with offence) an assault of the free ants after the food (plan.assault): its own numbers
         uint32_t force{0};                   // (with assault) the ants it was started with (plan.assault_force, one more for a bot that is far behind)
@@ -116,6 +117,7 @@ private:
     void start_fights(TaskContext& context);
     void start_offence(TaskContext& context);
     void start_fire_defence(TaskContext& context);
+    void start_intruder_fights(TaskContext& context);
     struct Attack {                          // one attack click of a look: the ants, the tile of the target, whether it is a follow-up click (an ant that struck and is idle again)
         sim::TileCoord tile{};
         std::vector<uint32_t> ants;
@@ -141,6 +143,7 @@ private:
     uint32_t hunts_killed_{0};
     uint32_t clip_waits_{0};
     uint32_t escapes_{0};
+    uint32_t intruder_fights_{0};
     std::set<uint32_t> available_;                   // the enemy ants that were killable at some look
 public:
     /// Hunts of an enemy Fire Ant that fired the own gate in (plan.fire_defence)
@@ -148,11 +151,13 @@ public:
     /// Hunts of an enemy Fire or Bomber Ant near the own hill or piles (plan.raider_hunt), and the assaults of the free ants after the food (plan.assault)
     uint32_t raider_hunts() const noexcept { return raider_hunts_; }
     uint32_t assaults_started() const noexcept { return assaults_started_; }
-    /// Whether the Fire Ant `ant` is hunted now
+    /// Whether the Fire Ant `ant` is hunted now (a fire hunt, or the fight of an intruder)
     bool hunting(uint32_t ant) const noexcept {
         const auto it = fights_.find(ant);
-        return it != fights_.end() && it->second.fire;
+        return it != fights_.end() && (it->second.fire || it->second.intruder);
     }
+    /// Fights against an enemy ant that works in the own base (intruder_post), begun so far
+    uint32_t intruder_fights() const noexcept { return intruder_fights_; }
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------

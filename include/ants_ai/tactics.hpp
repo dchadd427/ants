@@ -460,6 +460,7 @@ struct LevelPlan {
     uint32_t behind_odds_ease{12};       // the assault asks for this many percent less of the odds at every tier (a bot that is behind takes the even and the worse trade)
     uint32_t behind_assault_after{300};  // the assault of a bot that is behind begins this early at the latest
     uint32_t behind_sabotage_after{1800};  // ... and so does its fire-in (Medium; Hard lights from tick 600 anyway)
+    bool intruder_defence{true};         // every level: an enemy ant that works at the own thief hole or gate ring (lights or puts out fire, plants or defuses a bomb; a Fire or Bomber Ant that stands on a tile there) is fought (FightTask::start_intruder_fights, intruder_post); off only in the tests of the rules of before
     // the stand batch (docs/BOT_TACTICS.md, "The stand batch"; requested 2026-10-10: the fire ants are aggressive when somebody fires in their base - kill the other fire ant, at least knock it off the fire
     // and then get it with the other ants - and stand their ground; a bot that is down by a few hundred points is very unlikely to win by just continuing to eat, so it selects all its ants and takes them to
     // the enemy base, and puts bombs around its own base). Off in a plan made by hand; `--tune stand=0` switches all of it off again (the bot as it was)

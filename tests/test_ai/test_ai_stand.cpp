@@ -144,17 +144,27 @@ void run_stand_tests() {
             const sim::AntSnapshot* snap = snapshot_of(sim, enemy);
             ASSERT_TRUE(snap == nullptr || snap->hp < 10 || snap->tile_x != home.ring[0].x || snap->tile_y != home.ring[0].y);
         }
-        {   // (b) without the rule (the plan of before): the enemy on the wall is out of reach, nobody is ordered at it
-            sim::SimulationEngine sim;
-            uint32_t keeper = 0, enemy = 0;
-            build(sim, keeper, enemy);
-            LevelPlan plan = plan_as_was(Level::Hard);
-            plan.fire_defence_hold = 0;
-            plan.fire_duel = false;
-            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
-            rig.run(300);
-            ASSERT_EQ(rig.as<StandardBot>().fight().fire_hunts(), 0u);
-            for (const auto& e : attacks_of(rig)) ASSERT_TRUE(!(e.second.tile_x == home.ring[0].x && e.second.tile_y == home.ring[0].y));
+        {   // (b) without the rule and without the intruder fight (the plan of before): the enemy on the wall is out of reach, nobody is ordered at it; with the intruder fight (AI35.10, every level)
+            //     the own Fire Ant is ordered at it all the same, and nobody else is
+            for (const bool intruders : {false, true}) {
+                sim::SimulationEngine sim;
+                uint32_t keeper = 0, enemy = 0;
+                build(sim, keeper, enemy);
+                LevelPlan plan = plan_as_was(Level::Hard);
+                plan.fire_defence_hold = 0;
+                plan.fire_duel = false;
+                plan.intruder_defence = intruders;
+                Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+                rig.run(300);
+                ASSERT_EQ(rig.as<StandardBot>().fight().fire_hunts(), 0u);
+                size_t at_wall = 0;
+                for (const auto& e : attacks_of(rig)) {
+                    if (e.second.tile_x != home.ring[0].x || e.second.tile_y != home.ring[0].y) continue;
+                    ++at_wall;
+                    ASSERT_TRUE(e.second.ants.size() == 1u && e.second.ants[0] == keeper);
+                }
+                ASSERT_EQ(at_wall >= 1u, intruders);
+            }
         }
         {   // (d) a thief threatens (an enemy Thief is in sight): the Fire Ant that keeps the walls of the thief hole stays at them, the duel leaves it alone (the thieves raided 100 points a match
             //     more on TREASURE when it went); with plan.fire_duel_walls it goes
