@@ -26,6 +26,17 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.27.2 - 2026-12-10 - Fresh 3D Ant Models, Shadow Panning Fixes, and Mobile UI Polish
+
+**Fixes:**
+- Desktop installers now bundle freshly regenerated 3D ant model packs with team-tinted mandibles, antennae, and legs (no longer flat black).
+- Fixed WebGL2 shadow pop-in while panning on mobile and eliminated temporary ghost shadows left behind by ants carrying food.
+- Fixed the replay activity sparkline overflowing the top of the dock bar in horizontal landscape mode.
+- Made lobby chat placeholder text adapt cleanly to narrow mobile portrait screens without clipping.
+- Preserved continuous 3D zoom level across display aspect/resize transitions.
+
+**Details:** [commits](https://github.com/dchadd427/ants-cross-platform/compare/dce4bc4e3...6f2049504)
+
 ## v0.27.1 - 2026-12-10 - Match History Filters, Inline Update Restart, and Profile Name Fix
 
 **For players:**
