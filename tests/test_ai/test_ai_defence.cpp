@@ -15,6 +15,7 @@
 //   AI35.10 an enemy Fire Ant that puts out the walls of the thief hole is fought at every level, Easy included, the Fire Ant of the walls among the ants sent, and it is struck
 //   AI35.11 an enemy Fire Ant that fires the gate in is still fought after the walls of the ring go out
 //   AI35.12 an intruder is chased out of the base, walking or not, and no further: no strike order at a look that sees it outside, the fight has ended
+//   AI35.14 the bench bot rival: each style does its work (puts out the victim's hole walls, fires its gate in, bombs its own hole, nothing), keeps a keeper, strikes back; the seeds draw every style
 //   AI35.13 the walls of the hole are not lit while the enemy Fire Ant that put one out is in the base, unless a Thief is about to raid, and never with an enemy next to the tile; the fight of an intruder is called off against a stronger force
 #include <algorithm>
 #include <array>
@@ -28,6 +29,7 @@
 #include "ants_ai/defence.hpp"
 #include "ants_ai/standard_bot.hpp"
 #include "b41_helpers.hpp"
+#include "bench_aggressor.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -968,5 +970,100 @@ void run_defence_tests() {
                 ASSERT_TRUE(!alive(sim, enemy));
             }
         }
+    } TEST_END();
+
+    TEST_CASE("AI35.14 The Bench Bot Rival (The Standard Bot Of Hard With A Style On Top): The Doser Puts Out The Walls Of The Victim's Hole, The Fire-In Lights The Ring Round The Victim's Gate, The Bunker Bombs The Tiles In Front Of Its Own Hole, The Plain Rival Does None Of It; The Script Takes A Fire Ant Only Beside The Keeper Of Its Walls And Strikes Back When Struck; The Seeds Draw Every Style") {
+        using bench::RivalBot;
+        const TileCoord own = kFightHills[0];
+        const TileCoord foe = kFightHills[1];
+        const std::array<TileCoord, 3> foe_hole = {TileCoord{foe.x + 4, foe.y + 1}, TileCoord{foe.x + 4, foe.y + 2}, TileCoord{foe.x + 4, foe.y + 3}};
+        const std::array<TileCoord, 3> own_hole = {TileCoord{own.x + 4, own.y + 1}, TileCoord{own.x + 4, own.y + 2}, TileCoord{own.x + 4, own.y + 3}};
+        for (const RivalBot::Style style : {RivalBot::Style::Plain, RivalBot::Style::Doser, RivalBot::Style::FireIn, RivalBot::Style::Bunker}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 370);
+            for (const TileCoord& t : foe_hole) sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
+            const uint32_t fire_a = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 6, own.y + 6});
+            const uint32_t fire_b = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 7, own.y + 6});
+            const uint32_t bomber = sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{own.x + 8, own.y + 6});
+            for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 6 + i, own.y + 8});
+            for (int i = 0; i < 2; ++i) sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2 + i, foe.y + 8});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<RivalBot>(style), 4, 4);
+            rig.run(1200);
+            const RivalBot& rival = rig.as<RivalBot>();
+            ASSERT_TRUE(rival.style() == style);
+            size_t foe_walls = 0, foe_ring = 0, own_bombs = 0;
+            for (const TileCoord& t : foe_hole) foe_walls += sim.grid().has_fire_at(t) ? 1u : 0u;
+            const MapInfo map(sim);
+            for (const TileCoord& t : SabotageTask::ring_of(map.hill(1))) foe_ring += sim.grid().has_fire_at(t) ? 1u : 0u;
+            for (const TileCoord& t : own_hole) own_bombs += sim.grid().has_bomb_at(t) ? 1u : 0u;
+            const uint32_t ant = rival.script_ant();
+            const uint32_t keeper = rival.inner().tactics().wall_keeper;
+            switch (style) {
+                case RivalBot::Style::Plain:
+                    ASSERT_EQ(ant, 0u);
+                    ASSERT_EQ(rival.specials(), 0u);
+                    break;
+                case RivalBot::Style::Doser:
+                    ASSERT_TRUE(ant == fire_a || ant == fire_b);
+                    ASSERT_TRUE(keeper != ant);
+                    ASSERT_EQ(foe_walls, 0u);
+                    break;
+                case RivalBot::Style::FireIn:
+                    ASSERT_TRUE(ant == fire_a || ant == fire_b);
+                    ASSERT_TRUE(keeper != ant);
+                    ASSERT_TRUE(foe_ring >= 3u);
+                    break;
+                case RivalBot::Style::Bunker:
+                    ASSERT_EQ(ant, bomber);
+                    ASSERT_TRUE(own_bombs >= 2u);
+                    break;
+            }
+            if (style != RivalBot::Style::Doser) ASSERT_EQ(foe_walls, 3u);                                    // (only the doser touches the victim's walls)
+        }
+        // one Fire Ant: the keeper's, the doser takes none
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 371);
+            for (const TileCoord& t : foe_hole) sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 6, own.y + 6});
+            for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 6 + i, own.y + 8});
+            sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2, foe.y + 8});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<RivalBot>(RivalBot::Style::Doser), 4, 4);
+            rig.run(600);
+            ASSERT_EQ(rig.as<RivalBot>().script_ant(), 0u);
+            size_t foe_walls = 0;
+            for (const TileCoord& t : foe_hole) foe_walls += sim.grid().has_fire_at(t) ? 1u : 0u;
+            ASSERT_EQ(foe_walls, 3u);
+        }
+        // struck at its work, the doser's Fire Ant strikes back
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 372);
+            for (const TileCoord& t : foe_hole) sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 6, own.y + 6});
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{foe.x + 7, foe.y + 2});
+            for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 6 + i, own.y + 8});
+            const uint32_t guard = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 7, foe.y + 4});
+            Rig rig(sim, 0, Level::Hard, std::make_unique<RivalBot>(RivalBot::Style::Doser), 4, 4);
+            rig.run(5);
+            const uint32_t ant = rig.as<RivalBot>().script_ant();
+            ASSERT_TRUE(ant != 0u);
+            for (int t = 0; t < 300 && alive(sim, ant); ++t) {
+                keep_attacking(sim, 1, guard, ant);
+                rig.tick();
+            }
+            ASSERT_TRUE(rig.as<RivalBot>().strikes_back() >= 1u);
+        }
+        // the seeds draw every style
+        std::set<int> drawn;
+        for (uint64_t seed = 0; seed < 16; ++seed) {
+            RivalBot r;
+            sim::SimulationEngine sim;
+            empty_field(sim, 373);
+            const MapInfo map(sim);
+            r.start(BotContext{0, Profile{}, seed, &map});
+            drawn.insert(static_cast<int>(r.style()));
+        }
+        ASSERT_EQ(drawn.size(), static_cast<size_t>(RivalBot::kStyles));
     } TEST_END();
 }
