@@ -178,6 +178,7 @@ private:
     GlShaderProgram stitch_prog_;
     GlShaderProgram blur_prog_;
 #if defined(__EMSCRIPTEN__)
+    GlShaderProgram land_prog_full_;
     GlShaderProgram land_bake_prog_;
     GlShaderProgram land_mip_prog_;
 #endif

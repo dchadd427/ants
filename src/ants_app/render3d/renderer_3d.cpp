@@ -1090,9 +1090,14 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
                 const uint64_t qz = static_cast<uint64_t>(ant.draw_y / 2);
                 const uint64_t qf = static_cast<uint64_t>(ant.facing) |
                                     (static_cast<uint64_t>(static_cast<uint8_t>(ant.state)) << 8u);
+                // Mix quantized clip progress for non-idle ants so in-place animations
+                // (EnteringBase/hatching, diving, attacking, planting) keep shadows in lockstep.
+                const uint64_t qt = (ant.state != ants::sim::UnitState::Idle)
+                    ? static_cast<uint64_t>(ant.clip_elapsed_ms / 33u)
+                    : 0ull;
                 pose_hash ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
                              (qx * 0x9E3779B97F4A7C15ull) ^ (qz * 0xBF58476D1CE4E5B9ull) ^
-                             (qf * 0x94D049BB133111EBull);
+                             (qf * 0x94D049BB133111EBull) ^ (qt * 0x2545F4914F6CDD1Dull);
                 pose_hash *= 1099511628211ull;
             }
         } else {

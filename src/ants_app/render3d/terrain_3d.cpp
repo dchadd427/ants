@@ -317,6 +317,7 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         !stitch_prog_.compile("terrain_mask_stitch", kMaskQuadVs, kMaskStitchFs, error_out) ||
         !blur_prog_.compile("terrain_mask_blur", kMaskQuadVs, kMaskBlurFs, error_out)
 #if defined(__EMSCRIPTEN__)
+        || !land_prog_full_.compile("terrain_land_full", kTileGroundVs, kTileGroundFs, error_out, "#define TERRAIN_PASS_LAND 1\n#define TERRAIN_LAND_FULL 1")
         || !land_bake_prog_.compile("terrain_land_bake", kMaskQuadVs, kLandBakeFs, error_out)
         || !land_mip_prog_.compile("terrain_land_mip", kMaskQuadVs, land_mip_fs_source(), error_out)
 #endif
@@ -444,6 +445,9 @@ bool TerrainRenderer3D::init(const ModelPack& terrain_pack, std::string* error_o
         prog.set_vec2("u_atlasGrid", 16.0f, 15.0f);
     };
     init_ground_samplers(land_prog_);
+#if defined(__EMSCRIPTEN__)
+    init_ground_samplers(land_prog_full_);
+#endif
     init_ground_samplers(bed_prog_);
     init_ground_samplers(water_prog_);
 
@@ -770,6 +774,9 @@ void TerrainRenderer3D::shutdown() noexcept {
     chunk_inst_vbo_cap_ = 0u;
     water_chunk_inst_vbo_cap_ = 0u;
     land_prog_.destroy();
+#if defined(__EMSCRIPTEN__)
+    land_prog_full_.destroy();
+#endif
     bed_prog_.destroy();
     water_prog_.destroy();
     bank_prog_.destroy();
@@ -1489,12 +1496,18 @@ uint32_t TerrainRenderer3D::draw_pass(int pass,
                                       gl::GLuint shadow_dyn_tex,
                                       float shadow_dyn_texel,
                                       bool use_shadow_dyn) {
+    const int clamped_quality = std::clamp(quality, 0, 3);
+#if defined(__EMSCRIPTEN__)
+    GlShaderProgram& prog = (pass == 0)
+        ? ((clamped_quality >= 2 && land_prog_full_) ? land_prog_full_ : land_prog_)
+        : (pass == 1 ? bed_prog_ : water_prog_);
+#else
     GlShaderProgram& prog = (pass == 0) ? land_prog_ : (pass == 1 ? bed_prog_ : water_prog_);
+#endif
     if (visible_chunks_.empty() || !prog) return 0u;
     if (pass != 0 && water_chunk_instances_.empty()) return 0u;
 
     uint32_t draws = 0u;
-    const int clamped_quality = std::clamp(quality, 0, 3);
     const float y_off = (pass == 0) ? 0.0f : (pass == 1 ? -1.35f : 0.004f);
 
     gl::enable(gl::kDepthTest);
