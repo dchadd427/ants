@@ -14,7 +14,8 @@
 //   AI35.9  who is an intruder (intruder_post): an enemy that plants a bomb or puts out fire within 2 tiles of the own thief hole or gate ring, a Fire Ant that stands on one of those tiles; not one 3 tiles away, an own ant, a Thief on the ring, the ring with hole_only
 //   AI35.10 an enemy Fire Ant that puts out the walls of the thief hole is fought at every level, Easy included, the Fire Ant of the walls among the ants sent, and it is struck
 //   AI35.11 an enemy Fire Ant that fires the gate in is still fought after the walls of the ring go out
-//   AI35.12 an intruder that walks is not chased: no strike order at a look that sees it walking, strike orders while it stops to plant
+//   AI35.12 an intruder is chased out of the base, walking or not, and no further: no strike order at a look that sees it outside, the fight has ended
+//   AI35.13 the walls of the hole are not lit while the enemy Fire Ant that put one out is in the base, unless a Thief is about to raid, and never with an enemy next to the tile; the fight of an intruder is called off against a stronger force
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -817,49 +818,155 @@ void run_defence_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("AI35.12 An Intruder That Walks Is Not Chased (A Click Lands Where It Was): An Enemy Bomber Plants Bombs On The Ring Round The Gate And Walks Between Them; No Strike Order Is Given At A Look That Sees It Walking, And Strike Orders Are Given While It Stops") {
+    TEST_CASE("AI35.12 An Intruder Is Chased Out Of The Base And No Further: An Enemy Bomber Plants A Bomb On The Ring Round The Gate And Walks Away; It Is Pursued While It Is In The Base, Walking Or Not, And No Strike Order Is Given At A Look That Sees It Outside The Base, Where The Fight Has Ended") {
         for (const Level level : {Level::Easy, Level::Hard}) {
             sim::SimulationEngine sim;
             empty_field(sim, 362);
             const TileCoord h = kFightHills[0];
-            const std::array<TileCoord, 2> spots = {TileCoord{h.x - 1, h.y - 2}, TileCoord{h.x + 3, h.y - 2}};
+            const std::array<TileCoord, 2> spots = {TileCoord{h.x + 3, h.y - 2}, TileCoord{h.x - 1, h.y - 2}};
+            const TileCoord away{h.x + 3 + kBaseTiles + 12, h.y + 20};                                       // well outside the base
             for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 1});
-            const uint32_t enemy = sim.spawn_unit(1, sim::AntType::Bomber, TileCoord{h.x + 1, h.y - 4});
+            const uint32_t enemy = sim.spawn_unit(1, sim::AntType::Bomber, TileCoord{h.x + 3, h.y - 4});
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{40, 40});
             const MapInfo map(sim);
+            const HillInfo& hill = map.hill(0);
             LevelPlan plan = defence_plan(level);
             plan.raider_hunt = false;                                                                             // (the subject is the fight of the intruder: no other hunt goes after the Bomber)
             plan.fire_defence = false;
             Rig rig(sim, 0, level, std::make_unique<StandardBot>(plan), level == Level::Easy ? 0u : 4u, 4);
             rig.run(3);
-            size_t step = 0;
-            size_t walking_strikes = 0;
-            size_t strikes = 0;
-            size_t walking_looks = 0;
-            for (int t = 0; t < 900 && alive(sim, enemy); ++t) {
+            size_t planted = 0;
+            bool sent_away = false;
+            size_t in_base_strikes = 0;                                                                           // strike orders at a look that saw it in the base
+            size_t outside = 0;                                                                                   // ... and at one that saw it outside the base
+            bool fought = false;
+            uint64_t left_at = 0;
+            for (int t = 0; t < 1500 && alive(sim, enemy); ++t) {
                 const sim::AntSnapshot* e = snapshot_of(sim, enemy);
-                if (e != nullptr && (e->state == sim::UnitState::Idle || e->state == sim::UnitState::GuardIdle) && sim.current_tick() % 5 == 0) {
-                    const TileCoord spot = spots[(step / 2) % 2];
-                    if (step % 2 == 0) sim.apply_command(command_of(CommandType::GroupSpecial, 1, {enemy}, spot.x, spot.y));                      // plant a bomb on the ring
-                    else sim.apply_command(command_of(CommandType::GroupMove, 1, {enemy}, spots[((step / 2) + 1) % 2].x, spots[((step / 2) + 1) % 2].y - 2));   // walk to the next spot
-                    ++step;
+                const bool free = e != nullptr && (e->state == sim::UnitState::Idle || e->state == sim::UnitState::GuardIdle) && sim.current_tick() % 5 == 0;
+                if (!sent_away && free && rig.as<StandardBot>().fight().intruder_fights() >= 1u) {
+                    sim.apply_command(command_of(CommandType::GroupMove, 1, {enemy}, away.x, away.y));          // it walks away through the base
+                    sent_away = true;
+                } else if (!sent_away && free) {
+                    const TileCoord spot = spots[planted++ % 2];
+                    sim.apply_command(command_of(CommandType::GroupSpecial, 1, {enemy}, spot.x, spot.y));        // it plants bombs on the ring until the bot sees it
                 }
                 const size_t before = rig.proposed.size();
                 rig.tick();
+                fought = fought || rig.as<StandardBot>().fight().hunting(enemy);
                 if (rig.looks.empty() || rig.looks.back() != sim.current_tick()) continue;
                 const BotView view = BotView::build(sim, 0, &map);
-                bool walking = false;
-                for (const AntView& a : view.others()) walking = walking || (a.id == enemy && a.state == sim::UnitState::Walking);
-                walking_looks += walking ? 1u : 0u;
+                const AntView* seen = nullptr;
+                for (const AntView& a : view.others()) seen = a.id == enemy ? &a : seen;
+                if (seen == nullptr) continue;
+                const bool in = in_base(hill, seen->tile);
+                if (!in && left_at == 0) left_at = sim.current_tick();
                 for (size_t k = before; k < rig.proposed.size(); ++k) {
                     if (rig.proposed[k].second.type != CommandType::GroupAttack) continue;
-                    ++strikes;
-                    walking_strikes += walking ? 1u : 0u;
+                    in_base_strikes += in ? 1u : 0u;
+                    outside += in ? 0u : 1u;
                 }
             }
-            ASSERT_TRUE(walking_looks >= 1u);                                                                    // (the premise: some looks saw it walking)
-            ASSERT_EQ(walking_strikes, 0u);
-            ASSERT_TRUE(strikes >= 1u);
+            ASSERT_TRUE(fought && sent_away);
+            ASSERT_TRUE(!alive(sim, enemy) || left_at != 0);                                                     // (the premise: it left the base, or died in it)
+            ASSERT_TRUE(in_base_strikes >= 1u);
+            ASSERT_EQ(outside, 0u);
+            if (alive(sim, enemy)) ASSERT_TRUE(!rig.as<StandardBot>().fight().hunting(enemy));
+        }
+    } TEST_END();
+
+    TEST_CASE("AI35.13 No Free Hit: The Keeper Does Not Light The Walls Of The Hole While The Enemy Fire Ant That Put One Out Is In The Base (It Lights Them Once The Ant Is Gone; One That Only Passes Holds Nothing), Lights Them With A Thief About To Raid Unless An Enemy Stands Next To The Tile; The Fight Of An Intruder Is Called Off When The Enemy Ants Round It Outweigh The Force, And A Target With One Hit Point Alone Is Finished") {
+        const TileCoord h = kFightHills[0];
+        const std::array<TileCoord, 3> hole = {TileCoord{h.x + 4, h.y + 1}, TileCoord{h.x + 4, h.y + 2}, TileCoord{h.x + 4, h.y + 3}};
+        const auto lights_at_hole = [&](const Rig& rig) {
+            size_t n = 0;
+            for (const auto& e : rig.proposed) {
+                if (e.second.type != CommandType::GroupSpecial) continue;
+                for (const TileCoord& t : hole) n += e.second.tile_x == t.x && e.second.tile_y == t.y ? 1u : 0u;
+            }
+            return n;
+        };
+        // (a) a Thief in sight far off (the walls are wanted). An enemy Fire Ant puts out a wall of the hole and stays in the base: no wall is lit while it is there (the old rule lights them at once);
+        //     with the Fire Ant gone, they are. One that only passes through the base holds nothing
+        for (const bool intruders : {true, false}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 363);
+            for (const TileCoord& t : hole) sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 0);
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{h.x + 2, h.y + 7});
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 9});
+            sim.spawn_unit(1, sim::AntType::Thief, TileCoord{h.x + 12, h.y + 12});
+            const uint32_t fire = sim.spawn_unit(1, sim::AntType::Fire, TileCoord{h.x + 5, h.y + 2});
+            for (int i = 0; i < 3; ++i) sim.spawn_unit(1, sim::AntType::Combat, TileCoord{h.x + 7, h.y + 1 + i});      // (its guard: the fight is called off on the odds, the Fire Ant stays)
+            LevelPlan plan = plan_as_was(Level::Hard);
+            without_thief_batch(plan);
+            plan.intruder_defence = intruders;
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(3);
+            sim.apply_command(command_of(CommandType::GroupSpecial, 1, {fire}, hole[1].x, hole[1].y));
+            rig.run(300);
+            ASSERT_TRUE(rig.as<StandardBot>().tactics().wall_demand);                                           // (the premise: the walls are wanted)
+            ASSERT_TRUE(alive(sim, fire));                                                                       // (its Fire Ant is still in the base)
+            ASSERT_EQ(sim.grid().has_fire_at(hole[1]), !intruders);                                              // (the wall that it put out stays out; the old rule lit it again)
+            ASSERT_EQ(lights_at_hole(rig) >= 1u, !intruders);
+            sim.kill_unit(fire);
+            rig.run(300);
+            ASSERT_TRUE(lights_at_hole(rig) >= 1u);
+        }
+        {   // an enemy Fire Ant that stands in the base and never touched the walls holds nothing
+            sim::SimulationEngine sim;
+            empty_field(sim, 366);
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{h.x + 2, h.y + 7});
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 9});
+            sim.spawn_unit(1, sim::AntType::Thief, TileCoord{h.x + 12, h.y + 12});
+            sim.spawn_unit(1, sim::AntType::Fire, TileCoord{h.x + 9, h.y - 1});
+            LevelPlan plan = plan_as_was(Level::Hard);
+            without_thief_batch(plan);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(300);
+            ASSERT_TRUE(lights_at_hole(rig) >= 1u);
+        }
+        // (b) the Thief stands six tiles from the raid tile: the walls are lit with the Fire Ant in the base, but not the tile with an enemy Worker next to it
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 364);
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{h.x + 2, h.y + 7});
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 9});
+            sim.spawn_unit(1, sim::AntType::Thief, TileCoord{h.x + 7, h.y + 8});
+            sim.spawn_unit(1, sim::AntType::Fire, TileCoord{h.x + 9, h.y - 1});
+            sim.spawn_unit(1, sim::AntType::Worker, TileCoord{hole[0].x, hole[0].y - 2});                    // two tiles from the first tile of the hole, three from the others
+            LevelPlan plan = plan_as_was(Level::Hard);
+            without_thief_batch(plan);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(200);
+            ASSERT_TRUE(lights_at_hole(rig) >= 1u);
+            for (const auto& e : rig.proposed) ASSERT_TRUE(!(e.second.type == CommandType::GroupSpecial && e.second.tile_x == hole[0].x && e.second.tile_y == hole[0].y));
+        }
+        // (c) the odds: an enemy Fire Ant puts out a wall of the hole with three enemy Combat Ants beside it: the fight is called off and the ant left alone; alone with one hit point it is finished
+        for (const bool gang : {true, false}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 365);
+            for (const TileCoord& t : hole) sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 0);
+            for (int i = 0; i < 2; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 6});
+            for (int i = 0; i < 2; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 2 + i, h.y + 9});
+            const uint32_t enemy = sim.spawn_unit(1, sim::AntType::Fire, TileCoord{h.x + 5, h.y + 2});
+            if (gang) {
+                for (int i = 0; i < 3; ++i) sim.spawn_unit(1, sim::AntType::Combat, TileCoord{h.x + 7, h.y + 1 + i});
+            } else {
+                sim.get_unit(enemy).hp = 1;
+            }
+            Rig rig(sim, 0, Level::Medium, std::make_unique<StandardBot>(defence_plan(Level::Medium)), 4, 4);
+            rig.run(3);
+            sim.apply_command(command_of(CommandType::GroupSpecial, 1, {enemy}, hole[1].x, hole[1].y));
+            rig.run(200);
+            const FightTask& fight = rig.as<StandardBot>().fight();
+            ASSERT_TRUE(fight.intruder_fights() >= 1u);
+            if (gang) {
+                ASSERT_TRUE(fight.intruder_aborts() >= 1u);
+                ASSERT_TRUE(fight.shunned(enemy, sim.current_tick()) || !fight.hunting(enemy));
+            } else {
+                ASSERT_EQ(fight.intruder_aborts(), 0u);
+                ASSERT_TRUE(!alive(sim, enemy));
+            }
         }
     } TEST_END();
 }

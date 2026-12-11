@@ -190,16 +190,48 @@ void WallTask::step(TaskContext& c) {
             }
         }
     }
-    // an enemy ant works at the own thief hole (intruder_post: it puts the walls out, plants a bomb, stands on a tile of the hole): no wall is lit or renewed there while it does; the fight takes it on,
-    // the keeper with it (FightTask::start_intruder_fights), and a wall lit now would only be put out again
+    // (requested: an enemy Fire Ant that puts out the walls of the hole is killed or driven out of the base before they are lit again; the keeper cannot break off its clip, so an enemy next
+    // to it gets a free hit) no wall is lit or renewed while an enemy works at the hole (intruder_post), or while an enemy Fire Ant that was seen putting out a wall of the hole is still in the
+    // base (in_base), unless a Thief is about to raid (kRaidNearTiles of the raid tile); and never on a tile with an enemy ant within kFreeHitTiles that stands there and could strike (it carries nothing; one that walks past is no threat).
+    // The fight takes the intruder on, the keeper with it (FightTask::start_intruder_fights). Any enemy Fire Ant in the base held the walls in a first cut: in matches of four bots Fire Ants
+    // pass by all the time, the hole stood open and the Thieves raided more
+    constexpr int32_t kRaidNearTiles = 6;
+    constexpr int32_t kFreeHitTiles = 2;
     bool intruded = false;
-    for (const AntView& e : v.others()) intruded = intruded || (plan.intruder_defence && intruder_post(v, hill, e, true).x >= 0);
+    bool doser_in_base = false;
+    if (plan.intruder_defence) {
+        for (const AntView& e : v.others()) {
+            if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
+            const bool at_hole = intruder_post(v, hill, e, true).x >= 0;
+            intruded = intruded || at_hole;
+            if (at_hole && e.type == sim::AntType::Fire && e.state == sim::UnitState::ExtinguishingFire) dosers_.insert(e.id);
+        }
+        for (auto it = dosers_.begin(); it != dosers_.end();) {
+            const AntView* e = find_ant(v.others(), *it);
+            if (e == nullptr || !in_base(hill, e->tile)) {
+                it = dosers_.erase(it);                                                   // dead, out of sight, or out of the base
+            } else {
+                doser_in_base = true;
+                ++it;
+            }
+        }
+    }
+    bool raid_near = false;
+    for (const ThiefSighting& t : tactics_.memory.thieves()) raid_near = raid_near || (!t.carrying && t.tile.chebyshev_dist(hill.raid) <= kRaidNearTiles);
+    intruded = intruded || (doser_in_base && !raid_near);
+    const auto free_hit = [&](sim::TileCoord tile) {
+        if (!plan.intruder_defence) return false;
+        for (const AntView& e : v.others()) {
+            if (!(v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) && !e.holding && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(tile) <= kFreeHitTiles) return true;
+        }
+        return false;
+    };
     int pick = -1;
     int32_t best_d = 0;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
     if (tactics_.wall_demand && !opening && !have_counter && !intruded) {
         for (int i = 0; i < 3; ++i) {
-            if (st.tile[static_cast<size_t>(i)] != EastTile::Open) continue;
+            if (st.tile[static_cast<size_t>(i)] != EastTile::Open || free_hit(tiles[static_cast<size_t>(i)])) continue;
             const auto f = failed_until_.find(i);
             if (f != failed_until_.end() && f->second > now) continue;
             const int32_t d = keeper->tile.chebyshev_dist(tiles[static_cast<size_t>(i)]);
@@ -215,7 +247,7 @@ void WallTask::step(TaskContext& c) {
         bool calm = true;
         for (const ThiefSighting& t : tactics_.memory.thieves()) calm = calm && t.tile.chebyshev_dist(hill.raid) > 12;
         for (int i = 0; i < 3 && calm && renew < 0; ++i) {
-            if (st.tile[static_cast<size_t>(i)] != EastTile::Wall || renew_blacked(i, now)) continue;
+            if (st.tile[static_cast<size_t>(i)] != EastTile::Wall || renew_blacked(i, now) || free_hit(tiles[static_cast<size_t>(i)])) continue;
             const uint64_t seen = tactics_.memory.wall_seen(tiles[static_cast<size_t>(i)]);
             const uint64_t travel = 8u * static_cast<uint64_t>(keeper->tile.chebyshev_dist(tiles[static_cast<size_t>(i)])) + 30u;       // the ant may be away at a pile
             if (seen == 0 || now + plan.renew_lead_ticks + travel < seen + sim::LIFETIME_180S_TICKS) continue;

@@ -32,6 +32,10 @@ bool near_raid_tile(const BotView& view, const MapInfo& map, sim::TileCoord tile
     return false;
 }
 
+bool in_base(const HillInfo& hill, sim::TileCoord tile) noexcept {
+    return hill.present && tile.x >= hill.origin.x - kBaseTiles && tile.x <= hill.origin.x + 3 + kBaseTiles && tile.y >= hill.origin.y - kBaseTiles && tile.y <= hill.origin.y + 3 + kBaseTiles;
+}
+
 sim::TileCoord intruder_post(const BotView& view, const HillInfo& hill, const AntView& enemy, bool hole_only) noexcept {
     constexpr int32_t kWorkReach = 2;                                             // a special order is carried out from a tile next to its target (and the walk may stop one short)
     const sim::TileCoord none{-1, -1};

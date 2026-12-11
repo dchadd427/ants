@@ -144,6 +144,7 @@ private:
     uint32_t clip_waits_{0};
     uint32_t escapes_{0};
     uint32_t intruder_fights_{0};
+    uint32_t intruder_aborts_{0};
     std::set<uint32_t> available_;                   // the enemy ants that were killable at some look
 public:
     /// Hunts of an enemy Fire Ant that fired the own gate in (plan.fire_defence)
@@ -158,6 +159,8 @@ public:
     }
     /// Fights against an enemy ant that works in the own base (intruder_post), begun so far
     uint32_t intruder_fights() const noexcept { return intruder_fights_; }
+    /// ... and those called off because the own force was weaker than the intruder and the enemy ants round it
+    uint32_t intruder_aborts() const noexcept { return intruder_aborts_; }
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------
@@ -325,6 +328,7 @@ private:
     Job counter_job_;                              // the enemy wall that is being put out (tile; decided 0: none)
     std::map<int64_t, uint64_t> counter_black_;    // enemy walls that could not be put out, until when they are left alone
     uint64_t ring_lit_since_{0};                   // since when walls have been lit on the ring round the own gate (0: none are)
+    std::set<uint32_t> dosers_;                    // enemy Fire Ants seen putting out a wall of the own hole that are still in the own base: no wall is lit while one is (unless a Thief is about to raid)
     uint32_t walls_ordered_{0};
     uint32_t renewals_{0};
     uint32_t failures_{0};

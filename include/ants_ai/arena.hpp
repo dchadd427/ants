@@ -29,6 +29,7 @@
 
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
+#include "ants_ai/defence.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/command.hpp"
 #include "ants_sim/game_mode.hpp"
@@ -226,7 +227,7 @@ private:
 class IntruderTally {
 public:
     static constexpr uint64_t kPeriod = 4;
-    static constexpr int32_t kBaseTiles = 6;
+    static constexpr int32_t kBaseTiles = ai::kBaseTiles;     // (defence.hpp: the base that the fight of an intruder pursues it in)
     static constexpr uint64_t kKillWindow = 40;
     struct Seat {
         uint32_t intrusions{0};

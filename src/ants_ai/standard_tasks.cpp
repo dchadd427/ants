@@ -20,9 +20,12 @@ constexpr uint64_t kShunTicks = 900;          // an enemy ant that no order reac
 constexpr uint64_t kBlowTicks = 6;            // an attack order is one blow: an ant that is idle this long after the order LEFT has done it (or cannot)
 constexpr uint64_t kCantGoWindow = 24;        // an attack that shows "can't go" within this many ticks of leaving was refused by the path finder
 constexpr int32_t kInClipDistance = 2;        // plan.hit_in_clip: an ant at least this many tiles (Chebyshev) from a target that is in its hit clip may be ordered at it (its walk takes 17 ticks or more; the clip is 21 to 26)
-constexpr int32_t kIntruderLeash = 8;         // the fight of an intruder follows it this far from the tile of the base that it worked at (a blow throws it two or three tiles)
-constexpr uint64_t kIntruderLinger = 200;     // ... and is kept up at least this long after it was last seen working there or a blow last hurt it (one blow lands per hit clip: a kill of 10 hit points takes longer than this)
-constexpr uint64_t kIntruderBound = 1200;     // ... and this long at the most
+constexpr uint64_t kIntruderBound = 1200;     // the fight of an intruder lasts this long at the most (it ends sooner when the intruder has left the base: in_base)
+constexpr uint64_t kIntruderGather = 60;      // the odds of the fight of an intruder are weighed once its force has gathered (the level's defenders), or this long after it began
+constexpr int32_t kIntruderNear = 3;          // ... against the enemy ants within this many tiles of the intruder, the intruder too
+constexpr uint64_t kIntruderOddsPercent = 50; // ... and called off when the force has less than this share of their strength (one ant against two: a quarter)
+constexpr uint64_t kIntruderShun = 300;       // an intruder whose fight was called off on the odds is left alone this long (15 s)
+constexpr uint8_t kIntruderFinishHp = 2;      // ... unless it has this many hit points or fewer and the ants round it do not outweigh the force by those odds: then it is finished
 
 }  // namespace
 
@@ -695,13 +698,28 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
     // a wounded target is finished: the fight lingers on and the leash is longer (requested: if they are attacking an ant and it is low on health, they continue and try to kill it)
     const bool wounded = waits_for_clip && ((target->hp > 0 && target->hp <= 4) || w_blows > 0);
     if (f.intruder) {
-        // kept up while it works in the base, and for a while after (it stands by the walls that it has put out, and the walls going out is no end of it); followed a little way
+        // (requested: chase the intruder out of the base by attacking it, killing it or pursuing it, and stop once it has left) pursued, walking or not, while it is in the own base; the walls going
+        // out are no end of it
         const sim::TileCoord post = intruder_post(v, c.map.hill(c.seat), *target);
         if (post.x >= 0) {
             f.anchor = post;
             f.last_alarm = now;
         }
-        if (target->tile.chebyshev_dist(f.anchor) > kIntruderLeash + (wounded ? 4 : 0) || now > std::max(f.last_alarm, f.last_hurt) + std::max<uint64_t>(plan.fight_linger_ticks, kIntruderLinger) || now > f.started + kIntruderBound) {
+        if (!in_base(c.map.hill(c.seat), target->tile) || now > f.started + kIntruderBound) {
+            end = true;
+            return;
+        }
+        // (requested: at every look weigh the chance of a kill against the chance of being killed) once its force has gathered, the fight goes on while the force has at least
+        // kIntruderOddsPercent of the strength of the intruder and the enemy ants round it (the square law's number, Strength); a target one or two blows from death is finished unless the others round
+        // it outweigh the force by those odds. On the bench even odds called off one-on-one fights of a wounded defender and lost 49 points a match at Medium; half of theirs loses none
+        const Strength own = own_strength();
+        const Strength theirs = enemy_strength(v, target->tile, kIntruderNear, 0, plan.skirmish_enemy_cap);
+        const Strength around = enemy_strength(v, target->tile, kIntruderNear, target->id, plan.skirmish_enemy_cap);
+        const bool finish = target->hp <= kIntruderFinishHp && own.value() * 100u >= around.value() * kIntruderOddsPercent;
+        const bool gathered = f.defenders.size() >= plan.defenders || now >= f.started + kIntruderGather;
+        if (gathered && own.n > 0 && own.value() * 100u < theirs.value() * kIntruderOddsPercent && !finish) {
+            shunned_[f.target] = now + kIntruderShun;
+            ++intruder_aborts_;
             end = true;
             return;
         }
@@ -892,7 +910,6 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         if (a == nullptr) continue;
         if ((combat_only && a->type != sim::AntType::Combat) || (opener != 0 && a->id != opener)) continue;
         if (on_fire && a->type != sim::AntType::Fire) continue;                  // (the others wait where they stand until the blow has thrown the target off the wall)
-        if (f.intruder && target->state == sim::UnitState::Walking) continue;     // (an intruder that walks is not chased: a click lands where it was; it is struck when it stops to work or stand)
         bool need = false;
         bool again = false;
         if (!d.second.ordered) need = a->takes_orders();
