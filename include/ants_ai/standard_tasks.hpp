@@ -545,6 +545,7 @@ public:
     /// "Landing blocks") when a Thief with kBreachThiefHp hit points stands nearer to the hole than every Bomber with plan.counter_bomber_hp; else a Bomber defuses one (BombTask). True: the Thief
     static bool breach_by_thief(const BotView& view, const MapInfo& map, const LevelPlan& plan, int team) noexcept;
     static constexpr uint8_t kBreachThiefHp = 6;
+    static constexpr uint64_t kStepTicks = 240;        // ... the walk to the bomb and the flight from it, at most
     /// Bombs that a Thief set off on purpose to open a hole (plan.breach)
     uint32_t breach_steps() const noexcept { return breach_steps_; }
 private:
@@ -588,7 +589,12 @@ private:
     uint32_t homed_{0};
     uint32_t rechecks_{0};
     uint32_t breach_steps_{0};
-    std::map<uint32_t, uint64_t> stepping_;            // a Thief sent onto a bomb of a hole to open it -> the tick of the order
+    struct Stepping {                                  // a Thief sent onto a bomb of a hole to open it
+        uint64_t ordered{0};                           // the tick of the order
+        uint8_t hp{0};                                 // its hit points then (fewer: the blast came)
+        sim::TileCoord bomb{};                         // the bomb
+    };
+    std::map<uint32_t, Stepping> stepping_;
     uint32_t retargets_{0};
     std::map<uint8_t, uint64_t> black_;
     uint32_t raids_ordered_{0};

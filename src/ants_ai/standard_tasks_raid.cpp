@@ -497,7 +497,28 @@ void RaidTask::step(TaskContext& c) {
         }
         // free to go: empty-handed and healthy, standing or on its way to a pile (a thief that harvests is never idle: its walk to the pile, the bite and the walk home are the engine's loop, so a
         // raid that waited for an idle thief would hardly ever start); one that carries food delivers it first
-        const bool free_to_go = (plan_idle_or_walking(a)) && !a.holding && a.carried_points == 0 && a.hp >= 4 && a.takes_orders() && v.powerup_at(a.tile) == nullptr;
+        // (plan.breach) a Thief that stepped on a bomb is the raid's while it walks to the bomb and flies from it, and is sent on at the first look at which a player could order it: the
+        // stun after a bomb flight takes orders, and an order ends it (docs/GAME_REVERSE_ENGINEERING.md, "Stun, death, removal"); requested after play: play no different from a human
+        bool stunned_go = false;
+        {
+            const auto st = stepping_.find(a.id);
+            if (st != stepping_.end()) {
+                const Stepping& s = st->second;
+                const bool blasted = a.hp < s.hp;
+                bool bomb = false;
+                for (const BombView& b : v.bombs()) bomb = bomb || b.tile == s.bomb;
+                if (blasted && a.takes_orders()) {
+                    stepping_.erase(st);
+                    stunned_go = true;
+                } else if (now < s.ordered + kStepTicks && (blasted || bomb)) {
+                    if (!held) c.ledger.take(a.id, id());
+                    continue;
+                } else {
+                    stepping_.erase(st);                                                // (the bomb went without it, or it never got there)
+                }
+            }
+        }
+        const bool free_to_go = (plan_idle_or_walking(a) || stunned_go) && !a.holding && a.carried_points == 0 && a.hp >= 4 && a.takes_orders() && v.powerup_at(a.tile) == nullptr;
         if (!free_to_go) {
             if (held && waiting_.count(a.id) == 0) c.ledger.release(a.id, id());        // walking, carrying, hurt: the economy's again (a thief on its way to its waiting place stays ours)
             continue;
@@ -519,12 +540,7 @@ void RaidTask::step(TaskContext& c) {
         }
         if (!held && !c.ledger.take(a.id, id())) continue;                              // a task of a higher rank has it
         // (plan.breach) the hole of the hill worth a raid is shut by bombs and this Thief is nearer to it than any Bomber: it steps on the bomb nearest to it (the engine sets it off: 2 hit points,
-        // a throw of four tiles and a stun) and raids the open hole at a later look; requested after play, a Thief that hits the bomb flies a few tiles and the hole is open
-        {
-            const auto st = stepping_.find(a.id);
-            if (st != stepping_.end() && now < st->second + 120u) continue;              // (on its way to the bomb, or flying from it)
-            if (st != stepping_.end()) stepping_.erase(st);
-        }
+        // a throw of four tiles and a stun) and raids the open hole as soon as it can be ordered (above); requested after play, a Thief that hits the bomb flies a few tiles and the hole is open
         if (a.hp >= kBreachThiefHp) {
             const int breach = breach_team(v, c.map, tactics_.plan, c.seat);
             if (breach >= 0 && breach_by_thief(v, c.map, tactics_.plan, breach)) {
@@ -536,7 +552,7 @@ void RaidTask::step(TaskContext& c) {
                 }
                 if (step != nullptr && !occupied(v, step->tile)) {
                     c.orders.move({a.id}, step->tile, Priority::Normal);
-                    stepping_[a.id] = now;
+                    stepping_[a.id] = Stepping{now, a.hp, step->tile};
                     ++breach_steps_;
                     continue;
                 }

@@ -94,7 +94,7 @@ No row moves beyond its noise, and neither do kills in the base or the ticks an 
 
 **The breach** (phase 2, Hard: `LevelPlan::breach`, `--tune breach=0|1`; a report from play: a player bombs the tiles in front of the own thief hole and no bot raids that hill again). The raid task left a hole with no open tile alone, and the counters leave the bombs on another hill's ground alone. Now, while the bot has a Thief, the hole of the hill with the most in its box (at least `raid_min_loot`) is opened in one of two ways, by whichever ant stands nearer to it (`RaidTask::breach_team`, `breach_by_thief`; a tie goes to the Bomber):
 
-- the Thief (6 hit points or more) steps on a bomb of the hole: the original's landing rule sets it off (docs/GAME_REVERSE_ENGINEERING.md, "Landing blocks"), the Thief loses 2 hit points, is thrown and stunned, and raids the open hole at a later look (requested after play);
+- the Thief (6 hit points or more) steps on a bomb of the hole: the original's landing rule sets it off (docs/GAME_REVERSE_ENGINEERING.md, "Landing blocks"), the Thief loses 2 hit points, is thrown and stunned, and is ordered on at the first look at which a player could order it (the order ends the stun, as a click does), then raids the open hole (requested after play: play no different from a human);
 - an own Bomber walks to a tile beside a bomb over no other bomb and defuses it: the bomb task's last job, after the bombs that harm the own economy, the ally's and a busy route.
 
 Not when two enemy ants that could strike stand within 3 tiles of the hole. Against the rival (seeds 1 to 60, 360 matches) only its bunker matches change (66), new minus old per match:
@@ -103,8 +103,9 @@ Not when two enemy ants that could strike stand within 3 tiles of the hole. Agai
 | --- | --- | --- | --- |
 | Bomber only | +13.6 (6.5) | -54 (23) | -7 (10) |
 | Bomber or Thief | +22.0 (9.8) | -43 (23) | -23 (14) |
+| Bomber or Thief, the Thief ordered on in its stun | +20.5 (7.7) | -25 (15) | -4 (7) |
 
-The Thief's way opens the hole more often, and costs the Hard bots a little of their own score (the Thief's hit points and its trips; inside two standard errors). The turtle shuts its hole with fire walls, not bombs, and plays as before: a breach of walls is not built.
+The Thief's way opens the hole more often. While the Thief waited out its stun (about 52 ticks) and a hold of 120 ticks it cost the Hard bots a little of their own score; ordered on in its stun, as a player would, that cost is gone. The turtle shuts its hole with fire walls, not bombs, and plays as before: a breach of walls is not built.
 
 ### What was measured for the counters
 

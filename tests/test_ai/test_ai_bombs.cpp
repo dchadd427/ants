@@ -502,7 +502,7 @@ void run_bombs_tests() {
         ASSERT_TRUE(score[0] * 100 >= score[1] * 97);                                         // (the same score within 3 percent: under the rules number 14 the shipped bots with the detour score 100.0 percent of the bot as it was over these 24 seeds, 194,800 against 194,875, and walk into 403 bombs against 454; with the unstick batch off they scored 98.0 percent (191,630 against 195,490): 24 seeds swing about 2 percent, and over seeds 25 to 120 the same bots score 100.3 percent)
     } TEST_END();
 
-    TEST_CASE("AI51.13 The Breach (Hard; Requested After Play: A Player Bombs The Tiles In Front Of The Own Hole And No Bot Raids It Again): The Bombs That Shut The Thief Hole Of A Hill Worth A Raid Are Cleared, And The Thief Raids: The Bomber Defuses One When It Is Nearer, Else The Thief Steps On One (It Is Thrown, Hurt And Stunned, Then Raids); Without The Rule Nobody Touches Them; Not With Two Enemy Ants At The Hole, Not Without A Thief") {
+    TEST_CASE("AI51.13 The Breach (Hard; Requested After Play: A Player Bombs The Tiles In Front Of The Own Hole And No Bot Raids It Again): The Bombs That Shut The Thief Hole Of A Hill Worth A Raid Are Cleared, And The Thief Raids: The Bomber Defuses One When It Is Nearer, Else The Thief Steps On One (It Is Thrown, Hurt And Stunned, And Is Ordered On As Soon As A Player Could, Which Ends The Stun, Then Raids); Without The Rule Nobody Touches Them; Not With Two Enemy Ants At The Hole, Not Without A Thief") {
         const TileCoord foe = kFightHills[1];
         const std::array<TileCoord, 3> hole = {TileCoord{foe.x + 4, foe.y + 1}, TileCoord{foe.x + 4, foe.y + 2}, TileCoord{foe.x + 4, foe.y + 3}};
         enum class Case { Breach, ThiefSteps, Off, Guarded, NoThief };
@@ -512,7 +512,7 @@ void run_bombs_tests() {
             for (const TileCoord& t : hole) sim.grid_mut().place_bomb(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
             sim.set_player_score(1, 300);
             sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{k == Case::ThiefSteps ? 20 : 34, 8});                  // (the one nearer to the hole opens it)
-            if (k != Case::NoThief) sim.spawn_unit(0, sim::AntType::Thief, TileCoord{k == Case::ThiefSteps ? 34 : 24, 8});
+            const uint32_t thief = k == Case::NoThief ? 0u : sim.spawn_unit(0, sim::AntType::Thief, TileCoord{k == Case::ThiefSteps ? 34 : 24, 8});
             for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{8 + i, 12});
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2, foe.y + 14});
             if (k == Case::Guarded) {
@@ -521,7 +521,13 @@ void run_bombs_tests() {
             LevelPlan plan = plan_for(Level::Hard);
             plan.breach = k != Case::Off;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
-            rig.run(1500);
+            uint32_t stunned = 0, longest = 0;                                                                  // (the Thief's stun after the blast, in ticks)
+            for (int t = 0; t < 1500; ++t) {
+                rig.tick();
+                const bool st = thief != 0u && sim.get_unit(thief).hp > 0 && sim.get_unit(thief).state == sim::UnitState::Stunned;
+                stunned = st ? stunned + 1u : 0u;
+                longest = std::max(longest, stunned);
+            }
             size_t left = 0;
             for (const TileCoord& t : hole) left += sim.grid().has_bomb_at(t) ? 1u : 0u;
             const StandardBot& bot = rig.as<StandardBot>();
@@ -529,6 +535,10 @@ void run_bombs_tests() {
                 ASSERT_TRUE(left < 3u);
                 ASSERT_EQ(bot.bombs().defused() >= 1u, k == Case::Breach);                                      // (none defused, a bomb gone: the Thief set it off)
                 ASSERT_EQ(bot.raids().breach_steps() >= 1u, k == Case::ThiefSteps);
+                if (k == Case::ThiefSteps) {                                                                      // it is ordered on as a player would: the order ends the stun (a Thief's lasts 2610 ms, 52 ticks)
+                    ASSERT_TRUE(longest >= 1u);
+                    ASSERT_TRUE(longest <= 4u + 4u + 1u);                                                       // (the look interval and the reaction delay of the rig)
+                }
                 ASSERT_TRUE(bot.raids().raids_ordered() >= 1u);
                 ASSERT_TRUE(sim.get_player_score(1) < 300);                                                   // (the Thief raided the hill)
             } else {
