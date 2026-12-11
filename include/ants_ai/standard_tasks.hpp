@@ -537,6 +537,11 @@ private:
     /// What shuts the hole of `team` for the thief `thief` now: Walls (no hill, or the walls, bombs and solid tiles leave fewer tiles in front of it than the plan asks: they last for minutes), Held (an ant on
     /// the raid tile or on the tiles in front of it, an own thief on the raid tile: a matter of seconds), or Open
     enum class Hole : uint8_t { Open, Walls, Held };
+public:
+    /// (plan.breach) The team whose thief hole the bot's Bomber opens: an enemy (not the ally) whose box holds at least plan.raid_min_loot, whose hole has fewer than plan.raid_min_free open tiles and a bomb
+    /// of another team on one of them, with at most one enemy ant that could strike within 3 tiles of the hole, while the bot has a Thief; the one with the most in its box. -1: none
+    static int breach_team(const BotView& view, const MapInfo& map, const LevelPlan& plan, uint8_t seat) noexcept;
+private:
     Hole hole_state(TaskContext& context, uint8_t team, uint32_t thief) const;
     /// Whether the hole of `team` cannot be raided now by the thief `thief` (anything but Open)
     bool hole_shut(TaskContext& context, uint8_t team, uint32_t thief) const;

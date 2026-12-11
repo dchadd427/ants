@@ -508,6 +508,15 @@ void BombTask::step(TaskContext& c) {
             return;
         }
     }
+    // (plan.breach) the bombs that shut the thief hole of a hill worth a raid: the last of the jobs (harm 4), after the bombs that harm the own economy, the ally's and a busy route
+    const int breach = RaidTask::breach_team(v, c.map, plan, c.seat);
+    const auto breach_bomb = [&](const BombView& b) {
+        if (breach < 0) return false;
+        for (const sim::TileCoord& e : east_tiles(c.map.hill(static_cast<uint8_t>(breach)))) {
+            if (e == b.tile) return true;
+        }
+        return false;
+    };
     // the harmful bombs, the nearest to the hill first
     const HillInfo& hill = c.map.hill(c.seat);
     const BombView* pick = nullptr;
@@ -519,10 +528,14 @@ void BombTask::step(TaskContext& c) {
         if (b.owner == c.seat || (v.ally() < sim::MAX_PLAYERS && b.owner == v.ally()) || (plan.gate_spare_map_bombs && tactics_.gate_goals_live && b.owner >= sim::MAX_PLAYERS)) continue;   // an own or an allied bomb is no enemy's; a gate map's own bombs (no team, 255) are its gate, which the live gate goals defuse on their way (goals exhausted or in the fallback: countered as on any map)
         const auto bl = black_.find(key_of(b.tile));
         if (bl != black_.end() && bl->second > now) continue;
-        const int harm = harm_to(v, c.map, plan, b.tile, b.owner >= sim::MAX_PLAYERS, &tactics_.shut_in);                 // the own economy first, then the ally's (only a Bomber goes there)
+        int harm = harm_to(v, c.map, plan, b.tile, b.owner >= sim::MAX_PLAYERS, &tactics_.shut_in);                 // the own economy first, then the ally's (only a Bomber goes there)
+        if (harm == 0 && breach_bomb(b)) harm = 4;
         if (harm == 0) continue;
         HazardGround ground = HazardGround::Own;
-        if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS) {
+        if (harm == 4) {
+            if (few_ants) continue;                                                                      // (a breach is another hill's ground)
+            ground = HazardGround::Foreign;
+        } else if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS) {
             ground = harm == 2 ? HazardGround::Foreign : hazard_ground(v, c.map, plan, b.tile);          // (the ally's yard is not the bot's own ground)
             if (ground != HazardGround::Own && few_ants) continue;                                       // the last ants do not leave their own ground
         }
@@ -566,7 +579,13 @@ void BombTask::step(TaskContext& c) {
             if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS && few_ants && (hazard_ground(v, c.map, plan, b.tile) != HazardGround::Own || harm == 2)) continue;
             cands.push_back(Cand{&b, harm});
         }
-        if (cands.empty() && !v.bombs().empty()) {                                                       // no bomb harms the hill or a pile: the bombs that shut a busy route (every 60 looks' worth of ticks, the walk is measured)
+        if (cands.empty() && breach >= 0 && !few_ants) {                                                  // (plan.breach) no bomb harms the seat: the bombs of the hole to open
+            for (const BombView& b : v.bombs()) {
+                const auto bl = black_.find(key_of(b.tile));
+                if ((bl == black_.end() || bl->second <= now) && breach_bomb(b)) cands.push_back(Cand{&b, 4});
+            }
+        }
+        if ((cands.empty() || cands.front().harm == 4) && !v.bombs().empty()) {                           // no bomb harms the hill or a pile: the bombs that shut a busy route (every 60 looks' worth of ticks, the walk is measured)
             if (route_tick_ == 0 || now >= route_tick_ + 60u) {
                 route_tick_ = now;
                 find_route_bombs(v, c.map, open);

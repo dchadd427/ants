@@ -269,6 +269,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.vicinity_hunt = true;
             p.smart_counters = true;
             p.own_ground_counters = true;            // the counters clear an enemy's bomb or fire wall on the own ground or beside a pile with a claim, not on another hill's ground (docs/BOT_FIGHT.md)
+            p.breach = true;                         // ... and the bombs that shut the hole of a hill worth a raid (docs/BOT_FIGHT.md, "The breach")
             p.opportunity = true;                    // the kill batch (docs/BOT_FIGHT.md): Hard strikes the kill that one blow gives, and starts no fight that no walk reaches
             p.opportunity_still = 20;                // ... only at an enemy that has stood on its tile for a second: the ones that stop for a moment are gone when the striker comes (7 in 10 jobs)
             p.opportunity_skip_guard = true;         // ... and not at a Combat Ant at rest (its reflex meets the striker on the way)

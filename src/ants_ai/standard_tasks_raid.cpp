@@ -115,6 +115,38 @@ RaidTask::Hole RaidTask::hole_state(TaskContext& c, uint8_t t, uint32_t thief_id
     return Hole::Open;
 }
 
+int RaidTask::breach_team(const BotView& v, const MapInfo& map, const LevelPlan& plan, uint8_t seat) noexcept {
+    if (!plan.breach || !v.has_grid()) return -1;
+    bool thief = false;
+    for (const AntView& a : v.mine()) thief = thief || a.type == sim::AntType::Thief;
+    if (!thief) return -1;                                                            // (a breach is for a raid: no Thief, no raid)
+    const sim::Grid& grid = v.grid();
+    int best = -1;
+    int32_t best_score = -1;
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const TeamRow& row = v.rows()[t];
+        const HillInfo& h = map.hill(t);
+        if (t == seat || (v.ally() < sim::MAX_PLAYERS && t == v.ally()) || !row.present || row.dropped || !h.present || row.score < static_cast<int32_t>(plan.raid_min_loot)) continue;
+        const std::array<sim::TileCoord, 3> hole = east_tiles(h);
+        size_t open = 0;
+        bool bombed = false;
+        for (const sim::TileCoord& e : hole) {
+            const EastTile k = classify_tile(grid, e);
+            open += k == EastTile::Open || k == EastTile::Bare ? 1u : 0u;
+            for (const BombView& b : v.bombs()) bombed = bombed || (b.tile == e && b.owner != seat && !(v.ally() < sim::MAX_PLAYERS && b.owner == v.ally()));
+        }
+        if (open >= plan.raid_min_free || !bombed) continue;
+        size_t guards = 0;                                                            // (a Bomber alone does not walk into a guard of two)
+        for (const AntView& e : v.others()) guards += !e.holding && !(v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) && e.tile.chebyshev_dist(hole[1]) <= 3 ? 1u : 0u;
+        if (guards > 1) continue;
+        if (row.score > best_score) {
+            best = t;
+            best_score = row.score;
+        }
+    }
+    return best;
+}
+
 bool RaidTask::hole_shut(TaskContext& c, uint8_t t, uint32_t thief_id) const { return hole_state(c, t, thief_id) != Hole::Open; }
 
 const MapInfo::NowField& RaidTask::joined_now(TaskContext& c) {
