@@ -561,8 +561,16 @@ bool Application::set_aspect(Aspect aspect) {
     update_picture();
     if (state_ == AppState::Playing) {
         const LayoutRect view = layout_.view();
-        const float level = zoom::level_for_match(zoom_wanted_, zoom_fit(), zoom_limits());
+        const zoom::Limits limits = zoom_limits();
+        const zoom::Fit fit = zoom_fit();
+        const float bottom = std::max(zoom::floor_zoom(fit), limits.min_zoom);
+        const float top = std::min(limits.max_zoom, zoom::kIn);
+        const float level = renderer_->is_view_3d_active()
+            ? std::clamp(std::isfinite(zoom_wanted_) && zoom_wanted_ > 0.0f ? zoom_wanted_ : zoom::kNormal,
+                         std::min(bottom, top), top)
+            : zoom::level_for_match(zoom_wanted_, fit, limits);
         camera.zoom = level;
+        zoom_target_ = level;
         const double ox = middle_x - zoom::visible_exact(view.w, level) / 2.0;
         const double oy = middle_y - zoom::visible_exact(view.h, level) / 2.0;
         camera.set_origin(level == zoom::kNormal ? std::floor(ox + 0.5) : ox, level == zoom::kNormal ? std::floor(oy + 0.5) : oy, current_level_.width(), current_level_.height());
