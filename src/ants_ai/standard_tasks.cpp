@@ -799,7 +799,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         }
     }
     // more defenders: Combat Ants first, then the nearest
-    const size_t wanted = f.hunt ? plan.hunt_force : f.assault ? f.force : f.offence ? plan.skirmish_force : f.intruder ? plan.defenders + 1u : f.fire ? plan.defenders + (f.raider ? plan.raider_extra : plan.fire_defence_extra) : by_strength ? frame.wanted : plan.defenders + (tactics_.guard_stance ? 1u : 0u);
+    const size_t wanted = f.hunt ? plan.hunt_force : f.assault ? f.force : f.offence ? plan.skirmish_force : f.intruder ? plan.defenders : f.fire ? plan.defenders + (f.raider ? plan.raider_extra : plan.fire_defence_extra) : by_strength ? frame.wanted : plan.defenders + (tactics_.guard_stance ? 1u : 0u);
     const bool no_refill = plan.score_discipline && f.offence && f.losses >= 1;
     const bool eg_now = tactics_.gone && plan.gone;
     if (defence && (plan.defend_all_types || plan.victim_answers || plan.defend_by_strength)) {
@@ -892,6 +892,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         if (a == nullptr) continue;
         if ((combat_only && a->type != sim::AntType::Combat) || (opener != 0 && a->id != opener)) continue;
         if (on_fire && a->type != sim::AntType::Fire) continue;                  // (the others wait where they stand until the blow has thrown the target off the wall)
+        if (f.intruder && target->state == sim::UnitState::Walking) continue;     // (an intruder that walks is not chased: a click lands where it was; it is struck when it stops to work or stand)
         bool need = false;
         bool again = false;
         if (!d.second.ordered) need = a->takes_orders();

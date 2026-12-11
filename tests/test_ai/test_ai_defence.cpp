@@ -14,6 +14,7 @@
 //   AI35.9  who is an intruder (intruder_post): an enemy that plants a bomb or puts out fire within 2 tiles of the own thief hole or gate ring, a Fire Ant that stands on one of those tiles; not one 3 tiles away, an own ant, a Thief on the ring, the ring with hole_only
 //   AI35.10 an enemy Fire Ant that puts out the walls of the thief hole is fought at every level, Easy included, the Fire Ant of the walls among the ants sent, and it is struck
 //   AI35.11 an enemy Fire Ant that fires the gate in is still fought after the walls of the ring go out
+//   AI35.12 an intruder that walks is not chased: no strike order at a look that sees it walking, strike orders while it stops to plant
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -813,6 +814,52 @@ void run_defence_tests() {
             }
             ASSERT_TRUE(cleared != 0);
             ASSERT_TRUE(!alive(sim, enemy) || sim.get_unit(enemy).hp < hp_at_clear);
+        }
+    } TEST_END();
+
+    TEST_CASE("AI35.12 An Intruder That Walks Is Not Chased (A Click Lands Where It Was): An Enemy Bomber Plants Bombs On The Ring Round The Gate And Walks Between Them; No Strike Order Is Given At A Look That Sees It Walking, And Strike Orders Are Given While It Stops") {
+        for (const Level level : {Level::Easy, Level::Hard}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 362);
+            const TileCoord h = kFightHills[0];
+            const std::array<TileCoord, 2> spots = {TileCoord{h.x - 1, h.y - 2}, TileCoord{h.x + 3, h.y - 2}};
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{h.x + 6 + i, h.y + 1});
+            const uint32_t enemy = sim.spawn_unit(1, sim::AntType::Bomber, TileCoord{h.x + 1, h.y - 4});
+            sim.spawn_unit(1, sim::AntType::Worker, TileCoord{40, 40});
+            const MapInfo map(sim);
+            LevelPlan plan = defence_plan(level);
+            plan.raider_hunt = false;                                                                             // (the subject is the fight of the intruder: no other hunt goes after the Bomber)
+            plan.fire_defence = false;
+            Rig rig(sim, 0, level, std::make_unique<StandardBot>(plan), level == Level::Easy ? 0u : 4u, 4);
+            rig.run(3);
+            size_t step = 0;
+            size_t walking_strikes = 0;
+            size_t strikes = 0;
+            size_t walking_looks = 0;
+            for (int t = 0; t < 900 && alive(sim, enemy); ++t) {
+                const sim::AntSnapshot* e = snapshot_of(sim, enemy);
+                if (e != nullptr && (e->state == sim::UnitState::Idle || e->state == sim::UnitState::GuardIdle) && sim.current_tick() % 5 == 0) {
+                    const TileCoord spot = spots[(step / 2) % 2];
+                    if (step % 2 == 0) sim.apply_command(command_of(CommandType::GroupSpecial, 1, {enemy}, spot.x, spot.y));                      // plant a bomb on the ring
+                    else sim.apply_command(command_of(CommandType::GroupMove, 1, {enemy}, spots[((step / 2) + 1) % 2].x, spots[((step / 2) + 1) % 2].y - 2));   // walk to the next spot
+                    ++step;
+                }
+                const size_t before = rig.proposed.size();
+                rig.tick();
+                if (rig.looks.empty() || rig.looks.back() != sim.current_tick()) continue;
+                const BotView view = BotView::build(sim, 0, &map);
+                bool walking = false;
+                for (const AntView& a : view.others()) walking = walking || (a.id == enemy && a.state == sim::UnitState::Walking);
+                walking_looks += walking ? 1u : 0u;
+                for (size_t k = before; k < rig.proposed.size(); ++k) {
+                    if (rig.proposed[k].second.type != CommandType::GroupAttack) continue;
+                    ++strikes;
+                    walking_strikes += walking ? 1u : 0u;
+                }
+            }
+            ASSERT_TRUE(walking_looks >= 1u);                                                                    // (the premise: some looks saw it walking)
+            ASSERT_EQ(walking_strikes, 0u);
+            ASSERT_TRUE(strikes >= 1u);
         }
     } TEST_END();
 }

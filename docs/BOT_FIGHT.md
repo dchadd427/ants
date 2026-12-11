@@ -75,6 +75,15 @@ The numbers are in `LevelPlan` (`counter_home_radius` 6, `counter_claim_percent`
 
 `bot_arena --map shipped --seeds 1..6 --seat 0=doser --seat 1=hard --seat 2=idle --seat 3=idle` repeats a row.
 
+**The fight of an intruder** (phase 1, every level; `LevelPlan::intruder_defence`, `--tune intruders=0|1`). An enemy ant that lights or puts out fire, or plants or defuses a bomb, within 2 tiles of the own hole or gate ring, or a Fire or Bomber Ant that stands on one of those tiles, is fought (`intruder_post`, `FightTask::start_intruder_fights`). The fight runs outside the one-fire-hunt cap and its odds check, takes the level's defenders and the keeper of the walls when the intruder works at the hole, lasts while the intruder works there or blows land (200 ticks after the last, 1,200 at most), and gives no strike order while the intruder walks: a click lands where it was, and with Easy's look of 100 ticks two defenders spent 1,300 ticks on a walking Bomber without a blow. The walls of the hole are not lit while an intruder works there. Against the same table, the bot's score per match, new minus old (standard error):
+
+| against | Easy (36 matches) | Medium (180) | Hard (36) |
+| --- | --- | --- | --- |
+| doser | +0 (0) | +3.5 (5.5) | +9 (10) |
+| saboteur | +8 (26) | +11 (15) | +5 (27) |
+
+No level loses score. Kills in the base and the ticks an intruder stays move inside the noise: these bench bots rarely stand still at the hole, and the doser never works against Easy, which lights no wall.
+
 ### What was measured for the counters
 
 `bot_arena` (the old counters are `--tune ownground=0`: the same state hash as the build before the change in 192 matches). Four Hard bots of the same plan play each map (seeds 1 to 60; 1 to 180 on TREASURE); the table gives the mean score of a seat with its standard error, the scores of the four seats added (new minus old, per match, with the standard error over the matches), and the seats that ended under 800 points.
