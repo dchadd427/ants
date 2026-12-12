@@ -47,6 +47,8 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
+  padding: 10px 0 10px 18px;
+  margin: -10px 0 -10px -18px;
 }
 
 .nav-right {
