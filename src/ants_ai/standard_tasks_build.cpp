@@ -190,12 +190,48 @@ void WallTask::step(TaskContext& c) {
             }
         }
     }
+    // (requested: an enemy Fire Ant that puts out the walls of the hole is killed or driven out of the base before they are lit again; the keeper cannot break off its clip, so an enemy next
+    // to it gets a free hit) no wall is lit or renewed while an enemy works at the hole (intruder_post), or while an enemy Fire Ant that was seen putting out a wall of the hole is still in the
+    // base (in_base), unless a Thief is about to raid (kRaidNearTiles of the raid tile); and never on a tile with an enemy ant within kFreeHitTiles that stands there and could strike (it carries nothing; one that walks past is no threat).
+    // The fight takes the intruder on, the keeper with it (FightTask::start_intruder_fights). Any enemy Fire Ant in the base held the walls in a first cut: in matches of four bots Fire Ants
+    // pass by all the time, the hole stood open and the Thieves raided more
+    constexpr int32_t kRaidNearTiles = 6;
+    constexpr int32_t kFreeHitTiles = 2;
+    bool intruded = false;
+    bool doser_in_base = false;
+    if (plan.intruder_defence) {
+        for (const AntView& e : v.others()) {
+            if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
+            const bool at_hole = intruder_post(v, hill, e, true).x >= 0;
+            intruded = intruded || at_hole;
+            if (at_hole && e.type == sim::AntType::Fire && e.state == sim::UnitState::ExtinguishingFire) dosers_.insert(e.id);
+        }
+        for (auto it = dosers_.begin(); it != dosers_.end();) {
+            const AntView* e = find_ant(v.others(), *it);
+            if (e == nullptr || !in_base(hill, e->tile)) {
+                it = dosers_.erase(it);                                                   // dead, out of sight, or out of the base
+            } else {
+                doser_in_base = true;
+                ++it;
+            }
+        }
+    }
+    bool raid_near = false;
+    for (const ThiefSighting& t : tactics_.memory.thieves()) raid_near = raid_near || (!t.carrying && t.tile.chebyshev_dist(hill.raid) <= kRaidNearTiles);
+    intruded = intruded || (doser_in_base && !raid_near);
+    const auto free_hit = [&](sim::TileCoord tile) {
+        if (!plan.intruder_defence) return false;
+        for (const AntView& e : v.others()) {
+            if (!(v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) && !e.holding && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(tile) <= kFreeHitTiles) return true;
+        }
+        return false;
+    };
     int pick = -1;
     int32_t best_d = 0;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
-    if (tactics_.wall_demand && !opening && !have_counter) {
+    if (tactics_.wall_demand && !opening && !have_counter && !intruded) {
         for (int i = 0; i < 3; ++i) {
-            if (st.tile[static_cast<size_t>(i)] != EastTile::Open) continue;
+            if (st.tile[static_cast<size_t>(i)] != EastTile::Open || free_hit(tiles[static_cast<size_t>(i)])) continue;
             const auto f = failed_until_.find(i);
             if (f != failed_until_.end() && f->second > now) continue;
             const int32_t d = keeper->tile.chebyshev_dist(tiles[static_cast<size_t>(i)]);
@@ -206,12 +242,12 @@ void WallTask::step(TaskContext& c) {
         }
     }
     int renew = -1;
-    if (tactics_.wall_demand && pick < 0 && !have_counter && plan.renew_lead_ticks > 0) {
+    if (tactics_.wall_demand && pick < 0 && !have_counter && !intruded && plan.renew_lead_ticks > 0) {
         // calm: no thief within twelve tiles of the raid tile (it would be there before a new wall: the tile is open for about 60 ticks, a thief needs 8 per tile)
         bool calm = true;
         for (const ThiefSighting& t : tactics_.memory.thieves()) calm = calm && t.tile.chebyshev_dist(hill.raid) > 12;
         for (int i = 0; i < 3 && calm && renew < 0; ++i) {
-            if (st.tile[static_cast<size_t>(i)] != EastTile::Wall || renew_blacked(i, now)) continue;
+            if (st.tile[static_cast<size_t>(i)] != EastTile::Wall || renew_blacked(i, now) || free_hit(tiles[static_cast<size_t>(i)])) continue;
             const uint64_t seen = tactics_.memory.wall_seen(tiles[static_cast<size_t>(i)]);
             const uint64_t travel = 8u * static_cast<uint64_t>(keeper->tile.chebyshev_dist(tiles[static_cast<size_t>(i)])) + 30u;       // the ant may be away at a pile
             if (seen == 0 || now + plan.renew_lead_ticks + travel < seen + sim::LIFETIME_180S_TICKS) continue;
@@ -472,6 +508,16 @@ void BombTask::step(TaskContext& c) {
             return;
         }
     }
+    // (plan.breach) the bombs that shut the thief hole of a hill worth a raid: the last of the jobs (harm 4), after the bombs that harm the own economy, the ally's and a busy route
+    const int breach_hill = RaidTask::breach_team(v, c.map, plan, c.seat);
+    const int breach = RaidTask::breach_by_thief(v, c.map, plan, breach_hill) ? -1 : breach_hill;   // (a Thief nearer to the hole steps on a bomb itself: RaidTask)
+    const auto breach_bomb = [&](const BombView& b) {
+        if (breach < 0) return false;
+        for (const sim::TileCoord& e : east_tiles(c.map.hill(static_cast<uint8_t>(breach)))) {
+            if (e == b.tile) return true;
+        }
+        return false;
+    };
     // the harmful bombs, the nearest to the hill first
     const HillInfo& hill = c.map.hill(c.seat);
     const BombView* pick = nullptr;
@@ -483,10 +529,14 @@ void BombTask::step(TaskContext& c) {
         if (b.owner == c.seat || (v.ally() < sim::MAX_PLAYERS && b.owner == v.ally()) || (plan.gate_spare_map_bombs && tactics_.gate_goals_live && b.owner >= sim::MAX_PLAYERS)) continue;   // an own or an allied bomb is no enemy's; a gate map's own bombs (no team, 255) are its gate, which the live gate goals defuse on their way (goals exhausted or in the fallback: countered as on any map)
         const auto bl = black_.find(key_of(b.tile));
         if (bl != black_.end() && bl->second > now) continue;
-        const int harm = harm_to(v, c.map, plan, b.tile, b.owner >= sim::MAX_PLAYERS, &tactics_.shut_in);                 // the own economy first, then the ally's (only a Bomber goes there)
+        int harm = harm_to(v, c.map, plan, b.tile, b.owner >= sim::MAX_PLAYERS, &tactics_.shut_in);                 // the own economy first, then the ally's (only a Bomber goes there)
+        if (harm == 0 && breach_bomb(b)) harm = 4;
         if (harm == 0) continue;
         HazardGround ground = HazardGround::Own;
-        if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS) {
+        if (harm == 4) {
+            if (few_ants) continue;                                                                      // (a breach is another hill's ground)
+            ground = HazardGround::Foreign;
+        } else if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS) {
             ground = harm == 2 ? HazardGround::Foreign : hazard_ground(v, c.map, plan, b.tile);          // (the ally's yard is not the bot's own ground)
             if (ground != HazardGround::Own && few_ants) continue;                                       // the last ants do not leave their own ground
         }
@@ -530,7 +580,13 @@ void BombTask::step(TaskContext& c) {
             if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS && few_ants && (hazard_ground(v, c.map, plan, b.tile) != HazardGround::Own || harm == 2)) continue;
             cands.push_back(Cand{&b, harm});
         }
-        if (cands.empty() && !v.bombs().empty()) {                                                       // no bomb harms the hill or a pile: the bombs that shut a busy route (every 60 looks' worth of ticks, the walk is measured)
+        if (cands.empty() && breach >= 0 && !few_ants) {                                                  // (plan.breach) no bomb harms the seat: the bombs of the hole to open
+            for (const BombView& b : v.bombs()) {
+                const auto bl = black_.find(key_of(b.tile));
+                if ((bl == black_.end() || bl->second <= now) && breach_bomb(b)) cands.push_back(Cand{&b, 4});
+            }
+        }
+        if ((cands.empty() || cands.front().harm == 4) && !v.bombs().empty()) {                           // no bomb harms the hill or a pile: the bombs that shut a busy route (every 60 looks' worth of ticks, the walk is measured)
             if (route_tick_ == 0 || now >= route_tick_ + 60u) {
                 route_tick_ = now;
                 find_route_bombs(v, c.map, open);

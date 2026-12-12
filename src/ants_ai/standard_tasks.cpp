@@ -20,6 +20,12 @@ constexpr uint64_t kShunTicks = 900;          // an enemy ant that no order reac
 constexpr uint64_t kBlowTicks = 6;            // an attack order is one blow: an ant that is idle this long after the order LEFT has done it (or cannot)
 constexpr uint64_t kCantGoWindow = 24;        // an attack that shows "can't go" within this many ticks of leaving was refused by the path finder
 constexpr int32_t kInClipDistance = 2;        // plan.hit_in_clip: an ant at least this many tiles (Chebyshev) from a target that is in its hit clip may be ordered at it (its walk takes 17 ticks or more; the clip is 21 to 26)
+constexpr uint64_t kIntruderBound = 1200;     // the fight of an intruder lasts this long at the most (it ends sooner when the intruder has left the base: in_base)
+constexpr uint64_t kIntruderGather = 60;      // the odds of the fight of an intruder are weighed once its force has gathered (the level's defenders), or this long after it began
+constexpr int32_t kIntruderNear = 3;          // ... against the enemy ants within this many tiles of the intruder, the intruder too
+constexpr uint64_t kIntruderOddsPercent = 50; // ... and called off when the force has less than this share of their strength (one ant against two: a quarter)
+constexpr uint64_t kIntruderShun = 300;       // an intruder whose fight was called off on the odds is left alone this long (15 s)
+constexpr uint8_t kIntruderFinishHp = 2;      // ... unless it has this many hit points or fewer and the ants round it do not outweigh the force by those odds: then it is finished
 
 }  // namespace
 
@@ -184,6 +190,47 @@ void FightTask::start_fights(TaskContext& c) {
             fights_.emplace(e->id, std::move(f));
             ++fights_started_;
         }
+    }
+}
+
+// An intruder (every level, plan.intruder_defence): an enemy ant that lights or puts out fire, plants or defuses a bomb at the own thief hole or the ring round the gate, or a Fire or Bomber Ant that
+// stands on one of those tiles (intruder_post). A report from play: the bots answered damage only, so a Fire Ant that put out the walls of the hole or fired the gate in was left alone while the
+// keeper lit them again or the counters put them out (docs/BOT_FIGHT.md, "The intruder audit"). Its fight takes the keeper of the walls too when it works at the hole (the one ant that reaches a
+// target that stands on fire), and it is not one of the fire hunts (start_fire_defence: one at a time, an odds check): an intruder is always answered. A fire hunt that runs against it becomes its
+// fight (this runs after start_fire_defence)
+void FightTask::start_intruder_fights(TaskContext& c) {
+    const BotView& v = c.view;
+    const uint64_t now = v.tick();
+    const HillInfo& hill = c.map.hill(c.seat);
+    if (!tactics_.plan.intruder_defence || !hill.present || !v.has_grid() || v.mine().size() <= tactics_.reserve_of(v)) return;
+    const uint32_t duel_spare = duel_spare_of(tactics_);
+    for (const AntView& e : v.others()) {
+        const sim::TileCoord post = intruder_post(v, hill, e);
+        if (post.x < 0 || shunned(e.id, now)) continue;
+        bool at_hole = false;
+        for (const sim::TileCoord& t : east_tiles(hill)) at_hole = at_hole || t == post;
+        bool fire_striker = false;                                                // (a target on a fire wall is in reach of an own Fire Ant only; the keeper stays at the hole against a thief unless the intruder is there)
+        for (const AntView& a : v.mine()) fire_striker = fire_striker || (a.type == sim::AntType::Fire && (at_hole || a.id != duel_spare) && draft_ant(v, a, false));
+        if (!attackable(v, e, fire_striker)) continue;
+        const auto it = fights_.find(e.id);
+        if (it != fights_.end()) {                                            // a fight of another kind against it becomes the intruder's (its defenders stay)
+            Fight& f = it->second;
+            if (!f.intruder) ++intruder_fights_;
+            f.intruder = true;
+            f.fire = f.raider = f.thief = f.offence = f.hunt = f.assault = f.vicinity = f.ally = false;
+            f.anchor = post;
+            f.last_alarm = now;
+            continue;
+        }
+        Fight f;
+        f.target = e.id;
+        f.intruder = true;
+        f.anchor = post;
+        f.started = now;
+        f.last_alarm = now;
+        fights_.emplace(e.id, std::move(f));
+        ++fights_started_;
+        ++intruder_fights_;
     }
 }
 
@@ -571,7 +618,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         return;
     }
     // (the defence batch: defence.hpp) a fight that answers a blow is sized by the enemy ants near its target and kept up while the force is at least plan.defend_keep_percent of theirs (plan.defend_by_strength)
-    const bool defence = !f.offence && !f.fire && !f.thief;
+    const bool defence = !f.offence && !f.fire && !f.thief && !f.intruder;
     const bool by_strength = defence && plan.defend_by_strength && target != nullptr;
     const DefenceFrame frame = by_strength ? defence_frame(v, plan, target->tile, tactics_.guard_stance) : DefenceFrame{};
     if (target != nullptr) {
@@ -587,11 +634,12 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         return s;
     };
     // (the stand batch) the hunt of the Fire Ant that fires the gate in: while it stands on a fire wall only an own Fire Ant's blow reaches it (plan.fire_duel); the others wait until it is thrown off
-    const bool reach_fire = f.fire && plan.fire_duel;
+    const bool fire_like = f.fire || f.intruder;                                 // (an intruder is fought as a fire hunt is: the Fire Ants strike a target on a wall, the draft, the carriers of a shut ring)
+    const bool reach_fire = (f.fire && plan.fire_duel) || f.intruder;
     const bool on_fire = reach_fire && target != nullptr && v.has_grid() && v.grid().has_fire_at(target->tile);
-    const bool draft = f.fire && plan.fire_draft;
+    const bool draft = fire_like && plan.fire_draft;
     size_t ring_lit = 0;
-    if (f.fire && v.has_grid()) {
+    if (fire_like && v.has_grid()) {
         const HillInfo& own = c.map.hill(c.seat);
         if (own.present) ring_lit = ring_walls_lit(v, own);
     }
@@ -616,7 +664,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         const KillPlan kill = kill_plan(target->hp, combats, others);
         return target->hp < sim::AntUnit::MAX_HP && kill.possible && kill.blows <= plan.hunt_blows;
     };
-    const bool waits_for_clip = plan.health_aware && target != nullptr && (f.offence || f.fire || f.thief || f.defenders.empty() || kill_now() ||
+    const bool waits_for_clip = plan.health_aware && target != nullptr && (f.offence || fire_like || f.thief || f.defenders.empty() || kill_now() ||
                                                                            (by_strength && keep_defence(plan, own_strength(), frame.theirs, target->tile.chebyshev_dist(f.anchor), now - std::max(f.last_alarm, f.last_hurt))));
     // An enemy that was struck plays the hit clip for a second or so and cannot be attacked meanwhile: the fight waits for it while a kill is in reach (with the hit points on the view a wounded target
     // is finished, not given up at the first blow); every other reason that attackable() gives ends the fight
@@ -649,7 +697,33 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
     }
     // a wounded target is finished: the fight lingers on and the leash is longer (requested: if they are attacking an ant and it is low on health, they continue and try to kill it)
     const bool wounded = waits_for_clip && ((target->hp > 0 && target->hp <= 4) || w_blows > 0);
-    if (f.thief) {
+    if (f.intruder) {
+        // (requested: chase the intruder out of the base by attacking it, killing it or pursuing it, and stop once it has left) pursued, walking or not, while it is in the own base; the walls going
+        // out are no end of it
+        const sim::TileCoord post = intruder_post(v, c.map.hill(c.seat), *target);
+        if (post.x >= 0) {
+            f.anchor = post;
+            f.last_alarm = now;
+        }
+        if (!in_base(c.map.hill(c.seat), target->tile) || now > f.started + kIntruderBound) {
+            end = true;
+            return;
+        }
+        // (requested: at every look weigh the chance of a kill against the chance of being killed) once its force has gathered, the fight goes on while the force has at least
+        // kIntruderOddsPercent of the strength of the intruder and the enemy ants round it (the square law's number, Strength); a target one or two blows from death is finished unless the others round
+        // it outweigh the force by those odds. On the bench even odds called off one-on-one fights of a wounded defender and lost 49 points a match at Medium; half of theirs loses none
+        const Strength own = own_strength();
+        const Strength theirs = enemy_strength(v, target->tile, kIntruderNear, 0, plan.skirmish_enemy_cap);
+        const Strength around = enemy_strength(v, target->tile, kIntruderNear, target->id, plan.skirmish_enemy_cap);
+        const bool finish = target->hp <= kIntruderFinishHp && own.value() * 100u >= around.value() * kIntruderOddsPercent;
+        const bool gathered = f.defenders.size() >= plan.defenders || now >= f.started + kIntruderGather;
+        if (gathered && own.n > 0 && own.value() * 100u < theirs.value() * kIntruderOddsPercent && !finish) {
+            shunned_[f.target] = now + kIntruderShun;
+            ++intruder_aborts_;
+            end = true;
+            return;
+        }
+    } else if (f.thief) {
         const HillInfo& hill = c.map.hill(c.seat);
         if (target->holding || !hill.present || target->tile.chebyshev_dist(hill.raid) > kThiefRadius + 4 || now > f.last_alarm + plan.fight_linger_ticks) {
             end = true;                                                          // it has raided (it holds loot now), or it turned away
@@ -704,7 +778,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             if ((target->hp > 0 && target->hp <= blow_damage(a->type)) || w_blows == 1) keep = 1;       // one blow from death or water: finish it
             else if (combat_near) keep = 4;                                                             // a punch takes 2: an ant with 3 would be dead in two
         }
-        const bool carrying = a != nullptr && (a->holding || a->carried_points > 0) && !(shut && f.fire);              // (a carrier that cannot bank keeps striking)
+        const bool carrying = a != nullptr && (a->holding || a->carried_points > 0) && !(shut && fire_like);              // (a carrier that cannot bank keeps striking)
         if (a == nullptr || c.ledger.owner(it->first) != id() || a->hp < keep || carrying) {
             if (a == nullptr) ++f.losses;
             if (a != nullptr) c.ledger.release(it->first, id());
@@ -743,7 +817,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         }
     }
     // more defenders: Combat Ants first, then the nearest
-    const size_t wanted = f.hunt ? plan.hunt_force : f.assault ? f.force : f.offence ? plan.skirmish_force : f.fire ? plan.defenders + (f.raider ? plan.raider_extra : plan.fire_defence_extra) : by_strength ? frame.wanted : plan.defenders + (tactics_.guard_stance ? 1u : 0u);
+    const size_t wanted = f.hunt ? plan.hunt_force : f.assault ? f.force : f.offence ? plan.skirmish_force : f.intruder ? plan.defenders : f.fire ? plan.defenders + (f.raider ? plan.raider_extra : plan.fire_defence_extra) : by_strength ? frame.wanted : plan.defenders + (tactics_.guard_stance ? 1u : 0u);
     const bool no_refill = plan.score_discipline && f.offence && f.losses >= 1;
     const bool eg_now = tactics_.gone && plan.gone;
     if (defence && (plan.defend_all_types || plan.victim_answers || plan.defend_by_strength)) {
@@ -752,14 +826,18 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             return;
         }
     } else if (!no_refill && f.defenders.size() < wanted) {
+        // the keeper of the walls stays at the thief hole while a thief threatens it (duel_spare_of), unless the intruder works at the hole itself
+        bool at_hole = false;
+        for (const sim::TileCoord& t : east_tiles(c.map.hill(c.seat))) at_hole = at_hole || (f.intruder && f.anchor == t);
+        const uint32_t spare = at_hole ? 0u : duel_spare;
         std::vector<const AntView*> cands;
         for (const AntView& a : v.mine()) {
             // (the stand batch) a Fire Ant of the own side strikes the Fire Ant that fires the gate in; with the draft every ant that can strike does
-            const bool fire_striker = f.fire && plan.fire_duel && a.type == sim::AntType::Fire && a.id != duel_spare && draft_ant(v, a, shut);
+            const bool fire_striker = ((f.fire && plan.fire_duel) || f.intruder) && a.id != spare && a.type == sim::AntType::Fire && draft_ant(v, a, shut);   // (an intruder at the hole: the keeper of the walls too)
             if (f.defenders.count(a.id) != 0 || !(can_fight(v, a) || fire_striker || (draft && draft_ant(v, a, shut))) || (plan.reach_fights && !fire_striker && !walk_reaches(c.map, c.seat, a.tile, target->tile))) continue;
             if (f.ally && a.tile.chebyshev_dist(target->tile) > plan.ally_help_radius) continue;
             if (f.offence && a.tile.chebyshev_dist(target->tile) > (f.hunt ? plan.hunt_reach : f.assault ? plan.assault_reach : plan.skirmish_reach)) continue;
-            if (f.fire && a.tile.chebyshev_dist(target->tile) > (draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
+            if (fire_like && a.tile.chebyshev_dist(target->tile) > (draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
             if (f.assault && !assault_ant(a, f.pull, eg_now, plan.score_discipline)) continue;          // (an assault is made of the free ants, and of the Combat Ants of a bot that is behind)
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;         // the ants of a pick-up, a raid or a fight are not taken (the Fire Ant of the walls is, for the duel)
@@ -858,6 +936,7 @@ void FightTask::step(TaskContext& c) {
     }
     start_fights(c);
     start_fire_defence(c);
+    start_intruder_fights(c);
     start_offence(c);
     std::vector<Attack> attacks;
     for (auto it = fights_.begin(); it != fights_.end();) {

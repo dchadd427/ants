@@ -54,6 +54,16 @@ bool near_raid_tile(const BotView& view, const MapInfo& map, sim::TileCoord tile
 /// task when the fight ends. `struck`: the ant is the one that was struck, and it may still be in its hit clip (it takes orders as soon as the clip is over).
 bool can_defend(const BotView& view, const AntView& ant, const Tactics& tactics, const AntLedger& ledger, const MapInfo& map, bool struck = false);
 
+/// A team's base: the tiles within this many of its hill box (the thief hole and the gate ring are inside). The fight of an intruder pursues it while it is in the base and stops when it has left;
+/// the arena's intruder tally counts the same tiles
+inline constexpr int32_t kBaseTiles = 6;
+bool in_base(const HillInfo& hill, sim::TileCoord tile) noexcept;
+
+/// An enemy ant that works in the own base (the fight of an intruder, FightTask): one of a team that is neither the seat nor its ally that lights or puts out a fire wall, or plants or defuses a bomb,
+/// within 2 tiles of a tile of the own thief hole (east_tiles) or of the ring round the own gate (SabotageTask::ring_of), or a Fire or Bomber Ant that stands still on one of those tiles. The answer is the tile of the base
+/// that it is nearest to ({-1, -1}: it is no intruder). Measured from those tiles, not from the hill's origin: the hole is four tiles east of it. `hole_only`: the tiles of the thief hole alone
+sim::TileCoord intruder_post(const BotView& view, const HillInfo& hill, const AntView& enemy, bool hole_only = false) noexcept;
+
 /// How many ants a fight that answers a blow asks for: the level's defenders (one more in the last minute of a leader that guards); with defend_by_strength as many as the enemy has near the target
 /// (`enemies`) and plan.defend_extra more, at least the level's defenders and at most plan.defend_max
 size_t defence_wanted(const LevelPlan& plan, size_t enemies, bool guard_stance) noexcept;

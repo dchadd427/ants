@@ -413,8 +413,14 @@ LayoutRect GameMenuScale::rect(int32_t ux, int32_t uy, int32_t uw, int32_t uh) c
 GameMenuScale game_menu_scale(int32_t picture_w, int32_t picture_h, double output) noexcept {
     GameMenuScale s;
     const double o = output > 0.0 ? output : 1.0;
-    const int32_t k = static_cast<int32_t>(std::floor(std::min(static_cast<double>(picture_w) * o / kMenuPanelW, static_cast<double>(picture_h) * o / kMenuPanelH) + 1e-6));
-    if (k >= 1) {
+    const double raw_k = std::min(static_cast<double>(picture_w) * o / kMenuPanelW,
+                                  static_cast<double>(picture_h) * o / kMenuPanelH);
+    const int32_t k_fit = static_cast<int32_t>(std::floor(raw_k + 1e-6));
+    if (k_fit >= 1) {
+        // Keep ~10% breathing room around the modal on HiDPI/Retina displays (e.g. macOS Retina
+        // where raw_k can land just above an integer like 3.05 and stretch the menu to ~97% of the window).
+        const int32_t k_padded = static_cast<int32_t>(std::floor(raw_k * 0.90 + 1e-6));
+        const int32_t k = std::max<int32_t>(1, k_padded);
         s.f = static_cast<double>(k) / o;
     } else {
         s.f = std::max(0.2, std::min(static_cast<double>(picture_w) / kMenuPanelW, static_cast<double>(picture_h) / kMenuPanelH));

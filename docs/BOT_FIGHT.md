@@ -62,6 +62,51 @@ The numbers are in `LevelPlan` (`counter_home_radius` 6, `counter_claim_percent`
 
 **The bench bot `turtle`** (`tools/bench_turtle.hpp`, a seat for `bot_arena` and `bot_watch`, not a bot of the game) is the standard bot of Hard with every task switched off that sends an ant out of its own part of the map, and the mines round the hill on: it takes the Bomber and Fire power-ups of its side, keeps fire walls on its three hole tiles, lays bombs five to nine tiles round its hill, harvests its nearest piles, and never clears, raids or fights. `bot_watch` counts, for every seat, the defusals begun and the fires put out on ground that lies nearer another team's hill than its own, and the own ants that were blown up there (`defuses_at`, `outs_at`, `blasts_at`, by the team whose hill is nearest).
 
+**The intruder audit** (a report from play, 2026-12-11: an enemy Fire Ant puts out the walls of the bot's thief hole, or fires its gate in, and the bot relights or puts out the fires and never fights the ant). `bot_arena` counts per seat the enemy Fire and Bomber Ants that come within 6 tiles of the hill's box (`IntruderTally`, report format 11, `intruders`: intrusions, their ticks, the ones killed there; the counter changes nothing in a match). The bench bot `doser` (`tools/bench_doser.hpp`) takes a Fire and a Thief power-up, puts out every wall on the victim's three hole tiles, waits two tiles east of them, and raids when the hole is open. The baseline, one bench seat against one standard bot, two idle seats, the six shipped maps, seeds 1 to 6:
+
+| against | level | ticks an intruder stays | killed in the base |
+| --- | --- | --- | --- |
+| doser | Easy | 10,622 (Easy lights no wall: the Fire Ant stands there all match) | 0 percent |
+| doser | Medium | 2,069 | 36 percent |
+| doser | Hard | 438 | 31 percent |
+| saboteur | Easy | 1,035 | 2 percent |
+| saboteur | Medium | 665 | 23 percent |
+| saboteur | Hard | 398 | 35 percent |
+
+`bot_arena --map shipped --seeds 1..6 --seat 0=doser --seat 1=hard --seat 2=idle --seat 3=idle` repeats a row.
+
+**The fight of an intruder** (phase 1, every level; `LevelPlan::intruder_defence`, `--tune intruders=0|1`). An enemy ant that lights or puts out fire, or plants or defuses a bomb, within 2 tiles of the own hole or gate ring, or a Fire or Bomber Ant that stands on one of those tiles, is fought (`intruder_post`, `FightTask::start_intruder_fights`), outside the one-fire-hunt cap and its odds check, with the level's defenders and the keeper of the walls when the intruder works at the hole. The rules, as requested after play:
+
+- It is chased out of the base and no further: pursued while it is within 6 tiles of the hill box (`in_base`, the tiles the intruder tally counts), walking or not; the fight ends when it has left (or after 1,200 ticks).
+- At every look the fight weighs its chances: once its force has gathered, it goes on while the force has at least half the strength of the intruder and the enemy ants within 3 tiles of it (`Strength`); a target with 1 or 2 hit points is finished unless the ants round it outweigh the force by those odds. A fight that is called off leaves the ant alone for 300 ticks. Even odds (100 percent) called off one-on-one fights of a wounded defender and lost 49 points a match at Medium against the saboteur.
+- No free hit: the keeper cannot break off its clip, so no wall of the hole is lit while an enemy works at the hole, or while an enemy Fire Ant that was seen putting one out is still in the base (unless a Thief is within 6 tiles of the raid tile), and never on a tile with an enemy ant standing within 2 tiles that carries nothing. Holding the walls for any enemy Fire Ant in the base, or for ants that walk past, left the hole open in matches of four bots (AI51.9, AI58.7).
+
+Against the same benches, seeds 1 to 30 (180 matches a row), the bot's score per match, new minus old (standard error):
+
+| against | Easy | Medium | Hard |
+| --- | --- | --- | --- |
+| doser | +0.9 (0.9) | -2.3 (5.9) | +5.5 (5.4) |
+| saboteur | -10 (18) | -10 (14) | -10 (13) |
+
+No row moves beyond its noise, and neither do kills in the base or the ticks an intruder stays: these bench bots never fight back and rarely stand still at the hole, and the doser never works against Easy, which lights no wall.
+
+**The rival** (`tools/bench_rival.hpp`, kind `rival`): the scripts above never harvest or never fight back, a person does both. The rival is the standard bot of Hard with a style drawn per match (plain; doser, one Fire Ant puts out the victim's hole walls; fire-in, one lights the victim's gate ring; bunker, one Bomber bombs the tiles in front of its own hole), and its script's ant strikes back when struck. A script that took the team's only Fire Ant left its own hole unwalled, and the Hard bots raided nearly all it banked: it takes a second Fire Ant only. With it the rival scores like a Hard bot on the same seat. `bot_arena --map shipped --seeds 1..30 --seat 0=rival:hard --seat 1=hard --seat 2=hard --seat 3=hard --tune intruders=0|1` (180 matches): the Hard bots' score per match moves -0.5 (4.9), the rival's -18 (17), the ticks an intruder stays 218 to 204, the intruders killed in the base 4.4 to 4.7 percent. Three Hard bots against each of the other benches (aggressor, aggressor2, gang, gang2, rusher, doser, saboteur; 180 matches each) move no further than two standard errors either way.
+
+**The breach** (phase 2, Hard: `LevelPlan::breach`, `--tune breach=0|1`; a report from play: a player bombs the tiles in front of the own thief hole and no bot raids that hill again). The raid task left a hole with no open tile alone, and the counters leave the bombs on another hill's ground alone. Now, while the bot has a Thief, the hole of the hill with the most in its box (at least `raid_min_loot`) is opened in one of two ways, by whichever ant stands nearer to it (`RaidTask::breach_team`, `breach_by_thief`; a tie goes to the Bomber):
+
+- the Thief (6 hit points or more) steps on a bomb of the hole: the original's landing rule sets it off (docs/GAME_REVERSE_ENGINEERING.md, "Landing blocks"), the Thief loses 2 hit points, is thrown and stunned, and is ordered on at the first look at which a player could order it (the order ends the stun, as a click does), then raids the open hole (requested after play: play no different from a human);
+- an own Bomber walks to a tile beside a bomb over no other bomb and defuses it: the bomb task's last job, after the bombs that harm the own economy, the ally's and a busy route.
+
+Not when two enemy ants that could strike stand within 3 tiles of the hole. Against the rival (seeds 1 to 60, 360 matches) only its bunker matches change (66), new minus old per match:
+
+| breach | bunker raided of | bunker's score | Hard bots' score |
+| --- | --- | --- | --- |
+| Bomber only | +13.6 (6.5) | -54 (23) | -7 (10) |
+| Bomber or Thief | +22.0 (9.8) | -43 (23) | -23 (14) |
+| Bomber or Thief, the Thief ordered on in its stun | +20.5 (7.7) | -25 (15) | -4 (7) |
+
+The Thief's way opens the hole more often. While the Thief waited out its stun (about 52 ticks) and a hold of 120 ticks it cost the Hard bots a little of their own score; ordered on in its stun, as a player would, that cost is gone. The turtle shuts its hole with fire walls, not bombs, and plays as before: a breach of walls is not built.
+
 ### What was measured for the counters
 
 `bot_arena` (the old counters are `--tune ownground=0`: the same state hash as the build before the change in 192 matches). Four Hard bots of the same plan play each map (seeds 1 to 60; 1 to 180 on TREASURE); the table gives the mean score of a seat with its standard error, the scores of the four seats added (new minus old, per match, with the standard error over the matches), and the seats that ended under 800 points.

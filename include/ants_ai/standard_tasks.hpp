@@ -97,6 +97,7 @@ private:
         bool ally{false};                    // a blow on an ant of the ally: only ants within ally_help_radius of the target answer
         bool offence{false};                 // a skirmish of the bot's own (plan.skirmish): no blow came first, the force is skirmish_force and the fight ends by its strength and its clock
         bool fire{false};                    // the Fire Ant that lights fire walls on the ring round the own gate (plan.fire_defence): it is hunted while the walls stand
+        bool intruder{false};                // an enemy ant that works in the own base (intruder_post, defence.hpp; plan.intruder_defence): the wall keeper joins at the hole, no cap, kept up while it works there or blows land
         bool raider{false};                  // (with fire) an enemy Fire or Bomber Ant near the own hill or a pile the own ants work (plan.raider_hunt): hunted whether or not walls stand
         bool assault{false};                 // (with offence) an assault of the free ants after the food (plan.assault): its own numbers
         uint32_t force{0};                   // (with assault) the ants it was started with (plan.assault_force, one more for a bot that is far behind)
@@ -116,6 +117,7 @@ private:
     void start_fights(TaskContext& context);
     void start_offence(TaskContext& context);
     void start_fire_defence(TaskContext& context);
+    void start_intruder_fights(TaskContext& context);
     struct Attack {                          // one attack click of a look: the ants, the tile of the target, whether it is a follow-up click (an ant that struck and is idle again)
         sim::TileCoord tile{};
         std::vector<uint32_t> ants;
@@ -141,6 +143,8 @@ private:
     uint32_t hunts_killed_{0};
     uint32_t clip_waits_{0};
     uint32_t escapes_{0};
+    uint32_t intruder_fights_{0};
+    uint32_t intruder_aborts_{0};
     std::set<uint32_t> available_;                   // the enemy ants that were killable at some look
 public:
     /// Hunts of an enemy Fire Ant that fired the own gate in (plan.fire_defence)
@@ -148,11 +152,15 @@ public:
     /// Hunts of an enemy Fire or Bomber Ant near the own hill or piles (plan.raider_hunt), and the assaults of the free ants after the food (plan.assault)
     uint32_t raider_hunts() const noexcept { return raider_hunts_; }
     uint32_t assaults_started() const noexcept { return assaults_started_; }
-    /// Whether the Fire Ant `ant` is hunted now
+    /// Whether the Fire Ant `ant` is hunted now (a fire hunt, or the fight of an intruder)
     bool hunting(uint32_t ant) const noexcept {
         const auto it = fights_.find(ant);
-        return it != fights_.end() && it->second.fire;
+        return it != fights_.end() && (it->second.fire || it->second.intruder);
     }
+    /// Fights against an enemy ant that works in the own base (intruder_post), begun so far
+    uint32_t intruder_fights() const noexcept { return intruder_fights_; }
+    /// ... and those called off because the own force was weaker than the intruder and the enemy ants round it
+    uint32_t intruder_aborts() const noexcept { return intruder_aborts_; }
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------
@@ -320,6 +328,7 @@ private:
     Job counter_job_;                              // the enemy wall that is being put out (tile; decided 0: none)
     std::map<int64_t, uint64_t> counter_black_;    // enemy walls that could not be put out, until when they are left alone
     uint64_t ring_lit_since_{0};                   // since when walls have been lit on the ring round the own gate (0: none are)
+    std::set<uint32_t> dosers_;                    // enemy Fire Ants seen putting out a wall of the own hole that are still in the own base: no wall is lit while one is (unless a Thief is about to raid)
     uint32_t walls_ordered_{0};
     uint32_t renewals_{0};
     uint32_t failures_{0};
@@ -528,6 +537,18 @@ private:
     /// What shuts the hole of `team` for the thief `thief` now: Walls (no hill, or the walls, bombs and solid tiles leave fewer tiles in front of it than the plan asks: they last for minutes), Held (an ant on
     /// the raid tile or on the tiles in front of it, an own thief on the raid tile: a matter of seconds), or Open
     enum class Hole : uint8_t { Open, Walls, Held };
+public:
+    /// (plan.breach) The team whose thief hole the bot's Bomber opens: an enemy (not the ally) whose box holds at least plan.raid_min_loot, whose hole has fewer than plan.raid_min_free open tiles and a bomb
+    /// of another team on one of them, with at most one enemy ant that could strike within 3 tiles of the hole, while the bot has a Thief; the one with the most in its box. -1: none
+    static int breach_team(const BotView& view, const MapInfo& map, const LevelPlan& plan, uint8_t seat) noexcept;
+    /// Who opens that hole: the Thief that steps on a bomb (it sets it off, loses 2 hit points, is thrown and stunned, then raids; the original's landing rule, docs/GAME_REVERSE_ENGINEERING.md,
+    /// "Landing blocks") when a Thief with kBreachThiefHp hit points stands nearer to the hole than every Bomber with plan.counter_bomber_hp; else a Bomber defuses one (BombTask). True: the Thief
+    static bool breach_by_thief(const BotView& view, const MapInfo& map, const LevelPlan& plan, int team) noexcept;
+    static constexpr uint8_t kBreachThiefHp = 6;
+    static constexpr uint64_t kStepTicks = 240;        // ... the walk to the bomb and the flight from it, at most
+    /// Bombs that a Thief set off on purpose to open a hole (plan.breach)
+    uint32_t breach_steps() const noexcept { return breach_steps_; }
+private:
     Hole hole_state(TaskContext& context, uint8_t team, uint32_t thief) const;
     /// Whether the hole of `team` cannot be raided now by the thief `thief` (anything but Open)
     bool hole_shut(TaskContext& context, uint8_t team, uint32_t thief) const;
@@ -567,6 +588,13 @@ private:
     std::map<uint32_t, uint64_t> nolaunch_;        // the Thieves of the island play that found no raid: not looked at again before this tick
     uint32_t homed_{0};
     uint32_t rechecks_{0};
+    uint32_t breach_steps_{0};
+    struct Stepping {                                  // a Thief sent onto a bomb of a hole to open it
+        uint64_t ordered{0};                           // the tick of the order
+        uint8_t hp{0};                                 // its hit points then (fewer: the blast came)
+        sim::TileCoord bomb{};                         // the bomb
+    };
+    std::map<uint32_t, Stepping> stepping_;
     uint32_t retargets_{0};
     std::map<uint8_t, uint64_t> black_;
     uint32_t raids_ordered_{0};

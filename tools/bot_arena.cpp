@@ -11,7 +11,7 @@
 //   --seeds A..B      the engine and controller seeds: "3", "1..8", "1,4,9..12" (default 1)
 //   --seat N=SPEC     a bot on seat N (0 green, 1 red, 2 blue, 3 black); SPEC is KIND, KIND:LEVEL, LEVEL, KIND:LEVEL:STYLE or LEVEL:STYLE: KIND idle, worker, standard (or one of the
 //                     bench bots of tools/bench_aggressor.hpp, which are not bots of the game: aggressor, aggressor2 (a double-thief opening), rusher (the contested middle first),
-//                     saboteur, gang (harvests, raids and fights as a group), gang2 (the same, every free ant in the group), turtle (shuts itself in: walls, bombs, its own piles only), aggr1 .. aggr9 (an aggressor with that many strikers)); LEVEL easy, medium, hard; STYLE aggressive, economic, raider, defensive or random (a standard
+//                     saboteur, doser (puts out the walls of the victim's thief hole and raids it), rival (the standard bot of Hard with a style drawn per match: plain, doser, fire-in or bunker; tools/bench_rival.hpp), gang (harvests, raids and fights as a group), gang2 (the same, every free ant in the group), turtle (shuts itself in: walls, bombs, its own piles only), aggr1 .. aggr9 (an aggressor with that many strikers)); LEVEL easy, medium, hard; STYLE aggressive, economic, raider, defensive or random (a standard
 //                     bot's style: Hard plays aggressive or raider only; none: it draws its own per match). KIND may be `standard+K=V,K=V`, a standard bot with its own tuning of
 //                     the keys of apply_tune (the tournaments' ablations).
 //                     Repeat it for every seat that plays. Default: four standard bots at medium level. A seat that is not named has no hill and no ants. idle stands still; worker harvests (B3, the frozen yardstick); standard is the standard bot (B4-1: the worker's economy plus the tactics of its level).
@@ -223,7 +223,7 @@ void print_usage(std::FILE* to) {
         "  --map NAMES        shipped maps by name (TINY SMALL MEDIUM GAUNTLET TREASURE ISLANDS, or 'shipped') or .LVL paths, comma separated (default TINY)\n"
         "  --seeds A..B       \"3\", \"1..8\" or \"1,4,9..12\" (default 1)\n"
         "  --seat N=SPEC      a bot on seat N (0 to 3); SPEC is KIND, KIND:LEVEL, LEVEL, KIND:LEVEL:STYLE or LEVEL:STYLE (kinds idle worker standard and the bench bots aggressor aggressor2\n"
-        "                     saboteur rusher gang gang2 turtle aggr1 .. aggr9; levels easy medium hard; styles aggressive economic raider defensive random, standard bots only: Hard plays aggressive or raider).\n"
+        "                     saboteur doser rival rusher gang gang2 turtle aggr1 .. aggr9; levels easy medium hard; styles aggressive economic raider defensive random, standard bots only: Hard plays aggressive or raider).\n"
         "                     KIND may be standard+K=V,K=V: a standard bot with its own tuning (see --tune). Default: four standard bots at medium level. %s.\n"
         "  --game-mode M      highest-score (the original's game, default) or 187 (no food, the kills are the score)\n"
         "  --teams A+B        seats A and B start as a team and the other two as the other team (digits 0 to 3, like the game's --teams; default: free for all)\n"
@@ -597,7 +597,7 @@ bool same_match(const ai::ArenaResult& a, const ai::ArenaResult& b) {
             x.banked != y.banked || x.raided != y.raided || x.kills != y.kills || x.losses != y.losses || x.stats.decisions != y.stats.decisions || x.stats.intents != y.stats.intents ||
             x.stats.released != y.stats.released || x.stats.expired != y.stats.expired || x.stats.pruned != y.stats.pruned || x.stats.superseded != y.stats.superseded ||
             x.stats.filtered != y.stats.filtered || x.stats.rejected != y.stats.rejected || x.stalls != y.stalls || x.cantgo != y.cantgo || x.cantgo_began != y.cantgo_began ||
-            x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
+            x.orders != y.orders || x.attack_orders != y.attack_orders || x.bombs_planted != y.bombs_planted || x.fires_lit != y.fires_lit || x.war_ticks != y.war_ticks || x.fire_hunts != y.fire_hunts || x.mines_planted != y.mines_planted || x.ramp_unjams != y.ramp_unjams || x.rushes != y.rushes || x.rush_ticks != y.rush_ticks || x.rush_attacks != y.rush_attacks || x.refused_orders != y.refused_orders || x.refused_again != y.refused_again || x.took != y.took || x.took_at_flowers != y.took_at_flowers || x.ant_ticks != y.ant_ticks || x.idle_ticks != y.idle_ticks || x.after_ant_ticks != y.after_ant_ticks || x.after_idle_ticks != y.after_idle_ticks || x.idle_long_ticks != y.idle_long_ticks || x.after_idle_long_ticks != y.after_idle_long_ticks || x.bridge_orders != y.bridge_orders || x.raids != y.raids || x.raid_points != y.raid_points || x.steals != y.steals || x.steal_points != y.steal_points || x.stuck_ants != y.stuck_ants || x.stuck_ticks != y.stuck_ticks || x.stuck_looping != y.stuck_looping || x.stuck_blocked != y.stuck_blocked || x.stuck_carriers != y.stuck_carriers || x.intrusions != y.intrusions || x.intruder_ticks != y.intruder_ticks || x.intruder_kills != y.intruder_kills || !(x.expedition == y.expedition) || !(x.miner_flight == y.miner_flight) || !(x.idle_batch == y.idle_batch) || !(x.fight_batch == y.fight_batch)) {
             return false;
         }
     }
@@ -661,7 +661,7 @@ ai::ArenaSpec spec_of(const Options& o, const LoadedMap& m, const Job& j, bool r
     s.game_mode = o.game_mode;
     s.teams = o.teams;
     s.record = record;
-    s.extra_kinds = {"aggressor", "aggressor2", "saboteur", "rusher", "gang", "gang2", "turtle", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
+    s.extra_kinds = {"aggressor", "aggressor2", "saboteur", "doser", "rival", "rusher", "gang", "gang2", "turtle", "aggr1", "aggr2", "aggr3", "aggr4", "aggr5", "aggr6", "aggr7", "aggr8", "aggr9"};
     for (const ai::BotSpec& b : j.bots) {
         if (b.kind.rfind("standard+", 0) == 0) s.extra_kinds.push_back(b.kind);
     }
@@ -972,7 +972,7 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
     JsonWriter j(&out);
     j.begin_object();
     j.field("tool", "bot_arena");
-    j.field("format", uint64_t{10});                                   // 2: banked and raided replace the engine's food_deposited, food_stolen and food_lost (never fed, always 0); 3: the can't-go counts per seat; 4: the flowers (landings per match, the power-ups taken per seat); 5: the expedition per seat; 6: the Bomber flight to the ring pile per seat; 7: the idle tally per seat, last_food and reachable_units_left per match; 8: the stuck tally per seat and the steals completed (idle.steals, idle.steal_points); 9: the idle ants of 10 seconds (idle.idle_long_ticks, idle.after_idle_long_ticks), the bridge tiles ordered (bridge_orders) and what the tasks of the idle batch did (idle_batch) per seat
+    j.field("format", uint64_t{11});                                   // 2: banked and raided replace the engine's food_deposited, food_stolen and food_lost (never fed, always 0); 3: the can't-go counts per seat; 4: the flowers (landings per match, the power-ups taken per seat); 5: the expedition per seat; 6: the Bomber flight to the ring pile per seat; 7: the idle tally per seat, last_food and reachable_units_left per match; 8: the stuck tally per seat and the steals completed (idle.steals, idle.steal_points); 9: the idle ants of 10 seconds (idle.idle_long_ticks, idle.after_idle_long_ticks), the bridge tiles ordered (bridge_orders) and what the tasks of the idle batch did (idle_batch) per seat; 11: the intruder tally per seat (intruders: enemy Fire and Bomber Ants in the seat's base)
     j.field("note", kKindsNote);
     j.key("options");
     j.begin_object();
@@ -1057,6 +1057,12 @@ bool write_report(std::ostream& out, const Options& o, const std::vector<LoadedM
             j.field("attack_orders", uint64_t{s.attack_orders});
             j.field("bombs_planted", uint64_t{s.bombs_planted});
             j.field("fires_lit", uint64_t{s.fires_lit});
+            j.key("intruders");                                             // enemy Fire and Bomber Ants in the seat's base (IntruderTally): how often they came, their ticks there, the ones killed there
+            j.begin_object();
+            j.field("intrusions", uint64_t{s.intrusions});
+            j.field("ticks", uint64_t{s.intruder_ticks});
+            j.field("kills", uint64_t{s.intruder_kills});
+            j.end_object();
             j.field("bridge_orders", uint64_t{s.bridge_orders});             // the water tiles the seat's Swimmers were told to dig
             j.key("war_ticks");                                             // the ticks a standard bot spent at every war tier (0: not behind enough .. 3)
             j.begin_object();

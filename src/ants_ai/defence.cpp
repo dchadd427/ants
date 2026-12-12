@@ -32,6 +32,34 @@ bool near_raid_tile(const BotView& view, const MapInfo& map, sim::TileCoord tile
     return false;
 }
 
+bool in_base(const HillInfo& hill, sim::TileCoord tile) noexcept {
+    return hill.present && tile.x >= hill.origin.x - kBaseTiles && tile.x <= hill.origin.x + 3 + kBaseTiles && tile.y >= hill.origin.y - kBaseTiles && tile.y <= hill.origin.y + 3 + kBaseTiles;
+}
+
+sim::TileCoord intruder_post(const BotView& view, const HillInfo& hill, const AntView& enemy, bool hole_only) noexcept {
+    constexpr int32_t kWorkReach = 2;                                             // a special order is carried out from a tile next to its target (and the walk may stop one short)
+    const sim::TileCoord none{-1, -1};
+    if (!hill.present || enemy.team == view.seat() || (view.ally() < sim::MAX_PLAYERS && enemy.team == view.ally())) return none;
+    const bool works = enemy.state == sim::UnitState::PlacingFire || enemy.state == sim::UnitState::ExtinguishingFire || enemy.state == sim::UnitState::PlantingBomb ||
+                       enemy.state == sim::UnitState::DefusingBomb;
+    const bool stands = (enemy.type == sim::AntType::Fire || enemy.type == sim::AntType::Bomber) && enemy.state != sim::UnitState::Walking;   // (a Thief that waits at the hole is the thief guard's; an ant that pauses on the ring on its way is nobody's)
+    sim::TileCoord best = none;
+    int32_t best_d = 0;
+    const auto consider = [&](sim::TileCoord t) {
+        const int32_t d = enemy.tile.chebyshev_dist(t);
+        if (!((works && d <= kWorkReach) || (stands && d == 0))) return;
+        if (best.x < 0 || d < best_d) {
+            best = t;
+            best_d = d;
+        }
+    };
+    for (const sim::TileCoord& t : east_tiles(hill)) consider(t);
+    if (!hole_only) {
+        for (const sim::TileCoord& t : SabotageTask::ring_of(hill)) consider(t);
+    }
+    return best;
+}
+
 uint32_t blow_damage(sim::AntType type) noexcept { return type == sim::AntType::Combat ? 2u : 1u; }
 
 uint32_t blows_to_kill(uint32_t hp, uint32_t damage) noexcept { return damage == 0 ? hp : (hp + damage - 1) / damage; }

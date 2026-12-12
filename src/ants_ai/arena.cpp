@@ -388,6 +388,46 @@ bool near_own_hill(const sim::SimulationEngine& sim, uint8_t team, int32_t x, in
 
 }  // namespace
 
+void IntruderTally::scan(sim::SimulationEngine& sim) {
+    const uint64_t tick = sim.current_tick();
+    if (tick % kPeriod != 0) return;
+    const sim::WorldState& ws = sim.get_world_state();
+    std::array<bool, sim::MAX_PLAYERS> seen{};
+    std::array<std::pair<int32_t, int32_t>, sim::MAX_PLAYERS> box{};
+    for (const auto& ah : sim.grid().anthills()) {
+        if (ah.team_id >= sim::MAX_PLAYERS || seen[ah.team_id]) continue;                // the first hill of a team, as Grid::find_anthill picks it
+        seen[ah.team_id] = true;
+        box[ah.team_id] = {static_cast<int32_t>(ah.x), static_cast<int32_t>(ah.y)};
+    }
+    std::set<uint32_t> alive;
+    for (const sim::AntSnapshot& a : ws.ants) {
+        if (a.id > (1u << 20) || a.player_id >= sim::MAX_PLAYERS || (a.type != sim::AntType::Fire && a.type != sim::AntType::Bomber)) continue;
+        if (a.hp == 0 || a.state == sim::UnitState::Dead || a.state == sim::UnitState::Drowning) continue;
+        alive.insert(a.id);
+        for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+            if (!seen[t] || t == a.player_id || ws.are_allies(t, a.player_id)) continue;
+            const int32_t bx = box[t].first;
+            const int32_t by = box[t].second;
+            if (a.tile_x < bx - kBaseTiles || a.tile_x > bx + 3 + kBaseTiles || a.tile_y < by - kBaseTiles || a.tile_y > by + 3 + kBaseTiles) continue;
+            auto& last = watch_[a.id];
+            if (last[t] == 0 || last[t] + kPeriod < tick) ++seats_[t].intrusions;
+            seats_[t].intruder_ticks += kPeriod;
+            last[t] = tick;
+        }
+    }
+    // an ant that was in a base lately and is no longer alive (dead, drowning, or gone from the list) was killed there
+    for (auto it = watch_.begin(); it != watch_.end();) {
+        if (alive.count(it->first) != 0) {
+            ++it;
+            continue;
+        }
+        for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+            if (it->second[t] != 0 && tick <= it->second[t] + kKillWindow) ++seats_[t].intruder_kills;
+        }
+        it = watch_.erase(it);
+    }
+}
+
 void StuckTally::scan(sim::SimulationEngine& sim) {
     const uint64_t tick = sim.current_tick();
     if (tick % kPeriod != 0) return;
@@ -538,6 +578,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
     DropTally drop_tally;
     IdleTally idle_tally;
     StuckTally stuck_tally;
+    IntruderTally intruder_tally;
     Recorder rec;
     rec.log = spec.record ? &out.log : nullptr;
     rec.steps = &steps;
@@ -571,6 +612,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
         tally.scan(sim, news);
         idle_tally.scan(sim);
         stuck_tally.scan(sim);
+        intruder_tally.scan(sim);
         if (sim.current_tick() % kFlowerScanPeriod == 0) {
             drop_tally.scan(sim);                       // (before the flower tally: both read the types of the last look)
             flowers.scan(sim);
@@ -678,6 +720,9 @@ ArenaResult play_match(const ArenaSpec& spec) {
         r.stuck_looping = stuck_tally.seat(b.seat).looping;
         r.stuck_blocked = stuck_tally.seat(b.seat).blocked;
         r.stuck_carriers = stuck_tally.seat(b.seat).carriers;
+        r.intrusions = intruder_tally.seat(b.seat).intrusions;
+        r.intruder_ticks = intruder_tally.seat(b.seat).intruder_ticks;
+        r.intruder_kills = intruder_tally.seat(b.seat).intruder_kills;
         r.stats = controller.stats(b.seat);
         out.seats.push_back(r);
     }

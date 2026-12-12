@@ -404,6 +404,8 @@ bool apply_tune(ai::LevelPlan& p, const std::string& key, int64_t v, std::string
         if (v == 0) ai::without_stand_batch(p);
         return true;
     }
+    if (key == "breach") return flag(p.breach);                                       // an own Bomber defuses the bombs that shut the hole of a hill worth a raid, docs/BOT_FIGHT.md, "The breach" (on at Hard)
+    if (key == "intruders") return flag(p.intruder_defence);                         // the fight of an enemy ant that works at the own thief hole or gate ring, docs/BOT_FIGHT.md, "The intruder audit" (0: the bot answers damage only, as before)
     if (key == "duel") return flag(p.fire_duel);
     if (key == "draft") return flag(p.fire_draft);
     if (key == "duelwalls") return flag(p.fire_duel_walls);

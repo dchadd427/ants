@@ -29,6 +29,7 @@
 
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
+#include "ants_ai/defence.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/command.hpp"
 #include "ants_sim/game_mode.hpp"
@@ -220,6 +221,27 @@ private:
 /// row, it has stood on one tile and was in a state that is going nowhere: it shows the can't-go clip, or it has an order (a walk, a pick-up, a harvest) and does not move, or it holds food or
 /// loot and has no order at all and stands more than 8 tiles from its own mound (the carriers that wait for the gate stand about it: a wait of 700 ticks is legitimate). An ant in a clip of its own work (a raid, a plant, a fire wall, a pick-up, a bite, the hill's entrance) or queueing for its hill (home_state) is not. The count is
 /// one for each ant and span, the ticks are the ant-ticks of the span past the 10 seconds; the first kMaxEpisodes spans are kept with what the ant was doing, to look at (a test hook, like the rest).
+/// What the arena counts of the enemy Fire and Bomber Ants that work in a team's base (the intruder audit, docs/BOT_TACTICS.md, "Defence"): looked at every 4th tick (each look counts 4), per team
+/// with a hill, an ant of another team that is not its ally, of type Fire or Bomber, alive and within kBaseTiles of the team's hill box (the thief hole and the gate ring are inside it). An
+/// intrusion begins when such an ant comes in (it was not in at the last look); its ticks are counted while it stays; it is killed in the base when it dies within kKillWindow ticks of its last look inside.
+class IntruderTally {
+public:
+    static constexpr uint64_t kPeriod = 4;
+    static constexpr int32_t kBaseTiles = ai::kBaseTiles;     // (defence.hpp: the base that the fight of an intruder pursues it in)
+    static constexpr uint64_t kKillWindow = 40;
+    struct Seat {
+        uint32_t intrusions{0};
+        uint64_t intruder_ticks{0};
+        uint32_t intruder_kills{0};
+    };
+    void scan(sim::SimulationEngine& sim);
+    const Seat& seat(uint8_t s) const noexcept { return seats_[s < sim::MAX_PLAYERS ? s : 0]; }
+
+private:
+    std::array<Seat, sim::MAX_PLAYERS> seats_{};
+    std::map<uint32_t, std::array<uint64_t, sim::MAX_PLAYERS>> watch_;     // by ant id and team: the tick of the last look that found the living ant in that team's base (0: never)
+};
+
 class StuckTally {
 public:
     static constexpr uint64_t kStuckTicks = 200;
@@ -405,6 +427,9 @@ struct ArenaSeatResult {
     uint32_t stuck_looping{0};
     uint32_t stuck_blocked{0};
     uint32_t stuck_carriers{0};
+    uint32_t intrusions{0};                    // the intruder tally (IntruderTally): enemy Fire and Bomber Ants that came into the seat's base, their ticks there, and the ones killed there
+    uint64_t intruder_ticks{0};
+    uint32_t intruder_kills{0};
     ExpeditionResult expedition;
     MinerFlightResult miner_flight;
     IdleBatchResult idle_batch;

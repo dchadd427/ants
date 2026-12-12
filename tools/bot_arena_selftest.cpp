@@ -1062,6 +1062,12 @@ int selftest() {
                     apply_tune(og, "grwork", 2, tune_err) && og.counter_work_tiles == 2 && apply_tune(og, "grleash", 9, tune_err) && og.counter_keeper_leash == 9 && apply_tune(og, "grhp", 3, tune_err) && og.counter_bomber_hp == 3 && og.counter_rival_yard == 10 && apply_tune(og, "grrival", 0, tune_err) && og.counter_rival_yard == 0 &&
                     !apply_tune(og, "ownground2", 1, tune_err),
                 "the keys ownground, grhome, grclaim, grwork, grrival, grleash and grhp switch the counters on the own ground (on at Medium and Hard) and set its numbers; a misspelt key is refused");
+        ai::LevelPlan ip = ai::plan_for(ai::Level::Easy);
+        t.check(ip.intruder_defence && apply_tune(ip, "intruders", 0, tune_err) && !ip.intruder_defence && apply_tune(ip, "intruders", 1, tune_err) && ip.intruder_defence,
+                "the key intruders switches the fight of an intruder (on at every level, Easy included)");
+        ai::LevelPlan bp = ai::plan_for(ai::Level::Hard);
+        t.check(bp.breach && !ai::plan_for(ai::Level::Medium).breach && apply_tune(bp, "breach", 0, tune_err) && !bp.breach && apply_tune(bp, "breach", 1, tune_err) && bp.breach,
+                "the key breach switches the breach of a bombed hole (on at Hard)");
         ai::LevelPlan fl = ai::plan_for(ai::Level::Hard);
         const auto rules = [&fl]() {                                                                     // the five flower rules of the plan, as five digits: sides, fire, recover, recall, watch
             const bool on[5] = {fl.flower_sides, fl.flower_fire, fl.flower_recover, fl.flower_recall, fl.flower_watch};

@@ -150,6 +150,7 @@ struct LevelPlan {
     bool intercepts{false};              // an enemy Thief that stands near the own hill is attacked (measured: it does not pay, see docs/BOTS.md; off at every level)
     bool guards{false};                  // a Combat Ant is parked where its reflex covers the hill
     bool raids{false};                   // a Thief raids the hill of the leading team
+    bool breach{false};                  // (Hard) a hole that another team shut with bombs, a hill worth a raid, is opened by an own Bomber that defuses them (RaidTask::breach_team, BombTask): requested after play, a player bombs the tiles in front of the own hole and no bot raids it again
     uint32_t max_combat{0};              // Combat Ants at a time (including those that are on their way to a power-up)
     uint32_t combat_extra{0};            // ... and this many more while the bot is being attacked (a non-thief ant of it was hit with another team's ant next to it, in the last 2,400 ticks): the
                                          // adaptive part of the Combat policy (a Combat Ant that harvests costs nothing, a second one is a theft at the neighbour's side: it only pays when there is a fight)
@@ -460,6 +461,7 @@ struct LevelPlan {
     uint32_t behind_odds_ease{12};       // the assault asks for this many percent less of the odds at every tier (a bot that is behind takes the even and the worse trade)
     uint32_t behind_assault_after{300};  // the assault of a bot that is behind begins this early at the latest
     uint32_t behind_sabotage_after{1800};  // ... and so does its fire-in (Medium; Hard lights from tick 600 anyway)
+    bool intruder_defence{true};         // every level: an enemy ant that works at the own thief hole or gate ring (lights or puts out fire, plants or defuses a bomb; a Fire or Bomber Ant that stands on a tile there) is fought (FightTask::start_intruder_fights, intruder_post); off only in the tests of the rules of before
     // the stand batch (docs/BOT_TACTICS.md, "The stand batch"; requested 2026-10-10: the fire ants are aggressive when somebody fires in their base - kill the other fire ant, at least knock it off the fire
     // and then get it with the other ants - and stand their ground; a bot that is down by a few hundred points is very unlikely to win by just continuing to eat, so it selects all its ants and takes them to
     // the enemy base, and puts bombs around its own base). Off in a plan made by hand; `--tune stand=0` switches all of it off again (the bot as it was)

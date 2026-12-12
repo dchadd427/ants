@@ -1202,8 +1202,7 @@ void main() {
 
 )GLSL" R"GLSL(#else
     // TERRAIN_PASS_LAND: Opaque land Y=0 (discards recessed pond interiors so Pass 1 shows through)
-#if defined(ANTS_WEBGL)
-    // WebGL2 fast pre-baked chunk land path: 1 fetch from u_bakedLandArray (RGB = sqrt(albedo), A = rough or 0 on water)
+#if defined(ANTS_WEBGL) && !defined(TERRAIN_LAND_FULL)
     // replaces 10-25 per-frame procedural mask/noise/biome/gravel/slate operations.
     float fogVis = sampleFogVis(p);
     if (u_fogEnabled != 0 && fogVis < 0.005) {
@@ -1254,7 +1253,7 @@ void main() {
         specBoost = mix(specBoost, 0.10, snowMask);
     }
 
-    if (u_quality >= 2) {
+    if (u_quality >= 1) {
         float fw = max(length(fwidth(p)), 1e-4);
         float aaFine = 1.0 - smoothstep(0.025, 0.095, fw);
         mediump float detailW = aaFine * (1.0 - snowMask * 0.85) * (1.0 - stormPuddle * 0.90);
