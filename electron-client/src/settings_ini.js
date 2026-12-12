@@ -738,6 +738,7 @@
     normalizeHotkeysMap,
     bindHotkeyWithSwap,
     normalizeGraphicsQuality,
+    normalizeFpsLimit,
     normalizeDisplayMode,
     normalizeChatFilter,
     normalizeResolution,

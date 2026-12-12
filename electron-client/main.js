@@ -14,6 +14,7 @@ const {
   saveGameSettingsIni,
   resetGameSettingsIni,
   normalizeGraphicsQuality,
+  normalizeFpsLimit,
   parseIniText,
 } = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
@@ -100,6 +101,7 @@ const DEFAULT_SETTINGS = {
   displayIndex: 0,
   graphicsQuality: 'high',
   shadows: true,
+  fpsLimit: 'unlimited',
   zoomEnabled: true,
   showFps: false,
   showPing: false,
@@ -282,6 +284,7 @@ function loadSettings() {
   merged.theme = normalizeThemeId(merged.theme);
   merged.graphicsQuality = normalizeGraphicsQuality(merged.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   merged.shadows = merged.shadows !== false;
+  merged.fpsLimit = normalizeFpsLimit(merged.fpsLimit, DEFAULT_SETTINGS.fpsLimit);
   merged.zoomEnabled = merged.zoomEnabled !== false;
   merged.closeAction = normalizeCloseAction(merged.closeAction);
   merged.hideTutorialBanner = Boolean(merged.hideTutorialBanner);
@@ -293,6 +296,7 @@ function loadSettings() {
       if (
         iniMap.has('graphics_quality') ||
         iniMap.has('shadows') ||
+        iniMap.has('fps_limit') ||
         iniMap.has('zoom_enabled') ||
         iniMap.has('hide_tutorial_banner') ||
         iniMap.has('display_mode') ||
@@ -307,6 +311,9 @@ function loadSettings() {
         }
         if (iniMap.has('shadows')) {
           merged.shadows = ini.shadows !== false;
+        }
+        if (iniMap.has('fps_limit')) {
+          merged.fpsLimit = normalizeFpsLimit(ini.fpsLimit, merged.fpsLimit);
         }
         if (iniMap.has('zoom_enabled')) {
           merged.zoomEnabled = ini.zoomEnabled !== false;
@@ -360,6 +367,7 @@ function saveSettings(patch) {
   toPersist.theme = normalizeThemeId(toPersist.theme);
   toPersist.graphicsQuality = normalizeGraphicsQuality(toPersist.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality);
   toPersist.shadows = toPersist.shadows !== false;
+  toPersist.fpsLimit = normalizeFpsLimit(toPersist.fpsLimit, DEFAULT_SETTINGS.fpsLimit);
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
   toPersist.hideTutorialBanner = Boolean(toPersist.hideTutorialBanner);
@@ -386,6 +394,10 @@ function saveSettings(patch) {
       if (q) iniPatch.graphicsQuality = q;
     }
     if (typeof safePatch.shadows === 'boolean') iniPatch.shadows = safePatch.shadows;
+    if (safePatch.fpsLimit !== undefined) {
+      const fl = normalizeFpsLimit(safePatch.fpsLimit, '');
+      if (fl) iniPatch.fpsLimit = fl;
+    }
     if (typeof safePatch.zoomEnabled === 'boolean') iniPatch.zoomEnabled = safePatch.zoomEnabled;
     if (typeof safePatch.showFps === 'boolean') iniPatch.showFps = safePatch.showFps;
     if (typeof safePatch.showPing === 'boolean') iniPatch.showPing = safePatch.showPing;
@@ -418,6 +430,7 @@ function resetAllSettings() {
   toPersist.theme = normalizeThemeId(DEFAULT_SETTINGS.theme);
   toPersist.graphicsQuality = normalizeGraphicsQuality(DEFAULT_SETTINGS.graphicsQuality, 'high');
   toPersist.shadows = true;
+  toPersist.fpsLimit = DEFAULT_SETTINGS.fpsLimit;
   toPersist.zoomEnabled = true;
   toPersist.closeAction = 'ask';
   toPersist.hideTutorialBanner = false;
@@ -1572,6 +1585,7 @@ async function launchGame(options) {
           resolution: ini.resolution,
           graphicsQuality: normalizeGraphicsQuality(ini.graphicsQuality, DEFAULT_SETTINGS.graphicsQuality),
           shadows: ini.shadows !== false,
+          fpsLimit: normalizeFpsLimit(ini.fpsLimit, DEFAULT_SETTINGS.fpsLimit),
           zoomEnabled: ini.zoomEnabled !== false,
           showFps: Boolean(ini.showFps),
           showPing: Boolean(ini.showPing),
