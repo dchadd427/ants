@@ -26,6 +26,19 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.27.3 - 2026-12-11 - Full-Quality Web Ground, Base Shadow Tracking, Mac Settings Sizing, and FPS Limit Sync
+
+**For players:**
+- Web `High` and `Ultra` now render the live PC-quality procedural ground with 3D bump normals, while `Medium` adds sharp micro-grain and bump lighting over fast pre-baked chunks.
+- Swapped the lobby chat attachment button icon to a `+` symbol ready for future attachment types.
+
+**Fixes:**
+- Fixed ants entering or exiting the anthill leaving their shadow stuck partway through the animation.
+- Fixed the in-game Settings menu sizing on macOS Retina displays so it keeps comfortable breathing room instead of filling the entire window.
+- Fixed the Frame Rate Limit setting resetting on the next match or spectate in the desktop app.
+
+**Details:** [commits](https://github.com/dchadd427/ants-cross-platform/compare/4e85fcf5a...776bf820e)
+
 ## v0.27.2 - 2026-12-10 - Fresh 3D Ant Models, Shadow Panning Fixes, and Mobile UI Polish
 
 **Fixes:**
