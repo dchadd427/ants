@@ -209,22 +209,28 @@ struct RoomRow {
 /// Extracts a 1-based lobby slot number from a structured room code (`room-N`, `pN-<suffix>`, or `bot-N`), or 0 if unnumbered.
 uint32_t room_slot_of_code(const std::string& code) noexcept;
 
-/// What the list of games says of a lobby room that a newcomer could join: the leader's name, the map's file name, the game mode, Fog of War and the seats. Public and private rooms share it. It has no member for a code, a key or an id: a row that is
-/// made of nothing else cannot carry what leads to the room.
+/// What the list of games says of an active waiting lobby room: the leader's name, the map's file name, the game mode, Fog of War, the seats and wait flags. Public and private rooms share it.
+/// It has no member for a code, a key or an id: a row that is made of nothing else cannot carry what leads to the room.
 struct ListedSeats {
-    std::string host;                       // the leader's name, as the room shows it
+    std::string host;                       // the leader's name, as the room shows it (empty when no leader is elected yet, e.g. a rematch room before anyone returns)
     std::string map;                        // the plan's map (a file name)
     uint8_t mode{0};                        // sim::GameMode as a byte
     bool fog{false};                        // the plan's Fog of War (protocol 28)
-    uint8_t people{0};                      // the colors that a person holds (a seat that is held counts)
+    uint8_t people{0};                      // the colors that a person holds (a seat that is held or reserved counts)
     uint8_t bots{0};                        // the colors that nobody holds and the plan gives to a bot
-    uint8_t free_colors{0};                 // the colors that a newcomer can take (nobody holds them and the plan calls them Open)
+    uint8_t free_colors{0};                 // the colors that a newcomer can take (nobody holds them and the plan calls them Open; 0 when full)
     uint8_t size{0};                        // the colors in the match: people + bots + free_colors (a color that nobody holds and the plan calls Nobody is not)
     uint32_t slot{0};                       // optional 1-based lobby slot number (0 when unnumbered)
+    bool starting{false};                   // true while the leader's START waits for every person's game
+    bool reserved{false};                   // true while one or more seats are reserved for a rematch
+
+    /// True when a newcomer can join now (at least one open color, not starting, and no reserved rematch seats)
+    bool joinable() const noexcept { return free_colors > 0 && !starting && !reserved; }
 };
 
-/// One row of the public list of games (GET /lobbies, docs/SERVER.md "Lobby rooms"; Room::listing): a public lobby room that a newcomer can join now. Only what the list shows: the room's code (the link, public on purpose), the
-/// leader's name, the map's file name, the game mode and numbers; never an address, a key, a platform, another person's name or the plan's letters.
+/// One row of the public list of games (GET /lobbies, docs/PUBLIC_ROOMS.md; Room::listing): an active waiting public lobby room (including full, starting, or rematch-reserved rooms).
+/// Only what the list shows: the room's code (the link, public on purpose), optional custom title, the leader's name, the map's file name, the game mode, numbers, optional flags and seated roster;
+/// never an address, a key, a platform or the plan's letters.
 struct LobbySeat {
     uint8_t seat{0};
     std::string name;
@@ -239,7 +245,7 @@ struct LobbyListing : ListedSeats {
     std::vector<LobbySeat> players;         // seated players and planned bots in seat order (public listings ONLY)
 };
 
-/// One row of the same list for a PRIVATE lobby room (Room::private_listing): shown as a locked card that nobody joins from. Nothing but ListedSeats: no code, no key, no id, no age (docs/PUBLIC_ROOMS.md "Private rooms in the list").
+/// One row of the same list for a PRIVATE lobby room (Room::private_listing): shown as a locked card that nobody joins from. Nothing but ListedSeats: no code, no title, no key, no id, no age, no player roster (docs/PUBLIC_ROOMS.md "Private rooms in the list").
 using PrivateListing = ListedSeats;
 
 struct RoomStatus {
@@ -466,10 +472,10 @@ public:
     bool lobby() const noexcept { return spec_.lobby; }
     /// ... that waits (no match has been started): it is in the server's pool of lobbies, and holds no place of the public rooms
     bool lobby_waiting() const noexcept { return spec_.lobby && state_ == RoomState::Waiting; }
-    /// Protocol 22: a public lobby room that a newcomer can join now fills `out` and is true. Listed = a lobby room that waits (no match has begun or loads), that its leader made public, whose START does not wait, that has a
-    /// person whose connection is open (a room that only holds seats is nobody's: it goes within a minute), at least one color that a newcomer can take, and no seat kept for a person of the match who is not back. Cheap: no status is built.
+    /// Protocol 22: an active public waiting lobby room fills `out` and is true. Listed = a lobby room that waits (no match loads or runs), that its leader made public, and that has at least one
+    /// open connection (an empty room with only held or unreturned reserved seats is omitted) — including full (`free_colors == 0`), starting (`starting == true`), and rematch-reserved (`reserved == true`) rooms. Cheap: no status is built.
     bool listing(uint32_t now_ms, LobbyListing& out) const;
-    /// The same for a lobby room that its leader has NOT made public: it fills `out` (no code: PrivateListing has none) and is true under every condition of `listing` but the public one. The page shows it as a locked card; nobody joins from it.
+    /// The same for an active waiting lobby room that its leader has NOT made public: it fills `out` (no code, title, age, or player roster: PrivateListing has none) and is true under every condition of `listing` but the public one. The page shows it as a locked card; nobody joins from it.
     bool private_listing(PrivateListing& out) const;
     /// A waiting lobby room that has had nobody in it since the last pass (a held seat is somebody) and that no Hello has reached since (the room reads it in its next pass: a lobby that a visitor was just
     /// sent to is not empty, whatever the room's last pass saw), and for how long (0 for every other room)
@@ -532,8 +538,8 @@ public:
     uint32_t abandoned_ms(uint32_t now_ms) const;
 
 private:
-    bool lobby_joinable(size_t& free_now) const;             // a lobby room that waits and takes a newcomer (the conditions of both listings except the leader's choice); free_now: the colors a newcomer can take
-    void list_seats(ListedSeats& out, size_t free_now) const;       // the leader's name, the map, the mode and the seats of a room that lobby_joinable
+    bool lobby_listable() const noexcept;                     // an active waiting lobby room with at least one open connection (the conditions of both listings except the leader's public choice)
+    void list_seats(ListedSeats& out) const;                  // the leader's name, the map, the mode, the seats and wait flags of a room that lobby_listable
     void fail(const std::string& reason, uint32_t now_ms);
     void begin_match(uint32_t now_ms);
     void finish(const std::string& reason, uint32_t now_ms);

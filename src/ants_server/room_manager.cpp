@@ -1183,8 +1183,12 @@ std::vector<LobbyListing> RoomManager::lobbies(uint32_t now_ms) const {
         LobbyListing row;
         if (entry.second->listing(now_ms, row)) list.push_back(std::move(row));
     }
-    // the best first: more people (a lone host is listed, behind the rooms that have company), then the room that has been public the longest, then the code (a total order: the same answer every time)
+    // the best first: joinable rooms before full/unjoinable rooms (so full rooms never evict open rooms past the cap), then more people (a lone host is listed, behind the rooms that have company),
+    // then the room that has been public the longest, then the code (a total order: the same answer every time)
     std::sort(list.begin(), list.end(), [](const LobbyListing& a, const LobbyListing& b) {
+        const bool aj = a.joinable();
+        const bool bj = b.joinable();
+        if (aj != bj) return aj > bj;
         if (a.people != b.people) return a.people > b.people;
         if (a.age_ms != b.age_ms) return a.age_ms > b.age_ms;
         return a.code < b.code;
@@ -1201,6 +1205,9 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
     }
     // a total order of the fields that the row shows (rooms are visited by code: a stable sort of ties would leave that order in the answer; rows that tie in every field are the same row)
     std::sort(list.begin(), list.end(), [](const PrivateListing& a, const PrivateListing& b) {
+        const bool aj = a.joinable();
+        const bool bj = b.joinable();
+        if (aj != bj) return aj > bj;
         if (a.people != b.people) return a.people > b.people;
         if (a.map != b.map) return a.map < b.map;
         if (a.host != b.host) return a.host < b.host;
@@ -1209,6 +1216,8 @@ std::vector<PrivateListing> RoomManager::private_lobbies() const {
         if (a.free_colors != b.free_colors) return a.free_colors < b.free_colors;
         if (a.size != b.size) return a.size < b.size;
         if (a.fog != b.fog) return a.fog < b.fog;
+        if (a.starting != b.starting) return a.starting < b.starting;
+        if (a.reserved != b.reserved) return a.reserved < b.reserved;
         return a.slot < b.slot;
     });
     if (list.size() > kMaxListedLobbies) list.resize(kMaxListedLobbies);

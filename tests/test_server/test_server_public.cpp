@@ -206,7 +206,7 @@ void run_public_room_tests() {
         ASSERT_TRUE(row_of(w, "gam00001").get("fog").is_bool() && !row_of(w, "gam00001").get("fog").as_bool_or(true));
     } TEST_END();
 
-    TEST_CASE("S3.233 What The List Leaves Out (Protocol 22): A Private Room, A Room That Waits For The Games Of Its START, A Match That Loads Or Runs, A Room Nobody Is Connected To (Only Held Seats), A Room With No Free Color (Four People, Or The Plan Gave The Rest To Bots Or To Nobody); Each Comes Back When It Is Over: The Cancelled START, The Person Who Comes Back With The Key, The Person Who Leaves") {
+    TEST_CASE("S3.233 What The List Shows And Leaves Out (Protocol 22+): Full, Starting, And Rematch-Reserved Lobbies Are Listed With Free=0 / Starting=True (Sorted After Joinable Rooms); Loading, Running, And Nobody-Connected (Held-Only) Lobbies Are Left Out; Private Rooms Are Locked Rows") {
         World w(public_limits());
         // --- the START and the match
         Client& pia = w.connect_page("Pia", "fil00001", lobby_block_of());
@@ -214,27 +214,33 @@ void run_public_room_tests() {
         w.run(300);
         say_visibility(w, pia, true);
         ASSERT_EQ(codes_of(w), "fil00001");
+        ASSERT_FALSE(row_of(w, "fil00001").has("starting"));
+        ASSERT_FALSE(row_of(w, "fil00001").has("reserved"));
         const net::SeatKey pia_key = pia.lobby->key();
         const net::SeatKey bob_key = bob.lobby->key();
         w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
         ASSERT_TRUE(pia.lobby->request_start());
         w.run(300);
-        ASSERT_TRUE(w.status("fil00001").starting && w.status("fil00001").lobby_public);        // (public and starting: the leader's choice stands, the list does not show it)
-        ASSERT_EQ(codes_of(w), "");
-        pia.end->close();                                                                       // (the pages go to the game page)
+        ASSERT_TRUE(w.status("fil00001").starting && w.status("fil00001").lobby_public);        // (public and starting with people connected: still listed with starting:true)
+        ASSERT_EQ(codes_of(w), "fil00001");
+        ASSERT_TRUE(row_of(w, "fil00001").has("starting") && row_of(w, "fil00001").get("starting").as_bool_or(false));
+        pia.end->close();                                                                       // (the pages go to the game page: while nobody is connected, omitted)
         bob.end->close();
+        w.run(100);
+        ASSERT_EQ(codes_of(w), "");
         Client& pia_game = w.connect_game("Pia", "fil00001", pia_key);
         Client& bob_game = w.connect_game("Bob", "fil00001", bob_key, true);                     // Bob's game cannot load the map: the START is cancelled
         w.run(500);
         ASSERT_TRUE(w.status("fil00001").state == RoomState::Waiting && !w.status("fil00001").starting && w.status("fil00001").lobby_public);
-        ASSERT_EQ(codes_of(w), "fil00001");                                                      // (the room waits again with its two games in it: it is listed again)
+        ASSERT_EQ(codes_of(w), "fil00001");                                                      // (the room waits again with its two games in it: listed without starting)
+        ASSERT_FALSE(row_of(w, "fil00001").has("starting"));
         ASSERT_EQ(row_of(w, "fil00001").get("people").as_int_or(-1), 2);
         bob_game.fail_load = false;
         w.run(2500);
         ASSERT_TRUE(pia_game.lobby->request_start());
         for (int i = 0; i < 100 && w.status("fil00001").state != RoomState::Loading && w.status("fil00001").state != RoomState::Running; ++i) w.run(10);
         ASSERT_TRUE(w.status("fil00001").state == RoomState::Loading || w.status("fil00001").state == RoomState::Running);
-        ASSERT_EQ(codes_of(w), "");                                                              // (a match that loads or runs is no game to join)
+        ASSERT_EQ(codes_of(w), "");                                                              // (a match that loads or runs is no waiting lobby)
         w.run(8000);
         ASSERT_TRUE(w.status("fil00001").state == RoomState::Running);
         ASSERT_EQ(codes_of(w), "");
@@ -260,26 +266,32 @@ void run_public_room_tests() {
         ASSERT_TRUE(ann_back.lobby->phase() == net::ClientLobby::Phase::InRoom && ann_back.lobby->room_is_public());
         ASSERT_EQ(codes_of(w), "fil00002");
         ASSERT_EQ(row_of(w, "fil00002").get("people").as_int_or(-1), 2);
-        // --- no free color: four people
+        // --- no free color: four people -> STILL listed with free: 0, sorted after joinable fil00002
         Client& d1 = w.connect_page("D1", "fil00003", lobby_block_of());
         Client& d2 = w.connect_page("D2", "fil00003", lobby_block_of());
         Client& d3 = w.connect_page("D3", "fil00003", lobby_block_of());
         w.run(300);
         say_visibility(w, d1, true);
-        ASSERT_EQ(codes_of(w), "fil00003,fil00002");                                            // (three people against two: the room of three comes first)
+        ASSERT_EQ(codes_of(w), "fil00003,fil00002");                                            // (three people against two, both joinable: the room of three comes first)
         w.connect_page("D4", "fil00003", lobby_block_of());
         w.run(300);
-        ASSERT_EQ(codes_of(w), "fil00002");                                                      // (full: nobody can join)
+        ASSERT_EQ(codes_of(w), "fil00002,fil00003");                                            // (full: still listed, sorted after joinable fil00002)
+        ctl::JsonValue full_row = row_of(w, "fil00003");
+        ASSERT_TRUE(full_row.get("people").as_int_or(-1) == 4 && full_row.get("free").as_int_or(-1) == 0 && full_row.get("size").as_int_or(-1) == 4 && !full_row.has("starting") && !full_row.has("reserved"));
         d3.lobby->leave();
         w.run(300);
         ASSERT_EQ(codes_of(w), "fil00003,fil00002");
-        // --- no free color: the plan gave the rest to bots, or to nobody (the person in the fourth color keeps the color: it plays, whatever the plan keeps underneath)
+        // --- no free color: the plan gave the rest to bots, or to nobody -> STILL listed with free: 0, sorted after joinable fil00002
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Hard, K::Easy})));
         w.run(300);
-        ASSERT_EQ(codes_of(w), "fil00002");
+        ASSERT_EQ(codes_of(w), "fil00002,fil00003");
+        full_row = row_of(w, "fil00003");
+        ASSERT_TRUE(full_row.get("people").as_int_or(-1) == 3 && full_row.get("bots").as_int_or(-1) == 1 && full_row.get("free").as_int_or(-1) == 0 && full_row.get("size").as_int_or(-1) == 4);
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Nobody, K::Nobody})));
         w.run(1200);
-        ASSERT_EQ(codes_of(w), "fil00002");
+        ASSERT_EQ(codes_of(w), "fil00002,fil00003");
+        full_row = row_of(w, "fil00003");
+        ASSERT_TRUE(full_row.get("people").as_int_or(-1) == 3 && full_row.get("bots").as_int_or(-1) == 0 && full_row.get("free").as_int_or(-1) == 0 && full_row.get("size").as_int_or(-1) == 3);
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Open, K::Open})));
         w.run(1200);
         ASSERT_EQ(codes_of(w), "fil00003,fil00002");
@@ -336,9 +348,26 @@ void run_public_room_tests() {
         ASSERT_EQ(row_of(w, "ord00006").get("age").as_int_or(-1), row_of(w, "ord00007").get("age").as_int_or(-2));
         // the order does not depend on how the rooms are kept: the same list again
         ASSERT_EQ(codes_of(w), "ord00002,ord00004,ord00001,ord00003,ord00006,ord00007");
+        // joinable rooms sort before full and starting rooms, even when full/starting rooms have more people
+        Client& f1 = w.connect_page("F1", "ord00008", lobby_block_of());
+        w.connect_page("F2", "ord00008", lobby_block_of());
+        w.connect_page("F3", "ord00008", lobby_block_of());
+        w.connect_page("F4", "ord00008", lobby_block_of());
+        Client& s1 = w.connect_page("S1", "ord00009", lobby_block_of());
+        w.connect_page("S2", "ord00009", lobby_block_of());
+        w.connect_page("S3", "ord00009", lobby_block_of());
+        w.run(300);
+        say_visibility(w, f1, true);
+        say_visibility(w, s1, true);
+        w.pages_ready();
+        ASSERT_TRUE(s1.lobby->request_start());
+        w.run(300);
+        ASSERT_EQ(codes_of(w), "ord00002,ord00004,ord00001,ord00003,ord00006,ord00007,ord00008,ord00009");
+        ASSERT_TRUE(row_of(w, "ord00008").get("free").as_int_or(-1) == 0 && !row_of(w, "ord00008").has("starting"));
+        ASSERT_TRUE(row_of(w, "ord00009").get("free").as_int_or(-1) == 1 && row_of(w, "ord00009").get("starting").as_bool_or(false));
     } TEST_END();
 
-    TEST_CASE("S3.235 At Most 50 Rooms Are Listed (Protocol 22), The Best 50: The Order Is Made Before The List Is Cut, So A Room That Has Company Is In It Whatever Its Age; The 51st Is Not, And A Room That Goes Makes Room For It") {
+    TEST_CASE("S3.235 At Most 50 Rooms Are Listed (Protocol 22), The Best 50: The Order Is Made Before The List Is Cut, So A Room That Has Company Is In It Whatever Its Age; Full/Unjoinable Rooms Never Evict Joinable Rooms Past The 50-Room Cap; The 51st Is Not, And A Room That Goes Makes Room For It") {
         World w(public_limits());
         std::vector<Client*> leaders;
         for (int i = 1; i <= 55; ++i) {
@@ -374,9 +403,36 @@ void run_public_room_tests() {
         ASSERT_EQ(list.get("count").as_int_or(-1), 50);
         ASSERT_TRUE(row_of(w, "cap00003").get("code").str().empty() && row_of(w, "cap00050").get("code").str() == "cap00050");
         ASSERT_EQ(locked_hosts(w), "P3");                                                        // (the room that went private is a locked row; the 50 public rows are not cut by it)
+        // full 4-person public rooms MUST NOT evict open joinable rooms past the 50-room cap
+        for (int i = 1; i <= 5; ++i) {
+            char code[16];
+            std::snprintf(code, sizeof code, "ful%05d", i);
+            Client& c1 = w.connect_page("FullA" + std::to_string(i), code, lobby_block_of());
+            w.connect_page("FullB" + std::to_string(i), code, lobby_block_of());
+            w.connect_page("FullC" + std::to_string(i), code, lobby_block_of());
+            w.connect_page("FullD" + std::to_string(i), code, lobby_block_of());
+            w.run(60);
+            c1.lobby->request_visibility(true);
+            w.run(40);
+        }
+        list = list_of(w);
+        ASSERT_EQ(list.get("count").as_int_or(-1), 50);
+        for (size_t i = 0; i < 50; ++i) {
+            ASSERT_TRUE(list.get("lobbies").at(i).get("free").as_int_or(-1) > 0);
+        }
+        ASSERT_TRUE(row_of(w, "ful00001").get("code").str().empty());
+        // when fewer than 50 joinable rooms remain (48 open + 5 full = 53 public), the 48 open rooms come first followed by the 2 best full rooms
+        for (int idx : {49, 50, 51, 52, 53, 48}) say_visibility(w, *leaders[static_cast<size_t>(idx)], false);
+        list = list_of(w);
+        ASSERT_EQ(list.get("count").as_int_or(-1), 50);
+        for (size_t i = 0; i < 48; ++i) ASSERT_TRUE(list.get("lobbies").at(i).get("free").as_int_or(-1) > 0);
+        ASSERT_EQ(list.get("lobbies").at(48).get("code").str(), "ful00001");
+        ASSERT_EQ(list.get("lobbies").at(48).get("free").as_int_or(-1), 0);
+        ASSERT_EQ(list.get("lobbies").at(49).get("code").str(), "ful00002");
+        ASSERT_EQ(list.get("lobbies").at(49).get("free").as_int_or(-1), 0);
     } TEST_END();
 
-    TEST_CASE("S3.236 The List Says Nothing That Is Not Meant For Everybody (Protocol 22; The Test Of S3.46's Kind): Over A Whole Answer Of Rooms With People Who Have Keys, Addresses, Platforms, Names And Chat, No Key (In Hex, In Either Case, Or As Bytes), No Address, No Name But The Leader's, No Line Of Chat, No Plan Letters; The Keys Of A Row Are Its Nine And The Answer Is The Same Whoever Asks And Whatever The Request Carries") {
+    TEST_CASE("S3.236 The List Says Nothing That Is Not Meant For Everybody (Protocol 22+; The Test Of S3.46's Kind): Over A Whole Answer Of Public Rooms With People Who Have Keys, Addresses, Platforms, Names And Chat, No Key (In Hex, In Either Case, Or As Bytes), No Address, No Line Of Chat, No Plan Letters, And Host Is Strictly The Leader's Name; The Answer Is The Same Whoever Asks And Whatever The Request Carries") {
         World w(public_limits());
         w.next_address = "203.0.113.77";
         w.next_platform = static_cast<uint8_t>(net::kOsLinux | net::kPlatformBrowser);
@@ -394,7 +450,7 @@ void run_public_room_tests() {
         w.run(300);
         ASSERT_EQ(codes_of(w), "sec00001");
         const std::string body = door(w, "GET").body;
-        std::vector<std::string> secrets = {"203.0.113.77", "198.51.100.23", "2001:db8", "127.0.0.1", "SecretBob", "SecretCat", "secretchat", "platform", "key", "address", "token", "linux", "Linux"};
+        std::vector<std::string> secrets = {"203.0.113.77", "198.51.100.23", "2001:db8", "127.0.0.1", "secretchat", "platform", "key", "address", "token", "linux", "Linux"};
         for (Client* c : {&pia, &bob, &cat}) {
             const net::SeatKey key = c->lobby->key();
             ASSERT_FALSE(net::key_is_zero(key));
@@ -407,9 +463,10 @@ void run_public_room_tests() {
             if (body.find(secret) != std::string::npos) std::cout << "\n    the list holds \"" << secret.substr(0, 40) << "\"";
             ASSERT_TRUE(body.find(secret) == std::string::npos);
         }
-        // the plan's letters and the words of the status are not in it either, and the answer is these nine numbers and names of one room, whoever asks
+        // the plan's letters and the words of the status are not in it either; host is strictly Pia and players lists seated public members
         ASSERT_TRUE(body.find("oooo") == std::string::npos && body.find("reconnect") == std::string::npos && body.find("leader") == std::string::npos);
-        ASSERT_EQ(body, R"({"format":1,"lobbies":[{"code":"sec00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":false,"people":3,"bots":0,"free":1,"size":4,"age":0}],"count":1})");
+        ASSERT_EQ(row_of(w, "sec00001").get("host").str(), "Pia");
+        ASSERT_EQ(body, R"({"format":1,"lobbies":[{"code":"sec00001","host":"Pia","map":"TINY.LVL","mode":"highest-score","fog":false,"people":3,"bots":0,"free":1,"size":4,"age":0,"players":[{"seat":0,"name":"Pia","bot":false,"host":true},{"seat":1,"name":"SecretBob","bot":false},{"seat":2,"name":"SecretCat","bot":false}]}],"count":1})");
         ctl::HttpRequest asked;
         asked.method = "GET";
         asked.path = "/lobbies";
@@ -605,7 +662,7 @@ void run_public_room_tests() {
         ASSERT_EQ(row_of(w, "nam00002").get("host").str(), "Player 1");
     } TEST_END();
 
-    TEST_CASE("S3.247 Private Rooms In The List (Locked Cards): A Lobby Room Whose Leader Did Not Make It Public Is A Row Of Its Own Kind After The Public Rows, With Exactly Private, Host, Map, Mode, People, Bots, Free And Size (No Code, No Age); `count` Is The Public Rows; The Room Moves Between The Two Kinds When The Leader Chooses; Every Filter Of The Public Rows Holds For It: START Waits, A Match Loads Or Runs, Nobody Connected, No Free Color") {
+    TEST_CASE("S3.247 Private Rooms In The List (Locked Cards): A Lobby Room Whose Leader Did Not Make It Public Is A Row Of Its Own Kind After The Public Rows, With Private, Host, Map, Mode, Fog, People, Bots, Free, Size (And Optional Starting/Reserved; Never Code, Title, Age Or Players); `count` Is The Public Rows; Full And Starting Private Rooms Stay Listed Sorted After Joinable Ones; Loading, Running, And Nobody-Connected Rooms Are Omitted") {
         World w(public_limits());
         Client& pia = w.connect_page("Pia", "prv00001", lobby_block_of());
         Client& bob = w.connect_page("Bob", "prv00001", lobby_block_of());
@@ -638,27 +695,30 @@ void run_public_room_tests() {
         say_visibility(w, pia, false);
         ASSERT_TRUE(codes_of(w) == "prv00002" && locked_hosts(w) == "Pia");
         ASSERT_TRUE(door(w, "GET").body.find("prv00001") == std::string::npos);
-        // START waits for the games: not listed, whichever kind it is; the START that is cancelled brings the room back, as a locked row
+        // START waits for the games while pages are connected: still listed as a locked row WITH starting:true (no code/players); disappears while nobody connected, and starting clears on cancel
         const net::SeatKey pia_key = pia.lobby->key();
         const net::SeatKey bob_key = bob.lobby->key();
         w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
         ASSERT_TRUE(pia.lobby->request_start());
         w.run(300);
         ASSERT_TRUE(w.status("prv00001").starting && !w.status("prv00001").lobby_public);
-        ASSERT_TRUE(locked_of(w).empty());
+        ASSERT_EQ(locked_hosts(w), "Pia");
+        ASSERT_TRUE(locked_of(w)[0].has("starting") && locked_of(w)[0].get("starting").as_bool_or(false) && !locked_of(w)[0].has("code") && !locked_of(w)[0].has("players"));
         pia.end->close();
         bob.end->close();
+        w.run(100);
+        ASSERT_TRUE(locked_of(w).empty());                                                       // (nobody connected during page-to-game handoff: omitted)
         Client& pia_game = w.connect_game("Pia", "prv00001", pia_key);
         Client& bob_game = w.connect_game("Bob", "prv00001", bob_key, true);                     // (Bob's game cannot load the map: the START is cancelled)
         w.run(500);
         ASSERT_TRUE(w.status("prv00001").state == RoomState::Waiting && !w.status("prv00001").starting);
-        ASSERT_TRUE(locked_hosts(w) == "Pia" && locked_of(w)[0].get("people").as_int_or(-1) == 2);
+        ASSERT_TRUE(locked_hosts(w) == "Pia" && locked_of(w)[0].get("people").as_int_or(-1) == 2 && !locked_of(w)[0].has("starting"));
         bob_game.fail_load = false;
         w.run(2500);
         ASSERT_TRUE(pia_game.lobby->request_start());
         for (int i = 0; i < 100 && w.status("prv00001").state != RoomState::Loading && w.status("prv00001").state != RoomState::Running; ++i) w.run(10);
         ASSERT_TRUE(w.status("prv00001").state == RoomState::Loading || w.status("prv00001").state == RoomState::Running);
-        ASSERT_TRUE(locked_of(w).empty() && codes_of(w) == "prv00002");                          // (a match that loads or runs is no room to join: it is not a locked card either)
+        ASSERT_TRUE(locked_of(w).empty() && codes_of(w) == "prv00002");                          // (a match that loads or runs is no waiting lobby)
         w.run(8000);
         ASSERT_TRUE(w.status("prv00001").state == RoomState::Running && locked_of(w).empty());
         // nobody connected: a private lobby whose people all lost their links is held, not listed; the key brings it back
@@ -679,24 +739,27 @@ void run_public_room_tests() {
         w.run(300);
         ASSERT_TRUE(ann_back.lobby->phase() == net::ClientLobby::Phase::InRoom && !ann_back.lobby->room_is_public());
         ASSERT_EQ(locked_hosts(w), "Ann");
-        // no free color: four people, or a plan that gave the rest to bots or to nobody; each comes back when a color is free
+        // no free color: four people, or a plan that gave the rest to bots or to nobody -> STILL listed as locked rows with free: 0, sorted after joinable Ann
         Client& d1 = w.connect_page("D1", "prv00004", lobby_block_of());
         Client& d2 = w.connect_page("D2", "prv00004", lobby_block_of());
         Client& d3 = w.connect_page("D3", "prv00004", lobby_block_of());
         w.run(300);
-        ASSERT_EQ(locked_hosts(w), "D1,Ann");                                                    // (three people against two)
+        ASSERT_EQ(locked_hosts(w), "D1,Ann");                                                    // (three people against two, both joinable)
         w.connect_page("D4", "prv00004", lobby_block_of());
         w.run(300);
-        ASSERT_EQ(locked_hosts(w), "Ann");
+        ASSERT_EQ(locked_hosts(w), "Ann,D1");
+        ASSERT_TRUE(locked_of(w)[1].get("free").as_int_or(-1) == 0 && locked_of(w)[1].get("people").as_int_or(-1) == 4 && !locked_of(w)[1].has("code"));
         d3.lobby->leave();
         w.run(300);
         ASSERT_EQ(locked_hosts(w), "D1,Ann");
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Hard, K::Easy})));
         w.run(300);
-        ASSERT_EQ(locked_hosts(w), "Ann");
+        ASSERT_EQ(locked_hosts(w), "Ann,D1");
+        ASSERT_EQ(locked_of(w)[1].get("free").as_int_or(-1), 0);
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Nobody, K::Nobody})));
         w.run(1200);
-        ASSERT_EQ(locked_hosts(w), "Ann");
+        ASSERT_EQ(locked_hosts(w), "Ann,D1");
+        ASSERT_EQ(locked_of(w)[1].get("free").as_int_or(-1), 0);
         ASSERT_TRUE(d1.lobby->request_plan(plan_msg({K::Open, K::Open, K::Open, K::Open})));
         w.run(1200);
         ASSERT_EQ(locked_hosts(w), "D1,Ann");
@@ -805,10 +868,18 @@ void run_public_room_tests() {
             for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
                 const ctl::JsonValue& e = j.get("lobbies").at(i);
                 if (e.has("code")) {
-                    ASSERT_TRUE(!e.has("private") && e.keys().size() == 10u && w.status(e.get("code").str()).lobby_public);
+                    const RoomStatus st = w.status(e.get("code").str());
+                    std::vector<std::string> want_pub = {"code", "host", "map", "mode", "fog", "people", "bots", "free", "size", "age"};
+                    if (st.starting) want_pub.push_back("starting");
+                    if (st.reserved != 0) want_pub.push_back("reserved");
+                    want_pub.push_back("players");
+                    ASSERT_TRUE(!e.has("private") && e.keys() == want_pub && st.lobby_public);
                     ++publics;
                 } else {
-                    ASSERT_TRUE(e.get("private").as_bool_or(false) && e.keys() == want);
+                    std::vector<std::string> want_priv = want;
+                    if (e.get("starting").as_bool_or(false)) want_priv.push_back("starting");
+                    if (e.get("reserved").as_bool_or(false)) want_priv.push_back("reserved");
+                    ASSERT_TRUE(e.get("private").as_bool_or(false) && e.keys() == want_priv && !e.has("players") && !e.has("title") && !e.has("age"));
                     ++locked;
                 }
             }
@@ -823,15 +894,16 @@ void run_public_room_tests() {
             size_t want_locked = 0, want_public = 0;
             for (const std::string& c : watched) {
                 const RoomStatus st = w.status(c);
-                if (st.code.empty() || st.state != RoomState::Waiting || st.starting || st.reserved != 0 || st.joined == 0 || st.joined >= 4) continue;
+                if (st.code.empty() || st.state != RoomState::Waiting || st.joined == 0) continue;
                 if (st.lobby_public) ++want_public; else ++want_locked;
             }
-            ASSERT_EQ(locked, want_locked);                                                      // (a room that waits with a person at it and a color that is free is a locked row, and no other room is)
+            ASSERT_EQ(locked, want_locked);                                                      // (every active waiting room with a connected person is listed, even when full or starting)
             ASSERT_EQ(publics, want_public);
+            ASSERT_EQ(j.get("count").as_int_or(-1), static_cast<int64_t>(want_public));
         }
     } TEST_END();
 
-    TEST_CASE("S3.249 The Order And The Cap Of The Locked Rows: More People First, Then The Map, The Host And The Numbers, Never The Code (Rooms Are Visited By Code, And The Order Must Teach Nothing About One); At Most 50, The Best 50, Beside The 50 Public Rows; The Longest Names Make An Answer Far Under The Door's Limit") {
+    TEST_CASE("S3.249 The Order And The Cap Of The Locked Rows: Joinable Rooms Before Full/Starting Rooms, Then More People First, Then The Map, The Host And The Numbers, Never The Code (Rooms Are Visited By Code, And The Order Must Teach Nothing About One); At Most 50, The Best 50, Beside The 50 Public Rows; Full Private Rooms Never Evict Open Private Rooms; The Longest Names Make An Answer Far Under The Door's Limit") {
         // the order: the codes run opposite to the hosts' names, and the same rooms in the same list come out by the rows' own fields
         {
             World w(public_limits());
@@ -844,8 +916,22 @@ void run_public_room_tests() {
             w.run(300);
             ASSERT_EQ(locked_hosts(w), "Cy,Amy,Zed,Bea,Max");                                   // (two people first; then the map: SMALL.LVL, TINY.LVL; then the host's name; the codes ascend, so they decide nothing)
             ASSERT_EQ(locked_hosts(w), "Cy,Amy,Zed,Bea,Max");                                   // (the same answer again)
+            // full and starting private rooms sort AFTER joinable private rooms even when they have more people
+            w.connect_page("Full4", "ord00006", lobby_block_of("TINY.LVL"));
+            w.connect_page("Full4b", "ord00006", lobby_block_of("TINY.LVL"));
+            w.connect_page("Full4c", "ord00006", lobby_block_of("TINY.LVL"));
+            w.connect_page("Full4d", "ord00006", lobby_block_of("TINY.LVL"));
+            Client& st1 = w.connect_page("Start2", "ord00007", lobby_block_of("TINY.LVL"));
+            w.connect_page("Start2b", "ord00007", lobby_block_of("TINY.LVL"));
+            w.run(300);
+            w.pages_ready();
+            ASSERT_TRUE(st1.lobby->request_start());
+            w.run(300);
+            ASSERT_EQ(locked_hosts(w), "Cy,Amy,Zed,Bea,Max,Full4,Start2");
+            ASSERT_EQ(locked_of(w)[5].get("free").as_int_or(-1), 0);
+            ASSERT_TRUE(locked_of(w)[6].get("starting").as_bool_or(false));
         }
-        // the cap: 55 private rooms and 55 public ones; the answer holds 50 of each, the public rows first
+        // the cap: 55 private rooms and 55 public ones, plus full private rooms; the answer holds 50 of each, the public rows first, and full private rooms never evict open private rooms
         {
             ServerLimits l = public_limits();
             l.demo_lobbies = 140;
@@ -863,15 +949,28 @@ void run_public_room_tests() {
                 w.connect_page(std::string(32, static_cast<char>('a' + i % 26)), code, lobby_block_of());
                 w.run(60);
             }
-            ASSERT_EQ(w.mgr.room_count(), size_t{110});
+            for (int i = 1; i <= 3; ++i) {
+                char code[16];
+                std::snprintf(code, sizeof code, "pfl%05d", i);
+                w.connect_page("FullPriv" + std::to_string(i), code, lobby_block_of());
+                w.connect_page("FullPrivB" + std::to_string(i), code, lobby_block_of());
+                w.connect_page("FullPrivC" + std::to_string(i), code, lobby_block_of());
+                w.connect_page("FullPrivD" + std::to_string(i), code, lobby_block_of());
+                w.run(60);
+            }
+            ASSERT_EQ(w.mgr.room_count(), size_t{113});
             const ctl::HttpResponse r = door(w, "GET");
             ASSERT_TRUE(r.status == 200);
             ctl::JsonValue j;
             ASSERT_TRUE(ctl::parse_json(r.body, j, nullptr));
             ASSERT_TRUE(j.get("count").as_int_or(-1) == 50 && j.get("lobbies").size() == 100);
-            for (size_t i = 0; i < 100; ++i) ASSERT_EQ(j.get("lobbies").at(i).has("code"), i < 50);       // (50 public rows, then 50 locked ones)
-            ASSERT_TRUE(r.body.size() < 20000);                                                  // (far below what the cache of the site and the page's own limit have room for)
+            for (size_t i = 0; i < 100; ++i) {
+                ASSERT_EQ(j.get("lobbies").at(i).has("code"), i < 50);       // (50 public rows, then 50 locked ones)
+                ASSERT_TRUE(j.get("lobbies").at(i).get("free").as_int_or(-1) > 0);  // (full rooms never evict open rooms past the 50-room cap)
+            }
+            ASSERT_TRUE(r.body.size() < 26000);                                                  // (far below what the cache of the site and the page's own limit have room for)
             ASSERT_TRUE(r.body.find("prv0") == std::string::npos);
+            ASSERT_TRUE(r.body.find("pfl0") == std::string::npos);
         }
     } TEST_END();
 
