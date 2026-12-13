@@ -1138,6 +1138,7 @@ async function withMainUpdaterHarness({ platform, codesignStderr, codesignStatus
   const origPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
   const prevNoWatch = process.env.ANTS_NO_WATCH;
   const origSetTimeout = global.setTimeout;
+  const origFetch = global.fetch;
   const scheduledTimers = [];
   global.setTimeout = (cb, ms, ...rest) => {
     const t = origSetTimeout(cb, ms, ...rest);
@@ -1145,6 +1146,7 @@ async function withMainUpdaterHarness({ platform, codesignStderr, codesignStatus
     scheduledTimers.push(t);
     return t;
   };
+  global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
   process.env.ANTS_NO_WATCH = '1';
   delete require.cache[mainPath];
   Object.defineProperty(process, 'platform', { value: platform, configurable: true });
@@ -1168,8 +1170,11 @@ async function withMainUpdaterHarness({ platform, codesignStderr, codesignStatus
       getCodesignCalls: () => codesignCalls,
     });
   } finally {
+    try { fakeApp.emit('before-quit'); } catch (_err) {}
+    try { fakeApp.emit('will-quit'); } catch (_err) {}
     for (const t of scheduledTimers) clearTimeout(t);
     global.setTimeout = origSetTimeout;
+    global.fetch = origFetch;
     Module._load = origLoad;
     if (origPlatformDesc) Object.defineProperty(process, 'platform', origPlatformDesc);
     if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;

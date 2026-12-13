@@ -259,11 +259,24 @@ function createFakeElectronHarness(opts) {
       spawnedChildren.push(child);
       return child;
     },
+    spawnSync: (cmd) => {
+      if (cmd === 'codesign') {
+        return {
+          status: 0,
+          stdout: '',
+          stderr: 'Authority=Developer ID Application: Ants Studio LLC (TEAM123)\n',
+          error: null,
+        };
+      }
+      return { status: 1, stdout: '', stderr: '', error: null };
+    },
   };
 
   const mainPath = path.join(CLIENT_DIR, 'main.js');
   const prevNoWatch = process.env.ANTS_NO_WATCH;
   const origLoad = Module._load;
+  const origFetch = global.fetch;
+  global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
   process.env.ANTS_NO_WATCH = '1';
   delete require.cache[mainPath];
 
@@ -294,6 +307,7 @@ function createFakeElectronHarness(opts) {
   try {
     require(mainPath);
   } catch (err) {
+    global.fetch = origFetch;
     Module._load = origLoad;
     if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
     else process.env.ANTS_NO_WATCH = prevNoWatch;
@@ -303,8 +317,10 @@ function createFakeElectronHarness(opts) {
 
   const cleanup = () => {
     try {
+      appEvents.emit('before-quit');
       appEvents.emit('will-quit');
     } catch (_err) {}
+    global.fetch = origFetch;
     Module._load = origLoad;
     if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
     else process.env.ANTS_NO_WATCH = prevNoWatch;
