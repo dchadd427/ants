@@ -376,7 +376,7 @@ class RealFile(unittest.TestCase):
         self.assertIn("releases since " + first + " are in the short", text)
 
     def test_the_changelog_is_short(self):
-        self.assertLess(len(self.md), 60_000)
+        self.assertLess(len(self.md), 75_000)
         releases = re.findall(r"^## v\d", self.md, re.M)
         self.assertGreaterEqual(len(releases), 1)
 

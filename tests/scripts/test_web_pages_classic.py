@@ -248,7 +248,7 @@ const code = fs.readFileSync(process.argv[1], 'utf8');
 function run(search, stored) {
   const listeners = {}, meta = { content: '' };
   const doc = { documentElement: { dataset: {} }, querySelector: (s) => s === 'meta[name="theme-color"]' ? { setAttribute: (k, v) => { if (k === 'content') meta.content = v; } } : null };
-  const parentWin = {}, win = { location: { search }, localStorage: { getItem: () => stored }, addEventListener: (ev, fn) => { listeners[ev] = fn; }, parent: parentWin, opener: null };
+  const parentWin = {}, win = { location: { search, origin: 'https://beta.playants.org', protocol: 'https:' }, localStorage: { getItem: () => stored }, addEventListener: (ev, fn) => { listeners[ev] = fn; }, parent: parentWin, opener: null };
   vm.runInNewContext(code, { window: win, document: doc, URLSearchParams });
   return { doc, meta, listeners, parentWin };
 }
@@ -256,11 +256,11 @@ let e = run('?theme=sunlit-sandstone', JSON.stringify({ theme: 'crimson-swarm' }
 if (e.doc.documentElement.dataset.theme !== 'sunlit-sandstone' || e.doc.documentElement.dataset.themeMode !== 'light' || e.meta.content !== '#f5efe2') process.exit(1);
 e = run('?theme=__proto__', JSON.stringify({ theme: 'emerald-canopy' }));
 if (e.doc.documentElement.dataset.theme !== 'emerald-canopy' || e.doc.documentElement.dataset.themeMode !== 'dark') process.exit(2);
-e.listeners.message({ source: e.parentWin, data: { type: 'ants-theme', theme: 'lavender-mist' } });
+e.listeners.message({ source: e.parentWin, origin: 'https://beta.playants.org', data: { type: 'ants-theme', theme: 'lavender-mist' } });
 if (e.doc.documentElement.dataset.theme !== 'lavender-mist' || e.doc.documentElement.dataset.themeMode !== 'light' || e.meta.content !== '#f6f3fb') process.exit(3);
-e.listeners.message({ source: e.parentWin, data: { type: 'ants-theme', theme: 'constructor' } });
+e.listeners.message({ source: e.parentWin, origin: 'https://beta.playants.org', data: { type: 'ants-theme', theme: 'constructor' } });
 if (e.doc.documentElement.dataset.theme !== 'lavender-mist') process.exit(4);
-e.listeners.message({ source: {}, data: { type: 'ants-theme', theme: 'neon-cyber' } });
+e.listeners.message({ source: {}, origin: 'https://beta.playants.org', data: { type: 'ants-theme', theme: 'neon-cyber' } });
 if (e.doc.documentElement.dataset.theme !== 'lavender-mist') process.exit(5);
 """
         done = subprocess.run([node, "-e", check, os.path.join(REPO, "web", "site_theme_sync.js")], capture_output=True, text=True, timeout=30)
