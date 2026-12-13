@@ -22,6 +22,7 @@ PICTURE_PREFIX = "/hub/pic/"                          # the pictures (hub/pictur
 DESKTOP_PREFIX = "/hub/desktop/"                      # the native desktop login handoff and Bearer session routes (hub/login.py)
 CONFIRM_PATH = "/hub/login/confirm"                   # the desktop login confirmation form POST (hub/login.py)
 HEALTH_PATH = "/hub/healthz"
+HEALTH_DEEP_PATH = "/hub/healthz?deep=1"
 MAX_ASYNC_DB_WORKERS = 16                             # cap hub MariaDB worker threads well below the container pids_limit (96)
 
 
@@ -393,13 +394,15 @@ class Hub:
         peername = writer.get_extra_info("peername")
         peer_addr = peername[0] if peername else ""
         if self.pending >= self.limits.pending_total:
-            if configmod.is_loopback(peer_addr) and self.pending_health < self.limits.pending_health_reserve:
+            if self.can_use_health_reserve(peer_addr) and self.pending_health < self.limits.pending_health_reserve:
                 self.pending_health += 1
                 try:
                     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), min(0.25, self.limits.handshake_seconds))
                     request = http.parse_head(head)
                     if request.path == HEALTH_PATH and request.method == "GET":
                         writer.write(http.response(200, {"ok": True}))
+                    elif request.path == HEALTH_DEEP_PATH and request.method == "GET":
+                        writer.write(await self.health_deep_response())
                 except Exception:
                     pass
                 finally:
@@ -439,6 +442,8 @@ class Hub:
             request = http.parse_head(head)
             if request.path == HEALTH_PATH and request.method == "GET":
                 return writer.write(http.response(200, {"ok": True}))
+            if request.path == HEALTH_DEEP_PATH and request.method == "GET":
+                return writer.write(await self.health_deep_response())
             address = self.address_of(request.headers, writer)
             if not self.pending_per_client.try_add(address):
                 raise http.HttpError(429, "rate", {"Retry-After": "5"})
@@ -492,6 +497,21 @@ class Hub:
                 self.per_address.remove(peer.key)
                 self.log.event("gone", tag=peer.tag, sockets=len(self.chat.peers))
             writer.close()
+
+    def can_use_health_reserve(self, peer_addr):
+        """Whether TCP peer `peer_addr` may use the reserved saturation health slots: loopback, or a configured trusted proxy (never the image converter)."""
+        if configmod.is_loopback(peer_addr):
+            return True
+        return limitmod.is_trusted_proxy(peer_addr, self.cfg.trusted_proxies) and not self.converter.speaks_for_nobody(peer_addr)
+
+    async def health_deep_response(self):
+        """Bounded database liveness check for GET /hub/healthz?deep=1; never exposes error details, hostnames, or credentials."""
+        try:
+            await asyncio.wait_for(self.run_db(self.store.last_deletion), self.limits.health_deep_seconds)
+            return http.response(200, {"ok": True, "db": True})
+        except Exception as e:
+            self.store_trouble(e)
+            return http.response(503, {"ok": False, "db": False})
 
     def trusted_client_address(self, headers, writer):
         """The X-Client-Address header when the TCP peer belongs to `trusted_proxies` and is not the image converter, else None."""

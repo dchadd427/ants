@@ -280,6 +280,200 @@ class ThePendingCap(RigTest):
         self.assertTrue(self.settle(lambda: self.rig.hub.pending == 0))
 
 
+class _FakeHealthWriter:
+    def __init__(self, peer_addr):
+        self.peer_addr = peer_addr
+        self.sent = bytearray()
+        self.closed = False
+
+    def get_extra_info(self, name, default=None):
+        return (self.peer_addr, 45678) if name == "peername" else default
+
+    def write(self, data):
+        self.sent.extend(data)
+
+    def close(self):
+        self.closed = True
+
+
+class TheHealthEndpoint(RigTest):
+    rig_args = dict(pending_total=2, pending_health_reserve=2, handshake_seconds=1.0, health_deep_seconds=0.15, env={"ANTS_HUB_TRUSTED_PROXIES": "10.244.0.0/16, 172.18.0.0/16"})
+
+    def run_coro(self, coro, rig=None):
+        target = rig or self.rig
+        return asyncio.run_coroutine_threadsafe(coro, target.loop).result(hub_rig.WAIT)
+
+    def probe_handle(self, peer_addr, request_line="GET /hub/healthz HTTP/1.1", rig=None):
+        target = rig or self.rig
+
+        async def go():
+            reader = asyncio.StreamReader()
+            if request_line is not None:
+                reader.feed_data((request_line + "\r\nHost: hub.internal\r\n\r\n").encode("ascii"))
+            reader.feed_eof()
+            writer = _FakeHealthWriter(peer_addr)
+            await target.hub.handle(reader, writer)
+            return bytes(writer.sent), writer.closed
+
+        return self.run_coro(go(), rig=target)
+
+    def test_plain_healthz_is_memory_only_and_rejects_bad_queries_and_methods(self):
+        with mock.patch.object(self.rig.store, "last_deletion", side_effect=storemod.StoreError("canary-db-down")):
+            self.assertEqual(hc.http_get(self.rig.port, "/hub/healthz"), (200, b'{"ok":true}'))
+        for path in ("/hub/healthz?x", "/hub/healthz?deep=0", "/hub/healthz?deep=2", "/hub/healthz?deep=1&x=1", "/hub/healthz/"):
+            status, body = hc.http_get(self.rig.port, path)
+            self.assertEqual((status, json.loads(body)), (404, {"error": "not_found"}), path)
+        for method, path in (("HEAD", "/hub/healthz"), ("POST", "/hub/healthz"), ("POST", "/hub/healthz?deep=1")):
+            r = hc.request(self.rig.port, method, path)
+            self.assertEqual((r.status, json.loads(r.body)), (404, {"error": "not_found"}), (method, path))
+
+    def test_deep_healthz_healthy_and_cli_probe(self):
+        r = hc.request(self.rig.port, "GET", "/hub/healthz?deep=1")
+        self.assertEqual((r.status, r.body), (200, b'{"ok":true,"db":true}'))
+        hdrs = {k.lower(): v for k, v in r.headers}
+        self.assertEqual(hdrs.get("content-type"), "application/json")
+        self.assertEqual(hdrs.get("cache-control"), "no-store")
+        env = dict(os.environ, ANTS_HUB_PORT=str(self.rig.port), PYTHONDONTWRITEBYTECODE="1")
+        self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health"], cwd=REPO, env=env, capture_output=True, timeout=5).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health", "--deep"], cwd=REPO, env=env, capture_output=True, timeout=5).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health"], cwd=REPO, env=dict(env, ANTS_HUB_HEALTH_DEEP="1"), capture_output=True, timeout=5).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health", "--bogus"], cwd=REPO, env=env, capture_output=True, timeout=5).returncode, 2)
+
+    def test_deep_healthz_returns_503_on_store_error_without_leaking_details(self):
+        canary = "mariadb://dbuser:canary-secret-pass@db.internal.example:3306/ants refused"
+        for err in (storemod.StoreError(canary), storemod.StoreUnavailable(canary), sqlite3.OperationalError(canary)):
+            self.rig.call(setattr, self.rig.hub, "next_trouble_log", float("-inf"))
+            with mock.patch.object(self.rig.store, "last_deletion", side_effect=err):
+                r = hc.request(self.rig.port, "GET", "/hub/healthz?deep=1")
+                self.assertEqual((r.status, r.body), (503, b'{"ok":false,"db":false}'), type(err).__name__)
+                joined_headers = "\n".join("%s: %s" % kv for kv in r.headers)
+                log_text = self.rig.log_text.getvalue()
+                for secret in ("dbuser", "canary-secret-pass", "db.internal.example", "3306", "refused"):
+                    self.assertNotIn(secret, r.body.decode("utf-8", "replace"))
+                    self.assertNotIn(secret, joined_headers)
+                    self.assertNotIn(secret, log_text)
+                env = dict(os.environ, ANTS_HUB_PORT=str(self.rig.port), PYTHONDONTWRITEBYTECODE="1")
+                self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health"], cwd=REPO, env=env, capture_output=True, timeout=5).returncode, 0)
+                self.assertEqual(subprocess.run([sys.executable, "-m", "hub.health", "--deep"], cwd=REPO, env=env, capture_output=True, timeout=5).returncode, 1)
+
+    def test_deep_healthz_returns_503_on_db_timeout_within_bound(self):
+        async def slow_run_db(_fn, *_args, **_kwargs):
+            await asyncio.sleep(5.0)
+
+        with mock.patch.object(self.rig.hub, "run_db", side_effect=slow_run_db):
+            started = time.monotonic()
+            r = hc.request(self.rig.port, "GET", "/hub/healthz?deep=1")
+            elapsed = time.monotonic() - started
+        self.assertEqual((r.status, r.body), (503, b'{"ok":false,"db":false}'))
+        self.assertLess(elapsed, 1.5, "deep healthz must time out within health_deep_seconds")
+
+    def test_can_use_health_reserve_policy(self):
+        hub = self.rig.hub
+        self.rig.call(hub.converter.remember, "172.18.0.9")
+        for allowed in ("127.0.0.1", "::1", "::ffff:127.0.0.1", "10.244.0.1", "172.18.0.2", "::ffff:10.244.0.1"):
+            self.assertTrue(hub.can_use_health_reserve(allowed), allowed)
+        for denied in ("203.0.113.50", "198.51.100.7", "10.0.0.1", "172.18.0.9", "", "not-an-ip"):
+            self.assertFalse(hub.can_use_health_reserve(denied), denied)
+        with hub_rig.Rig(env={"ANTS_HUB_TRUSTED_PROXIES": "none"}) as strict:
+            for allowed in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                self.assertTrue(strict.hub.can_use_health_reserve(allowed), allowed)
+            for denied in ("10.244.0.1", "172.18.0.2", "203.0.113.50"):
+                self.assertFalse(strict.hub.can_use_health_reserve(denied), denied)
+
+    def test_trusted_proxy_uses_reserved_slots_and_untrusted_peers_cannot_starve_them(self):
+        hub = self.rig.hub
+        self.rig.call(hub.converter.remember, "172.18.0.9")
+        # Saturate pending_total with real idle connections.
+        idle = [socket.create_connection(("127.0.0.1", self.rig.port), timeout=3) for _ in range(2)]
+        try:
+            self.assertTrue(self.settle(lambda: hub.pending >= hub.limits.pending_total))
+            # Untrusted external peers and the image converter are rejected immediately without consuming reserved slots.
+            for untrusted in ("203.0.113.50", "198.51.100.9", "10.0.0.5", "172.18.0.9"):
+                for req in ("GET /hub/healthz HTTP/1.1", "GET /hub/healthz?deep=1 HTTP/1.1"):
+                    sent, closed = self.probe_handle(untrusted, req)
+                    self.assertEqual((sent, closed), (b"", True), (untrusted, req))
+            self.assertEqual(hub.pending_health, 0)
+            # Configured trusted proxy peers succeed on both plain and deep healthz, while non-healthz paths are still dropped.
+            sent, closed = self.probe_handle("10.244.0.9", "GET /hub/healthz HTTP/1.1")
+            self.assertTrue(closed and sent.startswith(b"HTTP/1.1 200 OK\r\n") and sent.endswith(b'\r\n\r\n{"ok":true}'), sent)
+            sent, closed = self.probe_handle("172.18.0.2", "GET /hub/healthz?deep=1 HTTP/1.1")
+            self.assertTrue(closed and sent.startswith(b"HTTP/1.1 200 OK\r\n") and sent.endswith(b'\r\n\r\n{"ok":true,"db":true}'), sent)
+            with mock.patch.object(self.rig.store, "last_deletion", side_effect=storemod.StoreError("secret-host-fail")):
+                sent, closed = self.probe_handle("10.244.0.9", "GET /hub/healthz?deep=1 HTTP/1.1")
+                self.assertTrue(closed and sent.startswith(b"HTTP/1.1 503 Service Unavailable\r\n") and sent.endswith(b'\r\n\r\n{"ok":false,"db":false}'), sent)
+                self.assertNotIn(b"secret-host-fail", sent)
+            sent, closed = self.probe_handle("10.244.0.9", "GET /hub/ws HTTP/1.1")
+            self.assertEqual((sent, closed), (b"", True))
+            # Reserved health slots are still bounded by pending_health_reserve (=2).
+            self.rig.call(setattr, hub, "pending_health", hub.limits.pending_health_reserve)
+            try:
+                sent, closed = self.probe_handle("10.244.0.9", "GET /hub/healthz HTTP/1.1")
+                self.assertEqual((sent, closed), (b"", True))
+            finally:
+                self.rig.call(setattr, hub, "pending_health", 0)
+            # Loopback also works over real sockets while saturated, including ?deep=1.
+            r = hc.request(self.rig.port, "GET", "/hub/healthz?deep=1")
+            self.assertEqual((r.status, r.body), (200, b'{"ok":true,"db":true}'))
+        finally:
+            for s in idle:
+                s.close()
+        self.assertTrue(self.settle(lambda: hub.pending == 0 and hub.pending_health == 0))
+
+    def test_loopback_survives_saturation_even_when_trusted_proxies_is_none(self):
+        with hub_rig.Rig(pending_total=2, pending_health_reserve=2, handshake_seconds=1.0, env={"ANTS_HUB_TRUSTED_PROXIES": "none"}) as strict:
+            strict.call(setattr, strict.hub, "pending", strict.hub.limits.pending_total)
+            try:
+                sent, closed = self.probe_handle("127.0.0.1", "GET /hub/healthz HTTP/1.1", rig=strict)
+                self.assertTrue(closed and sent.endswith(b'\r\n\r\n{"ok":true}'), sent)
+                sent, closed = self.probe_handle("10.244.0.9", "GET /hub/healthz HTTP/1.1", rig=strict)
+                self.assertEqual((sent, closed), (b"", True))
+            finally:
+                strict.call(setattr, strict.hub, "pending", 0)
+
+    def test_deep_healthz_works_off_loop_with_mariadb_store(self):
+        import fake_mariadb
+        srv = fake_mariadb.FakeMariaDbServer(precreated=("ants_hub",))
+        self.addCleanup(srv.close)
+        cfg = configmod.load({
+            "ANTS_DB_HOST": "127.0.0.1",
+            "ANTS_DB_USER": "canary_user",
+            "ANTS_DB_PASSWORD": "canary_password_99",
+            "ANTS_DB_TLS": "off",
+            "ANTS_DB_POOL_SIZE": "2",
+            "ANTS_HUB_ANALYTICS": "off",
+        })
+        store = storemod.MariaDbStore(cfg.mariadb_hub, connect_fn=srv.connect)
+        self.addCleanup(store.close)
+        log_buf = io.StringIO()
+        hub = server.Hub(cfg, store, sessionmod.make(cfg), logmod.Log(log_buf))
+        self.assertIsNotNone(hub.db_adapter)
+
+        async def run():
+            try:
+                async def send_req(req):
+                    reader = asyncio.StreamReader()
+                    reader.feed_data((req + "\r\nHost: hub.internal\r\n\r\n").encode("ascii"))
+                    reader.feed_eof()
+                    writer = _FakeHealthWriter("127.0.0.1")
+                    await hub.handle(reader, writer)
+                    return bytes(writer.sent)
+
+                ok_reply = await send_req("GET /hub/healthz?deep=1 HTTP/1.1")
+                self.assertTrue(ok_reply.startswith(b"HTTP/1.1 200 OK\r\n") and ok_reply.endswith(b'\r\n\r\n{"ok":true,"db":true}'), ok_reply)
+                store.close()
+                down_reply = await send_req("GET /hub/healthz?deep=1 HTTP/1.1")
+                self.assertTrue(down_reply.startswith(b"HTTP/1.1 503 Service Unavailable\r\n") and down_reply.endswith(b'\r\n\r\n{"ok":false,"db":false}'), down_reply)
+                for secret in ("canary_user", "canary_password_99", "pool is closed"):
+                    self.assertNotIn(secret, down_reply.decode("utf-8", "replace"))
+                    self.assertNotIn(secret, log_buf.getvalue())
+                plain_reply = await send_req("GET /hub/healthz HTTP/1.1")
+                self.assertTrue(plain_reply.startswith(b"HTTP/1.1 200 OK\r\n") and plain_reply.endswith(b'\r\n\r\n{"ok":true}'), plain_reply)
+            finally:
+                await hub.stop()
+
+        asyncio.run(run())
+
+
 class TheSocketLimits(RigTest):
     rig_args = dict(sockets_per_address=3, sockets_total=5)
 

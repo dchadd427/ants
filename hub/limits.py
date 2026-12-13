@@ -26,7 +26,8 @@ class Limits:
     sockets_total: int = 300            # sockets open in all. Measured with every socket stalled at the limit of `write_buffer_max` (the worst that they can hold): 300 sockets peaked at 135 MB of the process's memory, 500 at 175 to 200 MB, against the 192 MB of the container
     pending_total: int = 64             # connections that have not finished their handshake
     pending_per_address: int = 8        # in-flight handshakes or body reads allowed concurrently per client address (or direct untrusted peer)
-    pending_health_reserve: int = 2     # loopback-only slots reserved for GET /hub/healthz even when pending_total is saturated
+    pending_health_reserve: int = 2     # loopback and trusted-proxy slots reserved for GET /hub/healthz even when pending_total is saturated
+    health_deep_seconds: float = 2.0    # bounded database liveness timeout for GET /hub/healthz?deep=1
     ping_seconds: float = 25.0
     silence_seconds: float = 60.0
     handshake_seconds: float = 10.0

@@ -115,10 +115,14 @@ def parse_origin(url):
 
 
 def is_loopback(host):
+    text = (host or "").partition("%")[0].strip()
     try:
-        return ipaddress.ip_address(host).is_loopback
+        ip = ipaddress.ip_address(text)
+        if ip.version == 6 and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        return ip.is_loopback
     except ValueError:
-        return host == "localhost"
+        return text == "localhost"
 
 
 def parse_test_url(url):

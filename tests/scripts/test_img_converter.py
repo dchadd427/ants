@@ -11,11 +11,14 @@ Every picture here is made by the test (a made-up location, a made-up camera); n
   TheMemory        a legal 24 megapixel image of each kind peaks well under what the container has, and where the limit is kept (Linux) a conversion that wants more is `bad`, not killed
 """
 import http.client
+import http.server
 import io
 import json
 import multiprocessing
 import os
 import random
+import re
+import signal
 import struct
 import subprocess
 import sys
@@ -501,6 +504,178 @@ class TheServer(unittest.TestCase):
             convert.convert = real
         status, _, _ = self.post(save(gradient((40, 30)), "PNG"))
         self.assertEqual(status, 200, "the server is still there")
+
+    def test_health_answers_immediately_while_a_conversion_is_blocked(self):
+        self.assertIsInstance(self.httpd, http.server.ThreadingHTTPServer)
+        self.assertTrue(self.httpd.daemon_threads)
+        self.assertTrue(self.httpd.allow_reuse_address)
+        entered = threading.Event()
+        release = threading.Event()
+        real_run_child = server.run_child
+        sample = convert.convert(save(gradient((40, 30)), "PNG"))
+
+        def slow_run_child(data, wall=server.WALL_SECONDS):
+            entered.set()
+            release.wait(5)
+            return "ok", sample
+
+        result = []
+
+        def worker():
+            result.append(self.post(save(gradient((40, 30)), "PNG")))
+
+        server.run_child = slow_run_child
+        try:
+            t = threading.Thread(target=worker)
+            t.start()
+            self.assertTrue(entered.wait(3), "conversion never entered run_child")
+            started = time.monotonic()
+            c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=2)
+            try:
+                c.request("GET", "/health")
+                r = c.getresponse()
+                body = r.read()
+            finally:
+                c.close()
+            elapsed = time.monotonic() - started
+            self.assertEqual((r.status, body), (200, b'{"ok":true}'))
+            self.assertLess(elapsed, 0.25, "GET /health blocked behind in-flight conversion: %.3fs" % elapsed)
+            health_env = dict(os.environ, ANTS_IMG_PORT=str(self.port))
+            done = subprocess.run([sys.executable, os.path.join(HERE, "..", "..", "imgconv", "health.py")], env=health_env, capture_output=True, text=True, timeout=3)
+            self.assertEqual(done.returncode, 0, done.stderr)
+        finally:
+            release.set()
+            t.join(5)
+            server.run_child = real_run_child
+        self.assertEqual(result[0][0], 200)
+
+    def test_concurrent_conversions_are_serialized_and_excess_gets_503(self):
+        httpd = server.make("127.0.0.1", 0, max_conversions=1, max_inflight=2, queue_seconds=0.35)
+        port = httpd.server_address[1]
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (httpd.shutdown(), httpd.server_close(), thread.join(5)))
+
+        def post_to(body):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            try:
+                c.request("POST", "/convert", body=body)
+                r = c.getresponse()
+                return r.status, r.getheader("Retry-After"), r.read()
+            finally:
+                c.close()
+
+        sample = convert.convert(save(gradient((24, 24)), "PNG"))
+        img_bytes = save(gradient((24, 24)), "PNG")
+        entered = threading.Event()
+        release = threading.Event()
+        lock = threading.Lock()
+        active = [0]
+        peak = [0]
+        real_run_child = server.run_child
+
+        def gated_run_child(data, wall=server.WALL_SECONDS):
+            with lock:
+                active[0] += 1
+                peak[0] = max(peak[0], active[0])
+            entered.set()
+            try:
+                release.wait(5)
+                return "ok", sample
+            finally:
+                with lock:
+                    active[0] -= 1
+
+        server.run_child = gated_run_child
+        try:
+            r1, r2, r3 = [], [], []
+            t1 = threading.Thread(target=lambda: r1.append(post_to(img_bytes)))
+            t1.start()
+            self.assertTrue(entered.wait(3))
+            t2 = threading.Thread(target=lambda: r2.append(post_to(img_bytes)))
+            t2.start()
+            # Wait until request 2 has entered the bounded in-flight queue (2 of 2 slots taken).
+            deadline = time.monotonic() + 3
+            while httpd.convert_queue._value > 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertEqual(httpd.convert_queue._value, 0)
+            # Request 3 exceeds max_inflight=2 and is rejected immediately with 503 busy.
+            started = time.monotonic()
+            r3.append(post_to(img_bytes))
+            self.assertLess(time.monotonic() - started, 0.25)
+            self.assertEqual((r3[0][0], r3[0][1], json.loads(r3[0][2])), (503, "1", {"error": "busy"}))
+            # GET /health still answers immediately while queue is completely full.
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+            try:
+                c.request("GET", "/health")
+                hr = c.getresponse()
+                self.assertEqual((hr.status, hr.read()), (200, b'{"ok":true}'))
+            finally:
+                c.close()
+            # Request 2 times out waiting on convert_sem (queue_seconds=0.35) -> 503 busy.
+            t2.join(3)
+            self.assertFalse(t2.is_alive())
+            self.assertEqual((r2[0][0], r2[0][1], json.loads(r2[0][2])), (503, "1", {"error": "busy"}))
+            release.set()
+            t1.join(3)
+            self.assertEqual(r1[0][0], 200)
+            self.assertEqual(peak[0], 1, "at most one conversion child may run at a time")
+
+            # When request 1 finishes promptly, a queued second request succeeds cleanly with 200.
+            entered.clear()
+            release.clear()
+            q1, q2 = [], []
+            t1 = threading.Thread(target=lambda: q1.append(post_to(img_bytes)))
+            t1.start()
+            self.assertTrue(entered.wait(3))
+            t2 = threading.Thread(target=lambda: q2.append(post_to(img_bytes)))
+            t2.start()
+            deadline = time.monotonic() + 3
+            while httpd.convert_queue._value > 0 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            release.set()
+            t1.join(3)
+            t2.join(3)
+            self.assertEqual((q1[0][0], q2[0][0], peak[0]), (200, 200, 1))
+        finally:
+            release.set()
+            server.run_child = real_run_child
+
+    def test_sigterm_shuts_down_cleanly_with_exit_code_0(self):
+        imgconv_dir = os.path.abspath(os.path.join(HERE, "..", "..", "imgconv"))
+        env = dict(os.environ, ANTS_IMG_HOST="127.0.0.1", ANTS_IMG_PORT="0", PYTHONDONTWRITEBYTECODE="1", PYTHONUNBUFFERED="1")
+        with tempfile.TemporaryDirectory(prefix="imgconv-sigterm-") as folder:
+            log_path = os.path.join(folder, "imgconv.log")
+            with open(log_path, "wb") as log_file:
+                proc = subprocess.Popen([sys.executable, os.path.join(imgconv_dir, "server.py")], cwd=imgconv_dir, env=env, stdout=log_file, stderr=subprocess.STDOUT)
+            try:
+                port = None
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    with open(log_path, encoding="utf-8", errors="replace") as f:
+                        m = re.search(r"listening port=(\d+)", f.read())
+                    if m:
+                        port = int(m.group(1))
+                        break
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                self.assertIsNotNone(port, "imgconv server did not start")
+                health_env = dict(env, ANTS_IMG_PORT=str(port))
+                self.assertEqual(subprocess.run([sys.executable, os.path.join(imgconv_dir, "health.py")], env=health_env, capture_output=True, timeout=3).returncode, 0)
+                started = time.monotonic()
+                proc.send_signal(signal.SIGTERM)
+                code = proc.wait(timeout=5)
+                self.assertEqual(code, 0, "SIGTERM must exit 0 cleanly")
+                self.assertLess(time.monotonic() - started, 3.0)
+                with open(log_path, encoding="utf-8", errors="replace") as f:
+                    text = f.read()
+                self.assertNotIn("Traceback", text)
+                self.assertNotEqual(subprocess.run([sys.executable, os.path.join(imgconv_dir, "health.py")], env=health_env, capture_output=True, timeout=3).returncode, 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(5)
 
 
 if __name__ == "__main__":
