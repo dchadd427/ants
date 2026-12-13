@@ -271,8 +271,11 @@ def main():
     status, headers, names, body = get("/no/such/page", method="POST")
     check(status == 404 and bool(NOT_FOUND.search(body)), "a POST to an address that is nothing is a 404 with the page too (%s)" % status)
     check(all(href in get("/no/such/page")[3] for href in ('href="/"', 'href="/play"', 'href="/matches"', 'href="/mapmaker"')), "the page of a 404 links the front page, the game, the matches and the map maker")
+    print("[web routes] /healthz answers 200 application/json without touching an upstream")
+    status, headers, names, body = get("/healthz")
+    check(status == 200 and headers.get("content-type", "").startswith("application/json") and body.strip() == '{"ok":true}' and "content-security-policy" not in headers, "/healthz answers 200 JSON (%s, %s)" % (status, body[:40]))
     print("[web routes] under the name of a door, an address that is none of the door's own is a short plain 404: no page, no policy of a page, never the game")
-    for path in ("/ws/", "/ws/x", "/busy/", "/busy/x", "/stats/", "/stats/x", "/lobbies/", "/lobbies/x", "/test-maps/", "/test-maps/x", "/hub/", "/hub/x", "/hub/ws/", "/hub/login/", "/hub/me/", "/hub/admin/gate", "/hub/x.js", "/hub/x.html", "/hub/x.css", "/hub/a/b.JS"):
+    for path in ("/ws/", "/ws/a/b", "/ws/S1", "/ws/a..b", "/ws/s1/", "/ws/x.html", "/busy/", "/busy/x", "/stats/", "/stats/x", "/lobbies/", "/lobbies/x", "/test-maps/", "/test-maps/x", "/hub/", "/hub/x", "/hub/ws/", "/hub/login/", "/hub/me/", "/hub/admin/gate", "/hub/x.js", "/hub/x.html", "/hub/x.css", "/hub/a/b.JS"):
         status, headers, names, body = get(path)
         check(status == 404 and not NOT_FOUND.search(body) and not GAME.search(body) and not LOBBY.search(body) and "content-security-policy" not in headers, "%s is a short plain 404, not a page (%s)" % (path, status))
     print("[web routes] the pages and files that people have kept links to still open what they opened")

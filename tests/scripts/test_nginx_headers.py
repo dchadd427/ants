@@ -66,7 +66,7 @@ POLICED = PAGE_HEADERS + ("strict-transport-security", "cross-origin-opener-poli
 def locations():
     """[(the words after `location`, the block's text)] of the server block, in the order of the file."""
     out = []
-    for words in re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M):
+    for words in re.findall(r"^\s*location\s+(.+?)\s*\{\s*$", CONF, re.M):
         out.append((words, stats.block_of(CONF, "location %s " % words)))
     return out
 
@@ -127,23 +127,26 @@ class TheText(unittest.TestCase):
             self.assertIn("%s=()" % denied, LOBBY_PERMISSIONS)
 
     def test_the_game_door_checks_the_origin_first_and_names_what_it_passes_on(self):
-        ws = stats.block_of(CONF, "location = /ws ")
-        self.assertTrue(ws.strip().startswith("if ($ants_ws_origin_ok = 0) { return 403; }"))
-        self.assertIn("if ($request_method != GET) { return 405; }", ws)
-        self.assertIn("limit_req zone=ants_ws_req burst=20 nodelay;", ws)
-        self.assertIn("limit_conn ants_ws_conn 16;", ws)
-        self.assertIn("proxy_pass_request_body off;", ws)
-        self.assertIn("proxy_connect_timeout 3s;", ws)
-        self.assertLess(ws.index("$ants_ws_origin_ok"), ws.index("proxy_pass "))
-        self.assertLess(ws.index("$request_method"), ws.index("proxy_pass "))
-        self.assertLess(ws.index("limit_req "), ws.index("proxy_pass "))
-        self.assertLess(ws.index("limit_conn "), ws.index("proxy_pass "))
-        self.assertIn("proxy_pass_request_headers off;", ws)
-        sent = re.findall(r"proxy_set_header (\S+) (.+?);", ws)
-        self.assertEqual(sorted(h for h, _ in sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Origin", "X-Client-Address"]))
-        self.assertIn(("X-Client-Address", "$remote_addr"), sent)                              # (nginx's own: never the visitor's header of that name)
-        self.assertNotRegex(ws, r"(?i)proxy_set_header (Cookie|Authorization|X-Forwarded-For|X-Real-IP|Forwarded)\b")
-        self.assertNotIn("$http_cookie", ws)
+        for header in ("location = /ws ", 'location ~ "^/ws/[a-z0-9_-]{1,32}\\z" '):
+            ws = stats.block_of(CONF, header)
+            self.assertTrue(ws.strip().startswith("if ($ants_ws_origin_ok = 0) { return 403; }"), header)
+            self.assertIn("if ($request_method != GET) { return 405; }", ws, header)
+            self.assertIn("limit_req zone=ants_ws_req burst=20 nodelay;", ws, header)
+            self.assertIn("limit_conn ants_ws_conn 16;", ws, header)
+            self.assertIn("proxy_pass_request_body off;", ws, header)
+            self.assertIn("proxy_connect_timeout 3s;", ws, header)
+            self.assertIn("proxy_read_timeout 3600s;", ws, header)
+            self.assertIn("proxy_send_timeout 3600s;", ws, header)
+            self.assertLess(ws.index("$ants_ws_origin_ok"), ws.index("proxy_pass "), header)
+            self.assertLess(ws.index("$request_method"), ws.index("proxy_pass "), header)
+            self.assertLess(ws.index("limit_req "), ws.index("proxy_pass "), header)
+            self.assertLess(ws.index("limit_conn "), ws.index("proxy_pass "), header)
+            self.assertIn("proxy_pass_request_headers off;", ws, header)
+            sent = re.findall(r"proxy_set_header (\S+) (.+?);", ws)
+            self.assertEqual(sorted(h for h, _ in sent), sorted(["Upgrade", "Connection", "Host", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Protocol", "Origin", "X-Client-Address"]), header)
+            self.assertIn(("X-Client-Address", "$remote_addr"), sent, header)                    # (nginx's own: never the visitor's header of that name)
+            self.assertNotRegex(ws, r"(?i)proxy_set_header (Cookie|Authorization|X-Forwarded-For|X-Real-IP|Forwarded)\b", header)
+            self.assertNotIn("$http_cookie", ws, header)
         busy = stats.block_of(CONF, "location = /busy ")
         self.assertIn("proxy_pass_request_headers off;", busy)
         self.assertEqual(sorted(re.findall(r"proxy_set_header (\S+) ", busy)), ["Connection", "Content-Length", "Host"])
@@ -492,8 +495,12 @@ LIVE_ROWS = [
     ("the chat's forget", "POST", "/hub/forget", SAME, 200, "door"),
     ("the login", "GET", "/hub/login", (), 200, "door"),
     ("the login's way back", "GET", "/hub/callback?code=x&state=y", (), 200, "door"),
+    ("liveness probe", "GET", "/healthz", (), 200, "plain"),
     ("the game door, refused", "GET", "/ws", (("Origin", "https://other.example"),), 403, "plain"),
-    ("under the game door", "GET", "/ws/x", (), 404, "plain"),
+    ("a shard game door, refused", "GET", "/ws/s1", (("Origin", "https://other.example"),), 403, "plain"),
+    ("under the game door (empty)", "GET", "/ws/", (), 404, "plain"),
+    ("under the game door (nested)", "GET", "/ws/a/b", (), 404, "plain"),
+    ("under the game door (uppercase)", "GET", "/ws/S1", (), 404, "plain"),
     ("under the status door", "GET", "/busy/x", (), 404, "plain"),
     ("under the numbers", "GET", "/stats/x", (), 404, "plain"),
     ("under the report of a game for one", "GET", "/stats/local/x", (), 404, "plain"),
@@ -705,7 +712,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertEqual(answer.get("cross-origin-opener-policy"), "same-origin", path)
         self.assertEqual(fetch(self.live.port, "/nothing", "HEAD").status, 404)
         self.assertEqual(fetch(self.live.port, "/nothing", "POST", body=b"x").body, page)          # (a POST gets the page too)
-        for path in ("/ws/x", "/busy/x", "/stats/x", "/lobbies/x", "/test-maps/x", "/hub/x", "/hub/ws/", "/hub/pic/x", "/admin/x", "/hub/x.js", "/hub/x.html", "/hub/x.css", "/hub/a/b.JS", "/hub/ws.html?x=1"):
+        for path in ("/ws/", "/ws/a/b", "/ws/S1", "/ws/a..b", "/ws/a.html", "/busy/x", "/stats/x", "/lobbies/x", "/test-maps/x", "/hub/x", "/hub/ws/", "/hub/pic/x", "/admin/x", "/hub/x.js", "/hub/x.html", "/hub/x.css", "/hub/a/b.JS", "/hub/ws.html?x=1"):
             answer = fetch(self.live.port, path)
             self.assertEqual(answer.status, 404, path)
             self.assertNotIn(b"Page not found", answer.body, path)                                 # (the nginx's own short 404: nothing of the site)

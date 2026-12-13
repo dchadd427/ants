@@ -46,7 +46,7 @@ def block_of(text, header):
     start = text.find(header)
     if start < 0:
         return ""
-    open_at = text.index("{", start)
+    open_at = start + header.rindex("{") if header.rstrip().endswith("{") else text.index("{", start + len(header))
     depth = 0
     for i in range(open_at, len(text)):
         if text[i] == "{":

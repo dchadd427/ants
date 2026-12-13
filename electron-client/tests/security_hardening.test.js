@@ -172,6 +172,52 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
   assert.equal('Origin' in wsMain, false, '/ws must strip file:// Origin for mainWindow');
   assert.equal('Cookie' in wsMain, false, '/ws must never receive hub session cookie');
 
+  // /ws/<shard> (strict lowercase [a-z0-9_-]{1,32}) strips file:// Origin on pinned origin, never attaches cookie
+  for (const shardPath of ['/ws/s1', '/ws/us-east_1', `/ws/${'a'.repeat(32)}`]) {
+    const shardMain = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, url: `wss://play.playants.org${shardPath}`, requestHeaders: { Origin: 'file://' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    );
+    assert.equal('Origin' in shardMain, false, `${shardPath} must strip file:// Origin on pinned origin`);
+    assert.equal('Cookie' in shardMain, false, `${shardPath} must never receive hub session cookie`);
+  }
+
+  // Invalid /ws/ subpaths (nested slash, uppercase, trailing slash, dots, >32 chars) must NOT be modified
+  for (const badPath of ['/ws/', '/ws/a/b', '/ws/S1', '/ws/s1/', '/ws/a..b', `/ws/${'a'.repeat(33)}`]) {
+    const badWs = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, url: `wss://play.playants.org${badPath}`, requestHeaders: { Origin: 'file://' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    );
+    assert.equal(badWs.Origin, 'file://', `${badPath} must not strip Origin`);
+    assert.equal('Cookie' in badWs, false, `${badPath} must never receive hub session cookie`);
+  }
+
+  // Foreign origin or scheme downgrade on /ws or /ws/<shard> must NOT strip Origin
+  for (const foreignUrl of [
+    'wss://evil.example/ws/s1',
+    'wss://evil.example/ws',
+    'ws://play.playants.org/ws/s1',
+    'wss://u:p@play.playants.org/ws/s1',
+  ]) {
+    const foreignWs = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, url: foreignUrl, requestHeaders: { Origin: 'file://' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    );
+    assert.equal(foreignWs.Origin, 'file://', `${foreignUrl} must not strip Origin for foreign/downgraded origin`);
+    assert.equal('Cookie' in foreignWs, false, `${foreignUrl} must never receive hub session cookie`);
+  }
+
+  // /hub/ws stays exact (no /hub/ws/<shard>) and strictly origin-pinned
+  for (const badHubUrl of ['wss://play.playants.org/hub/ws/s1', 'wss://evil.example/hub/ws']) {
+    const badHub = guards.applyDesktopWsBeforeSendHeaders(
+      { webContentsId: 10, frame: mainFrame, url: badHubUrl, requestHeaders: { Origin: 'file://' } },
+      { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+    );
+    assert.equal(badHub.Origin, 'file://', `${badHubUrl} must not forge Origin`);
+    assert.equal(badHub['Sec-Fetch-Site'], undefined, `${badHubUrl} must not forge Sec-Fetch-Site`);
+    assert.equal(badHub.Cookie, undefined, `${badHubUrl} must never receive hub session cookie`);
+  }
+
   // /hub/ws rewrites file:// Origin + attaches hub session cookie ONLY for mainWindow + mainFrame
   const hubMain = guards.applyDesktopWsBeforeSendHeaders(
     { webContentsId: 10, frame: mainFrame, url: 'wss://play.playants.org/hub/ws', requestHeaders: { Origin: 'file://' } },
@@ -728,6 +774,9 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   // Verify only ONE webRequest.onBeforeSendHeaders and ONE webRequest.onHeadersReceived registration in main.js
   const beforeSendMatches = mainJs.match(/\.webRequest\.onBeforeSendHeaders\(/g) || [];
   assert.equal(beforeSendMatches.length, 1, 'main.js must register a single combined onBeforeSendHeaders listener');
+  assert.ok(mainJs.includes('`${wsOrigin}/ws/*`'), 'main.js must include /ws/* in onBeforeSendHeaders filter for shard routing');
+  assert.ok(mainJs.includes('`${httpOrigin}/ws/*`'), 'main.js must include http /ws/* in onBeforeSendHeaders filter for shard routing');
+  assert.ok(!mainJs.includes('/hub/ws/*'), 'main.js must keep /hub/ws exact (never /hub/ws/*)');
   const headersReceivedMatches = mainJs.match(/\.webRequest\.onHeadersReceived\(/g) || [];
   assert.equal(headersReceivedMatches.length, 1, 'main.js must register a single combined onHeadersReceived listener');
   assert.ok(mainJs.includes("ipcMain.handle('hub:uploadImage'"), 'main.js must register authorized hub:uploadImage IPC');

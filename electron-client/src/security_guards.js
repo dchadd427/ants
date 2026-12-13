@@ -472,6 +472,12 @@ function deleteHeaderCaseInsensitive(headers, targetLower) {
   }
 }
 
+const GAME_WS_SHARD_PATH_RE = /^\/ws\/[a-z0-9_-]{1,32}$/;
+
+function isGameWsPath(pathname) {
+  return typeof pathname === 'string' && (pathname === '/ws' || GAME_WS_SHARD_PATH_RE.test(pathname));
+}
+
 function applyDesktopWsBeforeSendHeaders(details, options) {
   const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
   const opts = options && typeof options === 'object' ? options : {};
@@ -506,15 +512,20 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
   }
   const curOrigin = originKey ? String(headers[originKey] || '').trim().toLowerCase() : '';
 
-  if (pathname === '/ws') {
-    if (originKey && (curOrigin === 'file://' || curOrigin === 'null' || curOrigin === '')) {
-      delete headers[originKey];
+  if (isGameWsPath(pathname)) {
+    if (httpOrigin && isSameOriginAsBase(details.url, httpOrigin)) {
+      if (originKey && (curOrigin === 'file://' || curOrigin === 'null' || curOrigin === '')) {
+        delete headers[originKey];
+      }
     }
     return headers;
   }
 
   if (pathname === '/hub/ws') {
-    if (httpOrigin && (!curOrigin || curOrigin === 'file://' || curOrigin === 'null')) {
+    if (!httpOrigin || !isSameOriginAsBase(details.url, httpOrigin)) {
+      return headers;
+    }
+    if (!curOrigin || curOrigin === 'file://' || curOrigin === 'null') {
       if (originKey) delete headers[originKey];
       headers.Origin = httpOrigin;
       deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
@@ -765,6 +776,8 @@ module.exports = {
   HUB_CHAT_FULL_IMAGE_PATH_RE,
   HUB_PIC_PATH_RE,
   HUB_CHAT_IMAGE_MAX_UPLOAD_BYTES,
+  GAME_WS_SHARD_PATH_RE,
+  isGameWsPath,
   isHubChatImageUrl,
   isHubPictureUrl,
   hasValidChatImageMagic,

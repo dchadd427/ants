@@ -2551,7 +2551,8 @@ function configureDesktopGameWsHeaders() {
   if (!httpOrigin || !wsOrigin) return;
 
   // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
-  // - /ws: strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /ws and /ws/<shard> (strictly validated in applyDesktopWsBeforeSendHeaders): strip file:// or
+  //   null pseudo-origin so Electron identifies as a native desktop client.
   // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
   //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
@@ -2561,6 +2562,8 @@ function configureDesktopGameWsHeaders() {
       urls: [
         `${wsOrigin}/ws`,
         `${httpOrigin}/ws`,
+        `${wsOrigin}/ws/*`,
+        `${httpOrigin}/ws/*`,
         `${wsOrigin}/hub/ws`,
         `${httpOrigin}/hub/ws`,
         `${httpOrigin}/hub/img/*`,

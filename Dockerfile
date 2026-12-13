@@ -438,6 +438,6 @@ RUN sed -i 's|/var/log/nginx/error.log|stderr|; s|access_log  /var/log/nginx/acc
 EXPOSE 80
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=3s --retries=3 \
-    CMD wget -q -O /dev/null http://127.0.0.1/ || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1/healthz || exit 1
 
 CMD ["sh", "/etc/nginx/ants-web-log.sh", "/docker-entrypoint.sh", "nginx", "-g", "daemon off;"]

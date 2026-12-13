@@ -40,7 +40,7 @@ CHECK = os.path.join(REPO, "tests", "scripts", "web_routes_check.py")
 KEPT_FILES = ("/changelog", "/legal", "/matches")        # (their files answer 200 at the old address: before the clean addresses these three redirected to the files, and a browser may have kept that; each names its clean address as canonical)
 PAGES = [("/play", "play.html"), ("/changelog", "changelog.html"), ("/legal", "legal.html"), ("/matches", "matches.html"), ("/match", "match.html"), ("/mapmaker", "mapmaker.html")]
 # every path that the file hands to the game server, the chat hub or the admin page, and one under each prefix: none of them may be a page
-OTHER_PATHS = ["/ws", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
+OTHER_PATHS = ["/ws", "/ws/s1", "/healthz", "/busy", "/stats", "/stats/local", "/replays", "/replays/x.antsrep", "/live", "/live/R-20260101-000000Z", "/lobbies", "/history", "/history/deaths", "/history/x", "/maps", "/maps/all", "/maps/files/A.LVL",
                "/maps/previews/a.webp", "/maps/previews_3d/TREASURE.LVL", "/submissions", "/submissions/abc", "/test-maps", "/admin", "/admin/", "/admin/api/me", "/admin/api/", "/hub/ws", "/hub/login", "/hub/callback", "/hub/me", "/hub/logout", "/hub/forget",
                "/mapmaker_atlas_3d/atlas.json", "/favicon.ico", "/favicon.png", "/front/classic.css", "/web/front/lobby_net.js", "/src/themes.js", "/assets/ui_3d/app_icon_3d.png",
                "/index.wasm", "/index.data", "/index.js", "/lvl_core.wasm"]
@@ -49,7 +49,7 @@ OTHER_PATHS = ["/ws", "/busy", "/stats", "/stats/local", "/replays", "/replays/x
 def location_headers():
     """[(modifier, path or pattern, body)] of every location of the server block, in the order of the file."""
     out = []
-    for words in re.findall(r"^\s*location\s+(.*?)\s*\{", SERVER, re.M):
+    for words in re.findall(r"^\s*location\s+(.+?)\s*\{\s*$", SERVER, re.M):
         if words.startswith("@"):
             continue
         m = re.match(r"(=|\^~|~\*|~)?\s*(.+)$", words)
@@ -174,8 +174,16 @@ class TheText(unittest.TestCase):
             for name in files:
                 if name.endswith(".conf"):
                     found.append(os.path.relpath(os.path.join(base, name), REPO).replace(os.sep, "/"))
-        self.assertEqual(sorted(found), ["docker/nginx.conf", "docker/trusted-proxies.conf"])
-        self.assertNotIn("server {", stats.read("docker", "trusted-proxies.conf"))
+        expected = [
+            "docker/nginx.conf",
+            "docker/trusted-proxies-alb.conf",
+            "docker/trusted-proxies-cloudflare.conf",
+            "docker/trusted-proxies-k8s.conf",
+            "docker/trusted-proxies.conf",
+        ]
+        self.assertEqual(sorted(found), expected)
+        for preset in expected[1:]:
+            self.assertNotIn("server {", stats.read(*preset.split("/")), preset)
 
     def test_no_page_script_or_style_builds_an_address_with_dot_html_for_a_page_that_has_a_clean_one(self):
         pat = re.compile(r"""["'`(=]/?(?:play|matches|match|live|legal|changelog|mapmaker|lobby|index)\.html\b""")

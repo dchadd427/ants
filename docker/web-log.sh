@@ -11,6 +11,10 @@
 #   sh ants-web-log.sh COMMAND [ARGUMENT...]
 #
 # ANTS_LOG_DIR (/var/log/ants), ANTS_LOG_TICK (600 seconds) and ANTS_LOG_MAX_BYTES (67108864 = 64 MiB) are overridable for tests; the number of days is not a setting.
+# Optional runtime nginx overrides (strictly validated before rendering into a writable runtime dir so read_only containers work cleanly):
+#   ANTS_DNS_RESOLVER  (default: 127.0.0.11)   IPv4, [IPv6], or RFC 1123 hostname (with optional :port)
+#   ANTS_SERVER_HOST   (default: ants-server)  IPv4, [IPv6], or RFC 1123 hostname (no port)
+#   ANTS_HUB_HOST      (default: ants-hub)     IPv4, [IPv6], or RFC 1123 hostname (no port)
 set -u
 umask 077
 KEEP_DAYS=14
@@ -19,6 +23,232 @@ TICK=${ANTS_LOG_TICK:-600}
 MAX_BYTES=${ANTS_LOG_MAX_BYTES:-67108864}
 live="$DIR/web.log"
 command_pid=$$
+
+NL='
+'
+
+is_valid_ipv4() {
+    case "$1" in
+        ''|*[!0-9.]*|.*|*.|*..*) return 1 ;;
+    esac
+    old_ifs=$IFS
+    IFS=.
+    set -f
+    set -- $1
+    set +f
+    IFS=$old_ifs
+    [ $# -eq 4 ] || return 1
+    for octet in "$@"; do
+        case "$octet" in
+            ''|*[!0-9]*|0[0-9]*) return 1 ;;
+        esac
+        [ "${#octet}" -le 3 ] || return 1
+        [ "$octet" -le 255 ] || return 1
+    done
+    return 0
+}
+
+is_valid_port() {
+    case "$1" in
+        ''|*[!0-9]*|0*) return 1 ;;
+    esac
+    [ "${#1}" -le 5 ] || return 1
+    [ "$1" -ge 1 ] && [ "$1" -le 65535 ]
+}
+
+is_valid_ipv6_bracketed() {
+    case "$1" in
+        '['*']') ;;
+        *) return 1 ;;
+    esac
+    inner=${1#\[}
+    inner=${inner%\]}
+    case "$inner" in
+        ''|*[!0-9A-Fa-f:]*|*:::*) return 1 ;;
+        *:*) ;;
+        *) return 1 ;;
+    esac
+    [ "${#inner}" -ge 2 ] && [ "${#inner}" -le 39 ] || return 1
+    case "$inner" in
+        :[!:]*|*[!:]:|*::*::*) return 1 ;;
+    esac
+    rest=$inner
+    groups=0
+    has_double=0
+    case "$inner" in *::*) has_double=1 ;; esac
+    while :; do
+        case "$rest" in
+            *:*)
+                part=${rest%%:*}
+                rest=${rest#*:}
+                ;;
+            *)
+                part=$rest
+                rest=
+                ;;
+        esac
+        if [ -n "$part" ]; then
+            [ "${#part}" -le 4 ] || return 1
+            groups=$((groups + 1))
+        fi
+        [ -n "$rest" ] || break
+    done
+    if [ "$has_double" -eq 1 ]; then
+        [ "$groups" -le 7 ] || return 1
+    else
+        [ "$groups" -eq 8 ] || return 1
+    fi
+    return 0
+}
+
+is_valid_hostname() {
+    case "$1" in
+        ''|*[!A-Za-z0-9.-]*|.*|*.|*..*) return 1 ;;
+    esac
+    [ "${#1}" -le 253 ] || return 1
+    case "$1" in
+        *[!0-9.]*) ;;
+        *) is_valid_ipv4 "$1"; return $? ;;
+    esac
+    old_ifs=$IFS
+    IFS=.
+    set -f
+    set -- $1
+    set +f
+    IFS=$old_ifs
+    for label in "$@"; do
+        case "$label" in
+            ''|-*|*-|*[!A-Za-z0-9-]*) return 1 ;;
+        esac
+        [ "${#label}" -le 63 ] || return 1
+    done
+    return 0
+}
+
+validate_host() {
+    case "$1" in
+        ''|*"$NL"*|*[!][A-Za-z0-9.:-]*) return 1 ;;
+        '['*) is_valid_ipv6_bracketed "$1"; return $? ;;
+        *:*) return 1 ;;
+        *) is_valid_hostname "$1"; return $? ;;
+    esac
+}
+
+validate_resolver() {
+    case "$1" in
+        ''|*"$NL"*|*[!][A-Za-z0-9.:-]*) return 1 ;;
+        '['*']:'*)
+            host_part=${1%:*}
+            port_part=${1##*:}
+            is_valid_ipv6_bracketed "$host_part" && is_valid_port "$port_part"
+            return $?
+            ;;
+        '['*)
+            is_valid_ipv6_bracketed "$1"
+            return $?
+            ;;
+        *:*)
+            host_part=${1%%:*}
+            port_part=${1#*:}
+            case "$port_part" in *:*) return 1 ;; esac
+            is_valid_hostname "$host_part" && is_valid_port "$port_part"
+            return $?
+            ;;
+        *)
+            is_valid_hostname "$1"
+            return $?
+            ;;
+    esac
+}
+
+DNS_RESOLVER=${ANTS_DNS_RESOLVER:-}
+SERVER_HOST=${ANTS_SERVER_HOST:-}
+HUB_HOST=${ANTS_HUB_HOST:-}
+
+if [ -n "$DNS_RESOLVER" ] && ! validate_resolver "$DNS_RESOLVER"; then
+    echo "web-log.sh: invalid ANTS_DNS_RESOLVER" >&2
+    exit 1
+fi
+if [ -n "$SERVER_HOST" ] && ! validate_host "$SERVER_HOST"; then
+    echo "web-log.sh: invalid ANTS_SERVER_HOST" >&2
+    exit 1
+fi
+if [ -n "$HUB_HOST" ] && ! validate_host "$HUB_HOST"; then
+    echo "web-log.sh: invalid ANTS_HUB_HOST" >&2
+    exit 1
+fi
+
+DNS_RESOLVER=${DNS_RESOLVER:-127.0.0.11}
+SERVER_HOST=${SERVER_HOST:-ants-server}
+HUB_HOST=${HUB_HOST:-ants-hub}
+
+NGINX_MAIN_CONF=${ANTS_NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}
+NGINX_SITE_CONF=${ANTS_NGINX_SITE_CONF:-/etc/nginx/conf.d/default.conf}
+NGINX_RUNTIME_DIR=${ANTS_NGINX_RUNTIME_DIR:-/tmp/ants-nginx}
+
+if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] || [ "$HUB_HOST" != "ants-hub" ]; then
+    case "$NGINX_RUNTIME_DIR" in
+        ''|*"$NL"*|*[!A-Za-z0-9._/-]*|*..*|*/../*)
+            echo "web-log.sh: invalid ANTS_NGINX_RUNTIME_DIR" >&2
+            exit 1
+            ;;
+    esac
+    if [ -f "$NGINX_SITE_CONF" ]; then
+        mkdir -p "$NGINX_RUNTIME_DIR" && chmod 755 "$NGINX_RUNTIME_DIR" || {
+            echo "web-log.sh: cannot create runtime nginx dir $NGINX_RUNTIME_DIR" >&2
+            exit 1
+        }
+        rendered_site="$NGINX_RUNTIME_DIR/default.conf"
+        sed \
+            -e "s|^\([[:space:]]*resolver \)127\.0\.0\.11 |\1${DNS_RESOLVER} |" \
+            -e "s|^\([[:space:]]*set \$[a-z_][a-z0-9_]* \)ants-server:\([0-9][0-9]*;\)|\1${SERVER_HOST}:\2|" \
+            -e "s|^\([[:space:]]*set \$[a-z_][a-z0-9_]* \)ants-hub:\([0-9][0-9]*;\)|\1${HUB_HOST}:\2|" \
+            "$NGINX_SITE_CONF" > "$rendered_site" || {
+            echo "web-log.sh: failed to render $rendered_site" >&2
+            exit 1
+        }
+        chmod 644 "$rendered_site" || :
+        if [ -f "$NGINX_MAIN_CONF" ]; then
+            rendered_main="$NGINX_RUNTIME_DIR/nginx.conf"
+            sed "s|include[[:space:]][[:space:]]*/etc/nginx/conf\.d/\*\.conf;|include ${rendered_site};|g" \
+                "$NGINX_MAIN_CONF" > "$rendered_main" || {
+                echo "web-log.sh: failed to render $rendered_main" >&2
+                exit 1
+            }
+            if ! grep -q -F "$rendered_site" "$rendered_main"; then
+                echo "web-log.sh: $NGINX_MAIN_CONF did not include /etc/nginx/conf.d/*.conf" >&2
+                exit 1
+            fi
+            chmod 644 "$rendered_main" || :
+            has_c=0
+            for arg in "$@"; do
+                if [ "$arg" = "-c" ]; then
+                    has_c=1
+                    break
+                fi
+            done
+            if [ "$has_c" -eq 0 ]; then
+                injected=0
+                count=$#
+                i=0
+                while [ "$i" -lt "$count" ]; do
+                    arg=$1
+                    shift
+                    set -- "$@" "$arg"
+                    if [ "$injected" -eq 0 ]; then
+                        case "$arg" in
+                            nginx|nginx-debug|*/nginx|*/nginx-debug)
+                                set -- "$@" "-c" "$rendered_main"
+                                injected=1
+                                ;;
+                        esac
+                    fi
+                    i=$((i + 1))
+                done
+            fi
+        fi
+    fi
+fi
 
 # The folder can be entered (not read) by every user: the web server's workers run as a user of their own and open the new file by its name after a cut. The files are the web server's, and no one else's.
 mkdir -p "$DIR" && chmod 711 "$DIR" || echo "web-log.sh: the folder $DIR cannot be made: the web server will say so" >&2
