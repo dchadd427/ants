@@ -514,6 +514,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Build 3D model packs for WebAssembly bundle
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-numpy python3-pil
+          bash tools/build_3d_packs_private.sh
+
       - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)
         run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh
 
