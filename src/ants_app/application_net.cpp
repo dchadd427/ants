@@ -1080,17 +1080,86 @@ void Application::stop_online_services() {
 void Application::sync_hub_presence() {
 #if !defined(__EMSCRIPTEN__)
     if (!online_hub_started_) return;
+    auto original_solo_map = [](std::string_view file) -> std::string {
+        if (!hub_is_valid_map_file(file)) return {};
+        std::string up(file);
+        for (char& ch : up) {
+            if (ch >= 'a' && ch <= 'z') ch = static_cast<char>(ch - ('a' - 'A'));
+        }
+        if (up == "TINY.LVL" || up == "SMALL.LVL" || up == "MEDIUM.LVL" ||
+            up == "GAUNTLET.LVL" || up == "TREASURE.LVL" || up == "ISLANDS.LVL") {
+            return up;
+        }
+        return {};
+    };
     HubPresence want{};
-    if (state_ == AppState::Playing && !replay_mode_) {
-        want.at = "play";
-        want.map = std::filesystem::path(config_.default_map_path).filename().string();
-        want.slot = parse_room_slot(current_room_code_);
-        want.is_public = false;
+    if (state_ == AppState::Playing) {
+        if (scorecard_.is_open() || tutorial_active()) {
+            want.at = "look";
+        } else if (replay_mode_) {
+            if (replay_live_ && replay_file_ && !replay_file_->complete && !replay_file_->match_over) {
+                want.at = "watch";
+                want.is_public = true;
+                if (hub_is_valid_map_file(replay_file_->head.map_name)) {
+                    want.map = replay_file_->head.map_name;
+                }
+            } else {
+                want.at = "look";
+            }
+        } else if (network_active()) {
+            const auto phase = net_->phase();
+            if (phase == net::NetGame::Phase::Playing || phase == net::NetGame::Phase::Loading) {
+                const net::RoomMsg& room = net_->room();
+                const bool pub = room.lobby() && room.is_public();
+                want.at = "play";
+                want.is_public = pub;
+                if (pub) {
+                    const std::string& start_map = net_->start_info().map_name;
+                    const std::string candidate = !start_map.empty()
+                        ? start_map
+                        : std::filesystem::path(config_.default_map_path).filename().string();
+                    if (hub_is_valid_map_file(candidate)) want.map = candidate;
+                    int count = 0;
+                    const uint8_t roster = net_->start_info().roster;
+                    for (uint8_t s = 0u; s < sim::MAX_PLAYERS; ++s) {
+                        if (((roster >> s) & 1u) != 0u) ++count;
+                    }
+                    want.players = count;
+                    const std::string& code = !current_room_code_.empty()
+                        ? current_room_code_
+                        : net_->join_target().room;
+                    want.slot = parse_room_slot(code);
+                }
+            } else {
+                want.at = "look";
+            }
+        } else {
+            want.at = "play";
+            want.is_solo = true;
+            want.map = original_solo_map(std::filesystem::path(config_.default_map_path).filename().string());
+        }
     } else if (state_ == AppState::MapSelect && network_active()) {
-        want.at = "wait";
-        want.map = net_->room().map_name;
-        want.slot = parse_room_slot(current_room_code_);
-        want.is_public = net_->room().is_public();
+        const auto phase = net_->phase();
+        const std::string& code = !current_room_code_.empty()
+            ? current_room_code_
+            : net_->join_target().room;
+        if (phase == net::NetGame::Phase::Room) {
+            want = hub_presence_for_room(net_->room(), code, net_->my_seat());
+        } else if (phase == net::NetGame::Phase::Loading) {
+            const net::RoomMsg& room = net_->room();
+            const bool pub = room.lobby() && room.is_public();
+            want.at = "play";
+            want.is_public = pub;
+            if (pub) {
+                const std::string& candidate = !net_->start_info().map_name.empty()
+                    ? net_->start_info().map_name
+                    : room.map_name;
+                if (hub_is_valid_map_file(candidate)) want.map = candidate;
+                want.slot = parse_room_slot(code);
+            }
+        } else {
+            want.at = "look";
+        }
     } else {
         want.at = "look";
     }

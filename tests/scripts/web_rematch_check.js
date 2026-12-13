@@ -125,10 +125,11 @@ function roomBytes(seats, o) {
     const w = [12];
     seats.forEach((s, i) => { w.push(s[0]); str8(w, s[1]); w.push(20, 0, o.platforms ? o.platforms[i] : 0); });
     str8(w, 'TREASURE.LVL');
-    w.push(0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, o.seatTeams || 0, o.starting ? 7 : 3);
+    w.push(0, o.you === undefined ? 0 : o.you, o.leader === undefined ? 0 : o.leader, o.seatTeams || 0, (o.starting ? 7 : 3) | (o.isPublic ? 8 : 0));
     for (const k of (o.plan || [0, 0, 0, 0])) w.push(k);
     w.push(o.inGame || 0, 0, o.ready || 0);
     str8(w, o.title || '');
+    w.push(o.lighting || 0, 0);
     return Uint8Array.from(w);
 }
 const room = (seats, o) => { const m = N.decode(roomBytes(seats, o)); if (m === null) throw new Error('the check built a Room message that the codec refuses'); return m; };
@@ -583,6 +584,71 @@ async function main() {
         r.win.antsMatchOver(golden['two-players']);
         r.w.advance(R.ASK_AFTER_MS);
         check('a game that keeps no key of the seat (a page that cannot store it): nothing opens', r.w.sockets.length === 0);
+    }
+    {   // hub presence bridge (win.antsHubHereRematch) across rematch lifecycle outcomes
+        const watch = (o) => {
+            const p = page(o);
+            p.here = [];
+            p.win.antsHubHereRematch = (state, info) => p.here.push(info ? [state, info] : [state]);
+            return p;
+        };
+        const bad = watch();
+        bad.win.antsMatchOver('not json');
+        same('invalid match-over text notifies hub presence none', bad.here, [['none']]);
+        const nk = watch({ noKey: true });
+        nk.win.antsMatchOver(golden['two-players']);
+        same('missing seat key notifies hub presence none', nk.here, [['none']]);
+        const ok = watch();
+        ok.win.antsMatchOver(golden['two-players']);
+        ok.w.advance(R.ASK_AFTER_MS);
+        ok.w.last().open();
+        ok.w.last().receive(welcome(1, KEY, 0));
+        ok.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, isPublic: true, platforms: [0x13, 0x13, 0, 0] }));
+        ok.w.last().receive(roomBytes([[C, 'Maple'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, inGame: 2, isPublic: false, platforms: [0x13, 0x13, 0, 0] }));
+        ok.w.last().receive(reject(N.REJECT.Kicked));
+        same('welcome/room/removed notifies wait with visibility updates then none', ok.here, [['wait'], ['wait', { pub: true, map: 'TREASURE.LVL' }], ['wait', { pub: false, map: 'TREASURE.LVL' }], ['none']]);
+        const ref = watch();
+        ref.win.antsMatchOver(golden['two-players']);
+        ref.w.advance(R.ASK_AFTER_MS);
+        ref.w.last().open();
+        ref.w.last().receive(reject(N.REJECT.NoSuchRoom));
+        same('refused rematch notifies none', ref.here, [['none']]);
+        const sup = watch();
+        sup.win.antsMatchOver(golden['two-players']);
+        sup.w.advance(R.ASK_AFTER_MS);
+        sup.w.last().open();
+        sup.w.last().receive(welcome(1, KEY, 0));
+        sup.w.last().receive(reject(N.REJECT.Superseded));
+        same('superseded rematch notifies none', sup.here, [['wait'], ['none']]);
+        const hub = watch();
+        hub.win.antsMatchOver(golden['two-players']);
+        hub.w.advance(R.ASK_AFTER_MS);
+        hub.w.last().open();
+        hub.w.last().receive(welcome(1, KEY, 0));
+        hub.win.antsLeaveToHub();
+        same('toHub notifies none', hub.here, [['wait'], ['none']]);
+        const retry = watch();
+        retry.win.antsMatchOver(golden['two-players']);
+        retry.w.advance(R.ASK_AFTER_MS);
+        retry.w.last().open();
+        retry.w.last().receive(welcome(1, KEY, 1));
+        same('intermediate rejoin retry does not notify none', retry.here, []);
+        retry.w.advance(R.ASK_AFTER_MS);
+        retry.w.last().open();
+        retry.w.last().receive(welcome(1, KEY, 1));
+        same('second rejoin retry still does not notify none', retry.here, []);
+        retry.w.advance(R.ASK_AFTER_MS);
+        retry.w.last().open();
+        retry.w.last().receive(welcome(1, KEY, 1));
+        same('exhausted rejoin retries notify none', retry.here, [['none']]);
+        const off = watch();
+        off.win.antsMatchOver(golden['two-players']);
+        off.w.advance(R.ASK_AFTER_MS);
+        off.w.last().open();
+        off.w.last().receive(welcome(1, KEY, 0));
+        off.w.last().onclose();
+        off.w.advance(600000);
+        check('offline rematch socket notifies none', off.here[0][0] === 'wait' && off.here.some((x) => x[0] === 'none'), JSON.stringify(off.here));
     }
 
     // ---- 9. the front page's strip, built and driven -----------------------------------------------------------------------------------------------------------------------------------------------------

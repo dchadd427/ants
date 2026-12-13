@@ -4,6 +4,7 @@
 
 #include "ants_app/hub_client.hpp"
 #include "ants_app/hub_chat_panel_3d.hpp"
+#include "ants_net/protocol.hpp"
 #include "ants_net/tcp.hpp"
 #include "ants_net/ws.hpp"
 #include "../common/test_assert.hpp"
@@ -959,6 +960,201 @@ int main(int argc, char* argv[]) {
 
         auto ev5 = parser.next();
         ASSERT_EQ(ev5.type, HubTextFrameParser::EventType::NeedMore);
+    } TEST_END();
+
+    TEST_CASE("HC11 Hub presence validation and encoding match hub/presence.py parse_here rules") {
+        // Map file and room code validation.
+        ASSERT_TRUE(hub_is_valid_map_file("TREASURE.LVL"));
+        ASSERT_TRUE(hub_is_valid_map_file("Bomb Island.lvl"));
+        ASSERT_FALSE(hub_is_valid_map_file(""));
+        ASSERT_FALSE(hub_is_valid_map_file(".lvl"));
+        ASSERT_FALSE(hub_is_valid_map_file(".hidden.lvl"));
+        ASSERT_FALSE(hub_is_valid_map_file("../TREASURE.LVL"));
+        ASSERT_FALSE(hub_is_valid_map_file("TREASURE"));
+        ASSERT_FALSE(hub_is_valid_map_file("CON.LVL"));
+        ASSERT_FALSE(hub_is_valid_map_file("nul.lvl"));
+        ASSERT_FALSE(hub_is_valid_map_file(" com1 .lvl"));
+        ASSERT_FALSE(hub_is_valid_map_file("LPT9.LVL"));
+        ASSERT_TRUE(hub_is_valid_map_file("COM0.LVL"));
+
+        ASSERT_TRUE(hub_is_valid_room_code("k7m2xq"));
+        ASSERT_TRUE(hub_is_valid_room_code("room-1_a"));
+        ASSERT_FALSE(hub_is_valid_room_code(""));
+        ASSERT_FALSE(hub_is_valid_room_code("ROOM-1"));
+        ASSERT_FALSE(hub_is_valid_room_code("room 1"));
+        ASSERT_FALSE(hub_is_valid_room_code(std::string(33u, 'a')));
+
+        // 1. "look" strips invalid map, pub, solo, code, and seat counts.
+        HubPresence look_dirty{"look", "../bad/map", 0, true, true, "ROOM-1", 2, 4};
+        const std::string look_json = hub_encode_here_json(look_dirty);
+        ASSERT_EQ(look_json, std::string("{\"t\":\"here\",\"at\":\"look\"}"));
+
+        // 2. Solo play omits "pub" (hub checks pub===false before solo===true) and drops invalid maps.
+        HubPresence solo_ok{"play", "TREASURE.LVL", 0, false, true};
+        const std::string solo_json = hub_encode_here_json(solo_ok);
+        ASSERT_TRUE(solo_json.find("\"at\":\"play\"") != std::string::npos);
+        ASSERT_TRUE(solo_json.find("\"solo\":true") != std::string::npos);
+        ASSERT_TRUE(solo_json.find("\"map\":\"TREASURE.LVL\"") != std::string::npos);
+        ASSERT_TRUE(solo_json.find("\"pub\"") == std::string::npos);
+
+        HubPresence solo_bad_map{"play", "CON.LVL", 0, false, true};
+        const std::string solo_bad_json = hub_encode_here_json(solo_bad_map);
+        ASSERT_EQ(solo_bad_json, std::string("{\"t\":\"here\",\"at\":\"play\",\"solo\":true}"));
+
+        // 3. Private wait/play never leaks map, code, slot, or seat counts.
+        HubPresence priv_wait{"wait", "SECRET.LVL", 3, false, false, "room-3", 2, 4};
+        ASSERT_EQ(hub_encode_here_json(priv_wait), std::string("{\"t\":\"here\",\"at\":\"wait\",\"pub\":false}"));
+        HubPresence priv_play{"play", "SECRET.LVL", 3, false, false, "room-3", 2, 4};
+        ASSERT_EQ(hub_encode_here_json(priv_play), std::string("{\"t\":\"here\",\"at\":\"play\",\"pub\":false}"));
+
+        // 4. Public wait emits code only when lowercase-valid; omits code when empty or uppercase.
+        HubPresence pub_wait{"wait", "ISLANDS.LVL", 2, true, false, "room-2", 2, 4};
+        const std::string pub_wait_json = hub_encode_here_json(pub_wait);
+        ASSERT_TRUE(pub_wait_json.find("\"at\":\"wait\"") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"pub\":true") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"map\":\"ISLANDS.LVL\"") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"n\":2") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"of\":4") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"code\":\"room-2\"") != std::string::npos);
+        ASSERT_TRUE(pub_wait_json.find("\"slot\":2") != std::string::npos);
+
+        HubPresence pub_wait_upper{"wait", "ISLANDS.LVL", 0, true, false, "ROOM-2", 4, 4};
+        const std::string pub_wait_upper_json = hub_encode_here_json(pub_wait_upper);
+        ASSERT_TRUE(pub_wait_upper_json.find("\"pub\":true") != std::string::npos);
+        ASSERT_TRUE(pub_wait_upper_json.find("\"code\"") == std::string::npos);
+        ASSERT_TRUE(pub_wait_upper_json.find("\"n\":4") != std::string::npos);
+        ASSERT_TRUE(pub_wait_upper_json.find("\"of\":4") != std::string::npos);
+
+        // 5. Public play omits code and "of"; watch emits pub + valid map only.
+        HubPresence pub_play{"play", "SMALL.LVL", 1, true, false, "room-1", 3, 4};
+        const std::string pub_play_json = hub_encode_here_json(pub_play);
+        ASSERT_TRUE(pub_play_json.find("\"at\":\"play\"") != std::string::npos);
+        ASSERT_TRUE(pub_play_json.find("\"pub\":true") != std::string::npos);
+        ASSERT_TRUE(pub_play_json.find("\"map\":\"SMALL.LVL\"") != std::string::npos);
+        ASSERT_TRUE(pub_play_json.find("\"n\":3") != std::string::npos);
+        ASSERT_TRUE(pub_play_json.find("\"code\"") == std::string::npos);
+        ASSERT_TRUE(pub_play_json.find("\"of\"") == std::string::npos);
+
+        HubPresence watch_pub{"watch", "TREASURE.LVL", 1, true, false, "room-1", 2, 4};
+        const std::string watch_json = hub_encode_here_json(watch_pub);
+        ASSERT_EQ(watch_json, std::string("{\"t\":\"here\",\"at\":\"watch\",\"pub\":true,\"map\":\"TREASURE.LVL\"}"));
+    } TEST_END();
+
+    TEST_CASE("HC12 hub_presence_for_room gates joinability on open seats, starting, reserved seats, leader, and visibility") {
+        auto make_public_room = []() {
+            net::RoomMsg r{};
+            r.flags = static_cast<uint8_t>(net::kRoomLeaderStarts | net::kRoomLobby | net::kRoomPublic);
+            r.map_name = "TREASURE.LVL";
+            r.leader = 0u;
+            r.you = 0u;
+            r.slots[0].state = net::SlotState::Client;
+            r.slots[0].name = "Host";
+            r.slots[0].platform = net::kOsMacos;
+            r.slots[0].rtt_ms = 24u;
+            r.plan = {net::PlanKind::Open, net::PlanKind::Open, net::PlanKind::Easy, net::PlanKind::Nobody};
+            return r;
+        };
+
+        // 1. Open public lobby advertises code, slot, and accurate n/of (excluding Nobody).
+        {
+            const net::RoomMsg r = make_public_room();
+            const HubPresence p = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(p.at, std::string("wait"));
+            ASSERT_TRUE(p.is_public);
+            ASSERT_EQ(p.map, std::string("TREASURE.LVL"));
+            ASSERT_EQ(p.players, 2);
+            ASSERT_EQ(p.capacity, 3);
+            ASSERT_EQ(p.code, std::string("room-2"));
+            ASSERT_EQ(p.slot, 2);
+        }
+
+        // 2. Full public lobby (open_colors == 0) stays public wait with n/of, but omits code and slot.
+        {
+            net::RoomMsg r = make_public_room();
+            r.plan[1] = net::PlanKind::Hard;
+            const HubPresence p = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(p.at, std::string("wait"));
+            ASSERT_TRUE(p.is_public);
+            ASSERT_EQ(p.players, 3);
+            ASSERT_EQ(p.capacity, 3);
+            ASSERT_TRUE(p.code.empty());
+            ASSERT_EQ(p.slot, 0);
+        }
+
+        // 3. Starting public lobby omits code and slot.
+        {
+            net::RoomMsg r = make_public_room();
+            r.flags = static_cast<uint8_t>(r.flags | net::kRoomStarting);
+            const HubPresence p = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(p.at, std::string("wait"));
+            ASSERT_TRUE(p.is_public);
+            ASSERT_TRUE(p.code.empty());
+            ASSERT_EQ(p.slot, 0);
+        }
+
+        // 4. Rematch lobby with browser results-screen reserved seat omits code and slot.
+        {
+            net::RoomMsg r = make_public_room();
+            r.slots[1].state = net::SlotState::Client;
+            r.slots[1].name = "WebGuest";
+            r.slots[1].platform = static_cast<uint8_t>(net::kPlatformBrowser | net::kOsMacos);
+            r.slots[1].rtt_ms = 30u;
+            r.in_game = static_cast<uint8_t>(1u << 1u);
+            r.plan[2] = net::PlanKind::Open;
+            const HubPresence p = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(p.at, std::string("wait"));
+            ASSERT_TRUE(p.is_public);
+            ASSERT_TRUE(p.code.empty());
+            ASSERT_EQ(p.slot, 0);
+        }
+
+        // 5. Rematch lobby with unreturned desktop reserved seat (in_game + kRttUnknown) omits code;
+        //    once connected with measured RTT, active desktop guest stays joinable.
+        {
+            net::RoomMsg r = make_public_room();
+            r.slots[1].state = net::SlotState::Client;
+            r.slots[1].name = "DeskGuest";
+            r.slots[1].platform = net::kOsWindows;
+            r.slots[1].rtt_ms = net::kRttUnknown;
+            r.in_game = static_cast<uint8_t>(1u << 1u);
+            r.plan[2] = net::PlanKind::Open;
+            const HubPresence reserved = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_TRUE(reserved.code.empty());
+            ASSERT_EQ(reserved.slot, 0);
+
+            r.slots[1].rtt_ms = 42u;
+            const HubPresence active = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(active.code, std::string("room-2"));
+            ASSERT_EQ(active.slot, 2);
+        }
+
+        // 6. No leader, unseated client, or unpopulated RoomMsg never advertises a joinable room.
+        {
+            net::RoomMsg r = make_public_room();
+            r.leader = net::kNoLeader;
+            const HubPresence no_leader = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(no_leader.at, std::string("wait"));
+            ASSERT_TRUE(no_leader.code.empty());
+
+            const HubPresence unseated = hub_presence_for_room(make_public_room(), "room-2", 255u);
+            ASSERT_EQ(unseated.at, std::string("look"));
+
+            net::RoomMsg empty_room{};
+            const HubPresence not_in_room = hub_presence_for_room(empty_room, "room-2", 0u);
+            ASSERT_EQ(not_in_room.at, std::string("look"));
+        }
+
+        // 7. Private or non-lobby room drops map, code, slot, and seat counts.
+        {
+            net::RoomMsg r = make_public_room();
+            r.flags = static_cast<uint8_t>(net::kRoomLeaderStarts | net::kRoomLobby);
+            const HubPresence priv = hub_presence_for_room(r, "room-2", 0u);
+            ASSERT_EQ(priv.at, std::string("wait"));
+            ASSERT_FALSE(priv.is_public);
+            ASSERT_TRUE(priv.map.empty());
+            ASSERT_TRUE(priv.code.empty());
+            ASSERT_EQ(priv.slot, 0);
+        }
     } TEST_END();
 
     std::cout << "\nhub client: " << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";

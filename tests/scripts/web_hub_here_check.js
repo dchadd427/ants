@@ -69,10 +69,13 @@ function rig(o) {
     const store = { items: {}, getItem(k) { return Object.prototype.hasOwnProperty.call(store.items, k) ? store.items[k] : null; }, setItem(k, v) { writes.push(k); store.items[k] = String(v); }, removeItem(k) { delete store.items[k]; } };
     if (o.note !== undefined) store.items['ants.here'] = o.note;
     const win = { location: { protocol: o.protocol || 'https:', host: 'ants.example' }, listeners: {}, addEventListener(t, fn) { (win.listeners[t] = win.listeners[t] || []).push(fn); } };
+    if (o.framed) win.top = {};
     if (o.matchOver) win.antsMatchOver = o.matchOver;
+    if (o.seatKnown) win.antsSeatKnown = o.seatKnown;
     const answer = o.lobbies;
     const fetchFn = (url, init) => { fetches.push({ url, init }); return o.fetchFails ? Promise.reject(new Error('down')) : Promise.resolve({ ok: o.fetchOk !== false, json: () => Promise.resolve(answer) }); };
     const env = { win, args: o.args || ARGS_ROOM(), replay: !!o.replay, test: !!o.test, WebSocket: o.noSocket ? undefined : FakeSocket, fetch: fetchFn, now: clock.now, random: () => (o.random === undefined ? 0.5 : o.random), setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, session: store };
+    if (o.matchRunning) env.matchRunning = o.matchRunning;
     const r = { clock, sockets, fetches, win, store, writes, env, FakeSocket };
     r.ctl = Here.begin(env);
     r.flush = async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); };
@@ -99,6 +102,12 @@ function rig(o) {
         same('a private room\'s row (no code, the same host, map and seats) never makes a room public: a room that has only that in the list is private', [Here.listed(list([locked()]), 'k7m2xq'), Here.listed(list([locked(), locked({ host: 'bob' })]), 'k7m2xq'), Here.listed(list([locked(), row({ code: 'other1' })]), 'k7m2xq')], [{ pub: false }, { pub: false }, { pub: false }]);
         same('... and it does not hide the room that is public: the public rows come first, a locked row is skipped', Here.listed(list([row(), locked()]), 'k7m2xq'), { pub: true, map: 'TREASURE.LVL', n: 2, of: 4 });
         same('... a row that says private and holds a code of its own is no match for another code', Here.listed(list([locked({ code: 'other1' })]), 'k7m2xq'), { pub: false });
+        same('... and a row marked private is never treated as public even if its code matches', Here.listed(list([locked({ code: 'k7m2xq' })]), 'k7m2xq'), { pub: false });
+        same('full, starting, and reserved public rows in /lobbies are still recognized as public without copying extra fields', [
+            Here.listed(list([row({ people: 2, bots: 2, free: 0, size: 4 })]), 'k7m2xq'),
+            Here.listed(list([row({ free: 0, people: 2, bots: 0, size: 2, starting: true })]), 'k7m2xq'),
+            Here.listed(list([row({ people: 1, bots: 1, free: 2, size: 4, reserved: true })]), 'k7m2xq')
+        ], [{ pub: true, map: 'TREASURE.LVL', n: 4, of: 4 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 2 }, { pub: true, map: 'TREASURE.LVL', n: 2, of: 4 }]);
         same('where the page is: a room, a game against the computer (an original\'s map or none), nothing else', [
             Here.modeOf(ARGS_ROOM(), false, false), Here.modeOf(ARGS_SOLO(), false, false), Here.modeOf(ARGS_SOLO('MY OWN.LVL'), false, false), Here.modeOf(ARGS_SOLO('treasure.lvl'), false, false),
             Here.modeOf(ARGS_ROOM(), true, false), Here.modeOf(ARGS_SOLO(), false, true), Here.modeOf(['--map', 'Original-Ants/Maps/TREASURE.LVL', '--play', '--alone'], false, false), Here.modeOf([], false, false), Here.modeOf(['--join-url', 'wss://x/ws'], false, false), Here.modeOf(['--join-url', 'wss://x/ws', '--room', 'a b'], false, false), Here.modeOf(null, false, false)],
@@ -107,6 +116,9 @@ function rig(o) {
         same('the words: play with the details; over: wait, with the map of a public room and no seats and no code; a private room says nothing', [
             Here.frameOf({ pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, false), Here.frameOf({ pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, true), Here.frameOf({ pub: false }, false), Here.frameOf({ pub: false }, true), Here.frameOf({ solo: true, map: 'TREASURE.LVL' }, false)],
         [{ t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, { t: 'here', at: 'wait', pub: true, map: 'ISLANDS.LVL' }, { t: 'here', at: 'play', pub: false }, { t: 'here', at: 'wait', pub: false }, { t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
+        same('frameOf returns look for solo over and explicit look phase (never wait or pub:false)', [
+            Here.frameOf({ solo: true, map: 'TREASURE.LVL' }, true), Here.frameOf({ pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }, 'look'), Here.frameOf({ pub: false }, 'look')],
+        [{ t: 'here', at: 'look' }, { t: 'here', at: 'look' }, { t: 'here', at: 'look' }]);
     }
 
     // ---- 2. a match of a room ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -296,6 +308,95 @@ function rig(o) {
         const s2 = Here.begin(st.env);
         check('a browser with no storage is a page with no note: the list is asked', s2 !== null && st.fetches.length === 1);
         s2.stop();
+    }
+
+    // ---- 5b. stale presence lifecycle (solo end, join failure, rematch end, idle timeout, iframe) -----------------------------------------------------------------------------------------------
+    {
+        const fr = rig({ note: NOTE(), framed: true });
+        check('an iframe opens no hub socket and reads no list', fr.ctl === null && fr.sockets.length === 0 && fr.fetches.length === 0);
+
+        let running = 1;
+        const solo = rig({ args: ARGS_SOLO(), matchRunning: () => running });
+        solo.welcome();
+        same('solo starts in play without pub field', solo.here(), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
+        solo.clock.advance(Here.MS.watch);
+        running = 0;
+        solo.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('solo ending (matchRunning 1 -> 0) switches to look', solo.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        running = 1;
+        solo.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('solo replay (matchRunning 0 -> 1) switches back to play', solo.here().slice(-1), [{ t: 'here', at: 'play', solo: true, map: 'TREASURE.LVL' }]);
+        solo.ctl.over(); solo.clock.advance(Here.MS.tell);
+        same('ctl.over() on solo sends look, never wait', solo.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        solo.ctl.stop();
+
+        let joinState = 0;
+        const failed = rig({ note: NOTE(), matchRunning: () => joinState });
+        failed.welcome();
+        failed.clock.advance(Here.MS.joinGrace);
+        same('rejected/failed room join still in play before grace expires', failed.ctl.state().phase, 'play');
+        failed.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('rejected/failed room join transitions to look after joinGrace', failed.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        joinState = 1;
+        failed.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('late match start recovers back to play', failed.here().slice(-1), [{ t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }]);
+        joinState = 0;
+        failed.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('mid-game drop (matchRunning 1 -> 0 without antsMatchOver) switches to look', failed.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        failed.ctl.stop();
+
+        let seatSeen = false;
+        const stalled = rig({ note: NOTE(), matchRunning: () => 0, seatKnown: () => { seatSeen = true; } });
+        stalled.welcome();
+        stalled.win.antsSeatKnown(1);
+        stalled.clock.advance(Here.MS.joinGrace + Here.MS.watch * 2);
+        check('room with seat known waits past joinGrace and calls prior antsSeatKnown', seatSeen && stalled.ctl.state().phase === 'play');
+        stalled.clock.advance(Here.MS.startGrace);
+        same('room that never starts transitions to look after startGrace', stalled.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        stalled.ctl.stop();
+
+        const dlErr = rig({ lobbies: { format: 1, lobbies: [] } });
+        dlErr.env.fetch = () => new Promise(() => {});
+        const dlCtl = Here.begin(dlErr.env);
+        dlErr.sockets[dlErr.sockets.length - 1].hear(WELCOME());
+        dlErr.win.antsHubHereLook();
+        same('download/cache error hook transitions to look even before /lobbies answers', dlErr.sockets[dlErr.sockets.length - 1].sent, [{ t: 'here', at: 'look' }]);
+        dlCtl.stop();
+
+        const noKey = rig({ note: NOTE(), matchOver: function () { noKey.win.antsHubHereRematch('none'); } });
+        noKey.welcome();
+        noKey.clock.advance(Here.MS.tell);
+        noKey.win.antsMatchOver('bad');
+        same('rematch reporting none during antsMatchOver sends look and never wait', noKey.here().slice(1), [{ t: 'here', at: 'look' }]);
+        noKey.ctl.stop();
+
+        const rmt = rig({ note: NOTE() });
+        rmt.welcome();
+        rmt.clock.advance(Here.MS.tell);
+        rmt.win.antsMatchOver('over');
+        same('room match over starts in wait', rmt.here().slice(-1), [{ t: 'here', at: 'wait', pub: true, map: 'ISLANDS.LVL' }]);
+        rmt.win.antsHubHereRematch('wait', { pub: false, map: 'SECRET.LVL' });
+        rmt.clock.advance(Here.MS.tell);
+        same('rematch visibility drop updates wait to private without map', rmt.here().slice(-1), [{ t: 'here', at: 'wait', pub: false }]);
+        rmt.win.antsHubHereRematch('wait', { pub: true, map: 'SMALL.LVL' });
+        rmt.clock.advance(Here.MS.tell);
+        same('rematch visibility/map update reflects new public map', rmt.here().slice(-1), [{ t: 'here', at: 'wait', pub: true, map: 'SMALL.LVL' }]);
+        rmt.win.antsHubHereRematch('none');
+        rmt.clock.advance(Here.MS.tell);
+        same('rematch closing transitions wait to look', rmt.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        rmt.ctl.stop();
+
+        const idle = rig({ note: NOTE() });
+        idle.welcome();
+        idle.clock.advance(Here.MS.tell);
+        idle.win.antsMatchOver('over');
+        same('idle results screen starts in wait', idle.ctl.state().phase, 'wait');
+        idle.clock.advance(Here.MS.waitIdle + Here.MS.tell);
+        same('idle results screen transitions to look after waitIdle', idle.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        idle.win.antsHubHereRematch('wait', { pub: true, map: 'ISLANDS.LVL' });
+        idle.clock.advance(Here.MS.tell);
+        same('room update after idle timeout does not resurrect wait', idle.ctl.state().phase, 'look');
+        idle.ctl.stop();
     }
 
     // ---- 6. the source ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
