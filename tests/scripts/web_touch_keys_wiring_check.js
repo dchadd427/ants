@@ -110,6 +110,7 @@ function runFunction(name, vars) {
         window: { getComputedStyle: () => ({ paddingLeft: '72px', paddingRight: '2px', paddingTop: '3px', paddingBottom: '56px' }), devicePixelRatio: 2, dispatchEvent: () => true },
         Event: function () {}, snapBox: () => {}, refreshCanvasRect: () => {}, keepLockedCursor: () => {},
         computeTargetBackingSize: (w, h) => ({ w, h }),
+        computeWeb3DRenderResolutionTarget: () => ({ w: 0, h: 0 }),
         ANTS_PAGE: { fitBox: (w, h, dpr, aspect) => { fits.push([w, h, dpr, aspect]); return { bw: 1, bh: 1, cssW: w, cssH: h }; } },
     });
     layoutBox(false);

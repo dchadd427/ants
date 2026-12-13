@@ -108,6 +108,8 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - Cleaned up the admin player list for easier moderation.
 
+**Details:** [commits](https://github.com/dchadd427/ants/commits/main)
+
 ## v0.24.5 - 2026-12-09 - Stability, Performance, and UI Polish
 
 **For players:**
@@ -123,6 +125,8 @@ Work that is not released yet is written in the same template under a heading th
 - Fixed Electron desktop Discord avatars (eliminating sidebar flicker and stale failed-image retries) and bundled 3D model packs cleanly without compressed duplicates.
 - Fixed unsigned macOS auto-updater fallback (offering a direct Download Update action) and resolved Name-Sheet and Guest-Welcome modal clipping.
 
+**Details:** [commits](https://github.com/dchadd427/ants/commits/main)
+
 ## v0.24.4 - 2026-12-08 - Web player quality, scaling, FPS, and modular top bar
 
 **For players:**
@@ -133,6 +137,8 @@ Work that is not released yet is written in the same template under a heading th
 **Fixes:**
 - Fixed HiDPI canvas scaling, hover targeting, and `Escape` fullscreen exit so the game view stays aligned across window resizes and fullscreen toggles.
 - Fixed the top-bar options button in replay mode and restored consistent top-bar styling across desktop screen sizes.
+
+**Details:** [commits](https://github.com/dchadd427/ants/commits/main)
 
 ## v0.24.3 - 2026-12-03 - 3D model downloads and matte ant finish
 

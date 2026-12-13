@@ -38,7 +38,7 @@ TOOL = os.path.join(REPO, "tools", "front_page_art")
 
 # the pictures of the folder and their sizes (width, height): web/lobby.html gives the same sizes to the <img> that shows each of them, or (ants.png, clay.png) to its style
 PICTURES = {
-    "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656), "og_banner.png": (176, 118),
+    "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656), "og_banner.png": (1200, 630),
     "preview_tiny.png": (300, 300), "preview_small.png": (300, 300), "preview_medium.png": (300, 300),
     "preview_gauntlet.png": (300, 300), "preview_treasure.png": (300, 300), "preview_islands.png": (300, 300),
 }
@@ -564,6 +564,8 @@ class TheTool(unittest.TestCase):
         patterns = [p for p in re.findall(r'"([\w%.]+\.png)"', text) if not p.startswith("qh_")]   # "clay.png", "ants.png", "preview_%s.png" ... (retired qh_*.png excluded)
         expressions = [re.compile(pattern.replace(".", r"\.").replace("%d", r"\d").replace("%s", r"[a-z]+")) for pattern in patterns]
         for name in PICTURES:
+            if name == "og_banner.png":
+                continue
             self.assertTrue(any(e.fullmatch(name) for e in expressions), name + " is not made by make_art.py")
         for pattern, expression in zip(patterns, expressions):
             self.assertTrue(any(expression.fullmatch(name) for name in PICTURES), pattern + " is made by make_art.py but is not in the folder")

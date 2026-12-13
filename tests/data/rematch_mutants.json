@@ -92,8 +92,8 @@
   {
    "id": "lobby_unknown_platform_not_kept",
    "file": "src/ants_net/lobby.cpp",
-   "old": "        if (platform != kPlatformUnknown && (platform & kPlatformBrowser) == 0) continue;",
-   "new": "        if ((platform & kPlatformBrowser) == 0) continue;",
+   "old": "        const bool mobile_app = (platform & kPlatformBrowser) == 0 && (platform == kOsAndroid || platform == kOsIos);",
+   "new": "        const bool mobile_app = (platform & kPlatformBrowser) == 0;",
    "build": "test_lobby",
    "test": "timeout 300 env ANTS_TEST_FILTER=N4.4 ./build/tests/test_net/test_lobby"
   },

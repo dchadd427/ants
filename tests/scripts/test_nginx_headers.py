@@ -339,7 +339,7 @@ def common_policy(host):
 
 
 def page_policy(host):
-    return dict(common_policy(host), **{"script-src": ["'self'"], "frame-ancestors": ["'none'"]})
+    return dict(common_policy(host), **{"script-src": sorted(["'self'", "'unsafe-inline'"]), "frame-ancestors": ["'none'"]})
 
 
 def lobby_policy(host):

@@ -274,8 +274,9 @@ class TheRealPagesRun(unittest.TestCase):
             maps = os.path.join(cls.tmp, "maps")
             os.makedirs(os.path.join(maps, "previews"))
             os.makedirs(os.path.join(maps, "files"))
-            with open(os.path.join(maps, "previews", "TREASURE.png"), "wb") as f:
-                f.write(b"\x89PNG\r\n\x1a\n a stand-in")
+            for preview_name in ("TREASURE.png", "Easy jungle.png"):
+                with open(os.path.join(maps, "previews", preview_name), "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\n a stand-in")
             cls.port = H.free_port()
             dead = H.free_port()
             text = RAW.replace("    listen 80;", "    listen 127.0.0.1:%d;" % cls.port).replace("    listen [::]:80;", "")
