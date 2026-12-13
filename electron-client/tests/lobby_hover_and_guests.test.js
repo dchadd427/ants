@@ -263,3 +263,813 @@ test('Section 34: applyWhoRowsMessage & renderSidebarPlayers show/hide GUESTS se
   assert.equal(state.onlineGuests, 0);
   assert.equal(playerList.children.find((c) => c.className === 'p-group-guests'), undefined);
 });
+
+function extractAsyncOrSyncFn(src, fnName) {
+  const re = new RegExp(`(?:async )?function ${fnName}\\([\\s\\S]*?\\) \\{[\\s\\S]*?\\n  \\}`);
+  const m = re.exec(src);
+  assert.ok(m, `Expected to find ${fnName} in app.js`);
+  return m[0];
+}
+
+function collectNodes(root, pred, out = []) {
+  if (!root || typeof root !== 'object') return out;
+  if (pred(root)) out.push(root);
+  if (Array.isArray(root.children)) {
+    for (const c of root.children) collectNodes(c, pred, out);
+  }
+  return out;
+}
+
+test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and never advertises disconnected or unjoinable room codes', () => {
+  const lobbyTeams = require('../src/lobby_teams');
+  const sent = [];
+  const empty = () => ({ state: 0, name: '' });
+  const human = (name) => ({ state: 2, name });
+
+  const state = {
+    ws: { readyState: 1, send: (s) => sent.push(JSON.parse(s)) },
+    wsAuthenticated: true,
+    activeView: 'lobby',
+    gameRunning: false,
+    gameLaunchKind: '',
+    spectateMap: '',
+    activeMatchMeta: null,
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    lastPresenceKey: '',
+    lobbyClient: null,
+    lobby: {
+      connected: false,
+      serverRoom: null,
+      roomCode: 'room-1',
+      slotNumber: 1,
+      selectedMapName: 'TREASURE.LVL',
+      visibility: 'public',
+    },
+  };
+
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    state,
+    normalizePingMs: () => null,
+    pingBarTier: () => 'ping-unknown',
+    syncDiscordPresence: () => {},
+    getTeamsApi: () => lobbyTeams,
+  };
+
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'sendCustomPresence'),
+      extractFunctionSource(APP_SRC, 'sendHubPresence'),
+      'this.out = { validHubMapFile, sendCustomPresence, sendHubPresence };',
+    ].join('\n'),
+    sandbox
+  );
+
+  // 1. Disconnected / offline lobby view MUST report at:'look', never ghost at:'wait'
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'look' });
+
+  // 2. Live public joinable lobby -> includes pub:true, map, n, of, slot, code
+  state.lobbyClient = { canAct: () => true };
+  state.lobby.connected = true;
+  state.lobby.serverRoom = {
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    map: 'TREASURE.LVL',
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 2, 0, 0],
+  };
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), {
+    t: 'here',
+    at: 'wait',
+    pub: true,
+    map: 'TREASURE.LVL',
+    n: 2,
+    of: 4,
+    slot: 1,
+    code: 'room-1',
+  });
+
+  // 3. Full public lobby (0 open seats) -> pub:true + map + n/of, NO code or slot
+  state.lobby.serverRoom = {
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    map: 'TREASURE.LVL',
+    slots: [human('Alice'), human('Bob'), empty(), empty()],
+    plan: [0, 0, 1, 3],
+  };
+  sandbox.out.sendHubPresence(true);
+  const fullPayload = sent.pop();
+  assert.deepEqual(fullPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 4, of: 4 });
+  assert.equal('code' in fullPayload, false);
+
+  // 4. Rematch public lobby with reserved seat (inGame bit set while !starting) -> NO code or slot
+  state.lobby.serverRoom = {
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0b0010,
+    map: 'TREASURE.LVL',
+    slots: [human('Alice'), human('Bob'), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  };
+  sandbox.out.sendHubPresence(true);
+  const reservedPayload = sent.pop();
+  assert.deepEqual(reservedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4 });
+  assert.equal('code' in reservedPayload, false);
+
+  // 5. Private room -> bare pub:false (no map, no code, no n/of/slot)
+  state.lobby.serverRoom = {
+    isPublic: false,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    map: 'TREASURE.LVL',
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  };
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'wait', pub: false });
+
+  // 6. Running public match preserves activeMatchMeta after lobbyClient/serverRoom are cleared
+  state.lobbyClient = null;
+  state.lobby.connected = false;
+  state.lobby.serverRoom = null;
+  state.gameRunning = true;
+  state.gameLaunchKind = 'online';
+  state.activeMatchMeta = { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 3, n: 2 };
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 2, slot: 3 });
+
+  // 7. Running solo/local match sends solo:true WITHOUT pub:false (so hub/presence.py keeps solo + map)
+  state.activeMatchMeta = { pub: false, solo: true, map: 'GAUNTLET.LVL', slot: 0, n: null };
+  sandbox.out.sendHubPresence(true);
+  const soloPayload = sent.pop();
+  assert.deepEqual(soloPayload, { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
+  assert.equal('pub' in soloPayload, false);
+
+  // 8. Reserved Windows names & mixed-case extensions are rejected by validHubMapFile
+  assert.equal(sandbox.out.validHubMapFile('CON.LVL'), '');
+  assert.equal(sandbox.out.validHubMapFile('bad.Lvl'), '');
+  assert.equal(sandbox.out.validHubMapFile('TREASURE.LVL'), 'TREASURE.LVL');
+});
+
+test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, failed launchGame, and public match metadata preservation', async () => {
+  const lobbyTeams = require('../src/lobby_teams');
+  const empty = () => ({ state: 0, name: '' });
+  const human = (name) => ({ state: 2, name });
+
+  let lastClient = null;
+  class FakeLobbyClient {
+    constructor(opts) {
+      this.opts = opts;
+      this.code = opts.code;
+      this.handlers = {};
+      this.status = 'idle';
+      this.room = null;
+      this.seat = 0;
+      this.keyBytes = new Uint8Array(16).fill(0xab);
+      this.publicCalls = [];
+      this.dropped = false;
+      this.left = false;
+      lastClient = this;
+    }
+    on(ev, fn) {
+      (this.handlers[ev] = this.handlers[ev] || []).push(fn);
+      return this;
+    }
+    emit(ev, data) {
+      for (const fn of (this.handlers[ev] || []).slice()) fn(data);
+    }
+    connect() { this.status = 'connecting'; }
+    canAct() { return this.status === 'online' && Boolean(this.room); }
+    isLeader() { return Boolean(this.room && this.room.you !== 255 && this.room.leader === this.room.you); }
+    setPublic(flag) { this.publicCalls.push(flag); return true; }
+    rejoinEntry() { return { name: `ants.rejoin.${this.code}.0`, text: '{}' }; }
+    drop() { this.dropped = true; this.status = 'closed'; }
+    leave() { this.left = true; this.status = 'closed'; }
+  }
+
+  const sentHere = [];
+  const toasts = [];
+  let launchResult = { ok: false, error: 'Game executable not found.' };
+  const domNodes = {
+    roomChatSub: new FakeNode('div'),
+  };
+  const sessionMap = new Map();
+
+  const state = {
+    ws: { readyState: 1, send: (s) => sentHere.push(JSON.parse(s)) },
+    wsAuthenticated: true,
+    discordUser: null,
+    playIdentity: { name: 'Alice', pass: '', fetchedAt: Date.now() },
+    activeView: 'lobby',
+    gameRunning: false,
+    gameLaunchKind: '',
+    spectateMap: '',
+    activeMatchMeta: null,
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    lastPresenceKey: '',
+    lobbyConnectSeq: 0,
+    lobbyClient: null,
+    planSyncTimer: null,
+    settings: { serverUrl: 'https://beta.playants.org' },
+    lobby: {
+      visibility: 'public',
+      pendingVisibility: '',
+      roomCode: 'room-1',
+      roomTitle: '',
+      titleDebounceTimer: null,
+      slotNumber: 1,
+      seatTeams: 0,
+      teamsExpanded: false,
+      gameMode: 'highest-score',
+      lighting: 'day',
+      selectedMapName: 'TREASURE.LVL',
+      seats: [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }],
+      customColors: ['', '', '', ''],
+      chatLines: [],
+      connected: false,
+      connecting: false,
+      isLeader: true,
+      youSeat: 0,
+      leaderSeat: 0,
+      ready: false,
+      serverRoom: null,
+      joinMode: false,
+      starting: false,
+      wasEverPublic: true,
+      fromExternal: false,
+      lastMatchReturn: null,
+      returnRetryTimer: null,
+    },
+  };
+
+  const sandbox = {
+    WebSocket: { OPEN: 1 },
+    Date,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    Promise,
+    Uint8Array,
+    SEAT_META: [
+      { name: 'Green Colony' },
+      { name: 'Red Colony' },
+      { name: 'Blue Colony' },
+      { name: 'Black Colony' },
+    ],
+    state,
+    window: {
+      AntsLobbyTeams: lobbyTeams,
+      AntsLobbyNet: {
+        LobbyClient: FakeLobbyClient,
+        SLOT: { Empty: 0, Host: 1, Client: 2, Bot: 3 },
+        PLAN: { Open: 0, Easy: 1, Medium: 2, Hard: 3, Nobody: 4 },
+        REJECT: { Full: 1, VersionMismatch: 2, MatchRunning: 3, Kicked: 4, BadRequest: 5, NoSuchRoom: 6, Superseded: 9 },
+        LIGHTING_NAMES: ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'],
+        validSeatTeams: () => true,
+        mustReady: () => false,
+        hexOf: () => 'ab'.repeat(16),
+      },
+      sessionStorage: {
+        setItem: (k, v) => sessionMap.set(k, v),
+        getItem: (k) => (sessionMap.has(k) ? sessionMap.get(k) : null),
+        removeItem: (k) => sessionMap.delete(k),
+      },
+    },
+    platform: {
+      isElectron: false,
+      normalizeServerUrl: (u) => u,
+      launchGame: async () => launchResult,
+    },
+    $: (id) => domNodes[id] || new FakeNode('div'),
+    toGameWsUrl: () => 'wss://beta.playants.org/ws',
+    clearLobbyReturnRetryTimer: () => {},
+    stopLobbyPassRefreshTimer: () => {},
+    startLobbyPassRefreshTimer: () => {},
+    getActivePlayDisplayName: () => 'Alice',
+    getActivePlayerName: () => 'Alice',
+    getLocalPlatformByte: () => 0,
+    getTeamsApi: () => lobbyTeams,
+    getActiveSeatIndices: () => [0, 1, 2, 3],
+    createDefaultSeats: () => [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }],
+    sanitizeCustomColorHex: () => '',
+    normalizePingMs: () => null,
+    pingBarTier: () => 'ping-unknown',
+    pushLobbyPlan: () => true,
+    pollHubState: () => {},
+    sendRoomColorsSync: () => {},
+    broadcastRoomColors: () => {},
+    appendRoomChatLine: () => {},
+    renderLobbyView: () => {},
+    syncActiveRoomBar: () => {},
+    renderSidebarPlayers: () => {},
+    updateLaunchSummary: () => {},
+    updateProfileHeader: () => {},
+    updateChatDockVisibility: () => {},
+    updateMobileTabLabels: () => {},
+    syncDiscordPresence: () => {},
+    closeColorPopover: () => {},
+    closeMapPickerModal: () => {},
+    buildCommonDisplayLaunchOpts: () => ({}),
+    formatMapLabel: (m) => m,
+    showToast: (msg, isErr) => toasts.push({ msg, isErr: Boolean(isErr) }),
+    setActiveView: (v) => { state.activeView = v; },
+    captureLobbyReturnSnapshot: (mode, code, seatKey) => ({ mode, code, seatKey }),
+  };
+
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'sendCustomPresence'),
+      extractFunctionSource(APP_SRC, 'sendHubPresence'),
+      extractFunctionSource(APP_SRC, 'disconnectLobbyClient'),
+      extractFunctionSource(APP_SRC, 'applyServerRoomToState'),
+      extractAsyncOrSyncFn(APP_SRC, 'connectLobbyClient'),
+      'this.out = { connectLobbyClient, sendHubPresence };',
+    ].join('\n'),
+    sandbox
+  );
+
+  const openPublicRoom = (isPublic = true) => ({
+    isPublic,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0,
+    ready: 0,
+    mode: 0,
+    seatTeams: 0,
+    map: 'TREASURE.LVL',
+    title: '',
+    lighting: 0,
+    customColors: ['', '', '', ''],
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  });
+
+  // Scenario 1: connect -> server confirms public -> AFK 30-min watch_idle unlists -> MUST NOT re-publish!
+  await sandbox.out.connectLobbyClient({ code: 'room-1', visibility: 'public', isJoining: false });
+  const c1 = lastClient;
+  c1.status = 'online';
+  c1.emit('welcome', { seat: 0, created: true });
+  c1.room = openPublicRoom(false);
+  c1.emit('room', c1.room);
+  assert.deepEqual(c1.publicCalls, [true], 'initial room creation syncs public once');
+
+  c1.room = openPublicRoom(true);
+  c1.emit('room', c1.room);
+  assert.equal(sentHere[sentHere.length - 1].code, 'room-1');
+
+  // Server unlists after 30 min idle
+  c1.room = openPublicRoom(false);
+  c1.emit('room', c1.room);
+  assert.deepEqual(c1.publicCalls, [true], 'AFK server unlist must NOT trigger another setPublic(true)');
+  assert.equal(state.lobby.visibility, 'invite');
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'wait', pub: false });
+
+  // Scenario 2: status 'offline' clears serverRoom/connected and immediately reports at:'look'
+  c1.room = openPublicRoom(true);
+  c1.emit('room', c1.room);
+  assert.equal(sentHere[sentHere.length - 1].code, 'room-1');
+  c1.emit('status', 'offline');
+  assert.equal(state.lobby.connected, false);
+  assert.equal(state.lobby.serverRoom, null);
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'look' });
+
+  // Scenario 3: 'gone' clears connected/serverRoom, sends at:'look', and allows recreating public on recovery
+  c1.room = openPublicRoom(true);
+  c1.emit('room', c1.room);
+  c1.emit('gone', {});
+  assert.equal(state.lobby.connected, false);
+  assert.equal(state.lobby.serverRoom, null);
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'look' });
+  c1.status = 'online';
+  c1.emit('welcome', { seat: 0, created: true });
+  c1.room = openPublicRoom(false);
+  c1.emit('room', c1.room);
+  assert.deepEqual(c1.publicCalls, [true, true], 'gone -> recreated room may re-sync initial public once');
+
+  // Scenario 4: 'superseded' detaches lobbyClient, returns to hub, and stops broadcasting wait forever
+  c1.room = openPublicRoom(true);
+  c1.emit('room', c1.room);
+  assert.equal(sentHere[sentHere.length - 1].code, 'room-1');
+  c1.emit('status', 'superseded');
+  c1.emit('superseded', {});
+  assert.equal(state.lobbyClient, null);
+  assert.equal(state.lobby.connected, false);
+  assert.equal(state.lobby.serverRoom, null);
+  assert.equal(state.lobby.roomCode, '');
+  assert.equal(state.activeView, 'hub');
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'look' });
+  // Subsequent forced presence push (e.g. ping refresh) stays at:'look'
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'look' });
+
+  // Scenario 5: 'starting' when launchGame fails resets starting/gameRunning/activeMatchMeta and reverts to at:'look'
+  state.activeView = 'lobby';
+  state.lobby.roomCode = 'room-2';
+  state.lobby.slotNumber = 2;
+  state.lobby.visibility = 'public';
+  await sandbox.out.connectLobbyClient({ code: 'room-2', visibility: 'public', isJoining: false });
+  const c2 = lastClient;
+  c2.status = 'online';
+  c2.room = openPublicRoom(true);
+  c2.emit('room', c2.room);
+  launchResult = { ok: false, error: 'Game executable not found.' };
+  await c2.handlers.starting[0]();
+  assert.equal(state.lobby.starting, false);
+  assert.equal(state.gameRunning, false);
+  assert.equal(state.activeMatchMeta, null);
+  assert.equal(sessionMap.has('ants.here'), false, 'failed launch clears ants.here browser note');
+  assert.deepEqual(sentHere[sentHere.length - 1], { t: 'here', at: 'look' });
+
+  // Scenario 6: 'starting' when launchGame succeeds preserves public metadata across drop + writes ants.here
+  state.lobby.roomCode = 'room-3';
+  state.lobby.slotNumber = 3;
+  await sandbox.out.connectLobbyClient({ code: 'room-3', visibility: 'public', isJoining: false });
+  const c3 = lastClient;
+  c3.status = 'online';
+  c3.room = openPublicRoom(true);
+  c3.emit('room', c3.room);
+  launchResult = { ok: true };
+  await c3.handlers.starting[0]();
+  assert.equal(state.lobby.serverRoom, null, 'lobby dropped quietly on launch');
+  assert.deepEqual({ ...state.activeMatchMeta }, {
+    pub: true,
+    solo: false,
+    map: 'TREASURE.LVL',
+    slot: 3,
+    n: 1,
+  });
+  const savedHere = JSON.parse(sessionMap.get('ants.here'));
+  assert.equal(savedHere.v, 1);
+  assert.equal(savedHere.pub, true);
+  assert.equal(savedHere.map, 'TREASURE.LVL');
+  assert.equal(savedHere.n, 1);
+  assert.equal(savedHere.of, 4);
+  // Simulated onGameStatus('running') -> sendHubPresence(true) keeps pub:true + map!
+  state.gameRunning = true;
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sentHere[sentHere.length - 1], {
+    t: 'here',
+    at: 'play',
+    pub: true,
+    map: 'TREASURE.LVL',
+    n: 1,
+    slot: 3,
+  });
+
+  // Scenario 7: solo launchFromLobby sends solo:true (no pub:false) and resets cleanly on launch failure
+  const soloSent = [];
+  let soloLaunchResult = { ok: false, error: 'Map missing.' };
+  const soloState = {
+    ws: { readyState: 1, send: (s) => soloSent.push(JSON.parse(s)) },
+    wsAuthenticated: true,
+    activeView: 'lobby',
+    gameRunning: false,
+    gameLaunchKind: '',
+    spectateMap: '',
+    activeMatchMeta: null,
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    lastPresenceKey: '',
+    lobbyClient: {
+      canAct: () => true,
+      isLeader: () => true,
+      leave: () => {},
+    },
+    lobby: {
+      connected: true,
+      serverRoom: openPublicRoom(true),
+      roomCode: 'room-5',
+      slotNumber: 5,
+      selectedMapName: 'GAUNTLET.LVL',
+      seats: [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }],
+      customColors: ['', '', '', ''],
+      gameMode: 'highest-score',
+      countdown: 10,
+      lighting: 'day',
+      seatTeams: 0,
+      starting: false,
+      lastMatchReturn: null,
+    },
+  };
+  const soloSandbox = {
+    WebSocket: { OPEN: 1 },
+    state: soloState,
+    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
+    platform: { launchGame: async () => soloLaunchResult },
+    findMapInCatalog: () => ({ file: 'GAUNTLET.LVL' }),
+    captureLobbyReturnSnapshot: (m, c) => ({ mode: m, code: c }),
+    closeColorPopover: () => {},
+    disconnectLobbyClient: () => {
+      soloState.lobbyClient = null;
+      soloState.lobby.connected = false;
+      soloState.lobby.serverRoom = null;
+    },
+    buildCommonDisplayLaunchOpts: () => ({}),
+    getTeamsApi: () => lobbyTeams,
+    getActiveSeatIndices: () => [0],
+    formatMapLabel: (m) => m,
+    appendRoomChatLine: () => {},
+    normalizePingMs: () => null,
+    pingBarTier: () => 'ping-unknown',
+    syncDiscordPresence: () => {},
+    updateProfileHeader: () => {},
+    updateLaunchSummary: () => {},
+    syncActiveRoomBar: () => {},
+    showToast: () => {},
+    pollHubState: () => {},
+  };
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'sendCustomPresence'),
+      extractFunctionSource(APP_SRC, 'sendHubPresence'),
+      extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
+      'this.out = { launchFromLobby, sendHubPresence };',
+    ].join('\n'),
+    soloSandbox
+  );
+
+  // Failed online-solo launch -> starts with solo:true, then reverts to at:'look' (never stuck on play!)
+  await soloSandbox.out.launchFromLobby();
+  assert.deepEqual(soloSent[0], { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
+  assert.equal('pub' in soloSent[0], false);
+  assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'look' });
+  assert.equal(soloState.gameRunning, false);
+  assert.equal(soloState.activeMatchMeta, null);
+
+  // Successful offline local launch -> onGameStatus('running') keeps solo:true + map
+  soloLaunchResult = { ok: true };
+  await soloSandbox.out.launchFromLobby();
+  soloState.gameRunning = true;
+  soloSandbox.out.sendHubPresence(true);
+  assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
+});
+
+test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved/private room cards', () => {
+  const lobbyTeams = require('../src/lobby_teams');
+  const lobbyPool = require('../src/lobby_pool');
+  const playerList = new FakeNode('div');
+  const openedMenus = [];
+
+  const state = {
+    whoRowsById: new Map(),
+    onlinePlayers: [],
+    onlineCount: 0,
+    onlineGuests: 0,
+    sidebarFilter: 'all',
+    lastSidebarPlayersSig: '',
+    activeView: 'hub',
+    colorPopover: { el: null },
+    hub: { online: true, live: [], lobbies: [] },
+    wsConnected: true,
+    wsAuthenticated: true,
+    discordUser: null,
+    lobby: { roomCode: '' },
+    settings: { serverUrl: 'https://beta.playants.org' },
+    myPingMs: null,
+  };
+
+  const ctx = {
+    state,
+    $: (id) => (id === 'playerList' ? playerList : null),
+    el: (tag, cls, text) => new FakeNode(tag, cls || '', text || ''),
+    document: { createTextNode: (t) => new FakeNode('#text', '', String(t)) },
+    clearNode: (n) => { n.children = []; },
+    normalizePingMs: (v) => (typeof v === 'number' ? v : null),
+    updateNavStats: () => {},
+    renderSeatCards: () => {},
+    isAdminRole: () => false,
+    isModRole: () => false,
+    getActivePlayerName: () => 'Viewer',
+    platform: { normalizeServerUrl: (u) => u },
+    chatPlusCtrl: { openPlayerMenu: (payload) => openedMenus.push(payload) },
+    isSelfWhoRow: () => false,
+    lookupActiveLobbySeatPing: () => null,
+    resolveRenderableAvatarUrl: () => '',
+    getAvatarInitialSafe: (n) => String(n || '?').slice(0, 1).toUpperCase(),
+    buildPingBars: () => ({ node: new FakeNode('span'), tooltip: 'Ping' }),
+    appendNameWithTagSafe: (parent, name) => parent.appendChild(new FakeNode('#text', '', name)),
+    appendRoleBadge: () => {},
+    formatMapLabel: (m) => String(m || '').replace(/\.lvl$/i, ''),
+    parseRoomSlotSafe: (code) => lobbyPool.parseRoomSlot(code),
+    getTeamsApi: () => lobbyTeams,
+    buildTileArtImg: () => new FakeNode('img'),
+    buildMapThumb: () => new FakeNode('img'),
+    buildLobbyRosterGrid: () => new FakeNode('div'),
+    setActiveView: () => {},
+    joinOnlineRoom: () => {},
+  };
+
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'applyWhoRowsMessage'),
+      extractFunctionSource(APP_SRC, 'resolvePlayerPresence'),
+      extractFunctionSource(APP_SRC, 'renderSidebarPlayers'),
+      extractFunctionSource(APP_SRC, 'isListedLobbyJoinableSafe'),
+      extractFunctionSource(APP_SRC, 'describeListedLobbyStatusSafe'),
+      extractFunctionSource(APP_SRC, 'buildOpenRoomCard'),
+      extractFunctionSource(APP_SRC, 'buildOpenRoomCardSig'),
+      'this.out = { applyWhoRowsMessage, resolvePlayerPresence, renderSidebarPlayers, buildOpenRoomCard, buildOpenRoomCardSig };',
+    ].join('\n'),
+    ctx
+  );
+
+  // 1. applyWhoRowsMessage preserves priv:true and solo:true; resolvePlayerPresence renders them accurately
+  ctx.out.applyWhoRowsMessage({
+    t: 'who',
+    full: true,
+    n: 5,
+    g: 0,
+    rows: [
+      { i: 1, name: 'mclwhmr', at: 'wait', pub: true, map: 'TREASURE.LVL', code: 'room-1' },
+      { i: 2, name: 'GhostFull', at: 'wait', pub: true, map: 'ISLANDS.LVL', code: 'room-2' },
+      { i: 3, name: 'SecretHost', at: 'wait', priv: true },
+      { i: 4, name: 'SoloBot', at: 'play', solo: true, map: 'GAUNTLET.LVL' },
+      { i: 5, name: 'PrivateDuel', at: 'play', priv: true },
+    ],
+  });
+
+  const byName = Object.fromEntries(state.onlinePlayers.map((p) => [p.name, p]));
+  assert.equal(byName.SecretHost.priv, true);
+  assert.equal(byName.SoloBot.solo, true);
+  assert.equal(byName.PrivateDuel.priv, true);
+
+  assert.equal(ctx.out.resolvePlayerPresence(byName.SecretHost).detail, 'Private Lobby');
+  assert.equal(ctx.out.resolvePlayerPresence(byName.SecretHost).joinCode, '');
+  assert.equal(ctx.out.resolvePlayerPresence(byName.SoloBot).detail, 'Playing Solo \u00b7 GAUNTLET');
+  assert.equal(ctx.out.resolvePlayerPresence(byName.PrivateDuel).detail, 'Private Match');
+  const mclPres = ctx.out.resolvePlayerPresence(byName.mclwhmr);
+  assert.equal(mclPres.slot, 1, 'slot derived from room-1 code when prod hub omits slot');
+  assert.equal(mclPres.detail, 'Lobby #1 \u00b7 TREASURE');
+
+  // 2. With state.hub.online === true and Open & Waiting (0), mclwhmr MUST NOT get a Join button!
+  assert.equal(collectNodes(playerList, (n) => n.className === 'p-join').length, 0);
+
+  // 3. When room-2 is FULL (free: 0) and room-1 is OPEN (free: 2), ONLY mclwhmr gets Join!
+  state.hub.lobbies = [
+    { code: 'room-1', host: 'mclwhmr', map: 'TREASURE.LVL', people: 2, bots: 0, free: 2, size: 4, slot: 1 },
+    { code: 'room-2', host: 'GhostFull', map: 'ISLANDS.LVL', people: 2, bots: 2, free: 0, size: 4, slot: 2 },
+  ];
+  ctx.out.renderSidebarPlayers();
+  const joinBtns = collectNodes(playerList, (n) => n.className === 'p-join');
+  assert.equal(joinBtns.length, 1, 'only open joinable room-1 should render Join button');
+
+  // Context menu for GhostFull has empty joinCode while mclwhmr has room-1
+  const moreBtns = collectNodes(playerList, (n) => n.className === 'p-more-btn');
+  for (const btn of moreBtns) btn.listeners.click[0]({ stopPropagation() {} });
+  const mclMenu = openedMenus.find((m) => m.name === 'mclwhmr');
+  const fullMenu = openedMenus.find((m) => m.name === 'GhostFull');
+  assert.equal(mclMenu.joinCode, 'room-1');
+  assert.equal(fullMenu.joinCode, '');
+
+  // 4. Hub room cards disable Join for full / starting / reserved public rooms and keep private cards locked
+  const fullCard = ctx.out.buildOpenRoomCard(state.hub.lobbies[1], '');
+  const fullButtons = collectNodes(fullCard, (n) => n.tagName === 'BUTTON');
+  assert.equal(fullButtons.length, 1);
+  assert.equal(fullButtons[0].textContent, 'Full');
+  assert.equal(fullButtons[0].disabled, true);
+
+  const startingRoom = { code: 'room-3', host: 'Cara', map: 'TINY.LVL', people: 2, bots: 0, free: 2, size: 4, slot: 3, starting: true };
+  const startingCard = ctx.out.buildOpenRoomCard(startingRoom, '');
+  const startingBtn = collectNodes(startingCard, (n) => n.tagName === 'BUTTON')[0];
+  assert.equal(startingBtn.textContent, 'Starting');
+  assert.equal(startingBtn.disabled, true);
+
+  const reservedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, slot: 4, reserved: true };
+  const reservedCard = ctx.out.buildOpenRoomCard(reservedRoom, '');
+  const reservedBtn = collectNodes(reservedCard, (n) => n.tagName === 'BUTTON')[0];
+  assert.equal(reservedBtn.textContent, 'Rematch');
+  assert.equal(reservedBtn.disabled, true);
+
+  // buildOpenRoomCardSig changes when free/starting/reserved change so reconcileCards updates the button
+  const sigOpen = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1 }, '');
+  const sigStarting = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, starting: true }, '');
+  const sigReserved = ctx.out.buildOpenRoomCardSig({ code: 'room-1', people: 2, bots: 0, free: 2, size: 4, slot: 1, reserved: true }, '');
+  assert.notEqual(sigOpen, sigStarting);
+  assert.notEqual(sigOpen, sigReserved);
+});
+
+test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, code-less full wait, strict parse_here, and seq tie-break', async () => {
+  const http = require('node:http');
+  const { WebSocket } = require('ws');
+  const { createDevHub } = require('../scripts/dev_stack');
+
+  const hub = createDevHub();
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+
+  async function openAuthedWs(user) {
+    const token = hub.issueSessionToken(user);
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const msgs = [];
+    const waiters = [];
+    ws.on('message', (raw) => {
+      const m = JSON.parse(String(raw));
+      msgs.push(m);
+      for (let i = waiters.length - 1; i >= 0; i--) {
+        if (waiters[i].pred(m)) {
+          const w = waiters.splice(i, 1)[0];
+          w.resolve(m);
+        }
+      }
+    });
+    const nextFor = (pred) => new Promise((resolve, reject) => {
+      const hit = msgs.find(pred);
+      if (hit) return resolve(hit);
+      const timer = setTimeout(() => reject(new Error('timeout waiting for ws frame')), 3000);
+      waiters.push({ pred, resolve: (m) => { clearTimeout(timer); resolve(m); } });
+    });
+    await nextFor((m) => m.t === 'welcome');
+    return { ws, msgs, nextFor };
+  }
+
+  const sockets = [];
+  try {
+    const alice1 = await openAuthedWs('DevAlice');
+    const alice2 = await openAuthedWs('DevAlice');
+    const bob = await openAuthedWs('DevBob');
+    sockets.push(alice1.ws, alice2.ws, bob.ws);
+
+    // 1. Invalid here frames (at:'home', uppercase code, invalid map) -> err:'here'
+    const err1P = alice1.nextFor((m) => m.t === 'err' && m.code === 'here');
+    alice1.ws.send(JSON.stringify({ t: 'here', at: 'home' }));
+    await err1P;
+
+    alice1.msgs.length = 0;
+    const err2P = alice1.nextFor((m) => m.t === 'err' && m.code === 'here');
+    alice1.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'not-a-map' }));
+    await err2P;
+
+    alice1.msgs.length = 0;
+    const err3P = alice1.nextFor((m) => m.t === 'err' && m.code === 'here');
+    alice1.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', code: 'ROOM-1' }));
+    await err3P;
+
+    // 2. Private wait emits priv:true with NO pub/map/code
+    bob.msgs.length = 0;
+    const privWhoP = bob.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevAlice' && r.priv === true));
+    alice1.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: false, map: 'TREASURE.LVL', code: 'secret-1' }));
+    const privWho = await privWhoP;
+    const alicePriv = privWho.rows.find((r) => r.name === 'DevAlice');
+    assert.equal(alicePriv.at, 'wait');
+    assert.equal(alicePriv.priv, true);
+    assert.equal('pub' in alicePriv, false);
+    assert.equal('map' in alicePriv, false);
+    assert.equal('code' in alicePriv, false);
+
+    // 3. Equal-priority multi-socket tie-break picks newer seq (alice2 wait beats older alice1 wait)
+    bob.msgs.length = 0;
+    const newerWaitP = bob.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevAlice' && r.pub === true && r.map === 'ISLANDS.LVL'));
+    alice2.ws.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'ISLANDS.LVL', n: 4, of: 4 }));
+    const newerWait = await newerWaitP;
+    const aliceWait = newerWait.rows.find((r) => r.name === 'DevAlice');
+    assert.equal(aliceWait.pub, true);
+    assert.equal(aliceWait.n, 4);
+    assert.equal(aliceWait.of, 4);
+    assert.equal('code' in aliceWait, false);
+
+    // 4. Solo play emits solo:true + map without pub
+    bob.msgs.length = 0;
+    const soloWhoP = bob.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevAlice' && r.solo === true));
+    alice2.ws.send(JSON.stringify({ t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' }));
+    const soloWho = await soloWhoP;
+    const aliceSolo = soloWho.rows.find((r) => r.name === 'DevAlice');
+    assert.equal(aliceSolo.at, 'play');
+    assert.equal(aliceSolo.solo, true);
+    assert.equal(aliceSolo.map, 'GAUNTLET.LVL');
+    assert.equal('pub' in aliceSolo, false);
+
+    // 5. Watch emits at:'watch', pub:true, map (NOT 'look')
+    alice1.msgs.length = 0;
+    const watchWhoP = alice1.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.name === 'DevBob' && r.at === 'watch'));
+    bob.ws.send(JSON.stringify({ t: 'here', at: 'watch', pub: true, map: 'SMALL.LVL' }));
+    const watchWho = await watchWhoP;
+    const bobWatch = watchWho.rows.find((r) => r.name === 'DevBob');
+    assert.equal(bobWatch.at, 'watch');
+    assert.equal(bobWatch.pub, true);
+    assert.equal(bobWatch.map, 'SMALL.LVL');
+  } finally {
+    for (const s of sockets) {
+      try { s.close(); } catch (_err) {}
+    }
+    hub.close();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
