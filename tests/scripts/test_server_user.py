@@ -2,8 +2,8 @@
 """The game server runs as the user ants, which owns /results; no compose file runs a service as root or adds unapproved capabilities.
 
 Read as text: Dockerfile.server makes the user ants, gives it the results folder and switches to it; every docker-compose*.yml
-has no `user:` of root, gives non-web services zero `cap_add`, and limits `ants-beta` (with `cap_drop: [ALL]`) to the minimal
-capabilities nginx needs to bind port 80 and drop to the `nginx` user.
+has no `user:` of root, gives non-web services zero `cap_add`, and limits nginx web services (`ants-beta`, `ants-web`, with
+`cap_drop: [ALL]`) to the minimal capabilities nginx needs to bind port 80 and drop to the `nginx` user.
 """
 import glob
 import os
@@ -90,7 +90,7 @@ class TheServerUser(unittest.TestCase):
             services = service_blocks(text)
             self.assertTrue(services, path)
             for name, block in services.items():
-                if name == "ants-beta":
+                if name in ("ants-beta", "ants-web"):
                     if "cap_add" in block:
                         dropped = set(yaml_list_items(block, "cap_drop"))
                         added = set(yaml_list_items(block, "cap_add"))
