@@ -38,7 +38,7 @@ test('security_guards: sanitizeSettingsPatch allowlists keys and drops gameBinar
 });
 
 test('security_guards: isSafeExternalUrl blocks dangerous schemes, UNC, userinfo, and packaged cleartext/loopback', () => {
-  assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-3d', { isPackaged: true }), true);
+  assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants', { isPackaged: true }), true);
   assert.equal(guards.isSafeExternalUrl('https://github.com/dchadd427/ants-dist/releases/latest', { isPackaged: true }), true);
   assert.equal(guards.isSafeExternalUrl('http://127.0.0.1:8080/admin', { isPackaged: false }), true);
 
