@@ -512,7 +512,6 @@ target_link_libraries(test_tutorial_hooks PRIVATE
 
 target_include_directories(test_tutorial_hooks PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../../include
-    ${CMAKE_CURRENT_SOURCE_DIR}/../..
 )
 
 add_test(NAME test_tutorial_hooks COMMAND test_tutorial_hooks)

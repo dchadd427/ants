@@ -601,15 +601,17 @@ jobs:
       - name: Check the routes of the site (the front page, the game page's addresses, the redirect of the old Play online address, the six original maps)
         if: ${{ steps.decide.outputs.run == 'true' }}
         run: |
-          docker run -d --name ants-routes-$RUN_TAG ants-beta:ci-$RUN_TAG
+          docker network create ants-routes-net-$RUN_TAG
+          docker run -d --name ants-routes-$RUN_TAG --network ants-routes-net-$RUN_TAG ants-beta:ci-$RUN_TAG
           site="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ants-routes-$RUN_TAG)"
           for i in $(seq 1 50); do curl -fs -o /dev/null http://$site/ && break; sleep 0.2; done
-          python3 tests/scripts/web_routes_check.py --web http://$site/ || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; exit 1; }
+          python3 tests/scripts/web_routes_check.py --web http://$site/ || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG || true; exit 1; }
           # the six original maps are served like every map file (the Map Maker opens one as a starting point): byte for byte the files of Original-Ants/Maps
           for n in TINY SMALL MEDIUM GAUNTLET TREASURE ISLANDS; do
-            curl -fsS "http://$site/maps/files/$n.LVL" | cmp - "Original-Ants/Maps/$n.LVL" || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; exit 1; }
+            curl -fsS "http://$site/maps/files/$n.LVL" | cmp - "Original-Ants/Maps/$n.LVL" || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG || true; exit 1; }
           done
           docker rm -f ants-routes-$RUN_TAG
+          docker network rm ants-routes-net-$RUN_TAG
 
       # The game server's image (Dockerfile.server): built the same way as the stack's, and it must say which build it is.
       - name: Build the game server image and run its --version
@@ -672,6 +674,7 @@ jobs:
         if: ${{ always() }}
         run: |
           docker ps -aq --filter "name=^ants-(lvl-core|routes|hub-check|img-check)-${RUN_TAG}\$" | xargs -r docker rm -f
+          docker network ls -q --filter "name=^ants-routes-net-${RUN_TAG}\$" | xargs -r docker network rm
           docker volume ls -q --filter "name=^ants-hub-check-${RUN_TAG}-data\$" | xargs -r docker volume rm
           docker image ls --format '{{.Repository}}:{{.Tag}}' --filter "reference=ants-beta:ci-${RUN_TAG}" --filter "reference=ants-server:ci-${RUN_TAG}" --filter "reference=ants-hub:ci-${RUN_TAG}" --filter "reference=ants-img:ci-${RUN_TAG}" | xargs -r docker rmi -f
 
