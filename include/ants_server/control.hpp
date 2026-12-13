@@ -18,6 +18,7 @@
 //   GET    /rooms/<code>   -> 200 the room's status; 404
 //   GET    /rooms          -> 200 {"rooms": [status, ...]}
 //   DELETE /rooms/<code>   -> 200 the status after the close; 404
+//   POST   /drain          -> 200 {"ok": true, "draining": true, "matches": n, "restoring": m} (graceful drain mode: rejects new rooms, exits when matches and restoring reach 0)
 //   GET    /stats          -> 200 {"rooms": n, "pending": n, "created": n, "refused": n, "log_bytes": n, "log_budget_bytes": n}
 //   GET    /replays[?limit=N]    -> 200 {"enabled": bool, "count", "bytes", "keep_days", "max_bytes", "replays": [{"file", "bytes", "ended" (seconds since 1970 UTC), "readable", "map", "players": ["Green (Ann)", "Red", "Blue (Bot (Medium))"],
 //                                    "turns", "seconds", "finished", "game", "mode" ("highest-score" | "187"), "rules", "sim_rules"}, ...]} the newest N (default 200, at most 1000) of the matches that the server keeps (replay_store.hpp)
@@ -76,6 +77,9 @@ std::string write_result_file(const std::filesystem::path& dir, const RoomStatus
 bool spec_from_json(const ctl::JsonValue& body, RoomSpec& out, std::string& error);
 
 ctl::HttpResponse handle_control(RoomManager& rooms, const ctl::HttpRequest& request, uint32_t now_ms);
+
+/// Readiness check for GET /readyz (WS port): returns true (HTTP 200) when no restart record is still replaying and the server is not draining, else false (HTTP 503). `body` receives the JSON payload.
+bool readiness_json(const RoomManager& rooms, std::string& body);
 
 /// The routes of the replays that handle_control hands over (/replays and /replays/<file>; the secret is checked before)
 ctl::HttpResponse handle_replays(RoomManager& rooms, const ctl::HttpRequest& request);

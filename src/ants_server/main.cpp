@@ -9,7 +9,7 @@
 //
 //   --maps DIR         the maps folder (the .lvl files that rooms may use); required
 //   --port N           the TCP port of native clients (0: none; default 4001); every interface with --public, else this machine only
-//   --ws-port N        the WebSocket port of browsers and Electron behind a reverse proxy that ends TLS (0: none; default 0); this machine only. It also answers the public GET /busy, GET /stats and POST /stats/local
+//   --ws-port N        the WebSocket port of browsers and Electron behind a reverse proxy that ends TLS (0: none; default 0); this machine only. It also answers the public GET /healthz, GET /readyz, GET /busy, GET /stats and POST /stats/local
 //   --ctl-port N       the control interface: HTTP + JSON on this machine only, with a bearer secret (0: none; default 0; needs the secret)
 //   --public           the TCP game port accepts connections from other machines
 //   --ws-any-interface, --ctl-any-interface
@@ -133,6 +133,8 @@
 //
 // SIGTERM and SIGINT stop the server within a moment: the records of the running rooms are made durable (fsync) and left where they are (docker stop: give the container a grace period, the stack
 // files set 15 s), the other rooms are closed. A record is deleted when its room is over, never because the server stops.
+// SIGUSR2 (or POST /drain on the authenticated control port) enters graceful drain mode: new rooms are rejected, GET /readyz answers 503, existing lobbies, matches, rejoins and rematches continue normally,
+// and the server exits cleanly (status 0) once active matches and restoring records reach 0.
 //
 // The control interface's secret comes from the environment (ANTS_SERVER_SECRET), never from the command line (a command line is visible to every user). Without
 // it the server makes a random secret the first time it starts and keeps it in the secret file (POSIX: for its owner only, mode 600; Windows: the file takes the
@@ -193,6 +195,10 @@ namespace {
 
 std::atomic<bool> g_stop{false};
 void on_signal(int) { g_stop = true; }
+volatile std::sig_atomic_t g_drain{0};
+#ifdef SIGUSR2
+void on_drain_signal(int) { g_drain = 1; }
+#endif
 
 constexpr size_t kDefaultDemoLobbies = 200;           // lobby rooms that may wait at a time when --demo-lobbies is not given (docs/SERVER.md "Lobby rooms")
 
@@ -757,10 +763,16 @@ int main(int argc, char** argv) {
         log("limits per address: " + numbers + " (0: no limit; docs/ADDRESS_LIMITS.md)");
     }
     if (ws) log("the WebSocket door believes X-Client-Address from " + std::to_string(proxies.size()) + " trusted proxy network(s) (--trusted-proxies, ANTS_TRUSTED_PROXIES); a connection from any other address counts as itself");
-    if (ws) {                                                    // GET /busy on the WebSocket port: how many matches run, no name, no code, no secret
+    if (ws) {                                                    // GET /busy, /healthz and /readyz on the WebSocket port: no name, no code, no secret
         ws->set_status("/busy", [&rooms]() {
             const ants::server::BusyCounts b = rooms.busy(now_ms());
             return "{\"matches\":" + std::to_string(b.matches) + ",\"players\":" + std::to_string(b.players) + "}";
+        });
+        ws->add_status("/healthz", []() { return std::string("{\"ok\":true}"); });
+        ws->add_status_response("/readyz", [&rooms]() {
+            ants::net::WsStatusResponse resp;
+            resp.status = ants::server::readiness_json(rooms, resp.body) ? 200 : 503;
+            return resp;
         });
     }
     // The numbers of the front page (site_stats.hpp): the games that ended on this server and the single-player games that browsers report. They are kept in the database (opened below), else in
@@ -772,6 +784,9 @@ int main(int argc, char** argv) {
     }
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+#ifdef SIGUSR2
+    std::signal(SIGUSR2, on_drain_signal);
+#endif
 #ifdef SIGPIPE
     std::signal(SIGPIPE, SIG_IGN);
 #endif
@@ -1078,10 +1093,18 @@ int main(int argc, char** argv) {
     ants::server::LoopPass loop_pass;                             // (where each pass spends its time: a pass over 25 ms is told in the log with its parts, loop_pass.hpp)
     ants::server::SlowPassLog slow_passes;
     rooms.set_loop_pass(&loop_pass);
+    bool drain_ready_armed = false;
+    uint32_t drain_ready_since_ms = 0;
     while (!g_stop) {
         const auto pass_began = std::chrono::steady_clock::now();
         loop_pass.begin();
         const uint32_t now = now_ms();
+        if (g_drain && !rooms.draining()) {
+            rooms.set_draining(true);
+            const ants::server::BusyCounts b = rooms.busy(now);
+            log("draining (SIGUSR2): rejecting new rooms, waiting for " + std::to_string(b.matches) +
+                " match(es) and " + std::to_string(rooms.restoring_count()) + " restoring record(s) to finish");
+        }
         if (tcp) {
             for (int i = 0; i < 32; ++i) {
                 auto c = tcp->accept();
@@ -1099,12 +1122,18 @@ int main(int argc, char** argv) {
             }
         }
         rooms.update(now);
-        if (bot_matches && rooms.replay_store() != nullptr) {
+        if (!rooms.draining() && bot_matches && rooms.replay_store() != nullptr) {
             bot_matches->update(static_cast<int64_t>(std::time(nullptr)), now);              // (the schedules that are due start their matches)
             for (const std::string& line : bot_matches->take_notices()) log(line);          // (by the schedule's number, never its name)
         }
         loop_pass.lap(ants::server::PassPart::Bots);
+        const bool was_draining = rooms.draining();
         if (http) http->update(now, [&](const ants::ctl::HttpRequest& request) { return ants::server::handle_control(rooms, request, now); });
+        if (!was_draining && rooms.draining()) {
+            const ants::server::BusyCounts b = rooms.busy(now);
+            log("draining (control POST /drain): rejecting new rooms, waiting for " + std::to_string(b.matches) +
+                " match(es) and " + std::to_string(rooms.restoring_count()) + " restoring record(s) to finish");
+        }
         if (submit_http && submit_api) {
             submit_http->update(now, [&](const ants::ctl::HttpRequest& request) { return submit_api->handle(request, static_cast<int64_t>(std::time(nullptr)), now); });
             if (static_cast<uint32_t>(now - last_submission_upkeep_ms) >= 3600u * 1000u) {                 // (once an hour: the files of declined maps, old rows and counters)
@@ -1167,6 +1196,23 @@ int main(int argc, char** argv) {
         const std::string slow_line = slow_passes.end(now_ms(), loop_pass);
         if (!slow_line.empty()) log(slow_line);
         loop_load.add(now_ms(), static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - pass_began).count()));
+        if (rooms.draining()) {
+            const uint32_t check_now = now_ms();
+            const ants::server::BusyCounts b = rooms.busy(check_now);
+            if (b.matches == 0 && rooms.restoring_count() == 0) {
+                if (!drain_ready_armed) {
+                    drain_ready_armed = true;
+                    drain_ready_since_ms = check_now;
+                }
+                const bool ctl_idle = !http || http->connection_count() == 0;
+                if (ctl_idle || static_cast<uint32_t>(check_now - drain_ready_since_ms) >= 250u) {
+                    log("drain complete: no active matches or restoring records remaining");
+                    break;
+                }
+            } else {
+                drain_ready_armed = false;
+            }
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     log("stopping");

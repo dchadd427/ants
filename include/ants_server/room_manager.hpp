@@ -232,6 +232,9 @@ public:
     /// A room with a person in it runs or loads a match, or a record of a restart is being played again: the loop is spent for turns that people wait for (history_may_run says the opposite)
     bool people_in_play() const;
     size_t parked_count() const noexcept { return parked_.size(); }
+    /// Graceful drain mode: rejects new room creation (create_room -> 503, public/lobby create blocks -> NoSuchRoom, bot matches refused) while existing lobbies, active matches, rejoins and rematches continue normally.
+    void set_draining(bool draining) noexcept { draining_ = draining; }
+    bool draining() const noexcept { return draining_; }
     /// The server is told to stop: every room that keeps a record makes it durable (fsync) and leaves it on disk, the other rooms are closed. Returns the number of records that were kept. Nothing is
     /// deleted: a record is deleted when its room is over, never because the server stops.
     size_t shutdown(uint32_t now_ms);
@@ -525,6 +528,7 @@ private:
     mutable std::map<std::string, BotMapVerdict> bot_map_verdicts_;      // by the map's file name (see bot_match_map_refusal)
     mutable size_t bot_map_loads_{0};
     std::vector<std::string> room_notes_;        // what the rooms said (Room::take_notes), for the log (take_notices)
+    bool draining_{false};                       // graceful drain mode: no new rooms, existing rooms continue
 };
 
 }  // namespace ants::server

@@ -764,6 +764,16 @@ ctl::HttpResponse handle_limits(RoomManager& rooms, const ctl::HttpRequest& requ
 
 }  // namespace
 
+bool readiness_json(const RoomManager& rooms, std::string& body) {
+    const size_t restoring = rooms.restoring_count();
+    const bool draining = rooms.draining();
+    const bool ready = restoring == 0 && !draining;
+    body = std::string("{\"ok\":") + (ready ? "true" : "false") +
+           ",\"restoring\":" + std::to_string(restoring) +
+           ",\"draining\":" + (draining ? "true" : "false") + "}";
+    return ready;
+}
+
 ctl::HttpResponse handle_control(RoomManager& rooms, const ctl::HttpRequest& request, uint32_t now_ms) {
     const std::string& path = request.path;
     if (path == "/rooms") {
@@ -802,6 +812,24 @@ ctl::HttpResponse handle_control(RoomManager& rooms, const ctl::HttpRequest& req
         o.set("address_limits", address_limits_json(rooms.address_limits()));                          // (the limits per address in force, and what they refused since the start; docs/ADDRESS_LIMITS.md)
         o.set("address_refusals", address_refusals_json(rooms.address_refusals()));
         o.set("addresses_tracked", JsonValue::make_int(static_cast<int64_t>(rooms.addresses_tracked())));
+        return json_response(200, o);
+    }
+    if (path == "/drain") {
+        if (request.method != "POST") return error_response(405, "method not allowed");
+        if (!request.body.empty()) {
+            JsonValue body;
+            std::string why;
+            if (!ctl::parse_json(request.body, body, &why) || !body.is_object()) {
+                return error_response(400, !why.empty() ? "bad JSON: " + why : "the body must be a JSON object");
+            }
+        }
+        rooms.set_draining(true);
+        const BusyCounts b = rooms.busy(now_ms);
+        JsonValue o = JsonValue::make_object();
+        o.set("ok", JsonValue::make_bool(true));
+        o.set("draining", JsonValue::make_bool(rooms.draining()));
+        o.set("matches", JsonValue::make_int(b.matches));
+        o.set("restoring", JsonValue::make_int(static_cast<int64_t>(rooms.restoring_count())));
         return json_response(200, o);
     }
     if (path == "/limits") return handle_limits(rooms, request);

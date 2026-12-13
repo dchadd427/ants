@@ -155,6 +155,11 @@ private:
 // ------------------------------------------------------------------------------------------------
 // Handshake
 
+struct WsStatusResponse {
+    int status{200};
+    std::string body;
+};
+
 struct WsServerOptions {
     std::vector<std::string> allowed_origins;                   // empty = any origin; compared without regard to case
     std::string path;                                           // empty = any path; else the request path (query ignored) must be exactly this
@@ -168,6 +173,8 @@ struct WsServerOptions {
     std::function<std::string()> status_body;
     // More paths that are answered like status_path (the game server's /stats): {path, text}
     std::vector<std::pair<std::string, std::function<std::string()>>> more_status;
+    // Status paths that choose their own HTTP status code (e.g. /readyz returning 200 or 503): {path, handler}
+    std::vector<std::pair<std::string, std::function<WsStatusResponse()>>> custom_status;
     // One POST that takes nothing (the game server's /stats/local): a POST of exactly `post_path` (no query, no Upgrade header, no body: Content-Length absent or 0) is answered 204 and the
     // listener runs `post_action` once for it, never ws_parse_handshake (it only says `posted`). Any other POST is 405, a malformed one 400, a GET of the path 405 (Allow: POST).
     std::string post_path;
@@ -260,6 +267,8 @@ public:
     }
     /// Another status path (WsServerOptions::more_status)
     void add_status(std::string path, std::function<std::string()> body) { options_.more_status.emplace_back(std::move(path), std::move(body)); }
+    /// Another status path that chooses its HTTP status code (WsServerOptions::custom_status)
+    void add_status_response(std::string path, std::function<WsStatusResponse()> handler) { options_.custom_status.emplace_back(std::move(path), std::move(handler)); }
     /// The POST path and what it does (WsServerOptions::post_path and post_action)
     void set_post(std::string path, std::function<void()> action) {
         options_.post_path = std::move(path);

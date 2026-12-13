@@ -332,6 +332,7 @@ bool RoomManager::start_bot_match(uint32_t now_ms, const BotMatchSpec& choice, s
         return false;
     };
     if (replays_ == nullptr) return refuse(BotRefusal::NoReplays, "the server keeps no replays");
+    if (draining_) return refuse(BotRefusal::Failed, "the server is draining and accepts no new rooms");
     if (bot_match_count() >= kBotMatchesMax) return refuse(BotRefusal::Cap, std::to_string(kBotMatchesMax) + " matches of computer players go already");
     if (people_busy()) return refuse(BotRefusal::PeopleBusy, places_words(public_places(), limits_.demo_rooms));
     if (loop_load_ != nullptr && loop_load_->share(now_ms) > kBotBusyGate) return refuse(BotRefusal::Busy, "the server loop was busy more than " + std::to_string(static_cast<int>(kBotBusyGate * 100.0 + 0.5)) + " percent of the last ten seconds");

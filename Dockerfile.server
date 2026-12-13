@@ -96,9 +96,9 @@ USER ants
 WORKDIR /results
 EXPOSE 4001 4002 4010 4020 4030 4031 4032
 
-# Alive = the game TCP and WebSocket ports accept connections (bash opens them; the image has no curl). The control interface is not used: it needs the secret.
+# Alive = the game TCP port accepts connections and the WebSocket port answers HTTP 200 on GET /healthz (proving the event loop is responsive; bash built-ins only, no curl). The control interface is not used: it needs the secret.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4001 && exec 4<>/dev/tcp/127.0.0.1/4002"]
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4001 && exec 4<>/dev/tcp/127.0.0.1/4002 && printf 'GET /healthz HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&4 && read -t 2 -r line <&4 && [[ $line == 'HTTP/1.1 200 '* ]]"]
 
 # Every interface inside the container (a published port does not reach the container's loopback address): the published ports decide who can reach it, see the header
 ENTRYPOINT ["/usr/local/bin/ants_server", "--maps", "/maps", "--community-maps", "/community-maps", "--public", "--ws-any-interface", "--ctl-any-interface", "--replay-any-interface", "--submit-any-interface", "--test-map-any-interface", "--counts-any-interface", "--results-dir", "/results", "--map-picture-program", "/usr/local/bin/ants_thumb_3d", "--map-picture-archive", "/usr/local/share/ants/mapmaker_atlas_3d/atlas.json"]

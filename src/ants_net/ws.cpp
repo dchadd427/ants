@@ -155,6 +155,7 @@ void append_frame(std::vector<uint8_t>& out, WsOpcode opcode, const uint8_t* pay
 const char* reason_phrase(int status) {
     switch (status) {
         case 101: return "Switching Protocols";
+        case 200: return "OK";
         case 400: return "Bad Request";
         case 403: return "Forbidden";
         case 404: return "Not Found";
@@ -163,7 +164,8 @@ const char* reason_phrase(int status) {
         case 426: return "Upgrade Required";
         case 431: return "Request Header Fields Too Large";
         case 500: return "Internal Server Error";
-        default: return "Error";
+        case 503: return "Service Unavailable";
+        default: return status < 400 ? "OK" : "Error";
     }
 }
 
@@ -249,13 +251,14 @@ WsHandshakeResult rejected(int status, size_t consumed, const char* allow = "GET
     return r;
 }
 
-// The status path's answer: 200 with the JSON text, which a proxy or a script may read and nobody may keep (no-store); too long a text is a 500, never a long answer
-WsHandshakeResult answered(const std::string& body, size_t consumed) {
-    if (body.size() > kWsMaxStatusBytes) return rejected(500, consumed);
+// The status path's answer: 200 (or a handler's chosen status, e.g. 503) with the JSON text, which a proxy or a script may read and nobody may keep (no-store); too long a text or invalid status is a 500, never a long answer
+WsHandshakeResult answered(const std::string& body, size_t consumed, int http_status = 200) {
+    if (body.size() > kWsMaxStatusBytes || http_status < 200 || http_status > 599) return rejected(500, consumed);
     WsHandshakeResult r;
     r.status = WsHandshakeResult::Status::Answered;
-    r.http_status = 200;
-    r.response = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Length: " + std::to_string(body.size()) +
+    r.http_status = http_status;
+    r.response = "HTTP/1.1 " + std::to_string(http_status) + " " + reason_phrase(http_status) +
+                 "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Length: " + std::to_string(body.size()) +
                  "\r\nConnection: close\r\n\r\n" + body;
     r.consumed = consumed;
     return r;
@@ -708,11 +711,17 @@ WsHandshakeResult ws_parse_handshake(const std::string& request, const WsServerO
         for (const auto& more : options.more_status) {
             if (body == nullptr && !more.first.empty() && more.second && target == more.first) body = &more.second;
         }
-        if (body != nullptr) {
+        const std::function<WsStatusResponse()>* custom = nullptr;
+        for (const auto& entry : options.custom_status) {
+            if (body == nullptr && custom == nullptr && !entry.first.empty() && entry.second && target == entry.first) custom = &entry.second;
+        }
+        if (body != nullptr || custom != nullptr) {
             if (header_count(headers, "host") != 1 || header_joined(headers, "host").empty()) return rejected(400, consumed);
             if (header_count(headers, "transfer-encoding") > 0) return rejected(400, consumed);
             if (header_count(headers, "content-length") > 0 && header_joined(headers, "content-length") != "0") return rejected(400, consumed);
-            return answered((*body)(), consumed);
+            if (body != nullptr) return answered((*body)(), consumed);
+            const WsStatusResponse resp = (*custom)();
+            return answered(resp.body, consumed, resp.status);
         }
         if (post_path) return rejected(405, consumed, "POST");                          // a GET of the post path
     }

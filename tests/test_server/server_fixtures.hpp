@@ -1483,3 +1483,4 @@ void run_restore_tests();
 void run_lobby_room_tests();
 void run_rematch_tests();
 void run_public_room_tests();
+void run_drain_tests();

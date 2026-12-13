@@ -114,6 +114,7 @@ CreateResult RoomManager::create_room(RoomSpec spec, uint32_t now_ms) {
         r.error = why;
         return r;
     };
+    if (draining_) return fail(503, "the server is draining and accepts no new rooms");
     if (room_total() >= limits_.max_rooms) return fail(503, "the server has no room for another room");
     if (spec.players < 2 || spec.players > sim::MAX_PLAYERS) return fail(400, "players must be 2 to 4");
     if (!spec.code.empty() && (!net::valid_room_code(spec.code))) return fail(400, "the room code may hold letters, digits, '_' and '-' only (up to 32 characters)");
@@ -226,6 +227,7 @@ bool RoomManager::make_public_room(const std::string& code, const net::CreateBlo
     // A visitor's room takes a code with no upper-case letter (net::public_room_code), which is what the pages and the menu make. The codes of the control interface keep out of its way: the server draws
     // them with a capital (draw_room_code), and an operator who chooses one by hand gives it one. Without this a Hello with a block could take any code that is free, "ROOM-1" before a lobby's
     // POST /rooms, and the players who come for that room with no block would be seated in the visitor's (v0.10.0 kept the two apart with its lower-case "demo-" prefix).
+    if (draining_) return false;
     if (limits_.demo_rooms == 0 || limits_.demo_map.empty() || !net::public_room_code(code) || !net::valid_create_block(block)) return false;
     const PublicChoice choice = public_choice_of(block, limits_);
     if (!take_match_place(now_ms, store_.cells_of(choice.map), store_.start_ants_of(choice.map))) return false;       // (no place is free: a match that nobody has come back to for a while gives its place up, never a room with a person at it)
@@ -308,6 +310,7 @@ bool RoomManager::take_match_place(uint32_t now_ms, uint64_t cells, uint64_t sta
 
 bool RoomManager::make_lobby_room(const std::string& code, const net::CreateBlock& block, const std::string& creator, uint32_t now_ms) {
     // Lobbies need the server's public rooms (a match that a lobby begins is one of them), a map, and keys (a seat is held for its key). The code is a visitor's, as for a public room.
+    if (draining_) return false;
     if (limits_.demo_lobbies == 0 || limits_.demo_rooms == 0 || limits_.demo_map.empty() || !limits_.reconnect) return false;
     if (!net::public_room_code(code) || !net::valid_create_block(block) || !block.lobby()) return false;
     if (!lobby_place(now_ms)) return false;
@@ -550,7 +553,7 @@ void RoomManager::route_hello(std::unique_ptr<net::Connection> connection, const
     // A Hello that shows a key is a player who comes back to a match: never a newcomer. It does not make a public room and does not replace an ended one (the match of its key is over: NoSuchRoom,
     // and its machine lets the key go); the review found a stale key that opened a new, empty room of the same code and left the player alone in it.
     const bool keyed = !net::key_is_zero(hello.key);
-    if (ended && !keyed && hello.create.has_value() && (it->second->public_room() || (it->second->bots_only() && net::public_room_code(hello.room))) && limits_.demo_rooms > 0) {
+    if (!draining_ && ended && !keyed && hello.create.has_value() && (it->second->public_room() || (it->second->bots_only() && net::public_room_code(hello.room))) && limits_.demo_rooms > 0) {
         // A public room that is over is forgotten at once when somebody comes back to its code with a create block (a late friend, a reload, a rematch with the same
         // link: the link carries the block): its end is reported, and the Hello makes a new room below
         if (!it->second->end_reported()) {
