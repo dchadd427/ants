@@ -22,7 +22,8 @@ SOFTWARE.
 
 This licence covers the source code and the documents that the project's
 contributors wrote (the folders include/, src/, tests/, tools/, web/, docs/,
-docker/ and the build and start files). It does NOT cover the data of the
+docker/, hub/, imgconv/, electron-client/, ai_skills/, ci/, and the build and
+start files). It does NOT cover the data of the
 original 1998 game that the repository holds - the archive
 Original-Ants/ants.chd (artwork, animations, sounds), the maps
 Original-Ants/Maps/*.LVL and their copies in assets/maps/*.LVL, the music

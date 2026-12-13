@@ -7,7 +7,7 @@ shown to fail on a copy that breaks it:
 
   - every Dockerfile: each base image from outside (not an earlier stage) names a tag and a digest, `name:tag@sha256:...`
   - the image converter's requirements: every package is pinned by version and by the hash of its files, and Dockerfile.img installs them with --require-hashes
-  - .github/dependabot.yml: the converter's packages, the Dockerfiles' base images and the workflows' actions are updated weekly, grouped, against home-next, and every Dockerfile of the
+  - .github/dependabot.yml: the converter's packages, the Dockerfiles' base images and the workflows' actions are updated weekly, grouped, against main, and every Dockerfile of the
     repository is in a folder that the file watches
 """
 import os
@@ -75,7 +75,7 @@ def unhashed_requirements(text):
 
 
 def problems_of_dependabot(config, dockerfile_paths=None):
-    """What the Dependabot file lacks: an ecosystem, the weekly grouped updates against home-next, a folder that exists, or a Dockerfile in a folder that no entry watches."""
+    """What the Dependabot file lacks: an ecosystem, the weekly grouped updates against main, a folder that exists, or a Dockerfile in a folder that no entry watches."""
     problems = []
     entries = {e["package-ecosystem"]: e for e in config.get("updates", [])}
     for ecosystem in ("pip", "docker", "github-actions"):
@@ -83,14 +83,16 @@ def problems_of_dependabot(config, dockerfile_paths=None):
         if entry is None:
             problems.append("no %s entry" % ecosystem)
             continue
-        if entry.get("target-branch") != "home-next":
-            problems.append("%s: not against home-next" % ecosystem)
+        if entry.get("target-branch") != "main":
+            problems.append("%s: not against main" % ecosystem)
         if entry.get("schedule", {}).get("interval") != "weekly":
             problems.append("%s: not weekly" % ecosystem)
         if not entry.get("groups"):
             problems.append("%s: not grouped" % ecosystem)
-    if "pip" in entries and not os.path.isfile(os.path.join(REPO, entries["pip"]["directory"].strip("/"), "requirements.txt")):
-        problems.append("pip: no requirements.txt in its folder")
+    if "pip" in entries:
+        pip_dirs = [entries["pip"]["directory"]] if "directory" in entries["pip"] else entries["pip"].get("directories", [])
+        if not pip_dirs or any(not os.path.isfile(os.path.join(REPO, d.strip("/"), "requirements.txt")) for d in pip_dirs):
+            problems.append("pip: no requirements.txt in its folder")
     if "github-actions" in entries and not os.path.isdir(os.path.join(REPO, ".github", "workflows")):
         problems.append("github-actions: no workflows")
     docker = entries.get("docker", {})
@@ -147,7 +149,7 @@ class TheUpdates(unittest.TestCase):
     def setUpClass(cls):
         cls.config = yaml.safe_load(read(".github", "dependabot.yml"))
 
-    def test_the_file_watches_the_packages_the_images_and_the_actions_weekly_against_home_next(self):
+    def test_the_file_watches_the_packages_the_images_and_the_actions_weekly_against_main(self):
         self.assertEqual(problems_of_dependabot(self.config), [])
         self.assertEqual(self.config["version"], 2)
 
@@ -159,7 +161,7 @@ class TheUpdates(unittest.TestCase):
                     e.pop(key)
             return copy
         self.assertEqual(problems_of_dependabot({"updates": [e for e in self.config["updates"] if e["package-ecosystem"] != "docker"]}, dockerfile_paths=[]), ["no docker entry"])
-        self.assertEqual(problems_of_dependabot(without("target-branch", "pip")), ["pip: not against home-next"])
+        self.assertEqual(problems_of_dependabot(without("target-branch", "pip")), ["pip: not against main"])
         self.assertEqual(problems_of_dependabot(without("groups", "github-actions")), ["github-actions: not grouped"])
         self.assertEqual(problems_of_dependabot(without("schedule", "docker")), ["docker: not weekly"])
         self.assertEqual(problems_of_dependabot(self.config, dockerfile_paths=["Dockerfile", "images/Dockerfile.extra"]), ["images/Dockerfile.extra is in a folder that is not watched"])

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes a release in the files: VERSION, the changelog heading and the README's version line (docs/WORKFLOW.md, "Releasing").
+"""Makes a release in the files: VERSION, the changelog heading and the README's version line (see CONTRIBUTING.md).
 
 usage: release.py X.Y.Z "title" [--date YYYY-MM-DD] [--dry-run] [--root DIR] [--open-pr [--base BRANCH] [--draft] [--try TEXT ...]]
 
@@ -9,8 +9,7 @@ usage: release.py X.Y.Z "title" [--date YYYY-MM-DD] [--dry-run] [--root DIR] [--
   - the lines under "**For players:**" and "**Fixes:**" of the draft must not name the operator's side (the administration page, a setting, an environment variable, the database: they go under
     "**For operators:**"), because the site's "What's new" window shows those two labels to everybody; where the site's reader of the changelog is (the working repository), the tool refuses a
     draft that does
-  - the README's "Current version: vX.Y.Z" names the new version (the date of the heading is today's Pacific date unless --date says otherwise); so does the README of another
-    tree that this one keeps beside it, when there is one
+  - the README's "Current version: vX.Y.Z" names the new version (the date of the heading is today's Pacific date unless --date says otherwise)
   - tools/check_version_consistency.py must be happy before the files are changed (else nothing is touched) and is run again when they are written
 
 Everything is worked out first and written only if all of it works. --dry-run prints what would change (a diff) and writes nothing. --root names another
@@ -40,7 +39,6 @@ except ModuleNotFoundError as missing:
 SEMVER = r"[0-9]+\.[0-9]+\.[0-9]+"
 README_RE = re.compile(r"(Current version:\s*\*{0,2}\s*v)(%s)\b" % SEMVER)
 HEADING_RE = re.compile(r"^##\s+(.*?)\s*$")
-OTHER_README = os.path.join("export", "overlay", "README.md")
 
 
 class Refused(Exception):
@@ -124,7 +122,7 @@ def convert_changelog(text, version, date, title):
         if later:
             raise Refused('CHANGELOG.md: the section "## Next" must be the top section (above the newest release "## %s"), it is below it (line %d)' % (first_text, later[0][0] + 1))
         raise Refused('CHANGELOG.md has no draft: write the entry of this release under a section headed exactly "## Next" above the newest release "## %s" '
-                      "(the template is at the top of the file, docs/WORKFLOW.md says how)" % first_text)
+                      "(the template is at the top of the file)" % first_text)
     end = heads[1][0] if len(heads) > 1 else len(lines)
     body = newline.join(lines[first_number + 1:end]).strip()
     if not body:
@@ -193,9 +191,6 @@ def run(args, root):
     new["VERSION"] = version + "\n"
     new["CHANGELOG.md"], entry = convert_changelog(old["CHANGELOG.md"], version, date, title)
     new["README.md"] = replace_once(README_RE, old["README.md"], lambda m: m.group(1) + version, "README.md", "'Current version: vX.Y.Z' line")
-    if os.path.isfile(os.path.join(root, OTHER_README)):           # (the README of another tree, kept beside this one: its version line moves with it)
-        old[OTHER_README] = read(root, OTHER_README)
-        new[OTHER_README] = replace_once(README_RE, old[OTHER_README], lambda m: m.group(1) + version, OTHER_README, "'Current version: vX.Y.Z' line")
     if "**For players:**" not in entry and "**For operators:**" not in entry:
         print('release: warning: the draft has no "**For players:**" paragraph (the template at the top of CHANGELOG.md)', file=sys.stderr)
     named = [line for found in changelog.shipped_lines("## v%s - %s - %s\n\n%s\n" % (version, date, title, entry)) for line in changelog.operator_side(found[0], found[2], found[3])] if changelog else []

@@ -72,7 +72,9 @@ tests/artifacts/
 # Per-user tool folders (never committed)
 .claude/
 
-# Agents' memory and private notes (they live outside this repository, AGENTS.md rule 3)
+# Local coding-agent instructions, memory, and private notes (never committed)
+AGENTS.md
+CLAUDE.md
 MEMORY.md
 memory/
 CLAUDE.local.md
@@ -111,6 +113,13 @@ scratch/
 compile_commands.json
 .vs/
 CMakeUserPresets.json
+
+# Local SQLite database files (never committed)
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
 
 # A local run of ants_server (docs/SERVER.md: "Starting a server"): its results folder, the control secret that it makes (and the temporary files of making it), and any
 # environment or key/certificate files (secrets: never commit them)

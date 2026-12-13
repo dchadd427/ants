@@ -1161,7 +1161,7 @@ class TheCiJob(unittest.TestCase):
 
     def test_it_is_the_last_job_and_nothing_waits_for_it(self):
         self.assertEqual(re.findall(r"(?m)^  ([a-z0-9_-]+):\s*$", self.job), ["image_files"], "no job after it")
-        self.assertNotRegex(self.text, r"(?m)^\s+needs:")
+        self.assertNotRegex(self.text, r"(?m)^\s+needs:.*\bimage_files\b")
         self.assertNotIn("\n  deploy:\n", self.text)
 
     def test_it_runs_the_script_against_the_base_of_the_pull_request_when_a_dockerfile_or_the_check_changed(self):
@@ -1192,36 +1192,32 @@ class TheCiJob(unittest.TestCase):
         lines = self.code()
         compare = lines.index("        run: bash tools/image_files_diff.sh --base \"$PR_BASE_SHA\" --diagnose")
         always = [i for i, l in enumerate(lines) if re.match(r"^\s+if: .*always\(\)", l)]
-        self.assertEqual(len(always), 2, "the two steps that clean up (the images and containers of the run, the build cache) run whatever happened: no other step does")
+        self.assertEqual(len(always), 1, "the cleanup step runs whatever happened: no other step does")
         self.assertTrue(all(i > compare for i in always), "the comparison is not behind a status function, and what runs whatever happened comes after it")
         for l in lines[compare + 1:]:
             self.assertNotIn("image_files_diff", l, "after the comparison there is only the removal of what it made")
         runs = [l for l in lines if l.strip().startswith("run:")]
-        self.assertEqual(len(runs), 4, runs)
+        self.assertEqual(len(runs), 3, runs)
 
     def test_it_is_not_a_required_check_and_has_a_time_limit(self):
         self.assertIn("    name: Image files unchanged by a Dockerfile change\n", self.job)
         header = self.text[:self.text.index("\njobs:\n")]
-        self.assertIn("not one of the\n# required names", header)
+        self.assertIn("not a required check", header)
         self.assertIn("    timeout-minutes: 70\n", self.job)
-        self.assertIn("        timeout-minutes: 60\n", self.job, "the step's own limit ends before the job's, so that the steps that clean up still run")
-        self.assertIn("    runs-on: [self-hosted, linux, ants-ci]\n", self.job)
+        self.assertIn("        timeout-minutes: 60\n", self.job, "the step's own limit ends before the job's, so that the cleanup step still runs")
+        self.assertIn("    runs-on: ubuntu-24.04\n", self.job)
+        self.assertNotIn("self-hosted", self.job)
 
     def test_the_docs_say_what_the_job_is_for_and_that_a_new_copy_line_is_a_note(self):
-        """The words of the notes are the tool's own (they are in the output of tools/image_manifest.py); the page of the topic quotes them, the others point to it."""
-        with open(os.path.join(REPO, "docs", "private", "WORKFLOW_DEPLOY.md"), encoding="utf-8") as f:
-            testing = f.read()
-        with open(os.path.join(REPO, "docs", "private", "BUILD_AND_RUN_DOCKER.md"), encoding="utf-8") as f:
+        """The words of the notes are the tool's own (they are in the output of tools/image_manifest.py); the page of the topic quotes them."""
+        with open(os.path.join(REPO, "docs", "BUILD_AND_RUN_DOCKER.md"), encoding="utf-8") as f:
             home = f.read()
-        section = testing[testing.index("## The image check\n"):]
-        section = section[:section.index("\n## ", 3)]
-        self.assertIn('"Image files unchanged by a Dockerfile change", which is not one of the required checks', section)
-        self.assertIn("BUILD_AND_RUN_DOCKER.md", section)
-        self.assertIn("is read by the person who merges", section)
+        self.assertIn('"Image files unchanged by a Dockerfile change" (not a required check)', home)
+        self.assertIn("reviewed by the person who merges", home)
         self.assertIn("added by a COPY line of the change", home)
         self.assertIn("build-inputs", home)
         self.assertIn("could not finish", home)
-        self.assertNotIn("red for it by design", testing + home)
+        self.assertNotIn("red for it by design", home)
 
 if __name__ == "__main__":
     unittest.main()

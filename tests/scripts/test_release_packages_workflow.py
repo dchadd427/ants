@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the release workflow of the public repository (export/overlay/.github/workflows/release-packages.yml; in the exported tree .github/workflows/release-packages.yml;
-docs/DOWNLOAD_AND_CLIENT.md). Run by ./run_tests.sh --fast and by the CI.
+"""Tests of the release packages workflow (.github/workflows/release-packages.yml; docs/DOWNLOAD_AND_CLIENT.md). Run by ./run_tests.sh --fast and by the CI.
 
 The workflow cannot run here (its first real run is a manual run in the public repository), so what is held is what its parsed form can show, as properties and never as a line, a sentence or a count:
 it runs only for a published release and by hand, no job but the one that attaches the files can write, nothing of the event reaches a script as text, every action is pinned the way ci.yml pins
@@ -23,8 +22,7 @@ REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 import package_game as pg  # noqa: E402
 
-CANDIDATES = (os.path.join(REPO, "export", "overlay", ".github", "workflows", "release-packages.yml"), os.path.join(REPO, ".github", "workflows", "release-packages.yml"))
-PATH = next((p for p in CANDIDATES if os.path.isfile(p)), None)
+PATH = os.path.join(REPO, ".github", "workflows", "release-packages.yml")
 CI_PATH = os.path.join(os.path.dirname(PATH), "ci.yml")
 
 with open(PATH, encoding="utf-8") as f:

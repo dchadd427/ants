@@ -155,7 +155,7 @@ class TheMap(unittest.TestCase):
         self.assertTrue(all(bc.is_break_check(label) for label in bc.MAP))
         for label in ("test_web_admin.TheChecksAreNotVacuous[2/3]", "test_web_shapes.TheMutantsOfTheTable", "test_web_local_time.TheMutantsAreNoticed", "test_web_rematch.TheChecksAreNotVacuous"):
             self.assertTrue(bc.is_break_check(label), label)
-        for label in ("test_web_rematch.TheChecksThatNodeRuns", "test_export_split_mutants.TheSplit", "test_mutant_specs.EverySpecStillApplies", "test_ci_workflow.TheChecksCanFail", "test_mutate_tool"):
+        for label in ("test_web_rematch.TheChecksThatNodeRuns", "test_supply_chain.TheBaseImages", "test_mutant_specs.EverySpecStillApplies", "test_ci_workflow.TheChecksCanFail", "test_mutate_tool"):
             self.assertFalse(bc.is_break_check(label), label)
 
     def test_every_pattern_of_the_map_matches_a_file_of_the_repository(self):
@@ -204,8 +204,7 @@ class ItFailsSafe(unittest.TestCase):
         self.assertTrue(bc.has_to_run("test_web_something_new.TheChecksAreNotVacuous", []))
         self.assertTrue(bc.has_to_run("test_web_something_new.TheMutants[1/2]", ["README.md"]))
         for path in (".github/workflows/ci.yml", ".github/workflows/quick.yml", "tests/scripts/break_checks.py", "tests/scripts/run_python_tests.py", "tests/scripts/costs_private.py",
-                     "tests/scripts/mutant_shard.py", "tests/scripts/mutant_specs.py", "tests/scripts/private_files.py",
-                     "tools/private/runner/Dockerfile"):                                    # (another machine: every class could come out otherwise on it)
+                     "tests/scripts/mutant_shard.py", "tests/scripts/mutant_specs.py", "tests/scripts/private_files.py"):
             with self.subTest(path):
                 self.assertEqual([l for l in bc.MAP if not bc.has_to_run(l, [path])], [], path)
         work = [("test_web_something_new.TheChecksAreNotVacuous", "x"), ("test_a.Plain", "y")]

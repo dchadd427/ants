@@ -1,6 +1,6 @@
 # What’s new
 
-What changed in each release of the Ants remake, newest first, a few lines each: what a player sees and, only when it changed, the rules or the network protocol. The version is the one line of the file `VERSION` (how it moves: [`docs/WORKFLOW.md`](docs/WORKFLOW.md)); every build also has a build id, the short git commit, shown by `ants --version`, `ants_server --version` and the footer of the web page.
+What changed in each release of the Ants remake, newest first, a few lines each: what a player sees and, only when it changed, the rules or the network protocol. The version is the one line of the file `VERSION` (contributor and release guidelines: [`CONTRIBUTING.md`](CONTRIBUTING.md)); every build also has a build id, the short git commit, shown by `ants --version`, `ants_server --version` and the footer of the web page.
 
 An entry is 5 - 15 lines in a fixed template: the heading `## vX.Y.Z - YYYY-MM-DD - title`, then **For players:** (1 - 6 bullets), **Rules / network:** (only if the rules or the network protocol changed: what, and the protocol number), **Fixes:** (optional, one line each), **For operators:** (optional: what only the person who runs a server or the site sees) and **Details:** (a link to the commit range). The "What's new" window of the site shows the bullets under **For players:** and **Fixes:** and nothing else, so a line about the administration page, a server setting, an environment variable or the database goes under **For operators:**; a release that has only such lines has no **For players:** paragraph. No test counts and no mutation or review lists: those belong in commit messages and documents. A change that goes live writes its entry under **Next** (a section headed `## Next`, above the newest release) in its own pull request, and `tools/release.py` turns it into the entry when `VERSION` moves (each such change bumps the version, by default the patch number).
 
@@ -125,7 +125,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - Sped up the self-hosted `ants-ci` test workflow with 12-core utilization, finer mutant sharding, and updated suite weights.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/b4dfd0be...22a82fd2)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/b4dfd0be...22a82fd2)
 
 ## v0.24.2 - 2026-12-03 - Smarter Hard bots in Highest Score
 
@@ -140,7 +140,7 @@ Work that is not released yet is written in the same template under a heading th
 - Added desktop release packaging and the public release workflow for downloadable builds.
 - Added a helper (`tools/post_whats_new_discord.py`) to post player-visible release notes to Discord `#whats-new`.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/5f86cdde...d3d0dad1)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/5f86cdde...d3d0dad1)
 
 ## v0.24.1 - 2026-12-02 - Computer players stand around less
 
@@ -154,7 +154,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - The 3D showcase pages at `/test_3d/` (the ant models, the 216 map items, the PBR map demo and the audio comparison) are served again from the web image.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/6942f705...101f1a72)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/6942f705...101f1a72)
 
 ## v0.24.0 - 2026-11-29 - Every ping shown, no more side channels
 
@@ -170,14 +170,14 @@ Work that is not released yet is written in the same template under a heading th
 - The relay for the players' channels is gone: the `ants-turn` service and its profile, its image, `ANTS_TURN_*`, `--turn-host`, `--turn-port` and `--address-relay-per-hour` of the server; the stack and the server no longer read them (a server command line that still names one of the options is refused as an unknown option), and the relay's ports can be closed.
 - The game's `--direct`, `--no-p2p` and the page's `?p2p=off` are gone with the channels: an old command line or page address that still names one of them works, and the switch changes nothing.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/c2ff0594...ddedc640)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/c2ff0594...ddedc640)
 
 ## v0.23.2 - 2026-11-28 - No more sliding ants
 
 **For players:**
 - Ants no longer slide around after quick re-orders: every ant, yours and the others', is drawn exactly where the game has it (the sliding is off; the page's `?glide=on` brings it back for a comparison).
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/d62e680f...c6b4b20a)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/d62e680f...c6b4b20a)
 
 ## v0.23.1 - 2026-11-28 - Times in your own time zone
 
@@ -187,7 +187,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - The admin page shows every moment (its lists and logs, the Status card, the matches that run, the next and last start of a schedule) in the viewer's own time zone on a 12-hour clock, not in Pacific time. The Analytics tab does too for its moments (when the counter began, the last event, "Updated"); its days stay Pacific days, because the hub keeps one sum for each Pacific day and no hour of an event, and the chart, the table, the range and the list of errors now say "Pacific time". A schedule's times of the day are still the Pacific clock (the server follows the change between standard and daylight time) and are written and typed in 12 hours ("6:30 PM").
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/f1972e96...d17156a8)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/f1972e96...d17156a8)
 
 ## v0.23.0 - 2026-11-28 - Your own ants stay where you sent them
 
@@ -205,7 +205,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - Analytics: the image's build got no country list (db-ip.com answers 403 to Python's own client name); it now names itself, tries this month and the one before, and logs which list it has ([how](docs/ANALYTICS.md#the-country-list)). Analytics: the browser's `ResizeObserver loop` notes are no longer counted as page errors ([list](docs/ANALYTICS.md#what-is-not-counted-as-an-error)). Analytics: a proxy that passes no `X-Forwarded-For` makes every visitor the proxy's own address; the hub now logs it and lets that address make more than a household's 50 new visitors a day ([how](docs/ANALYTICS.md#the-door)).
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/2104634d...26a6dddb)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/2104634d...26a6dddb)
 
 ## v0.22.3 - 2026-11-27 - Tags any time, nicknames once a day, web logs kept 14 days
 
@@ -217,10 +217,10 @@ Work that is not released yet is written in the same template under a heading th
 - In Home's "Your name" sheet, a box that you are typing in is never locked, so erasing the text of a box no longer closes the phone's keyboard: when the nickname changed lately, the line still says when it can change again and Save stays off, but you can keep typing or type your old nickname back.
 
 **For operators:**
-- The web server's logs (access and error, which name the visitor's address) are deleted after 14 days, as the Legal page says: nginx writes them in `/var/log/ants/` and the image cuts them (`docker logs ants-beta` shows no request; [how](docs/private/BUILD_AND_RUN_DOCKER.md#what-the-images-nginx-sends-checks-and-logs)).
+- The web server's logs (access and error, which name the visitor's address) are deleted after 14 days, as the Legal page says: nginx writes them in `/var/log/ants/` and the image cuts them (`docker logs ants-beta` shows no request; [how](docs/BUILD_AND_RUN_DOCKER.md#what-the-images-nginx-sends-checks-and-logs)).
 - The hub holds a name that was given up for 7 days, no longer 30: the first time it opens a database that the earlier hub made it cuts the holds it finds to 7 days from the day each name was given up (a note in `meta` says that it is done), and a `you` frame no longer has `tagfree`; the table `nicknames` keeps its column `tag_at`, which nothing writes or reads any more ([`docs/HUB_NICKNAMES.md`](docs/HUB_NICKNAMES.md#the-rules)).
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/f3ed14f2...1177b255)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/f3ed14f2...1177b255)
 
 ## v0.22.2 - 2026-11-27 - Other players' ants drawn smoothly, site analytics
 
@@ -231,7 +231,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - The admin page has a new tab, **Analytics**; the hub has a door for it, `POST /hub/a`, and a file, `analytics.db`; `ANTS_HUB_ANALYTICS=off` switches it off. The hub's image fetches a DB-IP country list when built: pass `ANTS_GEO_MONTH` once a month. The counter keeps no time finer than the hour and names a referrer only by its registered name (and in the permanent totals only when 3 visitors came from it); a day keeps at most 30,000 events, one address range makes at most 50 new visitors a day, and `analytics.db` is limited to 64 MiB as `hub.db` is ([`docs/ANALYTICS.md`](docs/ANALYTICS.md)).
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/b599b261...0e6b3b26)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/b599b261...0e6b3b26)
 
 ## v0.22.1 - 2026-11-27 - Smoother ants online, fewer freezes, Show ping
 
@@ -245,9 +245,9 @@ Work that is not released yet is written in the same template under a heading th
 
 **For operators:**
 - The log tells a slow pass of the server's main loop (over 25 ms) in one line with where its time went, `slow pass: 36.0 ms (rooms 5.1, store 21.0)`, at most one line in ten seconds ([`docs/SERVER.md`](docs/SERVER.md#the-slow-pass-log)). The replay store's look at its folder runs in 2 ms slices, and its own saves and deletes no longer call for one ([`docs/SERVER_REPLAYS.md`](docs/SERVER_REPLAYS.md)).
-- For search engines the game page now names `/play` as its address (it still says `noindex`, so no `/play?...` address is listed), and a `.txt` file of the site, such as the licence text of the front page's font, sends `X-Robots-Tag: noindex` ([`docs/BUILD_AND_RUN.md`](docs/private/BUILD_AND_RUN_DOCKER.md#search-engines-and-share-cards)).
+- For search engines the game page now names `/play` as its address (it still says `noindex`, so no `/play?...` address is listed), and a `.txt` file of the site, such as the licence text of the front page's font, sends `X-Robots-Tag: noindex` ([`docs/BUILD_AND_RUN.md`](docs/BUILD_AND_RUN_DOCKER.md#search-engines-and-share-cards)).
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/bb9239fc...f3e8fea2)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/bb9239fc...f3e8fea2)
 
 ## v0.22.0 - 2026-11-26 - Nicknames, tags and guest names, a welcome for guests, a better Play of the game and Fill a box
 
@@ -265,7 +265,7 @@ Work that is not released yet is written in the same template under a heading th
 **For operators:**
 - Moderators have `/rename NAME`, which takes a nickname and a tag away. The key `ANTS_ADMIN_GATE_SECRET` also signs the pass of a name: with it the game server keeps a nickname only when the hub signed it (without it names are checked as before). The hub adds its tables `nicknames`, `nick_hold` and `login_claim` and the column `lines.tag` by itself.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/7e54f31a...8f1fafc9)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/7e54f31a...8f1fafc9)
 
 ## v0.21.6 - 2026-11-26 - Live scores, open lobbies, Top Thief and bots that fight for the flower
 

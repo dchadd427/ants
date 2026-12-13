@@ -27,7 +27,7 @@ import test_web_seam as seam  # noqa: E402  (which files the public repository h
 FOLDERS = ("web",)
 FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
          "Original-Ants/Maps/TINY.LVL", "Original-Ants/Maps/SMALL.LVL", "Original-Ants/Maps/MEDIUM.LVL", "Original-Ants/Maps/GAUNTLET.LVL", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/ISLANDS.LVL")
-CHECK_SCRIPT = ("export/overlay/ci/web_check.sh", "ci/web_check.sh")      # (where the tree that has export/ keeps it, where the public repository has it)
+CHECK_SCRIPT = ("ci/web_check.sh",)
 FAKE_ATLAS = '''import os, sys
 os.makedirs(sys.argv[1], exist_ok=True)
 for name in ("atlas.json", "ground.png", "objects.png"):
@@ -69,7 +69,7 @@ def public_tree(dest):
     for candidate in CHECK_SCRIPT:
         if os.path.isfile(os.path.join(REPO, candidate)):
             os.makedirs(os.path.join(dest, "ci"), exist_ok=True)
-            shutil.copy2(os.path.join(REPO, candidate), os.path.join(dest, CHECK_SCRIPT[1]))
+            shutil.copy2(os.path.join(REPO, candidate), os.path.join(dest, CHECK_SCRIPT[0]))
             break
     os.makedirs(os.path.join(dest, "tools"), exist_ok=True)
     with open(os.path.join(dest, "tools", "map_atlas.py"), "w") as f:
@@ -207,7 +207,7 @@ class TheCheckAsksTheServer(unittest.TestCase):
             asking = [sys.executable, "tools/serve_web.py", "--dist", "dist", "--port", "0", "--", "sh", "-c", 'python3 tests/scripts/web_dist_check.py dist --web "$ANTS_WEB_URL"']
             done = subprocess.run(asking, cwd=tree, capture_output=True, text=True)
             self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            path = os.path.join(tree, "tools", "serve_web.py")           # (a server that has lost the rule of AGENTS.md rule 6: it revalidates nothing)
+            path = os.path.join(tree, "tools", "serve_web.py")           # (a server that has lost revalidation: it revalidates nothing)
             text = read(path)
             self.assertIn('REVALIDATED = (".html"', text)
             with open(path, "w") as f:

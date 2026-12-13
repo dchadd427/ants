@@ -9,7 +9,7 @@ import re
 
 BRITISH = "col" + "our"
 _NOTICE = re.escape("This map cannot be played with these %ss." % BRITISH)    # the wire notice again (check_hygiene.py has it for the public files): the lobby page compares with it
-# The British forms that still exist, each by place so that `x = q.<word>` anywhere else is found: the older spelling is accepted and written for one release (docs/private/REPLAYS_SERVER.md, "The match history")
+# The British forms that still exist, each by place so that `x = q.<word>` anywhere else is found: the older spelling is accepted and written for one release (docs/REPLAYS_SERVER.md, "The match history")
 _QUOTED = r"""["'`]%s["'`]""" % BRITISH      # the key "<word>" of a seat in a match record (written next to color, read by the pages when color is missing), and the older parameter's name in code and prose
 _PARAM = r"\b%s=" % BRITISH                  # the query parameter <word>= of GET /history (still accepted), in the server, its tests and the notes
 _PROP = r"\.%s\b" % BRITISH                 # the same key read as a property
@@ -18,7 +18,7 @@ _OBJKEY = r"\b%s:" % BRITISH                 # ... or written as an object key (
 SPELLING_KEPT = {
     # the older spelling of the history's color: the alias in the query, the deprecated key of a record, the pages' fallback, the note, and the tests of each
     "src/ants_server/control_history.cpp": [_QUOTED, _PARAM], "src/ants_server/history_record.cpp": [_QUOTED], "include/ants_server/control.hpp": [_PARAM],
-    "docker/nginx.conf": [_PARAM], "web/history_page.js": [_QUOTED, _PARAM, _PROP], "docs/private/REPLAYS_SERVER.md": [_QUOTED, _PARAM],
+    "docker/nginx.conf": [_PARAM], "web/history_page.js": [_QUOTED, _PARAM, _PROP], "docs/REPLAYS_SERVER.md": [_QUOTED, _PARAM],
     "tests/test_server/test_history_record.cpp": [_QUOTED], "tests/test_server/test_history_store.cpp": [_QUOTED, _PARAM],
     "tests/test_server/test_history_service.cpp": [_QUOTED, _PARAM],
     "tests/scripts/test_nginx_history.py": [_QUOTED, _PARAM], "tests/scripts/web_history_check.js": [_PARAM, _OBJKEY],
@@ -27,4 +27,4 @@ SPELLING_KEPT = {
 
 VENDORED_CODE = {"third_party/sqlite/sqlite3.c", "third_party/sqlite/sqlite3.h"}
 
-LINKS_READ_ELSEWHERE = ("export/overlay/",)
+LINKS_READ_ELSEWHERE = ()

@@ -6,7 +6,7 @@ How this remake is tied to the 1998 game *Ants*: how its rules are found in the 
 
 This project is an educational remake and historical preservation effort.
 
-Its method is reverse engineering of the original 1998 program (`Ants.exe`): Capstone disassembly for the exact instructions, and a Ghidra C decompilation for readable logic and constants, always cross-referenced with each other. [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md#20-dual-primary-reference-methodology) section 2.0 ("Dual Primary Reference Methodology") describes it. Rule 4 of [`AGENTS.md`](../AGENTS.md) requires that the game's logic, timings and behaviour are checked against the original this way.
+Its method is reverse engineering of the original 1998 program (`Ants.exe`): Capstone disassembly for the exact instructions, and a Ghidra C decompilation for readable logic and constants, always cross-referenced with each other. [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md#20-dual-primary-reference-methodology) section 2.0 ("Dual Primary Reference Methodology") describes it. Changes to original game logic, timings, and behaviour are checked against the original binary this way (see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)).
 
 ## What comes from the original and what does not
 
@@ -41,7 +41,7 @@ The audit of the remake against the original was made from static evidence (it d
 
 Neither `Ants.exe` nor its Ghidra decompilation (`Ants.exe.c`) is in the repository. Comments and documents cite the decompilation as "Ants.exe.c line NNNN" and the program by address (virtual addresses, image base `0x01000000`).
 
-If you own the original game, put your own copy of `Ants.exe` in `Original-Ants/` (and a decompilation, if you have one, at `docs/legacy/Ants.exe.c`). `.gitignore` keeps both out of every commit, together with the other local files of an installation of the original (cnc-ddraw, its shaders, `chat.txt`). Rule 4 of [`AGENTS.md`](../AGENTS.md) covers these local copies for contributors.
+If you own the original game, put your own copy of `Ants.exe` in `Original-Ants/` (and a decompilation, if you have one, at `docs/legacy/Ants.exe.c`). `.gitignore` keeps both out of every commit, together with the other local files of an installation of the original (cnc-ddraw, its shaders, `chat.txt`). See [`../CONTRIBUTING.md`](../CONTRIBUTING.md) for contributor guidelines on local original copies.
 
 A WebAssembly build made outside Docker (`build_web.sh`) packs the whole folder `Original-Ants/` into its data bundle, so it would carry your copy of `Ants.exe`. The Docker image build leaves the program out (`.dockerignore`).
 

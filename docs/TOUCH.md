@@ -103,7 +103,7 @@ attributes that keep a keyboard from correcting a chat line. A **tap** on the ma
 - **The desktop is as it was**: the field is focused by a finger only. A mouse click on the chat box, and a keyboard, are the game's own.
 - **Not changed**: nothing is drawn. The chat box looks as it did; the field is not seen.
 
-**Limits (by design, until a picture of it is approved: AGENTS.md rule 7).** The chat box is at the bottom right of the picture and a phone's keyboard covers the bottom of the screen, so on a phone held
+**Limits (by design).** The chat box is at the bottom right of the picture and a phone's keyboard covers the bottom of the screen, so on a phone held
 upright or sideways the typed line may be hidden behind the keyboard: the text is typed and sent, but not seen while it is typed. A visible echo (a line above the keyboard) is a screen and needs an approved
 picture first. The field is not moved above the keyboard and the page does not scroll (`preventScroll`), so opening it moves nothing.
 

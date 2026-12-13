@@ -1,4 +1,4 @@
-"""The private files that a public test may read when they are there (the helper of the tests of tests/scripts; export/README.md, "The hooks").
+"""Helper for script tests that conditionally inspect optional server/site files when present in the tree.
 
 The public tree is the game, its pages and their tests: it has no game server, no site, no image and no stack. A test that is public holds a rule of the game and runs in both trees. Some of those
 tests also compare the public file with a private one (the front page, the match pages, the Dockerfile, the web server's configuration): that comparison is a part of a rule whose other half is
