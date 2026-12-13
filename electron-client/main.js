@@ -1174,7 +1174,7 @@ function cleanupTempReplayFiles(tempPath) {
 
 async function launchGame(options) {
   if (activeGameChild) {
-    return { ok: false, error: 'A game instance is already running.' };
+    return { ok: false, alreadyRunning: true, error: 'A game instance is already running.' };
   }
 
   const settings = loadSettings();
@@ -1533,7 +1533,13 @@ async function launchGame(options) {
   if (discordPresence) {
     discordPresence.gameStarted(child.pid, gamePresence);
   }
-  sendGameStatus({ state: 'running', pid: child.pid, binaryPath, args: safeArgs });
+  sendGameStatus({
+    state: 'running',
+    pid: child.pid,
+    binaryPath,
+    args: safeArgs,
+    launchKind: opts.replayLive ? 'spectate' : launchKind,
+  });
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
     hiddenForGame = true;

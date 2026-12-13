@@ -472,11 +472,197 @@
 
   function shouldForcePublicSync(params) {
     if (!params || typeof params !== 'object') return false;
-    const { isJoining, canAct, isLeader, desiredVisibility, pendingVisibility, serverRoom } = params;
+    const {
+      isJoining,
+      canAct,
+      isLeader,
+      desiredVisibility,
+      pendingVisibility,
+      serverRoom,
+      serverConfirmedPublic,
+    } = params;
     if (isJoining || !canAct || !isLeader) return false;
+    if (serverConfirmedPublic === true) return false;
     if (desiredVisibility !== 'public') return false;
     if (pendingVisibility === 'invite') return false;
     return Boolean(serverRoom && serverRoom.isPublic !== true);
+  }
+
+  /**
+   * Mirror C++ `Room::lobby_joinable` + `Room::listing` (`src/ants_server/room.cpp`)
+   * against a decoded `RoomMsg` from `AntsLobbyNet`.
+   * A public lobby is omitted from `GET /lobbies` when `starting`, `any_reserved()`
+   * (non-zero `inGame` bits while not `starting`), missing a valid leader, or `open_colors() == 0`.
+   */
+  function analyzeServerRoomPresence(serverRoom) {
+    if (!serverRoom || typeof serverRoom !== 'object') {
+      return {
+        isPublic: false,
+        starting: false,
+        hasLeader: false,
+        hasReservedSeat: false,
+        openSeats: 0,
+        occupiedSeats: 0,
+        totalSeats: 0,
+        joinable: false,
+      };
+    }
+    const isPublic = serverRoom.isPublic === true;
+    const starting = serverRoom.starting === true;
+    const hasLeader = Number.isInteger(serverRoom.leader) && serverRoom.leader >= 0 && serverRoom.leader < 4;
+    const inGameMask = Number.isInteger(serverRoom.inGame) ? (serverRoom.inGame & 0x0f) : 0;
+
+    const slots = Array.isArray(serverRoom.slots) ? serverRoom.slots : null;
+    const plan = Array.isArray(serverRoom.plan) ? serverRoom.plan : null;
+
+    let openSeats = 0;
+    let peopleSeats = 0;
+    let botSeats = 0;
+    let totalSeats = 0;
+    let hasReservedSeat = false;
+
+    if (slots && slots.length >= 4 && plan && plan.length >= 4) {
+      for (let s = 0; s < 4; s++) {
+        const slot = slots[s];
+        const slotState = slot && Number.isInteger(slot.state) ? slot.state : 0;
+        const planKind = Number.isInteger(plan[s]) ? plan[s] : 0;
+        if (slotState === 1 || slotState === 2) {
+          peopleSeats++;
+          totalSeats++;
+          if (slotState === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
+            // HostLobby sets inGame for both reserved rematch seats and live native desktop kClientGame
+            // peers; mirror hub_protocol.cpp so open cross-play lobbies stay joinable.
+            const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
+            const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
+            const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
+            const unreturnedDesktop = s !== serverRoom.you && s !== serverRoom.leader && rtt === 0xffff;
+            if (browserOrUnknown || unreturnedDesktop) {
+              hasReservedSeat = true;
+            }
+          }
+        } else if (slotState === 3) {
+          botSeats++;
+          totalSeats++;
+        } else {
+          if (planKind === 0) {
+            openSeats++;
+            totalSeats++;
+          } else if (planKind >= 1 && planKind <= 3) {
+            botSeats++;
+            totalSeats++;
+          }
+        }
+      }
+    } else if (!starting && inGameMask !== 0) {
+      hasReservedSeat = true;
+    }
+
+    const occupiedSeats = peopleSeats + botSeats;
+    const joinable = Boolean(
+      isPublic &&
+      !starting &&
+      hasLeader &&
+      !hasReservedSeat &&
+      openSeats > 0
+    );
+
+    return {
+      isPublic,
+      starting,
+      hasLeader,
+      hasReservedSeat,
+      openSeats,
+      occupiedSeats,
+      totalSeats,
+      joinable,
+    };
+  }
+
+  /**
+   * Returns true iff a lobby entry from `GET /lobbies` is publicly joinable right now:
+   * public (not `private`), has a non-empty `code`, not `starting`, not `reserved`, and has `free > 0`.
+   */
+  function isListedLobbyJoinable(room) {
+    if (!room || typeof room !== 'object') return false;
+    if (room.private === true) return false;
+    if (typeof room.code !== 'string' || !room.code.trim()) return false;
+    if (room.starting === true || room.reserved === true) return false;
+    if (typeof room.free === 'number' && Number.isFinite(room.free)) return room.free > 0;
+    const people = Number(room.people) || 0;
+    const bots = Number(room.bots) || 0;
+    const size = Math.max(1, Math.min(4, Number(room.size) || 4));
+    return size - (people + bots) > 0;
+  }
+
+  /**
+   * Computes display labels and joinability for a `GET /lobbies` card (both public and private,
+   * including full (`free === 0`), `starting === true`, and rematch `reserved === true` rooms).
+   */
+  function describeListedLobbyStatus(room) {
+    const isPrivate = Boolean(room && room.private === true);
+    const isStarting = Boolean(room && room.starting === true);
+    const isReserved = Boolean(room && room.reserved === true);
+    const people = Number(room && room.people) || 0;
+    const bots = Number(room && room.bots) || 0;
+    const size = Math.max(1, Math.min(4, Number(room && room.size) || 4));
+    const filled = Math.min(size, people + bots);
+    const freeSeats =
+      room && typeof room.free === 'number' && Number.isFinite(room.free)
+        ? Math.max(0, Math.floor(room.free))
+        : Math.max(0, size - filled);
+    const isFull = freeSeats === 0;
+    const joinable = isListedLobbyJoinable(room);
+
+    let badgeText = `${filled}/${size} OPEN`;
+    let badgeCls = 'badge open';
+    let footerNote = freeSeats === 1 ? '1 open seat' : `${freeSeats} open seats`;
+    let actionLabel = 'Join';
+
+    if (isPrivate) {
+      badgeCls = 'badge locked';
+      if (isStarting) {
+        badgeText = 'Private \u00b7 Starting';
+        footerNote = 'Match starting';
+      } else if (isReserved) {
+        badgeText = 'Private \u00b7 Rematch';
+        footerNote = 'Waiting for rematch';
+      } else if (isFull) {
+        badgeText = 'Private \u00b7 Full';
+        footerNote = 'Room full';
+      } else {
+        badgeText = 'Private';
+      }
+    } else if (isStarting) {
+      badgeCls = 'badge locked';
+      badgeText = 'STARTING';
+      footerNote = 'Match starting';
+      actionLabel = 'Starting';
+    } else if (isReserved) {
+      badgeCls = 'badge locked';
+      badgeText = 'REMATCH';
+      footerNote = 'Waiting for rematch';
+      actionLabel = 'Rematch';
+    } else if (isFull) {
+      badgeCls = 'badge locked';
+      badgeText = `${filled}/${size} FULL`;
+      footerNote = 'Room full';
+      actionLabel = 'Full';
+    }
+
+    return {
+      isPrivate,
+      isStarting,
+      isReserved,
+      isFull,
+      freeSeats,
+      filled,
+      size,
+      joinable,
+      badgeText,
+      badgeCls,
+      footerNote,
+      actionLabel,
+    };
   }
 
   function computeReadySummary(seats, isConnected, labels) {
@@ -545,6 +731,9 @@
     isPresetActive,
     formatTeamsSummary,
     shouldForcePublicSync,
+    analyzeServerRoomPresence,
+    isListedLobbyJoinable,
+    describeListedLobbyStatus,
     computeReadySummary,
   };
 });

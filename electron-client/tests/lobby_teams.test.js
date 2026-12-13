@@ -368,3 +368,267 @@ test('Track 12: FFA|Teams toggle hides/shows rows cleanly, clears on FFA, and au
   assert.equal(teams.getSeatShortInitial('Coral', 1), 'C');
   assert.equal(teams.getSeatShortInitial('Silver', 2), 'S');
 });
+
+test('shouldForcePublicSync does not override server 30-min AFK unlist once serverConfirmedPublic is true', () => {
+  // Before confirmation: reclaiming an unexpired slot still forces setPublic(true)
+  assert.equal(
+    teams.shouldForcePublicSync({
+      isJoining: false,
+      canAct: true,
+      isLeader: true,
+      desiredVisibility: 'public',
+      pendingVisibility: 'public',
+      serverRoom: { isPublic: false },
+      serverConfirmedPublic: false,
+    }),
+    true
+  );
+
+  // After server confirmed isPublic === true, a later room.isPublic === false (watch_idle unlist) must NOT be overridden
+  assert.equal(
+    teams.shouldForcePublicSync({
+      isJoining: false,
+      canAct: true,
+      isLeader: true,
+      desiredVisibility: 'public',
+      pendingVisibility: '',
+      serverRoom: { isPublic: false },
+      serverConfirmedPublic: true,
+    }),
+    false
+  );
+});
+
+test('analyzeServerRoomPresence mirrors Room::lobby_joinable across open, full, closed, reserved, starting, leaderless, and private rooms', () => {
+  const empty = () => ({ state: 0, name: '' });
+  const human = (name) => ({ state: 2, name });
+
+  // Open public room: 1 human + 1 medium bot + 2 open seats
+  const openRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 2, 0, 0],
+  });
+  assert.deepEqual(openRes, {
+    isPublic: true,
+    starting: false,
+    hasLeader: true,
+    hasReservedSeat: false,
+    openSeats: 2,
+    occupiedSeats: 2,
+    totalSeats: 4,
+    joinable: true,
+  });
+
+  // Full public room (2 humans + 2 bots, 0 open seats) -> NOT joinable
+  const fullRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    slots: [human('Alice'), human('Bob'), empty(), empty()],
+    plan: [0, 0, 1, 3],
+  });
+  assert.equal(fullRes.openSeats, 0);
+  assert.equal(fullRes.occupiedSeats, 4);
+  assert.equal(fullRes.totalSeats, 4);
+  assert.equal(fullRes.joinable, false);
+
+  // 2-seat closed public room (2 humans + 2 Nobody) -> NOT joinable, 2/2 seats
+  const closedRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    slots: [human('Alice'), human('Bob'), empty(), empty()],
+    plan: [0, 0, 4, 4],
+  });
+  assert.equal(closedRes.openSeats, 0);
+  assert.equal(closedRes.occupiedSeats, 2);
+  assert.equal(closedRes.totalSeats, 2);
+  assert.equal(closedRes.joinable, false);
+
+  // Rematch public room with reserved seat (inGame bit 1 set while !starting) -> NOT joinable even with 2 open seats
+  const reservedRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0b0010,
+    slots: [human('Alice'), human('Bob'), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(reservedRes.hasReservedSeat, true);
+  assert.equal(reservedRes.openSeats, 2);
+  assert.equal(reservedRes.joinable, false);
+
+  // Public room currently starting -> NOT joinable
+  const startingRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: true,
+    leader: 0,
+    inGame: 0b0001,
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(startingRes.starting, true);
+  assert.equal(startingRes.joinable, false);
+
+  // Public room with NO_LEADER (255) -> NOT joinable
+  const noLeaderRes = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 255,
+    inGame: 0,
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(noLeaderRes.hasLeader, false);
+  assert.equal(noLeaderRes.joinable, false);
+
+  // Private room with open seats -> NOT joinable
+  const privRes = teams.analyzeServerRoomPresence({
+    isPublic: false,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    slots: [human('Alice'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(privRes.isPublic, false);
+  assert.equal(privRes.joinable, false);
+
+  // Null room -> fails closed
+  assert.equal(teams.analyzeServerRoomPresence(null).joinable, false);
+});
+
+test('analyzeServerRoomPresence keeps open cross-play lobbies with native desktop kClientGame peers joinable while blocking reserved rematch seats', () => {
+  const empty = () => ({ state: 0, name: '', platform: 0, rtt: 0xffff });
+
+  // (a) Open cross-play lobby with native desktop kClientGame leader (macOS platform=2, rtt=24, inGame bit 0 set)
+  const nativeLeader = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 1,
+    inGame: 0b0001,
+    slots: [
+      { state: 2, name: 'NativeHost', platform: 2, rtt: 24 },
+      { state: 2, name: 'WebGuest', platform: 0x12, rtt: 30 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(nativeLeader.hasReservedSeat, false);
+  assert.equal(nativeLeader.joinable, true);
+
+  // Open cross-play lobby with live native desktop guest (Windows platform=1, measured rtt=38, inGame bit 1 set)
+  const nativeGuest = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'WebHost', platform: 0x12, rtt: 18 },
+      { state: 2, name: 'NativeGuest', platform: 1, rtt: 38 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(nativeGuest.hasReservedSeat, false);
+  assert.equal(nativeGuest.joinable, true);
+
+  // (b) Unreturned desktop reserved seat (platform=2, rtt=0xffff, non-leader) -> reserved, NOT joinable
+  const unreturnedDesktop = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
+      { state: 2, name: 'DesktopBob', platform: 2, rtt: 0xffff },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(unreturnedDesktop.hasReservedSeat, true);
+  assert.equal(unreturnedDesktop.joinable, false);
+
+  // Browser reserved rematch seat (platform=0x12, even with measured rtt on results screen) -> reserved, NOT joinable
+  const browserReserved = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
+      { state: 2, name: 'BrowserBob', platform: 0x12, rtt: 28 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(browserReserved.hasReservedSeat, true);
+  assert.equal(browserReserved.joinable, false);
+});
+
+test('isListedLobbyJoinable and describeListedLobbyStatus handle open, full, starting, reserved, and private GET /lobbies rows', () => {
+  // Open public room
+  const openRoom = { code: 'room-1', host: 'Alice', map: 'TREASURE.LVL', people: 1, bots: 1, free: 2, size: 4 };
+  assert.equal(teams.isListedLobbyJoinable(openRoom), true);
+  const openStatus = teams.describeListedLobbyStatus(openRoom);
+  assert.equal(openStatus.joinable, true);
+  assert.equal(openStatus.badgeCls, 'badge open');
+  assert.equal(openStatus.badgeText, '2/4 OPEN');
+  assert.equal(openStatus.footerNote, '2 open seats');
+  assert.equal(openStatus.actionLabel, 'Join');
+
+  // Full public room (free: 0)
+  const fullRoom = { code: 'room-2', host: 'Bob', map: 'ISLANDS.LVL', people: 2, bots: 2, free: 0, size: 4 };
+  assert.equal(teams.isListedLobbyJoinable(fullRoom), false);
+  const fullStatus = teams.describeListedLobbyStatus(fullRoom);
+  assert.equal(fullStatus.joinable, false);
+  assert.equal(fullStatus.isFull, true);
+  assert.equal(fullStatus.badgeCls, 'badge locked');
+  assert.equal(fullStatus.badgeText, '4/4 FULL');
+  assert.equal(fullStatus.footerNote, 'Room full');
+  assert.equal(fullStatus.actionLabel, 'Full');
+
+  // Starting public room
+  const startingRoom = { code: 'room-3', host: 'Cara', map: 'TINY.LVL', people: 2, bots: 0, free: 2, size: 4, starting: true };
+  assert.equal(teams.isListedLobbyJoinable(startingRoom), false);
+  const startingStatus = teams.describeListedLobbyStatus(startingRoom);
+  assert.equal(startingStatus.badgeText, 'STARTING');
+  assert.equal(startingStatus.actionLabel, 'Starting');
+
+  // Rematch reserved public room
+  const reservedRoom = { code: 'room-4', host: 'Dan', map: 'SMALL.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
+  assert.equal(teams.isListedLobbyJoinable(reservedRoom), false);
+  const reservedStatus = teams.describeListedLobbyStatus(reservedRoom);
+  assert.equal(reservedStatus.badgeText, 'REMATCH');
+  assert.equal(reservedStatus.actionLabel, 'Rematch');
+
+  // Private rooms (open, full, starting, reserved)
+  const privOpen = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 1, bots: 0, free: 3, size: 4 };
+  assert.equal(teams.isListedLobbyJoinable(privOpen), false);
+  assert.equal(teams.describeListedLobbyStatus(privOpen).badgeText, 'Private');
+  assert.equal(teams.describeListedLobbyStatus(privOpen).footerNote, '3 open seats');
+
+  const privFull = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 2, bots: 2, free: 0, size: 4 };
+  assert.equal(teams.describeListedLobbyStatus(privFull).badgeText, 'Private \u00b7 Full');
+  assert.equal(teams.describeListedLobbyStatus(privFull).footerNote, 'Room full');
+
+  const privStarting = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 2, bots: 0, free: 2, size: 4, starting: true };
+  assert.equal(teams.describeListedLobbyStatus(privStarting).badgeText, 'Private \u00b7 Starting');
+
+  const privReserved = { private: true, host: 'Eve', map: 'MEDIUM.LVL', people: 1, bots: 0, free: 3, size: 4, reserved: true };
+  assert.equal(teams.describeListedLobbyStatus(privReserved).badgeText, 'Private \u00b7 Rematch');
+});

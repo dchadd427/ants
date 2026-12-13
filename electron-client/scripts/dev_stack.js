@@ -1192,6 +1192,70 @@ const HEX_32_RE = /^[0-9a-f]{32}$/;
 const HEX_64_RE = /^[0-9a-f]{64}$/;
 const BEARER_32_RE = /^Bearer ([0-9a-f]{32})$/;
 const VALID_HERE_AT = new Set(['look', 'wait', 'play', 'watch']);
+const HUB_ROOM_CODE_RE = /^[a-z0-9_-]{1,32}$/;
+const HUB_RESERVED_WIN_RE = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/;
+
+function validDevHubMapFile(value) {
+  if (typeof value !== 'string' || value.length < 5 || value.length > 64) return false;
+  if (value[0] === '.' || !/\.(?:lvl|LVL)$/.test(value)) return false;
+  if (/[^ -~]/.test(value) || /[\/\\:*?"<>|]/.test(value)) return false;
+  const stem = value.split('.')[0].trim().toUpperCase();
+  return !HUB_RESERVED_WIN_RE.test(stem);
+}
+
+function parseDevHereFrame(msg) {
+  if (!msg || typeof msg !== 'object') return null;
+  const at = msg.at;
+  if (typeof at !== 'string' || !VALID_HERE_AT.has(at)) return null;
+  if ('pub' in msg && typeof msg.pub !== 'boolean') return null;
+  if ('solo' in msg && typeof msg.solo !== 'boolean') return null;
+  const n = msg.n === undefined ? null : msg.n;
+  const ofVal = msg.of === undefined ? null : msg.of;
+  const file = msg.map === undefined ? null : msg.map;
+  const code = msg.code === undefined ? null : msg.code;
+  const ping = msg.ping === undefined ? null : msg.ping;
+  if (ping !== null && (!Number.isInteger(ping) || ping < 0 || ping > 9999)) return null;
+  if (n !== null && (!Number.isInteger(n) || n < 0 || n > 4)) return null;
+  if (ofVal !== null && (!Number.isInteger(ofVal) || ofVal < 1 || ofVal > 4)) return null;
+  if (n !== null && ofVal !== null && n > ofVal) return null;
+  if (file !== null && !validDevHubMapFile(file)) return null;
+  if (code !== null && (typeof code !== 'string' || !HUB_ROOM_CODE_RE.test(code))) return null;
+
+  const slot = Number.isInteger(msg.slot) && msg.slot > 0 ? msg.slot : 0;
+  let here;
+  if (at === 'look') {
+    here = { at: 'look' };
+  } else if (msg.pub !== true) {
+    if (msg.pub === false) {
+      here = { at, priv: true };
+    } else if (at === 'play' && msg.solo === true) {
+      here = { at: 'play', solo: true, ...(file !== null ? { map: file } : {}) };
+    } else {
+      here = { at };
+    }
+  } else if (at === 'watch') {
+    here = { at: 'watch', pub: true, ...(file !== null ? { map: file } : {}) };
+  } else if (at === 'play') {
+    here = {
+      at: 'play',
+      pub: true,
+      ...(file !== null ? { map: file } : {}),
+      ...(n !== null ? { n } : {}),
+      ...(slot > 0 ? { slot } : {}),
+    };
+  } else {
+    here = {
+      at: 'wait',
+      pub: true,
+      ...(file !== null ? { map: file } : {}),
+      ...(n !== null ? { n } : {}),
+      ...(ofVal !== null ? { of: ofVal } : {}),
+      ...(slot > 0 ? { slot } : {}),
+      ...(code !== null ? { code } : {}),
+    };
+  }
+  return { here, ping };
+}
 
 const NICK_SIGNS = new Set([' ', '.', '_', '-', "'"]);
 const NICK_FOLDED = {
@@ -1786,6 +1850,7 @@ function createDevHub(hubOpts) {
   const roomColorOwners = new Map(); // roomCode -> lowercase username
   let pinnedAnnouncement = null;
   let nextClientId = 1;
+  let nextHereSeq = 0;
 
   function authorKeyOf(user) {
     if (!user) return '';
@@ -2198,28 +2263,36 @@ function createDevHub(hubOpts) {
 
   function buildPlayersList() {
     const byName = new Map();
-    const statePriority = { play: 3, wait: 2, look: 1 };
+    const bestMeta = new Map();
+    const bestPing = new Map();
+    const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
 
     for (const info of clients.values()) {
       if (!info.user) continue;
-      const existing = byName.get(info.user);
       const profile = userProfiles.get(info.user);
-      const here = info.here && typeof info.here === 'object' ? info.here : { at: 'home' };
-      const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'home';
+      const here = info.here && typeof info.here === 'object' ? info.here : { at: 'look' };
+      const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'look';
 
       let playerState = 'look';
-      if (rawAt === 'play' || rawAt === 'game') playerState = 'play';
-      else if (rawAt === 'wait' || rawAt === 'lobby' || rawAt === 'room') playerState = 'wait';
+      if (rawAt === 'play') playerState = 'play';
+      else if (rawAt === 'wait') playerState = 'wait';
+      else if (rawAt === 'watch') playerState = 'watch';
 
-      const mapLabel = formatHubMapLabel(here.map || '');
-      const slotNum = Number.isInteger(here.slot) && here.slot > 0 ? here.slot : 0;
-      const isPublic = typeof here.pub === 'boolean' ? here.pub : undefined;
+      const isPublic = here.pub === true;
+      const isPrivate = here.priv === true;
+      const isSolo = here.solo === true && !isPrivate && !isPublic;
+      const mapLabel = !isPrivate && here.map ? formatHubMapLabel(here.map) : '';
+      const slotNum = isPublic && Number.isInteger(here.slot) && here.slot > 0 ? here.slot : 0;
 
       let detail = 'Looking for a game';
       if (playerState === 'play') {
-        detail = mapLabel ? `Playing \u00b7 ${mapLabel}` : 'Playing';
+        if (isPrivate) detail = 'Private Match';
+        else if (isSolo) detail = mapLabel ? `Playing Solo \u00b7 ${mapLabel}` : 'Playing Solo';
+        else detail = mapLabel ? `Playing \u00b7 ${mapLabel}` : 'Playing';
+      } else if (playerState === 'watch') {
+        detail = mapLabel ? `Spectating \u00b7 ${mapLabel}` : 'Spectating';
       } else if (playerState === 'wait') {
-        if (isPublic === false) {
+        if (isPrivate) {
           detail = 'Private Lobby';
         } else if (slotNum > 0 && mapLabel) {
           detail = `Lobby #${slotNum} \u00b7 ${mapLabel}`;
@@ -2239,25 +2312,43 @@ function createDevHub(hubOpts) {
         ...(displayTag ? { tag: displayTag } : {}),
         role: roleOfUser(info.user),
         ...(profile && profile.avatar ? { avatar: profile.avatar } : {}),
-        at: rawAt || 'home',
+        at: playerState,
         state: playerState,
-        ...(here.map ? { map: here.map } : {}),
+        ...(isPublic ? { pub: true } : {}),
+        ...(isPrivate ? { priv: true } : {}),
+        ...(isSolo ? { solo: true } : {}),
+        ...(!isPrivate && (isPublic || isSolo) && here.map ? { map: here.map } : {}),
+        ...(isPublic && Number.isInteger(here.n) ? { n: here.n } : {}),
+        ...(isPublic && playerState === 'wait' && Number.isInteger(here.of) ? { of: here.of } : {}),
         ...(slotNum > 0 ? { slot: slotNum } : {}),
-        ...(isPublic !== false && typeof here.code === 'string' && here.code ? { code: here.code } : {}),
-        ...(isPublic !== undefined ? { pub: isPublic } : {}),
+        ...(isPublic && playerState === 'wait' && typeof here.code === 'string' && here.code ? { code: here.code } : {}),
         ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
         detail,
       };
 
-      const existingPriority = existing ? statePriority[existing.state] || 0 : 0;
       const nextPriority = statePriority[entry.state] || 0;
-      if (!existing || nextPriority > existingPriority) {
-        if (existing && entry.ping === undefined && typeof existing.ping === 'number') {
-          entry.ping = existing.ping;
-        }
+      const nextSeq = Number.isInteger(info.hereSeq) ? info.hereSeq : 0;
+      const prevMeta = bestMeta.get(info.user);
+      if (
+        !prevMeta ||
+        nextPriority > prevMeta.priority ||
+        (nextPriority === prevMeta.priority && nextSeq > prevMeta.seq)
+      ) {
         byName.set(info.user, entry);
-      } else if (existing && existing.ping === undefined && typeof entry.ping === 'number') {
-        existing.ping = entry.ping;
+        bestMeta.set(info.user, { priority: nextPriority, seq: nextSeq });
+      }
+      if (typeof info.pingMs === 'number') {
+        const prevP = bestPing.get(info.user);
+        const pSeq = Number.isInteger(info.pingSeq) ? info.pingSeq : nextSeq;
+        if (!prevP || pSeq > prevP.seq) {
+          bestPing.set(info.user, { seq: pSeq, ping: info.pingMs });
+        }
+      }
+    }
+    for (const [acct, entry] of byName.entries()) {
+      if (entry.ping === undefined) {
+        const bp = bestPing.get(acct);
+        if (bp) entry.ping = bp.ping;
       }
     }
     return Array.from(byName.values());
@@ -2295,10 +2386,20 @@ function createDevHub(hubOpts) {
       role: p.role || 'none',
       ...(isMod(p.role) ? { mod: true } : {}),
       ...(p.avatar ? { avatar: p.avatar } : {}),
-      ...(typeof p.pub === 'boolean' ? { pub: p.pub } : {}),
-      ...(p.map ? { map: p.map } : {}),
-      ...(p.slot ? { slot: p.slot } : {}),
-      ...(p.code ? { code: p.code } : {}),
+      ...(p.pub === true
+        ? {
+            pub: true,
+            ...(p.map ? { map: p.map } : {}),
+            ...(Number.isInteger(p.n) ? { n: p.n } : {}),
+            ...(Number.isInteger(p.of) ? { of: p.of } : {}),
+            ...(p.slot ? { slot: p.slot } : {}),
+            ...(p.code ? { code: p.code } : {}),
+          }
+        : p.priv === true
+        ? { priv: true }
+        : p.solo === true
+        ? { solo: true, ...(p.map ? { map: p.map } : {}) }
+        : {}),
       ...(typeof p.ping === 'number' ? { ping: p.ping } : {}),
     }));
     return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
@@ -2331,8 +2432,10 @@ function createDevHub(hubOpts) {
       user,
       sessionKey,
       here: { at: 'look' },
+      hereSeq: 0,
       colorRoom: '',
       pingMs: null,
+      pingSeq: 0,
       frames: createTokenBucket(frameBurst, frameRefillMs, nowFn),
       nameChecks: createTokenBucket(
         Number.isFinite(rateOpts.nameCheckBurst) ? rateOpts.nameCheckBurst : 12,
@@ -2524,28 +2627,19 @@ function createDevHub(hubOpts) {
           recordStrike(ws, info);
           return;
         }
-        const rawAt = typeof msg.at === 'string' ? msg.at.trim().toLowerCase() : 'look';
-        const normAt = rawAt === 'home' ? 'look' : rawAt;
-        if (!VALID_HERE_AT.has(normAt)) {
+        const parsed = parseDevHereFrame(msg);
+        if (!parsed) {
           sendWs(ws, { t: 'err', code: 'here' });
           recordStrike(ws, info);
           return;
         }
-        const nextHere = { at: normAt };
-        if (typeof msg.pub === 'boolean') nextHere.pub = msg.pub;
-        if (typeof msg.solo === 'boolean') nextHere.solo = msg.solo;
-        if (typeof msg.map === 'string' && msg.map.length <= 64) nextHere.map = msg.map;
-        if (typeof msg.n === 'number') nextHere.n = msg.n;
-        if (typeof msg.of === 'number') nextHere.of = msg.of;
-        if (Number.isInteger(msg.slot) && msg.slot > 0) nextHere.slot = msg.slot;
-        if (typeof msg.code === 'string' && msg.code.length <= 32) {
-          const cleanCode = msg.code.trim();
-          if (/^[A-Za-z0-9_-]{1,32}$/.test(cleanCode)) nextHere.code = cleanCode;
+        const seq = ++nextHereSeq;
+        info.here = parsed.here;
+        info.hereSeq = seq;
+        if (parsed.ping !== null) {
+          info.pingMs = parsed.ping;
+          info.pingSeq = seq;
         }
-        if (typeof msg.ping === 'number' && Number.isFinite(msg.ping) && msg.ping >= 0 && msg.ping <= 9999) {
-          info.pingMs = Math.round(msg.ping);
-        }
-        info.here = nextHere;
         broadcastPresence();
         return;
       }
@@ -3150,6 +3244,7 @@ function createDevHub(hubOpts) {
       if (info.user && info.colorRoom) {
         releaseRoomOwnerIfUnused(info.colorRoom, info.user.toLowerCase());
       }
+      broadcastPresence();
     });
   });
 
