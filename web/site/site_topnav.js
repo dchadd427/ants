@@ -491,14 +491,12 @@
                 moveInto($('devServerBadge'), footerSlot);
                 if (footerSlot && !footerSlot.querySelector('.mobile-nav-legal')) {
                     var legalRow = makeEl(doc, 'div', 'mobile-nav-legal');
-                    legalRow.style.cssText = 'display:flex;gap:8px;justify-content:center;font-size:12px;margin-top:6px;opacity:0.8;';
                     [['Legal', '/legal'], ['Privacy', '/legal#privacy'], ['Terms', '/legal#terms']].forEach(function (pair, idx) {
-                        if (idx > 0) legalRow.appendChild(doc.createTextNode('·'));
+                        if (idx > 0) legalRow.appendChild(doc.createTextNode('\u00b7'));
                         var a = makeEl(doc, 'a', '', pair[0]);
                         a.setAttribute('href', pair[1]);
                         a.setAttribute('target', '_blank');
                         a.setAttribute('rel', 'noopener noreferrer');
-                        a.style.color = 'inherit';
                         legalRow.appendChild(a);
                     });
                     footerSlot.appendChild(legalRow);

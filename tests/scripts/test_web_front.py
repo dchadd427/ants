@@ -38,7 +38,7 @@ TOOL = os.path.join(REPO, "tools", "front_page_art")
 
 # the pictures of the folder and their sizes (width, height): web/lobby.html gives the same sizes to the <img> that shows each of them, or (ants.png, clay.png) to its style
 PICTURES = {
-    "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656),
+    "logo.png": (955, 327), "clay.png": (128, 128), "ants.png": (672, 656), "og_banner.png": (176, 118),
     "preview_tiny.png": (300, 300), "preview_small.png": (300, 300), "preview_medium.png": (300, 300),
     "preview_gauntlet.png": (300, 300), "preview_treasure.png": (300, 300), "preview_islands.png": (300, 300),
 }

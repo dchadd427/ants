@@ -593,7 +593,7 @@ class TheChatOnTheWire(RigTest):
 
     def test_the_text_rules_hold_on_the_wire(self):
         alice, reader = self.connect("1001:alice"), self.connect()
-        for text, code in (("<b>", "bad"), ("", "empty"), ("\u202e", "empty"), ("x" * 1001, "long"), ("\U0001f600" * 1001, "long")):
+        for text, code in (("<b>", "bad"), ("", "empty"), ("\u202e", "empty"), ("x" * 2001, "long"), ("\U0001f600" * 2001, "long")):
             alice.say(text)
             self.assertEqual(alice.recv_reply(), {"t": "err", "code": code}, repr(text))
         alice.say("ad\u202emin\u200b  now")

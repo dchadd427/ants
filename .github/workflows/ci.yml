@@ -610,10 +610,10 @@ jobs:
           docker run -d --name ants-routes-$RUN_TAG --network ants-routes-net-$RUN_TAG ants-beta:ci-$RUN_TAG
           site="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ants-routes-$RUN_TAG)"
           for i in $(seq 1 50); do curl -fs -o /dev/null http://$site/ && break; sleep 0.2; done
-          python3 tests/scripts/web_routes_check.py --web http://$site/ || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG || true; exit 1; }
+          python3 tests/scripts/web_routes_check.py --web http://$site/ || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG; exit 1; }
           # the six original maps are served like every map file (the Map Maker opens one as a starting point): byte for byte the files of Original-Ants/Maps
           for n in TINY SMALL MEDIUM GAUNTLET TREASURE ISLANDS; do
-            curl -fsS "http://$site/maps/files/$n.LVL" | cmp - "Original-Ants/Maps/$n.LVL" || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG || true; exit 1; }
+            curl -fsS "http://$site/maps/files/$n.LVL" | cmp - "Original-Ants/Maps/$n.LVL" || { docker logs ants-routes-$RUN_TAG; docker exec ants-routes-$RUN_TAG sh -c 'cat /var/log/ants/web*.log'; docker rm -f ants-routes-$RUN_TAG; docker network rm ants-routes-net-$RUN_TAG; exit 1; }
           done
           docker rm -f ants-routes-$RUN_TAG
           docker network rm ants-routes-net-$RUN_TAG

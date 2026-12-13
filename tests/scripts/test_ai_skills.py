@@ -379,7 +379,7 @@ class TheWiring(unittest.TestCase):
         self.assertIn("--build ai_site", run)
         for output in ("ai_site/ai/skills/index.json", "ai_site/ai/skills/all.zip"):
             self.assertIn("test -s " + output, run, "an empty build stops the image")
-        self.assertLess(text.index("RUN python3 tools/map_atlas.py"), text.index("RUN python3 tools/make_ai_skills.py"))
+        self.assertLess(text.index("emcmake cmake -B build_web"), text.index("RUN python3 tools/make_ai_skills.py"))
         self.assertLess(text.index("RUN python3 tools/make_ai_skills.py"), text.index("AS runner"), "in the builder stage")
         self.assertLess(text.index("emcmake cmake -B build_web"), text.index("COPY ai_skills/"), "after the compile: the skills do not rebuild the game")
         self.assertNotIn("hub/", run)
