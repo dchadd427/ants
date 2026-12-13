@@ -866,6 +866,7 @@ function clearCacheAndReload() {
 }
 
 function showCacheError() {
+    if (typeof window.antsHubHereLook === 'function') window.antsHubHereLook();
     if (progressContainer) progressContainer.style.display = 'none';
     if (splashOverlay) splashOverlay.classList.add('failed');
     if (statusElement) {
@@ -892,6 +893,7 @@ function showCacheError() {
 
 function showDownloadError(error, what, gone) {
     if (isReadyToPlay) return;
+    if (typeof window.antsHubHereLook === 'function') window.antsHubHereLook();
     if (progressContainer) progressContainer.style.display = 'none';
     if (splashOverlay) {
         splashOverlay.classList.add('failed');

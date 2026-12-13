@@ -189,7 +189,12 @@
         var name = (q.get('name') || '').replace(/[^\x20-\x7e]/g, '').trim().substring(0, 32);
         var url = (loc.protocol === 'https:' ? 'wss://' : 'ws://') + loc.host + join;
         var st = { over: null, key: null, client: null, shown: false, removed: false, blocked: false, left: false, room: null };
-        var nodes = null;
+        var nodes = null, hereState = '';
+        function tellHere(state, info) {
+            if (state === 'none' && hereState === 'none') return;
+            hereState = state;
+            try { if (typeof win.antsHubHereRematch === 'function') win.antsHubHereRematch(state, info); } catch (e) {}
+        }
         function relayout() { try { win.dispatchEvent(new win.Event('resize')); } catch (e) { /* no layout to tell */ } }
         function build() {
             var doc = env.doc;
@@ -234,6 +239,7 @@
             if (!nodes) build();
             if (!st.shown) { st.shown = true; env.host.hidden = false; relayout(); }
             paint();
+            tellHere('wait');
         }
         function hide() {
             if (!st.shown) return;
@@ -243,6 +249,7 @@
         }
         function removed() {                                       // the host took this player out of the room (or the seat waited three hours): the strip says so, and has no button
             st.removed = true;
+            tellHere('none');
             if (!nodes) return;
             nodes.text.textContent = 'Your seat in the room is not kept any more. The game’s buttons go to the front page.';
             nodes.who.textContent = '';
@@ -266,6 +273,7 @@
         // "Back to Ants & Uncles": the seat is given up (a Leave: the room keeps the others and its host passes as ever) and the tab goes to the front page, where nothing is waiting for this person. It needs no key
         // and no strip: a person whose seat is gone, or whose browser refuses the storage, can always go
         function toHub() {
+            tellHere('none');
             if (st.client) st.client.leave();
             st.left = true;
             loc.assign('/');
@@ -274,28 +282,32 @@
         // of without a word, and the seat is asked for again a moment later, `tries` times in all
         function ask(opts, tries) {
             var c = new env.Net.LobbyClient(opts);
+            var retrying = false;
             st.client = c;
             c.on('welcome', function (w) {
                 if (w && w.rejoin) {
+                    retrying = true;
                     c.drop();
                     if (tries > 1) later(function () { if (!st.left) ask(opts, tries - 1); }, ASK_AFTER_MS);
+                    else tellHere('none');
                     return;
                 }
                 show();
             });
-            c.on('room', function (room) { st.room = room; if (st.shown) paint(); });
-            c.on('removed', removed);
-            c.on('refused', hide);
-            c.on('superseded', hide);
+            c.on('room', function (room) { st.room = room; if (st.shown) { paint(); tellHere('wait', { pub: room.isPublic === true, map: room.map }); } });
+            c.on('removed', function () { if (c === st.client) removed(); });
+            c.on('refused', function () { if (c === st.client) { hide(); tellHere('none'); } });
+            c.on('superseded', function () { if (c === st.client) { hide(); tellHere('none'); } });
+            c.on('status', function (s) { if (c === st.client && !retrying && !st.left && (s === 'offline' || s === 'closed')) tellHere('none'); });
             c.connect();
         }
         win.antsMatchOver = function (text) {
             if (st.over) return;
             try { if (win.top !== win) return; } catch (e) { return; }               // (a game in a frame of another page has no strip)
             var over = parseOver(text);
-            if (!over) return;
+            if (!over) { tellHere('none'); return; }
             var key = seatKey(local, over.room, over.seat);
-            if (!key) return;
+            if (!key) { tellHere('none'); return; }
             st.over = over;
             st.key = key;
             var opts = { url: url, code: over.room, name: name || over.names[over.seat], key: env.Net.bytesOfHex(key), join: true, kind: 'game', keyOnly: true, platform: platformOf(win.navigator) };

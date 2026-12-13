@@ -1,6 +1,7 @@
 // Pure Ants & Uncles Hub protocol helpers: JSON schema parsing/encoding,
 // RFC 6455 unmasked server Text-frame parser, and polite capped reconnect backoff.
 #include "ants_app/hub_client.hpp"
+#include "ants_app/lobby_directory.hpp"
 
 #include <algorithm>
 #include <array>
@@ -48,6 +49,7 @@ bool hub_valid_utf8(std::string_view s) noexcept {
 std::string hub_normalize_presence_at(std::string_view at) {
     if (at == "wait") return "wait";
     if (at == "play") return "play";
+    if (at == "watch") return "watch";
     return "look";
 }
 
@@ -180,13 +182,148 @@ std::string hub_encode_say_json(std::string_view text) {
     return to_app_json(obj);
 }
 
+bool hub_is_valid_map_file(std::string_view name) noexcept {
+    if (name.size() < 5u || name.size() > net::kMaxMapNameChars) return false;
+    if (name[0] == '.') return false;
+    for (const char c : name) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (u < 0x20u || u > 0x7Eu) return false;
+        if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' ||
+            c == '"' || c == '<' || c == '>' || c == '|') {
+            return false;
+        }
+    }
+    const std::string_view tail = name.substr(name.size() - 4u);
+    if (tail != ".LVL" && tail != ".lvl") return false;
+    const size_t dot = name.find('.');
+    std::string_view stem = (dot == std::string_view::npos) ? name : name.substr(0u, dot);
+    while (!stem.empty() && (stem.front() == ' ' || stem.front() == '\t')) stem.remove_prefix(1u);
+    while (!stem.empty() && (stem.back() == ' ' || stem.back() == '\t')) stem.remove_suffix(1u);
+    if (stem.size() == 3u || stem.size() == 4u) {
+        char up[4] = {};
+        for (size_t i = 0u; i < stem.size(); ++i) {
+            const char c = stem[i];
+            up[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - ('a' - 'A')) : c;
+        }
+        const std::string_view u(up, stem.size());
+        if (u == "CON" || u == "PRN" || u == "AUX" || u == "NUL") return false;
+        if (stem.size() == 4u && up[3] >= '1' && up[3] <= '9') {
+            if ((up[0] == 'C' && up[1] == 'O' && up[2] == 'M') ||
+                (up[0] == 'L' && up[1] == 'P' && up[2] == 'T')) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool hub_is_valid_room_code(std::string_view code) noexcept {
+    if (code.empty() || code.size() > 32u) return false;
+    for (const char ch : code) {
+        const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+HubPresence hub_presence_for_room(const net::RoomMsg& room, std::string_view room_code, uint8_t my_seat) {
+    HubPresence out{};
+    if (my_seat >= sim::MAX_PLAYERS) {
+        out.at = "look";
+        return out;
+    }
+    const net::SlotState my_state = room.slots[my_seat].state;
+    if (my_state != net::SlotState::Host && my_state != net::SlotState::Client) {
+        out.at = "look";
+        return out;
+    }
+    const bool is_public_lobby = room.lobby() && room.is_public();
+    out.at = "wait";
+    if (!is_public_lobby) {
+        out.is_public = false;
+        return out;
+    }
+
+    int people = 0;
+    int bots = 0;
+    int open_colors = 0;
+    bool has_reserved_seat = false;
+    for (uint8_t s = 0u; s < sim::MAX_PLAYERS; ++s) {
+        const auto& slot = room.slots[s];
+        if (slot.state == net::SlotState::Host || slot.state == net::SlotState::Client) {
+            ++people;
+            if (!room.starting() && slot.state == net::SlotState::Client && room.seat_in_game(s)) {
+                const bool browser_or_unknown =
+                    (slot.platform == 0u) || ((slot.platform & net::kPlatformBrowser) != 0u);
+                const bool unreturned_desktop =
+                    (s != my_seat && s != room.leader && slot.rtt_ms == net::kRttUnknown);
+                if (browser_or_unknown || unreturned_desktop) {
+                    has_reserved_seat = true;
+                }
+            }
+        } else if (slot.state == net::SlotState::Bot) {
+            ++bots;
+        } else if (room.plan[s] == net::PlanKind::Easy ||
+                   room.plan[s] == net::PlanKind::Medium ||
+                   room.plan[s] == net::PlanKind::Hard) {
+            if (!room.fog) ++bots;
+        } else if (room.plan[s] == net::PlanKind::Open) {
+            ++open_colors;
+        }
+    }
+
+    out.is_public = true;
+    if (hub_is_valid_map_file(room.map_name)) out.map = room.map_name;
+    const int match_colors = people + bots + open_colors;
+    if (match_colors >= 1 && match_colors <= static_cast<int>(sim::MAX_PLAYERS)) {
+        out.players = people + bots;
+        out.capacity = match_colors;
+    }
+    const bool joinable = !room.starting() && room.leader < sim::MAX_PLAYERS &&
+                          open_colors > 0 && !has_reserved_seat;
+    if (joinable) {
+        if (hub_is_valid_room_code(room_code)) out.code = std::string(room_code);
+        out.slot = parse_room_slot(room_code);
+    }
+    return out;
+}
+
 std::string hub_encode_here_json(const HubPresence& presence) {
     AppJson obj = AppJson::make_object();
+    const std::string at = detail::hub_normalize_presence_at(presence.at);
     obj.set("t", AppJson::make_string("here"));
-    obj.set("at", AppJson::make_string(detail::hub_normalize_presence_at(presence.at)));
-    if (!presence.map.empty()) obj.set("map", AppJson::make_string(presence.map));
-    if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
-    obj.set("pub", AppJson::make_bool(presence.is_public));
+    obj.set("at", AppJson::make_string(at));
+    if (at == "look") {
+        // Never send map/pub/solo/code/seats on "look" (hub validates map/code even on "look").
+        if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
+        return to_app_json(obj);
+    }
+    if (at == "play" && presence.is_solo && !presence.is_public) {
+        // Omit "pub" so the hub classifies solo play as `solo:true` rather than private (`pub:false`).
+        obj.set("solo", AppJson::make_bool(true));
+        if (hub_is_valid_map_file(presence.map)) obj.set("map", AppJson::make_string(presence.map));
+        return to_app_json(obj);
+    }
+    if (!presence.is_public) {
+        obj.set("pub", AppJson::make_bool(false));
+        return to_app_json(obj);
+    }
+    obj.set("pub", AppJson::make_bool(true));
+    if (hub_is_valid_map_file(presence.map)) obj.set("map", AppJson::make_string(presence.map));
+    if (at == "wait") {
+        if (presence.capacity >= 1 && presence.capacity <= 4 &&
+            presence.players >= 0 && presence.players <= presence.capacity) {
+            obj.set("n", AppJson::make_int(presence.players));
+            obj.set("of", AppJson::make_int(presence.capacity));
+        }
+        if (hub_is_valid_room_code(presence.code)) obj.set("code", AppJson::make_string(presence.code));
+        if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
+    } else if (at == "play") {
+        if (presence.players >= 1 && presence.players <= 4) {
+            obj.set("n", AppJson::make_int(presence.players));
+        }
+        if (presence.slot > 0) obj.set("slot", AppJson::make_int(presence.slot));
+    }
     return to_app_json(obj);
 }
 

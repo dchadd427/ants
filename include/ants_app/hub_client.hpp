@@ -30,6 +30,10 @@
 #include "ants_app/team_colors.hpp"
 #include "ants_app/version.hpp"
 
+namespace ants::net {
+struct RoomMsg;
+}
+
 namespace ants::app {
 
 inline constexpr size_t kHubMaxChatLines = 200u;
@@ -71,13 +75,18 @@ struct HubOnlinePlayer {
 };
 
 struct HubPresence {
-    std::string at{"look"};    // strictly "look", "wait", or "play"
-    std::string map;
+    std::string at{"look"};    // strictly "look", "wait", "play", or "watch"
+    std::string map{};
     int slot{0};
     bool is_public{false};
+    bool is_solo{false};
+    std::string code{};
+    int players{0};
+    int capacity{0};
 
     bool operator==(const HubPresence& o) const noexcept {
-        return at == o.at && map == o.map && slot == o.slot && is_public == o.is_public;
+        return at == o.at && map == o.map && slot == o.slot && is_public == o.is_public &&
+               is_solo == o.is_solo && code == o.code && players == o.players && capacity == o.capacity;
     }
     bool operator!=(const HubPresence& o) const noexcept { return !(*this == o); }
 };
@@ -143,7 +152,18 @@ std::string map_hub_error_code(std::string_view code, std::string_view fallback_
 /// Encodes an outgoing Hub chat frame: `{"t":"say","text":"..."}`.
 std::string hub_encode_say_json(std::string_view text);
 
-/// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play",...}`.
+/// True iff `name` passes the hub's map-file validation (printable ASCII, 5..64 chars, no separators,
+/// no leading dot, no Windows reserved device name, ending in `.lvl` or `.LVL`).
+bool hub_is_valid_map_file(std::string_view name) noexcept;
+
+/// True iff `code` passes the hub's lowercase room-code validation (`^[a-z0-9_-]{1,32}$`).
+bool hub_is_valid_room_code(std::string_view code) noexcept;
+
+/// Builds validated `HubPresence` for a seated lobby room (`Phase::Room`), omitting `code`/`slot`
+/// when the room is not joinable (private, full, starting, reserved rematch seats, or no leader).
+HubPresence hub_presence_for_room(const net::RoomMsg& room, std::string_view room_code, uint8_t my_seat);
+
+/// Encodes an outgoing Hub presence frame: `{"t":"here","at":"look|wait|play|watch",...}`.
 std::string hub_encode_here_json(const HubPresence& presence);
 
 /// Formats an RGB color as lowercase `#rrggbb` for Hub `room_colors` wire payloads.
