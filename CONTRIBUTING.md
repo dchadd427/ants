@@ -26,7 +26,7 @@ git checkout -b fix/short-description upstream/main
 5. **Push to your fork and open a pull request into `main`**, completing the checklist in `.github/PULL_REQUEST_TEMPLATE.md`.
 6. **Pass required checks and maintainer review:**
    - Every pull request is automatically routed for maintainer review via `.github/CODEOWNERS` (`@dchadd427`).
-   - Required GitHub-hosted checks across **Quick** (`Quick tier`), **CI** (`Linux (GCC)`, `macOS (Apple clang)`, `Windows (MSVC 2022)`, `Windows (MSVC 2026)`, `Web (Emscripten)`, plus `Docker images`), and **CodeQL** (`Analyze (c-cpp)`, `Analyze (javascript-typescript)`, `Analyze (python)`) must pass before merging.
+   - Required GitHub-hosted checks across **Quick** (`Quick tier`), **CI** (`Linux (GCC)`, `macOS (Apple clang)`, `Windows (MSVC 2022)`, `Web (Emscripten)`, plus `Docker images`), and **CodeQL** (`Analyze (c-cpp)`, `Analyze (javascript-typescript)`, `Analyze (python)`) must pass before merging.
    - Keep pull requests focused on one logical change so reviews stay fast and thorough.
 
 ## Prerequisites and Building

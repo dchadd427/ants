@@ -260,7 +260,7 @@ class TheDockerImagesJob(unittest.TestCase):
             self.assertTrue(("front/" + script) in self.block(), "the image check does not list the map maker's script %s" % script)
 
     def test_a_failure_of_the_web_image_does_not_keep_the_other_images_from_being_checked(self):
-        after = "        if: ${{ !cancelled() }}"
+        after = "        if: ${{ !cancelled() && steps.decide.outputs.run == 'true' }}"
         for name in ("Build the game server image and run its --version", "Build the chat hub image and start it with the stack's hardening",
                      "Build the image converter and start it with the stack's hardening", "Check the stack file"):
             self.assertIn(after, step_named(FULL, "web_images", name), name)
