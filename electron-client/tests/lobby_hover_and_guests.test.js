@@ -816,6 +816,108 @@ test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, faile
   soloState.gameRunning = true;
   soloSandbox.out.sendHubPresence(true);
   assert.deepEqual(soloSent[soloSent.length - 1], { t: 'here', at: 'play', solo: true, map: 'GAUNTLET.LVL' });
+
+  // Scenario 8: alreadyRunning duplicate launches (spectateLiveMatch, launchFromLobby, starting) MUST preserve active presence!
+  const dupSent = [];
+  const dupToasts = [];
+  let dupLaunchRes = { ok: false, alreadyRunning: true, error: 'A game instance is already running.' };
+  const dupState = {
+    ws: { readyState: 1, send: (s) => dupSent.push(JSON.parse(s)) },
+    wsAuthenticated: true,
+    activeView: 'hub',
+    gameRunning: true,
+    gameLaunchKind: 'online',
+    spectateMap: '',
+    activeMatchMeta: { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 },
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    lastPresenceKey: '',
+    lobbyClient: null,
+    lobby: {
+      connected: false,
+      serverRoom: null,
+      roomCode: '',
+      slotNumber: null,
+      selectedMapName: 'TINY.LVL',
+      seats: [{ role: 'you' }, { role: 'open' }, { role: 'open' }, { role: 'open' }],
+      customColors: ['', '', '', ''],
+      gameMode: 'highest-score',
+      countdown: 10,
+      lighting: 'day',
+      seatTeams: 0,
+      starting: false,
+      lastMatchReturn: null,
+    },
+  };
+  const dupSandbox = {
+    WebSocket: { OPEN: 1 },
+    state: dupState,
+    window: { AntsLobbyNet: { waitingFor: () => [] } },
+    SEAT_META: [{ name: 'Green' }, { name: 'Red' }, { name: 'Blue' }, { name: 'Black' }],
+    platform: { launchGame: async () => dupLaunchRes },
+    findMapInCatalog: () => ({ file: 'TINY.LVL' }),
+    captureLobbyReturnSnapshot: (m, c) => ({ mode: m, code: c }),
+    closeColorPopover: () => {},
+    disconnectLobbyClient: () => {},
+    buildCommonDisplayLaunchOpts: () => ({}),
+    getTeamsApi: () => lobbyTeams,
+    getActiveSeatIndices: () => [0],
+    formatMapLabel: (m) => m,
+    appendRoomChatLine: () => {},
+    normalizePingMs: () => null,
+    pingBarTier: () => 'ping-unknown',
+    syncDiscordPresence: () => {},
+    updateProfileHeader: () => {},
+    updateLaunchSummary: () => {},
+    syncActiveRoomBar: () => {},
+    showToast: (m) => dupToasts.push(m),
+    pollHubState: () => {},
+  };
+  vm.runInNewContext(
+    [
+      extractFunctionSource(APP_SRC, 'validHubMapFile'),
+      extractFunctionSource(APP_SRC, 'sendCustomPresence'),
+      extractFunctionSource(APP_SRC, 'sendHubPresence'),
+      extractAsyncOrSyncFn(APP_SRC, 'launchFromLobby'),
+      extractAsyncOrSyncFn(APP_SRC, 'spectateLiveMatch'),
+      'this.out = { launchFromLobby, spectateLiveMatch, sendHubPresence };',
+    ].join('\n'),
+    dupSandbox
+  );
+
+  // Clicking Spectate while gameRunning === true early-returns without touching gameLaunchKind or spectateMap
+  await dupSandbox.out.spectateLiveMatch({ id: 'live-9', map: 'TREASURE.LVL' });
+  assert.equal(dupState.gameLaunchKind, 'online');
+  assert.equal(dupState.spectateMap, '');
+  assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
+
+  // Clicking Spectate in IPC race (gameRunning false locally, main.js rejects alreadyRunning) restores prior fields
+  dupState.gameRunning = false;
+  dupState.gameLaunchKind = 'online';
+  await dupSandbox.out.spectateLiveMatch({ id: 'live-9', map: 'TREASURE.LVL' });
+  assert.equal(dupState.gameLaunchKind, 'online');
+  assert.equal(dupState.spectateMap, '');
+
+  // Duplicate launchFromLobby returning alreadyRunning restores activeMatchMeta & keeps public play presence
+  dupState.gameRunning = true;
+  dupState.gameLaunchKind = 'online';
+  dupState.activeMatchMeta = { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 };
+  await dupSandbox.out.launchFromLobby();
+  assert.equal(dupState.gameLaunchKind, 'online');
+  assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
+  assert.deepEqual(dupSent[dupSent.length - 1], { t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 4, slot: 2 });
+
+  // onGameLaunchStart ignores overwrites while gameRunning === true
+  const onGameLaunchStartMatch = /onGameLaunchStart:\s*\(kind, mapName\) => \{[\s\S]*?\n    \},/.exec(APP_SRC);
+  assert.ok(onGameLaunchStartMatch, 'onGameLaunchStart handler exists in app.js');
+  const gsSandbox = { state: dupState, sendHubPresence: () => {} };
+  vm.runInNewContext(`this.fn = ${onGameLaunchStartMatch[0].replace(/^onGameLaunchStart:\s*/, '').replace(/,\s*$/, '')}`, gsSandbox);
+  gsSandbox.fn('replay', 'SMALL.LVL');
+  assert.equal(dupState.gameLaunchKind, 'online');
+  assert.equal(dupState.spectateMap, '');
+  gsSandbox.fn('', '');
+  assert.equal(dupState.gameLaunchKind, 'online');
+  assert.deepEqual(dupState.activeMatchMeta, { pub: true, solo: false, map: 'ISLANDS.LVL', slot: 2, n: 4 });
 });
 
 test('Sidebar reconciliation, priv/solo fidelity, and Hub full/starting/reserved/private room cards', () => {

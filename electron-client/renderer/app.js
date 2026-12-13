@@ -980,9 +980,10 @@
     getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
     getMaps: () => state.maps,
     onGameLaunchStart: (kind, mapName) => {
+      if (state.gameRunning) return;
       state.gameLaunchKind = kind || '';
       state.spectateMap = typeof mapName === 'string' ? mapName : '';
-      if (!kind && !state.gameRunning) {
+      if (!kind) {
         state.activeMatchMeta = null;
         sendHubPresence(true);
       }
@@ -3227,17 +3228,24 @@
 
       // Save lobby snapshot so post-match "Back to Lobby" returns cleanly to this room with our seat key.
       state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online', roomCode, seatKey);
+      // Snapshot active match metadata before mutating so an alreadyRunning rejection never corrupts it.
+      const wasRunningBeforeLaunch = state.gameRunning;
+      const prevLaunchKind = state.gameLaunchKind;
+      const prevActiveMatchMeta = state.activeMatchMeta;
       // Preserve match launch metadata across disconnectLobbyClient('drop') so onGameStatus('running')
       // continues reporting accurate public/private match presence.
       const safeLaunchMap = validHubMapFile(launchMap);
-      state.activeMatchMeta = {
+      const nextMatchMeta = {
         pub: launchPub,
         solo: false,
         map: safeLaunchMap,
         slot: Number.isInteger(launchSlot) && launchSlot > 0 ? launchSlot : 0,
         n: launchN,
       };
-      state.gameLaunchKind = 'online';
+      if (!wasRunningBeforeLaunch) {
+        state.activeMatchMeta = nextMatchMeta;
+        state.gameLaunchKind = 'online';
+      }
 
       // Quiet disconnect so ants_server holds the reserved seat for our key.
       closeColorPopover();
@@ -3246,16 +3254,18 @@
       syncActiveRoomBar();
 
       appendRoomChatLine('System', `Match starting on ${formatMapLabel(launchMap)}...`, 'sys');
-      if (launchPub) {
-        sendCustomPresence({
-          at: 'play',
-          pub: true,
-          map: safeLaunchMap,
-          slot: state.activeMatchMeta.slot,
-          ...(launchN !== null ? { n: launchN } : {}),
-        }, true);
-      } else {
-        sendCustomPresence({ at: 'play', pub: false }, true);
+      if (!wasRunningBeforeLaunch) {
+        if (launchPub) {
+          sendCustomPresence({
+            at: 'play',
+            pub: true,
+            map: safeLaunchMap,
+            slot: nextMatchMeta.slot,
+            ...(launchN !== null ? { n: launchN } : {}),
+          }, true);
+        } else {
+          sendCustomPresence({ at: 'play', pub: false }, true);
+        }
       }
 
       if (!platform.isElectron && roomCode) {
@@ -3284,7 +3294,6 @@
         } catch (_err) {}
       }
 
-      const wasRunningBeforeLaunch = state.gameRunning;
       let res = null;
       try {
         res = await platform.launchGame({
@@ -3307,7 +3316,10 @@
       }
       if (!res || !res.ok) {
         state.lobby.starting = false;
-        if (!wasRunningBeforeLaunch && !(res && res.alreadyRunning)) {
+        if (wasRunningBeforeLaunch || (res && res.alreadyRunning)) {
+          state.gameLaunchKind = prevLaunchKind;
+          state.activeMatchMeta = prevActiveMatchMeta;
+        } else {
           state.gameRunning = false;
           state.gameLaunchKind = '';
           state.activeMatchMeta = null;
@@ -3442,14 +3454,18 @@
         }
         showToast(`Match in ${code} is already running — launching game to join/rejoin...`);
         const wasRunningBeforeRejoin = state.gameRunning;
-        state.activeMatchMeta = {
-          pub: false,
-          solo: false,
-          map: validHubMapFile(state.lobby.selectedMapName || ''),
-          slot: state.lobby.slotNumber || 0,
-          n: null,
-        };
-        state.gameLaunchKind = 'online';
+        const prevRejoinLaunchKind = state.gameLaunchKind;
+        const prevRejoinMatchMeta = state.activeMatchMeta;
+        if (!wasRunningBeforeRejoin) {
+          state.activeMatchMeta = {
+            pub: false,
+            solo: false,
+            map: validHubMapFile(state.lobby.selectedMapName || ''),
+            slot: state.lobby.slotNumber || 0,
+            n: null,
+          };
+          state.gameLaunchKind = 'online';
+        }
         state.lobby.roomCode = '';
         state.lobby.slotNumber = null;
         setActiveView('hub');
@@ -3466,21 +3482,27 @@
           userInitiated: !fromExternal,
         })).then((res) => {
           if (!res || !res.ok) {
-            if (!wasRunningBeforeRejoin && !(res && res.alreadyRunning)) {
+            if (wasRunningBeforeRejoin || (res && res.alreadyRunning)) {
+              state.gameLaunchKind = prevRejoinLaunchKind;
+              state.activeMatchMeta = prevRejoinMatchMeta;
+            } else {
               state.gameRunning = false;
               state.gameLaunchKind = '';
               state.activeMatchMeta = null;
-              sendHubPresence(true);
             }
+            sendHubPresence(true);
             showToast((res && res.error) || 'Failed to launch game.', true);
           }
         }).catch(() => {
-          if (!wasRunningBeforeRejoin) {
+          if (wasRunningBeforeRejoin) {
+            state.gameLaunchKind = prevRejoinLaunchKind;
+            state.activeMatchMeta = prevRejoinMatchMeta;
+          } else {
             state.gameRunning = false;
             state.gameLaunchKind = '';
             state.activeMatchMeta = null;
-            sendHubPresence(true);
           }
+          sendHubPresence(true);
         });
         return;
       }
@@ -5197,13 +5219,19 @@
       // Single player with no bots/opponents: leave the online room and run a solo practice match locally.
       const launchTeamColors = state.lobby.customColors.slice();
       const soloMap = validHubMapFile(state.lobby.selectedMapName || '');
+      const wasRunningBeforeSolo = state.gameRunning;
+      const prevSoloLaunchKind = state.gameLaunchKind;
+      const prevSoloMatchMeta = state.activeMatchMeta;
       state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('online-solo', state.lobby.roomCode);
-      state.activeMatchMeta = { pub: false, solo: true, map: soloMap, slot: 0, n: null };
-      state.gameLaunchKind = 'local';
+      if (!wasRunningBeforeSolo) {
+        state.activeMatchMeta = { pub: false, solo: true, map: soloMap, slot: 0, n: null };
+        state.gameLaunchKind = 'local';
+      }
       closeColorPopover();
       disconnectLobbyClient('leave');
-      sendCustomPresence({ at: 'play', solo: true, map: soloMap }, true);
-      const wasRunningBeforeSolo = state.gameRunning;
+      if (!wasRunningBeforeSolo) {
+        sendCustomPresence({ at: 'play', solo: true, map: soloMap }, true);
+      }
       let soloRes = null;
       try {
         soloRes = await platform.launchGame({
@@ -5223,7 +5251,10 @@
       }
       if (!soloRes || !soloRes.ok) {
         state.lobby.starting = false;
-        if (!wasRunningBeforeSolo && !(soloRes && soloRes.alreadyRunning)) {
+        if (wasRunningBeforeSolo || (soloRes && soloRes.alreadyRunning)) {
+          state.gameLaunchKind = prevSoloLaunchKind;
+          state.activeMatchMeta = prevSoloMatchMeta;
+        } else {
           state.gameRunning = false;
           state.gameLaunchKind = '';
           state.activeMatchMeta = null;
@@ -5242,9 +5273,14 @@
 
     // Offline local solo / bots fallback
     const localMap = validHubMapFile(state.lobby.selectedMapName || '');
+    const wasRunningBeforeLocal = state.gameRunning;
+    const prevLocalLaunchKind = state.gameLaunchKind;
+    const prevLocalMatchMeta = state.activeMatchMeta;
     state.lobby.lastMatchReturn = captureLobbyReturnSnapshot('local', state.lobby.roomCode);
-    state.activeMatchMeta = { pub: false, solo: true, map: localMap, slot: 0, n: null };
-    state.gameLaunchKind = 'local';
+    if (!wasRunningBeforeLocal) {
+      state.activeMatchMeta = { pub: false, solo: true, map: localMap, slot: 0, n: null };
+      state.gameLaunchKind = 'local';
+    }
     closeColorPopover();
     const teamsApi = getTeamsApi();
     const activeForLaunch = getActiveSeatIndices();
@@ -5266,7 +5302,6 @@
     else opts.bots = bots;
 
     appendRoomChatLine('System', `Launching ${formatMapLabel(state.lobby.selectedMapName)}...`, 'sys');
-    const wasRunningBeforeLocal = state.gameRunning;
     let res = null;
     try {
       res = await platform.launchGame(opts);
@@ -5275,7 +5310,10 @@
     }
     if (!res || !res.ok) {
       state.lobby.starting = false;
-      if (!wasRunningBeforeLocal && !(res && res.alreadyRunning)) {
+      if (wasRunningBeforeLocal || (res && res.alreadyRunning)) {
+        state.gameLaunchKind = prevLocalLaunchKind;
+        state.activeMatchMeta = prevLocalMatchMeta;
+      } else {
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.activeMatchMeta = null;
@@ -5323,7 +5361,13 @@
 
   async function spectateLiveMatch(match) {
     if (!match || !match.id) return;
+    if (state.gameRunning) {
+      showToast('A game instance is already running.', true);
+      return;
+    }
     const spectateMap = typeof match.map === 'string' ? match.map : '';
+    const prevLaunchKind = state.gameLaunchKind;
+    const prevSpectateMap = state.spectateMap;
     state.gameLaunchKind = 'spectate';
     state.spectateMap = spectateMap;
     let res;
@@ -5336,17 +5380,25 @@
         userInitiated: true,
       });
     } catch (err) {
-      state.gameLaunchKind = '';
-      state.spectateMap = '';
+      if (state.gameRunning) {
+        state.gameLaunchKind = prevLaunchKind;
+        state.spectateMap = prevSpectateMap;
+      } else {
+        state.gameLaunchKind = '';
+        state.spectateMap = '';
+      }
       sendHubPresence(true);
       throw err;
     }
     if (!res || !res.ok) {
-      if (!(res && res.alreadyRunning)) {
+      if (state.gameRunning || (res && res.alreadyRunning)) {
+        state.gameLaunchKind = prevLaunchKind;
+        state.spectateMap = prevSpectateMap;
+      } else {
         state.gameLaunchKind = '';
         state.spectateMap = '';
-        sendHubPresence(true);
       }
+      sendHubPresence(true);
       showToast((res && res.error) || `Live match stream unavailable for ${formatMapLabel(match.map)}.`, true);
     } else {
       showToast(`Spectating ${formatMapLabel(match.map)}...`);
@@ -5359,6 +5411,8 @@
       return;
     }
     closeColorPopover();
+    const prevLaunchKind = state.gameLaunchKind;
+    const prevActiveMatchMeta = state.activeMatchMeta;
     state.gameLaunchKind = 'tutorial';
     state.activeMatchMeta = { pub: false, solo: true, map: '', slot: 0, n: null };
     let res = null;
@@ -5372,7 +5426,10 @@
       res = { ok: false, error: err && err.message ? err.message : 'Failed to launch Interactive Tutorial.' };
     }
     if (!res || !res.ok) {
-      if (!(res && res.alreadyRunning)) {
+      if (state.gameRunning || (res && res.alreadyRunning)) {
+        state.gameLaunchKind = prevLaunchKind;
+        state.activeMatchMeta = prevActiveMatchMeta;
+      } else {
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.activeMatchMeta = null;
@@ -6639,6 +6696,21 @@
   function renderSidebarPlayers() {
     const list = $('playerList');
     if (!list) return;
+    const checkJoinableRoom =
+      typeof isListedLobbyJoinableSafe === 'function'
+        ? isListedLobbyJoinableSafe
+        : (room) =>
+            Boolean(
+              room &&
+              room.private !== true &&
+              typeof room.code === 'string' &&
+              room.code.trim() &&
+              room.starting !== true &&
+              room.reserved !== true &&
+              (typeof room.free === 'number' && Number.isFinite(room.free)
+                ? room.free > 0
+                : Math.max(1, Math.min(4, Number(room.size) || 4)) - ((Number(room.people) || 0) + (Number(room.bots) || 0)) > 0)
+            );
     const admins = [];
     const mods = [];
     const playing = [];
@@ -6683,13 +6755,7 @@
       }
       for (const room of state.hub.lobbies) {
         const slotNum = Number.isInteger(room.slot) && room.slot > 0 ? room.slot : parseRoomSlotSafe(room.code);
-        const roomJoinable =
-          !room.private &&
-          typeof room.code === 'string' &&
-          Boolean(room.code) &&
-          room.starting !== true &&
-          room.reserved !== true &&
-          (typeof room.free !== 'number' || room.free > 0);
+        const roomJoinable = checkJoinableRoom(room);
         const detail = room.private
           ? 'Private Lobby'
           : (slotNum > 0 ? `Lobby #${slotNum} \u00b7 ${formatMapLabel(room.map)}` : `${formatMapLabel(room.map)} \u00b7 ${room.people || 1}/${room.size || 4}`);
@@ -6715,15 +6781,7 @@
     const hubLobbies = state.hub && Array.isArray(state.hub.lobbies) ? state.hub.lobbies : [];
     for (let i = 0; i < hubLobbies.length; i++) {
       const room = hubLobbies[i];
-      if (
-        room &&
-        room.private !== true &&
-        typeof room.code === 'string' &&
-        room.code &&
-        room.starting !== true &&
-        room.reserved !== true &&
-        (typeof room.free !== 'number' || room.free > 0)
-      ) {
+      if (checkJoinableRoom(room)) {
         listedPublicCodes.add(room.code.toLowerCase());
       }
     }
