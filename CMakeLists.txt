@@ -270,6 +270,12 @@ if(NOT EMSCRIPTEN AND ANTS_BUILD_TOOLS)
     add_executable(gen_tutorial_map EXCLUDE_FROM_ALL tools/gen_tutorial_map.cpp)
     target_link_libraries(gen_tutorial_map PRIVATE ants_assets ants_test_paths)
     target_include_directories(gen_tutorial_map PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
+    # Game server load test (not part of the normal build, docs/LOADTEST.md): plays many matches at once against a test server
+    #   cmake --build build --target ants_load && ./build/ants_load --selftest --server-binary ./build/src/ants_server/ants_server
+    add_executable(ants_load EXCLUDE_FROM_ALL tools/ants_load.cpp)
+    target_link_libraries(ants_load PRIVATE ants_net ants_sim ants_assets ants_test_paths)
+    target_include_directories(ants_load PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 endif()
 
 # The map core for the browser (docs/MAP_FORMAT.md, "In the browser"): lvl_core.js + lvl_core.wasm, a module of its own (no SDL, no game code, no file system) that offers the
