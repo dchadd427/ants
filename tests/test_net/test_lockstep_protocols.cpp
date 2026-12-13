@@ -1824,7 +1824,7 @@ void run_protocol16_tests() {
     } TEST_END();
 
     TEST_CASE("N2.108 Protocol 16, The Name: NameMsg Is The Type 33, A Length Byte And A Name Of 1 .. 32 Printable Characters (0x20 .. 0x7E) That Neither Starts Nor Ends With A Space; Every Other Name, Every Truncation, Every Extra Byte And Every Other Type Is Refused And Leaves Its Target Alone; The Encoder Cuts A Longer Name To 32 Characters And Drops The Characters That Do Not Travel") {
-        ASSERT_TRUE(static_cast<int>(MsgType::Name) == 33 && static_cast<int>(MsgType::Last) == static_cast<int>(MsgType::Pings) && kMaxNameChars == 32);
+        ASSERT_TRUE(static_cast<int>(MsgType::Name) == 33 && static_cast<int>(MsgType::Last) == static_cast<int>(MsgType::TransferLeader) && kMaxNameChars == 32);
         // the layout, byte by byte
         const std::vector<uint8_t> want = {33, 3, 'A', 'n', 'n', 0};                                   // (protocol 29: the length of the pass, none, comes last)
         {
@@ -1943,7 +1943,7 @@ void run_protocol16_tests() {
     } TEST_END();
 
     TEST_CASE("N2.110 Protocol 16, The Removal: RemoveMsg Is The Type 34, A Seat 0 .. 3 And The Guard (A 32-Bit Number That Is Never 0, Little Endian), Six Bytes And Nothing Else; Every Other Seat, A Guard Of 0, Every Truncation, Every Extra Byte And Every Other Type Is Refused And Leaves Its Target Alone") {
-        ASSERT_TRUE(static_cast<int>(MsgType::Remove) == 34 && static_cast<int>(MsgType::Last) == static_cast<int>(MsgType::Pings) && static_cast<int>(MsgType::Name) == 33);
+        ASSERT_TRUE(static_cast<int>(MsgType::Remove) == 34 && static_cast<int>(MsgType::Last) == static_cast<int>(MsgType::TransferLeader) && static_cast<int>(MsgType::Name) == 33);
         // the layout, byte by byte: the type, the seat of the person who goes, the guard (little endian)
         ASSERT_TRUE(encode(RemoveMsg{2, 0x04030201u}) == (std::vector<uint8_t>{34, 2, 1, 2, 3, 4}));
         ASSERT_TRUE(encode(RemoveMsg{0, 0xFFFFFFFFu}) == (std::vector<uint8_t>{34, 0, 255, 255, 255, 255}));
@@ -2529,11 +2529,11 @@ void run_protocol16_tests() {
         std::vector<uint8_t> ack_wrong = ack_bytes;
         ack_wrong[0] = static_cast<uint8_t>(MsgType::Lag);
         ASSERT_FALSE(decode(ack_wrong, ack_got));
-        ASSERT_EQ(peek_type(std::vector<uint8_t>{44, 0}), MsgType::None);                                   // (nothing above the last type is a message)
+        ASSERT_EQ(peek_type(std::vector<uint8_t>{45, 0}), MsgType::None);                                   // (nothing above the last type is a message)
     } TEST_END();
 
     TEST_CASE("N2.117 Protocol 31, The Pings: PingsMsg Is The Type 43 And Four u16, The Round Trip Of Each Seat To The Host In Ms (0xFFFF For None), Nine Bytes And Nothing Else; Every Truncation, A Tail And Another Type Is Refused") {
-        ASSERT_TRUE(kProtocolVersion >= 31 && static_cast<int>(MsgType::Pings) == 43 && static_cast<int>(MsgType::Last) == 43 && kRttUnknown == 0xFFFF);
+        ASSERT_TRUE(kProtocolVersion >= 31 && static_cast<int>(MsgType::Pings) == 43 && static_cast<int>(MsgType::Last) == 44 && kRttUnknown == 0xFFFF);
         PingsMsg pings;
         ASSERT_TRUE(pings.rtt_ms[0] == kRttUnknown && pings.rtt_ms[1] == kRttUnknown && pings.rtt_ms[2] == kRttUnknown && pings.rtt_ms[3] == kRttUnknown);       // (a message that says nothing says none)
         pings.rtt_ms = {{38, 0x0102, kRttUnknown, 999}};

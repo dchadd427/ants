@@ -199,7 +199,7 @@ void run_protocol_tests() {
         bytes[2] = 2;                                  // team flag must be 0 or 1
         ASSERT_FALSE(decode(bytes, c));
         ChatMsg longtext;
-        longtext.text = std::string(300, 'x');
+        longtext.text = std::string(kMaxChatChars + 50, 'x');
         ChatMsg back;
         ASSERT_TRUE(decode(encode(longtext), back) && back.text.size() == kMaxChatChars);   // clipped by the encoder
         // a name with a control character
