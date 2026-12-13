@@ -1,0 +1,50 @@
+name: Feature request
+description: Propose a new feature or improvement for Ants (1998) Remake
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement! Note that core 20 Hz simulation rules preserve 1998 gameplay fidelity and cross-platform determinism.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Gameplay / UI / Controls / Audio
+        - 3D Renderer / Visuals
+        - Multiplayer / Lobby / Replays
+        - Map Maker / Map Library
+        - Bots (ants_ai)
+        - Self-Hosting / Server / Load Balancing
+        - Desktop App (Electron)
+        - Documentation / Developer Tooling
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Motivation
+      description: What problem does this solve, or what player/operator workflow would it improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UI, CLI flag, or configuration you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Alternatives Considered and Additional Context
+      description: Optional notes, mockups, or compatibility considerations.
+    validations:
+      required: false

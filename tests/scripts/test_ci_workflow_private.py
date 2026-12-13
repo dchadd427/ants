@@ -22,10 +22,11 @@ import ci_workflow as ci  # noqa: E402
 from ci_workflow import Workflow, checkouts_that_keep_credentials, read  # noqa: E402
 
 FULL = Workflow(os.path.join(REPO, ".github", "workflows", "ci.yml"))
+CODEQL = Workflow(os.path.join(REPO, ".github", "workflows", "codeql.yml"))
 QUICK = Workflow(os.path.join(REPO, ".github", "workflows", "quick.yml"))
 INSTALLERS = Workflow(os.path.join(REPO, ".github", "workflows", "release-installers.yml"))
 PACKAGES = Workflow(os.path.join(REPO, ".github", "workflows", "release-packages.yml"))
-ALL_WORKFLOWS = (FULL, QUICK, INSTALLERS, PACKAGES)
+ALL_WORKFLOWS = (FULL, CODEQL, QUICK, INSTALLERS, PACKAGES)
 yaml = ci.yaml
 
 QUICK_STEP = "./run_tests.sh --fast --suite-limit 900"
@@ -109,7 +110,7 @@ class NoSelfHostedRunners(unittest.TestCase):
 
     def test_the_workflows_are_these_and_none_uses_a_self_hosted_runner(self):
         self.assertEqual(sorted(os.listdir(os.path.join(REPO, ".github", "workflows"))),
-                         ["ci.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
+                         ["ci.yml", "codeql.yml", "quick.yml", "release-installers.yml", "release-packages.yml"])
         for workflow in ALL_WORKFLOWS:
             self.assertTrue(workflow.exists, workflow.path)
             self.assertNotIn("self-hosted", workflow.code().lower(), workflow.path)
@@ -128,7 +129,7 @@ class NoSelfHostedRunners(unittest.TestCase):
             self.assertGreaterEqual(len(lines), 1, workflow.path)
             self.assertEqual(len(re.findall(r"uses: ", workflow.text)), len(lines), workflow.path)
             for line in lines:
-                self.assertRegex(line.strip(), r"^(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+@[0-9a-f]{40} # v\d+(\.\d+){0,2}$",
+                self.assertRegex(line.strip(), r"^(- )?uses: [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)?@[0-9a-f]{40} # v\d+(\.\d+){0,2}$",
                                  "%s: unpinned action or missing release comment: %s" % (workflow.path, line.strip()))
                 action, commit, release = re.search(r"uses: ([^@\s]+)@([0-9a-f]{40}) # (\S+)", line).groups()
                 by_release.setdefault((action, release), set()).add(commit)
@@ -379,6 +380,34 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         self.assertIn('if [ -z "$GH_TOKEN" ]', upload["run"])
         for step in pub_steps:
             self.assertNotRegex(step.get("run", ""), r"\b(cmake|ninja|make|msbuild|electron-builder)\b", "publish job builds nothing")
+
+
+class TheCodeQLWorkflow(unittest.TestCase):
+    """CodeQL static analysis (.github/workflows/codeql.yml): runs on GitHub-hosted ubuntu-latest for c-cpp, javascript-typescript, and python with minimal permissions and SHA-pinned actions."""
+
+    def test_runner_languages_triggers_and_security(self):
+        self.assertTrue(CODEQL.exists)
+        self.assertEqual(CODEQL.job_ids(), ["analyze"])
+        self.assertEqual([l for l in CODEQL.job_block("analyze") if l.startswith("    runs-on:")], ["    runs-on: ubuntu-latest"])
+        self.assertTrue(any(re.match(r"^    timeout-minutes: \d+$", l) for l in CODEQL.job_block("analyze")))
+        self.assertEqual(checkouts_that_keep_credentials(CODEQL.text), [])
+        for word in ("secrets.", "vars.", "webhook", "deploy", "self-hosted", "continue-on-error"):
+            self.assertNotIn(word, CODEQL.code().lower())
+        if yaml:
+            on = triggers_of(CODEQL.doc)
+            self.assertEqual(on["push"]["branches"], ["main"])
+            self.assertEqual(on["pull_request"]["branches"], ["main"])
+            self.assertGreaterEqual(len(on["schedule"]), 1)
+            self.assertEqual(CODEQL.doc.get("permissions"), {"contents": "read"})
+            job = CODEQL.doc["jobs"]["analyze"]
+            self.assertEqual(job.get("permissions"), {"actions": "read", "contents": "read", "security-events": "write"})
+            self.assertEqual(job["strategy"]["fail-fast"], False)
+            langs = [entry["language"] for entry in job["strategy"]["matrix"]["include"]]
+            self.assertEqual(langs, ["c-cpp", "javascript-typescript", "python"])
+            init_step = next(s for s in job["steps"] if str(s.get("uses", "")).startswith("github/codeql-action/init@"))
+            self.assertIn("third_party", init_step["with"]["config"])
+            for path in sorted(glob.glob(os.path.join(REPO, ".github", "ISSUE_TEMPLATE", "*.yml"))):
+                self.assertIsInstance(yaml.safe_load(read(path)), dict, path)
 
 
 class TheCiMachinesHavePyYAML(unittest.TestCase):

@@ -116,6 +116,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 
 - [Build and run](docs/BUILD_AND_RUN.md): prerequisites, CMake options, launch scripts, sanitizers, and local web builds
 - [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md): container images, nginx routes, SEO/share cards, and image checks
+- [Load balancing and scaling](docs/LOAD_BALANCING.md): health/readiness probes, graceful draining, reverse-proxy presets, stateless scaling, and sharding roadmap
 - [Downloads](docs/DOWNLOAD_AND_CLIENT.md): standalone release packages (`tools/package_game.py`) and verification
 - [Testing and CI](docs/TESTING.md): test tiers, running suites, mutation rules, E2E runner, and GitHub Actions CI
 - [What the test suites cover](docs/TESTING_SUITES.md): C++ core and application test suites by number

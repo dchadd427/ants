@@ -1,0 +1,83 @@
+name: Bug report
+description: Report a bug in the desktop game, browser client, Map Maker, dedicated server, or chat hub
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug!
+        **Security issues:** Do not open a public issue. Report vulnerabilities privately via the **Security** tab (see `SECURITY.md`).
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of the project is affected?
+      options:
+        - Native desktop game (C++ / SDL2 / OpenGL)
+        - Desktop hub app (Electron)
+        - Browser / WebGL2 client (playants.org)
+        - Map Maker
+        - Dedicated game server (ants_server)
+        - Chat hub (ants-hub) / Image converter (ants-img)
+        - Build / Docker / CI / Packaging
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or Build ID
+      description: Found in the web page footer, Start Menu / HUD, or `ants_server --version`.
+      placeholder: "e.g. v0.27.3 (commit abc1234)"
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: Operating System / Browser
+      description: Include OS version and browser (if web).
+      placeholder: "e.g. macOS 15.2 / Chrome 131, Windows 11, Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: Exact steps, map name, game mode, or CLI flags needed to trigger the bug.
+      placeholder: |
+        1. Start a match on ...
+        2. Click / press ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened?
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual Behavior and Logs
+      description: What happened instead? Paste any console output, crash log, or browser DevTools errors (remove personal data or secrets first).
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Pre-submission Checks
+      options:
+        - label: This is not a security vulnerability (security issues belong in Private Vulnerability Reporting).
+          required: true
+        - label: I searched existing open issues to avoid duplicates.
+          required: true
