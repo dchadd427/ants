@@ -204,7 +204,7 @@ class RunnerTiers(StubRunner):
         result = self.run_script(["--help"])
         self.assertEqual(result.returncode, 0)
         self.assertIn("--fast", result.stdout)
-        self.assertIn("docs/WORKFLOW.md", result.stdout)
+        self.assertIn("docs/TESTING.md", result.stdout)
 
 
 class SanitizedRun(StubRunner):

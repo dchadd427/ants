@@ -34,28 +34,28 @@ SAMPLE_CHANGELOG = """# What's new
 **For operators:**
 - New `ANTS_SECRET_KEY` and nginx docker deploy tweak for the admin page.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/aaaa1111...bbbb2222)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/aaaa1111...bbbb2222)
 
 ## v1.2.2 - 2026-11-30 - Players only
 
 **For players:**
 - Ants now carry food smoothly across bridges.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/00001111...22223333)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/00001111...22223333)
 
 ## v1.2.1 - 2026-11-29 - Fixes only
 
 **Fixes:**
 - Fixed sound volume slider resetting after a match.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/11112222...33334444)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/11112222...33334444)
 
 ## v1.2.0 - 2026-11-28 - Operator only
 
 **For operators:**
 - Rotated database backups and nginx logs.
 
-**Details:** [commits](https://github.com/dchadd427/ants-server/compare/44445555...66667777)
+**Details:** [commits](https://github.com/dchadd427/ants-3d/compare/44445555...66667777)
 """
 
 

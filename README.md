@@ -1,115 +1,154 @@
-# Ants (1998) — Modern Cross-Platform Engine Remake
+# Ants (1998) — Modern Cross-Platform 3D Engine Remake
 
-[![CI](https://github.com/dchadd427/ants/actions/workflows/ci.yml/badge.svg)](https://github.com/dchadd427/ants/actions/workflows/ci.yml)
+[![CI](https://github.com/dchadd427/ants-3d/actions/workflows/ci.yml/badge.svg)](https://github.com/dchadd427/ants-3d/actions/workflows/ci.yml)
 
-A faithful, deterministic C++17 engine remake and port of the 1998 real-time strategy game **Ants**, for the desktop (Windows, macOS, Linux) and the browser.
+A faithful, deterministic C++17 remake and modern 3D port of the 1998 real-time strategy game **Ants**, playable on desktop (Windows, macOS, Linux) and in the browser (WebAssembly / WebGL2).
 
-The engine loads the original game's data files (`ants.chd` and `Maps/*.LVL`) directly, without pre-conversion. The game's mechanics are re-derived from the disassembly of the original program, system by system ([the original program](docs/ORIGINAL_PROGRAM.md)); the network play, the computer players, the 16:9 picture, the zoom, the touch controls, the live 3D PBR renderer, the versioned rules 16/17 QoL fix ignoring orphaned Block-4 water-tile barriers (preserving bit-identical playback of rules 5–15 replays), and the browser build are this project's own.
+The engine loads the original game's data archive (`ants.chd`) and maps (`Maps/*.LVL`) directly without pre-conversion, with simulation mechanics re-derived from the original program ([The original program](docs/ORIGINAL_PROGRAM.md)).
 
-It runs a deterministic 20 Hz simulation, with 32-channel spatial audio (including a stereo-linked master bus peak limiter and per-unit `Ant can't-go volume` repeat-ducking), MP3 music (the original's four pieces), TrueType text, an SDL2 2D renderer (hardware-accelerated, with a software fallback), and an OpenGL 3.3 Core / WebGL2 3D renderer featuring a diurnal timelapse Start Menu sky & 3-tier atmospheric cityscape, soft additive logo particles, crisp high-resolution terrain edges, round bottlecap anthill hatches with slope-matched ambient ants, tight water-span Early-Z passes with balanced specular reflections (eliminating Moonlight/Snow/Storm glare), pure-mud Swimmer bridges, pure-flame Fire Walls (no dark scorch base), authentic 1998 ant proportions & gear (compact athletic Combat Ant, ~2x Fire Ant magnifying glass, side-swinging lunchbox carry, seamless team-colored Bomber bomb placement), a 256x256 seamless terrain noise LUT and WebGL2-only PBR/geometry fast paths, hardware PCF sun shadows (with preset-aware soft penumbras for Moonlight, Twilight, Overcast, Sunset, and pure-atmosphere **Rain Storm** featuring wet PBR ground puddles, water raindrop ripples, slanted 3D falling rain, gentle sheet-lightning, procedural stereo rain/thunder audio, and procedural 3D weather outfits — a matte-satin classic golden-yellow fisherman's rain poncho in Rain Storm and a warm matte chestnut/walnut fur coat with plush cream shearling in Snow Storm, each featuring framed team-colored back emblems and 360-degree overhead hood/shoulder accents (`weather_team_patch`, including Swimmer's Snow parka hood clear of his scuba mask & snorkel) while preserving team-colored chitin), original procedural body-matched 3D PBR Ant Skeleton land-death transformations with smooth ground absorption, and authentic Swimmer Ant water freestyle animation, shoreline buoyancy, and snorkel-peek VFX.
+**Current version: v0.27.3** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history.
 
-The 3D client also adds an offline two-track **Interactive Tutorial Mode** (`--tutorial`, also available from the 3D Start Menu, in-game `Esc → Game` on both Desktop and Web `/play`, and the Electron/Web lobby welcome banner & header button; split into **Basic (8)** core lessons including full 8s incubation + anthill emergence hatching, wounded-ant Anthill healing & 1-HP auto-return coaching, 1-punch pier splash KO, dropped-lunchbox retrieval, and Swimmer island rescue, plus **Advanced Tech (8)** authentic 1998 pro drills covering Walk Over Power-Ups, Stand On Power-Up, 3v3 Side-by-Side Fast-Eating Race vs Guided Blue, Lunchbox Duplication (staggered start with label-free cyan-to-emerald line-up staging rings), Islands Bomb-Jump Food Round-Trip & 20% Duds, standalone 10-hit 2v1 Regular Worker Ping-Pong, standalone Thief Mud Humping, and Firing In Enemy Base 8-tile gate sealing, with custom synthesized chimes, a slim translucent click-through bottom-center 3D Tutorial Bar that lifts cleanly above the Own-Anthill Hatch card whenever your Anthill is selected (with upward `List ^` drawer & crisp native-DPI outlined floating world labels tucked beneath softer 3D rings), anti-aliased native-DPI analytic-SDF directional off-screen guide arrows, one-click **Restart Tutorial** from `List ^` / Graduation cards / `Esc` Settings, `settings.ini` `hide_tutorial_banner` control, Free-Practice Sandbox with an Immortal Practice Dummy, and Graduation **187 Fight vs Easy Bots** practice), on-top 3D click indicators, Windows `permonitorv2` high-DPI awareness, `SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS=0` (keeping exclusive fullscreen visible during Windows 11 `PrintScreen` Snipping Tool), & `SDL_GetDisplayDPI` hardware cursor scaling with zero-letterbox `aspect=auto` Desktop **Aspect ratio** auto-matching on resolution/mode/monitor changes (including 16:10 presets) and uninterrupted fullscreen edge-panning, preloaded/smooth all-direction camera panning and continuous zoom, 640x640 HD mipmapped map previews with live server catalog & unified `--map-cache`, a high-DPI anti-aliased 3D replay activity bar & dock, zero-latency native/CSS hardware cursors, and a 5-tab Settings menu (`Sound | Video | Interface | Controls | Game`) with clickable **11-action customizable keyboard & mouse-button hotkeys** (`settings.ini` `hotkey_*`, supporting `Mouse3` Middle / `Mouse4` Back / `Mouse5` Forward with optional `Ctrl`/`Alt`/`Shift` modifiers while reserving Left/Right click, conflict-swap, per-row Reset, `Reset hotkeys`, single-key 3D dispatch when chat is closed, and live Tutorial Coach Card hint updates), always-visible footer **Reset Defaults** across every tab (confirming restore of all engine/hotkey defaults while preserving player name and server), two-way Web Settings parity (`ants.settings` synced with `ants.aspect.v3`, `ants.web_res.v1`, and `ants.pointerlock`), `Ambient sound` volume, desktop `Display mode` (`Windowed | Borderless | Fullscreen`), `Monitor`, `Resolution` (18 standard & ultrawide presets up to `5120x1440` / `3840x2160`), Web **Render resolution** (`Auto (Native)` + 18 standard presets), & `Aspect ratio` (`Auto` / 7 aspect presets), `0..100` volume sliders, `Interface → Match chat` (`All chat | Team only`), consistent `Off | On` switches, and live-switchable **Graphics quality** (`Low` / `Medium` / `High` / `Ultra` desktop-parity tier with GPU-tier auto-detection on Web — defaulting discrete desktop GPUs to `Ultra` with uncapped native HiDPI MSAA rendering, direct-to-FBO0 pipeline, 4096px shadows, 8x anisotropic filtering, and LOD0 ants, while keeping lightweight `Low`/`Medium` presets and a SwiftShader software-rendering warning for modest devices; `--quality`), **Shadows** (`Off` / `On`; `--no-shadows`), and **Map zoom** (`Off` / `On`, locking to original 1:1 FOV when Off; `--no-zoom`).
+## Highlights
 
-**Current version: v0.27.3** (shown on screen in the corner, next to the FPS meter when the setting **Show FPS** is on; in the room and the match of a network game the same corner also shows **ping** when the setting **Show ping** is on, off by default, see [Network play](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history. How work flows from a commit to a release: [`docs/WORKFLOW.md`](docs/WORKFLOW.md).
+- **Deterministic 20 Hz Simulation:** Bit-identical lock-step multiplayer and replay playback across Windows, macOS, Linux, and WebAssembly, supporting both classic Highest Score and 187 game modes plus optional Fog of War.
+- **Live 3D PBR Renderer & Classic 2D Fallback:** OpenGL 3.3 Core / WebGL2 3D renderer with procedural rigged 3D ants and map items (`assets/models_3d/`), hardware PCF sun shadows, diurnal sky, Rain Storm and Snow Storm weather with matching outfits and audio, 32-channel spatial sound with original MP3 music, plus a hardware/software SDL2 2D renderer.
+- **Interactive Tutorial Mode:** Offline two-track tutorial (`--tutorial`, Start Menu, or `Esc → Game`) with 8 Basic lessons and 8 Advanced Tech pro drills, sandbox practice, and customizable keyboard & mouse-button hotkeys across a 5-tab Settings menu (`Sound | Video | Interface | Controls | Game`).
+- **Cross-Play Lobbies & Unified Hub:** Seamless native desktop ↔ browser multiplayer via the **Ants & Uncles** hub (`electron-client/` desktop app and `/` web lobby), featuring public/private rooms, custom room titles, `FFA | Teams` setup, custom colony colors, Global + Room chat with Discord login, Match History, replays, heatmaps, and live 3D spectating.
+- **Map Maker & Community Library:** Browser-based Classic and Extended (up to 512×512) Map Maker backed by the native C++ map core compiled to WebAssembly (`lvl_core.wasm`), community map submissions, and optional external AI assistant guides (`ai_skills/`).
+- **Virtual-Client Bots:** Multi-level computer players (`ants_ai`) that use only the public player command interface without altering core simulation determinism.
 
-## Play
+## Quick Start
 
-**In a browser, with nothing to install:** **[beta.playants.org](https://beta.playants.org)** serves the unified **Ants & Uncles** web lobby UI (`electron-client/renderer/`, replacing the retired legacy lobby) at `/` via Docker/nginx while launching the modular viewport-locked WebGL2/WASM player page (`web/shell.html`, `web/front/topnav.css`, `web/player.css`, `web/player_*.js`, and the shared `web/site/site_topnav.js`) at `/play` (and `/?join=...`) and rendering the same full-bleed 62px lobby top navigation bar across `/matches`, `/match`, and `/admin` — with CSP-safe DOM rendering, live server stats, role badges, admin-only dynamic `/admin` link visibility, `>=44px` mobile touch targets, deep links (`/?action=settings`, `/?action=profile`), non-blocking leave-game warnings (`LeaveKind`-aware confirmation modal + `beforeunload` rejoin-safe guard), full-bleed viewport sizing, native fullscreen, and unified Settings/Menu integration; what the site does and the browsers it was tested in are described in [Play in the browser](docs/PLAY_IN_BROWSER.md), and playing on a phone or a tablet in [Touch](docs/TOUCH.md).
+### Play in the Browser
 
-**On your computer:** the game needs CMake 3.16 or newer, a C++17 compiler, and SDL2 with SDL2_ttf. From the repository folder, one command builds the game and starts it:
+Open **[beta.playants.org](https://beta.playants.org)** — nothing to install. It serves the unified **Ants & Uncles** lobby at `/`, the WebGL2/WASM game client at `/play`, match history at `/matches`, and the Map Maker at `/mapmaker`. See [Play in the browser](docs/PLAY_IN_BROWSER.md) and [Touch](docs/TOUCH.md).
 
-| System | Install | Start |
+### Desktop App (`electron-client/`)
+
+Prebuilt desktop installers (Windows NSIS, macOS DMG/ZIP, Linux AppImage) are published to [`dchadd427/ants-dist`](https://github.com/dchadd427/ants-dist/releases/latest) via `.github/workflows/release-installers.yml`.
+
+To run the desktop hub client from source against `beta.playants.org`:
+
+```bash
+cd electron-client
+npm install
+npm start
+```
+
+Or launch the single-port local development stack (`ants_server`, Dev Hub, `/admin`, and extracted WASM `/play` on `http://127.0.0.1:8080`):
+
+```bash
+cd electron-client
+npm install
+npm run dev
+```
+
+*(Local `npm run dist` packaging requires generating `assets/models_3d/` first via `python3 -m tools.ant_models.build_game_pack --out assets/models_3d`; see [Procedural 3D Models & Game Packs](docs/ANT_3D_MODELS.md#desktop-electron-installers).)*
+
+### Build & Launch the Native C++ Game
+
+Prerequisites: CMake (3.16+ on macOS/Linux, 3.21+ on Windows), a C++17 compiler, and SDL2 + SDL2_ttf.
+
+| System | Install | Build & Start |
 |---|---|---|
-| macOS | `brew install cmake sdl2 sdl2_ttf` (enough for a quick try; for the real SDL2 that the tests want, see [Build and run](docs/BUILD_AND_RUN.md#macos)) | `./start_game.sh` |
-| Linux (Debian, Ubuntu) | `sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev libsdl2-ttf-dev` | `./start_game.sh` |
-| Windows | Visual Studio 2022 Build Tools (the "Desktop development with C++" workload) and CMake 3.21 or newer (`start_game.bat` also finds the CMake that comes with Visual Studio); CMake downloads SDL2 itself | `start_game.bat` |
+| macOS | `brew install cmake sdl2 sdl2_ttf` (for tests against true SDL2, see [Build and run](docs/BUILD_AND_RUN.md#macos)) | `./start_game.sh` |
+| Linux (Debian / Ubuntu) | `sudo apt-get update && sudo apt-get install -y cmake g++ libsdl2-dev libsdl2-ttf-dev` | `./start_game.sh` |
+| Windows | Visual Studio 2022 Build Tools ("Desktop development with C++") and CMake 3.21+ (CMake downloads SDL2 automatically) | `start_game.bat` |
 
-The script builds the game each time it starts (quick when nothing changed), automatically connects to a locally running `dev_stack.js` (`http://127.0.0.1:8080`) during development unless `--server` or `ANTS_NO_LOCAL_DEV=1` is set, and opens one game with the start menu. Packaged release builds (`-DANTS_RELEASE_BUILD=ON` and packaged Electron) have zero localhost auto-detection and hard-block all loopback server addresses. Its options, the other ways to build, and the web build are in [Build and run](docs/BUILD_AND_RUN.md#quick-launch-desktop).
+During development, the native binary auto-connects to a local `dev_stack.js` (`http://127.0.0.1:8080`) unless `--server` or `ANTS_NO_LOCAL_DEV=1` is set; release builds (`-DANTS_RELEASE_BUILD=ON`) hard-block loopback server addresses. See [Build and run](docs/BUILD_AND_RUN.md#quick-launch-desktop) for build options, sanitizer builds, and Emscripten web builds.
 
-**Native Desktop <-> Web Cross-Play & Hub:** the native desktop game includes an in-app **Online Lobbies** browser (open public rooms with custom room titles, `+ Quick Host`, locked private slots, and live matches), streamlined 3D **Host Online** and **Join with a code** modals (auto-using signed-in Discord identity and configuring map/bots/teams/colors inside the lobby), two-way cross-play lobby hosting (Protocol 32: `room-N` public / `pN-xxxxxx` private) with live Match Setup controls (640x640 HD server-cached map catalog, `Play Offline` (spawning only your own colony when 0 bots are selected, matching Electron `--alone`) / online mode, `FFA | Teams` toggle with strict 2-per-team Team 1 / Team 2 swatches (ordered `[Green, Black, Red, Blue]` across Desktop & Electron/Web Lobby) supporting `FFA`, `2v1`, `2v1v1`, `2v2`, native 3D Custom Colony Colors synced via Hub `room_colors`, Fog of War `Off | On`, and empty-by-default 5-state seat plan), and a docked **Ants & Uncles Hub** lobby chat panel with OS-protected Discord sign-in, persistent auto-reconnect, and client-side chat rate-limit feedback; see [Network play and bots](docs/MULTIPLAYER.md) and [The hub's data and the login](docs/HUB_LOGIN.md#native-desktop-sign-in).
+### Self-Host with Docker
 
-**Desktop & Web Unified Hub (`electron-client/`):** the cross-platform **Ants & Uncles** lobby UI (packaged as the Electron desktop client and served directly at `/` on `beta.playants.org` / Docker nginx) provides a scrollable lobby browser (Open & Waiting with custom room titles & `YOUR ROOM` highlights, dynamic 10-room Empty pool, and In-Progress matches with List / Compact Tiles views), a persistent Active-Room Banner & live `● IN LOBBY #N` pill when browsing other tabs, an embedded Map Maker tab preserving the unified top bar across all views, and a role-gated Admin button opening the dedicated `/admin` console.
+Run the full multiplayer stack (nginx web site + WASM client, `ants_server`, `ants-hub`, and `ants-img`):
 
-It also includes persistent 2-tab Global + Room chat with Discord login, **"Your Name & Clan Tag"** editing with Protocol 29 `play.pass` sync, crypto-random `Guest <6 digits>` visitor identities with a first-load Welcome Card (skipped when already signed in) and read-only guest Global Chat, Hub Chat Pictures (upload/paste/drag-drop, inline thumbnails, GIF toggle, lightbox, and Admin `/noimages` / `/images` moderation), `FFA | Teams` strict 2-per-team lobby selector with live Custom Colony Colors, unified 640x640 HD map catalog & cache (`--map-cache`), persistent auto-reconnect with wake hooks, Server Match History (defaulting to your own matches on tab click with 1-click Clear to view all, right-click per-player history, and native/web replay playback), live 3D spectating, and full `settings.ini`-synced Settings (`Sound | Video | Interface` controls synced across Desktop, Web `/play`, and in-game menus), plus Electron system tray integration with a configurable Close-to-Tray prompt (`Ask every time | Minimize to tray | Quit app` with `"Don't ask again"`) and automatic minimize-on-launch / restore-after-match. Run `cd electron-client && npm install && npm start` to connect to `beta.playants.org`, or `npm run dev` for the 1-command single-port local dev stack (spawns native `ants_server`, serves the lobby UI, built-in fail-closed Dev Hub, local `/admin`, and extracted WASM `/play` bundle from `build_web/web_dist` on `http://127.0.0.1:8080` (with automatic staleness warning when newer C++/web/asset sources exist), and launches Electron with `DEV · localhost:8080` and loopback `ws://` support). Desktop installers publish via manual `.github/workflows/release-installers.yml` to `dchadd427/ants-dist` (local `npm run dist` builds must generate `assets/models_3d/` first via `python3 -m tools.ant_models.build_game_pack --out assets/models_3d`; see [Procedural 3D Models & Game Packs](docs/ANT_3D_MODELS.md#desktop-electron-installers)).
+```bash
+docker compose -f docker-compose.stack.yml up -d --build
+```
 
-**Support the project:** if you enjoy the game, you can [buy me a coffee](https://buymeacoffee.com/dchadd).
+See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated server](docs/SERVER.md) for configuration, reverse proxies, and hardening.
+
+## Contributing & Support
+
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) for build/test commands (`./run_tests.sh --fast`, `-DANTS_WERROR=ON`), coding conventions, and pull request expectations.
+- **Security:** Report vulnerabilities privately following [SECURITY.md](SECURITY.md).
+- **Support the project:** If you enjoy the game, you can [buy me a coffee](https://buymeacoffee.com/dchadd).
 
 ## Documentation
 
-**Playing**
+### Playing & Controls
 
-- [Play in the browser](docs/PLAY_IN_BROWSER.md): the game page: starting at once and the sound, hidden tabs, the screen lock, your own orders at once
-- [The front page and the site's addresses](docs/private/PLAY_IN_BROWSER_HOME.md): the front page (Home and the Room), rooms and rejoining, the game page and its addresses, the Legal page
-- [Setting up a match in the browser](docs/PLAY_MATCH_SETUP.md): players' maps, choosing a map, Game type and Fog of War in a room
-- [The browser's picture and sound](docs/PLAY_PICTURE.md): the data package, the 16:9 picture and mouse lock, sound, the asset catalog (a page of every sprite, sound and animation of `ants.chd`)
-- [Home and the Room](docs/HOME_SCREEN.md): the front page's two screens, the top bar, My room, the Menu, the addresses and the START hand-off
-- [Home's chat](docs/HOME_CHAT.md): the chat dock, its roles and moderation sheet, emoji and voice, and the login
-- [Home's games](docs/HOME_GAMES.md): the Games list, Quick join, Quick host and the public Room
-- [How the game plays](docs/GAMEPLAY.md): the data files, the 20 Hz simulation, the six kinds of ant and their abilities, movement, food, power-ups, combat, the anthill, the start and end of a match, fog of war
-- [View and HUD](docs/VIEW_AND_HUD.md): the 16:9 view, mouse-wheel zoom, edge scrolling and the minimap, the HUD, messages and the chat log, the results screen, sound and music
-- [Controls](docs/CONTROLS.md): the start menu, the setup screen, options and settings, the mouse controls, the keyboard
-- [The settings menu](docs/GAME_MENU.md): what Esc opens in a match (sound, video, controls, Leave game), the one table of rows, and the browser's panel
-- [Touch](docs/TOUCH.md): playing with a finger on a phone or a tablet
-- [Network play and bots](docs/MULTIPLAYER.md): LAN and server games, lag and drop-outs, computer players
-- [Replays](docs/REPLAYS.md): recording a match in the desktop game, the file, watching a replay, and the tool that lists every order of a recorded match
-- [Replays on the game server](docs/private/REPLAYS_SERVER.md): what the server keeps, the match history and the match pages
-- [Heatmaps](docs/HEATMAPS.md): where ants died and where the action was in a match: the map of deaths and the activity curve of the replay page
-- [Command-line options](docs/COMMAND_LINE.md): every option of the game and its environment variables
+- [Play in the browser](docs/PLAY_IN_BROWSER.md): game page behavior, sound, hidden tabs, wake lock, and input prediction
+- [The front page and the site's addresses](docs/PLAY_IN_BROWSER_HOME.md): lobby, rooms, rejoining, page addresses, and the Legal page
+- [Setting up a match in the browser](docs/PLAY_MATCH_SETUP.md): player maps, map picker, game modes, and Fog of War
+- [The browser's picture and sound](docs/PLAY_PICTURE.md): data bundle, 16:9 viewport, pointer lock, audio, and the asset catalog
+- [Home and the Room](docs/HOME_SCREEN.md): front-page screens, navigation bar, room panel, and match hand-off
+- [Home's chat](docs/HOME_CHAT.md): chat dock, roles, moderation sheet, emoji, voice input, and Discord login
+- [Home's games](docs/HOME_GAMES.md): Games list, Quick join, Quick host, and public rooms
+- [How the game plays](docs/GAMEPLAY.md): 20 Hz simulation, six ant classes, movement, food, power-ups, combat, anthills, and Fog of War
+- [View and HUD](docs/VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
+- [Controls](docs/CONTROLS.md): start menu, setup screen, options, mouse controls, and keyboard bindings
+- [The settings menu](docs/GAME_MENU.md): in-match Esc menu, settings table, and browser panel parity
+- [Touch](docs/TOUCH.md): playing on phones and tablets
+- [Network play and bots](docs/MULTIPLAYER.md): LAN and server games, lag/drop-outs, cross-play lobbies, and computer players
+- [Match countdown](docs/MATCH_COUNTDOWN.md): 30 s pre-match countdown with open chat and fullscreen toggle
+- [Replays](docs/REPLAYS.md): desktop match recording, file format, playback, and `replay_tool`
+- [Replays on the game server](docs/REPLAYS_SERVER.md): server replay storage, match history, and match pages
+- [Heatmaps](docs/HEATMAPS.md): death maps and activity curves on replay pages
+- [Command-line options](docs/COMMAND_LINE.md): game CLI flags and environment variables
 
-**Building, running and testing**
+### Multiplayer, Server & Hub
 
-- [Build and run](docs/BUILD_AND_RUN.md): prerequisites, building, the launch scripts, sanitizers, the web build
-- [Downloads](docs/DOWNLOAD_AND_CLIENT.md): the packages of a release (Windows, macOS, Linux): what they hold, where the game finds its data in one, how the release workflow makes and checks them, how to test one, and what is not signed
-- [Self-hosting with Docker](docs/private/BUILD_AND_RUN_DOCKER.md): the site's image, its nginx, search engines and share cards, how the images are built
-- [The dedicated server](docs/SERVER.md): `ants_server`, its options, the control interface, reconnecting, the Docker stack
-- [Kept matches on the server](docs/SERVER_REPLAYS.md): the replay store, its limits and matches of computer players
-- [Public rooms and the list of games](docs/PUBLIC_ROOMS.md): the leader's choice, the idle rule and `GET /lobbies` of the game server (network protocol 22)
-- [The site statistics](docs/SITE_STATS.md): `GET /stats` and `POST /stats/local`, the counters and the nginx blocks
-- [The chat hub](docs/HUB.md): `ants-and-uncles` (service `ants-hub`), the global chat service next to the game server: its protocol and limits, the text rules, names and presence, the settings, the stack and nginx wiring
-- [Roles, the moderators' log and the admin page's door](docs/HUB_ROLES.md): who is a moderator or an administrator (the Discord roles), what is written down about their actions, who may use the admin page
-- [The hub's data and the login](docs/HUB_LOGIN.md): what the hub keeps in its database, and the login with Discord
-- [Nicknames, tags and guest names](docs/HUB_NICKNAMES.md): the one sheet "Your name", the rules and limits, what the hub keeps, the pass that the game server asks for, and where a name shows
-- [Alerts, invitations, mentions and follows](docs/HUB_PEOPLE.md): the account's list behind the bell, `/invite`, `@name` and `/follow`: the frames, the limits and who is never told
-- [Private messages](docs/HUB_MESSAGES.md): who may write to whom, what is kept (7 days), Block, reports and what the staff can see
-- [The chat commands](docs/HUB_COMMANDS.md): the slash commands of the chat, who may use which, the helper, `/bots` and the hub's door to the game server
-- [Counting the site's visits](docs/ANALYTICS.md): the counter with no cookie and no address kept, the day's secret, Do Not Track, the country list, what is kept for how long, and the admin page's Analytics tab
-- [Images in the chat](docs/HUB_IMAGES.md): who may post images, the converter that re-encodes them, the limits, moderation and `/noimages`, how they are stored and served
-- [Testing and CI](docs/TESTING.md): the tiers, how to run a suite, the rules for tests and mutants, the E2E runner, continuous integration
-- [What the test suites cover](docs/TESTING_SUITES.md): the table of the C++ suites by number and what each one checks
-- [The game server's suites](docs/private/TESTING_SUITES_SERVER.md): the table of the suites of the server, its database, the control interface and the application against a real room manager
-- [The python tests](docs/TESTING_PYTHON.md): suite 5.2: what the scripts of `tests/scripts` cover
-- [The python tests of the site and the server](docs/private/TESTING_PYTHON_SITE.md): the groups of suite 5.2 for the front page, the site's pages, the hub, nginx and the server's scripts
-- [Workflow](docs/WORKFLOW.md): the test tiers, branches, pull requests, releases, the version policy and the changelog; the rules for contributors are in [`AGENTS.md`](AGENTS.md)
-- [Deploy and light checks](docs/private/WORKFLOW_DEPLOY.md): the light checks of a pull request, the deploy, base images, the browser checks without Docker and the steps that copy a release to the public repository
-- [The export lists](export/README.md): which files go to the public repository and which stay private, the check that every file is on exactly one list and that the public documents link only each other (suite 5.3), which list a new file goes on, the files that read differently in the public repository (README, AGENTS, SECURITY, the ignore and attribute files, the owners, the architecture page) and the run-book of the cutover (the first export, the push, the branch protection)
-- [Third-party notices of the server](THIRD_PARTY_NOTICES_SERVER.md): SQLite and the country list of the visit counter; the rest is in `THIRD_PARTY_NOTICES.md`
+- [The dedicated server](docs/SERVER.md): `ants_server` flags, control interface, reconnecting, database, and Docker stack
+- [Kept matches on the server](docs/SERVER_REPLAYS.md): replay retention limits and scheduled/admin bot matches
+- [Public rooms and the list of games](docs/PUBLIC_ROOMS.md): leader election, idle rules, and `GET /lobbies`
+- [The site statistics](docs/SITE_STATS.md): `GET /stats`, `POST /stats/local`, counters, and nginx wiring
+- [The chat hub](docs/HUB.md): `ants-hub` WebSocket protocol, limits, presence, settings, and nginx wiring
+- [Roles, the moderators' log and the admin page's door](docs/HUB_ROLES.md): Discord roles, moderation audit log, and admin gate
+- [The hub's data and the login](docs/HUB_LOGIN.md): hub database schema, Discord OAuth, and native desktop sign-in
+- [Nicknames, tags and guest names](docs/HUB_NICKNAMES.md): display names, clan tags, guest identities, and signed play passes
+- [Alerts, invitations, mentions and follows](docs/HUB_PEOPLE.md): notifications, `/invite`, `@mentions`, and `/follow`
+- [Private messages](docs/HUB_MESSAGES.md): direct messages, 7-day retention, blocking, and moderation reports
+- [The chat commands](docs/HUB_COMMANDS.md): slash commands, autocomplete helper, and `/bots`
+- [Images in the chat](docs/HUB_IMAGES.md): image converter (`imgconv/`), size/format limits, and moderation
+- [Counting the site's visits](docs/ANALYTICS.md): cookieless privacy-first visit counter and admin Analytics tab
 
-**How it works**
+### Building, Self-Hosting & Testing
 
-- [Architecture](docs/ARCHITECTURE.md): the source tree and the libraries
-- [The original program](docs/ORIGINAL_PROGRAM.md): reverse engineering, what the remake takes from the original and what it adds, and the differences made on purpose
-- [`GAME_REVERSE_ENGINEERING.md`](docs/GAME_REVERSE_ENGINEERING.md): the specification of the original game, system by system
-- [`MAP_FORMAT.md`](docs/MAP_FORMAT.md): the map file (`.lvl`): its layout as the remake reads and writes it, the limits, the rules of a map that loads in the original, the round-trip law of the writer, the dictionary and the blank map of a new map, `lvl_tool`, the core in the browser (`lvl_core.wasm`)
-- [`MAP_EDITOR.md`](docs/MAP_EDITOR.md): the map maker's page: the two kinds of map (including per-spawn starting ant types on Extended maps and playing Extended maps up to 512 x 512, with limits on long orders), loading any current game map as a starting point, the rules that keep a map from ever being written over, the pull requests of the editor and which are done, how the page is made
-- [`MAP_EDITOR_TESTS.md`](docs/MAP_EDITOR_TESTS.md): the map maker's tests: the node checks, the page's wiring and the opt-in browser checks
-- [`MAP_PAGES.md`](docs/MAP_PAGES.md): the public page of every library map (`/map/NAME`) and the index (`/map-library`): the addresses and their ledger, what a page holds and where each fact comes from, the maker rule, the index's search, how `tools/map_pages.py` makes them at the image's build, the nginx routes and the tests
-- [`MAP_AI.md`](docs/MAP_AI.md): a person's own AI in the open Map Maker tab: the keys (made on the Connect an AI sheet, look or edit, 7, 30 or 90 days), the hub's HTTP and MCP doors and the relay to the one tab that is armed, the tools the AI may call and what they never reach, the six skills served under `/ai/skills/`, the limits, the switch (`ANTS_HUB_AI_KEYS`) and what is never logged
-- [`MAP_SUBMISSIONS.md`](docs/MAP_SUBMISSIONS.md): a player sends a map for approval and the maintainer decides: the rules, the API that the editor's Submit button uses (limits, states, error codes), the admin page at `/admin` and its door (no accounts of its own: the chat hub's Discord login decides who may use it, and the server checks the hub's signed pass), the lists the lobby reads (`/maps`, `/maps/all`, including approved Extended maps with an `Extended` badge in the lobby and map maker), how to deploy it and what is off until it is configured
-- [`NETWORK_PORT.md`](docs/NETWORK_PORT.md): the network design and the protocol by version
-- [`NETWORK_PORT_SERVER.md`](docs/private/NETWORK_PORT_SERVER.md): the dedicated server's design and its restart records
-- [`BOTS.md`](docs/BOTS.md): the computer players: the rule, fairness, the architecture and interfaces, the levels, the standard bot, running bots (and [`docs/reverse_engineering/bomb_gates.md`](docs/reverse_engineering/bomb_gates.md) for the bomb-gate analysis and universal gate-goal planner)
-- [`BOT_TACTICS.md`](docs/BOT_TACTICS.md): the standard bot's tactics: task ranks, strategy, power-ups and the flowers, defence, raids and thieves, aggression and fights, the war and stand batches
-- [`BOT_PLAY.md`](docs/BOT_PLAY.md): how the standard bot plays: styles, the gate, the stall detector, the can't-go loop, bombs on the way, alliances, walled maps and the game type 187
-- [`BOT_ISLANDS.md`](docs/BOT_ISLANDS.md): the computer players on water maps (ISLANDS and SMALL): the expedition, the ferry, the swarm and the bridges
-- [`BOT_IDLE.md`](docs/BOT_IDLE.md): the idle batch of the computer players: the Thief of the endgame on water maps, the answer to a Thief at the hole, Fire hats, bridges, two ants face to face on a bridge, a blow for the ant beside the enemy, jobs for the ants that nothing holds
-- [`BOT_CONTEST.md`](docs/BOT_CONTEST.md): the fight batch of the computer players, part 2: standing on power-ups (the original's can't-go cancel) and a fight with a plan (built, measured, off), the contest at a flower strip (on at Hard)
-- [`BOT_LIMITS.md`](docs/BOT_LIMITS.md): the known limits of the computer players
-- [`BOT_GATES.md`](docs/BOT_GATES.md): walled maps: the map's own bombs left to the gate goals, the field breach (food beyond a field of bombs, a fire wall and water: POPcOrN and its family), the measurements, and POPcOrN in a match
-- [`BOT_FIGHT.md`](docs/BOT_FIGHT.md): the Hard computer player's quick kill (an enemy beside water, a bomb or a fire wall, struck from the tile that throws it in), fights that a walk reaches, hunting when there is nothing to bank, and the measuring tool `bot_watch`
-- [`BOT_187.md`](docs/BOT_187.md): the computer players in the game type 187: the brawl (packs on the enemy ants, no ant sent home because the hill is closed, what the engine allows), the measurements, what was tried and left out
-- [`MATCH_COUNTDOWN.md`](docs/MATCH_COUNTDOWN.md): the 30 s countdown with the chat open before an online match: the Begin that tells it, the card, the Fullscreen button
-- [`BOT_NAMES.md`](docs/BOT_NAMES.md): the names of the computer players ("Pip (bot, Hard)"): the list, the picker, the label, the names a person may not take, network protocol 20
-- [`ANT_3D_MODELS.md`](docs/ANT_3D_MODELS.md): procedural 3D ant models (`.glb`), 221 map items, 88 animation clips, deterministic `ANTS3DPK` v1 game packs (`assets/models_3d/`), and the separate Docker build stage
+- [Build and run](docs/BUILD_AND_RUN.md): prerequisites, CMake options, launch scripts, sanitizers, and local web builds
+- [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md): container images, nginx routes, SEO/share cards, and image checks
+- [Downloads](docs/DOWNLOAD_AND_CLIENT.md): standalone release packages (`tools/package_game.py`) and verification
+- [Testing and CI](docs/TESTING.md): test tiers, running suites, mutation rules, E2E runner, and GitHub Actions CI
+- [What the test suites cover](docs/TESTING_SUITES.md): C++ core and application test suites by number
+- [The game server's suites](docs/TESTING_SUITES_SERVER.md): server, database, control API, and room-manager test suites
+- [The python tests](docs/TESTING_PYTHON.md): `tests/scripts/` coverage for tools, workflows, and browser pages
+- [The python tests of the site and the server](docs/TESTING_PYTHON_SITE.md): site, hub, nginx, and server script checks
+- [Third-party notices](THIRD_PARTY_NOTICES.md): licenses and attributions for bundled and linked dependencies
+
+### Architecture, Maps, Bots & Reverse Engineering
+
+- [Architecture](docs/ARCHITECTURE.md): source tree layout and C++17 library dependency layers
+- [The original program](docs/ORIGINAL_PROGRAM.md): reverse-engineering method, local binary rules, and intentional remake additions
+- [`GAME_REVERSE_ENGINEERING.md`](docs/GAME_REVERSE_ENGINEERING.md): system-by-system specification of the 1998 original
+- [`NETWORK_PORT.md`](docs/NETWORK_PORT.md): network design and lock-step protocol history by version
+- [`NETWORK_PORT_SERVER.md`](docs/NETWORK_PORT_SERVER.md): dedicated server architecture and restart records
+- [`ANT_3D_MODELS.md`](docs/ANT_3D_MODELS.md): procedural 3D ant models (`.glb`), 221 map items, 88 clips, and `ANTS3DPK` game packs
+- [`MAP_FORMAT.md`](docs/MAP_FORMAT.md): `.lvl` map format, limits, round-trip rules, `lvl_tool`, and `lvl_core.wasm`
+- [`MAP_EDITOR.md`](docs/MAP_EDITOR.md): Map Maker architecture, Classic/Extended maps, and library-map protection
+- [`MAP_EDITOR_TESTS.md`](docs/MAP_EDITOR_TESTS.md): Map Maker node checks, wiring tests, and opt-in browser checks
+- [`MAP_PAGES.md`](docs/MAP_PAGES.md): static map library pages (`/map/NAME`, `/map-library`) and slug ledger
+- [`MAP_AI.md`](docs/MAP_AI.md): external AI assistant relay, scoped API keys, MCP/HTTP tools, and `/ai/skills/`
+- [`MAP_SUBMISSIONS.md`](docs/MAP_SUBMISSIONS.md): player map submissions, validation rules, `/admin` review, and bot-match controls
+- [`BOTS.md`](docs/BOTS.md): virtual-client bot architecture, fairness rules, and difficulty levels (plus [`docs/reverse_engineering/bomb_gates.md`](docs/reverse_engineering/bomb_gates.md))
+- [`BOT_TACTICS.md`](docs/BOT_TACTICS.md): task ranks, strategy, power-ups, defence, raids, and aggression
+- [`BOT_PLAY.md`](docs/BOT_PLAY.md): play styles, stall detection, bomb avoidance, alliances, and walled maps
+- [`BOT_ISLANDS.md`](docs/BOT_ISLANDS.md): water-map tactics, expeditions, ferries, and bridges
+- [`BOT_IDLE.md`](docs/BOT_IDLE.md): endgame idle batch, thieves, fire hats, and bridge duels
+- [`BOT_CONTEST.md`](docs/BOT_CONTEST.md): power-up contests and flower-strip fights
+- [`BOT_LIMITS.md`](docs/BOT_LIMITS.md): known bot limits
+- [`BOT_GATES.md`](docs/BOT_GATES.md): walled maps, bomb gates, and field breaching
+- [`BOT_FIGHT.md`](docs/BOT_FIGHT.md): Hard bot quick-kills, hunting, and `bot_watch`
+- [`BOT_187.md`](docs/BOT_187.md): 187 mode brawl tactics and measurements
+- [`BOT_NAMES.md`](docs/BOT_NAMES.md): bot display names and reserved naming rules
 
 ## Reverse Engineering & Historical Preservation
 
@@ -121,6 +160,6 @@ This game is free to play and free to use. It is provided "as is", with no warra
 
 The source code and the documents written for this project are released under the **MIT License** ([`LICENSE`](LICENSE)): anybody may use, copy, change and distribute them, including in other projects and commercial ones, as long as the licence text stays with them.
 
-**The original game is not part of that licence.** From the original 1998 game the repository holds its data: the archive `Original-Ants/ants.chd` (artwork, animations, sounds), the maps `Original-Ants/Maps/*.LVL` and their standalone copies in `assets/maps/*.LVL`, the music (`Original-Ants/*.MID`, `Original-Ants/*.mp3`, and their standalone copies in `assets/audio/music/*.mp3`), the sounds decoded from the archive (`assets/audio/sfx/*.wav`), and the animation metadata tables (`asset_catalog/catalog_data.js`, `docs/chd_table4_animations.json`). Standalone legacy 1998 sprite PNGs, duplicate catalog WAVs, and legacy 2D `Community-Maps/previews/` images have been removed (retaining `Community-Maps/previews.json` metadata); the 3D icons, logo, previews, web art (`web/front/`), 3D Map Maker atlas, and 3D models in `assets/ui_3d/` and `assets/models_3d/` are this project's own original work. The web build packs `assets/` (including `assets/maps/`, `assets/audio/`, `assets/fonts/`, `assets/metadata/`, `assets/ui_3d/`, and the generated `assets/models_3d/` packs) into its data bundle. The original 1998 files belong to their copyright holders; this project does not own them and cannot license them. The original game's program is not in the repository (see [The original program and reverse engineering](docs/ORIGINAL_PROGRAM.md#the-original-program-is-a-local-reference-not-part-of-the-repository)). The data files are in the repository for now so that the remake can run and so that its tests can compare it with the original; replacing the original artwork with open material is planned as a separate, later project, until the remake needs nothing of the original but a copy that the player already has. If you hold rights to something in this repository and want it removed, open an issue and it will be taken out. Third-party components (SDL2, dr_mp3, Mbed TLS, cgltf, Libre Franklin, Electron, ...) keep their own licences: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+**The original game is not part of that licence.** From the original 1998 game the repository holds its data: the archive `Original-Ants/ants.chd` (artwork, animations, sounds), the maps `Original-Ants/Maps/*.LVL` and their standalone copies in `assets/maps/*.LVL`, the music (`Original-Ants/*.MID`, `Original-Ants/*.mp3`, and their standalone copies in `assets/audio/music/*.mp3`), the sounds decoded from the archive (`assets/audio/sfx/*.wav`), and the animation metadata tables (`asset_catalog/catalog_data.js`, `docs/chd_table4_animations.json`). Standalone legacy 1998 sprite PNGs, duplicate catalog WAVs, and legacy 2D `Community-Maps/previews/` images have been removed (retaining `Community-Maps/previews.json` metadata); the 3D icons, logo, previews, web art (`web/front/`), 3D Map Maker atlas, and 3D models in `assets/ui_3d/` and `assets/models_3d/` are this project's own original work. The web build packs `assets/` (including `assets/maps/`, `assets/audio/`, `assets/fonts/`, `assets/metadata/`, `assets/ui_3d/`, and the generated `assets/models_3d/` packs) into its data bundle. The original 1998 files belong to their copyright holders; this project does not own them and cannot license them. The original game's program is not in the repository (see [The original program and reverse engineering](docs/ORIGINAL_PROGRAM.md#the-original-program-is-a-local-reference-not-part-of-the-repository)). The data files are in the repository for now so that the remake can run and so that its tests can compare it with the original; replacing the original artwork with open material is planned as a separate, later project, until the remake needs nothing of the original but a copy that the player already has. If you hold rights to something in this repository and want it removed, open an issue and it will be taken out. Third-party components (SDL2, dr_mp3, Mbed TLS, cgltf, SQLite, Libre Franklin, Electron, ...) keep their own licences: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
 **The players' maps are not part of that licence either.** `Community-Maps/` holds maps that players of the original game made and shared; each belongs to its maker (the makers were not recorded). [`Community-Maps/README.md`](Community-Maps/README.md) says where they come from, which were repaired and which were left out. If you made one and want it removed, open an issue and it will be taken out.

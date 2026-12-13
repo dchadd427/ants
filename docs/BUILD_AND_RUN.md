@@ -141,7 +141,7 @@ The options of the build (`-D` when CMake configures; CMake does not read them f
 | `-DANTS_BUILD_APP=OFF` | `ON` | leaves out the game and the application's test programs, so the build needs no SDL2 (a build of the server alone) |
 | `-DBUILD_TESTS=OFF` | `ON` (`OFF` for the web build) | leaves out the test programs |
 | `-DANTS_WERROR=ON` | `OFF` | turns every warning into an error (`-Werror`; `/WX` with MSVC), as CI does |
-| `-DANTS_USE_CCACHE=OFF` | `ON` | switches `ccache` off. With it on, CMake uses `ccache` as the compiler launcher when it finds it (on the `PATH`, or in `~/.local/bin`), so another checkout or a clean build folder compiles from the cache. It is never used with MSVC, with a launcher you set yourself, or for the web build ([`WORKFLOW.md`](WORKFLOW.md#speed-compiler-caches)) |
+| `-DANTS_USE_CCACHE=OFF` | `ON` | switches `ccache` off. With it on, CMake uses `ccache` as the compiler launcher when it finds it (on the `PATH`, or in `~/.local/bin`), so another checkout or a clean build folder compiles from the cache. It is never used with MSVC, with a launcher you set yourself, or for the web build |
 | `-DANTS_BUILD_ID=TEXT` | the git commit | the build id ([Versioning and the Build Id](#versioning-and-the-build-id)) |
 | `-DENABLE_ASAN=ON` | `OFF` | AddressSanitizer and UBSan (below) |
 
@@ -184,14 +184,14 @@ cmake --build build_e2e --config Release -j8
 build_e2e\Release\e2e_runner.exe --all
 ```
 
-The suites, the tiers and CI are in [`TESTING.md`](TESTING.md) and [`WORKFLOW.md`](WORKFLOW.md).
+The suites, the tiers and CI are in [`TESTING.md`](TESTING.md), and contributor guidelines are in [`../CONTRIBUTING.md`](../CONTRIBUTING.md). On Linux without Docker, `tools/web_without_docker.py` replays the web Dockerfile and serves the built site locally with nginx (see [`BUILD_AND_RUN_DOCKER.md`](BUILD_AND_RUN_DOCKER.md#the-sites-web-build-without-docker)).
 
 ## Versioning and the Build Id
 
 - The version is the one line of the file `VERSION` (`MAJOR.MINOR.PATCH`). CMake generates the C++ header `ants_app/version.hpp` from it into the build folder.
-- When the version moves, and the separate rule for the network protocol number, are described in [`WORKFLOW.md`](WORKFLOW.md#version-policy) and [`NETWORK_PORT.md`](NETWORK_PORT.md).
+- When the version moves, and the separate rule for the network protocol number, are described in [`../CONTRIBUTING.md`](../CONTRIBUTING.md) and [`NETWORK_PORT.md`](NETWORK_PORT.md).
 - `./run_tests.sh --fast` fails when the top release heading of `CHANGELOG.md` or the version line of the `README.md` names another release than `VERSION`.
-- The changelog is [`../CHANGELOG.md`](../CHANGELOG.md). How work goes from a commit to a release: [`WORKFLOW.md`](WORKFLOW.md).
+- The changelog is [`../CHANGELOG.md`](../CHANGELOG.md). Contributor and pull request guidelines: [`../CONTRIBUTING.md`](../CONTRIBUTING.md).
 
 Every build also has a **build id**, which says which build it is. Where the version and the build id show (in the examples, vX.Y.Z is the version and N the network protocol number):
 

@@ -190,7 +190,7 @@ An address group is a /64 for IPv6. The hub keeps at most 300 sockets in all and
 
 ### Deploys
 
-The host's own update rebuilds the stack from the clone of `main` ([`WORKFLOW.md`](WORKFLOW.md), "Deploy"), and every image of the page and of the game server carries the build id of the commit (`docker/resolve_build_id.sh`: the commit named by the clone's `.git`), so **a hub-only change also rebuilds and recreates the page and the game server** (the game server brings its matches back from the restart records; the page is away for a moment). The hub has no build id: its container is recreated only when `hub/` or `Dockerfile.hub` changed, so an update for something else does not restart the chat. There is no way to update one service of the stack alone; a change that must not touch the game server waits for an update that would happen anyway.
+The host's own update rebuilds the stack from the clone of `main`, and every image of the page and of the game server carries the build id of the commit (`docker/resolve_build_id.sh`: the commit named by the clone's `.git`), so **a hub-only change also rebuilds and recreates the page and the game server** (the game server brings its matches back from the restart records; the page is away for a moment). The hub has no build id: its container is recreated only when `hub/` or `Dockerfile.hub` changed, so an update for something else does not restart the chat. There is no way to update one service of the stack alone; a change that must not touch the game server waits for an update that would happen anyway.
 
 CI builds the image in the Web job, starts it with the stack's flags, waits for `healthy`, runs the command line against its volume and checks that a socket from another site gets 403.
 

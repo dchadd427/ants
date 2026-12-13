@@ -127,7 +127,7 @@ The prediction is **on in every match of the network**, and no option of the com
 
 What a bot is, what it reads and how it sends its commands is described in [BOTS.md](BOTS.md#what-a-bot-is).
 
-The 1:1 core has no computer players: bots live in `ants_ai` only (project rule 5 in [`AGENTS.md`](../AGENTS.md)). The only computer behaviour inside the simulation is the original's own auto-engage reflex of the Combat Ant ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) section 5.36).
+The 1:1 core has no computer players: bots live in `ants_ai` only (see [`BOTS.md`](BOTS.md)). The only computer behaviour inside the simulation is the original's own auto-engage reflex of the Combat Ant ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) section 5.36).
 
 ### The rule
 

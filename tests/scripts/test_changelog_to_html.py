@@ -68,7 +68,7 @@ def read_text(path):
         return f.read()
 
 
-GITHUB = "https://github.com/dchadd427/ants"
+GITHUB = "https://github.com/dchadd427/ants-3d"
 BLOB = GITHUB + "/blob/main/"
 VOID = {"meta", "link", "img", "br", "hr", "input"}
 
@@ -371,10 +371,9 @@ class RealFile(unittest.TestCase):
         before = last_of_the_line.get((major, minor, number), "v%d.%d.%d" % (major, minor, number - 1))
         self.assertIn("## Older versions (%s and before)" % before, self.md)
         self.assertIn("Every release before " + first + ",", self.md)
-        for path in ("README.md", os.path.join("docs", "WORKFLOW.md")):
-            text = read_text(os.path.join(os.path.dirname(__file__), "..", "..", path))
-            self.assertIn("before " + first + " are only in git history", text, path)
-        self.assertIn("releases since " + first + " are in the short", read_text(os.path.join(REPO, "README.md")))
+        text = read_text(os.path.join(REPO, "README.md"))
+        self.assertIn("before " + first + " are only in git history", text, "README.md")
+        self.assertIn("releases since " + first + " are in the short", text)
 
     def test_the_changelog_is_short(self):
         self.assertLess(len(self.md), 60_000)
@@ -820,7 +819,7 @@ class DockerfileBuildsThePage(unittest.TestCase):
 
     def test_the_builder_copies_the_changelog_and_the_tool_and_no_document_of_docs(self):
         self.assertEqual([l for l in self.lines if l.startswith("COPY") and "/src/changelog/" in l and "--from" not in l],
-                         ["COPY CHANGELOG.md /src/changelog/CHANGELOG.md", "COPY tools/changelog_to_html.py export/public_changelog.py /src/changelog/"])
+                         ["COPY CHANGELOG.md /src/changelog/CHANGELOG.md", "COPY tools/changelog_to_html.py tools/public_changelog.py /src/changelog/"])
         self.assertEqual([l for l in self.lines if re.match(r"COPY\s+(--\S+\s+)*docs", l)], [])
 
     def test_the_runner_copies_the_page_and_the_data_file(self):

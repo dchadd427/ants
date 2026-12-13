@@ -1,6 +1,6 @@
 # Testing and CI
 
-How the game is tested and what CI runs for every pull request. `./run_tests.sh` runs every suite (decoders, simulation, network, server, bots, the application's screens, view fingerprints, an opaque-box E2E runner and the repository checks) and prints each result and time; CI runs the same. Every suite keeps a 100% pass rate ([`AGENTS.md`](../AGENTS.md), rule 2); the counts of tests and assertions are printed by `./run_tests.sh`, not kept in documents.
+How the game is tested and what CI runs for every pull request. `./run_tests.sh` runs every suite (decoders, simulation, network, server, bots, the application's screens, view fingerprints, an opaque-box E2E runner and the repository checks) and prints each result and time; CI runs the same. Every suite keeps a 100% pass rate (see [`../CONTRIBUTING.md`](../CONTRIBUTING.md)); the counts of tests and assertions are printed by `./run_tests.sh`, not kept in documents.
 
 Prerequisites and building: [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 
@@ -13,7 +13,7 @@ Prerequisites and building: [`BUILD_AND_RUN.md`](BUILD_AND_RUN.md).
 
 ## The three tiers
 
-Quick (`./run_tests.sh --fast`, after every change), full (CI, for every pull request) and deep (mutation checks, AddressSanitizer, soak and browser runs, for changes to the network, the rules or fairness): what each one is, when it runs and what it costs is in [`WORKFLOW.md`](WORKFLOW.md) ("The three test tiers"). `./run_tests.sh --fast --list` names the suites of the quick tier. The quick tier's test time on a 10-core Mac is about 25 seconds in parallel (100 serial), plus the build.
+Quick (`./run_tests.sh --fast`, after every change), full (CI, for every pull request) and deep (mutation checks, AddressSanitizer, soak and browser runs, for changes to the network, the rules or fairness): `./run_tests.sh --fast --list` names the suites of the quick tier (see also [`../CONTRIBUTING.md`](../CONTRIBUTING.md)). The quick tier's test time on a 10-core Mac is about 25 seconds in parallel (100 serial), plus the build.
 
 ## Master Test Suite
 
@@ -58,7 +58,7 @@ These rules bind every new or changed test and mutant spec. They keep the suite 
 
 **What a test may pin.** A test runs the code or the page and looks at what it does. It reads a source file as text only for: a number or table that two programs must agree on; a security or privacy setting that has nothing to run (a web server header, a hardening line, the legal sentences); the style contract of the web pages (one test file). It never pins a line of code, a selector, a sentence, a comment, or a count that an edit elsewhere can move. A test that reads text says first which defect it catches and why no run can. A new test must also fail without the code it tests.
 
-**When a mutant is worth having.** One per rule of the simulation, the state hash, the map files, the protocol, the server's and the hub's limits, a page's logic, and a tool that guards the maps or the merge gate, each caught by a test that runs the code. None of a document, a comment, markup, styling or a test, and none that only a text check catches. Its `old` text is the shortest unique piece that occurs once. A mutant that survives is a defect: fix the test, or remove the mutant when it guards no rule. How a spec is written and run: "Mutation checks" in [`WORKFLOW.md`](WORKFLOW.md).
+**When a mutant is worth having.** One per rule of the simulation, the state hash, the map files, the protocol, the server's and the hub's limits, a page's logic, and a tool that guards the maps or the merge gate, each caught by a test that runs the code. None of a document, a comment, markup, styling or a test, and none that only a text check catches. Its `old` text is the shortest unique piece that occurs once. A mutant that survives is a defect: fix the test, or remove the mutant when it guards no rule. Run specs with `python3 tools/mutate.py tests/data/<name>_mutants.json --keep-going --jobs 1` (see the docstring of `tools/mutate.py`).
 
 **What is never weakened or removed to make a change pass:** the C++ suites, the end-to-end runner and the shared test code (`tests/e2e`, `tests/common`); golden files, ledgers and recordings; the map library and the tests of the tools that guard it; the tests of the chat hub, above all those of its security and privacy rules; the web server tests; the legal sentences; numbers that a page and the server share; the download budgets.
 
@@ -94,7 +94,7 @@ cmake --build build_e2e
 
 Every pull request, every push to `main`, and every manual run is built and tested by GitHub Actions (`.github/workflows/ci.yml`). A newer push to a branch or pull request cancels the run of the older one.
 
-The five jobs of the table below are the checks that `main` requires, as [`WORKFLOW.md`](WORKFLOW.md#branches-pull-requests-and-releases) describes; CI does not deploy. The table is the public repository's workflow; the repository where the work is done is private, and its own checks (Linux only, on the maintainer's machine: the quick tier for a pull request, the full set once for each release or by hand) are in the documentation of the deploy.
+The five jobs of the table below are the required platform checks for `main` (alongside the Docker images check in `.github/workflows/ci.yml` and the quick tier in `.github/workflows/quick.yml`); CI runs exclusively on GitHub-hosted runners and does not deploy.
 
 The jobs run side by side, and the slowest Windows leg decides how long a run takes. On Linux and macOS the time is in the tests, not in the build (the compiler caches make a build a minute), so their work is shared between jobs that run at the same time, the legs (`Linux tests (...)`, `macOS tests (...)`; a Windows compiler has two, which both build everything, as a build takes 13 to 22 minutes there), and each required name is a small job that fails when a leg behind it failed, was cancelled or did not run, or when the first job failed. The first job, "Which checks does this change need?", decides on the light checks: a pull request of documents, web pages and their tests only skips the macOS and Windows legs (their names still report).
 

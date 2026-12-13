@@ -10,7 +10,7 @@ Usage: changelog_to_html.py IN.md OUT.html [REPO_BLOB_URL]
   --whats-new OUT.json    also writes the data file of the update notice (web/update_notice.js, docs/SITE_NAV.md "The update notice"): the live version (--version is required) and the newest
                           releases, each with only the bullets under **For players:** and **Fixes:** (see whats_new() below), never a title, a link or a commit
 
-An HTML comment (<!-- ... -->, the template at the top of CHANGELOG.md) is dropped, and so is every paragraph of the label **Details:** (a link to the commits of the work repository, which is private; export/public_changelog.py
+An HTML comment (<!-- ... -->, the template at the top of CHANGELOG.md) is dropped, and so is every paragraph of the label **Details:** (the commit range links; tools/public_changelog.py
 is the one place that reads a paragraph of a label).
 
 The page is in the Classic look of the front page: it links the site's /front/classic.css (the tokens, the buttons, the frame), preloads the font from /front/, and adds only the rules of its own panels here. Nothing else is loaded; a long line scrolls inside its panel.
@@ -32,14 +32,14 @@ import re
 import sys
 
 try:
-    import public_changelog                 # the one place that knows what a paragraph of a label is (export/public_changelog.py; the image copies it beside this file)
+    import public_changelog                 # the one place that knows what a paragraph of a label is (tools/public_changelog.py; the image copies it beside this file)
 except ImportError:
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "export"))
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import public_changelog
 
-# The paragraphs that the page leaves out: the commit range of the work repository, which is private (the public changelog leaves it out too, with the lines for operators)
+# The paragraphs that the page leaves out: the commit range links
 PAGE_LEFT_OUT = ("Details",)
-DEFAULT_REPO_BLOB = "https://github.com/dchadd427/ants/blob/main/"
+DEFAULT_REPO_BLOB = "https://github.com/dchadd427/ants-3d/blob/main/"
 
 # Releases to a page of the page (the script rounds the count of pages, so that the last page is never shorter than half a page), the same on a phone, and the width up to which the page is a phone's
 PAGE_SIZE = 10

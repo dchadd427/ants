@@ -28,7 +28,7 @@ concurrency:
   group: release-installers-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
-# Minimal read-only default permissions; nothing writes to this private source repository.
+# Minimal read-only default permissions; nothing writes to this source repository.
 permissions:
   contents: read
 

@@ -41,6 +41,12 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 - What: cgltf v1.14 by Johannes Kuhlmann, <https://github.com/jkuhlmann/cgltf>.
 - License: MIT License. The full text is in `third_party/cgltf/LICENSE`.
 
+### SQLite (database library)
+
+- Where: `third_party/sqlite/` (`sqlite3.c` and `sqlite3.h`, the official amalgamation, unchanged; `README.md` there names the version, the source and the hashes). Built as the static library `ants_sqlite` and linked by the dedicated server (not by the game or the web build).
+- What: SQLite 3.53.4, <https://www.sqlite.org/>, by D. Richard Hipp and the SQLite developers.
+- Licence: public domain. The author disclaims copyright to the source code (the blessing at the top of `sqlite3.h`); <https://www.sqlite.org/copyright.html>.
+
 ### Libre Franklin (font)
 
 - Where: `assets/fonts/LibreFranklin-Medium.ttf` and `assets/fonts/LibreFranklin-Black.ttf` (with `assets/fonts/LibreFranklin-OFL.txt`), plus the legacy copy in `Original-Ants/` and the web copy in `web/front/` (`LibreFranklin-Medium.ttf`, `LibreFranklin-OFL.txt`).
@@ -86,6 +92,23 @@ artwork, sounds, music and maps are not covered by it: they belong to their copy
 - Used by: the **Ants & Uncles** desktop launcher and lobby hub (`electron-client/`).
 - What: Electron (<https://www.electronjs.org/>), which bundles Chromium (<https://www.chromium.org/>) and Node.js (<https://nodejs.org/>), plus `electron-updater` (<https://github.com/electron-userland/electron-builder>) for desktop auto-updates (and dev-only `ws`, <https://github.com/websockets/ws>, MIT, used by the local dev stack and tests).
 - License: Electron is licensed under the MIT License; Chromium is licensed under a BSD-3-Clause license and other open-source licenses; Node.js is licensed under the MIT License; `electron-updater` is licensed under the MIT License. Full license texts are shipped with Electron builds (`LICENSE`, `LICENSES.chromium.html`).
+
+### DB-IP Lite, IP to Country Lite (the country list of the visit counter)
+
+- Used by: the chat hub's image (`Dockerfile.hub`, `hub/geodata.py`), which fetches the monthly list from <https://download.db-ip.com/free/> when it is built and turns it into a small file; never at run time, never by the game or the web page. Without the file every country is unknown.
+- Licence: Creative Commons Attribution 4.0 International (CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>). The credit that it asks for, "IP Geolocation by DB-IP" with a link to <https://db-ip.com>, is on the site's Legal page. The data is not in the repository, and no address is kept by the counter (`docs/ANALYTICS.md`).
+
+### Pillow (image conversion and 3D preview rendering)
+
+- Used by: the chat image converter (`Dockerfile.img`, pinned in `imgconv/requirements.txt`), the 3D asset pack stage (`Dockerfile`), and the server's 3D map thumbnail renderer (`Dockerfile.server`, `python3-pil`).
+- What: Pillow, <https://python-pillow.org/> (fork of PIL).
+- License: MIT-CMU (Historical Permission Notice and Disclaimer / HPND).
+
+### NumPy (3D asset pack build and map preview rendering)
+
+- Used by: the 3D asset pack stage (`Dockerfile`) and the server's 3D map thumbnail renderer (`Dockerfile.server`, `python3-numpy`).
+- What: NumPy, <https://numpy.org/>.
+- License: BSD-3-Clause License.
 
 ## Community Maps
 

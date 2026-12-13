@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""The public repository's CI workflow keeps its promises (run by ./run_tests.sh --fast and by the CI; the work repository's own workflow: tests/scripts/test_ci_workflow_private.py).
+"""The CI workflow (.github/workflows/ci.yml) keeps its promises (run by ./run_tests.sh --fast and by CI; quick.yml, the Docker images job, the run_tests.sh table, and release-installers.yml are held by tests/scripts/test_ci_workflow_private.py).
 
-main is protected: a change merges only through a pull request whose five checks pass, and the checks are named by their JOB NAMES. A renamed or split job would make every
+main is protected: a change merges only through a pull request whose five platform checks pass, and the checks are named by their JOB NAMES. A renamed or split job would make every
 pull request unmergeable. Read as text (no YAML library is needed; with PyYAML the structure
-is checked too). The workflow is the file that this tree has as `.github/workflows/ci.yml`; in the work repository, where that file is its own, it is the overlay's version of it
-(export/overlay/.github/workflows/ci.yml), which the export puts in its place:
+is checked too):
 
   - the five required job names (each is a small job: linux, macos, windows_2022, windows_2026, web), MSVC 2022 and MSVC 2026 for every event, the
     triggers (no push to other branches; a pull request is also judged again when it is edited)
@@ -42,9 +41,9 @@ import ci_workflow as ci  # noqa: E402
 from ci_workflow import (Workflow, aggregate_passes, checkouts_that_keep_credentials, evaluate, function_of, is_test_step, legs_of, problems_of_ctest,  # noqa: E402
                          problems_of_the_legs, problems_of_the_light_checks, read, step_if, step_title, steps_that_run, title)
 
-# The workflow of the public repository: in the work repository the overlay's version of it, in the exported tree the file itself
-WORKFLOW = os.path.join(REPO, "export", "overlay", ".github", "workflows", "ci.yml")
-W = Workflow(WORKFLOW, os.path.join(REPO, ".github", "workflows", "ci.yml"))
+# The CI workflow of this repository
+WORKFLOW = os.path.join(REPO, ".github", "workflows", "ci.yml")
+W = Workflow(WORKFLOW)
 WORKFLOW = W.path
 TEXT, LINES = W.text, W.lines
 yaml = ci.yaml                                                                             # (macOS runners have no PyYAML: the text checks are the guard there)
@@ -106,16 +105,17 @@ class RequiredChecks(unittest.TestCase):
 
 
 class NoDeploy(unittest.TestCase):
-    """CI does not deploy: the site follows main through the host's own automatic update (docs/WORKFLOW.md)."""
+    """CI does not deploy: there is no deploy job, no secret, and no repository variable in the workflow."""
 
     def test_there_is_no_deploy_job_no_secret_and_no_repository_variable(self):
         self.assertNotIn("deploy", job_ids())
-        self.assertEqual(job_ids()[-2:], ["web_build", "web"])      # (the web leg, and the job that carries its name last: no job that no required check waits for)
+        self.assertEqual(job_ids()[-4:], ["web_build", "web", "web_images", "image_files"])
         code = "\n".join(l for l in LINES if not l.lstrip().startswith("#"))
         self.assertNotIn("secrets.", code)
         self.assertNotIn("vars.", code)
         self.assertNotIn("webhook", code.lower())
         self.assertNotIn("deploy", code.lower())
+        self.assertNotIn("self-hosted", code.lower())
 
     def test_only_the_workflow_has_a_concurrency_group_and_it_is_the_runs_own(self):
         for job in job_ids():
@@ -338,7 +338,7 @@ class TheWebJob(unittest.TestCase):
         self.assertNotIn("-p ", "\n".join(block), "no port of the runner is opened to the container")
 
     def test_the_script_is_in_the_tree_that_runs_the_workflow(self):
-        self.assertTrue(any(os.path.isfile(os.path.join(REPO, *path.split("/"))) for path in ("export/overlay/ci/web_check.sh", "ci/web_check.sh")), "ci/web_check.sh")
+        self.assertTrue(os.path.isfile(os.path.join(REPO, "ci", "web_check.sh")), "ci/web_check.sh")
         for path in ("build_web.sh", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/run_python_tests.py"):
             self.assertTrue(os.path.isfile(os.path.join(REPO, path)), "the script runs " + path)
 
@@ -601,7 +601,7 @@ class Structure(unittest.TestCase):
         cls.doc = yaml.safe_load(TEXT)
 
     def test_it_parses_and_the_jobs_are_these(self):
-        self.assertEqual(list(self.doc["jobs"]), ["changes", "linux_tests", "linux", "macos_tests", "macos", "windows_tests", "windows_2022", "windows_2026", "web_build", "web"])
+        self.assertEqual(list(self.doc["jobs"]), ["changes", "linux_tests", "linux", "macos_tests", "macos", "windows_tests", "windows_2022", "windows_2026", "web_build", "web", "web_images", "image_files"])
 
     def test_the_triggers(self):
         on = self.doc[True] if True in self.doc else self.doc["on"]                       # (YAML 1.1 reads `on` as true)

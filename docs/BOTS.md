@@ -8,7 +8,7 @@ A bot is a **virtual client**: a seat in a match whose commands are produced by 
 
 ## The rule
 
-Project rule 5 ([`AGENTS.md`](../AGENTS.md)) allows bots as virtual clients, in the `ants_ai` library only:
+Bots are implemented strictly as virtual clients, in the `ants_ai` library only:
 
 - A bot uses the public command interface of a human: a `Command` (group move, special, attack, stop, hatch, the alliance commands) through the `CommandSink` of a local game or the sequencer of a room. `SimulationEngine::apply_command` validates every command, so a bot has a human's powers and cannot break a rule.
 

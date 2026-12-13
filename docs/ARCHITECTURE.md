@@ -1,6 +1,6 @@
 # Architecture and source tree
 
-Where everything is in the repository, and how the code fits together. The game is a set of C++17 libraries (assets, simulation, network, computer players, control interface, dedicated server, application); the tree says what each folder holds, and the diagram shows how a command travels through the layers. The public repository has its own version of this page, `export/overlay/docs/ARCHITECTURE.md`, without the server and the site: a change to the tree or the layers is made in both.
+Where everything is in the repository, and how the code fits together. The game is a set of C++17 libraries (assets, simulation, network, computer players, control interface, dedicated server, application); the tree says what each folder holds, and the diagram shows how a command travels through the layers.
 
 ## Directory Structure
 
@@ -48,8 +48,6 @@ ants-cross-platform/
 │   │                                   # restart records
 │   ├── BOTS.md                         # Bots (computer players): the rule, fairness, architecture, difficulty
 │   │                                   # levels, the standard bot, running bots, known limits
-│   ├── WORKFLOW.md                     # How work flows: the three test tiers, branches and releases, the deploy, the
-│   │                                   # version policy, the changelog template
 │   ├── GAME_REVERSE_ENGINEERING.md     # The mechanics reference (ground truth per system)
 │   ├── ORIGINAL_PROGRAM.md             # How the remake is tied to the original: what comes from it, where your own
 │   │                                   # copy of the program goes, the tools and tests that read it
@@ -248,7 +246,7 @@ ants-cross-platform/
 ├── SECURITY.md                         # How to report a problem privately, what is in scope and what to expect
 ├── VERSION                             # The one place the version is written (one line, MAJOR.MINOR.PATCH); the
 │                                       # build generates the C++ header from it
-└── AGENTS.md                           # Project rules for contributors and coding agents
+└── CONTRIBUTING.md                     # Contributor guidelines, test commands, and pull request expectations
 ```
 
 - The six maps in `Original-Ants/Maps/` are the original's ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) section 4: TREASURE, GAUNTLET, ISLANDS, MEDIUM, SMALL and TINY).

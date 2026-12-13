@@ -58,7 +58,7 @@ print_usage() {
     echo "  -h, --help       Display this help message and exit"
     echo ""
     echo "--fast filters whatever the tier options select to the quick suites (./run_tests.sh --sim --fast: only the quick simulation suites)."
-    echo "The summary prints the time of every suite and the slowest ones. Tiers and when each runs: docs/WORKFLOW.md."
+    echo "The summary prints the time of every suite and the slowest ones. Tiers and when each runs: docs/TESTING.md."
     echo "Suites that are independent run at the same time: each suite's output is kept in a buffer of its own and printed in the order of the table, with the times and the"
     echo "totals as in a serial run; every suite has a temporary folder of its own (TMPDIR). A suite that needs a port, a folder or a quiet machine says so in the table"
     echo "(exclusive, lock=NAME, weight=N); the times of a parallel run grow with the load of the machine. The result of every suite is the same as in a serial run."
@@ -388,11 +388,7 @@ define_suites() {
 
     # 5. repository checks (python3; no build)
     suite "5.1"    tools  1 "-"                          "Version / Changelog / README Consistency"                  "VERSION CONSISTENCY (the file VERSION against CHANGELOG.md and README.md)" 'python3 tools/check_version_consistency.py'
-    suite "5.2"    tools  1 "-"                          "Tool and Script Tests (python: tests/scripts/test_*.py)"   "TOOL AND SCRIPT TESTS (changelog pages, version tools, the generated header, this script, the release, mutation and deploy tools)" 'python3 tests/scripts/run_python_tests.py ${ANTS_BREAKS_SINCE+--breaks-since="$ANTS_BREAKS_SINCE"}' "cost=25 weight=6 limit=2700"
-    # 5.3 the lists of the export: only the work repository has export/ (the public repository's tree has none, and its quick tier has no such suite)
-    if [ -f "$PROJECT_ROOT/export/classify.py" ]; then
-        suite "5.3"    tools  1 "-"                          "Export Lists (every file on one list)"                     "EXPORT LISTS (every tracked file on exactly one of the two lists of export/, then the links of the tree that the export makes, then the report-only scan of the words that must not read in the public tree: export/README.md)" 'python3 export/classify.py && python3 export/check_export.py --links'
-    fi
+    suite "5.2"    tools  1 "-"                          "Tool and Script Tests (python: tests/scripts/test_*.py)"   "TOOL AND SCRIPT TESTS (changelog pages, version tools, the generated header, this script, the release and mutation tools)" 'python3 tests/scripts/run_python_tests.py ${ANTS_BREAKS_SINCE+--breaks-since="$ANTS_BREAKS_SINCE"}' "cost=25 weight=6 limit=2700"
 }
 
 # The suites come from define_suites, unless a test of this script gives its own table (tests/scripts/test_run_tests.py: ANTS_RUN_TESTS_TABLE=<file> that calls `suite`
@@ -444,7 +440,7 @@ echo -e "${BOLD}${CYAN}=========================================================
 echo -e "${BOLD}${CYAN}                 ANTS ENGINE REMAKE - MASTER TEST RUNNER              ${RESET}"
 echo -e "${BOLD}${CYAN}======================================================================${RESET}"
 if [ "$FAST" -eq 1 ]; then
-    echo -e "${YELLOW}[FAST] The quick tier only: ${#SELECTED[@]} suites (the full run is ./run_tests.sh; tiers: docs/WORKFLOW.md)${RESET}"
+    echo -e "${YELLOW}[FAST] The quick tier only: ${#SELECTED[@]} suites (the full run is ./run_tests.sh; tiers: docs/TESTING.md)${RESET}"
 fi
 
 # Clean Build Directories if requested

@@ -6,21 +6,38 @@ It fails safe: a class that is not in MAP runs; with no base, a base that git ca
 MACHINERY, which chooses and runs the checks and is the machine that they run on, runs every one. A plain ./run_tests.sh (no --breaks-since) runs them all. Nothing runs them all by itself from time to
 time: what changes on the machine without a change of a file (the packages that a job installs with apt-get) is seen by a run by hand.
 
-A pattern is that of export/classify.py: `**` any depth, `*` any run of characters but `/`, `?` one character.
+Pattern syntax: `**` any depth, `*` any run of characters but `/`, `?` one character.
 """
 import os
 import re
 import subprocess
-import sys
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(REPO, "export"))
-from classify import glob_to_regex  # noqa: E402
+
+
+def glob_to_regex(pat):
+    out = []
+    i = 0
+    while i < len(pat):
+        c = pat[i]
+        if c == "*":
+            if pat.startswith("**", i):
+                out.append(".*")
+                i += 2
+                continue
+            out.append("[^/]*")
+        elif c == "?":
+            out.append("[^/]")
+        else:
+            out.append(re.escape(c))
+        i += 1
+    return re.compile("^" + "".join(out) + "$")
+
 
 BREAK_NAME = re.compile(r"Mutant|NotVacuous")
 
 MACHINERY = (".github/workflows/**", "tests/scripts/break_checks.py", "tests/scripts/run_python_tests.py", "tests/scripts/costs_private.py", "tests/scripts/mutant_shard.py",
-             "tests/scripts/mutant_specs.py", "tests/scripts/private_files.py", "tools/private/runner/Dockerfile")      # (the last: the pin of the runner's image, which has node, python and the compiler)
+             "tests/scripts/mutant_specs.py", "tests/scripts/private_files.py")
 
 # The pages of the site and of the game, as the checks of the site copy and read them
 PAGES = ("web/*.html", "web/*.js", "web/*.css", "web/front/*.js", "web/front/*.css", "web/site/*")
@@ -52,7 +69,7 @@ MAP = {
                                               "web/admin.css", "web/admin_page.js", "web/admin_bots.js", "web/admin_analytics.js", "web/admin_map_pick.js", "web/local_time.js"),
     "test_web_analytics.TheChecksAreNotVacuous": ("tests/scripts/test_web_analytics.py", "tests/data/web_analytics*mutants.json", "web/analytics.js", "web/admin_analytics.js",
                                                   "web/local_time.js", "tests/scripts/web_analytics_check.js", "tests/scripts/web_admin_analytics_check.js", "tests/scripts/site_pages.py",
-                                                  "tools/changelog_to_html.py") + SIZES + MAPMAKER_NODE,
+                                                  "tools/changelog_to_html.py", "tools/public_changelog.py") + SIZES + MAPMAKER_NODE,
     "test_web_edge.TheMouseSettingMutants": ("tests/scripts/test_web_edge.py", "tests/data/pointer_lock*mutants.json", "web/shell.html", "web/player_boot.js", "web/player_viewport.js",
                                              "web/shapes.js", "web/front/name_letters.js", "tests/scripts/web_edge_check.js", "tests/scripts/web_menu_handover_check.js"),
     "test_web_game_menu.TheMutants": GAME_MENU,
@@ -98,7 +115,7 @@ MAP = {
                                        "web/player_boot.js", "web/player_viewport.js", "web/shapes.js", "web/shape_picker.js", "web/front/name_letters.js",
                                        "tests/scripts/web_touch_keys*.js", "tests/scripts/web_edge_check.js", "tests/scripts/web_game_menu_check.js", "tests/data/game_menu_*.json") + SIZES,
     "test_web_update_notice.TheChecksAreNotVacuous": ("tests/scripts/test_web_update_notice.py", "tests/data/update_notice*mutants.json", "web/update_notice.js", "web/shell.html",
-                                                     "web/player_boot.js", "tests/scripts/web_update_notice_check.js", "tools/changelog_to_html.py") + SIZES + MAPMAKER_NODE,
+                                                     "web/player_boot.js", "tests/scripts/web_update_notice_check.js", "tools/changelog_to_html.py", "tools/public_changelog.py") + SIZES + MAPMAKER_NODE,
     "test_web_wake_lock.TheChecksAreNotVacuous": ("tests/scripts/test_web_wake_lock.py", "tests/data/wake_lock*mutants.json", "web/wake_lock.js", "web/shell.html",
                                                   "web/player_boot.js", "tests/scripts/web_wake_lock_check.js") + WAKE_LOCK_HELPERS,
 }
