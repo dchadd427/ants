@@ -701,10 +701,10 @@ function findGameBinarySafe(options) {
   return '';
 }
 
-const RELEASE_REPO_BASE_URL = 'https://github.com/dchadd427/ants-dist/releases';
+const RELEASE_REPO_BASE_URL = 'https://github.com/dchadd427/ants/releases';
 const RELEASE_LATEST_URL = `${RELEASE_REPO_BASE_URL}/latest`;
 const RELEASE_SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const RELEASE_PATH_RE = /^\/dchadd427\/ants-dist\/releases\/(?:latest|tag\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/;
+const RELEASE_PATH_RE = /^\/dchadd427\/ants\/releases\/(?:latest|tag\/v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)$/;
 
 function parseCodesignHasDeveloperId(output) {
   if (typeof output !== 'string' || !output.trim()) return false;

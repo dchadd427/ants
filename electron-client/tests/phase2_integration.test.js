@@ -1682,16 +1682,16 @@ test('Track 16: Bottom-Right Sidebar Ant Showcase balanced 118px box & Preview 1
   }
 });
 
-test('Track 19: ants-dist publish target, Windows SDL2 DLL bundling, intact macOS/Linux binaries, and Download App CTA link', () => {
+test('Track 19: ants publish target, Windows SDL2 DLL bundling, intact macOS/Linux binaries, and Download App CTA link', () => {
   const pkg = JSON.parse(readText('package.json'));
   const html = readText('renderer/index.html');
 
-  // 1. electron-updater / electron-builder publish target points to dchadd427/ants-dist
+  // 1. electron-updater / electron-builder publish target points to dchadd427/ants
   assert.ok(pkg.build && Array.isArray(pkg.build.publish) && pkg.build.publish.length >= 1, 'build.publish[0] must be configured');
   assert.deepEqual(pkg.build.publish[0], {
     provider: 'github',
     owner: 'dchadd427',
-    repo: 'ants-dist',
+    repo: 'ants',
   });
 
   // 2. Windows installer bundles ants.exe alongside both SDL2 runtime DLLs into bin/
@@ -1710,15 +1710,15 @@ test('Track 19: ants-dist publish target, Windows SDL2 DLL bundling, intact macO
     { from: '../build/src/ants_app/ants', to: 'bin/ants' },
   ]);
 
-  // 4. #btnDownloadDesktopApp points to dchadd427/ants-dist releases/latest (not source repo dchadd427/ants)
+  // 4. #btnDownloadDesktopApp points to dchadd427/ants releases/latest
   const downloadMatch = /<a\b[^>]*id="btnDownloadDesktopApp"[^>]*>/i.exec(html);
   assert.ok(downloadMatch, '#btnDownloadDesktopApp anchor must exist in index.html');
   assert.match(
     downloadMatch[0],
-    /href="https:\/\/github\.com\/dchadd427\/ants-dist\/releases\/latest"/,
-    '#btnDownloadDesktopApp must point to https://github.com/dchadd427/ants-dist/releases/latest'
+    /href="https:\/\/github\.com\/dchadd427\/ants\/releases\/latest"/,
+    '#btnDownloadDesktopApp must point to https://github.com/dchadd427/ants/releases/latest'
   );
-  assert.ok(!html.includes('github.com/dchadd427/ants/releases'), 'index.html must not reference source repo dchadd427/ants release URL');
+  assert.ok(!html.includes('github.com/dchadd427/ants-dist/releases'), 'index.html must not reference legacy ants-dist release URL');
 });
 
 test('Discord avatars: non-teardown of unchanged #profileAvatar & sidebar .p-av, failed-URL cache suppression, and authoritative pics clearing', () => {

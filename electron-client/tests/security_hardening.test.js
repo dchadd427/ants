@@ -720,7 +720,7 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   assert.ok(pkg.devDependencies && pkg.devDependencies['electron-builder'], 'electron-builder must be in devDependencies');
   assert.ok(pkg.build.files.includes('!src/preview_cache_3d.js'), 'build.files must exclude preview_cache_3d.js');
   assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].owner, 'dchadd427', 'publish[0].owner must be dchadd427');
-  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].repo, 'ants-dist', 'publish[0].repo must be ants-dist');
+  assert.equal(pkg.build.publish && pkg.build.publish[0] && pkg.build.publish[0].repo, 'ants', 'publish[0].repo must be ants');
   const winExtraTargets = (pkg.build.win && pkg.build.win.extraResources ? pkg.build.win.extraResources : []).map((e) => e && e.to);
   for (const binFile of ['bin/ants.exe', 'bin/SDL2.dll', 'bin/SDL2_ttf.dll']) {
     assert.ok(winExtraTargets.includes(binFile), `build.win.extraResources must include ${binFile}`);
@@ -746,7 +746,7 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
   );
   assert.ok(installerNsh.includes('Delete "$DESKTOP\\Ants.lnk"'), 'installer.nsh must remove Desktop Ants.lnk on uninstall');
   assert.ok(installerNsh.includes('Delete "$SMPROGRAMS\\Ants.lnk"'), 'installer.nsh must remove Start Menu Ants.lnk on uninstall');
-  assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants-dist/releases/latest"'), 'index.html Download App link must point to dchadd427/ants-dist');
+  assert.ok(indexHtml.includes('href="https://github.com/dchadd427/ants/releases/latest"'), 'index.html Download App link must point to dchadd427/ants');
   assert.ok(indexHtml.includes(`v${rootVersion}`), 'index.html version chip must match VERSION');
   assert.ok(bridgeJs.includes(`APP_VERSION = '${rootVersion}'`), 'platform_bridge.js APP_VERSION must match VERSION');
 
@@ -975,45 +975,46 @@ test('security_guards: parseCodesignHasDeveloperId detects Developer ID and reje
 test('security_guards: buildValidatedReleaseUrl and isAllowedReleaseDownloadUrl strictly pin GitHub releases', () => {
   assert.equal(
     guards.buildValidatedReleaseUrl('0.24.5'),
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.5'
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.5'
   );
   assert.equal(
     guards.buildValidatedReleaseUrl('v1.2.3-beta.1'),
-    'https://github.com/dchadd427/ants-dist/releases/tag/v1.2.3-beta.1'
+    'https://github.com/dchadd427/ants/releases/tag/v1.2.3-beta.1'
   );
   assert.equal(
     guards.buildValidatedReleaseUrl('  0.24.4  '),
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4'
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4'
   );
 
   for (const badVer of ['', null, undefined, 123, '../evil', '0.24.5?x=1', '0.24.5#frag', '0.24', 'latest']) {
     const built = guards.buildValidatedReleaseUrl(badVer);
-    assert.equal(built, 'https://github.com/dchadd427/ants-dist/releases/latest');
+    assert.equal(built, 'https://github.com/dchadd427/ants/releases/latest');
     assert.equal(guards.isAllowedReleaseDownloadUrl(built), true);
   }
 
   const allowed = [
-    'https://github.com/dchadd427/ants-dist/releases/latest',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v1.0.0-rc.2',
+    'https://github.com/dchadd427/ants/releases/latest',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4',
+    'https://github.com/dchadd427/ants/releases/tag/v1.0.0-rc.2',
   ];
   for (const url of allowed) {
     assert.equal(guards.isAllowedReleaseDownloadUrl(url), true, `must allow ${url}`);
   }
 
   const blocked = [
-    'http://github.com/dchadd427/ants-dist/releases/latest',
-    'https://evil.com/dchadd427/ants-dist/releases/latest',
-    'https://github.com/other/ants-dist/releases/latest',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?download=1',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4?',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4#top',
-    'https://user:pass@github.com/dchadd427/ants-dist/releases/latest',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/../evil',
-    'https://github.com/dchadd427/ants-dist/releases/tag/v0.24.4/extra',
-    'https://github.com/dchadd427/ants-dist/releases/download/v0.24.4/Ants.dmg',
-    'https://github.com\\dchadd427/ants-dist/releases/latest',
-    'https://github.com/dchadd427/ants-dist/releases/latest\n',
+    'http://github.com/dchadd427/ants/releases/latest',
+    'https://evil.com/dchadd427/ants/releases/latest',
+    'https://github.com/other/ants/releases/latest',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4?download=1',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4?',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4#top',
+    'https://user:pass@github.com/dchadd427/ants/releases/latest',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4/../evil',
+    'https://github.com/dchadd427/ants/releases/tag/v0.24.4/extra',
+    'https://github.com/dchadd427/ants/releases/download/v0.24.4/Ants.dmg',
+    'https://github.com\\dchadd427/ants/releases/latest',
+    'https://github.com/dchadd427/ants/releases/latest\n',
+    'https://github.com/dchadd427/ants-dist/releases/latest',
     '',
     null,
   ];
@@ -1192,13 +1193,13 @@ test('main.js updater: unsigned packaged macOS disables autoDownload and opens v
       const availMsg = sentMessages.find((m) => m.channel === 'updater:status' && m.payload.status === 'available');
       assert.ok(availMsg, 'must emit updater:status available');
       assert.equal(availMsg.payload.manualDownload, true);
-      assert.equal(availMsg.payload.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
+      assert.equal(availMsg.payload.releaseUrl, 'https://github.com/dchadd427/ants/releases/tag/v0.25.0');
 
       const installRes = await ipcHandlers.get('updater:install')(authEvent);
       assert.equal(installRes.ok, true);
       assert.equal(installRes.manualDownload, true);
-      assert.equal(installRes.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0');
-      assert.deepEqual(externalOpens, ['https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0']);
+      assert.equal(installRes.releaseUrl, 'https://github.com/dchadd427/ants/releases/tag/v0.25.0');
+      assert.deepEqual(externalOpens, ['https://github.com/dchadd427/ants/releases/tag/v0.25.0']);
       assert.equal(getQuitAndInstallCalls(), 0);
       assert.equal(getCodesignCalls(), 1, 'codesign result remains cached across install');
 

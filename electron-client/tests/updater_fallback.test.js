@@ -66,7 +66,7 @@ test('checkGithubLatestReleaseFallback reports available update with validated r
       async json() {
         return {
           tag_name: 'v0.26.0',
-          html_url: 'https://github.com/dchadd427/ants-dist/releases/tag/v0.26.0',
+          html_url: 'https://github.com/dchadd427/ants/releases/tag/v0.26.0',
         };
       },
     };
@@ -83,7 +83,7 @@ test('checkGithubLatestReleaseFallback reports available update with validated r
     status: 'available',
     manualDownload: true,
     version: '0.26.0',
-    releaseUrl: 'https://github.com/dchadd427/ants-dist/releases/tag/v0.26.0',
+    releaseUrl: 'https://github.com/dchadd427/ants/releases/tag/v0.26.0',
   });
 });
 
@@ -107,7 +107,7 @@ test('checkGithubLatestReleaseFallback replaces untrusted html_url with validate
   assert.equal(res.ok, true);
   assert.equal(res.status, 'available');
   assert.equal(res.manualDownload, true);
-  assert.equal(res.releaseUrl, 'https://github.com/dchadd427/ants-dist/releases/tag/v0.26.1');
+  assert.equal(res.releaseUrl, 'https://github.com/dchadd427/ants/releases/tag/v0.26.1');
 });
 
 test('checkGithubLatestReleaseFallback reports not-available when already up to date', async () => {
@@ -117,7 +117,7 @@ test('checkGithubLatestReleaseFallback reports not-available when already up to 
     async json() {
       return {
         tag_name: 'v0.25.0',
-        html_url: 'https://github.com/dchadd427/ants-dist/releases/tag/v0.25.0',
+        html_url: 'https://github.com/dchadd427/ants/releases/tag/v0.25.0',
       };
     },
   });

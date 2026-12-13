@@ -1,9 +1,9 @@
 # Release installers: manual-only workflow that builds the Ants & Uncles native 3D game binary (`ants`, with `-DANTS_RELEASE_BUILD=ON`) and packages the Electron desktop installers
-# (Windows NSIS, macOS DMG + ZIP, Linux AppImage) via `electron-builder`, then optionally publishes them and their updater metadata to `dchadd427/ants-dist`.
+# (Windows NSIS, macOS DMG + ZIP, Linux AppImage) via `electron-builder`, then optionally publishes them and their updater metadata to `dchadd427/ants` Releases.
 #
 # Triggered strictly by hand (`workflow_dispatch` only; never runs on push, pull_request, or release). By default `inputs.publish` is `false` (dry-run): installers are built and kept as
-# workflow artifacts without touching `dchadd427/ants-dist`. Only when the maintainer sets `publish: true` AND configures `secrets.ANTS_DIST_TOKEN` does the final `publish` job (which builds
-# nothing and has read-only permissions on this source repository) create/update the release on `dchadd427/ants-dist` and upload the installers, updater manifests, and `SHA256SUMS`.
+# workflow artifacts without publishing a GitHub Release. Only when the maintainer sets `publish: true` does the final `publish` job (which builds nothing and is the only job granted
+# `contents: write`) create/update the release on `dchadd427/ants` and upload the installers, updater manifests, and `SHA256SUMS`.
 #
 # Every action is pinned by the commit of its release (with the release tag in a comment after it for Dependabot), every checkout keeps no credentials (`persist-credentials: false`),
 # every downloaded archive is verified by SHA-256 before extraction, and no expression reaches a shell script directly.
@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       publish:
-        description: "Publish installers and updater metadata to dchadd427/ants-dist (requires secrets.ANTS_DIST_TOKEN; default false = dry-run artifacts only)"
+        description: "Publish installers and updater metadata to dchadd427/ants Releases (default false = dry-run artifacts only)"
         required: false
         type: boolean
         default: false
@@ -385,15 +385,15 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # Builds nothing: collects the three platform installer artifacts, computes and verifies SHA256SUMS, uploads the combined dry-run artifact, and ONLY uploads to dchadd427/ants-dist
-  # when inputs.publish is true and secrets.ANTS_DIST_TOKEN is configured.
+  # Builds nothing: collects the three platform installer artifacts, computes and verifies SHA256SUMS, uploads the combined dry-run artifact, and ONLY uploads to dchadd427/ants
+  # Releases when inputs.publish is true.
   publish:
-    name: Collect checksums and optionally publish to dchadd427/ants-dist
+    name: Collect checksums and optionally publish to dchadd427/ants
     needs: [plan, windows, macos, linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
-      contents: read
+      contents: write
       actions: read
     steps:
       - name: Collect platform installer artifacts
@@ -429,22 +429,23 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      - name: Publish installers to dchadd427/ants-dist
+      - name: Publish installers to dchadd427/ants
         if: ${{ inputs.publish }}
         env:
-          GH_TOKEN: ${{ secrets.ANTS_DIST_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
-          DIST_REPO: dchadd427/ants-dist
+          COMMIT_SHA: ${{ needs.plan.outputs.sha }}
+          RELEASE_REPO: dchadd427/ants
         run: |
           if [ -z "$GH_TOKEN" ]; then
-            echo "::error::inputs.publish is true, but secrets.ANTS_DIST_TOKEN is not set; refusing to upload to $DIST_REPO"
+            echo "::error::inputs.publish is true, but GH_TOKEN is not set; refusing to upload to $RELEASE_REPO"
             exit 1
           fi
           shopt -s nullglob
           files=(dist/*)
           [ "${#files[@]}" -gt 0 ] || { echo "::error::no installer files in dist/"; exit 1; }
-          if ! gh release view "$TAG" --repo "$DIST_REPO" > /dev/null 2>&1; then
-            gh release create "$TAG" --repo "$DIST_REPO" --title "Ants & Uncles $TAG" --notes "Desktop installers and updater manifests for Ants & Uncles $TAG."
+          if ! gh release view "$TAG" --repo "$RELEASE_REPO" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$RELEASE_REPO" --target "$COMMIT_SHA" --title "Ants & Uncles $TAG" --notes "Desktop installers and updater manifests for Ants & Uncles $TAG."
           fi
-          gh release upload "$TAG" --repo "$DIST_REPO" --clobber "${files[@]}"
-          gh release view "$TAG" --repo "$DIST_REPO" --json assets --jq '.assets[].name'
+          gh release upload "$TAG" --repo "$RELEASE_REPO" --clobber "${files[@]}"
+          gh release view "$TAG" --repo "$RELEASE_REPO" --json assets --jq '.assets[].name'

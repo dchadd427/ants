@@ -6,7 +6,7 @@ A faithful, deterministic C++17 remake and modern 3D port of the 1998 real-time 
 
 The engine loads the original game's data archive (`ants.chd`) and maps (`Maps/*.LVL`) directly without pre-conversion, with simulation mechanics re-derived from the original program ([The original program](docs/ORIGINAL_PROGRAM.md)).
 
-**Current version: v0.27.3** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history.
+**Current version: v0.27.4** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history.
 
 ## Highlights
 
@@ -25,7 +25,7 @@ Open **[beta.playants.org](https://beta.playants.org)** — nothing to install. 
 
 ### Desktop App (`electron-client/`)
 
-Prebuilt desktop installers (Windows NSIS, macOS DMG/ZIP, Linux AppImage) are published to [`dchadd427/ants-dist`](https://github.com/dchadd427/ants-dist/releases/latest) via `.github/workflows/release-installers.yml`.
+Prebuilt desktop installers (Windows NSIS, macOS DMG/ZIP, Linux AppImage) are published to [`dchadd427/ants` Releases](https://github.com/dchadd427/ants/releases/latest) via `.github/workflows/release-installers.yml`.
 
 To run the desktop hub client from source against `beta.playants.org`:
 

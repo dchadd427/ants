@@ -21,7 +21,7 @@
     var PIC_HEX_RE = /^[0-9a-f]{32}$/;
     var LOGIN_POLL_MS = 4000;
     var LOGIN_POLL_MAX = 45;
-    var DESKTOP_RELEASE_URL = 'https://github.com/dchadd427/ants-dist/releases/latest';
+    var DESKTOP_RELEASE_URL = 'https://github.com/dchadd427/ants/releases/latest';
 
     function isAdminRole(role) {
         var r = String(role || '').toLowerCase();

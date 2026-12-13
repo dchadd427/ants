@@ -26,6 +26,22 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.27.4 - 2026-12-12 - All Active Lobbies, Presence Cleanup, and Direct Desktop Updates
+
+**For players:**
+- Every active public and private lobby (including full, starting, and rematch-reserved rooms) now appears in the lobby list, while private room codes and non-host names stay hidden.
+- Desktop app updates and download links now point directly to `dchadd427/ants` Releases so future updates arrive directly from the main repository.
+
+**Fixes:**
+- Cleared stale `WAITING` and `PLAYING` player presence statuses when leaving a lobby, finishing a solo match, or failing to join a room.
+- Disabled Join and skipped Quick Join on full, private, starting, or rematch-reserved lobby cards.
+
+**For operators:**
+- Added Phase 1 load-balancing support: `ants_server` `/healthz`, `/readyz`, and graceful drain (`POST /drain` + `SIGUSR2`), deep `/hub/healthz?deep=1` with trusted-proxy reserve slots, threaded `imgconv` `/health` + `SIGTERM`, configurable nginx upstreams/DNS/proxy presets, `/ws/<shard>` routing, `docker-compose.scale.yml`, `docker-compose.staging.yml`, and `docs/LOAD_BALANCING.md`.
+- Enabled GitHub-hosted CodeQL analysis, contributor templates, and direct desktop installer publishing to `dchadd427/ants`.
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/3ab90c9c2...cfb6aea47)
+
 ## v0.27.3 - 2026-12-11 - Full-Quality Web Ground, Base Shadow Tracking, Mac Settings Sizing, and FPS Limit Sync
 
 **For players:**

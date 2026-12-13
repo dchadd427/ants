@@ -6,7 +6,7 @@ const {
 } = require('./security_guards');
 
 const GITHUB_LATEST_RELEASE_API_URL =
-  'https://api.github.com/repos/dchadd427/ants-dist/releases/latest';
+  'https://api.github.com/repos/dchadd427/ants/releases/latest';
 const PERIODIC_UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 

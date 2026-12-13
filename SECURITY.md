@@ -33,4 +33,4 @@ Key assets protected by the architecture: player accounts and Discord sessions, 
 - **Chat hub (`ants-hub`):** Isolated on `ants-internal`; enforces Origin/`Sec-Fetch-Site`, `__Host-` cookies, constant-time hashed session/AI keys, parameterized SQL, and per-IP rate limits from trusted proxies only.
 - **Game server (`ants-server`):** Isolated on `ants-internal`; stamps every gameplay command with the connection's seat, validates map/replay/protocol payloads, and never logs generated control secrets.
 - **Image converter (`ants-img`):** Walled inside `img-network` (`internal: true`, no secrets, no volumes, no egress); re-encodes uploaded images in bounded child processes with pixel, memory, and time caps.
-- **CI & desktop distribution (`ants-dist`):** Dependencies are pinned by digest/hash/commit; release installers and update manifests are published exclusively from maintainer-controlled releases.
+- **CI & desktop distribution (`dchadd427/ants` releases):** Dependencies are pinned by digest/hash/commit; release installers and update manifests are published exclusively from maintainer-controlled releases.

@@ -293,8 +293,8 @@ class TheDockerImagesJob(unittest.TestCase):
 @unittest.skipUnless(yaml, "PyYAML is needed")
 class TheReleaseInstallersWorkflow(unittest.TestCase):
     """The manual-only desktop installer workflow (.github/workflows/release-installers.yml): never triggers automatically, defaults to dry-run (publish=false), pins all actions,
-    verifies downloaded tarballs by SHA-256, builds release binaries with -DANTS_RELEASE_BUILD=ON across all 3 OSes, and only uploads to dchadd427/ants-dist in the final publish job
-    when inputs.publish is true and secrets.ANTS_DIST_TOKEN is set."""
+    verifies downloaded tarballs by SHA-256, builds release binaries with -DANTS_RELEASE_BUILD=ON across all 3 OSes, and only uploads to dchadd427/ants in the final publish job
+    when inputs.publish is true."""
 
     def test_manual_dispatch_only_with_dry_run_default_and_read_only_permissions(self):
         self.assertTrue(INSTALLERS.exists)
@@ -304,7 +304,10 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         self.assertEqual(INSTALLERS.doc.get("permissions"), {"contents": "read"})
         for job_id, job in INSTALLERS.doc["jobs"].items():
             perms = job.get("permissions") or {}
-            self.assertNotIn("write", perms.values(), "%s must not request write permission on the source repository" % job_id)
+            if job_id == "publish":
+                self.assertEqual(perms, {"contents": "write", "actions": "read"})
+            else:
+                self.assertNotIn("write", perms.values(), "%s must not request write permission on the source repository" % job_id)
             self.assertIn("timeout-minutes", job, job_id)
 
     def test_every_action_is_pinned_and_checkouts_keep_no_credentials_and_no_script_injection(self):
@@ -375,8 +378,8 @@ class TheReleaseInstallersWorkflow(unittest.TestCase):
         self.assertEqual(len(upload_steps), 1)
         upload = upload_steps[0]
         self.assertIn("inputs.publish", str(upload.get("if", "")))
-        self.assertEqual(upload.get("env", {}).get("GH_TOKEN"), "${{ secrets.ANTS_DIST_TOKEN }}")
-        self.assertEqual(upload.get("env", {}).get("DIST_REPO"), "dchadd427/ants-dist")
+        self.assertEqual(upload.get("env", {}).get("GH_TOKEN"), "${{ github.token }}")
+        self.assertEqual(upload.get("env", {}).get("RELEASE_REPO"), "dchadd427/ants")
         self.assertIn('if [ -z "$GH_TOKEN" ]', upload["run"])
         for step in pub_steps:
             self.assertNotRegex(step.get("run", ""), r"\b(cmake|ninja|make|msbuild|electron-builder)\b", "publish job builds nothing")
