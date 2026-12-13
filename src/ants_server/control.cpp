@@ -532,9 +532,10 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
     return live_missing(false, std::string());
 }
 
-// GET /lobbies of the public door: the public list of games (RoomManager::lobbies), read only. Only what a visitor may see: the room's code (the link, public on purpose), the leader's name, the map's file name, the mode, Fog of War and numbers;
-// never an address, a key, a platform, another person's name or chat. After the public rows come the PRIVATE rooms (RoomManager::private_lobbies), each a row of its own kind that is built from a PrivateListing and so has no code: the
-// page draws it as a locked card, and nothing in it leads to the room. A query or another method is a 404, as for /live; a server that offers no lobby rooms has an empty list. `count` is the public rows alone.
+// GET /lobbies of the public door: every active waiting public lobby (RoomManager::lobbies), read only — including full (`free: 0`), starting (`starting: true`) and rematch-reserved (`reserved: true`) rooms.
+// Only what a visitor may see: the room's code (the link, public on purpose), optional custom title, the leader's name, the map's file name, the mode, Fog of War, numbers, optional flags and seated roster;
+// never an address, a key, a platform, plan letters or chat. After the public rows come the PRIVATE rooms (RoomManager::private_lobbies), each built from a PrivateListing and so carrying no code, title, age
+// or player roster: the page draws it as a locked card, and nothing in it leads to the room. A query or another method is a 404, as for /live; a server that offers no lobby rooms has an empty list. `count` is the public rows alone.
 ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::HttpRequest& request, uint32_t now_ms) {
     if (request.method != "GET" || !request.query.empty()) return error_response(404, "not found");
     JsonValue list = JsonValue::make_array();
@@ -552,6 +553,8 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("size", JsonValue::make_int(l.size));
         e.set("age", JsonValue::make_int(l.age_ms / 1000));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
+        if (l.starting) e.set("starting", JsonValue::make_bool(true));
+        if (l.reserved) e.set("reserved", JsonValue::make_bool(true));
         JsonValue seated = JsonValue::make_array();
         for (const LobbySeat& p : l.players) {
             JsonValue pe = JsonValue::make_object();
@@ -577,6 +580,8 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
         e.set("free", JsonValue::make_int(l.free_colors));
         e.set("size", JsonValue::make_int(l.size));
         if (l.slot > 0) e.set("slot", JsonValue::make_int(l.slot));
+        if (l.starting) e.set("starting", JsonValue::make_bool(true));
+        if (l.reserved) e.set("reserved", JsonValue::make_bool(true));
         list.push_back(std::move(e));
     }
     JsonValue o = JsonValue::make_object();

@@ -724,28 +724,37 @@ void run_rematch_tests() {
         fs::remove_all(dir, ignore);
     } TEST_END();
 
-    TEST_CASE("S3.241 A Public Lobby And Its Rematch (Protocol 22): The Match Of A Public Room Keeps \"public\" In Its Status; The Lobby That Follows It Is Public Too (The Leader's Choice Stands: Nobody Is Asked To Make It Public Again); It Is Not Listed While A Seat Is Kept For A Person Who Is Not Back, And It Is Once That Person Is Back, Or Was Removed; A Private Room's Rematch Is Private") {
-        const auto listed = [](World& w) {
+    TEST_CASE("S3.241 A Public Lobby And Its Rematch (Protocol 22+): The Match Of A Public Room Keeps \"public\" In Its Status; The Rematch Lobby Is Omitted While Nobody Is Connected, Listed With \"reserved\":true (And Empty Host When No Leader Has Returned Yet, Safely Avoiding slots[255]) Once Any Socket Connects, Sorted After Joinable Rooms While Reserved, And Clears \"reserved\" Once Everybody Returns Or Is Removed; A Private Room's Rematch Uses Locked Rows Without Leaking Code Or Non-Host Names") {
+        const auto get_lobbies = [](World& w) {
             ctl::HttpRequest rq;
             rq.method = "GET";
             rq.path = "/lobbies";
             ctl::JsonValue j;
             ctl::parse_json(handle_public_replays(w.mgr, rq, w.now).body, j, nullptr);
+            return j;
+        };
+        const auto listed = [&](World& w) {
+            const ctl::JsonValue j = get_lobbies(w);
             std::string out;
             for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
                 if (j.get("lobbies").at(i).has("code")) out += (out.empty() ? "" : ",") + j.get("lobbies").at(i).get("code").str();       // (the rows of private rooms have no code)
             }
             return out;
         };
-        const auto locked = [](World& w) {                                                          // the rows of private rooms
-            ctl::HttpRequest rq;
-            rq.method = "GET";
-            rq.path = "/lobbies";
-            ctl::JsonValue j;
-            ctl::parse_json(handle_public_replays(w.mgr, rq, w.now).body, j, nullptr);
-            size_t n = 0;
-            for (size_t i = 0; i < j.get("lobbies").size(); ++i) n += j.get("lobbies").at(i).get("private").as_bool_or(false) ? 1u : 0u;
-            return n;
+        const auto row_of = [&](World& w, const std::string& code) {
+            const ctl::JsonValue j = get_lobbies(w);
+            for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
+                if (j.get("lobbies").at(i).get("code").str() == code) return j.get("lobbies").at(i);
+            }
+            return ctl::JsonValue();
+        };
+        const auto locked_rows = [&](World& w) {
+            const ctl::JsonValue j = get_lobbies(w);
+            std::vector<ctl::JsonValue> out;
+            for (size_t i = 0; i < j.get("lobbies").size(); ++i) {
+                if (j.get("lobbies").at(i).get("private").as_bool_or(false)) out.push_back(j.get("lobbies").at(i));
+            }
+            return out;
         };
         for (const bool removes : {false, true}) {
             World w(rematch_limits());
@@ -758,8 +767,27 @@ void run_rematch_tests() {
             ASSERT_TRUE(ctl::to_json(status_to_json(end)).find("\"public\":true") != std::string::npos);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
             ASSERT_TRUE(lobby.has_value() && lobby->reopened && lobby->lobby_public);              // (the lobby that follows is public too: its leader of the match chose that)
-            ASSERT_EQ(listed(w), "");                                                               // (and not listed: both seats are kept, nobody is back)
-            // Pia's page comes back with her key (she leads): the room is public as it was, with no word of hers; Bob's seat is kept for him (the START waits for him), and the room is not listed
+            ASSERT_EQ(listed(w), "");                                                               // (nobody connected yet: empty rematch lobby is NOT listed)
+            // a second joinable 1-person public room so we also check joinable-before-reserved sorting
+            Client& open_host = w.connect_page("Open", "opn00001", lobby_block_of());
+            w.run(300);
+            open_host.lobby->request_visibility(true);
+            w.run(300);
+            ASSERT_EQ(listed(w), "opn00001");
+            // results-screen game socket connects BEFORE any leader returns: leader == kNoLeader (255), connected() == 1 -> MUST NOT crash, listed with host="" and reserved:true after joinable room
+            Client& bob_results = w.connect_game("Bob", code, p.bob);
+            w.run(300);
+            ASSERT_EQ(bob_results.lobby->room().leader, net::kNoLeader);
+            ASSERT_EQ(listed(w), "opn00001," + code);
+            {
+                const ctl::JsonValue row = row_of(w, code);
+                ASSERT_TRUE(row.get("reserved").as_bool_or(false) && !row.has("starting"));
+                ASSERT_EQ(row.get("host").str(), "");
+                ASSERT_TRUE(row.get("players").size() == 2u);
+                ASSERT_FALSE(row.get("players").at(0).has("host"));
+                ASSERT_FALSE(row.get("players").at(1).has("host"));
+            }
+            // Pia's page comes back with her key (she leads): host becomes "Pia", reserved:true stays while Bob is still reserved, still sorted after joinable opn00001
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
@@ -767,7 +795,8 @@ void run_rematch_tests() {
             ASSERT_TRUE(pia_back.lobby->is_leader() && pia_back.lobby->room_is_public());
             w.run(300);
             ASSERT_TRUE(lobby_of(w, code)->lobby_public && lobby_of(w, code)->reserved == 0x2);
-            ASSERT_EQ(listed(w), "");
+            ASSERT_EQ(listed(w), "opn00001," + code);
+            ASSERT_TRUE(row_of(w, code).get("reserved").as_bool_or(false) && row_of(w, code).get("host").str() == "Pia");
             if (removes) {
                 ASSERT_TRUE(pia_back.lobby->request_remove(1));                                  // the leader removes the person who is not back: the kept seat is gone
                 w.run(300);
@@ -779,9 +808,14 @@ void run_rematch_tests() {
                 ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::InRoom);
             }
             ASSERT_TRUE(lobby_of(w, code)->reserved == 0);
-            ASSERT_EQ(listed(w), code);
+            ASSERT_FALSE(row_of(w, code).has("reserved"));
+            if (!removes) {
+                ASSERT_EQ(listed(w), code + ",opn00001");                                        // (2 people vs 1, both joinable now: rematch room sorts ahead of 1-person open room)
+            } else {
+                ASSERT_TRUE(listed(w).find(code) != std::string::npos);
+            }
         }
-        {   // a room that was private: its rematch is private, and nothing lists it
+        {   // a room that was private: its rematch is private, omitted while empty, listed as locked row with reserved:true once any socket connects (never leaking code or non-host names)
             World w(rematch_limits());
             const std::string code = "rmt00042";
             Played p;
@@ -790,20 +824,55 @@ void run_rematch_tests() {
             ASSERT_TRUE(end.state == RoomState::Finished && end.lobby && !end.lobby_public);
             std::optional<RoomStatus> lobby = lobby_of(w, code);
             ASSERT_TRUE(lobby.has_value() && lobby->reopened && !lobby->lobby_public);
+            ASSERT_EQ(listed(w), "");
+            ASSERT_EQ(locked_rows(w).size(), size_t{0});                                         // (nobody connected yet: omitted)
+            // results-screen socket connects before any leader returns: leader == 255 -> locked row with host="" and reserved:true, NO code/players/non-host names
+            Client& bob_results = w.connect_game("Bob", code, p.bob);
+            w.run(300);
+            ASSERT_EQ(bob_results.lobby->room().leader, net::kNoLeader);
+            ASSERT_EQ(listed(w), "");
+            {
+                ctl::HttpRequest rq;
+                rq.method = "GET";
+                rq.path = "/lobbies";
+                const std::string body = handle_public_replays(w.mgr, rq, w.now).body;
+                ASSERT_TRUE(body.find(code) == std::string::npos);
+                ASSERT_TRUE(body.find("Bob") == std::string::npos);
+                ASSERT_TRUE(body.find("Pia") == std::string::npos);
+                const auto locked = locked_rows(w);
+                ASSERT_EQ(locked.size(), size_t{1});
+                ASSERT_TRUE(locked[0].get("private").as_bool_or(false) && locked[0].get("reserved").as_bool_or(false));
+                ASSERT_EQ(locked[0].get("host").str(), "");
+                ASSERT_FALSE(locked[0].has("code") || locked[0].has("players") || locked[0].has("title") || locked[0].has("age"));
+            }
             w.next_key = p.pia;
             Client& pia_back = w.connect_page("Pia", code, lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(pia_back.lobby->is_leader() && !pia_back.lobby->room_is_public() && !lobby_of(w, code)->lobby_public);
             ASSERT_EQ(listed(w), "");
-            ASSERT_EQ(locked(w), size_t{0});                                                       // (Bob's seat is kept for him: a private room is no more a locked card than a public one is a row)
+            {
+                ctl::HttpRequest rq;
+                rq.method = "GET";
+                rq.path = "/lobbies";
+                const std::string body = handle_public_replays(w.mgr, rq, w.now).body;
+                ASSERT_TRUE(body.find(code) == std::string::npos && body.find("Bob") == std::string::npos);
+                const auto locked = locked_rows(w);
+                ASSERT_EQ(locked.size(), size_t{1});
+                ASSERT_TRUE(locked[0].get("reserved").as_bool_or(false) && locked[0].get("host").str() == "Pia");
+            }
             w.next_key = p.bob;
             Client& bob_back = w.connect_page("Bob", code, lobby_block_of());
             w.next_key = net::SeatKey{};
             w.run(300);
             ASSERT_TRUE(bob_back.lobby->phase() == net::ClientLobby::Phase::InRoom && lobby_of(w, code)->reserved == 0);
             ASSERT_EQ(listed(w), "");
-            ASSERT_EQ(locked(w), size_t{1});                                                       // (everybody is back: the room is a locked card, and still no public row)
+            {
+                const auto locked = locked_rows(w);
+                ASSERT_EQ(locked.size(), size_t{1});
+                ASSERT_FALSE(locked[0].has("reserved"));
+                ASSERT_EQ(locked[0].get("host").str(), "Pia");
+            }
         }
     } TEST_END();
 }

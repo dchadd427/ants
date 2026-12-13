@@ -1256,39 +1256,39 @@ uint32_t Room::abandoned_ms(uint32_t now_ms) const {
     return now_ms - last_person_ms_;
 }
 
-// A lobby room that a newcomer could join now (room.hpp), whatever its leader chose. Each condition is one thing a visitor would be sent to a dead end by: a room that has begun or loads, one whose START waits (it takes nobody
-// new), one nobody is at, one with no free color, one that keeps seats for the people of its last match.
-bool Room::lobby_joinable(size_t& free_now) const {
-    if (!lobby_waiting()) return false;                                        // (a room that waits is a lobby in its open phase: Loading and Running are other states of the room)
-    if (lobby_.starting() || lobby_.any_reserved()) return false;
-    const uint8_t leader = lobby_.leader();
-    if (leader >= sim::MAX_PLAYERS || lobby_.connected() == 0) return false;
-    free_now = lobby_.open_colors();
-    return free_now != 0;
+// An active waiting lobby room (room.hpp), whatever its leader chose: every waiting lobby with at least one open connection is listed — even when full (free: 0),
+// waiting for its START games (starting: true), or holding rematch seats (reserved: true). Empty lobbies (connected() == 0) are omitted so ghost rooms never appear.
+bool Room::lobby_listable() const noexcept {
+    return lobby_waiting() && lobby_.connected() > 0;                          // (a room that waits is a lobby in its open phase: Loading and Running are other states of the room)
 }
 
-void Room::list_seats(ListedSeats& out, size_t free_now) const {
+void Room::list_seats(ListedSeats& out) const {
     const uint8_t leader = lobby_.leader();
-    const std::string& leader_name = lobby_.room().slots[leader].name;
-    out.host = leader_name.empty() ? "Player " + std::to_string(static_cast<unsigned>(leader) + 1u) : leader_name;      // (a Hello with no name: the list names the person as the lobby names a player who gave none)
+    if (leader < sim::MAX_PLAYERS) {
+        const std::string& leader_name = lobby_.room().slots[leader].name;
+        out.host = leader_name.empty() ? "Player " + std::to_string(static_cast<unsigned>(leader) + 1u) : leader_name;      // (a Hello with no name: the list names the person as the lobby names a player who gave none)
+    } else {
+        out.host.clear();                                                                                                    // (no leader elected yet, e.g. rematch room before anyone returns: never index slots[255] and never leak a non-host name)
+    }
     out.map = lobby_.map_name();
     out.mode = lobby_.mode();
     out.fog = lobby_.fog();
     out.people = static_cast<uint8_t>(lobby_.people_colors());
     out.bots = static_cast<uint8_t>(lobby_.bot_colors());
-    out.free_colors = static_cast<uint8_t>(free_now);
+    out.free_colors = static_cast<uint8_t>(lobby_.open_colors());
     out.size = static_cast<uint8_t>(lobby_.match_colors());
     out.slot = room_slot_of_code(spec_.code);
+    out.starting = lobby_.starting();
+    out.reserved = lobby_.any_reserved();
 }
 
-// A public lobby room that a newcomer can join now (room.hpp).
+// An active waiting public lobby room (room.hpp).
 bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
-    size_t free_now = 0;
-    if (!lobby_joinable(free_now) || !lobby_.is_public()) return false;
+    if (!lobby_listable() || !lobby_.is_public()) return false;
     out = LobbyListing{};
     out.code = spec_.code;
     out.title = lobby_.room_title();
-    list_seats(out, free_now);
+    list_seats(out);
     out.age_ms = lobby_.listed_age_ms(now_ms);
     const net::RoomMsg& rm = lobby_.room();
     const uint8_t leader = lobby_.leader();
@@ -1299,7 +1299,7 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
                 s,
                 nm.empty() ? ("Player " + std::to_string(static_cast<unsigned>(s) + 1u)) : nm,
                 false,
-                s == leader,
+                leader < sim::MAX_PLAYERS && s == leader,
             });
         } else if (rm.plan[s] == net::PlanKind::Easy || rm.plan[s] == net::PlanKind::Medium || rm.plan[s] == net::PlanKind::Hard) {
             const char* lvl = rm.plan[s] == net::PlanKind::Easy ? "Easy Bot"
@@ -1313,10 +1313,9 @@ bool Room::listing(uint32_t now_ms, LobbyListing& out) const {
 
 // The same room when its leader has not made it public: the seats and nothing else (the code is the room's key, and a PrivateListing has no place for it), and no age (a private room is not "listed" for any time).
 bool Room::private_listing(PrivateListing& out) const {
-    size_t free_now = 0;
-    if (!lobby_joinable(free_now) || lobby_.is_public()) return false;
+    if (!lobby_listable() || lobby_.is_public()) return false;
     out = PrivateListing{};
-    list_seats(out, free_now);
+    list_seats(out);
     return true;
 }
 

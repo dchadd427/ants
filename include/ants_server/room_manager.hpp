@@ -332,11 +332,11 @@ public:
     /// How busy the server is (see BusyCounts); cheap: a pass over the rooms
     BusyCounts busy(uint32_t now_ms) const;
 
-    /// The public list of games (protocol 22; GET /lobbies): the lobby rooms that Room::listing lists, at most kMaxListedLobbies, the best first: more people, then the longer listed, then the smaller code. Cheap: a pass over
-    /// the rooms with a predicate, no status. A room that is private, full, starting, empty or kept for a rematch is not in it.
+    /// The public list of games (protocol 22; GET /lobbies): the active waiting public lobby rooms that Room::listing lists (including full, starting, and rematch-reserved rooms), at most kMaxListedLobbies,
+    /// the best first: joinable rooms (free_colors > 0 && !starting && !reserved) before full/unjoinable rooms, then more people, then the longer listed, then the smaller code. Cheap: a pass over the rooms with a predicate, no status. Empty lobbies (connected() == 0) are omitted.
     std::vector<LobbyListing> lobbies(uint32_t now_ms) const;
-    /// The lobby rooms that Room::private_listing lists: rooms that their leaders did not make public, for the locked cards of the list. At most kMaxListedLobbies, in an order that is made of the rows' own fields (more people,
-    /// then map, host and numbers) and of nothing else: the pass over the rooms goes by code, and no order may teach anything about a code.
+    /// The active waiting private lobby rooms that Room::private_listing lists: rooms that their leaders did not make public (including full, starting, and rematch-reserved rooms), for the locked cards of the list.
+    /// At most kMaxListedLobbies, in an order made of the rows' own fields (joinable first, then more people, then map, host, numbers, flags and slot) and of nothing else: the pass over the rooms goes by code, and no order may teach anything about a code.
     std::vector<PrivateListing> private_lobbies() const;
 
     /// The limits per address in force, what they refused (never an address) and how many addresses are counted now; set_address_limits changes the numbers at once (the control interface's POST /limits)
