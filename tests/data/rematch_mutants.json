@@ -84,7 +84,7 @@
   {
    "id": "lobby_desktop_seat_kept",
    "file": "src/ants_net/lobby.cpp",
-   "old": "        if (platform != kPlatformUnknown && (platform & kPlatformBrowser) == 0) continue;",
+   "old": "        if (mobile_app) continue;",
    "new": "",
    "build": "test_lobby",
    "test": "timeout 300 env ANTS_TEST_FILTER=N4.4 ./build/tests/test_net/test_lobby"

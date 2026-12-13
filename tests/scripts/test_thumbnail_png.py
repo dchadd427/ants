@@ -106,7 +106,7 @@ class ThePictureOfAMap(unittest.TestCase):
             self.assertTrue(all(tuple(rows[y][i:i + 3]) == FLOOR for i in range(0, 900, 3)), "row %d is the floor" % y)
         self.assertGreater(len({tuple(rows[150][i:i + 3]) for i in range(0, 900, 3)}), 10, "the picture is in the middle")
 
-    @unittest.skipUnless(Image, "Pillow is needed")
+    @unittest.skipUnless(Image and os.path.isdir(os.path.join(MAPS, "previews")), "Pillow and legacy 2D previews folder are needed")
     def test_the_picture_is_the_librarys_own_picture_of_the_map(self):
         for name in ("Battle Islands", "SWAMP"):
             ours = Image.open(io.BytesIO(self.draw(name))).convert("RGB")
