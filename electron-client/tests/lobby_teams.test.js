@@ -504,6 +504,82 @@ test('analyzeServerRoomPresence mirrors Room::lobby_joinable across open, full, 
   assert.equal(teams.analyzeServerRoomPresence(null).joinable, false);
 });
 
+test('analyzeServerRoomPresence keeps open cross-play lobbies with native desktop kClientGame peers joinable while blocking reserved rematch seats', () => {
+  const empty = () => ({ state: 0, name: '', platform: 0, rtt: 0xffff });
+
+  // (a) Open cross-play lobby with native desktop kClientGame leader (macOS platform=2, rtt=24, inGame bit 0 set)
+  const nativeLeader = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 1,
+    inGame: 0b0001,
+    slots: [
+      { state: 2, name: 'NativeHost', platform: 2, rtt: 24 },
+      { state: 2, name: 'WebGuest', platform: 0x12, rtt: 30 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(nativeLeader.hasReservedSeat, false);
+  assert.equal(nativeLeader.joinable, true);
+
+  // Open cross-play lobby with live native desktop guest (Windows platform=1, measured rtt=38, inGame bit 1 set)
+  const nativeGuest = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'WebHost', platform: 0x12, rtt: 18 },
+      { state: 2, name: 'NativeGuest', platform: 1, rtt: 38 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(nativeGuest.hasReservedSeat, false);
+  assert.equal(nativeGuest.joinable, true);
+
+  // (b) Unreturned desktop reserved seat (platform=2, rtt=0xffff, non-leader) -> reserved, NOT joinable
+  const unreturnedDesktop = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
+      { state: 2, name: 'DesktopBob', platform: 2, rtt: 0xffff },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(unreturnedDesktop.hasReservedSeat, true);
+  assert.equal(unreturnedDesktop.joinable, false);
+
+  // Browser reserved rematch seat (platform=0x12, even with measured rtt on results screen) -> reserved, NOT joinable
+  const browserReserved = teams.analyzeServerRoomPresence({
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    you: 0,
+    inGame: 0b0010,
+    slots: [
+      { state: 2, name: 'Host', platform: 0x12, rtt: 20 },
+      { state: 2, name: 'BrowserBob', platform: 0x12, rtt: 28 },
+      empty(),
+      empty(),
+    ],
+    plan: [0, 0, 0, 0],
+  });
+  assert.equal(browserReserved.hasReservedSeat, true);
+  assert.equal(browserReserved.joinable, false);
+});
+
 test('isListedLobbyJoinable and describeListedLobbyStatus handle open, full, starting, reserved, and private GET /lobbies rows', () => {
   // Open public room
   const openRoom = { code: 'room-1', host: 'Alice', map: 'TREASURE.LVL', people: 1, bots: 1, free: 2, size: 4 };

@@ -511,7 +511,6 @@
     const starting = serverRoom.starting === true;
     const hasLeader = Number.isInteger(serverRoom.leader) && serverRoom.leader >= 0 && serverRoom.leader < 4;
     const inGameMask = Number.isInteger(serverRoom.inGame) ? (serverRoom.inGame & 0x0f) : 0;
-    const hasReservedSeat = !starting && inGameMask !== 0;
 
     const slots = Array.isArray(serverRoom.slots) ? serverRoom.slots : null;
     const plan = Array.isArray(serverRoom.plan) ? serverRoom.plan : null;
@@ -520,14 +519,27 @@
     let peopleSeats = 0;
     let botSeats = 0;
     let totalSeats = 0;
+    let hasReservedSeat = false;
 
     if (slots && slots.length >= 4 && plan && plan.length >= 4) {
       for (let s = 0; s < 4; s++) {
-        const slotState = slots[s] && Number.isInteger(slots[s].state) ? slots[s].state : 0;
+        const slot = slots[s];
+        const slotState = slot && Number.isInteger(slot.state) ? slot.state : 0;
         const planKind = Number.isInteger(plan[s]) ? plan[s] : 0;
         if (slotState === 1 || slotState === 2) {
           peopleSeats++;
           totalSeats++;
+          if (slotState === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
+            // HostLobby sets inGame for both reserved rematch seats and live native desktop kClientGame
+            // peers; mirror hub_protocol.cpp so open cross-play lobbies stay joinable.
+            const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
+            const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
+            const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
+            const unreturnedDesktop = s !== serverRoom.you && s !== serverRoom.leader && rtt === 0xffff;
+            if (browserOrUnknown || unreturnedDesktop) {
+              hasReservedSeat = true;
+            }
+          }
         } else if (slotState === 3) {
           botSeats++;
           totalSeats++;
@@ -541,6 +553,8 @@
           }
         }
       }
+    } else if (!starting && inGameMask !== 0) {
+      hasReservedSeat = true;
     }
 
     const occupiedSeats = peopleSeats + botSeats;

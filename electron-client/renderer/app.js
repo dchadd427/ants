@@ -5938,16 +5938,28 @@
           : (() => {
               const slots = Array.isArray(room.slots) ? room.slots : null;
               const plan = Array.isArray(room.plan) ? room.plan : null;
+              const starting = room.starting === true;
+              const hasLeader = Number.isInteger(room.leader) && room.leader >= 0 && room.leader < 4;
+              const inGameMask = Number.isInteger(room.inGame) ? (room.inGame & 0x0f) : 0;
               let openSeats = 0;
               let occupiedSeats = 0;
               let totalSeats = 0;
+              let hasReservedSeat = false;
               if (slots && slots.length >= 4 && plan && plan.length >= 4) {
                 for (let s = 0; s < 4; s++) {
-                  const st = slots[s] && Number.isInteger(slots[s].state) ? slots[s].state : 0;
+                  const slot = slots[s];
+                  const st = slot && Number.isInteger(slot.state) ? slot.state : 0;
                   const pk = Number.isInteger(plan[s]) ? plan[s] : 0;
                   if (st === 1 || st === 2 || st === 3) {
                     occupiedSeats++;
                     totalSeats++;
+                    if (st === 2 && !starting && ((inGameMask >> s) & 1) !== 0) {
+                      const plat = slot && Number.isInteger(slot.platform) ? slot.platform : 0;
+                      const rtt = slot && Number.isInteger(slot.rtt) ? slot.rtt : 0xffff;
+                      const browserOrUnknown = plat === 0 || (plat & 0x10) !== 0;
+                      const unreturnedDesktop = s !== room.you && s !== room.leader && rtt === 0xffff;
+                      if (browserOrUnknown || unreturnedDesktop) hasReservedSeat = true;
+                    }
                   } else if (pk === 0) {
                     openSeats++;
                     totalSeats++;
@@ -5956,10 +5968,9 @@
                     totalSeats++;
                   }
                 }
+              } else if (!starting && inGameMask !== 0) {
+                hasReservedSeat = true;
               }
-              const starting = room.starting === true;
-              const hasLeader = Number.isInteger(room.leader) && room.leader >= 0 && room.leader < 4;
-              const hasReservedSeat = !starting && Number.isInteger(room.inGame) && (room.inGame & 0x0f) !== 0;
               return {
                 openSeats,
                 occupiedSeats,
