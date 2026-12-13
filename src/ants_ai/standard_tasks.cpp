@@ -5,6 +5,7 @@
 #include <iterator>
 
 #include "ants_ai/island_info.hpp"
+#include "ants_ai/standard_bot.hpp"
 #include "ants_sim/movement_tables.hpp"
 
 namespace ants::ai {
@@ -255,6 +256,7 @@ void FightTask::start_fire_defence(TaskContext& c) {
         for (const AntView& a : v.mine()) {
             if (a.type != sim::AntType::Fire || a.id == duel_spare || !draft_ant(v, a, plan.fire_draft && walls >= kShutRingWalls)) continue;
             const TaskId owner = c.ledger.owner(a.id);
+            if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) continue;
             if (owner == kNoTask || owner == id() || c.ledger.rank(owner) < c.ledger.rank(id())) strikers.push_back(a.tile);
         }
     }
@@ -309,6 +311,7 @@ void FightTask::start_fire_defence(TaskContext& c) {
                 if (a.tile.chebyshev_dist(e.tile) > (ring_target && plan.fire_draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
                 if (plan.reach_fights && !fire_striker && !walk_reaches(c.map, c.seat, a.tile, e.tile)) continue;
                 const TaskId owner = c.ledger.owner(a.id);
+                if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) continue;
                 if (owner != kNoTask && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;
                 near_fire.push_back(&a);
             }
@@ -840,6 +843,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             if (fire_like && a.tile.chebyshev_dist(target->tile) > (draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
             if (f.assault && !assault_ant(a, f.pull, eg_now, plan.score_discipline)) continue;          // (an assault is made of the free ants, and of the Combat Ants of a bot that is behind)
             const TaskId owner = c.ledger.owner(a.id);
+            if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) continue;
             if (owner != kNoTask && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;         // the ants of a pick-up, a raid or a fight are not taken (the Fire Ant of the walls is, for the duel)
             cands.push_back(&a);
         }

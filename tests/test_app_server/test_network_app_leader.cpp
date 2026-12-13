@@ -1849,9 +1849,10 @@ void run_hidden_page_tests() {
     } TEST_END();
 
     TEST_CASE("N5.40 Hidden Page: Nothing Starts Or Changes The Music While The Page Is Hidden - A Match That Begins, Ends Or Is Lost In A Hidden Page Leaves Its Music For When The Page Is Shown, Once") {
-        const std::string intro = "Original-Ants/INTRO.mp3";
-        const auto in_game = [](const std::string& file) {
-            return file == "Original-Ants/ANTS2A.mp3" || file == "Original-Ants/ANTS2B.mp3" || file == "Original-Ants/ANTSFUN3.mp3";
+        const std::string music_dir = std::filesystem::exists("assets/audio/music/INTRO.mp3") ? "assets/audio/music/" : "Original-Ants/";
+        const std::string intro = music_dir + "INTRO.mp3";
+        const auto in_game = [&](const std::string& file) {
+            return file == music_dir + "ANTS2A.mp3" || file == music_dir + "ANTS2B.mp3" || file == music_dir + "ANTSFUN3.mp3";
         };
         // a match that begins while the page is hidden: the intro of the setup screen plays on, the match's music starts when the page is shown (or at the next frame, when the
         // hidden page still draws: a frame is what a page that is heard runs). `mode`: 0 the page is shown; 1 a frame of the hidden page comes first; 2 the Begin of the match

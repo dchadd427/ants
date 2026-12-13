@@ -1000,7 +1000,7 @@ void run_suite_7_input_controls() {
             app.hud().dismiss_match_start_modal();
             app.update_simulation(0.05f);
             const std::string log = app.hud().chat_transcript(std::string());
-            ASSERT_EQ(count_of(log, "Bot (Medium) (Black) and Bot (Medium) (Blue) are a team now!"), 1u);
+            ASSERT_EQ(count_of(log, "Bot (Medium) (Blue) and Bot (Medium) (Black) are a team now!"), 1u);
             ASSERT_EQ(count_of(log, "Alice (Green) and Bot (Medium) (Red) are a team now!"), 1u);
             app.shutdown();
         }

@@ -860,21 +860,21 @@ void run_protocol13_tests() {
             const uint8_t p03 = sim::pack_pair_2v2(0, 3);
             const StartMsg st = start_with(0x0F, p03);
             const std::vector<uint8_t> bytes = encode(st);
-            ASSERT_TRUE(bytes.size() >= 7 && bytes[bytes.size() - 6] == p03);                  // seat_teams before 4 platform bytes + mode byte
+            ASSERT_TRUE(bytes.size() >= 9 && bytes[bytes.size() - 8] == p03);                  // seat_teams before 4 platform bytes + mode + lighting + custom_colors mask
             StartMsg back;
             ASSERT_TRUE(decode(bytes, back) && back.seat_teams == p03 && back.teams() == sim::StartTeams({true, 0, 3}) && back.roster == 0x0F && back.seed == 77 && back.names[2] == "P2" && encode(back) == bytes);
             const std::vector<uint8_t> ffa = encode(start_with(0x0F, 0));
             ASSERT_EQ(ffa.size(), bytes.size());
-            ASSERT_TRUE(ffa[ffa.size() - 6] == 0);
+            ASSERT_TRUE(ffa[ffa.size() - 8] == 0);
             ASSERT_TRUE(decode(ffa, back) && back.seat_teams == 0 && !back.teams().set);
             std::vector<uint8_t> old_layout = ffa;
-            old_layout.resize(old_layout.size() - 6);
+            old_layout.resize(old_layout.size() - 8);
             ASSERT_FALSE(decode(old_layout, back));
             std::vector<uint8_t> v14 = ffa;
-            v14.resize(v14.size() - 5);
+            v14.resize(v14.size() - 7);
             ASSERT_FALSE(decode(v14, back));
             std::vector<uint8_t> v16 = ffa;
-            v16.resize(v16.size() - 1);
+            v16.resize(v16.size() - 3);
             ASSERT_FALSE(decode(v16, back));
             std::vector<uint8_t> one_short = ffa;
             one_short.pop_back();
@@ -953,7 +953,7 @@ void run_protocol13_tests() {
 
     TEST_CASE("N2.101 Protocol 14 And 15, The Message: SeatMove Is The Type 31, Two Different Seats 0 .. 3 And The Guard (A 32-Bit Number That Is Never 0, Little Endian), Seven Bytes And Nothing Else; Every Other Pair Of Seats, A Guard Of 0, Every Truncation, Every Extra Byte And Every Other Type Is Refused, A Refused Message Leaves Its Target Alone, The Layout Of Protocol 14 Is Refused, And No Other Message Is Taken For It; The Guard Is The Seating Hash: The State And The Name Of Each Seat, Nothing Else Of The Room Message") {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
-        ASSERT_TRUE(static_cast<int>(MsgType::SeatMove) == 31 && static_cast<int>(MsgType::Last) == 43);
+        ASSERT_TRUE(static_cast<int>(MsgType::SeatMove) == 31 && static_cast<int>(MsgType::Last) == 44);
         // the layout, byte by byte: the type, the seat of the player that moves, the seat that it takes, the guard
         ASSERT_TRUE(encode(SeatMoveMsg{0, 1, 0x04030201u}) == (std::vector<uint8_t>{31, 0, 1, 1, 2, 3, 4}));
         ASSERT_TRUE(encode(SeatMoveMsg{3, 2, 0xFFFFFFFFu}) == (std::vector<uint8_t>{31, 3, 2, 255, 255, 255, 255}));
@@ -1300,8 +1300,8 @@ void run_protocol15_tests() {
         // the layout (protocol 32): ... map, fog, you, leader, seat_teams, flags, plan[4], in_game, mode, ready, title_len(0)
         ASSERT_TRUE(bytes.size() > 20 && bytes[0] == 12);
         ASSERT_TRUE(bytes[1] == 2 && bytes[2] == 3 && bytes[3] == 'A' && bytes[4] == 'n' && bytes[5] == 'n' && bytes[6] == 30 && bytes[7] == 0 && bytes[8] == kOsWindows);
-        const size_t end = bytes.size() - 8;                                                             // (plan[4], in_game, mode, ready, empty title len)
-        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0 && bytes[end + 7] == 0);
+        const size_t end = bytes.size() - 10;                                                            // (plan[4], in_game, mode, ready, empty title len, lighting, empty custom_colors mask)
+        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0 && bytes[end + 7] == 0 && bytes[end + 8] == 0 && bytes[end + 9] == 0);
         ASSERT_TRUE(bytes[end - 5] == 1 && bytes[end - 4] == 1 && bytes[end - 3] == 0 && bytes[end - 2] == sim::pack_pair_2v2(0, 1) && bytes[end - 1] == 1);        // fog, you, leader, seat_teams, flags
         RoomMsg back;
         ASSERT_TRUE(decode(bytes, back));
@@ -1649,14 +1649,14 @@ void run_protocol16_tests() {
             ASSERT_TRUE(m.seat_teams == sim::pack_pair_2v2(1, 3) && m.teams() == sim::StartTeams({true, 1, 3}));
             std::vector<uint8_t> want = {32, 12};
             for (const char c : std::string("TREASURE.LVL")) want.push_back(static_cast<uint8_t>(c));
-            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, m.seat_teams, uint8_t{0}, uint8_t{0}, uint8_t{0}}) want.push_back(b);
+            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, m.seat_teams, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) want.push_back(b);
             ASSERT_TRUE(encode(m) == want);
             ASSERT_EQ(peek_type(want), MsgType::Plan);
             PlanMsg back;
             ASSERT_TRUE(decode(want, back) && back.map_name == "TREASURE.LVL" && back.plan == m.plan && back.seat_teams == m.seat_teams);
             ASSERT_TRUE(encode(back) == want);
             PlanMsg none;
-            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
             ASSERT_TRUE(decode(encode(none), back) && back.map_name.empty() && !back.teams().set);
             m.set_teams(sim::StartTeams{});
             ASSERT_TRUE(m.seat_teams == 0 && !m.teams().set);
@@ -1752,7 +1752,7 @@ void run_protocol16_tests() {
         room.plan = {PlanKind::Open, PlanKind::Hard, PlanKind::Easy, PlanKind::Nobody};
         room.in_game = 0x03;                                                                            // the persons of seats 0 and 1 run a game, the one of seat 3 a page
         const std::vector<uint8_t> bytes = encode(room);
-        const size_t end = bytes.size() - 3;                                                            // (protocol 32: mode, ready mask, empty title len)
+        const size_t end = bytes.size() - 5;                                                            // (protocol 35: mode, ready mask, empty title len, lighting, empty custom_colors mask)
         ASSERT_TRUE(kRoomLobby == 2 && kRoomStarting == 4 && kRoomLeaderStarts == 1 && bytes.back() == 0);
         ASSERT_TRUE(bytes[end - 6] == 3 && bytes[end - 5] == 0 && bytes[end - 4] == 3 && bytes[end - 3] == 1 && bytes[end - 2] == 4 && bytes[end - 1] == 3);       // the flags, the four kinds, the games
         RoomMsg back;
@@ -2241,12 +2241,12 @@ void run_protocol16_tests() {
 
     TEST_CASE("N2.113 Protocol 22, The Visibility: VisibilityMsg Is The Type 35 And One Byte, 0 (Private) Or 1 (Public), Two Bytes And Nothing Else; Every Other Value, Every Truncation, Every Extra Byte And Every Other Type Byte Is Refused; MsgType::Last Is 35; The Room's Flag kRoomPublic (8) Is A Lobby Room's: The Decoder Refuses It In Any Other Room And Every Flag Byte Outside The Four Rule Bits; The Protocol Number Is 22") {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
-        ASSERT_TRUE(static_cast<int>(MsgType::Visibility) == 35 && static_cast<int>(MsgType::Last) == 43 && static_cast<int>(MsgType::Remove) == 34 && kRoomPublic == 8);
+        ASSERT_TRUE(static_cast<int>(MsgType::Visibility) == 35 && static_cast<int>(MsgType::Last) == 44 && static_cast<int>(MsgType::Remove) == 34 && kRoomPublic == 8);
         // the layout, byte by byte: the type and the choice
         ASSERT_TRUE(encode(VisibilityMsg{true}) == (std::vector<uint8_t>{35, 1}));
         ASSERT_TRUE(encode(VisibilityMsg{false}) == (std::vector<uint8_t>{35, 0}));
         ASSERT_EQ(peek_type(encode(VisibilityMsg{true})), MsgType::Visibility);
-        ASSERT_EQ(peek_type(std::vector<uint8_t>{44, 0}), MsgType::None);                                         // (nothing above the last type is a message)
+        ASSERT_EQ(peek_type(std::vector<uint8_t>{45, 0}), MsgType::None);                                         // (nothing above the last type is a message)
         for (const bool choice : {false, true}) {
             VisibilityMsg got;
             got.is_public = !choice;
@@ -2322,7 +2322,7 @@ void run_protocol16_tests() {
     } TEST_END();
     TEST_CASE("N2.114 Protocol 27, Ready Up: ReadyMsg Is The Type 41 And One Byte, 0 Or 1, Two Bytes And Nothing Else (Every Other Value, Truncation, Extra Byte And Type Byte Is Refused); The Room Message Ends With The Ready Mask, A Byte That The Decoder Takes Only For A Lobby Room's Person Who Is A Page And Does Not Lead; The Seating Guard Does Not See It") {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
-        ASSERT_TRUE(static_cast<int>(MsgType::Ready) == 41 && static_cast<int>(MsgType::Last) == 43);
+        ASSERT_TRUE(static_cast<int>(MsgType::Ready) == 41 && static_cast<int>(MsgType::Last) == 44);
         ASSERT_TRUE(encode(ReadyMsg{true}) == (std::vector<uint8_t>{41, 1}));
         ASSERT_TRUE(encode(ReadyMsg{false}) == (std::vector<uint8_t>{41, 0}));
         ASSERT_EQ(peek_type(encode(ReadyMsg{true})), MsgType::Ready);
@@ -2358,14 +2358,14 @@ void run_protocol16_tests() {
             room.flags = kRoomLeaderStarts | kRoomLobby;
             room.ready = 0x08;
             const std::vector<uint8_t> bytes = encode(room);
-            ASSERT_TRUE(bytes[bytes.size() - 2] == uint8_t{0x08} && bytes.back() == uint8_t{0});
+            ASSERT_TRUE(bytes[bytes.size() - 4] == uint8_t{0x08} && bytes[bytes.size() - 3] == uint8_t{0} && bytes[bytes.size() - 2] == uint8_t{0} && bytes.back() == uint8_t{0});
             RoomMsg got;
             ASSERT_TRUE(decode(bytes, got) && got.ready == 0x08 && got.seat_ready(3) && !got.seat_ready(1) && !got.seat_ready(0) && encode(got) == bytes);
             ASSERT_FALSE(decode(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), got));
             RoomMsg none = room;
             none.ready = 0;
             const std::vector<uint8_t> nbytes = encode(none);
-            ASSERT_TRUE(nbytes[nbytes.size() - 2] == uint8_t{0} && nbytes.back() == uint8_t{0});
+            ASSERT_TRUE(nbytes[nbytes.size() - 4] == uint8_t{0} && nbytes[nbytes.size() - 3] == uint8_t{0} && nbytes[nbytes.size() - 2] == uint8_t{0} && nbytes.back() == uint8_t{0});
             ASSERT_EQ(seating_hash(room), seating_hash(none));
         }
         {   // every byte, for each of the four seats, in a lobby room whose leader is seat 0 (Ann), with a person in seats 1 and 3, an empty seat 2, and, in a second room, a bot, a game and the leader's own seat
@@ -2417,23 +2417,23 @@ void run_protocol16_tests() {
         m.set_teams(sim::StartTeams{true, 0, 2});
         m.fog = true;
         const std::vector<uint8_t> on = encode(m);
-        ASSERT_TRUE(on[on.size() - 2] == 1 && on[on.size() - 3] == 0 && on.back() == 0);                           // (mode, fog, empty room_title)
+        ASSERT_TRUE(on[on.size() - 4] == 1 && on[on.size() - 5] == 0 && on[on.size() - 3] == 0 && on[on.size() - 2] == 0 && on.back() == 0);   // (mode, fog, empty room_title, lighting, empty custom_colors)
         PlanMsg back;
         ASSERT_TRUE(decode(on, back) && back.fog && back.map_name == "SMALL.LVL" && back.plan == m.plan && back.teams() == sim::StartTeams({true, 0, 2}) && encode(back) == on);
         m.fog = false;
         const std::vector<uint8_t> off = encode(m);
-        ASSERT_TRUE(off.size() == on.size() && off[off.size() - 2] == 0 && off.back() == 0 && std::equal(on.begin(), on.end() - 2, off.begin()));
+        ASSERT_TRUE(off.size() == on.size() && off[off.size() - 4] == 0 && off[off.size() - 3] == 0 && off[off.size() - 2] == 0 && off.back() == 0 && std::equal(on.begin(), on.end() - 4, off.begin()));
         ASSERT_TRUE(decode(off, back) && !back.fog && encode(back) == off);
         ASSERT_FALSE(PlanMsg{}.fog);
         for (unsigned value = 2; value < 256; ++value) {
             std::vector<uint8_t> loud = on;
-            loud[loud.size() - 2] = static_cast<uint8_t>(value);
+            loud[loud.size() - 4] = static_cast<uint8_t>(value);
             PlanMsg keep;
             keep.fog = true;
             ASSERT_FALSE(decode(loud, keep));
             ASSERT_TRUE(keep.fog);
         }
-        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 2), back));
+        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 4), back));
         // has_bot: a color whose kind is Easy, Medium or Hard, in any of the 625 plans
         for (unsigned code = 0; code < 625; ++code) {
             PlanMsg p;
@@ -2480,7 +2480,7 @@ void run_protocol16_tests() {
 
     TEST_CASE("N2.116 Protocol 30, The Tick Of An Order: A Command Message Is The Type 4, The Command (8 + 4 n Bytes), The Turn That It Asks For (u32) And The Sender's Number For It (u32), Nothing Else; The Layout Of Protocol 29 (No Tail) And Every Truncation, Extra Byte And Wrong Type Is No Command Message; OrderAck Is The Type 42, The Number (Never 0) And The First Open Turn, Nine Bytes And Nothing Else; MsgType::Last Is 42") {
         ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
-        ASSERT_TRUE(static_cast<int>(MsgType::OrderAck) == 42 && static_cast<int>(MsgType::Last) == 43 && static_cast<int>(MsgType::Command) == 4);
+        ASSERT_TRUE(static_cast<int>(MsgType::OrderAck) == 42 && static_cast<int>(MsgType::Last) == 44 && static_cast<int>(MsgType::Command) == 4);
         CommandMsg m;
         m.command = cmd(CommandType::GroupMove, 2, 255, 0x0102, 0x0304, {0x11223344u});
         m.turn = 0xA1B2C3D4u;

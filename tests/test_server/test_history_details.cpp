@@ -592,6 +592,26 @@ int main() {
             // the numbers of this recording are fixed (seed 21, 7000 turns, four Hard computer players): the golden values
             uint32_t drowned = 0;
             for (const MatchStats::Kill& kl : st.kills) drowned += kl.drowned ? 1 : 0;
+            if (!(st.kills.size() == 8 && drowned == 4 && st.raids.size() == 4)) {
+                std::cout << "\n    k4 actual: kills=" << st.kills.size() << " drowned=" << drowned << " raids=" << st.raids.size()
+                          << " bombs=" << st.bombs_off[0] << "," << st.bombs_off[1] << "," << st.bombs_off[2] << "," << st.bombs_off[3]
+                          << " hatch=" << st.hatch_cost[0] << "," << st.hatch_cost[1] << "," << st.hatch_cost[2] << "," << st.hatch_cost[3]
+                          << " banked=" << st.banked[0] << "," << st.banked[1] << "," << st.banked[2] << "," << st.banked[3]
+                          << " trips=" << st.food_trips[0] << "," << st.food_trips[1] << "," << st.food_trips[2] << "," << st.food_trips[3]
+                          << " fpts=" << st.food_points[0] << "," << st.food_points[1] << "," << st.food_points[2] << "," << st.food_points[3]
+                          << " dealt=" << st.damage_dealt[0] << "," << st.damage_dealt[1] << "," << st.damage_dealt[2] << "," << st.damage_dealt[3]
+                          << " taken=" << st.damage_taken[0] << "," << st.damage_taken[1] << "," << st.damage_taken[2] << "," << st.damage_taken[3]
+                          << " wipes=" << st.wipes[0] << "," << st.wipes[1] << "," << st.wipes[2] << "," << st.wipes[3]
+                          << " rhome=" << st.raids_home[0] << "," << st.raids_home[1] << "," << st.raids_home[2] << "," << st.raids_home[3]
+                          << " lhome=" << st.loot_home[0] << "," << st.loot_home[1] << "," << st.loot_home[2] << "," << st.loot_home[3]
+                          << " fout=" << st.fires_out[0] << "," << st.fires_out[1] << "," << st.fires_out[2] << "," << st.fires_out[3]
+                          << " pwr=";
+                for (size_t s = 0; s < 4; ++s) {
+                    if (s) std::cout << ";";
+                    for (size_t j = 0; j < 5; ++j) std::cout << (j ? "," : "") << st.powerups[s][j];
+                }
+                std::cout << "\n";
+            }
             ASSERT_TRUE(st.kills.size() == 8 && drowned == 4 && st.raids.size() == 4);
             ASSERT_TRUE(st.bombs_off == A4({0, 0, 0, 0}) && st.hatch_cost == L4({400, 400, 200, 0}) && st.banked == L4({500, 530, 300, 290}));
             ASSERT_TRUE(st.food_trips == A4({17, 18, 13, 14}) && st.food_points == L4({510, 480, 315, 290}));

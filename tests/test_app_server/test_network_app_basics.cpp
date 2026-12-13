@@ -1927,6 +1927,8 @@ void run_guest_tests() {
         const std::filesystem::path settings = std::filesystem::temp_directory_path() / "ants_n579_settings.ini";       // (the player's own settings are never read or written)
         ApplicationConfig cfg = headless_config();
         cfg.headless = false;                                                                  // a real window, without a screen
+        cfg.display_mode = DisplayMode::Windowed;
+        cfg.display_mode_given = true;
         cfg.skip_intro = true;
         cfg.settings_path = settings.string();
         cfg.net_role = ApplicationConfig::NetRole::Join;
