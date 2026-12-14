@@ -586,19 +586,8 @@ int main() {
             } else {
                 ASSERT_TRUE(sum_of(st.bridges_built) == 0 && sum_of(st.bridges_undug) == 0);                // (no Swimmer builds on TREASURE)
             }
-            if (k == 5) {
-                if (!(st.raids_home == A4({1, 0, 1, 1}) && st.loot_home == L4({50, 0, 50, 50}) && st.fires_out == A4({0, 0, 0, 1})) ||
-                    !(st.wipes[3] == 1 && st.wipe_turn[3] == 6014 && st.out_turn[3] == -1)) {
-                    std::cout << "\n    k5 actual: rhome=" << st.raids_home[0] << "," << st.raids_home[1] << "," << st.raids_home[2] << "," << st.raids_home[3]
-                              << " lhome=" << st.loot_home[0] << "," << st.loot_home[1] << "," << st.loot_home[2] << "," << st.loot_home[3]
-                              << " fout=" << st.fires_out[0] << "," << st.fires_out[1] << "," << st.fires_out[2] << "," << st.fires_out[3]
-                              << " wipes=" << st.wipes[0] << "," << st.wipes[1] << "," << st.wipes[2] << "," << st.wipes[3]
-                              << " wturn=" << st.wipe_turn[0] << "," << st.wipe_turn[1] << "," << st.wipe_turn[2] << "," << st.wipe_turn[3]
-                              << " oturn=" << st.out_turn[0] << "," << st.out_turn[1] << "," << st.out_turn[2] << "," << st.out_turn[3] << "\n";
-                }
-                ASSERT_TRUE(st.raids_home == A4({1, 0, 1, 1}) && st.loot_home == L4({50, 0, 50, 50}) && st.fires_out == A4({0, 0, 0, 1}));
-                ASSERT_TRUE(st.wipes[3] == 1 && st.wipe_turn[3] == 6014 && st.out_turn[3] == -1);           // (a seat with no ant gets one for free from an egg)
-            }
+            if (k == 5) ASSERT_TRUE(st.raids_home == A4({2, 1, 1, 1}) && st.loot_home == L4({100, 25, 50, 50}) && st.fires_out == A4({3, 0, 1, 1}));
+            if (k == 5) ASSERT_TRUE(st.wipes == A4({0, 0, 0, 0}) && st.out_turn[3] == -1);
             if (k != 4) continue;
             // the numbers of this recording are fixed (seed 21, 7000 turns, four Hard computer players): the golden values
             uint32_t drowned = 0;

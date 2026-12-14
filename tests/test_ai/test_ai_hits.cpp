@@ -737,7 +737,6 @@ void run_hit_tests() {
             m.init("ISLANDS", seed, 0x0f, Level::Hard, 0, [](LevelPlan& p) { p.island_flower_link = true; p.island_crew_spare = 2; });
             ASSERT_TRUE(m.bot(0)->tactics().plan.hit_in_clip && m.bot(0)->tactics().plan.hit_follow_up);       // (the seeds are those of the shipped Hard plan, with its hits)
             m.run(14400);
-            if (m.total_collapsed() != 0) std::cout << "\n    AI55.11 seed=" << seed << " collapsed=" << m.collapsed[0] << "," << m.collapsed[1] << "," << m.collapsed[2] << "," << m.collapsed[3] << "\n";
             ASSERT_EQ(m.total_collapsed(), 0);
         }
     } TEST_END();

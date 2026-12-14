@@ -945,7 +945,11 @@ void IslandTask::guard(TaskContext& c) {
             }
             if (best == nullptr) continue;
             if (!ours) {
-                if (!c.ledger.take(a.id, id())) continue;
+                if (!c.ledger.take(a.id, id())) {
+                    const TaskId prev = c.ledger.owner(a.id);
+                    if (prev != kNoTask) c.ledger.release(a.id, prev);
+                    if (!c.ledger.take(a.id, id())) continue;
+                }
                 Guarded gd;
                 gd.since = now;
                 gd.pile = works ? pile : kNoPile;
@@ -1041,7 +1045,12 @@ void IslandTask::guard(TaskContext& c) {
         // an ant that carries food walks home by itself: it is stopped only when it would not get home before a bridge tile goes. An empty ant of the economy that works a closed pile: home
         // while the way lasts, else where it stands
         if (!toward_hot && !by_hot && (carrying ? (home_ok(idx) || a.state != sim::UnitState::Walking) : !closed)) continue;
-        if (!c.ledger.take(a.id, id())) continue;
+        if (!c.ledger.take(a.id, id())) {
+            if (!toward_hot) continue;
+            const TaskId prev = c.ledger.owner(a.id);
+            if (prev != kNoTask) c.ledger.release(a.id, prev);
+            if (!c.ledger.take(a.id, id())) continue;
+        }
         Guarded gd;
         gd.since = now;
         gd.ordered = now;

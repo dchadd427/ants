@@ -369,7 +369,6 @@ void run_island_bridges_tests() {
             m.latency = 3;
             m.init("ISLANDS", seed, 0x0f, Level::Hard, 0, [](LevelPlan& p) { p.island_flower_link = true; p.island_crew_spare = 2; });
             m.run(14400);
-            if (m.total_collapsed() != 0) std::cout << "\n    AI54.18 seed=" << seed << " collapsed=" << m.collapsed[0] << "," << m.collapsed[1] << "," << m.collapsed[2] << "," << m.collapsed[3] << "\n";
             ASSERT_EQ(m.total_collapsed(), 0);
         }
     } TEST_END();
