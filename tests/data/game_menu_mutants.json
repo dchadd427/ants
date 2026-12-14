@@ -533,8 +533,8 @@
     {
       "id": "held_asks_nothing",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "return kind != LeaveKind::Watch;",
-      "new": "return kind != LeaveKind::Held && kind != LeaveKind::Watch;",
+      "old": "return kind != LeaveKind::Watch && kind != LeaveKind::Tutorial;",
+      "new": "return kind != LeaveKind::Watch && kind != LeaveKind::Tutorial && kind != LeaveKind::Held;",
       "build": [
         "test_game_menu"
       ],
@@ -773,8 +773,8 @@
     {
       "id": "health_not_loaded",
       "file": "src/ants_app/application_game_menu.cpp",
-      "old": "    hud_.set_ant_health(menu_settings_.ant_health);\n",
-      "new": "",
+      "old": "    hud_.set_ant_health(menu_settings_.ant_health);\n    hud_.set_chat_filter(menu_settings_.chat_filter);\n    audio_mixer_.set_output_gain(menu_settings_.gain());",
+      "new": "    hud_.set_chat_filter(menu_settings_.chat_filter);\n    audio_mixer_.set_output_gain(menu_settings_.gain());",
       "build": [
         "test_game_menu"
       ],
@@ -813,8 +813,8 @@
     {
       "id": "gating_removed",
       "file": "src/ants_app/application_input.cpp",
-      "old": "        if (game_menu_takes(event)) continue;",
-      "new": "        if (false) continue;",
+      "old": "        if (feed_game_menu_panel(event)) continue;           // (the desktop's drawn settings panel is up: it takes the keys, text, pointer and wheel)\n        if (game_menu_takes(event)) continue;",
+      "new": "        if (feed_game_menu_panel(event)) continue;           // (the desktop's drawn settings panel is up: it takes the keys, text, pointer and wheel)\n        (void)game_menu_takes(event);",
       "build": [
         "test_game_menu"
       ],
@@ -1003,8 +1003,8 @@
     {
       "id": "drag_saves",
       "file": "src/ants_app/application_game_menu.cpp",
-      "old": "if (save) menu_settings_.write(config_store_, id);",
-      "new": "if (save || true) menu_settings_.write(config_store_, id);",
+      "old": "        case gm::kMaster:\n            menu_settings_.master = std::clamp(value, 0, gm::MenuSettings::kMasterMax);\n            if (save) menu_settings_.write(config_store_, id);",
+      "new": "        case gm::kMaster:\n            menu_settings_.master = std::clamp(value, 0, gm::MenuSettings::kMasterMax);\n            menu_settings_.write(config_store_, id);",
       "build": [
         "test_game_menu"
       ],
@@ -1867,8 +1867,8 @@
     {
       "id": "ctrl_o_opens_nothing",
       "file": "src/ants_app/hud_keys.cpp",
-      "old": "            if (on_menu_request_) on_menu_request_();                 // Ctrl+O: the settings menu",
-      "new": "            // Ctrl+O: the settings menu",
+      "old": "    if (hk.matches(HotkeyAction::OpenSettings, key, mod)) {\n        if (on_menu_request_) on_menu_request_();",
+      "new": "    if (hk.matches(HotkeyAction::OpenSettings, key, mod)) {\n        if (false && on_menu_request_) on_menu_request_();",
       "build": [
         "test_pointer_model"
       ],

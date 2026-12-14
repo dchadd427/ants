@@ -35,8 +35,8 @@
     {
       "id": "state_runs_out_after_a_day",
       "file": "hub/login.py",
-      "old": "(wall + self.limits.state_seconds, back, ident)",
-      "new": "(wall + 86400, back, ident)",
+      "old": "(wall + self.limits.state_seconds, back, ident, \"\")",
+      "new": "(wall + 86400, back, ident, \"\")",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallback"
     },
     {
@@ -231,15 +231,15 @@
     {
       "id": "session_cookie_of_a_few_bits",
       "file": "hub/login.py",
-      "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
-      "new": "value = secrets.token_hex(2) * 8\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = secrets.token_hex(2) * 8\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallback tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "session_value_per_account",
       "file": "hub/login.py",
-      "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
-      "new": "value = digest(account)[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = digest(account)[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -252,22 +252,22 @@
     {
       "id": "session_value_taken_over",
       "file": "hub/login.py",
-      "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
-      "new": "value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = cookies.get(COOKIE) if cookies.get(COOKIE) and VALUE.match(cookies.get(COOKIE)) else secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "old_login_of_the_browser_stays",
       "file": "hub/login.py",
-      "old": "self.store.delete_session(digest(old))\n                self.hub.end_logins(session=digest(old))",
-      "new": "pass",
+      "old": "                dropped = bool(old_key and self.store.delete_session(old_key, kind=\"web\"))",
+      "new": "                dropped = False",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "old_sockets_of_the_browser_stay",
       "file": "hub/login.py",
-      "old": "                self.hub.end_logins(session=digest(old))",
-      "new": "                pass",
+      "old": "            if dropped_old:\n                self.hub.end_logins(session=old_key)",
+      "new": "            if dropped_old:\n                pass",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -336,8 +336,8 @@
     {
       "id": "identify_believes_the_test_header",
       "file": "hub/login.py",
-      "old": "    async def identify(self, headers):\n        return self.who_of(headers)",
-      "new": "    async def identify(self, headers):\n        return await session.TestLogin().identify(headers) or self.who_of(headers)",
+      "old": "    async def identify(self, headers):\n        if self.hub is not None:\n            return await self.hub.run_db(self.who_of, headers)\n        return self.who_of(headers)\n",
+      "new": "    async def identify(self, headers):\n        if headers.get(\"x-test-user\"):\n            return Identity(headers[\"x-test-user\"], headers[\"x-test-user\"], \"\", \"test\", 0)\n        if self.hub is not None:\n            return await self.hub.run_db(self.who_of, headers)\n        return self.who_of(headers)\n",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheSocket"
     },
     {
@@ -392,8 +392,8 @@
     {
       "id": "banned_accounts_write",
       "file": "hub/chat.py",
-      "old": "if self.store.is_banned(who.account_id):\n                return self.mistake(peer, \"banned\")",
-      "new": "if False:\n                return self.mistake(peer, \"banned\")",
+      "old": "        try:\n            if self.store.is_banned(who.account_id):\n                return self.mistake(peer, \"banned\")\n        except StoreError as e:",
+      "new": "        try:\n            if False:\n                return self.mistake(peer, \"banned\")\n        except StoreError as e:",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheBansAndMutesStandWhateverTheAccountDoes"
     },
     {
@@ -406,8 +406,8 @@
     {
       "id": "moderators_not_marked",
       "file": "hub/login.py",
-      "old": "body[\"you\"] = self.hub.chat.you_of(who)",
-      "new": "body[\"you\"] = {\"name\": who.name, \"mod\": False}",
+      "old": "            body[\"you\"] = await self.hub.you_of_async(who)",
+      "new": "            body[\"you\"] = {k: v for k, v in (await self.hub.you_of_async(who)).items() if k not in (\"mod\", \"role\")}",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheMeOfAModerator"
     },
     {
@@ -462,15 +462,15 @@
     {
       "id": "logout_keeps_the_login",
       "file": "hub/login.py",
-      "old": "if self.store.delete_session(digest(value), kind=\"web\"):\n                    self.hub.end_logins(session=digest(value))\n                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")",
-      "new": "pass\n        except StoreError:\n            return self.fail(503, \"busy\")",
+      "old": "                if await self.hub.run_db(self.store.delete_session, key, \"web\"):\n                    self.hub.end_logins(session=key)\n                    await self.sync_pictures_async()",
+      "new": "                if False:\n                    self.hub.end_logins(session=key)\n                    await self.sync_pictures_async()",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
     },
     {
       "id": "logout_keeps_the_sockets",
       "file": "hub/login.py",
-      "old": "                    self.hub.end_logins(session=digest(value))\n                    self.sync_pictures()                                      # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
-      "new": "                    pass\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
+      "old": "                if await self.hub.run_db(self.store.delete_session, key, \"web\"):\n                    self.hub.end_logins(session=key)\n                    await self.sync_pictures_async()                                      # (the store took the picture with the account's last login: the pages are told)",
+      "new": "                if await self.hub.run_db(self.store.delete_session, key, \"web\"):\n                    await self.sync_pictures_async()                                      # (the store took the picture with the account's last login: the pages are told)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
     },
     {
@@ -483,8 +483,8 @@
     {
       "id": "logout_ends_every_login_of_the_account",
       "file": "hub/login.py",
-      "old": "if self.store.delete_session(digest(value), kind=\"web\"):\n                    self.hub.end_logins(session=digest(value))",
-      "new": "if self.store.forget(self.who_of(request.headers).account_id) or True:\n                    self.hub.end_logins(session=digest(value))",
+      "old": "                if await self.hub.run_db(self.store.delete_session, key, \"web\"):\n                    self.hub.end_logins(session=key)",
+      "new": "                if await self.hub.run_db(self.store.delete_session, key, \"web\"):\n                    self.hub.end_logins()",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
     },
     {
@@ -553,8 +553,8 @@
     {
       "id": "forget_keeps_the_lines_on_the_screens",
       "file": "hub/login.py",
-      "old": "self.hub.chat.drop_lines(lines)",
-      "new": "pass",
+      "old": "        await self.hub.chat.drop_lines_async(lines, self.hub.run_db)",
+      "new": "        pass",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheForget"
     },
     {
@@ -700,15 +700,15 @@
     {
       "id": "me_database_trouble_is_a_crash",
       "file": "hub/login.py",
-      "old": "        try:\n            who = self.who_of(request.headers)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        body = {\"login\": True",
-      "new": "        who = self.who_of(request.headers)\n        body = {\"login\": True",
+      "old": "        try:\n            who = await self.hub.run_db(self.who_of, request.headers)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        body = {\"login\": True",
+      "new": "        who = await self.hub.run_db(self.who_of, request.headers)\n        body = {\"login\": True",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheDatabaseThatCannotBeUsed"
     },
     {
       "id": "logout_database_trouble_is_a_crash",
       "file": "hub/login.py",
-      "old": "        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
-      "new": "        except ZeroDivisionError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\"",
+      "old": "                    await self.sync_pictures_async()                                      # (the store took the picture with the account's last login: the pages are told)\n        except StoreError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\", tag=self.log.tag(address))",
+      "new": "                    await self.sync_pictures_async()                                      # (the store took the picture with the account's last login: the pages are told)\n        except KeyError:\n            return self.fail(503, \"busy\")\n        self.log.event(\"logout\", tag=self.log.tag(address))",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheDatabaseThatCannotBeUsed"
     },
     {
@@ -882,8 +882,8 @@
     {
       "id": "login_holds_a_handshake_place",
       "file": "hub/server.py",
-      "old": "release()                                                            # (the place of a connection that has not finished its handshake: this one has, and may wait for Discord)",
-      "new": "pass",
+      "old": "                if path == \"/hub/callback\":\n                    release()                                                        # (/hub/callback is bounded by login_inflight and may wait for Discord)",
+      "new": "                if path == \"/hub/callback\":\n                    pass                                                             # (/hub/callback is bounded by login_inflight and may wait for Discord)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCallbackWhenDiscordGoesWrong.test_a_login_that_waits_for_discord_does_not_hold_a_place_of_the_handshakes"
     },
     {
@@ -931,43 +931,43 @@
     {
       "id": "log_holds_the_code",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), code=code)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), code=code)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
       "id": "log_holds_the_state",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), state=state)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), state=state)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
       "id": "log_holds_the_cookie",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), cookie=value)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), cookie=value)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
       "id": "log_holds_the_account",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), account=account)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), account=account)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
       "id": "log_holds_the_name",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), name=name)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), name=name)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
       "id": "log_holds_the_address",
       "file": "hub/login.py",
-      "old": "self.log.event(\"login\", tag=self.log.tag(address))",
-      "new": "self.log.event(\"login\", tag=self.log.tag(address), address=address)",
+      "old": "        self.log.event(\"login\", tag=self.log.tag(address))\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
+      "new": "        self.log.event(\"login\", tag=self.log.tag(address), address=address)\n        if fresh and self.hub.analytics.collector is not None:\n            await self.hub.run_analytics(self.hub.analytics.collector.signup)\n        await self.pictures.offer_async(account, avatar)                              # (the picture is fetched after this answer, in the background: it never delays or fails a login)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogHoldsNothingSecret"
     },
     {
@@ -1526,15 +1526,15 @@
     {
       "id": "session_value_from_the_clock",
       "file": "hub/login.py",
-      "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
-      "new": "value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = hashlib.sha256(str(self.store.clock()).encode()).hexdigest()[:32]\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
       "id": "session_value_of_sixty_four_bits",
       "file": "hub/login.py",
-      "old": "value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
-      "new": "value = secrets.token_hex(8) * 2\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        try:",
+      "old": "        value = secrets.token_hex(16)\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
+      "new": "        value = secrets.token_hex(8) * 2\n        kind = \"desktop\" if desktop_poll_key else \"web\"\n        old = cookies.get(COOKIE) if not desktop_poll_key else None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheCookie"
     },
     {
@@ -1715,15 +1715,15 @@
     {
       "id": "forget_is_not_told_the_last_look",
       "file": "hub/login.py",
-      "old": "self.store.forget(who.account_id, self.hub.chat.deleted_seq)",
-      "new": "self.store.forget(who.account_id)",
+      "old": "            lines = await self.hub.run_db(self.store.forget, who.account_id, self.hub.chat.deleted_seq)",
+      "new": "            lines = await self.hub.run_db(self.store.forget, who.account_id)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore tests.scripts.test_hub_login.TheForgetOfAHugeBacklog"
     },
     {
       "id": "forget_is_told_the_start_as_the_last_look",
       "file": "hub/login.py",
-      "old": "self.store.forget(who.account_id, self.hub.chat.deleted_seq)",
-      "new": "self.store.forget(who.account_id, 0)",
+      "old": "            lines = await self.hub.run_db(self.store.forget, who.account_id, self.hub.chat.deleted_seq)",
+      "new": "            lines = await self.hub.run_db(self.store.forget, who.account_id, 0)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore tests.scripts.test_hub_login.TheForgetOfAHugeBacklog"
     },
     {
@@ -1792,8 +1792,8 @@
     {
       "id": "me_says_no_key",
       "file": "hub/login.py",
-      "old": "body[\"you\"] = self.hub.chat.you_of(who)",
-      "new": "body[\"you\"] = {\"name\": who.name, \"mod\": False}",
+      "old": "            body[\"you\"] = await self.hub.you_of_async(who)\n            body[\"play\"] = await self.hub.run_db(self.hub.chat.nicknames.play, who)",
+      "new": "            body[\"you\"] = await self.hub.you_of_async(who)\n            body[\"play\"] = None",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheDisplayName tests.scripts.test_hub_login.TheTwoNamesAndTheModerators tests.scripts.test_hub_login.ThePickOnTheWire"
     },
     {

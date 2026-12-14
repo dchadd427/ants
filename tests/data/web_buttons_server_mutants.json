@@ -1,26 +1,26 @@
 {
- "note": "The private half of tests/data/web_buttons_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of the teal buttons' texture (docs: tests/scripts/test_web_buttons.py): the weave, the forced-colors guard, the chosen state, the press, the hover color, the order of a face (an old order makes the declaration invalid), the focus outline, the disabled filter. Run with `python3 tools/mutate.py tests/data/web_buttons_mutants.json --keep-going --jobs 1`; every one must be caught.",
- "mutants": [
-  {
-   "id": "press_keeps_the_red_shadow",
-   "file": "web/matches.css",
-   "old": "box-shadow: var(--bevel-dn), 0 0 0 var(--shadow); }",
-   "new": "box-shadow: var(--bevel-dn), 1px 1px 0 var(--shadow); }",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "a_copy_of_the_frame_differs",
-   "file": "web/matches.css",
-   "old": "--bevel: inset 0 0 0 1px rgba(255, 255, 255, .38),",
-   "new": "--bevel: inset 0 0 0 1px rgba(255, 255, 255, .5),",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "a_disabled_button_is_pressed",
-   "file": "web/matches.css",
-   "old": ".btn:active:not([disabled]) { transform",
-   "new": ".btn:active { transform",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  }
- ]
+  "note": "The private half of tests/data/web_buttons_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of the teal buttons' texture (docs: tests/scripts/test_web_buttons.py): the weave, the forced-colors guard, the chosen state, the press, the hover color, the order of a face (an old order makes the declaration invalid), the focus outline, the disabled filter. Run with `python3 tools/mutate.py tests/data/web_buttons_mutants.json --keep-going --jobs 1`; every one must be caught.",
+  "mutants": [
+    {
+      "id": "press_keeps_the_red_shadow",
+      "file": "web/matches.css",
+      "old": ".btn:active:not([disabled]) { transform: translateY(1px); box-shadow: var(--bevel-dn); }",
+      "new": ".btn:active:not([disabled]) { transform: translateY(1px); box-shadow: var(--bevel-dn), 0 3px 0 var(--shadow); }",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "a_copy_of_the_frame_differs",
+      "file": "web/matches.css",
+      "old": "    --bevel: inset 0 1px 0 rgba(255, 255, 255, .08);",
+      "new": "    --bevel: inset 0 2px 0 rgba(255, 255, 255, .18);",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "a_disabled_button_is_pressed",
+      "file": "web/matches.css",
+      "old": ".btn:active:not([disabled]) { transform",
+      "new": ".btn:active { transform",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    }
+  ]
 }
