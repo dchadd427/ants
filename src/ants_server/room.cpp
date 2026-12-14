@@ -1256,10 +1256,16 @@ uint32_t Room::abandoned_ms(uint32_t now_ms) const {
     return now_ms - last_person_ms_;
 }
 
-// An active waiting lobby room (room.hpp), whatever its leader chose: every waiting lobby with at least one open connection is listed — even when full (free: 0),
-// waiting for its START games (starting: true), or holding rematch seats (reserved: true). Empty lobbies (connected() == 0) are omitted so ghost rooms never appear.
+// An active lobby room (room.hpp), whatever its leader chose: every waiting lobby with at least one open connection is listed — even when full (free: 0),
+// waiting for its START games (starting: true), or holding rematch seats (reserved: true). Starting lobbies whose pages have all dropped to hand off to
+// their game clients (starting() && present() > 0) and lobbies in RoomState::Loading stay listed with starting: true until begin_match() puts the match
+// on GET /live, so a launching lobby never vanishes between Launch and match start. Idle empty lobbies (connected() == 0 && !starting()) stay omitted.
 bool Room::lobby_listable() const noexcept {
-    return lobby_waiting() && lobby_.connected() > 0;                          // (a room that waits is a lobby in its open phase: Loading and Running are other states of the room)
+    if (!spec_.lobby) return false;
+    if (state_ == RoomState::Waiting) {
+        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);
+    }
+    return state_ == RoomState::Loading;
 }
 
 void Room::list_seats(ListedSeats& out) const {
@@ -1278,7 +1284,7 @@ void Room::list_seats(ListedSeats& out) const {
     out.free_colors = static_cast<uint8_t>(lobby_.open_colors());
     out.size = static_cast<uint8_t>(lobby_.match_colors());
     out.slot = room_slot_of_code(spec_.code);
-    out.starting = lobby_.starting();
+    out.starting = lobby_.starting() || state_ == RoomState::Loading;
     out.reserved = lobby_.any_reserved();
 }
 
