@@ -777,6 +777,7 @@ void run_idle_tests() {
                 for (const ArenaSeatResult& seat : r.seats) released[rule == 1 ? 0 : 1] += seat.fight_batch.loads_released;
             }
         }
+        if (released[0] < 2u) std::cout << "\n    AI58.17 released=" << released[0] << "," << released[1] << "\n";
         ASSERT_TRUE(released[0] >= 2u);
         ASSERT_EQ(released[1], 0u);
     } TEST_END();

@@ -1382,7 +1382,7 @@ void run_protocol15_tests() {
         start.platforms = {static_cast<uint8_t>(kOsMacos), static_cast<uint8_t>(kOsIos | kPlatformBrowser), 0, 0};
         start.set_teams_for_roster(sim::StartTeams{true, 0, 1}, start.roster);
         const std::vector<uint8_t> sbytes = encode(start);
-        const size_t send = sbytes.size() - 1;                                                           // (the end of the platforms: the mode byte follows, N2.112 reads it)
+        const size_t send = sbytes.size() - 3;                                                           // (the end of the platforms: mode, lighting, empty custom_colors follow)
         ASSERT_TRUE(sbytes[0] == 13 && sbytes[send - 5] == sim::pack_single_pair(0, 1) && sbytes[send - 4] == kOsMacos && sbytes[send - 3] == (kOsIos | kPlatformBrowser) && sbytes[send - 2] == 0 && sbytes[send - 1] == 0 && sbytes[send] == 0);
         StartMsg sback;
         ASSERT_TRUE(decode(sbytes, sback) && sback.platforms == start.platforms && sback.seat_teams == sim::pack_single_pair(0, 1) && encode(sback) == sbytes);
@@ -1397,9 +1397,9 @@ void run_protocol15_tests() {
         }
         for (size_t cut = 0; cut < sbytes.size(); ++cut) ASSERT_FALSE(decode(std::vector<uint8_t>(sbytes.begin(), sbytes.begin() + static_cast<std::ptrdiff_t>(cut)), sback));
         {
-            std::vector<uint8_t> old_layout(sbytes.begin(), sbytes.end() - 5);                           // protocol 14's Start: the same message without the four platform bytes (and the mode byte)
+            std::vector<uint8_t> old_layout(sbytes.begin(), sbytes.end() - 7);                           // protocol 14's Start: without the four platform bytes, mode, lighting, colors
             ASSERT_FALSE(decode(old_layout, sback));
-            old_layout.assign(sbytes.begin(), sbytes.end() - 1);                                         // protocol 15's and 16's Start: without the mode byte
+            old_layout.assign(sbytes.begin(), sbytes.end() - 3);                                         // protocol 15's and 16's Start: without mode, lighting, colors
             ASSERT_FALSE(decode(old_layout, sback));
             std::vector<uint8_t> longer = sbytes;
             longer.push_back(0);
@@ -1727,7 +1727,7 @@ void run_protocol16_tests() {
             const auto with_map = [](const std::string& map) {
                 std::vector<uint8_t> bytes = {32, static_cast<uint8_t>(map.size())};
                 bytes.insert(bytes.end(), map.begin(), map.end());
-                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) bytes.push_back(b);
+                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) bytes.push_back(b);
                 return bytes;
             };
             PlanMsg got;
