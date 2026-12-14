@@ -7,78 +7,78 @@
   {
    "id": "invite_to_oneself",
    "file": "hub/people.py",
-   "old": "if target == who.account_id:",
-   "new": "if False:",
+   "old": "        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if False:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "invite_without_a_room",
    "file": "hub/people.py",
-   "old": "if room is None:\n            return say(\"noroom\")",
-   "new": "if False:\n            return say(\"noroom\")",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if False:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "invite_to_a_full_room",
    "file": "hub/people.py",
-   "old": "if room.n >= room.of:",
-   "new": "if room.n > room.of:",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n > room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "invite_to_a_person_who_plays",
    "file": "hub/people.py",
-   "old": "if chat.presence.doing(target) == \"play\":",
-   "new": "if False:",
+   "old": "\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if False:\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_in_the_room_already_is_sent_the_invitation",
    "file": "hub/people.py",
-   "old": " and not (there is not None and there.code == room.code):",
-   "new": ":",
+   "old": "        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "        if not chat.commands.ignores_person(target, who.account_id):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "one_a_minute_per_person_gone",
    "file": "hub/people.py",
-   "old": "if last is not None and now - last < self.limits.invite_person_seconds:",
-   "new": "if False:",
+   "old": "            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if False:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "the_invitation_is_not_remembered_for_the_person_limit",
    "file": "hub/people.py",
-   "old": "self.invited[(key, tref)] = now",
-   "new": "pass",
+   "old": "        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        pass\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "five_a_minute_gone",
    "file": "hub/people.py",
-   "old": "if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now",
-   "new": "if False:\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now",
+   "old": "        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if False:\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "five_a_minute_for_each_socket",
    "file": "hub/people.py",
-   "old": "key, now = chat.key_of(who.account_id), self.clock()",
-   "new": "key, now = str(id(peer)), self.clock()",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = str(id(peer)), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_who_ignores_is_invited",
    "file": "hub/people.py",
-   "old": "if not chat.commands.ignores_person(target, who.account_id) and",
-   "new": "if True and",
+   "old": "        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "        if True and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_who_ignores_is_told_to_the_inviter",
    "file": "hub/people.py",
-   "old": "say(\"ok\", to=shown)",
-   "new": "say(\"ok\" if not chat.commands.ignores_person(target, who.account_id) else \"nobody\", to=shown)",
+   "old": "            if alert is not None:\n                self.deliver(target, alert, Live(who.account_id, target, tref, room.code, now))\n        say(\"ok\", to=shown)\n\n    def sweep_due(self, now):",
+   "new": "            if alert is not None:\n                self.deliver(target, alert, Live(who.account_id, target, tref, room.code, now))\n        say(\"ok\" if not chat.commands.ignores_person(target, who.account_id) else \"nobody\", to=shown)\n\n    def sweep_due(self, now):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -203,36 +203,36 @@
   {
    "id": "the_writer_is_alerted_by_their_own_line",
    "file": "hub/people.py",
-   "old": "for account in [a for a in accounts if a != sender][:self.limits.mention_people]:",
-   "new": "for account in accounts[:self.limits.mention_people]:",
+   "old": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:",
+   "new": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in accounts[:self.limits.mention_people]:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_line_alerts_every_name",
    "file": "hub/people.py",
-   "old": "for account in [a for a in accounts if a != sender][:self.limits.mention_people]:",
-   "new": "for account in [a for a in accounts if a != sender]:",
+   "old": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:",
+   "new": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in [a for a in accounts if a != sender]:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "one_alert_per_pair_gone",
    "file": "hub/people.py",
-   "old": "if last is not None and now - last < self.limits.mention_pair_seconds:",
-   "new": "if False:",
+   "old": "        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:\n            tref = chat.ref(account)\n            if chat.commands.ignores_person(account, sender):\n                continue\n            last = self.pairs.get((sref, tref))\n            if last is not None and now - last < self.limits.mention_pair_seconds:\n                continue\n            if not self.hours.take(tref, now):\n                continue\n            self.pairs[(sref, tref)] = now\n            alert = self.add(account, \"mention\", {\"from\": who.name, \"text\": quote}, from_account=sender, line=entry.id)",
+   "new": "        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:\n            tref = chat.ref(account)\n            if chat.commands.ignores_person(account, sender):\n                continue\n            last = self.pairs.get((sref, tref))\n            if False:\n                continue\n            if not self.hours.take(tref, now):\n                continue\n            self.pairs[(sref, tref)] = now\n            alert = self.add(account, \"mention\", {\"from\": who.name, \"text\": quote}, from_account=sender, line=entry.id)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "ten_an_hour_gone",
    "file": "hub/people.py",
-   "old": "if not self.hours.take(tref, now):",
-   "new": "if False:",
+   "old": "            last = self.pairs.get((sref, tref))\n            if last is not None and now - last < self.limits.mention_pair_seconds:\n                continue\n            if not self.hours.take(tref, now):\n                continue\n            self.pairs[(sref, tref)] = now\n            alert = self.add(account, \"mention\", {\"from\": who.name, \"text\": quote}, from_account=sender, line=entry.id)",
+   "new": "            last = self.pairs.get((sref, tref))\n            if last is not None and now - last < self.limits.mention_pair_seconds:\n                continue\n            if False:\n                continue\n            self.pairs[(sref, tref)] = now\n            alert = self.add(account, \"mention\", {\"from\": who.name, \"text\": quote}, from_account=sender, line=entry.id)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_who_ignores_is_alerted",
    "file": "hub/people.py",
-   "old": "if chat.commands.ignores_person(account, sender):",
-   "new": "if False:",
+   "old": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:\n            tref = chat.ref(account)\n            if chat.commands.ignores_person(account, sender):\n                continue\n            last = self.pairs.get((sref, tref))",
+   "new": "        sref, quote = chat.ref(sender), quote_of(entry.text)\n        for account in [a for a in accounts if a != sender][:self.limits.mention_people]:\n            tref = chat.ref(account)\n            if False:\n                continue\n            last = self.pairs.get((sref, tref))",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -259,15 +259,15 @@
   {
    "id": "a_deleted_line_keeps_its_marks",
    "file": "hub/people.py",
-   "old": "self.marks.pop(line_id, None)",
-   "new": "pass",
+   "old": "        \"\"\"Chat lines were deleted (a moderator's /del, a ban's purge, a forget): their marks go, and so do the alerts that were of them; the accounts whose list changed are sent it again.\"\"\"\n        for line_id in ids:\n            self.marks.pop(line_id, None)\n        try:",
+   "new": "        \"\"\"Chat lines were deleted (a moderator's /del, a ban's purge, a forget): their marks go, and so do the alerts that were of them; the accounts whose list changed are sent it again.\"\"\"\n        for line_id in ids:\n            pass\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_forgotten_account_keeps_its_invitations",
    "file": "hub/people.py",
-   "old": "for alert_id in [i for i, live in self.live.items() if account in (live.inviter, live.target)]:",
-   "new": "for alert_id in []:",
+   "old": "        \"\"\"The account forgot itself (hub/login.py): its invitations and those to it end with it, and the others' lists are sent again (what it was in is gone from the store).\"\"\"\n        for alert_id in [i for i, live in self.live.items() if account in (live.inviter, live.target)]:",
+   "new": "        \"\"\"The account forgot itself (hub/login.py): its invitations and those to it end with it, and the others' lists are sent again (what it was in is gone from the store).\"\"\"\n        for alert_id in []:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -448,8 +448,8 @@
   {
    "id": "marks_are_made_after_the_line_goes_out",
    "file": "hub/chat.py",
-   "old": "        if marks:\n            self.people.remember(entry.id, marks)\n        self.send_line(entry, who.username)",
-   "new": "        self.send_line(entry, who.username)\n        if marks:\n            self.people.remember(entry.id, marks)",
+   "old": "        marks, named = self.people.scan(entry.text)                # (the names that the line marks, found before it goes out: every screen draws the same ones)\n        if marks:\n            self.people.remember(entry.id, marks)\n        self.send_line(entry, who.username)",
+   "new": "        marks, named = self.people.scan(entry.text)                # (the names that the line marks, found before it goes out: every screen draws the same ones)\n        self.send_line(entry, who.username)\n        if marks:\n            self.people.remember(entry.id, marks)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -469,29 +469,29 @@
   {
    "id": "an_answer_that_tells_who_is_here_costs_nothing",
    "file": "hub/people.py",
-   "old": "if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)",
-   "new": "if False:\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if False:\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)\n\n        try:\n            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "busy_costs_nothing",
    "file": "hub/people.py",
-   "old": "return probe(\"busy\", to=shown)",
-   "new": "return say(\"busy\", to=shown)",
+   "old": "            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return probe(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
+   "new": "            target, refusal, said = self.target_of(word)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if refusal or target is None:\n            return probe(refusal or \"nobody\")\n        if target == who.account_id:\n            return say(\"self\")\n        shown = said or chat.shown_name(target) or word\n        if chat.presence.doing(target) == \"play\":\n            return say(\"busy\", to=shown)\n        tref = chat.ref(target)\n        last = self.invited.get((key, tref))\n        if last is not None and now - last < self.limits.invite_person_seconds:\n            return say(\"person\", to=shown, wait=max(1, math.ceil(self.limits.invite_person_seconds - (now - last))))\n        if not self.totals.take(key, now):\n            return say(\"total\", wait=self.totals.wait_seconds(key, now))\n        self.invited[(key, tref)] = now\n        there = chat.presence.room_of(target)\n        if not chat.commands.ignores_person(target, who.account_id) and not (there is not None and there.code == room.code):      # (a person who is in the room already, as its own page says, is sent nothing and the inviter is told `ok`, as for a person who ignored them: the answer says nothing of where a person is)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_with_no_room_is_told_nobody_before_noroom",
    "file": "hub/people.py",
-   "old": "if room is None:\n            return say(\"noroom\")",
-   "new": "if room is None and self.target_of(word)[0] is not None:\n            return say(\"noroom\")",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None and self.target_of(word)[0] is not None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_full_room_is_looked_at_after_the_person",
    "file": "hub/people.py",
-   "old": "if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key,",
-   "new": "if False:\n            return say(\"full\", n=room.n, of=room.of)\n        key,",
+   "old": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if room.n >= room.of:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)",
+   "new": "        person is here (`nobody`, `ambiguous`, `busy`) costs one of the account's five invitations a minute, so that nobody can look through the names or the lines for who is here.\"\"\"\n        chat, who = self.chat, peer.identity\n        say = lambda code, **fields: chat.commands.reply(peer, \"invite\", code, **fields)\n        room = chat.presence.room_of(who.account_id)\n        if room is None:\n            return say(\"noroom\")\n        if False:\n            return say(\"full\", n=room.n, of=room.of)\n        key, now = chat.key_of(who.account_id), self.clock()\n\n        def probe(code, **fields):\n            if not self.totals.take(key, now):\n                return say(\"total\", wait=self.totals.wait_seconds(key, now))\n            say(code, **fields)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -525,15 +525,15 @@
   {
    "id": "the_lists_are_not_sent_again_after_a_line_went",
    "file": "hub/people.py",
-   "old": "if self.chat.store.alerts_dropped != self.dropped_seen:",
-   "new": "if False:",
+   "old": "        \"\"\"After a purge or a make_room: when the store took alerts out on its own (the mention of a line that it deleted), every open page is sent its list again.\"\"\"\n        if self.chat.store.alerts_dropped != self.dropped_seen:",
+   "new": "        \"\"\"After a purge or a make_room: when the store took alerts out on its own (the mention of a line that it deleted), every open page is sent its list again.\"\"\"\n        if False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "the_lists_are_sent_again_every_time",
    "file": "hub/people.py",
-   "old": "            self.dropped_seen = self.chat.store.alerts_dropped\n",
-   "new": "            pass\n",
+   "old": "            self.dropped_seen = self.chat.store.alerts_dropped\n            self.refresh_all()",
+   "new": "            pass\n            self.refresh_all()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -630,8 +630,8 @@
   {
    "id": "an_ignore_is_kept_without_its_name",
    "file": "hub/commands.py",
-   "old": "ref, shown, chat.limits.ignore_max)",
-   "new": "ref, \"\", chat.limits.ignore_max)",
+   "old": "            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
+   "new": "            kept = chat.store.ignore_add(chat.ref(me), ref, \"\", chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -672,29 +672,29 @@
   {
    "id": "an_over_note_takes_any_map",
    "file": "hub/people.py",
-   "old": "not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")",
-   "new": "not isinstance(file, str):\n            return chat.mistake(peer, \"bad\")",
+   "old": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")",
+   "new": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str):\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "an_over_note_takes_any_place",
    "file": "hub/people.py",
-   "old": "not (type(place) is int and 1 <= place <= 4)",
-   "new": "not (type(place) is int)",
+   "old": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)",
+   "new": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "an_over_note_takes_any_match",
    "file": "hub/people.py",
-   "old": "not (isinstance(match, str) and MATCH_ID.match(match))",
-   "new": "not isinstance(match, str)",
+   "old": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:",
+   "new": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not isinstance(match, str):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "an_over_note_takes_other_fields",
    "file": "hub/people.py",
-   "old": "if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or",
-   "new": "if False or",
+   "old": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):",
+   "new": "    def on_over(self, peer, who, msg):\n        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if False or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
@@ -707,22 +707,22 @@
   {
    "id": "over_notes_are_not_limited",
    "file": "hub/people.py",
-   "old": "if not self.overs.take(key, now):",
-   "new": "if False:",
+   "old": "        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
+   "new": "        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if False:\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "over_notes_are_limited_for_each_socket",
    "file": "hub/people.py",
-   "old": "now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs",
-   "new": "now, key = self.clock(), str(id(peer))\n        if not self.overs",
+   "old": "        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
+   "new": "        chat = self.chat\n        file, place, match = msg.get(\"map\"), msg.get(\"place\"), msg.get(\"match\")\n        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), str(id(peer))\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_refusal_of_an_over_note_is_a_mistake",
    "file": "hub/people.py",
-   "old": "if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)",
-   "new": "if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\")",
+   "old": "        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\", count=False)\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
+   "new": "        if not set(msg) <= {\"t\", \"k\", \"map\", \"place\", \"match\"} or not isinstance(file, str) or map_file(file) is None:\n            return chat.mistake(peer, \"bad\")\n        if place is not None and not (type(place) is int and 1 <= place <= 4):\n            return chat.mistake(peer, \"bad\")\n        if match is not None and not (isinstance(match, str) and MATCH_ID.match(match)):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        if not self.overs.take(key, now):\n            return chat.mistake(peer, \"rate\")\n        body = {\"map\": file}\n        if place is not None:\n            body[\"place\"] = place\n        if match is not None:\n            body[\"match\"] = match\n            try:\n                if any(r.get(\"match\") == match for r in self.rows(who.account_id) if r[\"k\"] == \"over\"):      # (the page that is shown again, or another tab of the account, says the same match: one alert)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_people tests.scripts.test_hub_store_contract"
   },
   {

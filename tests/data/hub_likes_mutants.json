@@ -469,8 +469,8 @@
   {
    "id": "the_clock_never_asks_again",
    "file": "hub/server.py",
-   "old": "            self.likes.on_tick(now)\n",
-   "new": "            pass\n",
+   "old": "        try:                                             # (the likes of replays that the counts door could not take back at Forget me: hub/likedoor.py)\n            self.likes.on_tick(now)\n        except Exception as e:",
+   "new": "        try:                                             # (the likes of replays that the counts door could not take back at Forget me: hub/likedoor.py)\n            pass\n        except Exception as e:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_likes"
   },
   {

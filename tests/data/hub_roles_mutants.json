@@ -329,8 +329,8 @@
   {
    "id": "the_clock_does_not_tell_the_roles",
    "file": "hub/server.py",
-   "old": "            self.chat.roles.on_tick(now)\n",
-   "new": "            pass\n",
+   "old": "        try:                                             # (the roles that ran out are told to the pages, and the people who left are forgotten)\n            self.chat.roles.on_tick(now)\n        except Exception as e:",
+   "new": "        try:                                             # (the roles that ran out are told to the pages, and the people who left are forgotten)\n            pass\n        except Exception as e:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_roles.TheLiveRoles tests.scripts.test_hub_roles.TheSecrets"
   },
   {
@@ -399,8 +399,8 @@
   {
    "id": "a_command_from_a_person_with_no_role_is_posted",
    "file": "hub/chat.py",
-   "old": "        elif line.startswith(\"/\"):",
-   "new": "        elif False:",
+   "old": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif line.startswith(\"/\"):",
+   "new": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_roles.TheChatAsksTheRoles tests.scripts.test_hub_roles.TheLiveRoles tests.scripts.test_hub_roles.TheMapping"
   },
   {
@@ -483,8 +483,8 @@
   {
    "id": "a_command_word_in_capitals_is_posted",
    "file": "hub/commands.py",
-   "old": "        word = lower(line.split(\" \", 1)[0][1:])",
-   "new": "        word = line.split(\" \", 1)[0][1:]",
+   "old": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = lower(line.split(\" \", 1)[0][1:])\n        command = TABLE.get(word)",
+   "new": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = line.split(\" \", 1)[0][1:]\n        command = TABLE.get(word)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_roles.TheChatAsksTheRoles"
   },
   {

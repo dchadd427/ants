@@ -609,8 +609,8 @@
   {
    "id": "status_forgets_the_last_picture",
    "file": "hub/admindoor.py",
-   "old": "        last = pictures.last_fetch() if pictures is not None else None",
-   "new": "        last = None",
+   "old": "        used, (count, size), marks = store.usage(), store.picture_usage(), list(store.picture_marks().values())\n        pictures = getattr(self.hub.chat, \"pictures\", None)\n        last = pictures.last_fetch() if pictures is not None else None\n        return {\"store\": {\"bytes\": used.bytes, \"limit\": limits.db_max_bytes, \"log\": used.log, \"free\": used.free, \"lines\": used.lines, \"oldest\": used.oldest if used.lines else None,",
+   "new": "        used, (count, size), marks = store.usage(), store.picture_usage(), list(store.picture_marks().values())\n        pictures = getattr(self.hub.chat, \"pictures\", None)\n        last = None\n        return {\"store\": {\"bytes\": used.bytes, \"limit\": limits.db_max_bytes, \"log\": used.log, \"free\": used.free, \"lines\": used.lines, \"oldest\": used.oldest if used.lines else None,",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
   },
   {
@@ -637,8 +637,8 @@
   {
    "id": "the_store_limit_is_not_told",
    "file": "hub/admindoor.py",
-   "old": "\"limit\": limits.db_max_bytes,",
-   "new": "\"limit\": 0,",
+   "old": "        pictures = getattr(self.hub.chat, \"pictures\", None)\n        last = pictures.last_fetch() if pictures is not None else None\n        return {\"store\": {\"bytes\": used.bytes, \"limit\": limits.db_max_bytes, \"log\": used.log, \"free\": used.free, \"lines\": used.lines, \"oldest\": used.oldest if used.lines else None,\n                          \"pictures\": count, \"pictures_max\": limits.pictures_rows_max, \"picture_bytes\": size, \"picture_bytes_max\": limits.pictures_bytes_max, \"off\": marks.count(SHOW_OFF), \"blocked\": marks.count(SHOW_BLOCKED)},\n                \"images\": self.images_status(),",
+   "new": "        pictures = getattr(self.hub.chat, \"pictures\", None)\n        last = pictures.last_fetch() if pictures is not None else None\n        return {\"store\": {\"bytes\": used.bytes, \"limit\": 0, \"log\": used.log, \"free\": used.free, \"lines\": used.lines, \"oldest\": used.oldest if used.lines else None,\n                          \"pictures\": count, \"pictures_max\": limits.pictures_rows_max, \"picture_bytes\": size, \"picture_bytes_max\": limits.pictures_bytes_max, \"off\": marks.count(SHOW_OFF), \"blocked\": marks.count(SHOW_BLOCKED)},\n                \"images\": self.images_status(),",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_admin_door"
   },
   {

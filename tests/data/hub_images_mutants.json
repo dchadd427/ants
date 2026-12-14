@@ -111,8 +111,8 @@
   {
    "id": "images_say_without_the_right",
    "file": "hub/chat.py",
-   "old": "            if self.images is None or not self.images.may_post(who.account_id):\n                return self.mistake(peer, \"img\")",
-   "new": "            if self.images is None:\n                return self.mistake(peer, \"img\")",
+   "old": "            if self.images is None or not self.images.may_post(who.account_id):\n                return self.mistake(peer, \"img\")                    # (not allowed now, or no images here: the role, the flag and Discord's answer are the hub's, never the page's)",
+   "new": "            if self.images is None:\n                return self.mistake(peer, \"img\")                    # (not allowed now, or no images here: the role, the flag and Discord's answer are the hub's, never the page's)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_images"
   },
   {
@@ -139,8 +139,8 @@
   {
    "id": "images_author_deletes_any_line",
    "file": "hub/chat.py",
-   "old": "            if self.store.account_of_line(line_id) != who.account_id or self.store.image_of_line(line_id) is None:",
-   "new": "            if self.store.image_of_line(line_id) is None:",
+   "old": "        try:\n            if self.store.account_of_line(line_id) != who.account_id or self.store.image_of_line(line_id) is None:",
+   "new": "        try:\n            if self.store.image_of_line(line_id) is None:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_images"
   },
   {
@@ -174,8 +174,8 @@
   {
    "id": "images_log_row_does_not_say_image",
    "file": "hub/chat.py",
-   "old": "            kind = \"del_img\" if self.store.image_of_line(arg) is not None else \"del\"",
-   "new": "            kind = \"del\"",
+   "old": "            kind = \"del_img\" if self.store.image_of_line(arg) is not None else \"del\"          # (the log says that it was an image: the file goes with the line)",
+   "new": "            kind = \"del\"          # (the log says that it was an image: the file goes with the line)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_images"
   },
   {
@@ -496,8 +496,8 @@
   {
    "id": "images_off_stops_the_authors_delete",
    "file": "hub/chat.py",
-   "old": "or self.images is None or not self.images.files:",
-   "new": "or self.images is None or not self.images.on:",
+   "old": "        who = peer.identity\n        if who is None:\n            return self.mistake(peer, \"login\")\n        line_id = msg.get(\"id\")\n        if set(msg) != {\"t\", \"id\"} or type(line_id) is not int or not 0 < line_id < 2 ** 62 or self.images is None or not self.images.files:\n            return self.mistake(peer, \"bad\")\n        if not self.delimg_limits.take(self.key_of(who.account_id), self.clock()):\n            return self.mistake(peer, \"rate\", count=False)\n        try:",
+   "new": "        who = peer.identity\n        if who is None:\n            return self.mistake(peer, \"login\")\n        line_id = msg.get(\"id\")\n        if set(msg) != {\"t\", \"id\"} or type(line_id) is not int or not 0 < line_id < 2 ** 62 or self.images is None or not self.images.on:\n            return self.mistake(peer, \"bad\")\n        if not self.delimg_limits.take(self.key_of(who.account_id), self.clock()):\n            return self.mistake(peer, \"rate\", count=False)\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_images.TheDeletes"
   },
   {

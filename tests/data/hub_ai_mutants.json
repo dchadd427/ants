@@ -112,15 +112,15 @@
   {
    "id": "keys_are_not_limited",
    "file": "hub/aidoor.py",
-   "old": "hub.limits.ai_keys_live, hub.limits.ai_keys_day)",
-   "new": "10 ** 6, 10 ** 6)",
+   "old": "            row = hub.store.ai_key_add(who.account_id, key_id, name, scope, kept, days * 86400, hub.limits.ai_keys_live, hub.limits.ai_keys_day)",
+   "new": "            row = hub.store.ai_key_add(who.account_id, key_id, name, scope, kept, days * 86400, 10 ** 6, 10 ** 6)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_ai.TheKeyPages"
   },
   {
    "id": "any_number_of_days",
    "file": "hub/aidoor.py",
-   "old": "or type(days) is not int or days not in aikeys.DAYS:",
-   "new": "or type(days) is not int:",
+   "old": "        name, why = aikeys.clean_name(data[\"name\"], hub.limits.ai_name_chars)\n        scope, days = data[\"scope\"], data[\"days\"]\n        if name is None or scope not in (\"read\", \"edit\") or type(days) is not int or days not in aikeys.DAYS:\n            return self.fail(400, \"bad\")\n        for _ in range(5):                                          # (8 hex digits of public id: a clash is rare, and is tried again with another)",
+   "new": "        name, why = aikeys.clean_name(data[\"name\"], hub.limits.ai_name_chars)\n        scope, days = data[\"scope\"], data[\"days\"]\n        if name is None or scope not in (\"read\", \"edit\") or type(days) is not int:\n            return self.fail(400, \"bad\")\n        for _ in range(5):                                          # (8 hex digits of public id: a clash is rare, and is tried again with another)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_ai.TheKeyPages"
   },
   {
@@ -154,15 +154,15 @@
   {
    "id": "the_log_holds_the_name_of_a_key",
    "file": "hub/aidoor.py",
-   "old": "self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8], tool=tool,",
-   "new": "self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8], name=key.name, tool=tool,",
+   "old": "    def log_call(self, key, tool, cells, ok, started):\n        millis = int((time.monotonic() - started) * 1000)\n        self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8], tool=tool, cells=cells, ok=ok, ms=millis)\n        try:",
+   "new": "    def log_call(self, key, tool, cells, ok, started):\n        millis = int((time.monotonic() - started) * 1000)\n        self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8], name=key.name, tool=tool, cells=cells, ok=ok, ms=millis)\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_ai.TheLogs"
   },
   {
    "id": "the_log_holds_the_whole_reference",
    "file": "hub/aidoor.py",
-   "old": "self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8],",
-   "new": "self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref,",
+   "old": "    def log_call(self, key, tool, cells, ok, started):\n        millis = int((time.monotonic() - started) * 1000)\n        self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref[:8], tool=tool, cells=cells, ok=ok, ms=millis)\n        try:",
+   "new": "    def log_call(self, key, tool, cells, ok, started):\n        millis = int((time.monotonic() - started) * 1000)\n        self.hub.log.event(\"ai_call\", key=key.id, ref=key.ref, tool=tool, cells=cells, ok=ok, ms=millis)\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_ai.TheLogs"
   },
   {

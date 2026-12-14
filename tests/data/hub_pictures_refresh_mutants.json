@@ -7,15 +7,15 @@
   {
    "id": "refresh_ignores_a_changed_code",
    "file": "hub/pictures.py",
-   "old": "        return not (have and self.codes.get(key) == mark)",
-   "new": "        return not have",
+   "old": "            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)\n        return not (have and self.codes.get(key) == mark)",
+   "new": "            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)\n        return not have",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheRolesCheckRefreshes"
   },
   {
    "id": "refresh_fetches_the_same_code_again",
    "file": "hub/pictures.py",
-   "old": "        return not (have and self.codes.get(key) == mark)",
-   "new": "        return True",
+   "old": "            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)\n        return not (have and self.codes.get(key) == mark)",
+   "new": "            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)\n        return True",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheRolesCheckRefreshes"
   },
   {
@@ -56,15 +56,15 @@
   {
    "id": "lookup_without_the_day",
    "file": "hub/pictures.py",
-   "old": "        if last is not None and now - last < self.limits.picture_lookup_seconds:\n            return\n",
-   "new": "        if False:\n            return\n",
+   "old": "        if last is None and key in self.codes and self.store.has_picture(account):\n            return self.note_look(key)\n        if last is not None and now - last < self.limits.picture_lookup_seconds:\n            return\n        self.enqueue(account, LOOKUP, key, quiet=True)\n",
+   "new": "        if last is None and key in self.codes and self.store.has_picture(account):\n            return self.note_look(key)\n        if False:\n            return\n        self.enqueue(account, LOOKUP, key, quiet=True)\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheProfileLookup"
   },
   {
    "id": "lookup_for_a_member_when_roles_are_on",
    "file": "hub/pictures.py",
-   "old": "            if getattr(roles, \"on\", False) is True and not (roles.owner and account == roles.owner):\n                return\n",
-   "new": "            pass\n",
+   "old": "            if getattr(roles, \"on\", False) is True and not (roles.owner and account == roles.owner):\n                return\n            self.ask(account)",
+   "new": "            pass\n            self.ask(account)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheRolesCheckRefreshes"
   },
   {
@@ -238,8 +238,8 @@
   {
    "id": "a_picture_that_is_not_one_is_asked_for_at_every_check",
    "file": "hub/pictures.py",
-   "old": "        if failed is not None and failed[0] == mark and self.clock() - failed[1] < self.limits.picture_lookup_seconds:\n            return False",
-   "new": "        if False:\n            return False",
+   "old": "        if failed is not None and failed[0] == mark and self.clock() - failed[1] < self.limits.picture_lookup_seconds:\n            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)",
+   "new": "        if False:\n            return False                                      # (this very picture could not be made a short while ago: it is asked for again after a day, or when the code changes)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_pictures_refresh.TheBackOff"
   },
   {

@@ -63,8 +63,8 @@
   {
    "id": "online_of_the_clock_counts_sockets",
    "file": "hub/server.py",
-   "old": "count = self.chat.presence.people()",
-   "new": "count = len(self.chat.peers)",
+   "old": "        try:                                             # (the count of people and the list of the front page, on their own: a bug in them never stops the retention below, and a failing purge never stops them)\n            count = self.chat.presence.people()",
+   "new": "        try:                                             # (the count of people and the list of the front page, on their own: a bug in them never stops the retention below, and a failing purge never stops them)\n            count = len(self.chat.peers)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -147,22 +147,22 @@
   {
    "id": "the_numbers_of_people_who_left_stay_when_nobody_watches",
    "file": "hub/presence.py",
-   "old": "        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}",
-   "new": "",
+   "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
+   "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n\n        if self.watchers:\n            self.refresh(now)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "what_pages_said_is_kept_for_sockets_that_are_gone",
    "file": "hub/presence.py",
-   "old": "        self.where = {p: w for p, w in self.where.items() if p in alive}",
-   "new": "",
+   "old": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}",
+   "new": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "who_asked_is_kept_for_sockets_that_are_gone",
    "file": "hub/presence.py",
-   "old": "        self.asked = {p: t for p, t in self.asked.items() if p in alive}",
-   "new": "",
+   "old": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}",
+   "new": "        self.counted_version = None                 # (the number of people is counted again at least once a tick)\n        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -287,8 +287,8 @@
   {
    "id": "who_is_not_held_back",
    "file": "hub/presence.py",
-   "old": "        if last is not None and now - last < self.limits.who_resend_seconds:\n            return peer.charge()",
-   "new": "        if False:\n            return peer.charge()",
+   "old": "        if last is not None and now - last < self.limits.who_resend_seconds:\n            return peer.charge()                    # (a page that needs the list again has waited: this is no mistake, and no free frame either)",
+   "new": "        if False:\n            return peer.charge()                    # (a page that needs the list again has waited: this is no mistake, and no free frame either)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -301,8 +301,8 @@
   {
    "id": "the_asker_hears_the_change_and_the_list",
    "file": "hub/presence.py",
-   "old": "        self.asked[peer] = now\n        if self.sent is None or",
-   "new": "        self.asked[peer] = now\n        self.watchers.add(peer)\n        if self.sent is None or",
+   "old": "            return peer.charge()                    # (a page that needs the list again has waited: this is no mistake, and no free frame either)\n        self.asked[peer] = now\n        if self.sent is None or not any(self.alive(p) for p in self.watchers):",
+   "new": "            return peer.charge()                    # (a page that needs the list again has waited: this is no mistake, and no free frame either)\n        self.asked[peer] = now\n        self.watchers.add(peer)\n        if self.sent is None or not any(self.alive(p) for p in self.watchers):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -322,15 +322,15 @@
   {
    "id": "the_sends_are_not_held_together",
    "file": "hub/presence.py",
-   "old": "        if not force and now - self.sent_at < self.limits.who_seconds:\n            return",
-   "new": "        if False:\n            return",
+   "old": "        asks when nobody keeps the list current.\"\"\"\n        if not force and now - self.sent_at < self.limits.who_seconds:\n            return",
+   "new": "        asks when nobody keeps the list current.\"\"\"\n        if False:\n            return",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "nothing_changed_is_sent",
    "file": "hub/presence.py",
-   "old": "        if view == self.sent:\n            return",
-   "new": "        if False:\n            return",
+   "old": "            return\n        view = self.view()\n        if view == self.sent:\n            return\n        self.sent_at = now",
+   "new": "            return\n        view = self.view()\n        if False:\n            return\n        self.sent_at = now",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -399,8 +399,8 @@
   {
    "id": "a_send_is_timed_from_the_look",
    "file": "hub/presence.py",
-   "old": "        view = self.view()\n        if view == self.sent:\n            return\n        self.sent_at = now",
-   "new": "        self.sent_at = now\n        view = self.view()\n        if view == self.sent:\n            return",
+   "old": "            return\n        view = self.view()\n        if view == self.sent:\n            return\n        self.sent_at = now",
+   "new": "            return\n        self.sent_at = now\n        view = self.view()\n        if view == self.sent:\n            return",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -434,8 +434,8 @@
   {
    "id": "a_watcher_that_closed_is_kept",
    "file": "hub/presence.py",
-   "old": "        self.watchers &= alive\n",
-   "new": "",
+   "old": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        self.watchers &= alive\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
+   "new": "        self.where = {p: w for p, w in self.where.items() if p in alive}\n        self.rooms = {p: r for p, r in self.rooms.items() if p in alive}\n        self.asked = {p: t for p, t in self.asked.items() if p in alive}\n        here = {p.identity.account_id: (p.identity.name, p.identity.tag) for p in alive if p.identity is not None}\n        left = [a for a in self.known if a not in here]\n        if left:\n            banned = self.restricted()[0]",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -497,8 +497,8 @@
   {
    "id": "a_banned_account_loses_its_number",
    "file": "hub/presence.py",
-   "old": "self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:",
-   "new": "self.ids = {a: i for a, i in self.ids.items() if (a in here or a in self.away) and a not in self.restricted()[0]}\n        if self.watchers:",
+   "old": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
+   "new": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if (a in here or a in self.away) and a not in self.restricted()[0]}\n        if self.watchers:\n            self.refresh(now)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -518,22 +518,22 @@
   {
    "id": "the_bans_are_never_read",
    "file": "hub/presence.py",
-   "old": "frozenset(row[0] for row in bans)",
-   "new": "frozenset()",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(), frozenset(row[0] for row in mutes))",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_mutes_are_never_read",
    "file": "hub/presence.py",
-   "old": "frozenset(row[0] for row in mutes)",
-   "new": "frozenset()",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset())",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "a_store_that_fails_forgets_the_bans",
    "file": "hub/presence.py",
-   "old": "        except StoreError:\n            pass\n        return self.limited",
-   "new": "        except StoreError:\n            self.limited = (frozenset(), frozenset())\n        return self.limited",
+   "old": "                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:\n            pass\n        return self.limited\n\n    async def refresh_restricted_async(self, run_db):",
+   "new": "                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:\n            self.limited = (frozenset(), frozenset())\n        return self.limited\n\n    async def refresh_restricted_async(self, run_db):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -567,8 +567,8 @@
   {
    "id": "the_first_page_is_given_an_old_list",
    "file": "hub/presence.py",
-   "old": "        if self.sent is None or not any(self.alive(p) for p in self.watchers):",
-   "new": "        if self.sent is None:",
+   "old": "        self.asked[peer] = now\n        if self.sent is None or not any(self.alive(p) for p in self.watchers):\n            self.refresh(now, force=True)           # (nobody has kept the list current: look now; nobody else is sent anything)",
+   "new": "        self.asked[peer] = now\n        if self.sent is None:\n            self.refresh(now, force=True)           # (nobody has kept the list current: look now; nobody else is sent anything)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -644,57 +644,57 @@
   {
    "id": "the_lists_are_read_at_every_look",
    "file": "hub/presence.py",
-   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n",
-   "new": "            if True:\n",
+   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n                bans, mutes = store.bans(), store.mutes()",
+   "new": "            if True:\n                bans, mutes = store.bans(), store.mutes()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_lists_are_read_only_once",
    "file": "hub/presence.py",
-   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n",
-   "new": "            if self.limited_seq is None:\n",
+   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n                bans, mutes = store.bans(), store.mutes()",
+   "new": "            if self.limited_seq is None:\n                bans, mutes = store.bans(), store.mutes()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "a_mute_that_runs_out_is_not_noticed",
    "file": "hub/presence.py",
-   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n",
-   "new": "            if seq != self.limited_seq:\n",
+   "old": "            if seq != self.limited_seq or store.clock() >= self.limited_until:\n                bans, mutes = store.bans(), store.mutes()",
+   "new": "            if seq != self.limited_seq:\n                bans, mutes = store.bans(), store.mutes()",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "a_mute_that_runs_out_is_noticed_a_look_late",
    "file": "hub/presence.py",
-   "old": "store.clock() >= self.limited_until",
-   "new": "store.clock() > self.limited_until",
+   "old": "            seq = store.last_restriction()\n            if seq != self.limited_seq or store.clock() >= self.limited_until:",
+   "new": "            seq = store.last_restriction()\n            if seq != self.limited_seq or store.clock() > self.limited_until:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_soonest_mute_is_the_latest_one",
    "file": "hub/presence.py",
-   "old": "self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))",
-   "new": "self.limited_until = max((row[2] for row in mutes), default=float(\"inf\"))",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:\n            pass",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = max((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:\n            pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_end_of_a_mute_is_not_kept",
    "file": "hub/presence.py",
-   "old": "self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))",
-   "new": "self.limited_until = float(\"inf\")",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:\n            pass",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = float(\"inf\")\n        except StoreError:\n            pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_number_is_not_kept_with_the_lists",
    "file": "hub/presence.py",
-   "old": "                self.limited_seq = seq\n",
-   "new": "                pass\n",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                pass\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "the_number_that_is_kept_is_read_after_the_lists",
    "file": "hub/presence.py",
-   "old": "                self.limited_seq = seq\n",
-   "new": "                self.limited_seq = store.last_restriction()\n",
+   "old": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = seq\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:",
+   "new": "                bans, mutes = store.bans(), store.mutes()\n                self.limited = (frozenset(row[0] for row in bans), frozenset(row[0] for row in mutes))\n                self.limited_seq = store.last_restriction()\n                self.limited_until = min((row[2] for row in mutes), default=float(\"inf\"))\n        except StoreError:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
@@ -784,29 +784,29 @@
   {
    "id": "away_never_ends",
    "file": "hub/presence.py",
-   "old": "entry[0] <= now]:",
-   "new": "False]:",
+   "old": "                self.away.popitem(last=False)       # (the oldest goes first: a flood of accounts that come and go never makes the table grow)\n        self.known = here\n        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]",
+   "new": "                self.away.popitem(last=False)       # (the oldest goes first: a flood of accounts that come and go never makes the table grow)\n        self.known = here\n        for account in [a for a, entry in self.away.items() if a in here or False]:\n            del self.away[account]",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "away_has_no_cap",
    "file": "hub/presence.py",
-   "old": "while len(self.away) > self.limits.away_max:",
-   "new": "while False:",
+   "old": "                    self.away[account] = [now + self.limits.away_seconds, self.known[account]]\n            while len(self.away) > self.limits.away_max:\n                self.away.popitem(last=False)       # (the oldest goes first: a flood of accounts that come and go never makes the table grow)",
+   "new": "                    self.away[account] = [now + self.limits.away_seconds, self.known[account]]\n            while False:\n                self.away.popitem(last=False)       # (the oldest goes first: a flood of accounts that come and go never makes the table grow)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "away_keeps_a_banned_account",
    "file": "hub/presence.py",
-   "old": "if account not in banned and self.limits.away_seconds > 0:",
-   "new": "if self.limits.away_seconds > 0:",
+   "old": "            banned = self.restricted()[0]\n            for account in left:\n                if account not in banned and self.limits.away_seconds > 0:\n                    self.away.pop(account, None)",
+   "new": "            banned = self.restricted()[0]\n            for account in left:\n                if self.limits.away_seconds > 0:\n                    self.away.pop(account, None)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {
    "id": "away_row_is_new_each_time",
    "file": "hub/presence.py",
-   "old": "self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}",
-   "new": "self.ids = {a: i for a, i in self.ids.items() if a in here}",
+   "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
+   "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here}\n        if self.watchers:\n            self.refresh(now)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
   },
   {

@@ -14,8 +14,8 @@
   {
    "id": "a_command_above_the_rank_is_answered_with_its_own_word",
    "file": "hub/commands.py",
-   "old": "            return self.not_yours(peer)",
-   "new": "            return self.reply(peer, command.word, \"unknown\") if command is not None else self.not_yours(peer)",
+   "old": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = lower(line.split(\" \", 1)[0][1:])\n        command = TABLE.get(word)\n        if command is None or RANK[self.chat.roles.role_of(who.account_id)] < command.rank:\n            return self.not_yours(peer)\n        bucket = command.bucket\n        if bucket == \"bots\":\n            bucket = \"control\" if lower((line.split(\" \") + [\"\"])[1]) in (\"status\", \"stop\") else \"start\"\n        if bucket is not None and self.over(peer, word, bucket):",
+   "new": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = lower(line.split(\" \", 1)[0][1:])\n        command = TABLE.get(word)\n        if command is None or RANK[self.chat.roles.role_of(who.account_id)] < command.rank:\n            return self.reply(peer, command.word, \"unknown\") if command is not None else self.not_yours(peer)\n        bucket = command.bucket\n        if bucket == \"bots\":\n            bucket = \"control\" if lower((line.split(\" \") + [\"\"])[1]) in (\"status\", \"stop\") else \"start\"\n        if bucket is not None and self.over(peer, word, bucket):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_commands"
   },
   {
@@ -63,8 +63,8 @@
   {
    "id": "a_command_is_only_a_line",
    "file": "hub/chat.py",
-   "old": "        elif line.startswith(\"/\"):",
-   "new": "        elif False:",
+   "old": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif line.startswith(\"/\"):",
+   "new": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_commands"
   },
   {
@@ -189,15 +189,15 @@
   {
    "id": "a_person_who_holds_a_role_may_be_ignored",
    "file": "hub/commands.py",
-   "old": "        if target is not None and (chat.roles.role_of(target) != \"none\" or self.is_owner(target)):",
-   "new": "        if False:",
+   "old": "            ref = chat.ref(target)\n        if ref == chat.ref(me):\n            return self.reply(peer, \"ignore\", \"self\")\n        if target is not None and (chat.roles.role_of(target) != \"none\" or self.is_owner(target)):\n            return self.reply(peer, \"ignore\", \"staff\")\n        try:\n            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
+   "new": "            ref = chat.ref(target)\n        if ref == chat.ref(me):\n            return self.reply(peer, \"ignore\", \"self\")\n        if False:\n            return self.reply(peer, \"ignore\", \"staff\")\n        try:\n            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_commands"
   },
   {
    "id": "the_list_of_the_ignored_has_no_end",
    "file": "hub/commands.py",
-   "old": "        if not kept:\n            return self.reply(peer, \"ignore\", \"full\")",
-   "new": "        if False:\n            return self.reply(peer, \"ignore\", \"full\")",
+   "old": "            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if not kept:\n            return self.reply(peer, \"ignore\", \"full\")\n        mine = self.ignores.setdefault(chat.ref(me), {})\n        mine[ref] = shown",
+   "new": "            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)\n        except StoreError as e:\n            return chat.trouble(peer, e, \"bad\")\n        if False:\n            return self.reply(peer, \"ignore\", \"full\")\n        mine = self.ignores.setdefault(chat.ref(me), {})\n        mine[ref] = shown",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_commands"
   },
   {
@@ -224,8 +224,8 @@
   {
    "id": "a_start_is_logged_whatever_the_game_server_said",
    "file": "hub/commands.py",
-   "old": "        status, data = answer\n        if status != 200:\n            return self.refused(peer, status, data)",
-   "new": "        status, data = answer\n        self.note(peer, \"bots_start\", \"%d every %ds\" % (args.count, args.every_s))\n        if status != 200:\n            return self.refused(peer, status, data)",
+   "old": "    def say_started(self, peer, args, answer):\n        status, data = answer\n        if status != 200:\n            return self.refused(peer, status, data)",
+   "new": "    def say_started(self, peer, args, answer):\n        status, data = answer\n        self.note(peer, \"bots_start\", \"%d every %ds\" % (args.count, args.every_s))\n        if status != 200:\n            return self.refused(peer, status, data)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_commands"
   },
   {

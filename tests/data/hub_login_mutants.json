@@ -322,8 +322,8 @@
   {
    "id": "socket_outlives_its_login",
    "file": "hub/server.py",
-   "old": "elif peer.identity is not None and peer.identity.expires and wall >= peer.identity.expires:",
-   "new": "elif False:",
+   "old": "                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)\n            elif peer.identity is not None and peer.identity.expires and wall >= peer.identity.expires:",
+   "new": "                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)\n            elif False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheSessionsAreKept"
   },
   {
@@ -560,15 +560,15 @@
   {
    "id": "forget_lines_not_taken_from_the_history",
    "file": "hub/chat.py",
-   "old": "for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)",
-   "new": "pass",
+   "old": "        gone = set(ids)\n        for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
+   "new": "        gone = set(ids)\n        pass\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheForget"
   },
   {
    "id": "forget_tells_nobody",
    "file": "hub/chat.py",
-   "old": "        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:\n            self.broadcast({\"t\": \"del\", \"id\": line_id})",
-   "new": "        pass",
+   "old": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:\n            self.broadcast({\"t\": \"del\", \"id\": line_id})",
+   "new": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheForget"
   },
   {
@@ -840,8 +840,8 @@
   {
    "id": "session_pages_without_a_limit",
    "file": "hub/login.py",
-   "old": "if not self.rate_session.take(address, self.hub.clock()):",
-   "new": "if False:",
+   "old": "            return self.fail(404, \"not_found\")\n        if not self.rate_session.take(address, self.hub.clock()):",
+   "new": "            return self.fail(404, \"not_found\")\n        if False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLimitsOfTheSessionPages"
   },
   {
@@ -854,8 +854,8 @@
   {
    "id": "limit_of_an_address_is_the_header",
    "file": "hub/server.py",
-   "old": "headers.get(\"x-client-address\")",
-   "new": "headers.get(\"x-forwarded-for\")",
+   "old": "        return headers.get(\"x-client-address\")",
+   "new": "        return headers.get(\"x-forwarded-for\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLimitsOfStart"
   },
   {
@@ -1092,8 +1092,8 @@
   {
    "id": "line_write_error_cuts_the_socket",
    "file": "hub/chat.py",
-   "old": "        except StoreError as e:\n            self.account_limits.refund(who.account_id, counted)",
-   "new": "        except ZeroDivisionError as e:\n            self.account_limits.refund(who.account_id, counted)",
+   "old": "        except StoreError as e:\n            self.account_limits.refund(who.account_id, counted)       # (the line was not kept: it did not cost a token, and the same text may be tried again)",
+   "new": "        except ZeroDivisionError as e:\n            self.account_limits.refund(who.account_id, counted)       # (the line was not kept: it did not cost a token, and the same text may be tried again)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheDatabaseThatCannotBeUsed tests.scripts.test_hub_server.TheLockedDatabaseOnTheWire"
   },
   {
@@ -1127,8 +1127,8 @@
   {
    "id": "failed_line_costs_the_global_token",
    "file": "hub/chat.py",
-   "old": "            self.global_limit.give_back()\n            return self.trouble(peer, e, \"rate\")",
-   "new": "            return self.trouble(peer, e, \"rate\")",
+   "old": "            self.account_limits.refund(who.account_id, counted)       # (the line was not kept: it did not cost a token, and the same text may be tried again)\n            self.global_limit.give_back()\n            return self.trouble(peer, e, \"rate\")",
+   "new": "            self.account_limits.refund(who.account_id, counted)       # (the line was not kept: it did not cost a token, and the same text may be tried again)\n            return self.trouble(peer, e, \"rate\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheDatabaseThatCannotBeUsed"
   },
   {
@@ -1442,15 +1442,15 @@
   {
    "id": "forget_announces_every_line",
    "file": "hub/chat.py",
-   "old": "for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:",
-   "new": "for line_id in sorted(gone):",
+   "old": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:",
+   "new": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone):",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore tests.scripts.test_hub_login.TheForgetOfAHugeBacklog"
   },
   {
    "id": "forget_announces_the_oldest_hundred",
    "file": "hub/chat.py",
-   "old": "for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:",
-   "new": "for line_id in sorted(gone)[:self.limits.deleted_announce_max]:",
+   "old": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:",
+   "new": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[:self.limits.deleted_announce_max]:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore tests.scripts.test_hub_login.TheForgetOfAHugeBacklog"
   },
   {
@@ -1470,15 +1470,15 @@
   {
    "id": "sync_deletions_forgets_the_counter",
    "file": "hub/chat.py",
-   "old": "self.deleted_seq = rows[-1][0]\n",
-   "new": "pass\n",
+   "old": "            self.deleted_seq = rows[-1][0]\n            self.drop_lines([line_id for _, line_id in rows])",
+   "new": "            pass\n            self.drop_lines([line_id for _, line_id in rows])",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore "
   },
   {
    "id": "drop_lines_leaves_the_ring",
    "file": "hub/chat.py",
-   "old": "for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)",
-   "new": "pass",
+   "old": "        gone = set(ids)\n        for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
+   "new": "        gone = set(ids)\n        pass\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core.TheModerators tests.scripts.test_hub_core.TheStore "
   },
   {

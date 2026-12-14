@@ -392,8 +392,8 @@
   {
    "id": "young_account_may_write",
    "file": "hub/chat.py",
-   "old": "if who.young:",
-   "new": "if False:",
+   "old": "            return self.trouble(peer, e, \"rate\")\n        if who.young:",
+   "new": "            return self.trouble(peer, e, \"rate\")\n        if False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -420,22 +420,22 @@
   {
    "id": "deleted_line_stays_in_the_history",
    "file": "hub/chat.py",
-   "old": "        for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)",
-   "new": "        for line in []:\n            self.ring.remove(line)",
+   "old": "        gone = set(ids)\n        for line in [l for l in self.ring if l.id in gone]:\n            self.ring.remove(line)\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
+   "new": "        gone = set(ids)\n        for line in []:\n            self.ring.remove(line)\n        self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "deletion_not_announced",
    "file": "hub/chat.py",
-   "old": "self.broadcast({\"t\": \"del\", \"id\": line_id})",
-   "new": "pass",
+   "old": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:\n            self.broadcast({\"t\": \"del\", \"id\": line_id})\n",
+   "new": "        self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)\n        for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:\n            pass\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "chat_commands_for_everybody",
    "file": "hub/commands.py",
-   "old": "        if command is None or RANK[self.chat.roles.role_of(who.account_id)] < command.rank:",
-   "new": "        if command is None:",
+   "old": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = lower(line.split(\" \", 1)[0][1:])\n        command = TABLE.get(word)\n        if command is None or RANK[self.chat.roles.role_of(who.account_id)] < command.rank:\n            return self.not_yours(peer)\n        bucket = command.bucket\n        if bucket == \"bots\":",
+   "new": "        \"\"\"A line that starts with a single `/` from a socket that has an account (the caller has made it clean and has refused a banned, muted or young account): never a line of the chat.\"\"\"\n        who = peer.identity\n        word = lower(line.split(\" \", 1)[0][1:])\n        command = TABLE.get(word)\n        if command is None:\n            return self.not_yours(peer)\n        bucket = command.bucket\n        if bucket == \"bots\":",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -483,8 +483,8 @@
   {
    "id": "deep_json_crashes_the_handler",
    "file": "hub/chat.py",
-   "old": "except (ValueError, RecursionError):",
-   "new": "except ValueError:",
+   "old": "        \"\"\"One text frame from a peer: JSON, an object with a \"t\".\"\"\"\n        try:\n            msg = json.loads(raw, parse_constant=self.refuse_constant)\n        except (ValueError, RecursionError):\n            return self.mistake(peer, \"bad\")\n        if not isinstance(msg, dict):",
+   "new": "        \"\"\"One text frame from a peer: JSON, an object with a \"t\".\"\"\"\n        try:\n            msg = json.loads(raw, parse_constant=self.refuse_constant)\n        except ValueError:\n            return self.mistake(peer, \"bad\")\n        if not isinstance(msg, dict):",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -952,22 +952,22 @@
   {
    "id": "silent_sockets_never_dropped",
    "file": "hub/server.py",
-   "old": "            elif now - peer.last_rx >= self.limits.silence_seconds:",
-   "new": "            elif False:",
+   "old": "                peer.close(1000, \"the login ran out\")                  # (a login of 30 days, and a socket that is older than that)\n                self.chat.presence.forget(peer.identity.account_id)\n            elif now - peer.last_rx >= self.limits.silence_seconds:\n                peer.close(1001, \"silent\")",
+   "new": "                peer.close(1000, \"the login ran out\")                  # (a login of 30 days, and a socket that is older than that)\n                self.chat.presence.forget(peer.identity.account_id)\n            elif False:\n                peer.close(1001, \"silent\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "hub_never_pings",
    "file": "hub/server.py",
-   "old": "            elif now - peer.last_ping >= self.limits.ping_seconds:",
-   "new": "            elif False:",
+   "old": "                self.chat.presence.forget(peer.identity.account_id)\n            elif now - peer.last_rx >= self.limits.silence_seconds:\n                peer.close(1001, \"silent\")\n            elif now - peer.last_ping >= self.limits.ping_seconds:\n                peer.last_ping = now\n                peer.write(ws.encode_frame(ws.PING))\n        try:                                             # (the roles that ran out are told to the pages, and the people who left are forgotten)",
+   "new": "                self.chat.presence.forget(peer.identity.account_id)\n            elif now - peer.last_rx >= self.limits.silence_seconds:\n                peer.close(1001, \"silent\")\n            elif False:\n                peer.last_ping = now\n                peer.write(ws.encode_frame(ws.PING))\n        try:                                             # (the roles that ran out are told to the pages, and the people who left are forgotten)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "online_count_never_sent",
    "file": "hub/server.py",
-   "old": "        if count != self.online_shown and now - self.online_at >= self.limits.online_seconds:",
-   "new": "        if False:",
+   "old": "        try:                                             # (the count of people and the list of the front page, on their own: a bug in them never stops the retention below, and a failing purge never stops them)\n            count = self.chat.presence.people()\n            if count != self.online_shown and now - self.online_at >= self.limits.online_seconds:\n                self.online_shown, self.online_at = count, now",
+   "new": "        try:                                             # (the count of people and the list of the front page, on their own: a bug in them never stops the retention below, and a failing purge never stops them)\n            count = self.chat.presence.people()\n            if False:\n                self.online_shown, self.online_at = count, now",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -1029,8 +1029,8 @@
   {
    "id": "health_never_answers",
    "file": "hub/server.py",
-   "old": "            if request.path == HEALTH_PATH and request.method == \"GET\":",
-   "new": "            if False:",
+   "old": "            request = http.parse_head(head)\n            if request.path == HEALTH_PATH and request.method == \"GET\":",
+   "new": "            request = http.parse_head(head)\n            if False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server.TheProcess"
   },
   {
@@ -1267,29 +1267,29 @@
   {
    "id": "log_file_not_cut_again",
    "file": "hub/server.py",
-   "old": "        elif self.store.unsettled and now >= self.next_checkpoint:",
-   "new": "        elif False:",
+   "old": "            self.chat.messages.after_purge()                           # (the messages past their 7 days went with it: the open pages are sent their conversations again)\n        elif self.store.unsettled and now >= self.next_checkpoint:",
+   "new": "            self.chat.messages.after_purge()                           # (the messages past their 7 days went with it: the open pages are sent their conversations again)\n        elif False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "backlog_waits_an_hour_between_chunks",
    "file": "hub/server.py",
-   "old": "self.limits.tick_seconds if gone >= self.limits.purge_chunk else self.limits.purge_seconds",
-   "new": "self.limits.purge_seconds",
+   "old": "            self.next_purge = now + (self.limits.tick_seconds if gone >= self.limits.purge_chunk else self.limits.purge_seconds)      # (a long backlog goes a chunk at a time)",
+   "new": "            self.next_purge = now + (self.limits.purge_seconds)      # (a long backlog goes a chunk at a time)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "closed_socket_never_cut",
    "file": "hub/server.py",
-   "old": "if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds:",
-   "new": "if False:",
+   "old": "            if peer.closed:\n                if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
+   "new": "            if peer.closed:\n                if False:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "closed_socket_cut_a_tick_late",
    "file": "hub/server.py",
-   "old": "now - peer.closed_at >= self.limits.close_grace_seconds",
-   "new": "now - peer.closed_at > self.limits.close_grace_seconds",
+   "old": "            if peer.closed:\n                if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
+   "new": "            if peer.closed:\n                if peer.closed_at is not None and now - peer.closed_at > self.limits.close_grace_seconds:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -1302,15 +1302,15 @@
   {
    "id": "crowd_never_logged",
    "file": "hub/server.py",
-   "old": "            if biggest > self.limits.crowded_sockets:",
-   "new": "            if False:",
+   "old": "            biggest = max(self.per_address.counts.values(), default=0)\n            if biggest > self.limits.crowded_sockets:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
+   "new": "            biggest = max(self.per_address.counts.values(), default=0)\n            if False:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
    "id": "crowd_logged_from_the_threshold",
    "file": "hub/server.py",
-   "old": "            if biggest > self.limits.crowded_sockets:",
-   "new": "            if biggest >= self.limits.crowded_sockets:",
+   "old": "            biggest = max(self.per_address.counts.values(), default=0)\n            if biggest > self.limits.crowded_sockets:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
+   "new": "            biggest = max(self.per_address.counts.values(), default=0)\n            if biggest >= self.limits.crowded_sockets:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -1372,8 +1372,8 @@
   {
    "id": "global_token_never_spent",
    "file": "hub/chat.py",
-   "old": "        self.global_limit.take(now)\n",
-   "new": "",
+   "old": "            return self.mistake(peer, \"rate\")\n        self.global_limit.take(now)\n        try:",
+   "new": "            return self.mistake(peer, \"rate\")\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -1407,15 +1407,15 @@
   {
    "id": "a_moderator_by_name",
    "file": "hub/chat.py",
-   "old": "mod = self.is_mod(who.account_id)",
-   "new": "mod = self.is_mod(who.account_id) or self.is_mod(who.name)",
+   "old": "            return self.commands.run(peer, line)                   # (a command is never a line: not kept, not shown, not counted; the commands' own table says who has which)\n        mod = self.is_mod(who.account_id)",
+   "new": "            return self.commands.run(peer, line)                   # (a command is never a line: not kept, not shown, not counted; the commands' own table says who has which)\n        mod = self.is_mod(who.account_id) or self.is_mod(who.name)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "rate_limit_keyed_by_name",
    "file": "hub/chat.py",
-   "old": "self.account_limits.check(who.account_id, counted, now)",
-   "new": "self.account_limits.check(who.name, counted, now)",
+   "old": "        why = self.account_limits.check(who.account_id, counted, now)         # (this check is the last: it is the one that counts the line as said)",
+   "new": "        why = self.account_limits.check(who.name, counted, now)         # (this check is the last: it is the one that counts the line as said)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -1806,8 +1806,8 @@
   {
    "id": "review2_n06_abort_grace_x1000",
    "file": "hub/server.py",
-   "old": "now - peer.closed_at >= self.limits.close_grace_seconds",
-   "new": "now - peer.closed_at >= self.limits.close_grace_seconds * 1000",
+   "old": "            if peer.closed:\n                if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
+   "new": "            if peer.closed:\n                if peer.closed_at is not None and now - peer.closed_at >= self.limits.close_grace_seconds * 1000:\n                    peer.writer.transport.abort()                     # (a closed socket whose reader never takes the rest of the output would stay for ever)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -1834,8 +1834,8 @@
   {
    "id": "review2_n13_checkpoint_retry_off",
    "file": "hub/server.py",
-   "old": "        elif self.store.unsettled and now >= self.next_checkpoint:",
-   "new": "        elif False and self.store.unsettled and now >= self.next_checkpoint:",
+   "old": "            self.chat.messages.after_purge()                           # (the messages past their 7 days went with it: the open pages are sent their conversations again)\n        elif self.store.unsettled and now >= self.next_checkpoint:",
+   "new": "            self.chat.messages.after_purge()                           # (the messages past their 7 days went with it: the open pages are sent their conversations again)\n        elif False and self.store.unsettled and now >= self.next_checkpoint:",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -1883,8 +1883,8 @@
   {
    "id": "review2_n23_crowded_threshold_off",
    "file": "hub/server.py",
-   "old": "if biggest > self.limits.crowded_sockets:",
-   "new": "if biggest > self.limits.crowded_sockets * 100:",
+   "old": "            biggest = max(self.per_address.counts.values(), default=0)\n            if biggest > self.limits.crowded_sockets:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
+   "new": "            biggest = max(self.per_address.counts.values(), default=0)\n            if biggest > self.limits.crowded_sockets * 100:\n                self.log.event(\"crowded\", sockets=biggest, groups=len(self.per_address.counts))      # (no address: see docs/HUB.md, \"Behind a reverse proxy\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_server"
   },
   {
@@ -2226,29 +2226,29 @@
   {
    "id": "pick_without_a_limit",
    "file": "hub/chat.py",
-   "old": "if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):",
-   "new": "if pick not in PICKS:",
+   "old": "        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
+   "new": "        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS:\n            return self.mistake(peer, PICK_REFUSED)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "pick_limit_is_for_the_socket",
    "file": "hub/chat.py",
-   "old": "self.pick_limits.take(who.account_id, self.clock())",
-   "new": "self.pick_limits.take(id(peer), self.clock())",
+   "old": "        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
+   "new": "        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(id(peer), self.clock()):\n            return self.mistake(peer, PICK_REFUSED)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "pick_does_not_end_the_logins",
    "file": "hub/chat.py",
-   "old": "        if self.end_logins:\n            self.end_logins(account=who.account_id)",
-   "new": "        if False:\n            self.end_logins(account=who.account_id)",
+   "old": "        if not done:\n            return self.mistake(peer, PICK_REFUSED)\n        if self.end_logins:\n            self.end_logins(account=who.account_id)\n\n    def on_pics(self, peer, msg):",
+   "new": "        if not done:\n            return self.mistake(peer, PICK_REFUSED)\n        if False:\n            self.end_logins(account=who.account_id)\n\n    def on_pics(self, peer, msg):",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "pick_ends_one_login_only",
    "file": "hub/chat.py",
-   "old": "self.end_logins(account=who.account_id)",
-   "new": "self.end_logins(session=who.session)",
+   "old": "            return self.mistake(peer, PICK_REFUSED)\n        if self.end_logins:\n            self.end_logins(account=who.account_id)\n\n    def on_pics(self, peer, msg):",
+   "new": "            return self.mistake(peer, PICK_REFUSED)\n        if self.end_logins:\n            self.end_logins(session=who.session)\n\n    def on_pics(self, peer, msg):",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -2261,15 +2261,15 @@
   {
    "id": "pick_without_a_display_name_is_done",
    "file": "hub/chat.py",
-   "old": "        if not done:\n            return self.mistake(peer, PICK_REFUSED)",
-   "new": "        if False:\n            return self.mistake(peer, PICK_REFUSED)",
+   "old": "            done = self.store.set_pick(who.account_id, pick)\n        except StoreError as e:\n            return self.trouble(peer, e, PICK_REFUSED)\n        if not done:\n            return self.mistake(peer, PICK_REFUSED)\n        if self.end_logins:\n            self.end_logins(account=who.account_id)",
+   "new": "            done = self.store.set_pick(who.account_id, pick)\n        except StoreError as e:\n            return self.trouble(peer, e, PICK_REFUSED)\n        if False:\n            return self.mistake(peer, PICK_REFUSED)\n        if self.end_logins:\n            self.end_logins(account=who.account_id)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
    "id": "pick_of_a_reader_is_not_refused",
    "file": "hub/chat.py",
-   "old": "        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")",
-   "new": "        pick = msg.get(\"pick\")",
+   "old": "        welcome (a socket's name is fixed at its handshake, as its identity is); lines that were written keep the name they were written with.\"\"\"\n        who = peer.identity\n        if who is None:\n            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):",
+   "new": "        welcome (a socket's name is fixed at its handshake, as its identity is); lines that were written keep the name they were written with.\"\"\"\n        who = peer.identity\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
@@ -2282,8 +2282,8 @@
   {
    "id": "pick_refusal_is_no_mistake",
    "file": "hub/chat.py",
-   "old": "if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED)",
-   "new": "if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED, count=False)",
+   "old": "            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
+   "new": "            return self.mistake(peer, \"login\")\n        pick = msg.get(\"pick\")\n        if pick not in PICKS or not self.pick_limits.take(who.account_id, self.clock()):\n            return self.mistake(peer, PICK_REFUSED, count=False)\n        try:\n            done = self.store.set_pick(who.account_id, pick)",
    "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_core tests.scripts.test_hub_stack"
   },
   {
