@@ -901,12 +901,12 @@ void IslandTask::guard(TaskContext& c) {
         if (a.type == sim::AntType::Swimmer || !grid.in_bounds(a.tile)) continue;                  // a swimmer swims
         auto g = guarded_.find(a.id);
         const bool ours = g != guarded_.end();
-        if (!ours) {                                                                               // an ant of a task that outranks the guard is that task's
+        const int32_t idx = index_of(grid, a.tile);
+        const bool on_bridge = cells[static_cast<size_t>(idx)].has_completed_bridge();
+        if (!ours && !on_bridge) {                                                                 // an ant of a task that outranks the guard is that task's (unless it stands on a bridge that goes)
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
         }
-        const int32_t idx = index_of(grid, a.tile);
-        const bool on_bridge = cells[static_cast<size_t>(idx)].has_completed_bridge();
         const bool carrying = a.holding || a.carried_points > 0;
         const bool still = a.idle() || a.state == sim::UnitState::CantGo;                          // it does not move
         uint32_t pile = kNoPile;
@@ -1045,12 +1045,7 @@ void IslandTask::guard(TaskContext& c) {
         // an ant that carries food walks home by itself: it is stopped only when it would not get home before a bridge tile goes. An empty ant of the economy that works a closed pile: home
         // while the way lasts, else where it stands
         if (!toward_hot && !by_hot && (carrying ? (home_ok(idx) || a.state != sim::UnitState::Walking) : !closed)) continue;
-        if (!c.ledger.take(a.id, id())) {
-            if (!toward_hot) continue;
-            const TaskId prev = c.ledger.owner(a.id);
-            if (prev != kNoTask) c.ledger.release(a.id, prev);
-            if (!c.ledger.take(a.id, id())) continue;
-        }
+        if (!c.ledger.take(a.id, id())) continue;
         Guarded gd;
         gd.since = now;
         gd.ordered = now;
