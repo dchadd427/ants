@@ -3799,16 +3799,24 @@
       btn.classList.toggle('active', btn.dataset.vis === vis);
       btn.disabled = !isLeader;
     });
-    $('lobbyModeSelect').value = state.lobby.gameMode;
-    $('lobbyModeSelect').disabled = !isLeader;
+    const modeSel = $('lobbyModeSelect');
+    if (modeSel) {
+      if (document.activeElement !== modeSel && modeSel.value !== state.lobby.gameMode) modeSel.value = state.lobby.gameMode;
+      if (modeSel.disabled !== !isLeader) modeSel.disabled = !isLeader;
+    }
     const lightSel = $('lobbyLightingSelect');
     if (lightSel) {
-      lightSel.value = state.lobby.lighting || 'day';
-      lightSel.disabled = !isLeader;
+      const nextLight = state.lobby.lighting || 'day';
+      if (document.activeElement !== lightSel && lightSel.value !== nextLight) lightSel.value = nextLight;
+      if (lightSel.disabled !== !isLeader) lightSel.disabled = !isLeader;
       lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
     }
-    $('lobbyCountdownSelect').value = String(state.lobby.countdown);
-    $('lobbyCountdownSelect').disabled = isConnected;
+    const cdSel = $('lobbyCountdownSelect');
+    if (cdSel) {
+      const nextCd = String(state.lobby.countdown);
+      if (document.activeElement !== cdSel && cdSel.value !== nextCd) cdSel.value = nextCd;
+      if (cdSel.disabled !== isConnected) cdSel.disabled = isConnected;
+    }
 
     renderSeatCards();
     renderCustomTeamsBar();
@@ -4476,8 +4484,38 @@
     return bar;
   }
 
+  let seatCardsDeferred = false;
+  let seatCardsDeferredEl = null;
+  function flushDeferredSeatCards() {
+    if (!seatCardsDeferred) return;
+    seatCardsDeferred = false;
+    seatCardsDeferredEl = null;
+    if (state.activeView === 'lobby') {
+      renderSeatCards();
+      renderCustomTeamsBar();
+      updateLaunchSummary();
+    }
+  }
+
   function renderSeatCards() {
     const grid = $('seatGrid');
+    const activeEl = document.activeElement;
+    if (grid && activeEl && activeEl.tagName === 'SELECT' && grid.contains(activeEl)) {
+      seatCardsDeferred = true;
+      if (seatCardsDeferredEl !== activeEl) {
+        seatCardsDeferredEl = activeEl;
+        const onDone = () => {
+          activeEl.removeEventListener('blur', onDone);
+          activeEl.removeEventListener('change', onDone);
+          setTimeout(flushDeferredSeatCards, 0);
+        };
+        activeEl.addEventListener('blur', onDone);
+        activeEl.addEventListener('change', onDone);
+      }
+      return;
+    }
+    seatCardsDeferred = false;
+    seatCardsDeferredEl = null;
     clearNode(grid);
     const playerName = getActivePlayDisplayName();
     const isConnected = state.lobby.connected;
