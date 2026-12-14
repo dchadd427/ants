@@ -751,7 +751,7 @@ void run_idle_tests() {
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
         uint32_t released[2] = {0, 0};
         for (const int rule : {1, 0}) {
-            for (const uint32_t seed : {12u, 16u}) {                                           // (two matches in which a guard held a load for 600 ticks with no bridge home: the arena's seeds 12 and 16)
+            for (const uint32_t seed : {4u, 6u, 12u, 13u, 16u, 18u, 21u, 30u}) {
                 ArenaSpec spec;
                 spec.level = &level;
                 spec.seed = seed;
@@ -765,7 +765,7 @@ void run_idle_tests() {
                 spec.factory = [rule](const BotSpec& b) {
                     return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) {
                         plan.bridge_loaded = rule == 1;
-                        plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the two matches whose guard held a load are those of the plan before it)
+                        plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the matches whose guard held a load are those of the plan before it)
                         plan.intruder_defence = false;
                         plan.breach = false;
                         without_score_batch(plan);
@@ -774,7 +774,10 @@ void run_idle_tests() {
                 const ArenaResult r = play_match(spec);
                 ASSERT_TRUE(r.error.empty());
                 if (spec.record) ASSERT_TRUE(replay_commands(spec, r).ok);
-                for (const ArenaSeatResult& seat : r.seats) released[rule == 1 ? 0 : 1] += seat.fight_batch.loads_released;
+                uint32_t seed_rel = 0;
+                for (const ArenaSeatResult& seat : r.seats) seed_rel += seat.fight_batch.loads_released;
+                if (rule == 1 && seed_rel > 0) std::cout << "\n    AI58.17 seed=" << seed << " rel=" << seed_rel << "\n";
+                released[rule == 1 ? 0 : 1] += seed_rel;
             }
         }
         if (released[0] < 2u) std::cout << "\n    AI58.17 released=" << released[0] << "," << released[1] << "\n";

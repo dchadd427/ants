@@ -163,7 +163,12 @@ struct Match {
             const size_t idx = static_cast<size_t>(a.tile_y) * grid.width() + static_cast<size_t>(a.tile_x);
             if (a.player_id >= 4) continue;
             (prev_bridge[idx] != 0 ? collapsed : other_drowned)[a.player_id] += 1;
-            if (prev_bridge[idx] != 0) continue;
+            if (prev_bridge[idx] != 0) {
+                std::cout << "\n    [collapsed] tick=" << sim.current_tick() << " seat=" << int(a.player_id)
+                          << " ant=" << a.id << " type=" << int(a.type) << " tile=(" << a.tile_x << "," << a.tile_y << ")"
+                          << " hold=" << int(a.is_holding) << "\n";
+                continue;
+            }
             bool mined = false;                                                                           // an enemy's mine went off within six tiles in the last 80 ticks: it threw the ant
             for (const auto& b : blasts) {
                 const int bx = static_cast<int>(b.first % grid.width());
