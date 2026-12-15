@@ -296,8 +296,27 @@ function buildDiscordActivity(rawPresence, options) {
       if (playOnWebButton) {
         activity.buttons = [playOnWebButton];
       }
+    } else if (p.visibility === 'public') {
+      activity.state = 'In Public Lobby';
+      activity.party = {
+        id: buildPartyId(p.roomCode),
+        size: [p.playerCount, p.maxPlayers],
+      };
+      const buttons = [];
+      if (origin && p.playerCount < p.maxPlayers) {
+        const joinUrl = `${origin}/?room=${encodeURIComponent(p.roomCode)}`;
+        if (isSafeDiscordButtonUrl(joinUrl)) {
+          buttons.push({ label: 'Join Lobby', url: joinUrl });
+        }
+      }
+      if (playOnWebButton) {
+        buttons.push(playOnWebButton);
+      }
+      if (buttons.length > 0) {
+        activity.buttons = buttons.slice(0, 2);
+      }
     } else {
-      activity.state = p.visibility === 'invite' ? 'In Private Lobby' : 'In Public Lobby';
+      activity.state = 'In Private Lobby';
       activity.party = {
         id: buildPartyId(p.roomCode),
         size: [p.playerCount, p.maxPlayers],
@@ -318,7 +337,7 @@ function buildDiscordActivity(rawPresence, options) {
       activity.state = p.gameMode === '187' ? 'In Match — Mode 187' : 'In Match — Highest Score';
     }
     const buttons = [];
-    if (origin && p.liveId) {
+    if (origin && p.online && !p.alone && p.visibility !== 'invite' && p.liveId) {
       const watchUrl = `${origin}/play?live=${encodeURIComponent(p.liveId)}`;
       if (isSafeDiscordButtonUrl(watchUrl)) {
         buttons.push({ label: 'Watch Live', url: watchUrl });

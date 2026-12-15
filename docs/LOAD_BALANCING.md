@@ -95,6 +95,46 @@ To prepare clients and edge proxies for multi-shard game servers without breakin
 - `docker/nginx.conf` routes both exact `/ws` and single-segment `/ws/<shard>` matching `^/ws/[a-z0-9_-]{1,32}$` with identical `Origin`, `X-Client-Address`, `limit_conn`, and WebSocket timeout rules. Nested slashes, uppercase letters, and path-traversal attempts (such as `/ws/a/b` or `/ws/../...`) still return `404`.
 - The browser client (`web/`), native C++ client, and desktop app (`electron-client/`) all accept `/ws` and `/ws/<shard>` on the pinned game origin while keeping `/hub/ws` strict and preserving origin pinning, CSP, and `__Host-` cookie scoping.
 
+## Elastic Multi-Server Sharding (Phase 2A: Shard Directory & Drain-Aware Routing)
+
+For high-traffic spikes such as a Steam launch, you can run multiple `ants_server` shards (`s1`, `s2`, ..., `sN`) behind a single `ants-hub` using its built-in **Shard Directory & Aggregator** (`hub/shards.py`). When `ANTS_SERVER_SHARDS` is unset, `ants-hub` defaults cleanly to single-shard `ants-server` (`ws_path: "/ws"`) with zero configuration changes.
+
+### Hub Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTS_SERVER_SHARDS` | *(unset — single-shard `ants-server`)* | Comma-separated `id=host[:ws_port[:replay_port]]` entries (up to 64 shards; `id` matches `^[a-z0-9_-]{1,32}$`; default ports `4002` and `4020`), e.g. `s1=ants-server-1,s2=ants-server-2,s3=ants-server-3`. |
+| `ANTS_SERVER_SHARDS_POLL_SECONDS` | `2.0` | Poll interval in seconds (`0.5`–`60.0`) for `/readyz`, `/busy`, `/lobbies`, and `/live` across configured shards. |
+
+### Shard Directory Endpoints (`ants-hub`)
+
+| Endpoint | Method | Response | Purpose |
+|---|---|---|---|
+| `/hub/shards` | `GET` | `200` JSON snapshot | Per-shard `id`, `ws_path`, `reachable`, `ready`, `draining`, `restoring`, `matches`, `players`, `lobbies`, `live`, and `drain_safe` (`true` when draining with `matches == 0` and `restoring == 0`). Never exposes internal hostnames or ports. |
+| `/hub/shards/assign` | `GET` | `200` `{"shard":"s2","ws_path":"/ws/s2",...}` or `503` `{"error":"no_ready_shard"}` | Picks the least-loaded **ready** shard (`matches`, then `players`, then open lobbies, rotating ties across equal-load shards). Skips any shard whose `/readyz` returns `503` (draining or restoring) or is unreachable/stale. |
+| `/hub/shards/lobbies` | `GET` | `200` `{"format":1,"lobbies":[...],"count":N}` | Merges public lobbies (first) and private lobbies (after) across all reachable shards—including draining shards so existing waiting lobbies stay joinable—tagging each row with `shard` and `ws_path`. |
+| `/hub/shards/live` | `GET` | `200` `{"count":N,"live":[...],"sim_rules":R}` | Merges active live matches across all reachable shards (including draining shards so spectators stay connected), tagging each row with `shard`, `ws_path`, `raw_id`, shard-prefixed `id` (`<shard>/<raw_id>`), and `live_path`. |
+| `/hub/shards/busy` | `GET` | `200` `{"matches":M,"players":P,"ready_shards":R,"draining_shards":D,...}` | Aggregated active match/player totals and shard readiness counts. |
+
+### Steam-Launch Scale-Up Runbook
+
+1. **Provision extra `ants_server` shards (`s2`, `s3`, ...):** Give each shard its own isolated `/results/restart` volume so instances never contend on `/results/restart/.lock`.
+2. **Route `/ws/s<k>` at the edge load balancer / reverse proxy:** Map `/ws/s1` -> `ants-server-1:4002`, `/ws/s2` -> `ants-server-2:4002`, etc. (preserving the same `Origin`, `X-Client-Address`, and 3600 s WebSocket timeout rules as `/ws`).
+3. **Enable multi-shard aggregation on `ants-hub`:** Set `ANTS_SERVER_SHARDS=s1=ants-server-1,s2=ants-server-2,s3=ants-server-3` (and optional `ANTS_SERVER_SHARDS_POLL_SECONDS=2.0`).
+4. **Verify readiness:** Query `GET /hub/shards` on `ants-hub` and confirm all shards show `"ready": true` and `"ready_count"` matches your shard count.
+
+### Zero-Drop Scale-Down Runbook
+
+When launch traffic subsides and you want to turn off extra shards without interrupting a single active game:
+
+1. **Drain the extra shard:** Send `POST /drain` on the shard's authenticated control port (`:4010`) with `Authorization: Bearer <secret>` (or send `SIGUSR2` to `ants_server`).
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ANTS_CONTROL_SECRET" http://ants-server-3:4010/drain
+   ```
+2. **Automatic placement exclusion:** Within one poll interval (`2s` default), `ants-server-3` returns `503` on `/readyz` (`"draining": true`). `GET /hub/shards/assign` immediately stops placing new rooms on `s3`, while existing lobbies and ongoing matches on `s3` continue undisturbed and remain visible in `/hub/shards/lobbies` and `/hub/shards/live`.
+3. **Wait for `matches == 0`:** Watch `GET /hub/shards` until `s3` reports `"drain_safe": true` (`"draining": true, "matches": 0, "restoring": 0`), or let `ants_server` exit cleanly with status `0` on its own.
+4. **Remove and power off:** Stop the extra container/VM and remove `s3` from `ANTS_SERVER_SHARDS` (or unset `ANTS_SERVER_SHARDS` entirely when scaling all the way back down to a single `ants-server`).
+
 ## Roadmap: Multi-Node Game Servers and Hub
 
 ### Phase 2 — Horizontal `ants_server` Sharding and Shared Storage
@@ -102,9 +142,9 @@ To prepare clients and edge proxies for multi-shard game servers without breakin
 Keep one vertical `ants-hub` backed by external MariaDB and scale CPU-bound `ants_server` across shards `ants-server-1..N`:
 
 1. **Isolated Restart Volumes:** Each shard mounts its own `/results/restart` PVC/volume so instances never contend on the exclusive `/results/restart/.lock` file lock.
-2. **Stateless Shard Directory / Aggregator:** A thin aggregator (inside `hub` or a dedicated edge service) polls `/lobbies`, `/live`, `/busy`, and `/stats` across all shards, merges public lobbies and live matches with shard metadata (`ws_path: "/ws/s<k>"` and shard-prefixed live IDs), and assigns newly hosted rooms to the least-loaded ready shard (`s<k>-room-<N>`). Clients connect to `/ws/s<k>` and `/live/s<k>/<id>` under the same origin.
-3. **Shared MariaDB for Game Data:** Wire a C++ MariaDB store in `ants_server` reusing the existing `server` schema v12 InnoDB DDL in `hub/store/mariadb_ddl.py` for match history, replay play/like counts, map submissions, admin audit logs, atomic site stats, and leader-leased bot schedules (or pin scheduled bot matches to a single shard).
-4. **Object Storage / Dedicated History Tier:** Move `.antsrep` replays, approved/test `.lvl` maps, map preview images, and `/hub/img/` chat images to S3-compatible object storage (S3, R2, or MinIO) or the dedicated history service ([The history service](HISTORY_SERVICE.md)), eliminating shared local volumes across `ants-beta` and `ants-server` replicas and unlocking CDN caching.
+2. **Stateless Shard Directory / Aggregator (Implemented — Phase 2A):** `hub/shards.py` polls `/readyz`, `/busy`, `/lobbies`, and `/live` across `ANTS_SERVER_SHARDS`, merges public lobbies and live matches with `shard` / `ws_path` metadata and shard-prefixed live IDs, skips draining (`503 /readyz`) shards for new rooms, and assigns newly hosted rooms to the least-loaded ready shard.
+3. **Shared MariaDB for Game Data (Follow-up — Phase 2B):** Wire a C++ MariaDB store in `ants_server` reusing the existing `server` schema v12 InnoDB DDL in `hub/store/mariadb_ddl.py` for match history, replay play/like counts, map submissions, admin audit logs, atomic site stats, and leader-leased bot schedules (or pin scheduled bot matches to a single shard).
+4. **Object Storage / Dedicated History Tier (Follow-up — Phase 2B):** Move `.antsrep` replays, approved/test `.lvl` maps, map preview images, and `/hub/img/` chat images to S3-compatible object storage (S3, R2, or MinIO) or the dedicated history service ([The history service](HISTORY_SERVICE.md)), eliminating shared local volumes across `ants` and `ants-server` replicas and unlocking CDN caching.
 
 ### Phase 3 — Multi-Instance `ants-hub` via Redis
 

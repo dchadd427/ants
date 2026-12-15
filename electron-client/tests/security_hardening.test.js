@@ -248,13 +248,36 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
       webContentsId: 10,
       responseHeaders: {
         'X-Frame-Options': ['DENY'],
-        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+        'Content-Security-Policy': [
+          "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; frame-ancestors 'none'",
+        ],
+        'Cross-Origin-Embedder-Policy': ['require-corp'],
+        'Cross-Origin-Opener-Policy': ['same-origin'],
       },
     },
     { mainWindowId: 10 }
   );
   assert.equal('X-Frame-Options' in mmMain, false);
-  assert.ok(mmMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
+  assert.equal(
+    mmMain['Content-Security-Policy'][0],
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'",
+    'frame-ancestors must be stripped cleanly (not rewritten to * which excludes file://)'
+  );
+  assert.ok(!/frame-ancestors/i.test(mmMain['Content-Security-Policy'][0]));
+  assert.deepEqual(mmMain['Cross-Origin-Embedder-Policy'], ['require-corp']);
+  assert.deepEqual(mmMain['Cross-Origin-Opener-Policy'], ['same-origin']);
+
+  // CSP containing only frame-ancestors is removed cleanly without leaving an empty header
+  const mmOnlyFa = guards.applyMapMakerEmbedResponseHeaders(
+    {
+      webContentsId: 10,
+      responseHeaders: {
+        'Content-Security-Policy': ["frame-ancestors 'self'"],
+      },
+    },
+    { mainWindowId: 10 }
+  );
+  assert.equal('Content-Security-Policy' in mmOnlyFa, false);
 
   const mmOther = guards.applyMapMakerEmbedResponseHeaders(
     {
@@ -332,14 +355,85 @@ test('security_guards: combined webRequest handlers scope strictly to mainWindow
       resourceType: 'subFrame',
       url: 'https://play.playants.org/mapmaker?theme=colony-obsidian',
       responseHeaders: {
-        'X-Frame-Options': ['DENY'],
-        'Content-Security-Policy': ["default-src 'self'; frame-ancestors 'none'"],
+        'X-Frame-Options': ['SAMEORIGIN'],
+        'Content-Security-Policy': ["default-src 'self'; object-src 'none'; frame-ancestors 'self'"],
+        'Cross-Origin-Embedder-Policy': ['require-corp'],
+        'Cross-Origin-Opener-Policy': ['same-origin'],
       },
     },
     { mainWindowId: 10, mainFrame, serverOrigin: 'https://play.playants.org' }
   );
   assert.equal('X-Frame-Options' in mmCombinedMain, false);
-  assert.ok(mmCombinedMain['Content-Security-Policy'][0].includes('frame-ancestors *'));
+  assert.equal(mmCombinedMain['Content-Security-Policy'][0], "default-src 'self'; object-src 'none'");
+  assert.ok(!/frame-ancestors/i.test(mmCombinedMain['Content-Security-Policy'][0]));
+  assert.deepEqual(mmCombinedMain['Cross-Origin-Embedder-Policy'], ['require-corp']);
+  assert.deepEqual(mmCombinedMain['Cross-Origin-Opener-Policy'], ['same-origin']);
+
+  // Map Maker "Connect an AI" (/hub/ai/keys, /hub/ai/keys/revoke, /hub/ai/ws) scoped strictly
+  // to the embedded /mapmaker subFrame in mainWindow on serverOrigin
+  const mmSubFrame = { url: 'https://play.playants.org/mapmaker?embed=1&theme=colony-obsidian' };
+  const otherSameOriginSubFrame = { url: 'https://play.playants.org/play' };
+  const foreignSubFrame = { url: 'https://evil.example/mapmaker?embed=1' };
+
+  const aiKeysReq = guards.applyDesktopWsBeforeSendHeaders(
+    {
+      webContentsId: 10,
+      frame: mmSubFrame,
+      resourceType: 'xhr',
+      url: 'https://play.playants.org/hub/ai/keys',
+      requestHeaders: { Origin: 'https://play.playants.org', 'Sec-Fetch-Site': 'cross-site' },
+    },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+  );
+  assert.equal(aiKeysReq['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(aiKeysReq.Cookie, '__Host-ants_hub=secret');
+
+  const aiRevokeReq = guards.applyDesktopWsBeforeSendHeaders(
+    {
+      webContentsId: 10,
+      frame: mmSubFrame,
+      resourceType: 'xhr',
+      url: 'https://play.playants.org/hub/ai/keys/revoke',
+      requestHeaders: { Origin: 'https://play.playants.org', 'Sec-Fetch-Site': 'cross-site' },
+    },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+  );
+  assert.equal(aiRevokeReq['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(aiRevokeReq.Cookie, '__Host-ants_hub=secret');
+
+  const aiWsReq = guards.applyDesktopWsBeforeSendHeaders(
+    {
+      webContentsId: 10,
+      frame: mmSubFrame,
+      resourceType: 'webSocket',
+      url: 'wss://play.playants.org/hub/ai/ws',
+      requestHeaders: { Origin: 'https://play.playants.org', 'Sec-Fetch-Site': 'cross-site' },
+    },
+    { mainWindowId: 10, mainFrame, httpOrigin: 'https://play.playants.org', cookieHeader: '__Host-ants_hub=secret' }
+  );
+  assert.equal(aiWsReq['Sec-Fetch-Site'], 'same-origin');
+  assert.equal(aiWsReq.Cookie, '__Host-ants_hub=secret');
+
+  // Security guardrails: /hub/ai/* must NOT rewrite or attach cookies for mainFrame, non-mapmaker subFrame,
+  // foreign subFrame, other webContents, query-bearing URLs, wrong Origin, or wrong resourceType
+  for (const [label, details] of [
+    ['mainFrame', { webContentsId: 10, frame: mainFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+    ['non-mapmaker subFrame', { webContentsId: 10, frame: otherSameOriginSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+    ['foreign subFrame', { webContentsId: 10, frame: foreignSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+    ['other webContents', { webContentsId: 99, frame: mmSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+    ['query-bearing URL', { webContentsId: 10, frame: mmSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys?x=1', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+    ['foreign Origin', { webContentsId: 10, frame: mmSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/keys', requestHeaders: { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' } }],
+    ['wrong resourceType on ws', { webContentsId: 10, frame: mmSubFrame, resourceType: 'xhr', url: 'https://play.playants.org/hub/ai/ws', requestHeaders: { 'Sec-Fetch-Site': 'cross-site' } }],
+  ]) {
+    const blocked = guards.applyDesktopWsBeforeSendHeaders(details, {
+      mainWindowId: 10,
+      mainFrame,
+      httpOrigin: 'https://play.playants.org',
+      cookieHeader: '__Host-ants_hub=secret',
+    });
+    assert.equal(blocked['Sec-Fetch-Site'], 'cross-site', `${label}: must not rewrite Sec-Fetch-Site`);
+    assert.equal(blocked.Cookie, undefined, `${label}: must not attach hub session cookie`);
+  }
 
   assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', false), true);
   assert.equal(guards.isHubChatImageUrl(imgUrl, 'https://play.playants.org', true), false, 'fullOnly must reject .t.jpg');

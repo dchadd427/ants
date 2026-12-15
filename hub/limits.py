@@ -224,6 +224,12 @@ class Limits:
     ai_log_rows: int = 10000            # ... and at most this many (the newest)
     ai_ended_days: int = 7              # a key that ended or was revoked stays in the list of the operator's command this long, then the row goes
 
+    shard_connect_seconds: float = 2.0  # shard aggregator (hub/shards.py): TCP connect timeout per shard poll
+    shard_poll_timeout_seconds: float = 3.0     # shard aggregator: total HTTP request timeout per shard endpoint poll
+    shard_body_max: int = 262144        # shard aggregator: max HTTP head+body bytes read from /readyz, /busy, /lobbies, /live
+    shards_burst: int = 120             # GET /hub/shards*: per-client-address token bucket burst
+    shards_refill_seconds: float = 0.05 # GET /hub/shards*: steady rate (20 req/s per address)
+
     @property
     def prune_from_bytes(self):
         return self.db_max_bytes * self.prune_from_percent // 100

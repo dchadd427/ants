@@ -200,7 +200,7 @@ private:
 
     const ants::assets::AssetArchive* archive_{nullptr};
     std::vector<ants::assets::SoundClip> owned_clips_;
-    std::array<ants::assets::SoundClip, 4> synth_ping_clips_{};
+    std::array<ants::assets::SoundClip, 5> synth_ping_clips_{};
     std::array<ants::assets::SoundClip, 3> synth_tutorial_clips_{};
     uint32_t output_sample_rate_{AUDIO_DEFAULT_SAMPLE_RATE};
     std::array<MixerChannel, AUDIO_MIXER_MAX_CHANNELS> channels_{};

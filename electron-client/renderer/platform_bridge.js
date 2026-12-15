@@ -228,6 +228,11 @@
     closeAction: 'ask',
     startCardSeconds: 10,
     hideTutorialBanner: false,
+    uiAudioVolume: 70,
+    uiAudioMuted: false,
+    notifyJoinSound: true,
+    notifyLeaveSound: true,
+    notifyLobbyChatSound: true,
   };
 
   const DEFAULT_GAME_SETTINGS = {

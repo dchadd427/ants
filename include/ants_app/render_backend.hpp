@@ -122,6 +122,8 @@ public:
     virtual bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) = 0;
     /// Flushes any queued 2D draw batches before raw OpenGL 3D passes interleave on the shared context.
     virtual void flush_batch() {}
+    /// Requests a synchronous GPU flush on the next present() so DWM / OS screenshot tools capture a fresh frame.
+    virtual void set_present_sync(bool sync) { (void)sync; }
     virtual void present() = 0;
 };
 
@@ -258,6 +260,7 @@ public:
     void copy(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst) override;
     void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) override;
     bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) override;
+    void set_present_sync(bool sync) override { present_sync_ = sync; }
     void flush_batch() override { flush(); }
     void present() override;
 
@@ -325,6 +328,7 @@ private:
     uint32_t batch_tex_{0};
     BlendMode batch_blend_{BlendMode::None};
     ScaleMode batch_scale_{ScaleMode::Nearest};
+    bool present_sync_{false};
     std::string last_error_;
 };
 

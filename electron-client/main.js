@@ -72,6 +72,10 @@ const {
   createPeriodicUpdateChecker,
   runAutoUpdaterCheck,
 } = require('./src/updater_fallback');
+const {
+  createLaunchSplashController,
+  isGameReadyLine,
+} = require('./src/launch_splash');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -111,6 +115,11 @@ const DEFAULT_SETTINGS = {
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,
+  uiAudioVolume: 70,
+  uiAudioMuted: false,
+  notifyJoinSound: true,
+  notifyLeaveSound: true,
+  notifyLobbyChatSound: true,
 };
 
 function resolveResourcePath(...segments) {
@@ -187,7 +196,20 @@ let lastExternalDeepLink = { room: '', at: 0 };
 let discordRpc = null;
 let discordPresence = null;
 let discordClientIdDiscovery = null;
+let launchSplash = null;
 const devWatchers = [];
+
+function getLaunchSplash() {
+  if (!launchSplash) {
+    launchSplash = createLaunchSplashController({
+      BrowserWindow,
+      screen,
+      splashHtmlPath: path.join(__dirname, 'renderer', 'launch_splash.html'),
+      splashPreloadPath: path.join(__dirname, 'src', 'launch_splash_preload.js'),
+    });
+  }
+  return launchSplash;
+}
 
 function normalizeServerUrl(raw) {
   return SERVER_POLICY.normalizeServerUrl(raw);
@@ -291,6 +313,14 @@ function loadSettings() {
   merged.zoomEnabled = merged.zoomEnabled !== false;
   merged.closeAction = normalizeCloseAction(merged.closeAction);
   merged.hideTutorialBanner = Boolean(merged.hideTutorialBanner);
+  const rawUiVol = Number(merged.uiAudioVolume);
+  merged.uiAudioVolume = Number.isFinite(rawUiVol)
+    ? Math.max(0, Math.min(100, Math.round(rawUiVol)))
+    : DEFAULT_SETTINGS.uiAudioVolume;
+  merged.uiAudioMuted = Boolean(merged.uiAudioMuted);
+  merged.notifyJoinSound = merged.notifyJoinSound !== false;
+  merged.notifyLeaveSound = merged.notifyLeaveSound !== false;
+  merged.notifyLobbyChatSound = merged.notifyLobbyChatSound !== false;
   try {
     const iniPath = getGameSettingsIniPath();
     if (fs.existsSync(iniPath)) {
@@ -374,6 +404,14 @@ function saveSettings(patch) {
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
   toPersist.hideTutorialBanner = Boolean(toPersist.hideTutorialBanner);
+  const nextUiVol = Number(toPersist.uiAudioVolume);
+  toPersist.uiAudioVolume = Number.isFinite(nextUiVol)
+    ? Math.max(0, Math.min(100, Math.round(nextUiVol)))
+    : DEFAULT_SETTINGS.uiAudioVolume;
+  toPersist.uiAudioMuted = Boolean(toPersist.uiAudioMuted);
+  toPersist.notifyJoinSound = toPersist.notifyJoinSound !== false;
+  toPersist.notifyLeaveSound = toPersist.notifyLeaveSound !== false;
+  toPersist.notifyLobbyChatSound = toPersist.notifyLobbyChatSound !== false;
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -1259,6 +1297,65 @@ async function launchGame(options) {
     lastExternalDeepLink = { room: '', at: 0 };
   }
 
+  const splashLaunchKind = isTutorialLaunch
+    ? 'tutorial'
+    : typeof opts.liveId === 'string' && opts.liveId.trim()
+    ? 'spectate'
+    : typeof opts.replayFile === 'string' && opts.replayFile.trim()
+    ? 'replay'
+    : (typeof opts.joinUrl === 'string' && opts.joinUrl.trim().length > 0) ||
+      (typeof opts.server === 'string' &&
+        opts.server.trim().length > 0 &&
+        typeof opts.room === 'string' &&
+        opts.room.trim().length > 0)
+    ? 'online'
+    : 'local';
+  const splashInitialMap = isTutorialLaunch
+    ? 'Interactive Tutorial'
+    : (typeof opts.prefetchMap === 'string' && opts.prefetchMap.trim()) ||
+      (typeof opts.roomMap === 'string' && opts.roomMap.trim()) ||
+      (typeof opts.spectateMap === 'string' && opts.spectateMap.trim()) ||
+      (typeof opts.replayMap === 'string' && opts.replayMap.trim()) ||
+      (typeof opts.map === 'string' && opts.map.trim()) ||
+      '';
+  const splashDisplayIndex = Number.isInteger(opts.displayIndex)
+    ? opts.displayIndex
+    : Number.isInteger(settings.displayIndex)
+    ? settings.displayIndex
+    : 0;
+  const initialSplashStatus =
+    splashLaunchKind === 'spectate'
+      ? 'Connecting to live match...'
+      : splashLaunchKind === 'replay'
+      ? 'Loading replay...'
+      : splashLaunchKind === 'online'
+      ? 'Connecting...'
+      : 'Launching match...';
+
+  const splashCtrl = getLaunchSplash();
+  splashCtrl.show({
+    mapName: splashInitialMap,
+    launchKind: splashLaunchKind,
+    status: initialSplashStatus,
+    progress: 15,
+    displayIndex: splashDisplayIndex,
+  });
+  sendGameStatus({
+    state: 'launching',
+    launchKind: splashLaunchKind,
+    mapName: splashInitialMap,
+    status: initialSplashStatus,
+  });
+
+  const failPreSpawn = (result) => {
+    splashCtrl.hide('error');
+    sendGameStatus({
+      state: 'launch-aborted',
+      error: result && typeof result.error === 'string' ? result.error : '',
+    });
+    return result;
+  };
+
   const mapsCacheDir = getMapsCacheDir();
   let tempReplayPath = '';
   let stagedReplayBuffer = null;
@@ -1268,17 +1365,18 @@ async function launchGame(options) {
   if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
     const cleanLiveId = opts.liveId.trim();
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(cleanLiveId) || cleanLiveId.includes('..')) {
-      return { ok: false, error: 'Invalid live match ID.' };
+      return failPreSpawn({ ok: false, error: 'Invalid live match ID.' });
     }
+    splashCtrl.update({ status: 'Connecting to live match...', progress: 30 });
     liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(cleanLiveId)}`;
     const initial = await fetchBinaryBytes(liveStreamUrl, 5000);
     if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
-      return {
+      return failPreSpawn({
         ok: false,
         error: initial.status
           ? `Live match stream unavailable (HTTP ${initial.status})`
           : `Live match stream unavailable (${initial.error || 'network error'})`,
-      };
+      });
     }
     tempReplayPath = stageTempReplayPath('ants-live', cleanLiveId);
     try {
@@ -1287,7 +1385,7 @@ async function launchGame(options) {
       liveLastBytes = initial.buffer.length;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
-      return { ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` };
+      return failPreSpawn({ ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` });
     }
     opts.replay = tempReplayPath;
     opts.replayLive = true;
@@ -1297,18 +1395,19 @@ async function launchGame(options) {
   } else if (typeof opts.replayFile === 'string' && opts.replayFile.trim()) {
     const rawFile = opts.replayFile.trim();
     if (!/^[A-Za-z0-9._-]{1,120}$/.test(rawFile) || rawFile.includes('..') || rawFile.startsWith('.')) {
-      return { ok: false, error: 'Invalid replay filename.' };
+      return failPreSpawn({ ok: false, error: 'Invalid replay filename.' });
     }
+    splashCtrl.update({ status: 'Downloading replay...', progress: 30 });
     const fileName = /\.antsrep$/i.test(rawFile) ? rawFile : `${rawFile}.antsrep`;
     const downloadUrl = `${baseUrl}/replays/${encodeURIComponent(fileName)}`;
     const downloaded = await fetchBinaryBytes(downloadUrl, 12000);
     if (!downloaded.ok || !downloaded.buffer || downloaded.buffer.length === 0) {
-      return {
+      return failPreSpawn({
         ok: false,
         error: downloaded.status
           ? `Replay file unavailable on server (HTTP ${downloaded.status})`
           : `Could not download replay (${downloaded.error || 'network error'})`,
-      };
+      });
     }
     tempReplayPath = stageTempReplayPath('ants-replay', fileName);
     try {
@@ -1316,7 +1415,7 @@ async function launchGame(options) {
       stagedReplayBuffer = downloaded.buffer;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
-      return { ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` };
+      return failPreSpawn({ ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` });
     }
     opts.replay = tempReplayPath;
     delete opts.replayLive;
@@ -1347,6 +1446,7 @@ async function launchGame(options) {
   } else if (isReplayLaunch) {
     const replayInfo = extractReplayMapInfo(stagedReplayBuffer || tempReplayPath);
     if (replayInfo && replayInfo.name) {
+      splashCtrl.update({ mapName: replayInfo.name, status: 'Preparing map...', progress: 50 });
       await ensureMapAvailable(replayInfo.name, baseUrl, {
         expectedHash: replayInfo.hash || '',
       });
@@ -1361,6 +1461,7 @@ async function launchGame(options) {
     if (candidateRoomMap) {
       const roomMapBase = path.win32.basename(candidateRoomMap);
       if (validMapName(roomMapBase)) {
+        splashCtrl.update({ mapName: roomMapBase, status: 'Preparing map...', progress: 50 });
         const expectedHash = unifiedCatalog.findCatalogHash(roomMapBase);
         await ensureMapAvailable(roomMapBase, baseUrl, expectedHash ? { expectedHash } : undefined);
         if (expectedHash) {
@@ -1371,8 +1472,9 @@ async function launchGame(options) {
   } else if (typeof opts.map === 'string' && opts.map.trim()) {
     const rawMap = opts.map.trim();
     if (!validMapName(rawMap)) {
-      return { ok: false, error: `Invalid map name "${rawMap}".` };
+      return failPreSpawn({ ok: false, error: `Invalid map name "${rawMap}".` });
     }
+    splashCtrl.update({ mapName: rawMap, status: 'Preparing map...', progress: 50 });
     const expectedHash = unifiedCatalog.findCatalogHash(rawMap);
     const ensured = await ensureMapAvailable(rawMap, baseUrl, expectedHash ? { expectedHash } : undefined);
     if (ensured.ok && ensured.path) {
@@ -1382,10 +1484,10 @@ async function launchGame(options) {
         ensureThumbCached(rawMap, thumbHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
       }
     } else {
-      return {
+      return failPreSpawn({
         ok: false,
         error: ensured.error || `Map "${rawMap}" is not available on this computer or the server.`,
-      };
+      });
     }
   }
 
@@ -1396,6 +1498,7 @@ async function launchGame(options) {
       ? opts.server.trim()
       : '';
   if (isOnlineLaunch && isSameOriginAsBase(effectiveJoinTarget, baseUrl)) {
+    splashCtrl.update({ status: 'Connecting...', progress: 68 });
     const playIdentity = await fetchHubPlayIdentity(baseUrl);
     if (playIdentity) {
       if (playIdentity.name) {
@@ -1463,7 +1566,11 @@ async function launchGame(options) {
         const parts = stderrLineBuf.split(/\r?\n/);
         stderrLineBuf = parts.pop() || '';
         for (const part of parts) {
-          parseExitActionLine(part);
+          if (isGameReadyLine(part)) {
+            splashCtrl.markReady();
+          } else {
+            parseExitActionLine(part);
+          }
         }
         if (stderrChunks.length < 4096) {
           stderrChunks += text;
@@ -1472,6 +1579,7 @@ async function launchGame(options) {
     }
   } catch (err) {
     cleanupTempReplayFiles(tempReplayPath);
+    splashCtrl.hide('error');
     const message = err && err.message ? err.message : String(err);
     sendGameStatus({ state: 'error', error: message });
     return { ok: false, error: message };
@@ -1543,6 +1651,11 @@ async function launchGame(options) {
     args: safeArgs,
     launchKind: opts.replayLive ? 'spectate' : launchKind,
   });
+  splashCtrl.update({
+    status: isOnlineLaunch ? 'Connecting...' : 'Launching match...',
+    progress: 84,
+  });
+  splashCtrl.scheduleReadyFallback();
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
     hiddenForGame = true;
@@ -1554,6 +1667,7 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
+    splashCtrl.hide('error');
     if (discordPresence) {
       discordPresence.gameEnded();
     }
@@ -1567,6 +1681,7 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
+    splashCtrl.hide('exit');
     if (discordPresence) {
       discordPresence.gameEnded();
     }
@@ -1619,7 +1734,8 @@ async function launchGame(options) {
           (line) =>
             line &&
             !/^Failed to initialize Ants Application$/i.test(line) &&
-            !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line),
+            !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line) &&
+            !/^\[ANTS_WINDOW_READY\]\s*$/i.test(line),
         );
       errorDetail = lines.length > 0 ? lines[0] : stderrChunks.trim().slice(0, 240);
     }
@@ -2551,7 +2667,7 @@ function configureMapMakerEmbedHeaders() {
   if (!serverOrigin) return;
 
   // Single combined onHeadersReceived listener scoped strictly to mainWindow:
-  // - /mapmaker* (subFrame): strip X-Frame-Options & relax frame-ancestors for embedded Map Maker.
+  // - /mapmaker* (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
   // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
     { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
@@ -2580,13 +2696,14 @@ function configureDesktopGameWsHeaders() {
   const wsOrigin = `${wsProto}//${serverUrl.host}`;
   if (!httpOrigin || !wsOrigin) return;
 
-  // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
-  // - /ws and /ws/<shard> (strictly validated in applyDesktopWsBeforeSendHeaders): strip file:// or
-  //   null pseudo-origin so Electron identifies as a native desktop client.
-  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
-  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
+  // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow:
+  // - /ws and /ws/<shard> (mainFrame only): strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /hub/ws (mainFrame only): rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
+  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
-  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png: set Sec-Fetch-Site: same-origin so nginx serves chat images and avatars.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame only): set Sec-Fetch-Site: same-origin so nginx serves chat images and avatars.
+  // - /hub/ai/keys, /hub/ai/keys/revoke, /hub/ai/ws (embedded /mapmaker subFrame only): set Sec-Fetch-Site: same-origin
+  //   and attach the stored HttpOnly hub session cookie so Map Maker's "Connect an AI" works inside Electron.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
       urls: [
@@ -2598,6 +2715,10 @@ function configureDesktopGameWsHeaders() {
         `${httpOrigin}/hub/ws`,
         `${httpOrigin}/hub/img/*`,
         `${httpOrigin}/hub/pic/*`,
+        `${httpOrigin}/hub/ai/keys`,
+        `${httpOrigin}/hub/ai/keys/revoke`,
+        `${wsOrigin}/hub/ai/ws`,
+        `${httpOrigin}/hub/ai/ws`,
       ],
       types: ['webSocket', 'image', 'xhr'],
     },
@@ -2608,11 +2729,17 @@ function configureDesktopGameWsHeaders() {
         mainFrame: alive ? mainWindow.webContents.mainFrame : null,
         httpOrigin,
       };
-      let isHubWs = false;
+      let needsHubCookie = false;
       try {
-        isHubWs = new URL(details.url).pathname === '/hub/ws';
+        const parsed = new URL(details.url);
+        needsHubCookie =
+          parsed.pathname === '/hub/ws' ||
+          (!parsed.search &&
+            (parsed.pathname === '/hub/ai/ws' ||
+              parsed.pathname === '/hub/ai/keys' ||
+              parsed.pathname === '/hub/ai/keys/revoke'));
       } catch (_err) {}
-      if (isHubWs && alive && details.webContentsId === opts.mainWindowId) {
+      if (needsHubCookie && alive && details.webContentsId === opts.mainWindowId) {
         fetchHubSessionCookieHeader(httpOrigin)
           .then((cookieHeader) => {
             const headers = applyDesktopWsBeforeSendHeaders(details, { ...opts, cookieHeader });
@@ -2910,11 +3037,13 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     stopPeriodicUpdateChecker();
+    if (launchSplash) launchSplash.dispose();
   });
 
   app.on('will-quit', () => {
     isQuitting = true;
     stopPeriodicUpdateChecker();
+    if (launchSplash) launchSplash.dispose();
     destroyDiscordRpc();
     destroySystemTray();
     if (companionServer) {

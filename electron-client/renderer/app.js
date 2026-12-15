@@ -127,8 +127,11 @@
     return platform.roomCodeForSlot(slotNumber, isPrivate);
   }
 
+  const SAFE_LOBBY_ART_FILES = Object.freeze(new Set(LOBBY_TILE_ART));
+
   function lobbyArtSrcForFile(file) {
-    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${file}`;
+    const safeFile = typeof file === 'string' && SAFE_LOBBY_ART_FILES.has(file) ? file : LOBBY_TILE_ART[0];
+    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${safeFile}`;
   }
 
   function lobbyArtSrcForSlot(slotNumber) {
@@ -342,6 +345,7 @@
     lobbyPassTimer: null,
     lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
+    gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
     spectateMap: '',
@@ -399,6 +403,7 @@
     lobbyClient: null,
     planSyncTimer: null,
     mapMakerLoadedUrl: '',
+    mapMakerPendingUrl: '',
     ws: null,
     wsConnected: false,
     wsAuthenticated: false,
@@ -1300,6 +1305,17 @@
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
         isSoundMuted: () => Boolean(state.chatChimeMuted),
+        getUiAudioSettings: () => ({
+          uiAudioVolume: state.settings.uiAudioVolume,
+          uiAudioMuted: Boolean(state.settings.uiAudioMuted),
+          notifyJoinSound: state.settings.notifyJoinSound !== false,
+          notifyLeaveSound: state.settings.notifyLeaveSound !== false,
+          notifyLobbyChatSound: state.settings.notifyLobbyChatSound !== false,
+        }),
+        isLobbyChatInputFocused: () => {
+          const inputEl = $('roomChatInput');
+          return Boolean(inputEl && document.activeElement === inputEl);
+        },
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
           state.chatExpanded = true;
@@ -1480,6 +1496,39 @@
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
     isDiscordSignedIn,
+    getSignedInProfile: () => {
+      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+        const rawAvatarUrl = state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
+        const avatarFailed =
+          typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
+        return {
+          signedIn: true,
+          provider: 'discord',
+          name: state.discordUser.name || '',
+          nick: state.discordUser.nick || state.discordUser.name || '',
+          tag: state.discordUser.tag || '',
+          role: state.discordUser.role || 'none',
+          avatarUrl: rawAvatarUrl && !avatarFailed ? rawAvatarUrl : '',
+        };
+      }
+      if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+        return {
+          signedIn: true,
+          provider: 'dev',
+          name: state.devUser,
+          nick: state.devUser,
+          tag: '',
+          role: 'none',
+          avatarUrl: '',
+        };
+      }
+      return { signedIn: false };
+    },
+    previewUiAudio: (volumePercent) => {
+      if (chatPlusCtrl && typeof chatPlusCtrl.previewUiAudio === 'function') {
+        chatPlusCtrl.previewUiAudio(volumePercent);
+      }
+    },
     getDefaultGuestName: () => getDefaultGuestName(),
     getActivePlayName: () => getActivePlayDisplayName(),
     hasCustomGuestName: () => Boolean(loadStoredGuestName()),
@@ -1783,7 +1832,7 @@
       const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
       const targetUrl = `${base}/mapmaker?embed=1&theme=${themeParam}`;
       if (frame && state.mapMakerLoadedUrl !== base) {
-        state.mapMakerLoadedUrl = base;
+        state.mapMakerPendingUrl = base;
         frame.src = targetUrl;
       }
       syncThemeToMapMakerFrame(state.settings.theme);
@@ -1891,6 +1940,9 @@
   }
 
   function updateProfileHeader() {
+    if (modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
+      modalsCtrl.refreshProfileCard();
+    }
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
@@ -3215,6 +3267,9 @@
     client.on('left', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       appendRoomChatLine('System', `${ev.name || 'Player'} left the lobby.`, 'sys');
+      if (chatPlusCtrl && typeof chatPlusCtrl.playLeaveChime === 'function') {
+        chatPlusCtrl.playLeaveChime();
+      }
       pollHubState();
     });
 
@@ -3227,8 +3282,12 @@
       if (client !== state.lobbyClient || !ev) return;
       const r = state.lobby.serverRoom;
       const author = (r && r.slots && r.slots[ev.sender] && r.slots[ev.sender].name) || (SEAT_META[ev.sender] && SEAT_META[ev.sender].name) || 'Player';
-      const kind = ev.sender === state.lobby.youSeat ? 'gold' : 'blue';
+      const isSelf = ev.sender === state.lobby.youSeat;
+      const kind = isSelf ? 'gold' : 'blue';
       appendRoomChatLine(author, ev.text, kind);
+      if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
+        chatPlusCtrl.playLobbyChatChime({ isSelf: false });
+      }
     });
 
     client.on('notice', (ev) => {
@@ -4631,7 +4690,7 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
-          rowReadyBtn.disabled = state.gameRunning || state.lobby.starting;
+          rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
           rowReadyBtn.title = seat.ready ? 'Click to unready' : 'Click to signal the host you are ready';
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -5228,11 +5287,11 @@
       startBtn.classList.add('hidden');
       if (readyBtn) {
         readyBtn.classList.remove('hidden');
-        readyBtn.disabled = state.gameRunning || state.lobby.starting;
+        readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
         readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
         if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
       }
-      if (!state.gameRunning) {
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host';
       }
     } else {
@@ -5243,8 +5302,8 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
-      startBtn.disabled = state.gameRunning || state.lobby.starting || state.lobby.connecting;
-      if (!state.gameRunning) {
+      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting;
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = waitingNames.length
           ? `Waiting for Ready: ${waitingNames.join(', ')}`
           : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
@@ -7442,7 +7501,17 @@
     if (tabMapMaker) tabMapMaker.addEventListener('click', () => setActiveView('mapmaker'));
     const mmFrame = $('mapMakerFrame');
     if (mmFrame) {
-      mmFrame.addEventListener('load', () => syncThemeToMapMakerFrame(state.settings.theme));
+      mmFrame.addEventListener('load', () => {
+        if (state.mapMakerPendingUrl) {
+          state.mapMakerLoadedUrl = state.mapMakerPendingUrl;
+          state.mapMakerPendingUrl = '';
+        }
+        syncThemeToMapMakerFrame(state.settings.theme);
+      });
+      mmFrame.addEventListener('error', () => {
+        state.mapMakerLoadedUrl = '';
+        state.mapMakerPendingUrl = '';
+      });
     }
     $('profilePill').addEventListener('click', () => {
       if (nameSheetCtrl) nameSheetCtrl.open();
@@ -8055,7 +8124,14 @@
 
     platform.onGameStatus((payload) => {
       if (!payload || typeof payload !== 'object') return;
-      if (payload.state === 'running') {
+      if (payload.state === 'launching') {
+        state.gameLaunching = true;
+        $('launchStatusBadge').textContent = payload.status || 'Launching match...';
+      } else if (payload.state === 'launch-aborted') {
+        state.gameLaunching = false;
+        $('launchStatusBadge').textContent = 'Returns to lobby on exit';
+      } else if (payload.state === 'running') {
+        state.gameLaunching = false;
         state.gameRunning = true;
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
@@ -8067,6 +8143,7 @@
         updateProfileHeader();
         sendHubPresence(true);
       } else if (payload.state === 'exited') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -8178,6 +8255,7 @@
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
       } else if (payload.state === 'error') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
