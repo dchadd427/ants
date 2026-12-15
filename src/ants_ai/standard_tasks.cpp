@@ -534,10 +534,11 @@ void FightTask::start_offence(TaskContext& c) {
         // the assault: the nearest enemy ant that the force of free ants outweighs (a raider, a wounded ant and a carrier first)
         if (assault_on && !running && (!last_ants || wipe_pays(e))) {
             const std::vector<const AntView*> near = form(e, plan.assault_reach, assault_force, true);
-            if (!near.empty() && near.size() >= assault_min) {
+            const size_t min_assault = deep ? std::max<size_t>(assault_min, 2u) : assault_min;
+            if (!near.empty() && near.size() >= min_assault) {
                 Strength own;
                 for (const AntView* a : near) own.add(a->hp, blow_damage(a->type));
-                const Strength theirs = enemy_strength(v, e.tile, plan.skirmish_near, e.id, plan.skirmish_enemy_cap);
+                const Strength theirs = enemy_strength(v, e.tile, plan.skirmish_near, deep ? 0u : e.id, plan.skirmish_enemy_cap);
                 bool wipe = false;                                                                         // (the food-gone batch) a team that shows few ants: killing them all forces a hatch (min(score, 200) off the box)
                 if (eg && plan.gone_wipe_ants > 0 && e.team < sim::MAX_PLAYERS && v.rows()[e.team].score >= plan.gone_wipe_box) {
                     uint32_t shown = 0;
@@ -549,7 +550,8 @@ void FightTask::start_offence(TaskContext& c) {
                 for (const AntView* a : near) {
                     if (a->type != sim::AntType::Combat) has_non_combat = true;
                 }
-                const uint32_t eff_odds = (plan.score_discipline && !eg && has_non_combat) ? std::max<uint32_t>(odds, 100u) : odds;
+                uint32_t eff_odds = (plan.score_discipline && !eg && has_non_combat) ? std::max<uint32_t>(odds, 100u) : odds;
+                if (deep && !wipe) eff_odds = std::max<uint32_t>(eff_odds, 110u);
                 if (own.value() * 100u >= theirs.value() * eff_odds) {
                     int32_t score = 100 - 3 * near.front()->tile.chebyshev_dist(e.tile) + (10 - static_cast<int32_t>(std::min<uint32_t>(e.hp, 10u))) * 8;
                     if (e.type == sim::AntType::Fire || e.type == sim::AntType::Bomber) score += 60;
@@ -767,12 +769,17 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         }
         f.last_alarm = now;
     } else if (f.fire) {
-        // the hunt of the Fire Ant that fires the own gate in: it ends when the ant is far from the hill, after 1,200 ticks (a bound), when enemy reinforcements outmatch us, or when it is not a Fire Ant any more
+        // the hunt of the Fire Ant that fires the own gate in: it ends when the ant is far from the hill, after 1,200 ticks (a bound), when enemy reinforcements outmatch us, when a retreating
+        // intruder has already been chased out of our base with no damage landed for 6 seconds, or when it is not a Fire Ant any more
         const bool kind_ok = target->type == sim::AntType::Fire || (f.raider && target->type == sim::AntType::Bomber);
         const Strength own = own_strength();
         const Strength theirs = enemy_strength(v, target->tile, plan.skirmish_near, target->id, plan.skirmish_enemy_cap);
         const bool weak = plan.score_discipline && target->type == sim::AntType::Fire && own.n > 0 && own.value() * 100u < theirs.value() * 60u;
-        if (!kind_ok || target->tile.chebyshev_dist(f.anchor) > (f.raider ? plan.raider_radius : plan.fire_defence_radius) + 4 || now > f.started + 1200u || (weak && !wounded)) {
+        const HillInfo& own_hill = c.map.hill(c.seat);
+        const bool driven_off = plan.score_discipline && !f.raider && own_hill.present && target->tile.chebyshev_dist(own_hill.entrance) >= 10 &&
+                                target->state == sim::UnitState::Walking && now >= std::max(f.started, f.last_hurt) + 160u;
+        if (!kind_ok || target->tile.chebyshev_dist(f.anchor) > (f.raider ? plan.raider_radius : plan.fire_defence_radius) + 4 || now > f.started + 1200u || (weak && !wounded) || driven_off) {
+            if (driven_off) shunned_[f.target] = now + 120u;
             end = true;
             return;
         }

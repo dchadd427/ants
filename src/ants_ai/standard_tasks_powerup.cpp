@@ -60,6 +60,7 @@ bool PowerUpTask::swappable(const AntView& a, sim::AntType kind, uint64_t now) c
         return tactics_.gone && tactics_.gone_thief && plan.gone && plan.gone_swap && a.type == sim::AntType::Swimmer;
     }
     if (kind != sim::AntType::Fire || !plan.idle_swap || (a.type != sim::AntType::Bomber && a.type != sim::AntType::Swimmer)) return false;
+    if (plan.score_discipline && emergency_fire_swap_) return true;
     const auto since = idle_since_.find(a.id);
     return since != idle_since_.end() && now >= since->second + plan.idle_swap_ticks;
 }
@@ -486,6 +487,19 @@ void PowerUpTask::step(TaskContext& c) {
     step_off(c);
 
     // 2. new trips for what is wanted and missing, in the order of value (Fire, Bomber, Thief, Combat, Swimmer), as many as max_active allows: the opening sends them all at the first look
+    emergency_fire_swap_ = false;
+    if (tactics_.plan.score_discipline && tactics_.plan.idle_swap && v.has_grid() && c.map.hill(c.seat).present) {
+        bool has_fire = false;
+        for (const AntView& a : v.mine()) has_fire = has_fire || (a.type == sim::AntType::Fire);
+        if (!has_fire) {
+            for (const sim::TileCoord& r : SabotageTask::ring_of(c.map.hill(c.seat))) {
+                if (v.grid().in_bounds(r) && v.grid().has_fire_at(r)) {
+                    emergency_fire_swap_ = true;
+                    break;
+                }
+            }
+        }
+    }
     const bool low_ants_econ = tactics_.plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && !tactics_.gone && !tactics_.no_work && !tactics_.far_work;
     for (const sim::AntType kind : tactics_.plan.opening_order) {
         if (low_ants_econ && (kind == sim::AntType::Bomber || kind == sim::AntType::Thief)) continue;

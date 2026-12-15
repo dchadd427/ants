@@ -58,6 +58,7 @@ add_executable(test_ai
     test_ai_powerstand.cpp
     test_ai_fightplan.cpp
     test_ai_strip.cpp
+    test_ai_human_bench.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/bot_watch_people.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/../../tools/bot_arena_tune.cpp
 )
