@@ -1465,6 +1465,7 @@
           }
           updateProfileHeader();
           updateLaunchSummary();
+          sendHubPresence(true);
           if (state.activeView === 'lobby') renderLobbyView();
         },
         onSavedSignedIn: () => {
@@ -1561,6 +1562,9 @@
         if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
           modalsCtrl.markGuestWelcomeSeen();
         }
+      }
+      if (!state.wsAuthenticated) {
+        sendHubPresence(true);
       }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
         state.lobbyClient.rename(getActivePlayDisplayName(), state.wsAuthenticated ? (state.playIdentity.pass || '') : '');
@@ -5616,10 +5620,17 @@
     const selfNameLower = String((state.discordUser && state.discordUser.name) || '').trim().toLowerCase();
     if (Array.isArray(msg.gone)) {
       for (const id of msg.gone) {
+        const prevRow = state.whoRowsById.get(id);
         state.whoRowsById.delete(id);
         const leftName = state.whoKnownNames.get(id);
         state.whoKnownNames.delete(id);
-        if (!isFull && leftName && leftName.toLowerCase() !== selfNameLower) {
+        if (
+          !isFull &&
+          leftName &&
+          !(prevRow && prevRow.guest) &&
+          leftName.toLowerCase() !== selfNameLower &&
+          id !== state.myWhoRowId
+        ) {
           appendGlobalChatLine('System', `${leftName} left the lobby.`, 'sys');
         }
       }
@@ -5629,6 +5640,7 @@
         if (!row || typeof row !== 'object' || typeof row.name !== 'string') continue;
         const key = row.i !== undefined ? row.i : row.name.toLowerCase();
         const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
+        const isGuest = row.guest === true || row.signed_in === false;
         if (at === 'away') {
           // Keep key in whoKnownNames while away so minimizing/maximizing never spams join/leave
           if (!state.whoKnownNames.has(key)) state.whoKnownNames.set(key, row.name);
@@ -5637,26 +5649,33 @@
         }
         const wasKnown = state.whoKnownNames.has(key);
         state.whoKnownNames.set(key, row.name);
-        if (!isFull && !wasKnown && row.name.toLowerCase() !== selfNameLower) {
+        if (
+          !isFull &&
+          !wasKnown &&
+          !isGuest &&
+          row.name.toLowerCase() !== selfNameLower &&
+          key !== state.myWhoRowId
+        ) {
           appendGlobalChatLine('System', `${row.name} joined the lobby.`, 'sys');
         }
         const rowPing = normalizePingMs(row.ping);
         state.whoRowsById.set(key, {
           ...(Number.isInteger(row.i) && row.i > 0 ? { rowId: row.i } : {}),
           name: row.name,
-          ...(typeof row.tag === 'string' && row.tag ? { tag: row.tag } : {}),
-          role: row.role || (row.mod ? 'mod' : 'none'),
+          ...(isGuest ? { guest: true } : {}),
+          ...(!isGuest && typeof row.tag === 'string' && row.tag ? { tag: row.tag } : {}),
+          role: isGuest ? 'none' : (row.role || (row.mod ? 'mod' : 'none')),
           at,
           state: at,
-          ...(row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}),
-          ...(typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
+          ...(!isGuest ? (row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}) : {}),
+          ...(!isGuest && typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
           ...(row.priv === true ? { priv: true } : {}),
-          ...(row.solo === true ? { solo: true } : {}),
-          ...(typeof row.map === 'string' && row.map ? { map: row.map } : {}),
-          ...(Number.isInteger(row.n) && row.n >= 0 && row.n <= 4 ? { n: row.n } : {}),
-          ...(Number.isInteger(row.of) && row.of >= 1 && row.of <= 4 ? { of: row.of } : {}),
-          ...(Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
-          ...(typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+          ...(!isGuest && row.solo === true ? { solo: true } : {}),
+          ...(!isGuest && typeof row.map === 'string' && row.map ? { map: row.map } : {}),
+          ...(!isGuest && Number.isInteger(row.n) && row.n >= 0 && row.n <= 4 ? { n: row.n } : {}),
+          ...(!isGuest && Number.isInteger(row.of) && row.of >= 1 && row.of <= 4 ? { of: row.of } : {}),
+          ...(!isGuest && Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
+          ...(!isGuest && typeof row.code === 'string' && row.code ? { code: row.code } : {}),
           ...(rowPing !== null ? { ping: rowPing } : {}),
         });
       }
@@ -5666,8 +5685,9 @@
       state.onlineGuests = Math.max(0, Math.floor(msg.g));
     }
     if (typeof msg.n === 'number') {
-      const guests = typeof msg.g === 'number' ? state.onlineGuests : 0;
-      state.onlineCount = Math.max(state.onlinePlayers.length, msg.n + guests);
+      const listedGuests = state.onlinePlayers.reduce((acc, p) => acc + (p && p.guest ? 1 : 0), 0);
+      const unlistedGuests = typeof msg.g === 'number' ? Math.max(0, state.onlineGuests - listedGuests) : 0;
+      state.onlineCount = Math.max(state.onlinePlayers.length + unlistedGuests, msg.n);
       updateNavStats();
     }
     renderSidebarPlayers();
@@ -5910,7 +5930,8 @@
   }
 
   function sendCustomPresence(patch, force) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const isGuest = !state.wsAuthenticated;
     const rawAt = (patch && typeof patch.at === 'string' ? patch.at.trim().toLowerCase() : '') || 'look';
     const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' || rawAt === 'watch' ? rawAt : 'look');
     const payload = { t: 'here', at };
@@ -5931,32 +5952,41 @@
       return /^[a-z0-9_-]{1,32}$/.test(clean) ? clean : '';
     };
     if (at !== 'look') {
-      if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
-      if (payload.pub === true) {
-        const safeMap = patch ? sanitizeMap(patch.map) : '';
-        if (safeMap) payload.map = safeMap;
-        if (at === 'wait') {
-          if (
-            patch &&
-            Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4 &&
-            Number.isInteger(patch.of) && patch.of >= 1 && patch.of <= 4 &&
-            patch.n <= patch.of
-          ) {
-            payload.n = patch.n;
-            payload.of = patch.of;
+      if (isGuest) {
+        if (patch && patch.pub === false) payload.pub = false;
+      } else {
+        if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
+        if (payload.pub === true) {
+          const safeMap = patch ? sanitizeMap(patch.map) : '';
+          if (safeMap) payload.map = safeMap;
+          if (at === 'wait') {
+            if (
+              patch &&
+              Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4 &&
+              Number.isInteger(patch.of) && patch.of >= 1 && patch.of <= 4 &&
+              patch.n <= patch.of
+            ) {
+              payload.n = patch.n;
+              payload.of = patch.of;
+            }
+            if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
+            const safeCode = patch ? sanitizeCode(patch.code) : '';
+            if (safeCode && payload.pub === true) payload.code = safeCode;
+          } else if (at === 'play') {
+            if (patch && Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4) payload.n = patch.n;
+            if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
           }
-          if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
-          const safeCode = patch ? sanitizeCode(patch.code) : '';
-          if (safeCode && payload.pub === true) payload.code = safeCode;
-        } else if (at === 'play') {
-          if (patch && Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4) payload.n = patch.n;
-          if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
+        } else if (payload.pub !== false && at === 'play' && patch && patch.solo === true) {
+          payload.solo = true;
+          const safeMap = sanitizeMap(patch.map);
+          if (safeMap) payload.map = safeMap;
         }
-      } else if (payload.pub !== false && at === 'play' && patch && patch.solo === true) {
-        payload.solo = true;
-        const safeMap = sanitizeMap(patch.map);
-        if (safeMap) payload.map = safeMap;
       }
+    }
+    if (isGuest) {
+      const customNick = typeof loadStoredGuestName === 'function' ? loadStoredGuestName() : '';
+      const guestLabel = customNick || (typeof getDefaultGuestName === 'function' ? getDefaultGuestName() : '');
+      if (guestLabel) payload.name = guestLabel;
     }
     const normalizedPing = normalizePingMs(state.myPingMs);
     let reportedPing = normalizedPing;
@@ -6063,7 +6093,7 @@
 
   function sendHubPresence(force) {
     syncDiscordPresence(force);
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     const isConfirmedPublic = Boolean(
       state.lobby.connected &&
       state.lobby.serverRoom &&
@@ -7085,14 +7115,15 @@
       }
     }
 
+    const sortSignedInFirst = (arr) => arr.slice().sort((a, b) => Number(Boolean(a && a.guest)) - Number(Boolean(b && b.guest)));
     const groupSpecs = [
       ['Administrators', admins],
       ['Moderators', mods],
-      ['Playing', playing],
-      ['Spectating', spectating],
-      ['Waiting', waiting],
+      ['Playing', sortSignedInFirst(playing)],
+      ['Spectating', sortSignedInFirst(spectating)],
+      ['Waiting', sortSignedInFirst(waiting)],
     ];
-    if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', looking]);
+    if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', sortSignedInFirst(looking)]);
 
     const preparedGroups = [];
     const sigParts = [hasChatMenu ? '1' : '0', isOnlineState ? '1' : '0'];
@@ -7100,13 +7131,15 @@
       const title = groupSpecs[g][0];
       const items = groupSpecs[g][1];
       if (!items.length) continue;
-      const slice = items.slice(0, 30);
+      const slice = items.slice(0, 60);
       const rows = [];
       sigParts.push(`G:${title}:${items.length}`);
       for (let i = 0; i < slice.length; i++) {
         const item = slice[i];
         const pres = item._pres || resolvePlayerPresence(item);
-        const displayName = item.name || 'Player';
+        const isGuest = Boolean(item && item.guest === true);
+        const rawName = item.name || 'Player';
+        const displayName = isGuest ? (rawName.replace(/\s+\(Guest\)$/i, '').trim() || rawName) : rawName;
         const isSelfRow = isSelfWhoRow(item, myNameLower);
         const seatPing = lookupActiveLobbySeatPing(item, isSelfRow);
         const selfPing = isSelfRow ? normalizePingMs(state.myPingMs) : null;
@@ -7115,32 +7148,35 @@
           ? seatPing
           : (selfPing !== null ? selfPing : directPing);
         const selfAvatarFallback =
+          !isGuest &&
           state.wsAuthenticated &&
           state.discordUser &&
           (state.discordUser.name === item.name ||
             (state.discordUser.nick && state.discordUser.nick === item.name))
             ? state.discordUser.avatarUrl
             : '';
-        const rawPic = item.pic || item.avatar || selfAvatarFallback;
-        const avatarUrl =
-          typeof resolveRenderableAvatarUrl === 'function'
+        const rawPic = isGuest ? '' : (item.pic || item.avatar || selfAvatarFallback);
+        const avatarUrl = rawPic
+          ? (typeof resolveRenderableAvatarUrl === 'function'
             ? resolveRenderableAvatarUrl(rawPic, baseUrl)
-            : resolveSafeAvatarUrl(rawPic, baseUrl);
-        const initial = getAvatarInitialSafe(item.name || '?');
-        const tag = typeof item.tag === 'string' ? item.tag : '';
-        const role = item.role || 'none';
+            : resolveSafeAvatarUrl(rawPic, baseUrl))
+          : '';
+        const initial = getAvatarInitialSafe(displayName || '?');
+        const tag = !isGuest && typeof item.tag === 'string' ? item.tag : '';
+        const role = isGuest ? 'none' : (item.role || 'none');
         const rowId = Number.isInteger(item.rowId) && item.rowId > 0 ? item.rowId : 0;
-        const joinCode = pres.joinCode || '';
-        const slot = pres.slot || 0;
+        const joinCode = isGuest ? '' : (pres.joinCode || '');
+        const slot = isGuest ? 0 : (pres.slot || 0);
         const joinCodeLower = joinCode ? joinCode.toLowerCase() : '';
         const isListedPublicRoom = !reconcileWithHubLobbies || (Boolean(joinCodeLower) && listedPublicCodes.has(joinCodeLower));
         const canJoinRoom = Boolean(joinCode) && isListedPublicRoom && !(activeRoomLower && activeRoomLower === joinCodeLower);
         sigParts.push(
-          `${rowId}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
+          `${rowId}\x1f${isGuest ? 1 : 0}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
         );
         rows.push({
           item,
           pres,
+          isGuest,
           displayName,
           isSelfRow,
           pingVal,
@@ -7155,11 +7191,6 @@
         });
       }
       preparedGroups.push({ title, total: items.length, rows });
-    }
-
-    const guestCount = state.sidebarFilter !== 'active' && state.onlineGuests > 0 ? state.onlineGuests : 0;
-    if (guestCount > 0) {
-      sigParts.push(`G:Guests:${guestCount}`);
     }
 
     const sidebarSig = sigParts.join('\x1e');
@@ -7179,14 +7210,23 @@
 
       for (let i = 0; i < grp.rows.length; i++) {
         const r = grp.rows[i];
-        const row = el('div', 'p-row is-interactive');
-        row.setAttribute('tabindex', '0');
+        const rowInteractive = Boolean(!r.isGuest || chatPlusCtrl);
+        const rowCls = [
+          'p-row',
+          r.isGuest ? 'p-row-guest' : '',
+          rowInteractive ? 'is-interactive' : '',
+        ].filter(Boolean).join(' ');
+        const row = el('div', rowCls);
+        if (rowInteractive) {
+          row.setAttribute('tabindex', '0');
+        }
         const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
-        row.title = `${pingTooltip} \u00b7 Right-click for options`;
+        row.title = rowInteractive ? `${pingTooltip} \u00b7 Right-click for options` : pingTooltip;
         const playerMenuPayload = {
           name: r.displayName,
           tag: r.tag,
           role: r.role,
+          ...(r.isGuest ? { guest: true } : {}),
           state: r.pres.dotCls,
           detail: r.pres.detail,
           joinCode: r.canJoinRoom ? r.joinCode : '',
@@ -7207,7 +7247,7 @@
           });
         }
 
-        const av = el('div', 'p-av');
+        const av = el('div', r.isGuest ? 'p-av p-av-guest' : 'p-av');
         if (r.avatarUrl) {
           const fallbackText = document.createTextNode(r.initial);
           av.appendChild(fallbackText);
@@ -7255,7 +7295,11 @@
         if (r.isSelfRow) {
           nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
         }
-        appendRoleBadge(nameEl, r.item.role);
+        if (r.isGuest) {
+          nameEl.appendChild(el('span', 'p-guest-badge', 'Guest'));
+        } else {
+          appendRoleBadge(nameEl, r.item.role);
+        }
         info.appendChild(nameEl);
         info.appendChild(el('div', `p-status ${r.pres.statusCls}`.trim(), r.pres.detail));
         row.appendChild(info);
@@ -7286,31 +7330,6 @@
         row.appendChild(rightMeta);
         group.appendChild(row);
       }
-      list.appendChild(group);
-    }
-
-    if (guestCount > 0) {
-      const group = el('div', 'p-group-guests');
-      const head = el('div', 'p-group-label');
-      head.appendChild(el('span', '', 'Guests'));
-      head.appendChild(el('span', '', String(guestCount)));
-      group.appendChild(head);
-
-      const row = el('div', 'p-row p-row-guest');
-      const av = el('div', 'p-av p-av-guest');
-      av.appendChild(document.createTextNode('G'));
-      av.appendChild(el('span', 'p-dot look'));
-      row.appendChild(av);
-
-      const info = el('div', 'p-info');
-      const nameEl = el('div', 'p-name');
-      const label = `${guestCount} ${guestCount === 1 ? 'guest' : 'guests'} online`;
-      nameEl.appendChild(el('span', 'p-name-text', label));
-      info.appendChild(nameEl);
-      info.appendChild(el('div', 'p-status', 'Browsing \u00b7 Not signed in'));
-      row.appendChild(info);
-
-      group.appendChild(row);
       list.appendChild(group);
     }
 
