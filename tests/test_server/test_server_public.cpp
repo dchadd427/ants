@@ -206,7 +206,7 @@ void run_public_room_tests() {
         ASSERT_TRUE(row_of(w, "gam00001").get("fog").is_bool() && !row_of(w, "gam00001").get("fog").as_bool_or(true));
     } TEST_END();
 
-    TEST_CASE("S3.233 What The List Shows And Leaves Out (Protocol 22+): Full, Starting, And Rematch-Reserved Lobbies Are Listed With Free=0 / Starting=True (Sorted After Joinable Rooms); Loading, Running, And Nobody-Connected (Held-Only) Lobbies Are Left Out; Private Rooms Are Locked Rows") {
+    TEST_CASE("S3.233 What The List Shows And Leaves Out (Protocol 22+): Full, Starting (Including Launch Handoff And Loading), And Rematch-Reserved Lobbies Are Listed With Free=0 / Starting=True (Sorted After Joinable Rooms); Running And Idle Nobody-Connected (Held-Only) Lobbies Are Left Out; Private Rooms Are Locked Rows") {
         World w(public_limits());
         // --- the START and the match
         Client& pia = w.connect_page("Pia", "fil00001", lobby_block_of());
@@ -224,10 +224,11 @@ void run_public_room_tests() {
         ASSERT_TRUE(w.status("fil00001").starting && w.status("fil00001").lobby_public);        // (public and starting with people connected: still listed with starting:true)
         ASSERT_EQ(codes_of(w), "fil00001");
         ASSERT_TRUE(row_of(w, "fil00001").has("starting") && row_of(w, "fil00001").get("starting").as_bool_or(false));
-        pia.end->close();                                                                       // (the pages go to the game page: while nobody is connected, omitted)
+        pia.end->close();                                                                       // (the pages drop to hand off to the game client: starting lobby stays listed with starting:true so it does not flicker out)
         bob.end->close();
         w.run(100);
-        ASSERT_EQ(codes_of(w), "");
+        ASSERT_EQ(codes_of(w), "fil00001");
+        ASSERT_TRUE(row_of(w, "fil00001").has("starting") && row_of(w, "fil00001").get("starting").as_bool_or(false));
         Client& pia_game = w.connect_game("Pia", "fil00001", pia_key);
         Client& bob_game = w.connect_game("Bob", "fil00001", bob_key, true);                     // Bob's game cannot load the map: the START is cancelled
         w.run(500);
@@ -239,8 +240,14 @@ void run_public_room_tests() {
         w.run(2500);
         ASSERT_TRUE(pia_game.lobby->request_start());
         for (int i = 0; i < 100 && w.status("fil00001").state != RoomState::Loading && w.status("fil00001").state != RoomState::Running; ++i) w.run(10);
-        ASSERT_TRUE(w.status("fil00001").state == RoomState::Loading || w.status("fil00001").state == RoomState::Running);
-        ASSERT_EQ(codes_of(w), "");                                                              // (a match that loads or runs is no waiting lobby)
+        const RoomState launch_st = w.status("fil00001").state;
+        ASSERT_TRUE(launch_st == RoomState::Loading || launch_st == RoomState::Running);
+        if (launch_st == RoomState::Loading) {
+            ASSERT_EQ(codes_of(w), "fil00001");                                                  // (still loading before GET /live takes over: stays listed with starting:true)
+            ASSERT_TRUE(row_of(w, "fil00001").has("starting") && row_of(w, "fil00001").get("starting").as_bool_or(false));
+        } else {
+            ASSERT_EQ(codes_of(w), "");
+        }
         w.run(8000);
         ASSERT_TRUE(w.status("fil00001").state == RoomState::Running);
         ASSERT_EQ(codes_of(w), "");
@@ -662,7 +669,7 @@ void run_public_room_tests() {
         ASSERT_EQ(row_of(w, "nam00002").get("host").str(), "Player 1");
     } TEST_END();
 
-    TEST_CASE("S3.247 Private Rooms In The List (Locked Cards): A Lobby Room Whose Leader Did Not Make It Public Is A Row Of Its Own Kind After The Public Rows, With Private, Host, Map, Mode, Fog, People, Bots, Free, Size (And Optional Starting/Reserved; Never Code, Title, Age Or Players); `count` Is The Public Rows; Full And Starting Private Rooms Stay Listed Sorted After Joinable Ones; Loading, Running, And Nobody-Connected Rooms Are Omitted") {
+    TEST_CASE("S3.247 Private Rooms In The List (Locked Cards): A Lobby Room Whose Leader Did Not Make It Public Is A Row Of Its Own Kind After The Public Rows, With Private, Host, Map, Mode, Fog, People, Bots, Free, Size (And Optional Starting/Reserved; Never Code, Title, Age Or Players); `count` Is The Public Rows; Full And Starting Private Rooms (Including Launch Handoff And Loading) Stay Listed Sorted After Joinable Ones; Running And Idle Nobody-Connected Rooms Are Omitted") {
         World w(public_limits());
         Client& pia = w.connect_page("Pia", "prv00001", lobby_block_of());
         Client& bob = w.connect_page("Bob", "prv00001", lobby_block_of());
@@ -707,7 +714,8 @@ void run_public_room_tests() {
         pia.end->close();
         bob.end->close();
         w.run(100);
-        ASSERT_TRUE(locked_of(w).empty());                                                       // (nobody connected during page-to-game handoff: omitted)
+        ASSERT_EQ(locked_hosts(w), "Pia");                                                       // (stays listed with starting:true during page-to-game handoff so it does not flicker out)
+        ASSERT_TRUE(locked_of(w)[0].has("starting") && locked_of(w)[0].get("starting").as_bool_or(false));
         Client& pia_game = w.connect_game("Pia", "prv00001", pia_key);
         Client& bob_game = w.connect_game("Bob", "prv00001", bob_key, true);                     // (Bob's game cannot load the map: the START is cancelled)
         w.run(500);
@@ -717,8 +725,14 @@ void run_public_room_tests() {
         w.run(2500);
         ASSERT_TRUE(pia_game.lobby->request_start());
         for (int i = 0; i < 100 && w.status("prv00001").state != RoomState::Loading && w.status("prv00001").state != RoomState::Running; ++i) w.run(10);
-        ASSERT_TRUE(w.status("prv00001").state == RoomState::Loading || w.status("prv00001").state == RoomState::Running);
-        ASSERT_TRUE(locked_of(w).empty() && codes_of(w) == "prv00002");                          // (a match that loads or runs is no waiting lobby)
+        const RoomState prv_launch_st = w.status("prv00001").state;
+        ASSERT_TRUE(prv_launch_st == RoomState::Loading || prv_launch_st == RoomState::Running);
+        if (prv_launch_st == RoomState::Loading) {
+            ASSERT_EQ(locked_hosts(w), "Pia");
+            ASSERT_TRUE(locked_of(w)[0].has("starting") && locked_of(w)[0].get("starting").as_bool_or(false) && codes_of(w) == "prv00002");
+        } else {
+            ASSERT_TRUE(locked_of(w).empty() && codes_of(w) == "prv00002");
+        }
         w.run(8000);
         ASSERT_TRUE(w.status("prv00001").state == RoomState::Running && locked_of(w).empty());
         // nobody connected: a private lobby whose people all lost their links is held, not listed; the key brings it back

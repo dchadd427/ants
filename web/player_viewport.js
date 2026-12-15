@@ -27,11 +27,11 @@ function getCanvasRect() {
 }
 
 function isRealFullscreen() {
-    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+    return !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
 }
 
 function isStageFullscreen() {
-    var el = document.fullscreenElement || document.webkitFullscreenElement;
+    var el = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement;
     return el === stageElement;
 }
 
@@ -392,14 +392,23 @@ function setPageFullscreen(on) {
 }
 
 function canUseNativeFullscreen() {
-    var enabled = document.fullscreenEnabled !== undefined ? document.fullscreenEnabled : document.webkitFullscreenEnabled;
+    var enabled = document.fullscreenEnabled !== undefined ? document.fullscreenEnabled : (document.webkitFullscreenEnabled !== undefined ? document.webkitFullscreenEnabled : document.mozFullScreenEnabled);
     if (enabled === false) return false;
-    return !!(stageElement && (stageElement.requestFullscreen || stageElement.webkitRequestFullscreen));
+    return !!(stageElement && (stageElement.requestFullscreen || stageElement.webkitRequestFullscreen || stageElement.mozRequestFullScreen));
 }
+
+var isSafariBrowser = (function () {
+    try {
+        var ua = (typeof navigator !== 'undefined' && navigator.userAgent) ? navigator.userAgent : '';
+        return /safari/i.test(ua) && !/chrome|crios|chromium|android|edg|fxios|firefox/i.test(ua);
+    } catch (e) {
+        return false;
+    }
+})();
 
 function enterFullscreen() {
     if (!stageElement) return;
-    var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;
+    var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen || stageElement.mozRequestFullScreen;
     if (!canUseNativeFullscreen() || !request) {
         setPageFullscreen(true);
         return;
@@ -421,13 +430,16 @@ function enterFullscreen() {
     if (screen.orientation && screen.orientation.lock) {
         screen.orientation.lock('landscape').catch(function () {});
     }
-    if (!isInCountdown()) requestLock(null);
+    // Safari/WebKit breaks pointer lock if requested simultaneously with requestFullscreen (WebKit bug #272136);
+    // fullscreenchange (or the next canvas click) acquires pointer lock cleanly after fullscreen settles.
+    if (!isInCountdown() && !isSafariBrowser) requestLock(null);
 }
 
 function leaveFullscreen() {
     if (pageFullscreen) { setPageFullscreen(false); return; }
     if (document.exitFullscreen) document.exitFullscreen().catch(function () {});
     else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    else if (document.mozCancelFullScreen) document.mozCancelFullScreen();
 }
 
 (function () {
@@ -686,26 +698,120 @@ function keepLockedCursor() {
     if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);
 }
 
+// Listen on BOTH window and document in capture phase:
+// - On window capture: stopPropagation() (not stopImmediatePropagation()) so peer window-capture listeners
+//   (such as game_menu.js keepPointerFree and test spies) still fire while blocking downward propagation.
+// - On document capture: stopImmediatePropagation() so in browsers where non-bubbling document events
+//   bypass window capture (e.g. Firefox / Safari), Emscripten/SDL2's later document listener never sees
+//   pointer lock and stays in absolute clientX/clientY mode driven by lockCursor.
+var lastLockChangeEvent = null;
+function onPointerLockChange(e) {
+    if (e.currentTarget === document && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (e === lastLockChangeEvent) return;
+    lastLockChangeEvent = e;
+    if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
+    if (isLocked()) {
+        if (isOverlayModalOpen()) { releaseLock(); return; }
+        lockHeldOnce = true;
+        lockRefused = false;
+        quietAfterRelease = null;
+        if (!lockCursor) startLockedCursor();
+        keepLockedCursor();
+    } else {
+        if (lockCursor && isFullscreen()) quietAfterRelease = {};
+        lockCursor = null; lockSize = null; barLock.reset();
+    }
+}
+
+var lastLockErrorEvent = null;
+function onPointerLockError(e) {
+    if (e.currentTarget === document && e.stopImmediatePropagation) e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (e === lastLockErrorEvent) return;
+    lastLockErrorEvent = e;
+    lockRefused = true;
+    lockStartAt = null;
+}
+
 ['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach(function (name) {
-    window.addEventListener(name, function (e) {
-        e.stopPropagation();
-        if (window.antsReplayPlaceBar) window.antsReplayPlaceBar();
-        if (isLocked()) {
-            lockHeldOnce = true;
-            lockRefused = false;
-            quietAfterRelease = null;
-            if (!lockCursor) startLockedCursor();
-            keepLockedCursor();
-        } else {
-            if (lockCursor && isFullscreen()) quietAfterRelease = {};
-            lockCursor = null; lockSize = null; barLock.reset();
-        }
-    }, true);
+    window.addEventListener(name, onPointerLockChange, true);
+    document.addEventListener(name, onPointerLockChange, true);
 });
 
 ['pointerlockerror', 'webkitpointerlockerror', 'mozpointerlockerror'].forEach(function (name) {
-    window.addEventListener(name, function (e) { e.stopPropagation(); lockRefused = true; lockStartAt = null; }, true);
+    window.addEventListener(name, onPointerLockError, true);
+    document.addEventListener(name, onPointerLockError, true);
 });
+
+function lockedEventCoords() {
+    var rect = getCanvasRect();
+    if (!rect) return null;
+    if (!lockCursor) startLockedCursor();
+    if (!lockCursor) return null;
+    return ANTS_PAGE.clientFor(rect.left, rect.top, { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) });
+}
+
+function forwardLockedMouseEvent(e) {
+    if (handingOver || !e.isTrusted || !isLocked() || !isReadyToPlay || !canvas) return;
+    if (ANTS_REPLAY_MODE && barLock.mode()) return;
+    var at = lockedEventCoords();
+    if (!at) return;
+    e.stopPropagation();
+    if (e.type === 'mousedown' || e.type === 'auxclick') {
+        if (e.button === 1 || e.button === 3 || e.button === 4) e.preventDefault();
+    }
+    handingOver = true;
+    try {
+        canvas.dispatchEvent(new MouseEvent(e.type, {
+            bubbles: true,
+            cancelable: e.cancelable,
+            view: window,
+            detail: e.detail || 0,
+            clientX: at.clientX,
+            clientY: at.clientY,
+            button: e.button,
+            buttons: e.buttons || 0,
+            ctrlKey: e.ctrlKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            metaKey: e.metaKey
+        }));
+    } finally {
+        handingOver = false;
+    }
+}
+
+function forwardLockedWheelEvent(e) {
+    if (handingOver || !e.isTrusted || !isLocked() || !isReadyToPlay || !canvas) return;
+    if (ANTS_REPLAY_MODE && barLock.mode()) return;
+    var at = lockedEventCoords();
+    if (!at) return;
+    e.preventDefault();
+    e.stopPropagation();
+    handingOver = true;
+    try {
+        if (typeof WheelEvent === 'function') {
+            canvas.dispatchEvent(new WheelEvent('wheel', {
+                bubbles: true,
+                cancelable: true,
+                view: window,
+                clientX: at.clientX,
+                clientY: at.clientY,
+                deltaX: e.deltaX,
+                deltaY: e.deltaY,
+                deltaZ: e.deltaZ,
+                deltaMode: e.deltaMode,
+                ctrlKey: e.ctrlKey,
+                shiftKey: e.shiftKey,
+                altKey: e.altKey,
+                metaKey: e.metaKey
+            }));
+        }
+    } finally {
+        handingOver = false;
+    }
+}
 
 window.addEventListener('mousemove', function (e) {
     if (handingOver || !e.isTrusted) return;
@@ -714,11 +820,18 @@ window.addEventListener('mousemove', function (e) {
     if (!isLocked()) { if (lockStartAt) lockStartAt = { x: e.clientX - rect.left, y: e.clientY - rect.top }; return; }
     e.stopPropagation();
     if (!lockCursor) startLockedCursor();
-    lockCursor = ANTS_PAGE.moveLocked(lockCursor, e.movementX, e.movementY, rect.width, rect.height);
+    var dx = typeof e.movementX === 'number' ? e.movementX : (typeof e.mozMovementX === 'number' ? e.mozMovementX : (typeof e.webkitMovementX === 'number' ? e.webkitMovementX : 0));
+    var dy = typeof e.movementY === 'number' ? e.movementY : (typeof e.mozMovementY === 'number' ? e.mozMovementY : (typeof e.webkitMovementY === 'number' ? e.webkitMovementY : 0));
+    lockCursor = ANTS_PAGE.moveLocked(lockCursor, dx, dy, rect.width, rect.height);
     if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);
     if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;
     handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, e.buttons);
 }, true);
+
+['mousedown', 'mouseup', 'auxclick'].forEach(function (name) {
+    window.addEventListener(name, forwardLockedMouseEvent, true);
+});
+window.addEventListener('wheel', forwardLockedWheelEvent, { capture: true, passive: false });
 
 if (canvas) {
     canvas.addEventListener('mousedown', function (e) {
@@ -740,7 +853,7 @@ window.addEventListener('keydown', function (e) {
     e.preventDefault(); e.stopPropagation(); releaseLock();
 }, true);
 
-['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) {
+['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange'].forEach(function (name) {
     document.addEventListener(name, function () {
         if (!isStageFullscreen()) {
             fullscreenEnded();

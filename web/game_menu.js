@@ -770,7 +770,7 @@
                     if (mouseChord(e)) { e.preventDefault(); e.stopPropagation(); }
                 }, true);
                 ['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach(function (name) { if (win.addEventListener) listen(win, name, keepPointerFree, true); }); // (the window in the capture phase, as the page's own handler: it stops the event before the document's)
-                ['fullscreenchange', 'webkitfullscreenchange'].forEach(function (name) { listen(doc, name, function () { refresh(); }, false); });
+                ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange'].forEach(function (name) { listen(doc, name, function () { refresh(); }, false); });
                 state.resume.focus();
             } finally { opening = false; }
             return true;

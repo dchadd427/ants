@@ -707,8 +707,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 /* Selected Map Compact Card (Right Column in Lobby) */
 .selected-map-card {
-  flex: 1;
+  flex: 1 1 0;
   min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -739,14 +740,17 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .selected-map-media {
   position: relative;
-  width: min(100%, clamp(174px, 25vh, 250px));
+  flex: 1 1 0;
+  min-height: 96px;
+  max-height: clamp(148px, 25vh, 250px);
+  max-width: 100%;
+  width: auto;
   aspect-ratio: 1 / 1;
   margin: 0 auto;
   border-radius: 9px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
   background: var(--bg-elev, var(--bg-deep));
-  flex-shrink: 0;
 }
 .selected-map-img {
   width: 100%;
@@ -855,6 +859,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   flex-direction: column;
   gap: 5px;
   min-width: 0;
+  flex-shrink: 0;
 }
 .selected-map-title-row {
   display: flex;
@@ -2434,7 +2439,9 @@ dialog.map-picker-dialog[open] {
     flex: 0 0 auto;
   }
   .selected-map-media {
+    flex: 0 0 auto;
     width: min(100%, 224px);
+    max-height: none;
   }
   dialog.map-picker-dialog[open] {
     width: min(96vw, 760px);
@@ -3014,7 +3021,9 @@ dialog.map-picker-dialog[open] {
     font-size: 13px;
   }
   .selected-map-media {
+    flex: 0 0 auto;
     width: min(100%, 208px);
+    max-height: none;
   }
   .selected-map-change-btn,
   .selected-map-random-btn {
