@@ -90,7 +90,7 @@ class TheServerUser(unittest.TestCase):
             services = service_blocks(text)
             self.assertTrue(services, path)
             for name, block in services.items():
-                if name in ("ants-beta", "ants-web"):
+                if name in ("ants", "ants-beta", "ants-web"):
                     if "cap_add" in block:
                         dropped = set(yaml_list_items(block, "cap_drop"))
                         added = set(yaml_list_items(block, "cap_add"))

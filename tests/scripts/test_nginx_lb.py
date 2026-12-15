@@ -297,7 +297,7 @@ class TrustedProxyPresets(unittest.TestCase):
 class ScaleComposeOverride(unittest.TestCase):
     def test_scale_override_syntax_and_cleared_collisions(self):
         scale_text = stats.read("docker-compose.scale.yml")
-        self.assertIn("ants-beta:", scale_text)
+        self.assertIn("ants:", scale_text)
         self.assertIn("ants-img:", scale_text)
         self.assertNotIn("user:", scale_text)
         self.assertNotIn("cap_add:", scale_text)
@@ -310,10 +310,10 @@ class ScaleComposeOverride(unittest.TestCase):
         if done.returncode != 0:
             self.skipTest("docker compose is not available: " + done.stderr[:200])
         services = json.loads(done.stdout)["services"]
-        beta = services["ants-beta"]
+        beta = services["ants"]
         img = services["ants-img"]
-        self.assertFalse(beta.get("container_name"), "ants-beta container_name must be cleared for --scale")
-        self.assertFalse(beta.get("ports"), "ants-beta host ports must be cleared for --scale")
+        self.assertFalse(beta.get("container_name"), "ants container_name must be cleared for --scale")
+        self.assertFalse(beta.get("ports"), "ants host ports must be cleared for --scale")
         self.assertEqual(beta.get("expose"), ["80"])
         self.assertTrue(beta.get("read_only"))
         self.assertEqual(beta.get("cap_drop"), ["ALL"])
@@ -330,9 +330,9 @@ class ScaleComposeOverride(unittest.TestCase):
             capture_output=True, text=True, check=True,
         )
         base_services = json.loads(base.stdout)["services"]
-        self.assertEqual(base_services["ants-beta"].get("container_name"), "ants-beta")
+        self.assertEqual(base_services["ants"].get("container_name"), "ants")
         self.assertEqual(base_services["ants-img"].get("container_name"), "ants-img")
-        self.assertTrue(base_services["ants-beta"].get("ports"))
+        self.assertTrue(base_services["ants"].get("ports"))
 
 
 if __name__ == "__main__":

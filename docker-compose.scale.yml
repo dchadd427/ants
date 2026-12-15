@@ -1,23 +1,23 @@
-# Horizontal-scaling Compose override for stateless tiers (ants-beta and ants-img).
+# Horizontal-scaling Compose override for stateless tiers (ants and ants-img).
 # Layer onto docker-compose.stack.yml with:
 #
-#   docker compose -f docker-compose.stack.yml -f docker-compose.scale.yml up -d --scale ants-beta=2 --scale ants-img=2
+#   docker compose -f docker-compose.stack.yml -f docker-compose.scale.yml up -d --scale ants=2 --scale ants-img=2
 #
 # What this override changes:
-#   - Clears fixed `container_name` on `ants-beta` and `ants-img` so multiple replicas can coexist.
-#   - Clears the fixed host port binding (`127.0.0.1:19980:80`) on `ants-beta` and exposes port 80 on
+#   - Clears fixed `container_name` on `ants` and `ants-img` so multiple replicas can coexist.
+#   - Clears the fixed host port binding (`127.0.0.1:19980:80`) on `ants` and exposes port 80 on
 #     `proxy-network` for an external load balancer or reverse proxy (nginx, HAProxy, Traefik, Caddy,
-#     or cloud L7 LB) targeting `ants-beta:80` with health checks against `GET /healthz`.
+#     or cloud L7 LB) targeting `ants:80` with health checks against `GET /healthz`.
 #   - Exposes port 4050 on `ants-img` across `img-network` so `ants-hub` reaches scaled image-converter
 #     replicas via Docker embedded DNS round-robin (`http://ants-img:4050`).
 #   - Passes optional runtime upstream overrides (`ANTS_DNS_RESOLVER`, `ANTS_SERVER_HOST`, `ANTS_HUB_HOST`)
-#     into `ants-beta` (defaults remain `127.0.0.11`, `ants-server`, `ants-hub` when unset/empty).
+#     into `ants` (defaults remain `127.0.0.11`, `ants-server`, `ants-hub` when unset/empty).
 #
 # Note: `ants-server` and `ants-hub` remain single-instance in Phase 1 (stateful rooms/replays and
 # in-memory chat presence). Keep `docker-compose.stack.yml` as the base file so hardening settings
 # (`read_only`, `cap_drop`, resource limits, networks, volumes) remain active on every replica.
 services:
-  ants-beta:
+  ants:
     container_name: !reset ""
     ports: !reset []
     expose:
