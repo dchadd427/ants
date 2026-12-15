@@ -36,11 +36,15 @@ CH_READ = "222333444555666777"
 CH_WRITE = "333444555666777888"
 CH_PRIVATE = "444555666777888999"
 CH_CATEGORY = "444555666777888000"
+CH_FORUM = "444555666777888111"
 CH_OTHER_GUILD = "999888777666555444"
 TH_ALLOWED = "555666777888999001"
 TH_ARCHIVED = "555666777888999002"
+TH_FORUM = "555666777888999003"
 TH_PRIVATE = "555666777888999099"
 TH_OTHER_GUILD = "555666777888999088"
+TAG_IMPLEMENTED = "666777888999000111"
+TAG_DUPLICATE = "666777888999000222"
 
 OWNER_ID = "900000000000000001"
 ADMIN_ID = "900000000000000002"
@@ -138,6 +142,8 @@ class FakeDiscordClient:
             TH_OTHER_GUILD: {"id": TH_OTHER_GUILD, "name": "Foreign thread", "parent_id": CH_READ, "guild_id": OTHER_GUILD_ID, "owner_id": "70009", "message_count": 1, "thread_metadata": {"archived": False, "locked": False, "create_timestamp": "2026-12-15T01:05:00Z"}},
         }
         self.posted = []
+        self.patched = []
+        self.bad_request_threads = set()
         self.fail_next = None
 
     async def channel(self, channel_id, token):
@@ -185,6 +191,32 @@ class FakeDiscordClient:
         payload = {"channel_id": channel_id, "content": content, "embeds": embeds, "allowed_mentions": {"parse": []}}
         self.posted.append(payload)
         return 200, {"id": "810000000000000001", "channel_id": channel_id, "timestamp": "2026-12-15T02:00:00Z"}, {}
+
+    async def update_thread(self, thread_id, token, patch):
+        self.calls.append(("update_thread", thread_id, dict(patch)))
+        if self.fail_next:
+            err = self.fail_next
+            self.fail_next = None
+            raise discordmod.DiscordError(err)
+        if thread_id in self.forbidden_channels:
+            return 403, {"message": "Missing Permissions", "code": 50013}, {}
+        if thread_id in self.bad_request_threads:
+            return 400, {"message": "Invalid Form Body", "code": 50035}, {}
+        obj = self.thread_objs.get(thread_id)
+        if obj is None:
+            return 404, {"code": 10003}, {}
+        meta = dict(obj.get("thread_metadata", {}))
+        if "archived" in patch:
+            meta["archived"] = patch["archived"]
+        if "locked" in patch:
+            meta["locked"] = patch["locked"]
+        obj["thread_metadata"] = meta
+        if "applied_tags" in patch:
+            obj["applied_tags"] = list(patch["applied_tags"])
+        if "name" in patch:
+            obj["name"] = patch["name"]
+        self.patched.append({"thread_id": thread_id, "patch": dict(patch)})
+        return 200, dict(obj), {}
 
 
 class CaptureLog(Log):
@@ -720,10 +752,15 @@ class TestMcpRestScopesAndDenylist(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual([t["name"] for t in res["result"]["tools"]], ["list_channels", "list_threads", "read_messages", "search_messages"])
 
-        # tools/list for write key includes post_message
+        # tools/list for write key includes post_message and update_thread (with idempotentHint=True)
         st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + wkey}, body={"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
         self.assertEqual(st, 200)
-        self.assertEqual([t["name"] for t in res["result"]["tools"]], ["list_channels", "list_threads", "read_messages", "search_messages", "post_message"])
+        tools_by_name = {t["name"]: t for t in res["result"]["tools"]}
+        self.assertEqual(list(tools_by_name.keys()), ["list_channels", "list_threads", "read_messages", "search_messages", "post_message", "update_thread"])
+        self.assertEqual(tools_by_name["update_thread"]["annotations"]["readOnlyHint"], False)
+        self.assertEqual(tools_by_name["update_thread"]["annotations"]["destructiveHint"], False)
+        self.assertEqual(tools_by_name["update_thread"]["annotations"]["idempotentHint"], True)
+        self.assertEqual(tools_by_name["post_message"]["annotations"]["idempotentHint"], False)
 
         # tools/call read_messages includes untrusted warning sentence
         st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + rkey}, body={"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "read_messages", "arguments": {"channel_id": CH_READ}}})
@@ -731,17 +768,35 @@ class TestMcpRestScopesAndDenylist(unittest.TestCase):
         self.assertFalse(res["result"]["isError"])
         self.assertEqual(res["result"]["content"][0]["text"], discordtools.UNTRUSTED_SENTENCE)
 
-        # tools/call refused action returns isError=True
-        st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + rkey}, body={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "post_message", "arguments": {"channel_id": CH_WRITE, "content": "nope"}}})
+        # tools/call refused action returns isError=True (both post_message and update_thread for read-only key)
+        for tool_name, tool_args in (
+            ("post_message", {"channel_id": CH_WRITE, "content": "nope"}),
+            ("update_thread", {"channel_id": CH_READ, "thread_id": TH_ALLOWED, "archived": True}),
+        ):
+            st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + rkey}, body={"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": tool_name, "arguments": tool_args}})
+            self.assertEqual(st, 200)
+            self.assertTrue(res["result"]["isError"])
+            self.assertIn("read_only", res["result"]["content"][0]["text"])
+
+        # tools/call update_thread succeeds with write key on writable parent channel and marks untrusted name
+        h.discord.channels.append({"id": CH_FORUM, "name": "feature-requests", "type": 15, "guild_id": GUILD_ID, "available_tags": [{"id": TAG_IMPLEMENTED, "name": "Implemented", "moderated": True}]})
+        h.discord.thread_objs[TH_FORUM] = {"id": TH_FORUM, "name": "Add replay speed", "parent_id": CH_FORUM, "guild_id": GUILD_ID, "owner_id": "70004", "message_count": 2, "applied_tags": [], "thread_metadata": {"archived": False, "locked": False, "create_timestamp": "2026-12-15T01:05:00Z"}}
+        st, _, res = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + wkey}, body={"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {"name": "update_thread", "arguments": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": True, "applied_tags": [TAG_IMPLEMENTED]}}})
         self.assertEqual(st, 200)
-        self.assertTrue(res["result"]["isError"])
-        self.assertIn("read_only", res["result"]["content"][0]["text"])
+        self.assertFalse(res["result"]["isError"])
+        self.assertEqual(res["result"]["content"][0]["text"], discordtools.UNTRUSTED_SENTENCE)
+        payload = json.loads(res["result"]["content"][1]["text"])
+        self.assertTrue(payload["archived"])
+        self.assertEqual(payload["applied_tags"], [TAG_IMPLEMENTED])
+        self.assertEqual(payload["untrusted_fields"], ["name"])
 
         # OpenAPI 3.1 endpoint
         st, _, doc = h.call("GET", "/hub/discord/v1/openapi.json")
         self.assertEqual(st, 200)
         self.assertEqual(doc["openapi"], "3.1.0")
         self.assertIn("/call", doc["paths"])
+        self.assertIn("update_thread", doc["components"]["schemas"])
+        self.assertIn("thread_id", doc["components"]["schemas"]["post_message"]["properties"])
 
     def test_rate_limits_bad_keys_and_writes(self):
         lim = limitmod.Limits(discord_bridge_bad_burst=2, discord_bridge_write_burst=1, discord_bridge_write_refill_seconds=60.0)
@@ -757,12 +812,312 @@ class TestMcpRestScopesAndDenylist(unittest.TestCase):
         self.assertEqual(st, 429)
         self.assertEqual(res["error"], "rate")
 
-        # Write burst limit (1 allowed, 2nd rate-limited)
+        # Write burst limit (1 allowed, 2nd rate-limited across post_message and update_thread)
         st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "post_message", "args": {"channel_id": CH_WRITE, "content": "first"}}, address="203.0.113.9")
         self.assertEqual(st, 200)
         st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "post_message", "args": {"channel_id": CH_WRITE, "content": "second"}}, address="203.0.113.9")
         self.assertEqual(st, 429)
         self.assertEqual(res["error"], "rate")
+
+        # Shared write bucket also rate-limits update_thread
+        h.clock.now += 61.0
+        h.discord.channels.append({"id": CH_FORUM, "name": "feature-requests", "type": 15, "guild_id": GUILD_ID})
+        h.discord.thread_objs[TH_FORUM] = {"id": TH_FORUM, "name": "Rate test post", "parent_id": CH_FORUM, "guild_id": GUILD_ID, "owner_id": "70004", "message_count": 1, "applied_tags": [], "thread_metadata": {"archived": False, "locked": False, "create_timestamp": "2026-12-15T01:05:00Z"}}
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "update_thread", "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": True}}, address="203.0.113.9")
+        self.assertEqual(st, 200)
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "update_thread", "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "locked": True}}, address="203.0.113.9")
+        self.assertEqual(st, 429)
+        self.assertEqual(res["error"], "rate")
+
+    def test_forum_available_tags_and_thread_replies(self):
+        h = BridgeHarness(limits=limitmod.Limits(discord_bridge_write_burst=50, discord_bridge_key_burst=50))
+        self.addCleanup(h.close)
+        csrf, rkey, wkey = self._setup_keys_and_denylist(h)
+
+        # Add a forum channel (type 15) with available_tags (including an ignored malformed entry) and a forum post thread
+        h.discord.channels.append({
+            "id": CH_FORUM,
+            "name": "feature-requests",
+            "topic": "Share ideas",
+            "type": 15,
+            "guild_id": GUILD_ID,
+            "available_tags": [
+                {"id": TAG_IMPLEMENTED, "name": "Implemented", "moderated": True, "emoji_name": "check"},
+                {"id": TAG_DUPLICATE, "name": "Duplicate", "moderated": False},
+                {"id": "not-a-snowflake", "name": "BadTag", "moderated": False},
+            ],
+        })
+        h.discord.thread_objs[TH_FORUM] = {
+            "id": TH_FORUM,
+            "name": "Add team ping hotkey",
+            "parent_id": CH_FORUM,
+            "guild_id": GUILD_ID,
+            "owner_id": "70004",
+            "message_count": 4,
+            "applied_tags": [TAG_DUPLICATE],
+            "thread_metadata": {"archived": False, "locked": False, "create_timestamp": "2026-12-15T01:05:00Z"},
+        }
+
+        # list_channels returns available_tags on forum channels only and marks tag names as untrusted
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "list_channels", "args": {}})
+        self.assertEqual(st, 200)
+        self.assertIn("channels[].available_tags[].name", res["result"]["untrusted_fields"])
+        by_id = {c["channel_id"]: c for c in res["result"]["channels"]}
+        self.assertNotIn("available_tags", by_id[CH_READ])
+        self.assertEqual(by_id[CH_FORUM]["available_tags"], [
+            {"id": TAG_IMPLEMENTED, "name": "Implemented", "moderated": True},
+            {"id": TAG_DUPLICATE, "name": "Duplicate", "moderated": False},
+        ])
+
+        # post_message with thread_id: happy path posts to thread_id with allowed_mentions disabled and logs parent channel_id
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "post_message",
+            "args": {
+                "channel_id": CH_FORUM,
+                "thread_id": TH_FORUM,
+                "content": "Implemented in PR #99 @everyone!",
+                "embed": {"title": "Shipped", "description": "Now live in main."},
+            },
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(res["result"]["channel_id"], CH_FORUM)
+        self.assertEqual(res["result"]["thread_id"], TH_FORUM)
+        self.assertEqual(len(h.discord.posted), 1)
+        self.assertEqual(h.discord.posted[0]["channel_id"], TH_FORUM)
+        self.assertEqual(h.discord.posted[0]["allowed_mentions"], {"parse": []})
+        recent = h.store.discord_bridge_log_recent(1)
+        self.assertEqual(recent[0][2], "post_message")
+        self.assertEqual(recent[0][3], CH_FORUM)
+        self.assertEqual(recent[0][4], 1)
+
+        # post_message with thread_id: read-only key rejected with 403 read_only
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={
+            "tool": "post_message",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "content": "nope"},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "read_only")
+
+        # post_message with thread_id: parent_id mismatch fail-closed (TH_PRIVATE belongs to CH_PRIVATE, TH_ALLOWED belongs to CH_READ)
+        for bad_tid in (TH_PRIVATE, TH_ALLOWED, TH_OTHER_GUILD):
+            st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+                "tool": "post_message",
+                "args": {"channel_id": CH_FORUM, "thread_id": bad_tid, "content": "cross-channel attempt"},
+            })
+            self.assertEqual(st, 403, (bad_tid, res))
+            self.assertEqual(res["error"], "channel_not_allowed")
+
+        # post_message with thread_id on block_write parent channel (CH_READ) -> 403 channel_not_allowed
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "post_message",
+            "args": {"channel_id": CH_READ, "thread_id": TH_ALLOWED, "content": "read-only parent"},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "channel_not_allowed")
+
+        # post_message with thread_id on block_all parent channel (CH_PRIVATE) -> 403 channel_not_allowed
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "post_message",
+            "args": {"channel_id": CH_PRIVATE, "thread_id": TH_PRIVATE, "content": "blocked parent"},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "channel_not_allowed")
+
+        # post_message with thread_id specifically marked block_write on disallow list -> 403 channel_not_allowed
+        st, _, _ = h.manage("POST", "/hub/discord/manage/channels", who="owner", body={"channel_id": TH_FORUM, "label": "RO thread", "mode": "block_write"}, csrf=csrf)
+        self.assertEqual(st, 200)
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "post_message",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "content": "blocked thread"},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "channel_not_allowed")
+        self.assertEqual(len(h.discord.posted), 1)
+
+    def test_update_thread_validation_security_and_happy_path(self):
+        h = BridgeHarness(limits=limitmod.Limits(discord_bridge_write_burst=50, discord_bridge_key_burst=50))
+        self.addCleanup(h.close)
+        csrf, rkey, wkey = self._setup_keys_and_denylist(h)
+
+        h.discord.channels.append({
+            "id": CH_FORUM,
+            "name": "feature-requests",
+            "type": 15,
+            "guild_id": GUILD_ID,
+            "available_tags": [
+                {"id": TAG_IMPLEMENTED, "name": "Implemented", "moderated": True},
+                {"id": TAG_DUPLICATE, "name": "Duplicate", "moderated": False},
+            ],
+        })
+        h.discord.thread_objs[TH_FORUM] = {
+            "id": TH_FORUM,
+            "name": "Original forum post title",
+            "parent_id": CH_FORUM,
+            "guild_id": GUILD_ID,
+            "owner_id": "70004",
+            "message_count": 2,
+            "applied_tags": [],
+            "thread_metadata": {"archived": False, "locked": False, "create_timestamp": "2026-12-15T01:05:00Z"},
+        }
+
+        # Happy path: archive + lock + applied_tags + stripped name
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "update_thread",
+            "args": {
+                "channel_id": CH_FORUM,
+                "thread_id": TH_FORUM,
+                "archived": True,
+                "locked": True,
+                "applied_tags": [TAG_IMPLEMENTED, TAG_DUPLICATE],
+                "name": "  [Done] Add team ping hotkey  ",
+            },
+        })
+        self.assertEqual(st, 200)
+        out = res["result"]
+        self.assertEqual(out["channel_id"], CH_FORUM)
+        self.assertEqual(out["thread_id"], TH_FORUM)
+        self.assertTrue(out["archived"])
+        self.assertTrue(out["locked"])
+        self.assertEqual(out["applied_tags"], [TAG_IMPLEMENTED, TAG_DUPLICATE])
+        self.assertEqual(out["name"], "[Done] Add team ping hotkey")
+        self.assertTrue(out["untrusted"])
+        self.assertEqual(out["untrusted_fields"], ["name"])
+        self.assertEqual(h.discord.patched[-1], {
+            "thread_id": TH_FORUM,
+            "patch": {
+                "archived": True,
+                "locked": True,
+                "applied_tags": [TAG_IMPLEMENTED, TAG_DUPLICATE],
+                "name": "[Done] Add team ping hotkey",
+            },
+        })
+
+        # Partial patch (clear tags with empty list) sends ONLY applied_tags
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "update_thread",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "applied_tags": []},
+        })
+        self.assertEqual(st, 200)
+        self.assertEqual(res["result"]["applied_tags"], [])
+        self.assertEqual(h.discord.patched[-1]["patch"], {"applied_tags": []})
+
+        # Empty patch (no patch fields) and invalid argument values rejected with 400 bad_args
+        for bad_args in (
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": "yes"},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "locked": 1},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "applied_tags": ["bad-tag"]},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "applied_tags": ["100001", "100002", "100003", "100004", "100005", "100006"]},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "name": "   "},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "name": "x" * 101},
+            {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": True, "extra": 1},
+        ):
+            st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "update_thread", "args": bad_args})
+            self.assertEqual(st, 400, (bad_args, res))
+            self.assertEqual(res["error"], "bad_args")
+
+        # Read-only key rejected with 403 read_only
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={
+            "tool": "update_thread",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": False},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "read_only")
+
+        # Parent mismatch and foreign guild thread rejected with 403 channel_not_allowed
+        for bad_tid in (TH_ALLOWED, TH_PRIVATE, TH_OTHER_GUILD):
+            st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+                "tool": "update_thread",
+                "args": {"channel_id": CH_FORUM, "thread_id": bad_tid, "archived": True},
+            })
+            self.assertEqual(st, 403, (bad_tid, res))
+            self.assertEqual(res["error"], "channel_not_allowed")
+
+        # Disallow list: block_write parent (CH_READ) and block_all parent (CH_PRIVATE) rejected with 403
+        for parent_id, tid in ((CH_READ, TH_ALLOWED), (CH_PRIVATE, TH_PRIVATE)):
+            st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+                "tool": "update_thread",
+                "args": {"channel_id": parent_id, "thread_id": tid, "archived": True},
+            })
+            self.assertEqual(st, 403, (parent_id, tid, res))
+            self.assertEqual(res["error"], "channel_not_allowed")
+
+        # Disallow list on specific thread (block_write and block_all) rejected with 403
+        for mode in ("block_write", "block_all"):
+            st, _, _ = h.manage("POST", "/hub/discord/manage/channels", who="owner", body={"channel_id": TH_FORUM, "label": "Locked", "mode": mode}, csrf=csrf)
+            self.assertEqual(st, 200)
+            st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+                "tool": "update_thread",
+                "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": False},
+            })
+            self.assertEqual(st, 403, (mode, res))
+            self.assertEqual(res["error"], "channel_not_allowed")
+        st, _, _ = h.manage("POST", "/hub/discord/manage/channels/remove", who="owner", body={"channel_id": TH_FORUM}, csrf=csrf)
+        self.assertEqual(st, 200)
+
+        # Discord 403 (missing Manage Threads) -> 403 channel_not_allowed; Discord 400 -> 400 bad_args
+        h.discord.forbidden_channels.add(TH_FORUM)
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "update_thread",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "archived": False},
+        })
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "channel_not_allowed")
+        h.discord.forbidden_channels.remove(TH_FORUM)
+
+        h.discord.bad_request_threads.add(TH_FORUM)
+        st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "update_thread",
+            "args": {"channel_id": CH_FORUM, "thread_id": TH_FORUM, "applied_tags": [TAG_IMPLEMENTED]},
+        })
+        self.assertEqual(st, 400)
+        self.assertEqual(res["error"], "bad_args")
+
+    def test_discord_client_patch_wire_format(self):
+        """Verify hub.discord.Discord.update_thread sends HTTP PATCH with Content-Length and JSON body."""
+        seen = {}
+
+        async def handle(reader, writer):
+            head = await reader.readuntil(b"\r\n\r\n")
+            lines = head.decode("latin-1").split("\r\n")
+            seen["request_line"] = lines[0]
+            hdrs = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, _, v = line.partition(":")
+                    hdrs[k.strip().lower()] = v.strip()
+            seen["headers"] = hdrs
+            clen = int(hdrs.get("content-length", "0"))
+            body = await reader.readexactly(clen) if clen else b""
+            seen["body"] = json.loads(body.decode("utf-8"))
+            resp_body = json.dumps({"id": TH_FORUM, "name": "Done", "thread_metadata": {"archived": True, "locked": False}, "applied_tags": [TAG_IMPLEMENTED]}).encode("utf-8")
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + str(len(resp_body)).encode("ascii") + b"\r\n\r\n" + resp_body)
+            await writer.drain()
+            writer.close()
+
+        async def run():
+            server = await asyncio.start_server(handle, "127.0.0.1", 0)
+            port = server.sockets[0].getsockname()[1]
+            try:
+                cfg = configmod.Config(origin=ORIGIN, discord_test_url="http://127.0.0.1:%d" % port)
+                client = discordmod.Discord(cfg, limitmod.Limits())
+                status, data, _ = await client.update_thread(TH_FORUM, BOT_TOKEN, {"archived": True, "applied_tags": [TAG_IMPLEMENTED]})
+                self.assertEqual(status, 200)
+                self.assertEqual(data["id"], TH_FORUM)
+                with self.assertRaises(discordmod.DiscordError):
+                    await client.update_thread("bad-id", BOT_TOKEN, {"archived": True})
+                with self.assertRaises(discordmod.DiscordError):
+                    await client.update_thread(TH_FORUM, BOT_TOKEN, {"unknown": True})
+            finally:
+                server.close()
+                await server.wait_closed()
+
+        asyncio.run(run())
+        self.assertEqual(seen["request_line"], "PATCH /api/v10/channels/%s HTTP/1.1" % TH_FORUM)
+        self.assertEqual(seen["headers"]["authorization"], "Bot " + BOT_TOKEN)
+        self.assertEqual(seen["headers"]["content-type"], "application/json")
+        self.assertGreater(int(seen["headers"]["content-length"]), 0)
+        self.assertEqual(seen["body"], {"archived": True, "applied_tags": [TAG_IMPLEMENTED]})
 
 
 class TestNginxDiscordBridgeConfig(unittest.TestCase):
