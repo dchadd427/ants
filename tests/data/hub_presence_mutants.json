@@ -84,8 +84,15 @@
     {
       "id": "a_room_is_less_than_looking",
       "file": "hub/presence.py",
-      "old": "WEIGHT = {\"look\": 0, \"watch\": 1, \"wait\": 2, \"play\": 3}",
-      "new": "WEIGHT = {\"look\": 2, \"watch\": 1, \"wait\": 0, \"play\": 3}",
+      "old": "WEIGHT = {\"look\": 0, \"watch\": 1, \"wait\": 2, \"play\": 2}",
+      "new": "WEIGHT = {\"look\": 2, \"watch\": 1, \"wait\": 0, \"play\": 2}",
+      "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
+    },
+    {
+      "id": "stale_play_overrides_newer_wait",
+      "file": "hub/presence.py",
+      "old": "WEIGHT = {\"look\": 0, \"watch\": 1, \"wait\": 2, \"play\": 2}",
+      "new": "WEIGHT = {\"look\": 0, \"watch\": 1, \"wait\": 2, \"play\": 3}",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
