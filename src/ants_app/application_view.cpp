@@ -168,7 +168,7 @@ void Application::enforce_zoom_limits() {
     }
     zoom_failure_reported_ = failed;
     renderer_->retry_world_target();                                       // (a failure that lasts is tried again now and then; nothing when there is none)
-    if (state_ != AppState::Playing) return;                               // (the map view is drawn in a match only: the setup screens, a room's included, leave the camera as it is; the next match start chooses its level, apply_match_zoom)
+    if (state_ != AppState::Playing || is_paused_) return;                 // (the map view is drawn in a match only; skip clamping while minimized/hidden so transient window states never overwrite zoom)
     ViewportCamera& camera = renderer_->camera();
     const zoom::Limits limits = zoom_limits();
     const float bottom = std::max(zoom::floor_zoom(zoom_fit()), limits.min_zoom);
@@ -241,12 +241,16 @@ bool Application::step_zoom(int direction, int32_t anchor_x, int32_t anchor_y) {
 }
 
 bool Application::view_zoom_allowed(int32_t x, int32_t y) const {
-    return menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
+    return window_focused_ && menu_settings_.zoom_enabled && renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active() && !pointer_outside_ && hud_.view_zoom_allowed() && hud_.over_map(x, y) && !tutorial_shields_point(x, y);
 }
 
 // SDL_MOUSEWHEEL over the map view: in 3D mode applies continuous multiplicative zoom with silky log-space glide
 // (zero notch discretization); in 2D Classic accumulates whole steps on the discrete zoom ladder.
 void Application::handle_mouse_wheel(const SDL_MouseWheelEvent& wheel) {
+    if (!window_focused_) {
+        wheel_.reset();
+        return;
+    }
     if (window_ != nullptr && wheel.windowID != 0 && wheel.windowID == SDL_GetWindowID(window_)) {
         int win_w = 0;
         int win_h = 0;
@@ -571,6 +575,7 @@ bool Application::set_aspect(Aspect aspect) {
             : zoom::level_for_match(zoom_wanted_, fit, limits);
         camera.zoom = level;
         zoom_target_ = level;
+        smooth_zoom_active_ = false;
         const double ox = middle_x - zoom::visible_exact(view.w, level) / 2.0;
         const double oy = middle_y - zoom::visible_exact(view.h, level) / 2.0;
         camera.set_origin(level == zoom::kNormal ? std::floor(ox + 0.5) : ox, level == zoom::kNormal ? std::floor(oy + 0.5) : oy, current_level_.width(), current_level_.height());
@@ -672,6 +677,7 @@ void Application::sync_auto_aspect_for_current_display() {
     return;
 #else
     if (!aspect_auto_ || config_.headless) return;
+    if ((!window_focused_ || is_paused_) && state_ == AppState::Playing) return;
     int32_t target_w = 0;
     int32_t target_h = 0;
     const game_menu::DisplayMode mode = current_display_mode();

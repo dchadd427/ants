@@ -973,6 +973,13 @@ bool Gl2dBackend::read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int3
 void Gl2dBackend::present() {
     if (gl_ctx_ == nullptr || window_ == nullptr) return;
     flush();
+    if (present_sync_) {
+        gl::finish();
+        SDL_GL_SwapWindow(window_);
+        gl::flush();
+        present_sync_ = false;
+        return;
+    }
     SDL_GL_SwapWindow(window_);
 }
 

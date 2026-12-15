@@ -64,6 +64,7 @@ int main(int argc, char* argv[]) {
     if (run("net")) test_network_match();
     if (run("guard")) test_app_guards();
     if (run("garbage")) test_app_wheel_garbage();
+    if (run("printscreen")) test_app_printscreen_and_focus();
     std::printf("\nzoom view: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }
