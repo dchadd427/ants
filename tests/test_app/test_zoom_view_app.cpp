@@ -1239,3 +1239,133 @@ void test_network_match() {
         }
     }
 }
+
+void test_app_printscreen_and_focus() {
+    group("printscreen", "Print Screen, Snipping Tool focus/resize/expose transitions, and countdown dismissal preserve zoom and flush swapchain");
+    AppRig rig(Aspect::Wide16x9);
+    check(rig.ok, "application initialized for printscreen/focus test");
+    if (!rig.ok) return;
+    Application& app = rig.app;
+    const LayoutRect view = app.layout().view();
+    const int32_t px = view.x + 260;
+    const int32_t py = view.y + 180;
+    app.note_pointer(px, py);
+
+    // Zoom out two notches from 1.0 to verify non-default zoom is preserved across all OS screenshot transitions.
+    notch(app, -1);
+    notch(app, -1);
+    const float custom_zoom = app.zoom();
+    check(custom_zoom < 0.8f && custom_zoom > 0.5f, "zoomed out to non-default level: " + num(custom_zoom));
+    check(app.window_focused(), "window starts focused");
+
+    // 1. PrintScreen (scancode + keycode + SysReq, keydown + keyup) preserves zoom and schedules swapchain refresh.
+    const uint32_t presents_before_ps = app.swapchain_refresh_presents();
+    {
+        SDL_Event down{};
+        down.type = SDL_KEYDOWN;
+        down.key.keysym.scancode = SDL_SCANCODE_PRINTSCREEN;
+        down.key.keysym.sym = SDLK_PRINTSCREEN;
+        SDL_PushEvent(&down);
+        SDL_Event up{};
+        up.type = SDL_KEYUP;
+        up.key.keysym.scancode = SDL_SCANCODE_PRINTSCREEN;
+        up.key.keysym.sym = SDLK_PRINTSCREEN;
+        SDL_PushEvent(&up);
+        SDL_Event sysreq{};
+        sysreq.type = SDL_KEYDOWN;
+        sysreq.key.keysym.scancode = SDL_SCANCODE_PRINTSCREEN;
+        sysreq.key.keysym.sym = SDLK_SYSREQ;
+        sysreq.key.keysym.mod = KMOD_ALT;
+        SDL_PushEvent(&sysreq);
+        app.run_frame_with_delta(0.016f);
+        app.run_frame_with_delta(0.016f);
+    }
+    check(app.zoom() == custom_zoom, "PrintScreen / Alt+PrintScreen leaves camera zoom untouched");
+    check(app.swapchain_refresh_presents() >= presents_before_ps + 2u, "PrintScreen triggers synchronous swapchain refresh presents");
+
+    // 2. Partial trackpad wheel delta before FOCUS_LOST is dropped; wheel / middle-click / resize while unfocused cannot change zoom.
+    app.handle_mouse_wheel(wheel_event(0, 0.6f));
+    const uint32_t presents_before_focus = app.swapchain_refresh_presents();
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_FOCUS_LOST;
+        return we;
+    }());
+    check(!app.window_focused(), "FOCUS_LOST clears window_focused()");
+    check(app.swapchain_refresh_frames() >= 2, "FOCUS_LOST schedules swapchain refresh");
+    notch(app, +1);
+    notch(app, -1);
+    app.handle_mouse_button(button_event(SDL_BUTTON_MIDDLE, SDL_MOUSEBUTTONDOWN, px, py));
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+        we.data1 = 960;
+        we.data2 = 540;
+        return we;
+    }());
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_RESIZED;
+        we.data1 = 960;
+        we.data2 = 540;
+        return we;
+    }());
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_MINIMIZED;
+        return we;
+    }());
+    app.run_frame_with_delta(0.016f);
+    check(app.zoom() == custom_zoom, "wheel, middle-click, resize, and minimize while unfocused never change camera zoom");
+
+    // 3. RESTORED + EXPOSED + FOCUS_GAINED refreshes swapchain and preserves zoom; partial pre-focus delta stays cleared.
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_RESTORED;
+        return we;
+    }());
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_EXPOSED;
+        return we;
+    }());
+    app.handle_window_event([] {
+        SDL_WindowEvent we{};
+        we.type = SDL_WINDOWEVENT;
+        we.event = SDL_WINDOWEVENT_FOCUS_GAINED;
+        return we;
+    }());
+    check(app.window_focused(), "FOCUS_GAINED restores window_focused()");
+    app.run_frame_with_delta(0.016f);
+    app.run_frame_with_delta(0.016f);
+    check(app.zoom() == custom_zoom, "zoom preserved after RESTORED + EXPOSED + FOCUS_GAINED");
+    check(app.swapchain_refresh_presents() > presents_before_focus, "focus/expose cycle performed synchronous swapchain refresh");
+    app.handle_mouse_wheel(wheel_event(0, 0.6f));
+    check(app.zoom() == custom_zoom, "pre-FOCUS_LOST partial 0.6 wheel delta was reset (0.6 after focus gain does not zoom)");
+    notch(app, +1);
+    check(app.zoom() > custom_zoom, "wheel zoom works normally again after FOCUS_GAINED");
+    notch(app, -1);
+    check(app.zoom() == custom_zoom, "back to custom_zoom");
+
+    // 4. Countdown card dismissal triggers 3 synchronous swapchain refresh frames to purge stale countdown buffers.
+    std::array<CountdownSeat, 4> seats{};
+    seats[0].plays = true;
+    seats[0].name = "Tester";
+    app.hud().start_match_countdown(3000, seats);
+    app.run_frame_with_delta(0.016f);
+    check(app.hud().is_match_countdown_active(), "countdown card active");
+    const uint32_t presents_before_dismiss = app.swapchain_refresh_presents();
+    app.hud().dismiss_match_start_modal();
+    app.run_frame_with_delta(0.016f);
+    app.run_frame_with_delta(0.016f);
+    app.run_frame_with_delta(0.016f);
+    check(!app.hud().is_match_countdown_active(), "countdown card dismissed");
+    check(app.swapchain_refresh_presents() >= presents_before_dismiss + 3u, "countdown dismissal flushes 3 swapchain frames");
+    check(app.zoom() == custom_zoom, "countdown dismissal preserves camera zoom");
+}

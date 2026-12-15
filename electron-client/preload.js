@@ -62,4 +62,5 @@ contextBridge.exposeInMainWorld('antsBridge', {
   },
   resolveWindowClose: (payload) => ipcRenderer.invoke('window:resolveClose', payload),
   setDiscordPresence: (presence) => ipcRenderer.invoke('discord:setPresence', presence),
+  openExternal: (url) => ipcRenderer.invoke('shell:openExternal', url),
 });

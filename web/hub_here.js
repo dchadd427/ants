@@ -1,5 +1,4 @@
-// Game page hub presence socket (docs/HOME_SCREEN.md, docs/HUB.md). ES5, no modules: browser gets AntsHubHere, node gets module.exports.
-// Opens /hub/ws for room and solo matches (never replays, live views, iframes, test maps, or logged-out visitors); sends only {"t":"here",...}.
+// Game page hub presence socket (ES5). Opens /hub/ws for room/solo matches; sends only {"t":"here",...}.
 (function (root, factory) {
     var api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
@@ -175,24 +174,32 @@
             }
         }
         function probeRunning() {
-            if (typeof env.matchRunning === 'function') return env.matchRunning();
-            if (!win.isReadyToPlay || !win.Module || typeof win.Module._ants_match_running !== 'function') return -1;
-            return win.Module._ants_match_running();
+            try {
+                if (typeof env.matchRunning === 'function') return env.matchRunning();
+                if (!win.isReadyToPlay || !win.Module || typeof win.Module._ants_match_running !== 'function') return -1;
+                return win.Module._ants_match_running();
+            } catch (e) {
+                return sawRunning ? 0 : -1;
+            }
         }
         function watch() {
             timers.watch = 0;
             if (stopped) return;
-            var r = probeRunning();
-            if (r === 1) {
-                sawRunning = true; readyAt = -1;
-                if (over === 'look' && !overCalled && !rematchEnded) { over = false; flush(); }
-            } else if (r === 0) {
-                if (readyAt < 0) readyAt = now();
-                if (mode.kind === 'solo') {
-                    if (sawRunning || now() - readyAt >= MS.watch) lookNow();
-                } else if (over === false) {
-                    if (sawRunning) lookNow();
-                    else if (now() - readyAt >= (seatKnown ? MS.startGrace : MS.joinGrace)) lookNow();
+            if (over === false && win && win.__antsMatchOver === true) {
+                overNow();
+            } else {
+                var r = probeRunning();
+                if (r === 1) {
+                    sawRunning = true; readyAt = -1;
+                    if (over === 'look' && !overCalled && !rematchEnded) { over = false; flush(); }
+                } else if (r === 0) {
+                    if (readyAt < 0) readyAt = now();
+                    if (mode.kind === 'solo') {
+                        if (sawRunning || now() - readyAt >= MS.watch) lookNow();
+                    } else if (over === false) {
+                        if (sawRunning) lookNow();
+                        else if (now() - readyAt >= (seatKnown ? MS.startGrace : MS.joinGrace)) lookNow();
+                    }
                 }
             }
             timers.watch = later(guard(watch), MS.watch);

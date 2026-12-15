@@ -457,7 +457,7 @@ class TheText(unittest.TestCase):
             text = "\n".join(l for l in open(os.path.join(REPO, name), encoding="utf-8").read().splitlines() if not l.lstrip().startswith("#"))
             self.assertIn('"--submit-port", "${ANTS_SUBMIT_PORT:-0}"', text, name)                  # (off until the stack says so)
             self.assertNotIn("ants-admin-login", text, name)                                       # (no helper container: the hub's gate is the admin's door)
-            self.assertNotIn("DISCORD", re.sub(r"ANTS_(?:HUB_DISCORD_(?:CLIENT_ID|CLIENT_SECRET|BOT_TOKEN|GUILD)|DISCORD_BRIDGE(?:_GUILD)?)", "", text), name)       # (the hub's login, roles, and owner-only bridge settings are the hub's: test_hub_stack.py)
+            self.assertNotIn("DISCORD", re.sub(r"(?:ANTS_(?:HUB_DISCORD_(?:CLIENT_ID|CLIENT_SECRET|BOT_TOKEN|GUILD)|DISCORD_BRIDGE(?:_GUILD)?)|DISCORD_BOT_TOKEN)", "", text), name)       # (the hub's login, roles, and owner-only bridge settings are the hub's: test_hub_stack.py)
             self.assertNotIn("ANTS_PUBLIC_URL", text, name)
         self.assertIn("4030", RAW)
         self.assertIn("--submit-any-interface", open(os.path.join(REPO, "Dockerfile.server"), encoding="utf-8").read())

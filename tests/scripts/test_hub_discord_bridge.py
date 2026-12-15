@@ -446,7 +446,7 @@ class TestMcpRestScopesAndAllowlist(unittest.TestCase):
         self.addCleanup(h.close)
         _, rkey, wkey = self._setup_keys_and_channels(h)
 
-        # list_channels only returns allowlisted channels — NEVER CH_PRIVATE!
+        # list_channels only returns allowlisted channels -- NEVER CH_PRIVATE!
         st, _, res = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "list_channels", "args": {}})
         self.assertEqual(st, 200)
         ids = [c["channel_id"] for c in res["result"]["channels"]]

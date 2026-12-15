@@ -868,6 +868,7 @@ void HUD::add_tactical_ping(PingKind kind, uint8_t sender, std::string sender_na
     p.world_y = world_y;
     p.created_ms = ping_clock_ms_;
     p.sender_name = std::move(sender_name);
+    post_status(ping_callout(kind, p.sender_name), false);
     tactical_pings_.push_back(std::move(p));
 }
 

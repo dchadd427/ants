@@ -541,12 +541,14 @@
             <span id="sidebarShowcaseLabel" class="sidebar-showcase-label">3D Ant Forces</span>
           </div>
         </div>
-        <footer class="legal-links-bar" aria-label="Legal and privacy links">
+        <footer class="legal-links-bar" aria-label="Legal, privacy, and version links">
           <a class="legal-link" href="/legal" data-legal-path="/legal" target="_blank" rel="noopener noreferrer">Legal</a>
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#privacy" data-legal-path="/legal#privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#terms" data-legal-path="/legal#terms" target="_blank" rel="noopener noreferrer">Terms</a>
+          <span aria-hidden="true">&middot;</span>
+          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.27.4</button>
         </footer>
       </aside>
     </div>
@@ -744,6 +746,51 @@
                   </div>
                   <div id="hintCantGoVol" class="toggle-sub">Volume when a single unit says can't go multiple times in a row (0 mutes)</div>
                   <input id="sliderCantGoVol" class="ui-range" type="range" min="0" max="100" value="50" />
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
+                    <div class="s-card-title">Lobby &amp; UI Audio</div>
+                    <div class="s-card-desc">Notification sounds for lobby activity and chat, independent of in-game audio.</div>
+                  </div>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Mute Lobby &amp; UI Audio</div>
+                    <div class="toggle-sub">Silence all lobby join, leave, and chat notification sounds</div>
+                  </div>
+                  <button id="toggleUiAudioMute" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderUiAudioVol">Lobby / UI Audio Volume</label>
+                    <span id="valUiAudioVol" class="slider-val">70%</span>
+                  </div>
+                  <input id="sliderUiAudioVol" class="ui-range" type="range" min="0" max="100" value="70" />
+                </div>
+                <div class="s-divider"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Player Joins Lobby</div>
+                    <div class="toggle-sub">Play a chime when someone joins your game lobby</div>
+                  </div>
+                  <button id="toggleNotifyJoinSound" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Player Leaves Lobby</div>
+                    <div class="toggle-sub">Play a softer tone when someone leaves your game lobby</div>
+                  </div>
+                  <button id="toggleNotifyLeaveSound" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="toggle-row">
+                  <div>
+                    <div class="toggle-title">Lobby Chat Message</div>
+                    <div class="toggle-sub">Play a subtle pop for incoming lobby chat (suppressed while typing)</div>
+                  </div>
+                  <button id="toggleNotifyLobbyChatSound" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
               </div>
             </div>
@@ -1040,11 +1087,22 @@
                 <div class="s-card-head">
                   <div>
                     <div class="s-card-title">Player Profile</div>
-                    <div class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
+                    <div id="settingsProfileDesc" class="s-card-desc">Your display name in lobbies and offline or unlinked matches.</div>
                   </div>
                   <button id="btnSettingsEditName" class="btn-sm btn-gold-outline" type="button">Edit Name &amp; Tag</button>
                 </div>
-                <div class="s-field">
+                <div id="settingsSignedInIdentity" class="s-profile-identity hidden">
+                  <div id="settingsProfileAvatar" class="s-profile-avatar">P</div>
+                  <div class="s-profile-meta">
+                    <div class="s-profile-name-row">
+                      <span id="settingsProfileTag" class="s-profile-tag hidden"></span>
+                      <span id="settingsProfileNick" class="s-profile-nick">Player</span>
+                      <span id="settingsProfileProviderBadge" class="ns-discord-pill">Discord</span>
+                    </div>
+                    <div id="settingsProfileSub" class="s-profile-sub">Signed in via Discord &middot; Use Edit Name &amp; Tag to update your nickname or clan tag.</div>
+                  </div>
+                </div>
+                <div id="settingsOfflineNameField" class="s-field">
                   <label class="rule-label" for="setPlayerName">Display Name</label>
                   <input id="setPlayerName" class="text-input" type="text" maxlength="32" placeholder="Your in-game name" />
                 </div>

@@ -20,7 +20,9 @@
     "ws": "^8.23.2"
   },
   "overrides": {
-    "tar": "^8.0.2"
+    "tar": "^8.0.2",
+    "minimatch@^9.0.3": "^11.0.8",
+    "minimatch@^10.2.5": "^11.0.8"
   },
   "build": {
     "appId": "org.playants.ants-and-uncles",

@@ -326,17 +326,19 @@ void run_suite_4_audio_mixer() {
     TEST_SUITE("Suite 4: 32-Channel Audio Mixer & Spatial Audio");
 
     TEST_CASE("4.0 Custom Synthesized Tactical Ping Audio (No ants.chd Required)") {
-        constexpr std::array<PingKind, 4> kKinds = {
+        constexpr std::array<PingKind, 5> kKinds = {
             PingKind::Danger,
             PingKind::Missing,
             PingKind::Assistance,
             PingKind::Attack,
+            PingKind::OnMyWay,
         };
-        constexpr std::array<uint32_t, 4> kExpectedIds = {
+        constexpr std::array<uint32_t, 5> kExpectedIds = {
             kPingSoundDanger,
             kPingSoundMissing,
             kPingSoundAssistance,
             kPingSoundAttack,
+            kPingSoundOnMyWay,
         };
 
         for (size_t i = 0; i < kKinds.size(); ++i) {
@@ -350,11 +352,11 @@ void run_suite_4_audio_mixer() {
         {
             AudioMixer probe;
             probe.set_headless_mode(true);
-            ASSERT_EQ(probe.play_sfx(kPingSoundBase + 4u, 1.0f, 200, false, 0), -1);
+            ASSERT_EQ(probe.play_sfx(kPingSoundBase + 5u, 1.0f, 200, false, 0), -1);
             ASSERT_EQ(probe.active_channel_count(), 0u);
         }
 
-        std::array<std::vector<int16_t>, 4> waveforms{};
+        std::array<std::vector<int16_t>, 5> waveforms{};
         constexpr size_t kChunkFrames = 441u;      // 10 ms at 44.1 kHz
         constexpr size_t kMaxChunks = 62u;         // 0.62 s ceiling (all pings <= 0.58 s)
 
@@ -412,7 +414,7 @@ void run_suite_4_audio_mixer() {
             }
         }
 
-        // All 4 ping waveforms must be mutually distinct.
+        // All 5 ping waveforms must be mutually distinct.
         for (size_t a = 0; a < waveforms.size(); ++a) {
             for (size_t b = a + 1; b < waveforms.size(); ++b) {
                 const size_t n = std::min(waveforms[a].size(), waveforms[b].size());
