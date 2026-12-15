@@ -112,6 +112,7 @@ private:
         uint32_t losses{0};                  // own ants lost in this fight without killing the target (stops 1-by-1 feeding on offence)
         bool had_defenders{false};           // at least one own ant joined this fight
         bool dead_end{false};                // the reach guard took an attack of this fight out (no walk takes the ants to the target): the fight ends and the target is left alone, as for a refused attack
+        bool recall{false};                  // the fight was called off mid-chase (e.g., into an enemy base): cancel the in-flight GroupAttack and disengage
     };
 
     void start_fights(TaskContext& context);
@@ -161,6 +162,31 @@ public:
     uint32_t intruder_fights() const noexcept { return intruder_fights_; }
     /// ... and those called off because the own force was weaker than the intruder and the enemy ants round it
     uint32_t intruder_aborts() const noexcept { return intruder_aborts_; }
+};
+
+/// Rank 5 (kRankFight): disengages lone or wounded ants that end up inside an enemy base (or are handed off by FightTask) and walks them back toward the own hill
+/// with hysteresis so FightTask / OpportunityTask / ContactTask / FightPlanTask cannot immediately re-recruit them 6 ticks later (gated on score_discipline && idle_swap).
+class RetreatTask final : public Task {
+public:
+    RetreatTask(TaskId id, Tactics& tactics) : Task(id), tactics_(tactics) {}
+    const char* name() const noexcept override { return "retreat"; }
+    void step(TaskContext& context) override;
+    void finish(AntLedger& ledger) override;
+    size_t retreating() const noexcept { return jobs_.size(); }
+    uint32_t started() const noexcept { return started_; }
+
+private:
+    struct Job {
+        uint8_t enemy_team{sim::MAX_PLAYERS};
+        uint64_t claimed{0};
+        uint64_t last_order{0};
+        uint32_t orders{0};
+        uint32_t refused{0};
+        bool cant_go{false};
+    };
+    Tactics& tactics_;
+    std::map<uint32_t, Job> jobs_;
+    uint32_t started_{0};
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------
@@ -239,7 +265,8 @@ private:
     bool swappable(const AntView& ant, sim::AntType kind, uint64_t now) const;
     void watch(TaskContext& context);
     uint32_t swimmers_{0};                       // the own Swimmers at the last look (the Thief of the island play is made of one of them while the ferry keeps its own: LevelPlan::endraid_keep_swimmers)
-    bool emergency_fire_swap_{false};            // own gate ring is burning with 0 Fire Ants alive: allow immediate Bomber/Swimmer swap onto a Fire power-up
+    bool emergency_fire_swap_{false};            // own base has fire near it with 0 Fire Ants alive: allow immediate swap onto a Fire power-up
+    bool trapped_fire_swap_{false};              // own hill is sealed by fire with 0 Fire Ants alive: allow laden/wounded/any-type ants to grab a Fire Hat to break out
     sim::TileCoord free_spot(TaskContext& context, sim::TileCoord drop, const std::vector<int32_t>& field, sim::TileCoord from, uint32_t self) const;
     bool is_link_flower(sim::TileCoord drop) const noexcept;
     void step_off(TaskContext& context);
@@ -843,6 +870,8 @@ private:
     bool clicked_{false};                // a click was proposed at the last eligible look
     uint32_t eggs_before_{0};
     uint64_t refused_until_{0};
+    uint32_t emergency_hatches_{0};      // tightly-gated boxed-in/near-wiped emergency hatches when plan.hatches is off
+    uint64_t emergency_next_{0};
 };
 
 // ---- the gate -----------------------------------------------------------------------------------------------------------------------------------------------

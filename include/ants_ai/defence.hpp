@@ -11,6 +11,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 
 #include "ants_ai/bot_view.hpp"
 #include "ants_ai/map_info.hpp"
@@ -39,8 +40,9 @@ struct Strength {
 };
 
 /// What answers a blow near `centre`: the enemy ants within `radius` tiles that do not carry food (a carrier is no fighter) and are not `exclude`, the `cap` strongest of them. The ally's ants
-/// are no enemies. Hit points are on the view for every ant (a project decision).
-Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap);
+/// are no enemies. Hit points are on the view for every ant (a project decision). When `strikers` is supplied (score_discipline), carriers that are actively attacking or struck within 120 ticks also count.
+Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap,
+                        const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0);
 
 /// Whether `tile` is within 6 tiles of the raid tile of a hill of a team that is neither the seat nor its ally: a Thief of the raid task there is about to raid (the fights and the healing task leave it to its raid)
 bool near_raid_tile(const BotView& view, const MapInfo& map, sim::TileCoord tile) noexcept;
@@ -77,6 +79,7 @@ struct DefenceFrame {
     size_t wanted{0};
     Strength theirs;
 };
-DefenceFrame defence_frame(const BotView& view, const LevelPlan& plan, sim::TileCoord target, bool guard_stance);
+DefenceFrame defence_frame(const BotView& view, const LevelPlan& plan, sim::TileCoord target, bool guard_stance,
+                           const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0);
 
 }  // namespace ants::ai

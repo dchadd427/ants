@@ -847,6 +847,12 @@ struct Tactics {
     /// The raid tiles on which an own Thief with loot has shown the can't-go clip for LevelPlan::rescue_after ticks (set by note_shut_in_thieves at every look; docs/BOT_UNSTUCK.md): the plan wants a Fire Ant for the walls in front of them
     std::vector<sim::TileCoord> shut_in;
     std::map<uint32_t, std::pair<uint64_t, uint64_t>> shut_seen;       // Thief -> the first and the latest look of its streak in the clip on a raid tile
+    /// Enemy ants that recently struck an own ant (enemy id -> last hit tick): used under score_discipline so carriers actively fighting count in enemy_strength
+    std::map<uint32_t, uint64_t> strikers;
+    /// Own ant IDs handed off from FightTask to RetreatTask at this look to disengage cleanly from an enemy base
+    std::vector<uint32_t> retreat_requests;
+    /// Tick at which the bot's score last increased (synced from StandardBot::progress_tick_ for emergency boxed-in recovery)
+    uint64_t last_progress_tick{0};
 };
 
 /// Updates Tactics::shut_in at a look: the raid tiles of the hills (any team's) on which an own Thief with loot has stood in the can't-go clip for LevelPlan::rescue_after ticks (a streak ends when the Thief has not shown the

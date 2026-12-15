@@ -300,4 +300,76 @@ void run_human_bench_tests() {
         ASSERT_TRUE(hard_wins >= 2);
         ASSERT_TRUE(score_diff >= -200);
     } TEST_END();
+
+    TEST_CASE("AI62.8 Issue #72 Boxed-In Recovery: Trapped Laden Thieves With 0 Fire Ants Equip Reachable Fire Hat (Even With Enemy Fire/Thief Nearby) And Extinguish Sealing Fire Ring") {
+        // Reproduces the exact replay paralysis from turns 9076-14405:
+        // Own hill is ringed by fire, 0 Fire Ants alive, only ants are Thieves holding 25 food outside the ring,
+        // and a Fire Hat sits on our side with an enemy Fire Ant & Thief nearby.
+        sim::SimulationEngine sim;
+        empty_field(sim, 6209);
+        const TileCoord own = kFightHills[0];
+        const TileCoord foe = kFightHills[1];
+        const std::array<TileCoord, 8> ring = SabotageTask::ring_of(MapInfo(sim).hill(0));
+        for (const TileCoord& t : ring) {
+            sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
+        }
+        // Two Thieves holding 25 food standing outside the sealed ring
+        const uint32_t t1 = sim.spawn_unit(0, sim::AntType::Thief, TileCoord{own.x - 2, own.y + 2});
+        const uint32_t t2 = sim.spawn_unit(0, sim::AntType::Thief, TileCoord{own.x - 2, own.y + 4});
+        sim.get_unit(t1).pick_up_food(1, 25);
+        sim.get_unit(t2).pick_up_food(1, 25);
+        // Reachable Fire Hat nearby on our side, plus an enemy Fire Ant and Thief loitering closer to it
+        const TileCoord hat{own.x + 5, own.y + 4};
+        sim.grid_mut().place_powerup(hat.x, hat.y, 2);
+        sim.spawn_unit(1, sim::AntType::Fire, TileCoord{hat.x + 2, hat.y});
+        sim.spawn_unit(1, sim::AntType::Thief, TileCoord{hat.x + 1, hat.y + 1});
+        sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2, foe.y + 6});
+
+        LevelPlan plan = plan_for(Level::Hard);
+        plan.score_discipline = true;
+        plan.idle_swap = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        rig.run(450);
+
+        // At least one ant must have swapped into a Fire Ant AND extinguished at least one tile of the sealing fire ring
+        const bool got_fire = (alive(sim, t1) && sim.get_unit(t1).type == sim::AntType::Fire) ||
+                              (alive(sim, t2) && sim.get_unit(t2).type == sim::AntType::Fire);
+        size_t remaining_ring = 0;
+        for (const TileCoord& t : ring) remaining_ring += sim.grid().has_fire_at(t) ? 1u : 0u;
+        ASSERT_TRUE(got_fire);
+        ASSERT_TRUE(remaining_ring < ring.size());
+    } TEST_END();
+
+    TEST_CASE("AI62.9 Issue #72 Enemy-Base Disengage & Retreat Hysteresis: Wounded/Outnumbered Combat Ant Inside Enemy Base Retreats Home Without 6-Tick Re-Engage Oscillation") {
+        // Reproduces turns 5992-6602: Red's lone Combat Ant ends up inside Green's base facing multiple enemies (including food-carrying attackers)
+        // and must disengage via RetreatTask instead of oscillating move -> attack 6 ticks later until death.
+        sim::SimulationEngine sim;
+        empty_field(sim, 6210);
+        const TileCoord own = kFightHills[0];
+        const TileCoord foe = kFightHills[1];
+        const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{foe.x - 2, foe.y + 2});
+        sim.get_unit(combat).hp = 5;
+        // Spare own ants at home so we aren't reserve-blocked
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 5, own.y + 5});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 6, own.y + 5});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 7, own.y + 5});
+        // Enemy base defenders (including a food-carrying Thief attacking!)
+        const uint32_t foe_t1 = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{foe.x - 1, foe.y + 2});
+        const uint32_t foe_t2 = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{foe.x - 1, foe.y + 3});
+        sim.get_unit(foe_t1).steal_points(50);
+        sim.spawn_unit(1, sim::AntType::Fire, TileCoord{foe.x + 1, foe.y - 1});
+
+        LevelPlan plan = plan_for(Level::Hard);
+        plan.score_discipline = true;
+        plan.idle_swap = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        const int32_t start_home_dist = sim.get_unit(combat).pos.chebyshev_dist(own);
+        // Enemy Thief strikes our Combat Ant inside enemy base
+        sim.issue_group_attack_order({foe_t1, foe_t2}, TileCoord{foe.x - 2, foe.y + 2});
+        rig.run(220);
+
+        ASSERT_TRUE(rig.as<StandardBot>().retreat().started() >= 1u);
+        ASSERT_TRUE(alive(sim, combat));
+        ASSERT_TRUE(sim.get_unit(combat).pos.chebyshev_dist(own) < start_home_dist - 6);
+    } TEST_END();
 }
