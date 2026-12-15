@@ -237,6 +237,7 @@ struct Header {
     uint8_t heavy_orders{0};                           // head field 18, written only when it is not 0: the seats (a bit for each) that went over the budget of orders (net::Sequencer::Config::order_burst) at some time of the match: their orders beyond it were not sealed, so they are not in the file. Information only: nothing plays differently
     uint8_t mode{0};                                   // sim::GameMode as a byte (head field 17, written only when it is not 0): the rules the match was played by; set_mode() keeps it and sim_rules together
     uint8_t lighting{0};                               // head field 21, written only when it is not 0 (Day): shared match ambience preset (0=Day .. 6=Snow)
+    uint8_t fog_mode{0};                               // head field 22, written only when fog && fog_mode != 0: 0 = Classic 2-State, 1 = Tactical 3-State
     std::array<uint32_t, sim::MAX_PLAYERS> custom_colors{};  // head field 20, written only when non-zero: 0 = default colony color, 0x01RRGGBB = custom RGB override
     std::array<std::string, sim::MAX_PLAYERS> names;   // UTF-8 as a name travels (protocol 29: net::valid_wire_name: printable ASCII and the letters of a name, at most 32 characters and 96 bytes); empty: the color word
     sim::StartTeams teams;                             // the teams that the match started with (applied before the first tick)

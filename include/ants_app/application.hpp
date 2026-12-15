@@ -134,6 +134,8 @@ struct ApplicationConfig {
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
+    bool fog_of_war{false};                           // --fog / --fog-mode tactical|classic|off: Fog of War for local/direct matches
+    sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
     /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).

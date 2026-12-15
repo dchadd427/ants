@@ -164,6 +164,9 @@ std::string rules_refusal(const Header& head) {
 }
 
 void begin_match(sim::SimulationEngine& engine, const Replay& replay, const assets::LevelData& level, bool fog) {
+    engine.set_fog_mode(replay.head.fog_mode == static_cast<uint8_t>(sim::FogMode::Tactical3State)
+                            ? sim::FogMode::Tactical3State
+                            : sim::FogMode::Classic2State);
     engine.set_fog_of_war_enabled(fog);
     engine.set_game_mode(static_cast<sim::GameMode>(replay.head.mode));       // (before init, like every machine of the match did; plays_here and the head's checks have made sure that the mode is one this build knows)
     engine.set_hill_open_187(replay.head.mode == static_cast<uint8_t>(sim::GameMode::Kills187) && sim_rules_of(replay.head) == kSimRulesMode187Heal);       // (a 187 match recorded before the closed hill plays with the hill that works)

@@ -2287,9 +2287,9 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { drop_field(f, 17); })).ok);
         // an id that no build knows yet is skipped: the head still reads and the match plays, whichever mode it is
         for (const Played* base : {&p, &original}) {
-            const Decoded d = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.insert(f.begin() + 3, HeadField{22, {9, 9, 9}}); }));
+            const Decoded d = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.insert(f.begin() + 3, HeadField{23, {9, 9, 9}}); }));
             ASSERT_TRUE(d.ok && same(d.replay, base->replay));
-            const Decoded last = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.push_back(HeadField{22, {}}); f.push_back(HeadField{99, {1}}); }));
+            const Decoded last = decoded(file_with_head(*base, [&](std::vector<HeadField>& f) { f.push_back(HeadField{23, {}}); f.push_back(HeadField{99, {1}}); }));
             ASSERT_TRUE(last.ok && same(last.replay, base->replay) && plays_here(last.replay.head));
             const Outcome o = play(last.replay, tiny.level);
             ASSERT_TRUE(o.ok && o.hash == base->hash);
@@ -2353,7 +2353,7 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(legacy_rules == 21 && legacy_rules != kSimRules);
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { drop_field(f, 17); })).ok);
         ASSERT_TRUE(!decoded(file_with_head(p, [&](std::vector<HeadField>& f) { set_field(f, 16, {5, 0}); })).ok);
-        const Decoded unknown = decoded(file_with_head(p, [&](std::vector<HeadField>& f) { f.push_back(HeadField{22, {7}}); }));
+        const Decoded unknown = decoded(file_with_head(p, [&](std::vector<HeadField>& f) { f.push_back(HeadField{23, {7}}); }));
         ASSERT_TRUE(unknown.ok && same(unknown.replay, p.replay));
         o = play(unknown.replay, tiny.level);
         ASSERT_TRUE(o.ok && o.hash == p.hash);

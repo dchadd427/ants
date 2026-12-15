@@ -379,6 +379,7 @@
       seatTeams: 0,
       teamsExpanded: false,
       gameMode: 'highest-score',
+      fog: false,
       lighting: 'day',
       countdown: 10,
       selectedMapName: 'TREASURE.LVL',
@@ -2466,7 +2467,7 @@
     const subParts = [];
     if (customTitle) subParts.push(formatMapLabel(room.map));
     subParts.push(modeLabel);
-    if (room.fog) subParts.push('Fog');
+    if (room.fog) subParts.push('Tactical Fog');
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -2895,6 +2896,7 @@
       map: state.lobby.selectedMapName || 'TREASURE.LVL',
       title: state.lobby.roomTitle || '',
       gameMode: state.lobby.gameMode || 'highest-score',
+      fog: Boolean(state.lobby.fog),
       seatTeams: state.lobby.seatTeams || 0,
       seats: Array.isArray(state.lobby.seats)
         ? state.lobby.seats.map((s) => ({ ...s }))
@@ -2998,7 +3000,9 @@
 
     const gameMode = (patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0;
     const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
-    const fog = hasBots ? false : Boolean(room && room.fog);
+    const wantFog = patch.fog !== undefined ? Boolean(patch.fog) : Boolean(state.lobby.fog);
+    const fog = hasBots ? false : wantFog;
+    state.lobby.fog = fog;
     const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
     state.lobby.roomTitle = title;
 
@@ -3044,6 +3048,7 @@
       state.lobby.selectedMapName = room.map;
     }
     state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
+    state.lobby.fog = Boolean(room.fog);
     const rawSeatTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
     state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
     const lightingNames = Array.isArray(NET.LIGHTING_NAMES) ? NET.LIGHTING_NAMES : ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
@@ -3904,6 +3909,22 @@
       if (document.activeElement !== lightSel && lightSel.value !== nextLight) lightSel.value = nextLight;
       if (lightSel.disabled !== !isLeader) lightSel.disabled = !isLeader;
       lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
+    }
+    const fogSel = $('lobbyFogSelect');
+    if (fogSel) {
+      const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
+      if (hasBotsInLobby && state.lobby.fog) {
+        state.lobby.fog = false;
+      }
+      const nextFog = state.lobby.fog ? 'tactical' : 'off';
+      if (document.activeElement !== fogSel && fogSel.value !== nextFog) fogSel.value = nextFog;
+      const fogDisabled = !isLeader || hasBotsInLobby;
+      if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
+      fogSel.title = !isLeader
+        ? 'Host controls Fog of War'
+        : (hasBotsInLobby
+          ? 'Remove bots to enable 3-State Tactical Fog of War'
+          : '3-State Tactical Fog of War (Unexplored / Shroud / Active Vision)');
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -5253,8 +5274,9 @@
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
+    const fogPart = state.lobby.fog ? ' \u00b7 Tactical Fog' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
-    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel} \u00b7 ${dispLabel}`;
+    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -5376,6 +5398,7 @@
           alone: true,
           teams: 'ffa',
           gameMode: state.lobby.gameMode,
+          fog: Boolean(state.lobby.fog),
           startCardSeconds: Number(state.lobby.countdown),
           lighting: state.lobby.lighting,
           teamColors: launchTeamColors,
@@ -5429,6 +5452,7 @@
       startCardSeconds: Number(state.lobby.countdown),
       teams: localTeamsArg,
       gameMode: state.lobby.gameMode,
+      fog: bots.length === 0 && Boolean(state.lobby.fog),
       lighting: state.lobby.lighting,
       teamColors: state.lobby.customColors.slice(),
       userInitiated: true,
@@ -7717,6 +7741,22 @@
         }
       });
     }
+    const fogSel = $('lobbyFogSelect');
+    if (fogSel) {
+      fogSel.addEventListener('change', (ev) => {
+        const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
+        if ((state.lobby.connected && !state.lobby.isLeader) || (ev.target.value !== 'off' && hasBotsInLobby)) {
+          fogSel.value = state.lobby.fog ? 'tactical' : 'off';
+          if (hasBotsInLobby) showToast('Remove bots to enable Fog of War.', true);
+          return;
+        }
+        state.lobby.fog = ev.target.value === 'tactical';
+        updateLaunchSummary();
+        if (state.lobby.connected && state.lobby.isLeader) {
+          pushLobbyPlan({ fog: state.lobby.fog });
+        }
+      });
+    }
     $('lobbyCountdownSelect').addEventListener('change', (ev) => { state.lobby.countdown = Number(ev.target.value); });
 
     $('btnStartGame').addEventListener('click', launchFromLobby);
@@ -8221,6 +8261,7 @@
             state.lobby.selectedMapName = snap.map || state.lobby.selectedMapName;
             state.lobby.roomTitle = snap.title || '';
             state.lobby.gameMode = snap.gameMode || 'highest-score';
+            state.lobby.fog = Boolean(snap.fog);
             state.lobby.seatTeams = snap.seatTeams || 0;
             state.lobby.seats = Array.isArray(snap.seats)
               ? snap.seats.map((s) => ({ ...s }))

@@ -337,6 +337,22 @@ struct FlowerDropperSnapshot {
     uint8_t powerup_type{0}; // 0: Bomber, 1: Combat, 2: Thief, 3: Swimmer, 4: Fire
 };
 
+/// Visibility state of one tile under Fog of War (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision).
+enum class TileVisibility : uint8_t {
+    Unexplored = 0, // Never seen by this team (or its allies): hides terrain, objects, and entities.
+    Shroud     = 1, // Previously explored: shows remembered terrain/hills/last-seen food, hides live enemies/bombs/fires/VFX.
+    Visible    = 2  // Active Vision: live view of all entities, fires, bombs, power-ups, and enemy ants.
+};
+
+/// Fog of War rule set.
+/// - Classic2State: 1998 Ants.exe binary sticky reveal (0 = Unexplored, 2 = permanently Revealed on ant tile entry).
+/// - Tactical3State: 3-state per-team deterministic visibility (0 = Unexplored, 1 = Shroud, 2 = Active Vision)
+///   with home-hill vision, ally vision sharing, SwimAnt water sight bonus, and stolen-food narrowed sight.
+enum class FogMode : uint8_t {
+    Classic2State  = 0,
+    Tactical3State = 1
+};
+
 struct WorldState {
     uint32_t   match_time_remaining_ms{0};
 
@@ -378,15 +394,32 @@ struct WorldState {
     /// The rules of the match (set_game_mode before init): the HUD and the results page word themselves by it
     GameMode game_mode{GameMode::HighestScore};
 
-    // Authentic Fog of War State
+    // Authentic / 3-State Tactical Fog of War State
     bool fog_of_war_enabled{false};
-    std::vector<uint8_t> fog_revealed{}; // size: width * height (1 = revealed, 0 = shrouded)
+    bool fog_tactical{false};              // true = 3-state (0=Unexplored, 1=Shroud, 2=Active Vision); false = classic 2-state
+    std::vector<uint8_t> fog_revealed{};   // size: width * height (1 = explored or visible, 0 = unexplored; backward-compatible)
+    std::vector<uint8_t> fog_visibility{}; // size: width * height (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision)
+
+    uint8_t tile_visibility(int32_t x, int32_t y) const noexcept {
+        if (!fog_of_war_enabled) return static_cast<uint8_t>(TileVisibility::Visible);
+        if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height) {
+            return static_cast<uint8_t>(TileVisibility::Unexplored);
+        }
+        const size_t idx = static_cast<size_t>(y) * width + static_cast<size_t>(x);
+        if (fog_tactical && idx < fog_visibility.size()) {
+            return fog_visibility[idx];
+        }
+        return (idx < fog_revealed.size() && fog_revealed[idx] != 0)
+            ? static_cast<uint8_t>(TileVisibility::Visible)
+            : static_cast<uint8_t>(TileVisibility::Unexplored);
+    }
 
     bool is_tile_revealed(int32_t x, int32_t y) const noexcept {
-        if (!fog_of_war_enabled) return true;
-        if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= width || static_cast<uint32_t>(y) >= height) return false;
-        size_t idx = static_cast<size_t>(y) * width + static_cast<size_t>(x);
-        return idx < fog_revealed.size() && fog_revealed[idx] != 0;
+        return tile_visibility(x, y) >= static_cast<uint8_t>(TileVisibility::Shroud);
+    }
+
+    bool is_tile_visible(int32_t x, int32_t y) const noexcept {
+        return tile_visibility(x, y) >= static_cast<uint8_t>(TileVisibility::Visible);
     }
 };
 
@@ -580,9 +613,31 @@ public:
     bool own_hill_enterable() const noexcept;
 
     // Fog of War
+    static constexpr int32_t kBaseAntSightRadius = 6;
+    static constexpr int32_t kSwimWaterSightBonus = 1;
+    static constexpr int32_t kStolenFoodSightPenalty = 3;
+    static constexpr int32_t kMinAntSightRadius = 2;
+    static constexpr int32_t kHillSightRadius = 7;
+
     void set_fog_of_war_enabled(bool enabled);
     bool is_fog_of_war_enabled() const;
+    void set_fog_mode(FogMode mode);
+    FogMode fog_mode() const noexcept;
+    void set_tactical_fog(bool enabled) { set_fog_mode(enabled ? FogMode::Tactical3State : FogMode::Classic2State); }
+    bool is_tactical_fog() const noexcept { return fog_mode() == FogMode::Tactical3State; }
     void set_viewing_player_id(uint8_t player_id);
+    /// Deterministic per-team visibility query (shared by local viewer and Fog-of-War bots):
+    /// returns 0 (Unexplored), 1 (Explored Shroud), or 2 (Active Vision).
+    /// Returns 2 (Visible) when Fog of War is disabled; 0 for out-of-bounds or invalid team.
+    uint8_t tile_visibility(uint8_t team_id, int32_t x, int32_t y) const noexcept;
+    bool is_tile_revealed_for(uint8_t team_id, int32_t x, int32_t y) const noexcept {
+        return tile_visibility(team_id, x, y) >= static_cast<uint8_t>(TileVisibility::Shroud);
+    }
+    bool is_tile_visible_for(uint8_t team_id, int32_t x, int32_t y) const noexcept {
+        return tile_visibility(team_id, x, y) >= static_cast<uint8_t>(TileVisibility::Visible);
+    }
+    /// Full deterministic per-team visibility grid (size width * height when fog is enabled; values 0/1/2).
+    const std::vector<uint8_t>& team_visibility_grid(uint8_t team_id) const noexcept;
     /// Takes the explored ground (the Fog of War mask) of `other`, whatever this engine has explored itself. The mask is the viewer's own picture, no part of the rules or of the state hash: a copy that only
     /// SHOWS the match ahead of the real one (net::Prediction) uses this so that its picture never explores ground that the real engine has not explored yet (its reveals are guesses of other players' orders).
     void adopt_explored_ground_of(const SimulationEngine& other);

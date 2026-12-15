@@ -20,6 +20,8 @@ const sim::WorldState& OthersView::compose_now(const sim::WorldState& shown, con
     world_ = shown;                                                      // (the whole world is the shown engine's, a copy that keeps the memory it has: only the ants and the explored ground differ)
     world_.fog_of_war_enabled = confirmed.fog_of_war_enabled;            // (what is explored is the confirmed engine's: no ant is drawn where it has not explored)
     world_.fog_revealed = confirmed.fog_revealed;
+    world_.fog_tactical = confirmed.fog_tactical;
+    world_.fog_visibility = confirmed.fog_visibility;
 
     std::vector<sim::AntSnapshot>& ants = ants_;
     ants.clear();
