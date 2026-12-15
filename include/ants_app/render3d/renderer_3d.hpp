@@ -213,8 +213,8 @@ public:
     }
 
     static constexpr float web_shadow_cadence_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
-        if (quality == GraphicsQuality::Low) return 0.100f;
-        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.100f : 0.066f;
+        if (quality == GraphicsQuality::Low) return is_mobile ? 0.050f : 0.033f;
+        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.033f : 0.0f;
         return 0.0f;
     }
 

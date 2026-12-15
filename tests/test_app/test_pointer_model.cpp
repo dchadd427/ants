@@ -50,7 +50,7 @@ void expect_cursor(const char* what, CursorType got, CursorType want) {
 
 void test_hit_boxes() {
     g_group = "hit boxes";
-    std::printf("[pointer] ant boxes: worker [x-20, x+20) x [y-32, y+16), combat ant [x-32, x+26) x [y-46, y+16), the last hit of the 3x3 scan wins\n");
+    std::printf("[pointer] ant boxes: worker [x-20, x+20) x [y-32, y+16), combat ant [x-24, x+24) x [y-38, y+16), closest ant wins overlaps\n");
     {
         Fixture f;
         const uint32_t w = f.spawn(0, AntType::Worker, 15, 15);        // (496, 496)
@@ -66,23 +66,27 @@ void test_hit_boxes() {
         check(id_at(516, 496) == 0, "worker: x+20 is outside (half open)");
         check(id_at(496, 463) == 0, "worker: y-33 is outside");
         check(id_at(496, 512) == 0, "worker: y+16 is outside (half open)");
-        check(id_at(784, 450) == c, "combat ant: the top left corner (x-32, y-46) is inside");
-        check(id_at(841, 511) == c, "combat ant: the last pixel (x+25, y+15) is inside");
-        check(id_at(783, 496) == 0, "combat ant: x-33 is outside");
-        check(id_at(842, 496) == 0, "combat ant: x+26 is outside");
-        check(id_at(816, 449) == 0, "combat ant: y-47 is outside");
+        check(id_at(792, 458) == c, "combat ant: the top left corner (x-24, y-38) is inside");
+        check(id_at(839, 511) == c, "combat ant: the last pixel (x+23, y+15) is inside");
+        check(id_at(791, 496) == 0, "combat ant: x-25 is outside");
+        check(id_at(840, 496) == 0, "combat ant: x+24 is outside");
+        check(id_at(816, 457) == 0, "combat ant: y-39 is outside");
         check(id_at(816, 512) == 0, "combat ant: y+16 is outside");
     }
     for (int order = 0; order < 2; ++order) {                             // the winner does not depend on the spawn order
         Fixture f;
         uint32_t left = 0;
         uint32_t right = 0;
-        if (order == 0) { left = f.spawn(0, AntType::Worker, 5, 5); right = f.spawn(1, AntType::Worker, 6, 5); }
-        else            { right = f.spawn(1, AntType::Worker, 6, 5); left = f.spawn(0, AntType::Worker, 5, 5); }
+        if (order == 0) { left = f.spawn(0, AntType::Worker, 5, 5); right = f.spawn(1, AntType::Combat, 6, 5); }
+        else            { right = f.spawn(1, AntType::Combat, 6, 5); left = f.spawn(0, AntType::Worker, 5, 5); }
         f.settle();
-        // boxes [156, 196) and [188, 228): the pixel 190 is in both; the scan reads the columns of the tiles left to right, the last hit wins
+        // left at x=176 ([156, 196)), right combat at x=208 ([184, 232)): overlap [184, 196)
         const sim::AntSnapshot* a = f.hud.pick_ant_at(f.world(), 190, 176);
-        check(a != nullptr && a->id == right, "overlapping boxes: the ant of the right tile wins (spawn order " + std::to_string(order) + ")");
+        check(a != nullptr && a->id == left, "overlapping boxes: closer left ant wins at x=190 (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* mid = f.hud.pick_ant_at(f.world(), 192, 176);
+        check(mid != nullptr && mid->id == right, "overlapping boxes: exact midpoint breaks to right/front ant (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* r = f.hud.pick_ant_at(f.world(), 194, 176);
+        check(r != nullptr && r->id == right, "overlapping boxes: closer right combat ant wins at x=194 (spawn order " + std::to_string(order) + ")");
         const sim::AntSnapshot* b = f.hud.pick_ant_at(f.world(), 170, 176);
         check(b != nullptr && b->id == left, "the left ant alone at x=170");
     }

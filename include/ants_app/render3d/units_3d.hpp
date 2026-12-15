@@ -111,6 +111,7 @@ public:
                                                              float tx, float tz) noexcept;
     const std::vector<InstanceData3D>& instances() const noexcept { return flat_instances_; }
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
+    uint64_t shadow_pose_hash() const noexcept { return shadow_pose_hash_; }
     uint32_t active_lod() const noexcept { return active_lod_; }
     uint64_t approx_vram_bytes() const noexcept { return vram_bytes_; }
 
@@ -131,6 +132,9 @@ private:
     struct WalkTrack {
         float prev_tx{0.0f};
         float prev_tz{0.0f};
+        float smooth_tx{0.0f};
+        float smooth_tz{0.0f};
+        float smooth_yaw{0.0f};
         float last_time{0.0f};
         float last_move_time{-10.0f};
         float time_since_step{0.0f};
@@ -158,6 +162,7 @@ private:
     std::unordered_map<uint32_t, WalkTrack> walks_;
     std::unordered_map<uint32_t, ants::sim::AntType> last_normal_type_;
     uint64_t collect_epoch_{0};
+    uint64_t shadow_pose_hash_{14695981039346656037ull};
     uint32_t active_lod_{0};
     uint64_t vram_bytes_{0};
 };
