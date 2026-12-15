@@ -1301,6 +1301,17 @@
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
         isSoundMuted: () => Boolean(state.chatChimeMuted),
+        getUiAudioSettings: () => ({
+          uiAudioVolume: state.settings.uiAudioVolume,
+          uiAudioMuted: Boolean(state.settings.uiAudioMuted),
+          notifyJoinSound: state.settings.notifyJoinSound !== false,
+          notifyLeaveSound: state.settings.notifyLeaveSound !== false,
+          notifyLobbyChatSound: state.settings.notifyLobbyChatSound !== false,
+        }),
+        isLobbyChatInputFocused: () => {
+          const inputEl = $('roomChatInput');
+          return Boolean(inputEl && document.activeElement === inputEl);
+        },
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
           state.chatExpanded = true;
@@ -1481,6 +1492,39 @@
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
     isDiscordSignedIn,
+    getSignedInProfile: () => {
+      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+        const rawAvatarUrl = state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
+        const avatarFailed =
+          typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
+        return {
+          signedIn: true,
+          provider: 'discord',
+          name: state.discordUser.name || '',
+          nick: state.discordUser.nick || state.discordUser.name || '',
+          tag: state.discordUser.tag || '',
+          role: state.discordUser.role || 'none',
+          avatarUrl: rawAvatarUrl && !avatarFailed ? rawAvatarUrl : '',
+        };
+      }
+      if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+        return {
+          signedIn: true,
+          provider: 'dev',
+          name: state.devUser,
+          nick: state.devUser,
+          tag: '',
+          role: 'none',
+          avatarUrl: '',
+        };
+      }
+      return { signedIn: false };
+    },
+    previewUiAudio: (volumePercent) => {
+      if (chatPlusCtrl && typeof chatPlusCtrl.previewUiAudio === 'function') {
+        chatPlusCtrl.previewUiAudio(volumePercent);
+      }
+    },
     getDefaultGuestName: () => getDefaultGuestName(),
     getActivePlayName: () => getActivePlayDisplayName(),
     hasCustomGuestName: () => Boolean(loadStoredGuestName()),
@@ -1892,6 +1936,9 @@
   }
 
   function updateProfileHeader() {
+    if (modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
+      modalsCtrl.refreshProfileCard();
+    }
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
@@ -3216,6 +3263,9 @@
     client.on('left', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       appendRoomChatLine('System', `${ev.name || 'Player'} left the lobby.`, 'sys');
+      if (chatPlusCtrl && typeof chatPlusCtrl.playLeaveChime === 'function') {
+        chatPlusCtrl.playLeaveChime();
+      }
       pollHubState();
     });
 
@@ -3228,8 +3278,12 @@
       if (client !== state.lobbyClient || !ev) return;
       const r = state.lobby.serverRoom;
       const author = (r && r.slots && r.slots[ev.sender] && r.slots[ev.sender].name) || (SEAT_META[ev.sender] && SEAT_META[ev.sender].name) || 'Player';
-      const kind = ev.sender === state.lobby.youSeat ? 'gold' : 'blue';
+      const isSelf = ev.sender === state.lobby.youSeat;
+      const kind = isSelf ? 'gold' : 'blue';
       appendRoomChatLine(author, ev.text, kind);
+      if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
+        chatPlusCtrl.playLobbyChatChime({ isSelf: false });
+      }
     });
 
     client.on('notice', (ev) => {

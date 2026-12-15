@@ -22,6 +22,11 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'closeAction',
   'startCardSeconds',
   'hideTutorialBanner',
+  'uiAudioVolume',
+  'uiAudioMuted',
+  'notifyJoinSound',
+  'notifyLeaveSound',
+  'notifyLobbyChatSound',
 ]);
 
 const ALLOWED_CLOSE_ACTIONS = new Set(['ask', 'tray', 'quit']);
@@ -152,6 +157,22 @@ function sanitizeSettingsPatch(patch) {
     }
     if (key === 'hideTutorialBanner') {
       out.hideTutorialBanner = Boolean(patch[key]);
+      continue;
+    }
+    if (key === 'uiAudioVolume') {
+      const n = Number(patch[key]);
+      if (Number.isFinite(n)) {
+        out.uiAudioVolume = Math.max(0, Math.min(100, Math.round(n)));
+      }
+      continue;
+    }
+    if (
+      key === 'uiAudioMuted' ||
+      key === 'notifyJoinSound' ||
+      key === 'notifyLeaveSound' ||
+      key === 'notifyLobbyChatSound'
+    ) {
+      out[key] = Boolean(patch[key]);
       continue;
     }
     out[key] = patch[key];
