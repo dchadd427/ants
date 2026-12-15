@@ -321,6 +321,7 @@ void Application::set_app_active(bool active) {
         hold_music(!active);
         return;
     }
+    if (!config_.focus_loss_closes_music) return;            // the web build: the piece plays on while the page is not the focused one
     if (!active) {
         if (music_open_) {
             music_resume_on_activate_ = true;

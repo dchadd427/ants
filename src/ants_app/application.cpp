@@ -1026,6 +1026,8 @@ void Application::refresh_page_visibility() {
 
 bool Application::background_pump() {
     refresh_page_visibility();                               // (what the browser says, not only what its events said)
+    // A hidden page draws no frame, so nothing else starts the piece that follows one that ended (a wish for other music waits for the page to be shown)
+    if (is_running_ && !advancing_ && page_hidden_ && pending_music_ == PendingMusic::None) update_music(0.0f);
     return background_step();
 }
 

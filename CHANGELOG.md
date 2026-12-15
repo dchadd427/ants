@@ -26,6 +26,11 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## Next
+
+**Fixes:**
+- In the browser, switching tabs or minimising the window no longer stops or restarts the music.
+
 ## v0.28.0 - 2026-12-15 - Desktop Polish, On My Way Ping, Lobby Audio, and Discord Join
 
 **For players:**
