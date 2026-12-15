@@ -399,6 +399,7 @@
     lobbyClient: null,
     planSyncTimer: null,
     mapMakerLoadedUrl: '',
+    mapMakerPendingUrl: '',
     ws: null,
     wsConnected: false,
     wsAuthenticated: false,
@@ -1783,7 +1784,7 @@
       const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
       const targetUrl = `${base}/mapmaker?embed=1&theme=${themeParam}`;
       if (frame && state.mapMakerLoadedUrl !== base) {
-        state.mapMakerLoadedUrl = base;
+        state.mapMakerPendingUrl = base;
         frame.src = targetUrl;
       }
       syncThemeToMapMakerFrame(state.settings.theme);
@@ -7316,7 +7317,17 @@
     if (tabMapMaker) tabMapMaker.addEventListener('click', () => setActiveView('mapmaker'));
     const mmFrame = $('mapMakerFrame');
     if (mmFrame) {
-      mmFrame.addEventListener('load', () => syncThemeToMapMakerFrame(state.settings.theme));
+      mmFrame.addEventListener('load', () => {
+        if (state.mapMakerPendingUrl) {
+          state.mapMakerLoadedUrl = state.mapMakerPendingUrl;
+          state.mapMakerPendingUrl = '';
+        }
+        syncThemeToMapMakerFrame(state.settings.theme);
+      });
+      mmFrame.addEventListener('error', () => {
+        state.mapMakerLoadedUrl = '';
+        state.mapMakerPendingUrl = '';
+      });
     }
     $('profilePill').addEventListener('click', () => {
       if (nameSheetCtrl) nameSheetCtrl.open();
