@@ -6,7 +6,7 @@ A faithful, deterministic C++17 remake and modern 3D port of the 1998 real-time 
 
 The engine loads the original game's data archive (`ants.chd`) and maps (`Maps/*.LVL`) directly without pre-conversion, with simulation mechanics re-derived from the original program ([The original program](docs/ORIGINAL_PROGRAM.md)).
 
-**Current version: v0.27.4** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history.
+**Current version: v0.28.0** (shown in-game alongside FPS and ping when enabled; see [Network play and bots](docs/MULTIPLAYER.md)). The releases since v0.17.1 are in the short **[What’s new](CHANGELOG.md)** (also published at **[beta.playants.org/changelog](https://beta.playants.org/changelog)**); the releases before v0.17.1 are only in git history.
 
 ## Highlights
 
@@ -138,6 +138,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 - [`MAP_EDITOR_TESTS.md`](docs/MAP_EDITOR_TESTS.md): Map Maker node checks, wiring tests, and opt-in browser checks
 - [`MAP_PAGES.md`](docs/MAP_PAGES.md): static map library pages (`/map/NAME`, `/map-library`) and slug ledger
 - [`MAP_AI.md`](docs/MAP_AI.md): external AI assistant relay, scoped API keys, MCP/HTTP tools, and `/ai/skills/`
+- [`DISCORD_BRIDGE.md`](docs/DISCORD_BRIDGE.md): owner-only self-hosted Discord MCP and REST bridge for multi-AI access
 - [`MAP_SUBMISSIONS.md`](docs/MAP_SUBMISSIONS.md): player map submissions, validation rules, `/admin` review, and bot-match controls
 - [`BOTS.md`](docs/BOTS.md): virtual-client bot architecture, fairness rules, and difficulty levels (plus [`docs/reverse_engineering/bomb_gates.md`](docs/reverse_engineering/bomb_gates.md))
 - [`BOT_TACTICS.md`](docs/BOT_TACTICS.md): task ranks, strategy, power-ups, defence, raids, and aggression
@@ -150,6 +151,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 - [`BOT_FIGHT.md`](docs/BOT_FIGHT.md): Hard bot quick-kills, hunting, and `bot_watch`
 - [`BOT_187.md`](docs/BOT_187.md): 187 mode brawl tactics and measurements
 - [`BOT_NAMES.md`](docs/BOT_NAMES.md): bot display names and reserved naming rules
+- [`ELECTRON_LAUNCH_SPLASH.md`](docs/ELECTRON_LAUNCH_SPLASH.md): Electron desktop launch splash window and readiness handoff
 
 ## Reverse Engineering & Historical Preservation
 

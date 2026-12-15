@@ -1,0 +1,184 @@
+# Compute-only worker node stack for scaling Ants across extra hosts (Server 2, Server 3, ...).
+# Runs a dedicated game-server shard (`ants-server`) with optional web edge (`ants`, profile `web`)
+# and image converter (`ants-img`, profile `img`) — and NO `ants-hub` container. All chat, login,
+# moderation, and shard aggregation remain on Server 1's single `ants-hub` (backed by external MariaDB).
+#
+# Quick start (1-command spin-up on a fresh worker host):
+#   Compute-only shard:
+#     docker compose -f docker-compose.worker.yml up -d --build
+#   Shard + web edge (for a cloud ALB / external L7 load balancer):
+#     docker compose -f docker-compose.worker.yml --profile web up -d --build
+#   Shard + web edge + offloaded image converter:
+#     docker compose -f docker-compose.worker.yml --profile web --profile img up -d --build
+#
+# Set these values in a local `.env` file beside this file (never commit `.env` to git):
+#
+#   ANTS_SHARD_NAME=ants-server-s2                  container name for this shard (optional; default: ants-server)
+#   ANTS_WORKER_BIND_PREFIX=10.10.0.12:             host bind prefix for shard ports 4002/4010/4020 (default: 127.0.0.1:).
+#                                                   Set to this host's Private LAN IP + trailing colon so ONLY Server 1
+#                                                   and the private ALB/proxy can reach the shard — never bind to a public IP.
+#   ANTS_SERVER_SECRET=<a long random secret>       bearer secret for the :4010 control door (including POST /drain).
+#   ANTS_ADMIN_GATE_SECRET=<32+ characters>         shared admin-gate signing key matching Server 1's ants-hub.
+#   ANTS_TRUSTED_PROXIES=10.10.0.0/24,172.16.0.0/12 reverse proxies whose X-Client-Address ants-server trusts (empty: private networks).
+#   ANTS_BOT_MATCH_EVERY_MIN=0                      scheduled bot matches on worker shards (default: 0 = OFF so only Server 1 schedules them).
+#   ANTS_MAPS_DIR=/path/on/host/maps                optional read-only folder of extra .lvl maps synced from Server 1 or NFS/S3.
+#   ANTS_RESULTS_DIR=ants-worker-results            isolated per-worker results volume/path (NEVER share /results/restart across hosts:
+#                                                   ants_server holds an exclusive flock on /results/restart/.lock).
+#
+# Optional `--profile web` (`ants` Nginx edge) variables:
+#   ANTS_HUB_HOST=10.10.0.11                        REQUIRED with --profile web: Server 1's private IP or internal hostname (no port)
+#                                                   where Server 1's `ants-hub` (:4040) is reachable over the private LAN.
+#   ANTS_SERVER_HOST=ants-server                    upstream game server host for this worker's nginx (default: local `ants-server`).
+#   ANTS_DNS_RESOLVER=127.0.0.11                    optional DNS resolver IP/host[:port] for nginx dynamic upstreams.
+#   ANTS_WEB_BIND_PREFIX=10.10.0.12:                host bind prefix for the web port (default: 127.0.0.1:; set to private LAN IP for ALB).
+#   ANTS_PORT=19980                                 host port for the web edge (default: 19980).
+#   ANTS_TRUSTED_PROXIES_FILE=/etc/ants/proxies.conf absolute path to an existing real-IP file on the host (copy docker/trusted-proxies-alb.conf
+#                                                   and narrow set_real_ip_from to your cloud ALB / Private LAN CIDRs).
+#   ANTS_HUB_IMAGES_DIR=ants-worker-hub-images      optional read-only shared mount for /hub/img/* (or route /hub/img/* directly to Server 1 on ALB).
+#
+# Optional `--profile img` (`ants-img` stateless image converter) variables:
+#   ANTS_IMG_BIND_PREFIX=10.10.0.12:                host bind prefix for port 4050 (default: 127.0.0.1:; restrict strictly to private LAN).
+#   ANTS_IMG_PORT=4050                              host port for the image converter (default: 4050).
+#
+# Optional external MariaDB variables (shared with Server 1's external MariaDB; `server` schema v12 DDL in hub/store/mariadb_ddl.py):
+#   ANTS_DB_HOST, ANTS_DB_PORT, ANTS_DB_USER, ANTS_DB_PASSWORD, ANTS_DB_SERVER, ANTS_DB_TLS, ANTS_DB_CA_FILE
+#
+# See docs/LOAD_BALANCING.md ("Multi-Server Scale-Up & Scale-Down Playbook") for full setup and zero-drop `POST /drain` teardown.
+services:
+  ants-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+      args:
+        ANTS_BUILD_ID: ${ANTS_BUILD_ID:-}
+    container_name: ${ANTS_SHARD_NAME:-ants-server}
+    restart: unless-stopped
+    # Flush durable restart records on SIGTERM before Docker sends SIGKILL; use POST /drain on :4010 for zero-drop scale-down.
+    stop_grace_period: 15s
+    command: ["--port", "4001", "--ws-port", "4002", "--ctl-port", "4010", "--demo-rooms", "${ANTS_DEMO_ROOMS:-48}", "--demo-map", "${ANTS_DEMO_MAP:-TREASURE.LVL}", "--demo-maps", "${ANTS_DEMO_MAPS:-TINY.LVL,SMALL.LVL,MEDIUM.LVL,GAUNTLET.LVL,TREASURE.LVL,ISLANDS.LVL}", "--log-mb", "4", "--bot-match-every-min", "${ANTS_BOT_MATCH_EVERY_MIN:-0}", "--submit-port", "${ANTS_SUBMIT_PORT:-0}", "--test-map-port", "${ANTS_TEST_MAP_PORT:-4031}", "--counts-port", "${ANTS_COUNTS_PORT:-4032}", "--replay-demo", "--replays-days", "${ANTS_REPLAY_DAYS:-90}", "--replays-max-mb", "${ANTS_REPLAY_MAX_MB:-1024}", "--replay-port", "${ANTS_REPLAY_PORT:-4020}"]
+    environment:
+      ANTS_SERVER_SECRET: ${ANTS_SERVER_SECRET:-}
+      ANTS_ADMIN_GATE_SECRET: ${ANTS_ADMIN_GATE_SECRET:-}
+      ANTS_TRUSTED_PROXIES: ${ANTS_TRUSTED_PROXIES:-}
+      # Optional shared MariaDB config (consistent with Server 1; server schema v12 DDL in hub/store/mariadb_ddl.py)
+      ANTS_DB_HOST: ${ANTS_DB_HOST:-}
+      ANTS_DB_PORT: ${ANTS_DB_PORT:-}
+      ANTS_DB_USER: ${ANTS_DB_USER:-}
+      ANTS_DB_PASSWORD: ${ANTS_DB_PASSWORD:-}
+      ANTS_DB_SERVER: ${ANTS_DB_SERVER:-}
+      ANTS_DB_TLS: ${ANTS_DB_TLS:-}
+      ANTS_DB_CA_FILE: ${ANTS_DB_CA_FILE:-}
+    volumes:
+      - ${ANTS_MAPS_DIR:-ants-maps}:/maps:ro
+      - ${ANTS_RESULTS_DIR:-ants-worker-results}:/results
+    ports:
+      # Loopback by default; set ANTS_WORKER_BIND_PREFIX=<private-lan-ip>: on your Private LAN so Server 1 and the ALB can reach this shard.
+      - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_WS_PORT:-4002}:4002"
+      - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_CTL_PORT:-4010}:4010"
+      - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_REPLAY_PORT:-4020}:4020"
+    networks:
+      - ants-worker-internal
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/4001 && exec 4<>/dev/tcp/127.0.0.1/4002 && printf 'GET /healthz HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\n\\r\\n' >&4 && read -t 2 -r line <&4 && [[ $$line == 'HTTP/1.1 200 '* ]]"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 64
+    mem_limit: 1536m
+    cpus: 2
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional web/edge Nginx tier (`--profile web`): serves static assets/WASM, proxies /ws* to local `ants-server`,
+  # and proxies /hub/* + /hub/ws to Server 1's single `ants-hub` via ANTS_HUB_HOST.
+  ants:
+    profiles: ["web"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        ANTS_BUILD_ID: ${ANTS_BUILD_ID:-}
+    container_name: ${ANTS_WEB_CONTAINER_NAME:-ants-worker-web}
+    restart: unless-stopped
+    environment:
+      ANTS_DNS_RESOLVER: ${ANTS_DNS_RESOLVER:-}
+      ANTS_SERVER_HOST: ${ANTS_SERVER_HOST:-ants-server}
+      ANTS_HUB_HOST: ${ANTS_HUB_HOST:-}
+    volumes:
+      - ${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro
+      - ${ANTS_HUB_IMAGES_DIR:-ants-worker-hub-images}:/srv/hub-img:ro
+    ports:
+      - "${ANTS_WEB_BIND_PREFIX-127.0.0.1:}${ANTS_PORT:-19980}:80"
+    networks:
+      - ants-worker-internal
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/healthz || exit 1"]
+      interval: 10s
+      timeout: 3s
+      start_period: 3s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    mem_limit: 512m
+    cpus: 2
+    tmpfs:
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m
+      - /var/run:rw,noexec,nosuid,nodev,size=16m
+      - /var/log/ants:rw,noexec,nosuid,nodev,size=128m
+      - /tmp:rw,noexec,nosuid,nodev,size=64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Optional stateless image converter (`--profile img`): zero secrets, zero volumes, read-only FS.
+  # Bind ANTS_IMG_BIND_PREFIX strictly to loopback or the isolated private LAN reachable only by Server 1's ants-hub.
+  ants-img:
+    profiles: ["img"]
+    build:
+      context: .
+      dockerfile: Dockerfile.img
+    container_name: ${ANTS_IMG_CONTAINER_NAME:-ants-worker-img}
+    restart: unless-stopped
+    ports:
+      - "${ANTS_IMG_BIND_PREFIX-127.0.0.1:}${ANTS_IMG_PORT:-4050}:4050"
+    networks:
+      - ants-worker-internal
+    healthcheck:
+      test: ["CMD", "python", "/app/imgconv/health.py"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 16
+    mem_limit: 768m
+    cpus: 1
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=64m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  ants-worker-results:
+  ants-maps:
+  ants-worker-hub-images:
+
+networks:
+  ants-worker-internal:

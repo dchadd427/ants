@@ -4393,6 +4393,7 @@ dialog.map-picker-dialog[open] {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 6px 10px 8px;
   border-top: 1px solid var(--border);
@@ -4421,6 +4422,29 @@ dialog.map-picker-dialog[open] {
 .legal-link:hover {
   color: var(--gold);
   text-decoration: underline;
+}
+.footer-version-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  cursor: pointer;
+}
+.footer-version-btn:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.footer-version-btn.is-checking {
+  color: var(--gold);
+  opacity: 0.85;
+}
+.footer-version-btn.is-update-ready {
+  color: var(--gold);
+  font-weight: 600;
 }
 
 /* Match History Custom Filter Toolbar */
@@ -4483,4 +4507,75 @@ dialog.map-picker-dialog[open] {
 }
 .history-select:focus {
   border-color: var(--border-gold);
+}
+
+/* Settings -> Unified Signed-In Profile Identity Card */
+.s-profile-identity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: rgba(7, 11, 16, 0.62);
+  border: 1px solid var(--border);
+}
+.s-profile-avatar {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--gold);
+  background: rgba(240, 188, 86, 0.14);
+  border: 1px solid var(--border-gold);
+}
+.s-profile-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.s-profile-meta {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.s-profile-name-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.s-profile-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: var(--gold);
+  background: rgba(240, 188, 86, 0.14);
+  border: 1px solid var(--border-gold);
+}
+.s-profile-nick {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.s-profile-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
 }

@@ -1,0 +1,608 @@
+"""Owner-only Discord MCP + REST bridge door (docs/DISCORD_BRIDGE.md).
+
+Management routes (strictly Owner-only -- anonymous gets 401, regular users / Mods / non-owner Admins ALWAYS get 403):
+  GET  /hub/discord/manage/status          bridge configuration status, runtime toggle, active keys (no secrets), allowlisted channels, recent audit log, CSRF token
+  POST /hub/discord/manage/toggle          {"enabled": true|false} runtime kill switch
+  POST /hub/discord/manage/keys            {"name", "scope": "read"|"write", "days": 7|30|90} create key (raw key shown ONCE)
+  POST /hub/discord/manage/keys/revoke     {"id"} revoke key immediately
+  POST /hub/discord/manage/channels        {"channel_id", "label", "allow_write": true|false} add/update allowlisted channel
+  POST /hub/discord/manage/channels/remove {"channel_id"} remove channel from allowlist
+
+AI agent routes (Bearer key authentication, no cookies, no CORS, fail-closed when DISCORD_BOT_TOKEN is unset or runtime kill switch is off):
+  POST /hub/discord/mcp                    Streamable HTTP MCP (JSON-RPC 2.0)
+  POST /hub/discord/v1/call                REST tool call {"tool", "args"}
+  GET  /hub/discord/v1/openapi.json        OpenAPI 3.1 document
+
+Security invariants:
+  - DISCORD_BOT_TOKEN lives strictly in server memory (`cfg.discord_bridge_token`, `repr=False`) and is NEVER returned in any API response, error, or log.
+  - Key format: `antsdc_<8-hex-id>_<43-base64url-secret>`. Only SHA-256 of secret is stored; verified with `hmac.compare_digest` even on missing IDs.
+  - Default-deny channel allowlist: AI agents can never read, search, list, or post to any channel not explicitly allowlisted by the Owner.
+  - Write protection: `post_message` requires BOTH a `write`-scoped key AND a channel with `allow_write=True`, and always sends `allowed_mentions: {"parse": []}`.
+"""
+import asyncio
+import hashlib
+import hmac
+import re
+import secrets
+import time
+
+from . import aikeys, config, discord as discordmod, discordmcp, discordtools, http, limits as limitmod, text as textrules
+from .store import StoreError
+
+PREFIX = "/hub/discord/"
+KEY_PREFIX = "antsdc_"
+KEY_RE = re.compile(r"antsdc_([0-9a-f]{8})_([A-Za-z0-9_-]{43})\Z")
+NO_SUCH_DIGEST = hashlib.sha256(b"no such discord bridge key").hexdigest()
+DAYS = (7, 30, 90)
+CSRF_HEADER = "x-ants-csrf"
+DIGITS = re.compile(r"[0-9]{1,9}\Z")
+LABEL_MAX = 64
+
+MANAGE_ROUTES = {
+    "/hub/discord/manage/status": ("GET",),
+    "/hub/discord/manage/toggle": ("POST",),
+    "/hub/discord/manage/keys": ("POST",),
+    "/hub/discord/manage/keys/revoke": ("POST",),
+    "/hub/discord/manage/channels": ("POST",),
+    "/hub/discord/manage/channels/remove": ("POST",),
+}
+AI_ROUTES = {
+    "/hub/discord/mcp": ("POST",),
+    "/hub/discord/v1/call": ("POST",),
+    "/hub/discord/v1/openapi.json": ("GET",),
+}
+ROUTES = dict(MANAGE_ROUTES, **AI_ROUTES)
+
+
+def digest(secret):
+    return hashlib.sha256(secret.encode("ascii")).hexdigest()
+
+
+def new_key():
+    """Return `(key_id, full_key, sha256_digest)`."""
+    key_id, secret = secrets.token_hex(4), secrets.token_urlsafe(32)
+    return key_id, "%s%s_%s" % (KEY_PREFIX, key_id, secret), digest(secret)
+
+
+def bearer(header):
+    """Parse `Authorization: Bearer antsdc_<id>_<secret>` -> `(key_id, secret)` or None."""
+    if not isinstance(header, str):
+        return None
+    scheme, _, value = header.partition(" ")
+    found = KEY_RE.match(value) if scheme.lower() == "bearer" and value == value.strip() else None
+    return (found.group(1), found.group(2)) if found else None
+
+
+def judge(store, header, now):
+    """Validate bearer header in constant time; returns `DiscordBridgeKey` or None."""
+    given = bearer(header)
+    row = store.discord_bridge_key(given[0]) if given else None
+    kept = row.digest if row is not None else NO_SUCH_DIGEST
+    candidate = given[1] if given else ""
+    same = hmac.compare_digest(kept.encode("ascii"), digest(candidate).encode("ascii"))
+    if row is None or not same or row.revoked or row.ends <= now:
+        return None
+    return row
+
+
+class Refused(Exception):
+    def __init__(self, answer):
+        super().__init__("refused")
+        self.answer = answer
+
+
+class ToolError(Exception):
+    def __init__(self, code, message=""):
+        super().__init__(code)
+        self.code = code
+        self.message = message or discordtools.ERRORS[code][1]
+
+
+class Budgets:
+    """Rate limits for AI calls on the Discord bridge."""
+
+    def __init__(self, limits, clock):
+        self.clock = clock
+        self.keys = limitmod.RateByAccount(limits.discord_bridge_key_burst, limits.discord_bridge_key_refill_seconds)
+        self.hour = limitmod.TokenBucket(limits.discord_bridge_hour, 3600.0 / limits.discord_bridge_hour, clock())
+        self.writes = limitmod.TokenBucket(limits.discord_bridge_write_burst, limits.discord_bridge_write_refill_seconds, clock())
+        self.bad = limitmod.RateByAddress(limits.discord_bridge_bad_burst, limits.discord_bridge_bad_refill_seconds)
+
+    def address_spent(self, address):
+        bucket = self.bad.buckets.get(address)
+        return bucket is not None and not bucket.ready(self.clock())
+
+    def bad_key(self, address):
+        self.bad.take(address, self.clock())
+
+    def take(self, key_id):
+        now = self.clock()
+        if key_id not in self.keys.buckets:
+            if len(self.keys.buckets) >= self.keys.keys_max:
+                self.keys.forget_idle(now)
+                if len(self.keys.buckets) >= self.keys.keys_max:
+                    return False
+            self.keys.buckets[key_id] = limitmod.TokenBucket(self.keys.burst, self.keys.refill, now)
+        bucket = self.keys.buckets[key_id]
+        if not (bucket.ready(now) and self.hour.ready(now)):
+            return False
+        bucket.take(now)
+        self.hour.take(now)
+        return True
+
+    def take_write(self):
+        return self.writes.take(self.clock())
+
+    def forget_idle(self, now):
+        self.keys.forget_idle(now)
+        self.bad.forget_idle(now)
+
+
+class Door:
+    def __init__(self, hub, client=None):
+        self.hub = hub
+        self.client = client if client is not None else discordmod.Discord(hub.cfg, hub.limits)
+        self.budgets = Budgets(hub.limits, hub.clock)
+        self.manage_rate = limitmod.RateByAddress(hub.limits.discord_bridge_manage_burst, hub.limits.discord_bridge_manage_refill_seconds)
+        self.in_flight = 0
+        self.csrf_key = None
+        self.next_log = float("-inf")
+
+    def forget_idle(self, now):
+        self.manage_rate.forget_idle(now)
+        self.budgets.forget_idle(now)
+
+    @staticmethod
+    def fail(status, code, headers=None):
+        return http.response(status, {"error": code}, headers)
+
+    @staticmethod
+    def refusal(code, message="", headers=None):
+        status, own = discordtools.ERRORS[code]
+        extra = dict(headers or {})
+        if status == 429:
+            extra.setdefault("Retry-After", "5")
+        if status == 401:
+            extra.setdefault("WWW-Authenticate", "Bearer")
+        return http.response(status, {"ok": False, "error": code, "message": message or own}, extra)
+
+    def noted(self, why, address):
+        now = self.hub.clock()
+        if now >= self.next_log:
+            self.next_log = now + 1.0
+            self.hub.log.event("discord_bridge_refuse", why=why, tag=self.hub.log.tag(address))
+
+    # ---- request dispatch --------------------------------------------------------------------------------------------------------------------
+
+    async def serve(self, request, reader, address, release=None):
+        try:
+            path = request.split()[0]
+            methods = ROUTES.get(path)
+            if methods is None or "?" in request.path:
+                return self.fail(404, "not_found")
+            if request.method not in methods:
+                return self.fail(405, "method", {"Allow": ", ".join(methods)})
+            is_manage = path in MANAGE_ROUTES
+            limit = self.hub.limits.discord_bridge_manage_body_max if is_manage else self.hub.limits.discord_bridge_body_max
+            length = self.framing(request, request.method == "POST", limit)
+            if is_manage:
+                return await self.manage(request, reader, address, path, length)
+            return await self.ai_door(request, reader, address, path, length, release or (lambda: None))
+        except Refused as e:
+            return e.answer
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError):
+            return self.fail(400, "body")
+        except StoreError as e:
+            self.hub.store_trouble(e)
+            return self.fail(503, "busy")
+        except Exception as e:
+            self.hub.log.event("error", kind=type(e).__name__, where="discord_bridge")
+            return self.fail(500, "error")
+
+    def framing(self, request, post, limit):
+        h = request.headers
+        if "transfer-encoding" in h:
+            raise Refused(self.fail(400, "body"))
+        length = h.get("content-length", "0")
+        if not post:
+            if length != "0":
+                raise Refused(self.fail(400, "body"))
+            return 0
+        if not DIGITS.match(length) or int(length) < 1:
+            raise Refused(self.fail(400, "body"))
+        if int(length) > limit:
+            raise Refused(self.fail(413, "body"))
+        return int(length)
+
+    async def body(self, reader, length):
+        return await asyncio.wait_for(reader.readexactly(length), self.hub.limits.handshake_seconds)
+
+    # ---- Owner-only management routes --------------------------------------------------------------------------------------------------------
+
+    def same_origin(self, request, post):
+        origin, site = request.headers.get("origin"), request.headers.get("sec-fetch-site")
+        if post:
+            return bool(origin) and origin == self.hub.cfg.origin and site == "same-origin"
+        return (origin is None or (bool(origin) and origin == self.hub.cfg.origin)) and site == "same-origin"
+
+    def csrf_token(self, who):
+        if self.csrf_key is None:
+            self.csrf_key = hmac.new(self.hub.store.secret(), b"ants-discord-bridge-csrf-v1", hashlib.sha256).digest()
+        message = b"dc-csrf1\0" + (who.session or "").encode("ascii") + b"\0" + self.hub.chat.ref(who.account_id).encode("ascii")
+        return hmac.new(self.csrf_key, message, hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def shown_key(row):
+        return {"id": row.id, "name": row.name, "scope": row.scope, "made": row.made, "ends": row.ends, "used": row.used, "calls": row.calls}
+
+    @staticmethod
+    def shown_channel(row):
+        return {"channel_id": row.channel_id, "label": row.label, "allow_write": row.allow_write, "added": row.added}
+
+    async def manage(self, request, reader, address, path, length):
+        hub, h = self.hub, request.headers
+        post = request.method == "POST"
+        if not self.manage_rate.take(address, hub.clock()):
+            return self.fail(429, "rate", {"Retry-After": "5"})
+        if not self.same_origin(request, post):
+            return self.fail(403, "origin")
+        if post and h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self.fail(415, "type")
+        who = await hub.identify(h)
+        if who is None or who.kind != "web":
+            return self.fail(401, "login")
+        # STRICT OWNER-ONLY CHECK: non-owner Admins, Moderators, and regular users ALWAYS receive 403 owner_only.
+        if not hub.admin.is_owner(who.account_id):
+            return self.fail(403, "owner_only")
+        if post:
+            given = h.get(CSRF_HEADER)
+            if not (given and hmac.compare_digest(given.encode("latin-1"), self.csrf_token(who).encode("ascii"))):
+                return self.fail(403, "csrf")
+
+        if path == "/hub/discord/manage/status":
+            def _load():
+                enabled = hub.store.discord_bridge_enabled()
+                keys = [self.shown_key(r) for r in hub.store.discord_bridge_keys()]
+                channels = [self.shown_channel(c) for c in hub.store.discord_bridge_channels()]
+                log_rows = [
+                    {"at": r[0], "key_id": r[1], "tool": r[2], "channel_id": r[3], "ok": bool(r[4]), "ms": r[5]}
+                    for r in hub.store.discord_bridge_log_recent(50)
+                ]
+                return enabled, keys, channels, log_rows
+
+            enabled, keys, channels, recent_log = await hub.run_db(_load)
+            return http.response(200, {
+                "ok": True,
+                "configured": hub.cfg.discord_bridge_on,
+                "enabled": enabled,
+                "active": bool(hub.cfg.discord_bridge_on and enabled),
+                "guild_configured": bool(hub.cfg.discord_bridge_guild),
+                "keys": keys,
+                "channels": channels,
+                "recent_log": recent_log,
+                "max_keys": hub.limits.discord_bridge_keys_live,
+                "max_channels": hub.limits.discord_bridge_channels_max,
+                "days": list(DAYS),
+                "csrf": self.csrf_token(who),
+                "untrusted": True,
+                "untrusted_fields": ["keys[].name", "channels[].label"],
+            })
+
+        data = discordtools.parse(await self.body(reader, length))
+        if not isinstance(data, dict):
+            return self.fail(400, "bad")
+
+        if path == "/hub/discord/manage/toggle":
+            if set(data) != {"enabled"} or type(data["enabled"]) is not bool:
+                return self.fail(400, "bad")
+            await hub.run_db(hub.store.discord_bridge_set_enabled, data["enabled"])
+            hub.log.event("discord_bridge_toggle", enabled=int(data["enabled"]))
+            return http.response(200, {"ok": True, "enabled": data["enabled"], "active": bool(hub.cfg.discord_bridge_on and data["enabled"])})
+
+        if path == "/hub/discord/manage/keys":
+            if set(data) != {"name", "scope", "days"}:
+                return self.fail(400, "bad")
+            name, _ = aikeys.clean_name(data["name"], hub.limits.discord_bridge_name_chars)
+            scope, days = data["scope"], data["days"]
+            if name is None or scope not in discordtools.SCOPES or type(days) is not int or days not in DAYS:
+                return self.fail(400, "bad")
+
+            def _insert():
+                for _ in range(5):
+                    kid, raw_key, kept = new_key()
+                    added = hub.store.discord_bridge_key_add(kid, name, scope, kept, days * 86400, hub.limits.discord_bridge_keys_live, hub.limits.discord_bridge_keys_day)
+                    if added != "id":
+                        return kid, raw_key, added
+                return kid, raw_key, added
+
+            key_id, raw_key, row = await hub.run_db(_insert)
+            if row == "live":
+                return self.fail(409, "live")
+            if row == "day":
+                return self.fail(429, "day", {"Retry-After": "60"})
+            if row == "id":
+                return self.fail(503, "busy", {"Retry-After": "5"})
+            hub.log.event("discord_bridge_key_made", key=key_id, scope=scope, days=days)
+            return http.response(200, {"ok": True, "key": raw_key, **self.shown_key(row)})
+
+        if path == "/hub/discord/manage/keys/revoke":
+            if set(data) != {"id"} or not isinstance(data["id"], str):
+                return self.fail(400, "bad")
+            if not await hub.run_db(hub.store.discord_bridge_key_revoke, data["id"]):
+                return self.fail(404, "no_key")
+            hub.log.event("discord_bridge_key_revoke", key=data["id"])
+            return http.response(200, {"ok": True})
+
+        if path == "/hub/discord/manage/channels":
+            if not (set(data) <= {"channel_id", "label", "allow_write"} and "channel_id" in data):
+                return self.fail(400, "bad")
+            channel_id = data.get("channel_id")
+            if not isinstance(channel_id, str) or not config.SNOWFLAKE.match(channel_id):
+                return self.fail(400, "bad")
+            allow_write = data.get("allow_write", False)
+            if type(allow_write) is not bool:
+                return self.fail(400, "bad")
+            raw_label = data.get("label", "")
+            if raw_label == "":
+                label = ""
+            else:
+                cleaned, _ = textrules.clean_line(raw_label)
+                if cleaned is None or len(cleaned) > LABEL_MAX:
+                    return self.fail(400, "bad")
+                label = cleaned
+            row = await hub.run_db(hub.store.discord_bridge_channel_set, channel_id, label, allow_write, hub.limits.discord_bridge_channels_max)
+            if row == "limit":
+                return self.fail(409, "limit")
+            hub.log.event("discord_bridge_channel_set", allow_write=int(allow_write))
+            return http.response(200, {"ok": True, "channel": self.shown_channel(row)})
+
+        if path == "/hub/discord/manage/channels/remove":
+            if set(data) != {"channel_id"} or not isinstance(data["channel_id"], str) or not config.SNOWFLAKE.match(data["channel_id"]):
+                return self.fail(400, "bad")
+            if not await hub.run_db(hub.store.discord_bridge_channel_remove, data["channel_id"]):
+                return self.fail(404, "no_channel")
+            hub.log.event("discord_bridge_channel_remove")
+            return http.response(200, {"ok": True})
+
+        return self.fail(404, "not_found")
+
+    # ---- AI agent doors (MCP + REST + OpenAPI) -----------------------------------------------------------------------------------------------
+
+    async def is_active(self):
+        if not self.hub.cfg.discord_bridge_on:
+            return False
+        return await self.hub.run_db(self.hub.store.discord_bridge_enabled)
+
+    async def ai_door(self, request, reader, address, path, length, release):
+        hub, h = self.hub, request.headers
+        if not await self.is_active():
+            return self.refusal("bridge_off")
+        if path == "/hub/discord/v1/openapi.json":
+            return http.response(200, discordmcp.openapi(hub.cfg.origin))
+        if self.budgets.address_spent(address):
+            self.noted("rate", address)
+            return self.refusal("rate", headers={"Retry-After": "10"})
+        if h.get("origin") not in (None, hub.cfg.origin):
+            return self.fail(403, "origin")
+        if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self.fail(415, "type")
+        key = await hub.run_db(judge, hub.store, h.get("authorization"), hub.store.clock())
+        if key is None:
+            self.budgets.bad_key(address)
+            self.noted("bad_key", address)
+            return self.refusal("bad_key")
+        if not self.budgets.take(key.id):
+            self.noted("rate", address)
+            return self.refusal("rate")
+        data = discordtools.parse(await self.body(reader, length))
+        await hub.run_db(hub.store.discord_bridge_key_use, key.id)
+        if path == "/hub/discord/mcp":
+            return await self.mcp(key, data, release)
+        return await self.plain(key, data, release)
+
+    async def plain(self, key, data, release):
+        if not isinstance(data, dict) or not set(data) <= {"tool", "args"} or not isinstance(data.get("tool"), str):
+            return self.refusal("bad_request")
+        args = data.get("args", {})
+        try:
+            result = await self.run_tool(key, data["tool"], args, release)
+        except ToolError as e:
+            return self.refusal(e.code, e.message)
+        return http.response(200, {"ok": True, "result": result})
+
+    async def mcp(self, key, message, release):
+        if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) or ("id" in message and type(message["id"]) not in discordmcp.ID_TYPES):
+            return http.response(400, discordmcp.rpc_error(None, -32600, "Invalid request: one JSON-RPC 2.0 message at a time"))
+        if "id" not in message:
+            return http.response(202)
+        ident, method, params = message["id"], message["method"], message.get("params", {})
+        if not isinstance(params, dict):
+            return http.response(200, discordmcp.rpc_error(ident, -32602, "Invalid params"))
+        if method == "initialize":
+            return http.response(200, discordmcp.rpc_result(ident, discordmcp.initialize(params)))
+        if method == "ping":
+            return http.response(200, discordmcp.rpc_result(ident, {}))
+        if method == "tools/list":
+            return http.response(200, discordmcp.rpc_result(ident, discordmcp.tools_list(key.scope)))
+        if method != "tools/call":
+            return http.response(200, discordmcp.rpc_error(ident, -32601, "Method not found"))
+        name, args = params.get("name"), params.get("arguments", {})
+        if not isinstance(name, str) or name not in discordtools.TOOLS:
+            return http.response(200, discordmcp.rpc_error(ident, -32602, "Unknown tool"))
+        try:
+            result = await self.run_tool(key, name, args, release)
+        except ToolError as e:
+            return http.response(200, discordmcp.rpc_result(ident, discordmcp.error_result(e.code, e.message)))
+        return http.response(200, discordmcp.rpc_result(ident, discordmcp.tool_result(name, result)))
+
+    async def run_tool(self, key, name, args, release):
+        tool = discordtools.TOOLS.get(name)
+        if tool is None:
+            raise ToolError("unknown_tool")
+        if tool.scope == discordtools.WRITE and key.scope != discordtools.WRITE:
+            raise ToolError("read_only")
+        err, norm = discordtools.validate_arguments(name, args)
+        if err is not None:
+            raise ToolError(err[0], err[1])
+        channels = await self.hub.run_db(self.hub.store.discord_bridge_channels)
+        by_id = {c.channel_id: c for c in channels}
+        channel_id = norm.get("channel_id", "")
+        if channel_id:
+            allowed = by_id.get(channel_id)
+            if allowed is None:
+                raise ToolError("channel_not_allowed")
+            if tool.scope == discordtools.WRITE and not allowed.allow_write:
+                raise ToolError("channel_not_allowed", "This channel is allowlisted for read-only access.")
+        if tool.scope == discordtools.WRITE and not self.budgets.take_write():
+            raise ToolError("rate", "Write rate limit exceeded. Slow down and try again.")
+        if self.in_flight >= self.hub.limits.discord_bridge_in_flight_total:
+            raise ToolError("rate")
+
+        started, ok = time.monotonic(), 0
+        self.in_flight += 1
+        release()
+        try:
+            token = self.hub.cfg.discord_bridge_token
+            if not token:
+                raise ToolError("bridge_off")
+            if name == "list_channels":
+                result = await self._exec_list_channels(channels, token)
+            elif name == "list_threads":
+                result = await self._exec_list_threads(norm, token)
+            elif name == "read_messages":
+                result = await self._exec_read_messages(norm, token)
+            elif name == "search_messages":
+                result = await self._exec_search_messages(norm, token)
+            elif name == "post_message":
+                result = await self._exec_post_message(norm, token)
+            else:
+                raise ToolError("unknown_tool")
+            ok = 1
+            return discordtools.mark(name, result)
+        finally:
+            self.in_flight -= 1
+            millis = int((time.monotonic() - started) * 1000)
+            self.hub.log.event("discord_bridge_call", key=key.id, tool=name, ok=ok, ms=millis)
+            try:
+                await self.hub.run_db(self.hub.store.discord_bridge_log_add, key.id, name, channel_id, ok, millis)
+            except StoreError as e:
+                self.hub.store_trouble(e)
+
+    async def _exec_list_channels(self, channels, token):
+        live = {}
+        guild = self.hub.cfg.discord_bridge_guild
+        if guild and channels:
+            try:
+                status, data, _ = await self.client.guild_channels(guild, token)
+                if status == 200 and isinstance(data, list):
+                    for ch in data:
+                        if isinstance(ch, dict) and isinstance(ch.get("id"), str):
+                            live[ch["id"]] = ch
+            except discordmod.DiscordError:
+                pass
+        out = []
+        for c in channels:
+            entry = {"channel_id": c.channel_id, "label": c.label, "can_write": c.allow_write}
+            info = live.get(c.channel_id)
+            if info:
+                if isinstance(info.get("name"), str):
+                    entry["name"] = info["name"]
+                if isinstance(info.get("topic"), str):
+                    entry["topic"] = info["topic"]
+            out.append(entry)
+        return {"channels": out}
+
+    async def _resolve_target_channel(self, channel_id, thread_id, token):
+        """Return `channel_id` when no `thread_id` is given, or verify that `thread_id`'s Discord `parent_id` matches the allowlisted `channel_id`."""
+        if not thread_id:
+            return channel_id
+        try:
+            status, data, _ = await self.client.channel(thread_id, token)
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status != 200 or not isinstance(data, dict):
+            raise ToolError("channel_not_allowed", "Thread not found or inaccessible.")
+        if data.get("parent_id") != channel_id:
+            raise ToolError("channel_not_allowed", "Thread does not belong to this allowlisted channel.")
+        return thread_id
+
+    async def _exec_list_threads(self, args, token):
+        channel_id, limit = args["channel_id"], args["limit"]
+        seen, out = set(), []
+        guild = self.hub.cfg.discord_bridge_guild
+        if guild:
+            try:
+                status, data, _ = await self.client.guild_active_threads(guild, token)
+                if status == 200 and isinstance(data, dict) and isinstance(data.get("threads"), list):
+                    for raw in data["threads"]:
+                        if isinstance(raw, dict) and raw.get("parent_id") == channel_id:
+                            t = discordtools.format_thread(raw)
+                            if t and t["id"] not in seen:
+                                seen.add(t["id"])
+                                out.append(t)
+            except discordmod.DiscordError:
+                pass
+        if args["include_archived"] and len(out) < limit:
+            try:
+                status, data, _ = await self.client.channel_archived_threads(channel_id, token, limit=limit)
+                if status == 200 and isinstance(data, dict) and isinstance(data.get("threads"), list):
+                    for raw in data["threads"]:
+                        t = discordtools.format_thread(raw)
+                        if t and t["id"] not in seen and (not t["parent_id"] or t["parent_id"] == channel_id):
+                            seen.add(t["id"])
+                            out.append(t)
+            except discordmod.DiscordError:
+                pass
+        return {"channel_id": channel_id, "threads": out[:limit]}
+
+    async def _fetch_messages(self, target_id, token, limit, before=None, after=None):
+        try:
+            status, data, _ = await self.client.channel_messages(target_id, token, limit=limit, before=before, after=after)
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status != 200 or not isinstance(data, list):
+            raise ToolError("discord_error")
+        return [m for m in (discordtools.format_message(raw) for raw in data) if m is not None]
+
+    async def _exec_read_messages(self, args, token):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
+        messages = await self._fetch_messages(target_id, token, args["limit"], before=args["before"], after=args["after"])
+        out = {"channel_id": args["channel_id"], "messages": messages}
+        if args.get("thread_id"):
+            out["thread_id"] = args["thread_id"]
+        return out
+
+    async def _exec_search_messages(self, args, token):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
+        messages = await self._fetch_messages(target_id, token, args["scan_limit"], before=args["before"])
+        needle = args["query"].lower()
+        author_needle = args["author"].lower() if args["author"] else None
+        matched = []
+        for m in messages:
+            if needle not in m["content"].lower():
+                continue
+            if author_needle and author_needle not in m["author"].lower():
+                continue
+            matched.append(m)
+            if len(matched) >= args["limit"]:
+                break
+        out = {"channel_id": args["channel_id"], "scanned": len(messages), "messages": matched}
+        if args.get("thread_id"):
+            out["thread_id"] = args["thread_id"]
+        return out
+
+    async def _exec_post_message(self, args, token):
+        embeds = [args["embed"]] if args["embed"] is not None else None
+        try:
+            status, data, _ = await self.client.post_message(args["channel_id"], token, content=args["content"], embeds=embeds)
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("id"), str):
+            raise ToolError("discord_error")
+        return {"id": data["id"], "channel_id": args["channel_id"], "timestamp": str(data.get("timestamp", ""))}

@@ -228,6 +228,11 @@
     closeAction: 'ask',
     startCardSeconds: 10,
     hideTutorialBanner: false,
+    uiAudioVolume: 70,
+    uiAudioMuted: false,
+    notifyJoinSound: true,
+    notifyLeaveSound: true,
+    notifyLobbyChatSound: true,
   };
 
   const DEFAULT_GAME_SETTINGS = {
@@ -1462,6 +1467,13 @@
       },
       async checkForUpdates() { return { ok: true, status: 'dev', version: APP_VERSION }; },
       async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
+      async openExternal(url) {
+        if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
+          if (typeof root.open === 'function') root.open(url.trim(), '_blank', 'noopener,noreferrer');
+          return { ok: true };
+        }
+        return { ok: false };
+      },
       onUpdaterStatus() { return () => {}; },
       onGameStatus(callback) {
         if (typeof callback !== 'function') return () => {};
@@ -1598,6 +1610,10 @@
       setDiscordPresence: (presence) =>
         typeof bridge.setDiscordPresence === 'function'
           ? bridge.setDiscordPresence(presence)
+          : Promise.resolve({ ok: false }),
+      openExternal: (url) =>
+        typeof bridge.openExternal === 'function'
+          ? bridge.openExternal(url)
           : Promise.resolve({ ok: false }),
     };
   }

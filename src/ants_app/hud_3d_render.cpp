@@ -1272,6 +1272,15 @@ void draw_ping_icon(IRenderer& renderer, PingKind kind, int32_t cx, int32_t cy, 
                 }
                 renderer.fill_rect(ox - 1, oy - 1, 3, 3, c);
                 break;
+            case PingKind::OnMyWay:
+                // Bold double forward chevron '>>'
+                for (int32_t d = 0; d <= 4; ++d) {
+                    renderer.fill_rect(ox - 1 - d, oy - d, 2, 2, c);
+                    renderer.fill_rect(ox - 1 - d, oy + d - 1, 2, 2, c);
+                    renderer.fill_rect(ox + 4 - d, oy - d, 2, 2, c);
+                    renderer.fill_rect(ox + 4 - d, oy + d - 1, 2, 2, c);
+                }
+                break;
         }
     };
     draw_shape(cx + 1, cy + 1, shadow);
@@ -1377,13 +1386,13 @@ void HUD::render_tactical_pings(IRenderer& renderer, const ViewportCamera& camer
 void HUD::render_ping_wheel(IRenderer& renderer) const {
     if (!ping_wheel_.active) return;
 
-    const int32_t margin_x = 96;
-    const int32_t margin_y = 74;
+    const int32_t margin_x = 112;
+    const int32_t margin_y = 88;
     const int32_t cx = std::clamp(ping_wheel_.anchor_x, margin_x, std::max(margin_x, layout_.width - margin_x));
     const int32_t cy = std::clamp(ping_wheel_.anchor_y, margin_y, std::max(margin_y, layout_.height - margin_y));
 
     // Outer subtle frosted ring + deadzone ring
-    draw_pulse_ring(renderer, cx, cy, 56.0f, 2, 56, ColorRGBA{160, 178, 198, 72});
+    draw_pulse_ring(renderer, cx, cy, 62.0f, 2, 56, ColorRGBA{160, 178, 198, 72});
     draw_pulse_ring(renderer, cx, cy, static_cast<float>(kPingWheelDeadzonePx), 1, 36, ColorRGBA{160, 178, 198, 92});
 
     // Drag vector line from center toward pointer (clamped to wheel radius)
@@ -1392,7 +1401,7 @@ void HUD::render_ping_wheel(IRenderer& renderer) const {
         const float dy = static_cast<float>(ping_wheel_.cur_y - ping_wheel_.anchor_y);
         const float len = std::hypot(dx, dy);
         if (len > 1.0f) {
-            const float clamped = std::min(len, 52.0f);
+            const float clamped = std::min(len, 56.0f);
             const int32_t tx = cx + static_cast<int32_t>(std::lround((dx / len) * clamped));
             const int32_t ty = cy + static_cast<int32_t>(std::lround((dy / len) * clamped));
             const ColorRGBA sel_col = ping_color(ping_wheel_.selected);
@@ -1401,20 +1410,22 @@ void HUD::render_ping_wheel(IRenderer& renderer) const {
         }
     }
 
-    // 4 directional frosted dark-glass slice cards: Up=Danger, Left=Missing, Right=Assistance, Down=Attack
+    // 5 directional frosted dark-glass slice cards (clockwise from Top):
+    // Top=Danger, Upper-Right=Assistance, Lower-Right=OnMyWay, Lower-Left=Attack, Upper-Left=Missing
     struct SliceCard {
         PingKind kind;
         int32_t ox;
         int32_t oy;
     };
-    static constexpr std::array<SliceCard, 4> kSlices = {{
-        {PingKind::Danger,      0, -52},
-        {PingKind::Missing,   -64,   0},
-        {PingKind::Assistance, 64,   0},
-        {PingKind::Attack,      0,  52},
+    static constexpr std::array<SliceCard, 5> kSlices = {{
+        {PingKind::Danger,       0, -64},
+        {PingKind::Assistance,  72, -20},
+        {PingKind::OnMyWay,     46,  52},
+        {PingKind::Attack,     -46,  52},
+        {PingKind::Missing,    -72, -20},
     }};
 
-    constexpr int32_t kSliceW = 64;
+    constexpr int32_t kSliceW = 68;
     constexpr int32_t kSliceH = 34;
     for (const SliceCard& s : kSlices) {
         const bool selected = (ping_wheel_.selected == s.kind) &&
@@ -1433,10 +1444,11 @@ void HUD::render_ping_wheel(IRenderer& renderer) const {
         draw_ping_icon(renderer, s.kind, x + kSliceW / 2, y + 12,
                        selected ? col : ping_with_alpha(col, 195));
         const char* lbl = ping_label(s.kind);
-        const int32_t lw = renderer.get_text_width(lbl, FontSize::Px10);
-        renderer.draw_text(lbl, x + (kSliceW - lw) / 2, y + 21,
-                           selected ? ColorRGBA{248, 250, 252, 255} : ColorRGBA{176, 190, 206, 210},
-                           FontSize::Px10);
+        const int32_t max_lw = kSliceW - 6;
+        const int32_t lw = std::min(max_lw, renderer.get_text_width(lbl, FontSize::Px10));
+        renderer.draw_text_squeezed(lbl, x + (kSliceW - lw) / 2, y + 21,
+                                    selected ? ColorRGBA{248, 250, 252, 255} : ColorRGBA{176, 190, 206, 210},
+                                    FontSize::Px10, max_lw);
     }
 
     // Center confirmation hub

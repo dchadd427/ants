@@ -1,13 +1,14 @@
 #pragma once
 
-// League-of-Legends-style 4-way teammate tactical pings (Danger, Missing, Assistance, Attack).
-// Pure client/UI layer piggybacking on team-only ChatMsg ("~PING:<D|M|H|A>:<tx>:<ty>") so
+// League-of-Legends-style 5-way teammate tactical pings (Danger, Missing, Assistance, Attack, On My Way).
+// Pure client/UI layer piggybacking on team-only ChatMsg ("~PING:<D|M|H|A|O>:<tx>:<ty>") so
 // enemies never receive teammate pings and ants_sim / golden hashes / replays stay untouched.
 
 #include "ants_assets/chd_parser.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -20,6 +21,7 @@ enum class PingKind : uint8_t {
     Missing = 1,
     Assistance = 2,
     Attack = 3,
+    OnMyWay = 4,
 };
 
 inline constexpr uint64_t kPingDurationMs = 3000u;
@@ -49,8 +51,14 @@ struct PingWheelState {
     bool dragged{false};
 };
 
-// 4-way radial slice selector: deadzone (< 24 px) -> Danger (dragged=false);
-// else Up=Danger, Left=Missing, Right=Assistance, Down=Attack.
+// 5-way radial slice selector (72 deg per sector):
+// deadzone (< 24 px) -> Danger (dragged=false);
+// else starting at Top (-90 deg) and proceeding clockwise:
+//   [-126,  -54) -> Danger      (Up)
+//   [ -54,  +18) -> Assistance  (Upper-Right / Right)
+//   [ +18,  +90) -> OnMyWay     (Lower-Right)
+//   [ +90, +162) -> Attack      (Down / Lower-Left)
+//   otherwise    -> Missing     (Upper-Left / Left)
 inline PingKind select_ping_slice(int32_t dx, int32_t dy, bool* dragged_out = nullptr) noexcept {
     const int64_t lx = static_cast<int64_t>(dx);
     const int64_t ly = static_cast<int64_t>(dy);
@@ -60,12 +68,13 @@ inline PingKind select_ping_slice(int32_t dx, int32_t dy, bool* dragged_out = nu
         return PingKind::Danger;
     }
     if (dragged_out != nullptr) *dragged_out = true;
-    const int64_t ax = lx < 0 ? -lx : lx;
-    const int64_t ay = ly < 0 ? -ly : ly;
-    if (ay >= ax) {
-        return ly < 0 ? PingKind::Danger : PingKind::Attack;
-    }
-    return lx < 0 ? PingKind::Missing : PingKind::Assistance;
+    constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
+    const double deg = std::atan2(static_cast<double>(ly), static_cast<double>(lx)) * kRadToDeg;
+    if (deg >= -126.0 && deg < -54.0) return PingKind::Danger;
+    if (deg >= -54.0 && deg < 18.0)   return PingKind::Assistance;
+    if (deg >= 18.0 && deg < 90.0)    return PingKind::OnMyWay;
+    if (deg >= 90.0 && deg < 162.0)   return PingKind::Attack;
+    return PingKind::Missing;
 }
 
 // LoL-style token-bucket anti-spam limiter:
@@ -143,6 +152,7 @@ inline std::string encode_ping(PingKind kind, int32_t tx, int32_t ty) {
         case PingKind::Missing:    code = 'M'; break;
         case PingKind::Assistance: code = 'H'; break;
         case PingKind::Attack:     code = 'A'; break;
+        case PingKind::OnMyWay:    code = 'O'; break;
     }
     std::string out;
     out.reserve(24);
@@ -166,6 +176,7 @@ inline bool decode_ping(std::string_view text, PingKind* out_kind, int32_t* out_
         case 'M': kind = PingKind::Missing; break;
         case 'H': kind = PingKind::Assistance; break;
         case 'A': kind = PingKind::Attack; break;
+        case 'O': kind = PingKind::OnMyWay; break;
         default: return false;
     }
 
@@ -195,6 +206,7 @@ inline ants::assets::ColorRGBA ping_color(PingKind kind) noexcept {
         case PingKind::Missing:    return ants::assets::ColorRGBA{245, 196, 67, 255};
         case PingKind::Assistance: return ants::assets::ColorRGBA{46, 230, 184, 255};
         case PingKind::Attack:     return ants::assets::ColorRGBA{255, 107, 43, 255};
+        case PingKind::OnMyWay:    return ants::assets::ColorRGBA{56, 189, 248, 255};
     }
     return ants::assets::ColorRGBA{240, 82, 90, 255};
 }
@@ -205,6 +217,7 @@ inline const char* ping_label(PingKind kind) noexcept {
         case PingKind::Missing:    return "MISSING";
         case PingKind::Assistance: return "ASSIST";
         case PingKind::Attack:     return "ATTACK";
+        case PingKind::OnMyWay:    return "ON MY WAY";
     }
     return "DANGER";
 }
@@ -215,8 +228,29 @@ inline const char* ping_glyph(PingKind kind) noexcept {
         case PingKind::Missing:    return "?";
         case PingKind::Assistance: return "+";
         case PingKind::Attack:     return "X";
+        case PingKind::OnMyWay:    return ">>";
     }
     return "!";
+}
+
+inline std::string ping_callout(PingKind kind, std::string_view sender_name) {
+    const char* phrase = "signals DANGER!";
+    switch (kind) {
+        case PingKind::Danger:     phrase = "signals DANGER!"; break;
+        case PingKind::Missing:    phrase = "signals MISSING!"; break;
+        case PingKind::Assistance: phrase = "asks for ASSIST!"; break;
+        case PingKind::Attack:     phrase = "signals ATTACK!"; break;
+        case PingKind::OnMyWay:    phrase = "is ON MY WAY!"; break;
+    }
+    if (sender_name.empty()) {
+        return std::string(ping_label(kind)) + "!";
+    }
+    std::string out;
+    out.reserve(sender_name.size() + 24u);
+    out.append(sender_name);
+    out.push_back(' ');
+    out.append(phrase);
+    return out;
 }
 
 // Custom synthesized tactical ping sound IDs (generated at 44.1 kHz 16-bit PCM by AudioMixer).
@@ -225,6 +259,7 @@ inline constexpr uint32_t kPingSoundDanger = kPingSoundBase + 0u;
 inline constexpr uint32_t kPingSoundMissing = kPingSoundBase + 1u;
 inline constexpr uint32_t kPingSoundAssistance = kPingSoundBase + 2u;
 inline constexpr uint32_t kPingSoundAttack = kPingSoundBase + 3u;
+inline constexpr uint32_t kPingSoundOnMyWay = kPingSoundBase + 4u;
 
 inline uint32_t ping_sound_id(PingKind kind) noexcept {
     switch (kind) {
@@ -232,6 +267,7 @@ inline uint32_t ping_sound_id(PingKind kind) noexcept {
         case PingKind::Missing:    return kPingSoundMissing;
         case PingKind::Assistance: return kPingSoundAssistance;
         case PingKind::Attack:     return kPingSoundAttack;
+        case PingKind::OnMyWay:    return kPingSoundOnMyWay;
     }
     return kPingSoundDanger;
 }

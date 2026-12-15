@@ -449,6 +449,65 @@ CREATE TABLE IF NOT EXISTS `ai_log` (
     KEY `ai_log_ref` (`ref`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
+    TableSpec(
+        name="discord_bridge_keys",
+        columns=("id", "name", "scope", "digest", "made", "ends", "used", "calls", "revoked"),
+        primary_key=("id",),
+        autoincrement="seq",
+        rowid_column="seq",
+        lazy=True,
+        int_columns=("made", "ends", "used", "calls", "revoked"),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `discord_bridge_keys` (
+    `id` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `name` VARCHAR(128) NOT NULL,
+    `scope` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `digest` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `made` BIGINT NOT NULL,
+    `ends` BIGINT NOT NULL,
+    `used` BIGINT NOT NULL DEFAULT 0,
+    `calls` BIGINT NOT NULL DEFAULT 0,
+    `revoked` BIGINT NOT NULL DEFAULT 0,
+    `seq` BIGINT NOT NULL AUTO_INCREMENT,
+    PRIMARY KEY (`id`),
+    UNIQUE KEY `discord_bridge_keys_seq` (`seq`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="discord_bridge_channels",
+        columns=("channel_id", "label", "allow_write", "added"),
+        primary_key=("channel_id",),
+        lazy=True,
+        int_columns=("allow_write", "added"),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `discord_bridge_channels` (
+    `channel_id` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `label` VARCHAR(128) NOT NULL,
+    `allow_write` TINYINT NOT NULL DEFAULT 0,
+    `added` BIGINT NOT NULL,
+    PRIMARY KEY (`channel_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="discord_bridge_log",
+        columns=("id", "at", "key_id", "tool", "channel_id", "ok", "ms"),
+        primary_key=("id",),
+        autoincrement="id",
+        lazy=True,
+        int_columns=("id", "at", "ok", "ms"),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `discord_bridge_log` (
+    `id` BIGINT NOT NULL AUTO_INCREMENT,
+    `at` BIGINT NOT NULL,
+    `key_id` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `tool` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `channel_id` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT '',
+    `ok` TINYINT NOT NULL,
+    `ms` BIGINT NOT NULL,
+    PRIMARY KEY (`id`),
+    KEY `discord_bridge_log_at` (`at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
 )
 
 # =============================================================================

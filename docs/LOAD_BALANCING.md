@@ -95,6 +95,46 @@ To prepare clients and edge proxies for multi-shard game servers without breakin
 - `docker/nginx.conf` routes both exact `/ws` and single-segment `/ws/<shard>` matching `^/ws/[a-z0-9_-]{1,32}$` with identical `Origin`, `X-Client-Address`, `limit_conn`, and WebSocket timeout rules. Nested slashes, uppercase letters, and path-traversal attempts (such as `/ws/a/b` or `/ws/../...`) still return `404`.
 - The browser client (`web/`), native C++ client, and desktop app (`electron-client/`) all accept `/ws` and `/ws/<shard>` on the pinned game origin while keeping `/hub/ws` strict and preserving origin pinning, CSP, and `__Host-` cookie scoping.
 
+## Elastic Multi-Server Sharding (Phase 2A: Shard Directory & Drain-Aware Routing)
+
+For high-traffic spikes such as a Steam launch, you can run multiple `ants_server` shards (`s1`, `s2`, ..., `sN`) behind a single `ants-hub` using its built-in **Shard Directory & Aggregator** (`hub/shards.py`). When `ANTS_SERVER_SHARDS` is unset, `ants-hub` defaults cleanly to single-shard `ants-server` (`ws_path: "/ws"`) with zero configuration changes.
+
+### Hub Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `ANTS_SERVER_SHARDS` | *(unset — single-shard `ants-server`)* | Comma-separated `id=host[:ws_port[:replay_port]]` entries (up to 64 shards; `id` matches `^[a-z0-9_-]{1,32}$`; default ports `4002` and `4020`), e.g. `s1=ants-server-1,s2=ants-server-2,s3=ants-server-3`. |
+| `ANTS_SERVER_SHARDS_POLL_SECONDS` | `2.0` | Poll interval in seconds (`0.5`–`60.0`) for `/readyz`, `/busy`, `/lobbies`, and `/live` across configured shards. |
+
+### Shard Directory Endpoints (`ants-hub`)
+
+| Endpoint | Method | Response | Purpose |
+|---|---|---|---|
+| `/hub/shards` | `GET` | `200` JSON snapshot | Per-shard `id`, `ws_path`, `reachable`, `ready`, `draining`, `restoring`, `matches`, `players`, `lobbies`, `live`, and `drain_safe` (`true` when draining with `matches == 0` and `restoring == 0`). Never exposes internal hostnames or ports. |
+| `/hub/shards/assign` | `GET` | `200` `{"shard":"s2","ws_path":"/ws/s2",...}` or `503` `{"error":"no_ready_shard"}` | Picks the least-loaded **ready** shard (`matches`, then `players`, then open lobbies, rotating ties across equal-load shards). Skips any shard whose `/readyz` returns `503` (draining or restoring) or is unreachable/stale. |
+| `/hub/shards/lobbies` | `GET` | `200` `{"format":1,"lobbies":[...],"count":N}` | Merges public lobbies (first) and private lobbies (after) across all reachable shards—including draining shards so existing waiting lobbies stay joinable—tagging each row with `shard` and `ws_path`. |
+| `/hub/shards/live` | `GET` | `200` `{"count":N,"live":[...],"sim_rules":R}` | Merges active live matches across all reachable shards (including draining shards so spectators stay connected), tagging each row with `shard`, `ws_path`, `raw_id`, shard-prefixed `id` (`<shard>/<raw_id>`), and `live_path`. |
+| `/hub/shards/busy` | `GET` | `200` `{"matches":M,"players":P,"ready_shards":R,"draining_shards":D,...}` | Aggregated active match/player totals and shard readiness counts. |
+
+### Steam-Launch Scale-Up Runbook
+
+1. **Provision extra `ants_server` shards (`s2`, `s3`, ...):** Give each shard its own isolated `/results/restart` volume so instances never contend on `/results/restart/.lock`.
+2. **Route `/ws/s<k>` at the edge load balancer / reverse proxy:** Map `/ws/s1` -> `ants-server-1:4002`, `/ws/s2` -> `ants-server-2:4002`, etc. (preserving the same `Origin`, `X-Client-Address`, and 3600 s WebSocket timeout rules as `/ws`).
+3. **Enable multi-shard aggregation on `ants-hub`:** Set `ANTS_SERVER_SHARDS=s1=ants-server-1,s2=ants-server-2,s3=ants-server-3` (and optional `ANTS_SERVER_SHARDS_POLL_SECONDS=2.0`).
+4. **Verify readiness:** Query `GET /hub/shards` on `ants-hub` and confirm all shards show `"ready": true` and `"ready_count"` matches your shard count.
+
+### Zero-Drop Scale-Down Runbook
+
+When launch traffic subsides and you want to turn off extra shards without interrupting a single active game:
+
+1. **Drain the extra shard:** Send `POST /drain` on the shard's authenticated control port (`:4010`) with `Authorization: Bearer <secret>` (or send `SIGUSR2` to `ants_server`).
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ANTS_CONTROL_SECRET" http://ants-server-3:4010/drain
+   ```
+2. **Automatic placement exclusion:** Within one poll interval (`2s` default), `ants-server-3` returns `503` on `/readyz` (`"draining": true`). `GET /hub/shards/assign` immediately stops placing new rooms on `s3`, while existing lobbies and ongoing matches on `s3` continue undisturbed and remain visible in `/hub/shards/lobbies` and `/hub/shards/live`.
+3. **Wait for `matches == 0`:** Watch `GET /hub/shards` until `s3` reports `"drain_safe": true` (`"draining": true, "matches": 0, "restoring": 0`), or let `ants_server` exit cleanly with status `0` on its own.
+4. **Remove and power off:** Stop the extra container/VM and remove `s3` from `ANTS_SERVER_SHARDS` (or unset `ANTS_SERVER_SHARDS` entirely when scaling all the way back down to a single `ants-server`).
+
 ## Roadmap: Multi-Node Game Servers and Hub
 
 ### Phase 2 — Horizontal `ants_server` Sharding and Shared Storage
@@ -102,9 +142,9 @@ To prepare clients and edge proxies for multi-shard game servers without breakin
 Keep one vertical `ants-hub` backed by external MariaDB and scale CPU-bound `ants_server` across shards `ants-server-1..N`:
 
 1. **Isolated Restart Volumes:** Each shard mounts its own `/results/restart` PVC/volume so instances never contend on the exclusive `/results/restart/.lock` file lock.
-2. **Stateless Shard Directory / Aggregator:** A thin aggregator (inside `hub` or a dedicated edge service) polls `/lobbies`, `/live`, `/busy`, and `/stats` across all shards, merges public lobbies and live matches with shard metadata (`ws_path: "/ws/s<k>"` and shard-prefixed live IDs), and assigns newly hosted rooms to the least-loaded ready shard (`s<k>-room-<N>`). Clients connect to `/ws/s<k>` and `/live/s<k>/<id>` under the same origin.
-3. **Shared MariaDB for Game Data:** Wire a C++ MariaDB store in `ants_server` reusing the existing `server` schema v12 InnoDB DDL in `hub/store/mariadb_ddl.py` for match history, replay play/like counts, map submissions, admin audit logs, atomic site stats, and leader-leased bot schedules (or pin scheduled bot matches to a single shard).
-4. **Object Storage / Dedicated History Tier:** Move `.antsrep` replays, approved/test `.lvl` maps, map preview images, and `/hub/img/` chat images to S3-compatible object storage (S3, R2, or MinIO) or the dedicated history service ([The history service](HISTORY_SERVICE.md)), eliminating shared local volumes across `ants-beta` and `ants-server` replicas and unlocking CDN caching.
+2. **Stateless Shard Directory / Aggregator (Implemented — Phase 2A):** `hub/shards.py` polls `/readyz`, `/busy`, `/lobbies`, and `/live` across `ANTS_SERVER_SHARDS`, merges public lobbies and live matches with `shard` / `ws_path` metadata and shard-prefixed live IDs, skips draining (`503 /readyz`) shards for new rooms, and assigns newly hosted rooms to the least-loaded ready shard.
+3. **Shared MariaDB for Game Data (Follow-up — Phase 2B):** Wire a C++ MariaDB store in `ants_server` reusing the existing `server` schema v12 InnoDB DDL in `hub/store/mariadb_ddl.py` for match history, replay play/like counts, map submissions, admin audit logs, atomic site stats, and leader-leased bot schedules (or pin scheduled bot matches to a single shard).
+4. **Object Storage / Dedicated History Tier (Follow-up — Phase 2B):** Move `.antsrep` replays, approved/test `.lvl` maps, map preview images, and `/hub/img/` chat images to S3-compatible object storage (S3, R2, or MinIO) or the dedicated history service ([The history service](HISTORY_SERVICE.md)), eliminating shared local volumes across `ants` and `ants-server` replicas and unlocking CDN caching.
 
 ### Phase 3 — Multi-Instance `ants-hub` via Redis
 
@@ -116,3 +156,129 @@ Only required once a single `ants-hub` process approaches vertical WebSocket or 
    - Fan out real-time hub events (`chat:line`, `chat:del`, `chat:room_colors`, DMs, alerts, `you` frames, login revocations, and Map Maker AI relay RPC) over Redis pub/sub.
    - Store cross-replica presence heartbeats and atomic Lua token-bucket / per-address rate limiters in Redis.
    - Coordinate periodic background jobs (Discord role/avatar polling, DB pruning, image sweeps, and analytics rollovers) via single-leader Redis leases.
+
+## Multi-Server Scale-Up & Scale-Down Playbook
+
+If you host Ants on a VPS/cloud provider with an existing **MariaDB** database (managed or self-hosted MariaDB) and want to burst from **1 server** to **2–3+ servers** for a high-load launch—then drain and power off the extra servers cleanly once traffic subsides—use `docker-compose.stack.yml` on **Server 1** and `docker-compose.worker.yml` on **Server 2 / Server 3**.
+
+### Architecture at a Glance
+
+| Node | Compose File | Services Running | State & Database |
+|---|---|---|---|
+| **Server 1 (Primary)** | `docker-compose.stack.yml` | `ants` (web), `ants-server` (shard `s1`), `ants-hub` (single hub), `ants-img` | External MariaDB (`ANTS_DB_HOST`: `hub` v4 + `analytics` v1 schemas from `hub/store/mariadb_ddl.py`), local `ants-server-results`, `ants-hub-images`. |
+| **Server 2, Server 3 (Compute Workers)** | `docker-compose.worker.yml` | `ants-server` (shard `s2`, `s3`), optional `ants` (`--profile web`), optional `ants-img` (`--profile img`), **NO `ants-hub`** | Isolated local `ants-worker-results` per host (never shared); optional `ANTS_DB_*` matching Server 1; `ants` points `/hub/*` and `/hub/ws` at Server 1 via `ANTS_HUB_HOST`. |
+
+> **Network prerequisite:** Attach Server 1, Server 2, and Server 3 to a **Private LAN / VPC** (e.g. `10.10.0.0/24`, with Server 1 at `10.10.0.11`, Server 2 at `10.10.0.12`, Server 3 at `10.10.0.13`) and restrict ports `4002`, `4010`, `4020`, `4040`, and `4050` strictly to the Private LAN in your cloud firewall. Never expose `ants-server` or `ants-img` ports on a public IP.
+
+### 1. Edge Application Load Balancer (ALB) Setup
+
+Create a **Layer-7 Application Load Balancer** (HTTP/HTTPS) in front of your Private LAN nodes:
+
+1. **TLS & WebSocket Timeouts:**
+   - Terminate TLS (`:443`) at the cloud ALB and forward HTTP/1.1 to your servers over the Private LAN.
+   - Set the ALB **client/target idle timeout to `3600` seconds** (or the highest value supported by your plan) so `/ws`, `/ws/<shard>`, and `/hub/ws` connections do not disconnect during long matches.
+   - Ensure `Upgrade` and `Connection` headers are preserved for WebSocket handshakes and `X-Forwarded-For` is appended by the ALB.
+2. **Forwarding Rules (Path-Based Routing):**
+   - `/ws/s1` -> Server 1 (`10.10.0.11:4002` or Server 1's `ants` web port)
+   - `/ws/s2` -> Server 2 (`10.10.0.12:4002` or Server 2's `ants` web port)
+   - `/ws/s3` -> Server 3 (`10.10.0.13:4002` or Server 3's `ants` web port)
+   - `/hub/*` and `/hub/ws` -> Server 1 (`ants` web port, which proxies to local `ants-hub:4040`; or any worker running `--profile web` with `ANTS_HUB_HOST=10.10.0.11`)
+   - `/hub/img/*` -> Server 1 (`ants` web port, unless you mount `ants-hub-images` read-only on workers)
+   - Default (`/` and static assets) -> Target group containing all healthy `ants` web nodes (`10.10.0.11:19980`, `10.10.0.12:19980`, `10.10.0.13:19980`).
+3. **Health Checks — TCP vs. HTTP `/healthz` vs. `/readyz`:**
+   - **Prefer HTTP `GET /healthz` (`200 {"ok":true}`) for web/edge target groups (`ants` on `:19980`):** Unlike a bare TCP check—which only confirms the kernel accepted a socket and misses a hung process—`/healthz` is unlogged, non-blocking, and proves Nginx is actively serving HTTP responses.
+   - **Use HTTP `GET /readyz` (`200` ready / `503` draining or restoring) for game shard target groups (`ants-server` on `:4002`):** When you trigger `POST /drain`, `/readyz` immediately flips to `503` while `/healthz` remains `200`, so the ALB stops sending new connections to the draining shard without killing active matches.
+   - **When to use TCP checks:** Only if you use an L4 Network Load Balancer (NLB) where HTTP probes are unavailable; otherwise always use HTTP `/healthz` (edge) and `/readyz` (shards).
+4. **Real Client IP (`ANTS_TRUSTED_PROXIES_FILE`):**
+   - On every host running `ants`, copy `docker/trusted-proxies-alb.conf` to an **absolute host path** (for example `/etc/ants/trusted-proxies-alb.conf`) and narrow `set_real_ip_from` to your exact ALB / Private LAN CIDR (e.g. `10.10.0.0/24`) plus Docker's bridge range (`172.16.0.0/12`):
+     ```nginx
+     set_real_ip_from 127.0.0.0/8;
+     set_real_ip_from 10.10.0.0/24;
+     set_real_ip_from 172.16.0.0/12;
+     real_ip_header X-Forwarded-For;
+     real_ip_recursive on;
+     ```
+   - Set `ANTS_TRUSTED_PROXIES_FILE=/etc/ants/trusted-proxies-alb.conf` in `.env`. The path **must be an existing file** on the host (Docker creates a directory if the file is missing, causing Nginx to fail on startup) and **replaces** the image's default list.
+   - Set `ANTS_TRUSTED_PROXIES=10.10.0.0/24,172.16.0.0/12` on `ants-server` (and `ANTS_HUB_TRUSTED_PROXIES` on Server 1's `ants-hub`) so `X-Client-Address` is trusted only from your Private LAN and local Docker network.
+
+### 2. Scale-Up: 1-Command Spin-Up for Server 2 / Server 3
+
+On a fresh worker VPS (Docker Engine + Compose v2 installed, attached to the Private LAN at `10.10.0.12`):
+
+1. **Create `.env` beside `docker-compose.worker.yml`:**
+   ```dotenv
+   # Shard identity & Private LAN binding (never bind to a public IP)
+   ANTS_SHARD_NAME=ants-server-s2
+   ANTS_WORKER_BIND_PREFIX=10.10.0.12:
+   ANTS_SERVER_SECRET=<same-or-per-shard-random-secret>
+   ANTS_ADMIN_GATE_SECRET=<same-32+-char-secret-as-server-1>
+   ANTS_TRUSTED_PROXIES=10.10.0.0/24,172.16.0.0/12
+   ANTS_BOT_MATCH_EVERY_MIN=0
+
+   # Required only when using `--profile web` (ants Nginx edge on this worker)
+   ANTS_HUB_HOST=10.10.0.11
+   ANTS_WEB_BIND_PREFIX=10.10.0.12:
+   ANTS_PORT=19980
+   ANTS_TRUSTED_PROXIES_FILE=/etc/ants/trusted-proxies-alb.conf
+
+   # Optional: shared external MariaDB coordinates (matching Server 1)
+   ANTS_DB_HOST=<your-mariadb-host>
+   ANTS_DB_PORT=3306
+   ANTS_DB_USER=<ants-db-user>
+   ANTS_DB_PASSWORD=<ants-db-password>
+   ANTS_DB_SERVER=<ants-server-schema>
+   ```
+2. **Start the worker in one command:**
+   - **Compute-only game shard** (Server 1 or ALB routes `/ws/s2` directly to `10.10.0.12:4002`):
+     ```bash
+     docker compose -f docker-compose.worker.yml up -d --build
+     ```
+   - **Game shard + web edge** (recommended behind an edge ALB so static/WASM downloads also scale):
+     ```bash
+     docker compose -f docker-compose.worker.yml --profile web up -d --build
+     ```
+   - **Game shard + web edge + offloaded image converter:**
+     ```bash
+     docker compose -f docker-compose.worker.yml --profile web --profile img up -d --build
+     ```
+3. **Register the new shard on Server 1 & Edge ALB:**
+   - On Server 1 (`docker-compose.stack.yml`), update `ANTS_SERVER_SHARDS` (Phase 2A) to include the new worker, e.g. `ANTS_SERVER_SHARDS=s1=ants-server,s2=10.10.0.12`, and add `10.10.0.12` to the ALB target group / `/ws/s2` rule.
+   - Verify probes from Server 1 over the Private LAN:
+     ```bash
+     curl -fsS http://10.10.0.12:4002/readyz
+     # -> {"ok":true,"restoring":0,"draining":false}
+     curl -fsS http://10.10.0.12:19980/healthz   # if --profile web is enabled
+     # -> {"ok":true}
+     ```
+
+### 3. Scale-Down: Zero-Drop `POST /drain` & Power-Off
+
+When the launch spike ends and you want to return to 1 server without dropping a single live match:
+
+1. **Drain the worker shard** via its authenticated control door (`:4010`) from Server 1 or the worker host:
+   ```bash
+   curl -fsS -X POST \
+     -H "Authorization: Bearer $ANTS_SERVER_SECRET" \
+     http://10.10.0.12:4010/drain
+   # -> {"ok":true,"draining":true,"matches":3,"restoring":0}
+   ```
+   *(Alternatively, send `SIGUSR2` directly on the worker host: `docker kill -s USR2 ants-server-s2`.)*
+2. **Verify new traffic stops immediately:** `GET http://10.10.0.12:4002/readyz` immediately returns `503` (`"draining":true`). Both Server 1's shard directory (`/hub/shards/assign`) and any ALB `/readyz` target group stop placing new rooms on Server 2, while ongoing matches and player rejoins finish normally.
+3. **Wait for active matches to reach zero:** Re-run `POST /drain` (it is idempotent) or check `GET /hub/shards` until `"matches": 0` and `"restoring": 0` (at which point `ants_server` flushes state and exits cleanly with status `0`).
+4. **Archive replays (if using local replay storage) and tear down:**
+   - Sync `/results/replays/*.antsrep` from Server 2 to S3-compatible Object Storage or Server 1 (see below).
+   - Remove `10.10.0.12` from the edge ALB and `s2` from Server 1's `ANTS_SERVER_SHARDS`.
+   - Stop the worker stack and power off the worker VPS:
+     ```bash
+     docker compose -f docker-compose.worker.yml --profile web --profile img down
+     ```
+
+### 4. Shared Storage Options (Replays, Maps, Chat Images & DB)
+
+| Data Type | Mount / Location | Multi-Server Strategy |
+|---|---|---|
+| **Restart Records** | `/results/restart/` (`ants-worker-results`) | **NEVER share across hosts.** `ants_server` holds an exclusive `flock` on `/results/restart/.lock`. Keep a dedicated local volume on each server. |
+| **Database (Hub, Analytics & Server DDL)** | External MariaDB (`ANTS_DB_HOST`) | Use a shared external **MariaDB** instance. `ants-hub` uses `hub` (v4) and `analytics` (v1) schemas today; `hub/store/mariadb_ddl.py` already defines the 17-table `server` (v12) InnoDB schema so future shared match history, replay counts, and map submissions reuse the exact same MariaDB server. |
+| **Maps (`.lvl`)** | `/maps:ro` (`ANTS_MAPS_DIR`) | The 6 official maps and community maps are baked into `Dockerfile.server`. For extra operator maps, sync read-only from Server 1 (`rsync` / Git / S3-compatible storage) or mount a shared **Network File Storage (NFS)** export read-only (`:ro`). |
+| **Match Replays (`.antsrep`)** | `/results/replays/` | Each shard writes replays locally while running. For multi-server retention: (1) sync completed `.antsrep` files to **S3-compatible Object Storage** (such as R2, S3, or MinIO) via a lightweight systemd timer/cron and before powering down a drained worker, (2) archive into the dedicated History Service ([The history service](HISTORY_SERVICE.md)), or (3) `rsync` `.antsrep` files back to Server 1 after drain completes. |
+| **Chat Images (`/hub/img/*`)** | `/srv/hub-img:ro` (`ANTS_HUB_IMAGES_DIR`) | Written only by Server 1's `ants-hub`. Simplest setup: route `/hub/img/*` directly to Server 1 on the edge ALB (zero shared filesystem required). Alternatively, export Server 1's `ants-hub-images` volume over **NFS** read-only to worker `ants` containers. |

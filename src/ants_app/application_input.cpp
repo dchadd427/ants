@@ -145,8 +145,15 @@ void Application::handle_events() {
 
         if (event.type == SDL_WINDOWEVENT) handle_window_event(event.window);
 
-        // Bypass Print Screen key so OS handles screenshots unimpeded
-        if (event.type == SDL_KEYDOWN && event.key.keysym.sym == SDLK_PRINTSCREEN) {
+        // Bypass Print Screen / SysReq key (both press and release, scancode or keycode) so the OS
+        // screenshot / Snipping Tool handles it unimpeded and nothing in-game reacts to it.
+        if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
+            (event.key.keysym.scancode == SDL_SCANCODE_PRINTSCREEN ||
+             event.key.keysym.sym == SDLK_PRINTSCREEN ||
+             event.key.keysym.sym == SDLK_SYSREQ)) {
+            if (event.type == SDL_KEYDOWN) {
+                request_swapchain_refresh(2);
+            }
             continue;
         }
 
@@ -362,23 +369,36 @@ bool Application::button_outside_window(const SDL_MouseButtonEvent& button) cons
 
 void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+        window_focused_ = false;
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
+        wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
+        if (smooth_zoom_active_) {
+            smooth_zoom_active_ = false;
+            if (renderer_) zoom_target_ = renderer_->camera().zoom;            // freeze camera zoom at current visible level while unfocused
+        }
         if (menu_panel_) menu_panel_->cancel_press();                          // (nor a drag of the settings menu's slider that will never see its release)
         hud_.clear_hover();
         hud_.hud_3d().set_score_tab_held(false);
         set_app_active(false);
+        request_swapchain_refresh(2);                                          // flush current live frame to DWM when OS overlays (e.g. Snipping Tool) take focus
         if (!config_.headless) {
             if (renderer_) renderer_->restore_default_cursor();
             SDL_ShowCursor(SDL_ENABLE);                                        // not ours to hide while another window has the input
         }
     }
     if (we.event == SDL_WINDOWEVENT_FOCUS_GAINED) {
+        window_focused_ = true;
+        wheel_.reset();
         set_app_active(true);
+        request_swapchain_refresh(2);
         if (!config_.headless && !pointer_outside_) {
             const bool hw_cur = renderer_ && renderer_->uses_hardware_cursor_3d();
             SDL_ShowCursor(hw_cur ? SDL_ENABLE : SDL_DISABLE);
         }
         update_mouse_grab();
+    }
+    if (we.event == SDL_WINDOWEVENT_EXPOSED) {
+        request_swapchain_refresh(2);                                          // DWM / OS overlay invalidated surface: force synchronous GPU flush on next frames
     }
     if (we.event == SDL_WINDOWEVENT_ENTER) {
         pointer_outside_ = false;
@@ -424,6 +444,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_RESTORED || we.event == SDL_WINDOWEVENT_SHOWN) {
         is_paused_ = false;
         midi_player_.resume();
+        request_swapchain_refresh(2);
     }
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED) cancel_touch();              // (a rotation, a fullscreen toggle, the address bar: the same spot of the glass is another pixel of the picture, and a finger that rests would become a drag)
     if (we.event == SDL_WINDOWEVENT_SIZE_CHANGED || we.event == SDL_WINDOWEVENT_RESIZED || we.event == SDL_WINDOWEVENT_MAXIMIZED ||
@@ -432,16 +453,20 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
             const uint32_t wf = SDL_GetWindowFlags(window_);
             config_.fullscreen = (wf & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) != 0;
             if ((wf & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) {
-                display_mode_ = game_menu::DisplayMode::Borderless;
-                last_fullscreen_mode_ = game_menu::DisplayMode::Borderless;
+                display_mode_ = win32_borderless_for_fullscreen_ ? game_menu::DisplayMode::Fullscreen : game_menu::DisplayMode::Borderless;
+                last_fullscreen_mode_ = display_mode_;
             } else if ((wf & SDL_WINDOW_FULLSCREEN) != 0) {
                 display_mode_ = game_menu::DisplayMode::Fullscreen;
                 last_fullscreen_mode_ = game_menu::DisplayMode::Fullscreen;
             } else {
+                win32_borderless_for_fullscreen_ = false;
                 display_mode_ = game_menu::DisplayMode::Windowed;
             }
-            if (aspect_auto_) sync_auto_aspect_for_current_display();
+            if (aspect_auto_ && (wf & SDL_WINDOW_MINIMIZED) == 0 && !is_paused_) {
+                sync_auto_aspect_for_current_display();
+            }
             renderer_->refit_canvas();                           // SDL's logical size applied again for the window's size now: the picture is scaled to what fits, centred
+            request_swapchain_refresh(2);
         }
 #if defined(__APPLE__)
         // Cocoa keeps the previous mouse confinement rect when a grabbed window resizes or switches display mode;
@@ -592,7 +617,9 @@ game_menu::DisplayMode Application::current_display_mode() const noexcept {
 #else
     if (config_.headless || window_ == nullptr) return display_mode_;
     const uint32_t wf = SDL_GetWindowFlags(window_);
-    if ((wf & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) return game_menu::DisplayMode::Borderless;
+    if ((wf & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP) {
+        return win32_borderless_for_fullscreen_ ? game_menu::DisplayMode::Fullscreen : game_menu::DisplayMode::Borderless;
+    }
     if ((wf & SDL_WINDOW_FULLSCREEN) != 0) return game_menu::DisplayMode::Fullscreen;
     if (os_fullscreen(window_)) return game_menu::DisplayMode::Borderless;
     return game_menu::DisplayMode::Windowed;
@@ -867,6 +894,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
     };
 
     if (mode == game_menu::DisplayMode::Windowed) {
+        win32_borderless_for_fullscreen_ = false;
         if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
         refresh_display_resolutions();
         if (resolution_w_ >= 640 && resolution_h_ >= 480) {
@@ -878,6 +906,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             move_window_to_display(true);
         }
     } else if (mode == game_menu::DisplayMode::Borderless) {
+        win32_borderless_for_fullscreen_ = false;
         if ((flags & SDL_WINDOW_FULLSCREEN_DESKTOP) != SDL_WINDOW_FULLSCREEN_DESKTOP || display_changed) {
             if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
             if (display_changed || cur_display < 0) {
@@ -887,30 +916,49 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
             SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
         }
     } else {
+        win32_borderless_for_fullscreen_ = false;
         if (sdl_fullscreen) SDL_SetWindowFullscreen(window_, 0);
         if (display_changed || cur_display < 0) {
             move_window_to_display(false);
         }
         refresh_display_resolutions();
-        if (resolution_w_ >= 640 && resolution_h_ >= 480) {
-            SDL_DisplayMode desired{}, closest{};
-            desired.w = resolution_w_;
-            desired.h = resolution_h_;
-            for (const auto& dr : display_resolutions_) {
-                if (dr.w == resolution_w_ && dr.h == resolution_h_) {
-                    desired.refresh_rate = dr.refresh_hz;
-                    break;
+        bool use_desktop_fullscreen = false;
+#if defined(_WIN32)
+        // On Windows, legacy WGL exclusive fullscreen (SDL_WINDOW_FULLSCREEN) bypasses DWM and causes
+        // Print Screen / Snipping Tool to freeze or capture stale redirection surfaces (e.g. old countdown frames).
+        // Use DWM-composited SDL_WINDOW_FULLSCREEN_DESKTOP whenever Fullscreen runs at native desktop resolution.
+        SDL_DisplayMode desktop_dm{};
+        const bool have_desktop = (SDL_GetDesktopDisplayMode(display, &desktop_dm) == 0 && desktop_dm.w >= 640 && desktop_dm.h >= 480);
+        if (resolution_w_ < 640 || resolution_h_ < 480 ||
+            (have_desktop && resolution_w_ == desktop_dm.w && resolution_h_ == desktop_dm.h)) {
+            use_desktop_fullscreen = true;
+        }
+#endif
+        if (use_desktop_fullscreen) {
+            win32_borderless_for_fullscreen_ = true;
+            SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+        } else {
+            if (resolution_w_ >= 640 && resolution_h_ >= 480) {
+                SDL_DisplayMode desired{}, closest{};
+                desired.w = resolution_w_;
+                desired.h = resolution_h_;
+                for (const auto& dr : display_resolutions_) {
+                    if (dr.w == resolution_w_ && dr.h == resolution_h_) {
+                        desired.refresh_rate = dr.refresh_hz;
+                        break;
+                    }
+                }
+                if (SDL_GetClosestDisplayMode(display, &desired, &closest) != nullptr) {
+                    SDL_SetWindowDisplayMode(window_, &closest);
                 }
             }
-            if (SDL_GetClosestDisplayMode(display, &desired, &closest) != nullptr) {
-                SDL_SetWindowDisplayMode(window_, &closest);
+            if (SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN) != 0) {
+                SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
+                display_mode_ = game_menu::DisplayMode::Borderless;
             }
         }
-        if (SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN) != 0) {
-            SDL_SetWindowFullscreen(window_, SDL_WINDOW_FULLSCREEN_DESKTOP);
-            display_mode_ = game_menu::DisplayMode::Borderless;
-        }
     }
+    request_swapchain_refresh(2);
     if (aspect_auto_) sync_auto_aspect_for_current_display();
     if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();

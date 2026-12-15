@@ -13,14 +13,19 @@ from .base import (
     AI_SCOPES,
     ALERT_BODY_MAX,
     ALERT_KINDS,
+    DISCORD_BRIDGE_SCOPES,
+    DISCORD_SNOWFLAKE,
     REFERENCE,
     REPORT_REASONS,
     AiKey,
     Alert,
+    DiscordBridgeChannel,
+    DiscordBridgeKey,
     Message,
     Nick,
     Report,
 )
+from ..limits import Limits
 from .mariadb_conn import is_integrity_error
 
 AI_TOOL = re.compile(r"[a-z_]{1,32}\Z")
@@ -30,6 +35,7 @@ _MAX_LIMIT = 1000000000
 _COLUMNS_DM = "`id`, `at`, `frm`, `tor`, `text`, `frm_name`, `to_name`"
 _VISIBLE_DM = "((`frm` = %s AND `tor` = %s AND `gone_frm` = 0) OR (`frm` = %s AND `tor` = %s AND `gone_to` = 0 AND `hide` = 0))"
 _COLUMNS_AI = "`id`, `ref`, `name`, `scope`, `digest`, `made`, `ends`, `used`, `calls`, `revoked`"
+_COLUMNS_DC = "`id`, `name`, `scope`, `digest`, `made`, `ends`, `used`, `calls`, `revoked`"
 
 
 class MariaDbSocialMixin:
@@ -664,5 +670,148 @@ class MariaDbSocialMixin:
     def ai_log_recent(self, limit=100):
         return self._fetchall(
             "SELECT `at`, `key`, `ref`, `tool`, `cells`, `ok`, `ms` FROM `ai_log` ORDER BY `id` DESC LIMIT %s",
+            (int(limit),),
+        )
+
+    # ---- Owner-only Discord MCP/REST bridge ----------------------------------------------------------
+
+    def discord_bridge_enabled(self):
+        row = self._fetchone("SELECT `v` FROM `meta` WHERE `k` = 'discord_bridge_off'")
+        return not (row and int(row[0]) == 1)
+
+    def discord_bridge_set_enabled(self, enabled):
+        val = 0 if enabled else 1
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `meta` (`k`, `v`) VALUES ('discord_bridge_off', %s) ON DUPLICATE KEY UPDATE `v` = VALUES(`v`)",
+                    (val,),
+                )
+            finally:
+                cur.close()
+
+    def discord_bridge_key_add(self, key_id, name, scope, digest, seconds, live_max, day_max):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and scope in DISCORD_BRIDGE_SCOPES and isinstance(digest, str) and AI_DIGEST.match(digest) and isinstance(name, str)):
+            raise ValueError("not a discord bridge key")
+        now = int(self.clock())
+        ends = now + int(seconds)
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT COUNT(*) FROM `discord_bridge_keys` WHERE `revoked` = 0 AND `ends` > %s", (now,))
+                    if cur.fetchone()[0] >= live_max:
+                        return "live"
+                    cur.execute("SELECT COUNT(*) FROM `discord_bridge_keys` WHERE `made` > %s", (now - 86400,))
+                    if cur.fetchone()[0] >= day_max:
+                        return "day"
+                    cur.execute(
+                        "INSERT IGNORE INTO `discord_bridge_keys` (`id`, `name`, `scope`, `digest`, `made`, `ends`) VALUES (%s, %s, %s, %s, %s, %s)",
+                        (key_id, name, scope, digest, now, ends),
+                    )
+                    if cur.rowcount != 1:
+                        return "id"
+                finally:
+                    cur.close()
+        return DiscordBridgeKey(key_id, name, scope, digest, now, ends, 0, 0, 0)
+
+    def discord_bridge_keys(self):
+        rows = self._fetchall(
+            "SELECT " + _COLUMNS_DC + " FROM `discord_bridge_keys` WHERE `revoked` = 0 AND `ends` > %s ORDER BY `made`, `seq`",
+            (int(self.clock()),),
+        )
+        return [DiscordBridgeKey(*r) for r in rows]
+
+    def discord_bridge_key(self, key_id):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id)):
+            return None
+        row = self._fetchone("SELECT " + _COLUMNS_DC + " FROM `discord_bridge_keys` WHERE `id` = %s", (key_id,))
+        return DiscordBridgeKey(*row) if row else None
+
+    def discord_bridge_key_use(self, key_id):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `discord_bridge_keys` SET `used` = %s, `calls` = `calls` + 1 WHERE `id` = %s", (int(self.clock()), key_id))
+            finally:
+                cur.close()
+
+    def discord_bridge_key_revoke(self, key_id):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id)):
+            return False
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("UPDATE `discord_bridge_keys` SET `revoked` = %s WHERE `revoked` = 0 AND `ends` > %s AND `id` = %s", (max(now, 1), now, key_id))
+                return cur.rowcount > 0
+            finally:
+                cur.close()
+
+    def discord_bridge_channels(self):
+        rows = self._fetchall("SELECT `channel_id`, `label`, `allow_write`, `added` FROM `discord_bridge_channels` ORDER BY `channel_id`")
+        return [DiscordBridgeChannel(r[0], r[1], bool(r[2]), int(r[3])) for r in rows]
+
+    def discord_bridge_channel_set(self, channel_id, label, allow_write, max_channels):
+        if not (isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id) and isinstance(label, str)):
+            raise ValueError("not a discord channel")
+        now = int(self.clock())
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT 1 FROM `discord_bridge_channels` WHERE `channel_id` = %s", (channel_id,))
+                    exists = cur.fetchone() is not None
+                    if not exists:
+                        cur.execute("SELECT COUNT(*) FROM `discord_bridge_channels`")
+                        if cur.fetchone()[0] >= max_channels:
+                            return "limit"
+                    cur.execute(
+                        "INSERT INTO `discord_bridge_channels` (`channel_id`, `label`, `allow_write`, `added`) VALUES (%s, %s, %s, %s) "
+                        "ON DUPLICATE KEY UPDATE `label` = VALUES(`label`), `allow_write` = VALUES(`allow_write`)",
+                        (channel_id, label, 1 if allow_write else 0, now),
+                    )
+                    cur.execute("SELECT `channel_id`, `label`, `allow_write`, `added` FROM `discord_bridge_channels` WHERE `channel_id` = %s", (channel_id,))
+                    row = cur.fetchone()
+                finally:
+                    cur.close()
+        return DiscordBridgeChannel(row[0], row[1], bool(row[2]), int(row[3]))
+
+    def discord_bridge_channel_remove(self, channel_id):
+        if not (isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id)):
+            return False
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `discord_bridge_channels` WHERE `channel_id` = %s", (channel_id,))
+                return cur.rowcount > 0
+            finally:
+                cur.close()
+
+    def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and isinstance(tool, str) and AI_TOOL.match(tool)):
+            raise ValueError("not a discord bridge log row")
+        ch = channel_id if isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id) else ""
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `discord_bridge_log` (`at`, `key_id`, `tool`, `channel_id`, `ok`, `ms`) VALUES (%s, %s, %s, %s, %s, %s)",
+                    (int(self.clock()), key_id, tool, ch, 1 if ok else 0, int(millis)),
+                )
+                cur.execute("SELECT `id` FROM `discord_bridge_log` ORDER BY `id` DESC LIMIT 1 OFFSET %s", (int(Limits.discord_bridge_log_rows),))
+                edge = cur.fetchone()
+                if edge is not None:
+                    cur.execute("SELECT `id` FROM `discord_bridge_log` WHERE `id` <= %s ORDER BY `id` ASC LIMIT %s", (edge[0], TRIM_ROWS))
+                    drop_ids = [r[0] for r in cur.fetchall()]
+                    if drop_ids:
+                        self._delete_by_ids(cur, "discord_bridge_log", "id", drop_ids)
+            finally:
+                cur.close()
+
+    def discord_bridge_log_recent(self, limit=50):
+        return self._fetchall(
+            "SELECT `at`, `key_id`, `tool`, `channel_id`, `ok`, `ms` FROM `discord_bridge_log` ORDER BY `id` DESC LIMIT %s",
             (int(limit),),
         )

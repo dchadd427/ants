@@ -126,6 +126,94 @@ class Discord:
             pass                                                  # (whatever it was, it may have the request line, which holds the account's id: only the kind goes on, and with no cause)
         raise DiscordError("down")
 
+    async def bot_json(self, method, path, token, payload=None, cap=None):
+        """One bot-authenticated JSON API call (`GET` or `POST`) returning `(status, data, rate_limits)` where `data` may be a dict or a list.
+        Never includes the token in any error or exception chain."""
+        if method not in ("GET", "POST") or not isinstance(token, str) or not config.BOT_TOKEN.match(token):
+            raise DiscordError("down")
+        headers = {}
+        headers["Authorization"] = "Bot %s" % token
+        headers["User-Agent"] = BOT_USER_AGENT
+        body = b""
+        if method == "POST":
+            headers["Content-Type"] = "application/json"
+            body = json.dumps(payload if payload is not None else {}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        limit = cap if cap is not None else self.limits.discord_bridge_response_max
+        timeout = self.limits.discord_seconds
+        try:
+            status, answer, fields = await asyncio.wait_for(self.raw_exchange(method, self.api + path, headers, body, limit), timeout)
+        except DiscordError:
+            raise
+        except (asyncio.TimeoutError, OSError, ssl.SSLError, ValueError, EOFError, UnicodeError, RecursionError):
+            pass
+        else:
+            try:
+                data = json.loads(answer.decode("utf-8"), parse_constant=self.refuse_constant) if answer else None
+            except ValueError:
+                data = None
+            if not isinstance(data, (dict, list)):
+                if 200 <= status < 300:
+                    raise DiscordError("down", status)
+                data = {}
+            rl = self.rate_limits(fields, data if isinstance(data, dict) else {})
+            return status, data, rl
+        raise DiscordError("down")
+
+    async def channel(self, channel_id, token):
+        """`GET /channels/<channel_id>` with the bot token."""
+        if not (isinstance(channel_id, str) and config.SNOWFLAKE.match(channel_id)):
+            raise DiscordError("down")
+        return await self.bot_json("GET", "/channels/%s" % channel_id, token)
+
+    async def guild_channels(self, guild_id, token):
+        """`GET /guilds/<guild_id>/channels` with the bot token."""
+        if not (isinstance(guild_id, str) and config.SNOWFLAKE.match(guild_id)):
+            raise DiscordError("down")
+        return await self.bot_json("GET", "/guilds/%s/channels" % guild_id, token)
+
+    async def guild_active_threads(self, guild_id, token):
+        """`GET /guilds/<guild_id>/threads/active` with the bot token."""
+        if not (isinstance(guild_id, str) and config.SNOWFLAKE.match(guild_id)):
+            raise DiscordError("down")
+        return await self.bot_json("GET", "/guilds/%s/threads/active" % guild_id, token)
+
+    async def channel_archived_threads(self, channel_id, token, limit=25):
+        """`GET /channels/<channel_id>/threads/archived/public` with the bot token."""
+        if not (isinstance(channel_id, str) and config.SNOWFLAKE.match(channel_id)):
+            raise DiscordError("down")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise DiscordError("down")
+        return await self.bot_json("GET", "/channels/%s/threads/archived/public?limit=%d" % (channel_id, limit), token)
+
+    async def channel_messages(self, channel_id, token, limit=25, before=None, after=None):
+        """`GET /channels/<channel_id>/messages` with bounded `limit` (1..100) and optional `before`/`after` snowflakes."""
+        if not (isinstance(channel_id, str) and config.SNOWFLAKE.match(channel_id)):
+            raise DiscordError("down")
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise DiscordError("down")
+        params = [("limit", str(limit))]
+        if before is not None:
+            if not (isinstance(before, str) and config.SNOWFLAKE.match(before)):
+                raise DiscordError("down")
+            params.append(("before", before))
+        if after is not None:
+            if not (isinstance(after, str) and config.SNOWFLAKE.match(after)):
+                raise DiscordError("down")
+            params.append(("after", after))
+        query = "&".join("%s=%s" % kv for kv in params)
+        return await self.bot_json("GET", "/channels/%s/messages?%s" % (channel_id, query), token)
+
+    async def post_message(self, channel_id, token, content="", embeds=None):
+        """`POST /channels/<channel_id>/messages` with `allowed_mentions: {"parse": []}` so AI agents can never ping @everyone/@here/roles."""
+        if not (isinstance(channel_id, str) and config.SNOWFLAKE.match(channel_id)):
+            raise DiscordError("down")
+        payload = {"allowed_mentions": {"parse": []}}
+        if content:
+            payload["content"] = content
+        if embeds:
+            payload["embeds"] = embeds
+        return await self.bot_json("POST", "/channels/%s/messages" % channel_id, token, payload=payload)
+
     @staticmethod
     def check_status(status):
         if status == 200:

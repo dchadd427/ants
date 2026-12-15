@@ -129,6 +129,16 @@ void AudioMixer::init_synth_ping_clips() {
         add_tone(buf, 0.105, 0.16, 440.00, 440.00, 0.001, 0.002, 0.065, 0.36, 0.14, 0.00);
         synth_ping_clips_[3] = build_synth_clip(kPingSoundAttack, "ping_attack", buf, kSynthRate);
     }
+
+    // 4: On My Way (>>) — Crisp forward-motion propulsion chime (swift D5->A5 glide into bright D6/A6 beacon).
+    {
+        std::vector<float> buf(static_cast<size_t>(0.52 * static_cast<double>(kSynthRate)), 0.0f);
+        add_tone(buf, 0.000, 0.18, 587.33, 880.00, 0.065, 0.003, 0.080, 0.70, 0.22, 0.08);
+        add_tone(buf, 0.115, 0.39, 1174.66, 1174.66, 0.001, 0.004, 0.145, 0.86, 0.24, 0.10);
+        add_tone(buf, 0.115, 0.30, 587.33, 587.33, 0.001, 0.005, 0.120, 0.34, 0.12, 0.00);
+        add_tone(buf, 0.115, 0.22, 1760.00, 1760.00, 0.001, 0.006, 0.075, 0.18, 0.05, 0.00);
+        synth_ping_clips_[4] = build_synth_clip(kPingSoundOnMyWay, "ping_omw", buf, kSynthRate);
+    }
 }
 
 void AudioMixer::init_synth_tutorial_clips() {

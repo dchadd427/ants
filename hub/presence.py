@@ -23,7 +23,7 @@ from .store import StoreError
 
 AT = ("look", "wait", "play", "watch")                # (what a page may say; the hub itself adds "away" to a row: an account whose last socket closed a short while ago)
 AWAY = "away"
-WEIGHT = {"look": 0, "watch": 1, "wait": 2, "play": 3}  # of the sockets of one account, the one that is doing the most is the account's row
+WEIGHT = {"look": 0, "watch": 1, "wait": 2, "play": 2}  # of the sockets of one account, the active one wins ("wait" and "play" share the top tier so a newer lobby "wait" supersedes a stale "play")
 RANK = {"wait": 0, "play": 1, "watch": 2, "look": 3, "away": 4}    # when there are more people than rows: moderators first, then those who wait (a Join is there), those who play, those who spectate, those who look
 SEATS = 4
 PING_MAX = 9999
