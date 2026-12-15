@@ -507,15 +507,15 @@ class StoreBase:
         raise NotImplementedError
 
     def discord_bridge_channels(self):
-        """All allowlisted DiscordBridgeChannel rows, ordered by channel_id."""
+        """All disallowed/restricted DiscordBridgeChannel rows, ordered by channel_id (allow_write=False -> block_all, True -> block_write)."""
         raise NotImplementedError
 
     def discord_bridge_channel_set(self, channel_id, label, allow_write, max_channels):
-        """Add or update an allowlisted channel; returns DiscordBridgeChannel or 'limit'."""
+        """Add or update a disallowed/restricted channel entry (allow_write=False -> block_all, True -> block_write); returns DiscordBridgeChannel or 'limit'."""
         raise NotImplementedError
 
     def discord_bridge_channel_remove(self, channel_id):
-        """Remove a channel from the allowlist; True if removed."""
+        """Remove a channel from the disallow list (restoring default allow); True if removed."""
         raise NotImplementedError
 
     def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):

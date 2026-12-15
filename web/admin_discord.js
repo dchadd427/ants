@@ -36,6 +36,9 @@
                 ? (state.active ? 'Status: Active (DISCORD_BOT_TOKEN configured, runtime switch ON).' : 'Status: Paused (DISCORD_BOT_TOKEN configured, runtime switch OFF).')
                 : 'Status: Disabled on server (DISCORD_BOT_TOKEN is not set in the hub environment).');
             add(top, badge);
+            add(top, state.guild_configured
+                ? el('p', 'small', 'Channel policy: All visible channels in the configured Discord guild are allowed by default unless restricted in the Disallow List below.')
+                : message('Warning: No Discord guild ID is configured (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD). Channel access is blocked until configured.'));
             var toggleBtn = button(state.enabled ? 'Pause bridge (Kill switch OFF)' : 'Enable bridge (Kill switch ON)', state.enabled ? 'bad' : 'ok', function () {
                 req('POST', 'toggle', { enabled: !state.enabled }).then(function (r) {
                     if (refused(r)) return;
@@ -54,40 +57,55 @@
                 add(host, box);
             }
 
-            // Allowlisted channels panel
-            var chPanel = panel('Allowlisted Channels (' + state.channels.length + ' / ' + state.max_channels + ')');
+            // Disallowed channels (blocklist) panel
+            var chPanel = panel('Disallowed Channels (Blocklist: ' + state.channels.length + ' / ' + state.max_channels + ')');
+            add(chPanel, el('p', 'small', 'All channels in the configured guild that the bot can see are allowed by default (read + write for write-scoped keys). Add sensitive or private channel IDs below to block AI access completely, or restrict them to read-only.'));
             var chIdIn = el('input');
             chIdIn.type = 'text';
-            chIdIn.placeholder = 'Channel ID (17-20 digits)';
+            chIdIn.placeholder = 'Channel ID to block (17-20 digits)';
             var chLabelIn = el('input');
             chLabelIn.type = 'text';
-            chLabelIn.placeholder = 'Label (e.g. #announcements)';
-            var chWriteLbl = el('label', 'small');
-            var chWriteIn = el('input');
-            chWriteIn.type = 'checkbox';
-            add(chWriteLbl, chWriteIn, doc.createTextNode(' Allow write (post_message)'));
+            chLabelIn.placeholder = 'Label / reason (e.g. #staff-only)';
+            var chModeSel = el('select');
+            [
+                ['block_all', 'Block read + write (hide completely)'],
+                ['block_write', 'Block writes only (read-only)']
+            ].forEach(function (pair) {
+                var o = el('option', null, pair[1]);
+                o.value = pair[0];
+                add(chModeSel, o);
+            });
             var chMsg = el('div');
-            var chAddBtn = button('Save channel', 'ok', function () {
+            var chAddBtn = button('Add to blocklist', 'ok', function () {
                 chMsg.textContent = '';
-                req('POST', 'channels', { channel_id: chIdIn.value.trim(), label: chLabelIn.value.trim(), allow_write: !!chWriteIn.checked }).then(function (r) {
+                req('POST', 'channels', { channel_id: chIdIn.value.trim(), label: chLabelIn.value.trim(), mode: chModeSel.value }).then(function (r) {
                     if (refused(r)) return;
-                    if (r.status === 200) { chIdIn.value = ''; chLabelIn.value = ''; chWriteIn.checked = false; toast('Channel allowlist updated.'); load(); }
-                    else add(chMsg, message('Could not save channel (' + (r.json && r.json.error || r.status) + ').'));
+                    if (r.status === 200) { chIdIn.value = ''; chLabelIn.value = ''; chModeSel.value = 'block_all'; toast('Channel disallow list updated.'); load(); }
+                    else add(chMsg, message('Could not save channel rule (' + (r.json && r.json.error || r.status) + ').'));
                 });
             });
-            add(chPanel, add(el('div', 'inw'), chIdIn, chLabelIn), add(el('div', 'btnrow'), chWriteLbl, chAddBtn), chMsg);
+            add(chPanel, add(el('div', 'inw'), chIdIn, chLabelIn, chModeSel), add(el('div', 'btnrow'), chAddBtn), chMsg);
             if (!state.channels.length) {
-                add(chPanel, el('p', 'small', 'No channels allowlisted yet. AI agents cannot access any channel until you add one.'));
+                add(chPanel, el('p', 'small', 'No channels are blocked. All visible channels in the configured guild are currently allowed by default.'));
             } else {
                 state.channels.forEach(function (c) {
+                    var isWriteOnly = c.mode === 'block_write';
+                    var nextMode = isWriteOnly ? 'block_all' : 'block_write';
                     var row = el('div', 'row');
                     add(row, el('code', 'refn', c.channel_id), doc.createTextNode(' '), typed('span', null, c.label || '(no label)'),
-                        el('span', 'small', c.allow_write ? ' [read + write]' : ' [read only]'),
-                        button('Remove', 'bad ghost', function () {
+                        el('span', 'small', isWriteOnly ? ' [read-only: writes blocked]' : ' [blocked: no read or write]'),
+                        button(isWriteOnly ? 'Block all' : 'Read only', 'ghost', function () {
+                            req('POST', 'channels', { channel_id: c.channel_id, label: c.label || '', mode: nextMode }).then(function (r) {
+                                if (refused(r)) return;
+                                if (r.status === 200) { toast('Channel restriction updated.'); load(); }
+                                else toast('Could not update channel rule.');
+                            });
+                        }),
+                        button('Unblock', 'bad ghost', function () {
                             req('POST', 'channels/remove', { channel_id: c.channel_id }).then(function (r) {
                                 if (refused(r)) return;
-                                if (r.status === 200) { toast('Channel removed.'); load(); }
-                                else toast('Could not remove channel.');
+                                if (r.status === 200) { toast('Channel unblocked.'); load(); }
+                                else toast('Could not unblock channel.');
                             });
                         }));
                     add(chPanel, row);
@@ -101,7 +119,7 @@
             kNameIn.type = 'text';
             kNameIn.placeholder = 'Agent name (e.g. Antigravity, Claude, Cursor)';
             var kScopeSel = el('select');
-            [['read', 'Read only (list/read/search)'], ['write', 'Read + Write (post to write-allowed channels)']].forEach(function (pair) {
+            [['read', 'Read only (list/read/search)'], ['write', 'Read + Write (post to non-blocked guild channels)']].forEach(function (pair) {
                 var o = el('option', null, pair[1]);
                 o.value = pair[0];
                 add(kScopeSel, o);
