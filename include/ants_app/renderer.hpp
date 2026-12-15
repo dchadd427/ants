@@ -562,6 +562,8 @@ public:
                       int32_t selected_base_team_id = -1,
                       float sub_tick_time = 0.0f);
     void end_frame();
+    /// Requests a synchronous GPU flush on the next backend present() (e.g. after focus/expose/countdown transitions).
+    void set_present_sync(bool sync) noexcept { if (backend_) backend_->set_present_sync(sync); }
 
     // Hooks used by the render-parity tests and offscreen harnesses
     // Draws only the static map layers (terrain + layer-2 objects) into the playfield clip; no ants, effects or fog.

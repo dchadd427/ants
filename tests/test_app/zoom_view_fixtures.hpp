@@ -96,3 +96,4 @@ void test_local_determinism(const assets::AssetArchive&);
 void test_network_match();
 void test_app_guards();
 void test_app_wheel_garbage();
+void test_app_printscreen_and_focus();

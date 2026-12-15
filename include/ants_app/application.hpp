@@ -439,6 +439,12 @@ public:
     /// over a wider area at once (positions were already on the minimap). THE PICTURE'S SHAPE decides the limit: on TREASURE a player in the 4:3 picture can zoom out to the whole map (0.230), one in
     /// the 16:9 picture to two thirds of it (0.397; at the zoom 1 that picture already shows about twice the area), and every player can choose either shape.
     float zoom() const noexcept { return renderer_ ? renderer_->camera().zoom : zoom::kNormal; }
+    /// Whether the application window currently holds OS input focus (false between FOCUS_LOST and FOCUS_GAINED).
+    bool window_focused() const noexcept { return window_focused_; }
+    /// Pending frames that will force a synchronous GPU swapchain flush (for DWM / PrintScreen / countdown dismissal).
+    int swapchain_refresh_frames() const noexcept { return swapchain_refresh_frames_; }
+    /// Total frames presented with synchronous swapchain refresh (test observability).
+    uint32_t swapchain_refresh_presents() const noexcept { return swapchain_refresh_presents_; }
     /// What the renderer allows now: while it cannot make the offscreen target of a zoom (Renderer::world_target_failed) only the zoom 1 can be drawn, and only that level is offered.
     /// enforce_zoom_limits() holds the camera to this and to the map's limit at every frame (a camera that is outside it, by whatever way, is taken to the nearest level that is allowed, anchored at
     /// the view's centre, and what the player chose last stays remembered).
@@ -1231,7 +1237,13 @@ private:
     void choose_zoom();                                   // --zoom, else the settings' key `zoom`, else 1: the level that a match starts with when it is offered
     void apply_match_zoom();                              // a match starts: the camera takes the remembered level if the kind of match and the map offer it, else 1
     void enforce_zoom_limits();                           // every frame: the camera's zoom inside zoom_limits() and the map's limit (no zoom while the offscreen target cannot be made), one report when that failure begins
+    void request_swapchain_refresh(int frames) noexcept { swapchain_refresh_frames_ = std::max(swapchain_refresh_frames_, frames); }
     bool zoom_failure_reported_{false};                   // enforce_zoom_limits has said that the target cannot be made (for this failure)
+    bool window_focused_{true};                           // false while another window / OS overlay (e.g. Windows Snipping Tool) has input focus
+    int swapchain_refresh_frames_{0};                     // remaining frames to present with synchronous GPU flush (purges stale DWM/swapchain buffers)
+    uint32_t swapchain_refresh_presents_{0u};             // count of frames presented with synchronous swapchain flush
+    bool prev_countdown_active_{false};                   // tracks countdown dismissal to purge stale countdown frames from swapchain buffers
+    bool win32_borderless_for_fullscreen_{false};         // Windows native-res Fullscreen uses SDL_WINDOW_FULLSCREEN_DESKTOP to keep DWM/Snipping Tool composited
     void choose_fullscreen();                             // --display-mode / --fullscreen / --borderless / --windowed, else settings `display_mode` / legacy `fullscreen`
     void apply_match_fullscreen(bool enter);              // enters borderless fullscreen when a match starts (unless display_mode was explicitly set or windowed) and restores windowed menus on return
     void refresh_display_monitors();                      // enumerates connected displays via SDL_GetNumVideoDisplays(), with headless/dummy fallback
