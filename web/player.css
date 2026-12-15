@@ -1116,7 +1116,7 @@ body.embed { padding: 0; }
 #r-meta .chips { min-width: 0; }
 #r-meta button {
   appearance: none; font-family: inherit; font-weight: 500; cursor: pointer;
-  min-height: 26px;
+  min-height: 26px; touch-action: manipulation;
 }
 #r-meta .focus-all {
   --c: var(--gold); border: 1px solid var(--border-strong); background: var(--input-bg);
