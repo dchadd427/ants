@@ -260,8 +260,8 @@
   {
    "id": "test_door_header_believed_never",
    "file": "src/ants_server/test_maps_http.cpp",
-   "old": "client_identity(request, config_.trust_client_header);",
-   "new": "client_identity(request, false);"
+   "old": "client_identity(request, config_.trust_client_header, config_.trusted_proxies);",
+   "new": "client_identity(request, false, config_.trusted_proxies);"
   },
   {
    "id": "test_hour_of_an_address_not_limited",
