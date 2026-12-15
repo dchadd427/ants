@@ -1754,6 +1754,11 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border-color: rgba(240, 188, 86, 0.55); background: rgba(240, 188, 86, 0.12); color: #fde68a; font-weight: 700;
 }
 .history-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.history-copy-btn { white-space: nowrap; }
+.history-copy-btn.is-copied {
+  border-color: rgba(74, 222, 128, 0.55);
+  color: #4ade80;
+}
 
 /* ==================== MODALS (SETTINGS, USERNAME, HOST PROMPT) ==================== */
 .modal-backdrop {
@@ -2581,6 +2586,7 @@ dialog.map-picker-dialog[open] {
   }
   .history-actions {
     width: 100%;
+    flex-wrap: wrap;
     justify-content: flex-end;
     padding-top: 6px;
     border-top: 1px solid var(--border);

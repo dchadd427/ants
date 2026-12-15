@@ -249,7 +249,6 @@ async function runAutoUpdaterCheck(options = {}) {
       timedOut = true;
       reject(new Error('Update check timed out. Please try again.'));
     }, timeoutMs);
-    if (timer && typeof timer.unref === 'function') timer.unref();
   });
 
   try {

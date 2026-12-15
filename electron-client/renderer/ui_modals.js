@@ -235,6 +235,7 @@
     let settingsDraft = { ...ctx.platform.DEFAULT_SETTINGS };
     let gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
     let graphicsQualityTouched = false;
+    let loginItemSupported = true;
     let savedThemeBeforeOpen = null;
     let resetConfirmOpen = false;
     let resetConfirmBusy = false;
@@ -468,6 +469,24 @@
         b.classList.toggle('active', active);
         b.setAttribute('aria-pressed', active ? 'true' : 'false');
       });
+    }
+
+    function syncLaunchAtLoginVisual(rawVal) {
+      const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
+      const row = $('gameplayLaunchAtLoginRow');
+      const showRow = isDesktop && loginItemSupported !== false;
+      if (row) {
+        row.classList.toggle('hidden', !showRow);
+      }
+      const info = typeof ctx.getPlatformInfo === 'function' ? ctx.getPlatformInfo() : null;
+      const titleEl = $('launchAtLoginTitle');
+      if (titleEl) {
+        titleEl.textContent = info && info.platform === 'darwin' ? 'Start at Login' : 'Start with Windows';
+      }
+      const btn = $('toggleLaunchAtLogin');
+      if (btn) {
+        setSwitchVisual(btn, Boolean(rawVal));
+      }
     }
 
     function readWebPointerLockPref() {
@@ -709,6 +728,7 @@
       setSwitchVisual($('toggleShowPing'), Boolean(g.showPing));
       syncCloseActionVisual(s.closeAction);
       setSwitchVisual($('toggleAutoMinimize'), s.autoMinimizeOnLaunch !== false);
+      syncLaunchAtLoginVisual(Boolean(s.launchAtLogin));
 
       // Gameplay & Controls
       $('sliderScrollSpeed').value = String(g.scrollSpeed);
@@ -738,7 +758,26 @@
 
       // Profile & Updates
       renderSettingsProfileCard(s);
-      $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
+      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.28.0';
+      $('settingsAppVersion').textContent = `v${appVer}`;
+      const updatesTitle = $('settingsUpdatesTitle');
+      const updatesDesc = $('settingsUpdatesDesc');
+      const updatesStatus = $('updaterStatusLabel');
+      const updatesActions = $('settingsUpdateActions');
+      const checkUpdatesBtn = $('btnCheckUpdates');
+      const installUpdateBtn = $('btnSettingsInstallUpdate');
+      if (!isDesktop) {
+        if (updatesTitle) updatesTitle.textContent = 'Web Client';
+        if (updatesDesc) updatesDesc.textContent = 'Updates automatically whenever you reload the page.';
+        if (updatesStatus) updatesStatus.textContent = `Web client (v${appVer}) — always up to date.`;
+        if (updatesActions) updatesActions.classList.add('hidden');
+        if (checkUpdatesBtn) checkUpdatesBtn.classList.add('hidden');
+        if (installUpdateBtn) installUpdateBtn.classList.add('hidden');
+      } else {
+        if (updatesTitle) updatesTitle.textContent = 'Client Updates';
+        if (updatesDesc) updatesDesc.textContent = 'Stay current with the latest hub and engine improvements.';
+        if (updatesActions) updatesActions.classList.remove('hidden');
+      }
     }
 
     function resolveSignedInProfile() {
@@ -888,9 +927,22 @@
       settingsDraft.hideTutorialBanner = hideBanner;
       gameSettingsDraft.hideTutorialBanner = hideBanner;
       settingsDraft.closeAction = normalizeCloseAction(settingsDraft.closeAction);
+      settingsDraft.launchAtLogin = Boolean(settingsDraft.launchAtLogin);
       if (ctx.platform && ctx.platform.isElectron) {
         delete settingsDraft.pointerLock;
+        if (typeof ctx.platform.getLoginItemSettings === 'function') {
+          try {
+            const loginState = await ctx.platform.getLoginItemSettings();
+            if (loginState && typeof loginState === 'object') {
+              loginItemSupported = loginState.supported !== false;
+              if (loginState.ok && loginItemSupported) {
+                settingsDraft.launchAtLogin = Boolean(loginState.openAtLogin);
+              }
+            }
+          } catch (_err) {}
+        }
       } else {
+        loginItemSupported = false;
         settingsDraft.pointerLock = readWebPointerLockPref();
       }
 
@@ -1087,6 +1139,7 @@
         showPing: Boolean(gameSettingsDraft.showPing),
         hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         closeAction: normalizeCloseAction(settingsDraft.closeAction),
+        launchAtLogin: Boolean(settingsDraft.launchAtLogin),
         uiAudioVolume: $('sliderUiAudioVol')
           ? Math.max(0, Math.min(100, Math.round(Number($('sliderUiAudioVol').value) || 0)))
           : (Number.isFinite(Number(settingsDraft.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(settingsDraft.uiAudioVolume)))) : 70),
@@ -1101,6 +1154,14 @@
 
       if (!ctx.platform.isElectron && (settingsDraft.pointerLock === 'on' || settingsDraft.pointerLock === 'off')) {
         writeWebPointerLockPref(settingsDraft.pointerLock);
+      }
+      if (isDesktop && loginItemSupported !== false && typeof ctx.platform.setLoginItemSettings === 'function') {
+        try {
+          const loginRes = await ctx.platform.setLoginItemSettings(Boolean(settingsDraft.launchAtLogin));
+          if (loginRes && loginRes.ok && loginRes.supported) {
+            clientPatch.launchAtLogin = Boolean(loginRes.openAtLogin);
+          }
+        } catch (_err) {}
       }
       await ctx.platform.saveGameSettings(gamePatch);
       const saved = await ctx.platform.saveSettings(clientPatch);
@@ -1516,6 +1577,13 @@
         settingsDraft.autoMinimizeOnLaunch = !(settingsDraft.autoMinimizeOnLaunch !== false);
         setSwitchVisual($('toggleAutoMinimize'), settingsDraft.autoMinimizeOnLaunch);
       });
+      const toggleLaunchAtLogin = $('toggleLaunchAtLogin');
+      if (toggleLaunchAtLogin) {
+        toggleLaunchAtLogin.addEventListener('click', () => {
+          settingsDraft.launchAtLogin = !Boolean(settingsDraft.launchAtLogin);
+          syncLaunchAtLoginVisual(settingsDraft.launchAtLogin);
+        });
+      }
       const closeActionGroup = $('setCloseActionGroup');
       if (closeActionGroup) {
         closeActionGroup.querySelectorAll('.seg-close-btn').forEach((btn) => {
@@ -1526,6 +1594,7 @@
         });
       }
       syncCloseActionVisual(settingsDraft.closeAction);
+      syncLaunchAtLoginVisual(Boolean(settingsDraft.launchAtLogin));
 
       // Gameplay controls
       $('sliderScrollSpeed').addEventListener('input', (ev) => {
