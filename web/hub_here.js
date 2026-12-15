@@ -1,5 +1,4 @@
-// Game page hub presence socket (docs/HOME_SCREEN.md, docs/HUB.md). ES5, no modules: browser gets AntsHubHere, node gets module.exports.
-// Opens /hub/ws for room and solo matches (never replays, live views, iframes, test maps, or logged-out visitors); sends only {"t":"here",...}.
+// Game page hub presence socket (ES5). Opens /hub/ws for room/solo matches; sends only {"t":"here",...}.
 (function (root, factory) {
     var api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
