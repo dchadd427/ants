@@ -591,7 +591,10 @@ struct PointerScene {
         g.add_food_object(std::move(crackers));
         g.place_bomb(20, 18, 1);
         sim.form_alliance(0, 2);
-        if (fog) sim.set_fog_of_war_enabled(true);
+        if (fog) {
+            sim.set_fog_mode(sim::FogMode::Classic2State);
+            sim.set_fog_of_war_enabled(true);
+        }
         sim.tick();                                                  // the snapshot of the world is rebuilt at the tick
     }
     const sim::WorldState& world() const { return sim.get_world_state(); }

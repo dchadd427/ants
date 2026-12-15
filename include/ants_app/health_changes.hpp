@@ -16,11 +16,11 @@ namespace ants::app::health {
 // ant health marks: the tracker READS the world state that every client already has (the confirmed engine's, once after every executed tick) and compares the hit points of each ant id with the ones it saw the tick
 // before. Nothing here is read by the simulation, a recording, a hash or the network.
 
-/// Is the ant drawn in the world pass? The one gate of the picture: the local player's ants, the ally's, and every other ant only on explored ground (Fog of War). Renderer::collect_ant_units and the tracker both ask it, so
+/// Is the ant drawn in the world pass? The one gate of the picture: the local player's ants, the ally's, and every other ant only in Active Vision (Fog of War; equals explored ground in classic 2-state fog). Renderer::collect_ant_units and the tracker both ask it, so
 /// a number is made only for an ant that the picture shows.
 inline bool ant_drawn(const ants::sim::WorldState& world, uint8_t team, const ants::sim::AntSnapshot& a) noexcept {
     const bool allied = world.are_allies(team, a.player_id);
-    return !(world.fog_of_war_enabled && a.player_id != team && !allied && !world.is_tile_revealed(a.tile_x, a.tile_y));
+    return !(world.fog_of_war_enabled && a.player_id != team && !allied && !world.is_tile_visible(a.tile_x, a.tile_y));
 }
 
 // ---- the numbers' own rules ------------------------------------------------------------------------------------------------------------------------------------------------------------------------

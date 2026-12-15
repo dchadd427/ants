@@ -197,6 +197,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_3() {
         sim.init_test_world(60, 60, 1);
         sim.grid_mut().set_anthill(0, TileCoord{20, 20});
         sim.grid_mut().set_anthill(1, TileCoord{40, 40});
+        sim.set_fog_mode(FogMode::Classic2State);
         sim.set_fog_of_war_enabled(true);
         sim.set_viewing_player_id(0);
         const uint32_t mine = sim.spawn_unit(0, AntType::Worker, TileCoord{5, 5});

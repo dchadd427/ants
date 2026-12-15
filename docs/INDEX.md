@@ -12,6 +12,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Home's chat](HOME_CHAT.md): chat dock, roles, moderation sheet, emoji, voice input, and Discord login
 - [Home's games](HOME_GAMES.md): Games list, Quick join, Quick host, and public rooms
 - [How the game plays](GAMEPLAY.md): 20 Hz simulation, six ant classes, movement, food, power-ups, combat, anthills, and Fog of War
+- [3-State Tactical Fog of War](TACTICAL_FOG.md): Unexplored / Shroud / Active Vision grid, sight modifiers, 3D shaders, replay compatibility, and lobby/CLI controls
 - [View and HUD](VIEW_AND_HUD.md): 16:9 viewport, zoom, edge scrolling, minimap, HUD, chat log, results screen, and audio
 - [Controls](CONTROLS.md): start menu, setup screen, options, mouse controls, tactical pings, and keyboard bindings
 - [The settings menu](GAME_MENU.md): in-match Esc menu, settings table, and browser panel parity

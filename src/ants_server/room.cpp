@@ -867,6 +867,7 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
     head.seed = start.seed;
     head.roster = start.roster;
     head.fog = start.fog;
+    head.fog_mode = start.fog ? static_cast<uint8_t>(sim::FogMode::Tactical3State) : uint8_t{0};
     head.set_mode(start.mode);                                   // (field 17 and the rules number that goes with the mode, when it is not the original's game)
     head.lighting = start.lighting;                              // (field 21: shared match ambience)
     head.custom_colors = start.custom_colors;                    // (field 20: custom colony RGB colors)

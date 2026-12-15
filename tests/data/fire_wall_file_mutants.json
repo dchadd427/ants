@@ -20,8 +20,8 @@
   {
    "id": "runtime_pass_hides_fire",
    "file": "src/ants_app/scene_list.cpp",
-   "old": "} else if (cell.has_fire() && explored(c, r)) {",
-   "new": "} else if (cell.has_fire() && explored(c, r) && cell.timer_ticks > 0) {"
+   "old": "} else if (cell.has_fire() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {",
+   "new": "} else if (cell.has_fire() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r))) && cell.timer_ticks > 0) {"
   },
   {
    "id": "put_out_keeps_the_cell",

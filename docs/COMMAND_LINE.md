@@ -40,6 +40,8 @@ Every option of the game program `ants`, and the environment variables that it a
 | `--bot` | `SEAT[:SPEC]`, repeatable | no bots | A computer player at seat SEAT (0 to 3, not your own). Repeat the option for more. |
 | `--teams` | `ffa` or `A+B` | `ffa` (free for all) | The teams of a game: seats A and B (0 to 3, different) are a team. With `--join`, `--join-url` or `--host` it is this machine's choice for the START that it leads. |
 | `--game-mode` | `highest-score` or `187` | `highest-score` | The rules of the games that this machine makes: `highest-score` is the original's game, `187` the remake's own ([`GAMEPLAY.md`](GAMEPLAY.md)). It is the word and nothing else (no number, no other spelling). It applies to a game on this computer (the start menu's Single player, `--map`, `--play`, `--bot`, `--alone`) and to the room that `--host` opens, whose START carries it to every guest, so that all the machines play the same rules ([`MULTIPLAYER.md`](MULTIPLAYER.md)); it is refused with `--replay` (the file says which game was played), `--join`, `--join-url`, `--room` and the `--room-*` options (the host of that room chose, and a game on a server has the mode of its room). The match's file (a replay) says the mode. Network protocol 17. |
+| `--fog` | none | off | Enable 3-State Tactical Fog of War for a local match ([`TACTICAL_FOG.md`](TACTICAL_FOG.md)). Refused together with `--tutorial`. |
+| `--fog-mode` | `off`, `tactical` or `classic` | `tactical` (when fog is enabled) | Choose Fog of War mode explicitly (`off` disables fog; `tactical` enables 3-State Unexplored / Shroud / Active Vision; `classic` enables legacy 1998 2-state sticky fog). Refused for any other value or with `--tutorial`. |
 
 ### `--bot` in detail
 

@@ -160,6 +160,7 @@ void AutoCamera::reset() {
     sources_.clear();
     seen_.clear();
     fog_ = false;
+    fog_tactical_ = false;
     fog_revealed_.clear();
     has_last_ = false;
     deaths_ = 0;
@@ -182,7 +183,8 @@ bool AutoCamera::visible(double x, double y) const noexcept {
     const uint64_t ty = static_cast<uint64_t>(y / 32.0);
     if (tx >= fog_w_ || ty >= fog_h_) return false;
     const uint64_t at = ty * fog_w_ + tx;
-    return at < fog_revealed_.size() && fog_revealed_[static_cast<size_t>(at)] != 0;
+    const uint8_t min_vis = fog_tactical_ ? uint8_t{2} : uint8_t{1};
+    return at < fog_revealed_.size() && fog_revealed_[static_cast<size_t>(at)] >= min_vis;
 }
 
 void AutoCamera::add(const Event& e, bool big) {
@@ -372,11 +374,12 @@ void AutoCamera::observe_command(const sim::Command& cmd) {
 }
 
 void AutoCamera::observe_world(const sim::WorldState& world) {
-    fog_ = world.fog_of_war_enabled;                                                   // (with a Fog of War only the tiles that are revealed are seen)
+    fog_ = world.fog_of_war_enabled;                                                   // (with a Fog of War only actively visible tiles are seen)
+    fog_tactical_ = world.fog_of_war_enabled && world.fog_tactical && !world.fog_visibility.empty();
     if (fog_) {
         fog_w_ = world.width;
         fog_h_ = world.height;
-        fog_revealed_ = world.fog_revealed;
+        fog_revealed_ = fog_tactical_ ? world.fog_visibility : world.fog_revealed;
     } else {
         fog_revealed_.clear();
     }

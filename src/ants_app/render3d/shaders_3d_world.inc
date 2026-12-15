@@ -935,13 +935,25 @@ float sampleTileShadow(vec3 wp) {
 #endif
 }
 
-float sampleFogVis(vec2 wp) {
-    if (u_fogEnabled == 0) return 1.0;
+// 3-State Tactical Fog sampling: R8 fogTex encodes 0.0 (Unexplored), ~0.5 (Explored Shroud), 1.0 (Active Vision).
+// Returns vec2(exploredMask, activeVisionMask) with smooth organic edge transitions.
+vec2 sampleFogState(vec2 wp) {
+    if (u_fogEnabled == 0) return vec2(1.0, 1.0);
     float raw = texture(u_fogTex, clamp(wp / u_mapSize, vec2(0.001), vec2(0.999))).r;
-    if (raw > 0.83) return 1.0;
-    if (raw < 0.07) return 0.0;
-    float n = tgNoise(wp * 2.8) - 0.5;
-    return smoothstep(0.18, 0.72, raw + n * 0.20);
+    if (raw > 0.94) return vec2(1.0, 1.0);
+    if (raw < 0.03) return vec2(0.0, 0.0);
+    float n = (tgNoise(wp * 2.8) - 0.5) * 0.14;
+    float f = raw + n;
+    float explored = smoothstep(0.08, 0.38, f);
+    float activeVis = smoothstep(0.60, 0.90, f);
+    return vec2(explored, activeVis);
+}
+
+vec3 applyFog3State(vec3 col, vec2 fogSt) {
+    if (u_fogEnabled == 0) return col;
+    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    vec3 shroudCol = mix(vec3(luma), col, 0.44) * vec3(0.38, 0.43, 0.54);
+    return mix(shroudCol, col, fogSt.y) * fogSt.x;
 }
 
 vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
@@ -961,8 +973,8 @@ void main() {
 
 #if defined(TERRAIN_PASS_BED)
     // Zero discard statements in TERRAIN_PASS_BED -> 100% hardware Early-Z culling of Pass 0 opaque dry land!
-    float fogVis = sampleFogVis(p);
-    if (u_fogEnabled != 0 && fogVis < 0.005) {
+    vec2 fogSt = sampleFogState(p);
+    if (u_fogEnabled != 0 && fogSt.x < 0.005) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -1029,7 +1041,7 @@ void main() {
     vec3 scatterLight = u_keyColor * (0.16 * mix(0.50, 1.0, bedSh) * (0.48 + 0.52 * sunUp)) +
                         u_skyColor * 0.30 * u_lightMix.x + u_fillColor * 0.14;
     vec3 bedCol = bedLit * trans + scatterAlbedo * scatterLight * (1.0 - trans);
-    vec3 outBed = applyFlyoverHaze(tgToSrgb(tgAces(bedCol * 1.12 * u_lightMix.z)), v_worldPos) * fogVis;
+    vec3 outBed = applyFog3State(applyFlyoverHaze(tgToSrgb(tgAces(bedCol * 1.12 * u_lightMix.z)), v_worldPos), fogSt);
     fragColor = vec4(outBed, 1.0);
     return;
 
@@ -1038,8 +1050,8 @@ void main() {
     float rawMaskW = sampleMaskRaw(p).a;
     if (rawMaskW < 0.22) discard;
 
-    float fogVis = sampleFogVis(p);
-    if (u_fogEnabled != 0 && fogVis < 0.005) discard;
+    vec2 fogSt = sampleFogState(p);
+    if (u_fogEnabled != 0 && fogSt.x < 0.005) discard;
 
     float waterW = sampleMask(p).a;
     if (waterW < 0.36) discard;
@@ -1191,7 +1203,7 @@ void main() {
     float reflAlpha = clamp(fres * 1.18, 0.0, 0.56);
     float specAlpha = clamp(specTotal * 0.36, 0.0, 0.32);
     float surfAlpha = clamp(max(baseAlpha + shadowAlpha, reflAlpha) + specAlpha + wakeSheen * 0.32, 0.0, 0.90);
-    float outAlpha = shoreAlpha * surfAlpha * fogVis;
+    float outAlpha = shoreAlpha * surfAlpha * fogSt.x;
 
     vec3 outCol = applyFlyoverHaze(tgToSrgb(tgAces(surfaceLit * (1.16 / max(0.42, sqrt(max(surfAlpha, 0.10)))) * u_lightMix.z)), v_worldPos);
     if (u_gridAlpha > 0.001) {
@@ -1199,15 +1211,15 @@ void main() {
         float line = 1.0 - clamp(min(gridD.x, gridD.y), 0.0, 1.0);
         outCol = mix(outCol, u_gridColor, clamp(line * u_gridAlpha * 0.75, 0.0, 0.55));
     }
-    fragColor = vec4(outCol * fogVis, outAlpha);
+    fragColor = vec4(applyFog3State(outCol, fogSt), outAlpha);
     return;
 
 )GLSL" R"GLSL(#else
     // TERRAIN_PASS_LAND: Opaque land Y=0 (discards recessed pond interiors so Pass 1 shows through)
 #if defined(ANTS_WEBGL) && !defined(TERRAIN_LAND_FULL)
     // replaces 10-25 per-frame procedural mask/noise/biome/gravel/slate operations.
-    float fogVis = sampleFogVis(p);
-    if (u_fogEnabled != 0 && fogVis < 0.005) {
+    vec2 fogSt = sampleFogState(p);
+    if (u_fogEnabled != 0 && fogSt.x < 0.005) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -1342,10 +1354,10 @@ void main() {
         outCol = mix(outCol, u_gridColor, alpha);
     }
 
-    fragColor = vec4(outCol * fogVis, 1.0);
+    fragColor = vec4(applyFog3State(outCol, fogSt), 1.0);
 #else
-    float fogVis = sampleFogVis(p);
-    if (u_fogEnabled != 0 && fogVis < 0.005) {
+    vec2 fogSt = sampleFogState(p);
+    if (u_fogEnabled != 0 && fogSt.x < 0.005) {
         fragColor = vec4(0.0, 0.0, 0.0, 1.0);
         return;
     }
@@ -1781,7 +1793,7 @@ void main() {
         outCol = mix(outCol, u_gridColor, alpha);
     }
 
-    fragColor = vec4(outCol * fogVis, 1.0);
+    fragColor = vec4(applyFog3State(outCol, fogSt), 1.0);
 #endif
 #endif
 }
@@ -1847,10 +1859,11 @@ float pbNoise(vec2 p) {
 void main() {
     vec2 xz = v_worldPos.xz;
     // Vertices are clamped strictly to [0, mapSize] on CPU -> zero discard enables hardware Early-Z!
-    float fogVis = 1.0;
+    vec2 fogSt = vec2(1.0, 1.0);
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
-        if (fogVis < 0.005) {
+        float rawFog = texture(u_fogTex, clamp(xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
+        if (fogSt.x < 0.005) {
             fragColor = vec4(0.0, 0.0, 0.0, 1.0);
             return;
         }
@@ -1952,7 +1965,12 @@ void main() {
         float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
         outCol = mix(outCol, u_flyoverFog.rgb, haze);
     }
-    fragColor = vec4(outCol * fogVis, 1.0);
+    if (u_fogEnabled != 0) {
+        float luma = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
+        vec3 shroudCol = mix(vec3(luma), outCol, 0.44) * vec3(0.38, 0.43, 0.54);
+        outCol = mix(shroudCol, outCol, fogSt.y) * fogSt.x;
+    }
+    fragColor = vec4(outCol, 1.0);
 }
 )GLSL";
 
@@ -1982,13 +2000,19 @@ uniform int u_fogEnabled;
 out vec4 fragColor;
 
 void main() {
-    float fogVis = 1.0;
+    vec2 fogSt = vec2(1.0, 1.0);
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        float rawFog = texture(u_fogTex, clamp(v_xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
+        fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
     }
     float depthT = clamp(-v_y / 1.35, 0.0, 1.0);
     vec3 col = mix(vec3(0.045, 0.145, 0.165), vec3(0.014, 0.058, 0.095), depthT);
-    fragColor = vec4(col * fogVis, 1.0);
+    if (u_fogEnabled != 0) {
+        float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+        vec3 shroudCol = mix(vec3(luma), col, 0.44) * vec3(0.38, 0.43, 0.54);
+        col = mix(shroudCol, col, fogSt.y) * fogSt.x;
+    }
+    fragColor = vec4(col, 1.0);
 }
 )GLSL";
 

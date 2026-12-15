@@ -141,6 +141,19 @@ inline Rgb apply_fog_shroud(Rgb c, bool frontier) noexcept {
     return lerp_rgb(kShroud, desat, frontier ? 0.44f : 0.22f);
 }
 
+inline Rgb apply_fog_explored_shroud(Rgb c, bool active_frontier) noexcept {
+    // Tactical 3-state Explored Shroud (state 1): clearly readable remembered terrain & food,
+    // softly dimmed and slate-tinted relative to sunlit Active Vision (state 2).
+    const int32_t lum = (static_cast<int32_t>(c.r) * 77 + static_cast<int32_t>(c.g) * 150 + static_cast<int32_t>(c.b) * 29) >> 8;
+    const Rgb desat{
+        clamp_u8((static_cast<int32_t>(c.r) * 58 + lum * 42) / 100),
+        clamp_u8((static_cast<int32_t>(c.g) * 60 + lum * 40) / 100),
+        clamp_u8((static_cast<int32_t>(c.b) * 66 + lum * 34) / 100),
+    };
+    constexpr Rgb kExploredTint{18, 26, 38};
+    return lerp_rgb(kExploredTint, desat, active_frontier ? 0.72f : 0.56f);
+}
+
 inline Rgb to_rgb(assets::ColorRGBA c) noexcept {
     return Rgb{c.r, c.g, c.b};
 }
@@ -317,15 +330,17 @@ uint64_t hash_modern_tactical(const sim::WorldState& world, uint64_t custom_hash
     h = (h ^ world.width) * 1099511628211ull;
     h = (h ^ world.height) * 1099511628211ull;
     h = (h ^ static_cast<uint64_t>(world.fog_of_war_enabled ? 1u : 0u)) * 1099511628211ull;
+    h = (h ^ static_cast<uint64_t>(world.fog_tactical ? 2u : 0u)) * 1099511628211ull;
     for (const auto& cell : world.cells) {
         const uint32_t word = static_cast<uint32_t>(minimap_object_id(cell)) |
                               (static_cast<uint32_t>(modern_terrain_class(cell) & 0x0Fu) << 16u) |
                               ((cell.terrain_type == sim::TERRAIN_OBSTACLE ? 1u : 0u) << 20u);
         h = (h ^ word) * 1099511628211ull;
     }
-    if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
-        const uint8_t* p = world.fog_revealed.data();
-        const size_t n = world.fog_revealed.size();
+    const auto& fog_src = (world.fog_tactical && !world.fog_visibility.empty()) ? world.fog_visibility : world.fog_revealed;
+    if (world.fog_of_war_enabled && !fog_src.empty()) {
+        const uint8_t* p = fog_src.data();
+        const size_t n = fog_src.size();
         size_t i = 0u;
         for (; i + 8u <= n; i += 8u) {
             uint64_t chunk = 0u;
@@ -451,12 +466,19 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
         for (int32_t x = 0; x < rw; ++x) {
             const int32_t cx = std::min<int32_t>(map_w - 1, x * map_w / rw);
             const auto& cell = world.cells[static_cast<size_t>(cy) * world.width + static_cast<size_t>(cx)];
-            const bool explored = !fog || world.is_tile_revealed(cx, cy);
+            const uint8_t vis = fog ? world.tile_visibility(cx, cy) : uint8_t{2};
+            const bool explored = vis >= 1u;
+            const bool active_vis = vis >= 2u;
             const uint16_t id = minimap_object_id(cell);
             bool object = id != kMinimapNoObject && !minimap_is_bomb(id);
             if (object && !explored) {
                 const uint8_t flags = sim::movement::tile_flags_of(id);
                 object = (flags & (sim::movement::kTileFlagFood | sim::movement::kTileFlagPowerUp)) == 0 && id != sim::TILE_FIREWALL;
+            } else if (object && !active_vis) {
+                const uint8_t flags = sim::movement::tile_flags_of(id);
+                const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
+                                         world.are_allies(local_player_id_, cell.interactive_owner);
+                object = (flags & sim::movement::kTileFlagPowerUp) == 0 && (id != sim::TILE_FIREWALL || allied_fire);
             }
             uint8_t color;
             if (object) {
@@ -516,10 +538,10 @@ void HUD::render_radar_in_rect(IRenderer& renderer, const assets::AssetArchive& 
         const int32_t size_flag = entry >> 8;
         if (size_flag > 0) dot(plant.x * 32 + 16, plant.y * 32 + 16, static_cast<uint8_t>(entry & 0xffu), size_flag, 0);
     }
-    // In fog an ant shows when it is the viewer's own, an ally's, or stands on an explored cell (FUN_0101aa0d); all ants have size flag 1 and a minimum size of 2
-    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    // In fog an ant shows when it is the viewer's own, an ally's, or stands in Active Vision (equals explored in classic 2-state fog)
     for (const auto& ant : world.ants) {
-        if (fog && ant.player_id != local_player_id_ && ant.player_id != ally && !world.is_tile_revealed(ant.px / 32, ant.py / 32)) continue;
+        if (fog && ant.player_id != local_player_id_ && !world.are_allies(local_player_id_, ant.player_id) &&
+            !world.is_tile_visible(ant.px / 32, ant.py / 32)) continue;
         dot(ant.px, ant.py, kMinimapAntColors[ant.player_id % 4], 1, 2);
     }
 
@@ -603,6 +625,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
                                                       : std::numeric_limits<uint64_t>::max();
     const uint64_t custom_hash = hash_modern_custom_colors(custom_team_colors_);
     const bool fog = world.fog_of_war_enabled;
+    const bool fog_tactical = world.fog_of_war_enabled && world.fog_tactical;
+    const size_t fog_src_size = (fog_tactical && !world.fog_visibility.empty()) ? world.fog_visibility.size() : world.fog_revealed.size();
     const bool meta_match =
         radar_3d_frame_valid_ &&
         radar_3d_frame_rev_ != 0u &&
@@ -612,7 +636,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         radar_3d_cache_h_ == static_cast<uint32_t>(rh) &&
         radar_3d_frame_rgba_.size() == pixel_count * 4u &&
         radar_3d_frame_fog_ == fog &&
-        radar_3d_frame_fog_size_ == world.fog_revealed.size() &&
+        radar_3d_frame_fog_tactical_ == fog_tactical &&
+        radar_3d_frame_fog_size_ == fog_src_size &&
         radar_3d_frame_local_player_ == local_player_id_ &&
         radar_3d_frame_custom_hash_ == custom_hash &&
         radar_3d_frame_plants_count_ == world.plants.size() &&
@@ -633,11 +658,10 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         if (radar_3d_visible_ants_.capacity() < world.ants.size()) {
             radar_3d_visible_ants_.reserve(world.ants.size());
         }
-        const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
         uint64_t ants_px_hash = 14695981039346656037ull;
         for (const auto& ant : world.ants) {
-            if (fog && ant.player_id != local_player_id_ && ant.player_id != ally &&
-                !world.is_tile_revealed(ant.px / 32, ant.py / 32)) {
+            if (fog && ant.player_id != local_player_id_ && !world.are_allies(local_player_id_, ant.player_id) &&
+                !world.is_tile_visible(ant.px / 32, ant.py / 32)) {
                 continue;
             }
             const int32_t ax = std::clamp(to_image_x(ant.px), 1, std::max(1, rw - 2));
@@ -945,15 +969,23 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         for (int32_t x = 0; x < rw; ++x) {
             const int32_t cx = std::min<int32_t>(map_w - 1, x * map_w / rw);
             const auto& cell = world.cells[static_cast<size_t>(cy) * static_cast<size_t>(map_w) + static_cast<size_t>(cx)];
-            const bool explored = !fog || world.is_tile_revealed(cx, cy);
+            const uint8_t vis = fog ? world.tile_visibility(cx, cy) : uint8_t{2};
+            const bool explored = vis >= 1u;
+            const bool active_vis = vis >= 2u;
             const uint16_t id = minimap_object_id(cell);
 
-            // Strict 1998 fog & bomb fairness: bombs are never shown; food/power-ups/fire walls stay hidden in fog.
+            // Strict fog & bomb fairness: bombs are never shown; food/power-ups/fire walls stay hidden in unexplored;
+            // power-ups and non-allied fire walls also stay hidden in Explored Shroud (state 1).
             bool show_object = id != kMinimapNoObject && !minimap_is_bomb(id) && !is_start_marker_tile(id);
             const uint8_t flags = show_object ? sim::movement::tile_flags_of(id) : uint8_t{0};
             if (show_object && !explored) {
                 show_object = (flags & (sim::movement::kTileFlagFood | sim::movement::kTileFlagPowerUp)) == 0u &&
                               id != sim::TILE_FIREWALL && id != sim::TILE_LUNCHBOX;
+            } else if (show_object && !active_vis) {
+                const bool allied_fire = id == sim::TILE_FIREWALL && cell.interactive_owner < sim::MAX_PLAYERS &&
+                                         world.are_allies(local_player_id_, cell.interactive_owner);
+                show_object = (flags & sim::movement::kTileFlagPowerUp) == 0u &&
+                              (id != sim::TILE_FIREWALL || allied_fire);
             }
             if (!show_object) continue;
 
@@ -1107,24 +1139,33 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
         }
     }
 
-    // 4. Deep-midnight Fog of War shroud with 1px soft frontier transition
+    // 4. 3-State Fog of War shroud (0 = deep-midnight Unexplored, 1 = dimmed Explored Shroud, 2 = Active Vision)
     if (fog) {
-        auto pixel_revealed = [&](int32_t x, int32_t y) -> bool {
+        auto pixel_vis = [&](int32_t x, int32_t y) -> uint8_t {
             const int32_t sx = std::clamp(x, 0, rw - 1);
             const int32_t sy = std::clamp(y, 0, rh - 1);
             const int32_t cx = std::min<int32_t>(map_w - 1, sx * map_w / rw);
             const int32_t cy = std::min<int32_t>(map_h - 1, sy * map_h / rh);
-            return world.is_tile_revealed(cx, cy);
+            return world.tile_visibility(cx, cy);
         };
         for (int32_t y = 0; y < rh; ++y) {
             const int32_t cy = std::min<int32_t>(map_h - 1, y * map_h / rh);
             for (int32_t x = 0; x < rw; ++x) {
                 const int32_t cx = std::min<int32_t>(map_w - 1, x * map_w / rw);
-                if (world.is_tile_revealed(cx, cy)) continue;
-                const bool frontier = pixel_revealed(x - 1, y) || pixel_revealed(x + 1, y) ||
-                                      pixel_revealed(x, y - 1) || pixel_revealed(x, y + 1);
+                const uint8_t vis = world.tile_visibility(cx, cy);
+                if (vis >= 2u) continue;
                 const size_t idx = (static_cast<size_t>(y) * static_cast<size_t>(rw) + static_cast<size_t>(x)) * 4u;
-                const Rgb veiled = apply_fog_shroud(Rgb{rgba[idx], rgba[idx + 1u], rgba[idx + 2u]}, frontier);
+                const Rgb src_px{rgba[idx], rgba[idx + 1u], rgba[idx + 2u]};
+                Rgb veiled{};
+                if (vis == 1u) {
+                    const bool active_frontier = pixel_vis(x - 1, y) >= 2u || pixel_vis(x + 1, y) >= 2u ||
+                                                 pixel_vis(x, y - 1) >= 2u || pixel_vis(x, y + 1) >= 2u;
+                    veiled = apply_fog_explored_shroud(src_px, active_frontier);
+                } else {
+                    const bool frontier = pixel_vis(x - 1, y) >= 1u || pixel_vis(x + 1, y) >= 1u ||
+                                          pixel_vis(x, y - 1) >= 1u || pixel_vis(x, y + 1) >= 1u;
+                    veiled = apply_fog_shroud(src_px, frontier);
+                }
                 rgba[idx + 0u] = veiled.r;
                 rgba[idx + 1u] = veiled.g;
                 rgba[idx + 2u] = veiled.b;
@@ -1136,8 +1177,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     for (const auto& hill : world.anthills) {
         const int32_t hx = std::clamp(to_image_x(static_cast<int64_t>(hill.x) * 32 + 64), 3, std::max(3, rw - 4));
         const int32_t hy = std::clamp(to_image_y(static_cast<int64_t>(hill.y) * 32 + 64), 3, std::max(3, rh - 4));
-        const bool hill_in_fog = fog && !world.is_tile_revealed(static_cast<int32_t>(hill.x) + 1,
-                                                                 static_cast<int32_t>(hill.y) + 1);
+        const bool hill_in_fog = fog && !world.is_tile_visible(static_cast<int32_t>(hill.x) + 1,
+                                                               static_cast<int32_t>(hill.y) + 1);
         draw_modern_anthill_emblem(rgba, rw, rh, hx, hy, hill.team_id, hill_in_fog, custom_team_colors_);
     }
     tactical_layer_cache().store(tactical_hash, rw, rh, rgba);
@@ -1158,7 +1199,8 @@ void HUD::render_radar_modern_3d(IRenderer& renderer, const sim::WorldState& wor
     radar_3d_frame_tick_ = sim_tick;
     radar_3d_frame_time_ms_ = world.match_time_remaining_ms;
     radar_3d_frame_fog_ = fog;
-    radar_3d_frame_fog_size_ = world.fog_revealed.size();
+    radar_3d_frame_fog_tactical_ = fog_tactical;
+    radar_3d_frame_fog_size_ = fog_src_size;
     radar_3d_frame_local_player_ = local_player_id_;
     radar_3d_frame_custom_hash_ = custom_hash;
     radar_3d_frame_plants_count_ = world.plants.size();

@@ -515,3 +515,21 @@ target_include_directories(test_tutorial_hooks PRIVATE
 )
 
 add_test(NAME test_tutorial_hooks COMMAND test_tutorial_hooks)
+
+# 3-State Tactical Fog of War: 0/1/2 lifecycle, per-team & ally sharing, SwimAnt water sight, stolen-food narrowed sight, replay bit-identity
+add_executable(test_tactical_fog
+    test_tactical_fog.cpp
+)
+
+target_link_libraries(test_tactical_fog PRIVATE
+    ants_sim
+    ants_replay
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_tactical_fog PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+)
+
+add_test(NAME test_tactical_fog COMMAND test_tactical_fog)

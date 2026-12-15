@@ -38,8 +38,8 @@ bool eq_ci(std::string_view a, std::string_view b) noexcept {
 
 bool tile_visible(const ants::sim::WorldState* world, float wx, float wz) noexcept {
     if (world == nullptr || !world->fog_of_war_enabled) return true;
-    return world->is_tile_revealed(static_cast<int32_t>(std::floor(wx)),
-                                   static_cast<int32_t>(std::floor(wz)));
+    return world->is_tile_visible(static_cast<int32_t>(std::floor(wx)),
+                                  static_cast<int32_t>(std::floor(wz)));
 }
 
 void powerup_ring_rgb(uint8_t ptype, float out_rgb[3]) noexcept {
