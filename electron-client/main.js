@@ -70,6 +70,10 @@ const {
   checkGithubLatestReleaseFallback,
   createPeriodicUpdateChecker,
 } = require('./src/updater_fallback');
+const {
+  createLaunchSplashController,
+  isGameReadyLine,
+} = require('./src/launch_splash');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const RENDERER_INDEX_PATH = path.join(__dirname, 'renderer', 'index.html');
@@ -189,7 +193,20 @@ let lastExternalDeepLink = { room: '', at: 0 };
 let discordRpc = null;
 let discordPresence = null;
 let discordClientIdDiscovery = null;
+let launchSplash = null;
 const devWatchers = [];
+
+function getLaunchSplash() {
+  if (!launchSplash) {
+    launchSplash = createLaunchSplashController({
+      BrowserWindow,
+      screen,
+      splashHtmlPath: path.join(__dirname, 'renderer', 'launch_splash.html'),
+      splashPreloadPath: path.join(__dirname, 'src', 'launch_splash_preload.js'),
+    });
+  }
+  return launchSplash;
+}
 
 function normalizeServerUrl(raw) {
   return SERVER_POLICY.normalizeServerUrl(raw);
@@ -1277,6 +1294,65 @@ async function launchGame(options) {
     lastExternalDeepLink = { room: '', at: 0 };
   }
 
+  const splashLaunchKind = isTutorialLaunch
+    ? 'tutorial'
+    : typeof opts.liveId === 'string' && opts.liveId.trim()
+    ? 'spectate'
+    : typeof opts.replayFile === 'string' && opts.replayFile.trim()
+    ? 'replay'
+    : (typeof opts.joinUrl === 'string' && opts.joinUrl.trim().length > 0) ||
+      (typeof opts.server === 'string' &&
+        opts.server.trim().length > 0 &&
+        typeof opts.room === 'string' &&
+        opts.room.trim().length > 0)
+    ? 'online'
+    : 'local';
+  const splashInitialMap = isTutorialLaunch
+    ? 'Interactive Tutorial'
+    : (typeof opts.prefetchMap === 'string' && opts.prefetchMap.trim()) ||
+      (typeof opts.roomMap === 'string' && opts.roomMap.trim()) ||
+      (typeof opts.spectateMap === 'string' && opts.spectateMap.trim()) ||
+      (typeof opts.replayMap === 'string' && opts.replayMap.trim()) ||
+      (typeof opts.map === 'string' && opts.map.trim()) ||
+      '';
+  const splashDisplayIndex = Number.isInteger(opts.displayIndex)
+    ? opts.displayIndex
+    : Number.isInteger(settings.displayIndex)
+    ? settings.displayIndex
+    : 0;
+  const initialSplashStatus =
+    splashLaunchKind === 'spectate'
+      ? 'Connecting to live match...'
+      : splashLaunchKind === 'replay'
+      ? 'Loading replay...'
+      : splashLaunchKind === 'online'
+      ? 'Connecting...'
+      : 'Launching match...';
+
+  const splashCtrl = getLaunchSplash();
+  splashCtrl.show({
+    mapName: splashInitialMap,
+    launchKind: splashLaunchKind,
+    status: initialSplashStatus,
+    progress: 15,
+    displayIndex: splashDisplayIndex,
+  });
+  sendGameStatus({
+    state: 'launching',
+    launchKind: splashLaunchKind,
+    mapName: splashInitialMap,
+    status: initialSplashStatus,
+  });
+
+  const failPreSpawn = (result) => {
+    splashCtrl.hide('error');
+    sendGameStatus({
+      state: 'launch-aborted',
+      error: result && typeof result.error === 'string' ? result.error : '',
+    });
+    return result;
+  };
+
   const mapsCacheDir = getMapsCacheDir();
   let tempReplayPath = '';
   let stagedReplayBuffer = null;
@@ -1286,17 +1362,18 @@ async function launchGame(options) {
   if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
     const cleanLiveId = opts.liveId.trim();
     if (!/^[A-Za-z0-9._-]{1,80}$/.test(cleanLiveId) || cleanLiveId.includes('..')) {
-      return { ok: false, error: 'Invalid live match ID.' };
+      return failPreSpawn({ ok: false, error: 'Invalid live match ID.' });
     }
+    splashCtrl.update({ status: 'Connecting to live match...', progress: 30 });
     liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(cleanLiveId)}`;
     const initial = await fetchBinaryBytes(liveStreamUrl, 5000);
     if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
-      return {
+      return failPreSpawn({
         ok: false,
         error: initial.status
           ? `Live match stream unavailable (HTTP ${initial.status})`
           : `Live match stream unavailable (${initial.error || 'network error'})`,
-      };
+      });
     }
     tempReplayPath = stageTempReplayPath('ants-live', cleanLiveId);
     try {
@@ -1305,7 +1382,7 @@ async function launchGame(options) {
       liveLastBytes = initial.buffer.length;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
-      return { ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` };
+      return failPreSpawn({ ok: false, error: `Failed to stage live stream: ${err && err.message ? err.message : String(err)}` });
     }
     opts.replay = tempReplayPath;
     opts.replayLive = true;
@@ -1315,18 +1392,19 @@ async function launchGame(options) {
   } else if (typeof opts.replayFile === 'string' && opts.replayFile.trim()) {
     const rawFile = opts.replayFile.trim();
     if (!/^[A-Za-z0-9._-]{1,120}$/.test(rawFile) || rawFile.includes('..') || rawFile.startsWith('.')) {
-      return { ok: false, error: 'Invalid replay filename.' };
+      return failPreSpawn({ ok: false, error: 'Invalid replay filename.' });
     }
+    splashCtrl.update({ status: 'Downloading replay...', progress: 30 });
     const fileName = /\.antsrep$/i.test(rawFile) ? rawFile : `${rawFile}.antsrep`;
     const downloadUrl = `${baseUrl}/replays/${encodeURIComponent(fileName)}`;
     const downloaded = await fetchBinaryBytes(downloadUrl, 12000);
     if (!downloaded.ok || !downloaded.buffer || downloaded.buffer.length === 0) {
-      return {
+      return failPreSpawn({
         ok: false,
         error: downloaded.status
           ? `Replay file unavailable on server (HTTP ${downloaded.status})`
           : `Could not download replay (${downloaded.error || 'network error'})`,
-      };
+      });
     }
     tempReplayPath = stageTempReplayPath('ants-replay', fileName);
     try {
@@ -1334,7 +1412,7 @@ async function launchGame(options) {
       stagedReplayBuffer = downloaded.buffer;
     } catch (err) {
       cleanupTempReplayFiles(tempReplayPath);
-      return { ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` };
+      return failPreSpawn({ ok: false, error: `Failed to save replay file: ${err && err.message ? err.message : String(err)}` });
     }
     opts.replay = tempReplayPath;
     delete opts.replayLive;
@@ -1365,6 +1443,7 @@ async function launchGame(options) {
   } else if (isReplayLaunch) {
     const replayInfo = extractReplayMapInfo(stagedReplayBuffer || tempReplayPath);
     if (replayInfo && replayInfo.name) {
+      splashCtrl.update({ mapName: replayInfo.name, status: 'Preparing map...', progress: 50 });
       await ensureMapAvailable(replayInfo.name, baseUrl, {
         expectedHash: replayInfo.hash || '',
       });
@@ -1379,6 +1458,7 @@ async function launchGame(options) {
     if (candidateRoomMap) {
       const roomMapBase = path.win32.basename(candidateRoomMap);
       if (validMapName(roomMapBase)) {
+        splashCtrl.update({ mapName: roomMapBase, status: 'Preparing map...', progress: 50 });
         const expectedHash = unifiedCatalog.findCatalogHash(roomMapBase);
         await ensureMapAvailable(roomMapBase, baseUrl, expectedHash ? { expectedHash } : undefined);
         if (expectedHash) {
@@ -1389,8 +1469,9 @@ async function launchGame(options) {
   } else if (typeof opts.map === 'string' && opts.map.trim()) {
     const rawMap = opts.map.trim();
     if (!validMapName(rawMap)) {
-      return { ok: false, error: `Invalid map name "${rawMap}".` };
+      return failPreSpawn({ ok: false, error: `Invalid map name "${rawMap}".` });
     }
+    splashCtrl.update({ mapName: rawMap, status: 'Preparing map...', progress: 50 });
     const expectedHash = unifiedCatalog.findCatalogHash(rawMap);
     const ensured = await ensureMapAvailable(rawMap, baseUrl, expectedHash ? { expectedHash } : undefined);
     if (ensured.ok && ensured.path) {
@@ -1400,10 +1481,10 @@ async function launchGame(options) {
         ensureThumbCached(rawMap, thumbHash, baseUrl, { cacheDir: mapsCacheDir, size: THUMB_SIZE }).catch(() => {});
       }
     } else {
-      return {
+      return failPreSpawn({
         ok: false,
         error: ensured.error || `Map "${rawMap}" is not available on this computer or the server.`,
-      };
+      });
     }
   }
 
@@ -1414,6 +1495,7 @@ async function launchGame(options) {
       ? opts.server.trim()
       : '';
   if (isOnlineLaunch && isSameOriginAsBase(effectiveJoinTarget, baseUrl)) {
+    splashCtrl.update({ status: 'Connecting...', progress: 68 });
     const playIdentity = await fetchHubPlayIdentity(baseUrl);
     if (playIdentity) {
       if (playIdentity.name) {
@@ -1481,7 +1563,11 @@ async function launchGame(options) {
         const parts = stderrLineBuf.split(/\r?\n/);
         stderrLineBuf = parts.pop() || '';
         for (const part of parts) {
-          parseExitActionLine(part);
+          if (isGameReadyLine(part)) {
+            splashCtrl.markReady();
+          } else {
+            parseExitActionLine(part);
+          }
         }
         if (stderrChunks.length < 4096) {
           stderrChunks += text;
@@ -1490,6 +1576,7 @@ async function launchGame(options) {
     }
   } catch (err) {
     cleanupTempReplayFiles(tempReplayPath);
+    splashCtrl.hide('error');
     const message = err && err.message ? err.message : String(err);
     sendGameStatus({ state: 'error', error: message });
     return { ok: false, error: message };
@@ -1561,6 +1648,11 @@ async function launchGame(options) {
     args: safeArgs,
     launchKind: opts.replayLive ? 'spectate' : launchKind,
   });
+  splashCtrl.update({
+    status: isOnlineLaunch ? 'Connecting...' : 'Launching match...',
+    progress: 84,
+  });
+  splashCtrl.scheduleReadyFallback();
 
   if (autoMinimize && mainWindow && !mainWindow.isDestroyed()) {
     hiddenForGame = true;
@@ -1572,6 +1664,7 @@ async function launchGame(options) {
   child.on('error', (err) => {
     stopTempReplay(true);
     activeGameChild = null;
+    splashCtrl.hide('error');
     if (discordPresence) {
       discordPresence.gameEnded();
     }
@@ -1585,6 +1678,7 @@ async function launchGame(options) {
   child.on('exit', (code, signal) => {
     stopTempReplay(true);
     activeGameChild = null;
+    splashCtrl.hide('exit');
     if (discordPresence) {
       discordPresence.gameEnded();
     }
@@ -1637,7 +1731,8 @@ async function launchGame(options) {
           (line) =>
             line &&
             !/^Failed to initialize Ants Application$/i.test(line) &&
-            !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line),
+            !/^\[ANTS_EXIT_ACTION\]\s+/i.test(line) &&
+            !/^\[ANTS_WINDOW_READY\]\s*$/i.test(line),
         );
       errorDetail = lines.length > 0 ? lines[0] : stderrChunks.trim().slice(0, 240);
     }
@@ -2904,11 +2999,13 @@ if (!gotSingleInstanceLock) {
   app.on('before-quit', () => {
     isQuitting = true;
     stopPeriodicUpdateChecker();
+    if (launchSplash) launchSplash.dispose();
   });
 
   app.on('will-quit', () => {
     isQuitting = true;
     stopPeriodicUpdateChecker();
+    if (launchSplash) launchSplash.dispose();
     destroyDiscordRpc();
     destroySystemTray();
     if (companionServer) {
