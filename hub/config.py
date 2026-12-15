@@ -56,6 +56,9 @@ class Config:
     image_converter_url: str = ""                                           # where the image converter is, `http://host:port` (hub/imgdoor.py); "" is none, and images are off for everybody
     image_dir: str = "/images"                                              # the folder of the images' files (the volume that the site's web server reads, read only)
     ai_keys: bool = False                                                   # ANTS_HUB_AI_KEYS=on: the keys that let a person's own AI work in the person's open Map Maker tab (docs/MAP_AI.md); off, every door of it answers 503 `ai_off`
+    discord_bridge_token: str = dataclasses.field(default="", repr=False)   # DISCORD_BOT_TOKEN: server-side bot token for the Owner-only Discord MCP/REST bridge (docs/DISCORD_BRIDGE.md); empty = kill-switched off
+    discord_bridge_guild: str = dataclasses.field(default="", repr=False)   # ANTS_DISCORD_BRIDGE_GUILD (optional; falls back to ANTS_HUB_DISCORD_GUILD)
+    discord_bridge_env_on: bool = True                                      # ANTS_DISCORD_BRIDGE=off forces the Discord bridge off even when DISCORD_BOT_TOKEN is set
     analytics: bool = True                                                  # ANTS_HUB_ANALYTICS=off: the counter of the site's visits (docs/ANALYTICS.md) is switched off: its door answers 503 `off` and nothing is kept
     analytics_db: str = ""                                                  # the counter's own file (ANTS_HUB_ANALYTICS_DB; analytics.db next to hub.db when not set)
     geo_file: str = ""                                                      # the country list that the image's build made (ANTS_HUB_GEO_FILE; geo/country.bin of the program's folder when not set: docs/ANALYTICS.md); no file: every country is unknown
@@ -86,6 +89,11 @@ class Config:
         return not self.roles_on and bool(self.discord_bot_token or self.discord_guild or self.role_admin or self.role_mod or self.role_images)
 
     @property
+    def discord_bridge_on(self):
+        """Whether the Owner-only Discord MCP/REST bridge is enabled at the server level: requires DISCORD_BOT_TOKEN and ANTS_DISCORD_BRIDGE != off."""
+        return bool(self.discord_bridge_token and self.discord_bridge_env_on)
+
+    @property
     def shards_configured(self):
         """Whether explicit multi-shard aggregation (ANTS_SERVER_SHARDS) is configured."""
         return bool(self.server_shards)
@@ -100,6 +108,8 @@ class Config:
         out = {"port": self.port, "origin": self.origin or "none", "roles_configured": int(self.roles_on), "owner": int(bool(self.owner)), "recheck": self.role_recheck_seconds,
                "test_login": int(self.test_login), "login_configured": int(self.login_on), "min_account_days": self.min_account_days,
                "role_images_configured": int(bool(self.role_images)), "images_configured": int(bool(self.image_converter_url))}
+        if self.discord_bridge_on:
+            out["discord_bridge_configured"] = 1
         out["shards_configured"] = len(self.server_shards)
         if self.mariadb_hub is not None:
             out["db_backend"] = "mariadb"
@@ -258,6 +268,16 @@ def load(env):
     if ai not in ("on", "off"):
         raise ConfigError("ANTS_HUB_AI_KEYS must be on or off")
     cfg.ai_keys = ai == "on"
+    cfg.discord_bridge_token = env.get("DISCORD_BOT_TOKEN", "").strip()
+    if cfg.discord_bridge_token and not BOT_TOKEN.match(cfg.discord_bridge_token):
+        raise ConfigError("DISCORD_BOT_TOKEN must be one word of 30 to 200 letters, digits, dots, dashes and underscores")
+    cfg.discord_bridge_guild = env.get("ANTS_DISCORD_BRIDGE_GUILD", "").strip() or cfg.discord_guild
+    if cfg.discord_bridge_guild and not SNOWFLAKE.match(cfg.discord_bridge_guild):
+        raise ConfigError("ANTS_DISCORD_BRIDGE_GUILD must be a Discord id (digits only)")
+    bridge_flag = env.get("ANTS_DISCORD_BRIDGE", "").strip().lower() or "on"
+    if bridge_flag not in ("on", "off"):
+        raise ConfigError("ANTS_DISCORD_BRIDGE must be on or off")
+    cfg.discord_bridge_env_on = bridge_flag == "on"
     counter = env.get("ANTS_HUB_ANALYTICS", "").strip().lower() or "on"
     if counter not in ("on", "off"):
         raise ConfigError("ANTS_HUB_ANALYTICS must be on or off")

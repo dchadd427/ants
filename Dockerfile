@@ -420,6 +420,7 @@ COPY web/admin_map_pick.js /usr/share/nginx/html/admin_map_pick.js
 COPY web/admin_bots.js /usr/share/nginx/html/admin_bots.js
 COPY web/admin_analytics.js /usr/share/nginx/html/admin_analytics.js
 COPY web/admin_analytics.css /usr/share/nginx/html/admin_analytics.css
+COPY web/admin_discord.js /usr/share/nginx/html/admin_discord.js
 COPY web/admin_page.js /usr/share/nginx/html/admin_page.js
 
 # Copy custom Nginx configuration, and the list of the reverse proxies whose X-Forwarded-For is believed (the private addresses that a proxy connects from, docs/SERVER.md "Behind a reverse proxy"; the stack files

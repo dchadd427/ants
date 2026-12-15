@@ -13,7 +13,8 @@ import re
 import sqlite3
 import time
 
-from .base import AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, AiKey, Alert, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
+from .base import AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, DISCORD_BRIDGE_SCOPES, DISCORD_SNOWFLAKE, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, AiKey, Alert, DiscordBridgeChannel, DiscordBridgeKey, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
+from ..limits import Limits
 from ..pseudo import reference
 
 SCHEMA = 4
@@ -150,6 +151,7 @@ class Store(StoreBase):
         # (the keys of a person's AI and the log of their calls are additive tables as well, made when the first key is made, so a hub that never has a key holds nothing of them: an older hub never looks at
         # them, and rolling the hub back needs no step; docs/MAP_AI.md)
         self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
+        self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -269,6 +271,11 @@ class Store(StoreBase):
                 self.db.execute("DELETE FROM ai_keys WHERE ends < ? OR (revoked > 0 AND revoked < ?)", (now - int(self.ai_ended_days * 86400), now - int(self.ai_ended_days * 86400)))
                 self.db.execute("DELETE FROM ai_log WHERE at < ?", (now - int(self.ai_log_days * 86400),))
                 self.db.execute("DELETE FROM ai_log WHERE id IN (SELECT id FROM ai_log ORDER BY id DESC LIMIT -1 OFFSET ?)", (self.ai_log_rows,))
+            if self.has_discord_bridge():
+                cut = now - int(Limits.discord_bridge_ended_days * 86400)
+                self.db.execute("DELETE FROM discord_bridge_keys WHERE ends < ? OR (revoked > 0 AND revoked < ?)", (cut, cut))
+                self.db.execute("DELETE FROM discord_bridge_log WHERE at < ?", (now - int(Limits.discord_bridge_log_days * 86400),))
+                self.db.execute("DELETE FROM discord_bridge_log WHERE id IN (SELECT id FROM discord_bridge_log ORDER BY id DESC LIMIT -1 OFFSET ?)", (Limits.discord_bridge_log_rows,))
             if self.has_nicknames():
                 self.db.execute("DELETE FROM nick_hold WHERE until <= ?", (now,))
                 self.db.execute("DELETE FROM login_claim WHERE until <= ?", (now,))
@@ -1116,6 +1123,7 @@ class Store(StoreBase):
         """Whether the tables of the AI keys are in the file (they are made by the first key; another process that made them is noticed here)."""
         if not self.ai_tables:
             self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
+        self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         return self.ai_tables
 
     def ensure_ai(self):
@@ -1219,6 +1227,127 @@ class Store(StoreBase):
         if not self.has_ai():
             return []
         return self.db.execute("SELECT at, key, ref, tool, cells, ok, ms FROM ai_log ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+
+    # ---- Owner-only Discord MCP/REST bridge -----------------------------------------------------------------------------------------------
+
+    DC_COLUMNS = "id, name, scope, digest, made, ends, used, calls, revoked"
+
+    def has_discord_bridge(self):
+        if not self.discord_bridge_tables:
+            self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
+        return self.discord_bridge_tables
+
+    def ensure_discord_bridge(self):
+        if self.has_discord_bridge():
+            return
+        self.db.executescript("""
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS discord_bridge_keys (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL,
+                                                            made INTEGER NOT NULL, ends INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+                                                            calls INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS discord_bridge_channels (channel_id TEXT PRIMARY KEY, label TEXT NOT NULL, allow_write INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS discord_bridge_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key_id TEXT NOT NULL, tool TEXT NOT NULL,
+                                                           channel_id TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, ms INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS discord_bridge_log_at ON discord_bridge_log (at);
+            COMMIT;""")
+        self.discord_bridge_tables = True
+
+    def discord_bridge_enabled(self):
+        row = self.db.execute("SELECT v FROM meta WHERE k = 'discord_bridge_off'").fetchone()
+        return not (row and row[0] == 1)
+
+    def discord_bridge_set_enabled(self, enabled):
+        val = 0 if enabled else 1
+        with self.transaction():
+            self.db.execute("INSERT INTO meta (k, v) VALUES ('discord_bridge_off', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", (val,))
+
+    def discord_bridge_key_add(self, key_id, name, scope, digest, seconds, live_max, day_max):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and scope in DISCORD_BRIDGE_SCOPES and isinstance(digest, str) and AI_DIGEST.match(digest) and isinstance(name, str)):
+            raise ValueError("not a discord bridge key")
+        now = int(self.clock())
+        ends = now + int(seconds)
+        self.ensure_discord_bridge()
+        with self.transaction():
+            if self.db.execute("SELECT COUNT(*) FROM discord_bridge_keys WHERE revoked = 0 AND ends > ?", (now,)).fetchone()[0] >= live_max:
+                return "live"
+            if self.db.execute("SELECT COUNT(*) FROM discord_bridge_keys WHERE made > ?", (now - 86400,)).fetchone()[0] >= day_max:
+                return "day"
+            if self.db.execute("INSERT OR IGNORE INTO discord_bridge_keys (id, name, scope, digest, made, ends) VALUES (?, ?, ?, ?, ?, ?)", (key_id, name, scope, digest, now, ends)).rowcount != 1:
+                return "id"
+        return DiscordBridgeKey(key_id, name, scope, digest, now, ends, 0, 0, 0)
+
+    def discord_bridge_keys(self):
+        if not self.has_discord_bridge():
+            return []
+        rows = self.db.execute("SELECT %s FROM discord_bridge_keys WHERE revoked = 0 AND ends > ? ORDER BY made, rowid" % self.DC_COLUMNS, (int(self.clock()),)).fetchall()
+        return [DiscordBridgeKey(*r) for r in rows]
+
+    def discord_bridge_key(self, key_id):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id)) or not self.has_discord_bridge():
+            return None
+        row = self.db.execute("SELECT %s FROM discord_bridge_keys WHERE id = ?" % self.DC_COLUMNS, (key_id,)).fetchone()
+        return DiscordBridgeKey(*row) if row else None
+
+    def discord_bridge_key_use(self, key_id):
+        if not self.has_discord_bridge():
+            return
+        self.db.execute("UPDATE discord_bridge_keys SET used = ?, calls = calls + 1 WHERE id = ?", (int(self.clock()), key_id))
+
+    def discord_bridge_key_revoke(self, key_id):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id)) or not self.has_discord_bridge():
+            return False
+        now = int(self.clock())
+        with self.transaction():
+            gone = self.db.execute("UPDATE discord_bridge_keys SET revoked = ? WHERE revoked = 0 AND ends > ? AND id = ?", (max(now, 1), now, key_id)).rowcount
+        if gone:
+            self.unsettled = True
+        return bool(gone)
+
+    def discord_bridge_channels(self):
+        if not self.has_discord_bridge():
+            return []
+        rows = self.db.execute("SELECT channel_id, label, allow_write, added FROM discord_bridge_channels ORDER BY channel_id").fetchall()
+        return [DiscordBridgeChannel(r[0], r[1], bool(r[2]), r[3]) for r in rows]
+
+    def discord_bridge_channel_set(self, channel_id, label, allow_write, max_channels):
+        if not (isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id) and isinstance(label, str)):
+            raise ValueError("not a discord channel")
+        now = int(self.clock())
+        self.ensure_discord_bridge()
+        with self.transaction():
+            exists = self.db.execute("SELECT 1 FROM discord_bridge_channels WHERE channel_id = ?", (channel_id,)).fetchone() is not None
+            if not exists and self.db.execute("SELECT COUNT(*) FROM discord_bridge_channels").fetchone()[0] >= max_channels:
+                return "limit"
+            self.db.execute(
+                "INSERT INTO discord_bridge_channels (channel_id, label, allow_write, added) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(channel_id) DO UPDATE SET label = excluded.label, allow_write = excluded.allow_write",
+                (channel_id, label, 1 if allow_write else 0, now),
+            )
+            row = self.db.execute("SELECT channel_id, label, allow_write, added FROM discord_bridge_channels WHERE channel_id = ?", (channel_id,)).fetchone()
+        return DiscordBridgeChannel(row[0], row[1], bool(row[2]), row[3])
+
+    def discord_bridge_channel_remove(self, channel_id):
+        if not (isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id)) or not self.has_discord_bridge():
+            return False
+        with self.transaction():
+            gone = self.db.execute("DELETE FROM discord_bridge_channels WHERE channel_id = ?", (channel_id,)).rowcount
+        return bool(gone)
+
+    def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):
+        if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and isinstance(tool, str) and AI_TOOL.match(tool)):
+            raise ValueError("not a discord bridge log row")
+        ch = channel_id if isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id) else ""
+        self.ensure_discord_bridge()
+        with self.transaction():
+            self.db.execute("INSERT INTO discord_bridge_log (at, key_id, tool, channel_id, ok, ms) VALUES (?, ?, ?, ?, ?, ?)",
+                            (int(self.clock()), key_id, tool, ch, 1 if ok else 0, int(millis)))
+            self.db.execute("DELETE FROM discord_bridge_log WHERE id IN (SELECT id FROM discord_bridge_log WHERE id <= (SELECT id FROM discord_bridge_log ORDER BY id DESC LIMIT 1 OFFSET ?) ORDER BY id LIMIT ?)",
+                            (Limits.discord_bridge_log_rows, TRIM_ROWS))
+
+    def discord_bridge_log_recent(self, limit=50):
+        if not self.has_discord_bridge():
+            return []
+        return self.db.execute("SELECT at, key_id, tool, channel_id, ok, ms FROM discord_bridge_log ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
 
     # ---- mutes and bans -------------------------------------------------------------------------------------------------------------------
 

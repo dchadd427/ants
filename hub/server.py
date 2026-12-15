@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
+from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -260,6 +260,7 @@ class Hub:
         self.admin = admindoor.Door(self)                # (the admin page's door: hub/admindoor.py)
         self.likes = likedoor.Door(self)                 # (the likes' gate, and Forget me's call to the counts door: hub/likedoor.py)
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
+        self.discord_bridge = discorddoor.Door(self)     # (Owner-only Discord MCP + REST bridge: hub/discorddoor.py, docs/DISCORD_BRIDGE.md)
         shard_dir = shardsmod.ShardDirectory(cfg.server_shards, limits=self.limits, clock=clock, poll_seconds=cfg.server_shards_poll_seconds, log=log) if cfg.shards_configured else None
         self.shards = shardsmod.ShardDoor(self, shard_dir)       # (multi-shard aggregator & drain-aware placement door: hub/shards.py, docs/LOAD_BALANCING.md)
         self.chat.commands.is_owner = self.admin.is_owner
@@ -459,6 +460,8 @@ class Hub:
                 return await tab.run(reader)
             if path.startswith(aidoor.PREFIX):
                 return await self.ai_page(request, reader, writer, release)
+            if path.startswith(discorddoor.PREFIX):
+                return await self.discord_bridge_page(request, reader, writer, release)
             if path == analyticsdoor.PATH:                                           # (the counter's door: the place of the connection is kept until it is answered)
                 return await self.analytics_page(request, reader, writer)
             if path.startswith(admindoor.ROUTE_PREFIX):                              # (the place of the connection is kept until it is answered: a body that is promised and not sent holds a place, not a free one)
@@ -562,6 +565,10 @@ class Hub:
     async def ai_page(self, request, reader, writer, release):
         """One request of the AI keys' doors (hub/aidoor.py): the key pages of the Map Maker and the doors that an AI uses with a key; the body of a POST is read there, the answer ends the connection."""
         writer.write(await self.ai.serve(request, reader, self.address_of(request.headers, writer), release))
+
+    async def discord_bridge_page(self, request, reader, writer, release):
+        """One request of the Owner-only Discord MCP/REST bridge (hub/discorddoor.py)."""
+        writer.write(await self.discord_bridge.serve(request, reader, self.address_of(request.headers, writer), release))
 
     async def image_page(self, request, reader, writer):
         """The upload of an image (hub/imgdoor.py): the body is read there, after the cheap checks; the answer ends the connection, and the place of the connection is kept until it is answered."""
@@ -816,7 +823,7 @@ class Hub:
                 self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
                 self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
                 self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
-                self.admin, self.likes, self.analytics, self.ai, self.shards,
+                self.admin, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards,
             ):
                 lim.forget_idle(now)
             if hasattr(self.sessions, "forget_idle_async"):
@@ -933,6 +940,7 @@ class Hub:
             self.likes.forget_idle(now)
             self.analytics.forget_idle(now)
             self.ai.forget_idle(now)
+            self.discord_bridge.forget_idle(now)
             self.shards.forget_idle(now)
             if hasattr(self.sessions, "forget_idle"):
                 self.sessions.forget_idle(now, wall)
