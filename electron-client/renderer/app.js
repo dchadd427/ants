@@ -6715,14 +6715,36 @@
     connectGlobalChat();
   }
 
+  function getCurrentAppVersion() {
+    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.27.4';
+  }
+
+  function updateFooterVersionDisplay() {
+    const btn = $('btnFooterVersion');
+    if (!btn) return;
+    const ver = getCurrentAppVersion();
+    btn.textContent = `v${ver}`;
+    const st = (state.updaterStatus && state.updaterStatus.status) || 'idle';
+    if (st === 'idle') {
+      btn.title = platform.isElectron
+        ? `Ants & Uncles v${ver} — Click to check for updates`
+        : `Ants & Uncles v${ver} — Click to view Profile & Updates`;
+    }
+  }
+
   function applyUpdaterStatus(payload) {
     if (!payload || typeof payload !== 'object') return;
+    const prevStatus = state.updaterStatus && state.updaterStatus.status;
+    const prevVersion = (state.updaterStatus && state.updaterStatus.version) || '';
     state.updaterStatus = payload;
     const statusLabel = $('updaterStatusLabel');
     const pill = $('btnUpdateReady');
     const checkBtn = $('btnCheckUpdates');
     const installBtn = $('btnSettingsInstallUpdate');
+    const footerVerBtn = $('btnFooterVersion');
     const st = payload.status || 'idle';
+    const currentVer = getCurrentAppVersion();
+    const isDuplicateTerminal = prevStatus === st && prevVersion === (payload.version || '');
     const setSettingsButtons = (mode) => {
       if (checkBtn) {
         checkBtn.classList.toggle('hidden', mode === 'install' || mode === 'manual');
@@ -6742,9 +6764,16 @@
         }
       }
     };
+    const setFooterVerState = (mode, titleText) => {
+      if (!footerVerBtn) return;
+      footerVerBtn.classList.toggle('is-checking', mode === 'checking');
+      footerVerBtn.classList.toggle('is-update-ready', mode === 'ready');
+      if (titleText) footerVerBtn.title = titleText;
+    };
     if (st === 'checking') {
       if (statusLabel) statusLabel.textContent = 'Checking for updates...';
       setSettingsButtons('busy');
+      setFooterVerState('checking', 'Checking for updates...');
     } else if (st === 'available') {
       if (payload.manualDownload) {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
@@ -6754,14 +6783,20 @@
           pill.classList.remove('hidden');
         }
         setSettingsButtons('manual');
-        showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
+        setFooterVerState('ready', `Update v${payload.version || ''} available — click to download`);
+        if (!isDuplicateTerminal) {
+          showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
+        }
       } else {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
         setSettingsButtons('busy');
+        setFooterVerState('ready', `Update v${payload.version || ''} found — downloading...`);
       }
     } else if (st === 'downloading') {
-      if (statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+      const pct = payload.percent || 0;
+      if (statusLabel) statusLabel.textContent = `Downloading update (${pct}%)...`;
       setSettingsButtons('busy');
+      setFooterVerState('ready', `Downloading update (${pct}%)...`);
     } else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
       if (pill) {
@@ -6770,18 +6805,79 @@
         pill.classList.remove('hidden');
       }
       setSettingsButtons('install');
-      showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
+      setFooterVerState('ready', `Update v${payload.version || ''} ready — click to restart & update`);
+      if (!isDuplicateTerminal) {
+        showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
+      }
     } else if (st === 'not-available') {
-      if (statusLabel) statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      const ver = payload.version || currentVer;
+      if (statusLabel) statusLabel.textContent = `Up to date (v${ver}).`;
       setSettingsButtons('idle');
+      setFooterVerState('idle', `Up to date (v${ver}) — click to check again`);
     } else if (st === 'dev') {
-      if (statusLabel) statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      const ver = payload.version || currentVer;
+      if (statusLabel) {
+        statusLabel.textContent = platform.isElectron
+          ? `Development build (v${ver}).`
+          : `Web client (v${ver}) — always up to date.`;
+      }
       setSettingsButtons('idle');
+      setFooterVerState(
+        'idle',
+        platform.isElectron
+          ? `Development build (v${ver}) — click to open Profile & Updates`
+          : `Web client (v${ver}) — click to view Profile & Updates`
+      );
     } else if (st === 'error') {
-      if (statusLabel) statusLabel.textContent = payload.error || 'Could not check for updates.';
+      const errText = payload.error || 'Could not check for updates.';
+      if (statusLabel) statusLabel.textContent = errText;
       setSettingsButtons('idle');
+      setFooterVerState('idle', `${errText} — click to retry`);
     } else {
       setSettingsButtons('idle');
+      setFooterVerState(
+        'idle',
+        platform.isElectron
+          ? `Ants & Uncles v${currentVer} — Click to check for updates`
+          : `Ants & Uncles v${currentVer} — Click to view Profile & Updates`
+      );
+    }
+  }
+
+  async function triggerUpdateCheck({ openSettings = false } = {}) {
+    if (openSettings && modalsCtrl && typeof modalsCtrl.openSettingsModal === 'function') {
+      modalsCtrl.openSettingsModal('account');
+    }
+    const cur = state.updaterStatus && state.updaterStatus.status;
+    if (cur === 'checking' || cur === 'downloading' || cur === 'downloaded') {
+      return state.updaterStatus;
+    }
+    if (cur === 'available' && state.updaterStatus && state.updaterStatus.manualDownload) {
+      return state.updaterStatus;
+    }
+    if (platform.isElectron) {
+      applyUpdaterStatus({ status: 'checking', version: getCurrentAppVersion() });
+    }
+    try {
+      const res = await platform.checkForUpdates();
+      if (res && typeof res === 'object') {
+        if (res.status === 'checking') {
+          const fallback = { ok: false, status: 'error', error: 'Update check did not complete. Please try again.' };
+          applyUpdaterStatus(fallback);
+          return fallback;
+        }
+        applyUpdaterStatus(res);
+        return res;
+      }
+      return res;
+    } catch (err) {
+      const errPayload = {
+        ok: false,
+        status: 'error',
+        error: (err && err.message) || 'Could not check for updates.',
+      };
+      applyUpdaterStatus(errPayload);
+      return errPayload;
     }
   }
 
@@ -7248,22 +7344,42 @@
     return 'Download App';
   }
 
+  const LEGAL_PATHS = Object.freeze({
+    '/legal': '/legal',
+    '/legal#privacy': '/legal#privacy',
+    '/legal#terms': '/legal#terms',
+  });
+
+  function getLegalOrigin() {
+    const raw = String(
+      (state.platformInfo && state.platformInfo.serverUrl) ||
+      (state.settings && state.settings.serverUrl) ||
+      'https://play.playants.org'
+    ).trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch (_) {
+      // Fall through to default origin.
+    }
+    return 'https://play.playants.org';
+  }
+
+  function syncLegalLinks() {
+    if (!platform.isElectron) return;
+    const origin = getLegalOrigin();
+    document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
+      const key = a.getAttribute('data-legal-path') || '/legal';
+      const safePath = Object.prototype.hasOwnProperty.call(LEGAL_PATHS, key) ? LEGAL_PATHS[key] : '/legal';
+      a.href = `${origin}${safePath}`;
+    });
+  }
+
   function renderWebDesktopAppCta() {
     if (platform.isElectron) {
-      let safeOrigin = 'https://play.playants.org';
-      try {
-        const parsed = new URL(String((state.settings && state.settings.serverUrl) || safeOrigin));
-        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-          safeOrigin = parsed.origin;
-        }
-      } catch (_) {}
-      document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
-        const rawPath = a.getAttribute('data-legal-path');
-        let safePath = '/legal';
-        if (rawPath === '/legal#privacy') safePath = '/legal#privacy';
-        else if (rawPath === '/legal#terms') safePath = '/legal#terms';
-        a.setAttribute('href', `${safeOrigin}${safePath}`);
-      });
+      syncLegalLinks();
     }
     const wrap = $('webDesktopAppCta');
     if (!wrap || platform.isElectron) return;
@@ -7938,10 +8054,27 @@
         });
       }
     })();
-    $('btnCheckUpdates').addEventListener('click', async () => {
-      const res = await platform.checkForUpdates();
-      if (res) applyUpdaterStatus(res);
+    $('btnCheckUpdates').addEventListener('click', () => {
+      triggerUpdateCheck({ openSettings: false });
     });
+    const footerVersionBtn = $('btnFooterVersion');
+    if (footerVersionBtn) {
+      footerVersionBtn.addEventListener('click', () => {
+        triggerUpdateCheck({ openSettings: true });
+      });
+    }
+    if (platform.isElectron) {
+      document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
+        a.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          const relPath = a.getAttribute('data-legal-path') || '/legal';
+          const targetUrl = `${getLegalOrigin()}${relPath}`;
+          if (typeof platform.openExternal === 'function') {
+            Promise.resolve(platform.openExternal(targetUrl)).catch(() => {});
+          }
+        });
+      });
+    }
     $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
     const settingsInstallBtn = $('btnSettingsInstallUpdate');
     if (settingsInstallBtn) settingsInstallBtn.addEventListener('click', () => { platform.installUpdate(); });
@@ -8333,6 +8466,8 @@
     }
 
     updateDevBadge();
+    updateFooterVersionDisplay();
+    syncLegalLinks();
     syncTutorialNavBanner();
     applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
     updateProfileHeader();

@@ -4393,6 +4393,7 @@ dialog.map-picker-dialog[open] {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-wrap: wrap;
   gap: 6px;
   padding: 6px 10px 8px;
   border-top: 1px solid var(--border);
@@ -4421,6 +4422,29 @@ dialog.map-picker-dialog[open] {
 .legal-link:hover {
   color: var(--gold);
   text-decoration: underline;
+}
+.footer-version-btn {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  cursor: pointer;
+}
+.footer-version-btn:focus-visible {
+  outline: 1px solid var(--gold);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.footer-version-btn.is-checking {
+  color: var(--gold);
+  opacity: 0.85;
+}
+.footer-version-btn.is-update-ready {
+  color: var(--gold);
+  font-weight: 600;
 }
 
 /* Match History Custom Filter Toolbar */
