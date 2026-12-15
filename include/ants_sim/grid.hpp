@@ -274,8 +274,12 @@ public:
      * @param file_bombs_neutral true (the rules of a match played now, replay::kSimRulesFileBombsNeutralFirst = 18 and later): pre-placed map-file bombs (layer-2 ids 129 .. 132) load with
      *        `interactive_owner = 255` (neutral — owned by nobody, so no team treats them as friendly pathfinding obstacles while their visual color stays intact; player-planted bombs still set
      *        `interactive_owner = a.player_id` and remain friendly obstacles). false (rules numbers 5 to 17): preserves the file's third word (`c2.properties <= 4 ? c2.properties : 255`).
+     * @param ignore_orphan_block4_all true (the rules of a match played now, replay::kSimRulesOrphanBlock4AllFirst = 20 and later): ANY orphaned Block-4 (`waypoints`) record with no matching
+     *        Block-1 plant world object (`plants_`) and empty layer 2 (`TILE_EMPTY`, 0x7FFE) does not set `static_solid`, regardless of terrain type (deliberate QoL override unblocking 474
+     *        invisible mud/grass/dirt/sand tiles across 105 maps including TREASURE.LVL `(29, 31)`; docs/ORIGINAL_PROGRAM.md, docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37). false (rules
+     *        numbers 5 to 19): only orphaned water records are skipped when `ignore_orphan_water_block4` is true; non-water Block-4 records stay solid as in 1998 Ants.exe.
      */
-    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true);
+    bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true, bool ignore_orphan_block4_all = true);
 
     /// True once the solid bits come from an LVL file (init_from_level); part of the state hash
     bool exact_solid_bits() const noexcept { return exact_solid_bits_; }

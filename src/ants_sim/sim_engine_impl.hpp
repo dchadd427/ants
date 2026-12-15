@@ -111,6 +111,7 @@ public:
     bool fire_wall_as_original_{true};      // both modes: the loader of the rules numbers 9 and later (a recording of 5 to 8 plays with the remake's overlay on a named fire wall: set_fire_wall_as_original)
     bool ignore_orphan_water_block4_{true}; // both modes: the loader of the rules numbers 16 and later (a recording of 5 to 15 marks orphaned water Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_water_block4)
     bool file_bombs_neutral_{true};         // both modes: the loader of the rules numbers 18 and later (a recording of 5 to 17 keeps pre-placed map-file bomb owner from c2.properties: set_file_bombs_neutral)
+    bool ignore_orphan_block4_all_{true};   // both modes: the loader of the rules numbers 20 and later (a recording of 5 to 19 keeps non-water orphaned Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_block4_all)
     bool hill_open_187_{false};             // 187 only: the rules of the recordings before the closed hill (set_hill_open_187); the original's game never reads it
     bool end_fix_187_{true};                // 187 only: the end rule of the rules number 11 (a recording of 6, 7 or 10 plays without it: set_end_fix_187); the original's game never reads it
     /// 187 with the end-rule fixes (mode_187.cpp): an egg that cannot hatch keeps no team alive, and the match counts the teams that began, not the seats of the roster
