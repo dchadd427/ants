@@ -59,11 +59,13 @@ bool draft_ant(const BotView& v, const AntView& a, bool shut) {
 // Released to fight if a non-walking enemy Fire Ant is already within 2 tiles of the keeper itself (Issue #52).
 uint32_t duel_spare_of(const Tactics& t, const BotView& v) noexcept {
     if (t.plan.fire_duel_walls || !t.wall_demand || t.wall_keeper == 0u) return 0u;
-    const AntView* keeper = find_ant(v.mine(), t.wall_keeper);
-    if (keeper != nullptr) {
-        for (const AntView& e : v.others()) {
-            if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
-            if (e.type == sim::AntType::Fire && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(keeper->tile) <= 2) return 0u;
+    if (t.plan.score_discipline) {
+        const AntView* keeper = find_ant(v.mine(), t.wall_keeper);
+        if (keeper != nullptr) {
+            for (const AntView& e : v.others()) {
+                if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
+                if (e.type == sim::AntType::Fire && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(keeper->tile) <= 2) return 0u;
+            }
         }
     }
     return t.wall_keeper;

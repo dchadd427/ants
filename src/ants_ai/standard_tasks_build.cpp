@@ -279,7 +279,7 @@ void WallTask::step(TaskContext& c) {
                 for (const sim::TileCoord& e : east_tiles(*ally_hill)) ours = ours || e == w.tile;
             }
             const auto b = counter_black_.find(static_cast<int64_t>(w.tile.y) * 4096 + w.tile.x);
-            if (ours || free_hit(w.tile) || (b != counter_black_.end() && b->second > now)) continue;
+            if (ours || (plan.score_discipline && free_hit(w.tile)) || (b != counter_black_.end() && b->second > now)) continue;
             if (plan.fire_defence && fired_in_wall(v, hill, plan, w.tile, hold_over)) continue;          // a wall of the ring round the own gate: not before the Fire Ant that lights it is dealt with
             const int harm = harm_to(v, c.map, plan, w.tile, false, &tactics_.shut_in);                              // the own economy first, then the ally's
             if (harm == 0) continue;
