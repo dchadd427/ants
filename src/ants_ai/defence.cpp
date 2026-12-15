@@ -64,9 +64,18 @@ uint32_t blow_damage(sim::AntType type) noexcept { return type == sim::AntType::
 
 uint32_t blows_to_kill(uint32_t hp, uint32_t damage) noexcept { return damage == 0 ? hp : (hp + damage - 1) / damage; }
 
-Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap) {
+Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap,
+                        const std::map<uint32_t, uint64_t>* strikers, uint64_t now) {
     std::vector<std::pair<uint32_t, uint32_t>> near;                              // (hit points, damage)
     for (const AntView& e : view.others()) {
+        if (strikers != nullptr && e.holding && e.id != exclude && e.tile.chebyshev_dist(centre) <= radius &&
+            !(view.ally() < sim::MAX_PLAYERS && e.team == view.ally())) {
+            const auto it = strikers->find(e.id);
+            if (e.state == sim::UnitState::Attacking || (it != strikers->end() && now <= it->second + 120u)) {
+                near.emplace_back(std::max<uint32_t>(e.hp, 1u), blow_damage(e.type));
+                continue;
+            }
+        }
         if (e.id == exclude || e.holding || e.tile.chebyshev_dist(centre) > radius) continue;
         if (view.ally() < sim::MAX_PLAYERS && e.team == view.ally()) continue;
         near.emplace_back(std::max<uint32_t>(e.hp, 1u), blow_damage(e.type));
@@ -98,10 +107,11 @@ bool keep_defence(const LevelPlan& plan, const Strength& own, const Strength& en
     return own.value() * 100u >= enemy.value() * plan.defend_keep_percent && from_anchor <= plan.leash_tiles && since_blow <= static_cast<uint64_t>(plan.fight_linger_ticks) * kLingerFactor;
 }
 
-DefenceFrame defence_frame(const BotView& view, const LevelPlan& plan, sim::TileCoord target, bool guard_stance) {
+DefenceFrame defence_frame(const BotView& view, const LevelPlan& plan, sim::TileCoord target, bool guard_stance,
+                           const std::map<uint32_t, uint64_t>* strikers, uint64_t now) {
     DefenceFrame out;
-    out.wanted = defence_wanted(plan, enemy_strength(view, target, plan.defend_radius, 0, std::numeric_limits<uint32_t>::max()).n, guard_stance);
-    out.theirs = enemy_strength(view, target, plan.defend_radius, 0, static_cast<uint32_t>(out.wanted) + 2u);
+    out.wanted = defence_wanted(plan, enemy_strength(view, target, plan.defend_radius, 0, std::numeric_limits<uint32_t>::max(), strikers, now).n, guard_stance);
+    out.theirs = enemy_strength(view, target, plan.defend_radius, 0, static_cast<uint32_t>(out.wanted) + 2u, strikers, now);
     return out;
 }
 

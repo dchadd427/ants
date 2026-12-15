@@ -2,6 +2,7 @@
 
 #include "ants_ai/reach_guard.hpp"
 #include "ants_ai/team_up.hpp"
+#include "standard_tasks_shared.hpp"
 
 namespace ants::ai {
 
@@ -42,6 +43,7 @@ void StandardBot::start(const BotContext& context) {
     }
     ledger_.set_rank(kHarvest, kRankHarvest);
     ledger_.set_rank(kFight, kRankFight);
+    ledger_.set_rank(kRetreat, kRankFight);                       // (same rank as a fight: an ant disengaging from an enemy base is not re-recruited into another fight/opportunity/contact)
     ledger_.set_rank(kRush, kRankFight);                          // (the same rank as a fight: the defenders of a fight at home stay, and the rush takes the walls', the mines' and the economy's ants)
     ledger_.set_rank(kWalls, kRankWalls);
     ledger_.set_rank(kPowerUps, kRankPowerUps);
@@ -110,6 +112,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
 
     // 1b. the stall detector: the score is the only progress; a stall sends the bot to the plain economy for a while
     update_progress(view);
+    tactics_.last_progress_tick = progress_tick_;
     note_refused_carriers(view);
     if (fallback_until_ != 0 && now >= fallback_until_) end_fallback();
     if (fallback_until_ == 0 && detect_stall(view)) begin_fallback(now);
@@ -160,11 +163,8 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (tactics_.wall_demand || (plan.rescue_thief && !gate_breaching && !tactics_.shut_in.empty())) tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = 1;       // (a Fire Ant puts out the walls that shut in an own Thief)
     if (plan.score_discipline && !gate_breaching && view.has_grid() && map->hill(seat_).present) {
         const HillInfo& own_hill = map->hill(seat_);
-        for (const sim::TileCoord& r : SabotageTask::ring_of(own_hill)) {
-            if (view.grid().in_bounds(r) && view.grid().has_fire_at(r)) {
-                tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = std::max<uint8_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Fire)], 1);
-                break;
-            }
+        if (standard_detail::has_fire_near_hill(view, own_hill)) {
+            tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = std::max<uint8_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Fire)], 1);
         }
     }
     uint8_t present = 0;
@@ -256,6 +256,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     opportunity_.step(context);                                                              // (before the fights and every chore: an enemy that one blow kills is struck at once; nothing when the plan has none)
     fight_.step(context);
     heal_.step(context);                                                                      // (after the fights, which give back the defenders that are too hurt; nothing when the plan has no heal: it gives back what it held)
+    retreat_.step(context);                                                                   // (right after fights/heal: holds retreating ants at fight rank so contact/fight_plan/next-tick fight/opportunity cannot re-recruit them)
     thief_guard_.step(context);                                                               // (after the fights and the heals: an enemy Thief that comes for the own hole is met by the nearest free fighters; nothing when the plan has none)
     head_on_.step(context);                                                                   // (two ants face to face on a bridge: one steps back to land; nothing when the plan has none)
     contact_.step(context);                                                                   // (a free ant beside an enemy that stands still strikes it; nothing when the plan has none)
@@ -277,7 +278,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.strikes || plan.wipe_focus || plan.catchup) strike_.step(context);
     if (plan.harass) harass_.step(context);
     if (plan.sabotage) sabotage_.step(context);
-    if (plan.hatches) hatch_.step(context);
+    if (plan.hatches || (plan.score_discipline && plan.idle_swap)) hatch_.step(context);
     if (plan.gate && !fallback) gate_.step(context);
     if (plan.gate && !fallback) {                                                      // (review experiment) the economy's rescue is only off while the gate really guides
         HarvestTask::Params hp = harvest_.params();

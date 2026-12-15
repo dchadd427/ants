@@ -277,15 +277,18 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
         current_cursor_ = CursorType::Food;
         return current_cursor_;
     }
-    if (hill != nullptr && hill->team_id == local_player_id_) {                               // an own hill beats an ant on the tile
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    const bool foe_off_hill = ant != nullptr && ant->player_id != local_player_id_ &&
+                              !(ally < sim::MAX_PLAYERS && ant->player_id == ally) &&
+                              hill_at(world, ant->tile_x, ant->tile_y) == nullptr;
+    if (hill != nullptr && hill->team_id == local_player_id_ && !foe_off_hill) {              // an own hill beats an ant on the tile (and own/allied ants overlapping its edge)
         current_cursor_ = CursorType::Move;
         return current_cursor_;
     }
     if (ant != nullptr) {
-        const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
         if (ant->player_id == local_player_id_) current_cursor_ = CursorType::Select;
         else if (ally < sim::MAX_PLAYERS && ant->player_id == ally) current_cursor_ = CursorType::Move;
-        else if (hill != nullptr) current_cursor_ = CursorType::Move;                         // an enemy ant on a hill tile: move
+        else if (hill_at(world, ant->tile_x, ant->tile_y) != nullptr) current_cursor_ = CursorType::Move;  // an enemy ant standing on a hill tile: move
         else current_cursor_ = CursorType::Attack;
         return current_cursor_;
     }

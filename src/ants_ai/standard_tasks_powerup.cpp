@@ -1,4 +1,5 @@
 #include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/standard_bot.hpp"
 #include "standard_tasks_shared.hpp"
 
 #include <algorithm>
@@ -19,8 +20,9 @@ namespace {
 
 // A worker that may be sent for a power-up: empty hands, healthy, takes orders, is not on a power-up tile. With `typed_ok` (PowerUpTask::swappable) an idle typed ant is one as well: an ant that takes
 // another power-up leaves its old one on a free tile beside it (docs/GAMEPLAY.md)
-bool usable_for_powerup(const BotView& view, const AntView& a, bool typed_ok = false) {
-    if ((a.type != view.default_ant_type() && !typed_ok) || a.holding || a.carried_points > 0 || a.hp < 5) return false;
+bool usable_for_powerup(const BotView& view, const AntView& a, bool typed_ok = false, bool laden_ok = false) {
+    const uint8_t min_hp = laden_ok ? 3u : 5u;
+    if ((a.type != view.default_ant_type() && !typed_ok) || ((a.holding || a.carried_points > 0) && !laden_ok) || a.hp < min_hp) return false;
     if (!a.takes_orders() || a.state == sim::UnitState::Stunned) return false;
     return view.powerup_at(a.tile) == nullptr;
 }
@@ -59,6 +61,8 @@ bool PowerUpTask::swappable(const AntView& a, sim::AntType kind, uint64_t now) c
         if (plan.island_endraid && tactics_.endraid && a.type == sim::AntType::Swimmer && swimmers_ > plan.endraid_keep_swimmers) return true;      // (the island play: an idle Swimmer swims to the strip for the Thief that fell; the ferry keeps its own)
         return tactics_.gone && tactics_.gone_thief && plan.gone && plan.gone_swap && a.type == sim::AntType::Swimmer;
     }
+    if (kind == sim::AntType::Fire && plan.score_discipline && plan.idle_swap && emergency_fire_swap_ &&
+        (a.type == sim::AntType::Thief || a.type == sim::AntType::Combat)) return true;
     if (kind != sim::AntType::Fire || !plan.idle_swap || (a.type != sim::AntType::Bomber && a.type != sim::AntType::Swimmer)) return false;
     if (plan.score_discipline && emergency_fire_swap_) return true;
     const auto since = idle_since_.find(a.id);
@@ -147,11 +151,14 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
         if (!taken) cands.push_back(Cand{&p, side});
     }
     if (cands.empty()) return false;
+    const bool emergency_fire = kind == sim::AntType::Fire && tactics_.plan.score_discipline && tactics_.plan.idle_swap && emergency_fire_swap_;
+    const bool laden_ok = emergency_fire && trapped_fire_swap_;
     std::vector<const AntView*> ants;
     for (const AntView& a : v.mine()) {
-        if (!usable_for_powerup(v, a, swappable(a, kind, now)) || takes_.count(a.id) != 0) continue;
+        if (!usable_for_powerup(v, a, swappable(a, kind, now), laden_ok) || takes_.count(a.id) != 0) continue;
         const TaskId owner = c.ledger.owner(a.id);
-        if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;     // the ants of a fight, the walls and the raids are not taken
+        const bool steal_raid = laden_ok && owner == StandardBot::kRaids && (a.holding || a.carried_points > 0) && a.idle();
+        if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id()) && !steal_raid) continue;     // the ants of a fight, the walls and the raids are not taken
         ants.push_back(&a);
     }
     if (ants.empty()) return false;
@@ -183,7 +190,7 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
             for (const sim::TileCoord& s : own.starts) fire_home = fire_home || (v.grid().in_bounds(s) && f[tile_index(v.grid(), s)] >= 0);
         }
         if (tactics_.plan.fire_home_only && tactics_.far_work && !tactics_.gate_map && !tactics_.field_map && kind == sim::AntType::Fire) {
-            if (!fire_home && !chain_home) {
+            if (!fire_home && !chain_home && !laden_ok) {
                 ++stranded_skips_;
                 continue;
             }
@@ -203,7 +210,9 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
         }
         if (best == nullptr) continue;
         const uint32_t walk = static_cast<uint32_t>(MapInfo::walking_ticks(best_cost)) + 5u;           // the pick-up comes 8 d + 5 ticks after the order on grass (measured in the engine)
-        const uint32_t trip_limit = tactics_.gone && kind == sim::AntType::Thief ? std::max(params_.max_trip_ticks, tactics_.plan.gone_trip_ticks) : params_.max_trip_ticks;      // (the food-gone batch: a Thief for the steals is worth a longer walk)
+        const uint32_t trip_limit = (tactics_.gone && kind == sim::AntType::Thief)
+            ? std::max(params_.max_trip_ticks, tactics_.plan.gone_trip_ticks)
+            : (laden_ok ? std::max<uint32_t>(params_.max_trip_ticks, 600u) : params_.max_trip_ticks);      // (the food-gone batch: a Thief for the steals is worth a longer walk; trapped fire recovery too)
         if (walk > (is_link_flower(p.tile) ? params_.link_trip_ticks : trip_limit)) continue;
         if (static_cast<uint64_t>(v.ticks_left()) < walk + 17u + 2u * c.profile.reaction_delay + 100u) continue;
         // a contest: an enemy ant whose walk to the power-up is no longer than ours (the engine's walking speed, a tenth quicker for the diagonal runs of the estimate).
@@ -215,7 +224,10 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
                                    c.map.ant_component(c.seat, p.tile) == c.map.ant_component(c.seat, best->tile));
         bool lost = false;
         const bool link_drop = is_link_flower(p.tile);                                  // (a strip that two hills of a ring half share: the free ants of both go for its drop, and each would give it up to the other; the first click wins)
+        const bool emergency_own_fire = emergency_fire && (cands[i].side == static_cast<int>(c.seat) || (c.map.hill(c.seat).present && p.tile.chebyshev_dist(c.map.hill(c.seat).origin) <= 10));
         for (const AntView& e : v.others()) {
+            if (emergency_fire && e.type == sim::AntType::Fire) continue;                // an enemy Fire Ant gains nothing from a 2nd Fire Hat
+            if (emergency_own_fire && (trapped_fire_swap_ || e.type == sim::AntType::Thief)) continue;
             if (skip_contest || link_drop || e.holding || !grid.in_bounds(e.tile) || (v.ally() < sim::MAX_PLAYERS && e.team == v.ally())) continue;
             if (e.state == sim::UnitState::EnteringBase || e.state == sim::UnitState::PoweringUp) continue;
             const int32_t cost = f[tile_index(grid, e.tile)];
@@ -227,10 +239,11 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
             }
         }
         if (lost) {
-            tile_black_[key_of(p.tile)] = now + 200;
+            tile_black_[key_of(p.tile)] = now + (emergency_fire ? 40u : 200u);
             ++contested_;
             continue;
         }
+        if (laden_ok && c.ledger.owner(best->id) == StandardBot::kRaids) c.ledger.release(best->id, StandardBot::kRaids);
         if (!c.ledger.take(best->id, id())) continue;
         c.orders.pick_up(best->id, p.tile, Priority::Normal);
         Take t;
@@ -456,7 +469,8 @@ void PowerUpTask::step(TaskContext& c) {
                 call_back.push_back(ant);
                 tile_black_[key_of(t.tile)] = now + 100;
                 ++called_back_;
-            } else if (tactics_.plan.flower_recover && (a->holding || a->carried_points > 0) && c.map.flower_at(t.tile) != nullptr) {
+            } else if (tactics_.plan.flower_recover && (a->holding || a->carried_points > 0) && c.map.flower_at(t.tile) != nullptr &&
+                       !(tactics_.plan.score_discipline && tactics_.plan.idle_swap && t.kind == sim::AntType::Fire && trapped_fire_swap_)) {
                 over = true;                                                            // the ant took food before the order reached it (a bite does not hear an order): the gate has it now, and the want is tried again with another ant
                 ++failed_;
             } else if (t.sent != kPending) {
@@ -464,7 +478,8 @@ void PowerUpTask::step(TaskContext& c) {
                 const bool refused = a->state == sim::UnitState::CantGo && now >= t.sent + 8u;
                 if (refused || (now > due && a->idle())) {
                     black_[{ant, key_of(t.tile)}] = now + params_.blacklist_ticks;      // this ant could not take it: the pair is left alone
-                    tile_black_[key_of(t.tile)] = now + params_.tile_blacklist_ticks;
+                    const uint32_t tb = (tactics_.plan.score_discipline && tactics_.plan.idle_swap && emergency_fire_swap_ && t.kind == sim::AntType::Fire) ? 60u : params_.tile_blacklist_ticks;
+                    tile_black_[key_of(t.tile)] = now + tb;
                     ++failed_;
                     over = true;
                 } else if (now > due + 300u) {
@@ -488,16 +503,13 @@ void PowerUpTask::step(TaskContext& c) {
 
     // 2. new trips for what is wanted and missing, in the order of value (Fire, Bomber, Thief, Combat, Swimmer), as many as max_active allows: the opening sends them all at the first look
     emergency_fire_swap_ = false;
+    trapped_fire_swap_ = false;
     if (tactics_.plan.score_discipline && tactics_.plan.idle_swap && v.has_grid() && c.map.hill(c.seat).present) {
         bool has_fire = false;
         for (const AntView& a : v.mine()) has_fire = has_fire || (a.type == sim::AntType::Fire);
-        if (!has_fire) {
-            for (const sim::TileCoord& r : SabotageTask::ring_of(c.map.hill(c.seat))) {
-                if (v.grid().in_bounds(r) && v.grid().has_fire_at(r)) {
-                    emergency_fire_swap_ = true;
-                    break;
-                }
-            }
+        if (!has_fire && standard_detail::has_fire_near_hill(v, c.map.hill(c.seat))) {
+            emergency_fire_swap_ = true;
+            trapped_fire_swap_ = standard_detail::own_hill_sealed_by_fire(v, c.map, c.seat);
         }
     }
     const bool low_ants_econ = tactics_.plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && !tactics_.gone && !tactics_.no_work && !tactics_.far_work;
