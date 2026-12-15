@@ -195,7 +195,7 @@ class TheServices(unittest.TestCase):
         for name, text in self.files.items():
             hub = service(text, "ants-hub")
             self.assertEqual(sorted(re.findall(r"(?m)^      (ANTS_[A-Z_]+):", hub)), sorted([
-                "ANTS_ADMIN_GATE_SECRET", *db_vars, "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL",
+                "ANTS_ADMIN_GATE_SECRET", *db_vars, "ANTS_DISCORD_BRIDGE", "ANTS_DISCORD_BRIDGE_GUILD", "ANTS_HUB_AI_KEYS", "ANTS_HUB_ANALYTICS", "ANTS_HUB_COUNTS_URL",
                 "ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_CLIENT_ID", "ANTS_HUB_DISCORD_CLIENT_SECRET",
                 "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_GAME_ADMIN_URL", "ANTS_HUB_IMAGE_CONVERTER_URL", "ANTS_HUB_IMAGE_DIR",
                 "ANTS_HUB_MIN_ACCOUNT_DAYS", "ANTS_HUB_OWNER", "ANTS_HUB_PUBLIC_URL",

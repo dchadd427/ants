@@ -138,6 +138,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 - [`MAP_EDITOR_TESTS.md`](docs/MAP_EDITOR_TESTS.md): Map Maker node checks, wiring tests, and opt-in browser checks
 - [`MAP_PAGES.md`](docs/MAP_PAGES.md): static map library pages (`/map/NAME`, `/map-library`) and slug ledger
 - [`MAP_AI.md`](docs/MAP_AI.md): external AI assistant relay, scoped API keys, MCP/HTTP tools, and `/ai/skills/`
+- [`DISCORD_BRIDGE.md`](docs/DISCORD_BRIDGE.md): owner-only self-hosted Discord MCP and REST bridge for multi-AI access
 - [`MAP_SUBMISSIONS.md`](docs/MAP_SUBMISSIONS.md): player map submissions, validation rules, `/admin` review, and bot-match controls
 - [`BOTS.md`](docs/BOTS.md): virtual-client bot architecture, fairness rules, and difficulty levels (plus [`docs/reverse_engineering/bomb_gates.md`](docs/reverse_engineering/bomb_gates.md))
 - [`BOT_TACTICS.md`](docs/BOT_TACTICS.md): task ranks, strategy, power-ups, defence, raids, and aggression

@@ -613,7 +613,11 @@ class TestNginxDiscordBridgeConfig(unittest.TestCase):
         for snippet in (
             "limit_req_zone $binary_remote_addr zone=ants_hub_discord:1m",
             "location = /hub/discord/manage/status",
-            "location ~ ^/hub/discord/manage/(?:toggle|keys|keys/revoke|channels|channels/remove)$",
+            "location = /hub/discord/manage/toggle",
+            "location = /hub/discord/manage/keys",
+            "location = /hub/discord/manage/keys/revoke",
+            "location = /hub/discord/manage/channels",
+            "location = /hub/discord/manage/channels/remove",
             "location = /hub/discord/mcp",
             "location = /hub/discord/v1/call",
             "location = /hub/discord/v1/openapi.json",

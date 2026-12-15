@@ -1,6 +1,6 @@
 """Owner-only Discord MCP + REST bridge door (docs/DISCORD_BRIDGE.md).
 
-Management routes (strictly Owner-only — anonymous gets 401, regular users / Mods / non-owner Admins ALWAYS get 403):
+Management routes (strictly Owner-only -- anonymous gets 401, regular users / Mods / non-owner Admins ALWAYS get 403):
   GET  /hub/discord/manage/status          bridge configuration status, runtime toggle, active keys (no secrets), allowlisted channels, recent audit log, CSRF token
   POST /hub/discord/manage/toggle          {"enabled": true|false} runtime kill switch
   POST /hub/discord/manage/keys            {"name", "scope": "read"|"write", "days": 7|30|90} create key (raw key shown ONCE)
