@@ -504,9 +504,11 @@ void UnitsRenderer3D::shutdown() noexcept {
     team_ubo_.destroy();
     flat_instances_.clear();
     draw_groups_.clear();
+    shadow_pose_hash_ = 14695981039346656037ull;
     flights_.clear();
     walks_.clear();
     last_normal_type_.clear();
+    shadow_pose_hash_ = 14695981039346656037ull;
     vram_bytes_ = 0u;
 }
 
@@ -645,6 +647,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
     combat_skeleton_bucket_.clear();
     flat_instances_.clear();
     draw_groups_.clear();
+    shadow_pose_hash_ = 14695981039346656037ull;
 
     constexpr float kCullMargin = 4.5f;
 
@@ -668,16 +671,21 @@ void UnitsRenderer3D::collect(const SceneList& scene,
 
         const float base_tx = static_cast<float>(ant.draw_x) / 32.0f;
         const float base_tz = static_cast<float>(ant.draw_y) / 32.0f;
-        float tx = base_tx;
-        float tz = base_tz;
+        const float target_yaw = kFacingYawRad[ant.facing & 7u];
 
-        // Per-ant distance-synchronized walk phase tracking (zero moonwalking on ground, diagonals & mud).
+        // Per-ant distance-synchronized walk phase + presentation-only XZ/yaw smoothing between
+        // discrete sim/sprite steps (zero moonwalking and zero tick-stepping jitter, never alters sim state).
         WalkTrack& wt = walks_[ant.id];
         const size_t raw_cls = static_cast<size_t>(ant.type) < kAntClassCount ? static_cast<size_t>(ant.type) : 0u;
         const float stride_tiles = kStrideTilesPerCycle[raw_cls];
+        bool pos_settled = true;
+        bool yaw_settled = true;
         if (wt.last_seen == 0u || time_sec + 0.05f < wt.last_time) {
             wt.prev_tx = base_tx;
             wt.prev_tz = base_tz;
+            wt.smooth_tx = base_tx;
+            wt.smooth_tz = base_tz;
+            wt.smooth_yaw = target_yaw;
             wt.last_time = time_sec;
             wt.time_since_step = 0.0f;
             wt.est_speed = ant.is_on_mud ? 1.04f : 2.50f;
@@ -690,19 +698,56 @@ void UnitsRenderer3D::collect(const SceneList& scene,
             if (delta_dist > 1.5f) {
                 // Teleport guard (e.g., knockback/respawn): snap without spinning legs.
                 wt.time_since_step = 0.0f;
-            } else if (delta_dist > 1e-4f && is_walk_state) {
-                wt.accum_dist += static_cast<double>(delta_dist);
-                const float step_dt = std::max(0.016f, wt.time_since_step + dt);
-                const float inst_speed = std::clamp(delta_dist / step_dt, 0.55f, 4.5f);
-                wt.est_speed = lerpf(wt.est_speed, inst_speed, 0.35f);
-                wt.time_since_step = 0.0f;
-                wt.last_move_time = time_sec;
-            } else if (is_walk_state) {
-                wt.time_since_step = std::min(wt.time_since_step + dt, 0.12f);
-                const float target_spd = ant.is_on_mud ? 1.04f : 2.50f;
-                wt.est_speed = lerpf(wt.est_speed, target_spd, std::min(1.0f, dt * 4.0f));
+                wt.smooth_tx = base_tx;
+                wt.smooth_tz = base_tz;
+                wt.smooth_yaw = target_yaw;
             } else {
-                wt.time_since_step = 0.0f;
+                if (delta_dist > 1e-4f && is_walk_state) {
+                    wt.accum_dist += static_cast<double>(delta_dist);
+                    const float step_dt = std::max(0.016f, wt.time_since_step + dt);
+                    const float inst_speed = std::clamp(delta_dist / step_dt, 0.55f, 4.5f);
+                    wt.est_speed = lerpf(wt.est_speed, inst_speed, 0.35f);
+                    wt.time_since_step = 0.0f;
+                    wt.last_move_time = time_sec;
+                } else if (is_walk_state) {
+                    wt.time_since_step = std::min(wt.time_since_step + dt, 0.12f);
+                    const float target_spd = ant.is_on_mud ? 1.04f : 2.50f;
+                    wt.est_speed = lerpf(wt.est_speed, target_spd, std::min(1.0f, dt * 4.0f));
+                } else {
+                    wt.time_since_step = 0.0f;
+                }
+
+                if (dt <= 1e-5f) {
+                    wt.smooth_tx = base_tx;
+                    wt.smooth_tz = base_tz;
+                    wt.smooth_yaw = target_yaw;
+                } else {
+                    constexpr float kPosSmoothRate = 22.0f;
+                    const float pos_err = std::hypot(base_tx - wt.smooth_tx, base_tz - wt.smooth_tz);
+                    if (pos_err < 1e-3f) {
+                        wt.smooth_tx = base_tx;
+                        wt.smooth_tz = base_tz;
+                    } else {
+                        const float pos_alpha = 1.0f - std::exp(-kPosSmoothRate * dt);
+                        wt.smooth_tx = lerpf(wt.smooth_tx, base_tx, pos_alpha);
+                        wt.smooth_tz = lerpf(wt.smooth_tz, base_tz, pos_alpha);
+                        pos_settled = false;
+                    }
+
+                    constexpr float kYawSmoothRate = 22.0f;
+                    constexpr float kPiYaw = 3.14159265f;
+                    constexpr float kTwoPiYaw = 6.28318531f;
+                    float yaw_diff = target_yaw - wt.smooth_yaw;
+                    while (yaw_diff > kPiYaw) yaw_diff -= kTwoPiYaw;
+                    while (yaw_diff < -kPiYaw) yaw_diff += kTwoPiYaw;
+                    if (std::fabs(yaw_diff) < 1e-3f) {
+                        wt.smooth_yaw = target_yaw;
+                    } else {
+                        const float yaw_alpha = 1.0f - std::exp(-kYawSmoothRate * dt);
+                        wt.smooth_yaw += yaw_diff * yaw_alpha;
+                        yaw_settled = false;
+                    }
+                }
             }
             const double smooth_dist = wt.accum_dist +
                 (is_walk_state ? static_cast<double>(std::min(wt.time_since_step, 0.085f) * wt.est_speed) : 0.0);
@@ -719,6 +764,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         wt.last_seen = collect_epoch_;
         const bool walk_grace = (time_sec >= wt.last_move_time) && ((time_sec - wt.last_move_time) < 0.11f);
         const float walk_phase = static_cast<float>(wt.total_cycles - std::floor(wt.total_cycles));
+        float tx = wt.smooth_tx;
+        float tz = wt.smooth_tz;
 
         // Presentation-only XZ ease for BlownBack / Hit flights (root XZ stripped from pose texture)
         FlightTrack& ft = flights_[ant.id];
@@ -751,6 +798,8 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                     const float ease = 1.0f - (1.0f - u) * (1.0f - u);
                     tx = ft.start_tx + (ft.target_tx - ft.start_tx) * ease;
                     tz = ft.start_tz + (ft.target_tz - ft.start_tz) * ease;
+                    wt.smooth_tx = tx;
+                    wt.smooth_tz = tz;
                 }
             }
         } else {
@@ -812,7 +861,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 sk.x = tx;
                 sk.y = sk_hill_y;
                 sk.z = sk_wz;
-                sk.yaw = kFacingYawRad[ant.facing & 7u];  // inherits the fallen ant's exact facing!
+                sk.yaw = wt.smooth_yaw;  // inherits the fallen ant's exact facing!
                 sk.pose_row = s_pose_row;
                 sk.clip_max_row = s_max_row;
                 sk.scale = kAntScale * kAntClassScaleMul[sk_cls_idx];
@@ -826,6 +875,13 @@ void UnitsRenderer3D::collect(const SceneList& scene,
                 } else {
                     ant_skeleton_bucket_.push_back(sk);
                 }
+                const uint64_t sqx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.x * 64.0f)));
+                const uint64_t sqz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.z * 64.0f)));
+                const uint64_t sqp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(sk.pose_row * 4.0f)));
+                shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
+                                     (sqx * 0x9E3779B97F4A7C15ull) ^ (sqz * 0xBF58476D1CE4E5B9ull) ^
+                                     (sqp * 0x2545F4914F6CDD1Dull) ^ 0xCAFEBABE00000001ull;
+                shadow_pose_hash_ *= 1099511628211ull;
             }
             if (death_u >= 0.40f) {
                 continue;
@@ -952,7 +1008,7 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         }
 
         using S = ants::sim::UnitState;
-        float yaw = kFacingYawRad[ant.facing & 7u] + morph_yaw_add;
+        float yaw = wt.smooth_yaw + morph_yaw_add;
         const bool clip_is_swim = (clip != nullptr && clip->key_lower == "swim");
         const bool clip_is_idlewater = (clip != nullptr && clip->key_lower == "idlewater");
         const bool is_diving = (ant.state == S::DivingInWater);
@@ -1210,6 +1266,28 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         inst.flags = 1.0f;  // fog_exempt: ant already strictly gated by health::ant_drawn
         inst.phase = analytical_blink;  // [0..1] analytical local +X eyelid blink closure in vertex shader
         buckets_[cls_idx].push_back(inst);
+
+        // Hash rendered 3D pose for shadow synchronization: idle settled ants omit pose_row so subtle
+        // idle breathing never busts the shadow cache, while moving/turning/acting ants lock 1:1.
+        const bool ant_is_static_idle =
+            (ant.state == S::Idle || ant.state == S::GuardIdle) &&
+            !walk_grace && !ant.is_powering_up() && !is_burn_overlay &&
+            !is_land_death && !ft.active && !submerged && pos_settled && yaw_settled;
+        const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wx * 64.0f)));
+        const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(y_base * 64.0f)));
+        const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(render_wz * 64.0f)));
+        const uint64_t qyaw = static_cast<uint64_t>(static_cast<int32_t>(std::floor(yaw * 32.0f)));
+        const uint64_t qscale = static_cast<uint64_t>(static_cast<int32_t>(std::floor(ant_scale * 32.0f)));
+        const uint64_t qpose = ant_is_static_idle
+            ? uint64_t{0}
+            : static_cast<uint64_t>(static_cast<int32_t>(std::floor(pose_row * 4.0f)));
+        const uint64_t qst = static_cast<uint64_t>(static_cast<uint8_t>(ant.state));
+        shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * UINT64_C(0x517CC1B727220A95)) ^
+                             (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
+                             (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
+                             (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F)) ^
+                             (qst << 48u);
+        shadow_pose_hash_ *= UINT64_C(1099511628211);
 
         if (water_wake && ripples_out.size() < 32u) {
             const float strength = (ant.state == S::Drowning) ? 1.05f : (0.88f + 0.22f * idle_peek);

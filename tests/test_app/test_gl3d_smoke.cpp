@@ -122,12 +122,12 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, true), 1600000);
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
 
-        // Web shadow rebuild cadence: mobile Medium stays at 10 Hz (0.100s); desktop Medium stays at 15 Hz (0.066s).
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.100f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.066f, 1e-5f);
+        // Web shadow rebuild cadence: desktop Medium/High/Ultra run lockstep (0.0s); mobile Medium & desktop Low at 30 Hz (0.033s); mobile Low at 20 Hz (0.050s).
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.033f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.0f, 1e-5f);
         ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, false), 0.0f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.100f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.100f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.050f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.033f, 1e-5f);
         ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, true), 0.0f, 1e-5f);
     } TEST_END();
 

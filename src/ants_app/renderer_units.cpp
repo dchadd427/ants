@@ -918,9 +918,9 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                         : (mk.ears_anim_id == 60u)
                             ? Color4u8{245, 184, 65, 255}  // Wounded: Warm Amber-Gold (#F5B841)
                             : Color4u8{56, 232, 136, 255}; // Healthy: Vibrant Emerald (#38E888)
-                    const float cy_off = is_submerged ? -3.0f : (is_combat ? -12.5f : -11.0f);
-                    const float half_w = is_submerged ? 16.0f : (is_combat ? 29.0f : 18.5f);
-                    const float half_h = is_submerged ? 16.0f : (is_combat ? 28.5f : 25.0f);
+                    const float cy_off = is_submerged ? -3.0f : (is_combat ? -11.5f : -11.0f);
+                    const float half_w = is_submerged ? 16.0f : (is_combat ? 21.5f : 18.5f);
+                    const float half_h = is_submerged ? 16.0f : (is_combat ? 26.0f : 25.0f);
                     draw_modern_brackets_3d(*backend_, picture_, origin_, sx, sy,
                                             0.0f, cy_off, half_w, half_h, camera_.zoom,
                                             bracket_color, Color4u8{0, 0, 0, 0}, false);
