@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, store as storemod, text as textrules, ws
+from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -260,6 +260,8 @@ class Hub:
         self.admin = admindoor.Door(self)                # (the admin page's door: hub/admindoor.py)
         self.likes = likedoor.Door(self)                 # (the likes' gate, and Forget me's call to the counts door: hub/likedoor.py)
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
+        shard_dir = shardsmod.ShardDirectory(cfg.server_shards, limits=self.limits, clock=clock, poll_seconds=cfg.server_shards_poll_seconds, log=log) if cfg.shards_configured else None
+        self.shards = shardsmod.ShardDoor(self, shard_dir)       # (multi-shard aggregator & drain-aware placement door: hub/shards.py, docs/LOAD_BALANCING.md)
         self.chat.commands.is_owner = self.admin.is_owner
         self.converter = imgdoor.Converter(cfg.image_converter_url, self.limits)       # (the images: hub/images.py says who may post and keeps the files, hub/imgdoor.py is the upload and the call to the converter)
         self.images = imagesmod.Images(cfg, self.limits, store, self.chat.roles, clock, store.clock, log, self.chat.ref, self.admin.is_owner, self.chat.key_of)
@@ -354,6 +356,7 @@ class Hub:
                 self.presence_trouble(self.clock(), e)
         self.ticker = asyncio.ensure_future(self.tick())
         self.chat.roles.start()
+        self.shards.start()
         if self.images.files:
             try:
                 if self.images.on:
@@ -378,6 +381,7 @@ class Hub:
         self.chat.commands.stop()
         self.likes.stop()
         self.ai.relay.stop()
+        self.shards.stop()
         for peer in list(self.chat.peers):
             peer.close(1001, "the hub restarts")
         await asyncio.sleep(0.05)
@@ -467,6 +471,8 @@ class Hub:
                 return await self.confirm_page(request, reader, writer)
             if path.startswith(DESKTOP_PREFIX):
                 return await self.desktop_page(request, reader, writer)
+            if path == shardsmod.ROUTE_PREFIX or path.startswith(shardsmod.ROUTE_PREFIX + "/"):
+                return await self.shards_page(request, writer)
             route = self.routes.get(path)
             if route is None and path.startswith(PICTURE_PREFIX):
                 route = getattr(self.sessions, "picture_route", None)
@@ -574,6 +580,10 @@ class Hub:
         if serve is None:
             raise http.HttpError(404, "not_found")
         writer.write(await serve(request, reader, self.address_of(request.headers, writer)))
+
+    async def shards_page(self, request, writer):
+        """Shard directory, merged lobbies/live/busy views, and drain-aware placement (`/hub/shards*`, hub/shards.py)."""
+        writer.write(await self.shards.serve(request, self.address_of(request.headers, writer)))
 
     async def upgrade(self, request, reader, writer):
         """Check the handshake and take the socket in: an HttpError says no; otherwise the 101 and the welcome are written and the Peer is returned."""
@@ -806,7 +816,7 @@ class Hub:
                 self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
                 self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
                 self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
-                self.admin, self.likes, self.analytics, self.ai,
+                self.admin, self.likes, self.analytics, self.ai, self.shards,
             ):
                 lim.forget_idle(now)
             if hasattr(self.sessions, "forget_idle_async"):
@@ -923,6 +933,7 @@ class Hub:
             self.likes.forget_idle(now)
             self.analytics.forget_idle(now)
             self.ai.forget_idle(now)
+            self.shards.forget_idle(now)
             if hasattr(self.sessions, "forget_idle"):
                 self.sessions.forget_idle(now, wall)
         if now >= self.next_purge:
