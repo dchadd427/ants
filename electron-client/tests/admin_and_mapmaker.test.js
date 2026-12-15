@@ -31,6 +31,10 @@ test('Track 17 app.js & bridge: Map Maker stays embedded with unified top bar an
   assert.ok(!appJs.includes("window.location.href = '/mapmaker'"), 'app.js must not redirect away to /mapmaker');
   assert.ok(!appJs.includes("view === 'mapmaker' && !platform.isElectron"), 'app.js must not split Web vs Electron Map Maker navigation');
   assert.ok(appJs.includes('/mapmaker?embed=1&theme=${themeParam}'), 'app.js must embed Map Maker with ?embed=1&theme=');
+  assert.ok(appJs.includes('state.mapMakerPendingUrl = base'), 'app.js must defer committing mapMakerLoadedUrl until load completes');
+  assert.ok(appJs.includes("mmFrame.addEventListener('error'"), 'app.js must clear mapMakerLoadedUrl on iframe error so retry works');
+  assert.ok(mainJs.includes('`${httpOrigin}/hub/ai/keys`'), 'main.js must wire /hub/ai/keys for embedded Map Maker Connect an AI');
+  assert.ok(mainJs.includes('`${wsOrigin}/hub/ai/ws`'), 'main.js must wire /hub/ai/ws for embedded Map Maker Connect an AI');
 
   // 2. Admin button must NEVER dump Admin command tips into Global Chat
   assert.ok(!appJs.includes('Admin commands: /help'), 'app.js must not dump admin commands into Global Chat');
@@ -156,7 +160,8 @@ test('security_guards: /mapmaker* subFrame relaxes both frame-ancestors none & s
     { mainWindowId: 10, mainFrame, serverOrigin: origin }
   );
   assert.equal('X-Frame-Options' in mmNone, false);
-  assert.equal(mmNone['Content-Security-Policy'][0], "default-src 'self'; frame-ancestors *");
+  assert.equal(mmNone['Content-Security-Policy'][0], "default-src 'self'");
+  assert.ok(!/frame-ancestors/i.test(mmNone['Content-Security-Policy'][0]));
 
   // /mapmaker with frame-ancestors 'self' + X-Frame-Options SAMEORIGIN
   const mmSelf = guards.applyDesktopResponseHeaders(
@@ -173,8 +178,8 @@ test('security_guards: /mapmaker* subFrame relaxes both frame-ancestors none & s
     { mainWindowId: 10, mainFrame, serverOrigin: origin }
   );
   assert.equal('X-Frame-Options' in mmSelf, false);
-  assert.ok(mmSelf['Content-Security-Policy'][0].includes('frame-ancestors *'));
-  assert.ok(!mmSelf['Content-Security-Policy'][0].includes("frame-ancestors 'self'"));
+  assert.equal(mmSelf['Content-Security-Policy'][0], "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'");
+  assert.ok(!/frame-ancestors/i.test(mmSelf['Content-Security-Policy'][0]));
 
   // /admin MUST stay completely untouched even on mainWindow subFrame or mainFrame
   for (const rtype of ['subFrame', 'mainFrame']) {

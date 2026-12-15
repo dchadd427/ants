@@ -397,6 +397,34 @@ function rig(o) {
         idle.clock.advance(Here.MS.tell);
         same('room update after idle timeout does not resurrect wait', idle.ctl.state().phase, 'look');
         idle.ctl.stop();
+
+        let abortState = 1;
+        const aborted = rig({ note: NOTE(), matchRunning: () => { if (abortState < 0) throw new Error('aborted'); return abortState; } });
+        aborted.welcome();
+        aborted.clock.advance(Here.MS.watch);
+        abortState = -1;
+        aborted.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('WASM abort/throw after running transitions play to look instead of freezing watch', aborted.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        abortState = 1;
+        aborted.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('watch timer stays alive after probeRunning throws', aborted.here().slice(-1), [{ t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }]);
+        aborted.ctl.stop();
+
+        const missedOver = rig({ note: NOTE(), matchRunning: () => 1 });
+        missedOver.welcome();
+        missedOver.clock.advance(Here.MS.tell);
+        missedOver.win.__antsMatchOver = true;
+        missedOver.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('room page observing __antsMatchOver transitions out of play to wait', missedOver.here().slice(-1), [{ t: 'here', at: 'wait', pub: true, map: 'ISLANDS.LVL' }]);
+        missedOver.ctl.stop();
+
+        const missedSolo = rig({ args: ARGS_SOLO(), matchRunning: () => 1 });
+        missedSolo.welcome();
+        missedSolo.clock.advance(Here.MS.tell);
+        missedSolo.win.__antsMatchOver = true;
+        missedSolo.clock.advance(Here.MS.watch + Here.MS.tell);
+        same('solo page observing __antsMatchOver transitions out of play to look', missedSolo.here().slice(-1), [{ t: 'here', at: 'look' }]);
+        missedSolo.ctl.stop();
     }
 
     // ---- 6. the source ------------------------------------------------------------------------------------------------------------------------------------------------------------------------

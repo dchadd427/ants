@@ -69,7 +69,7 @@ class TheText(unittest.TestCase):
     def test_the_page_policy_still_lets_a_same_origin_picture_in_and_names_no_other_host_for_it(self):
         # (the pictures are served by this site: the policy of the pages must not grow a host for them; a policy is a setting that has nothing to run here)
         self.assertIn("img-src 'self' data: blob: https://cdn.buymeacoffee.com;", HEAD)
-        self.assertNotIn("discord", HEAD.lower().replace("ants_hub", "").replace("hub_cookie", ""))
+        self.assertNotIn("discord", HEAD.lower().replace("ants_hub_discord", "").replace("ants_hub", "").replace("hub_cookie", ""))
         self.assertNotIn("cdn.discordapp", CONF)
 
     def test_the_cache_is_small_short_and_keeps_only_a_picture(self):

@@ -224,6 +224,32 @@ class Limits:
     ai_log_rows: int = 10000            # ... and at most this many (the newest)
     ai_ended_days: int = 7              # a key that ended or was revoked stays in the list of the operator's command this long, then the row goes
 
+    discord_bridge_keys_live: int = 10          # Owner-only Discord MCP/REST bridge keys active at once (docs/DISCORD_BRIDGE.md)
+    discord_bridge_keys_day: int = 20           # bridge keys created per day (revoked ones too)
+    discord_bridge_name_chars: int = 40         # longest agent key label
+    discord_bridge_channels_max: int = 50       # maximum allowlisted Discord channels
+    discord_bridge_key_burst: int = 10          # calls of one bridge key: burst of 10, then 1/s
+    discord_bridge_key_refill_seconds: float = 1.0
+    discord_bridge_hour: int = 300              # total bridge calls per hour across all keys
+    discord_bridge_write_burst: int = 3         # post_message calls: burst of 3, then 1 every 5s across all keys
+    discord_bridge_write_refill_seconds: float = 5.0
+    discord_bridge_bad_burst: int = 10          # bad bearer keys per client address: burst of 10, then 1 every 6s
+    discord_bridge_bad_refill_seconds: float = 6.0
+    discord_bridge_manage_burst: int = 30       # Owner management endpoints per client address
+    discord_bridge_manage_refill_seconds: float = 1.0
+    discord_bridge_in_flight_total: int = 8     # concurrent bridge calls waiting on Discord API
+    discord_bridge_body_max: int = 16384        # max body of a bridge MCP/REST call (16 KB)
+    discord_bridge_manage_body_max: int = 1024  # max body of an Owner management POST
+    discord_bridge_response_max: int = 262144   # max bytes read from Discord API for channel/message lists (256 KB)
+    discord_bridge_log_days: int = 30           # audit log retention
+    discord_bridge_log_rows: int = 5000         # max audit log rows kept
+    discord_bridge_ended_days: int = 7          # revoked/expired bridge keys retention
+    shard_connect_seconds: float = 2.0  # shard aggregator (hub/shards.py): TCP connect timeout per shard poll
+    shard_poll_timeout_seconds: float = 3.0     # shard aggregator: total HTTP request timeout per shard endpoint poll
+    shard_body_max: int = 262144        # shard aggregator: max HTTP head+body bytes read from /readyz, /busy, /lobbies, /live
+    shards_burst: int = 120             # GET /hub/shards*: per-client-address token bucket burst
+    shards_refill_seconds: float = 0.05 # GET /hub/shards*: steady rate (20 req/s per address)
+
     @property
     def prune_from_bytes(self):
         return self.db_max_bytes * self.prune_from_percent // 100

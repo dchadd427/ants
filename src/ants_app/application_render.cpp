@@ -241,6 +241,18 @@ void Application::render_frame() {
 #if defined(__EMSCRIPTEN__)
     if (renderer_->renderer_3d() != nullptr) renderer_->renderer_3d()->end_web_hud_gpu_pass_and_frame();
 #endif
+    const bool countdown_active = hud_.is_match_countdown_active();
+    if (prev_countdown_active_ && !countdown_active) {
+        // Countdown overlay just dismissed: synchronously flush all swapchain buffers so Windows DWM /
+        // Print Screen / Snipping Tool can never surface a stale countdown frame minutes later.
+        request_swapchain_refresh(3);
+    }
+    prev_countdown_active_ = countdown_active;
+    if (swapchain_refresh_frames_ > 0) {
+        renderer_->set_present_sync(true);
+        --swapchain_refresh_frames_;
+        ++swapchain_refresh_presents_;
+    }
     renderer_->end_frame();
     felt_delay_.on_frame_end(frame_ms());                    // (an order whose effect is in this frame is felt now)
 }

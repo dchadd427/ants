@@ -145,6 +145,69 @@ test('discord_rpc: Lobby vs Match vs Spectate activity payloads enforce Discord 
   assert.equal(lobbyActivity.instance, true);
   assert.equal(lobbyActivity.buttons, undefined, 'Discord forbids combining secrets and buttons');
 
+  // Online public lobby with open seats: Join Lobby + Play on Web buttons, party size, NO secrets/instance.
+  const publicLobby = rpc.buildDiscordActivity(
+    {
+      mode: 'lobby',
+      map: 'TREASURE.LVL',
+      roomCode: 'room-4',
+      slotNumber: 4,
+      visibility: 'public',
+      playerCount: 2,
+      maxPlayers: 4,
+      online: true,
+    },
+    { serverUrl: 'https://play.playants.org', startedAt: 1700000000000 }
+  );
+  assert.equal(publicLobby.details, 'Lobby #4 — Treasure');
+  assert.equal(publicLobby.state, 'In Public Lobby');
+  assert.deepEqual(publicLobby.party.size, [2, 4]);
+  assert.equal(publicLobby.party.id, rpc.buildPartyId('room-4'));
+  assert.equal(publicLobby.secrets, undefined, 'Discord forbids combining buttons and secrets');
+  assert.equal(publicLobby.instance, undefined);
+  assert.deepEqual(publicLobby.buttons, [
+    { label: 'Join Lobby', url: 'https://play.playants.org/?room=room-4' },
+    { label: 'Play on Web', url: 'https://play.playants.org/' },
+  ]);
+
+  // Online public lobby when full (no open seats): Play on Web only, NO Join Lobby button and NO secrets.
+  const fullPublicLobby = rpc.buildDiscordActivity(
+    {
+      mode: 'lobby',
+      map: 'TREASURE.LVL',
+      roomCode: 'room-4',
+      slotNumber: 4,
+      visibility: 'public',
+      playerCount: 4,
+      maxPlayers: 4,
+      online: true,
+    },
+    { serverUrl: 'https://play.playants.org', startedAt: 1700000000000 }
+  );
+  assert.equal(fullPublicLobby.state, 'In Public Lobby');
+  assert.deepEqual(fullPublicLobby.party.size, [4, 4]);
+  assert.equal(fullPublicLobby.secrets, undefined);
+  assert.deepEqual(fullPublicLobby.buttons, [
+    { label: 'Play on Web', url: 'https://play.playants.org/' },
+  ]);
+
+  // Public lobby on loopback/HTTP dev server: never emits invalid button URLs.
+  const localPublicLobby = rpc.buildDiscordActivity(
+    {
+      mode: 'lobby',
+      map: 'TREASURE.LVL',
+      roomCode: 'room-4',
+      slotNumber: 4,
+      visibility: 'public',
+      playerCount: 1,
+      maxPlayers: 4,
+      online: true,
+    },
+    { serverUrl: 'http://127.0.0.1:8080', startedAt: 1700000000000 }
+  );
+  assert.equal(localPublicLobby.buttons, undefined);
+  assert.equal(localPublicLobby.secrets, undefined);
+
   // Offline lobby: no secrets or party, falls back to Play on Web button.
   const offlineLobby = rpc.buildDiscordActivity(
     { mode: 'lobby', map: 'GAUNTLET.LVL', roomCode: 'room-1', online: false },
@@ -190,6 +253,16 @@ test('discord_rpc: Lobby vs Match vs Spectate activity payloads enforce Discord 
     { serverUrl: 'http://127.0.0.1:8080', startedAt: 1700000200000 }
   );
   assert.equal(localMatch.buttons, undefined);
+
+  // Solo, offline, or private/invite matches must never expose a Watch Live button even if liveId is present.
+  for (const nonPublic of [
+    { mode: 'match', map: 'SMALL.LVL', alone: true, online: true, liveId: 'ants-Small-20261208-210500Z' },
+    { mode: 'match', map: 'SMALL.LVL', alone: false, online: false, liveId: 'ants-Small-20261208-210500Z' },
+    { mode: 'match', map: 'SMALL.LVL', alone: false, online: true, visibility: 'invite', liveId: 'ants-Small-20261208-210500Z' },
+  ]) {
+    const act = rpc.buildDiscordActivity(nonPublic, { serverUrl, startedAt: 1700000200000 });
+    assert.deepEqual(act.buttons, [{ label: 'Play on Web', url: 'https://beta.playants.org/' }]);
+  }
 });
 
 test('discord_rpc: single persistent IPC connection handles pipe probing, PING/PONG, PID switching, and ACTIVITY_JOIN -> dispatch', async () => {
@@ -262,7 +335,11 @@ test('discord_rpc: single persistent IPC connection handles pipe probing, PING/P
   assert.equal(frames[1].data.evt, 'ACTIVITY_JOIN');
   assert.equal(frames[2].data.cmd, 'SET_ACTIVITY');
   assert.equal(frames[2].data.args.pid, 1111);
-  assert.equal(frames[2].data.args.activity.secrets.join, 'ants3d:join:room-4');
+  assert.equal(frames[2].data.args.activity.secrets, undefined);
+  assert.deepEqual(frames[2].data.args.activity.buttons, [
+    { label: 'Join Lobby', url: 'https://beta.playants.org/?room=room-4' },
+    { label: 'Play on Web', url: 'https://beta.playants.org/' },
+  ]);
   assert.deepEqual(frames[2].data.args.activity.party.size, [1, 4]);
   const lobbyStartTs = frames[2].data.args.activity.timestamps.start;
 
@@ -316,7 +393,11 @@ test('discord_rpc: single persistent IPC connection handles pipe probing, PING/P
   frames = activeSock.sentFrames();
   assert.equal(frames.length, 6);
   assert.equal(frames[5].data.args.pid, 1111);
-  assert.equal(frames[5].data.args.activity.secrets.join, 'ants3d:join:room-4');
+  assert.equal(frames[5].data.args.activity.secrets, undefined);
+  assert.deepEqual(frames[5].data.args.activity.buttons, [
+    { label: 'Join Lobby', url: 'https://beta.playants.org/?room=room-4' },
+    { label: 'Play on Web', url: 'https://beta.playants.org/' },
+  ]);
 
   // OP_PING receives OP_PONG echo.
   activeSock.receiveFrame(rpc.OP_PING, { hello: 'ping' });
@@ -861,13 +942,24 @@ test('main.js live: Discord presence follows the window and the game, an invite 
     const setPresence = h.ipcHandlers.get('discord:setPresence');
     assert.throws(() => setPresence({ sender: {}, senderFrame: {} }, { mode: 'hub' }), /Unauthorized IPC sender/);
 
-    // A lobby: a party and a join secret for the room, and nothing a renderer wrote that is not a room name.
+    // A public lobby exposes direct Join Lobby + Play on Web buttons (no secrets), while a private lobby keeps secrets.join (no buttons).
     await setPresence(h.authorized(), { mode: 'lobby', roomCode: 'room-4', slotNumber: 4, visibility: 'public', playerCount: 2, maxPlayers: 4, online: true, map: 'TREASURE.LVL' });
     let args = lastActivity(pipe);
     assert.equal(args.pid, process.pid);
-    assert.equal(args.activity.secrets.join, 'ants3d:join:room-4');
+    assert.equal(args.activity.secrets, undefined);
+    assert.deepEqual(args.activity.party.size, [2, 4]);
+    assert.equal(args.activity.buttons.length, 2);
+    assert.equal(args.activity.buttons[0].label, 'Join Lobby');
+    assert.ok(args.activity.buttons[0].url.endsWith('/?room=room-4'));
+    assert.equal(args.activity.buttons[1].label, 'Play on Web');
+
+    await setPresence(h.authorized(), { mode: 'lobby', roomCode: 'p4-privatesecret', slotNumber: 4, visibility: 'invite', playerCount: 2, maxPlayers: 4, online: true, map: 'TREASURE.LVL' });
+    args = lastActivity(pipe);
+    assert.equal(args.pid, process.pid);
+    assert.equal(args.activity.secrets.join, 'ants3d:join:p4-privatesecret');
     assert.deepEqual(args.activity.party.size, [2, 4]);
     assert.equal(args.activity.buttons, undefined);
+
     await setPresence(h.authorized(), { mode: 'lobby', roomCode: '--evil --flag', online: true });
     args = lastActivity(pipe);
     assert.equal(args.activity.secrets, undefined, 'a room name that is not one is no invitation');

@@ -127,8 +127,11 @@
     return platform.roomCodeForSlot(slotNumber, isPrivate);
   }
 
+  const SAFE_LOBBY_ART_FILES = Object.freeze(new Set(LOBBY_TILE_ART));
+
   function lobbyArtSrcForFile(file) {
-    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${file}`;
+    const safeFile = typeof file === 'string' && SAFE_LOBBY_ART_FILES.has(file) ? file : LOBBY_TILE_ART[0];
+    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${safeFile}`;
   }
 
   function lobbyArtSrcForSlot(slotNumber) {
@@ -342,6 +345,7 @@
     lobbyPassTimer: null,
     lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
+    gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
     spectateMap: '',
@@ -399,6 +403,7 @@
     lobbyClient: null,
     planSyncTimer: null,
     mapMakerLoadedUrl: '',
+    mapMakerPendingUrl: '',
     ws: null,
     wsConnected: false,
     wsAuthenticated: false,
@@ -1300,6 +1305,17 @@
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
         isSoundMuted: () => Boolean(state.chatChimeMuted),
+        getUiAudioSettings: () => ({
+          uiAudioVolume: state.settings.uiAudioVolume,
+          uiAudioMuted: Boolean(state.settings.uiAudioMuted),
+          notifyJoinSound: state.settings.notifyJoinSound !== false,
+          notifyLeaveSound: state.settings.notifyLeaveSound !== false,
+          notifyLobbyChatSound: state.settings.notifyLobbyChatSound !== false,
+        }),
+        isLobbyChatInputFocused: () => {
+          const inputEl = $('roomChatInput');
+          return Boolean(inputEl && document.activeElement === inputEl);
+        },
         ensureChatExpanded: (tab) => {
           setMobilePlayersDrawer(false);
           state.chatExpanded = true;
@@ -1480,6 +1496,39 @@
     getPlatformInfo: () => state.platformInfo,
     isHubOnline: () => state.hub.online,
     isDiscordSignedIn,
+    getSignedInProfile: () => {
+      if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+        const rawAvatarUrl = state.discordUser.avatarUrl ? String(state.discordUser.avatarUrl) : '';
+        const avatarFailed =
+          typeof isAvatarUrlFailed === 'function' && rawAvatarUrl ? isAvatarUrlFailed(rawAvatarUrl) : false;
+        return {
+          signedIn: true,
+          provider: 'discord',
+          name: state.discordUser.name || '',
+          nick: state.discordUser.nick || state.discordUser.name || '',
+          tag: state.discordUser.tag || '',
+          role: state.discordUser.role || 'none',
+          avatarUrl: rawAvatarUrl && !avatarFailed ? rawAvatarUrl : '',
+        };
+      }
+      if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
+        return {
+          signedIn: true,
+          provider: 'dev',
+          name: state.devUser,
+          nick: state.devUser,
+          tag: '',
+          role: 'none',
+          avatarUrl: '',
+        };
+      }
+      return { signedIn: false };
+    },
+    previewUiAudio: (volumePercent) => {
+      if (chatPlusCtrl && typeof chatPlusCtrl.previewUiAudio === 'function') {
+        chatPlusCtrl.previewUiAudio(volumePercent);
+      }
+    },
     getDefaultGuestName: () => getDefaultGuestName(),
     getActivePlayName: () => getActivePlayDisplayName(),
     hasCustomGuestName: () => Boolean(loadStoredGuestName()),
@@ -1783,7 +1832,7 @@
       const themeParam = encodeURIComponent(state.settings.theme || 'colony-obsidian');
       const targetUrl = `${base}/mapmaker?embed=1&theme=${themeParam}`;
       if (frame && state.mapMakerLoadedUrl !== base) {
-        state.mapMakerLoadedUrl = base;
+        state.mapMakerPendingUrl = base;
         frame.src = targetUrl;
       }
       syncThemeToMapMakerFrame(state.settings.theme);
@@ -1891,6 +1940,9 @@
   }
 
   function updateProfileHeader() {
+    if (modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
+      modalsCtrl.refreshProfileCard();
+    }
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
@@ -3215,6 +3267,9 @@
     client.on('left', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       appendRoomChatLine('System', `${ev.name || 'Player'} left the lobby.`, 'sys');
+      if (chatPlusCtrl && typeof chatPlusCtrl.playLeaveChime === 'function') {
+        chatPlusCtrl.playLeaveChime();
+      }
       pollHubState();
     });
 
@@ -3227,8 +3282,12 @@
       if (client !== state.lobbyClient || !ev) return;
       const r = state.lobby.serverRoom;
       const author = (r && r.slots && r.slots[ev.sender] && r.slots[ev.sender].name) || (SEAT_META[ev.sender] && SEAT_META[ev.sender].name) || 'Player';
-      const kind = ev.sender === state.lobby.youSeat ? 'gold' : 'blue';
+      const isSelf = ev.sender === state.lobby.youSeat;
+      const kind = isSelf ? 'gold' : 'blue';
       appendRoomChatLine(author, ev.text, kind);
+      if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
+        chatPlusCtrl.playLobbyChatChime({ isSelf: false });
+      }
     });
 
     client.on('notice', (ev) => {
@@ -4631,7 +4690,7 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
-          rowReadyBtn.disabled = state.gameRunning || state.lobby.starting;
+          rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
           rowReadyBtn.title = seat.ready ? 'Click to unready' : 'Click to signal the host you are ready';
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -5228,11 +5287,11 @@
       startBtn.classList.add('hidden');
       if (readyBtn) {
         readyBtn.classList.remove('hidden');
-        readyBtn.disabled = state.gameRunning || state.lobby.starting;
+        readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
         readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
         if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
       }
-      if (!state.gameRunning) {
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host';
       }
     } else {
@@ -5243,8 +5302,8 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
-      startBtn.disabled = state.gameRunning || state.lobby.starting || state.lobby.connecting;
-      if (!state.gameRunning) {
+      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting;
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = waitingNames.length
           ? `Waiting for Ready: ${waitingNames.join(', ')}`
           : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
@@ -6656,14 +6715,36 @@
     connectGlobalChat();
   }
 
+  function getCurrentAppVersion() {
+    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.27.4';
+  }
+
+  function updateFooterVersionDisplay() {
+    const btn = $('btnFooterVersion');
+    if (!btn) return;
+    const ver = getCurrentAppVersion();
+    btn.textContent = `v${ver}`;
+    const st = (state.updaterStatus && state.updaterStatus.status) || 'idle';
+    if (st === 'idle') {
+      btn.title = platform.isElectron
+        ? `Ants & Uncles v${ver} — Click to check for updates`
+        : `Ants & Uncles v${ver} — Click to view Profile & Updates`;
+    }
+  }
+
   function applyUpdaterStatus(payload) {
     if (!payload || typeof payload !== 'object') return;
+    const prevStatus = state.updaterStatus && state.updaterStatus.status;
+    const prevVersion = (state.updaterStatus && state.updaterStatus.version) || '';
     state.updaterStatus = payload;
     const statusLabel = $('updaterStatusLabel');
     const pill = $('btnUpdateReady');
     const checkBtn = $('btnCheckUpdates');
     const installBtn = $('btnSettingsInstallUpdate');
+    const footerVerBtn = $('btnFooterVersion');
     const st = payload.status || 'idle';
+    const currentVer = getCurrentAppVersion();
+    const isDuplicateTerminal = prevStatus === st && prevVersion === (payload.version || '');
     const setSettingsButtons = (mode) => {
       if (checkBtn) {
         checkBtn.classList.toggle('hidden', mode === 'install' || mode === 'manual');
@@ -6683,9 +6764,16 @@
         }
       }
     };
+    const setFooterVerState = (mode, titleText) => {
+      if (!footerVerBtn) return;
+      footerVerBtn.classList.toggle('is-checking', mode === 'checking');
+      footerVerBtn.classList.toggle('is-update-ready', mode === 'ready');
+      if (titleText) footerVerBtn.title = titleText;
+    };
     if (st === 'checking') {
       if (statusLabel) statusLabel.textContent = 'Checking for updates...';
       setSettingsButtons('busy');
+      setFooterVerState('checking', 'Checking for updates...');
     } else if (st === 'available') {
       if (payload.manualDownload) {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
@@ -6695,14 +6783,20 @@
           pill.classList.remove('hidden');
         }
         setSettingsButtons('manual');
-        showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
+        setFooterVerState('ready', `Update v${payload.version || ''} available — click to download`);
+        if (!isDuplicateTerminal) {
+          showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
+        }
       } else {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
         setSettingsButtons('busy');
+        setFooterVerState('ready', `Update v${payload.version || ''} found — downloading...`);
       }
     } else if (st === 'downloading') {
-      if (statusLabel) statusLabel.textContent = `Downloading update (${payload.percent || 0}%)...`;
+      const pct = payload.percent || 0;
+      if (statusLabel) statusLabel.textContent = `Downloading update (${pct}%)...`;
       setSettingsButtons('busy');
+      setFooterVerState('ready', `Downloading update (${pct}%)...`);
     } else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
       if (pill) {
@@ -6711,18 +6805,79 @@
         pill.classList.remove('hidden');
       }
       setSettingsButtons('install');
-      showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
+      setFooterVerState('ready', `Update v${payload.version || ''} ready — click to restart & update`);
+      if (!isDuplicateTerminal) {
+        showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
+      }
     } else if (st === 'not-available') {
-      if (statusLabel) statusLabel.textContent = `Up to date (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      const ver = payload.version || currentVer;
+      if (statusLabel) statusLabel.textContent = `Up to date (v${ver}).`;
       setSettingsButtons('idle');
+      setFooterVerState('idle', `Up to date (v${ver}) — click to check again`);
     } else if (st === 'dev') {
-      if (statusLabel) statusLabel.textContent = `Development build (v${payload.version || state.platformInfo.appVersion || platform.APP_VERSION || '0.27.0'}).`;
+      const ver = payload.version || currentVer;
+      if (statusLabel) {
+        statusLabel.textContent = platform.isElectron
+          ? `Development build (v${ver}).`
+          : `Web client (v${ver}) — always up to date.`;
+      }
       setSettingsButtons('idle');
+      setFooterVerState(
+        'idle',
+        platform.isElectron
+          ? `Development build (v${ver}) — click to open Profile & Updates`
+          : `Web client (v${ver}) — click to view Profile & Updates`
+      );
     } else if (st === 'error') {
-      if (statusLabel) statusLabel.textContent = payload.error || 'Could not check for updates.';
+      const errText = payload.error || 'Could not check for updates.';
+      if (statusLabel) statusLabel.textContent = errText;
       setSettingsButtons('idle');
+      setFooterVerState('idle', `${errText} — click to retry`);
     } else {
       setSettingsButtons('idle');
+      setFooterVerState(
+        'idle',
+        platform.isElectron
+          ? `Ants & Uncles v${currentVer} — Click to check for updates`
+          : `Ants & Uncles v${currentVer} — Click to view Profile & Updates`
+      );
+    }
+  }
+
+  async function triggerUpdateCheck({ openSettings = false } = {}) {
+    if (openSettings && modalsCtrl && typeof modalsCtrl.openSettingsModal === 'function') {
+      modalsCtrl.openSettingsModal('account');
+    }
+    const cur = state.updaterStatus && state.updaterStatus.status;
+    if (cur === 'checking' || cur === 'downloading' || cur === 'downloaded') {
+      return state.updaterStatus;
+    }
+    if (cur === 'available' && state.updaterStatus && state.updaterStatus.manualDownload) {
+      return state.updaterStatus;
+    }
+    if (platform.isElectron) {
+      applyUpdaterStatus({ status: 'checking', version: getCurrentAppVersion() });
+    }
+    try {
+      const res = await platform.checkForUpdates();
+      if (res && typeof res === 'object') {
+        if (res.status === 'checking') {
+          const fallback = { ok: false, status: 'error', error: 'Update check did not complete. Please try again.' };
+          applyUpdaterStatus(fallback);
+          return fallback;
+        }
+        applyUpdaterStatus(res);
+        return res;
+      }
+      return res;
+    } catch (err) {
+      const errPayload = {
+        ok: false,
+        status: 'error',
+        error: (err && err.message) || 'Could not check for updates.',
+      };
+      applyUpdaterStatus(errPayload);
+      return errPayload;
     }
   }
 
@@ -7189,12 +7344,42 @@
     return 'Download App';
   }
 
+  const LEGAL_PATHS = Object.freeze({
+    '/legal': '/legal',
+    '/legal#privacy': '/legal#privacy',
+    '/legal#terms': '/legal#terms',
+  });
+
+  function getLegalOrigin() {
+    const raw = String(
+      (state.platformInfo && state.platformInfo.serverUrl) ||
+      (state.settings && state.settings.serverUrl) ||
+      'https://play.playants.org'
+    ).trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch (_) {
+      // Fall through to default origin.
+    }
+    return 'https://play.playants.org';
+  }
+
+  function syncLegalLinks() {
+    if (!platform.isElectron) return;
+    const origin = getLegalOrigin();
+    document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
+      const key = a.getAttribute('data-legal-path') || '/legal';
+      const safePath = Object.prototype.hasOwnProperty.call(LEGAL_PATHS, key) ? LEGAL_PATHS[key] : '/legal';
+      a.href = `${origin}${safePath}`;
+    });
+  }
+
   function renderWebDesktopAppCta() {
     if (platform.isElectron) {
-      const origin = String((state.settings && state.settings.serverUrl) || 'https://play.playants.org').replace(/\/+$/, '');
-      document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
-        a.setAttribute('href', `${origin}${a.getAttribute('data-legal-path') || '/legal'}`);
-      });
+      syncLegalLinks();
     }
     const wrap = $('webDesktopAppCta');
     if (!wrap || platform.isElectron) return;
@@ -7316,7 +7501,17 @@
     if (tabMapMaker) tabMapMaker.addEventListener('click', () => setActiveView('mapmaker'));
     const mmFrame = $('mapMakerFrame');
     if (mmFrame) {
-      mmFrame.addEventListener('load', () => syncThemeToMapMakerFrame(state.settings.theme));
+      mmFrame.addEventListener('load', () => {
+        if (state.mapMakerPendingUrl) {
+          state.mapMakerLoadedUrl = state.mapMakerPendingUrl;
+          state.mapMakerPendingUrl = '';
+        }
+        syncThemeToMapMakerFrame(state.settings.theme);
+      });
+      mmFrame.addEventListener('error', () => {
+        state.mapMakerLoadedUrl = '';
+        state.mapMakerPendingUrl = '';
+      });
     }
     $('profilePill').addEventListener('click', () => {
       if (nameSheetCtrl) nameSheetCtrl.open();
@@ -7859,10 +8054,27 @@
         });
       }
     })();
-    $('btnCheckUpdates').addEventListener('click', async () => {
-      const res = await platform.checkForUpdates();
-      if (res) applyUpdaterStatus(res);
+    $('btnCheckUpdates').addEventListener('click', () => {
+      triggerUpdateCheck({ openSettings: false });
     });
+    const footerVersionBtn = $('btnFooterVersion');
+    if (footerVersionBtn) {
+      footerVersionBtn.addEventListener('click', () => {
+        triggerUpdateCheck({ openSettings: true });
+      });
+    }
+    if (platform.isElectron) {
+      document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
+        a.addEventListener('click', (ev) => {
+          ev.preventDefault();
+          const relPath = a.getAttribute('data-legal-path') || '/legal';
+          const targetUrl = `${getLegalOrigin()}${relPath}`;
+          if (typeof platform.openExternal === 'function') {
+            Promise.resolve(platform.openExternal(targetUrl)).catch(() => {});
+          }
+        });
+      });
+    }
     $('btnUpdateReady').addEventListener('click', () => { platform.installUpdate(); });
     const settingsInstallBtn = $('btnSettingsInstallUpdate');
     if (settingsInstallBtn) settingsInstallBtn.addEventListener('click', () => { platform.installUpdate(); });
@@ -7912,7 +8124,14 @@
 
     platform.onGameStatus((payload) => {
       if (!payload || typeof payload !== 'object') return;
-      if (payload.state === 'running') {
+      if (payload.state === 'launching') {
+        state.gameLaunching = true;
+        $('launchStatusBadge').textContent = payload.status || 'Launching match...';
+      } else if (payload.state === 'launch-aborted') {
+        state.gameLaunching = false;
+        $('launchStatusBadge').textContent = 'Returns to lobby on exit';
+      } else if (payload.state === 'running') {
+        state.gameLaunching = false;
         state.gameRunning = true;
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
@@ -7924,6 +8143,7 @@
         updateProfileHeader();
         sendHubPresence(true);
       } else if (payload.state === 'exited') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -8035,6 +8255,7 @@
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
       } else if (payload.state === 'error') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -8245,6 +8466,8 @@
     }
 
     updateDevBadge();
+    updateFooterVersionDisplay();
+    syncLegalLinks();
     syncTutorialNavBanner();
     applyLobbyViewMode(state.settings.lobbyViewMode || 'tiles', false);
     updateProfileHeader();

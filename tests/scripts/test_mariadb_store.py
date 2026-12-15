@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_21_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 21)
+    def test_hub_table_specs_match_live_sqlite_store_all_24_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 24)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -579,6 +579,9 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
                 st.report_add(ref_a, ref_b, "alice", "bob", "spam", msg.id)
                 st.ai_key_add("1001", "00000001", "bot", "read", "a" * 64, 3600, 5, 10)
                 st.ai_log_add("00000001", ref_a, "map_info", 0, True, 1)
+                st.discord_bridge_key_add("00000002", "claude", "read", "b" * 64, 3600, 10, 20)
+                st.discord_bridge_channel_set("123456789012345678", "general", False, 50)
+                st.discord_bridge_log_add("00000002", "list_channels", "", True, 1)
                 live = _sqlite_schema_info(st.db)
             finally:
                 st.close()
