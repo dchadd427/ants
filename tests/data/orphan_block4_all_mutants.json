@@ -1,0 +1,179 @@
+{
+ "note": "Mutants of the all-terrain orphaned Block-4 rules override (rules numbers 20 and 21; rules 5 to 19 keep 1998 Ants.exe FUN_01006f0e land solidity) for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the loader's branch conditions, default parameter, engine switch, default, pass-through and set_game_mode reset, replay player wiring, rules threshold and played-mode tables, head checks, and refusal text. Every mutant must be caught.",
+ "mutants": [
+  {
+   "id": "loader_all_flag_always_on",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            const bool orphan_terrain = ignore_orphan_block4_all || (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER);",
+   "new": "            const bool orphan_terrain = true || (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "loader_all_flag_never_on",
+   "file": "src/ants_sim/grid.cpp",
+   "old": "            const bool orphan_terrain = ignore_orphan_block4_all || (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER);",
+   "new": "            const bool orphan_terrain = false || (ignore_orphan_water_block4 && cell.terrain_type == TERRAIN_WATER);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "grid_default_is_legacy_orphan_all",
+   "file": "include/ants_sim/grid.hpp",
+   "old": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true, bool ignore_orphan_block4_all = true);",
+   "new": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true, bool ignore_orphan_block4_all = false);",
+   "build": [
+    "test_loader_fidelity",
+    "test_movement_golden"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_sim/test_movement_golden"
+  },
+  {
+   "id": "engine_starts_with_legacy_orphan_all",
+   "file": "src/ants_sim/sim_engine_impl.hpp",
+   "old": "bool ignore_orphan_block4_all_{true};",
+   "new": "bool ignore_orphan_block4_all_{false};",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "engine_always_ignores_orphan_all",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_, impl_->ignore_orphan_block4_all_);",
+   "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_, true);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "engine_never_ignores_orphan_all",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_, impl_->ignore_orphan_block4_all_);",
+   "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_, false);",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "set_game_mode_keeps_legacy_orphan_all",
+   "file": "src/ants_sim/sim_engine.cpp",
+   "old": "impl_->file_bombs_neutral_ = true; impl_->ignore_orphan_block4_all_ = true; impl_->bite_skips_empty_record_ = true;",
+   "new": "impl_->file_bombs_neutral_ = true; impl_->bite_skips_empty_record_ = true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "setter_ignores_its_argument",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    impl_->ignore_orphan_block4_all_ = on;",
+   "new": "    impl_->ignore_orphan_block4_all_ = true;\n    (void)on;",
+   "build": [
+    "test_loader_fidelity",
+    "test_rules_orphan_block4_all"
+   ],
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity && timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all"
+  },
+  {
+   "id": "getter_always_true",
+   "file": "src/ants_sim/loader_rules.cpp",
+   "old": "    return impl_->ignore_orphan_block4_all_;",
+   "new": "    return true;",
+   "build": "test_loader_fidelity",
+   "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
+  },
+  {
+   "id": "player_always_ignores_orphan_all",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_ignore_orphan_block4_all(true);",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20."
+  },
+  {
+   "id": "player_never_ignores_orphan_all",
+   "file": "src/ants_replay/player.cpp",
+   "old": "engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all_rules(sim_rules_of(replay.head)));",
+   "new": "engine.set_ignore_orphan_block4_all(false);",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20."
+  },
+  {
+   "id": "rule_starts_one_number_late",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesOrphanBlock4AllFirst;",
+   "new": "    return rules > kSimRulesOrphanBlock4AllFirst;",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "rule_starts_one_number_early",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "    return rules >= kSimRulesOrphanBlock4AllFirst;",
+   "new": "    return rules >= kSimRulesMode187BeforeOrphanBlock4All;",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "number_18_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral",
+   "new": "(rules == kSimRules || rules == kSimRulesBeforeFileBombsNeutral",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "number_19_of_187_is_not_played",
+   "file": "include/ants_replay/replay.hpp",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanBlock4All || rules == kSimRulesMode187BeforeFileBombsNeutral",
+   "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeFileBombsNeutral",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "head_refuses_187_under_19",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanBlock4All || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral",
+   "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "head_refuses_the_original_under_18",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral",
+   "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeFileBombsNeutral",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  },
+  {
+   "id": "the_text_of_the_played_rules_leaves_out_18_and_19",
+   "file": "src/ants_replay/replay.cpp",
+   "old": "std::to_string(kSimRulesBeforeOrphanBlock4All) + \", \" + std::to_string(kSimRulesMode187BeforeOrphanBlock4All) + \", \" + ",
+   "new": "",
+   "build": "test_rules_orphan_block4_all",
+   "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_block4_all",
+   "expect": "RP20.1"
+  }
+ ]
+}

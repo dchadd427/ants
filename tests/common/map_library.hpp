@@ -60,11 +60,12 @@ inline std::vector<LibraryMap> library() {
 // state at tick 20 k (the last one at tick `ticks` when that is not a whole second, or where the match ended)
 // (`fire_wall_as_original` false plays the map by the loader of the rules numbers 5 to 8: a fire wall with a named dictionary entry also gets the remake's obstacle overlay; `path_answers_after_commands` false
 // plays it with the path manager's answers given at once, as the rules numbers before 14 do; `ignore_orphan_water_block4` false marks every Block-4 cell solid as 1998 Ants.exe does, as the rules numbers before 16 do)
-inline std::vector<ants::sim::StateHash> play_hashes(const ants::assets::LevelData& level, uint32_t ticks, bool fire_wall_as_original = true, bool path_answers_after_commands = true, bool ignore_orphan_water_block4 = true) {
+inline std::vector<ants::sim::StateHash> play_hashes(const ants::assets::LevelData& level, uint32_t ticks, bool fire_wall_as_original = true, bool path_answers_after_commands = true, bool ignore_orphan_water_block4 = true, bool ignore_orphan_block4_all = true) {
     ants::sim::SimulationEngine engine;
     engine.set_fire_wall_as_original(fire_wall_as_original);
     engine.set_path_answers_after_commands(path_answers_after_commands);
     engine.set_ignore_orphan_water_block4(ignore_orphan_water_block4);
+    engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all);
     engine.init(level, kLibrarySeed, 0x0F);
     ScriptedPlayers script(level, 0x0F, kLibraryScriptSeed, true);
     std::vector<ants::sim::StateHash> hashes{engine.state_hash()};
@@ -129,7 +130,7 @@ inline std::string rules_one_difference(const ants::sim::SimulationEngine& zero,
 }
 
 // (Also for rules 2, the wide search of the path finder, with `rules` = 2: a map of the library is at most 10,449 cells, so its budget is the original's 1,000 and nothing may change either.)
-inline RulesOneComparison play_hashes_rules_one(const ants::assets::LevelData& level, uint32_t ticks, uint16_t rules = 1, bool fire_wall_as_original = true, bool path_answers_after_commands = true, bool ignore_orphan_water_block4 = true) {
+inline RulesOneComparison play_hashes_rules_one(const ants::assets::LevelData& level, uint32_t ticks, uint16_t rules = 1, bool fire_wall_as_original = true, bool path_answers_after_commands = true, bool ignore_orphan_water_block4 = true, bool ignore_orphan_block4_all = true) {
     ants::assets::LevelData forced = level;
     forced.rules = rules;
     ants::sim::SimulationEngine zero;
@@ -140,6 +141,8 @@ inline RulesOneComparison play_hashes_rules_one(const ants::assets::LevelData& l
     one.set_path_answers_after_commands(path_answers_after_commands);
     zero.set_ignore_orphan_water_block4(ignore_orphan_water_block4);
     one.set_ignore_orphan_water_block4(ignore_orphan_water_block4);
+    zero.set_ignore_orphan_block4_all(ignore_orphan_block4_all);
+    one.set_ignore_orphan_block4_all(ignore_orphan_block4_all);
     zero.init(level, kLibrarySeed, 0x0F);
     one.init(forced, kLibrarySeed, 0x0F);
     ScriptedPlayers script_zero(level, 0x0F, kLibraryScriptSeed, true);       // (a script also acts on its engine directly, so each engine has its own, with the same seed)

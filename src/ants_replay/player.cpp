@@ -175,6 +175,7 @@ void begin_match(sim::SimulationEngine& engine, const Replay& replay, const asse
     engine.set_path_answers_after_commands(path_answers_after_commands_rules(sim_rules_of(replay.head)));       // (a match recorded before the rule of the can't-go gap gives the path manager's answer at once, at the end of the tick, in either mode)
     engine.set_ignore_orphan_water_block4(ignore_orphan_water_block4_rules(sim_rules_of(replay.head)));       // (a match recorded before the orphan-water loader rule marks every Block-4 cell solid as 1998 Ants.exe does, in either mode)
     engine.set_file_bombs_neutral(file_bombs_neutral_rules(sim_rules_of(replay.head)));       // (a match recorded before the file-bombs-neutral loader rule keeps c2.properties as the pre-placed bomb owner, in either mode)
+    engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all_rules(sim_rules_of(replay.head)));       // (a match recorded before the orphan-block4-all loader rule keeps non-water orphaned Block-4 cells solid as 1998 Ants.exe does, in either mode)
     engine.init(level, replay.head.seed, replay.head.roster);
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         engine.set_player_name(seat, ((replay.head.roster >> seat) & 1u) != 0 ? replay.head.names[seat] : std::string());

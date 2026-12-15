@@ -1,0 +1,271 @@
+// Tests of the rules numbers 20 (original's game) and 21 (187): all-terrain orphaned Block-4 override (ants_replay/replay.hpp, docs/REPLAYS.md "Which files play: sim_rules",
+// docs/ORIGINAL_PROGRAM.md, docs/GAME_REVERSE_ENGINEERING.md 4.5 / 5.37): from 20 (187: 21) ANY orphaned Block-4 record (no Block-1 plant, empty layer 2) does not
+// set static_solid regardless of terrain type; rules numbers 5 to 19 preserve 1998 Ants.exe FUN_01006f0e solidity on non-water terrain for bit-identical legacy replay playback.
+//   RP20.1  the numbers: what a build plays, which numbers have the rule, what a head may say, what a match is recorded under, what a refusal says, how begin_match sets the engine up
+//   RP20.2  recordings under 18 (mode 0) and 19 (mode 187) play to every hash with the orphaned mud/grass tiles solid (Worker never enters)
+//   RP20.3  the same match recorded under 20 (mode 0) and 21 (mode 187) differs from tick 0: Worker walks onto mud (20,20) and grass (21,20), while planted land (22,20) stays solid; cross-rule playback fails
+//   RP20.4  engine copy in mid-match keeps ignore_orphan_block4_all() and plays to identical hashes under both legacy and current rules
+#include "ants_replay/player.hpp"
+#include "ants_replay/recorder.hpp"
+#include "ants_replay/replay.hpp"
+#include "ants_sim/sim_engine.hpp"
+#include "orphan_block4_all_scenario.hpp"
+
+#include <cstdint>
+#include <functional>
+#include <iomanip>
+#include <iostream>
+#include <string>
+#include <vector>
+#include "../common/test_assert.hpp"
+
+using namespace ants;
+using namespace ants::replay;
+
+static int g_test_count = 0;
+static int g_test_failures = 0;
+static int g_assert_count = 0;
+
+inline void run_test_case(const std::string& name, const std::function<void()>& fn) {
+    ++g_test_count;
+    std::cout << "  RUNNING: " << std::left << std::setw(110) << name << " ... " << std::flush;
+    const int prev = g_test_failures;
+    try {
+        fn();
+    } catch (const std::exception& e) {
+        std::cout << "FAILED! Exception: " << e.what() << "\n";
+        ++g_test_failures;
+        return;
+    }
+    if (g_test_failures == prev) std::cout << "PASS\n";
+}
+
+namespace {
+
+namespace scenario = ants::orphan_block4_all_scenario;
+constexpr uint8_t k187 = static_cast<uint8_t>(sim::GameMode::Kills187);
+
+struct Made {
+    std::vector<uint8_t> file;
+    Replay replay;
+    uint32_t turns{0};
+    uint64_t hash{0};
+    bool over{false};
+    bool mud_solid{false};
+    bool grass_solid{false};
+    bool planted_solid{false};
+    sim::TileCoord worker_pos{-1, -1};
+    std::string error;
+};
+
+Header scenario_head(uint8_t mode, uint16_t rules) {
+    Header head;
+    head.game_version = "v0.0.0";
+    head.build_id = "test";
+    head.venue = "local game";
+    head.map_name = "SYNTH.LVL";
+    head.seed = scenario::kSeed;
+    head.roster = scenario::kRoster;
+    head.set_mode(mode);
+    head.sim_rules = rules;
+    return head;
+}
+
+Made make(uint8_t mode, uint16_t rules, const assets::LevelData& level) {
+    Made m;
+    Replay shell;
+    shell.head = scenario_head(mode, rules);
+    sim::SimulationEngine engine;
+    begin_match(engine, shell, level, false);
+    m.mud_solid = engine.grid().is_solid_object(scenario::kOrphanMud);
+    m.grass_solid = engine.grid().is_solid_object(scenario::kOrphanGrass);
+    m.planted_solid = engine.grid().is_solid_object(scenario::kPlantedLand);
+    Recorder rec(shell.head);
+    uint32_t turn = 0;
+    for (; turn < 4000 && !engine.is_match_over(); ++turn) {
+        for (const sim::Command& c : scenario::orders(engine, turn)) {
+            engine.apply_command(c);
+            rec.on_command(c);
+        }
+        engine.tick();
+        engine.clear_news_events();
+        engine.clear_audio_events();
+        rec.on_tick(engine);
+    }
+    m.turns = turn;
+    m.hash = engine.state_hash().total;
+    m.over = engine.is_match_over();
+    for (const sim::AntSnapshot& a : engine.get_world_state().ants) {
+        if (a.hp != 0 && a.player_id == 0 && a.tile_y == 20) {
+            m.worker_pos = sim::TileCoord{a.tile_x, a.tile_y};
+            break;
+        }
+    }
+    m.file = rec.finish(engine, m.error);
+    if (!m.file.empty()) {
+        std::string why;
+        if (!decode(m.file.data(), m.file.size(), m.replay, why)) m.error = why;
+        if (m.error.empty() && m.replay.head.sim_rules != rules) {
+            m.replay.head.sim_rules = rules;
+            m.file = encode(m.replay, why);
+            if (m.file.empty()) m.error = why;
+        }
+    }
+    return m;
+}
+
+Replay with_rules(Replay r, uint16_t rules) {
+    r.head.sim_rules = rules;
+    return r;
+}
+
+}  // namespace
+
+int main() {
+    std::cout << "=== Rules numbers 20 (original's game) and 21 (187): all-terrain orphaned Block-4 override ===\n";
+    const assets::LevelData level = scenario::level();
+
+    TEST_CASE("RP20.1 This build plays 5, 8, 9, 13, 14, 16, 18 and 20 for the original's game and 6, 7, 10, 11, 12, 15, 17, 19 and 21 for 187; only 20+ ignore all-terrain orphaned Block-4 records; a refusal names all seventeen") {
+        ASSERT_TRUE(kSimRules == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesOrphanBlock4AllFirst == 20 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesFileBombsNeutralFirst == 18 && kSimRulesBeforeOrphanWater == 14 && kSimRulesOrphanWaterFirst == 16 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 21);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 20 && sim_rules_for_mode(1) == 21 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
+        for (uint16_t rules = 0; rules < 24; ++rules) {
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20);
+            ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21);
+            ASSERT_FALSE(plays_mode_rules(2, rules));
+            ASSERT_EQ(ignore_orphan_block4_all_rules(rules), rules >= 20);
+        }
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 and 21"));
+        Header head;
+        head.map_name = "TINY.LVL";
+        head.roster = 0x0F;
+        ASSERT_EQ(head.sim_rules, 20);
+        for (uint16_t rules = 0; rules < 24; ++rules) {
+            for (const uint8_t mode : {uint8_t{0}, k187}) {
+                Header h = head;
+                h.set_mode(mode);
+                h.sim_rules = rules;
+                Replay r;
+                r.head = h;
+                std::string error;
+                const std::vector<uint8_t> bytes = encode(r, error);
+                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21);
+                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20);
+                ASSERT_EQ(plays_here(h), mode_has_it);
+                ASSERT_EQ(!bytes.empty(), !other_mode_has_it && (mode == 0 || rules >= 6));
+            }
+        }
+        // begin_match configures ignore_orphan_block4_all from the head's rules number in both modes
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}}) {
+            sim::SimulationEngine engine;
+            Replay r;
+            r.head = scenario_head(0, rules);
+            begin_match(engine, r, level, false);
+            ASSERT_EQ(engine.ignore_orphan_block4_all(), rules >= 20);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanMud), rules < 20);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanGrass), rules < 20);
+            ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedLand));
+        }
+        for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}}) {
+            sim::SimulationEngine engine;
+            Replay r;
+            r.head = scenario_head(k187, rules);
+            begin_match(engine, r, level, false);
+            ASSERT_EQ(engine.ignore_orphan_block4_all(), rules >= 20);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanMud), rules < 20);
+            ASSERT_EQ(engine.grid().is_solid_object(scenario::kOrphanGrass), rules < 20);
+            ASSERT_TRUE(engine.grid().is_solid_object(scenario::kPlantedLand));
+        }
+        Header foreign = head;
+        foreign.sim_rules = 22;
+        ASSERT_FALSE(plays_here(foreign));
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 22; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20 and 21") != std::string::npos);
+    } TEST_END();
+
+    TEST_CASE("RP20.2 Recordings under 18 (original's game) and 19 (187) keep orphaned mud/grass Block-4 tiles solid: the Worker cannot enter, and replay playback matches every hash") {
+        const Made old0 = make(0, kSimRulesBeforeOrphanBlock4All, level);
+        const Made old187 = make(k187, kSimRulesMode187BeforeOrphanBlock4All, level);
+        ASSERT_TRUE(old0.error.empty() && !old0.file.empty() && old0.replay.complete && old0.replay.head.sim_rules == 18);
+        ASSERT_TRUE(old187.error.empty() && !old187.file.empty() && old187.replay.complete && old187.replay.head.sim_rules == 19);
+        ASSERT_TRUE(old0.mud_solid && old0.grass_solid && old0.planted_solid && old0.worker_pos != scenario::kOrphanMud && old0.worker_pos != scenario::kOrphanGrass);
+        ASSERT_TRUE(old187.mud_solid && old187.grass_solid && old187.planted_solid && old187.worker_pos != scenario::kOrphanMud && old187.worker_pos != scenario::kOrphanGrass);
+        const Outcome o0 = play(old0.replay, level);
+        ASSERT_TRUE(o0.ran && o0.ok && o0.complete && o0.hash == old0.hash && o0.first_bad_turn == 0u);
+        const Outcome o187 = play(old187.replay, level);
+        ASSERT_TRUE(o187.ran && o187.ok && o187.complete && o187.hash == old187.hash && o187.first_bad_turn == 0u);
+        std::string error;
+        ASSERT_EQ(encode(old0.replay, error), old0.file);
+        ASSERT_EQ(encode(old187.replay, error), old187.file);
+    } TEST_END();
+
+    TEST_CASE("RP20.3 The same match under 20 (original's game) and 21 (187) lets the Worker walk onto mud (20,20) and grass (21,20), while (22,20) stays solid; hashes differ from the first checkpoint and cross-rule playback fails") {
+        const Made old0 = make(0, kSimRulesBeforeOrphanBlock4All, level);
+        const Made now0 = make(0, kSimRules, level);
+        const Made old187 = make(k187, kSimRulesMode187BeforeOrphanBlock4All, level);
+        const Made now187 = make(k187, kSimRulesMode187, level);
+
+        ASSERT_TRUE(now0.error.empty() && !now0.file.empty() && now0.replay.complete && now0.replay.head.sim_rules == kSimRules);
+        ASSERT_TRUE(now187.error.empty() && !now187.file.empty() && now187.replay.complete && now187.replay.head.sim_rules == kSimRulesMode187);
+        ASSERT_TRUE(!now0.mud_solid && !now0.grass_solid && now0.planted_solid && now0.worker_pos == scenario::kOrphanGrass);
+        ASSERT_TRUE(!now187.mud_solid && !now187.grass_solid && now187.planted_solid && now187.worker_pos == scenario::kOrphanGrass);
+        ASSERT_TRUE(now0.hash != old0.hash && now0.replay.hashes[0] != old0.replay.hashes[0]);
+        ASSERT_TRUE(now187.hash != old187.hash && now187.replay.hashes[0] != old187.replay.hashes[0]);
+
+        const Outcome o0 = play(now0.replay, level);
+        ASSERT_TRUE(o0.ran && o0.ok && o0.complete && o0.hash == now0.hash && o0.first_bad_turn == 0u);
+        const Outcome o187 = play(now187.replay, level);
+        ASSERT_TRUE(o187.ran && o187.ok && o187.complete && o187.hash == now187.hash && o187.first_bad_turn == 0u);
+
+        // Playing 18 under 20 (or 20 under 18, 19 under 21, 21 under 19) diverges at the very first hash checkpoint
+        const Outcome old0_as_now = play(with_rules(old0.replay, 20), level);
+        ASSERT_TRUE(!old0_as_now.ok && old0_as_now.first_bad_turn > 0u && old0_as_now.first_bad_turn <= 100u);
+        const Outcome now0_as_old = play(with_rules(now0.replay, 18), level);
+        ASSERT_TRUE(!now0_as_old.ok && now0_as_old.first_bad_turn > 0u && now0_as_old.first_bad_turn <= 100u);
+        const Outcome old187_as_now = play(with_rules(old187.replay, 21), level);
+        ASSERT_TRUE(!old187_as_now.ok && old187_as_now.first_bad_turn > 0u && old187_as_now.first_bad_turn <= 100u);
+        const Outcome now187_as_old = play(with_rules(now187.replay, 19), level);
+        ASSERT_TRUE(!now187_as_old.ok && now187_as_old.first_bad_turn > 0u && now187_as_old.first_bad_turn <= 100u);
+
+        // Unknown / wrong-mode rules numbers are not played
+        ASSERT_FALSE(play(with_rules(now0.replay, 22), level).ran);
+        ASSERT_FALSE(play(with_rules(now0.replay, 21), level).ran);
+        ASSERT_FALSE(play(with_rules(now187.replay, 20), level).ran);
+    } TEST_END();
+
+    TEST_CASE("RP20.4 A copy of the engine in the middle of the match keeps ignore_orphan_block4_all() and plays to identical hashes under both rules 20 and 18") {
+        for (const bool ignore_all : {true, false}) {
+            sim::SimulationEngine engine;
+            engine.set_ignore_orphan_block4_all(ignore_all);
+            engine.init(level, scenario::kSeed, scenario::kRoster);
+            uint32_t turn = 0;
+            for (; turn < 100; ++turn) {
+                for (const sim::Command& c : scenario::orders(engine, turn)) engine.apply_command(c);
+                engine.tick();
+                engine.clear_news_events();
+                engine.clear_audio_events();
+            }
+            sim::SimulationEngine copy(engine);
+            ASSERT_EQ(copy.ignore_orphan_block4_all(), ignore_all);
+            ASSERT_EQ(copy.grid().is_solid_object(scenario::kOrphanMud), !ignore_all);
+            ASSERT_EQ(copy.grid().is_solid_object(scenario::kOrphanGrass), !ignore_all);
+            for (; turn < 400; ++turn) {
+                for (const sim::Command& c : scenario::orders(engine, turn)) {
+                    engine.apply_command(c);
+                    copy.apply_command(c);
+                }
+                engine.tick();
+                copy.tick();
+                engine.clear_news_events();
+                engine.clear_audio_events();
+                copy.clear_news_events();
+                copy.clear_audio_events();
+                ASSERT_TRUE(engine.state_hash() == copy.state_hash());
+            }
+        }
+    } TEST_END();
+
+    std::cout << "\n=======================================================\n"
+              << " TEST SUMMARY: Total test cases: " << g_test_count << ", Total assertions: " << g_assert_count << ", Failed: " << g_test_failures << "\n"
+              << "=======================================================\n";
+    return g_test_failures == 0 ? 0 : 1;
+}

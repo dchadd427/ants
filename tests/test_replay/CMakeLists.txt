@@ -198,6 +198,26 @@ target_include_directories(test_rules_orphan_water PRIVATE
 
 add_test(NAME test_rules_orphan_water COMMAND test_rules_orphan_water)
 
+# The rules number 20 of the original's game and 21 of 187 (run_tests.sh suite 2.29.11): 18 and 19 (and earlier) keep 1998 Block-4 solidity on orphaned non-water tiles, 20 and 21 skip setting static_solid on ALL orphaned Block-4 records regardless of terrain.
+add_executable(test_rules_orphan_block4_all
+    test_rules_orphan_block4_all.cpp
+)
+
+target_link_libraries(test_rules_orphan_block4_all PRIVATE
+    ants_replay
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_rules_orphan_block4_all PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
+add_test(NAME test_rules_orphan_block4_all COMMAND test_rules_orphan_block4_all)
+
 # A replay file of your own, opened on the website (run_tests.sh suite 2.29.6): the limit on the starting ants of a map that a file carries, and the recording kept in tests/data plays to its last hash.
 add_executable(test_replay_own_file
     test_replay_own_file.cpp
