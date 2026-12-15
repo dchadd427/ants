@@ -528,7 +528,7 @@ int main() {
             ASSERT_FALSE(whole_details.empty());
             some_action = some_action || !whole_action.empty();
             some_deaths = some_deaths || !whole_deaths.empty();
-            if (k == 6) ASSERT_TRUE(sum_of(whole.stats.bridges_built) > 0 && sum_of(whole.stats.bridges_undug) > 0 && whole_details.find("\"special\":{\"built\":[1,1,4,0]") != std::string::npos);      // (a recording with Swimmers at work: the pieces must agree on bridges too)
+            if (k == 6) ASSERT_TRUE(sum_of(whole.stats.bridges_built) > 0 && sum_of(whole.stats.bridges_undug) > 0 && whole_details.find("\"special\":{\"built\":[1,1,0,0]") != std::string::npos);      // (a recording with Swimmers at work: the pieces must agree on bridges too)
             for (const uint32_t piece : {1u, 3u, 97u}) {
                 replay::StatsPlayback playback(m.rep, m.level);
                 while (!playback.advance(piece)) {
@@ -545,7 +545,7 @@ int main() {
         ASSERT_TRUE(some_action && some_deaths);
     } TEST_END();
 
-    TEST_CASE("HD1.5 Held against an observer of its own that finds the same facts another way (the engine's record of every ant, read by number): the kills, the hit points of each team on each seat, the power-ups, the raids, the food trips and the seats that ran out of ants are the same, on matches with power-ups, thieves, bombs, drownings, bridges and a wiped out seat") {
+    TEST_CASE("HD1.5 Held against an observer of its own that finds the same facts another way (the engine's record of every ant, read by number): the kills, the hit points of each team on each seat, the power-ups, the raids, the food trips and the seats that ran out of ants are the same, on matches with power-ups, thieves, bombs, drownings, and bridges") {
         for (int k : {4, 5, 6}) {
             Real m = load(k);
             if (!m.ok) {
@@ -582,24 +582,24 @@ int main() {
             // the bridges built and dug away (the observer reads the tiles, the collector watches the Swimmers): the same, and recording 6 has both
             ASSERT_TRUE(st.bridges_built == oracle.built && st.bridges_undug == oracle.undug);
             if (k == 6) {
-                ASSERT_TRUE(st.bridges_built == A4({1, 1, 4, 0}) && st.bridges_undug == A4({1, 0, 3, 0}));          // (ISLANDS, seed 4: 6 bridges built, 4 of them dug away by the Swimmers that the extra orders send)
+                ASSERT_TRUE(st.bridges_built == A4({1, 1, 0, 0}) && st.bridges_undug == A4({1, 0, 1, 0}));          // (ISLANDS, rules 20, seed 4: two bridges built, both dug away by the Swimmers that the extra orders send)
             } else {
                 ASSERT_TRUE(sum_of(st.bridges_built) == 0 && sum_of(st.bridges_undug) == 0);                // (no Swimmer builds on TREASURE)
             }
-            if (k == 5) ASSERT_TRUE(st.raids_home == A4({2, 1, 1, 1}) && st.loot_home == L4({100, 25, 50, 50}) && st.fires_out == A4({3, 0, 1, 1}));
+            if (k == 5) ASSERT_TRUE(st.raids_home == A4({1, 3, 1, 1}) && st.loot_home == L4({50, 150, 50, 50}) && st.fires_out == A4({2, 1, 0, 1}));   // (TREASURE, rules 20, seed 2)
             if (k == 5) ASSERT_TRUE(st.wipes == A4({0, 0, 0, 0}) && st.out_turn[3] == -1);
             if (k != 4) continue;
-            // the numbers of this recording are fixed (seed 21, 7000 turns, four Hard computer players): the golden values
+            // the numbers of this recording are fixed (TREASURE, rules 20, seed 23, 7000 turns, four Hard computer players): the golden values
             uint32_t drowned = 0;
             for (const MatchStats::Kill& kl : st.kills) drowned += kl.drowned ? 1 : 0;
-            ASSERT_TRUE(st.kills.size() == 10 && drowned == 5 && st.raids.size() == 6);
-            ASSERT_TRUE(st.bombs_off == A4({0, 0, 1, 0}) && st.hatch_cost == L4({200, 400, 200, 200}) && st.banked == L4({440, 415, 250, 365}));
-            ASSERT_TRUE(st.food_trips == A4({14, 14, 11, 16}) && st.food_points == L4({420, 365, 275, 365}));
-            ASSERT_TRUE(st.damage_dealt == A4({31, 30, 48, 19}) && st.damage_taken == A4({33, 28, 14, 54}));
-            const std::array<std::array<uint32_t, 5>, 4> power = {{{1, 1, 1, 2, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 0}, {1, 1, 1, 1, 0}}};
+            ASSERT_TRUE(st.kills.size() == 12 && drowned == 8 && st.raids.size() == 5);
+            ASSERT_TRUE(st.bombs_off == A4({0, 0, 0, 0}) && st.hatch_cost == L4({400, 200, 200, 200}) && st.banked == L4({445, 440, 240, 350}));
+            ASSERT_TRUE(st.food_trips == A4({13, 16, 9, 16}) && st.food_points == L4({345, 440, 215, 300}));
+            ASSERT_TRUE(st.damage_dealt == A4({27, 28, 66, 19}) && st.damage_taken == A4({54, 19, 13, 54}));
+            const std::array<std::array<uint32_t, 5>, 4> power = {{{0, 1, 1, 1, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 0}, {1, 1, 1, 1, 0}}};
             ASSERT_TRUE(st.powerups == power);
             ASSERT_TRUE(st.wipes == A4({0, 0, 0, 0}) && st.samples.size() == 70 && st.samples.back().turn == 7000);
-            ASSERT_TRUE(st.raids_home == A4({1, 1, 0, 0}) && st.loot_home == L4({50, 50, 0, 0}) && st.fires_out == A4({0, 0, 2, 1}));
+            ASSERT_TRUE(st.raids_home == A4({2, 0, 1, 1}) && st.loot_home == L4({100, 0, 25, 50}) && st.fires_out == A4({0, 0, 2, 1}));
         }
     } TEST_END();
 
