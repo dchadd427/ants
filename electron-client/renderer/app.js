@@ -1703,6 +1703,7 @@
 
   function applyLobbyViewMode(mode, persist) {
     const next = mode === 'tiles' ? 'tiles' : 'list';
+    if (state.lobbyViewMode !== next) hideLiveStats();
     state.lobbyViewMode = next;
     const hub = $('viewHub');
     hub.classList.toggle('view-list', next === 'list');
@@ -1796,6 +1797,7 @@
   }
 
   function setActiveView(view) {
+    if (view !== state.activeView) hideLiveStats();
     if (view !== 'lobby') {
       closeColorPopover();
       closeMapPickerModal();
@@ -2352,7 +2354,16 @@
         continue;
       }
       const seatIdx = Number.isInteger(entry.seat) && entry.seat >= 0 ? entry.seat : i;
-      const chip = el('div', entry.bot ? 'seat-chip bot-seat' : 'seat-chip');
+      const chipCls = [
+        'seat-chip',
+        entry.bot ? 'bot-seat' : '',
+        entry.eliminated ? 'eliminated-seat' : '',
+      ].filter(Boolean).join(' ');
+      const chip = el('div', chipCls);
+      const baseTitle = entry.bot
+        ? entry.name + (entry.botDifficulty ? ' (BOT · ' + entry.botDifficulty + ')' : ' (BOT)')
+        : entry.name || 'Player';
+      chip.title = entry.scoreTitle ? `${baseTitle} — ${entry.scoreTitle}` : baseTitle;
       chip.appendChild(el('span', `seat-dot dot-${colors[seatIdx % 4]}`));
       const nameSpan = el('span', 'seat-name');
       appendNameWithTagSafe(nameSpan, entry.name || 'Player', '');
@@ -2577,9 +2588,203 @@
     return slot;
   }
 
+  function parseLivePlayerEntry(rawName, fallbackIdx) {
+    const colors = ['Green', 'Red', 'Blue', 'Black'];
+    const raw = typeof rawName === 'string' ? rawName : '';
+    const prefix = /^(Green|Red|Blue|Black)(?: \(([\s\S]*)\))?$/.exec(raw.trim());
+    const seat = prefix ? colors.indexOf(prefix[1]) : (fallbackIdx || 0) % 4;
+    const label = (prefix ? prefix[2] || prefix[1] : raw.trim()) || 'Player';
+    const named = /^(.+?)\s+\(bot(?:,\s*(Easy|Medium|Hard))?\)$/i.exec(label);
+    const generic = /^Bot(?: \((Easy|Medium|Hard)\))?$/i.exec(label);
+    const level = named?.[2] || generic?.[1] || '';
+    return {
+      seat, colorName: colors[seat], raw,
+      name: named ? named[1] : generic ? 'Bot' : label,
+      bot: Boolean(named || generic),
+      botDifficulty: level ? level[0].toUpperCase() + level.slice(1).toLowerCase() : '',
+    };
+  }
+
+  function renderLiveStatsPopoverContent(portal, match) {
+    const players = Array.isArray(match.players) ? match.players : [];
+    const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
+    const teams = [...new Set(sides.filter((side, i) =>
+      Number.isInteger(side) && sides.indexOf(side) !== i))];
+    const is187 = match.mode === '187';
+    const head = el('div', 'lsp-head');
+    head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
+    head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
+    if (teams.length) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
+    const clock = el('span', 'lsp-clock', formatMatchClock(match.seconds ?? match.turns / 20));
+    head.appendChild(clock);
+
+    const table = el('table', 'lsp-table');
+    const headers = table.appendChild(el('thead')).appendChild(el('tr'));
+    const columns = ['Kills', 'Deaths', 'Hatches', 'Ants'];
+    if (!is187) columns.unshift('Score');
+    for (const label of ['Player', ...columns]) {
+      headers.appendChild(el('th', '', label)).scope = 'col';
+    }
+    const body = table.appendChild(el('tbody'));
+    const leaders = is187 ? (Array.isArray(match.kills) ? match.kills : match.scores) : match.scores;
+    const best = Math.max(0, ...players.map((_, i) => leaders?.[i] || 0));
+    players.forEach((raw, i) => {
+      const player = parseLivePlayerEntry(raw, i);
+      const isLeft = match.scores?.[i] === null;
+      const isOut = is187 && !isLeft && match.ants?.[i] === 0 && Number(match.deaths?.[i]) > 0;
+      const rowCls = [
+        best > 0 && leaders?.[i] === best ? 'lsp-leader' : '',
+        isOut || isLeft ? 'lsp-out' : '',
+      ].filter(Boolean).join(' ');
+      const row = body.appendChild(el('tr', rowCls));
+      const cell = row.appendChild(el('th'));
+      cell.scope = 'row';
+      const identity = cell.appendChild(el('div', 'lsp-player'));
+      identity.appendChild(el('span', 'seat-dot dot-' + 'grbk'[player.seat]));
+      const nameEl = el('span', 'lsp-name');
+      appendNameWithTagSafe(nameEl, player.name, '');
+      identity.appendChild(nameEl);
+      if (player.bot) identity.appendChild(el('span', 'lsp-pill',
+        player.botDifficulty ? 'BOT · ' + player.botDifficulty : 'BOT'));
+      const team = teams.indexOf(sides[i]);
+      if (team !== -1) identity.appendChild(el('span', 'lsp-pill lsp-team', 'T' + (team + 1)));
+      if (isLeft) identity.appendChild(el('span', 'lsp-pill', 'Left'));
+      else if (isOut) identity.appendChild(el('span', 'lsp-pill lsp-eliminated', 'Out'));
+      for (const label of columns) {
+        const key = label === 'Score' ? 'scores' : label.toLowerCase();
+        let stat = match[key]?.[i];
+        if (is187 && key === 'kills' && !Number.isFinite(stat) && Number.isFinite(match.scores?.[i])) {
+          stat = match.scores[i];
+        }
+        row.appendChild(el('td', '', Number.isFinite(stat) ? stat.toLocaleString() : '—'));
+      }
+    });
+    portal.replaceChildren(head, table);
+    if (!Array.isArray(match.scores)) {
+      portal.appendChild(el('div', 'lsp-wait', 'Starting — waiting for first stats…'));
+    }
+    portal.appendChild(el('div', 'lsp-hint', 'Click Spectate to watch live'));
+  }
+
+  function positionLiveStats(portal, card) {
+    const rect = card.getBoundingClientRect();
+    const { width, height } = portal.getBoundingClientRect();
+    const maxX = window.innerWidth - width - 12;
+    const maxY = window.innerHeight - height - 12;
+    let left = (rect.left + rect.right - width) / 2;
+    let top = rect.bottom + 6;
+    if (top > maxY) {
+      if (rect.top - height - 6 >= 12) top = rect.top - height - 6;
+      else if (rect.right + 6 <= maxX || rect.left >= width + 18) {
+        left = rect.right + 6 <= maxX ? rect.right + 6 : rect.left - width - 6;
+        top = rect.top;
+      } else if (rect.top > window.innerHeight - rect.bottom) top = rect.top - height - 6;
+    }
+    portal.style.left = Math.max(12, Math.min(left, maxX)) + 'px';
+    portal.style.top = Math.max(12, Math.min(top, maxY)) + 'px';
+  }
+
+  const liveMatches = new WeakMap();
+  let livePortal, liveAnchor, liveOpenTimer, liveHideTimer;
+
+  function hideLiveStats() {
+    clearTimeout(liveOpenTimer);
+    clearTimeout(liveHideTimer);
+    liveAnchor?.removeAttribute('aria-describedby');
+    liveAnchor = null;
+    if (livePortal) livePortal.hidden = true;
+  }
+
+  function scheduleLiveStatsHide() {
+    clearTimeout(liveHideTimer);
+    liveHideTimer = setTimeout(() => {
+      if (!liveAnchor?.matches(':hover, :focus-within') && !livePortal?.matches(':hover')) hideLiveStats();
+    }, 140);
+  }
+
+  function showLiveStats(card, refreshing = false) {
+    if (!refreshing) clearTimeout(liveHideTimer);
+    clearTimeout(liveOpenTimer);
+    if (!card.isConnected) return;
+    if (!livePortal) {
+      livePortal = el('div', 'live-stats-popover');
+      livePortal.id = 'liveStatsPopover';
+      livePortal.hidden = true;
+      livePortal.setAttribute('role', 'tooltip');
+      document.body.appendChild(livePortal);
+      livePortal.addEventListener('mouseenter', () => clearTimeout(liveHideTimer));
+      livePortal.addEventListener('mouseleave', scheduleLiveStatsHide);
+      window.addEventListener('resize', hideLiveStats);
+    }
+    liveAnchor?.removeAttribute('aria-describedby');
+    liveAnchor = card;
+    renderLiveStatsPopoverContent(livePortal, liveMatches.get(card));
+    livePortal.hidden = false;
+    positionLiveStats(livePortal, card);
+    card.setAttribute('aria-describedby', livePortal.id);
+  }
+
+  function bindLiveStats(card, match) {
+    liveMatches.set(card, match);
+    card.dataset.liveId = String(match.id || match.code || 'slot:' + (match.slot || 1));
+    card.tabIndex = 0;
+    card.addEventListener('mouseenter', () => {
+      clearTimeout(liveHideTimer);
+      clearTimeout(liveOpenTimer);
+      if (liveAnchor) showLiveStats(card);
+      else liveOpenTimer = setTimeout(() => showLiveStats(card), 120);
+    });
+    card.addEventListener('mouseleave', () => {
+      clearTimeout(liveOpenTimer);
+      scheduleLiveStatsHide();
+    });
+    card.addEventListener('focusin', () => {
+      if (!restoringLiveFocus) showLiveStats(card);
+    });
+    card.addEventListener('focusout', scheduleLiveStatsHide);
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') hideLiveStats();
+  }, true);
+  window.addEventListener('scroll', (ev) => {
+    if (ev.target !== livePortal) hideLiveStats();
+  }, true);
+
+  let restoringLiveFocus = false;
+
+  function reconcileLiveCards(container, entries) {
+    const focused = document.activeElement;
+    const focusedCard = focused?.closest('.live-card');
+    const activeKey = liveAnchor?.dataset.liveId;
+    const focusKey = focusedCard?.dataset.liveId;
+    reconcileCards(container, entries);
+    let anchor;
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.match) continue;
+      const card = container.children[index];
+      liveMatches.set(card, entry.match);
+      if (card.dataset.liveId === activeKey) anchor = card;
+      if (card.dataset.liveId === focusKey && card !== focusedCard) {
+        const target = focused === focusedCard ? card : card.querySelector('.btn-spectate');
+        // Restoring focus must not reopen a dismissed tooltip or override a different hovered card.
+        if (target && typeof target.focus === 'function') {
+          restoringLiveFocus = true;
+          try { target.focus({ preventScroll: true }); }
+          finally { restoringLiveFocus = false; }
+        }
+      }
+    }
+    if (!activeKey) return;
+    if (!anchor) hideLiveStats();
+    else if (anchor !== liveAnchor) showLiveStats(anchor, true);
+    else positionLiveStats(livePortal, anchor);
+  }
+
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const card = el('div', 'lobby-card live-card');
+    bindLiveStats(card, match);
     card.appendChild(buildTileArtImg(slotNum));
 
     const header = el('div', 'card-header');
@@ -2600,6 +2805,9 @@
 
     const players = Array.isArray(match.players) ? match.players : [];
     const scores = Array.isArray(match.scores) ? match.scores : [];
+    const kills = Array.isArray(match.kills) ? match.kills : [];
+    const deaths = Array.isArray(match.deaths) ? match.deaths : [];
+    const ants = Array.isArray(match.ants) ? match.ants : [];
     const is187 = match.mode === '187';
     const subParts = [];
     if (liveTitle) subParts.push(formatMapLabel(match.map));
@@ -2615,18 +2823,47 @@
     card.appendChild(header);
 
     const rosterEntries = players.slice(0, 4).map((rawName, idx) => {
-      const nameStr = typeof rawName === 'string' ? rawName : 'Player';
-      const isBot = /\(bot\b/i.test(nameStr);
-      const cleanName = isBot ? nameStr.replace(/\s*\(bot[^)]*\)\s*$/i, '').trim() : nameStr;
-      const sc = !is187 && idx < scores.length && typeof scores[idx] === 'number'
-        ? scores[idx].toLocaleString()
-        : '';
+      const player = parseLivePlayerEntry(rawName, idx);
+      const isLeft = idx < scores.length && scores[idx] === null;
+      let sc = '';
+      let scoreTitle = '';
+      let eliminated = isLeft;
+      if (is187) {
+        const kVal = idx < kills.length && typeof kills[idx] === 'number'
+          ? kills[idx]
+          : (idx < scores.length && typeof scores[idx] === 'number' ? scores[idx] : null);
+        const aVal = idx < ants.length && typeof ants[idx] === 'number' ? ants[idx] : null;
+        const isOut = !isLeft && aVal === 0 && Number(deaths[idx]) > 0;
+        if (isOut) eliminated = true;
+        if (isLeft) {
+          sc = 'Left';
+          scoreTitle = 'Left match';
+        } else if (isOut) {
+          sc = kVal !== null ? `${kVal.toLocaleString()}K · OUT` : 'OUT';
+          scoreTitle = kVal !== null ? `${kVal.toLocaleString()} kills · Eliminated` : 'Eliminated';
+        } else if (kVal !== null && aVal !== null) {
+          sc = `${kVal.toLocaleString()}K · ${aVal.toLocaleString()}`;
+          scoreTitle = `${kVal.toLocaleString()} kills · ${aVal.toLocaleString()} ants alive`;
+        } else if (kVal !== null) {
+          sc = `${kVal.toLocaleString()}K`;
+          scoreTitle = `${kVal.toLocaleString()} kills`;
+        } else if (aVal !== null) {
+          sc = `${aVal.toLocaleString()} ants`;
+          scoreTitle = `${aVal.toLocaleString()} ants alive`;
+        }
+      } else if (isLeft) {
+        sc = 'Left';
+        scoreTitle = 'Left match';
+      } else if (idx < scores.length && typeof scores[idx] === 'number') {
+        sc = scores[idx].toLocaleString();
+        scoreTitle = `Score: ${sc}`;
+      }
       return {
-        seat: idx,
-        name: cleanName || nameStr,
-        bot: isBot,
+        ...player,
         host: false,
+        eliminated,
         scoreText: sc,
+        scoreTitle,
       };
     });
     if (rosterEntries.length > 0) {
@@ -2635,8 +2872,18 @@
 
     const footer = el('div', 'card-footer');
     if (is187) {
-      const activeCount = players.length || scores.length || 2;
-      footer.appendChild(el('span', 'score-status-187', `Last Colony \u00b7 ${activeCount} active`));
+      const totalCount = players.length || scores.length || 2;
+      const activeCount = players.length > 0 && (ants.length === players.length || scores.length === players.length)
+        ? players.filter((_, idx) => {
+          if (scores[idx] === null) return false;
+          if (idx < ants.length && typeof ants[idx] === 'number' && ants[idx] === 0 && Number(deaths[idx]) > 0) return false;
+          return true;
+        }).length
+        : totalCount;
+      const statusText = activeCount < totalCount
+        ? `Last Colony \u00b7 ${activeCount}/${totalCount} active`
+        : `Last Colony \u00b7 ${activeCount} active`;
+      footer.appendChild(el('span', 'score-status-187', statusText));
     } else {
       footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
     }
@@ -2739,8 +2986,8 @@
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const title = typeof match.title === 'string' ? match.title.trim() : '';
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-    const playersSig = Array.isArray(match.players) ? match.players.join(',') : '';
-    const scoresSig = Array.isArray(match.scores) ? match.scores.join(',') : '';
+    const stats = JSON.stringify([match.players, match.scores, match.sides,
+      match.kills, match.deaths, match.hatches, match.ants]);
     return [
       'live',
       slotNum,
@@ -2749,8 +2996,7 @@
       match.map || '',
       match.mode || '',
       formatMatchClock(secs),
-      playersSig,
-      scoresSig,
+      stats,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
       state.hubFilter || '',
@@ -2782,6 +3028,7 @@
         const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : entry.slot;
         entries.push({
           key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+          match,
           sig: buildLiveMatchCardSig(match),
           build: () => buildLiveMatchCard(match),
         });
@@ -2794,7 +3041,7 @@
         });
       }
     }
-    reconcileCards(container, entries);
+    reconcileLiveCards(container, entries);
   }
 
   function renderOpenGames(lobbies) {
@@ -2852,7 +3099,7 @@
     if (!container) return;
 
     if (!liveList.length) {
-      reconcileCards(container, [{
+      reconcileLiveCards(container, [{
         key: 'empty-state:live',
         sig: 'empty-state:live',
         build: () => {
@@ -2869,11 +3116,12 @@
       const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
       return {
         key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+        match,
         sig: buildLiveMatchCardSig(match),
         build: () => buildLiveMatchCard(match),
       };
     });
-    reconcileCards(container, entries);
+    reconcileLiveCards(container, entries);
   }
 
   // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
@@ -7548,6 +7796,7 @@
 
     $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
       pill.addEventListener('click', () => {
+        hideLiveStats();
         state.hubFilter = pill.dataset.filter || 'all';
         $('hubFilterPills').querySelectorAll('.pill').forEach((p) => p.classList.toggle('active', p === pill));
         renderHubView();

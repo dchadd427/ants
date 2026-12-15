@@ -902,10 +902,19 @@ void Room::publish_live_scores() {
     LiveScores scores;
     scores.known = true;
     const uint8_t roster = sim_->roster_mask();
+    std::array<uint32_t, LiveScores::kSeats> living{};
+    for (const sim::AntSnapshot& ant : sim_->get_ant_snapshots()) {
+        if (ant.player_id < sim::MAX_PLAYERS && ant.hp > 0) ++living[static_cast<size_t>(ant.player_id)];
+    }
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         scores.side[seat] = seat;
         if ((roster & (1u << seat)) == 0) continue;
         scores.box[seat] = sim_->get_display_score(seat);
+        const sim::PlayerMatchStats ps = sim_->get_player_stats(seat);
+        scores.kills[seat] = ps.enemy_killed;
+        scores.deaths[seat] = ps.friendly_lost;
+        scores.hatches[seat] = ps.ants_hatched;
+        scores.ants[seat] = living[static_cast<size_t>(seat)];
         const uint8_t ally = sim_->alliance_of(seat);
         if (ally < sim::MAX_PLAYERS && ally != seat && (roster & (1u << ally)) != 0) scores.side[seat] = std::min(seat, ally);
         if (sim_->is_player_dropped(seat)) scores.covered = static_cast<uint8_t>(scores.covered | (1u << seat));

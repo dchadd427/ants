@@ -1,0 +1,240 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const src = require('node:fs').readFileSync(require.resolve('../renderer/app.js'), 'utf8').replace(/\r\n/g, '\n');
+
+class Element {
+  constructor(tag) {
+    this.tag = tag;
+    this.children = [];
+    this.dataset = {};
+    this.style = {};
+    this.attrs = {};
+    this.events = {};
+    this.isConnected = true;
+  }
+  set innerHTML(_) { assert.fail('Unsafe HTML write'); }
+  get textContent() { return (this.text || '') + this.children.map(n => n.textContent).join(''); }
+  set textContent(value) { this.text = String(value); }
+  get firstChild() { return this.children[0]; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  removeAttribute(k) { delete this.attrs[k]; }
+  addEventListener(k, fn) { this.events[k] = fn; }
+  appendChild(n) { n.parentNode = this; this.children.push(n); return n; }
+  replaceChildren(...nodes) { this.children = nodes; }
+  insertBefore(n, ref) { assert.ok(!ref); this.appendChild(n); }
+  removeChild(n) { this.children.splice(this.children.indexOf(n), 1); n.isConnected = false; }
+  matches() { return this.hover || this.focused; }
+  closest() { return this; }
+  getBoundingClientRect() { return { left: 600, right: 800, top: 470, bottom: 570, width: 400, height: 190 }; }
+}
+
+function setup() {
+  const grid = new Element('div');
+  const document = Object.assign(new Element('document'), {
+    body: new Element('body'), createElement: tag => new Element(tag),
+    createTextNode: text => Object.assign(new Element('text'), { text }),
+  });
+  const window = Object.assign(new Element('window'), { innerWidth: 820, innerHeight: 600 });
+  const timers = new Map();
+  const ctx = {
+    window, document, grid, state: { hub: {}, lobby: {} }, $: () => grid,
+    setTimeout: (fn, delay) => { timers.set(fn, delay); return fn; },
+    clearTimeout: fn => timers.delete(fn),
+    fire(delay) {
+      for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); }
+    },
+    formatMapLabel: s => s, appendNameWithTagSafe: (n, s) => { n.textContent = s; },
+    buildMapThumb: document.createElement, buildTileArtImg: document.createElement,
+    createEyeIconSvg: document.createElement,
+  };
+  const fn = name => {
+    const start = src.indexOf('  function ' + name + '(');
+    assert.ok(start > 0);
+    return src.slice(start, src.indexOf('\n  }', start) + 4);
+  };
+  vm.runInNewContext(['el', 'formatMatchClock', 'buildLobbyRosterGrid', 'renderLiveGames',
+    'renderAllRoomsUnified', 'buildLiveMatchCardSig', 'reconcileCards'].map(fn).join('\n') +
+    '\n' + src.slice(src.indexOf('  function parseLivePlayerEntry('), src.indexOf('  function reconcileCards(')), ctx);
+  return ctx;
+}
+
+const match = {
+  id: 'one', map: 'TREASURE.LVL', seconds: 125, mode: 'highest-score',
+  players: ['Green (Alice)', 'Red (Pip (bot, Hard))', 'Blue (Bot (Medium))', 'Black'],
+  scores: [5, 10, null, 0], sides: [0, 1, 0, 1], kills: [9, 3, 1, 0],
+  deaths: [0, 1, 2, 3], hatches: [4, 5, 6, 7], ants: [8, 9, 10, 11],
+};
+
+test('seat prefixes, nested names, named and generic bots, and fallback seats', () => {
+  const { parseLivePlayerEntry: parse } = setup();
+  for (const [raw, seat, colorName, name, botDifficulty = '', bot = !!botDifficulty] of [
+    [match.players[0], 0, 'Green', 'Alice'], [match.players[1], 1, 'Red', 'Pip', 'Hard'],
+    [match.players[2], 2, 'Blue', 'Bot', 'Medium'], ['Black', 3, 'Black', 'Black'],
+    ['Alice', 1, 'Red', 'Alice'], ['Pip (bot, Easy)', 1, 'Red', 'Pip', 'Easy'],
+    ['Bot (Medium)', 1, 'Red', 'Bot', 'Medium'], ['Red (Pip (bot))', 1, 'Red', 'Pip', '', true],
+    ['Blue (Å (botany) 🐜)', 2, 'Blue', 'Å (botany) 🐜'],
+  ]) assert.deepEqual({ ...parse(raw, 5) }, { seat, colorName, name, bot, botDifficulty, raw });
+});
+
+test('each parallel array independently invalidates polling signatures', () => {
+  const { buildLiveMatchCardSig: sig } = setup();
+  for (const key of ['scores', 'sides', 'kills', 'deaths', 'hatches', 'ants']) {
+    assert.notEqual(sig(match), sig({ ...match, [key]: [99] }), key);
+  }
+});
+
+test('semantic table, leaders, alliances, drops, and 187 columns', () => {
+  const { renderLiveStatsPopoverContent: render } = setup();
+  const portal = new Element('div');
+  for (const mode of ['highest-score', '187']) {
+    render(portal, { ...match, mode });
+    const [head, table] = portal.children;
+    assert.match(head.textContent, /Allies02:05/);
+    assert.equal(table.tag, 'table');
+    const cols = table.children[0].children[0].children;
+    assert.ok(cols.every(c => c.tag === 'th' && c.scope === 'col'));
+    assert.equal(cols.map(c => c.textContent).join(' '),
+      mode === '187' ? 'Player Kills Deaths Hatches Ants' : 'Player Score Kills Deaths Hatches Ants');
+    const rows = table.children[1].children;
+    assert.equal(rows.findIndex(r => r.className === 'lsp-leader'), mode === '187' ? 0 : 1);
+    assert.match(rows[1].textContent, /PipBOT · HardT2/);
+    assert.match(rows[2].textContent, /BotBOT · MediumT1Left/);
+    assert.deepEqual(rows[2].children.slice(1).map(c => c.textContent),
+      mode === '187' ? ['1', '2', '6', '10'] : ['—', '1', '2', '6', '10']);
+  }
+});
+
+test('starting matches retain long literal untrusted names and missing stats', () => {
+  const ctx = setup();
+  const name = '<img src=x onerror=alert(1)>' + 'abc'.repeat(120);
+  const portal = new Element('div');
+  ctx.renderLiveStatsPopoverContent(portal, { players: ['Blue (' + name + ')'], title: '<script>' });
+  assert.ok(portal.textContent.includes(name + '—————'));
+  assert.match(portal.textContent, /Starting — waiting for first stats…/);
+  assert.doesNotMatch(portal.textContent, /Allies/);
+  const card = ctx.buildLiveMatchCard({ ...match, players: [match.players[1]] });
+  const chip = card.children[2].firstChild;
+  assert.equal(chip.title, 'Pip (BOT · Hard) — Score: 5');
+  assert.match(chip.firstChild.className, /dot-r/);
+});
+
+test('delayed hover, portal transfer, immediate switching, Escape, focus and scroll', () => {
+  const { document, window, buildLiveMatchCard: build, fire } = setup();
+  const card = build(match);
+  const next = build({ ...match, title: 'Next' });
+  card.events.mouseenter();
+  assert.equal(document.body.children.length, 0);
+  fire(120);
+  const portal = document.body.firstChild;
+  assert.equal(portal.attrs.role, 'tooltip');
+  assert.equal(portal.style.left, '408px');
+  assert.equal(portal.style.top, '274px');
+  assert.equal(card.attrs['aria-describedby'], portal.id);
+  card.events.mouseleave();
+  portal.events.mouseenter();
+  fire(140);
+  assert.equal(portal.hidden, false);
+  portal.events.mouseleave();
+  next.events.mouseenter();
+  assert.match(portal.textContent, /Next/);
+  assert.equal(card.attrs['aria-describedby'], undefined);
+  document.events.keydown({ key: 'Escape' });
+  assert.equal(portal.hidden, true);
+  assert.equal(next.attrs['aria-describedby'], undefined);
+  card.events.focusin();
+  assert.equal(portal.hidden, false);
+  card.events.focusout();
+  fire(140);
+  assert.equal(portal.hidden, true);
+  next.events.focusin();
+  window.events.scroll({ target: window });
+  assert.equal(portal.hidden, true);
+  assert.equal(document.body.children.length, 1);
+});
+
+for (const unified of [false, true]) test('polling refreshes and removes the active match, unified=' + unified, () => {
+  const ctx = setup();
+  const poll = live => {
+    ctx.state.hub.live = live;
+    if (unified) ctx.renderAllRoomsUnified({ slots: live.map(item => ({ item, kind: 'live', slot: 1 })) });
+    else ctx.renderLiveGames(live);
+  };
+  poll([match]);
+  const old = ctx.grid.firstChild;
+  old.events.focusin();
+  const portal = ctx.document.body.firstChild;
+  poll([{ ...match, kills: [987, 3, 1, 0] }]);
+  assert.match(portal.textContent, /987/);
+  assert.equal(portal.hidden, false);
+  assert.equal(old.attrs['aria-describedby'], undefined);
+  assert.equal(ctx.grid.firstChild.attrs['aria-describedby'], portal.id);
+  assert.equal(ctx.document.body.children.length, 1);
+  poll([]);
+  assert.equal(portal.hidden, true);
+});
+
+test('polling restores keyboard focus without undoing Escape', () => {
+  const ctx = setup();
+  const poll = seconds => ctx.renderLiveGames([{ ...match, seconds }]);
+  poll(1);
+  const card = ctx.grid.firstChild;
+  ctx.document.activeElement = card;
+  card.events.focusin();
+  ctx.document.events.keydown({ key: 'Escape' });
+  const create = ctx.document.createElement;
+  ctx.document.createElement = tag => {
+    const node = create(tag);
+    node.focus = () => {
+      ctx.document.activeElement = node;
+      node.events.focusin();
+    };
+    return node;
+  };
+  poll(2);
+  assert.notEqual(ctx.grid.firstChild, card);
+  assert.equal(ctx.document.activeElement, ctx.grid.firstChild);
+  assert.equal(ctx.document.body.firstChild.hidden, true);
+  assert.equal(ctx.grid.firstChild.attrs['aria-describedby'], undefined);
+});
+
+test('Mode 187 live cards display per-player kills, living ants, elimination status, and active colony count (#98)', () => {
+  const ctx = setup();
+  const match187 = {
+    id: 'm187', map: 'GAUNTLET.LVL', seconds: 90, mode: '187',
+    players: ['Green (Alice)', 'Red (Pip (bot, Hard))', 'Blue (Bob)', 'Black (Cara)'],
+    scores: [9, 3, 1, null],
+    sides: [0, 1, 2, 3],
+    kills: [9, 3, 1, 0],
+    deaths: [2, 5, 10, 4],
+    hatches: [1, 2, 0, 0],
+    ants: [7, 4, 0, 0],
+  };
+  const card = ctx.buildLiveMatchCard(match187);
+  const roster = card.children[2];
+  const chips = roster.children;
+  assert.equal(chips.length, 4);
+  assert.match(chips[0].textContent, /Alice.*9K · 7/);
+  assert.match(chips[1].textContent, /Pip.*3K · 4/);
+  assert.match(chips[2].textContent, /Bob.*1K · OUT/);
+  assert.match(chips[2].className, /eliminated-seat/);
+  assert.match(chips[3].textContent, /Cara.*Left/);
+  assert.match(chips[3].className, /eliminated-seat/);
+  const footer = card.children[3];
+  assert.match(footer.textContent, /Last Colony · 2\/4 active/);
+
+  // Popover shows Out badge for eliminated seat and falls back to scores when kills omitted
+  const portal = new Element('div');
+  ctx.renderLiveStatsPopoverContent(portal, match187);
+  const rows = portal.children[1].children[1].children;
+  assert.match(rows[2].textContent, /BobOut/);
+  assert.match(rows[2].className, /lsp-out/);
+
+  const legacy187 = { id: 'old187', map: 'TINY.LVL', seconds: 45, mode: '187', players: ['Green (Alice)', 'Red (Bob)'], scores: [6, 2] };
+  const legacyCard = ctx.buildLiveMatchCard(legacy187);
+  assert.match(legacyCard.children[2].children[0].textContent, /Alice.*6K/);
+  ctx.renderLiveStatsPopoverContent(portal, legacy187);
+  assert.equal(portal.children[1].children[1].children[0].children[1].textContent, '6');
+});

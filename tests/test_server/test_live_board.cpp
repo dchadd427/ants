@@ -760,6 +760,28 @@ int main() {
         ASSERT_TRUE(list[1].id == id_plain && list[1].slot == 2u && list[1].title.empty());
     } TEST_END();
 
+    TEST_CASE("LB1.14 LiveScores Preserves Per-Seat Kills, Deaths, Hatches, And Living Ants Only For Active Roster Seats") {
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        Rec duel(f, 20, head_of("TINY.LVL", 0x05, {{"Ann", "", "Bob", ""}}));
+        const std::string id = board.begin(*duel.rec, 2);
+        LiveScores s;
+        s.known = true;
+        s.box = {{450, 999, 320, 888}};
+        s.side = {{0, 1, 2, 3}};
+        s.kills = {{7u, 99u, 4u, 88u}};
+        s.deaths = {{3u, 77u, 6u, 66u}};
+        s.hatches = {{2u, 55u, 1u, 44u}};
+        s.ants = {{11u, 33u, 9u, 22u}};
+        board.set_scores(id, s);
+        const LiveMatch m = board.list()[0];
+        ASSERT_TRUE(m.scores.known);
+        ASSERT_TRUE(m.scores.kills[0] == 7u && m.scores.kills[2] == 4u && m.scores.kills[1] == 0u && m.scores.kills[3] == 0u);
+        ASSERT_TRUE(m.scores.deaths[0] == 3u && m.scores.deaths[2] == 6u && m.scores.deaths[1] == 0u && m.scores.deaths[3] == 0u);
+        ASSERT_TRUE(m.scores.hatches[0] == 2u && m.scores.hatches[2] == 1u && m.scores.hatches[1] == 0u && m.scores.hatches[3] == 0u);
+        ASSERT_TRUE(m.scores.ants[0] == 11u && m.scores.ants[2] == 9u && m.scores.ants[1] == 0u && m.scores.ants[3] == 0u);
+    } TEST_END();
+
     std::cout << "\n=======================================================\n Total Test Cases: " << g_test_count << "\n Total Assertions: " << g_assert_count << "\n Failed:           " << g_test_failures
               << "\n=======================================================\n";
     return g_test_failures == 0 ? 0 : 1;
