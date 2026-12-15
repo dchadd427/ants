@@ -362,8 +362,8 @@ def problems_of_the_aggregates(doc, aggregates, systems=("linux", "macos")):
     return problems
 
 
-def aggregate_passes(doc, job, changes, light, results):
-    """Whether the small job `job` passes (its script run in bash as GitHub runs it) when the first job has the result `changes` and says `light`, and the jobs behind it have `results`
+def aggregate_passes(doc, job, changes, light, results, skip_web=""):
+    """Whether the small job `job` passes (its script run in bash as GitHub runs it) when the first job has the result `changes` and says `light`/`skip_web`, and the jobs behind it have `results`
     ({job: result}). KeyError for a variable of its step that the context does not give."""
     step = doc["jobs"][job]["steps"][0]
     env = {}
@@ -373,6 +373,8 @@ def aggregate_passes(doc, job, changes, light, results):
             env[name] = changes if m.group(1) == "changes" else results[m.group(1)]
         elif value == "${{ needs.changes.outputs.light }}":
             env[name] = light
+        elif value == "${{ needs.changes.outputs.skip_web }}":
+            env[name] = skip_web
         else:
             raise KeyError("%s: %s" % (name, value))
     with tempfile.TemporaryDirectory() as tmp:
@@ -383,52 +385,83 @@ def aggregate_passes(doc, job, changes, light, results):
     return done.returncode == 0
 
 
+def _skip_map(behind, may_skip):
+    """Normalize aggregate skip specification to {job_id: None | 'light' | 'skip_web'}."""
+    if isinstance(may_skip, dict):
+        return {b: may_skip.get(b) for b in behind}
+    return {b: ("light" if may_skip else None) for b in behind}
+
+
 def problems_of_how_the_aggregates_decide(doc, aggregates, thorough=True):
-    """Every combination of the first job's result (success, failure, cancelled, skipped, none), its answer (true, false, none) and the results of the jobs behind the name: the small job passes
-    for exactly these: the first job succeeded and (every job behind it succeeded, or the name may be skipped, the answer is `true` and every job behind it was skipped). A workflow with no first
-    job (`changes`) has its small jobs look at the jobs behind them only."""
+    """Every combination of the first job's result (success, failure, cancelled, skipped, none), its answers (`light` and `skip_web`: true, false, none) and the results of the jobs behind the name:
+    the small job passes for exactly these: the first job succeeded and every job behind it either succeeded or (when that leg may skip on `light` or `skip_web`, that output is `true`, and the leg
+    was skipped). A workflow with no first job (`changes`) has its small jobs look at the jobs behind them only."""
     problems = []
     first = "changes" in doc["jobs"]
     for job, (behind, may_skip) in aggregates.items():
+        smap = _skip_map(behind, may_skip)
+        uses_light = "light" in smap.values()
+        uses_skip_web = "skip_web" in smap.values()
+        light_vals = ("true", "false", "") if (first and (uses_light or not uses_skip_web)) else ("",)
+        skip_web_vals = ("true", "false", "") if (first and uses_skip_web) else ("",)
         for changes in ((RESULTS + ("",)) if thorough else ("success", "failure")) if first else ("success",):
-            for light in ("true", "false", "") if first else ("",):
-                for combination in itertools.product((RESULTS + ("",)) if thorough else ("success", "failure", "skipped"), repeat=len(behind)):
-                    results = dict(zip(behind, combination))
-                    expected = changes == "success" and (all(r == "success" for r in combination) or (may_skip and light == "true" and all(r == "skipped" for r in combination)))
-                    try:
-                        got = aggregate_passes(doc, job, changes, light, results)
-                    except KeyError as error:
-                        return problems + ["%s: %s" % (job, error)]
-                    if got != expected:
-                        problems.append("%s %s when the first job is %r (%r) and the jobs behind it are %s" % (job, "passes" if got else "fails", changes, light, results))
+            for light in light_vals:
+                for skip_web in skip_web_vals:
+                    outputs = {"light": light, "skip_web": skip_web}
+                    for combination in itertools.product((RESULTS + ("",)) if thorough else ("success", "failure", "skipped"), repeat=len(behind)):
+                        results = dict(zip(behind, combination))
+                        expected = changes == "success" and all(
+                            r == "success" or (r == "skipped" and smap[b] is not None and outputs[smap[b]] == "true")
+                            for b, r in results.items()
+                        )
+                        try:
+                            got = aggregate_passes(doc, job, changes, light, results, skip_web=skip_web)
+                        except KeyError as error:
+                            return problems + ["%s: %s" % (job, error)]
+                        if got != expected:
+                            shown = skip_web if uses_skip_web and not uses_light else light
+                            problems.append("%s %s when the first job is %r (%r) and the jobs behind it are %s" % (job, "passes" if got else "fails", changes, shown, results))
     return problems
 
 
-def job_runs(doc, job_id, light, changes="success", event="pull_request"):
-    """Whether the job runs, by its job-level `if`, when the first job has the result `changes` and says `light` (for a job whose only need is the first job, or one with `always()`)"""
+def job_runs(doc, job_id, light, changes="success", event="pull_request", skip_web=""):
+    """Whether the job runs, by its job-level `if`, when the first job has the result `changes` and says `light`/`skip_web` (for a job whose only need is the first job, or one with `always()`)"""
     job = doc["jobs"][job_id]
     needs = job.get("needs", [])
     needs = [needs] if isinstance(needs, str) else needs
     status = "success" if changes == "success" or "changes" not in needs else "failure"        # (the status of a job whose need did not succeed)
 
     def lookup(path):
-        return {"needs.changes.outputs.light": light, "needs.changes.result": changes, "github.event_name": event, "github.ref": "refs/pull/1/merge"}[path]
+        return {"needs.changes.outputs.light": light, "needs.changes.outputs.skip_web": skip_web, "needs.changes.result": changes, "github.event_name": event, "github.ref": "refs/pull/1/merge"}[path]
     return truthy(evaluate(str(job.get("if", "success()")), lookup, status))
 
 
 def problems_of_the_light_checks(doc):
-    """What the first job's answer does, for what it can say: light (the macOS and Windows legs are skipped and their small jobs say so), not light (everything runs), nothing (the job failed: no
-    leg of macOS or Windows runs, and the small jobs run to fail; the legs that do not depend on it run). The small jobs and the other legs run for every answer."""
+    """What the first job's answer does, for what it can say: light + skip_web (Linux C++, macOS, Windows, and Web legs are skipped; Linux python and the four small gate jobs run),
+    light without skip_web (Linux C++, macOS, and Windows legs are skipped; Linux python, Web, and the four small gate jobs run), not light (everything runs), nothing (the first job failed:
+    no test leg runs, and the small gate jobs run to fail)."""
     problems = []
     jobs = list(doc["jobs"])
-    for light, changes in (("true", "success"), ("false", "success"), ("", "failure"), ("", "cancelled"), ("", "skipped")):
-        said = "%r with the result %s" % (light, changes)
-        for job_id in ("macos_tests", "windows_tests"):
+    light_skippable = ("linux_tests", "macos_tests", "windows_tests")
+    web_skippable = ("web_build",)
+    needs_changes_always = ("linux_python",)
+    guarded = set(light_skippable) | set(web_skippable) | set(needs_changes_always)
+    for light, skip_web, changes in (("true", "true", "success"), ("true", "false", "success"), ("false", "false", "success"), ("", "", "failure"), ("", "", "cancelled"), ("", "", "skipped")):
+        said = "%r (skip_web=%r) with the result %s" % (light, skip_web, changes)
+        for job_id in light_skippable:
             expected = changes == "success" and light != "true"
-            if job_runs(doc, job_id, light, changes) != expected:
+            if job_runs(doc, job_id, light, changes, skip_web=skip_web) != expected:
                 problems.append("%s %s when the first job says %s" % (job_id, "is skipped" if expected else "runs", said))
-        for job_id in [j for j in jobs if j not in ("macos_tests", "windows_tests")]:
-            if not job_runs(doc, job_id, light, changes):
+        for job_id in web_skippable:
+            expected = changes == "success" and skip_web != "true"
+            if job_runs(doc, job_id, light, changes, skip_web=skip_web) != expected:
+                problems.append("%s %s when the first job says %s" % (job_id, "is skipped" if expected else "runs", said))
+        for job_id in needs_changes_always:
+            expected = changes == "success"
+            if job_runs(doc, job_id, light, changes, skip_web=skip_web) != expected:
+                problems.append("%s %s when the first job says %s" % (job_id, "is skipped" if expected else "runs", said))
+        for job_id in [j for j in jobs if j not in guarded]:
+            if not job_runs(doc, job_id, light, changes, skip_web=skip_web):
                 problems.append("%s is skipped when the first job says %s" % (job_id, said))
     windows, tests_of = doc["jobs"]["windows_tests"], {}
     for leg in legs_of(windows):
