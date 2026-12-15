@@ -14,8 +14,8 @@
   {
    "id": "listing_match_state_listed",
    "file": "src/ants_server/room.cpp",
-   "old": "return lobby_waiting() && lobby_.connected() > 0;",
-   "new": "return spec_.lobby && lobby_.connected() > 0;",
+   "old": "    return state_ == RoomState::Loading;",
+   "new": "    return state_ == RoomState::Loading || state_ == RoomState::Running;",
    "build": [
     "test_server"
    ],
@@ -24,7 +24,7 @@
   {
    "id": "listing_starting_flag_missing",
    "file": "src/ants_server/room.cpp",
-   "old": "out.starting = lobby_.starting();",
+   "old": "out.starting = lobby_.starting() || state_ == RoomState::Loading;",
    "new": "out.starting = false;",
    "build": [
     "test_server"
@@ -34,7 +34,7 @@
   {
    "id": "listing_starting_flag_always_true",
    "file": "src/ants_server/room.cpp",
-   "old": "out.starting = lobby_.starting();",
+   "old": "out.starting = lobby_.starting() || state_ == RoomState::Loading;",
    "new": "out.starting = true;",
    "build": [
     "test_server"
@@ -64,8 +64,8 @@
   {
    "id": "listing_held_only_listed",
    "file": "src/ants_server/room.cpp",
-   "old": "return lobby_waiting() && lobby_.connected() > 0;",
-   "new": "return lobby_waiting();",
+   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
+   "new": "        return true;",
    "build": [
     "test_server"
    ],
@@ -74,8 +74,8 @@
   {
    "id": "listing_full_room_omitted",
    "file": "src/ants_server/room.cpp",
-   "old": "return lobby_waiting() && lobby_.connected() > 0;",
-   "new": "return lobby_waiting() && lobby_.connected() > 0 && lobby_.open_colors() != 0;",
+   "old": "        return lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0);",
+   "new": "        return (lobby_.connected() > 0 || (lobby_.starting() && lobby_.present() > 0)) && lobby_.open_colors() != 0;",
    "build": [
     "test_server"
    ],

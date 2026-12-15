@@ -165,7 +165,7 @@ class TheScript(PageCase):
 
     def test_the_fullscreen_button_is_the_pages_own_where_the_browser_has_none(self):
         # (what it does today, on an iPhone: no Fullscreen API for an element, so the page's own fullscreen with its button to leave it)
-        self.assertIn("var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen;", self.viewport)
+        self.assertIn("var request = stageElement.requestFullscreen || stageElement.webkitRequestFullscreen || stageElement.mozRequestFullScreen;", self.viewport)
         self.assertIn("if (!canUseNativeFullscreen() || !request) {", self.viewport)
         self.assertIn("setPageFullscreen(true);", self.viewport)
         self.assertIn('id="pseudo-exit"', self.page)

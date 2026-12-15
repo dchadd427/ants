@@ -100,7 +100,8 @@ class TheListeners(PageCase):
 
     def test_the_game_is_not_told_of_the_lock_and_gets_the_pages_cursor(self):
         self.found(self.viewport, r"\['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'\]\.forEach")
-        self.found(self.viewport, r"window\.addEventListener\(name, function \(e\) \{\s*e\.stopPropagation\(\);")           # (window capture: the game's window system never hears of the lock)
+        self.found(self.viewport, r"function onPointerLockChange\(e\) \{[\s\S]*?e\.stopPropagation\(\);")           # (window + document capture: the game's window system never hears of the lock)
+        self.found(self.viewport, r"window\.addEventListener\(name, onPointerLockChange, true\);")
         self.assertIn("ANTS_PAGE.moveLocked(", self.viewport)
         self.assertIn("ANTS_PAGE.lockStart(", self.viewport)
 
@@ -138,7 +139,7 @@ class TheReplayIsLockedLikeTheGame(PageCase):
     def test_the_bar_is_reached_through_the_locked_cursor(self):
         """The logic is web/replay_page.js (barPointer, run on fakes by tests/scripts/web_replay_check.js); here the page's glue cannot silently disappear."""
         self.assertIn("var barLock = window.AntsReplay ? window.AntsReplay.barPointer({", self.viewport)
-        self.assertIn("lockCursor = ANTS_PAGE.moveLocked(lockCursor, e.movementX, e.movementY, rect.width, rect.height);", self.viewport)
+        self.assertIn("lockCursor = ANTS_PAGE.moveLocked(lockCursor, dx, dy, rect.width, rect.height);", self.viewport)
         self.assertIn("if (ANTS_REPLAY_MODE && window.antsReplayZone) window.antsReplayZone(rect.left + lockCursor.x, rect.top + lockCursor.y, e.buttons);", self.viewport)
         self.assertIn("if (ANTS_REPLAY_MODE && barLock.move(e.buttons)) return;", self.viewport)
         self.assertIn("if (!barLock.mode()) handToGame('mousemove', { x: Math.trunc(lockCursor.x), y: Math.trunc(lockCursor.y) }, 0);", self.viewport)       # (a resize does not hand the game a cursor that is on the bar)
@@ -146,7 +147,7 @@ class TheReplayIsLockedLikeTheGame(PageCase):
         self.assertIn("barLock.hideMark();", self.replay)                                                                                        # the bar going away takes the arrow with it
         self.assertIn("ev.type === 'pointermove' && ev.movementX === 0 && ev.movementY === 0 && isLocked()", self.replay)                       # a locked browser's repeated places are not a touch: the bar still goes away
         self.assertIn("home = over ? (isLocked() ? boxElement : stageElement) : null", self.replay)                                              # a locked pointer reaches the bar inside the picture, on any screen shape
-        self.assertIn("window.antsReplayPlaceBar();", self.viewport.split("['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'].forEach")[1][:600])
+        self.assertIn("window.antsReplayPlaceBar();", self.viewport.split("function onPointerLockChange(e)")[1][:600])
         self.assertIn("barPointer: barPointer", read(os.path.join(REPO, "web", "replay_page.js")))
 
     def edge_rule(self, page):
