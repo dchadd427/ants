@@ -725,9 +725,9 @@ if (canvas) {
         if (!e.isTrusted || handingOver || isLocked() || e.button !== 0 || antsGameTouches() !== 0 || isOverlayModalOpen()) return;
         var inMatch = false;
         try {
-            inMatch = isReadyToPlay && !ANTS_REPLAY_MODE && typeof Module !== 'undefined' && !!Module._ants_match_running && Module._ants_match_running() === 1 && !isInCountdown();
+            inMatch = isReadyToPlay && typeof Module !== 'undefined' && !!Module._ants_match_running && Module._ants_match_running() === 1 && !isInCountdown();
         } catch (err) {}
-        if (!isStageFullscreen() && !inMatch) return;
+        if (!isStageFullscreen() && !inMatch && !ANTS_REPLAY_MODE) return;
         var rect = getCanvasRect();
         if (!rect) return;
         var retake = lockHeldOnce && !lockRefused;

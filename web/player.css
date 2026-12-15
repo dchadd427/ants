@@ -1103,3 +1103,11 @@ body.embed #stats-btn {
   display: none !important;
 }
 body.embed { padding: 0; }
+
+/* Replay / Live Spectate player-focus bar chips */
+.rbar .seg.follow button { display: inline-flex; align-items: center; gap: 4px; padding: 0 7px; font-size: 11px; }
+.rbar .seg.follow .fdot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+.rbar .seg.follow .fdot.f0 { background: #22c55e; }
+.rbar .seg.follow .fdot.f1 { background: #ef4444; }
+.rbar .seg.follow .fdot.f2 { background: #3b82f6; }
+.rbar .seg.follow .fdot.f3 { background: #9ca3af; }
