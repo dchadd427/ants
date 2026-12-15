@@ -205,7 +205,7 @@ class TheLine(WorldTest):
             self.w.clock.now += 3
             self.w.chat.on_text(self.alice, json.dumps({"t": "say", "text": text, "img": self.w.pending(ALICE)}))
         self.assertEqual([l["text"] for l in self.reader.kinds("line")], ["", ""])
-        for text, code in (("a <b> caption", "bad"), ("x" * 1001, "long"), (7, "bad")):
+        for text, code in (("a <b> caption", "bad"), ("x" * 2001, "long"), (7, "bad")):
             name = self.w.pending(ALICE)
             self.w.say_image(self.alice, text, name)
             self.assertEqual(self.alice.codes()[-1], code, text)

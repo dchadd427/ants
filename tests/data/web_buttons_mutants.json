@@ -1,54 +1,54 @@
 {
- "note": "Mutants of the teal buttons' texture (docs: tests/scripts/test_web_buttons.py): the weave, the forced-colors guard, the chosen state, the press, the hover color, the order of a face (an old order makes the declaration invalid), the focus outline, the disabled filter. Run with `python3 tools/mutate.py tests/data/web_buttons_mutants.json --keep-going --jobs 1`; every one must be caught.",
- "mutants": [
-  {
-   "id": "forced_colors_keeps_the_words_shadow",
-   "file": "web/player.css",
-   "old": "    --sheen: linear-gradient(#0000, #0000);\n    --btn-text: none;\n  }",
-   "new": "    --sheen: linear-gradient(#0000, #0000);\n  }",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "hover_color_not_darkened",
-   "file": "web/front/classic.css",
-   "old": "--teal-hi: #2f6f5a;",
-   "new": "--teal-hi: #31765f;",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "one_file_keeps_the_old_order",
-   "file": "web/game_menu.css",
-   "old": ".gm-back { background: var(--sheen) var(--teal, #1f4f40);",
-   "new": ".gm-back { background: var(--teal, #1f4f40) var(--sheen);",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "one_face_keeps_the_old_order",
-   "file": "web/front/mapmaker.css",
-   "old": ".open-chip { min-height: 36px; padding: 4px 10px; font-size: 13.5px; cursor: pointer; color: var(--cream); background: var(--sheen) var(--teal);",
-   "new": ".open-chip { min-height: 36px; padding: 4px 10px; font-size: 13.5px; cursor: pointer; color: var(--cream); background: var(--teal) var(--sheen);",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "a_transition_on_the_button",
-   "file": "web/front/classic.css",
-   "old": "cursor: pointer; text-shadow: var(--btn-text); }",
-   "new": "cursor: pointer; text-shadow: var(--btn-text); transition: background .15s; }",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  },
-  {
-   "id": "the_light_reaches_26_percent",
-   "file": "web/front/classic.css",
-   "old": "rgba(255, 255, 255, 0) 18%",
-   "new": "rgba(255, 255, 255, 0) 26%",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons tests.scripts.test_web_game"
-  },
-  {
-   "id": "leave_has_the_old_bevel",
-   "file": "web/game_menu.css",
-   "old": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: var(--bevel), 3px 4px 0 #3b0d10; }",
-   "new": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: inset 1px 1px 0 #ffd4cf, 3px 4px 0 #3b0d10; }",
-   "test": "python3 -m unittest tests.scripts.test_web_buttons"
-  }
- ]
+  "note": "Mutants of the teal buttons' texture (docs: tests/scripts/test_web_buttons.py): the weave, the forced-colors guard, the chosen state, the press, the hover color, the order of a face (an old order makes the declaration invalid), the focus outline, the disabled filter. Run with `python3 tools/mutate.py tests/data/web_buttons_mutants.json --keep-going --jobs 1`; every one must be caught.",
+  "mutants": [
+    {
+      "id": "forced_colors_keeps_the_words_shadow",
+      "file": "web/player.css",
+      "old": "    --sheen: linear-gradient(#0000, #0000);\n    --btn-text: none;\n  }",
+      "new": "    --sheen: linear-gradient(#0000, #0000);\n  }",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "hover_color_not_darkened",
+      "file": "web/front/classic.css",
+      "old": "--teal-hi: #2f6f5a;",
+      "new": "--teal-hi: #31765f;",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "one_file_keeps_the_old_order",
+      "file": "web/game_menu.css",
+      "old": ".gm-back { background: var(--sheen) var(--teal, #1f4f40);",
+      "new": ".gm-back { background: var(--teal, #1f4f40) var(--sheen);",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "one_face_keeps_the_old_order",
+      "file": "web/front/mapmaker.css",
+      "old": ".open-chip { min-height: 36px; padding: 4px 10px; font-size: 13.5px; cursor: pointer; color: var(--text, var(--cream)); background: var(--glass-card, var(--teal));",
+      "new": ".open-chip { min-height: 36px; padding: 4px 10px; font-size: 13.5px; cursor: pointer; color: var(--text, var(--cream)); background: linear-gradient(180deg, var(--teal), var(--teal));",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "a_transition_on_the_button",
+      "file": "web/front/classic.css",
+      "old": "cursor: pointer; text-shadow: var(--btn-text); }",
+      "new": "cursor: pointer; text-shadow: var(--btn-text); transition: background .15s; }",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    },
+    {
+      "id": "the_light_reaches_26_percent",
+      "file": "web/front/classic.css",
+      "old": "rgba(255, 255, 255, 0) 18%",
+      "new": "rgba(255, 255, 255, 0) 26%",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons tests.scripts.test_web_game"
+    },
+    {
+      "id": "leave_has_the_old_bevel",
+      "file": "web/game_menu.css",
+      "old": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: var(--bevel), 3px 4px 0 #3b0d10; }",
+      "new": ".gm-leave { background: var(--sheen) #9d0d17; box-shadow: inset 1px 1px 0 #ffd4cf, 3px 4px 0 #3b0d10; }",
+      "test": "python3 -m unittest tests.scripts.test_web_buttons"
+    }
+  ]
 }

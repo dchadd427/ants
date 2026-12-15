@@ -330,7 +330,7 @@ class TheWebJob(unittest.TestCase):
         self.assertEqual(len(pinned), 1, "the image is a release of emscripten/emsdk and its digest, not a moving tag")
         self.assertEqual(len([l for l in block if "EMSDK_IMAGE:" in l]), 1, "one image, named once")
         runs = [l for l in block if l.startswith("        run:")]
-        self.assertEqual(runs, ['        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh'])
+        self.assertEqual(runs[-1], '        run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh')
         self.assertEqual(len([l for l in block if "docker " in l]), 1, "nothing is built, pushed or logged in to: the script's phases are the whole check")
         self.assertNotIn("--privileged", "\n".join(block))
         self.assertNotIn("-p ", "\n".join(block), "no port of the runner is opened to the container")

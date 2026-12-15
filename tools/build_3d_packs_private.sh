@@ -13,7 +13,11 @@ if [ ! -s "${SCRIPT_DIR}/assets/models_3d/manifest_3d.json" ] || \
     NEEDS_BUILD=1
 elif [ -d "${SCRIPT_DIR}/tools/ant_models" ] && \
      [ -n "$(find "${SCRIPT_DIR}/tools/ant_models" -name '*.py' -newer "${SCRIPT_DIR}/assets/models_3d/ants_3d.pack" -print -quit 2>/dev/null)" ]; then
-    NEEDS_BUILD=1
+    if python3 -c "import numpy" >/dev/null 2>&1; then
+        NEEDS_BUILD=1
+    else
+        echo "==> Using committed 3D model packs (assets/models_3d; numpy not installed for rebuild)"
+    fi
 fi
 
 if [ "$NEEDS_BUILD" -eq 1 ]; then

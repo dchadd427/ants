@@ -376,7 +376,7 @@ void the_grid_reads_relative_anchors() {
     const ants::sim::TileCell& above = g.get_cell(3, 2);
     check(above.anchor_y == -2 && above.anchor_x == 3, "an anchor above the map stays negative in a map of more than 256 rows: (-2, 3), got (" + std::to_string(above.anchor_y) + ", " + std::to_string(above.anchor_x) + ")");
     const ants::sim::TileCell& bomb = g.get_cell(7, 20);
-    check(bomb.anchor_y == -1 && bomb.anchor_x == -1 && bomb.interactive_owner == 2, "a bomb tile has no anchor and keeps its owner");
+    check(bomb.anchor_y == -1 && bomb.anchor_x == -1 && bomb.interactive_owner == 255, "a bomb tile has no anchor and loads as neutral hazard");
     const ants::sim::TileCell& empty = g.get_cell(1, 1);
     check(empty.anchor_y == -1 && empty.anchor_x == -1, "an empty cell has no anchor");
     check(g.rules() == tall.rules && tall.rules == ants::assets::LVL_RULES_LONG_ORDERS, "a blank Extended map with a side above 256 is at rules 2 and the Grid plays it as rules 2");

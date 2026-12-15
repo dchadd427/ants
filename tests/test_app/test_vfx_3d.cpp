@@ -1335,7 +1335,7 @@ void run_cpu_tests() {
         ASSERT_TRUE(webgl_land.find("texture(u_bakedLandArray,") != std::string::npos);
         const size_t baked_pos = webgl_land.find("texture(u_bakedLandArray,");
         ASSERT_TRUE(baked_pos != std::string::npos);
-        const size_t q2_pos = webgl_land.find("if (u_quality >= 2)", baked_pos);
+        const size_t q2_pos = webgl_land.find("if (u_quality >= 1)", baked_pos);
         const size_t detail_lut_pos = webgl_land.find("texture(u_detailLut, vec3(p * 0.42, 0.0))", baked_pos);
         const size_t micro_pos = webgl_land.find("tgNoise(p * 14.5)", baked_pos);
         const size_t desktop_branch_pos = webgl_land.find("#else", baked_pos);

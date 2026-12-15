@@ -54,12 +54,10 @@ class TheLink(unittest.TestCase):
 
     @needs("web/matches.html", "web/match.html")
     def test_the_pages_of_the_match_history_mark_their_place_in_the_bar_and_the_tab_agrees(self):
-        for file, label in (("matches.html", "Matches"), ("match.html", "Matches")):
+        for file, nav_page in (("matches.html", "matches"), ("match.html", "match")):
             page = read("web", file)
-            row = re.search(r'<nav aria-label="Pages">(.*?)</nav>', page, re.S).group(1)
-            links = re.findall(r'<a class="btn[a-z ]*" href="([^"]+)"([^>]*)>(?:<span>)?([^<]+)', row)
-            self.assertEqual([l[2] for l in links][1:3], ["Matches", "Map maker"], file)                  # (the bar's row: Home, Matches, Map maker, ...)
-            self.assertIn('aria-current="page"', [l for l in links if l[2] == label][0][1], file)       # (a page marks its own place)
+            self.assertRegex(page, r'<header class="topnav topnav--site"[^>]*data-topnav-page="%s"' % nav_page, file)
+            self.assertIn('<script src="/site_topnav.js"></script>', page, file)
         for file, title in (("matches.html", "Matches"), ("match.html", "Match")):
             self.assertIn("<title>%s \u2014 Ants!@@SITE_TITLE@@</title>" % title, read("web", file))     # (the tab's title agrees with the link)
 
@@ -104,7 +102,9 @@ class ThePlayerPage(unittest.TestCase):
 
     def test_everything_of_the_replay_is_hidden_unless_the_address_asks_for_a_replay(self):
         self.assertIn("body:not(.replay) .rep-only { display: none !important; }", self.css)
-        self.assertIn("if (/(^|[?&])(replay|live|local)=/.test(window.location.search)) document.body.className += ' replay';", self.page)     # (a file of your own, local=<id>, is a replay of the page too: tests/scripts/test_web_replay_open.py)
+        init = read("web", "player_init.js")
+        self.assertIn('<script src="player_init.js"></script>', self.page)
+        self.assertIn("if (/(^|[?&])(replay|live|local)=/.test(q)) document.body.className += ' replay';", init)     # (a file of your own, local=<id>, is a replay of the page too: tests/scripts/test_web_replay_open.py)
         self.assertIn("var ANTS_REPLAY_MODE = /(^|[?&])(replay|live|local)=/.test(window.location.search);", self.boot)
         self.assertIn("var ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search);", self.boot)
         self.assertIn("var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE && !/(^|[?&])replay=/.test(window.location.search);", self.boot)    # (a replay's address wins over a local id, and a local id over a live one)

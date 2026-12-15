@@ -430,7 +430,7 @@ class TheText(unittest.TestCase):
         policy = re.search(r'add_header Content-Security-Policy "([^"]+)" always;', page).group(1)
         directives = dict((d.split(" ", 1)[0], d.split(" ", 1)[1] if " " in d else "") for d in policy.split("; "))
         self.assertEqual(directives, {"default-src": "'self'", "script-src": "'self' 'wasm-unsafe-eval'", "style-src": "'self' 'unsafe-inline'", "img-src": "'self' data: blob:", "connect-src": "'self' $ants_ws_sources", "object-src": "'none'",
-                                      "base-uri": "'none'", "frame-ancestors": "'self'"})
+                                      "base-uri": "'none'", "form-action": "'self'", "frame-ancestors": "'self'"})
         self.assertNotIn("'unsafe-eval'", policy)
         self.assertNotRegex(policy, r"script-src[^;]*unsafe-inline")                         # (no inline script, ever)
         for header in ('add_header X-Frame-Options "SAMEORIGIN" always;', 'add_header Referrer-Policy "no-referrer" always;', 'add_header Cache-Control "no-cache, must-revalidate" always;',

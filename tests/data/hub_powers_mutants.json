@@ -49,29 +49,29 @@
   {
    "id": "a_refused_power_is_bad",
    "file": "hub/chat.py",
-   "old": "        if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):\n            return self.mistake(peer, \"power\")",
-   "new": "        if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):\n            return self.mistake(peer, \"bad\")",
+   "old": "            return self.mistake(peer, \"role\", count=False)         # (no longer a moderator: the answer is fresh, and it says none)\n        if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):\n            return self.mistake(peer, \"power\")",
+   "new": "            return self.mistake(peer, \"role\", count=False)         # (no longer a moderator: the answer is fresh, and it says none)\n        if not allowed(name, actor, self.roles.role_of(target) if target is not None else None, target == me.account_id):\n            return self.mistake(peer, \"bad\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "an_unknown_person_is_bad",
    "file": "hub/chat.py",
-   "old": "                return None, None, \"who\"",
-   "new": "                return None, None, \"bad\"",
+   "old": "            if refusal:\n                return None, None, refusal\n            if target is None or (name == \"kick\" and not self.sockets_of(target)):\n                return None, None, \"who\"\n        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None\n\n    def person_of(self, word, name):",
+   "new": "            if refusal:\n                return None, None, refusal\n            if target is None or (name == \"kick\" and not self.sockets_of(target)):\n                return None, None, \"bad\"\n        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None\n\n    def person_of(self, word, name):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_kick_of_a_person_who_is_not_here_goes_on",
    "file": "hub/chat.py",
-   "old": "            if target is None or (name == \"kick\" and not self.sockets_of(target)):",
-   "new": "            if target is None:",
+   "old": "            target, refusal = self.person_of(arg, name)\n            if refusal:\n                return None, None, refusal\n            if target is None or (name == \"kick\" and not self.sockets_of(target)):\n                return None, None, \"who\"\n        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None",
+   "new": "            target, refusal = self.person_of(arg, name)\n            if refusal:\n                return None, None, refusal\n            if target is None:\n                return None, None, \"who\"\n        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "the_hubs_own_line_may_be_deleted_from_the_chat",
    "file": "hub/chat.py",
-   "old": "            if target == \"\":\n                return None, None, \"power\"",
-   "new": "            if False:\n                return None, None, \"power\"",
+   "old": "            if target == \"\":\n                return None, None, \"power\"                          # (a line of the hub's own is nobody's to delete from the chat)",
+   "new": "            if False:\n                return None, None, \"power\"                          # (a line of the hub's own is nobody's to delete from the chat)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -98,15 +98,15 @@
   {
    "id": "a_command_from_an_account_with_no_role_is_a_line",
    "file": "hub/chat.py",
-   "old": "        elif line.startswith(\"/\"):",
-   "new": "        elif line.startswith(\"/\") and not line.lower().startswith(\"/bans\"):",
+   "old": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif line.startswith(\"/\"):",
+   "new": "            line = line[1:]                                        # (`//` is one slash of a line: it goes the way every line goes, with every limit)\n        elif line.startswith(\"/\") and not line.lower().startswith(\"/bans\"):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_good_command_is_not_answered_ok",
    "file": "hub/chat.py",
-   "old": "        peer.send_text(dumps({\"t\": \"ok\", \"c\": name}))",
-   "new": "        pass",
+   "old": "            self.announce(\"%s was banned.\" % shown, me)\n        peer.send_text(dumps({\"t\": \"ok\", \"c\": name}))",
+   "new": "            self.announce(\"%s was banned.\" % shown, me)\n        pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -126,15 +126,15 @@
   {
    "id": "a_ban_does_not_close_the_sockets",
    "file": "hub/chat.py",
-   "old": "            self.remove(self.sockets_of(target), \"banned\")",
-   "new": "            pass",
+   "old": "            self.presence.forget(target)                           # (a ban takes the Away row too, whether or not a socket is open)\n            self.remove(self.sockets_of(target), \"banned\")",
+   "new": "            self.presence.forget(target)                           # (a ban takes the Away row too, whether or not a socket is open)\n            pass",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_ban_ends_the_logins",
    "file": "hub/chat.py",
-   "old": "            self.remove(self.sockets_of(target), \"banned\")",
-   "new": "            self.store.end_sessions(target)\n            self.remove(self.sockets_of(target), \"banned\")",
+   "old": "            self.presence.forget(target)                           # (a ban takes the Away row too, whether or not a socket is open)\n            self.remove(self.sockets_of(target), \"banned\")",
+   "new": "            self.presence.forget(target)                           # (a ban takes the Away row too, whether or not a socket is open)\n            self.store.end_sessions(target)\n            self.remove(self.sockets_of(target), \"banned\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -168,8 +168,8 @@
   {
    "id": "the_line_is_not_kept_in_the_history",
    "file": "hub/chat.py",
-   "old": "        self.ring.append(entry)\n        self.broadcast(dict({\"t\": \"line\"}, **self.line_of(entry)))",
-   "new": "        self.broadcast(dict({\"t\": \"line\"}, **self.line_of(entry)))",
+   "old": "                self.on_store_error(e)\n            return\n        self.ring.append(entry)\n        self.broadcast(dict({\"t\": \"line\"}, **self.line_of(entry)))\n\n    def ban_named(self, username):",
+   "new": "                self.on_store_error(e)\n            return\n        self.broadcast(dict({\"t\": \"line\"}, **self.line_of(entry)))\n\n    def ban_named(self, username):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -217,15 +217,15 @@
   {
    "id": "the_name_in_a_kick_line_is_the_username",
    "file": "hub/chat.py",
-   "old": "            shown = sockets[0].identity.name",
-   "new": "            shown = sockets[0].identity.username",
+   "old": "            sockets = self.sockets_of(target)\n            shown = sockets[0].identity.name",
+   "new": "            sockets = self.sockets_of(target)\n            shown = sockets[0].identity.username",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_line_is_made_before_the_command_is_checked",
    "file": "hub/chat.py",
-   "old": "        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"",
-   "new": "        self.announce(\"%s was banned.\" % arg) if name == \"ban\" else None\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"",
+   "old": "            return self.mistake(peer, \"power\")\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
+   "new": "            return self.mistake(peer, \"power\")\n        self.announce(\"%s was banned.\" % arg) if name == \"ban\" else None\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -245,8 +245,8 @@
   {
    "id": "bans_goes_to_everybody",
    "file": "hub/chat.py",
-   "old": "            return peer.send_text(dumps({\"t\": \"bans\", \"rows\": rows}))",
-   "new": "            return self.broadcast({\"t\": \"bans\", \"rows\": rows})",
+   "old": "            rows = [{\"u\": who, \"at\": at} for _, who, at, _ in reversed(self.store.bans())][:BANS_SHOWN]\n            return peer.send_text(dumps({\"t\": \"bans\", \"rows\": rows}))",
+   "new": "            rows = [{\"u\": who, \"at\": at} for _, who, at, _ in reversed(self.store.bans())][:BANS_SHOWN]\n            return self.broadcast({\"t\": \"bans\", \"rows\": rows})",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -266,8 +266,8 @@
   {
    "id": "an_action_does_not_look_at_the_answers_again",
    "file": "hub/chat.py",
-   "old": "        if not self.roles.fresh(accounts):\n            return self.mistake(peer, \"role\", count=False)\n        actor = ",
-   "new": "        actor = ",
+   "old": "        if refusal:\n            return self.mistake(peer, refusal)\n        if not self.roles.fresh(accounts):\n            return self.mistake(peer, \"role\", count=False)\n        actor = self.roles.role_of(me.account_id)\n        if actor == \"none\":\n            return self.mistake(peer, \"role\", count=False)         # (no longer a moderator: the answer is fresh, and it says none)",
+   "new": "        if refusal:\n            return self.mistake(peer, refusal)\n        actor = self.roles.role_of(me.account_id)\n        if actor == \"none\":\n            return self.mistake(peer, \"role\", count=False)         # (no longer a moderator: the answer is fresh, and it says none)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
@@ -287,8 +287,8 @@
   {
    "id": "a_second_command_is_not_held",
    "file": "hub/chat.py",
-   "old": "        if peer in self.busy:\n            return self.mistake(peer, \"rate\", count=False)",
-   "new": "        if False:\n            return self.mistake(peer, \"rate\", count=False)",
+   "old": "        within the last minute; otherwise it waits (a task of its own, one at a time for a socket; a second command meanwhile is `rate`) for an urgent lookup of them, and is refused `role` if that does not give them.\"\"\"\n        if peer in self.busy:\n            return self.mistake(peer, \"rate\", count=False)",
+   "new": "        within the last minute; otherwise it waits (a task of its own, one at a time for a socket; a second command meanwhile is `rate`) for an urgent lookup of them, and is refused `role` if that does not give them.\"\"\"\n        if False:\n            return self.mistake(peer, \"rate\", count=False)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
@@ -441,8 +441,8 @@
   {
    "id": "the_waiting_task_is_not_held",
    "file": "hub/chat.py",
-   "old": "        self.busy[peer] = task\n",
-   "new": "",
+   "old": "            return self.mistake(peer, \"rate\")                       # (a moderator who asks for too many lookups at once: refused here, before the hub's share is touched, and counted as a mistake; the buckets are keyed by the run's key of the account, not the id)\n        task = asyncio.ensure_future(self.wait_and_carry_out(peer, job, accounts))\n        self.busy[peer] = task\n        task.add_done_callback(lambda done, peer=peer: self.finished(peer, done))\n",
+   "new": "            return self.mistake(peer, \"rate\")                       # (a moderator who asks for too many lookups at once: refused here, before the hub's share is touched, and counted as a mistake; the buckets are keyed by the run's key of the account, not the id)\n        task = asyncio.ensure_future(self.wait_and_carry_out(peer, job, accounts))\n        task.add_done_callback(lambda done, peer=peer: self.finished(peer, done))\n",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
@@ -455,8 +455,8 @@
   {
    "id": "a_ban_leaves_no_row",
    "file": "hub/chat.py",
-   "old": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))",
-   "new": "            self.store.ban(target, by, label)",
+   "old": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))",
+   "new": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, by, label)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLog tests.scripts.test_hub_powers.TheCommandLine tests.scripts.test_hub_powers.TheReference"
   },
   {
@@ -476,15 +476,15 @@
   {
    "id": "a_deletion_of_a_line_of_one_s_own_is_logged",
    "file": "hub/chat.py",
-   "old": "note=None if target == me.account_id else (by, kind, whom, str(arg))",
-   "new": "note=(by, kind, whom, str(arg))",
+   "old": "            if not self.store.delete_line(arg, by, note=None if target == me.account_id else (by, kind, whom, str(arg))):",
+   "new": "            if not self.store.delete_line(arg, by, note=(by, kind, whom, str(arg))):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.ThePowerTable tests.scripts.test_hub_powers.ThePowersOfEveryRole tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_ban_keeps_the_id_of_the_moderator",
    "file": "hub/chat.py",
-   "old": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))",
-   "new": "            self.store.ban(target, me.account_id, label, note=(by, \"ban\", whom, \"\"))",
+   "old": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))",
+   "new": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, me.account_id, label, note=(by, \"ban\", whom, \"\"))",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLog tests.scripts.test_hub_powers.TheCommandLine tests.scripts.test_hub_powers.TheReference"
   },
   {
@@ -707,15 +707,15 @@
   {
    "id": "a_moderator_has_no_share_of_their_own",
    "file": "hub/chat.py",
-   "old": "        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):\n            return self.mistake(peer, \"rate\")",
-   "new": "        if False:\n            return self.mistake(peer, \"rate\")",
+   "old": "        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):\n            return self.mistake(peer, \"rate\")                       # (a moderator who asks for too many lookups at once: refused here, before the hub's share is touched, and counted as a mistake; the buckets are keyed by the run's key of the account, not the id)",
+   "new": "        if False:\n            return self.mistake(peer, \"rate\")                       # (a moderator who asks for too many lookups at once: refused here, before the hub's share is touched, and counted as a mistake; the buckets are keyed by the run's key of the account, not the id)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
    "id": "the_share_of_a_moderator_is_the_share_of_the_hub",
    "file": "hub/chat.py",
-   "old": "        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):",
-   "new": "        if not self.wait_limits.take(\"x\", self.clock()):",
+   "old": "            return self.carry_out(peer, job)\n        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):",
+   "new": "            return self.carry_out(peer, job)\n        if not self.wait_limits.take(\"x\", self.clock()):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
@@ -735,43 +735,43 @@
   {
    "id": "kicks_and_bans_have_no_budget",
    "file": "hub/chat.py",
-   "old": "        if not self.named_limits.take(self.key_of(by.account_id), self.clock()):\n            return\n",
-   "new": "        if False:\n            return\n",
+   "old": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if not self.named_limits.take(self.key_of(by.account_id), self.clock()):\n            return\n        try:",
+   "new": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if False:\n            return\n        try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "the_budget_of_lines_is_the_hubs",
    "file": "hub/chat.py",
-   "old": "not self.named_limits.take(self.key_of(by.account_id), self.clock())",
-   "new": "not self.named_limits.take(\"x\", self.clock())",
+   "old": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if not self.named_limits.take(self.key_of(by.account_id), self.clock()):",
+   "new": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if not self.named_limits.take(\"x\", self.clock()):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_refused_ban_spends_the_budget",
    "file": "hub/chat.py",
-   "old": "        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n",
-   "new": "        if name == \"ban\":\n            self.named_limits.take(self.key_of(me.account_id), self.clock())\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n",
+   "old": "        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
+   "new": "        if name == \"ban\":\n            self.named_limits.take(self.key_of(me.account_id), self.clock())\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "a_refused_kick_spends_the_budget",
    "file": "hub/chat.py",
-   "old": "        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n",
-   "new": "        if name == \"kick\":\n            self.named_limits.take(self.key_of(me.account_id), self.clock())\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n",
+   "old": "        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
+   "new": "        if name == \"kick\":\n            self.named_limits.take(self.key_of(me.account_id), self.clock())\n        by, whom = self.ref(me.account_id), self.ref(target) if target is not None else \"\"\n        label = self.label_of(target, arg) if target is not None and name in (\"mute\", \"ban\") else arg",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
    "id": "the_share_is_kept_by_the_id",
    "file": "hub/chat.py",
-   "old": "self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock())",
-   "new": "self.wait_limits.take(peer.identity.account_id, self.clock())",
+   "old": "            return self.carry_out(peer, job)\n        if not self.wait_limits.take(self.key_of(peer.identity.account_id), self.clock()):",
+   "new": "            return self.carry_out(peer, job)\n        if not self.wait_limits.take(peer.identity.account_id, self.clock()):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheck tests.scripts.test_hub_powers.TheOfflineTarget"
   },
   {
    "id": "the_budget_of_lines_is_kept_by_the_id",
    "file": "hub/chat.py",
-   "old": "self.named_limits.take(self.key_of(by.account_id), self.clock())",
-   "new": "self.named_limits.take(by.account_id, self.clock())",
+   "old": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if not self.named_limits.take(self.key_of(by.account_id), self.clock()):",
+   "new": "        one every `named_lines_refill_seconds`): the kick or the ban is done, its `ok` and its row of the log are there, and the line is not made, so that the history is not pushed out.\"\"\"\n        if not self.named_limits.take(by.account_id, self.clock()):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheNamedLine tests.scripts.test_hub_powers.TheCommands"
   },
   {
@@ -798,22 +798,22 @@
   {
    "id": "a_line_of_the_hubs_own_is_not_refused",
    "file": "hub/chat.py",
-   "old": "            if target == \"\":\n                return None, \"power\"\n            return target, None",
-   "new": "            if target == \"\":\n                return None, \"who\"\n            return target, None",
+   "old": "            target = self.store.account_of_line(int(word[1:]))\n            if target is None:\n                return None, \"bad\"\n            if target == \"\":\n                return None, \"power\"\n            return target, None\n        if ROW_WORD.match(word):\n            number = int(word[4:])",
+   "new": "            target = self.store.account_of_line(int(word[1:]))\n            if target is None:\n                return None, \"bad\"\n            if target == \"\":\n                return None, \"who\"\n            return target, None\n        if ROW_WORD.match(word):\n            number = int(word[4:])",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_row_of_a_person_who_left_still_names_them",
    "file": "hub/chat.py",
-   "old": "if i == number and self.sockets_of(a)]",
-   "new": "if i == number]",
+   "old": "        if ROW_WORD.match(word):\n            number = int(word[4:])\n            found = [a for a, i in self.presence.ids.items() if i == number and self.sockets_of(a)]\n            return (found[0] if len(found) == 1 else None), None\n        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else self.mute_named(word) if name == \"unmute\" else None), None",
+   "new": "        if ROW_WORD.match(word):\n            number = int(word[4:])\n            found = [a for a, i in self.presence.ids.items() if i == number]\n            return (found[0] if len(found) == 1 else None), None\n        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else self.mute_named(word) if name == \"unmute\" else None), None",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_row_number_names_every_other_row",
    "file": "hub/chat.py",
-   "old": "if i == number and self.sockets_of(a)]",
-   "new": "if i != number and self.sockets_of(a)]",
+   "old": "        if ROW_WORD.match(word):\n            number = int(word[4:])\n            found = [a for a, i in self.presence.ids.items() if i == number and self.sockets_of(a)]\n            return (found[0] if len(found) == 1 else None), None\n        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else self.mute_named(word) if name == \"unmute\" else None), None",
+   "new": "        if ROW_WORD.match(word):\n            number = int(word[4:])\n            found = [a for a, i in self.presence.ids.items() if i != number and self.sockets_of(a)]\n            return (found[0] if len(found) == 1 else None), None\n        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else self.mute_named(word) if name == \"unmute\" else None), None",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
@@ -826,8 +826,8 @@
   {
    "id": "a_ban_is_kept_under_the_typed_word",
    "file": "hub/chat.py",
-   "old": "self.store.ban(target, by, label, note=",
-   "new": "self.store.ban(target, by, arg, note=",
+   "old": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))",
+   "new": "            shown = self.shown_name(target) or label or \"Someone\"\n            self.store.ban(target, by, arg, note=(by, \"ban\", whom, \"\"))",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
@@ -840,8 +840,8 @@
   {
    "id": "the_mutes_frame_holds_a_reference",
    "file": "hub/chat.py",
-   "old": "\"until\": until}",
-   "new": "\"until\": until, \"by\": self.ref(account)}",
+   "old": "                row = {\"u\": stored or self.usernames([account]).get(account, \"\"), \"until\": until}",
+   "new": "                row = {\"u\": stored or self.usernames([account]).get(account, \"\"), \"until\": until, \"by\": self.ref(account)}",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
@@ -854,15 +854,15 @@
   {
    "id": "a_row_number_for_a_person_who_is_not_here",
    "file": "hub/chat.py",
-   "old": "if self.sockets_of(account) and account in self.presence.ids:",
-   "new": "if account in self.presence.ids:",
+   "old": "                row = {\"u\": stored or self.usernames([account]).get(account, \"\"), \"until\": until}\n                if self.sockets_of(account) and account in self.presence.ids:",
+   "new": "                row = {\"u\": stored or self.usernames([account]).get(account, \"\"), \"until\": until}\n                if account in self.presence.ids:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
    "id": "the_purge_looks_two_hours_back",
    "file": "hub/chat.py",
-   "old": "- minutes * 60,",
-   "new": "- minutes * 120,",
+   "old": "                    self.store.delete_lines_since(target, int(self.store.clock()) - minutes * 60, by, note=(by, \"del\", whom, \"purge\"))",
+   "new": "                    self.store.delete_lines_since(target, int(self.store.clock()) - minutes * 120, by, note=(by, \"del\", whom, \"purge\"))",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
@@ -875,15 +875,15 @@
   {
    "id": "a_plain_ban_deletes_the_lines_too",
    "file": "hub/chat.py",
-   "old": "            if minutes:\n                try:",
-   "new": "            if True:\n                try:",
+   "old": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))\n            if minutes:\n                try:",
+   "new": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))\n            if True:\n                try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_ban_with_purge_deletes_nothing",
    "file": "hub/chat.py",
-   "old": "            if minutes:\n                try:",
-   "new": "            if not minutes:\n                try:",
+   "old": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))\n            if minutes:\n                try:",
+   "new": "            self.store.ban(target, by, label, note=(by, \"ban\", whom, \"\"))\n            if not minutes:\n                try:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheLineAndRowTargets tests.scripts.test_hub_powers.TheMutesList tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheNewCommandsKeepTheIdOut tests.scripts.test_hub_store_contract"
   },
   {
@@ -924,8 +924,8 @@
   {
    "id": "a_line_or_row_target_has_no_lookup_of_its_role",
    "file": "hub/chat.py",
-   "old": "        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None",
-   "new": "        return ([me.account_id] if (target == me.account_id and name == \"del\") or (isinstance(arg, str) and arg[:1] in \"#r\") else [me.account_id, target]), target, None",
+   "old": "            if target is None or (name == \"kick\" and not self.sockets_of(target)):\n                return None, None, \"who\"\n        return ([me.account_id] if target == me.account_id and name == \"del\" else [me.account_id, target]), target, None\n\n    def person_of(self, word, name):",
+   "new": "            if target is None or (name == \"kick\" and not self.sockets_of(target)):\n                return None, None, \"who\"\n        return ([me.account_id] if (target == me.account_id and name == \"del\") or (isinstance(arg, str) and arg[:1] in \"#r\") else [me.account_id, target]), target, None\n\n    def person_of(self, word, name):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheckOfLineAndRowTargets tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheLineAndRowTargets"
   },
   {
@@ -945,8 +945,8 @@
   {
    "id": "an_unmute_by_the_kept_name_is_not_found",
    "file": "hub/chat.py",
-   "old": "self.mute_named(word) if name == \"unmute\" else None",
-   "new": "None",
+   "old": "        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else self.mute_named(word) if name == \"unmute\" else None), None",
+   "new": "        return self.account_named(word) or (self.ban_named(word) if name == \"unban\" else None), None",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_powers.TheFreshCheckOfLineAndRowTargets tests.scripts.test_hub_powers.TheBanAndPurge tests.scripts.test_hub_powers.TheLineAndRowTargets"
   }
  ]

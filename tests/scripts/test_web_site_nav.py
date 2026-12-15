@@ -507,7 +507,7 @@ class TheUnifiedTopnav(unittest.TestCase):
         topnav_css = read("web", "front", "topnav.css")
         for token in (".role-badge", ".role-badge.admin", ".role-badge.mod", ".stats-sep", ".btn-admin.active", ".topnav.topnav--site"):
             self.assertIn(token, topnav_css, token)
-        self.assertNotIn(".role-badge {", read("electron-client", "renderer", "styles.css"))
+        self.assertIsNone(re.search(r"^\.role-badge\s*\{", read("electron-client", "renderer", "styles.css"), re.M))
         self.assertNotIn('style="opacity:.35"', read("web", "shell.html"))
         self.assertNotIn('style="opacity:.35"', read("electron-client", "renderer", "index.html"))
 

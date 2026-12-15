@@ -293,20 +293,20 @@ class TheRules(WorldTest):
         self.assertEqual(self.bob.codes(), [])
 
     def test_empty_long_and_markup(self):
-        for text, code in (("", "empty"), ("   ", "empty"), ("\u202e\u200b", "empty"), ("a" * 1001, "long"), ("\U0001f600" * 1001, "long"), ("<b>", "bad"), ("a>b", "bad")):
+        for text, code in (("", "empty"), ("   ", "empty"), ("\u202e\u200b", "empty"), ("a" * 2001, "long"), ("\U0001f600" * 2001, "long"), ("<b>", "bad"), ("a>b", "bad")):
             self.w.say(self.alice, text)
             self.assertEqual(self.alice.codes()[-1], code, repr(text[:12]))
         self.assertEqual(self.reader.kinds("line"), [])
 
     def test_a_line_of_1000_code_points_is_kept_and_sent_whole(self):
-        for n, text in enumerate(("a" * 1000, "\U0001f600" * 999 + "b", "\u4f60" * 1000, "e\u0301" * 1000)):
+        for n, text in enumerate(("a" * 2000, "\U0001f600" * 1999 + "b", "\u4f60" * 2000, "e\u0301" * 2000)):
             self.w.say(self.alice, text)
             line = self.reader.kinds("line")[n]
             self.assertEqual(line["text"], unicodedata.normalize("NFC", text))
         self.assertEqual(self.alice.codes(), [])
-        self.assertEqual([l.text for l in self.w.store.recent_lines(10)][1], "\U0001f600" * 999 + "b")        # (kept whole, as it was sent)
-        self.assertEqual([l["text"] for l in self.w.chat.welcome(self.reader)["history"]][1], "\U0001f600" * 999 + "b")
-        self.w.say(self.alice, "a" * 1001)
+        self.assertEqual([l.text for l in self.w.store.recent_lines(10)][1], "\U0001f600" * 1999 + "b")        # (kept whole, as it was sent)
+        self.assertEqual([l["text"] for l in self.w.chat.welcome(self.reader)["history"]][1], "\U0001f600" * 1999 + "b")
+        self.w.say(self.alice, "a" * 2001)
         self.assertEqual(self.alice.codes(), ["long"])
         self.assertEqual(len(self.reader.kinds("line")), 4)
 

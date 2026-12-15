@@ -30,7 +30,6 @@ uint8_t compute_valid_roster(const assets::LevelData& level) noexcept {
     uint8_t mask = 0u;
     for (const auto& sp : level.anthill_spawns) {
         if (sp.team_id < 4u &&
-            sp.x >= 0 && sp.y >= 0 &&
             static_cast<uint32_t>(sp.x) < level.width() &&
             static_cast<uint32_t>(sp.y) < level.height()) {
             mask = static_cast<uint8_t>(mask | (1u << sp.team_id));
@@ -83,7 +82,6 @@ void MenuBackdrop3D::compute_anchor_from_level() noexcept {
     uint32_t count = 0u;
     for (const auto& sp : level_.anthill_spawns) {
         if (sp.team_id < 4u &&
-            sp.x >= 0 && sp.y >= 0 &&
             static_cast<uint32_t>(sp.x) < level_.width() &&
             static_cast<uint32_t>(sp.y) < level_.height()) {
             sum_x += static_cast<double>(sp.x) + 1.5;

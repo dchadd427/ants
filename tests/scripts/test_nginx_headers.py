@@ -748,7 +748,7 @@ class TheFileRuns(unittest.TestCase):
             self.assertEqual(policy["default-src"], ["'self'"], path)
             self.assertNotIn("manifest-src", policy, path)
             self.assertNotIn("https:", policy["img-src"], path)
-        self.assertEqual(parse_csp(fetch(self.live.port, "/").get("content-security-policy")), page_policy(SITE))
+        self.assertEqual(parse_csp(fetch(self.live.port, "/").get("content-security-policy")), lobby_policy(SITE))
         self.assertEqual(parse_csp(fetch(self.live.port, "/play").get("content-security-policy")), game_policy(SITE))
 
     def test_the_named_answers_for_a_server_that_is_not_there_carry_theirs(self):
@@ -764,7 +764,8 @@ class TheFileRuns(unittest.TestCase):
         self.check("the login over its limit", over[0], "hubpage")
 
     def test_the_policy_of_a_page_is_read_directive_by_directive(self):
-        for path in ("/", "/matches", "/legal", "/match?id=x", "/changelog"):
+        self.assertEqual(parse_csp(fetch(self.live.port, "/").get("content-security-policy")), lobby_policy(SITE), "/")
+        for path in ("/matches", "/legal", "/match?id=x", "/changelog"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), page_policy(SITE), path)
         for path in ("/play", "/play?live=x", "/?join=/ws&room=x"):
             self.assertEqual(parse_csp(fetch(self.live.port, path).get("content-security-policy")), game_policy(SITE), path)

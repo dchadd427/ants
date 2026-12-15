@@ -431,7 +431,7 @@ class TheCode(unittest.TestCase):
         self.assertEqual((defaults.frame_max, defaults.line_code_points, defaults.line_bytes, defaults.history_lines, defaults.retention_days, defaults.burst, defaults.refill_seconds,
                           defaults.duplicate_seconds, defaults.violations, defaults.violation_window, defaults.sockets_per_address, defaults.sockets_total, defaults.ping_seconds,
                           defaults.silence_seconds, defaults.write_buffer_max),
-                         (16384, 1000, 4000, 50, 7, 10, 0.5, 30.0, 20, 60.0, 8, 300, 25.0, 60.0, 262144))
+                         (32768, 2000, 8000, 50, 7, 10, 0.5, 30.0, 20, 60.0, 8, 300, 25.0, 60.0, 524288))
 
     def test_the_documented_limits_of_the_pictures_are_the_ones_in_the_code(self):
         doc = read(os.path.join(REPO, "docs", "HUB_PICTURES.md"))

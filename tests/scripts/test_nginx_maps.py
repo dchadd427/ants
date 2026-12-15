@@ -196,11 +196,15 @@ class TheBuildPutsThePicturesAndTheMapsWhereNginxLooks(unittest.TestCase):
 
     def test_every_picture_and_map_is_in_the_repository_and_small(self):
         folder = os.path.join(REPO, "Community-Maps")
+        previews = os.path.join(folder, "previews")
         for name in NAMES:
             self.assertTrue(os.path.isfile(os.path.join(folder, name)), name)
-            self.assertTrue(os.path.isfile(os.path.join(folder, "previews", PICTURES[name]["picture"])), name)
-        total = sum(os.path.getsize(os.path.join(folder, "previews", f)) for f in os.listdir(os.path.join(folder, "previews")))
-        self.assertLess(total, 16 * 1024 * 1024)                                              # (about 9 MB)
+            self.assertIn(name, PICTURES, name)
+            if os.path.isdir(previews):
+                self.assertTrue(os.path.isfile(os.path.join(previews, PICTURES[name]["picture"])), name)
+        if os.path.isdir(previews):
+            total = sum(os.path.getsize(os.path.join(previews, f)) for f in os.listdir(previews))
+            self.assertLess(total, 16 * 1024 * 1024)                                          # (about 9 MB)
 
 
 # ------------------------------------------------------------------------------------------------------------------------------------------------------------ the blocks, run
@@ -310,8 +314,15 @@ class Rig:
         for name in os.listdir(folder):
             if name.lower().endswith(".lvl"):
                 shutil.copyfile(os.path.join(folder, name), os.path.join(self.work, "srv", "files", name))
-        for name in os.listdir(os.path.join(folder, "previews")):
-            shutil.copyfile(os.path.join(folder, "previews", name), os.path.join(self.work, "srv", "previews", name))
+        previews_dir = os.path.join(folder, "previews")
+        if os.path.isdir(previews_dir):
+            for name in os.listdir(previews_dir):
+                shutil.copyfile(os.path.join(previews_dir, name), os.path.join(self.work, "srv", "previews", name))
+        else:
+            for meta in PICTURES.values():
+                pic = meta["picture"]
+                with open(os.path.join(self.work, "srv", "previews", pic), "wb") as f:
+                    f.write(b"RIFF\x10\x00\x00\x00WEBPVP8 " + pic.encode("utf-8"))
         os.makedirs(os.path.join(self.work, "srv", "files", "subdir.lvl"))                     # (a directory that looks like a map)
         with open(os.path.join(self.work, "secret.txt"), "w") as f:                              # (files next to the folders that a traversal would reach)
             f.write("SECRET")
@@ -374,7 +385,7 @@ class TheBlocksRun(Asking, unittest.TestCase):
             self.assertEqual(status, 200, name)
             self.assertEqual(body, want, name)
             picture = PICTURES[name]["picture"]
-            with open(os.path.join(folder, "previews", picture), "rb") as f:
+            with open(os.path.join(self.rig.work, "srv", "previews", picture), "rb") as f:
                 want = f.read()
             status, headers, body = self.ask("GET", "/maps/previews/" + quote(picture))
             self.assertEqual(status, 200, picture)

@@ -739,6 +739,9 @@ int main(int argc, char* argv[]) {
         // and back_to_room() exits cleanly (is_running() == false) instead of trapping inside native MapSelect.
         {
             SDL_setenv("ANTS_EXTERNAL_LOBBY", "1", 1);
+#if defined(_WIN32)
+            _putenv_s("ANTS_EXTERNAL_LOBBY", "1");
+#endif
             ants::app::ApplicationConfig cfg;
             cfg.headless = true;
             cfg.skip_intro = true;
@@ -754,6 +757,9 @@ int main(int argc, char* argv[]) {
             app.back_to_room();
             ASSERT_FALSE(app.is_running());
             SDL_setenv("ANTS_EXTERNAL_LOBBY", "0", 1);
+#if defined(_WIN32)
+            _putenv_s("ANTS_EXTERNAL_LOBBY", "0");
+#endif
         }
         SDL_Quit();
     } TEST_END();

@@ -7,8 +7,8 @@
   {
    "id": "a_message_to_oneself",
    "file": "hub/messages.py",
-   "old": "person is None or person.ref == mine or",
-   "new": "person is None or",
+   "old": "        mine = chat.ref(me)\n        if person is None or person.ref == mine or chat.follows.is_banned(person.ref):\n            return self.refuse(peer, handle, \"who\")                    # (a person who is banned now is nobody to write to, whatever handle the page was given before the ban)",
+   "new": "        mine = chat.ref(me)\n        if person is None or chat.follows.is_banned(person.ref):\n            return self.refuse(peer, handle, \"who\")                    # (a person who is banned now is nobody to write to, whatever handle the page was given before the ban)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -28,15 +28,15 @@
   {
    "id": "a_young_account_may_not_write",
    "file": "hub/messages.py",
-   "old": "if who.young:\n            return self.refuse(peer, handle, \"young\")",
-   "new": "if False:\n            return self.refuse(peer, handle, \"young\")",
+   "old": "            return self.refuse(peer, handle, \"muted\")\n        if who.young:\n            return self.refuse(peer, handle, \"young\")\n        person = chat.follows.by_handle(me, handle)",
+   "new": "            return self.refuse(peer, handle, \"muted\")\n        if False:\n            return self.refuse(peer, handle, \"young\")\n        person = chat.follows.by_handle(me, handle)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_long_message_is_refused",
    "file": "hub/messages.py",
-   "old": "if why is None and len(text) > limits.dm_chars:",
-   "new": "if why is None and len(text) > limits.dm_chars + 100000:",
+   "old": "    def send(self, peer, handle, raw, now, key):\n        chat, who, limits = self.chat, peer.identity, self.limits\n        me = who.account_id\n        text, why = textrules.clean_line(raw)\n        if why is None and len(text) > limits.dm_chars:\n            why = \"long\"\n        if why:\n            return self.refuse(peer, handle, why)",
+   "new": "    def send(self, peer, handle, raw, now, key):\n        chat, who, limits = self.chat, peer.identity, self.limits\n        me = who.account_id\n        text, why = textrules.clean_line(raw)\n        if why is None and len(text) > limits.dm_chars + 100000:\n            why = \"long\"\n        if why:\n            return self.refuse(peer, handle, why)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -77,8 +77,8 @@
   {
    "id": "a_blocked_sender_is_hidden_from_the_receiver",
    "file": "hub/messages.py",
-   "old": "blocked = chat.commands.ignores_ref(person.ref, mine, me)",
-   "new": "blocked = False",
+   "old": "        if why:\n            return self.refuse(peer, handle, why)\n        blocked = chat.commands.ignores_ref(person.ref, mine, me)\n        try:\n            kept = chat.store.dm_add(mine, person.ref, who.name, person.name, text, hide=blocked, keep=limits.dm_thread_max)",
+   "new": "        if why:\n            return self.refuse(peer, handle, why)\n        blocked = False\n        try:\n            kept = chat.store.dm_add(mine, person.ref, who.name, person.name, text, hide=blocked, keep=limits.dm_thread_max)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -126,8 +126,8 @@
   {
    "id": "a_report_copies_the_5_before",
    "file": "hub/messages.py",
-   "old": "person.name, why, number, self.limits.report_context)",
-   "new": "person.name, why, number, 0)",
+   "old": "        done = chat.store.report_add(mine, person.ref, peer.identity.name, person.name, why, number, self.limits.report_context)",
+   "new": "        done = chat.store.report_add(mine, person.ref, peer.identity.name, person.name, why, number, 0)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -147,8 +147,8 @@
   {
    "id": "five_reports_a_day",
    "file": "hub/messages.py",
-   "old": "if first and not self.reports.take(key, now):\n            return self.refuse(peer, handle, \"rate\")",
-   "new": "if False:\n            return self.refuse(peer, handle, \"rate\")",
+   "old": "        if first and not self.reports.take(key, now):\n            return self.refuse(peer, handle, \"rate\")                    # (a message that was reported already is the same report: it costs nothing of the day's budget)",
+   "new": "        if False:\n            return self.refuse(peer, handle, \"rate\")                    # (a message that was reported already is the same report: it costs nothing of the day's budget)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -196,15 +196,15 @@
   {
    "id": "a_person_that_holds_a_role_cannot_be_ignored",
    "file": "hub/commands.py",
-   "old": "if target is not None and (chat.roles.role_of(target) != \"none\" or self.is_owner(target)):",
-   "new": "if False:",
+   "old": "            ref = chat.ref(target)\n        if ref == chat.ref(me):\n            return self.reply(peer, \"ignore\", \"self\")\n        if target is not None and (chat.roles.role_of(target) != \"none\" or self.is_owner(target)):\n            return self.reply(peer, \"ignore\", \"staff\")\n        try:\n            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
+   "new": "            ref = chat.ref(target)\n        if ref == chat.ref(me):\n            return self.reply(peer, \"ignore\", \"self\")\n        if False:\n            return self.reply(peer, \"ignore\", \"staff\")\n        try:\n            kept = chat.store.ignore_add(chat.ref(me), ref, shown, chat.limits.ignore_max)        # (the store holds the number: a person that is on the list already is let in again)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_handle_blocks_a_person",
    "file": "hub/commands.py",
-   "old": "if any(r.match(name) for r in (followsmod.ROW_WORD, followsmod.LINE_WORD, followsmod.HANDLE_WORD)):",
-   "new": "if any(r.match(name) for r in (followsmod.ROW_WORD, followsmod.LINE_WORD)):",
+   "old": "        chat, me = self.chat, peer.identity.account_id\n        if any(r.match(name) for r in (followsmod.ROW_WORD, followsmod.LINE_WORD, followsmod.HANDLE_WORD)):\n            person, refusal = chat.follows.resolve(me, name, banned_ok=True)",
+   "new": "        chat, me = self.chat, peer.identity.account_id\n        if any(r.match(name) for r in (followsmod.ROW_WORD, followsmod.LINE_WORD)):\n            person, refusal = chat.follows.resolve(me, name, banned_ok=True)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -217,22 +217,22 @@
   {
    "id": "a_frame_has_exactly_its_keys",
    "file": "hub/messages.py",
-   "old": "if set(msg) != SHAPES[kind] or not isinstance(handle, str)",
-   "new": "if not isinstance(handle, str)",
+   "old": "    def on_frame(self, peer, kind, msg):\n        chat, who = self.chat, peer.identity\n        if who is None:\n            return chat.mistake(peer, \"login\")\n        handle = msg.get(\"h\")\n        if set(msg) != SHAPES[kind] or not isinstance(handle, str) or not HANDLE.match(handle):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        try:\n            if kind == \"dm\":",
+   "new": "    def on_frame(self, peer, kind, msg):\n        chat, who = self.chat, peer.identity\n        if who is None:\n            return chat.mistake(peer, \"login\")\n        handle = msg.get(\"h\")\n        if not isinstance(handle, str) or not HANDLE.match(handle):\n            return chat.mistake(peer, \"bad\")\n        now, key = self.clock(), chat.key_of(who.account_id)\n        try:\n            if kind == \"dm\":",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_guest_has_no_messages",
    "file": "hub/messages.py",
-   "old": "if who is None:\n            return chat.mistake(peer, \"login\")\n        handle",
-   "new": "if who is None:\n            return\n        handle",
+   "old": "    def on_frame(self, peer, kind, msg):\n        chat, who = self.chat, peer.identity\n        if who is None:\n            return chat.mistake(peer, \"login\")\n        handle = msg.get(\"h\")\n        if set(msg) != SHAPES[kind] or not isinstance(handle, str) or not HANDLE.match(handle):",
+   "new": "    def on_frame(self, peer, kind, msg):\n        chat, who = self.chat, peer.identity\n        if who is None:\n            return\n        handle = msg.get(\"h\")\n        if set(msg) != SHAPES[kind] or not isinstance(handle, str) or not HANDLE.match(handle):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_page_that_asks_too_often_is_refused",
    "file": "hub/messages.py",
-   "old": "if not self.reads.take(key, now):\n                return self.refuse(peer, handle, \"rate\")",
-   "new": "if False:\n                return self.refuse(peer, handle, \"rate\")",
+   "old": "                return self.report(peer, handle, msg.get(\"id\"), msg.get(\"why\"), now, key)\n            if not self.reads.take(key, now):\n                return self.refuse(peer, handle, \"rate\")",
+   "new": "                return self.report(peer, handle, msg.get(\"id\"), msg.get(\"why\"), now, key)\n            if False:\n                return self.refuse(peer, handle, \"rate\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
@@ -245,15 +245,15 @@
   {
    "id": "a_text_is_cleaned_as_a_line_is",
    "file": "hub/messages.py",
-   "old": "text, why = textrules.clean_line(raw)",
-   "new": "text, why = (raw if isinstance(raw, str) else None), (None if isinstance(raw, str) else \"bad\")",
+   "old": "    def send(self, peer, handle, raw, now, key):\n        chat, who, limits = self.chat, peer.identity, self.limits\n        me = who.account_id\n        text, why = textrules.clean_line(raw)\n        if why is None and len(text) > limits.dm_chars:\n            why = \"long\"",
+   "new": "    def send(self, peer, handle, raw, now, key):\n        chat, who, limits = self.chat, peer.identity, self.limits\n        me = who.account_id\n        text, why = (raw if isinstance(raw, str) else None), (None if isinstance(raw, str) else \"bad\")\n        if why is None and len(text) > limits.dm_chars:\n            why = \"long\"",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_who_is_banned_now_is_nobody_to_write_to",
    "file": "hub/messages.py",
-   "old": "person.ref == mine or chat.follows.is_banned(person.ref):",
-   "new": "person.ref == mine:",
+   "old": "        mine = chat.ref(me)\n        if person is None or person.ref == mine or chat.follows.is_banned(person.ref):\n            return self.refuse(peer, handle, \"who\")                    # (a person who is banned now is nobody to write to, whatever handle the page was given before the ban)",
+   "new": "        mine = chat.ref(me)\n        if person is None or person.ref == mine:\n            return self.refuse(peer, handle, \"who\")                    # (a person who is banned now is nobody to write to, whatever handle the page was given before the ban)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_messages tests.scripts.test_hub_store_contract"
   },
   {
