@@ -21,6 +21,7 @@ namespace ants::server {
 
 struct TestMapApiConfig {
     bool trust_client_header{true};          // take the client's address from X-Client-Address (the proxy sets it, and removes one the visitor sent); false: the address of the connection
+    const TrustedProxies* trusted_proxies{nullptr};  // when non-null, X-Client-Address is only honored if request.peer is in this set (ANTS_TRUSTED_PROXIES / --trusted-proxies)
     size_t attempts_per_hour{30};            // POST /test-maps calls for one address and hour, whatever came of them (checking a map costs time): this is the real limit
     size_t total_per_hour{600};              // ... and for all addresses together (a fence round the whole door: twenty addresses at the limit; what a flood can really cost is held by the checking window)
     size_t checks_per_window{2};             // maps that are checked in one window for all addresses together

@@ -943,6 +943,7 @@ int main(int argc, char** argv) {
         ants::server::SubmissionApiConfig ac;
         if (const char* gate_key = std::getenv("ANTS_ADMIN_GATE_SECRET")) ac.gate_secret = gate_key;
         ac.trust_client_header = !o.submit_ignore_client_header;
+        ac.trusted_proxies = &proxies;
         submit_api = std::make_unique<ants::server::SubmissionApi>(*submissions, *audit, ac);
         auto refresh = [&rooms, &submissions]() { rooms.mutable_store().set_approved(submissions->approved_maps()); };
         refresh();
@@ -1007,6 +1008,7 @@ int main(int argc, char** argv) {
         } else {
             ants::server::TestMapApiConfig tac;
             tac.trust_client_header = !o.test_map_ignore_client_header;
+            tac.trusted_proxies = &proxies;
             test_api = std::make_unique<ants::server::TestMapApi>(*test_store, tac);
             ants::server::connect_test_maps(rooms, *test_store, *test_api, []() { return static_cast<int64_t>(std::time(nullptr)); });
             log("test rooms on: maps in " + tc.dir + ", at most " + std::to_string(ants::server::TestMapStore::kMaxTestMaps) + " held and " + std::to_string(ants::server::TestMapStore::kMaxTestPerAddress) + " for one address" +

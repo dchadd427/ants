@@ -63,7 +63,7 @@ HttpResponse TestMapApi::handle(const HttpRequest& request, int64_t now_s, uint3
 HttpResponse TestMapApi::submit(const HttpRequest& request, int64_t now_s, uint32_t now_ms) {
     if (cross_site(request)) return error_reply(403, "cross_site", "This request must come from the site's own page.");
     if (!content_type_is(request, "application/octet-stream")) return error_reply(415, "bad_content_type", "Send the map file with the content type application/octet-stream.");
-    const std::string identity = client_identity(request, config_.trust_client_header);
+    const std::string identity = client_identity(request, config_.trust_client_header, config_.trusted_proxies);
     if (identity.empty()) return error_reply(400, "no_address", "The server cannot tell where this request came from.");
     if (request.query.size() > 4096) return error_reply(414, "query_too_long", "The request is too long.");          // (before anything is decoded)
     if (!allowed(identity, now_s)) return error_reply(429, "too_many_tests", "Too many test maps came in from this address or from everybody in the last hour. Please try again later.");

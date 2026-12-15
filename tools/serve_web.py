@@ -33,8 +33,21 @@ import urllib.parse
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 REVALIDATED = (".html", ".js", ".css", ".wasm", ".data")       # AGENTS.md rule 6: sent with Cache-Control: no-cache, must-revalidate
 KEPT = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".wav", ".mp3", ".ogg")
-MAP_FILE = re.compile(r"[ -.0-\[\]-~]{1,80}\.(?:lvl|LVL)")     # a name that is no path: no slash, no backslash
+MAP_FILE = re.compile(r"[ -.0-9;-@A-\[\]-~]{1,80}\.(?:lvl|LVL)")     # a name that is no path: no slash, no backslash, no colon (Windows drive-relative paths)
 ORIGINALS = ("tiny", "small", "medium", "gauntlet", "treasure", "islands")
+
+
+def safe_child_file(folder, filename):
+    """Canonical path to a regular file directly inside `folder`, or None if `filename` escapes `folder` (including symlinks and Windows drive-relative paths)."""
+    if not filename or "\x00" in filename or "/" in filename or "\\" in filename or ":" in filename or filename in (".", ".."):
+        return None
+    base = os.path.realpath(folder)
+    candidate = os.path.realpath(os.path.join(base, filename))
+    try:
+        inside = os.path.commonpath([base, candidate]) == base and candidate != base
+    except ValueError:
+        return None
+    return candidate if inside and os.path.isfile(candidate) else None
 
 
 def map_folders(given):
@@ -80,9 +93,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             front = self.front()
             return "/" + front if front and "join" not in urllib.parse.parse_qs(query) else "/index.html"
         name = path[1:]
-        if re.fullmatch(r"[A-Za-z0-9_-]+", name) and os.path.isfile(os.path.join(root, name + ".html")):
+        if re.fullmatch(r"[A-Za-z0-9_-]+", name) and safe_child_file(root, name + ".html") is not None:
             return "/" + name + ".html"
-        if path.endswith("/") and os.path.isfile(os.path.join(self.translate_path(path), "index.html")):
+        if path.endswith("/") and safe_child_file(self.translate_path(path), "index.html") is not None:
             return path + "index.html"
         return path
 
@@ -101,9 +114,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(data)
 
     def send_map(self, name, head):
+        if not MAP_FILE.fullmatch(name):
+            self.send_error(404)
+            return
         for folder in self.maps:
-            path = os.path.join(folder, name)
-            if os.path.isfile(path):
+            path = safe_child_file(folder, name)
+            if path is not None:
                 with open(path, "rb") as f:
                     data = f.read()
                 self.send_response(200)

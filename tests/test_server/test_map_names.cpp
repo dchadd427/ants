@@ -12,6 +12,7 @@
 #include "../common/test_assert.hpp"
 #include "ants_ctl/http.hpp"
 #include "ants_ctl/json.hpp"
+#include "ants_server/address_limits.hpp"
 #include "ants_server/crypto.hpp"
 #include "ants_server/map_names.hpp"
 #include "ants_server/submissions_http.hpp"
@@ -356,6 +357,19 @@ int main() {
         ASSERT_EQ(id({}, ""), std::string());
         ASSERT_EQ(id({{"x-client-address", "garbage"}}, ""), std::string());
         ASSERT_EQ(id({{"x-client-address", "2001:db8::1"}}, "").compare(0, 3, "v6:"), 0);
+
+        TrustedProxies proxies;
+        std::string why;
+        ASSERT_TRUE(TrustedProxies::parse("172.18.0.4,10.0.0.0/8", proxies, why));
+        const auto id_p = [&](const std::map<std::string, std::string>& headers, const std::string& peer, bool trust = true) {
+            return client_identity(request_with(headers, peer), trust, &proxies);
+        };
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, "172.18.0.4"), std::string("203.0.113.7"));     // trusted proxy: honored
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, "10.2.3.4"), std::string("203.0.113.7"));       // trusted CIDR: honored
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, "198.51.100.9"), std::string("198.51.100.9")); // untrusted peer: header ignored, peer used
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, "172.18.0.5"), std::string("172.18.0.5"));     // sibling non-proxy IP: header ignored
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, ""), std::string());                            // unknown peer with proxy list: header not trusted
+        ASSERT_EQ(id_p({{"x-client-address", "203.0.113.7"}}, "172.18.0.4", false), std::string("172.18.0.4"));
     } TEST_END();
 
     TEST_CASE("NM4.2 The query of a call: a value is decoded, a bad escape is refused, a key is matched whole, the first of a repeated key wins") {

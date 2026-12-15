@@ -19,6 +19,7 @@
 #include "ants_assets/lvl_writer.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
+#include "ants_server/address_limits.hpp"
 #include "ants_server/map_pictures.hpp"
 #include "ants_server/map_store.hpp"
 #include "ants_server/online_limits.hpp"
@@ -1043,6 +1044,35 @@ int main() {
         t.store->maintenance(t.now);                                                       // (nothing is old yet: nothing is asked for again)
         ASSERT_EQ(pictures.queued(), size_t{2});
 #endif
+    } TEST_END();
+
+    TEST_CASE("TM3.3 TrustedProxies is enforced on POST /test-maps: an untrusted peer spoofing X-Client-Address cannot bypass per-address rate limits") {
+        TrustedProxies proxies;
+        std::string why;
+        ASSERT_TRUE(TrustedProxies::parse("172.18.0.4", proxies, why));
+        Door t([&](TestMapApiConfig& c) {
+            c.trust_client_header = true;
+            c.trusted_proxies = &proxies;
+            c.attempts_per_hour = 2;
+            c.total_per_hour = 100;
+            c.checks_per_window = 100;
+            c.checks_per_address_window = 100;
+        });
+        for (int i = 0; i < 3; ++i) {
+            HttpRequest r = t.req("POST", "/test-maps", "kind=classic&name=Spoof" + std::to_string(i),
+                                  {{"content-type", "application/octet-stream"}, {"x-client-address", "203.0.113." + std::to_string(10 + i)}},
+                                  tiny());
+            r.peer = "198.51.100.88";
+            const HttpResponse resp = t.call(r);
+            ASSERT_EQ(resp.status, i < 2 ? 201 : 429);
+        }
+        for (int i = 0; i < 3; ++i) {
+            HttpRequest r = t.req("POST", "/test-maps", "kind=classic&name=Proxied" + std::to_string(i),
+                                  {{"content-type", "application/octet-stream"}, {"x-client-address", "203.0.113." + std::to_string(50 + i)}},
+                                  tiny());
+            r.peer = "172.18.0.4";
+            ASSERT_EQ(t.call(r).status, 201);
+        }
     } TEST_END();
 
     std::cout << "\n" << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";

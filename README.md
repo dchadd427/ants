@@ -111,6 +111,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 - [The chat commands](docs/HUB_COMMANDS.md): slash commands, autocomplete helper, and `/bots`
 - [Images in the chat](docs/HUB_IMAGES.md): image converter (`imgconv/`), size/format limits, and moderation
 - [Counting the site's visits](docs/ANALYTICS.md): cookieless privacy-first visit counter and admin Analytics tab
+- [Security audit and hardening notes](docs/SECURITY_AUDIT.md): red-team audit verdict, verified controls, fixes, and alert triage
 
 ### Building, Self-Hosting & Testing
 
