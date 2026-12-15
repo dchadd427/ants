@@ -211,11 +211,19 @@ public:
     std::array<std::vector<uint8_t>, MAX_PLAYERS> team_fog_state_{};
     uint8_t viewing_player_id_{0};
 
+    static constexpr size_t kMaxFogTiles = 16u * 1024u * 1024u;
+
+    size_t fog_tile_count() const noexcept {
+        const size_t total = static_cast<size_t>(grid_.width()) * static_cast<size_t>(grid_.height());
+        return (total <= kMaxFogTiles) ? total : kMaxFogTiles;
+    }
+
     void reset_fog_grids(size_t total_tiles) {
-        fog_revealed_.assign(total_tiles, 0u);
-        fog_visibility_.assign(total_tiles, 0u);
+        const size_t clamped = (total_tiles <= kMaxFogTiles) ? total_tiles : kMaxFogTiles;
+        fog_revealed_.assign(clamped, 0u);
+        fog_visibility_.assign(clamped, 0u);
         for (auto& g : team_fog_state_) {
-            g.assign(total_tiles, 0u);
+            g.assign(clamped, 0u);
         }
         for (auto& ant : ants_) {
             if (ant) ant->fog_tile_x = ant->fog_tile_y = -1;
@@ -289,7 +297,7 @@ public:
     }
 
     void sync_viewer_fog_from_team() {
-        const size_t total_tiles = static_cast<size_t>(grid_.width()) * static_cast<size_t>(grid_.height());
+        const size_t total_tiles = fog_tile_count();
         const uint8_t viewer = (viewing_player_id_ < MAX_PLAYERS) ? viewing_player_id_ : uint8_t{0};
         const auto& src = team_fog_state_[viewer];
         if (src.size() != total_tiles) return;
@@ -349,7 +357,7 @@ public:
 
     void update_fog_of_war() {
         if (!fog_of_war_enabled_) return;
-        const size_t total_tiles = static_cast<size_t>(grid_.width()) * static_cast<size_t>(grid_.height());
+        const size_t total_tiles = fog_tile_count();
         if (total_tiles == 0u) return;
 
         if (fog_mode_ == FogMode::Classic2State) {
