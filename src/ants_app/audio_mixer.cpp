@@ -707,11 +707,16 @@ void AudioMixer::ingest_simulation_events(const std::vector<ants::sim::AudioEven
             }
         }
 
-        // Check if sound is non-spatial, broadcast, or player score notification
+        // Check if sound is non-spatial, broadcast, or player score notification.
+        // Score-up / score-down cues use priority >= 2 so busy priority-1 world SFX never drop them.
         if ((ev.world_x == 0 && ev.world_y == 0) ||
             ev.sound_id == ants::sim::SoundID::BaseScoreUp ||
             ev.sound_id == ants::sim::SoundID::BaseScoreDn) {
-            play_sfx(ev.sound_id, event_gain, ev.priority, false, ev.owner);
+            const uint8_t eff_prio =
+                (ev.sound_id == ants::sim::SoundID::BaseScoreUp || ev.sound_id == ants::sim::SoundID::BaseScoreDn)
+                    ? std::max<uint8_t>(ev.priority, 2u)
+                    : ev.priority;
+            play_sfx(ev.sound_id, event_gain, eff_prio, false, ev.owner);
         } else {
             play_spatial(ev.sound_id, ev.world_x, ev.world_y, ev.priority, event_gain, false, ev.owner);
         }

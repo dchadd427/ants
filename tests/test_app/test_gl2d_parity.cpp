@@ -391,6 +391,71 @@ int main(int argc, char* argv[]) {
                 ASSERT_EQ(frame_diff.differing_pixels, size_t{0});
             } TEST_END();
 
+            TEST_CASE("Real OpenGL Core Gl2dBackend floating text maintains consistent physical scaling across 1x and 2x output sizes") {
+                ants::assets::AssetArchive arc;
+                ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+                constexpr int32_t kCw = 960;
+                constexpr int32_t kCh = 540;
+                auto render_and_measure = [&](int32_t out_w, int32_t out_h, double& w_norm, double& h_norm, double& cx_norm, double& cy_norm) {
+                    Gl2dBackend::configure_gl_attributes();
+                    SDL_Window* win = SDL_CreateWindow("gl_hidpi_text", 0, 0, out_w, out_h, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                    ASSERT_TRUE(win != nullptr);
+                    Renderer r;
+                    ASSERT_TRUE(r.init(win, arc, BackendKind::Gl2d));
+                    r.set_canvas_size(kCw, kCh);
+                    r.set_classic_numbers(false);
+                    ASSERT_TRUE(r.font_numbers());
+
+                    int32_t actual_w = 0, actual_h = 0;
+                    ASSERT_TRUE(r.get_output_size(actual_w, actual_h));
+                    ASSERT_TRUE(actual_w > 0 && actual_h > 0);
+
+                    r.begin_frame();
+                    r.fill_rect(0, 0, kCw, kCh, ants::assets::ColorRGBA{16, 20, 28, 255});
+                    std::vector<uint8_t> bg(static_cast<size_t>(actual_w) * static_cast<size_t>(actual_h) * 4u, 0);
+                    ASSERT_TRUE(r.backend()->read_pixels_rgba(nullptr, bg.data(), actual_w * 4));
+
+                    r.begin_frame();
+                    r.fill_rect(0, 0, kCw, kCh, ants::assets::ColorRGBA{16, 20, 28, 255});
+                    ASSERT_TRUE(r.draw_number_text("+250", 480, 270, 120, 15, ants::app::NumberAlign::Centre,
+                                                   ants::assets::ColorRGBA{255, 224, 108, 255}, true));
+                    std::vector<uint8_t> fg(static_cast<size_t>(actual_w) * static_cast<size_t>(actual_h) * 4u, 0);
+                    ASSERT_TRUE(r.backend()->read_pixels_rgba(nullptr, fg.data(), actual_w * 4));
+
+                    int32_t x0 = actual_w, y0 = actual_h, x1 = -1, y1 = -1;
+                    for (int32_t y = 0; y < actual_h; ++y) {
+                        for (int32_t x = 0; x < actual_w; ++x) {
+                            const size_t off = (static_cast<size_t>(y) * static_cast<size_t>(actual_w) + static_cast<size_t>(x)) * 4u;
+                            if (std::abs(static_cast<int>(fg[off + 0]) - static_cast<int>(bg[off + 0])) > 10 ||
+                                std::abs(static_cast<int>(fg[off + 1]) - static_cast<int>(bg[off + 1])) > 10 ||
+                                std::abs(static_cast<int>(fg[off + 2]) - static_cast<int>(bg[off + 2])) > 10) {
+                                x0 = std::min(x0, x);
+                                y0 = std::min(y0, y);
+                                x1 = std::max(x1, x);
+                                y1 = std::max(y1, y);
+                            }
+                        }
+                    }
+                    ASSERT_TRUE(x1 >= x0 && y1 >= y0);
+                    w_norm = static_cast<double>(x1 - x0 + 1) / static_cast<double>(actual_w);
+                    h_norm = static_cast<double>(y1 - y0 + 1) / static_cast<double>(actual_h);
+                    cx_norm = static_cast<double>(x0 + x1) * 0.5 / static_cast<double>(actual_w);
+                    cy_norm = static_cast<double>(y0 + y1) * 0.5 / static_cast<double>(actual_h);
+
+                    r.shutdown();
+                    SDL_DestroyWindow(win);
+                };
+
+                double w1 = 0.0, h1 = 0.0, cx1 = 0.0, cy1 = 0.0;
+                double w2 = 0.0, h2 = 0.0, cx2 = 0.0, cy2 = 0.0;
+                render_and_measure(960, 540, w1, h1, cx1, cy1);
+                render_and_measure(1920, 1080, w2, h2, cx2, cy2);
+                ASSERT_NEAR(w1, w2, 0.008);
+                ASSERT_NEAR(h1, h2, 0.008);
+                ASSERT_NEAR(cx1, cx2, 0.004);
+                ASSERT_NEAR(cy1, cy2, 0.004);
+            } TEST_END();
+
             SDL_Quit();
         }
     }
