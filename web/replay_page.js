@@ -356,8 +356,18 @@
         }
         function reach(cx, cy) { return under(cx, cy) || handleUnder(cx, cy); }
         function interactive(el) { return el && el.closest ? el.closest('button, a[href], summary, input, select') : null; }
+        function pinClient(ev, x, y) {
+            if (!ev) return ev;
+            if (ev.clientX !== x || ev.clientY !== y) {
+                try {
+                    Object.defineProperty(ev, 'clientX', { value: x, enumerable: true, configurable: true });
+                    Object.defineProperty(ev, 'clientY', { value: y, enumerable: true, configurable: true });
+                } catch (err) {}
+            }
+            return ev;
+        }
         function fire(target, type, at, buttons) {
-            target.dispatchEvent(new env.PointerEvent(type, { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y, pointerId: 1000, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: buttons }));
+            target.dispatchEvent(pinClient(new env.PointerEvent(type, { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y, pointerId: 1000, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: buttons }), at.x, at.y));
         }
         function hit(at) { return at.edge ? null : reach(at.x, at.y); }
         var api = {
@@ -398,7 +408,7 @@
                 down = null; control = null; swallow = true; taken = false;
                 fire(from, 'pointerup', at, 0);
                 if (pressed) { if (!pressed.disabled && over && interactive(over) === pressed) pressed.click(); }
-                else if (over) over.dispatchEvent(new env.MouseEvent('click', { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y }));       // (a click on the bar's own ground: the Picture window closes, as it does for a free pointer)
+                else if (over) over.dispatchEvent(pinClient(new env.MouseEvent('click', { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y }), at.x, at.y));       // (a click on the bar's own ground: the Picture window closes, as it does for a free pointer)
                 return true;
             }
         };
