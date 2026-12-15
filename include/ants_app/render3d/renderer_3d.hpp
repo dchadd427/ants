@@ -236,10 +236,10 @@ public:
     }
 
     static constexpr uint64_t web_msaa_fbo_vram_bytes(int32_t width, int32_t height, int32_t samples) noexcept {
-        if (width <= 0 || height <= 0 || samples <= 0) return 0ull;
+        if (width <= 0 || height <= 0 || samples <= 0) return uint64_t{0};
         // Multisampled RGBA8 color + DEPTH24 RBOs (samples * 8 B/px) + single-sampled RGBA8 resolve texture (4 B/px)
         return static_cast<uint64_t>(width) * static_cast<uint64_t>(height) *
-               (static_cast<uint64_t>(samples) * 8ull + 4ull);
+               (static_cast<uint64_t>(samples) * uint64_t{8} + uint64_t{4});
     }
 
     struct SceneFboTarget {

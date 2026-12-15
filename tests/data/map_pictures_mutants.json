@@ -1,90 +1,90 @@
 {
- "note": "Mutants of the pictures of the players' maps (src/ants_app/png_encode.cpp and map_thumbnail.cpp) for tools/mutate.py (docs/TESTING.md, 'Mutation checks'). Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/map_pictures_mutants.json --keep-going --jobs 1 --timeout 600. Every mutant must be caught: each breaks one rule of a picture of a map (a picture that every PNG reader decodes, the same picture as the setup screen's) against test_png_encode or test_map_preview.",
- "baseline": [
-  {
-   "build": [
-    "test_png_encode",
-    "test_map_preview"
-   ],
-   "test": "./build/tests/test_app/test_png_encode && ./build/tests/test_app/test_map_preview"
-  }
- ],
- "mutants": [
-  {
-   "id": "png_chunk_check_wrong",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "put32(out, ~crc32_of(reinterpret_cast<const uint8_t*>(out.data()) + start, out.size() - start));",
-   "new": "put32(out, crc32_of(reinterpret_cast<const uint8_t*>(out.data()) + start, out.size() - start));",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode",
-   "expect": "[png]"
-  },
-  {
-   "id": "zlib_check_wrong",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "        a = (a + data[i]) % 65521u;\n        b = (b + a) % 65521u;\n    }\n    const uint32_t adler",
-   "new": "        a = (a + data[i]) % 65520u;\n        b = (b + a) % 65521u;\n    }\n    const uint32_t adler",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode"
-  },
-  {
-   "id": "match_beyond_the_window",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "if (dist > static_cast<size_t>(kWindow)) break;",
-   "new": "if (dist > static_cast<size_t>(kWindow) * 2) break;",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode"
-  },
-  {
-   "id": "codes_not_cut_to_the_limit",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "while (total > (int64_t{1} << max_len)) {",
-   "new": "while (false && total > (int64_t{1} << max_len)) {",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode"
-  },
-  {
-   "id": "rare_symbol_gets_the_short_code",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return freq[a] > freq[b]; });",
-   "new": "std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return freq[a] < freq[b]; });",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode"
-  },
-  {
-   "id": "filter_of_a_row_not_chosen_by_cost",
-   "file": "src/ants_app/png_encode.cpp",
-   "old": "            if (cost < best_cost) {",
-   "new": "            if (cost <= best_cost) {",
-   "build": "test_png_encode",
-   "test": "./build/tests/test_app/test_png_encode"
-  },
-  {
-   "id": "thumbnail_not_centred",
-   "file": "src/ants_app/map_thumbnail.cpp",
-   "old": "    const int32_t y0 = (kMapThumbnailSide - preview.height) / 2;",
-   "new": "    const int32_t y0 = 0;",
-   "build": "test_map_preview",
-   "test": "./build/tests/test_app/test_map_preview",
-   "expect": "thumbnail"
-  },
-  {
-   "id": "thumbnail_floor_black",
-   "file": "include/ants_app/map_thumbnail.hpp",
-   "old": "constexpr uint8_t kMapThumbnailFloor[3] = {7, 11, 15};",
-   "new": "constexpr uint8_t kMapThumbnailFloor[3] = {0, 0, 0};",
-   "build": "test_map_preview",
-   "test": "./build/tests/test_app/test_map_preview",
-   "expect": "thumbnail"
-  },
-  {
-   "id": "thumbnail_without_the_minimap_fallback",
-   "file": "src/ants_app/map_thumbnail.cpp",
-   "old": "    if (!preview.valid()) preview = render_map_preview_in_box(level, palette, kMapThumbnailSide);",
-   "new": "    if (!preview.valid()) { (void)palette; preview = MapPreview{}; }",
-   "build": "test_map_preview",
-   "test": "./build/tests/test_app/test_map_preview",
-   "expect": "thumbnail"
-  }
- ]
+  "note": "Mutants of the pictures of the players' maps (src/ants_app/png_encode.cpp and map_thumbnail.cpp) for tools/mutate.py (docs/TESTING.md, 'Mutation checks'). Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/map_pictures_mutants.json --keep-going --jobs 1 --timeout 600. Every mutant must be caught: each breaks one rule of a picture of a map (a picture that every PNG reader decodes, the same picture as the setup screen's) against test_png_encode or test_map_preview.",
+  "baseline": [
+    {
+      "build": [
+        "test_png_encode",
+        "test_map_preview"
+      ],
+      "test": "./build/tests/test_app/test_png_encode && ./build/tests/test_app/test_map_preview"
+    }
+  ],
+  "mutants": [
+    {
+      "id": "png_chunk_check_wrong",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "put32(out, ~crc32_of(reinterpret_cast<const uint8_t*>(out.data()) + start, out.size() - start));",
+      "new": "put32(out, crc32_of(reinterpret_cast<const uint8_t*>(out.data()) + start, out.size() - start));",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode",
+      "expect": "[png]"
+    },
+    {
+      "id": "zlib_check_wrong",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "        a = (a + data[i]) % 65521u;\n        b = (b + a) % 65521u;\n    }\n    const uint32_t adler",
+      "new": "        a = (a + data[i]) % 65520u;\n        b = (b + a) % 65521u;\n    }\n    const uint32_t adler",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode"
+    },
+    {
+      "id": "match_beyond_the_window",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "if (dist > static_cast<size_t>(kWindow)) break;",
+      "new": "if (dist > static_cast<size_t>(kWindow) * 2) break;",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode"
+    },
+    {
+      "id": "codes_not_cut_to_the_limit",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "while (total > (int64_t{1} << max_len)) {",
+      "new": "while (false && total > (int64_t{1} << max_len)) {",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode"
+    },
+    {
+      "id": "rare_symbol_gets_the_short_code",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return freq[a] > freq[b]; });",
+      "new": "std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) { return freq[a] < freq[b]; });",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode"
+    },
+    {
+      "id": "filter_of_a_row_not_chosen_by_cost",
+      "file": "src/ants_app/png_encode.cpp",
+      "old": "            if (cost < best_cost) {",
+      "new": "            if (cost <= best_cost) {",
+      "build": "test_png_encode",
+      "test": "./build/tests/test_app/test_png_encode"
+    },
+    {
+      "id": "thumbnail_not_centred",
+      "file": "src/ants_app/map_thumbnail.cpp",
+      "old": "    const int32_t y0 = (side - preview.height) / 2;",
+      "new": "    const int32_t y0 = 0;",
+      "build": "test_map_preview",
+      "test": "./build/tests/test_app/test_map_preview",
+      "expect": "thumbnail"
+    },
+    {
+      "id": "thumbnail_floor_black",
+      "file": "include/ants_app/map_thumbnail.hpp",
+      "old": "constexpr uint8_t kMapThumbnailFloor[3] = {7, 11, 15};",
+      "new": "constexpr uint8_t kMapThumbnailFloor[3] = {0, 0, 0};",
+      "build": "test_map_preview",
+      "test": "./build/tests/test_app/test_map_preview",
+      "expect": "thumbnail"
+    },
+    {
+      "id": "thumbnail_without_the_minimap_fallback",
+      "file": "src/ants_app/map_thumbnail.cpp",
+      "old": "    if (!preview.valid()) preview = render_map_preview_in_box(level, palette, side);",
+      "new": "    if (false && !preview.valid()) preview = render_map_preview_in_box(level, palette, side);",
+      "build": "test_map_preview",
+      "test": "./build/tests/test_app/test_map_preview",
+      "expect": "thumbnail"
+    }
+  ]
 }

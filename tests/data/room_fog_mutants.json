@@ -1,146 +1,146 @@
 {
- "note": "Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, a plan with fog and a computer player is refused as a whole and the leader is told, bots and fog never mix in a Room message, the rematch keeps fog) and the codec of the message. Every mutant builds test_lobby and test_lockstep first. Run from the checkout: python3 tools/mutate.py tests/data/room_fog_mutants.json --keep-going --jobs 1.",
- "mutants": [
-  {
-   "id": "lobby_plan_takes_fog_with_a_bot",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "if (plan.fog && (plan.has_bot() || has_bot())) {",
-   "new": "if (false) {",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_refusal_takes_the_rest_of_the_plan",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "        notify(room_.leader, kNoticeFillFog);\n        return false;\n    }\n    bool changed = false;",
-   "new": "        notify(room_.leader, kNoticeFillFog);\n    }\n    bool changed = false;",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_refusal_is_silent",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "        notify(room_.leader, kNoticeFillFog);\n        return false;\n    }\n    bool changed = false;",
-   "new": "        return false;\n    }\n    bool changed = false;",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_refusal_is_not_an_ignored_plan",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "                        if (apply_plan(m)) return;                           // (a plan that the room refuses is an ignored plan, counted below: no offence at first)\n                        break;",
-   "new": "                        apply_plan(m);\n                        return;",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_plan_does_not_set_fog",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        room_.fog = plan.fog;\n        changed = true;\n    }",
-   "new": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        changed = true;\n    }",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_fog_change_is_not_shown",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "        room_.fog = plan.fog;\n        changed = true;\n    }\n    if (!changed) return true;",
-   "new": "        room_.fog = plan.fog;\n    }\n    if (!changed) return true;",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_a_guest_sets_fog",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "if (phase_ == Phase::Room && !starting_.active && seat == room_.leader) {\n                switch (guests_[seat].plans.take",
-   "new": "if (phase_ == Phase::Room && !starting_.active) {\n                switch (guests_[seat].plans.take",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_rematch_drops_fog",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "    r.fog = room_.fog;                                                                   // (protocol 28: the lobby that follows a fog match is a fog lobby until its leader says otherwise)\n",
-   "new": "",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_reopen_forgets_fog",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "    room_.mode = r.mode;\n    room_.fog = r.fog;\n",
-   "new": "    room_.mode = r.mode;\n",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "lobby_reopen_takes_fog_with_a_bot",
-   "file": "src/ants_net/lobby.cpp",
-   "old": "if (static_cast<uint8_t>(k) > kPlanKindLast || (r.fog && plan_fill_level(k) != FillLevel::None)) return false;",
-   "new": "if (static_cast<uint8_t>(k) > kPlanKindLast) return false;",
-   "build": [
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  },
-  {
-   "id": "codec_room_with_fog_and_a_bot_decodes",
-   "file": "src/ants_net/protocol.cpp",
-   "old": "    if (fog == 1) {\n        for (const PlanKind kind : m.plan) {\n            if (plan_fill_level(kind) != FillLevel::None) return false;\n        }\n        for (const RoomMsg::Slot& slot : m.slots) {\n            if (slot.state == SlotState::Bot) return false;\n        }\n    }\n",
-   "new": "",
-   "build": [
-    "test_lockstep"
-   ],
-   "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
-  },
-  {
-   "id": "codec_room_with_fog_and_a_seated_bot_decodes",
-   "file": "src/ants_net/protocol.cpp",
-   "old": "        for (const RoomMsg::Slot& slot : m.slots) {\n            if (slot.state == SlotState::Bot) return false;\n        }\n",
-   "new": "",
-   "build": [
-    "test_lockstep"
-   ],
-   "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
-  },
-  {
-   "id": "codec_plan_takes_a_fog_byte_of_two",
-   "file": "src/ants_net/protocol.cpp",
-   "old": "    m.mode = r->u8();\n    const uint8_t fog = r->u8();\n    if (!r->done() || fog > 1 || ",
-   "new": "    m.mode = r->u8();\n    const uint8_t fog = r->u8();\n    if (!r->done() || ",
-   "build": [
-    "test_lockstep"
-   ],
-   "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
-  },
-  {
-   "id": "codec_plan_never_says_fog",
-   "file": "src/ants_net/protocol.cpp",
-   "old": "    w.u8(m.fog ? 1 : 0);                                                                // (protocol 28)",
-   "new": "    w.u8(0);                                                                            // (protocol 28)",
-   "build": [
-    "test_lockstep",
-    "test_lobby"
-   ],
-   "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep && ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
-  }
- ]
+  "note": "Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, a plan with fog and a computer player is refused as a whole and the leader is told, bots and fog never mix in a Room message, the rematch keeps fog) and the codec of the message. Every mutant builds test_lobby and test_lockstep first. Run from the checkout: python3 tools/mutate.py tests/data/room_fog_mutants.json --keep-going --jobs 1.",
+  "mutants": [
+    {
+      "id": "lobby_plan_takes_fog_with_a_bot",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "if (plan.fog && (plan.has_bot() || has_bot())) {",
+      "new": "if (false) {",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_refusal_takes_the_rest_of_the_plan",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "        notify(room_.leader, kNoticeFillFog);\n        return false;\n    }\n    bool changed = false;",
+      "new": "        notify(room_.leader, kNoticeFillFog);\n    }\n    bool changed = false;",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_refusal_is_silent",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "        notify(room_.leader, kNoticeFillFog);\n        return false;\n    }\n    bool changed = false;",
+      "new": "        return false;\n    }\n    bool changed = false;",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_refusal_is_not_an_ignored_plan",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "                        if (apply_plan(m)) return;                           // (a plan that the room refuses is an ignored plan, counted below: no offence at first)\n                        break;",
+      "new": "                        apply_plan(m);\n                        return;",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_plan_does_not_set_fog",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        room_.fog = plan.fog;\n        changed = true;\n    }",
+      "new": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        changed = true;\n    }",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_fog_change_is_not_shown",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        room_.fog = plan.fog;\n        changed = true;\n    }",
+      "new": "    if (room_.fog != plan.fog) {                                 // (protocol 28)\n        room_.fog = plan.fog;\n    }",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_a_guest_sets_fog",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "if (phase_ == Phase::Room && !starting_.active && seat == room_.leader) {\n                switch (guests_[seat].plans.take",
+      "new": "if (phase_ == Phase::Room && !starting_.active) {\n                switch (guests_[seat].plans.take",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_rematch_drops_fog",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "    r.fog = room_.fog;                                                                   // (protocol 28: the lobby that follows a fog match is a fog lobby until its leader says otherwise)\n",
+      "new": "",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_reopen_forgets_fog",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "    room_.mode = r.mode;\n    room_.fog = r.fog;\n",
+      "new": "    room_.mode = r.mode;\n",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "lobby_reopen_takes_fog_with_a_bot",
+      "file": "src/ants_net/lobby.cpp",
+      "old": "if (static_cast<uint8_t>(k) > kPlanKindLast || (r.fog && plan_fill_level(k) != FillLevel::None)) return false;",
+      "new": "if (static_cast<uint8_t>(k) > kPlanKindLast) return false;",
+      "build": [
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    },
+    {
+      "id": "codec_room_with_fog_and_a_bot_decodes",
+      "file": "src/ants_net/protocol.cpp",
+      "old": "    if (fog == 1) {\n        for (const PlanKind kind : m.plan) {\n            if (plan_fill_level(kind) != FillLevel::None) return false;\n        }\n        for (const RoomMsg::Slot& slot : m.slots) {\n            if (slot.state == SlotState::Bot) return false;\n        }\n    }\n",
+      "new": "",
+      "build": [
+        "test_lockstep"
+      ],
+      "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
+    },
+    {
+      "id": "codec_room_with_fog_and_a_seated_bot_decodes",
+      "file": "src/ants_net/protocol.cpp",
+      "old": "        for (const RoomMsg::Slot& slot : m.slots) {\n            if (slot.state == SlotState::Bot) return false;\n        }\n",
+      "new": "",
+      "build": [
+        "test_lockstep"
+      ],
+      "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
+    },
+    {
+      "id": "codec_plan_takes_a_fog_byte_of_two",
+      "file": "src/ants_net/protocol.cpp",
+      "old": "    m.mode = r->u8();\n    const uint8_t fog = r->u8();\n    m.room_title = r->str8();\n    m.lighting = r->u8();\n    if (!read_packed_colors(*r, m.custom_colors)) return false;\n    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;\n    if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;\n    m.fog = fog == 1;\n    for (size_t seat = 0; seat < plan.size(); ++seat) {",
+      "new": "    m.mode = r->u8();\n    const uint8_t fog = r->u8();\n    m.room_title = r->str8();\n    m.lighting = r->u8();\n    if (!read_packed_colors(*r, m.custom_colors)) return false;\n    if (!r->done() || fog > 2 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;\n    if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;\n    m.fog = fog == 1;\n    for (size_t seat = 0; seat < plan.size(); ++seat) {",
+      "build": [
+        "test_lockstep"
+      ],
+      "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep"
+    },
+    {
+      "id": "codec_plan_never_says_fog",
+      "file": "src/ants_net/protocol.cpp",
+      "old": "    w.u8(m.fog ? 1 : 0);                                                                // (protocol 28)",
+      "new": "    w.u8(0);                                                                            // (protocol 28)",
+      "build": [
+        "test_lockstep",
+        "test_lobby"
+      ],
+      "test": "ANTS_TEST_FILTER=N2.11 timeout 900 ./build/tests/test_net/test_lockstep && ANTS_TEST_FILTER=N4.6 timeout 900 ./build/tests/test_net/test_lobby"
+    }
+  ]
 }

@@ -136,8 +136,8 @@
     {
       "id": "frame_draws_predicted_world",
       "file": "src/ants_app/application_render.cpp",
-      "old": "const auto& world = shown_world();",
-      "new": "const auto& world = view.get_world_state();",
+      "old": "        sim::SimulationEngine& view = view_sim();            // (the engine that is shown: the predicted one in a match that predicts the player's own orders)\n        const auto& world = shown_world();",
+      "new": "        sim::SimulationEngine& view = view_sim();            // (the engine that is shown: the predicted one in a match that predicts the player's own orders)\n        const auto& world = view.world();",
       "build": [
         "test_prediction_app"
       ],
@@ -169,8 +169,8 @@
     {
       "id": "ally_check_ignores_the_drawn_world",
       "file": "src/ants_app/hud_input.cpp",
-      "old": "        const sim::WorldState& drawn = world_of(sim); ",
-      "new": "        const sim::WorldState& drawn = world; ",
+      "old": "            const sim::WorldState& drawn = world_of(sim);\n            if (&drawn != &world) {",
+      "new": "            const sim::WorldState& drawn = sim.world();\n            if (&drawn != &world) {",
       "build": [
         "test_others_view"
       ],
@@ -202,8 +202,8 @@
     {
       "id": "keys_read_the_engine_not_the_picture",
       "file": "src/ants_app/hud_keys.cpp",
-      "old": "    const auto& world = world_of(sim);\n    if (view_only_ &&",
-      "new": "    const auto& world = sim.get_world_state();\n    if (view_only_ &&",
+      "old": "    const auto& world = world_of(sim);\n    const HotkeyMap& hk = active_hotkeys();",
+      "new": "    const auto& world = sim.world();\n    const HotkeyMap& hk = active_hotkeys();",
       "build": [
         "test_others_view"
       ],

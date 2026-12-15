@@ -158,8 +158,9 @@ class TheRoutesRun(unittest.TestCase):
                 f.write(data)
         maps_srv = os.path.join(cls.tmp, "community-maps")
         os.makedirs(os.path.join(maps_srv, "previews"))
-        with open(os.path.join(maps_srv, "previews", "Custom Arena.png"), "wb") as f:
-            f.write(b"\x89PNG\r\n\x1a\n a stand-in")
+        for preview_name in ("Custom Arena.png", "Easy jungle.png"):
+            with open(os.path.join(maps_srv, "previews", preview_name), "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n a stand-in")
         for name, data in (("favicon.png", b"\x89PNG\r\n\x1a\n a stand-in"), ("favicon.ico", b"\x00\x00\x01\x00 a stand-in")):        # the tab icon (stand-ins)
             with open(os.path.join(html, name), "wb") as f:
                 f.write(data)

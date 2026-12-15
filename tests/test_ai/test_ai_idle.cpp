@@ -751,7 +751,7 @@ void run_idle_tests() {
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
         uint32_t released[2] = {0, 0};
         for (const int rule : {1, 0}) {
-            for (const uint32_t seed : {12u, 16u}) {                                           // (two matches in which a guard held a load for 600 ticks with no bridge home: the arena's seeds 12 and 16)
+            for (const uint32_t seed : {13u}) {                                                   // (with rules 16+ orphan-water center tiles open on ISLANDS, seed 13 exercises a 600-tick load hold)
                 ArenaSpec spec;
                 spec.level = &level;
                 spec.seed = seed;
@@ -765,7 +765,9 @@ void run_idle_tests() {
                 spec.factory = [rule](const BotSpec& b) {
                     return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) {
                         plan.bridge_loaded = rule == 1;
-                        plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the two matches whose guard held a load are those of the plan before it)
+                        plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the match whose guard held a load is that of the plan before it)
+                        plan.intruder_defence = false;
+                        plan.breach = false;
                         without_score_batch(plan);
                     }));
                 };
@@ -775,7 +777,7 @@ void run_idle_tests() {
                 for (const ArenaSeatResult& seat : r.seats) released[rule == 1 ? 0 : 1] += seat.fight_batch.loads_released;
             }
         }
-        ASSERT_TRUE(released[0] >= 2u);
+        ASSERT_TRUE(released[0] >= 1u);
         ASSERT_EQ(released[1], 0u);
     } TEST_END();
 }

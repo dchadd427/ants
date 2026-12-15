@@ -2228,8 +2228,8 @@ int main(int argc, char* argv[]) {
                         int32_t ow = 0, oh = 0;
                         renderer.get_output_size(ow, oh);
                         if (ow <= 0 || oh <= 0) return 0u;
-                        std::vector<uint8_t> rgba(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
-                        if (!renderer.backend()->read_pixels_rgba(nullptr, rgba.data(), ow * 4)) return 0u;
+                        std::vector<uint8_t> rect_rgba(static_cast<size_t>(ow) * static_cast<size_t>(oh) * 4u, 0u);
+                        if (!renderer.backend()->read_pixels_rgba(nullptr, rect_rgba.data(), ow * 4)) return 0u;
                         const int32_t x0 = std::clamp(r.x, 0, ow);
                         const int32_t y0 = std::clamp(r.y, 0, oh);
                         const int32_t x1 = std::clamp(r.right(), 0, ow);
@@ -2238,8 +2238,8 @@ int main(int argc, char* argv[]) {
                         for (int32_t py = y0; py < y1; ++py) {
                             for (int32_t px = x0; px < x1; ++px) {
                                 const size_t off = (static_cast<size_t>(py) * static_cast<size_t>(ow) + static_cast<size_t>(px)) * 4u;
-                                acc += static_cast<uint64_t>(rgba[off]) + static_cast<uint64_t>(rgba[off + 1u]) * 3u +
-                                       static_cast<uint64_t>(rgba[off + 2u]) * 7u;
+                                acc += static_cast<uint64_t>(rect_rgba[off]) + static_cast<uint64_t>(rect_rgba[off + 1u]) * 3u +
+                                       static_cast<uint64_t>(rect_rgba[off + 2u]) * 7u;
                             }
                         }
                         return acc;

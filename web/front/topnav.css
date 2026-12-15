@@ -1548,6 +1548,18 @@
   }
 }
 
+.mobile-nav-legal {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  font-size: 12px;
+  margin-top: 6px;
+  opacity: 0.8;
+}
+.mobile-nav-legal a {
+  color: inherit;
+}
+
 @media (forced-colors: active) {
   .topnav { border-bottom: 2px solid CanvasText; box-shadow: none; }
   .topnav a, .topnav button { border: 1px solid ButtonText; }

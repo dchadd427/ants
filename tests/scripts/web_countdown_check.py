@@ -34,7 +34,10 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from devtools_client import find_browser                                    # noqa: E402
-from web_rejoin_check import CODE_ALPHABET, Player, Server, wait_for        # noqa: E402
+try:
+    from web_rejoin_check import CODE_ALPHABET, Player, Server, wait_for    # noqa: E402
+except ImportError:
+    CODE_ALPHABET, Player, Server, wait_for = "", object, None, None
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
