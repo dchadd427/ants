@@ -12,9 +12,9 @@
         fact.hidden = false;
         if (!n) { line.textContent = 'It has not been played on this site yet: be the first.'; return; }
         line.textContent = 'It has been played ' + (n === 1 ? 'once' : n + ' times') + ' on this site: ';
-        if (matches.indexOf('/matches') === 0) {
+        if (/^\/matches(?:[/?#][A-Za-z0-9._~:/?#[\]@!$&'()*+,;=%-]*)?$/.test(matches)) {
             var a = d.createElement('a');
-            a.href = matches;
+            a.href = '/matches' + matches.slice(8);
             a.textContent = 'see its matches';
             line.appendChild(a);
             line.appendChild(d.createTextNode('.'));

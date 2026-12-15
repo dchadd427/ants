@@ -127,8 +127,11 @@
     return platform.roomCodeForSlot(slotNumber, isPrivate);
   }
 
+  const SAFE_LOBBY_ART_FILES = Object.freeze(new Set(LOBBY_TILE_ART));
+
   function lobbyArtSrcForFile(file) {
-    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${file}`;
+    const safeFile = typeof file === 'string' && SAFE_LOBBY_ART_FILES.has(file) ? file : LOBBY_TILE_ART[0];
+    return `${platform.isElectron ? '../../assets/ui_3d/lobby_art/' : '/assets/ui_3d/lobby_art/'}${safeFile}`;
   }
 
   function lobbyArtSrcForSlot(slotNumber) {
@@ -7246,9 +7249,19 @@
 
   function renderWebDesktopAppCta() {
     if (platform.isElectron) {
-      const origin = String((state.settings && state.settings.serverUrl) || 'https://play.playants.org').replace(/\/+$/, '');
+      let safeOrigin = 'https://play.playants.org';
+      try {
+        const parsed = new URL(String((state.settings && state.settings.serverUrl) || safeOrigin));
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          safeOrigin = parsed.origin;
+        }
+      } catch (_) {}
       document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
-        a.setAttribute('href', `${origin}${a.getAttribute('data-legal-path') || '/legal'}`);
+        const rawPath = a.getAttribute('data-legal-path');
+        let safePath = '/legal';
+        if (rawPath === '/legal#privacy') safePath = '/legal#privacy';
+        else if (rawPath === '/legal#terms') safePath = '/legal#terms';
+        a.setAttribute('href', `${safeOrigin}${safePath}`);
       });
     }
     const wrap = $('webDesktopAppCta');
