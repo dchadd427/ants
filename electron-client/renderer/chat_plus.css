@@ -795,7 +795,8 @@
 
 .chat-line-rich:hover .chat-msg-actions,
 .chat-line-rich:focus-within .chat-msg-actions,
-.chat-line-rich.is-actions-open .chat-msg-actions {
+.chat-line-rich.is-actions-open .chat-msg-actions,
+.chat-line-rich.is-delete-confirming .chat-msg-actions {
   opacity: 1;
   pointer-events: auto;
 }
@@ -815,6 +816,34 @@
 .chat-msg-act-btn:hover {
   background: var(--glass-hover);
   color: var(--gold);
+}
+
+.chat-msg-del-btn {
+  width: auto;
+  min-width: 22px;
+  padding: 0 4px;
+  transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+}
+
+.chat-msg-del-btn.is-confirming {
+  padding: 0 7px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  background: rgba(220, 38, 38, 0.24);
+  border: 1px solid rgba(248, 113, 113, 0.65);
+  color: #fecaca;
+}
+
+.chat-msg-del-btn.is-confirming:hover,
+.chat-msg-del-btn.is-confirming:focus-visible {
+  background: rgba(220, 38, 38, 0.42);
+  color: #ffffff;
+}
+
+.chat-msg-del-btn:disabled {
+  opacity: 0.55;
+  cursor: wait;
 }
 
 .chat-react-picker {
@@ -1100,6 +1129,50 @@
   color: #991b1b;
 }
 
+:is(
+  [data-theme="sunlit-sandstone"],
+  [data-theme="meadow-morning"],
+  [data-theme="picnic-linen"],
+  [data-theme="glacier-daylight"],
+  [data-theme="honeycomb-ivory"],
+  [data-theme="lavender-mist"]
+) .chat-msg-act-btn.is-danger {
+  color: #b91c1c;
+}
+
+:is(
+  [data-theme="sunlit-sandstone"],
+  [data-theme="meadow-morning"],
+  [data-theme="picnic-linen"],
+  [data-theme="glacier-daylight"],
+  [data-theme="honeycomb-ivory"],
+  [data-theme="lavender-mist"]
+) .chat-msg-del-btn.is-confirming {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(185, 28, 28, 0.55);
+  color: #991b1b;
+}
+
+:is(
+  [data-theme="sunlit-sandstone"],
+  [data-theme="meadow-morning"],
+  [data-theme="picnic-linen"],
+  [data-theme="glacier-daylight"],
+  [data-theme="honeycomb-ivory"],
+  [data-theme="lavender-mist"]
+) .chat-msg-del-btn.is-confirming:hover,
+:is(
+  [data-theme="sunlit-sandstone"],
+  [data-theme="meadow-morning"],
+  [data-theme="picnic-linen"],
+  [data-theme="glacier-daylight"],
+  [data-theme="honeycomb-ivory"],
+  [data-theme="lavender-mist"]
+) .chat-msg-del-btn.is-confirming:focus-visible {
+  background: #b91c1c;
+  color: #ffffff;
+}
+
 /* ==================== MOBILE & TOUCH RESPONSIVENESS ==================== */
 @media (hover: none), (max-width: 960px) {
   .p-more-btn {
@@ -1113,6 +1186,10 @@
     height: 26px;
     font-size: 13px;
   }
+  .chat-msg-del-btn {
+    width: auto;
+    min-width: 28px;
+  }
   .player-ctx-item {
     min-height: 40px;
     font-size: 13px;
@@ -1125,7 +1202,8 @@
     opacity: 0;
     pointer-events: none;
   }
-  .chat-line-rich.is-actions-open .chat-msg-actions {
+  .chat-line-rich.is-actions-open .chat-msg-actions,
+  .chat-line-rich.is-delete-confirming .chat-msg-actions {
     opacity: 1;
     pointer-events: auto;
   }
