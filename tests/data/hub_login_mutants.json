@@ -399,8 +399,8 @@
     {
       "id": "muted_accounts_write",
       "file": "hub/chat.py",
-      "old": "if self.store.muted_until(who.account_id):\n                return self.mistake(peer, \"muted\")",
-      "new": "if False:\n                return self.mistake(peer, \"muted\")",
+      "old": "if self.store.muted_until(who.account_id):\n                return self.mistake(peer, \"muted\")\n        except StoreError as e:\n            return self.trouble(peer, e, \"rate\")",
+      "new": "if False:\n                return self.mistake(peer, \"muted\")\n        except StoreError as e:\n            return self.trouble(peer, e, \"rate\")",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheBansAndMutesStandWhateverTheAccountDoes"
     },
     {
