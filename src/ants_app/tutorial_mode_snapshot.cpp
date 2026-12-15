@@ -395,7 +395,7 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             } else if (step_ == 1u) {
                 if (step_dwell_timer_sec_ > 0.0f) {
                     s.objective = "Assist ping received! Your Blue Combat Ant is charging in to rescue you!";
-                    s.tip = "Hold and drag Right on the 4-way ping wheel whenever you need backup.";
+                    s.tip = "Hold and drag Right on the 5-way ping wheel whenever you need backup.";
                 } else {
                     s.objective = "Red is pressuring your Worker! Hold " + hints_.ping_wheel_key() +
                                   " near your Green ant and drag RIGHT for ASSIST!";
@@ -415,7 +415,7 @@ void TutorialDirector::rebuild_snapshot(const sim::WorldState& world) {
             } else {
                 s.objective = "Coordinate an attack! Hold " + hints_.ping_wheel_key() +
                               " on the Red target and drag DOWN for ATTACK!";
-                s.tip = "4-way wheel: Up = Danger, Right = Assist, Down = Attack, Left = Missing.";
+                s.tip = "5-way wheel: Up = Danger, Right = Assist, Down-Right = On My Way, Down = Attack, Left = Missing.";
                 s.chips.push_back({hints_.ping_wheel_key(), "Drag DOWN -> Attack"});
                 tmap::TilePos enemy_pos = tmap::kLesson9AttackEnemySpawn;
                 if (const auto* e = find_ant(world, target_enemy_id_); ant_alive(e)) {

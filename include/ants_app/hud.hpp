@@ -220,7 +220,7 @@ public:
         if (on_spawn_click_marker_) on_spawn_click_marker_(world_x, world_y);
     }
 
-    // 4-way League-of-Legends-style teammate tactical pings
+    // 5-way League-of-Legends-style teammate tactical pings
     void set_ping_callback(std::function<void(PingKind, float, float)> cb) { ping_cb_ = std::move(cb); }
     void add_tactical_ping(PingKind kind, uint8_t sender, std::string sender_name, float world_x, float world_y);
     void toggle_quick_ping() noexcept { quick_ping_armed_ = !quick_ping_armed_; }

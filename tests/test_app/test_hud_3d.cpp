@@ -1727,16 +1727,17 @@ int main(int argc, char* argv[]) {
         SDL_Quit();
     } TEST_END();
 
-    // 7. LoL-style 4-way teammate tactical pings: wire encode/decode, radial slice selection, anti-spam rate limiter
-    TEST_CASE("Tactical pings: encode/decode, 4-quadrant wheel selection, and LoL anti-spam rate limiter") {
+    // 7. LoL-style 5-way teammate tactical pings: wire encode/decode, radial slice selection, callouts, anti-spam rate limiter
+    TEST_CASE("Tactical pings: encode/decode, 5-way wheel selection, callouts, and LoL anti-spam rate limiter") {
         using namespace ants::app;
 
-        // Encode & decode round-trip for all 4 kinds
-        const std::array<std::pair<PingKind, const char*>, 4> cases = {{
+        // Encode & decode round-trip for all 5 kinds
+        const std::array<std::pair<PingKind, const char*>, 5> cases = {{
             {PingKind::Danger,     "~PING:D:42:18"},
             {PingKind::Missing,    "~PING:M:0:63"},
             {PingKind::Assistance, "~PING:H:19:7"},
             {PingKind::Attack,     "~PING:A:127:99"},
+            {PingKind::OnMyWay,    "~PING:O:64:32"},
         }};
         for (const auto& [expected_kind, expected_wire] : cases) {
             PingKind decoded_kind = PingKind::Danger;
@@ -1748,7 +1749,28 @@ int main(int argc, char* argv[]) {
             ASSERT_EQ(encode_ping(decoded_kind, tx, ty), std::string(expected_wire));
             ASSERT_TRUE(ping_label(expected_kind)[0] != '\0');
             ASSERT_TRUE(ping_glyph(expected_kind)[0] != '\0');
+            ASSERT_FALSE(ping_callout(expected_kind, "Alice").empty());
+            ASSERT_FALSE(ping_callout(expected_kind, "").empty());
             ASSERT_GT(ping_sound_id(expected_kind), 0u);
+        }
+
+        // Distinct OnMyWay color, label, glyph, and callout
+        const auto omw_col = ping_color(PingKind::OnMyWay);
+        ASSERT_EQ(omw_col.r, 56u);
+        ASSERT_EQ(omw_col.g, 189u);
+        ASSERT_EQ(omw_col.b, 248u);
+        ASSERT_EQ(std::string(ping_label(PingKind::OnMyWay)), std::string("ON MY WAY"));
+        ASSERT_EQ(std::string(ping_glyph(PingKind::OnMyWay)), std::string(">>"));
+        ASSERT_EQ(ping_callout(PingKind::OnMyWay, "Alice"), std::string("Alice is ON MY WAY!"));
+        ASSERT_EQ(ping_callout(PingKind::OnMyWay, ""), std::string("ON MY WAY!"));
+
+        // HUD::add_tactical_ping posts the team callout to the status line
+        {
+            HUD hud;
+            hud.add_tactical_ping(PingKind::OnMyWay, 1u, "BlueAlly", 320.0f, 192.0f);
+            ASSERT_EQ(hud.tactical_pings().size(), 1u);
+            ASSERT_EQ(static_cast<int>(hud.tactical_pings().back().kind), static_cast<int>(PingKind::OnMyWay));
+            ASSERT_EQ(hud.status_line().text(), std::string("BlueAlly is ON MY WAY!"));
         }
 
         // Reject normal chat and malformed ping payloads
@@ -1763,7 +1785,7 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(decode_ping("~PING:D::20", &bad_kind, &bx, &by));
         ASSERT_FALSE(decode_ping("~PING:D:abc:20", &bad_kind, &bx, &by));
 
-        // 4-quadrant radial wheel selection + deadzone (< 24 px)
+        // 5-way radial wheel selection + deadzone (< 24 px)
         bool dragged = true;
         ASSERT_EQ(static_cast<int>(select_ping_slice(0, 0, &dragged)), static_cast<int>(PingKind::Danger));
         ASSERT_FALSE(dragged);
@@ -1774,9 +1796,15 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(dragged);
         ASSERT_EQ(static_cast<int>(select_ping_slice(-40, 5, &dragged)), static_cast<int>(PingKind::Missing));
         ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(-40, -14, &dragged)), static_cast<int>(PingKind::Missing));
+        ASSERT_TRUE(dragged);
         ASSERT_EQ(static_cast<int>(select_ping_slice(45, -8, &dragged)), static_cast<int>(PingKind::Assistance));
         ASSERT_TRUE(dragged);
-        ASSERT_EQ(static_cast<int>(select_ping_slice(6, 48, &dragged)), static_cast<int>(PingKind::Attack));
+        ASSERT_EQ(static_cast<int>(select_ping_slice(35, 45, &dragged)), static_cast<int>(PingKind::OnMyWay));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(0, 48, &dragged)), static_cast<int>(PingKind::Attack));
+        ASSERT_TRUE(dragged);
+        ASSERT_EQ(static_cast<int>(select_ping_slice(-35, 45, &dragged)), static_cast<int>(PingKind::Attack));
         ASSERT_TRUE(dragged);
 
         // LoL anti-spam rate limiter: 6-ping burst -> 7th triggers 5000 ms lockout -> refills cleanly after cooldown
