@@ -29,7 +29,8 @@ PACKAGES = Workflow(os.path.join(REPO, ".github", "workflows", "release-packages
 ALL_WORKFLOWS = (FULL, CODEQL, QUICK, INSTALLERS, PACKAGES)
 yaml = ci.yaml
 
-QUICK_STEP = "./run_tests.sh --fast --suite-limit 900"
+DEFAULT_SUITE_LIMIT = 900
+QUICK_SMOKE_STEP = "python3 -m unittest tests.scripts.test_ci_workflow tests.scripts.test_ci_workflow_private tests.scripts.test_ci_light tests.scripts.test_version_tools tests.scripts.test_hygiene tests.scripts.test_mutant_specs"
 DOCKER_JOBS = ("web_images", "image_files")
 
 
@@ -139,42 +140,47 @@ class NoSelfHostedRunners(unittest.TestCase):
 
 
 class TheQuickWorkflow(unittest.TestCase):
-    """The quick tier (.github/workflows/quick.yml): runs on GitHub-hosted ubuntu-24.04 for pull requests."""
+    """The quick tier (.github/workflows/quick.yml): fast smoke, hygiene, version, syntax, and workflow checks on GitHub-hosted ubuntu-24.04 for pull requests and merge queue batches."""
 
     def test_job_runner_triggers_and_security(self):
         self.assertEqual(QUICK.job_ids(), ["quick"])
         block = "\n".join(code_lines(QUICK, "quick"))
         self.assertIn("    name: Quick tier\n", "\n".join(QUICK.job_block("quick")) + "\n")
         self.assertEqual([l for l in QUICK.job_block("quick") if l.startswith("    runs-on:")], ["    runs-on: ubuntu-24.04"])
-        self.assertTrue(any(re.match(r"^    timeout-minutes: \d+$", l) for l in QUICK.job_block("quick")))
-        self.assertRegex(QUICK.head(), r"(?m)^on:\n  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, ready_for_review\]\n")
-        self.assertIn("group: quick-${{ github.workflow }}-${{ github.event.pull_request.number }}\n", QUICK.text)
+        timeout = next(int(m.group(1)) for l in QUICK.job_block("quick") for m in [re.match(r"^    timeout-minutes: (\d+)$", l)] if m)
+        self.assertLessEqual(timeout, 15, "Quick tier must stay a fast check, not a 40-minute duplicate C++ run")
+        self.assertRegex(QUICK.head(), r"(?m)^on:\n  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, ready_for_review\]\n  merge_group:\n")
+        self.assertIn("group: quick-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}\n", QUICK.text)
         self.assertIn("cancel-in-progress: true\n", QUICK.text)
         self.assertRegex(QUICK.text, r"(?m)^permissions:\n  contents: read\n")
         self.assertNotIn("write", re.findall(r"(?m)^\s+(?:actions|contents|pull-requests|issues|packages|id-token|checks|statuses|deployments): (read|write)$", QUICK.text))
         for word in ("secrets.", "vars.", "webhook", "deploy", "self-hosted"):
             self.assertNotIn(word, QUICK.code().lower())
-        self.assertIn("fetch-depth: 0", block)
         self.assertIn("persist-credentials: false", block)
-        for package in ("cmake", "libsdl2-dev", "libsdl2-ttf-dev", "ccache", "python3-yaml", "python3-pil", "python3-numpy"):
+        for package in ("cmake", "libsdl2-dev", "libsdl2-ttf-dev", "python3-yaml"):
             self.assertRegex(block, r"apt-get install [^\n]* %s\b" % package)
+        self.assertNotIn("./run_tests.sh", block, "Quick tier must not duplicate the full C++ + Python ./run_tests.sh run that ci.yml runs in parallel")
         self.assertNotIn("CMAKE_GENERATOR", block)
-        self.assertIn("actions/cache@", block)
-        self.assertIn("CCACHE_DIR: ${{ github.workspace }}/.ccache", block)
 
-    def test_quick_runs_the_fast_tier_with_suite_limit_and_breaks_since(self):
-        step = "\n".join(step_named(QUICK, "quick", "The quick tier (./run_tests.sh --fast)"))
-        self.assertIn("run: " + QUICK_STEP, step)
-        self.assertIn('ANTS_REQUIRE_PILLOW: "1"', step)
-        self.assertIn("ANTS_BREAKS_SINCE: ${{ github.event.pull_request.base.sha }}", step)
+    def test_quick_runs_fast_hygiene_syntax_and_workflow_smoke_checks(self):
+        hygiene = "\n".join(step_named(QUICK, "quick", "Repository hygiene, version consistency, and portable paths"))
+        for needle in ("python3 tools/check_version_consistency.py || status=1", "python3 tools/check_hygiene.py || status=1", "python3 tools/check_portable_paths.py || status=1"):
+            self.assertIn(needle, hygiene)
+        syntax = "\n".join(step_named(QUICK, "quick", "Fast Electron, Web JS, and Python syntax checks"))
+        self.assertIn("electron-client", syntax)
+        self.assertIn("node --check", syntax)
+        self.assertIn("python3 -m compileall -q hub tools", syntax)
+        smoke = "\n".join(step_named(QUICK, "quick", "Lightweight workflow, version, hygiene, and mutant-spec smoke tests"))
+        self.assertIn("run: " + QUICK_SMOKE_STEP, smoke)
 
     @unittest.skipUnless(yaml, "PyYAML is needed")
     def test_no_failure_is_swallowed_in_quick_workflow(self):
         self.assertEqual(ci.problems_of_swallowed_failures(QUICK.doc, {}), [])
         self.assertNotIn("continue-on-error", QUICK.text)
         for old, new, word in (
-                ("        run: " + QUICK_STEP + "\n", "        run: " + QUICK_STEP + " || true\n", "quick: 'The quick tier"),
-                ("      - name: The quick tier (./run_tests.sh --fast)\n", "      - name: The quick tier (./run_tests.sh --fast)\n        continue-on-error: true\n", "quick: 'The quick tier")):
+                ("        run: " + QUICK_SMOKE_STEP + "\n", "        run: " + QUICK_SMOKE_STEP + " || true\n", "quick: 'Lightweight workflow"),
+                ("      - name: Lightweight workflow, version, hygiene, and mutant-spec smoke tests\n",
+                 "      - name: Lightweight workflow, version, hygiene, and mutant-spec smoke tests\n        continue-on-error: true\n", "quick: 'Lightweight workflow")):
             with self.subTest(word):
                 doc = yaml.safe_load(QUICK.text.replace(old, new, 1))
                 problems = ci.problems_of_swallowed_failures(doc, {})
@@ -192,7 +198,7 @@ class TheRunTestsTable(unittest.TestCase):
         self.assertEqual(problems_of_the_table(suite_table(), tests, parts), [])
 
     def test_no_suite_that_ctest_ran_has_less_time_than_it_had_there_and_the_ones_that_take_long_have_more(self):
-        given = int(re.search(r"--suite-limit (\d+)", QUICK_STEP).group(1))
+        given = DEFAULT_SUITE_LIMIT
         self.assertGreaterEqual(given, 900)
         limits = {}
         for ident, _, command, resources in suite_table():

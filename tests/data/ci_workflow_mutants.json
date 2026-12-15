@@ -44,10 +44,10 @@
     {
       "id": "typo_part_of_the_python_tests",
       "file": ".github/workflows/ci.yml",
-      "old": "!cancelled() && matrix.part == 'python' }}",
-      "new": "!cancelled() && matrix.part == 'pyhton' }}",
+      "old": "    if: ${{ !cancelled() && needs.changes.result == 'success' }}\n    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n    env:",
+      "new": "    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}\n    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n    env:",
       "test": "python3 tests/scripts/test_ci_workflow.py",
-      "expect": "test_the_legs_are_every_part_run_by_steps_that_exist_and_every_leg_runs_a_test"
+      "expect": "test_the_answer_of_the_first_job_skips_macos_and_the_builds_of_windows_and_nothing_else"
     },
     {
       "id": "typo_part_of_ctest_on_macos",
@@ -132,16 +132,16 @@
     {
       "id": "two_legs_have_one_id",
       "file": ".github/workflows/ci.yml",
-      "old": "- id: python\n",
-      "new": "- id: scripts\n",
+      "old": "- id: scripts\n            name: \"tool self-tests",
+      "new": "- id: ctest\n            name: \"tool self-tests",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_legs_are_every_part_run_by_steps_that_exist_and_every_leg_runs_a_test"
     },
     {
       "id": "two_legs_have_one_name",
       "file": ".github/workflows/ci.yml",
-      "old": "- id: python\n            name: \"python tests\"",
-      "new": "- id: python\n            name: \"ctest\"",
+      "old": "- id: scripts\n            name: \"tool self-tests, E2E runner, script suites\"",
+      "new": "- id: scripts\n            name: \"ctest\"",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_legs_are_every_part_run_by_steps_that_exist_and_every_leg_runs_a_test"
     },
@@ -172,16 +172,16 @@
     {
       "id": "linux_check_needs_none_of_its_legs",
       "file": ".github/workflows/ci.yml",
-      "old": "    needs: [changes, linux_tests]\n",
-      "new": "    needs: changes\n",
+      "old": "    needs: [changes, linux_tests, linux_python]\n",
+      "new": "    needs: [changes, linux_tests]\n",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_small_jobs_need_every_job_of_their_system_and_run_whatever_the_legs_did"
     },
     {
       "id": "linux_check_runs_only_after_success",
       "file": ".github/workflows/ci.yml",
-      "old": "    needs: [changes, linux_tests]\n    if: ${{ always() }}\n",
-      "new": "    needs: [changes, linux_tests]\n    if: ${{ success() }}\n",
+      "old": "    needs: [changes, linux_tests, linux_python]\n    if: ${{ always() }}\n",
+      "new": "    needs: [changes, linux_tests, linux_python]\n    if: ${{ success() }}\n",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_small_jobs_need_every_job_of_their_system_and_run_whatever_the_legs_did"
     },
@@ -204,8 +204,8 @@
     {
       "id": "linux_check_passes_without_a_failure",
       "file": ".github/workflows/ci.yml",
-      "old": "[ \"$RESULT\" = success ] || { echo \"a Linux test job failed",
-      "new": "[ \"$RESULT\" != failure ] || { echo \"a Linux test job failed",
+      "old": "[ \"$CPP\" = success ] && exit 0\n          [ \"$CPP\" = skipped ] && [ \"$LIGHT\" = true ]",
+      "new": "[ \"$CPP\" != failure ] && exit 0\n          [ \"$CPP\" = skipped ] && [ \"$LIGHT\" = true ]",
       "test": "python3 tests/scripts/test_ci_workflow.py"
     },
     {
@@ -296,22 +296,22 @@
     {
       "id": "linux_legs_stop_at_the_first_failure",
       "file": ".github/workflows/ci.yml",
-      "old": "      fail-fast: false\n      matrix:\n        # Three lean legs",
-      "new": "      fail-fast: true\n      matrix:\n        # Three lean legs",
+      "old": "      fail-fast: false\n      matrix:\n        # Two C++ legs",
+      "new": "      fail-fast: true\n      matrix:\n        # Two C++ legs",
       "test": "python3 tests/scripts/test_ci_workflow.py"
     },
     {
       "id": "linux_legs_have_no_time_limit",
       "file": ".github/workflows/ci.yml",
-      "old": "    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n",
-      "new": "    runs-on: ubuntu-24.04\n",
+      "old": "    # pinned: the compiler under the required check changes only with this file\n    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n",
+      "new": "    # pinned: the compiler under the required check changes only with this file\n    runs-on: ubuntu-24.04\n",
       "test": "python3 tests/scripts/test_ci_workflow.py"
     },
     {
       "id": "linux_legs_run_on_the_default_image",
       "file": ".github/workflows/ci.yml",
-      "old": "    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n",
-      "new": "    runs-on: ubuntu-latest\n    timeout-minutes: 40\n",
+      "old": "    # pinned: the compiler under the required check changes only with this file\n    runs-on: ubuntu-24.04\n    timeout-minutes: 40\n",
+      "new": "    # pinned: the compiler under the required check changes only with this file\n    runs-on: ubuntu-latest\n    timeout-minutes: 40\n",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_linux_jobs_run_on_ubuntu_24_04_and_not_on_the_default_image"
     },
@@ -424,16 +424,16 @@
     {
       "id": "linux_check_ignores_the_first_job",
       "file": ".github/workflows/ci.yml",
-      "old": "echo \"the job that decides what runs: $CHANGES; the Linux test jobs: $RESULT\"\n          [ \"$CHANGES\" = success ] || { echo \"the job that decides what runs did not succeed: this check fails\"; exit 1; }\n",
-      "new": "echo \"the job that decides what runs: $CHANGES; the Linux test jobs: $RESULT\"\n",
+      "old": "echo \"the job that decides what runs: $CHANGES (light: ${LIGHT:-nothing}); the Linux C++ jobs: $CPP; the Linux python job: $PYTHON\"\n          [ \"$CHANGES\" = success ] || { echo \"the job that decides what runs did not succeed: this check fails\"; exit 1; }\n",
+      "new": "echo \"the job that decides what runs: $CHANGES (light: ${LIGHT:-nothing}); the Linux C++ jobs: $CPP; the Linux python job: $PYTHON\"\n",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_small_jobs_pass_for_exactly_the_results_that_the_rule_lets_through"
     },
     {
       "id": "web_check_ignores_the_first_job",
       "file": ".github/workflows/ci.yml",
-      "old": "echo \"the job that decides what runs: $CHANGES; the web job: $BUILD\"\n          [ \"$CHANGES\" = success ] || { echo \"the job that decides what runs did not succeed: this check fails\"; exit 1; }\n",
-      "new": "echo \"the job that decides what runs: $CHANGES; the web job: $BUILD\"\n",
+      "old": "echo \"the job that decides what runs: $CHANGES (skip_web: ${SKIP_WEB:-nothing}); the web job: $BUILD\"\n          [ \"$CHANGES\" = success ] || { echo \"the job that decides what runs did not succeed: this check fails\"; exit 1; }\n",
+      "new": "echo \"the job that decides what runs: $CHANGES (skip_web: ${SKIP_WEB:-nothing}); the web job: $BUILD\"\n",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_small_jobs_pass_for_exactly_the_results_that_the_rule_lets_through"
     },
@@ -656,16 +656,24 @@
     {
       "id": "web_check_ignores_the_leg",
       "file": ".github/workflows/ci.yml",
-      "old": "[ \"$BUILD\" = success ] ||",
-      "new": "[ \"$BUILD\" != cancelled ] ||",
+      "old": "[ \"$BUILD\" = success ] && exit 0\n          [ \"$BUILD\" = skipped ] && [ \"$SKIP_WEB\" = true ]",
+      "new": "[ \"$BUILD\" = success ] && exit 0\n          [ \"$BUILD\" = skipped ]",
       "test": "python3 tests/scripts/test_ci_workflow.py",
       "expect": "test_the_small_jobs_pass_for_exactly_the_results_that_the_rule_lets_through"
     },
     {
+      "id": "ci_misses_merge_group",
+      "file": ".github/workflows/ci.yml",
+      "old": "  merge_group:\n  push:\n",
+      "new": "  push:\n",
+      "test": "python3 tests/scripts/test_ci_workflow.py",
+      "expect": "test_triggers"
+    },
+    {
       "id": "the_quick_tier_swallows_a_failure",
       "file": ".github/workflows/quick.yml",
-      "old": "        run: ./run_tests.sh --fast --suite-limit 900\n",
-      "new": "        run: ./run_tests.sh --fast --suite-limit 900 || true\n",
+      "old": "        run: python3 -m unittest tests.scripts.test_ci_workflow tests.scripts.test_ci_workflow_private tests.scripts.test_ci_light tests.scripts.test_version_tools tests.scripts.test_hygiene tests.scripts.test_mutant_specs\n",
+      "new": "        run: python3 -m unittest tests.scripts.test_ci_workflow tests.scripts.test_ci_workflow_private tests.scripts.test_ci_light tests.scripts.test_version_tools tests.scripts.test_hygiene tests.scripts.test_mutant_specs || true\n",
       "test": "python3 tests/scripts/test_ci_workflow_private.py",
       "expect": "test_no_failure_is_swallowed_in_quick_workflow"
     },
@@ -678,10 +686,10 @@
       "expect": "test_job_runner_triggers_and_security"
     },
     {
-      "id": "the_break_checks_have_no_history_to_compare_with",
+      "id": "quick_tier_misses_merge_group",
       "file": ".github/workflows/quick.yml",
-      "old": "          fetch-depth: 0\n",
-      "new": "",
+      "old": "  merge_group:\n\n# One run",
+      "new": "\n# One run",
       "test": "python3 tests/scripts/test_ci_workflow_private.py",
       "expect": "test_job_runner_triggers_and_security"
     },
@@ -798,12 +806,12 @@
       "expect": "test_no_suite_that_ctest_ran_has_less_time"
     },
     {
-      "id": "the_quick_tier_has_no_suite_limit",
+      "id": "quick_tier_has_too_long_timeout",
       "file": ".github/workflows/quick.yml",
-      "old": "./run_tests.sh --fast --suite-limit 900",
-      "new": "./run_tests.sh --fast",
+      "old": "    timeout-minutes: 10\n",
+      "new": "    timeout-minutes: 40\n",
       "test": "python3 -m unittest tests.scripts.test_ci_workflow_private",
-      "expect": "test_quick_runs_the_fast_tier_with_suite_limit_and_breaks_since"
+      "expect": "test_job_runner_triggers_and_security"
     },
     {
       "id": "the_image_check_may_fail_quietly",

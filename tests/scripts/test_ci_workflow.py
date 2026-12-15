@@ -50,9 +50,13 @@ yaml = ci.yaml                                                                  
 job_block, job_ids, step_of, steps_of, run_blocks = W.job_block, W.job_ids, W.step_of, W.steps_of, W.run_blocks
 
 REQUIRED_NAMES = ("Linux (GCC)", "macOS (Apple clang)", "Windows (MSVC 2022)", "Web (Emscripten)")
-# The small job of each required name (the key), the jobs behind it, and whether the change's light answer may skip them (then the name passes without them)
-AGGREGATES = {"linux": (["linux_tests"], False), "macos": (["macos_tests"], True), "windows_2022": (["windows_tests"], True),
-              "web": (["web_build"], False)}
+# The small job of each required name (the key), the jobs behind it, and which `changes` output (None, 'light', or 'skip_web') may skip each leg
+AGGREGATES = {
+    "linux": (["linux_tests", "linux_python"], {"linux_tests": "light", "linux_python": None}),
+    "macos": (["macos_tests"], {"macos_tests": "light"}),
+    "windows_2022": (["windows_tests"], {"windows_tests": "light"}),
+    "web": (["web_build"], {"web_build": "skip_web"}),
+}
 
 
 def problems_of_the_names(doc):
@@ -97,7 +101,7 @@ class RequiredChecks(unittest.TestCase):
 
     def test_triggers(self):
         head = "\n".join(LINES[:LINES.index("jobs:")])
-        self.assertRegex(head, r"(?m)^on:\n  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, edited\]\n  push:\n    branches: \[main\]\n  workflow_dispatch:\n")
+        self.assertRegex(head, r"(?m)^on:\n  pull_request:\n(?:    #.*\n)*    types: \[opened, synchronize, reopened, edited\]\n  merge_group:\n  push:\n    branches: \[main\]\n  workflow_dispatch:\n")
         self.assertNotRegex(head, r"(?m)^  push:\s*$\n  pull_request")                   # no bare `push:` (every branch)
         self.assertIn("cancel-in-progress: true", head)
 
@@ -149,8 +153,8 @@ class SameSuitesAsTheRunner(unittest.TestCase):
         self.assertEqual(self.registered - programs, set(), "ctest (the CI) runs these, but run_tests.sh does not")
 
     def test_the_other_suites_of_the_runner_are_steps_of_the_linux_and_macos_test_jobs(self):
-        for job in ("linux_tests", "macos_tests"):
-            block = "\n".join(job_block(job))
+        for job, block in (("linux_tests+linux_python", "\n".join(job_block("linux_tests") + job_block("linux_python"))),
+                           ("macos_tests", "\n".join(job_block("macos_tests")))):
             for needle in ("build/map_sweep --selftest", "build/map_sweep Community-Maps --ticks 600", "python3 tools/community_maps.py verify Community-Maps", "build/bot_arena --selftest", "build/replay_tool --selftest", "build/lvl_tool --selftest", "e2e_runner --all", "bash tests/scripts/test_start_game.sh",
                            "python3 tools/check_version_consistency.py",
                            "python3 tests/scripts/run_python_tests.py", "ctest --test-dir build"):
@@ -432,36 +436,42 @@ class TheJobsBehindTheRequiredNames(unittest.TestCase):
             self.assertEqual(len([l for l in block if "uses:" in l]), 0, job)                # (no checkout, no action: nothing to fail but the test)
             self.assertEqual(len(steps_of(job)), 1, job)
             self.assertEqual([l for l in block if l.startswith("    runs-on:")], ["    runs-on: ubuntu-24.04" if job == "linux" else "    runs-on: ubuntu-latest"], job)
-        for job in ("macos", "windows_2022"):                                                # (only these may be skipped, and only for a light answer)
+        for job in ("linux", "macos", "windows_2022"):
             self.assertIn("          LIGHT: ${{ needs.changes.outputs.light }}", job_block(job), job)
-        for job in ("linux", "web"):
-            self.assertNotIn("light", "\n".join(l for l in job_block(job) if not l.lstrip().startswith("#")), job)
+        self.assertIn("          SKIP_WEB: ${{ needs.changes.outputs.skip_web }}", job_block("web"))
+        self.assertNotIn("outputs.light", "\n".join(l for l in job_block("web") if not l.lstrip().startswith("#")))
 
     @unittest.skipUnless(shutil.which("bash"), "bash is needed")
     def test_each_check_passes_only_when_the_first_job_and_every_job_behind_it_succeeded_or_were_rightly_skipped(self):
-        """Every combination of results (the first job and each job behind the check: success, failure, cancelled, skipped, none) and of the first job's answer (true, false, none), each small job
+        """Every combination of results (the first job and each job behind the check: success, failure, cancelled, skipped, none) and of the first job's answers (true, false, none), each small job
         run in bash as GitHub runs it: it passes for exactly the combinations that the rule lets through."""
         if not yaml:
             self.skipTest("PyYAML is needed (the Linux jobs of the CI have it, and TheCiMachinesHavePyYAML checks that)")
         doc = yaml.safe_load(TEXT)
         self.assertEqual(problems_of_how_the_aggregates_decide(doc), [])
-        # the rule itself, for the reader: a job that failed to decide never passes; the skip passes only for a light answer, for the three names that can be skipped
+        # the rule itself, for the reader: a job that failed to decide never passes; C++ legs may skip on light=true, web_build on skip_web=true, linux_python never
+        self.assertTrue(aggregate_passes(doc, "linux", "success", "true", {"linux_tests": "skipped", "linux_python": "success"}))
+        self.assertFalse(aggregate_passes(doc, "linux", "success", "true", {"linux_tests": "skipped", "linux_python": "skipped"}))
+        self.assertFalse(aggregate_passes(doc, "linux", "success", "false", {"linux_tests": "skipped", "linux_python": "success"}))
+        self.assertFalse(aggregate_passes(doc, "linux", "failure", "", {"linux_tests": "success", "linux_python": "success"}))
         self.assertTrue(aggregate_passes(doc, "macos", "success", "true", {"macos_tests": "skipped"}))
         self.assertFalse(aggregate_passes(doc, "macos", "failure", "true", {"macos_tests": "skipped"}))
         self.assertFalse(aggregate_passes(doc, "macos", "success", "false", {"macos_tests": "skipped"}))
         self.assertFalse(aggregate_passes(doc, "macos", "success", "", {"macos_tests": "skipped"}))
-        self.assertFalse(aggregate_passes(doc, "linux", "failure", "", {"linux_tests": "success"}))
-        self.assertFalse(aggregate_passes(doc, "web", "success", "true", {"web_build": "skipped"}))
+        self.assertTrue(aggregate_passes(doc, "web", "success", "", {"web_build": "skipped"}, skip_web="true"))
+        self.assertFalse(aggregate_passes(doc, "web", "success", "true", {"web_build": "skipped"}, skip_web="false"))
+        self.assertFalse(aggregate_passes(doc, "web", "failure", "", {"web_build": "skipped"}, skip_web="true"))
         self.assertTrue(aggregate_passes(doc, "windows_2022", "success", "false", {"windows_tests": "success"}))
 
     def test_the_legs_of_the_linux_job_are_all_of_ctest_the_scripts_and_all_python_tests(self):
         text = "\n".join(job_block("linux_tests"))
+        py_text = "\n".join(job_block("linux_python"))
         self.assertIn("ctest --test-dir build --output-on-failure --timeout 1800 --parallel 4 --no-tests=error", text)
         self.assertEqual(text.count("--no-tests=error"), 1, "ctest must fail if no tests match")
         parts = re.findall(r"(?m)^            part: (\S+)$", text)
-        self.assertEqual(sorted(parts), ["ctest", "python", "scripts"])
-        self.assertIn("python3 tests/scripts/run_python_tests.py || status=1", text)
-        self.assertNotIn("--skip-linux-only", text, "Linux runs every python test")
+        self.assertEqual(sorted(parts), ["ctest", "scripts"])
+        self.assertIn("python3 tests/scripts/run_python_tests.py || status=1", py_text)
+        self.assertNotIn("--skip-linux-only", py_text, "Linux runs every python test")
         self.assertNotIn(" -R ", "\n".join(job_block("macos_tests")), "macOS runs all of ctest")
 
     def test_the_legs_of_the_windows_job_are_every_test_of_ctest_once(self):
@@ -503,18 +513,19 @@ class TheLinuxImage(unittest.TestCase):
     a change of the workflow and of this test."""
 
     def test_the_linux_jobs_run_on_ubuntu_24_04_and_not_on_the_default_image(self):
-        for job in ("linux_tests", "linux"):
+        for job in ("linux_tests", "linux_python", "linux"):
             self.assertEqual([l for l in job_block(job) if l.startswith("    runs-on:")], ["    runs-on: ubuntu-24.04"], job)
 
 
 class LightChecks(unittest.TestCase):
-    """A pull request that changes pages, documents and page tests only (tools/ci_light.sh decides, tests/scripts/test_ci_light.py tests it) skips the macOS and Windows builds."""
+    """A pull request that changes docs, web, electron-client, hub, mutant lists, or web/hub tests only (tools/ci_light.sh decides, tests/scripts/test_ci_light.py tests it) skips heavy C++ legs (and web_build when no web files changed)."""
 
     def test_the_first_job_runs_the_script_with_the_ids_of_the_commits_and_nothing_of_the_text_of_the_pull_request(self):
         block = "\n".join(job_block("changes"))
         self.assertEqual([l for l in job_block("changes") if l.startswith("    needs:") or l.startswith("    if:")], [], "it runs for every event, first")
         self.assertIn("          fetch-depth: 0\n          persist-credentials: false\n", block)       # (the merge base needs the history; no credentials are kept)
         self.assertIn("      light: ${{ steps.decide.outputs.light }}", block)
+        self.assertIn("      skip_web: ${{ steps.decide.outputs.skip_web }}", block)
         step = block[block.index("      - name: Light checks or all of them?"):]
         self.assertIn("        id: decide\n", step)
         self.assertIn("          EVENT: ${{ github.event_name }}\n          BASE_REF: ${{ github.base_ref }}\n          BASE_SHA: ${{ github.event.pull_request.base.sha }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run:", step)
@@ -540,16 +551,21 @@ class LightChecks(unittest.TestCase):
         self.assertNotIn("workflow_run", TEXT)
 
     def test_the_macos_and_windows_legs_are_skipped_at_job_level_and_nothing_else_looks_at_the_decision(self):
-        for job in ("macos_tests", "windows_tests"):
+        for job in ("linux_tests", "macos_tests", "windows_tests"):
             block = job_block(job)
             self.assertIn("    needs: changes", block, job)
             self.assertIn("    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}", block, job)       # (they do not run when `changes` failed)
             self.assertEqual("\n".join(block).count("needs.changes.outputs.light"), 1, job + ": no step of a leg looks at the decision again")
+        web_block = job_block("web_build")
+        self.assertIn("    needs: changes", web_block)
+        self.assertIn("    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_web != 'true' }}", web_block)
+        self.assertEqual("\n".join(web_block).count("needs.changes.outputs.skip_web"), 1)
+        py_block = job_block("linux_python")
+        self.assertIn("    needs: changes", py_block)
+        self.assertIn("    if: ${{ !cancelled() && needs.changes.result == 'success' }}", py_block)
+        repo_step = next(s for s in steps_of("linux_python") if "run_python_tests.py" in "\n".join(s))
+        self.assertIsNone(step_if(repo_step), "linux_python repository checks step must never be gated on light")
         self.assertEqual([l for l in job_block("windows_tests") if l.startswith("    runs-on:")], ["    runs-on: ${{ matrix.os }}"])
-        for job in ("linux_tests", "web_build"):
-            block = "\n".join(l for l in job_block(job) if not l.lstrip().startswith("#"))
-            self.assertNotIn("light", block, job)
-            self.assertNotIn("needs.changes", block, job)
 
     def test_the_windows_legs_have_no_step_that_is_there_for_a_skipped_job(self):
         """The legs are skipped as a whole (the small jobs carry the names), so no step needs a condition on the decision, and every step that runs a test waits for the build."""
@@ -583,11 +599,11 @@ class Structure(unittest.TestCase):
         cls.doc = yaml.safe_load(TEXT)
 
     def test_it_parses_and_the_jobs_are_these(self):
-        self.assertEqual(list(self.doc["jobs"]), ["changes", "linux_tests", "linux", "macos_tests", "macos", "windows_tests", "windows_2022", "web_build", "web", "web_images", "image_files"])
+        self.assertEqual(list(self.doc["jobs"]), ["changes", "linux_tests", "linux_python", "linux", "macos_tests", "macos", "windows_tests", "windows_2022", "web_build", "web", "web_images", "image_files"])
 
     def test_the_triggers(self):
         on = self.doc[True] if True in self.doc else self.doc["on"]                       # (YAML 1.1 reads `on` as true)
-        self.assertEqual(sorted(on), ["pull_request", "push", "workflow_dispatch"])
+        self.assertEqual(sorted(on), ["merge_group", "pull_request", "push", "workflow_dispatch"])
         self.assertEqual(on["pull_request"], {"types": ["opened", "synchronize", "reopened", "edited"]})
         self.assertEqual(on["push"], {"branches": ["main"]})
 
@@ -616,9 +632,11 @@ class TheLegsRunTheirTests(unittest.TestCase):
         # and the legs really are what the file says (a simulation that ran nothing would find nothing wrong)
         linux = self.doc["jobs"]["linux_tests"]
         ran = {leg["id"]: [title(s) for s in steps_that_run(linux, leg) if is_test_step(s)] for leg in legs_of(linux)}
-        self.assertEqual(sorted(ran), ["ctest", "python", "scripts"])
+        self.assertEqual(sorted(ran), ["ctest", "scripts"])
         self.assertEqual(len(ran["scripts"]), 3, ran["scripts"])
-        self.assertEqual(len(ran["python"]), 1)
+        linux_py = self.doc["jobs"]["linux_python"]
+        self.assertEqual(len([s for s in steps_that_run(linux_py, {}, light="true") if is_test_step(s)]), 1)
+        self.assertEqual(len([s for s in steps_that_run(linux_py, {}, light="false") if is_test_step(s)]), 1)
         macos = self.doc["jobs"]["macos_tests"]
         self.assertEqual({leg["id"]: len([s for s in steps_that_run(macos, leg) if is_test_step(s)]) for leg in legs_of(macos)}, {"ctest": 1, "scripts-python": 4})
         windows = self.doc["jobs"]["windows_tests"]
@@ -639,7 +657,7 @@ class TheLegsRunTheirTests(unittest.TestCase):
         self.assertEqual(problems_of_swallowed_failures(self.doc), [])
         self.assertNotIn("continue-on-error", TEXT)                                       # (not even in a comment: the word is searched for in the text)
         # the python tests of both systems are such steps: the status is kept, set by the runner and the version check, and the step exits with it
-        for job in ("linux_tests", "macos_tests"):
+        for job in ("linux_python", "macos_tests"):
             steps = [s for s in self.doc["jobs"][job]["steps"] if "run_python_tests.py" in str(s.get("run", ""))]
             self.assertEqual(len(steps), 1, job)
             lines = [l.strip() for l in steps[0]["run"].splitlines()]
@@ -676,7 +694,6 @@ class TheChecksCanFail(unittest.TestCase):
         for old, new, word in (
                 ("steps.build.conclusion == 'success' && matrix.part == 'ctest' }}\n        run: ctest --test-dir build --output-on-failure --timeout 1800", "steps.build.conclusion == 'success' && matrix.part == 'ctset' }}\n        run: ctest --test-dir build --output-on-failure --timeout 1800", "ctset"),
                 ("steps.build.conclusion == 'success' && matrix.part == 'scripts' }}\n        run: |\n          status=0\n          build/map_sweep --selftest", "steps.build.conclusion == 'success' && matrix.part == 'script' }}\n        run: |\n          status=0\n          build/map_sweep --selftest", "script"),
-                ("!cancelled() && matrix.part == 'python' }}", "!cancelled() && matrix.part == 'pyhton' }}", "pyhton"),
                 ("matrix.part == 'long' }}\n        run: ctest", "matrix.part == 'lang' }}\n        run: ctest", "lang"),
                 ("matrix.part == 'rest' }}\n        run: ctest", "matrix.part == 'rst' }}\n        run: ctest", "rst"),
                 ("steps.build_e2e.conclusion == 'success' && matrix.part == 'rest' }}", "steps.build_e2e.conclusion == 'success' && matrix.part == 'rets' }}", "rets"),
@@ -687,7 +704,7 @@ class TheChecksCanFail(unittest.TestCase):
                 self.assertTrue(any("runs no test" in p or "runs in no leg" in p or "no test step is selected" in p for p in problems), problems)
 
     def test_a_step_that_waits_for_a_build_that_is_not_there_never_runs(self):
-        for job, configure in (("linux_tests", "-DCMAKE_CXX_COMPILER_LAUNCHER=ccache"), ("macos_tests", '-DCMAKE_PREFIX_PATH="$HOME/sdl2"')):
+        for job, configure in (("linux_tests", "        run: |\n          gcc --version | head -1\n          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"), ("macos_tests", '-DCMAKE_PREFIX_PATH="$HOME/sdl2"')):
             with self.subTest(job):
                 build = "\n\n      - name: Build the game and the test programs\n        id: build\n"
                 problems = self.judged(configure + build, configure + build.replace("id: build", "id: building"), problems_of_the_legs)
@@ -698,7 +715,8 @@ class TheChecksCanFail(unittest.TestCase):
         self.assertTrue(any("runs in no leg" in p for p in problems), problems)
 
     def test_a_test_step_for_two_parts_or_none_is_found(self):
-        problems = self.judged("!cancelled() && matrix.part == 'python' }}", "!cancelled() && matrix.part != 'ctest' }}", problems_of_the_legs)
+        problems = self.judged("steps.build.conclusion == 'success' && matrix.part == 'ctest' }}\n        run: ctest --test-dir build --output-on-failure --timeout 1800",
+                               "steps.build.conclusion == 'success' && matrix.part != 'none' }}\n        run: ctest --test-dir build --output-on-failure --timeout 1800", problems_of_the_legs)
         self.assertTrue(any("more than one part" in p for p in problems), problems)
 
     def test_two_legs_with_one_name_or_one_artifact_are_found(self):
@@ -714,9 +732,9 @@ class TheChecksCanFail(unittest.TestCase):
         self.assertTrue(any(p.startswith("windows_tests") and "own id" in p for p in problems), problems)
         problems = self.judged('name: "MSVC 2022: ctest, all the other tests, tool self-tests, E2E runner"', 'name: "MSVC 2022: ctest, the long tests"', problems_of_the_legs)
         self.assertTrue(any(p.startswith("windows_tests") and "own name" in p for p in problems), problems)
-        problems = self.judged('- id: python\n            name: "python tests"', '- id: python\n            name: "ctest"', problems_of_the_legs)
+        problems = self.judged('- id: scripts\n            name: "tool self-tests, E2E runner, script suites"', '- id: scripts\n            name: "ctest"', problems_of_the_legs)
         self.assertTrue(any("own name" in p for p in problems), problems)
-        problems = self.judged("- id: python\n", "- id: scripts\n", problems_of_the_legs)
+        problems = self.judged("- id: scripts\n            name: \"tool self-tests", "- id: ctest\n            name: \"tool self-tests", problems_of_the_legs)
         self.assertTrue(any("own id" in p for p in problems), problems)
 
     def test_a_required_name_that_is_missing_twice_or_renamed_is_found(self):
@@ -730,7 +748,7 @@ class TheChecksCanFail(unittest.TestCase):
         self.assertTrue(any("'Windows (MSVC 2022)' is reported" in p or "two checks are named 'Windows (MSVC 2022)'" in p for p in problems), problems)
 
     def test_a_small_job_that_misses_a_job_of_its_system_or_does_not_always_run_is_found(self):
-        problems = self.judged("    needs: [changes, linux_tests]\n", "    needs: changes\n", problems_of_the_aggregates)
+        problems = self.judged("    needs: [changes, linux_tests, linux_python]\n", "    needs: [changes, linux_tests]\n", problems_of_the_aggregates)
         self.assertTrue(any(p.startswith("linux: needs") for p in problems), problems)
         problems = self.judged("    needs: [changes, web_build]\n", "    needs: changes\n", problems_of_the_aggregates)
         self.assertTrue(any(p.startswith("web: needs") for p in problems), problems)
@@ -744,16 +762,21 @@ class TheChecksCanFail(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "bash is needed")
     def test_a_small_job_that_passes_what_it_should_not_is_found(self):
         mac = 'echo "the job that decides what runs: $CHANGES (light: ${LIGHT:-nothing}); the macOS test jobs: $RESULT"\n'
+        lin = 'echo "the job that decides what runs: $CHANGES (light: ${LIGHT:-nothing}); the Linux C++ jobs: $CPP; the Linux python job: $PYTHON"\n'
+        web = 'echo "the job that decides what runs: $CHANGES (skip_web: ${SKIP_WEB:-nothing}); the web job: $BUILD"\n'
         for old, new, word in (
                 (mac + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n', mac, "macos passes when the first job is 'failure'"),
                 (mac + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n          [ "$RESULT" = success ] && exit 0\n          [ "$RESULT" = skipped ] && [ "$LIGHT" = true ]',
                  mac + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n          [ "$RESULT" = success ] && exit 0\n          [ "$RESULT" = skipped ] && [ "$LIGHT" != false ]',
                  "macos passes when the first job is 'success' ('')"),
-                ('echo "the job that decides what runs: $CHANGES; the Linux test jobs: $RESULT"\n          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n',
-                 'echo "the job that decides what runs: $CHANGES; the Linux test jobs: $RESULT"\n', "linux passes when the first job is 'failure'"),
-                ('echo "the job that decides what runs: $CHANGES; the web job: $BUILD"\n          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n',
-                 'echo "the job that decides what runs: $CHANGES; the web job: $BUILD"\n', "web passes when the first job is 'failure'"),
-                ('[ "$BUILD" = success ] ||', '[ "$BUILD" != cancelled ] ||', "web passes when the first job is 'success'"),
+                (lin + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n', lin, "linux passes when the first job is 'failure'"),
+                (lin + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n          [ "$PYTHON" = success ] || { echo "the Linux python job failed, was cancelled or did not run: this check fails"; exit 1; }\n',
+                 lin + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n',
+                 "linux passes when the first job is 'success'"),
+                (web + '          [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }\n', web, "web passes when the first job is 'failure'"),
+                ('[ "$BUILD" = success ] && exit 0\n          [ "$BUILD" = skipped ] && [ "$SKIP_WEB" = true ]',
+                 '[ "$BUILD" = success ] && exit 0\n          [ "$BUILD" = skipped ]',
+                 "web passes when the first job is 'success' ('false')"),
                 ('[ "$RESULT" = success ] && exit 0\n          [ "$RESULT" = skipped ] && [ "$LIGHT" = true ] && { echo "skipped for a change of pages, documents and page tests only"; exit 0; }\n          echo "a Windows test job failed, was cancelled or did not run: this check fails"\n          exit 1',
                  '[ "$RESULT" = success ] && exit 0\n          [ "$RESULT" = skipped ] && { echo "skipped for a change of pages, documents and page tests only"; exit 0; }\n          echo "a Windows test job failed, was cancelled or did not run: this check fails"\n          exit 1',
                  "windows_2022 passes when the first job is 'success' ('false')")):
@@ -764,10 +787,10 @@ class TheChecksCanFail(unittest.TestCase):
     def test_a_swallowed_failure_is_found(self):
         for old, new, word in (
                 ("    name: Windows tests (${{ matrix.name }})\n", "    name: Windows tests (${{ matrix.name }})\n    continue-on-error: true\n", "windows_tests: continue-on-error on the job"),
-                ("      - name: Did the web job pass?\n", "      - name: Did the web job pass?\n        continue-on-error: true\n", "web: 'Did the web job pass?' has continue-on-error"),
-                ('python3 tests/scripts/run_python_tests.py || status=1', 'python3 tests/scripts/run_python_tests.py || true', "linux_tests: 'Repository checks"),
+                ("      - name: Did the web job pass (or was it right to skip it)?\n", "      - name: Did the web job pass (or was it right to skip it)?\n        continue-on-error: true\n", "web: 'Did the web job pass (or was it right to skip it)?' has continue-on-error"),
+                ('python3 tests/scripts/run_python_tests.py || status=1', 'python3 tests/scripts/run_python_tests.py || true', "linux_python: 'Repository checks"),
                 ("          exit $status\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        with:\n          name: macos-test-logs", "          true\n\n      - name: Keep the test logs of a failed run\n        if: failure()\n        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        with:\n          name: macos-test-logs", "macos_tests: "),
-                ('python3 tests/scripts/run_python_tests.py || status=1', 'python3 tests/scripts/run_python_tests.py || :', "linux_tests: 'Repository checks"),
+                ('python3 tests/scripts/run_python_tests.py || status=1', 'python3 tests/scripts/run_python_tests.py || :', "linux_python: 'Repository checks"),
                 ('build/lvl_tool.exe --selftest || status=1', 'build/lvl_tool.exe --selftest || echo "failed"', "windows_tests: 'Tool self-tests"),
                 ('build/lvl_tool.exe --selftest || status=1', 'build/lvl_tool.exe --selftest || exit 0', "windows_tests: 'Tool self-tests"),
                 ('build/lvl_tool.exe --selftest || status=1', 'if ! build/lvl_tool.exe --selftest; then :; fi', "windows_tests: 'Tool self-tests"),
@@ -777,12 +800,12 @@ class TheChecksCanFail(unittest.TestCase):
                 ("build/lvl_tool.exe --selftest || status=1\n          exit $status\n", "build/lvl_tool.exe --selftest || status=1\n", "windows_tests: 'Tool self-tests"),
                 ('bash ci/web_check.sh', 'bash ci/web_check.sh || true', "web_build: 'Build the web page and check it"),
                 ('bash ci/web_check.sh', 'bash ci/web_check.sh || exit 0', "web_build: 'Build the web page and check it"),
-                ("      - name: Did the web job pass?\n", "      - name: Did the web job pass?\n        if: ${{ failure() }}\n", "web: the step 'Did the web job pass?' has `if`"),
-                ("      - name: Did every Linux job pass?\n", "      - name: Did every Linux job pass?\n        if: ${{ github.event_name == 'push' }}\n", "linux: the step 'Did every Linux job pass?' has `if`"),
+                ("      - name: Did the web job pass (or was it right to skip it)?\n", "      - name: Did the web job pass (or was it right to skip it)?\n        if: ${{ failure() }}\n", "web: the step 'Did the web job pass (or was it right to skip it)?' has `if`"),
+                ("      - name: Did every Linux job pass (or were the C++ legs rightly skipped)?\n", "      - name: Did every Linux job pass (or were the C++ legs rightly skipped)?\n        if: ${{ github.event_name == 'push' }}\n", "linux: the step 'Did every Linux job pass (or were the C++ legs rightly skipped)?' has `if`"),
                 ("      - name: Did every macOS job pass (or was it right to skip them)?\n", "      - name: Did every macOS job pass (or was it right to skip them)?\n        if: ${{ github.event_name == 'push' }}\n", "macos: the step"),
                 ("build/lvl_tool.exe --selftest || status=1\n", "build/lvl_tool.exe --selftest || status=1\n          set +o errexit\n", "windows_tests: 'Tool self-tests"),
                 ("defaults:\n  run:\n    shell: bash\n", "defaults:\n  run:\n    shell: bash {0}\n", "the workflow does not pin"),
-                ("      - name: Did the web job pass?\n", "      - name: Did the web job pass?\n        shell: bash --noprofile --norc {0}\n", "web: the step 'Did the web job pass?' has `shell`"),
+                ("      - name: Did the web job pass (or was it right to skip it)?\n", "      - name: Did the web job pass (or was it right to skip it)?\n        shell: bash --noprofile --norc {0}\n", "web: the step 'Did the web job pass (or was it right to skip it)?' has `shell`"),
                 ("      - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)\n", "      - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)\n        shell: bash --noprofile --norc {0}\n",
                  "web_build: 'Build the web page and check it (ci/web_check.sh in the Emscripten image)' has a shell of its own")):
             with self.subTest(word):
@@ -801,15 +824,19 @@ class TheChecksCanFail(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_a_light_answer_that_skips_the_wrong_jobs_is_found(self):
+        lin_if = "    # Skipped for a light change (docs, web, hub, or electron-client only; the job `changes`): no C++ files changed; it does not run when that job failed (the small job `linux` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
         mac_if = "    # Skipped for a change of web pages, documents and page tests only (the job `changes`); it does not run when that job failed (the small job `macos` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
         win_if = "    # of its name, which is why the required name is carried by the small job below, and not by these legs. It does not run when `changes` failed (the small job then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}"
-        for job, job_if in (("macos_tests", mac_if), ("windows_tests", win_if)):
+        web_if = "    # Skipped for a non-web light change (docs, hub, or electron-client only; the job `changes`); it does not run when that job failed (the small job `web` then fails).\n    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_web != 'true' }}"
+        for job, job_if in (("linux_tests", lin_if), ("macos_tests", mac_if), ("windows_tests", win_if)):
             problems = self.judged(job_if, job_if.replace(" && needs.changes.outputs.light != 'true'", ""), problems_of_the_light_checks)
             self.assertTrue(any("%s runs when the first job says 'true'" % job in p for p in problems), problems)
             problems = self.judged(job_if, job_if.replace(" && needs.changes.result == 'success'", ""), problems_of_the_light_checks)
-            self.assertTrue(any("%s runs when the first job says '' with the result failure" % job in p for p in problems), problems)
+            self.assertTrue(any("%s runs when the first job says '' (skip_web='') with the result failure" % job in p for p in problems), problems)
             problems = self.judged(job_if, job_if.replace("!cancelled() && needs.changes.result == 'success' && ", "success() && "), problems_of_the_light_checks)
             self.assertEqual(problems, [], "(success() is the status that a job whose need succeeded has: the same answers)")
+        problems = self.judged(web_if, web_if.replace(" && needs.changes.outputs.skip_web != 'true'", ""), problems_of_the_light_checks)
+        self.assertTrue(any("web_build runs when the first job says 'true' (skip_web='true')" in p for p in problems), problems)
         problems = self.judged("    needs: [changes, windows_tests]\n    if: ${{ always() }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - name: Did every Windows job pass (or was it right to skip them)?",
                                 "    needs: [changes, windows_tests]\n    if: ${{ success() }}\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - name: Did every Windows job pass (or was it right to skip them)?",
                                 problems_of_the_light_checks)

@@ -1,21 +1,23 @@
-# Continuous integration: every pull request, every push to main, and every manual run is built and tested on Windows (MSVC 2022), macOS (Apple clang), and Linux (GCC), the web build
+# Continuous integration: every pull request, every merge queue batch (`merge_group`), every push to main, and every manual run is built and tested on Windows (MSVC 2022), macOS (Apple clang), and Linux (GCC), the web build
 # (Emscripten: the game page, the Map Maker, and the sprite and sound catalog) is built and checked once, and the Docker images (web site, dedicated server, chat hub, image converter, and
 # compose stack) are built and verified on GitHub-hosted runners. The four required platform checks are "Linux (GCC)", "macOS (Apple clang)", "Windows (MSVC 2022)",
 # and "Web (Emscripten)": rename or split none of them without updating branch protection in the same release (tests/scripts/test_ci_workflow.py keeps the names). Beside them, "Docker images"
-# builds and checks the four container images and stack file when Docker/stack/code files change (and always on push to main or manual runs), and "Image files unchanged by a Dockerfile change" (not a required check) verifies Dockerfile edits against the pull request base.
+# builds and checks the four container images and stack file when Docker/stack/code files change (and always on push to main, merge_group, or manual runs), and "Image files unchanged by a Dockerfile change" (not a required check) verifies Dockerfile edits against the pull request base.
 # What runs where is listed in docs/TESTING.md ("Continuous Integration"); contributor guidelines are in CONTRIBUTING.md.
 #
 # The Linux and macOS work is shared between jobs that run side by side (the tests, not the build, take the time), behind the same two names:
-#   - `linux_tests` and `macos_tests` build and test. Each is a matrix of legs: `ctest`, the tool self-tests and the script suites, and the python tests (`tests/scripts/run_python_tests.py`,
-#     all on Linux and the system-dependent groups on macOS). Every leg builds what it needs from the compiler cache (about a minute).
+#   - `linux_tests` (C++ matrix: `ctest`, tool self-tests + E2E + script suites), `linux_python` (all Python repository checks, skipping the C++ build on light PRs), and `macos_tests` (matrix: `ctest`,
+#     tool self-tests + E2E + script suites + system-dependent Python tests) build and test. Every C++ leg builds what it needs from the compiler cache (about a minute).
 #   - `linux`, `macos`, `windows_2022`, and `web` are small jobs that carry the required names. Each looks at the result of the jobs behind it and at the job `changes`, and it
-#     passes only when `changes` succeeded and every job behind it passed, or (macOS and Windows only) when `changes` said that the change needs none of them and they were skipped.
+#     passes only when `changes` succeeded and every job behind it passed, or when `changes` said that the change needs none of a skippable leg (`light=true` for C++ legs on Linux/macOS/Windows;
+#     `skip_web=true` for `web_build` on non-web light PRs) and it was skipped. `linux_python` never skips on a successful `changes`.
 #     They run whatever the legs did (`if: always()`), because a job whose needs failed would otherwise be skipped, and a skipped job counts as passing for a required check: the explicit test is what
 #     keeps a failed leg, a cancelled one, or a job that failed to decide, from passing. `windows_tests` is a two-leg MSVC 2022 matrix behind `windows_2022`; `web_build` is the one leg behind the Web name (the web build and its checks, in the pinned Emscripten image).
-#   - `changes`, the first job, decides for a pull request (never for a push or a manual run) whether the change is of documents, web pages, and page tests only, apart from the few files that the C++ tests
-#     and the macOS script suite read (tools/ci_light.sh). It judges the change against the base branch of the pull request (not against main), and a run starts again when a pull request is edited
-#     (`edited`: a new base branch is one of the edits), so that the decision is made for the base that the pull request has now. Then `macos_tests` and `windows_tests` are skipped (their small jobs
-#     say so and pass); Linux and the web leg run in full for every change. If `changes` itself fails, none of the four names passes.
+#   - `changes`, the first job, decides for a pull request (never for a push, a merge_group batch, or a manual run) whether the change touches only light paths (`docs/`, `web/`, `electron-client/`,
+#     `hub/`, `CHANGELOG.md`, `README.md`, `tests/data/*_mutants.json`, `tests/scripts/test_web_*`, `tests/scripts/web_*`, `tests/scripts/test_hub_*`, `tests/scripts/hub_*`) via `tools/ci_light.sh`.
+#     It judges the change against the base branch of the pull request, and a run starts again when a pull request is edited (`edited`: a new base branch is one of the edits), so that the decision is
+#     made for the base that the pull request has now. When `light=true`, `linux_tests` (C++), `macos_tests`, and `windows_tests` are skipped (and `web_build` is also skipped when `skip_web=true`,
+#     i.e. no `web/` or web test files changed); `linux_python` always runs and all four required names still report. If `changes` itself fails, none of the four names passes.
 #
 # Every action is pinned by the commit of its release (with the release tag in a comment after it; Dependabot updates the pair, .github/dependabot.yml).
 # CI does not deploy: there is no deploy job, no secret, and no repository variable here.
@@ -25,6 +27,7 @@ on:
   pull_request:
     # the default types, and `edited` (a pull request that gets another base branch is judged again; so is one whose title or text is edited, which costs a run and is never less checked)
     types: [opened, synchronize, reopened, edited]
+  merge_group:
   push:
     branches: [main]
   workflow_dispatch:
@@ -59,6 +62,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       light: ${{ steps.decide.outputs.light }}
+      skip_web: ${{ steps.decide.outputs.skip_web }}
     steps:
       # The whole history, for the merge base of a pull request and its base. Nothing is pushed from here: the checkout keeps no credentials.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -79,14 +83,16 @@ jobs:
 
   linux_tests:
     name: Linux tests (${{ matrix.name }})
+    needs: changes
+    # Skipped for a light change (docs, web, hub, or electron-client only; the job `changes`): no C++ files changed; it does not run when that job failed (the small job `linux` then fails).
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.light != 'true' }}
     # pinned: the compiler under the required check changes only with this file
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        # Three lean legs so Linux builds only three times instead of seven while still running every single test: all of ctest (parallel 4),
-        # tool self-tests + E2E + script suites, and all Python tests.
+        # Two C++ legs (ctest and tool self-tests + E2E + script suites); Python repository checks run in `linux_python` below so light PRs skip C++ builds cleanly.
         include:
           - id: ctest
             name: "ctest"
@@ -94,9 +100,6 @@ jobs:
           - id: scripts
             name: "tool self-tests, E2E runner, script suites"
             part: scripts
-          - id: python
-            name: "python tests"
-            part: python
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 400M
@@ -105,12 +108,10 @@ jobs:
         with:
           persist-credentials: false
 
-      # python3-yaml: tests/scripts/test_ci_workflow.py reads this file with PyYAML (its checks of the legs are skipped without it, and a test fails on these machines when it is missing)
-      # python3-pil, python3-numpy: the tests of the app icon, the image converter, and the 3D ant models run their real decoders with them (a machine without them skips those tests)
-      - name: Install SDL2, SDL2_ttf, ccache, Ninja, PyYAML, Pillow, NumPy
+      - name: Install SDL2, SDL2_ttf, ccache, Ninja
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ccache ninja-build python3-yaml python3-pil python3-numpy
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ccache ninja-build
 
       - name: Restore the compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -165,16 +166,6 @@ jobs:
           bash tests/scripts/test_start_game.sh || status=1
           exit $status
 
-      - name: Repository checks (version and changelog consistency, python tests of the tools and the tiers)
-        if: ${{ !cancelled() && matrix.part == 'python' }}
-        env:
-          ANTS_REQUIRE_PILLOW: "1"
-        run: |
-          status=0
-          python3 tools/check_version_consistency.py || status=1
-          python3 tests/scripts/run_python_tests.py || status=1
-          exit $status
-
       - name: Keep the test logs of a failed run
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -183,23 +174,81 @@ jobs:
           path: build/Testing/Temporary/
           if-no-files-found: ignore
 
-  # The required check "Linux (GCC)": it passes when every leg of linux_tests passed. It runs whatever the legs did (a job whose needs failed would be skipped, and a skipped job counts as passing).
+  # Linux Python repository checks: always runs when `changes` succeeds (even on light PRs). On full runs it also builds the C++ game from cache so packaging and thumbnail tests run against the real binaries; on light PRs it skips C++ compilation.
+  linux_python:
+    name: Linux tests (python tests)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 400M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      # python3-yaml: tests/scripts/test_ci_workflow.py reads this file with PyYAML (its checks of the legs are skipped without it, and a test fails on these machines when it is missing)
+      # python3-pil, python3-numpy: the tests of the app icon, the image converter, and the 3D ant models run their real decoders with them (a machine without them skips those tests)
+      - name: Install SDL2, SDL2_ttf, ccache, Ninja, PyYAML, Pillow, NumPy
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-dev libsdl2-ttf-dev ccache ninja-build python3-yaml python3-pil python3-numpy
+
+      - name: Restore the compiler cache
+        if: ${{ needs.changes.outputs.light != 'true' }}
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-
+
+      - name: Configure (Release, warnings are errors)
+        if: ${{ needs.changes.outputs.light != 'true' }}
+        run: |
+          gcc --version | head -1
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DANTS_WERROR=ON -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+
+      - name: Build the game for packaging and thumbnail tests
+        if: ${{ needs.changes.outputs.light != 'true' }}
+        run: |
+          cmake --build build --target ants ants_thumb -- -k 0
+          ccache -s
+
+      - name: Repository checks (version and changelog consistency, python tests of the tools and the tiers)
+        env:
+          ANTS_REQUIRE_PILLOW: "1"
+        run: |
+          status=0
+          python3 tools/check_version_consistency.py || status=1
+          python3 tests/scripts/run_python_tests.py || status=1
+          exit $status
+
+  # The required check "Linux (GCC)": it passes when `changes` and `linux_python` passed and either every leg of `linux_tests` passed or `changes` said the change is light and `linux_tests` was skipped.
+  # It runs whatever the legs did (a job whose needs failed would be skipped, and a skipped job counts as passing).
   linux:
     name: Linux (GCC)
-    needs: [changes, linux_tests]
+    needs: [changes, linux_tests, linux_python]
     if: ${{ always() }}
-    # pinned like linux_tests (its legs), for the same reason
+    # pinned like linux_tests and linux_python (its legs), for the same reason
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: Did every Linux job pass?
+      - name: Did every Linux job pass (or were the C++ legs rightly skipped)?
         env:
           CHANGES: ${{ needs.changes.result }}
-          RESULT: ${{ needs.linux_tests.result }}
+          LIGHT: ${{ needs.changes.outputs.light }}
+          CPP: ${{ needs.linux_tests.result }}
+          PYTHON: ${{ needs.linux_python.result }}
         run: |
-          echo "the job that decides what runs: $CHANGES; the Linux test jobs: $RESULT"
+          echo "the job that decides what runs: $CHANGES (light: ${LIGHT:-nothing}); the Linux C++ jobs: $CPP; the Linux python job: $PYTHON"
           [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }
-          [ "$RESULT" = success ] || { echo "a Linux test job failed, was cancelled or did not run: this check fails"; exit 1; }
+          [ "$PYTHON" = success ] || { echo "the Linux python job failed, was cancelled or did not run: this check fails"; exit 1; }
+          [ "$CPP" = success ] && exit 0
+          [ "$CPP" = skipped ] && [ "$LIGHT" = true ] && { echo "C++ legs skipped for a light change (docs, web, hub, or electron-client only)"; exit 0; }
+          echo "a Linux C++ test job failed, was cancelled or did not run: this check fails"
+          exit 1
 
   macos_tests:
     name: macOS tests (${{ matrix.name }})
@@ -504,6 +553,9 @@ jobs:
   # the game page, the replay pages and the Map Maker. The job `web` below carries the name.
   web_build:
     name: Web leg (Emscripten build and checks)
+    needs: changes
+    # Skipped for a non-web light change (docs, hub, or electron-client only; the job `changes`); it does not run when that job failed (the small job `web` then fails).
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.skip_web != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -522,8 +574,8 @@ jobs:
       - name: Build the web page and check it (ci/web_check.sh in the Emscripten image)
         run: docker run --rm -v "$PWD":/src -w /src "$EMSDK_IMAGE" bash ci/web_check.sh
 
-  # The required check "Web (Emscripten)": it passes when the leg passed. It runs whatever the leg did, and fails when `changes` did not succeed. (The leg always runs: nothing of a change makes the web
-  # checks unnecessary.)
+  # The required check "Web (Emscripten)": it passes when the leg passed, or when `changes` succeeded and said `skip_web=true` (docs, hub, or electron-client only) and the leg was skipped.
+  # It runs whatever the leg did, and fails when `changes` did not succeed.
   web:
     name: Web (Emscripten)
     needs: [changes, web_build]
@@ -531,14 +583,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Did the web job pass?
+      - name: Did the web job pass (or was it right to skip it)?
         env:
           CHANGES: ${{ needs.changes.result }}
+          SKIP_WEB: ${{ needs.changes.outputs.skip_web }}
           BUILD: ${{ needs.web_build.result }}
         run: |
-          echo "the job that decides what runs: $CHANGES; the web job: $BUILD"
+          echo "the job that decides what runs: $CHANGES (skip_web: ${SKIP_WEB:-nothing}); the web job: $BUILD"
           [ "$CHANGES" = success ] || { echo "the job that decides what runs did not succeed: this check fails"; exit 1; }
-          [ "$BUILD" = success ] || { echo "the web job failed, was cancelled or did not run: this check fails"; exit 1; }
+          [ "$BUILD" = success ] && exit 0
+          [ "$BUILD" = skipped ] && [ "$SKIP_WEB" = true ] && { echo "skipped for a non-web light change (docs, hub, or electron-client only)"; exit 0; }
+          echo "the web job failed, was cancelled or did not run: this check fails"
+          exit 1
 
   # The Docker images and their checks, on an ephemeral GitHub-hosted Ubuntu 24.04 runner: the web image (the beta site's Docker build) and its checks, then the game server's, the chat hub's, and
   # the image converter's images and the stack file. A failure of the first part does not keep the second from running (`!cancelled()`), and the job is red when any step failed.
@@ -563,7 +619,7 @@ jobs:
           run=true
           case "$EVENT" in
             pull_request)
-              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.staging.yml docker-compose.yml docker-compose.server.yml build_web.sh web/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
+              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.staging.yml docker-compose.yml docker-compose.server.yml build_web.sh web/ electron-client/renderer/ electron-client/src/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
               echo "changed image-affecting files: ${changed:-none}"
               [ -n "$changed" ] || run=false
               ;;

@@ -27,32 +27,37 @@ SCRIPT = os.path.join(REPO, "tools", "ci_light.sh")
 GIT_ENV = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.org", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.org")
 
-LIGHT = ["web/index.js", "web/front/x.css", "web/a/b/c/d.html", "docs/WORKFLOW.md", "docs/legacy/x.c", "docs/img/p.png", "CHANGELOG.md", "README.md", "tests/data/x_mutants.json",
-         "tests/data/y_mutants.json", "tests/scripts/test_web_x.py", "tests/scripts/test_web_aspect.sh", "tests/scripts/web_x_check.js", "tests/scripts/web_routes_check.py",
-         "web/front/mapmaker_app.js", "web/front/bot_names.js", "web/x.html", "web/x.js"]
+LIGHT = ["web/index.js", "web/front/x.css", "web/a/b/c/d.html", "docs/TESTING.md", "docs/legacy/x.c", "docs/img/p.png", "electron-client/main.js", "electron-client/renderer/app.js",
+         "electron-client/tests/a.test.js", "hub/server.py", "hub/login.py", "CHANGELOG.md", "README.md", "tests/data/x_mutants.json", "tests/data/y_mutants.json",
+         "tests/scripts/test_web_x.py", "tests/scripts/test_web_aspect.sh", "tests/scripts/web_x_check.js", "tests/scripts/web_routes_check.py",
+         "tests/scripts/test_hub_login.py", "tests/scripts/hub_rig.py", "web/front/mapmaker_app.js", "web/front/bot_names.js", "web/x.html", "web/x.js"]
 FULL = ["VERSION", "CMakeLists.txt", "cmake/x.cmake", "src/ants_sim/a.cpp", "include/ants_sim/a.hpp", "tools/ci_light.sh", "tools/mutate.py", ".github/workflows/ci.yml", ".github/FUNDING.yml",
         "third_party/lib/x.c", "Community-Maps/Map.lvl", "Original-Ants/Maps/TINY.LVL", "run_tests.sh", "run_tests.bat", "build_web.sh", "start_game.sh", "AGENTS.md", "LICENSE",
-        "THIRD_PARTY_NOTICES.md", ".gitignore", ".dockerignore", "a_new_file", "tests/test_sim/test_x.cpp", "tests/common/x.hpp", "tests/e2e/x.cpp", "tests/CMakeLists.txt",
-        "tests/scripts/test_x.py", "tests/scripts/test_x.sh", "tests/scripts/test_start_game.sh", "tests/scripts/e2e_deadlines.sh", "tests/scripts/quick_http.py",
-        "tests/scripts/run_python_tests.py", "tests/scripts/test_ci_workflow.py", "tests/scripts/fake_x.js", "tests/scripts/lvl_core_check.js", "tests/scripts/sub/web_x.js",
-        "tests/scripts/sub/test_web_x.py", "tests/scripts/README", "tests/scripts/test_web_x.txt.orig/y", "tests/data/x.json", "tests/data/x.csv",
-        "tests/data/lvl_core/x_mutants.json", "tests/data/sub/x_mutants.json", "tests/data/mutants.json", "tests/data/x_mutants.json.bak", "webx/a.js", "docsx/a.md", "README.md.old",
-        "CHANGELOG.md/x", "x/web/a.js", "x/docs/a.md", "Web/a.js", "DOCS/a.md", "asset_catalog/x.png", "tools/web/x.js", "tests/scripts/mini_websocket.js"]
+        "THIRD_PARTY_NOTICES.md", ".gitignore", ".dockerignore", "docker/nginx.conf", "docker/resolve_build_id.sh", "a_new_file", "tests/test_sim/test_x.cpp", "tests/common/x.hpp",
+        "tests/e2e/x.cpp", "tests/CMakeLists.txt", "tests/scripts/test_x.py", "tests/scripts/test_x.sh", "tests/scripts/test_start_game.sh", "tests/scripts/e2e_deadlines.sh",
+        "tests/scripts/quick_http.py", "tests/scripts/run_python_tests.py", "tests/scripts/test_ci_workflow.py", "tests/scripts/fake_x.js", "tests/scripts/lvl_core_check.js",
+        "tests/scripts/sub/web_x.js", "tests/scripts/sub/test_web_x.py", "tests/scripts/sub/test_hub_x.py", "tests/scripts/README", "tests/scripts/test_web_x.txt.orig/y",
+        "tests/data/x.json", "tests/data/x.csv", "tests/data/lvl_core/x_mutants.json", "tests/data/sub/x_mutants.json", "tests/data/mutants.json", "tests/data/x_mutants.json.bak",
+        "webx/a.js", "docsx/a.md", "electron-clientx/a.js", "hubx/a.py", "README.md.old", "CHANGELOG.md/x", "x/web/a.js", "x/docs/a.md", "x/hub/a.py", "x/electron-client/a.js",
+        "Web/a.js", "DOCS/a.md", "HUB/a.py", "asset_catalog/x.png", "tools/web/x.js", "tests/scripts/mini_websocket.js"]
 
 
-# What each kind of change does in the workflow: the files of a typical pull request of that kind, and the answer of the script (the jobs that the answer skips are held by a test of the working
-# repository's workflow).
+# What each kind of change does in the workflow: (label, files, expected_light, expected_skip_web).
 CHANGE_TYPES = [
-    ("documents only", ["docs/WORKFLOW.md", "CHANGELOG.md"], True),
-    ("web pages only", ["web/x.css", "web/x.js", "web/front/mapmaker_app.js"], True),
-    ("page tests and their mutant lists only", ["tests/scripts/test_web_x.py", "tests/data/x_mutants.json"], True),
-    ("python tests only (not page tests)", ["tests/scripts/test_x.py"], False),
-    ("C++ in src/", ["src/ants_app/main.cpp"], False),
-    ("C++ of the simulation", ["src/ants_sim/a.cpp", "include/ants_sim/a.hpp"], False),
-    ("CMake", ["CMakeLists.txt", "cmake/x.cmake"], False),
-    ("the workflow", [".github/workflows/ci.yml"], False),
-    ("the tools", ["tools/ci_light.sh", "tools/mutate.py"], False),
-    ("a document and one source file", ["docs/WORKFLOW.md", "src/a.cpp"], False),
+    ("documents only", ["docs/TESTING.md", "CHANGELOG.md"], True, True),
+    ("electron-client only", ["electron-client/main.js", "electron-client/renderer/app.js"], True, True),
+    ("hub and hub tests only", ["hub/server.py", "tests/scripts/test_hub_login.py"], True, True),
+    ("web pages only", ["web/x.css", "web/x.js", "web/front/mapmaker_app.js"], True, False),
+    ("electron-client and web pages", ["electron-client/renderer/app.js", "web/shell.html"], True, False),
+    ("page tests and their mutant lists only", ["tests/scripts/test_web_x.py", "tests/data/x_mutants.json"], True, False),
+    ("python tests only (not web or hub tests)", ["tests/scripts/test_x.py"], False, False),
+    ("docker files", ["docker/nginx.conf"], False, False),
+    ("C++ in src/", ["src/ants_app/main.cpp"], False, False),
+    ("C++ of the simulation", ["src/ants_sim/a.cpp", "include/ants_sim/a.hpp"], False, False),
+    ("CMake", ["CMakeLists.txt", "cmake/x.cmake"], False, False),
+    ("the workflow", [".github/workflows/ci.yml"], False, False),
+    ("the tools", ["tools/ci_light.sh", "tools/mutate.py"], False, False),
+    ("a document and one source file", ["docs/TESTING.md", "src/a.cpp"], False, False),
 ]
 
 
@@ -127,8 +132,11 @@ class Rig:
         if os.path.exists(self.out_file):
             with open(self.out_file, encoding="utf-8") as f:
                 lines = f.read().splitlines()
-        self.assertEqual(len(lines), 1, "exactly one line for the output: %r" % lines)
+        self.assertEqual(len(lines), 2, "exactly two lines for the outputs (light, skip_web): %r" % lines)
         self.assertIn(lines[0], ("light=true", "light=false"))
+        self.assertIn(lines[1], ("skip_web=true", "skip_web=false"))
+        if lines[0] == "light=false":
+            self.assertEqual(lines[1], "skip_web=false", "a full run must never skip web")
         return lines[0] == "light=true", done.stdout, lines
 
     def classes(self, out):
@@ -252,9 +260,10 @@ class Decision(Rig, unittest.TestCase):
     def test_what_is_not_a_pull_request_with_a_change_is_full(self):
         head = self.pull_request({"docs/a.md": "x\n"})
         self.assertTrue(self.decide(head)[0])
-        for name in ("push", "workflow_dispatch", "schedule", "", None):
-            light, out, _ = self.decide(head, EVENT=name)
+        for name in ("push", "merge_group", "workflow_dispatch", "schedule", "", None):
+            light, out, lines = self.decide(head, EVENT=name)
             self.assertFalse(light, name)
+            self.assertEqual(lines, ["light=false", "skip_web=false"], name)
             self.assertIn("not a pull request", out)
         # (capitals without an F, and letters that are not ASCII, whatever the commit is: in a CI run the bash of macOS (3.2) took 7A41A713... for a commit id, as the ranges of its patterns follow the
         # collation of the locale; a commit id has no F one time in 13, so the test used to fail by chance)
@@ -283,7 +292,7 @@ class Decision(Rig, unittest.TestCase):
         done = subprocess.run(["bash", SCRIPT], cwd=elsewhere, env=environment, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         with open(self.out_file, encoding="utf-8") as f:
-            self.assertEqual(f.read().splitlines()[-1], "light=false")
+            self.assertEqual(f.read().splitlines()[-2:], ["light=false", "skip_web=false"])
 
     def test_a_git_that_cannot_list_the_files_is_full(self):
         head = self.pull_request({"docs/a.md": "x\n"})
@@ -319,32 +328,33 @@ class Decision(Rig, unittest.TestCase):
         self.assertIn("decision: full checks", done.stdout)
 
     def test_the_script_answers_each_kind_of_change(self):
-        for name, files, light in CHANGE_TYPES:
+        for name, files, expected_light, expected_skip_web in CHANGE_TYPES:
             with self.subTest(name):
-                got, out, _ = self.decide(self.pull_request({path: "changed\n" for path in files}))
-                self.assertEqual(got, light, name + "\n" + out)
-                # the same change in a pull request into main is full, whatever it changes
-                got, out, _ = self.decide(self.pull_request({path: "changed\n" for path in files}), BASE_REF="main")
-                self.assertFalse(got, "into main: " + name + "\n" + out)
-                self.assertIn("a pull request into main always gets the full checks", out)
+                for base_ref in ("main", "home-next"):
+                    got, out, lines = self.decide(self.pull_request({path: "changed\n" for path in files}), BASE_REF=base_ref)
+                    self.assertEqual(got, expected_light, "%s (%s)\n%s" % (name, base_ref, out))
+                    self.assertEqual(lines[1] == "skip_web=true", expected_skip_web, "%s (%s)\n%s" % (name, base_ref, out))
 
-    def test_a_pull_request_into_main_is_always_full_and_the_name_of_the_base_is_read_strictly(self):
-        for files in (["docs/a.md"], ["web/a.js"], ["README.md", "CHANGELOG.md"], ["tests/scripts/test_web_x.py"]):
+    def test_a_pull_request_into_main_can_be_light_and_non_pr_events_and_invalid_bases_are_always_full(self):
+        for files, expected_skip_web in ((["docs/a.md"], True), (["electron-client/main.js"], True), (["hub/server.py"], True),
+                                         (["web/a.js"], False), (["README.md", "CHANGELOG.md"], True), (["tests/scripts/test_web_x.py"], False)):
             head = self.pull_request({path: "changed\n" for path in files})
-            self.assertTrue(self.decide(head)[0], files)                                       # (light against home-next)
-            self.assertTrue(self.decide(head, BASE_REF="release/v1.0")[0], files)           # (and against any branch that is not main)
-            light, out, _ = self.decide(head, BASE_REF="main")
-            self.assertFalse(light, files)
-            self.assertNotIn("light  ", out)                                                   # (no file list: it decided before it looked)
+            for base_ref in ("main", "home-next", "release/v1.0"):
+                light, out, lines = self.decide(head, BASE_REF=base_ref)
+                self.assertTrue(light, (files, base_ref, out))
+                self.assertEqual(lines[1] == "skip_web=true", expected_skip_web, (files, base_ref, out))
         head = self.pull_request({"docs/a.md": "changed\n"})
         for bad in (None, "", "ma in", "main\n", "$(touch pwned)", "a;b", "x\u00e9", "a b", "main`x`"):
-            light, out, _ = self.decide(head, BASE_REF=bad)
+            light, out, lines = self.decide(head, BASE_REF=bad)
             self.assertFalse(light, repr(bad))
+            self.assertEqual(lines, ["light=false", "skip_web=false"], repr(bad))
             self.assertIn("is not named in a plain form", out, repr(bad))
             self.assertNotIn("pwned", out)
         self.assertFalse(os.path.exists(os.path.join(self.root, "pwned")))
-        for name in ("push", "workflow_dispatch"):                                            # (a push and a manual run are never light, whatever BASE_REF says)
-            self.assertFalse(self.decide(head, EVENT=name, BASE_REF="home-next")[0], name)
+        for name in ("push", "merge_group", "workflow_dispatch"):                               # (a push, merge_group, and manual run are never light, whatever BASE_REF says)
+            light, _, lines = self.decide(head, EVENT=name, BASE_REF="main")
+            self.assertFalse(light, name)
+            self.assertEqual(lines, ["light=false", "skip_web=false"], name)
 
 
 class TheRulesAreWritten(unittest.TestCase):
@@ -352,8 +362,9 @@ class TheRulesAreWritten(unittest.TestCase):
         with open(SCRIPT, encoding="utf-8") as f:
             lines = f.read().splitlines()
         header = "\n".join(line for line in lines[:next(i for i, line in enumerate(lines) if not line.startswith("#"))])
-        for needle in ("web/**", "docs/**", "CHANGELOG.md, README.md", "tests/data/*_mutants.json", "tests/scripts/test_web_*", "tests/scripts/web_*", "merge base", "Unknown is full", "ctest",
-                       "shell suites", "python tests", "own", "base branch", "`edited`"):
+        for needle in ("web/**", "docs/**", "electron-client/**", "hub/**", "CHANGELOG.md, README.md", "tests/data/*_mutants.json", "tests/scripts/test_web_*", "tests/scripts/web_*",
+                       "tests/scripts/test_hub_*", "tests/scripts/hub_*", "skip_web", "merge_group", "merge base", "Unknown is full", "ctest", "shell suites", "python tests", "own",
+                       "base branch", "`edited`"):
             self.assertIn(needle, header)
 
     def test_the_script_is_executable_and_text(self):
