@@ -217,7 +217,33 @@ void HostSession::broadcast(const std::vector<uint8_t>& msg, uint8_t except) {
     }
 }
 
+// Mid-match bot takeover (set_on_take_over, docs/BOT_TAKEOVER.md): the person is gone for good, and instead of its Drop the seat becomes a bot seat of this host. Nothing goes into the turn stream, so
+// every engine (the referee's, every client's, a replay's) keeps the seat in the match exactly as it is, and from now on the seat's commands come from submit_bot through the same sequencer and the same
+// turns as any bot's. Only a host without a seat (the referee runs the bot over its own engine, which is current by construction) and only a person's seat that the engine has not dropped.
+bool HostSession::take_over(uint8_t player) {
+    if (!on_take_over_ || !seatless() || !started_ || frozen_ || player >= sim::MAX_PLAYERS || is_bot_seat(player) || sim_ == nullptr || sim_->is_player_dropped(player)) return false;
+    if (!on_take_over_(player)) return false;
+    sequencer_.set_active(player, false);            // what the person handed in for a turn after the next one goes with it (what it handed in for the next turn stays, as for a Drop)
+    bot_seats_ = static_cast<uint8_t>(bot_seats_ | bit(player));
+    sequencer_.set_active(player, true);             // level with the sequencer from now on: the host acknowledges every turn for it (run_local), it never reports a hash and is never absent
+    taken_over_ = static_cast<uint8_t>(taken_over_ | bit(player));
+    return true;
+}
+
+void HostSession::notice(const std::string& text) {
+    if (!seatless() || text.empty()) return;
+    ChatMsg m;
+    m.sender = kRoomSender;
+    m.team = false;
+    m.text = text;
+    broadcast(encode(m));
+}
+
 void HostSession::announce_drop(uint8_t player, bool as_quit) {
+    if (!as_quit && take_over(player)) {             // a bot plays the seat on: no Drop (the presentation still hears that the person left)
+        if (on_left_) on_left_(player);
+        return;
+    }
     sequencer_.set_active(player, false);            // gone for good (a seat that was held leaves what it handed in for a later turn behind: nothing of it is sealed after its Drop)
     sim::Command gone;                               // FUN_0100d03b on every machine, in the same turn (as_quit: FUN_0101453f, the quit, which ranks the seat last and ends a match of two sides)
     gone.type = as_quit ? sim::CommandType::Quit : sim::CommandType::Drop;

@@ -89,6 +89,8 @@ A window that is slow, or frozen for less than 10 s, is lag and never a pause. A
 
 A player who leaves, is thrown out or is dropped drops out at the same tick on every machine: its ants die, its alliance ends and "%s dropped out of the game!" is written into the chat log. A drop that leaves one team (or one allied pair) decides the match at once, and the quit dialog's Yes is a forfeit that ends the match for everybody when one other side is left (the `Quit` command), otherwise it is a drop-out. These are the original's end-of-match rules ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) section 5.47, [`GAMEPLAY.md`](GAMEPLAY.md) "End of the Match").
 
+**Bot takeover (opt-in, server rooms).** A server started with `--bot-takeover LEVEL`, or a room made with `"bot_takeover"`, does not drop a person who is gone for good: a bot plays the seat on under the person's name, and everyone reads "Bot took over Bob (Red)". A lost connection is still held for its person first, a forfeit is still a forfeit, and the last person to leave still ends the room. Lockstep, the protocol and replays are unchanged: [`BOT_TAKEOVER.md`](BOT_TAKEOVER.md).
+
 ### Host migration
 
 The original has no sequencer: it is a full mesh in which every machine simulates its own team, a peer that is lost is only a drop-out of its team, and there is no host migration ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) sections 5.46 and 5.47). The remake sends every command through one sequencer, so in a game on the local network the role of sealing turns moves to another machine when the host leaves: the host is only that role, because every machine already holds the whole match.
