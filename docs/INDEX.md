@@ -46,6 +46,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 - [Images in the chat](HUB_IMAGES.md): image converter (`imgconv/`), size/format limits, and moderation
 - [Counting the site's visits](ANALYTICS.md): cookieless privacy-first visit counter and admin Analytics tab
 - [Owner-only Discord MCP & REST bridge](DISCORD_BRIDGE.md): self-hosted Owner-only Discord bridge for multi-AI access
+- [Security audit and hardening notes](SECURITY_AUDIT.md): red-team audit verdict, verified controls, fixes, and alert triage
 
 ## Building, Self-Hosting & Testing
 
