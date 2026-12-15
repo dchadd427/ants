@@ -675,6 +675,101 @@
     container.appendChild(document.createTextNode(String(rawName || '')));
   }
 
+  const DEFAULT_UI_AUDIO_VOLUME = 70;
+  const SOUND_COOLDOWN_MS = Object.freeze({
+    join: 250,
+    leave: 250,
+    lobby_chat: 1200,
+    whisper: 0,
+    mention: 0,
+  });
+
+  function normalizeUiAudioVolume(raw, fallback = DEFAULT_UI_AUDIO_VOLUME) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(0, Math.min(100, Math.round(n)));
+  }
+
+  function resolveSoundProfile(kind, volumePercent) {
+    const vol = normalizeUiAudioVolume(volumePercent, DEFAULT_UI_AUDIO_VOLUME);
+    if (vol <= 0) return null;
+    const scale = vol / 100;
+    if (kind === 'join') {
+      return {
+        waveform: 'sine',
+        f1: 523.25,
+        f2: 659.25,
+        rampAt: 0.065,
+        duration: 0.2,
+        peakGain: 0.065 * scale,
+      };
+    }
+    if (kind === 'leave') {
+      return {
+        waveform: 'triangle',
+        f1: 493.88,
+        f2: 392.0,
+        rampAt: 0.075,
+        duration: 0.22,
+        peakGain: 0.045 * scale,
+      };
+    }
+    if (kind === 'lobby_chat') {
+      return {
+        waveform: 'sine',
+        f1: 620.0,
+        f2: 740.0,
+        rampAt: 0.03,
+        duration: 0.085,
+        peakGain: 0.038 * scale,
+      };
+    }
+    if (kind === 'whisper') {
+      return {
+        waveform: 'sine',
+        f1: 660.0,
+        f2: 880.0,
+        rampAt: 0.065,
+        duration: 0.2,
+        peakGain: 0.065 * scale,
+      };
+    }
+    return {
+      waveform: 'sine',
+      f1: 587.33,
+      f2: 783.99,
+      rampAt: 0.065,
+      duration: 0.2,
+      peakGain: 0.065 * scale,
+    };
+  }
+
+  function shouldPlayLobbySound(kind, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
+    const vol = normalizeUiAudioVolume(
+      o.volumeOverride !== undefined ? o.volumeOverride : o.uiAudioVolume,
+      DEFAULT_UI_AUDIO_VOLUME
+    );
+    if (vol <= 0) return false;
+    if (o.preview) return true;
+    if (o.uiAudioMuted) return false;
+    if ((kind === 'mention' || kind === 'whisper') && o.chatChimeMuted) return false;
+    if (kind === 'join' && o.notifyJoinSound === false) return false;
+    if (kind === 'leave' && o.notifyLeaveSound === false) return false;
+    if (kind === 'lobby_chat') {
+      if (o.notifyLobbyChatSound === false) return false;
+      if (o.isSelf) return false;
+      if (o.chatInputFocused && !o.pageHidden) return false;
+    }
+    const cooldown = Object.prototype.hasOwnProperty.call(SOUND_COOLDOWN_MS, kind)
+      ? SOUND_COOLDOWN_MS[kind]
+      : 0;
+    if (cooldown > 0 && typeof o.nowMs === 'number' && typeof o.lastPlayedMs === 'number' && o.lastPlayedMs > 0) {
+      if (o.nowMs - o.lastPlayedMs < cooldown) return false;
+    }
+    return true;
+  }
+
   function createChatPlusController(ctx) {
     const ignored = loadIgnoredPlayers();
     const inputHistories = { global: [], room: [] };
@@ -689,6 +784,31 @@
     let suppressClickUntil = 0;
     let longPressGlobalWired = false;
     let audioCtx = null;
+    let audioUnlockWired = false;
+    const lastSoundPlayedAt = Object.create(null);
+
+    function unlockAudioOnGesture() {
+      try {
+        const AudioCtor = root.AudioContext || root.webkitAudioContext;
+        if (!AudioCtor) return;
+        if (!audioCtx) audioCtx = new AudioCtor();
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
+          audioCtx.resume().catch(() => {});
+        }
+      } catch (_err) {}
+      if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+        document.removeEventListener('pointerdown', unlockAudioOnGesture, true);
+        document.removeEventListener('keydown', unlockAudioOnGesture, true);
+      }
+    }
+
+    function wireAudioAutoplayUnlock() {
+      if (audioUnlockWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+      audioUnlockWired = true;
+      document.addEventListener('pointerdown', unlockAudioOnGesture, { capture: true, passive: true });
+      document.addEventListener('keydown', unlockAudioOnGesture, { capture: true, passive: true });
+    }
+    wireAudioAutoplayUnlock();
 
     function closeOpenActionsRow() {
       if (!activeLongPressRow) return;
@@ -843,31 +963,75 @@
       };
     }
 
-    function playNotificationChime(kind) {
-      if (ctx && typeof ctx.isSoundMuted === 'function' && ctx.isSoundMuted()) return;
+    function playNotificationChime(kind, opts) {
+      const o = opts && typeof opts === 'object' ? opts : {};
+      const uiAudio =
+        ctx && typeof ctx.getUiAudioSettings === 'function'
+          ? (ctx.getUiAudioSettings() || {})
+          : {};
+      const chatChimeMuted = Boolean(ctx && typeof ctx.isSoundMuted === 'function' && ctx.isSoundMuted());
+      const chatInputFocused = Boolean(
+        o.chatInputFocused !== undefined
+          ? o.chatInputFocused
+          : (ctx && typeof ctx.isLobbyChatInputFocused === 'function' && ctx.isLobbyChatInputFocused())
+      );
+      const pageHidden = Boolean(
+        o.pageHidden !== undefined
+          ? o.pageHidden
+          : (typeof document !== 'undefined' && document.visibilityState === 'hidden')
+      );
+      const nowMs = Date.now();
+      const volumePercent =
+        o.volumeOverride !== undefined
+          ? normalizeUiAudioVolume(o.volumeOverride, DEFAULT_UI_AUDIO_VOLUME)
+          : normalizeUiAudioVolume(uiAudio.uiAudioVolume, DEFAULT_UI_AUDIO_VOLUME);
+
+      const allowed = shouldPlayLobbySound(kind, {
+        uiAudioVolume: volumePercent,
+        uiAudioMuted: Boolean(uiAudio.uiAudioMuted),
+        chatChimeMuted,
+        notifyJoinSound: uiAudio.notifyJoinSound !== false,
+        notifyLeaveSound: uiAudio.notifyLeaveSound !== false,
+        notifyLobbyChatSound: uiAudio.notifyLobbyChatSound !== false,
+        isSelf: Boolean(o.isSelf),
+        chatInputFocused,
+        pageHidden,
+        nowMs,
+        lastPlayedMs: lastSoundPlayedAt[kind] || 0,
+        preview: Boolean(o.preview),
+      });
+      if (!allowed) return false;
+
+      const profile = resolveSoundProfile(kind, volumePercent);
+      if (!profile) return false;
+
       try {
         const AudioCtor = root.AudioContext || root.webkitAudioContext;
-        if (!AudioCtor) return;
+        if (!AudioCtor) return false;
         if (!audioCtx) audioCtx = new AudioCtor();
-        if (audioCtx.state === 'suspended') {
+        if (audioCtx.state === 'suspended' && typeof audioCtx.resume === 'function') {
           audioCtx.resume().catch(() => {});
         }
         const now = audioCtx.currentTime;
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
-        osc.type = 'sine';
-        const f1 = kind === 'whisper' ? 660 : (kind === 'join' ? 523.25 : 587.33);
-        const f2 = kind === 'whisper' ? 880 : (kind === 'join' ? 659.25 : 783.99);
-        osc.frequency.setValueAtTime(f1, now);
-        osc.frequency.setValueAtTime(f2, now + 0.065);
+        osc.type = profile.waveform;
+        osc.frequency.setValueAtTime(profile.f1, now);
+        osc.frequency.setValueAtTime(profile.f2, now + profile.rampAt);
         gain.gain.setValueAtTime(0.0001, now);
-        gain.gain.exponentialRampToValueAtTime(0.045, now + 0.015);
-        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.19);
+        gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, profile.peakGain), now + 0.014);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + profile.duration);
         osc.connect(gain);
         gain.connect(audioCtx.destination);
         osc.start(now);
-        osc.stop(now + 0.2);
-      } catch (_err) {}
+        osc.stop(now + profile.duration + 0.015);
+        if (!o.preview) {
+          lastSoundPlayedAt[kind] = nowMs;
+        }
+        return true;
+      } catch (_err) {
+        return false;
+      }
     }
 
     function gatherPlayerCandidates() {
@@ -2453,6 +2617,9 @@
       scrollFeedToBottom,
       refreshLobbyTiles,
       playJoinChime: () => playNotificationChime('join'),
+      playLeaveChime: () => playNotificationChime('leave'),
+      playLobbyChatChime: (opts) => playNotificationChime('lobby_chat', opts),
+      previewUiAudio: (volumePercent) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent }),
       setActiveReply,
       clearActiveReply,
       noteIncomingWhisper,
@@ -2487,6 +2654,11 @@
     isPlayerIgnored,
     buildPlayerContextActions,
     resolveModerationTargetToken,
+    DEFAULT_UI_AUDIO_VOLUME,
+    SOUND_COOLDOWN_MS,
+    normalizeUiAudioVolume,
+    resolveSoundProfile,
+    shouldPlayLobbySound,
     createChatPlusController,
   };
 });

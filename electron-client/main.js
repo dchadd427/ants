@@ -109,6 +109,11 @@ const DEFAULT_SETTINGS = {
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,
+  uiAudioVolume: 70,
+  uiAudioMuted: false,
+  notifyJoinSound: true,
+  notifyLeaveSound: true,
+  notifyLobbyChatSound: true,
 };
 
 function resolveResourcePath(...segments) {
@@ -288,6 +293,14 @@ function loadSettings() {
   merged.zoomEnabled = merged.zoomEnabled !== false;
   merged.closeAction = normalizeCloseAction(merged.closeAction);
   merged.hideTutorialBanner = Boolean(merged.hideTutorialBanner);
+  const rawUiVol = Number(merged.uiAudioVolume);
+  merged.uiAudioVolume = Number.isFinite(rawUiVol)
+    ? Math.max(0, Math.min(100, Math.round(rawUiVol)))
+    : DEFAULT_SETTINGS.uiAudioVolume;
+  merged.uiAudioMuted = Boolean(merged.uiAudioMuted);
+  merged.notifyJoinSound = merged.notifyJoinSound !== false;
+  merged.notifyLeaveSound = merged.notifyLeaveSound !== false;
+  merged.notifyLobbyChatSound = merged.notifyLobbyChatSound !== false;
   try {
     const iniPath = getGameSettingsIniPath();
     if (fs.existsSync(iniPath)) {
@@ -371,6 +384,14 @@ function saveSettings(patch) {
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
   toPersist.hideTutorialBanner = Boolean(toPersist.hideTutorialBanner);
+  const nextUiVol = Number(toPersist.uiAudioVolume);
+  toPersist.uiAudioVolume = Number.isFinite(nextUiVol)
+    ? Math.max(0, Math.min(100, Math.round(nextUiVol)))
+    : DEFAULT_SETTINGS.uiAudioVolume;
+  toPersist.uiAudioMuted = Boolean(toPersist.uiAudioMuted);
+  toPersist.notifyJoinSound = toPersist.notifyJoinSound !== false;
+  toPersist.notifyLeaveSound = toPersist.notifyLeaveSound !== false;
+  toPersist.notifyLobbyChatSound = toPersist.notifyLobbyChatSound !== false;
 
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });

@@ -580,6 +580,37 @@
         $('valCantGoVol').textContent = `${cantGo}%`;
       }
 
+      // Lobby & UI Audio (independent of in-game audio mix)
+      const rawUiVol = Number(s.uiAudioVolume);
+      const uiAudioVol = Number.isFinite(rawUiVol)
+        ? Math.max(0, Math.min(100, Math.round(rawUiVol)))
+        : (ctx.platform && ctx.platform.DEFAULT_SETTINGS && Number.isFinite(ctx.platform.DEFAULT_SETTINGS.uiAudioVolume)
+            ? ctx.platform.DEFAULT_SETTINGS.uiAudioVolume
+            : 70);
+      settingsDraft.uiAudioVolume = uiAudioVol;
+      settingsDraft.uiAudioMuted = Boolean(s.uiAudioMuted);
+      settingsDraft.notifyJoinSound = s.notifyJoinSound !== false;
+      settingsDraft.notifyLeaveSound = s.notifyLeaveSound !== false;
+      settingsDraft.notifyLobbyChatSound = s.notifyLobbyChatSound !== false;
+      if ($('toggleUiAudioMute')) {
+        setSwitchVisual($('toggleUiAudioMute'), settingsDraft.uiAudioMuted);
+      }
+      if ($('sliderUiAudioVol')) {
+        $('sliderUiAudioVol').value = String(uiAudioVol);
+      }
+      if ($('valUiAudioVol')) {
+        $('valUiAudioVol').textContent = `${uiAudioVol}%`;
+      }
+      if ($('toggleNotifyJoinSound')) {
+        setSwitchVisual($('toggleNotifyJoinSound'), settingsDraft.notifyJoinSound);
+      }
+      if ($('toggleNotifyLeaveSound')) {
+        setSwitchVisual($('toggleNotifyLeaveSound'), settingsDraft.notifyLeaveSound);
+      }
+      if ($('toggleNotifyLobbyChatSound')) {
+        setSwitchVisual($('toggleNotifyLobbyChatSound'), settingsDraft.notifyLobbyChatSound);
+      }
+
       // Video
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
       if ($('setDisplayModeGroup')) $('setDisplayModeGroup').classList.toggle('hidden', !isDesktop);
@@ -706,26 +737,121 @@
       }
 
       // Profile & Updates
-      const customPlayerName = cleanCustomGuestName(s.playerName);
-      const signedInUser = ctx.state && ctx.state.auth && ctx.state.auth.signedIn ? ctx.state.auth.user : null;
+      renderSettingsProfileCard(s);
+      $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
+    }
+
+    function resolveSignedInProfile() {
+      if (ctx && typeof ctx.getSignedInProfile === 'function') {
+        const prof = ctx.getSignedInProfile();
+        if (prof && prof.signedIn) return prof;
+      }
+      if (ctx && typeof ctx.isDiscordSignedIn === 'function' && ctx.isDiscordSignedIn()) {
+        const activeName =
+          ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '';
+        return {
+          signedIn: true,
+          provider: 'discord',
+          name: activeName || 'Player',
+          nick: activeName || 'Player',
+          tag: '',
+          avatarUrl: '',
+        };
+      }
+      return null;
+    }
+
+    function renderSettingsProfileCard(settingsObj) {
+      const s = settingsObj || settingsDraft || (ctx && typeof ctx.getSettings === 'function' ? ctx.getSettings() : {}) || {};
+      const signedInProf = resolveSignedInProfile();
+      const descEl = $('settingsProfileDesc');
+      const identityEl = $('settingsSignedInIdentity');
+      const offlineFieldEl = $('settingsOfflineNameField');
       const nameInput = $('setPlayerName');
-      if (nameInput) {
-        if (signedInUser) {
+
+      if (signedInProf) {
+        if (descEl) {
+          descEl.textContent = 'Synced with your hub account across lobbies, chat, and matches.';
+        }
+        if (identityEl) identityEl.classList.remove('hidden');
+        if (offlineFieldEl) offlineFieldEl.classList.add('hidden');
+
+        const rawNick = String(signedInProf.nick || signedInProf.name || '').trim() || 'Player';
+        const rawTag = String(signedInProf.tag || '').trim();
+        const isDev = signedInProf.provider === 'dev';
+
+        const nickEl = $('settingsProfileNick');
+        if (nickEl) nickEl.textContent = rawNick;
+
+        const tagEl = $('settingsProfileTag');
+        if (tagEl) {
+          if (rawTag) {
+            tagEl.textContent = `[${rawTag}]`;
+            tagEl.classList.remove('hidden');
+          } else {
+            tagEl.textContent = '';
+            tagEl.classList.add('hidden');
+          }
+        }
+
+        const badgeEl = $('settingsProfileProviderBadge');
+        if (badgeEl) {
+          badgeEl.textContent = isDev ? 'Dev Account' : 'Discord';
+        }
+
+        const subEl = $('settingsProfileSub');
+        if (subEl) {
+          subEl.textContent = isDev
+            ? 'Signed in with dev account \u00b7 Use Edit Name & Tag to update your profile.'
+            : 'Signed in via Discord \u00b7 Use Edit Name & Tag to update your nickname or clan tag.';
+        }
+
+        const avEl = $('settingsProfileAvatar');
+        if (avEl) {
+          clearNode(avEl);
+          const initial = resolveWelcomeAvatarInitial(rawNick);
+          const avatarUrl = String(signedInProf.avatarUrl || '').trim();
+          if (avatarUrl) {
+            const img = el('img');
+            img.alt = rawNick;
+            img.src = avatarUrl;
+            img.onerror = () => {
+              clearNode(avEl);
+              avEl.textContent = initial;
+            };
+            avEl.appendChild(img);
+          } else {
+            avEl.textContent = initial;
+          }
+        }
+
+        if (nameInput) {
           const activeSignedName =
             (ctx && typeof ctx.getActivePlayName === 'function' ? String(ctx.getActivePlayName() || '').trim() : '') ||
-            String(signedInUser.displayName || signedInUser.username || '').trim();
+            (rawTag ? `[${rawTag}] ${rawNick}` : rawNick);
           nameInput.value = activeSignedName;
-          nameInput.placeholder = activeSignedName || 'Signed-in profile';
           nameInput.readOnly = true;
-          nameInput.title = 'Managed by your signed-in profile — click Edit Name & Tag above';
-        } else {
+        }
+      } else {
+        if (descEl) {
+          descEl.textContent = 'Your display name in lobbies and offline or unlinked matches.';
+        }
+        if (identityEl) identityEl.classList.add('hidden');
+        if (offlineFieldEl) offlineFieldEl.classList.remove('hidden');
+
+        const customPlayerName = cleanCustomGuestName(s.playerName);
+        if (nameInput) {
           nameInput.readOnly = false;
           nameInput.title = '';
           nameInput.value = customPlayerName;
           nameInput.placeholder = resolveWelcomeGuestName();
         }
       }
-      $('settingsAppVersion').textContent = `v${(info && info.appVersion) || ctx.platform.APP_VERSION || '0.24.3'}`;
+    }
+
+    function refreshProfileCard() {
+      if (!settingsOpen) return;
+      renderSettingsProfileCard(settingsDraft);
     }
 
     async function openSettingsModal(initialTab) {
@@ -885,9 +1011,11 @@
 
     async function saveSettingsModal() {
       const nameInputEl = $('setPlayerName');
-      const isSignedInReadOnly = Boolean(nameInputEl && nameInputEl.readOnly);
+      const signedInProf = resolveSignedInProfile();
+      const isSignedInReadOnly = Boolean(signedInProf || (nameInputEl && nameInputEl.readOnly));
+      const existingSettings = (ctx && typeof ctx.getSettings === 'function' ? ctx.getSettings() : {}) || {};
       const rawTypedName = isSignedInReadOnly
-        ? String((ctx.state && ctx.state.settings && ctx.state.settings.playerName) || '')
+        ? String(existingSettings.playerName || settingsDraft.playerName || '')
         : String((nameInputEl && nameInputEl.value) || '').trim();
       const customPlayerName = cleanCustomGuestName(rawTypedName);
       const activeGameName =
@@ -959,6 +1087,13 @@
         showPing: Boolean(gameSettingsDraft.showPing),
         hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         closeAction: normalizeCloseAction(settingsDraft.closeAction),
+        uiAudioVolume: $('sliderUiAudioVol')
+          ? Math.max(0, Math.min(100, Math.round(Number($('sliderUiAudioVol').value) || 0)))
+          : (Number.isFinite(Number(settingsDraft.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(settingsDraft.uiAudioVolume)))) : 70),
+        uiAudioMuted: Boolean(settingsDraft.uiAudioMuted),
+        notifyJoinSound: settingsDraft.notifyJoinSound !== false,
+        notifyLeaveSound: settingsDraft.notifyLeaveSound !== false,
+        notifyLobbyChatSound: settingsDraft.notifyLobbyChatSound !== false,
         playerName: customPlayerName,
         usernameConfigured: Boolean(customPlayerName || settingsDraft.usernameConfigured),
       };
@@ -1225,6 +1360,44 @@
         $('sliderCantGoVol').addEventListener('input', (ev) => {
           gameSettingsDraft.cantGoVolume = Number(ev.target.value);
           $('valCantGoVol').textContent = `${gameSettingsDraft.cantGoVolume}%`;
+        });
+      }
+      if ($('toggleUiAudioMute')) {
+        $('toggleUiAudioMute').addEventListener('click', () => {
+          settingsDraft.uiAudioMuted = !settingsDraft.uiAudioMuted;
+          setSwitchVisual($('toggleUiAudioMute'), settingsDraft.uiAudioMuted);
+        });
+      }
+      if ($('sliderUiAudioVol')) {
+        $('sliderUiAudioVol').addEventListener('input', (ev) => {
+          const v = Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0)));
+          settingsDraft.uiAudioVolume = v;
+          if ($('valUiAudioVol')) $('valUiAudioVol').textContent = `${v}%`;
+        });
+        $('sliderUiAudioVol').addEventListener('change', (ev) => {
+          const v = Math.max(0, Math.min(100, Math.round(Number(ev.target.value) || 0)));
+          settingsDraft.uiAudioVolume = v;
+          if (!settingsDraft.uiAudioMuted && v > 0 && ctx && typeof ctx.previewUiAudio === 'function') {
+            ctx.previewUiAudio(v);
+          }
+        });
+      }
+      if ($('toggleNotifyJoinSound')) {
+        $('toggleNotifyJoinSound').addEventListener('click', () => {
+          settingsDraft.notifyJoinSound = !settingsDraft.notifyJoinSound;
+          setSwitchVisual($('toggleNotifyJoinSound'), settingsDraft.notifyJoinSound);
+        });
+      }
+      if ($('toggleNotifyLeaveSound')) {
+        $('toggleNotifyLeaveSound').addEventListener('click', () => {
+          settingsDraft.notifyLeaveSound = !settingsDraft.notifyLeaveSound;
+          setSwitchVisual($('toggleNotifyLeaveSound'), settingsDraft.notifyLeaveSound);
+        });
+      }
+      if ($('toggleNotifyLobbyChatSound')) {
+        $('toggleNotifyLobbyChatSound').addEventListener('click', () => {
+          settingsDraft.notifyLobbyChatSound = !settingsDraft.notifyLobbyChatSound;
+          setSwitchVisual($('toggleNotifyLobbyChatSound'), settingsDraft.notifyLobbyChatSound);
         });
       }
 
@@ -1613,6 +1786,7 @@
       openSettingsModal,
       closeSettingsModal,
       setSettingsTab,
+      refreshProfileCard,
       openGuestWelcome,
       closeGuestWelcome,
       maybeShowGuestWelcome,
