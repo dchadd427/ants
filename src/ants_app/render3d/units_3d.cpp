@@ -1279,15 +1279,15 @@ void UnitsRenderer3D::collect(const SceneList& scene,
         const uint64_t qyaw = static_cast<uint64_t>(static_cast<int32_t>(std::floor(yaw * 32.0f)));
         const uint64_t qscale = static_cast<uint64_t>(static_cast<int32_t>(std::floor(ant_scale * 32.0f)));
         const uint64_t qpose = ant_is_static_idle
-            ? 0ull
+            ? uint64_t{0}
             : static_cast<uint64_t>(static_cast<int32_t>(std::floor(pose_row * 4.0f)));
         const uint64_t qst = static_cast<uint64_t>(static_cast<uint8_t>(ant.state));
-        shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
-                             (qx * 0x9E3779B97F4A7C15ull) ^ (qy * 0xD6E8FEB86659FD93ull) ^
-                             (qz * 0xBF58476D1CE4E5B9ull) ^ (qyaw * 0x94D049BB133111EBull) ^
-                             (qpose * 0x2545F4914F6CDD1Dull) ^ (qscale * 0xA0761D6478BD642Full) ^
+        shadow_pose_hash_ ^= (static_cast<uint64_t>(ant.id) * UINT64_C(0x517CC1B727220A95)) ^
+                             (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
+                             (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
+                             (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F)) ^
                              (qst << 48u);
-        shadow_pose_hash_ *= 1099511628211ull;
+        shadow_pose_hash_ *= UINT64_C(1099511628211);
 
         if (water_wake && ripples_out.size() < 32u) {
             const float strength = (ant.state == S::Drowning) ? 1.05f : (0.88f + 0.22f * idle_peek);
