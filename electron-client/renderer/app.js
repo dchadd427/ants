@@ -7285,19 +7285,36 @@
     return 'Download App';
   }
 
+  const LEGAL_PATHS = Object.freeze({
+    '/legal': '/legal',
+    '/legal#privacy': '/legal#privacy',
+    '/legal#terms': '/legal#terms',
+  });
+
   function getLegalOrigin() {
-    return String(
+    const raw = String(
       (state.platformInfo && state.platformInfo.serverUrl) ||
       (state.settings && state.settings.serverUrl) ||
       'https://play.playants.org'
-    ).replace(/\/+$/, '');
+    ).trim();
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch (_) {
+      // Fall through to default origin.
+    }
+    return 'https://play.playants.org';
   }
 
   function syncLegalLinks() {
     if (!platform.isElectron) return;
     const origin = getLegalOrigin();
     document.querySelectorAll('a.legal-link[data-legal-path]').forEach((a) => {
-      a.setAttribute('href', `${origin}${a.getAttribute('data-legal-path') || '/legal'}`);
+      const key = a.getAttribute('data-legal-path') || '/legal';
+      const safePath = Object.prototype.hasOwnProperty.call(LEGAL_PATHS, key) ? LEGAL_PATHS[key] : '/legal';
+      a.href = `${origin}${safePath}`;
     });
   }
 
