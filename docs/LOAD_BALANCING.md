@@ -12,7 +12,7 @@ The stack in `docker-compose.stack.yml` splits into four services with distinct 
 |---|---|---|---|
 | **Web / Edge (`ants-beta`)** | Nginx (`:80`) | Stateless static assets, WASM bundle, map library pages, reverse proxy (local `limit_req`/`proxy_cache` zones; reads chat images from `ants-hub-images`) | **Scale horizontally now** behind an external L7 load balancer or CDN (`docker-compose.scale.yml`). |
 | **Image Converter (`ants-img`)** | `imgconv` (`:4050`, `img-network` internal) | 100% stateless, read-only FS, no volumes, no secrets | **Scale horizontally now** via DNS round-robin or internal LB (`docker-compose.scale.yml`). |
-| **Dedicated Game Server (`ants-server`)** | `ants_server` (`:4002` WS/HTTP, `:4010` control, `:4020` replays, `:4030`–`:4032` admin/test/counts) | Single-threaded lock-step simulation, in-memory rooms (`RoomManager`), live spectating (`LiveBoard`), exclusive `flock` on `/results/restart/.lock`, local `/results/replays`, local SQLite `ants.db` | **Single replica per shard today**; Phase 1 unlocks `/ws/<shard>` routing and zero-drop rolling drain (`POST /drain`, `SIGUSR2`). |
+| **Dedicated Game Server (`ants-server`)** | `ants_server` (`:4002` WS/HTTP, `:4010` control, `:4020` replays, `:4030`–`:4032` admin/test/counts) | Single-threaded network/I/O event loop + multi-threaded per-room lock-step simulation worker pool (`--sim-threads`), in-memory rooms (`RoomManager`), live spectating (`LiveBoard`), exclusive `flock` on `/results/restart/.lock`, local `/results/replays`, local SQLite `ants.db` | **Scales vertically across CPU cores via `--sim-threads`** (default auto) and horizontally across shards via `/ws/<shard>`, `ANTS_SERVER_SHARDS`, and zero-drop rolling drain (`POST /drain`, `SIGUSR2`). |
 | **Chat Hub (`ants-hub`)** | Python `asyncio` (`:4040`) | Persistent data supports external MariaDB (`ANTS_DB_HOST`); in-memory WebSocket fan-out, presence, rate-limit buckets, transient OAuth/desktop login state, chat image uploads on `/images` | **Single vertical replica today** (handles thousands of concurrent sockets with MariaDB); Phase 3 adds Redis pub/sub for multi-instance hubs. |
 
 ## Health and Readiness Endpoints
@@ -27,6 +27,19 @@ All four services expose non-blocking HTTP probes designed for Docker `HEALTHCHE
 | **Chat Hub (`ants-hub`)** | `/hub/healthz` (`:4040`) | `GET` | `200` `{"ok":true}` | Non-200 / timeout | Ultra-fast memory-only liveness check. Uses 2 reserved saturation slots (`pending_health_reserve`) for loopback and configured `ANTS_HUB_TRUSTED_PROXIES` (untrusted peers and `ants-img` are denied). |
 | **Chat Hub (`ants-hub`)** | `/hub/healthz?deep=1` (`:4040`) | `GET` | `200` `{"ok":true,"db":true}` | `503` `{"ok":false,"db":false}` | Runs a bounded O(1) database probe (2 s timeout off the event loop) without leaking exception text, hostnames, or credentials. `python -m hub.health --deep` (or `ANTS_HUB_HEALTH_DEEP=1`) checks this probe. |
 | **Image Converter (`ants-img`)** | `/health` (`:4050`) | `GET` | `200` `{"ok":true}` | Non-200 / timeout | Served by `ThreadingHTTPServer`, bypassing the conversion semaphores so `/health` responds immediately even during a 10 s image conversion. Excess concurrent conversions return `503 {"error":"busy"}` with `Retry-After: 1`. Clean `SIGTERM`/`SIGINT` exits `0`. |
+
+## Vertical Scaling: Multi-Threaded Room Simulation (`--sim-threads`)
+
+Before adding extra server shards, each `ants_server` instance automatically scales its CPU-bound match simulation and bot AI across multiple CPU cores using an in-process worker thread pool (`--sim-threads N`):
+
+- **Default (`--sim-threads 0`, auto):** Resolves to `max(1, min(8, hardware_concurrency - 1))` (or `1` on a 1-vCPU host), leaving headroom for the OS and sidecar services while utilizing remaining cores for active matches.
+- **Single-threaded (`--sim-threads 1`):** Runs all rooms inline on the main loop with zero background threads or synchronization overhead (ideal for deterministic profiling, debugging, or 1-vCPU hosts).
+- **Explicit tuning (`--sim-threads 2..64`):** Spawns `N - 1` background worker threads; the main event-loop thread participates as the `N`th worker during the simulation barrier so total active threads never exceed `N`.
+- **Thread safety and 100% deterministic lockstep parity:** Every room update is split into three phases inside `RoomManager::update()`:
+  1. **Prepare (main thread):** Socket/WebSocket polling, lobby events, match starts, turn sealing, restart-record writes, and abandoned-room evictions.
+  2. **Simulate (worker pool):** Pure CPU per-room `LockstepRunner` / `SimulationEngine` ticks, `BotController` AI decisions, and in-memory `Recorder` appends — each room mutates only its own engine and controllers with zero shared mutable state between rooms, dynamically balanced via an atomic work-stealing index.
+  3. **Finish (main thread):** Deferred `LiveBoard` score publishing, client hash judging, restart-record `fsync`, replay finalization, SQLite history updates, and room expiration.
+- **Clean shutdown:** Worker threads are cleanly joined in `SimThreadPool::~SimThreadPool()` on `SIGTERM`, `SIGINT`, `SIGUSR2`, and `POST /drain` with no detached threads.
 
 ## Graceful Drain for `ants_server`
 

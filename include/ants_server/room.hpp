@@ -520,6 +520,14 @@ public:
     /// map, 5 to 25 ms) and, when it says no, keeps the start and asks again in the next pass. Other rooms never ask. Null: the match begins at once.
     using BeginGate = std::function<bool()>;
     void update(uint32_t now_ms, const BeginGate* begin_gate = nullptr);
+    /// Three-phase equivalent of update(now_ms, begin_gate) used by RoomManager when --sim-threads > 1:
+    ///   1. update_prepare(now_ms, begin_gate) [main thread]   lobby/socket/turn-sealing/restart-write phase; returns true when update_simulate() + update_finish(now_ms) must follow.
+    ///   2. update_simulate()                  [worker thread] pure CPU simulation/AI/recorder tick step with zero shared mutable state across rooms.
+    ///   3. update_finish(now_ms)              [main thread]   publishes deferred live scores, finishes session acks/hashes, flushes restart records, and evaluates match completion/limits.
+    bool update_prepare(uint32_t now_ms, const BeginGate* begin_gate = nullptr);
+    void update_simulate();
+    void update_finish(uint32_t now_ms);
+    bool has_pending_sim() const noexcept { return pending_sim_; }
     /// What the last update() spent its real time on besides the match's turns, in microseconds: a match that began (engine, record, recording, the bots' first look at the map) and the record that was made
     /// durable. The room manager hands them to the loop's slow-pass log (loop_pass.hpp).
     struct PassWork {
@@ -671,6 +679,13 @@ private:
     std::string replay_path_;                // the record, to be opened again for appending: its file, the end of its last good frame, its turns
     uint64_t replay_good_bytes_{0};
     uint32_t replay_turns_{0};
+    // Three-phase update state (update_prepare -> update_simulate -> update_finish) for parallel per-room simulation
+    bool pending_sim_{false};
+    uint32_t pending_sim_dt_{0};
+    std::vector<net::LockstepRunner::Executed> pending_executed_;
+    bool defer_live_scores_{false};
+    bool has_pending_live_scores_{false};
+    LiveScores pending_live_scores_{};
 };
 
 /// The room's specification as a restart record's head says it (the bots of the specification only: the leader's fill is the record's `fill_mask`, seated by Room::replay). A restored room always
