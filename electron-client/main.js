@@ -67,8 +67,10 @@ const {
 } = require('./src/discord_rpc');
 const {
   PERIODIC_UPDATE_CHECK_INTERVAL_MS,
+  AUTO_UPDATE_CHECK_TIMEOUT_MS,
   checkGithubLatestReleaseFallback,
   createPeriodicUpdateChecker,
+  runAutoUpdaterCheck,
 } = require('./src/updater_fallback');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -176,6 +178,7 @@ let autoUpdaterInstance = null;
 let autoUpdaterLoadError = null;
 let updaterWired = false;
 let periodicUpdateChecker = null;
+let activeUpdateCheckPromise = null;
 let cachedMacHasDeveloperId = null;
 let pendingManualReleaseUrl = '';
 let companionServer = null;
@@ -1884,41 +1887,68 @@ function getAutoUpdater() {
 }
 
 async function runUpdateCheck({ interactive = false } = {}) {
-  const currentVersion = app.getVersion();
-  if (!app.isPackaged) {
-    const payload = { ok: true, status: 'dev', version: currentVersion };
-    if (interactive) sendUpdaterStatus(payload);
-    return payload;
+  if (activeUpdateCheckPromise) {
+    const res = await activeUpdateCheckPromise;
+    if (interactive && res) sendUpdaterStatus(res);
+    return res;
   }
-  const updater = setupAutoUpdater();
-  if (updater) {
-    try {
-      await updater.checkForUpdates();
-      return { ok: true, status: 'checking', version: currentVersion };
-    } catch (err) {
-      const message = err && err.message ? err.message : String(err);
-      if (interactive) sendUpdaterStatus({ status: 'error', error: message });
-      return { ok: false, status: 'error', error: message };
+
+  const exec = (async () => {
+    const currentVersion = app.getVersion();
+    if (!app.isPackaged) {
+      const payload = { ok: true, status: 'dev', version: currentVersion };
+      if (interactive) sendUpdaterStatus(payload);
+      return payload;
+    }
+    const updater = setupAutoUpdater();
+    if (updater) {
+      const manualMacUpdate = isManualMacUpdateMode();
+      const res = await runAutoUpdaterCheck({
+        updater,
+        currentVersion,
+        manualMacUpdate,
+        timeoutMs: AUTO_UPDATE_CHECK_TIMEOUT_MS,
+        onStatus: (payload) => {
+          if (interactive || payload.status === 'available' || payload.status === 'downloaded') {
+            sendUpdaterStatus(payload);
+          }
+        },
+      });
+      if (res.status === 'available' && res.manualDownload && res.releaseUrl && isAllowedReleaseDownloadUrl(res.releaseUrl)) {
+        pendingManualReleaseUrl = res.releaseUrl;
+      } else if (res.status === 'not-available' && manualMacUpdate) {
+        pendingManualReleaseUrl = '';
+      }
+      return res;
+    }
+    if (interactive) {
+      sendUpdaterStatus({ status: 'checking', version: currentVersion });
+    }
+    const fallback = await checkGithubLatestReleaseFallback({ currentVersion });
+    if (fallback.status === 'available' && fallback.releaseUrl && isAllowedReleaseDownloadUrl(fallback.releaseUrl)) {
+      pendingManualReleaseUrl = fallback.releaseUrl;
+      sendUpdaterStatus(fallback);
+      return fallback;
+    }
+    if (fallback.status === 'not-available') {
+      pendingManualReleaseUrl = '';
+      if (interactive) sendUpdaterStatus(fallback);
+      return fallback;
+    }
+    const errMsg = fallback.error || autoUpdaterLoadError || 'Auto-updater unavailable.';
+    const errPayload = { ok: false, status: 'error', error: errMsg };
+    if (interactive) sendUpdaterStatus(errPayload);
+    return errPayload;
+  })();
+
+  activeUpdateCheckPromise = exec;
+  try {
+    return await exec;
+  } finally {
+    if (activeUpdateCheckPromise === exec) {
+      activeUpdateCheckPromise = null;
     }
   }
-  if (interactive) {
-    sendUpdaterStatus({ status: 'checking', version: currentVersion });
-  }
-  const fallback = await checkGithubLatestReleaseFallback({ currentVersion });
-  if (fallback.status === 'available' && fallback.releaseUrl && isAllowedReleaseDownloadUrl(fallback.releaseUrl)) {
-    pendingManualReleaseUrl = fallback.releaseUrl;
-    sendUpdaterStatus(fallback);
-    return fallback;
-  }
-  if (fallback.status === 'not-available') {
-    pendingManualReleaseUrl = '';
-    if (interactive) sendUpdaterStatus(fallback);
-    return fallback;
-  }
-  const errMsg = fallback.error || autoUpdaterLoadError || 'Auto-updater unavailable.';
-  const errPayload = { ok: false, status: 'error', error: errMsg };
-  if (interactive) sendUpdaterStatus(errPayload);
-  return errPayload;
 }
 
 function stopPeriodicUpdateChecker() {
@@ -2681,6 +2711,14 @@ function registerIpcHandlers() {
   ipcMain.handle('updater:check', async (event) => {
     assertAuthorizedIpc(event);
     return runUpdateCheck({ interactive: true });
+  });
+  ipcMain.handle('shell:openExternal', (event, rawUrl) => {
+    assertAuthorizedIpc(event);
+    if (typeof rawUrl !== 'string' || !isSafeExternalUrl(rawUrl, { isPackaged: IS_PACKAGED })) {
+      return { ok: false, error: 'Blocked unsafe external URL.' };
+    }
+    openExternalWithPrompt(rawUrl, mainWindow);
+    return { ok: true };
   });
   ipcMain.handle('updater:install', (event) => {
     assertAuthorizedIpc(event);

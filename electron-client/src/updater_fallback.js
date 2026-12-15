@@ -8,6 +8,7 @@ const {
 const GITHUB_LATEST_RELEASE_API_URL =
   'https://api.github.com/repos/dchadd427/ants/releases/latest';
 const PERIODIC_UPDATE_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const AUTO_UPDATE_CHECK_TIMEOUT_MS = 15 * 1000;
 const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/;
 
 function parseSemver(raw) {
@@ -143,11 +144,176 @@ function createPeriodicUpdateChecker(options = {}) {
   };
 }
 
+async function runAutoUpdaterCheck(options = {}) {
+  const updater = options.updater;
+  const currentVersion = typeof options.currentVersion === 'string' && options.currentVersion.trim()
+    ? options.currentVersion.trim()
+    : '0.0.0';
+  const manualMacUpdate = Boolean(options.manualMacUpdate);
+  const timeoutMs = Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
+    ? options.timeoutMs
+    : AUTO_UPDATE_CHECK_TIMEOUT_MS;
+  const onStatus = typeof options.onStatus === 'function' ? options.onStatus : null;
+
+  if (!updater || typeof updater.checkForUpdates !== 'function') {
+    const errPayload = { ok: false, status: 'error', error: 'Auto-updater unavailable.' };
+    if (onStatus) onStatus(errPayload);
+    return errPayload;
+  }
+
+  let settledStatus = null;
+  let emittedErrorEvent = false;
+  let timedOut = false;
+
+  const canListen = typeof updater.on === 'function' &&
+    (typeof updater.removeListener === 'function' || typeof updater.off === 'function');
+  const removeListener = (event, handler) => {
+    if (typeof updater.removeListener === 'function') {
+      updater.removeListener(event, handler);
+    } else if (typeof updater.off === 'function') {
+      updater.off(event, handler);
+    }
+  };
+
+  const onAvailable = (info) => {
+    const version = (info && info.version) || '';
+    if (manualMacUpdate) {
+      settledStatus = {
+        ok: true,
+        status: 'available',
+        version,
+        manualDownload: true,
+        releaseUrl: buildValidatedReleaseUrl(version),
+      };
+      return;
+    }
+    settledStatus = { ok: true, status: 'available', version };
+  };
+
+  const onNotAvailable = (info) => {
+    settledStatus = {
+      ok: true,
+      status: 'not-available',
+      version: (info && info.version) || currentVersion,
+    };
+  };
+
+  const onDownloadProgress = (progress) => {
+    if (settledStatus && settledStatus.status === 'downloaded') return;
+    settledStatus = {
+      ok: true,
+      status: 'downloading',
+      percent: progress && typeof progress.percent === 'number' ? Math.round(progress.percent) : 0,
+    };
+  };
+
+  const onDownloaded = (info) => {
+    settledStatus = {
+      ok: true,
+      status: 'downloaded',
+      version: (info && info.version) || '',
+    };
+  };
+
+  const onError = (err) => {
+    emittedErrorEvent = true;
+    const message = err && err.message ? err.message : String(err || 'Could not check for updates.');
+    settledStatus = { ok: false, status: 'error', error: message };
+  };
+
+  if (canListen) {
+    updater.on('update-available', onAvailable);
+    updater.on('update-not-available', onNotAvailable);
+    updater.on('download-progress', onDownloadProgress);
+    updater.on('update-downloaded', onDownloaded);
+    updater.on('error', onError);
+  }
+
+  const cleanup = () => {
+    if (canListen) {
+      removeListener('update-available', onAvailable);
+      removeListener('update-not-available', onNotAvailable);
+      removeListener('download-progress', onDownloadProgress);
+      removeListener('update-downloaded', onDownloaded);
+      removeListener('error', onError);
+    }
+  };
+
+  let timer = null;
+  const checkPromise = Promise.resolve().then(() => updater.checkForUpdates());
+  // Prevent unhandled rejection if timeout settles first and checkPromise later rejects.
+  checkPromise.catch(() => {});
+
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      reject(new Error('Update check timed out. Please try again.'));
+    }, timeoutMs);
+    if (timer && typeof timer.unref === 'function') timer.unref();
+  });
+
+  try {
+    const result = await Promise.race([checkPromise, timeoutPromise]);
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    cleanup();
+
+    if (settledStatus) {
+      return settledStatus;
+    }
+
+    const infoVersion = result && result.updateInfo && typeof result.updateInfo.version === 'string'
+      ? result.updateInfo.version.trim()
+      : '';
+    if (infoVersion) {
+      const cmp = compareSemver(infoVersion, currentVersion);
+      if (cmp !== null && cmp > 0) {
+        const availablePayload = manualMacUpdate
+          ? {
+              ok: true,
+              status: 'available',
+              version: infoVersion,
+              manualDownload: true,
+              releaseUrl: buildValidatedReleaseUrl(infoVersion),
+            }
+          : { ok: true, status: 'available', version: infoVersion };
+        if (onStatus) onStatus(availablePayload);
+        return availablePayload;
+      }
+    }
+
+    const upToDatePayload = { ok: true, status: 'not-available', version: currentVersion };
+    if (onStatus) onStatus(upToDatePayload);
+    return upToDatePayload;
+  } catch (err) {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    cleanup();
+
+    if (!timedOut && settledStatus && settledStatus.status === 'error') {
+      if (!emittedErrorEvent && onStatus) onStatus(settledStatus);
+      return settledStatus;
+    }
+    const message = err && err.message ? err.message : String(err || 'Could not check for updates.');
+    const errPayload = { ok: false, status: 'error', error: message };
+    if ((timedOut || !emittedErrorEvent) && onStatus) {
+      onStatus(errPayload);
+    }
+    return errPayload;
+  }
+}
+
 module.exports = {
   GITHUB_LATEST_RELEASE_API_URL,
   PERIODIC_UPDATE_CHECK_INTERVAL_MS,
+  AUTO_UPDATE_CHECK_TIMEOUT_MS,
   parseSemver,
   compareSemver,
   checkGithubLatestReleaseFallback,
   createPeriodicUpdateChecker,
+  runAutoUpdaterCheck,
 };
