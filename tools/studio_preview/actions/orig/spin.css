@@ -1,0 +1,92 @@
+#spin{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) minmax(336px,31%);gap:30px}
+#turntable{position:relative;height:clamp(470px,min(76svh,65vw),860px);isolation:isolate;overflow:hidden;border-radius:18px;background:radial-gradient(ellipse at 52% 35%,#fffcf3 10%,#eee8d9 77%,#e5dcc9);box-shadow:inset 0 0 0 1px #856c3521}
+#orbit{display:block;width:100%;height:100%;outline-offset:-4px;cursor:grab;touch-action:none}
+#orbit:active{cursor:grabbing}#spinStatus{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;font-weight:600;max-width:88%;padding:10px 16px;background:var(--ivory);border-radius:10px}
+.turnTools,.zoomTools{position:absolute;display:flex;gap:6px}.turnTools{left:14px;right:14px;top:14px;justify-content:space-between;pointer-events:none}.turnTools button,.zoomTools button{display:flex;align-items:center;justify-content:center;gap:6px;min-width:40px;pointer-events:auto;background-color:#fffdf6e6;font-size:14px}
+.turnTools button[aria-pressed=true]{background:var(--ink)}.zoomTools{bottom:14px;right:14px;flex-direction:column}.zoomTools button{font-size:21px;padding:0}
+.spinHint{padding-top:9px;flex-wrap:wrap}.spinHint button{border:none;background:none;font-size:13px;padding:0 9px;text-decoration:underline;text-underline-offset:4px}
+.spinTitle{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}.spinTitle .kicker{margin:5px 0}.spinTitle a,#spinParts button{padding:7px 12px;font-size:14px;display:inline-flex;align-items:center;min-height:39px;border:1px solid #cecec3;background:#fffdf6;border-radius:9px;text-decoration:none}
+.spinTitle a[aria-current],#spinParts button[aria-pressed=true]{background:var(--ink);color:white;border-color:var(--ink)}
+#roster{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+#roster a{display:flex;align-items:center;justify-content:center;flex-direction:column;text-decoration:none;padding:6px 2px 9px;min-height:44px;font-size:14px;border:1px solid #cecabc;background:#eee9dc;border-radius:10px}
+#roster a:hover,#spinParts button:hover,.spinTitle a:hover{border-color:var(--ink)}
+#roster a[aria-current]{background:#ffe9b7;box-shadow:inset 0 0 0 2px var(--ink);border-color:var(--ink)}
+#roster img{display:block;width:90%;max-height:92px;object-fit:contain}
+#spinParts{display:flex;flex-wrap:wrap;gap:6px;padding:20px 0;border-top:1px solid var(--line);margin-top:20px}#spinMotion{border-top:1px solid var(--line);padding-top:20px}
+.spinLinks{margin-top:20px;font-size:14px;flex-wrap:wrap;color:#15614e}
+#enterSpin{margin:14px 0 6px}
+@media(max-width:980px){#spin{gap:16px;grid-template-columns:minmax(0,1fr) 314px}.spinHint button{padding:0 6px}}
+@media(max-width:800px){#spin{display:block}.spinPanel,.spinDisplay{max-width:560px;margin:auto}#turntable{height:clamp(310px,49svh,560px);max-height:112vw}.spinTitle{margin:6px 0 9px}.spinTitle .kicker{display:none}.turnTools{left:9px;right:9px;top:9px}.zoomTools{right:9px;bottom:9px}.zoomTools button{min-width:36px;min-height:36px}#spinParts{padding:10px 0 12px;margin-top:8px;border-top:none}#spinMotion{padding-top:12px}.spinHint{padding-top:3px}.spinHint span{font-size:0}.spinHint span:after{content:"Drag to rotate · Pinch to zoom";font-size:12px}#roster{gap:4px;grid-template-columns:repeat(3,minmax(0,1fr))}#roster a{padding:4px 0 6px;font-size:clamp(10px,2.75vw,13px)}#roster img{width:99%;max-height:67px}#spinParts button{padding:5px 10px;font-size:13px}}
+@media(max-width:370px){.spinHint span:after{content:"Drag to rotate"}#roster{grid-template-columns:repeat(3,minmax(0,1fr))}#roster a{flex-direction:row;font-size:11px}#roster img{max-width:40%}}
+
+#strOpen{height:40px;display:inline-flex;align-items:center;border:1px solid #12584444;border-radius:9px;background:#fffefaed;padding:0 13px;pointer-events:auto;text-decoration:none;font-size:14px;color:#125342}
+#strOpen:hover{border-color:currentColor}
+#spin.checking .turnTools,#spin.checking .zoomTools,#spin.checking .spinHint,#spin.checking #spinParts,#spin.checking .spinLinks,#spin.checking [data-clip=Still]{display:none}
+#spin.checking #turntable{height:auto;aspect-ratio:1.55;min-width:0;background:#eee8da;isolation:isolate;--cut:50%}
+#spin.checking #orbit,#strSprite{position:absolute;width:100%;height:100%;inset:0;pointer-events:none;cursor:default}
+#spin.checking #orbit{background:#efeadd}
+#spin.checking [data-style=pair] #orbit,#spin.checking [data-style=pair] #strSprite{width:50%}
+#spin.checking [data-style=pair] #orbit{left:50%}
+#spin.checking [data-style=pair]:after{content:"";background:#d6cfbc;position:absolute;top:0;bottom:0;left:50%;width:1px}
+#spin.checking [data-style=wipe] #orbit{clip-path:inset(0 0 0 var(--cut))}
+#spin.checking [data-style=wipe]{cursor:ew-resize;touch-action:pan-y}
+#spin.checking [data-style=fade] #orbit{opacity:var(--cut)}
+#strLabel{position:absolute;top:13px;left:0;right:0;font-weight:680;color:#3c5247;font-size:14px;display:flex;pointer-events:none;justify-content:space-between;padding:0 15px}
+[data-style=pair] #strLabel{padding:0}
+[data-style=pair] #strLabel span{flex:1;text-align:center}
+#strDivider{position:absolute;inset:0 auto 0 var(--cut);width:3px;background:#fff;box-shadow:0 0 4px #122e2455;pointer-events:none;transform:translateX(-50%)}
+#strDivider span{position:absolute;bottom:13px;left:50%;transform:translateX(-50%);background:#124738;border:2px solid white;color:#fff;box-shadow:0 1px 5px #122e2422;font-weight:800;line-height:27px;text-align:center;width:31px;white-space:nowrap;border-radius:100%}
+#spin.checking #spinMotion,.strMenu{margin-top:15px;padding-top:15px;border-top:1px solid var(--line)}
+.strMenu{font-size:14px}
+.strideTools{margin-top:12px}
+.strTransport,.strBlend,.strCaption,.strLinks{display:flex;justify-content:space-between;align-items:center;gap:7px;margin-top:10px}
+.strCaption{margin:0 0 8px}.strCaption span,#strNote{color:var(--muted)}
+#strNote{font-size:13px;margin-top:9px}
+.strTransport input,.strBlend input{min-width:0;flex:1;accent-color:#125342;cursor:pointer;padding:0;margin:0}
+.strTransport button{display:grid;place-items:center;width:40px;padding:0;flex:none}
+.strTransport svg{width:17px;height:17px;fill:currentColor;display:block}
+#strToggle{background:var(--ink);color:white;border:none}
+.strTransport output,.strBlend output{font-variant-numeric:tabular-nums;font-size:14px;min-width:54px;text-align:center;white-space:nowrap}
+.strBlend output{min-width:44px;text-align:right;font-weight:650}.strBlend label{font-size:14px;font-weight:600}
+#strRate{font-weight:620;min-width:57px;padding:0 6px}
+#strDirections{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
+#strDirections button{padding:4px 0;font-size:13px;letter-spacing:-.03em}
+#strPosition{margin-top:18px}
+.strLinks{padding-top:15px;margin-top:17px;border-top:1px solid var(--line);color:#166048}
+@media(max-width:800px){
+ #spin.checking #turntable{aspect-ratio:1.14;max-height:none}
+ #spin.checking #turntable[data-style=pair]{aspect-ratio:1.45}
+ #spin.checking #spinMotion,.strMenu{margin-top:10px;padding-top:10px}
+ #spin.checking #spinMotion{border-top:0;padding-top:0}
+ #spin.checking .spinTitle{margin:12px 0 8px}
+ #strLabel{top:9px;font-size:12px}
+ .strMenu{font-size:13px}#strNote{font-size:12px}
+ #strPosition,.strLinks{margin-top:11px}
+ .strTransport,.strBlend{gap:5px;margin-top:6px}
+ .strTransport button{width:36px}
+ #strRate{min-width:45px;padding:0 2px;font-size:14px}
+ .strTransport output{min-width:46px;font-size:12px}
+ #strOpen{font-size:12px;padding:0 10px}
+}
+@media(max-width:365px){
+ .strTransport{gap:3px}.strTransport button{width:32px}#strDirections button{font-size:11px}
+}
+
+#artUpdate{position:fixed;right:16px;bottom:16px;z-index:20;background:var(--ink);color:#fff;padding:10px 12px 10px 18px;font-size:15px;border-radius:14px;box-shadow:0 2px 18px #103a322b}
+#artUpdate button{background:white;color:var(--ink);margin-left:6px}
+#spin .groups{display:flex;gap:5px}
+#spin .groups a{padding:6px 9px;font-size:13px}
+#spin .spinTitle h1{font-size:clamp(25px,2.2vw,34px)}
+#spin .kicker{font-size:11px}
+#spin #roster a:nth-child(n+7):not([aria-current]){border-color:#b0cabc;background:#e6f1e9}
+#spin #roster img{max-height:72px}
+#spin #spinParts{padding:13px 0;margin-top:12px}
+#spin #spinMotion{padding-top:12px}
+#spin .spinLinks{margin-top:12px}
+@media(max-width:800px){
+ #spin .spinTitle .kicker{display:block;font-size:10px;letter-spacing:1px}
+ #spin #roster a{display:flex;flex-direction:row;padding:1px 2px;gap:3px;min-height:42px;font-size:clamp(11px,3vw,13px)}
+ #spin #roster img{width:31%;height:41px}
+ #spin #spinParts{margin-top:8px;padding:9px 0}
+}
+@media(max-width:380px){#spin .groups a{padding:4px 6px;font-size:12px}}

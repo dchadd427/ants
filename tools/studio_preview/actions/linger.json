@@ -1,0 +1,4 @@
+{
+ "fall":{"start":0.645, "cruise":0.742, "extra":1.38, "fade":0.775},
+ "smoke":{"start":0.495, "cruise":0.636, "extra":1.86, "fade":0.635}
+}

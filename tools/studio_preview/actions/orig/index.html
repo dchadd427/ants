@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#103a32">
+<title>Treasure Eight · Ants</title>
+<link rel="stylesheet" href="studio.css">
+<header><div class="nav"><a class="brand" href="#map"><svg aria-hidden="true" width="31" height="32" viewBox="0 0 32 34"><path d="M12 11Q10 2 3 3M20 11Q22 2 29 3" fill="none" stroke="currentColor" stroke-width="2.4"/><path fill="currentColor" d="M2 19C2 5 30 5 30 19Q30 24 26 26Q25 32 20 31L16 28L12 31Q7 32 6 26Q2 24 2 19"/><g fill="#12372d"><ellipse cx="10" cy="18" rx="3" ry="4"/><ellipse cx="22" cy="18" rx="3" ry="4"/></g></svg>Ants</a>
+<nav><a href="#map">Map</a><a href="#items">Items</a><a href="#squad">Squad</a><a href="#spin">3D</a><a href="#hills">Hills</a><a href="#colors">Colors</a><a href="#weather">Weather</a></nav><span>Art preview</span></div></header>
+<main>
+<div id="board">
+<div class="above"><b>Treasure Eight</b><div class="tiny"><button id="less" aria-label="Zoom out">−</button><button id="fit" title="Fit map">1×</button><button id="more" aria-label="Zoom in">+</button></div></div>
+<div id="pan"><div id="layer"><canvas id="surface" width="1008" height="1008" aria-hidden="true"></canvas><canvas width="2016" height="2016" id="world" aria-label="Treasure Eight map concept"></canvas><canvas id="fx" width="1008" height="1008" aria-hidden="true"></canvas><div id="badges"></div></div></div>
+<div class="under"><label><input type="checkbox" id="labels" checked> Players</label><label><input type="checkbox" id="hats"> Hat locations</label><a href="../Treasure-Eight.html">Routes &amp; test maps ↗</a></div>
+</div>
+<aside id="options">
+<section id="map"><div class="kicker">Map art</div><h1>Food truck festival</h1>
+<p>Take the path between the ponds to the flowers, or follow the grass to the corner picnics. Look for pizza by the blue tube on the west bank.</p>
+<div id="looks" class="seg"><button data-look="festival">Festival</button><button data-look="refresh">Refreshed</button><button data-look="base">Current</button></div>
+<div class="row grassLine"><label><input type="checkbox" id="moveOnMap" checked> Food motion</label><a href="#potted-meat">See the animations →</a></div>
+<div class="metric"><div><strong>8</strong>Colonies</div><div><strong>64</strong>Workers</div><div><strong>17</strong>Unique foods</div></div>
+<h2>Find on the map</h2><div id="sample" class="samples"></div>
+<p class="desc" id="findDesc">Pick a find to zoom in. Use 1× to return to the whole map.</p>
+<a class="action" href="#items">Browse 304 items →</a>
+<p class="note">Art study only. The two playable maps use the current artwork. The game’s movement rules and original maps are unchanged.</p></section>
+<section id="colors" hidden><div class="kicker">Only on this device</div><h1>Player colors</h1>
+<p>Your color follows you when you switch seats. Adjust anyone else’s color here without changing what other players see.</p>
+<div class="favorite"><label for="mySeat">My seat</label><select id="mySeat"></select><label for="favorite">My default</label><input type="color" id="favorite" aria-label="Favorite color"></div>
+<div id="seats"></div><p id="conflict" role="status"></p>
+<div class="seg"><button id="separate">Separate similar colors</button><button id="clrReset">Reset</button></div><p class="note" id="colorSave">Saved in this browser. Player numbers stay visible even when colors overlap.</p></section>
+<section id="weather" hidden><div class="kicker">12-minute match · Visual study</div><h1>Weather &amp; light</h1>
+<div class="forecast"><span id="clock">0:00</span><b id="skyName">Dawn</b><button id="play">Pause</button></div>
+<label class="sr" for="scrub">Match time</label><input type="range" min="0" max="720" step="1" id="scrub">
+<div class="ticks"><span>0:00</span><span>6:00</span><span>12:00</span></div>
+<div class="seg" id="role"><button data-view="host" aria-pressed="true">Host</button><button data-view="guest" aria-pressed="false">Guest view</button></div><div class="row" style="margin-top:12px"><label for="weatherMode">Host setting</label><select id="weatherMode"><option value="-1">Random · evolving</option></select></div><p id="forecast" class="desc"></p>
+<div class="seg"><button id="random">New match</button><button id="loop">Speed · 12×</button></div>
+<p class="note">Random changes with match time. Only the host can lock a preset. Guest view follows the same clock in this local preview.</p>
+<h2>Hazard rehearsal</h2><p class="desc">Choose an effect to practice dodging. Tap a safe tile outside the warning to move the white dot. No damage is applied.</p>
+<div class="seg" id="drills"><button data-h="strike">Lightning</button><button data-h="slide">Avalanche</button><button data-h="off">Off</button></div>
+<div id="alert" role="status">Hazards are off.</div>
+<p class="note">Impact countdowns use real seconds. This separate experiment leaves regular matches alone.</p></section>
+</aside>
+<aside id="artUpdate" hidden role="status">New version available <button>Refresh</button></aside>
+<section id="spin" hidden>
+ <div class="spinDisplay">
+  <div id="turntable">
+   <canvas id="strSprite" hidden aria-label="Original sprite"></canvas>
+   <canvas id="orbit" aria-label="Rotate the 3D model by dragging, or use the arrow keys. Hold the middle mouse button and drag to pan. Zoom with plus and minus." tabindex="0"></canvas>
+   <div id="strLabel" hidden><span>Original</span><span>Refreshed 3D</span></div>
+   <div id="strDivider" hidden aria-hidden="true"><span>‹ ›</span></div>
+   <div id="spinStatus" role="status">Loading the model…</div>
+   <div class="turnTools"><button id="rotAuto" aria-pressed="false"><svg width="19" height="18" viewBox="0 0 24 21" aria-hidden="true"><path d="M8 8l-4-3L8 2M5 5h10a6 6 0 0 1 0 12H5M3 9q-3 6 2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Spin</button><a href="#3d-combat-walk-n" id="strOpen">Compare sprites</a><button id="rotHome">Reset</button></div>
+   <div class="zoomTools"><button id="rotCloser" aria-label="Zoom in">+</button><button id="rotFarther" aria-label="Zoom out">−</button></div>
+  </div>
+<div class="strideTools" hidden>
+ <div class="seg" id="styles" aria-label="Compare"><button data-view="pair">Side by side</button><button data-view="wipe">Wipe</button><button data-view="fade">Overlay</button></div>
+ <div class="strBlend"><label for="strSlider" id="strParameter">3D opacity</label><input id="strSlider" type="range" min="0" max="100" value="50"><output id="strPercent" for="strSlider">50%</output></div>
+ <div class="strTransport">
+  <button id="strToggle" aria-label="Pause"></button>
+  <button id="strPrev" aria-label="Previous frame"><svg viewBox="0 0 20 20"><path d="M3 3h2v14H3zM17 3 6 10l11 7z"/></svg></button>
+  <input id="strSeek" aria-label="Frame" type="range" min="1" max="12" value="1">
+  <button id="strNext" aria-label="Next frame"><svg viewBox="0 0 20 20"><path d="M15 3h2v14h-2zM3 3l11 7L3 17z"/></svg></button>
+  <output id="strFrame" for="strSeek">1 / 12</output>
+  <select id="strRate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option selected value="1">1×</option></select>
+ </div>
+</div>
+  <div class="under spinHint"><span>Drag to rotate · Middle-drag to pan · Pinch or scroll to zoom</span><div><button data-angle="0">Front</button><button data-angle="-90">Side</button><button data-angle="180">Back</button></div></div>
+ </div>
+ <div class="spinPanel">
+  <div class="spinTitle"><div><div class="kicker">3D studio · <span id="revision">R8.4</span></div><h1 id="spinName">Fire</h1></div><div class="groups"><a id="spinTrio" href="#3d-trio">New ants</a><a id="spinAll" href="#3d-all">All nine</a></div></div>
+  <div id="roster" aria-label="Choose an ant"></div>
+  <div id="spinParts" aria-label="Inspect a part"></div>
+  <div class="seg" id="spinMotion" aria-label="Choose motion"><button data-clip="Still" aria-pressed="true">Still</button><button data-clip="Idle" aria-pressed="false">Idle</button><button data-clip="Walk" aria-pressed="false">Walk</button></div>
+<div class="strMenu" hidden>
+ <div class="strCaption"><b>Facing</b><span id="strHeading"></span></div>
+ <div id="strDirections" role="group" aria-label="Facing direction"></div>
+ <div id="strPosition" class="seg" aria-label="Position"><button data-place="align">Align outlines</button><button data-place="game">Game position</button></div>
+ <div id="strNote"></div>
+ <div class="strLinks"><a href="Treasure-detail.mp4" target="_blank" rel="noopener">In game · 2×</a><a href="Treasure-scale.mp4" target="_blank" rel="noopener">In game · 1×</a></div>
+</div>
+  <div class="under spinLinks"><a id="spinStudy" href="#squad">Concept art</a><a id="spinFile" download>Download GLB ↓</a></div>
+ </div>
+</section>
+
+<section id="squad" hidden>
+<div class="squadArt">
+ <div id="squadImage"><img id="currentSix" alt="Current 3D portrait of the six ants"><img id="studySix" alt="Concept portrait of the same six ants wearing refreshed colony gear"><span id="splitBar" hidden></span></div>
+ <label id="splitControl" hidden><span id="splitLeft">Current</span> <input id="split" type="range" min="0" max="100" value="50" aria-label="Position of portrait wipe"> <span id="splitRight">Refreshed</span></label>
+</div>
+<div class="squadInfo">
+ <div class="kicker">Colony gear · Art study</div><h1 id="squadTitle">The six ants</h1>
+ <div class="seg"><button data-style="old">Current</button><button data-style="wipe">Wipe</button><button data-style="new" aria-pressed="true">Refreshed</button></div>
+ <p id="squadCaption"></p><a class="action" id="enterSpin" href="#3d-fire">Rotate in 3D</a>
+ <a href="#fire-hat" id="helmetFocus">See Fire up close</a>
+ <h2>Gear up close</h2>
+ <div class="samples" id="kit"></div>
+ <p class="desc">Select a piece to compare it with the current pickup.</p>
+ <a class="action" href="SquadRevised.png">Full-size portrait ↗</a>
+</div>
+</section>
+
+<section id="items" hidden>
+<div class="kicker">Treasure Eight · Art library</div><div class="row"><h1>Map items</h1><span id="count"></span></div>
+<div class="quickBites"><a href="#burger">Burger</a><a href="#boba">Boba</a><a href="#corn-dog">Corn dog</a><a href="#potted-meat">Potted meat</a><a href="#jello">Jell-O</a><a href="#cola">Cola</a></div>
+<div class="filters"><input id="find" type="search" placeholder="Search or tile ID" aria-label="Search items"><select id="category" aria-label="Category"><option value="">Every category</option></select><div class="seg" id="origin"><button data-src="">All</button><button data-src="New">New</button><button data-src="Classic">Refreshed</button><button data-src="saved">★ Saved</button></div></div>
+<div id="catalog"></div></section>
+<section id="hills" hidden>
+<div class="kicker">Same 4 × 4 footprint</div><div class="row"><h1>Anthills</h1><label><input type="checkbox" id="guides"> Alignment guides</label></div>
+<div class="hillLayout"><div>
+<div class="compare"><figure><canvas id="was" width="480" height="410"></canvas><figcaption id="then"></figcaption></figure><figure><canvas id="now" width="480" height="410"></canvas><figcaption id="next"></figcaption></figure></div>
+<p class="desc">The large opening is home. Thief enters through the smaller tunnel under the raised cap on the right. The guides mark both tiles.</p>
+<div class="row"><label for="assign">Preview on</label><select id="assign"></select><a class="action" href="#map">See on map →</a></div>
+<p class="note">Choose a style below for the selected colony. Changes are saved in this browser. The current match and old levels keep their original hills.</p>
+</div><div class="hillGrid" id="types"></div></div>
+</section>
+</main>
+<dialog id="detail"><div class="row"><span class="kicker" id="family"></span><button id="close" aria-label="Close">×</button></div><h2 id="itemName"></h2>
+<div id="pair" class="compare"><figure id="oldBox"><canvas width="320" height="320" id="oldItem"></canvas><figcaption>Current</figcaption></figure><figure><canvas width="320" height="320" id="newItem"></canvas><figcaption id="newLabel">Concept</figcaption></figure></div>
+<div class="row" id="playing" hidden><select id="motionChoice" aria-label="Animated food"><option value="357">Potted meat</option><option value="366">Jell-O</option><option value="276">Cola</option></select><span id="motionName"></span><button id="motionBtn">Pause</button></div>
+<div id="foodPanel" hidden>
+  <div class="row" id="foodLine"><label for="bites"><span id="portionLabel">Bites left</span> <output id="amount" for="bites"></output></label><select id="pile" aria-label="Map and starting quantity"></select></div>
+  <input id="bites" type="range" min="0" step="1" aria-describedby="itemText">
+  <div id="milestones" role="group" aria-label="Choose a bite count"></div>
+</div>
+<a id="spinPickup" class="action" style="margin:8px 0" hidden>View in 3D</a><a href="Pizza.png" id="pizzaArt" hidden>Open full-size artwork ↗</a><p class="desc" id="itemText"></p><div class="seg"><button id="prev" aria-label="Previous item">←</button><button id="save">☆ Save</button><button id="nextItem" aria-label="Next item">→</button></div></dialog>
+<script src="catalog.js"></script><script src="studio.js"></script>
+</html>

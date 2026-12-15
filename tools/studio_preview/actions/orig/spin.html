@@ -1,0 +1,41 @@
+<aside id="artUpdate" hidden role="status">New version available <button>Refresh</button></aside>
+<section id="spin" hidden>
+ <div class="spinDisplay">
+  <div id="turntable">
+   <canvas id="strSprite" hidden aria-label="Original sprite"></canvas>
+   <canvas id="orbit" aria-label="Rotate the 3D model by dragging, or use the arrow keys. Hold the middle mouse button and drag to pan. Zoom with plus and minus." tabindex="0"></canvas>
+   <div id="strLabel" hidden><span>Original</span><span>Refreshed 3D</span></div>
+   <div id="strDivider" hidden aria-hidden="true"><span>‹ ›</span></div>
+   <div id="spinStatus" role="status">Loading the model…</div>
+   <div class="turnTools"><button id="rotAuto" aria-pressed="false"><svg width="19" height="18" viewBox="0 0 24 21" aria-hidden="true"><path d="M8 8l-4-3L8 2M5 5h10a6 6 0 0 1 0 12H5M3 9q-3 6 2 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Spin</button><a href="#3d-combat-walk-n" id="strOpen">Compare sprites</a><button id="rotHome">Reset</button></div>
+   <div class="zoomTools"><button id="rotCloser" aria-label="Zoom in">+</button><button id="rotFarther" aria-label="Zoom out">−</button></div>
+  </div>
+<div class="strideTools" hidden>
+ <div class="seg" id="styles" aria-label="Compare"><button data-view="pair">Side by side</button><button data-view="wipe">Wipe</button><button data-view="fade">Overlay</button></div>
+ <div class="strBlend"><label for="strSlider" id="strParameter">3D opacity</label><input id="strSlider" type="range" min="0" max="100" value="50"><output id="strPercent" for="strSlider">50%</output></div>
+ <div class="strTransport">
+  <button id="strToggle" aria-label="Pause"></button>
+  <button id="strPrev" aria-label="Previous frame"><svg viewBox="0 0 20 20"><path d="M3 3h2v14H3zM17 3 6 10l11 7z"/></svg></button>
+  <input id="strSeek" aria-label="Frame" type="range" min="1" max="12" value="1">
+  <button id="strNext" aria-label="Next frame"><svg viewBox="0 0 20 20"><path d="M15 3h2v14h-2zM3 3l11 7L3 17z"/></svg></button>
+  <output id="strFrame" for="strSeek">1 / 12</output>
+  <select id="strRate" aria-label="Playback speed"><option value=".25">¼×</option><option value=".5">½×</option><option selected value="1">1×</option></select>
+ </div>
+</div>
+  <div class="under spinHint"><span>Drag to rotate · Middle-drag to pan · Pinch or scroll to zoom</span><div><button data-angle="0">Front</button><button data-angle="-90">Side</button><button data-angle="180">Back</button></div></div>
+ </div>
+ <div class="spinPanel">
+  <div class="spinTitle"><div><div class="kicker">3D studio · <span id="revision">R8.4</span></div><h1 id="spinName">Fire</h1></div><div class="groups"><a id="spinTrio" href="#3d-trio">New ants</a><a id="spinAll" href="#3d-all">All nine</a></div></div>
+  <div id="roster" aria-label="Choose an ant"></div>
+  <div id="spinParts" aria-label="Inspect a part"></div>
+  <div class="seg" id="spinMotion" aria-label="Choose motion"><button data-clip="Still" aria-pressed="true">Still</button><button data-clip="Idle" aria-pressed="false">Idle</button><button data-clip="Walk" aria-pressed="false">Walk</button></div>
+<div class="strMenu" hidden>
+ <div class="strCaption"><b>Facing</b><span id="strHeading"></span></div>
+ <div id="strDirections" role="group" aria-label="Facing direction"></div>
+ <div id="strPosition" class="seg" aria-label="Position"><button data-place="align">Align outlines</button><button data-place="game">Game position</button></div>
+ <div id="strNote"></div>
+ <div class="strLinks"><a href="Treasure-detail.mp4" target="_blank" rel="noopener">In game · 2×</a><a href="Treasure-scale.mp4" target="_blank" rel="noopener">In game · 1×</a></div>
+</div>
+  <div class="under spinLinks"><a id="spinStudy" href="#squad">Concept art</a><a id="spinFile" download>Download GLB ↓</a></div>
+ </div>
+</section>
