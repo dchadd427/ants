@@ -150,6 +150,7 @@ See [Self-hosting with Docker](docs/BUILD_AND_RUN_DOCKER.md) and [The dedicated 
 - [`BOT_FIGHT.md`](docs/BOT_FIGHT.md): Hard bot quick-kills, hunting, and `bot_watch`
 - [`BOT_187.md`](docs/BOT_187.md): 187 mode brawl tactics and measurements
 - [`BOT_NAMES.md`](docs/BOT_NAMES.md): bot display names and reserved naming rules
+- [`ELECTRON_LAUNCH_SPLASH.md`](docs/ELECTRON_LAUNCH_SPLASH.md): Electron desktop launch splash window and readiness handoff
 
 ## Reverse Engineering & Historical Preservation
 
