@@ -342,6 +342,7 @@
     lobbyPassTimer: null,
     lobbyConnectSeq: 0,
     updaterStatus: { status: 'idle', version: '' },
+    gameLaunching: false,
     gameRunning: false,
     gameLaunchKind: '',
     spectateMap: '',
@@ -4631,7 +4632,7 @@
             seat.ready ? 'READY \u2713' : 'READY UP'
           );
           rowReadyBtn.type = 'button';
-          rowReadyBtn.disabled = state.gameRunning || state.lobby.starting;
+          rowReadyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
           rowReadyBtn.title = seat.ready ? 'Click to unready' : 'Click to signal the host you are ready';
           rowReadyBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
@@ -5228,11 +5229,11 @@
       startBtn.classList.add('hidden');
       if (readyBtn) {
         readyBtn.classList.remove('hidden');
-        readyBtn.disabled = state.gameRunning || state.lobby.starting;
+        readyBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting;
         readyBtn.classList.toggle('is-ready', Boolean(state.lobby.ready));
         if (readyLbl) readyLbl.textContent = state.lobby.ready ? 'READY \u2713' : 'READY UP';
       }
-      if (!state.gameRunning) {
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = state.lobby.ready ? 'Ready! Waiting for host to start...' : 'Click READY UP to signal host';
       }
     } else {
@@ -5243,8 +5244,8 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
-      startBtn.disabled = state.gameRunning || state.lobby.starting || state.lobby.connecting;
-      if (!state.gameRunning) {
+      startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting;
+      if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = waitingNames.length
           ? `Waiting for Ready: ${waitingNames.join(', ')}`
           : (isConnected && readyInfo.totalGuests > 0 ? 'All players Ready \u2014 click START GAME!' : 'Returns to lobby on exit');
@@ -7912,7 +7913,14 @@
 
     platform.onGameStatus((payload) => {
       if (!payload || typeof payload !== 'object') return;
-      if (payload.state === 'running') {
+      if (payload.state === 'launching') {
+        state.gameLaunching = true;
+        $('launchStatusBadge').textContent = payload.status || 'Launching match...';
+      } else if (payload.state === 'launch-aborted') {
+        state.gameLaunching = false;
+        $('launchStatusBadge').textContent = 'Returns to lobby on exit';
+      } else if (payload.state === 'running') {
+        state.gameLaunching = false;
         state.gameRunning = true;
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
@@ -7924,6 +7932,7 @@
         updateProfileHeader();
         sendHubPresence(true);
       } else if (payload.state === 'exited') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
@@ -8035,6 +8044,7 @@
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
       } else if (payload.state === 'error') {
+        state.gameLaunching = false;
         state.gameRunning = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
