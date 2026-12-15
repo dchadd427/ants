@@ -6,7 +6,7 @@
 # Quick start (1-command spin-up on a fresh worker host):
 #   Compute-only shard:
 #     docker compose -f docker-compose.worker.yml up -d --build
-#   Shard + web edge (for IONOS ALB / external L7 load balancer):
+#   Shard + web edge (for a cloud ALB / external L7 load balancer):
 #     docker compose -f docker-compose.worker.yml --profile web up -d --build
 #   Shard + web edge + offloaded image converter:
 #     docker compose -f docker-compose.worker.yml --profile web --profile img up -d --build
@@ -15,7 +15,7 @@
 #
 #   ANTS_SHARD_NAME=ants-server-s2                  container name for this shard (optional; default: ants-server)
 #   ANTS_WORKER_BIND_PREFIX=10.10.0.12:             host bind prefix for shard ports 4002/4010/4020 (default: 127.0.0.1:).
-#                                                   Set to this host's IONOS Private LAN IP + trailing colon so ONLY Server 1
+#                                                   Set to this host's Private LAN IP + trailing colon so ONLY Server 1
 #                                                   and the private ALB/proxy can reach the shard — never bind to a public IP.
 #   ANTS_SERVER_SECRET=<a long random secret>       bearer secret for the :4010 control door (including POST /drain).
 #   ANTS_ADMIN_GATE_SECRET=<32+ characters>         shared admin-gate signing key matching Server 1's ants-hub.
@@ -33,17 +33,17 @@
 #   ANTS_WEB_BIND_PREFIX=10.10.0.12:                host bind prefix for the web port (default: 127.0.0.1:; set to private LAN IP for ALB).
 #   ANTS_PORT=19980                                 host port for the web edge (default: 19980).
 #   ANTS_TRUSTED_PROXIES_FILE=/etc/ants/proxies.conf absolute path to an existing real-IP file on the host (copy docker/trusted-proxies-alb.conf
-#                                                   and narrow set_real_ip_from to your IONOS ALB / Private LAN CIDRs).
+#                                                   and narrow set_real_ip_from to your cloud ALB / Private LAN CIDRs).
 #   ANTS_HUB_IMAGES_DIR=ants-worker-hub-images      optional read-only shared mount for /hub/img/* (or route /hub/img/* directly to Server 1 on ALB).
 #
 # Optional `--profile img` (`ants-img` stateless image converter) variables:
 #   ANTS_IMG_BIND_PREFIX=10.10.0.12:                host bind prefix for port 4050 (default: 127.0.0.1:; restrict strictly to private LAN).
 #   ANTS_IMG_PORT=4050                              host port for the image converter (default: 4050).
 #
-# Optional external MariaDB variables (shared with Server 1's IONOS/Plesk MariaDB; `server` schema v12 DDL in hub/store/mariadb_ddl.py):
+# Optional external MariaDB variables (shared with Server 1's external MariaDB; `server` schema v12 DDL in hub/store/mariadb_ddl.py):
 #   ANTS_DB_HOST, ANTS_DB_PORT, ANTS_DB_USER, ANTS_DB_PASSWORD, ANTS_DB_SERVER, ANTS_DB_TLS, ANTS_DB_CA_FILE
 #
-# See docs/LOAD_BALANCING.md ("IONOS Multi-Server Scale-Up & Scale-Down Playbook") for full setup and zero-drop `POST /drain` teardown.
+# See docs/LOAD_BALANCING.md ("Multi-Server Scale-Up & Scale-Down Playbook") for full setup and zero-drop `POST /drain` teardown.
 services:
   ants-server:
     build:
@@ -72,7 +72,7 @@ services:
       - ${ANTS_MAPS_DIR:-ants-maps}:/maps:ro
       - ${ANTS_RESULTS_DIR:-ants-worker-results}:/results
     ports:
-      # Loopback by default; set ANTS_WORKER_BIND_PREFIX=<private-lan-ip>: on IONOS Private LAN so Server 1 and the ALB can reach this shard.
+      # Loopback by default; set ANTS_WORKER_BIND_PREFIX=<private-lan-ip>: on your Private LAN so Server 1 and the ALB can reach this shard.
       - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_WS_PORT:-4002}:4002"
       - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_CTL_PORT:-4010}:4010"
       - "${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}${ANTS_SERVER_REPLAY_PORT:-4020}:4020"

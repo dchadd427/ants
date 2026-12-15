@@ -426,10 +426,10 @@ class WorkerComposeStack(unittest.TestCase):
             self.assertTrue(svc.get("healthcheck"), name)
         self.assertIn("ANTS_HUB_HOST", full_services["ants"].get("environment", {}))
 
-    def test_ionos_multi_server_playbook_documented(self):
+    def test_multi_server_playbook_documented(self):
         doc = stats.read("docs", "LOAD_BALANCING.md")
         for needle in (
-            "IONOS Multi-Server Scale-Up & Scale-Down Playbook",
+            "Multi-Server Scale-Up & Scale-Down Playbook",
             "docker-compose.worker.yml",
             "ANTS_HUB_HOST",
             "ANTS_TRUSTED_PROXIES_FILE",
