@@ -26,6 +26,7 @@
 
     var BOTS = typeof AntsAdminBots === 'object' && typeof AntsAdminMapPick === 'object' ? AntsAdminBots : null;       // the section "Bot matches" (web/admin_bots.js, with the list of maps of web/admin_map_pick.js, both loaded before this file): without them the page has four sections
     var ANALYTICS = typeof AntsAdminAnalytics === 'object' ? AntsAdminAnalytics : null;           // the section "Analytics" (web/admin_analytics.js, loaded before this file): without it the page has no such section
+    var DISCORD = typeof AntsAdminDiscord === 'object' ? AntsAdminDiscord : null;                 // Owner-only section "Discord Bridge" (web/admin_discord.js): strictly hidden from non-owner Admins
     var TABS = [['waiting', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined'], ['taken_down', 'Taken down']];
     var LEADS = {
         waiting: 'Maps players sent that wait for you. Approve puts a map in the lobby list.',
@@ -373,7 +374,7 @@
         }
 
         // ---- the admin's shell: the title and the chip, the sections as tabs (a select on a phone), and the section that is shown ----
-        var SECTIONS = [
+        var BASE_SECTIONS = [
             { id: 'maps', title: 'Maps', render: renderMaps },
             { id: 'chat', title: 'Chat', render: renderChat },
             { id: 'bots', title: 'Bot matches', render: renderBots },
@@ -381,6 +382,7 @@
             { id: 'log', title: 'Log', render: renderLog },
             { id: 'status', title: 'Status', render: renderStatus }
         ].filter(function (s) { return (s.id !== 'bots' || BOTS) && (s.id !== 'analytics' || ANALYTICS); });
+        var SECTIONS = BASE_SECTIONS.slice();
 
         function paintTabs() {
             Array.prototype.slice.call(tabsBox.children).forEach(function (b, i) {
@@ -443,6 +445,8 @@
             closeMenu(false);
             cardSeq++;
             app.textContent = '';
+            SECTIONS = BASE_SECTIONS.slice();
+            if (DISCORD && me && me.role === 'owner') SECTIONS.push({ id: 'discord', title: 'Discord Bridge', render: renderDiscord });
             var pt = el('div', 'pt apt');
             add(pt, el('h1', null, 'Admin'), el('p', null, TITLE_LINE), whoChip());
             host = el('div');
@@ -475,6 +479,9 @@
                                                   setCleanup: function (fn) { cleanup = fn; } });
             }
             return analyticsTools.render(host);
+        }
+        function renderDiscord(host) {
+            DISCORD.render(host, { doc: doc, env: env, el: el, add: add, button: button, panel: panel, message: message, typed: typed, toast: toast, refused: refused });
         }
 
         // ---- the section "Maps" (the maps that players sent) ----

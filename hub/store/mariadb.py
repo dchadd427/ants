@@ -31,6 +31,7 @@ from .base import (
     Usage,
     check_note,
 )
+from ..limits import Limits
 from .mariadb_conn import ConnectionPool, MariaDbConfig, is_db_error, map_db_errors, parse_mariadb_url, translate_db_error
 from .mariadb_ddl import apply_ddl
 from .mariadb_social import TRIM_ROWS, MariaDbSocialMixin, _MAX_LIMIT
@@ -338,6 +339,13 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 ai_extra = [r[0] for r in cur.fetchall()]
                 if ai_extra:
                     self._delete_by_ids(cur, "ai_log", "id", ai_extra)
+                dc_cut = now - int(Limits.discord_bridge_ended_days * 86400)
+                cur.execute("DELETE FROM `discord_bridge_keys` WHERE `ends` < %s OR (`revoked` > 0 AND `revoked` < %s)", (dc_cut, dc_cut))
+                cur.execute("DELETE FROM `discord_bridge_log` WHERE `at` < %s", (now - int(Limits.discord_bridge_log_days * 86400),))
+                cur.execute("SELECT `id` FROM `discord_bridge_log` ORDER BY `id` DESC LIMIT %s OFFSET %s", (_MAX_LIMIT, int(Limits.discord_bridge_log_rows)))
+                dc_extra = [r[0] for r in cur.fetchall()]
+                if dc_extra:
+                    self._delete_by_ids(cur, "discord_bridge_log", "id", dc_extra)
                 cur.execute("DELETE FROM `nick_hold` WHERE `until` <= %s", (now,))
                 cur.execute("DELETE FROM `login_claim` WHERE `until` <= %s", (now,))
             finally:

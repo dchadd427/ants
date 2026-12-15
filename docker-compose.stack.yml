@@ -215,6 +215,10 @@ services:
       ANTS_HUB_TRUSTED_PROXIES: ${ANTS_HUB_TRUSTED_PROXIES:-${ANTS_TRUSTED_PROXIES:-}}
       # the keys of a person's AI and the relay to the armed Map Maker tab (docs/MAP_AI.md): off unless this says `on`
       ANTS_HUB_AI_KEYS: ${ANTS_HUB_AI_KEYS:-off}
+      # Owner-only Discord MCP + REST bridge (docs/DISCORD_BRIDGE.md): kill-switched off unless DISCORD_BOT_TOKEN is set
+      DISCORD_BOT_TOKEN: ${DISCORD_BOT_TOKEN:-}
+      ANTS_DISCORD_BRIDGE: ${ANTS_DISCORD_BRIDGE:-on}
+      ANTS_DISCORD_BRIDGE_GUILD: ${ANTS_DISCORD_BRIDGE_GUILD:-}
       # the counter of the site's visits (docs/ANALYTICS.md): `on` or `off`, nothing else (any other value stops the hub at start); off keeps nothing and its door answers 503
       ANTS_HUB_ANALYTICS: ${ANTS_HUB_ANALYTICS:-on}
       # where the game server's admin door is, for `/bots` (empty: off); the call stays on this network and publishes no port

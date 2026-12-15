@@ -30,6 +30,11 @@ AiKey.__repr__ = lambda self: "<AiKey %s>" % self.id                  # (the def
 AI_KEY_ID = re.compile(r"[0-9a-f]{8}\Z")                              # the public part of a key: shown in lists and logs
 AI_DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 AI_SCOPES = ("read", "edit")                                         # what a key may do: look, or look and change
+DiscordBridgeKey = collections.namedtuple("DiscordBridgeKey", "id name scope digest made ends used calls revoked")       # Owner-only Discord MCP/REST bridge key (docs/DISCORD_BRIDGE.md)
+DiscordBridgeKey.__repr__ = lambda self: "<DiscordBridgeKey %s>" % self.id
+DiscordBridgeChannel = collections.namedtuple("DiscordBridgeChannel", "channel_id label allow_write added")
+DISCORD_BRIDGE_SCOPES = ("read", "write")
+DISCORD_SNOWFLAKE = re.compile(r"[1-9][0-9]{4,19}\Z")
 PICKS = ("display", "username")
 SESSION_KINDS = ("web", "desktop")             # the scope of a login: browser cookie (`web`) or native desktop Bearer token (`desktop`)
 MAX_LINES = 200                                # the store keeps the newest this many chat lines (every line counts, a moderator's and a deleted one too), and no line older than `retention`: whichever limit is smaller deletes first
@@ -469,6 +474,56 @@ class StoreBase:
 
     def ai_log_recent(self, limit=100):
         """The newest rows of the log of the calls, newest first: (at, key id, reference, tool, cells, ok, millis)."""
+        raise NotImplementedError
+
+    # ---- Owner-only Discord MCP/REST bridge (hub/discorddoor.py, docs/DISCORD_BRIDGE.md) ----
+
+    def discord_bridge_enabled(self):
+        """Whether the Owner's runtime kill switch for the Discord bridge is enabled (True by default)."""
+        raise NotImplementedError
+
+    def discord_bridge_set_enabled(self, enabled):
+        """Set the Owner's runtime kill switch for the Discord bridge."""
+        raise NotImplementedError
+
+    def discord_bridge_key_add(self, key_id, name, scope, digest, seconds, live_max, day_max):
+        """Create a Discord bridge key; returns DiscordBridgeKey or 'live'/'day'/'id'."""
+        raise NotImplementedError
+
+    def discord_bridge_keys(self):
+        """Active (not revoked, not expired) DiscordBridgeKey rows, oldest first."""
+        raise NotImplementedError
+
+    def discord_bridge_key(self, key_id):
+        """The DiscordBridgeKey row for `key_id`, or None."""
+        raise NotImplementedError
+
+    def discord_bridge_key_use(self, key_id):
+        """Record a call against `key_id`."""
+        raise NotImplementedError
+
+    def discord_bridge_key_revoke(self, key_id):
+        """Revoke an active Discord bridge key; True if revoked."""
+        raise NotImplementedError
+
+    def discord_bridge_channels(self):
+        """All allowlisted DiscordBridgeChannel rows, ordered by channel_id."""
+        raise NotImplementedError
+
+    def discord_bridge_channel_set(self, channel_id, label, allow_write, max_channels):
+        """Add or update an allowlisted channel; returns DiscordBridgeChannel or 'limit'."""
+        raise NotImplementedError
+
+    def discord_bridge_channel_remove(self, channel_id):
+        """Remove a channel from the allowlist; True if removed."""
+        raise NotImplementedError
+
+    def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):
+        """Record one Discord bridge audit log row (never secrets or message content)."""
+        raise NotImplementedError
+
+    def discord_bridge_log_recent(self, limit=50):
+        """Most recent Discord bridge audit log rows, newest first: (at, key_id, tool, channel_id, ok, ms)."""
         raise NotImplementedError
 
     # ---- mutes and bans ----
