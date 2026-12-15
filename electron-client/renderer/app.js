@@ -350,6 +350,13 @@
     gameLaunchKind: '',
     spectateMap: '',
     activeMatchMeta: null,
+    rejoinMatchOffer: null,
+    rejoinCheckInFlight: false,
+    rejoinRecheckQueued: false,
+    rejoinLastCheckAt: 0,
+    rejoinLaunching: false,
+    dismissedRejoinSig: '',
+    rejoinRefreshTimer: null,
     platformInfo: { os: 'web', displays: [], binaryPath: '', serverUrl: platform.DEFAULT_SETTINGS.serverUrl, devMode: false },
     settings: { ...platform.DEFAULT_SETTINGS },
     maps: [],
@@ -1641,6 +1648,7 @@
           fetchedAt: Date.now(),
         };
         markInitialAuthResolved(true);
+        refreshRejoinMatchOffer(true);
       } else if (!state.wsAuthenticated) {
         markInitialAuthResolved(false);
       }
@@ -1793,6 +1801,190 @@
     if (playersEl) playersEl.textContent = model.playersText;
     const leaveBtn = $('btnActiveRoomLeave');
     if (leaveBtn) leaveBtn.textContent = model.leaveButtonLabel;
+    renderRejoinMatchBar();
+  }
+
+  const REJOIN_DISMISSED_STORAGE_KEY = 'ants.rejoin.dismissed';
+  const REJOIN_CHECK_THROTTLE_MS = 5000;
+  const REJOIN_POLL_INTERVAL_MS = 15000;
+
+  function loadDismissedRejoinSig() {
+    try {
+      const val = window.sessionStorage ? window.sessionStorage.getItem(REJOIN_DISMISSED_STORAGE_KEY) : '';
+      return typeof val === 'string' ? val.trim() : '';
+    } catch (_err) {
+      return '';
+    }
+  }
+
+  function saveDismissedRejoinSig(sig) {
+    state.dismissedRejoinSig = typeof sig === 'string' ? sig : '';
+    try {
+      if (!window.sessionStorage) return;
+      if (state.dismissedRejoinSig) {
+        window.sessionStorage.setItem(REJOIN_DISMISSED_STORAGE_KEY, state.dismissedRejoinSig);
+      } else {
+        window.sessionStorage.removeItem(REJOIN_DISMISSED_STORAGE_KEY);
+      }
+    } catch (_err) {}
+  }
+
+  function rejoinOfferSignature(offer) {
+    if (!offer || typeof offer !== 'object' || !offer.room) return '';
+    const seat = Number.isInteger(offer.seat) ? offer.seat : 0;
+    return `${offer.room}:${seat}`;
+  }
+
+  function stopRejoinOfferRefreshTimer() {
+    if (state.rejoinRefreshTimer) {
+      clearInterval(state.rejoinRefreshTimer);
+      state.rejoinRefreshTimer = null;
+    }
+  }
+
+  function syncRejoinOfferRefreshTimer(shouldPoll) {
+    if (!shouldPoll) {
+      stopRejoinOfferRefreshTimer();
+      return;
+    }
+    if (state.rejoinRefreshTimer) return;
+    state.rejoinRefreshTimer = setInterval(() => {
+      if (document.hidden || state.gameRunning || state.gameLaunching || !state.rejoinMatchOffer) return;
+      refreshRejoinMatchOffer(false);
+    }, REJOIN_POLL_INTERVAL_MS);
+  }
+
+  function renderRejoinMatchBar() {
+    const bar = $('rejoinMatchBar');
+    if (!bar) return;
+    const offer = state.rejoinMatchOffer;
+    const sig = rejoinOfferSignature(offer);
+    const dismissed = Boolean(sig && state.dismissedRejoinSig && sig === state.dismissedRejoinSig);
+    const shouldShow = Boolean(
+      offer &&
+      offer.room &&
+      !dismissed &&
+      !state.gameRunning &&
+      !state.gameLaunching &&
+      state.activeView === 'hub'
+    );
+    bar.classList.toggle('hidden', !shouldShow);
+    syncRejoinOfferRefreshTimer(shouldShow);
+    if (!shouldShow) return;
+
+    const roomEl = $('rejoinMatchRoom');
+    if (roomEl) roomEl.textContent = `Room ${offer.room}`;
+
+    const seatEl = $('rejoinMatchSeat');
+    if (seatEl) {
+      const seatIdx = Number.isInteger(offer.seat) && offer.seat >= 0 && offer.seat < SEAT_META.length ? offer.seat : -1;
+      const meta = seatIdx >= 0 ? SEAT_META[seatIdx] : null;
+      seatEl.className = meta ? `rejoin-match-seat-badge seat-${meta.cls}` : 'rejoin-match-seat-badge hidden';
+      seatEl.textContent = meta ? meta.name : '';
+    }
+
+    const mapEl = $('rejoinMatchMap');
+    if (mapEl) {
+      const mapRaw = typeof offer.map === 'string' ? offer.map.trim() : '';
+      if (mapRaw) {
+        mapEl.textContent = `Map: ${formatMapLabel(mapRaw)}`;
+        mapEl.classList.remove('hidden');
+      } else {
+        mapEl.textContent = '';
+        mapEl.classList.add('hidden');
+      }
+    }
+
+    const sourceEl = $('rejoinMatchSource');
+    if (sourceEl) {
+      sourceEl.classList.toggle('hidden', offer.source !== 'account');
+    }
+
+    const btnRejoin = $('btnRejoinMatch');
+    if (btnRejoin) {
+      btnRejoin.disabled = state.rejoinLaunching;
+      btnRejoin.textContent = state.rejoinLaunching ? 'Rejoining...' : 'Rejoin Match';
+    }
+    const btnDismiss = $('btnDismissRejoinMatch');
+    if (btnDismiss) {
+      btnDismiss.disabled = state.rejoinLaunching;
+    }
+  }
+
+  async function refreshRejoinMatchOffer(force) {
+    if (typeof platform.checkActiveMatch !== 'function') return null;
+    if (state.gameRunning || state.gameLaunching) {
+      renderRejoinMatchBar();
+      return null;
+    }
+    const now = Date.now();
+    if (!force && state.rejoinLastCheckAt > 0 && now - state.rejoinLastCheckAt < REJOIN_CHECK_THROTTLE_MS) {
+      return state.rejoinMatchOffer;
+    }
+    if (state.rejoinCheckInFlight) {
+      if (force) state.rejoinRecheckQueued = true;
+      return state.rejoinMatchOffer;
+    }
+    state.rejoinCheckInFlight = true;
+    state.rejoinLastCheckAt = now;
+    try {
+      const authed = Boolean(state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn);
+      const res = await platform.checkActiveMatch({ authed });
+      const nextOffer = res && res.ok && res.match && typeof res.match === 'object' && res.match.room
+        ? res.match
+        : null;
+      state.rejoinMatchOffer = nextOffer;
+      if (!nextOffer && state.dismissedRejoinSig) {
+        saveDismissedRejoinSig('');
+      }
+      renderRejoinMatchBar();
+      return nextOffer;
+    } catch (_err) {
+      return state.rejoinMatchOffer;
+    } finally {
+      state.rejoinCheckInFlight = false;
+      if (state.rejoinRecheckQueued) {
+        state.rejoinRecheckQueued = false;
+        refreshRejoinMatchOffer(true);
+      }
+    }
+  }
+
+  async function handleRejoinActiveMatch() {
+    const offer = state.rejoinMatchOffer;
+    if (!offer || !offer.room || state.rejoinLaunching || state.gameRunning || state.gameLaunching) return;
+    if (typeof platform.rejoinActiveMatch !== 'function') return;
+    state.rejoinLaunching = true;
+    renderRejoinMatchBar();
+    let res = null;
+    try {
+      res = await platform.rejoinActiveMatch({
+        ...buildCommonDisplayLaunchOpts(),
+        room: offer.room,
+        seat: offer.seat,
+        name: getActivePlayDisplayName(),
+        lighting: state.lobby.lighting,
+        teamColors: state.lobby.customColors.slice(),
+      });
+    } catch (err) {
+      res = { ok: false, error: err && err.message ? err.message : 'Failed to rejoin match.' };
+    }
+    if (!res || !res.ok) {
+      state.rejoinLaunching = false;
+      renderRejoinMatchBar();
+      showToast((res && res.error) || 'Could not rejoin match.', true);
+      refreshRejoinMatchOffer(true);
+      return;
+    }
+    if (platform.isElectron) {
+      showToast(`Rejoining Room ${offer.room}...`);
+    }
+  }
+
+  function handleDismissRejoinMatch() {
+    const sig = rejoinOfferSignature(state.rejoinMatchOffer);
+    if (sig) saveDismissedRejoinSig(sig);
+    renderRejoinMatchBar();
   }
 
   function setActiveView(view) {
@@ -3386,6 +3578,28 @@
             window.sessionStorage.setItem('ants.here', JSON.stringify(note));
           }
         } catch (_err) {}
+      }
+
+      if (
+        seatKey &&
+        roomCode &&
+        Number.isInteger(seat) &&
+        seat >= 0 &&
+        seat <= 3 &&
+        (state.wsAuthenticated || state.discordUser || state.initialAuthSignedIn) &&
+        typeof platform.saveActiveMatch === 'function'
+      ) {
+        const activeMatchPayload = {
+          room: roomCode,
+          seat,
+          seatKey,
+          server: toGameWsUrl(state.settings.serverUrl),
+          map: safeLaunchMap,
+        };
+        const savePromise = platform.saveActiveMatch(activeMatchPayload).catch(() => {});
+        if (!platform.isElectron) {
+          await Promise.race([savePromise, new Promise((resolve) => setTimeout(resolve, 350))]);
+        }
       }
 
       let res = null;
@@ -6267,6 +6481,7 @@
       if (state.wsAuthenticated) {
         refreshPlayIdentity({ renameLobby: Boolean(state.lobbyClient && state.lobbyClient.canAct()) });
       }
+      refreshRejoinMatchOffer(true);
       if (state.activeView === 'lobby') renderLobbyView();
     } else if (msg.t === 'you') {
       const prev = state.discordUser;
@@ -6292,6 +6507,7 @@
         } else if (state.lobbyClient && state.lobbyClient.canAct()) {
           state.lobbyClient.rename(getActivePlayDisplayName(), '');
         }
+        refreshRejoinMatchOffer(true);
       }
       renderPinnedBanner();
       updateProfileHeader();
@@ -6647,6 +6863,7 @@
     if (state.lobbyClient && typeof state.lobbyClient.wake === 'function') {
       try { state.lobbyClient.wake(); } catch (_err) {}
     }
+    refreshRejoinMatchOffer(false);
   }
 
   function notifyBrowserAuthPopupComplete() {
@@ -6705,6 +6922,10 @@
     state.initialAuthSignedIn = false;
     state.discordUser = null;
     state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
+    if (state.rejoinMatchOffer && state.rejoinMatchOffer.source === 'account') {
+      state.rejoinMatchOffer = null;
+      renderRejoinMatchBar();
+    }
     if (nameSheetCtrl && nameSheetCtrl.isOpen()) nameSheetCtrl.close();
     if (state.lobbyClient && state.lobbyClient.canAct()) {
       state.lobbyClient.rename(getActivePlayDisplayName(), '');
@@ -6713,6 +6934,7 @@
     if (state.activeView === 'lobby') renderLobbyView();
     showToast('Signed out.');
     connectGlobalChat();
+    refreshRejoinMatchOffer(true);
   }
 
   function getCurrentAppVersion() {
@@ -7499,6 +7721,14 @@
     if (activeRoomLeaveBtn) {
       activeRoomLeaveBtn.addEventListener('click', () => leaveLobby({ stayOnCurrentView: true }));
     }
+    const rejoinMatchBtn = $('btnRejoinMatch');
+    if (rejoinMatchBtn) {
+      rejoinMatchBtn.addEventListener('click', () => handleRejoinActiveMatch());
+    }
+    const dismissRejoinBtn = $('btnDismissRejoinMatch');
+    if (dismissRejoinBtn) {
+      dismissRejoinBtn.addEventListener('click', () => handleDismissRejoinMatch());
+    }
     $('tabLobbies').addEventListener('click', () => setActiveView('hub'));
     $('tabHistory').addEventListener('click', () => {
       if (state.activeView === 'history' && typeof historyCtrl.closeMatch === 'function' && typeof historyCtrl.getActiveMatchId === 'function' && historyCtrl.getActiveMatchId()) {
@@ -8143,9 +8373,11 @@
         $('launchStatusBadge').textContent = payload.status || 'Launching match...';
       } else if (payload.state === 'launch-aborted') {
         state.gameLaunching = false;
+        state.rejoinLaunching = false;
         $('launchStatusBadge').textContent = 'Returns to lobby on exit';
       } else if (payload.state === 'running') {
         state.gameLaunching = false;
+        state.rejoinLaunching = false;
         state.gameRunning = true;
         if (!state.gameLaunchKind && typeof payload.launchKind === 'string' && payload.launchKind) {
           state.gameLaunchKind = payload.launchKind;
@@ -8159,6 +8391,7 @@
       } else if (payload.state === 'exited') {
         state.gameLaunching = false;
         state.gameRunning = false;
+        state.rejoinLaunching = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
         state.activeMatchMeta = null;
@@ -8266,17 +8499,20 @@
 
         sendHubPresence(true);
         pollHubState();
+        refreshRejoinMatchOffer(true);
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
       } else if (payload.state === 'error') {
         state.gameLaunching = false;
         state.gameRunning = false;
+        state.rejoinLaunching = false;
         state.gameLaunchKind = '';
         state.spectateMap = '';
         state.activeMatchMeta = null;
         state.lobby.starting = false;
         $('launchStatusBadge').textContent = 'Launch failed';
         sendHubPresence(true);
+        refreshRejoinMatchOffer(true);
         showToast(payload.error || 'Game launch error.', true);
       }
       updateProfileHeader();
@@ -8448,6 +8684,7 @@
   async function init() {
     applyTheme(state.settings.theme);
     loadChatChimePref();
+    state.dismissedRejoinSig = loadDismissedRejoinSig();
     wireEvents();
     updateMobileTabLabels();
     setMobileTab('games');
@@ -8500,6 +8737,7 @@
     startHubPolling();
     connectGlobalChat();
     probeInitialHubAuth();
+    refreshRejoinMatchOffer(true);
     applyInitialDeepLinks();
   }
 

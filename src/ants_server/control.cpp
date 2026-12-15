@@ -591,6 +591,93 @@ ctl::HttpResponse handle_public_lobbies(const RoomManager& rooms, const ctl::Htt
     return json_response(200, o);
 }
 
+int rejoin_hex_nibble(char c) noexcept {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+bool decode_rejoin_key_hex(const std::string& hex, net::SeatKey& out) noexcept {
+    if (hex.size() != net::kKeyBytes * 2u) return false;
+    net::SeatKey parsed{};
+    for (size_t i = 0; i < net::kKeyBytes; ++i) {
+        const int hi = rejoin_hex_nibble(hex[i * 2u]);
+        const int lo = rejoin_hex_nibble(hex[i * 2u + 1u]);
+        if (hi < 0 || lo < 0) return false;
+        parsed[i] = static_cast<uint8_t>((hi << 4) | lo);
+    }
+    if (net::key_is_zero(parsed)) return false;
+    out = parsed;
+    return true;
+}
+
+// POST /rejoin-check on the public door: read-only, constant-time verification that a saved (room, key) still belongs to a live rejoinable seat.
+// Never mutates room state, never supersedes an active game connection, never logs secrets, and returns the exact same {"rejoinable":false} for unknown rooms, finished rooms, dropped seats, or mismatched keys.
+ctl::HttpResponse handle_public_rejoin_check(const RoomManager& rooms, const ctl::HttpRequest& request) {
+    ctl::HttpResponse resp;
+    if (request.method != "POST") {
+        resp = error_response(405, "method not allowed");
+        resp.headers.emplace_back("Allow", "POST");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    if (!request.query.empty()) {
+        resp = error_response(404, "not found");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    constexpr size_t kMaxRejoinCheckBytes = 256;
+    if (request.body.empty() || request.body.size() > kMaxRejoinCheckBytes) {
+        resp = error_response(400, "bad request");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    ctl::JsonLimits limits;
+    limits.max_depth = 4;
+    limits.max_bytes = kMaxRejoinCheckBytes;
+    limits.max_elements = 8;
+    limits.max_key_chars = 32;
+    JsonValue body;
+    if (!ctl::parse_json(request.body, body, nullptr, limits) || !body.is_object()) {
+        resp = error_response(400, "bad request");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    const JsonValue* room_v = body.find("room");
+    const JsonValue* key_v = body.find("key");
+    if (room_v == nullptr || !room_v->is_string() || key_v == nullptr || !key_v->is_string()) {
+        resp = error_response(400, "bad request");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    const std::string& code = room_v->str();
+    net::SeatKey key{};
+    if (code.empty() || !net::valid_room_code(code) || !decode_rejoin_key_hex(key_v->str(), key)) {
+        resp = error_response(400, "bad request");
+        resp.headers.emplace_back("Cache-Control", "no-store");
+        return resp;
+    }
+    const Room::RejoinCheckResult r = rooms.check_rejoin(code, key);
+    JsonValue o = JsonValue::make_object();
+    o.set("rejoinable", JsonValue::make_bool(r.rejoinable));
+    if (r.rejoinable) {
+        if (r.restoring) {
+            o.set("restoring", JsonValue::make_bool(true));
+        } else {
+            o.set("room", JsonValue::make_string(code));
+            o.set("seat", JsonValue::make_int(static_cast<int64_t>(r.seat)));
+            o.set("in_game", JsonValue::make_bool(r.in_game));
+            if (r.starting) o.set("starting", JsonValue::make_bool(true));
+        }
+        if (!r.map.empty()) o.set("map", JsonValue::make_string(r.map));
+        o.set("mode", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(r.mode))));
+    }
+    resp = json_response(200, o);
+    resp.headers.emplace_back("Cache-Control", "no-store");
+    return resp;
+}
+
 }  // namespace
 
 // The file and the picture of an APPROVED map of the players (the site's nginx asks here only when its own folder of the library's maps has no file of that name): a GET of "/maps/files/<name>.lvl",
@@ -694,6 +781,12 @@ ctl::HttpResponse public_history_service_response(const HistoryStore* history, c
 // The public door (ants_server --replay-port): the list and the files of the replays, and the matches that run now, read only, no secret. The list holds the newest kDefaultReplayList files that this build can read. The
 // players' names are public here (the names that were typed, "Green (Ann)"); no address or room code is in the list or in a file.
 ctl::HttpResponse handle_public_replays(const RoomManager& rooms, const ctl::HttpRequest& request, uint32_t now_ms) {
+    if (request.path == "/rejoin-check") return handle_public_rejoin_check(rooms, request);
+    if (request.method != "GET") {
+        ctl::HttpResponse r = error_response(405, "method not allowed");
+        r.headers.emplace_back("Allow", "GET");
+        return r;
+    }
     if (request.path == "/lobbies") return handle_public_lobbies(rooms, request, now_ms);
     if (request.path == "/history" || request.path.compare(0, 9, "/history/") == 0) return public_history_response(rooms.history_store(), rooms.replay_store(), request);
     if (request.path == "/live" || request.path.compare(0, 6, "/live/") == 0) return handle_public_live(rooms, request);

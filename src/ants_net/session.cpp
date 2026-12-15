@@ -584,6 +584,23 @@ void HostSession::send_presence() {
     }
 }
 
+HostSession::RejoinCheck HostSession::check_rejoin(const SeatKey& key) const noexcept {
+    RejoinCheck out;
+    if (!started_ || !cfg_.hold_seats || !log_.usable() || !have_rejoin_start_) return out;
+    uint8_t seat = 255;
+    for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
+        const bool fits = key_matches(keys_[p], key);
+        seat = fits ? p : seat;
+    }
+    if (seat == 255) return out;
+    const Attendance::State state = attendance_.state(seat);
+    if (state == Attendance::State::Dropped || state == Attendance::State::Empty) return out;
+    out.rejoinable = true;
+    out.seat = seat;
+    out.present = clients_[seat].present;
+    return out;
+}
+
 bool HostSession::accept_rejoin(Connection* conn, const HelloMsg& hello, uint32_t now_ms) {
     if (conn == nullptr) return false;
     const auto refuse = [&](RejectReason why) {

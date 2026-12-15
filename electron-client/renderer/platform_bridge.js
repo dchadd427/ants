@@ -561,6 +561,142 @@
 
   function createWebBridge() {
     const statusListeners = new Set();
+    let verifiedRejoinOffer = null;
+    const REJOIN_PREFIX = 'ants.rejoin.';
+    const REJOIN_MAX_AGE_MS = 3 * 60 * 60 * 1000;
+    const REJOIN_FUTURE_MS = 60 * 1000;
+    const REJOIN_KEY_NAME_RE = /^ants\.rejoin\.([A-Za-z0-9_-]{1,32})\.([0-3])$/;
+    const REJOIN_HEX_RE = /^[0-9a-fA-F]{32}$/;
+
+    function normalizeRejoinWsUrl(raw, fallbackBase) {
+      const text = typeof raw === 'string' ? raw.trim() : '';
+      if (!text) {
+        return fallbackBase ? normalizeRejoinWsUrl(fallbackBase, '') : '';
+      }
+      if (text.startsWith('/')) {
+        if (!fallbackBase) return text;
+        const base = normalizeRejoinWsUrl(fallbackBase, '');
+        if (!base) return text;
+        try {
+          const u = new URL(base);
+          u.pathname = text;
+          u.search = '';
+          u.hash = '';
+          return u.toString();
+        } catch (_err) {
+          return text;
+        }
+      }
+      try {
+        const parsed = new URL(text);
+        if (parsed.username || parsed.password) return '';
+        if (parsed.protocol === 'http:') parsed.protocol = 'ws:';
+        else if (parsed.protocol === 'https:') parsed.protocol = 'wss:';
+        else if (parsed.protocol !== 'ws:' && parsed.protocol !== 'wss:') return '';
+        const cleanPath = parsed.pathname.replace(/\/+$/, '');
+        parsed.pathname = cleanPath && cleanPath !== '/' ? cleanPath : '/ws';
+        parsed.search = '';
+        parsed.hash = '';
+        return parsed.toString();
+      } catch (_err) {
+        return text.toLowerCase();
+      }
+    }
+
+    function rejoinServersMatch(entryServer, targetBase) {
+      const normTarget = normalizeRejoinWsUrl(targetBase, '');
+      if (!normTarget) return false;
+      const normEntry = normalizeRejoinWsUrl(entryServer, targetBase);
+      return Boolean(normEntry) && normEntry === normTarget;
+    }
+
+    function readLocalRejoinEntries(targetBase) {
+      const storage = root.localStorage;
+      if (!storage) return [];
+      const now = Date.now();
+      const names = [];
+      try {
+        for (let i = 0; i < storage.length; i++) {
+          const k = storage.key(i);
+          if (typeof k === 'string' && k.indexOf(REJOIN_PREFIX) === 0) names.push(k);
+        }
+      } catch (_err) {
+        return [];
+      }
+      const out = [];
+      for (const storageName of names) {
+        const m = REJOIN_KEY_NAME_RE.exec(storageName);
+        if (!m) continue;
+        let raw = null;
+        try { raw = storage.getItem(storageName); } catch (_err) { continue; }
+        if (typeof raw !== 'string') continue;
+        let v = null;
+        try { v = JSON.parse(raw); } catch (_err) { continue; }
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+        if (typeof v.k !== 'string' || !REJOIN_HEX_RE.test(v.k) || /^0+$/.test(v.k)) continue;
+        if (typeof v.s !== 'string' || !/^[\x20-\x7e]{1,255}$/.test(v.s)) continue;
+        if (typeof v.t !== 'number' || !Number.isFinite(v.t) || Math.floor(v.t) !== v.t || v.t < 0) continue;
+        if (now - v.t > REJOIN_MAX_AGE_MS) {
+          try { storage.removeItem(storageName); } catch (_err) {}
+          continue;
+        }
+        if (v.t - now > REJOIN_FUTURE_MS) continue;
+        if (!rejoinServersMatch(v.s, targetBase)) continue;
+        out.push({
+          storageName,
+          room: m[1],
+          seat: Number(m[2]),
+          key: v.k.toLowerCase(),
+          server: v.s,
+          map: '',
+          writtenMs: v.t,
+          source: 'local',
+        });
+      }
+      out.sort((a, b) => b.writtenMs - a.writtenMs);
+      return out;
+    }
+
+    function removeLocalRejoinEntry(storageName, expectedKey) {
+      try {
+        const storage = root.localStorage;
+        if (!storage || typeof storageName !== 'string' || !REJOIN_KEY_NAME_RE.test(storageName)) return;
+        const raw = storage.getItem(storageName);
+        if (typeof raw !== 'string') return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.k === 'string' && parsed.k.toLowerCase() === expectedKey) {
+          storage.removeItem(storageName);
+        }
+      } catch (_err) {}
+    }
+
+    async function probeWebRejoinCheck(baseUrl, room, keyHex) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 3000) : null;
+      try {
+        const res = await fetch(`${baseUrl}/rejoin-check`, {
+          method: 'POST',
+          credentials: 'omit',
+          cache: 'no-store',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({ room, key: keyHex }),
+          signal: controller ? controller.signal : undefined,
+        });
+        if (!res.ok) return { authoritative: false, status: res.status, data: null };
+        const data = await res.json();
+        if (!data || typeof data !== 'object' || typeof data.rejoinable !== 'boolean') {
+          return { authoritative: false, status: res.status, data: null };
+        }
+        return { authoritative: true, status: res.status, data };
+      } catch (_err) {
+        return { authoritative: false, status: 0, data: null };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
 
     function readRawJsonStorage(key) {
       try {
@@ -965,6 +1101,201 @@
           pass,
           you,
         };
+      },
+      async saveActiveMatch(payload) {
+        const data = payload && typeof payload === 'object' ? payload : {};
+        const room = typeof data.room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(data.room.trim()) ? data.room.trim() : '';
+        const seat = Number.isInteger(data.seat) && data.seat >= 0 && data.seat <= 3 ? data.seat : -1;
+        const rawKey = typeof (data.seatKey || data.seat_key) === 'string' ? String(data.seatKey || data.seat_key).trim() : '';
+        const seatKey = REJOIN_HEX_RE.test(rawKey) && !/^0+$/.test(rawKey) ? rawKey.toLowerCase() : '';
+        if (!room || seat < 0 || !seatKey) return { ok: false };
+        const server = typeof data.server === 'string' && data.server.trim()
+          ? data.server.trim().slice(0, 255)
+          : normalizeRejoinWsUrl(WEB_SERVER_URL, '');
+        const mapName = typeof data.map === 'string' ? data.map.trim().slice(0, 64) : '';
+        try {
+          const res = await fetch(`${WEB_SERVER_URL}/hub/active-match`, {
+            method: 'POST',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            keepalive: true,
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+              'X-Ants-Active-Match': '1',
+            },
+            body: JSON.stringify({ room, seat, seat_key: seatKey, server, map: mapName }),
+          });
+          return { ok: res.ok };
+        } catch (_err) {
+          return { ok: false };
+        }
+      },
+      async clearActiveMatch(payload) {
+        const data = payload && typeof payload === 'object' ? payload : {};
+        const bodyObj = {};
+        if (typeof data.room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(data.room.trim())) {
+          bodyObj.room = data.room.trim();
+        }
+        const rawKey = typeof (data.seatKey || data.seat_key) === 'string' ? String(data.seatKey || data.seat_key).trim() : '';
+        if (REJOIN_HEX_RE.test(rawKey) && !/^0+$/.test(rawKey)) {
+          bodyObj.seat_key = rawKey.toLowerCase();
+        }
+        const hasBody = Object.keys(bodyObj).length > 0;
+        try {
+          const headers = {
+            Accept: 'application/json',
+            'X-Ants-Active-Match': '1',
+          };
+          if (hasBody) headers['Content-Type'] = 'application/json';
+          const res = await fetch(`${WEB_SERVER_URL}/hub/active-match`, {
+            method: 'DELETE',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            keepalive: true,
+            headers,
+            body: hasBody ? JSON.stringify(bodyObj) : undefined,
+          });
+          return { ok: res.ok };
+        } catch (_err) {
+          return { ok: false };
+        }
+      },
+      async checkActiveMatch(options) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const baseUrl = WEB_SERVER_URL;
+        const localEntries = readLocalRejoinEntries(baseUrl);
+        let remoteEntry = null;
+        if (opts.authed === true) {
+          const res = await fetchJson(`${baseUrl}/hub/active-match`, 3000);
+          const m = res.ok && res.data && typeof res.data === 'object' && res.data.match && typeof res.data.match === 'object'
+            ? res.data.match
+            : null;
+          if (m) {
+            const room = typeof m.room === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(m.room) ? m.room : '';
+            const seat = Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3 ? m.seat : -1;
+            const key = typeof m.seat_key === 'string' && REJOIN_HEX_RE.test(m.seat_key) && !/^0+$/.test(m.seat_key)
+              ? m.seat_key.toLowerCase()
+              : '';
+            if (room && seat >= 0 && key) {
+              remoteEntry = {
+                storageName: '',
+                room,
+                seat,
+                key,
+                server: typeof m.server === 'string' ? m.server : '',
+                map: typeof m.map === 'string' ? m.map : '',
+                writtenMs: typeof m.updated === 'number' && Number.isFinite(m.updated) ? m.updated * 1000 : Date.now(),
+                source: 'account',
+              };
+            }
+          }
+        }
+
+        const combined = [];
+        const seenKeys = new Map();
+        const addCandidate = (cand) => {
+          if (!cand || !cand.room || !cand.key) return;
+          if (cand.server && !rejoinServersMatch(cand.server, baseUrl)) return;
+          const sig = `${cand.room}:${cand.key}`;
+          const existing = seenKeys.get(sig);
+          if (existing) {
+            if (cand.source === 'local') {
+              existing.hasLocal = true;
+              existing.storageName = existing.storageName || cand.storageName;
+            }
+            if (cand.source === 'account') {
+              existing.hasAccount = true;
+              if (!existing.map && cand.map) existing.map = cand.map;
+            }
+            if (cand.writtenMs > existing.writtenMs) existing.writtenMs = cand.writtenMs;
+            return;
+          }
+          const item = {
+            ...cand,
+            hasLocal: cand.source === 'local',
+            hasAccount: cand.source === 'account',
+          };
+          seenKeys.set(sig, item);
+          combined.push(item);
+        };
+        for (const e of localEntries) addCandidate(e);
+        if (remoteEntry) addCandidate(remoteEntry);
+
+        if (combined.length === 0) {
+          verifiedRejoinOffer = null;
+          return { ok: true, match: null };
+        }
+
+        combined.sort((a, b) => b.writtenMs - a.writtenMs);
+        for (const cand of combined.slice(0, 4)) {
+          const probe = await probeWebRejoinCheck(baseUrl, cand.room, cand.key);
+          if (!probe.authoritative) continue;
+          if (probe.data.rejoinable === true) {
+            const resolvedSeat = Number.isInteger(probe.data.seat) && probe.data.seat >= 0 && probe.data.seat <= 3
+              ? probe.data.seat
+              : cand.seat;
+            const resolvedMap = typeof probe.data.map === 'string' && probe.data.map.trim()
+              ? probe.data.map.trim()
+              : cand.map || '';
+            const resolvedMode = typeof probe.data.mode === 'string' ? probe.data.mode : '';
+            const source = cand.hasLocal ? 'local' : 'account';
+            verifiedRejoinOffer = {
+              room: cand.room,
+              seat: resolvedSeat,
+              key: cand.key,
+              server: normalizeRejoinWsUrl(baseUrl, ''),
+              map: resolvedMap,
+              mode: resolvedMode,
+              inGame: Boolean(probe.data.in_game),
+              starting: Boolean(probe.data.starting),
+              restoring: Boolean(probe.data.restoring),
+              source,
+              updatedAt: cand.writtenMs,
+            };
+            return {
+              ok: true,
+              match: {
+                room: verifiedRejoinOffer.room,
+                seat: verifiedRejoinOffer.seat,
+                map: verifiedRejoinOffer.map,
+                mode: verifiedRejoinOffer.mode,
+                inGame: verifiedRejoinOffer.inGame,
+                starting: verifiedRejoinOffer.starting,
+                restoring: verifiedRejoinOffer.restoring,
+                source: verifiedRejoinOffer.source,
+                updatedAt: verifiedRejoinOffer.updatedAt,
+              },
+            };
+          }
+          // Authoritative rejoinable: false -> silently prune stale local & account entries.
+          if (cand.hasLocal && cand.storageName) {
+            removeLocalRejoinEntry(cand.storageName, cand.key);
+          }
+          if (cand.hasAccount) {
+            this.clearActiveMatch({ room: cand.room, seatKey: cand.key }).catch(() => {});
+          }
+        }
+
+        verifiedRejoinOffer = null;
+        return { ok: true, match: null };
+      },
+      async rejoinActiveMatch(options) {
+        const opts = options && typeof options === 'object' ? options : {};
+        const offer = verifiedRejoinOffer;
+        if (!offer || !offer.room || !offer.key) {
+          return { ok: false, error: 'No active match available to rejoin.' };
+        }
+        if (typeof opts.room === 'string' && opts.room && opts.room !== offer.room) {
+          return { ok: false, error: 'Match offer changed; please refresh.' };
+        }
+        return this.launchGame({
+          ...opts,
+          room: offer.room,
+          seat: offer.seat,
+          seatKey: offer.key,
+          roomMap: offer.map || opts.roomMap || '',
+        });
       },
       async fetchMatchHistory(options) {
         const baseUrl = WEB_SERVER_URL;
@@ -1544,29 +1875,44 @@
         return { settings: savedClient, gameSettings: savedGame };
       },
       fetchHubState: () => bridge.fetchHubState(),
-      async fetchHubPlayIdentity() {
+      fetchHubPlayIdentity() {
         if (typeof bridge.fetchHubPlayIdentity !== 'function') {
-          return { ok: false, authed: false, name: '', pass: '', you: null };
+          return Promise.resolve({ ok: false, authed: false, name: '', pass: '', you: null });
         }
-        try {
-          const res = await bridge.fetchHubPlayIdentity();
-          if (!res || typeof res !== 'object') {
-            return { ok: false, authed: false, name: '', pass: '', you: null };
-          }
-          const name = typeof res.name === 'string' ? res.name.trim() : '';
-          const rawPass = typeof res.pass === 'string' ? res.pass.trim() : '';
-          const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
-          return {
-            ok: true,
-            authed: Boolean(res.authed || name),
-            name,
-            pass,
-            you: res.you && typeof res.you === 'object' ? res.you : null,
-          };
-        } catch (_err) {
-          return { ok: false, authed: false, name: '', pass: '', you: null };
-        }
+        return Promise.resolve(bridge.fetchHubPlayIdentity())
+          .then((res) => {
+            if (!res || typeof res !== 'object') {
+              return { ok: false, authed: false, name: '', pass: '', you: null };
+            }
+            const name = typeof res.name === 'string' ? res.name.trim() : '';
+            const rawPass = typeof res.pass === 'string' ? res.pass.trim() : '';
+            const pass = /^[0-9]{1,12}\.[0-9a-f]{32}$/.test(rawPass) ? rawPass : '';
+            return {
+              ok: true,
+              authed: Boolean(res.authed || name),
+              name,
+              pass,
+              you: res.you && typeof res.you === 'object' ? res.you : null,
+            };
+          })
+          .catch(() => ({ ok: false, authed: false, name: '', pass: '', you: null }));
       },
+      checkActiveMatch: () =>
+        typeof bridge.checkActiveMatch === 'function'
+          ? bridge.checkActiveMatch()
+          : Promise.resolve({ ok: true, match: null }),
+      saveActiveMatch: (payload) =>
+        typeof bridge.saveActiveMatch === 'function'
+          ? bridge.saveActiveMatch(payload)
+          : Promise.resolve({ ok: false }),
+      clearActiveMatch: (payload) =>
+        typeof bridge.clearActiveMatch === 'function'
+          ? bridge.clearActiveMatch(payload)
+          : Promise.resolve({ ok: false }),
+      rejoinActiveMatch: (options) =>
+        typeof bridge.rejoinActiveMatch === 'function'
+          ? bridge.rejoinActiveMatch(options)
+          : Promise.resolve({ ok: false, error: 'Rejoin is unavailable.' }),
       loginDiscord: () => (typeof bridge.loginDiscord === 'function' ? bridge.loginDiscord() : Promise.resolve({ ok: false })),
       logoutDiscord: () => (typeof bridge.logoutDiscord === 'function' ? bridge.logoutDiscord() : Promise.resolve({ ok: false })),
       openAdminPage: () =>

@@ -1259,4 +1259,28 @@ bool RoomManager::close_room(const std::string& code, uint32_t now_ms) {
     return true;
 }
 
+Room::RejoinCheckResult RoomManager::check_rejoin(const std::string& code, const net::SeatKey& key) const {
+    Room::RejoinCheckResult out;
+    if (code.empty() || !net::valid_room_code(code) || net::key_is_zero(key)) return out;
+    const auto it = rooms_.find(code);
+    if (it != rooms_.end()) return it->second->check_rejoin(key);
+    for (const Restoring& r : restoring_) {
+        if (r.code == code) {
+            uint8_t seat = 255;
+            for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
+                const bool fits = net::key_matches(r.head.keys[p], key);
+                seat = fits ? p : seat;
+            }
+            if (seat == 255) return out;
+            out.rejoinable = true;
+            out.restoring = true;
+            out.seat = seat;
+            out.map = r.head.map;
+            out.mode = r.head.start.mode;
+            return out;
+        }
+    }
+    return out;
+}
+
 }  // namespace ants::server

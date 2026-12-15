@@ -629,7 +629,13 @@ int main(int argc, char** argv) {
         }
     }
     if (o.replay_port != 0) {
-        replay_http = ants::ctl::HttpServer::listen_public(o.replay_port, !o.replay_any_interface);
+        ants::ctl::DoorOptions door;
+        door.max_body_bytes = 256;
+        door.max_response_bytes = ants::ctl::HttpServer::kMaxResponseBytes;
+        door.body_limit = [](const ants::ctl::HttpRequest& head) -> size_t {
+            return (head.method == "POST" && head.path == "/rejoin-check") ? size_t{256} : size_t{0};
+        };
+        replay_http = ants::ctl::HttpServer::listen_door(o.replay_port, door, !o.replay_any_interface);
         if (!replay_http) {
             std::fprintf(stderr, "cannot listen on replay port %u\n", static_cast<unsigned>(o.replay_port));
             return 1;

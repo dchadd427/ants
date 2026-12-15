@@ -1621,6 +1621,44 @@ function createDevHub(hubOpts) {
   const wss = new WebSocketServer({ noServer: true, maxPayload: DEV_WS_MAX_PAYLOAD });
   const clients = new Map(); // ws -> { id, user, sessionKey, here, colorRoom, pingMs, frames, strikes }
   const sessions = new Map(); // sha256(token) -> { user, exp, kind: 'web' | 'desktop' }
+  const activeMatches = new Map(); // lower(user) -> { room, seat, seat_key, server, map, updated, expires }
+  const ACTIVE_MATCH_TTL_SEC = 2100;
+  const ACTIVE_MATCH_ROOM_RE = /^[A-Za-z0-9_-]{1,32}$/;
+  const ACTIVE_MATCH_KEY_RE = /^[0-9a-f]{32}$/;
+
+  function getActiveMatchForUser(user) {
+    if (!user) return null;
+    const key = String(user).toLowerCase();
+    const rec = activeMatches.get(key);
+    const nowSec = Math.floor(nowFn() / 1000);
+    if (!rec || rec.expires <= nowSec) {
+      activeMatches.delete(key);
+      return null;
+    }
+    return {
+      room: rec.room,
+      seat: rec.seat,
+      seat_key: rec.seat_key,
+      server: rec.server,
+      map: rec.map,
+      updated: rec.updated,
+      expires: rec.expires,
+    };
+  }
+
+  function parseActiveMatchBody(rawText) {
+    let data = null;
+    try { data = JSON.parse(rawText || '{}'); } catch (_err) { return null; }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const room = typeof data.room === 'string' && ACTIVE_MATCH_ROOM_RE.test(data.room) ? data.room : '';
+    const seat = Number.isInteger(data.seat) && data.seat >= 0 && data.seat <= 3 ? data.seat : -1;
+    const keyRaw = typeof data.seat_key === 'string' ? data.seat_key.toLowerCase() : '';
+    const seatKey = ACTIVE_MATCH_KEY_RE.test(keyRaw) && !/^0+$/.test(keyRaw) ? keyRaw : '';
+    if (!room || seat < 0 || !seatKey) return null;
+    const server = typeof data.server === 'string' ? data.server.trim().slice(0, 255) : '';
+    const mapName = typeof data.map === 'string' ? data.map.trim().slice(0, 64) : '';
+    return { room, seat, seat_key: seatKey, server, map: mapName };
+  }
   const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey, userCode, addr }
   const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, addr, done, token }
   const desktopConfirms = new Map(); // confirmToken -> { exp, codeKey, addr }
@@ -3633,6 +3671,61 @@ function createDevHub(hubOpts) {
         return true;
       }
 
+      if (pathname === '/hub/desktop/active-match') {
+        if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'DELETE') {
+          sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'GET, POST, DELETE' });
+          return true;
+        }
+        if (!rateSession.take(addr)) {
+          sendDesktopJson(res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+          return true;
+        }
+        const token = extractBearerToken(req);
+        const resolved = resolveSessionToken(token, 'desktop');
+        if (!resolved) {
+          sendDesktopJson(res, 401, { error: 'login' });
+          return true;
+        }
+        const userKey = String(resolved.user).toLowerCase();
+        if (req.method === 'GET') {
+          sendDesktopJson(res, 200, { match: getActiveMatchForUser(resolved.user) });
+          return true;
+        }
+        const rawBody = await readRequestBody(req, 512).catch(() => null);
+        if (rawBody === null) {
+          sendDesktopJson(res, 413, { error: 'body' });
+          return true;
+        }
+        if (req.method === 'POST') {
+          const parsed = parseActiveMatchBody(rawBody);
+          if (!parsed) {
+            sendDesktopJson(res, 400, { error: 'bad' });
+            return true;
+          }
+          const nowSec = Math.floor(nowFn() / 1000);
+          activeMatches.set(userKey, { ...parsed, updated: nowSec, expires: nowSec + ACTIVE_MATCH_TTL_SEC });
+          sendDesktopJson(res, 200, { ok: true, updated: nowSec, expires: nowSec + ACTIVE_MATCH_TTL_SEC });
+          return true;
+        }
+        let delBody = {};
+        if (rawBody && rawBody.trim()) {
+          try { delBody = JSON.parse(rawBody); } catch (_err) {
+            sendDesktopJson(res, 400, { error: 'bad' });
+            return true;
+          }
+        }
+        const existing = activeMatches.get(userKey);
+        if (existing) {
+          const matchRoom = typeof delBody.room === 'string' && delBody.room ? delBody.room : '';
+          const matchKey = typeof delBody.seat_key === 'string' && delBody.seat_key ? delBody.seat_key.toLowerCase() : '';
+          if ((!matchRoom || existing.room === matchRoom) && (!matchKey || existing.seat_key === matchKey)) {
+            activeMatches.delete(userKey);
+          }
+        }
+        sendDesktopJson(res, 200, { ok: true });
+        return true;
+      }
+
       if (pathname === '/hub/desktop/logout') {
         if (req.method !== 'POST') {
           sendDesktopJson(res, 405, { error: 'method' }, { Allow: 'POST' });
@@ -3797,6 +3890,64 @@ function createDevHub(hubOpts) {
       });
       if (req.method === 'HEAD') res.end();
       else res.end(entry.bytes);
+      return true;
+    }
+
+    if (pathname === '/hub/active-match') {
+      if (req.headers.authorization) {
+        sendJson(req, res, 401, { error: 'login' }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      if (req.method !== 'GET' && req.method !== 'POST' && req.method !== 'DELETE') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'GET, POST, DELETE', 'Cache-Control': 'no-store' });
+        return true;
+      }
+      if (!currentUser) {
+        sendJson(req, res, 401, { error: 'login' }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      const userKey = String(currentUser).toLowerCase();
+      if (req.method === 'GET') {
+        sendJson(req, res, 200, { match: getActiveMatchForUser(currentUser) }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+      if (!isAllowedDevOrigin(origin, req) || String(req.headers['x-ants-active-match'] || '').trim() !== '1') {
+        sendJson(req, res, 403, { error: 'origin' }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      const rawBody = await readRequestBody(req, 512).catch(() => null);
+      if (rawBody === null) {
+        sendJson(req, res, 413, { error: 'body' }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      if (req.method === 'POST') {
+        const parsed = parseActiveMatchBody(rawBody);
+        if (!parsed) {
+          sendJson(req, res, 400, { error: 'bad' }, { 'Cache-Control': 'no-store' });
+          return true;
+        }
+        const nowSec = Math.floor(nowFn() / 1000);
+        activeMatches.set(userKey, { ...parsed, updated: nowSec, expires: nowSec + ACTIVE_MATCH_TTL_SEC });
+        sendJson(req, res, 200, { ok: true, updated: nowSec, expires: nowSec + ACTIVE_MATCH_TTL_SEC }, { 'Cache-Control': 'no-store' });
+        return true;
+      }
+      let delBody = {};
+      if (rawBody && rawBody.trim()) {
+        try { delBody = JSON.parse(rawBody); } catch (_err) {
+          sendJson(req, res, 400, { error: 'bad' }, { 'Cache-Control': 'no-store' });
+          return true;
+        }
+      }
+      const existing = activeMatches.get(userKey);
+      if (existing) {
+        const matchRoom = typeof delBody.room === 'string' && delBody.room ? delBody.room : '';
+        const matchKey = typeof delBody.seat_key === 'string' && delBody.seat_key ? delBody.seat_key.toLowerCase() : '';
+        if ((!matchRoom || existing.room === matchRoom) && (!matchKey || existing.seat_key === matchKey)) {
+          activeMatches.delete(userKey);
+        }
+      }
+      sendJson(req, res, 200, { ok: true }, { 'Cache-Control': 'no-store' });
       return true;
     }
 
@@ -5099,6 +5250,7 @@ async function main() {
     // 2b. Replay/public door routes -> 127.0.0.1:4020
     if (
       p === '/lobbies' ||
+      p === '/rejoin-check' ||
       p === '/live' || p.startsWith('/live/') ||
       p === '/replays' || p.startsWith('/replays/') ||
       p === '/history' || p.startsWith('/history/') ||

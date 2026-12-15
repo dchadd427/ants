@@ -229,6 +229,34 @@ void Room::prune_connections() {
     }
 }
 
+Room::RejoinCheckResult Room::check_rejoin(const net::SeatKey& key) const {
+    RejoinCheckResult res;
+    if (!spec_.reconnect || net::key_is_zero(key)) return res;
+    if (can_rejoin()) {
+        const net::HostSession::RejoinCheck r = session_->check_rejoin(key);
+        if (!r.rejoinable) return res;
+        res.rejoinable = true;
+        res.seat = r.seat;
+        res.in_game = r.present;
+        res.map = map_.name.empty() ? lobby_.map_name() : map_.name;
+        res.mode = sim_ != nullptr ? static_cast<uint8_t>(sim_->game_mode()) : lobby_.mode();
+        return res;
+    }
+    if (state_ == RoomState::Loading || (state_ == RoomState::Waiting && lobby_.starting())) {
+        bool in_game = false;
+        const uint8_t seat = lobby_.check_rejoin_key(key, in_game);
+        if (seat >= sim::MAX_PLAYERS) return res;
+        res.rejoinable = true;
+        res.starting = true;
+        res.seat = seat;
+        res.in_game = in_game;
+        res.map = lobby_.map_name().empty() ? map_.name : lobby_.map_name();
+        res.mode = lobby_.mode();
+        return res;
+    }
+    return res;
+}
+
 bool Room::rejoin(std::unique_ptr<net::Connection>& connection, const net::HelloMsg& hello, uint32_t now_ms) {
     if (connection == nullptr || !can_rejoin()) return false;
     if (connections_.size() >= spec_.max_connections) prune_connections();

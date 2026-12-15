@@ -528,6 +528,14 @@ uint8_t HostLobby::seat_of_key(const SeatKey& key) const noexcept {
     return found;
 }
 
+uint8_t HostLobby::check_rejoin_key(const SeatKey& key, bool& in_game) const noexcept {
+    in_game = false;
+    const uint8_t seat = seat_of_key(key);
+    if (seat >= sim::MAX_PLAYERS) return 255;
+    in_game = guests_[seat].conn != nullptr && guests_[seat].kind == kClientGame;
+    return seat;
+}
+
 // A Hello with the key of a seated guest while the room is open: the new connection is that guest from now on. The seat keeps everything that is its own (its name, its key, its place in the
 // order of the Welcomes, so that the leader stays the leader; its violations and its message budget: a connection that is thrown out cannot start again by coming back), the thumb is
 // measured again, the old connection is told that it was replaced (it must not try to come back: Superseded) and closed. The Welcome is the one of the seat, with its key.

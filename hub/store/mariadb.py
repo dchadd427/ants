@@ -4,11 +4,14 @@ Uses `hub/store/mariadb_conn.py` (`ConnectionPool`, `map_db_errors`) and
 `hub/store/mariadb_ddl.py` (`apply_ddl(conn, "hub")` against a pre-created database -- never
 issuing `CREATE DATABASE`). Social and AI-key operations live in `hub/store/mariadb_social.py`.
 """
+import hmac
 import os
 import threading
 import time
 
 from .base import (
+    ACTIVE_MATCH_KEY,
+    ACTIVE_MATCH_ROOM,
     IMAGE_NAME,
     IMAGE_TYPES,
     MAX_LINES,
@@ -23,6 +26,7 @@ from .base import (
     SHOW_OFF,
     SHOW_ON,
     Action,
+    ActiveMatch,
     Image,
     ImageGone,
     Line,
@@ -348,6 +352,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                     self._delete_by_ids(cur, "discord_bridge_log", "id", dc_extra)
                 cur.execute("DELETE FROM `nick_hold` WHERE `until` <= %s", (now,))
                 cur.execute("DELETE FROM `login_claim` WHERE `until` <= %s", (now,))
+                cur.execute("DELETE FROM `active_matches` WHERE `expires` <= %s", (now,))
             finally:
                 cur.close()
         self.alerts_dropped += dropped_alerts
@@ -563,6 +568,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("UPDATE `reports` SET `reporter` = '', `reporter_name` = '' WHERE `reporter` = %s", (ref,))
                 cur.execute("UPDATE `reports` SET `reported_name` = '' WHERE `reported` = %s", (ref,))
                 self._drop_ai(cur, ref)
+                cur.execute("DELETE FROM `active_matches` WHERE `account` = %s", (account,))
             finally:
                 cur.close()
         return ids
@@ -1023,6 +1029,67 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             (int(since), int(limit)),
         )
         return [Action(*r) for r in rows]
+
+    # ---- account-tied active match rejoin records (hub/activematch.py) ---------------------------------
+
+    def active_match_get(self, account):
+        if not isinstance(account, str) or not account:
+            return None
+        row = self._fetchone(
+            "SELECT `room`, `seat`, `seat_key`, `server`, `map`, `updated`, `expires` FROM `active_matches` WHERE `account` = %s AND `expires` > %s",
+            (account, int(self.clock())),
+        )
+        return ActiveMatch(row[0], int(row[1]), row[2], row[3], row[4], int(row[5]), int(row[6])) if row else None
+
+    def active_match_set(self, account, room, seat, seat_key, server, map_name, ttl_seconds):
+        if not isinstance(account, str) or not account:
+            raise ValueError("account")
+        if not isinstance(room, str) or not ACTIVE_MATCH_ROOM.match(room):
+            raise ValueError("room")
+        if type(seat) is not int or not (0 <= seat <= 3):
+            raise ValueError("seat")
+        if not isinstance(seat_key, str) or not ACTIVE_MATCH_KEY.match(seat_key) or seat_key == "0" * 32:
+            raise ValueError("seat_key")
+        srv = str(server or "")[:255]
+        mp = str(map_name or "")[:64]
+        ttl = max(1, int(ttl_seconds))
+        now = int(self.clock())
+        expires = now + ttl
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `active_matches` (`account`, `room`, `seat`, `seat_key`, `server`, `map`, `updated`, `expires`) "
+                    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE `room` = VALUES(`room`), `seat` = VALUES(`seat`), `seat_key` = VALUES(`seat_key`), "
+                    "`server` = VALUES(`server`), `map` = VALUES(`map`), `updated` = VALUES(`updated`), `expires` = VALUES(`expires`)",
+                    (account, room, seat, seat_key, srv, mp, now, expires),
+                )
+            finally:
+                cur.close()
+        return ActiveMatch(room, seat, seat_key, srv, mp, now, expires)
+
+    def active_match_delete(self, account, room=None, seat_key=None):
+        if not isinstance(account, str) or not account:
+            return False
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                if room is None and seat_key is None:
+                    cur.execute("DELETE FROM `active_matches` WHERE `account` = %s", (account,))
+                    return cur.rowcount > 0
+                cur.execute("SELECT `room`, `seat_key` FROM `active_matches` WHERE `account` = %s FOR UPDATE", (account,))
+                row = cur.fetchone()
+                if row is None:
+                    return False
+                if room is not None and row[0] != room:
+                    return False
+                if seat_key is not None and not hmac.compare_digest(row[1], seat_key):
+                    return False
+                cur.execute("DELETE FROM `active_matches` WHERE `account` = %s", (account,))
+                return cur.rowcount > 0
+            finally:
+                cur.close()
 
 
 for _name in PUBLIC + ("checkpoint",):

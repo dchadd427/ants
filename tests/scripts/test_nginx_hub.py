@@ -45,7 +45,7 @@ class TheText(unittest.TestCase):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
         self.assertEqual([l for l in locations if "hub" in l].count("= /hub/ws"), 1)
         self.assertEqual(sorted(l for l in locations if "hub" in l and "/hub/pic" not in l and "/hub/img/" not in l and "/hub/ai" not in l and "/hub/discord" not in l),                       # (the pages of the login and the admin's gate are tests/scripts/test_nginx_hub_login.py, the like gate's is tests/scripts/test_nginx_replay_counts.py, the pictures' door test_nginx_hub_pic.py, the images' two doors test_nginx_hub_img.py, the doors of the AI keys test_nginx_hub_ai.py, the Discord bridge test_hub_discord_bridge.py)
-                         sorted(["= /hub/ws", "@hub_off", "= /hub/login", "= /hub/login/confirm", "= /hub/callback", "= /hub/me", "= /hub/logout", "= /hub/forget", "= /hub/desktop/start", "= /hub/desktop/poll", "= /hub/desktop/me", "= /hub/desktop/logout", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
+                         sorted(["= /hub/ws", "@hub_off", "= /hub/login", "= /hub/login/confirm", "= /hub/callback", "= /hub/me", "= /hub/logout", "= /hub/forget", "= /hub/active-match", "= /hub/desktop/start", "= /hub/desktop/poll", "= /hub/desktop/me", "= /hub/desktop/logout", "= /hub/desktop/active-match", "@hub_page_off", "@hub_page_limit", "@hub_page_site", "= /hub/admin/gate", "= /hub/likes/gate", "= /hub/admin/api", "^~ /hub/admin/api/", "= /hub/a", "/hub/", "~* ^/hub/.*\\.(html|css|js|txt)$"]))        # (the last two are the plain 404 of every other address under /hub/ and of a file of a page's kind or a text file there, tests/scripts/test_nginx_headers.py and web_routes_check.py run them; /hub/ has no ^~ so that the regular expressions of the pictures and images are tried first)
         self.assertTrue(HUB and OFF)
 
     def test_only_a_get_without_a_query_goes_through_and_the_checks_come_first(self):
@@ -148,6 +148,65 @@ class TheText(unittest.TestCase):
     def test_the_hub_door_is_not_a_second_way_into_the_game(self):
         self.assertNotIn("4002", HUB)
         self.assertNotIn("ants-server", HUB)
+
+    def test_active_match_and_rejoin_check_routes_are_strictly_gated_and_unlogged(self):
+        self.assertRegex(HEAD, r"limit_req_zone \$binary_remote_addr zone=ants_hub_active_match:1m rate=30r/m;")
+        self.assertRegex(HEAD, r"limit_req_zone \$binary_remote_addr zone=ants_rejoin_check:1m rate=30r/m;")
+
+        web_am = stats.block_of(CONF, "location = /hub/active-match ")
+        self.assertTrue(web_am)
+        for line in (
+            'if ($request_method !~ "^(GET|POST|DELETE)\\z") { return 405; }',
+            "if ($is_args) { return 404; }",
+            'if ($http_sec_fetch_site != "same-origin") { return 403; }',
+            "access_log off;",
+            "error_log /var/log/ants/web.log crit;",
+            "limit_req zone=ants_hub_active_match burst=15 nodelay;",
+            "limit_req_status 429;",
+            "client_max_body_size 512;",
+            "proxy_pass_request_headers off;",
+            "proxy_set_header Cookie $hub_cookie_session;",
+            "proxy_set_header X-Ants-Active-Match $http_x_ants_active_match;",
+        ):
+            self.assertIn(line, web_am, line)
+        self.assertNotIn("Authorization", web_am)
+
+        desk_am = stats.block_of(CONF, "location = /hub/desktop/active-match ")
+        self.assertTrue(desk_am)
+        for line in (
+            'if ($request_method !~ "^(GET|POST|DELETE)\\z") { return 405; }',
+            "if ($is_args) { return 404; }",
+            'if ($http_origin != "") { return 403; }',
+            'if ($http_sec_fetch_site != "") { return 403; }',
+            "if ($hub_has_cookie = 1) { return 403; }",
+            "access_log off;",
+            "error_log /var/log/ants/web.log crit;",
+            "limit_req zone=ants_hub_active_match burst=15 nodelay;",
+            "client_max_body_size 512;",
+            "proxy_pass_request_headers off;",
+            "proxy_set_header Authorization $hub_bearer_session;",
+        ):
+            self.assertIn(line, desk_am, line)
+        self.assertNotIn("proxy_set_header Cookie", desk_am)
+
+        rj = stats.block_of(CONF, "location = /rejoin-check ")
+        self.assertTrue(rj)
+        for line in (
+            "if ($request_method != POST) { return 405; }",
+            "if ($is_args) { return 404; }",
+            "if ($ants_ws_origin_ok = 0) { return 403; }",
+            'if ($http_sec_fetch_site ~ "^(cross-site|same-site)$") { return 403; }',
+            "access_log off;",
+            "error_log /var/log/ants/web.log crit;",
+            "limit_req zone=ants_rejoin_check burst=10 nodelay;",
+            "client_max_body_size 256;",
+            "proxy_pass_request_headers off;",
+            "set $ants_replays ants-server:4020;",
+            "proxy_pass http://$ants_replays/rejoin-check;",
+        ):
+            self.assertIn(line, rj, line)
+        self.assertNotIn("Cookie", rj)
+        self.assertNotIn("Authorization", rj)
 
 
 def nginx_binary():
