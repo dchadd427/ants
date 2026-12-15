@@ -1940,7 +1940,7 @@
   }
 
   function updateProfileHeader() {
-    if (modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
+    if (typeof modalsCtrl !== 'undefined' && modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
       modalsCtrl.refreshProfileCard();
     }
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
@@ -6716,7 +6716,7 @@
   }
 
   function getCurrentAppVersion() {
-    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.27.4';
+    return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.28.0';
   }
 
   function updateFooterVersionDisplay() {
@@ -6725,10 +6725,13 @@
     const ver = getCurrentAppVersion();
     btn.textContent = `v${ver}`;
     const st = (state.updaterStatus && state.updaterStatus.status) || 'idle';
+    if (!platform.isElectron) {
+      btn.title = `Web client v${ver} — Click to view Profile & Version`;
+      btn.setAttribute('aria-label', `Web client version v${ver} — click to view Profile & Version`);
+      return;
+    }
     if (st === 'idle') {
-      btn.title = platform.isElectron
-        ? `Ants & Uncles v${ver} — Click to check for updates`
-        : `Ants & Uncles v${ver} — Click to view Profile & Updates`;
+      btn.title = `Ants & Uncles v${ver} — Click to check for updates`;
     }
   }
 
@@ -6741,11 +6744,26 @@
     const pill = $('btnUpdateReady');
     const checkBtn = $('btnCheckUpdates');
     const installBtn = $('btnSettingsInstallUpdate');
+    const actionsRow = $('settingsUpdateActions');
     const footerVerBtn = $('btnFooterVersion');
     const st = payload.status || 'idle';
     const currentVer = getCurrentAppVersion();
+    if (!platform.isElectron) {
+      const ver = payload.version || currentVer;
+      if (statusLabel) statusLabel.textContent = `Web client (v${ver}) — always up to date.`;
+      if (actionsRow) actionsRow.classList.add('hidden');
+      if (checkBtn) checkBtn.classList.add('hidden');
+      if (installBtn) installBtn.classList.add('hidden');
+      if (pill) pill.classList.add('hidden');
+      if (footerVerBtn) {
+        footerVerBtn.classList.remove('is-checking', 'is-update-ready');
+        footerVerBtn.title = `Web client (v${ver}) — click to view Profile & Version`;
+      }
+      return;
+    }
     const isDuplicateTerminal = prevStatus === st && prevVersion === (payload.version || '');
     const setSettingsButtons = (mode) => {
+      if (actionsRow) actionsRow.classList.remove('hidden');
       if (checkBtn) {
         checkBtn.classList.toggle('hidden', mode === 'install' || mode === 'manual');
         checkBtn.disabled = mode === 'busy';
@@ -6814,20 +6832,18 @@
       if (statusLabel) statusLabel.textContent = `Up to date (v${ver}).`;
       setSettingsButtons('idle');
       setFooterVerState('idle', `Up to date (v${ver}) — click to check again`);
+    } else if (st === 'web') {
+      const ver = payload.version || currentVer;
+      if (statusLabel) statusLabel.textContent = `Web client (v${ver}) — always up to date.`;
+      setSettingsButtons('idle');
+      setFooterVerState('idle', `Web client (v${ver}) — click to view Profile & Version`);
     } else if (st === 'dev') {
       const ver = payload.version || currentVer;
       if (statusLabel) {
-        statusLabel.textContent = platform.isElectron
-          ? `Development build (v${ver}).`
-          : `Web client (v${ver}) — always up to date.`;
+        statusLabel.textContent = `Development build (v${ver}).`;
       }
       setSettingsButtons('idle');
-      setFooterVerState(
-        'idle',
-        platform.isElectron
-          ? `Development build (v${ver}) — click to open Profile & Updates`
-          : `Web client (v${ver}) — click to view Profile & Updates`
-      );
+      setFooterVerState('idle', `Development build (v${ver}) — click to open Profile & Updates`);
     } else if (st === 'error') {
       const errText = payload.error || 'Could not check for updates.';
       if (statusLabel) statusLabel.textContent = errText;
@@ -6835,18 +6851,18 @@
       setFooterVerState('idle', `${errText} — click to retry`);
     } else {
       setSettingsButtons('idle');
-      setFooterVerState(
-        'idle',
-        platform.isElectron
-          ? `Ants & Uncles v${currentVer} — Click to check for updates`
-          : `Ants & Uncles v${currentVer} — Click to view Profile & Updates`
-      );
+      setFooterVerState('idle', `Ants & Uncles v${currentVer} — Click to check for updates`);
     }
   }
 
   async function triggerUpdateCheck({ openSettings = false } = {}) {
     if (openSettings && modalsCtrl && typeof modalsCtrl.openSettingsModal === 'function') {
       modalsCtrl.openSettingsModal('account');
+    }
+    if (!platform.isElectron) {
+      const webStatus = { ok: true, status: 'web', version: getCurrentAppVersion() };
+      applyUpdaterStatus(webStatus);
+      return webStatus;
     }
     const cur = state.updaterStatus && state.updaterStatus.status;
     if (cur === 'checking' || cur === 'downloading' || cur === 'downloaded') {
@@ -6855,9 +6871,7 @@
     if (cur === 'available' && state.updaterStatus && state.updaterStatus.manualDownload) {
       return state.updaterStatus;
     }
-    if (platform.isElectron) {
-      applyUpdaterStatus({ status: 'checking', version: getCurrentAppVersion() });
-    }
+    applyUpdaterStatus({ status: 'checking', version: getCurrentAppVersion() });
     try {
       const res = await platform.checkForUpdates();
       if (res && typeof res === 'object') {

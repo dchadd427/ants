@@ -134,6 +134,37 @@
 
     // ---- one match of the list ----
     function recNode(rec, cls) { var s = H.recState(rec); var n = el('span', 'rec' + (s.kind === 'watch' ? '' : ' ' + s.kind) + (cls ? ' ' + cls : ''), s.label); if (s.kind === 'old') n.title = 'Recorded by ' + (rec.game || 'an earlier version') + ': this version of the game cannot play it'; return n; }
+    function copyMatchLink(url, btn) {
+        var done = function (ok) {
+            btn.textContent = ok ? 'Copied!' : 'Copy Failed';
+            btn.classList.toggle('copied', !!ok);
+            clearTimeout(btn._copyTimer);
+            btn._copyTimer = setTimeout(function () {
+                btn.textContent = 'Copy Link';
+                btn.classList.remove('copied');
+            }, 1800);
+        };
+        var fallback = function () {
+            var ok = false;
+            try {
+                var ta = document.createElement('textarea');
+                ta.value = url;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = Boolean(document.execCommand && document.execCommand('copy'));
+                document.body.removeChild(ta);
+            } catch (e) { ok = false; }
+            done(ok);
+        };
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            navigator.clipboard.writeText(url).then(function () { done(true); }, fallback);
+        } else {
+            fallback();
+        }
+    }
     function card(rec) {
         var s = H.recState(rec), href = '/match?id=' + encodeURIComponent(rec.id);
         var li = el('li', 'm' + (s.kind === 'watch' ? '' : ' dim'));
@@ -160,7 +191,16 @@
         li.appendChild(sides);
         var col = el('div', 'side-col'), len = el('div', 'len');
         len.appendChild(el('span', 'lab', key ? key.label : 'Length')); len.appendChild(el('b', '', key ? H.numberText(key.value) : R.lengthText(rec.seconds))); col.appendChild(len);
-        var act = el('div', 'act'); act.appendChild(recNode(rec)); var go = el('a', 'btn sm go', s.kind === 'watch' ? 'Stats & replay' : 'Stats'); go.href = href; act.appendChild(go); col.appendChild(act);
+        var act = el('div', 'act'); act.appendChild(recNode(rec));
+        var copyBtn = el('button', 'btn sm copy-link', 'Copy Link'); copyBtn.type = 'button'; copyBtn.title = 'Copy shareable match link'; copyBtn.setAttribute('aria-label', 'Copy match link');
+        copyBtn.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            var origin = window.location && /^https?:$/i.test(window.location.protocol) ? window.location.origin : '';
+            copyMatchLink(origin + href, copyBtn);
+        });
+        act.appendChild(copyBtn);
+        var go = el('a', 'btn sm go', s.kind === 'watch' ? 'Stats & replay' : 'Stats'); go.href = href; act.appendChild(go); col.appendChild(act);
         li.appendChild(col);
         likes.card(li, rec, { plain: s.kind !== 'watch', key: state.sort === 'plays' || state.sort === 'likes' ? state.sort : '' });
         return li;

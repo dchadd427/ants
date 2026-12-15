@@ -1165,3 +1165,92 @@ test('match_history custom filters: Real Players vs Bots Only, player/map search
   assert.equal(matchHistory.matchesCustomFilters(botsOnly, { mode: '187', format: 'ffa' }), true);
   assert.equal(matchHistory.matchesCustomFilters(botsOnly, { format: '1v1' }), false);
 });
+
+test('Issue #54: Match History rows include direct Copy Link button alongside Watch Replay and Stats (Electron & web parity)', async () => {
+  assert.equal(
+    MH.buildCanonicalMatchUrl('https://play.playants.org/', 'ants-TREASURE-20260402-191522Z'),
+    'https://play.playants.org/match?id=ants-TREASURE-20260402-191522Z'
+  );
+  assert.equal(
+    MH.buildCanonicalMatchUrl('', 'ants-TINY-20260402-191522Z'),
+    'https://play.playants.org/match?id=ants-TINY-20260402-191522Z'
+  );
+  assert.equal(MH.buildCanonicalMatchUrl('https://play.playants.org', ''), '');
+
+  const { doc, win } = createFakeDocument();
+  const viewHistory = doc.createElement('main');
+  viewHistory.id = 'viewHistory';
+  const head = doc.createElement('div');
+  head.className = 'section-head';
+  const historyList = doc.createElement('div');
+  historyList.id = 'historyList';
+  viewHistory.appendChild(head);
+  viewHistory.appendChild(historyList);
+  doc.body.appendChild(viewHistory);
+
+  const copiedTexts = [];
+  const toasts = [];
+  let detailOpened = false;
+  win.navigator.clipboard = {
+    writeText: async (txt) => {
+      copiedTexts.push(txt);
+    },
+  };
+
+  const prevDoc = global.document;
+  const prevAntsDetail = global.AntsMatchDetail;
+  global.document = doc;
+  global.AntsMatchDetail = {
+    renderMatchDetail() {
+      detailOpened = true;
+      return { destroy() {} };
+    },
+  };
+
+  try {
+    const rec = makeRichRecord();
+    const ctrl = MH.createMatchHistoryController({
+      platform: {
+        async fetchMatchHistory() {
+          return { ok: true, source: 'history', serverUrl: 'https://play.playants.org', items: [rec] };
+        },
+        async launchGame() { return { ok: true }; },
+      },
+      toImageSrc: () => '',
+      formatMapLabel: (m) => MD.mapTitle(m),
+      showToast: (msg, isErr) => toasts.push({ msg, isErr: Boolean(isErr) }),
+      buildDisplayLaunchOpts: () => ({}),
+    });
+
+    await ctrl.refresh();
+    const rows = historyList.byClass('history-row');
+    assert.equal(rows.length, 1);
+
+    const buttons = rows[0].byTag('button');
+    const watchBtn = buttons.find((b) => b.textContent === 'Watch Replay');
+    const copyBtn = buttons.find((b) => b.textContent === 'Copy Link');
+    const statsBtn = buttons.find((b) => b.classList.contains('history-stats-hint'));
+    assert.ok(watchBtn, 'Watch Replay button must exist');
+    assert.ok(copyBtn, 'Direct Copy Link button must exist on Match History row');
+    assert.ok(statsBtn, 'Stats button must exist');
+
+    copyBtn.click();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(copiedTexts, [`https://play.playants.org/match?id=${encodeURIComponent(rec.id)}`]);
+    assert.equal(copyBtn.textContent, 'Copied!');
+    assert.equal(copyBtn.classList.contains('is-copied'), true);
+    assert.equal(detailOpened, false, 'Clicking Copy Link must not open Match Detail');
+    assert.ok(toasts.some((t) => !t.isErr && /copied/i.test(t.msg)));
+  } finally {
+    global.document = prevDoc;
+    global.AntsMatchDetail = prevAntsDetail;
+  }
+
+  // Standalone web/matches.html & web/matches.css parity
+  const repoRoot = path.resolve(__dirname, '..', '..');
+  const webMatchesHtml = fs.readFileSync(path.join(repoRoot, 'web', 'matches.html'), 'utf8');
+  const webMatchesCss = fs.readFileSync(path.join(repoRoot, 'web', 'matches.css'), 'utf8');
+  assert.ok(webMatchesHtml.includes("el('button', 'btn sm copy-link', 'Copy Link')"), 'web/matches.html must render Copy Link button on cards');
+  assert.ok(webMatchesHtml.includes("'Copied!'"), 'web/matches.html must display Copied! feedback');
+  assert.ok(webMatchesCss.includes('.m .copy-link'), 'web/matches.css must style .copy-link above the full-card link overlay');
+});

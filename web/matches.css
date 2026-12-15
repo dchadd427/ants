@@ -152,7 +152,8 @@ button { font: inherit; color: inherit; }
 .m .rec.old::before { background: var(--warn, #fbbf24); }
 .m .rec.removed::before { background: transparent; border: 2px solid var(--text-muted, #6c8094); }
 .m .info .rec-s { display: none; }
-.m .go { position: relative; z-index: 2; }
+.m .go, .m .copy-link { position: relative; z-index: 2; }
+.m .copy-link.copied { border-color: var(--ok, #4ade80); color: var(--ok, #4ade80); }
 .m.dim .tv img { filter: grayscale(.85) brightness(.78); }
 .m.dim h3 { color: var(--text-dim, #9ab0c2); }
 .pager { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
