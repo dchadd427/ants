@@ -96,7 +96,7 @@ class TheListeners(PageCase):
         self.assertNotIn("emscripten_request_pointerlock", self.page)
         self.assertIn("releasesMouseLock: releasesMouseLock", self.boot)
         self.assertIn("if (!isLocked() || !ANTS_PAGE.releasesMouseLock(e)) return;", self.viewport)
-        self.assertIn("if (!isStageFullscreen() && !inMatch) return;", self.viewport)
+        self.assertIn("if (!isStageFullscreen() && !inMatch && !ANTS_REPLAY_MODE) return;", self.viewport)
 
     def test_the_game_is_not_told_of_the_lock_and_gets_the_pages_cursor(self):
         self.found(self.viewport, r"\['pointerlockchange', 'webkitpointerlockchange', 'mozpointerlockchange'\]\.forEach")

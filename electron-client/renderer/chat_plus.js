@@ -344,6 +344,17 @@
     }
   }
 
+  function parseLobbyRoomCode(raw) {
+    const code = String(raw || '').trim().toLowerCase();
+    if (!/^[a-z0-9_-]{1,32}$/.test(code)) return null;
+    let slot = 0;
+    const mPub = /^(?:room|bot)-([1-9][0-9]{0,5})$/.exec(code);
+    const mPriv = /^p([1-9][0-9]{0,5})-[a-z0-9_-]+$/.exec(code);
+    if (mPub) slot = parseInt(mPub[1], 10) || 0;
+    else if (mPriv) slot = parseInt(mPriv[1], 10) || 0;
+    return { code, slot, isPrivate: Boolean(mPriv) };
+  }
+
   function tokenizeMessageText(text, knownNames, selfName) {
     const str = String(text || '');
     if (!str) return [];
@@ -358,7 +369,7 @@
       )
     ).sort((a, b) => b.length - a.length);
 
-    const tokenRe = /(https?:\/\/[^\s<>]+)|(\/match\?id=([A-Za-z0-9_-]{3,80}))|\b((?:room|bot)-[1-9][0-9]{0,4})\b|(^|[\s([{<])@([A-Za-z0-9_.-]{1,32})/gi;
+    const tokenRe = /(https?:\/\/[^\s<>]+)|(\/match\?id=([A-Za-z0-9_-]{3,80}))|(\/(?:lobby\.html)?\?room=([A-Za-z0-9_-]{1,32}))|\b((?:room|bot)-[1-9][0-9]{0,4})\b|(^|[\s([{<])@([A-Za-z0-9_.-]{1,32})/gi;
     const segments = [];
     let cursor = 0;
 
@@ -379,19 +390,32 @@
       }
 
       if (m[1]) {
-        // HTTP/HTTPS URL (may also be a /match?id=... link)
+        // HTTP/HTTPS URL (may also be a /match?id=... or /?room=... lobby link)
         const cleaned = cleanSafeHttpUrl(m[1]);
         if (cleaned) {
           let matchId = '';
+          let lobbyInfo = null;
           try {
             const u = new URL(cleaned.href);
             if (u.pathname === '/match') {
               const idParam = u.searchParams.get('id') || '';
               if (/^[A-Za-z0-9_-]{3,80}$/.test(idParam)) matchId = idParam;
+            } else if (u.pathname === '/' || u.pathname === '/lobby.html') {
+              const roomParam = u.searchParams.get('room') || '';
+              lobbyInfo = parseLobbyRoomCode(roomParam);
             }
           } catch (_err) {}
           if (matchId) {
             segments.push({ type: 'match', matchId, text: `/match?id=${matchId}`, href: cleaned.href });
+          } else if (lobbyInfo) {
+            segments.push({
+              type: 'lobby',
+              code: lobbyInfo.code,
+              slot: lobbyInfo.slot,
+              isPrivate: lobbyInfo.isPrivate,
+              href: cleaned.href,
+              text: cleaned.display,
+            });
           } else {
             segments.push({ type: 'url', href: cleaned.href, text: cleaned.display });
           }
@@ -403,17 +427,32 @@
       } else if (m[2] && m[3]) {
         segments.push({ type: 'match', matchId: m[3], text: m[2] });
         cursor = tokenRe.lastIndex;
-      } else if (m[4]) {
-        segments.push({ type: 'room', code: m[4].toLowerCase(), text: m[4] });
+      } else if (m[4] && m[5]) {
+        const lobbyInfo = parseLobbyRoomCode(m[5]);
+        if (lobbyInfo) {
+          segments.push({
+            type: 'lobby',
+            code: lobbyInfo.code,
+            slot: lobbyInfo.slot,
+            isPrivate: lobbyInfo.isPrivate,
+            href: m[4],
+            text: m[4],
+          });
+        } else {
+          pushText(m[4]);
+        }
         cursor = tokenRe.lastIndex;
       } else if (m[6]) {
-        const lead = m[5] || '';
+        segments.push({ type: 'room', code: m[6].toLowerCase(), text: m[6] });
+        cursor = tokenRe.lastIndex;
+      } else if (m[8]) {
+        const lead = m[7] || '';
         if (lead) pushText(lead);
         const atPos = matchStart + lead.length;
         const afterAt = str.slice(atPos + 1);
 
         // Check longer multi-word known names first (e.g. @John Doe)
-        let matchedName = m[6];
+        let matchedName = m[8];
         for (const kn of knownList) {
           if (afterAt.length >= kn.length && afterAt.slice(0, kn.length).toLowerCase() === kn.toLowerCase()) {
             const boundary = afterAt.charAt(kn.length);
@@ -817,8 +856,8 @@
         const osc = audioCtx.createOscillator();
         const gain = audioCtx.createGain();
         osc.type = 'sine';
-        const f1 = kind === 'whisper' ? 660 : 587.33;
-        const f2 = kind === 'whisper' ? 880 : 783.99;
+        const f1 = kind === 'whisper' ? 660 : (kind === 'join' ? 523.25 : 587.33);
+        const f2 = kind === 'whisper' ? 880 : (kind === 'join' ? 659.25 : 783.99);
         osc.frequency.setValueAtTime(f1, now);
         osc.frequency.setValueAtTime(f2, now + 0.065);
         gain.gain.setValueAtTime(0.0001, now);
@@ -1923,6 +1962,55 @@
       document.addEventListener('mousedown', onDocDown, true);
     }
 
+    function decorateLobbyTile(tile, code, slot, isPrivate) {
+      const snap = ctx && typeof ctx.getLobbySnapshot === 'function' ? ctx.getLobbySnapshot(code) : null;
+      const titleEl = tile.querySelector('.chat-lobby-tile-title');
+      const metaEl = tile.querySelector('.chat-lobby-tile-meta');
+      const badgeEl = tile.querySelector('.chat-lobby-tile-badge');
+      const labelNum = slot > 0 ? ` #${slot}` : '';
+      const isMine = Boolean(snap && snap.isYourRoom);
+      if (titleEl) {
+        titleEl.textContent = isMine
+          ? `Open Your Game${labelNum}`
+          : (isPrivate ? `Join Private Game${labelNum}` : `Join Game${labelNum}`);
+      }
+      if (metaEl) {
+        if (snap && snap.found) {
+          const parts = [];
+          if (snap.mapLabel) parts.push(snap.mapLabel);
+          if (snap.size > 0) parts.push(`${snap.filled}/${snap.size} players`);
+          if (snap.modeLabel) parts.push(snap.modeLabel);
+          metaEl.textContent = parts.join(' \u00b7 ') || code;
+        } else {
+          metaEl.textContent = isPrivate ? 'Private invite link \u00b7 click to join' : `Lobby ${code} \u00b7 click to join`;
+        }
+      }
+      if (badgeEl) {
+        let bText = isPrivate ? 'PRIVATE' : 'JOIN';
+        let bCls = 'chat-lobby-tile-badge';
+        if (isMine) { bText = 'YOUR ROOM'; bCls += ' is-mine'; }
+        else if (snap && snap.found) {
+          bText = snap.badgeText || (snap.joinable ? 'OPEN' : 'FULL');
+          if (snap.isStarting) bCls += ' is-starting';
+          else if (snap.isFull) bCls += ' is-full';
+          else if (snap.joinable) bCls += ' is-open';
+        }
+        badgeEl.className = bCls;
+        badgeEl.textContent = bText;
+      }
+      tile.title = `Join ${code} in this window`;
+    }
+
+    function refreshLobbyTiles() {
+      const tiles = document.querySelectorAll('.chat-lobby-tile[data-room-code]');
+      tiles.forEach((tile) => {
+        const code = tile.dataset.roomCode || '';
+        const slot = parseInt(tile.dataset.roomSlot || '0', 10) || 0;
+        const isPriv = tile.dataset.roomPrivate === '1';
+        if (code) decorateLobbyTile(tile, code, slot, isPriv);
+      });
+    }
+
     function appendTokenizedText(container, text, knownNames, selfName) {
       const segs = tokenizeMessageText(text, knownNames, selfName);
       for (const seg of segs) {
@@ -1942,6 +2030,24 @@
             openPlayerMenu({ name: seg.name }, ev);
           });
           container.appendChild(pill);
+        } else if (seg.type === 'lobby') {
+          const tile = createEl('button', 'chat-lobby-tile');
+          tile.type = 'button';
+          tile.dataset.roomCode = seg.code;
+          tile.dataset.roomSlot = String(seg.slot || 0);
+          tile.dataset.roomPrivate = seg.isPrivate ? '1' : '0';
+          const left = createEl('span', 'chat-lobby-tile-main');
+          left.appendChild(createEl('span', 'chat-lobby-tile-title', seg.slot > 0 ? `Join Game #${seg.slot}` : 'Join Game Lobby'));
+          left.appendChild(createEl('span', 'chat-lobby-tile-meta', seg.code));
+          tile.appendChild(left);
+          tile.appendChild(createEl('span', 'chat-lobby-tile-badge is-open', 'JOIN'));
+          decorateLobbyTile(tile, seg.code, seg.slot || 0, seg.isPrivate);
+          tile.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (ctx && typeof ctx.joinRoom === 'function') ctx.joinRoom(seg.code, seg.slot || null);
+          });
+          container.appendChild(tile);
         } else if (seg.type === 'room') {
           const link = createEl('button', 'chat-room-link', seg.text);
           link.type = 'button';
@@ -2252,10 +2358,13 @@
 
       const updateBtn = () => {
         if (!st.jumpBtn) return;
-        if (st.pinned || st.unseen <= 0) {
+        if (st.pinned) {
           st.jumpBtn.classList.add('hidden');
-        } else {
+        } else if (st.unseen > 0) {
           st.jumpBtn.textContent = st.unseen === 1 ? '\u2193 1 new message' : `\u2193 ${st.unseen} new messages`;
+          st.jumpBtn.classList.remove('hidden');
+        } else {
+          st.jumpBtn.textContent = '\u2193 Jump to latest';
           st.jumpBtn.classList.remove('hidden');
         }
       };
@@ -2278,6 +2387,17 @@
       }
     }
 
+    function scrollFeedToBottom(feed) {
+      if (!feed) return;
+      const st = feedScrollState.get(feed);
+      if (st) {
+        st.pinned = true;
+        st.unseen = 0;
+        if (st.jumpBtn) st.jumpBtn.classList.add('hidden');
+      }
+      feed.scrollTop = feed.scrollHeight;
+    }
+
     function afterFeedRendered(feed, hadNewMessage) {
       if (!feed) return;
       const st = feedScrollState.get(feed);
@@ -2289,10 +2409,12 @@
         feed.scrollTop = feed.scrollHeight;
         st.unseen = 0;
         if (st.jumpBtn) st.jumpBtn.classList.add('hidden');
-      } else if (hadNewMessage) {
-        st.unseen++;
+      } else {
+        if (hadNewMessage) st.unseen++;
         if (st.jumpBtn) {
-          st.jumpBtn.textContent = st.unseen === 1 ? '\u2193 1 new message' : `\u2193 ${st.unseen} new messages`;
+          st.jumpBtn.textContent = st.unseen > 0
+            ? (st.unseen === 1 ? '\u2193 1 new message' : `\u2193 ${st.unseen} new messages`)
+            : '\u2193 Jump to latest';
           st.jumpBtn.classList.remove('hidden');
         }
       }
@@ -2328,6 +2450,9 @@
       renderMessageRow,
       bindFeedScroll,
       afterFeedRendered,
+      scrollFeedToBottom,
+      refreshLobbyTiles,
+      playJoinChime: () => playNotificationChime('join'),
       setActiveReply,
       clearActiveReply,
       noteIncomingWhisper,

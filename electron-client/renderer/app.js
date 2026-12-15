@@ -1274,6 +1274,28 @@
         },
         getLiveMatches: () => state.hub.live,
         getPublicLobbies: () => state.hub.lobbies.filter((r) => isListedLobbyJoinableSafe(r)),
+        getLobbySnapshot: (code) => {
+          const norm = String(code || '').trim().toLowerCase();
+          const isYourRoom = Boolean(state.lobby.roomCode && state.lobby.roomCode.toLowerCase() === norm && state.lobby.connected);
+          const all = (state.hub.layout && Array.isArray(state.hub.layout.lobbies) && state.hub.layout.lobbies.length)
+            ? state.hub.layout.lobbies
+            : (Array.isArray(state.hub.lobbies) ? state.hub.lobbies : []);
+          const room = all.find((r) => r && typeof r.code === 'string' && r.code.toLowerCase() === norm);
+          if (!room) return { found: false, isYourRoom };
+          const status = describeListedLobbyStatusSafe(room);
+          return {
+            found: true,
+            isYourRoom,
+            mapLabel: typeof formatMapLabel === 'function' ? formatMapLabel(room.map) : (room.map || ''),
+            modeLabel: room.mode === '187' ? '187' : 'Highest Score',
+            filled: status.filled,
+            size: status.size,
+            joinable: status.joinable,
+            isFull: status.isFull,
+            isStarting: status.isStarting,
+            badgeText: status.badgeText,
+          };
+        },
         getServerUrl: () => platform.normalizeServerUrl(state.settings.serverUrl),
         getActiveChatTab: () => state.activeChatTab,
         isWsConnected: () => Boolean(state.wsConnected && state.ws && state.ws.readyState === WebSocket.OPEN),
@@ -1317,6 +1339,11 @@
         },
         joinRoom: (code, slot) => {
           setMobilePlayersDrawer(false);
+          const norm = String(code || '').trim().toLowerCase();
+          if (state.lobby.connected && state.lobby.roomCode && state.lobby.roomCode.toLowerCase() === norm) {
+            setActiveView('lobby');
+            return;
+          }
           joinOnlineRoom(code, slot);
         },
         spectateLiveMatch: (match) => {
@@ -2093,6 +2120,9 @@
     }
     renderHubView();
     renderSidebarPlayers();
+    if (chatPlusCtrl && typeof chatPlusCtrl.refreshLobbyTiles === 'function') {
+      chatPlusCtrl.refreshLobbyTiles();
+    }
     updateNavStats();
     updateProfileHeader();
     if (state.gameRunning) {
@@ -3173,7 +3203,12 @@
     client.on('joined', (ev) => {
       if (client !== state.lobbyClient || !ev) return;
       const color = SEAT_META[ev.seat] ? SEAT_META[ev.seat].name : `Seat ${ev.seat + 1}`;
-      appendRoomChatLine('System', `${ev.name || 'Player'} joined ${color}.`, 'sys');
+      const whoName = ev.name || 'Player';
+      appendRoomChatLine('System', `${whoName} joined ${color}.`, 'sys');
+      showToast(`${whoName} joined your room (${color})`);
+      if (chatPlusCtrl && typeof chatPlusCtrl.playJoinChime === 'function') {
+        chatPlusCtrl.playJoinChime();
+      }
       pollHubState();
     });
 
@@ -4762,7 +4797,6 @@
             const ok = state.lobbyClient.move(state.lobby.youSeat, idx, state.lobbyClient.guardNow());
             if (ok) {
               swapCustomColors(state.lobby.youSeat, idx);
-              broadcastRoomColors();
             }
             return;
           }
@@ -4772,7 +4806,6 @@
               const ok = state.lobbyClient.move(idx, targetSeat, state.lobbyClient.guardNow());
               if (ok) {
                 swapCustomColors(idx, targetSeat);
-                broadcastRoomColors();
               }
             } else {
               renderSeatCards();
@@ -4789,8 +4822,13 @@
         }
 
         // Offline local seat editing
+        const prevRole = seat.role;
         if (nextVal === 'you') {
-          state.lobby.seats.forEach((s, otherIdx) => { if (otherIdx !== idx && s.role === 'you') s.role = 'open'; });
+          state.lobby.seats.forEach((s, otherIdx) => {
+            if (otherIdx !== idx && s.role === 'you') {
+              s.role = prevRole && prevRole !== 'you' ? prevRole : 'open';
+            }
+          });
         } else if (seat.role === 'you') {
           state.lobby.seats[idx === 0 ? 1 : 0].role = 'you';
         }
@@ -5485,11 +5523,23 @@
   }
 
   function applyWhoRowsMessage(msg) {
-    if (!state.whoRowsById || msg.full === true) {
+    const isFull = !state.whoRowsById || msg.full === true;
+    if (isFull) {
       state.whoRowsById = new Map();
+      state.whoKnownNames = new Map();
+    } else if (!state.whoKnownNames) {
+      state.whoKnownNames = new Map();
     }
+    const selfNameLower = String((state.discordUser && state.discordUser.name) || '').trim().toLowerCase();
     if (Array.isArray(msg.gone)) {
-      for (const id of msg.gone) state.whoRowsById.delete(id);
+      for (const id of msg.gone) {
+        state.whoRowsById.delete(id);
+        const leftName = state.whoKnownNames.get(id);
+        state.whoKnownNames.delete(id);
+        if (!isFull && leftName && leftName.toLowerCase() !== selfNameLower) {
+          appendGlobalChatLine('System', `${leftName} left the lobby.`, 'sys');
+        }
+      }
     }
     if (Array.isArray(msg.rows)) {
       for (const row of msg.rows) {
@@ -5497,8 +5547,15 @@
         const key = row.i !== undefined ? row.i : row.name.toLowerCase();
         const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
         if (at === 'away') {
+          // Keep key in whoKnownNames while away so minimizing/maximizing never spams join/leave
+          if (!state.whoKnownNames.has(key)) state.whoKnownNames.set(key, row.name);
           state.whoRowsById.delete(key);
           continue;
+        }
+        const wasKnown = state.whoKnownNames.has(key);
+        state.whoKnownNames.set(key, row.name);
+        if (!isFull && !wasKnown && row.name.toLowerCase() !== selfNameLower) {
+          appendGlobalChatLine('System', `${row.name} joined the lobby.`, 'sys');
         }
         const rowPing = normalizePingMs(row.ping);
         state.whoRowsById.set(key, {
@@ -7356,6 +7413,35 @@
       } catch (_err) {}
       showToast(`Room code: ${state.lobby.roomCode}`);
     });
+    const advBtn = $('btnAdvertiseRoom');
+    if (advBtn) {
+      const ADVERTISE_COOLDOWN_MS = 120000;
+      advBtn.addEventListener('click', () => {
+        if (!state.lobby.roomCode) return;
+        if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) {
+          showToast('Sign in to main chat to advertise your game.', true);
+          return;
+        }
+        const now = Date.now();
+        const leftMs = (state.lastAdvertiseAt || 0) + ADVERTISE_COOLDOWN_MS - now;
+        if (leftMs > 0) {
+          const secs = Math.ceil(leftMs / 1000);
+          showToast(`You can advertise again in ${secs}s.`, true);
+          return;
+        }
+        const url = `${platform.normalizeServerUrl(state.settings.serverUrl)}/?room=${encodeURIComponent(state.lobby.roomCode)}`;
+        try {
+          state.ws.send(JSON.stringify({ t: 'say', text: url }));
+          state.lastAdvertiseAt = now;
+          showToast('Posted lobby invite to main chat!');
+          if (chatPlusCtrl && typeof chatPlusCtrl.scrollFeedToBottom === 'function') {
+            chatPlusCtrl.scrollFeedToBottom($('globalChatFeed'));
+          }
+        } catch (_err) {
+          showToast('Could not advertise game right now.', true);
+        }
+      });
+    }
 
     const teamsFfaBtn = $('btnLobbyTeamsFfa');
     if (teamsFfaBtn) {
@@ -7527,6 +7613,9 @@
       $('roomChatInput').value = '';
       autoResizeChatInput($('roomChatInput'));
       if (roomComposerCtrl) roomComposerCtrl.recordHistory(raw);
+      if (chatPlusCtrl && typeof chatPlusCtrl.scrollFeedToBottom === 'function') {
+        chatPlusCtrl.scrollFeedToBottom($('roomChatFeed'));
+      }
       if (chatPlusCtrl) {
         chatPlusCtrl.handleComposerSubmit('room', raw);
         return;
@@ -7793,6 +7882,9 @@
       $('globalChatInput').value = '';
       autoResizeChatInput($('globalChatInput'));
       if (globalComposerCtrl) globalComposerCtrl.recordHistory(text);
+      if (chatPlusCtrl && typeof chatPlusCtrl.scrollFeedToBottom === 'function') {
+        chatPlusCtrl.scrollFeedToBottom($('globalChatFeed'));
+      }
       if (chatPlusCtrl) {
         chatPlusCtrl.handleComposerSubmit('global', text);
         return;

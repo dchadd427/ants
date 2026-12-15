@@ -14,8 +14,8 @@
     var R = window.AntsReplay;
     var $ = function (id) { return document.getElementById(id); };
     var STATE = { playing: 2, paused: 3, jumping: 4, ended: 5, cut: 6, failed: 7 };
-    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11 };
-    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7 };
+    var VALUE = { state: 0, turn: 1, total: 2, speed: 3, jump: 4, failure: 5, target: 6, live: 7, limit: 8, complete: 9, camera: 10, taken: 11, follow: 12 };
+    var DO = { toggle: 0, paused: 1, speed: 2, seek: 3, again: 4, extend: 5, liveOver: 6, camera: 7, follow: 8 };
     var FAIL = { unreadable: 1, older: 2, newer: 3, nomap: 4, diverged: 5 };
     var TPS = 20;
 
@@ -320,6 +320,13 @@
         [].forEach.call($('speed').querySelectorAll('button'), function (b) {
             b.setAttribute('aria-checked', String(Math.round(parseFloat(b.dataset.s) * 100) === speed));
         });
+        var followBar = $('follow-bar');
+        if (followBar) {
+            var curFollow = ready ? get(VALUE.follow) : -1;
+            [].forEach.call(followBar.querySelectorAll('button'), function (b) {
+                b.setAttribute('aria-checked', String(parseInt(b.dataset.f, 10) === curFollow));
+            });
+        }
         $('rbar').style.opacity = ready ? '' : '.55';
         $('rbar').style.pointerEvents = ready ? '' : 'none';
         if (jumping) {
@@ -560,13 +567,36 @@
             ev.preventDefault(); ev.stopImmediatePropagation(); if (!ev.repeat) toggleBar(); return;
         }
         wake();
-        if (ev.key === ' ' && !shown && isReadyToPlay && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+        if (!shown && isReadyToPlay && !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
             !/^(INPUT|TEXTAREA|SELECT|BUTTON|A|SUMMARY)$/.test((ev.target && ev.target.tagName) || '')) {
-            ev.preventDefault();
-            ev.stopImmediatePropagation();
-            toggle();
+            if (ev.key === ' ') {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                toggle();
+            } else if (ev.key >= '1' && ev.key <= '4') {
+                command(DO.follow, parseInt(ev.key, 10) - 1);
+                lastKey = '';
+                tick();
+            } else if (ev.key === '0') {
+                command(DO.follow, -1);
+                lastKey = '';
+                tick();
+            }
         }
     }, true);
+
+    var followBarEl = $('follow-bar');
+    if (followBarEl) {
+        followBarEl.addEventListener('click', function (ev) {
+            var b = ev.target && ev.target.closest ? ev.target.closest('button[data-f]') : null;
+            if (!b || !isReadyToPlay || shown) return;
+            var targetSeat = parseInt(b.dataset.f, 10);
+            var cur = get(VALUE.follow);
+            command(DO.follow, targetSeat === cur ? -1 : targetSeat);
+            lastKey = '';
+            tick();
+        });
+    }
 
     ['pointermove', 'pointerdown', 'touchstart'].forEach(function (name) {
         document.addEventListener(name, function (ev) {
