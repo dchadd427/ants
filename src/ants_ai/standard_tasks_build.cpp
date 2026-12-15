@@ -172,26 +172,8 @@ void WallTask::step(TaskContext& c) {
     }
     for (auto it = counter_black_.begin(); it != counter_black_.end();) it = it->second <= now ? counter_black_.erase(it) : std::next(it);
 
-    // 3. is there work? un-walling our own gate ring comes first when walled in; then an open hole tile to build on, or a wall to renew
-    bool have_counter = counter_job_.decided != 0;
-    sim::TileCoord counter_tile = counter_job_.tile;
-    if (plan.score_discipline && plan.counters && !have_counter && ring_lit) {
-        int32_t best_r = 0;
-        for (const sim::TileCoord& r : SabotageTask::ring_of(hill)) {
-            if (!grid.in_bounds(r) || !grid.has_fire_at(r)) continue;
-            const auto b = counter_black_.find(static_cast<int64_t>(r.y) * 4096 + r.x);
-            if (b != counter_black_.end() && b->second > now) continue;
-            if (plan.fire_defence && fired_in_wall(v, hill, plan, r, hold_over)) continue;
-            const int32_t d = keeper->tile.chebyshev_dist(r);
-            if (!have_counter || d < best_r) {
-                have_counter = true;
-                best_r = d;
-                counter_tile = r;
-            }
-        }
-    }
     // (requested: an enemy Fire Ant that puts out the walls of the hole is killed or driven out of the base before they are lit again; the keeper cannot break off its clip, so an enemy next
-    // to it gets a free hit) no wall is lit or renewed while an enemy works at the hole (intruder_post), or while an enemy Fire Ant that was seen putting out a wall of the hole is still in the
+    // to it gets a free hit) no wall is lit, renewed, or extinguished while an enemy works at the hole (intruder_post), or while an enemy Fire Ant that was seen putting out a wall of the hole is still in the
     // base (in_base), unless a Thief is about to raid (kRaidNearTiles of the raid tile); and never on a tile with an enemy ant within kFreeHitTiles that stands there and could strike (it carries nothing; one that walks past is no threat).
     // The fight takes the intruder on, the keeper with it (FightTask::start_intruder_fights). Any enemy Fire Ant in the base held the walls in a first cut: in matches of four bots Fire Ants
     // pass by all the time, the hole stood open and the Thieves raided more
@@ -226,6 +208,25 @@ void WallTask::step(TaskContext& c) {
         }
         return false;
     };
+
+    // 3. is there work? un-walling our own gate ring comes first when walled in; then an open hole tile to build on, or a wall to renew
+    bool have_counter = counter_job_.decided != 0;
+    sim::TileCoord counter_tile = counter_job_.tile;
+    if (plan.score_discipline && plan.counters && !have_counter && ring_lit && !intruded) {
+        int32_t best_r = 0;
+        for (const sim::TileCoord& r : SabotageTask::ring_of(hill)) {
+            if (!grid.in_bounds(r) || !grid.has_fire_at(r) || free_hit(r)) continue;
+            const auto b = counter_black_.find(static_cast<int64_t>(r.y) * 4096 + r.x);
+            if (b != counter_black_.end() && b->second > now) continue;
+            if (plan.fire_defence && fired_in_wall(v, hill, plan, r, hold_over)) continue;
+            const int32_t d = keeper->tile.chebyshev_dist(r);
+            if (!have_counter || d < best_r) {
+                have_counter = true;
+                best_r = d;
+                counter_tile = r;
+            }
+        }
+    }
     int pick = -1;
     int32_t best_d = 0;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
@@ -278,7 +279,7 @@ void WallTask::step(TaskContext& c) {
                 for (const sim::TileCoord& e : east_tiles(*ally_hill)) ours = ours || e == w.tile;
             }
             const auto b = counter_black_.find(static_cast<int64_t>(w.tile.y) * 4096 + w.tile.x);
-            if (ours || (b != counter_black_.end() && b->second > now)) continue;
+            if (ours || (plan.score_discipline && free_hit(w.tile)) || (b != counter_black_.end() && b->second > now)) continue;
             if (plan.fire_defence && fired_in_wall(v, hill, plan, w.tile, hold_over)) continue;          // a wall of the ring round the own gate: not before the Fire Ant that lights it is dealt with
             const int harm = harm_to(v, c.map, plan, w.tile, false, &tactics_.shut_in);                              // the own economy first, then the ally's
             if (harm == 0) continue;

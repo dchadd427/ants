@@ -251,3 +251,4 @@ void run_group_tests();
 void run_hit_tests();
 void run_homemines_tests();
 void run_ownground_tests();
+void run_human_bench_tests();

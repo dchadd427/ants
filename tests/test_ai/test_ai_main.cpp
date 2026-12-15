@@ -52,6 +52,7 @@ int main(int argc, char** argv) {
         run_merge_tests();
         run_cantgo_tests();
         run_reach_tests();
+        run_human_bench_tests();
     }
     if (part != 1) {
         run_bombs_tests();
