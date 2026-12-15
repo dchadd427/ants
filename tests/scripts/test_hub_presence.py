@@ -411,10 +411,36 @@ class TheList(WorldTest):
         self.assertEqual([r["at"] for r in row.values()], ["wait"], "a socket that looks does not hide one that waits")
         self.w.here(a2, "play", pub=True, map="ISLANDS.LVL", n=3)
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "ISLANDS.LVL")], "and a match is more than a room")
+        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "ISLANDS.LVL")], "a newer match supersedes an older room")
+        self.w.here(a1, "look")
+        self.w.advance(2.5)
+        self.assertEqual([r["at"] for r in watcher.update().rows.values()], ["play"], "a socket that looks never hides a match")
         self.w.here(a1, "wait", pub=True, map="TINY.LVL", n=1, of=2, code="t1ny00")
         self.w.advance(2.5)
-        self.assertEqual([r["at"] for r in watcher.update().rows.values()], ["play"])
+        self.assertEqual([(r["at"], r["map"], r["code"]) for r in watcher.update().rows.values()], [("wait", "TINY.LVL", "t1ny00")], "a newer lobby wait supersedes a stale play socket")
+        self.assertEqual(self.w.presence.doing(a1.identity.account_id), "wait")
+        self.w.here(a2, "play", pub=True, map="ISLANDS.LVL", n=2)
+        self.w.advance(2.5)
+        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "ISLANDS.LVL")], "a newer play supersedes an older wait again")
+
+    def test_newer_wait_lobby_supersedes_stale_play_socket_in_view_and_doing(self):
+        game, lobby, home = self.w.join(person(1, "alice")), self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
+        watcher = self.w.watch(self.w.join(None))
+        self.w.here(game, "play", pub=True, map="TREASURE.LVL", n=2)
+        self.w.advance(2.5)
+        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "TREASURE.LVL")])
+        self.assertEqual(self.w.presence.doing(game.identity.account_id), "play")
+        # Player returns to a lobby while old game socket stays open on stale "play"
+        self.w.here(lobby, "wait", pub=True, map="ISLANDS.LVL", n=1, of=4, code="l0bby4")
+        self.w.here(home, "look")
+        self.w.advance(2.5)
+        self.assertEqual([(r["at"], r["map"], r["code"]) for r in watcher.update().rows.values()], [("wait", "ISLANDS.LVL", "l0bby4")])
+        self.assertEqual(self.w.presence.doing(game.identity.account_id), "wait")
+        # Spectating on another tab still does not override waiting in a lobby
+        self.w.here(home, "watch", pub=True, map="SMALL.LVL")
+        self.w.advance(2.5)
+        self.assertEqual([(r["at"], r["code"]) for r in watcher.update().rows.values()], [("wait", "l0bby4")])
+        self.assertEqual(self.w.presence.doing(game.identity.account_id), "wait")
 
     def test_of_two_sockets_that_do_the_same_the_newer_word_wins(self):
         a1, a2 = self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
@@ -635,7 +661,7 @@ class WhatAPageSays(WorldTest):
     def test_watch_weight_rank_and_invites_allowed_for_spectators(self):
         self.assertLess(presence.WEIGHT["look"], presence.WEIGHT["watch"])
         self.assertLess(presence.WEIGHT["watch"], presence.WEIGHT["wait"])
-        self.assertLess(presence.WEIGHT["wait"], presence.WEIGHT["play"])
+        self.assertEqual(presence.WEIGHT["wait"], presence.WEIGHT["play"])
         self.assertLess(presence.RANK["wait"], presence.RANK["play"])
         self.assertLess(presence.RANK["play"], presence.RANK["watch"])
         self.assertLess(presence.RANK["watch"], presence.RANK["look"])
