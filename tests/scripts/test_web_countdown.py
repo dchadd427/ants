@@ -67,7 +67,7 @@ class ThePage(unittest.TestCase):
         handler = self.viewport[start:self.viewport.index("}, true);", start)]
         self.assertIn("Module._ants_match_running() === 1", handler)
         self.assertIn("!isInCountdown()", handler, "a running match whose countdown card is up is not a match to lock the pointer for")
-        self.assertIn("if (!isStageFullscreen() && !inMatch) return;", handler, "the browser's fullscreen takes the lock as ever")
+        self.assertIn("if (!isStageFullscreen() && !inMatch && !ANTS_REPLAY_MODE) return;", handler, "the browser's fullscreen takes the lock as ever")
 
     def test_the_web_build_carries_the_script(self):
         self.assertIn('web/countdown_button.js" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
