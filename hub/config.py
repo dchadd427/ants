@@ -6,7 +6,7 @@ import os
 import re
 from urllib.parse import urlsplit
 
-from . import limits as limitmod
+from . import limits as limitmod, shards as shardsmod
 from .store import mariadb_conn
 
 ACCOUNT_ID = re.compile(r"[1-9][0-9]{0,19}\Z")           # a Discord id: digits, no leading zero
@@ -62,6 +62,8 @@ class Config:
     trusted_proxies: tuple = limitmod.INTERNAL_NETWORKS                     # ANTS_HUB_TRUSTED_PROXIES: comma-separated IPs/CIDRs whose X-Client-Address header is believed; `none` trusts no proxy; unset defaults to INTERNAL_NETWORKS
     mariadb_hub: object = dataclasses.field(default=None, repr=False)       # external MariaDB settings for hub data (ANTS_DB_HOST + ANTS_DB_*); None uses local SQLite
     mariadb_analytics: object = dataclasses.field(default=None, repr=False) # external MariaDB settings for analytics data (ANTS_DB_HOST + ANTS_DB_ANALYTICS); None uses local SQLite
+    server_shards: tuple = ()                                               # optional multi-shard ants_server list (ANTS_SERVER_SHARDS); empty defaults to single-shard ants-server
+    server_shards_poll_seconds: float = shardsmod.DEFAULT_POLL_SECONDS      # how often the shard directory polls each shard (ANTS_SERVER_SHARDS_POLL_SECONDS)
 
     @property
     def login_on(self):
@@ -83,11 +85,22 @@ class Config:
         """Some of the roles' settings are given, but not enough to switch them on."""
         return not self.roles_on and bool(self.discord_bot_token or self.discord_guild or self.role_admin or self.role_mod or self.role_images)
 
+    @property
+    def shards_configured(self):
+        """Whether explicit multi-shard aggregation (ANTS_SERVER_SHARDS) is configured."""
+        return bool(self.server_shards)
+
+    @property
+    def effective_shards(self):
+        """Configured shards, or the backward-compatible single-shard `ants-server` default when unset."""
+        return self.server_shards if self.server_shards else (shardsmod.DEFAULT_SINGLE_SHARD,)
+
     def summary(self):
         """Safe to log: no secret, no account id, no address."""
         out = {"port": self.port, "origin": self.origin or "none", "roles_configured": int(self.roles_on), "owner": int(bool(self.owner)), "recheck": self.role_recheck_seconds,
                "test_login": int(self.test_login), "login_configured": int(self.login_on), "min_account_days": self.min_account_days,
                "role_images_configured": int(bool(self.role_images)), "images_configured": int(bool(self.image_converter_url))}
+        out["shards_configured"] = len(self.server_shards)
         if self.mariadb_hub is not None:
             out["db_backend"] = "mariadb"
             out["db_tls"] = self.mariadb_hub.tls
@@ -252,6 +265,19 @@ def load(env):
     cfg.analytics_db = env.get("ANTS_HUB_ANALYTICS_DB", "").strip() or os.path.join(os.path.dirname(cfg.db) or ".", "analytics.db")
     cfg.geo_file = env.get("ANTS_HUB_GEO_FILE", "").strip() or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "geo", "country.bin")
     cfg.trusted_proxies = parse_trusted_proxies(env.get("ANTS_HUB_TRUSTED_PROXIES", ""))
+    try:
+        cfg.server_shards = shardsmod.parse_shards(env.get("ANTS_SERVER_SHARDS", ""))
+    except ValueError as e:
+        raise ConfigError(str(e)) from None
+    raw_poll = env.get("ANTS_SERVER_SHARDS_POLL_SECONDS", "").strip()
+    if raw_poll:
+        try:
+            poll_s = float(raw_poll)
+        except ValueError:
+            raise ConfigError("ANTS_SERVER_SHARDS_POLL_SECONDS must be a number of seconds")
+        if not shardsmod.MIN_POLL_SECONDS <= poll_s <= shardsmod.MAX_POLL_SECONDS:
+            raise ConfigError("ANTS_SERVER_SHARDS_POLL_SECONDS must be %.1f to %.1f" % (shardsmod.MIN_POLL_SECONDS, shardsmod.MAX_POLL_SECONDS))
+        cfg.server_shards_poll_seconds = poll_s
     try:
         cfg.mariadb_hub = mariadb_conn.config_from_env(env, schema="hub")
         if cfg.analytics:
