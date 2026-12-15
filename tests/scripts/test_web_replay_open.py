@@ -116,13 +116,15 @@ class ThePlayer(unittest.TestCase):
     """The game page for a file of your own (play.html?local=<id>): the address is read in the places that read the other two, the file comes from the record and never from the site, nothing starts without
     one, and the pieces that need the site (Copy link, Stats, Download) are not there."""
     page = read("web", "shell.html")
+    init = read("web", "player_init.js")
     css = read("web", "player.css")
     boot = read("web", "player_boot.js")
     glue = read("web", "player_replay.js")
 
     def test_the_address_is_read_where_the_other_two_are_and_a_replay_wins(self):
-        has(self, "(replay|live|local)=", self.page)
-        self.assertIn("if (/(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)) document.body.className += ' ownfile';", self.page)
+        self.assertIn('<script src="player_init.js"></script>', self.page)
+        has(self, "(replay|live|local)=", self.init)
+        self.assertIn("if (/(^|[?&])local=/.test(q) && !/(^|[?&])replay=/.test(q)) document.body.className += ' ownfile';", self.init)
         self.assertEqual(self.boot.count("ANTS_OWN_MODE = ANTS_REPLAY_MODE && /(^|[?&])local=/.test(window.location.search) && !/(^|[?&])replay=/.test(window.location.search)"), 1)
         has(self, "var ANTS_LIVE_MODE = ANTS_REPLAY_MODE && !ANTS_OWN_MODE &&", self.boot)
         has(self, "&& !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)       # (a file of your own is never the frame of a match page)
@@ -250,7 +252,7 @@ class TheFixture(unittest.TestCase):
 class TheChecksAreNotVacuous(unittest.TestCase):
     """the mutants of tests/data/replay_open_mutants.json (the list that tools/mutate.py runs too, with `--keep-going --jobs 1`) on a COPY of the files, one at a time: each must make its checks fail, and the copy
     with nothing changed must pass"""
-    FILES = ("web/replay_page.js", "web/matches.html", "web/matches.css", "web/shell.html", "web/player.css", "web/player_boot.js", "web/player_replay.js", "web/map_files.js", "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes",
+    FILES = ("web/replay_page.js", "web/matches.html", "web/matches.css", "web/shell.html", "web/player_init.js", "web/player.css", "web/player_boot.js", "web/player_replay.js", "web/map_files.js", "docs/REPLAYS.md", "docs/ARCHITECTURE.md", "tools/check_hygiene.py", ".gitattributes",
              "include/ants_replay/replay.hpp", "src/ants_replay/player.cpp", "src/ants_sim/movement_tables_data.inc",
              "web/match.html",
              "tests/scripts/web_replay_open_check.js", "tests/scripts/web_map_files_check.js", "tests/scripts/replay_file_tools.js", "tests/scripts/test_web_replay_open.py", "tests/scripts/private_files.py", "tests/scripts/web_seam_check.js", "web/site_hooks.js",

@@ -110,7 +110,7 @@ class TheLegalPage(unittest.TestCase):
         self.assertIn('<link rel="stylesheet" href="/front/classic.css">', self.page)
         self.assertIn('<link rel="stylesheet" href="/site_theme.css">', self.page)
         self.assertNotIn("#db4b13", self.page.lower())
-        self.assertIn('<div class="pt"><h1>Legal</h1><p>', self.page)
+        self.assertIn('<div class="pt"><h1>Legal, Privacy &amp; Terms</h1><p>', self.page)
         self.assertIn('<link rel="stylesheet" href="/site_nav.css">', self.page)
         self.assertEqual(re.findall(r"<script[^>]*>", self.page), ['<script src="/site_theme_sync.js">', '<script src="/local_time.js">', '<script src="/site_nav.js">', '<script src="/update_notice.js">', '<script src="/analytics.js">'])               # (theme sync, the site bar's Menu, the update notice and the counter: no other script)
         self.assertIn('<header class="sb" data-live="menu" ', self.page)
@@ -163,7 +163,7 @@ class TheLegalPage(unittest.TestCase):
 
     def test_it_is_short_and_says_nothing_of_what_the_site_stores_or_for_how_long_apart_from_the_panel_of_the_chat(self):
         text = self.without_the_chat_panel()
-        self.assertLessEqual(len(text.split()), 300)                                                           # (250 until the Discord link's panel, and the coffee button's, joined the five of the notice)
+        self.assertLessEqual(len(text.split()), 400)                                                           # (250 originally; grew with Discord, coffee, and Terms of Use panels)
         for word in ("record", "recorded", "recordings", "stored", "kept", "retain", "retention", "cookie", "cookies", "privacy", "personal", "days", "names"):
             self.assertNotRegex(text.lower(), r"\b%s\b" % word, word)
 

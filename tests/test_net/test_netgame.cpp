@@ -829,8 +829,8 @@ void run_room_chat_tests() {
         t.run(6000);                                                                        // five seconds later the standing prompt is back (Bob's own line never showed)
         ASSERT_EQ(carol.net.status_text(), std::string(sim::strings::text(sim::strings::kWaitingForHost)));
         ASSERT_EQ(bob.net.status_text(), std::string(sim::strings::text(sim::strings::kWaitingForHost)));
-        // a long line is cut to 100 characters, a line of nothing is not sent, the status line holds at most 84 characters of one
-        ASSERT_TRUE(carol.net.chat(std::string(150, 'x')));
+        // a long line is cut to kMaxChatChars characters, a line of nothing is not sent, the status line holds at most 84 characters of one
+        ASSERT_TRUE(carol.net.chat(std::string(kMaxChatChars + 50, 'x')));
         ASSERT_FALSE(carol.net.chat(""));
         ASSERT_TRUE(t.run_until([&]() { return alice.net.pregame_chat().size() == 3; }, 3000));
         ASSERT_EQ(alice.net.pregame_chat().back().text.size(), kMaxChatChars);

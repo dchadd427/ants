@@ -1,97 +1,97 @@
 {
- "note": "The private half of tests/data/room_fog_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, a plan with fog and a computer player is refused as a whole and the leader is told, bots and fog never mix in a Room message, the rematch keeps fog, the list says it, the restart record's head and the live board say what the match's Start says) and the page's (a plan that says nothing of fog keeps the room's, the switch is the leader's, the question that turning fog on asks, the bot choices of the menus, the tag of a card, the exchange of two colors keeps the room's game type and fog). Page mutants run their node checks; the others build test_lobby, test_lockstep and test_server first.",
- "mutants": [
-  {
-   "id": "page_plan_without_fog_is_clear",
-   "file": "web/front/lobby_net.js",
-   "old": "var fog = plan.fog === undefined ? !!r.fog : plan.fog;",
-   "new": "var fog = plan.fog === undefined ? false : plan.fog;",
-   "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-  },
-  {
-   "id": "page_sends_bots_with_fog",
-   "file": "web/front/lobby_net.js",
-   "old": "if (typeof fog !== 'boolean' || (fog && hasBotKind(kinds))) return false;",
-   "new": "if (typeof fog !== 'boolean') return false;",
-   "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-  },
-  {
-   "id": "page_room_with_fog_and_bot_is_read",
-   "file": "web/front/lobby_net.js",
-   "old": "if (m.fog === 1 && ((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)) return null;",
-   "new": "",
-   "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
-  },
-  {
-   "id": "page_room_with_fog_and_a_seated_bot_is_read",
-   "file": "web/front/lobby_net.js",
-   "old": "((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)",
-   "new": "(m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard)",
-   "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
-  },
-  {
-   "id": "page_fog_byte_is_not_the_plans_last",
-   "file": "web/front/lobby_net.js",
-   "old": "u8(gameMode).u8(fog ? 1 : 0).done();",
-   "new": "u8(fog ? 1 : 0).u8(gameMode).done();",
-   "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
-  },
-  {
-   "id": "page_fog_event_is_missing",
-   "file": "web/front/lobby_net.js",
-   "old": "if (prev.fog !== next.fog && next.leader !== NO_LEADER) events.push({ type: 'fog',",
-   "new": "if (false) events.push({ type: 'fog',",
-   "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-  },
-  {
-   "id": "server_list_row_without_fog",
-   "file": "src/ants_server/room.cpp",
-   "old": "    out.fog = lobby_.fog();\n",
-   "new": "",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "server_public_row_without_fog",
-   "file": "src/ants_server/control.cpp",
-   "old": "        e.set(\"fog\", JsonValue::make_bool(l.fog));\n        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        e.set(\"age\"",
-   "new": "        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        e.set(\"age\"",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "server_locked_row_without_fog",
-   "file": "src/ants_server/control.cpp",
-   "old": "        e.set(\"fog\", JsonValue::make_bool(l.fog));\n        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        list.push_back",
-   "new": "        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        list.push_back",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "server_head_fog_from_spec",
-   "file": "src/ants_server/room.cpp",
-   "old": "h.fog = h.start.fog;",
-   "new": "h.fog = spec_.fog;",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.310 timeout 900 ./build/tests/test_server/test_server"
-  },
-  {
-   "id": "server_replay_head_fog_from_spec",
-   "file": "src/ants_server/room.cpp",
-   "old": "head.fog = start.fog;",
-   "new": "head.fog = spec_.fog;",
-   "build": [
-    "test_server"
-   ],
-   "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
-  }
- ]
+  "note": "The private half of tests/data/room_fog_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, a plan with fog and a computer player is refused as a whole and the leader is told, bots and fog never mix in a Room message, the rematch keeps fog, the list says it, the restart record's head and the live board say what the match's Start says) and the page's (a plan that says nothing of fog keeps the room's, the switch is the leader's, the question that turning fog on asks, the bot choices of the menus, the tag of a card, the exchange of two colors keeps the room's game type and fog). Page mutants run their node checks; the others build test_lobby, test_lockstep and test_server first.",
+  "mutants": [
+    {
+      "id": "page_plan_without_fog_is_clear",
+      "file": "web/front/lobby_net.js",
+      "old": "var fog = plan.fog === undefined ? !!r.fog : plan.fog;",
+      "new": "var fog = plan.fog === undefined ? false : plan.fog;",
+      "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
+    },
+    {
+      "id": "page_sends_bots_with_fog",
+      "file": "web/front/lobby_net.js",
+      "old": "if (typeof fog !== 'boolean' || (fog && hasBotKind(kinds))) return false;",
+      "new": "if (typeof fog !== 'boolean') return false;",
+      "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
+    },
+    {
+      "id": "page_room_with_fog_and_bot_is_read",
+      "file": "web/front/lobby_net.js",
+      "old": "if (m.fog === 1 && ((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)) return null;",
+      "new": "",
+      "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
+    },
+    {
+      "id": "page_room_with_fog_and_a_seated_bot_is_read",
+      "file": "web/front/lobby_net.js",
+      "old": "((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)",
+      "new": "(m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard)",
+      "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
+    },
+    {
+      "id": "page_fog_byte_is_not_the_plans_last",
+      "file": "web/front/lobby_net.js",
+      "old": "w.u8(st).u8(gameMode).u8(fog ? 1 : 0).strRoomTitle(title || '').u8(light);",
+      "new": "w.u8(st).u8(gameMode).strRoomTitle(title || '').u8(light);",
+      "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js && node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
+    },
+    {
+      "id": "page_fog_event_is_missing",
+      "file": "web/front/lobby_net.js",
+      "old": "if (prev.fog !== next.fog && next.leader !== NO_LEADER) events.push({ type: 'fog',",
+      "new": "if (false) events.push({ type: 'fog',",
+      "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
+    },
+    {
+      "id": "server_list_row_without_fog",
+      "file": "src/ants_server/room.cpp",
+      "old": "    out.fog = lobby_.fog();\n",
+      "new": "",
+      "build": [
+        "test_server"
+      ],
+      "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
+    },
+    {
+      "id": "server_public_row_without_fog",
+      "file": "src/ants_server/control.cpp",
+      "old": "        e.set(\"fog\", JsonValue::make_bool(l.fog));\n        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        e.set(\"age\"",
+      "new": "        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));\n        e.set(\"size\", JsonValue::make_int(l.size));\n        e.set(\"age\"",
+      "build": [
+        "test_server"
+      ],
+      "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
+    },
+    {
+      "id": "server_locked_row_without_fog",
+      "file": "src/ants_server/control.cpp",
+      "old": "    for (const PrivateListing& l : rooms.private_lobbies()) {\n        JsonValue e = JsonValue::make_object();\n        e.set(\"private\", JsonValue::make_bool(true));\n        e.set(\"host\", JsonValue::make_string(l.host));\n        e.set(\"map\", JsonValue::make_string(l.map));\n        e.set(\"mode\", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(l.mode))));\n        e.set(\"fog\", JsonValue::make_bool(l.fog));\n        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));",
+      "new": "    for (const PrivateListing& l : rooms.private_lobbies()) {\n        JsonValue e = JsonValue::make_object();\n        e.set(\"private\", JsonValue::make_bool(true));\n        e.set(\"host\", JsonValue::make_string(l.host));\n        e.set(\"map\", JsonValue::make_string(l.map));\n        e.set(\"mode\", JsonValue::make_string(sim::game_mode_name(static_cast<sim::GameMode>(l.mode))));\n        e.set(\"people\", JsonValue::make_int(l.people));\n        e.set(\"bots\", JsonValue::make_int(l.bots));\n        e.set(\"free\", JsonValue::make_int(l.free_colors));",
+      "build": [
+        "test_server"
+      ],
+      "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
+    },
+    {
+      "id": "server_head_fog_from_spec",
+      "file": "src/ants_server/room.cpp",
+      "old": "h.fog = h.start.fog;",
+      "new": "h.fog = spec_.fog;",
+      "build": [
+        "test_server"
+      ],
+      "test": "ANTS_TEST_FILTER=S3.310 timeout 900 ./build/tests/test_server/test_server"
+    },
+    {
+      "id": "server_replay_head_fog_from_spec",
+      "file": "src/ants_server/room.cpp",
+      "old": "head.fog = start.fog;",
+      "new": "head.fog = spec_.fog;",
+      "build": [
+        "test_server"
+      ],
+      "test": "ANTS_TEST_FILTER=S3.30 timeout 900 ./build/tests/test_server/test_server"
+    }
+  ]
 }

@@ -40,8 +40,8 @@
   {
    "id": "a_thief_with_loot_has_none",
    "file": "src/ants_replay/match_stats.cpp",
-   "old": "kill.carried_loot = ant.loot >= 0;",
-   "new": "kill.carried_loot = false;",
+   "old": "                if (ant.loot >= 0) {\n                    kill.carried_loot = true;",
+   "new": "                if (ant.loot >= 0) {\n                    kill.carried_loot = false;",
    "expect": "HD1.8",
    "build": "test_history_details",
    "test": "timeout 300 env ANTS_TEST_FILTER=HD1.8 ./build/tests/test_server/test_history_details"
@@ -49,8 +49,8 @@
   {
    "id": "a_thief_without_loot_has_some",
    "file": "src/ants_replay/match_stats.cpp",
-   "old": "kill.carried_loot = ant.loot >= 0;",
-   "new": "kill.carried_loot = true;",
+   "old": "                if (ant.loot >= 0) {\n                    kill.carried_loot = true;",
+   "new": "                if (ant.loot >= -1) {\n                    kill.carried_loot = true;",
    "expect": "HD1.8",
    "build": "test_history_details",
    "test": "timeout 300 env ANTS_TEST_FILTER=HD1.8 ./build/tests/test_server/test_history_details"

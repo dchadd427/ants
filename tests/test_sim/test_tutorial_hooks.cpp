@@ -32,7 +32,7 @@ void run_test_case(const char* name, const std::function<void()>& fn) {
 
 } // namespace
 
-#include "tests/common/test_assert.hpp"
+#include "test_assert.hpp"
 
 namespace {
 

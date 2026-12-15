@@ -230,7 +230,7 @@ LevelData build_tutorial_level(const std::vector<std::string>& tile_names) {
 
     // Rebuild canonical tile dictionary for every tile ID actually referenced.
     lvl.tile_dictionary = dictionary_of_used_tiles(lvl, tile_names);
-    lvl.tile_type_count = static_cast<uint32_t>(lvl.tile_dictionary.size() - 1u);
+    lvl.tile_type_count = static_cast<uint16_t>(lvl.tile_dictionary.size() - 1u);
     return lvl;
 }
 

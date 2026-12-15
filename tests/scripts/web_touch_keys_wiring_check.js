@@ -106,9 +106,12 @@ function runFunction(name, vars) {
     const layoutBox = runFunction('layoutBox', {
         stageElement: { clientWidth: 800, clientHeight: 400 }, boxElement: box, pageBoxKey: '', pageDispatching: false, ANTS_ASPECT: 'aspect',
         document: { body: { classList: { contains: () => false } } }, webMaxDpr: 2, webResolution: 'auto', isReadyToPlay: false,
+        lastAutoBacking: { w: 0, h: 0, capped: false },
         window: { getComputedStyle: () => ({ paddingLeft: '72px', paddingRight: '2px', paddingTop: '3px', paddingBottom: '56px' }), devicePixelRatio: 2, dispatchEvent: () => true },
         Event: function () {}, snapBox: () => {}, refreshCanvasRect: () => {}, keepLockedCursor: () => {},
         computeTargetBackingSize: (w, h) => ({ w, h }),
+        computeWeb3DRenderResolutionTarget: () => ({ w: 0, h: 0 }),
+        notifyWebResWatchers: () => {},
         ANTS_PAGE: { fitBox: (w, h, dpr, aspect) => { fits.push([w, h, dpr, aspect]); return { bw: 1, bh: 1, cssW: w, cssH: h }; } },
     });
     layoutBox(false);

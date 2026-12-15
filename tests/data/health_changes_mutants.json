@@ -364,8 +364,8 @@
     {
       "id": "setting_row_default_off",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{kHealthChanges, \"health_changes\", Section::Video, Kind::Switch, 0, 1, 1,",
-      "new": "{kHealthChanges, \"health_changes\", Section::Video, Kind::Switch, 0, 1, 0,",
+      "old": "{kHealthChanges, \"health_changes\", Section::Interface, Kind::Switch, 0, 1, 1,",
+      "new": "{kHealthChanges, \"health_changes\", Section::Interface, Kind::Switch, 0, 1, 0,",
       "build": [
         "test_game_menu"
       ],
@@ -374,7 +374,7 @@
     {
       "id": "setting_row_in_game_section",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "{kHealthChanges, \"health_changes\", Section::Video,",
+      "old": "{kHealthChanges, \"health_changes\", Section::Interface,",
       "new": "{kHealthChanges, \"health_changes\", Section::Game,",
       "build": [
         "test_game_menu"
@@ -384,8 +384,8 @@
     {
       "id": "setting_key_renamed",
       "file": "src/ants_app/game_menu.cpp",
-      "old": "case kHealthChanges: return \"health_changes\";",
-      "new": "case kHealthChanges: return \"hp_changes\";",
+      "old": "case kHealthChanges:   return \"health_changes\";",
+      "new": "case kHealthChanges:   return \"damage_numbers\";",
       "build": [
         "test_game_menu"
       ],

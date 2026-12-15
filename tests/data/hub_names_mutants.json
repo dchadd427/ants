@@ -217,44 +217,44 @@
   {
    "id": "a_guest_saves_a_name_in_the_hub",
    "file": "hub/nicknames.py",
-   "old": "if guest and save:\n            return self.chat.mistake(peer, \"bad\")",
-   "new": ""
+   "old": "        if guest and save:\n            return self.chat.mistake(peer, \"bad\")                   # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)",
+   "new": "                           # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)"
   },
   {
    "id": "a_reader_saves_a_name",
    "file": "hub/nicknames.py",
-   "old": "if not guest and who is None:\n            return self.chat.mistake(peer, \"login\")",
-   "new": ""
+   "old": "            return self.chat.mistake(peer, \"bad\")                   # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)\n        if not guest and who is None:\n            return self.chat.mistake(peer, \"login\")",
+   "new": "            return self.chat.mistake(peer, \"bad\")                   # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)\n        "
   },
   {
    "id": "saves_are_not_limited",
    "file": "hub/nicknames.py",
-   "old": "if save and not self.saves.take(account, mono):",
-   "new": "if False:"
+   "old": "                    self.chat.on_store_error(e)\n                peer.charge()\n                return self.reply(peer, r, {\"ok\": False, \"why\": \"busy\", \"saved\": False})\n        if save and not self.saves.take(account, mono):\n            peer.charge()\n            return self.reply(peer, r, {\"ok\": False, \"why\": \"rate\"})\n        nick_field, new_nick = self.check_nick(account, nick, now)",
+   "new": "                    self.chat.on_store_error(e)\n                peer.charge()\n                return self.reply(peer, r, {\"ok\": False, \"why\": \"busy\", \"saved\": False})\n        if False:\n            peer.charge()\n            return self.reply(peer, r, {\"ok\": False, \"why\": \"rate\"})\n        nick_field, new_nick = self.check_nick(account, nick, now)"
   },
   {
    "id": "checks_are_not_limited",
    "file": "hub/nicknames.py",
-   "old": "if not self.bucket(peer).take(mono):",
-   "new": "if False:"
+   "old": "            return self.chat.mistake(peer, \"bad\")                   # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)\n        if not guest and who is None:\n            return self.chat.mistake(peer, \"login\")\n        mono, now = self.clock(), self.wall()\n        if not self.bucket(peer).take(mono):\n            peer.charge()\n            return self.reply(peer, r, {\"ok\": False, \"why\": \"rate\"})\n        if guest:",
+   "new": "            return self.chat.mistake(peer, \"bad\")                   # (a guest's name is kept in the guest's browser: the hub keeps nothing of it)\n        if not guest and who is None:\n            return self.chat.mistake(peer, \"login\")\n        mono, now = self.clock(), self.wall()\n        if False:\n            peer.charge()\n            return self.reply(peer, r, {\"ok\": False, \"why\": \"rate\"})\n        if guest:"
   },
   {
    "id": "the_tag_is_saved_when_the_nickname_is_refused",
    "file": "hub/nicknames.py",
-   "old": "ok = nick_field[\"ok\"] and tag_field[\"ok\"]",
-   "new": "ok = nick_field[\"ok\"] or tag_field[\"ok\"]"
+   "old": "            tag_field = field(True) if not tag else field(False, \"nick\")        # (a tag needs a nickname to stand before)\n        ok = nick_field[\"ok\"] and tag_field[\"ok\"]",
+   "new": "            tag_field = field(True) if not tag else field(False, \"nick\")        # (a tag needs a nickname to stand before)\n        ok = nick_field[\"ok\"] or tag_field[\"ok\"]"
   },
   {
    "id": "a_tag_without_a_nickname",
    "file": "hub/nicknames.py",
-   "old": "tag_field = field(True) if not tag else field(False, \"nick\")",
-   "new": "tag_field = field(True)"
+   "old": "            tag_field = field(True) if not tag else field(False, \"nick\")        # (a tag needs a nickname to stand before)",
+   "new": "            tag_field = field(True)        # (a tag needs a nickname to stand before)"
   },
   {
    "id": "the_shown_name_has_no_tag",
    "file": "hub/nicknames.py",
-   "old": "shown = nickrules.shown(new_nick, new_tag or \"\") if ok else None",
-   "new": "shown = nickrules.shown(new_nick, \"\") if ok else None"
+   "old": "        ok = nick_field[\"ok\"] and tag_field[\"ok\"]\n        shown = nickrules.shown(new_nick, new_tag or \"\") if ok else None",
+   "new": "        ok = nick_field[\"ok\"] and tag_field[\"ok\"]\n        shown = nickrules.shown(new_nick, \"\") if ok else None"
   },
   {
    "id": "a_name_taken_in_the_meantime_is_saved",

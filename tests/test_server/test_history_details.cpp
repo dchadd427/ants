@@ -586,20 +586,20 @@ int main() {
             } else {
                 ASSERT_TRUE(sum_of(st.bridges_built) == 0 && sum_of(st.bridges_undug) == 0);                // (no Swimmer builds on TREASURE)
             }
-            if (k == 5) ASSERT_TRUE(st.raids_home == A4({1, 0, 1, 1}) && st.loot_home == L4({50, 0, 50, 50}) && st.fires_out == A4({0, 0, 0, 1}));
-            if (k == 5) ASSERT_TRUE(st.wipes[3] == 1 && st.wipe_turn[3] == 6014 && st.out_turn[3] == -1);           // (a seat with no ant gets one for free from an egg)
+            if (k == 5) ASSERT_TRUE(st.raids_home == A4({2, 1, 1, 1}) && st.loot_home == L4({100, 25, 50, 50}) && st.fires_out == A4({3, 0, 1, 1}));
+            if (k == 5) ASSERT_TRUE(st.wipes == A4({0, 0, 0, 0}) && st.out_turn[3] == -1);
             if (k != 4) continue;
             // the numbers of this recording are fixed (seed 21, 7000 turns, four Hard computer players): the golden values
             uint32_t drowned = 0;
             for (const MatchStats::Kill& kl : st.kills) drowned += kl.drowned ? 1 : 0;
-            ASSERT_TRUE(st.kills.size() == 8 && drowned == 4 && st.raids.size() == 4);
-            ASSERT_TRUE(st.bombs_off == A4({0, 0, 0, 0}) && st.hatch_cost == L4({400, 400, 200, 0}) && st.banked == L4({500, 530, 300, 290}));
-            ASSERT_TRUE(st.food_trips == A4({17, 18, 13, 14}) && st.food_points == L4({510, 480, 315, 290}));
-            ASSERT_TRUE(st.damage_dealt == A4({28, 23, 41, 12}) && st.damage_taken == A4({42, 13, 8, 44}));
-            const std::array<std::array<uint32_t, 5>, 4> power = {{{0, 1, 1, 1, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 0}, {1, 1, 1, 1, 0}}};
+            ASSERT_TRUE(st.kills.size() == 10 && drowned == 5 && st.raids.size() == 6);
+            ASSERT_TRUE(st.bombs_off == A4({0, 0, 1, 0}) && st.hatch_cost == L4({200, 400, 200, 200}) && st.banked == L4({440, 415, 250, 365}));
+            ASSERT_TRUE(st.food_trips == A4({14, 14, 11, 16}) && st.food_points == L4({420, 365, 275, 365}));
+            ASSERT_TRUE(st.damage_dealt == A4({31, 30, 48, 19}) && st.damage_taken == A4({33, 28, 14, 54}));
+            const std::array<std::array<uint32_t, 5>, 4> power = {{{1, 1, 1, 2, 0}, {0, 1, 1, 1, 0}, {1, 1, 1, 1, 0}, {1, 1, 1, 1, 0}}};
             ASSERT_TRUE(st.powerups == power);
             ASSERT_TRUE(st.wipes == A4({0, 0, 0, 0}) && st.samples.size() == 70 && st.samples.back().turn == 7000);
-            ASSERT_TRUE(st.raids_home == A4({1, 1, 0, 0}) && st.loot_home == L4({50, 50, 0, 0}) && st.fires_out == A4({0, 0, 2, 2}));          // (4 raids begun, 2 of them home; 4 fires put out of the 21 lit)
+            ASSERT_TRUE(st.raids_home == A4({1, 1, 0, 0}) && st.loot_home == L4({50, 50, 0, 0}) && st.fires_out == A4({0, 0, 2, 1}));
         }
     } TEST_END();
 

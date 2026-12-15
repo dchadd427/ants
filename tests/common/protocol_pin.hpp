@@ -6,5 +6,5 @@
 #include <cstdint>
 
 namespace ants_test {
-inline constexpr uint16_t kPinnedProtocol = 33;
+inline constexpr uint16_t kPinnedProtocol = 35;
 }  // namespace ants_test

@@ -409,7 +409,7 @@ class TheLoadingScreen(PageCase):
             self.assertNotIn(old, script, old)
         self.assertEqual(script.count("style.cssText"), 0)
         self.assertEqual(len(re.findall(r'class="btn sm"', script)) + len(re.findall(r"className = 'btn sm'", script)), 2)       # (Clear Cache & Update, Reload)
-        for text in ("Browser Cache Mismatch Detected", "Clear Cache &amp; Update", "The game could not be started", "The game's data could not be downloaded", "Reload"):
+        for text in ("Browser Cache Mismatch Detected", "Clear Cache & Update", "The game could not be started", "The game's data could not be downloaded", "Reload"):
             self.assertIn(text, script, text)
         self.assertIn("box.id = 'load-failure';", script)
         self.assertEqual(rule(self.player_css, ".load-failure")["background"], "var(--bad-bg)")
@@ -441,7 +441,9 @@ class TheGamePageHasNoFrameModeButTheMatchPages(PageCase):
 
     def test_the_one_frame_is_the_replay_in_a_match_page_and_asks_for_nothing_else(self):
         # play.html?replay=<file>&embed=1, in the frame of web/match.html (docs/REPLAYS.md "The match pages"): only a replay, never a match played, a room or a live match
-        self.assertIn("if (/(^|[?&])replay=/.test(window.location.search) && /(^|[?&])embed=1(&|$)/.test(window.location.search)) document.body.className += ' embed';", self.page)
+        init = read("web", "player_init.js")
+        self.assertIn('<script src="player_init.js"></script>', self.page)
+        self.assertIn("if (/(^|[?&])replay=/.test(q) && /(^|[?&])embed=1(&|$)/.test(q)) document.body.className += ' embed';", init)
         self.assertIn("var ANTS_EMBED = ANTS_REPLAY_MODE && !ANTS_LIVE_MODE && !ANTS_OWN_MODE && /(^|[?&])embed=1(&|$)/.test(window.location.search);", self.boot)
         self.assertIn("body.embed header.topnav", self.player_css)
 

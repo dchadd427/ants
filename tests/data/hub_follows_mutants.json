@@ -7,8 +7,8 @@
   {
    "id": "follow_oneself",
    "file": "hub/follows.py",
-   "old": "if person.ref == mine:\n            return say(\"self\")",
-   "new": "if False:\n            return say(\"self\")",
+   "old": "            return say(refusal)\n        mine = chat.ref(me)\n        if person.ref == mine:\n            return say(\"self\")\n        try:\n            kept = chat.store.follow_add(mine, person.ref, person.name, self.limits.follow_max)",
+   "new": "            return say(refusal)\n        mine = chat.ref(me)\n        if False:\n            return say(\"self\")\n        try:\n            kept = chat.store.follow_add(mine, person.ref, person.name, self.limits.follow_max)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
@@ -28,71 +28,71 @@
   {
    "id": "a_handle_is_the_accounts_own",
    "file": "hub/follows.py",
-   "old": "found = self.known.get(account, {}).get(handle)",
-   "new": "found = self.known.get(account, {}).get(handle) or next((v for table in self.known.values() for h, v in table.items() if h == handle), None)",
+   "old": "        \"\"\"The Person that a handle of this account's page means, or None (a handle that the hub did not give this account, or from before a restart).\"\"\"\n        found = self.known.get(account, {}).get(handle)",
+   "new": "        \"\"\"The Person that a handle of this account's page means, or None (a handle that the hub did not give this account, or from before a restart).\"\"\"\n        found = self.known.get(account, {}).get(handle) or next((v for table in self.known.values() for h, v in table.items() if h == handle), None)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_room_without_a_code_is_no_alert",
    "file": "hub/follows.py",
-   "old": "where.at != \"wait\" or not where.code:",
-   "new": "where.at != \"wait\":",
+   "old": "        who = peer.identity\n        if who is None or where.at != \"wait\" or not where.code:\n            return                                  # (a page says a code only for a public room that it hosts: hub/presence.py `parse_here`, so no private room, no match and no guest of a room is here)",
+   "new": "        who = peer.identity\n        if who is None or where.at != \"wait\":\n            return                                  # (a page says a code only for a public room that it hosts: hub/presence.py `parse_here`, so no private room, no match and no guest of a room is here)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "one_wave_for_a_host_in_an_hour",
    "file": "hub/follows.py",
-   "old": "if not self.hosts.take(chat.key_of(account), now):\n            return",
-   "new": "if False:\n            return",
+   "old": "            return                                  # (an account that may not chat has none of its room in the list either)\n        now = self.clock()\n        if not self.hosts.take(chat.key_of(account), now):\n            return\n        room = chat.presence.room_of(account)",
+   "new": "            return                                  # (an account that may not chat has none of its room in the list either)\n        now = self.clock()\n        if False:\n            return\n        room = chat.presence.room_of(account)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "six_room_alerts_a_day",
    "file": "hub/follows.py",
-   "old": "or not self.days.take(chat.key_of(target), now):",
-   "new": "or False:",
+   "old": "                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)\n            if chat.commands.ignores_person(target, account) or not self.days.take(chat.key_of(target), now):",
+   "new": "                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)\n            if chat.commands.ignores_person(target, account) or False:",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_in_a_match_is_not_told",
    "file": "hub/follows.py",
-   "old": "if chat.presence.doing(target) == \"play\" or (chat.presence.room_of(target) is not None",
-   "new": "if (chat.presence.room_of(target) is not None",
+   "old": "            target = online.get(fref)\n            if target is None:\n                continue\n            if chat.presence.doing(target) == \"play\" or (chat.presence.room_of(target) is not None and chat.presence.room_of(target).code == where.code):\n                continue\n            if chat.commands.ignores_person(account, target):\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
+   "new": "            target = online.get(fref)\n            if target is None:\n                continue\n            if (chat.presence.room_of(target) is not None and chat.presence.room_of(target).code == where.code):\n                continue\n            if chat.commands.ignores_person(account, target):\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_in_the_room_is_not_told",
    "file": "hub/follows.py",
-   "old": "or (chat.presence.room_of(target) is not None and chat.presence.room_of(target).code == where.code):",
-   "new": "):",
+   "old": "            target = online.get(fref)\n            if target is None:\n                continue\n            if chat.presence.doing(target) == \"play\" or (chat.presence.room_of(target) is not None and chat.presence.room_of(target).code == where.code):\n                continue\n            if chat.commands.ignores_person(account, target):\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
+   "new": "            target = online.get(fref)\n            if target is None:\n                continue\n            if chat.presence.doing(target) == \"play\" ):\n                continue\n            if chat.commands.ignores_person(account, target):\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_person_who_ignores_the_host_is_told_nothing",
    "file": "hub/follows.py",
-   "old": "if chat.commands.ignores_person(target, account) or not self.days",
-   "new": "if not self.days",
+   "old": "                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)\n            if chat.commands.ignores_person(target, account) or not self.days.take(chat.key_of(target), now):",
+   "new": "                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)\n            if not self.days.take(chat.key_of(target), now):",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_host_who_may_not_chat_has_no_alert",
    "file": "hub/follows.py",
-   "old": "or account in chat.presence.restricted()[1]:",
-   "new": "or False:",
+   "old": "        self.rooms[account] = where.code\n        if who.young or account in chat.presence.restricted()[0] or account in chat.presence.restricted()[1]:\n            return                                  # (an account that may not chat has none of its room in the list either)",
+   "new": "        self.rooms[account] = where.code\n        if who.young or account in chat.presence.restricted()[0] or False:\n            return                                  # (an account that may not chat has none of its room in the list either)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_young_host_has_no_alert",
    "file": "hub/follows.py",
-   "old": "if who.young or account in",
-   "new": "if account in",
+   "old": "        self.rooms[account] = where.code\n        if who.young or account in chat.presence.restricted()[0] or account in chat.presence.restricted()[1]:\n            return                                  # (an account that may not chat has none of its room in the list either)",
+   "new": "        self.rooms[account] = where.code\n        if account in chat.presence.restricted()[0] or account in chat.presence.restricted()[1]:\n            return                                  # (an account that may not chat has none of its room in the list either)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_full_room_is_no_alert",
    "file": "hub/follows.py",
-   "old": "if n is None or size is None or n >= size:",
-   "new": "if n is None or size is None:",
+   "old": "        size = where.of if where.of is not None else room.of if room is not None else None\n        if n is None or size is None or n >= size:\n            return                                  # (no seats known, or none free: there is nothing to join)",
+   "new": "        size = where.of if where.of is not None else room.of if room is not None else None\n        if n is None or size is None:\n            return                                  # (no seats known, or none free: there is nothing to join)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
@@ -133,15 +133,15 @@
   {
    "id": "a_host_who_blocked_the_follower_gives_them_no_room_alert",
    "file": "hub/follows.py",
-   "old": "if chat.commands.ignores_person(account, target):\n                continue",
-   "new": "if False:\n                continue",
+   "old": "            if chat.commands.ignores_person(account, target):\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
+   "new": "            if False:\n                continue                            # (the host blocked the follower: they are given nothing of the host's rooms, and nothing tells them)",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   },
   {
    "id": "a_handle_that_was_given_before_a_ban_means_nobody",
    "file": "hub/follows.py",
-   "old": "(banned_ok or not self.is_banned(person.ref))",
-   "new": "True",
+   "old": "            person = self.by_handle(me, word[2:])\n            return (person, None) if person is not None and (banned_ok or not self.is_banned(person.ref)) else (None, \"nobody\")",
+   "new": "            person = self.by_handle(me, word[2:])\n            return (person, None) if person is not None and True else (None, \"nobody\")",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_follows tests.scripts.test_hub_store_contract"
   }
  ]

@@ -329,7 +329,7 @@ void main() {
 }
 )GLSL";
 
-constexpr const char* kTileGroundFs = R"GLSL(
+constexpr const char* kTileGroundFsPart1 = R"GLSL(
 in vec3 v_worldPos;
 flat in vec2 v_chunkOrigin;
 flat in float v_chunkLayer;
@@ -953,7 +953,9 @@ vec3 applyFlyoverHaze(vec3 col, vec3 wp) {
     float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
     return mix(col, u_flyoverFog.rgb, haze);
 }
-)GLSL" R"GLSL(
+)GLSL";
+
+constexpr const char* kTileGroundFsPart2 = R"GLSL(
 void main() {
     vec2 p = clamp(v_worldPos.xz, vec2(0.0), u_mapSize - vec2(1e-4));
 

@@ -143,7 +143,7 @@ def main():
         check(headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1 and "etag" in headers, "%s: Cache-Control is exactly one line, no-cache, must-revalidate, with an ETag (%s)" % (path, headers.get("cache-control")))
     for path in ("/assets/ui_3d/app_icon_3d.png", "/assets/ui_3d/ants_logo.png", "/assets/ui_3d/lobby_art/ant_worker_green_l.png", "/assets/ui_3d/map_previews_3d/preview_treasure.png", "/web/front/preview_treasure.png",
                  "/maps/previews_3d/TREASURE.LVL", "/maps/previews_3d/GAUNTLET.LVL", "/maps/previews_3d/ISLANDS.LVL", "/maps/previews_3d/MEDIUM.LVL", "/maps/previews_3d/SMALL.LVL", "/maps/previews_3d/TINY.LVL",
-                 "/maps/previews_3d/treasure.lvl", "/maps/previews_3d/preview_treasure.png", "/maps/previews_3d/PREVIEW_GAUNTLET.PNG", "/maps/previews_3d/Custom%20Arena.lvl"):
+                 "/maps/previews_3d/treasure.lvl", "/maps/previews_3d/preview_treasure.png", "/maps/previews_3d/PREVIEW_GAUNTLET.PNG", "/maps/previews_3d/Easy%20jungle.lvl"):
         status, headers, names, body = get(path)
         check(status == 200 and headers.get("content-type", "").split(";")[0] == "image/png" and not GAME.search(body), "%s is served as image/png (%s, %s)" % (path, status, headers.get("content-type")))
     status, headers, names, body = get("/web/front/LibreFranklin-Medium.ttf")
@@ -167,7 +167,7 @@ def main():
     for path in ("/changelog", "/legal"):
         status, headers, names, body = get(path)
         page_headers(path, status, headers, names)
-        check('href="/front/classic.css"' in body and not GAME.search(body) and not LOBBY.search(body), "%s is a page of its own that links the Classic stylesheet (not the game page, not the front page)" % path)
+        check(bool(re.search(r'href="/front/classic\.css(?:\?v=[0-9a-f]+)?"', body)) and not GAME.search(body) and not LOBBY.search(body), "%s is a page of its own that links the Classic stylesheet (not the game page, not the front page)" % path)
 
     print("[web routes] the match history: its two pages, their stylesheet and the code they share with the player are files of the site (/history, /live and /replays themselves are the game server's, tests/scripts/test_nginx_replays.py)")
     for path, marker in (("/matches", 'id="list-panel"'), ("/match", 'id="sections"')):
@@ -259,7 +259,7 @@ def main():
     for path, kind in (("/map_pages.css", "text/css"), ("/map_library.js", "javascript"), ("/map_plays.js", "javascript"), ("/map_library_data.js", "javascript")):
         status, headers, names, body = get(path)
         check(status == 200 and kind in headers.get("content-type", "") and not GAME.search(body) and headers.get("cache-control") == "no-cache, must-revalidate" and names.count("cache-control") == 1, "%s is the file, revalidated (%s, %s)" % (path, status, headers.get("content-type")))
-    check("window.ANTS_MAP_LIBRARY=" in get("/map_library_data.js")[3] and 'src="/map_library_data.js"' in get("/map-library")[3], "the index loads the list that the build made")
+    check("window.ANTS_MAP_LIBRARY=" in get("/map_library_data.js")[3] and bool(re.search(r'src="/map_library_data\.js(?:\?v=[0-9a-f]+)?"', get("/map-library")[3])), "the index loads the list that the build made")
     print("[web routes] an address that is nothing is a 404 with the page of the site (web/404.html), revalidated like every page, and never the game; a name that only starts like a page's is one too")
     for path in ("/no/such/page", "/nothing", "/nothing?room=k7m2xq", "/playx", "/matchesx", "/legal/x", "/mapmaker/x", "/changelogs", "/match/x", "/robots.txt.x", "/sitemap.xml.x", "/front/", "/app", "/index"):
         status, headers, names, body = get(path)

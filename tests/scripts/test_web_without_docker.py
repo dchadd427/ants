@@ -414,7 +414,7 @@ class TheRealDockerfileReplayed(Scratch):
         text = self.page("plain", "index.html")
         self.assertEqual(len(re.findall(r'<script[^>]* src="?index\.js\?v=\d+"?', text)), 1)
         self.assertNotRegex(text, r"index\.js\?v=\d+\?v=")
-        self.assertIn("parseInt('1100000', 10)", text)
+        self.assertIn('data-data-size="1100000"', text)
 
     def test_the_site_placeholders_become_nothing_in_the_titles_and_the_footers(self):
         self.assertIn('id="viewHub"', self.page("plain", "lobby.html"))
@@ -478,6 +478,7 @@ class TheStampChecksOfTheRealDockerfile(unittest.TestCase):
             shutil.copy(os.path.join(REPO, name), os.path.join(cls.context, name))
         for name in ("cmake", "include", "src", "Original-Ants", "assets"):          # (assets/: the Dockerfile copies fonts, maps, audio, metadata and 3D UI art for the link)
             shutil.copytree(os.path.join(REPO, name), os.path.join(cls.context, name), ignore=shutil.ignore_patterns("*.exe", "*.dll"))
+        shutil.copytree(os.path.join(REPO, "third_party", "cgltf"), os.path.join(cls.context, "third_party", "cgltf"))
         os.makedirs(os.path.join(cls.context, "docker"))
         shutil.copy(os.path.join(REPO, "docker", "resolve_build_id.sh"), os.path.join(cls.context, "docker", "resolve_build_id.sh"))
         write(os.path.join(cls.base, "bin", "emcmake"), "#!/bin/sh\nmkdir -p build_web/generated/ants_app\n"
@@ -489,8 +490,9 @@ class TheStampChecksOfTheRealDockerfile(unittest.TestCase):
               "mkdir -p build_web/lvl_core; echo core > build_web/lvl_core/lvl_core.js; echo wasm > build_web/lvl_core/lvl_core.wasm\n", 0o755)
         cls.env = dict(os.environ, PATH=os.path.join(cls.base, "bin") + os.pathsep + os.environ["PATH"])
         steps = wd.parse_dockerfile(read("Dockerfile"))
+        first = [i for i, s in enumerate(steps) if s.op == "FROM" and "AS builder" in s.text][0]
         last = [i for i, s in enumerate(steps) if s.op == "RUN" and "BARRED" in s.text][0]
-        cls.steps = steps[:last + 1]
+        cls.steps = [s for s in steps[first:last + 1] if not (s.op == "COPY" and "--from=ant-models" in s.text)]
 
     @classmethod
     def tearDownClass(cls):

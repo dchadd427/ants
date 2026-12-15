@@ -423,29 +423,29 @@ void Renderer3D::render_podium_stage(const PodiumStageParams& params) {
         const char* victory_fallback;
     };
 
-    std::vector<AntPlacement> squad;
-    if (!allied) {
-        const uint8_t wt = params.winner_team_a & 3u;
-        squad = {
-            {ants::sim::AntType::Combat,  wt, -0.44f, 1.48f,  10.0f, 1.00f, 0.15f, 3.25f, 0.80f, "attack",      "idle"},
-            {ants::sim::AntType::Fire,    wt,  0.46f, 1.44f, -12.0f, 0.96f, 0.72f, 2.95f, 0.95f, "startfire",   "attack"},
-            {ants::sim::AntType::Worker,  wt, -1.24f, 1.14f,  20.0f, 0.94f, 1.35f, 3.45f, 0.76f, "harvest",     "idle"},
-            {ants::sim::AntType::Thief,   wt,  1.24f, 1.14f, -20.0f, 0.94f, 2.05f, 2.75f, 1.00f, "idlelookout", "idle"},
-            {ants::sim::AntType::Bomber,  wt, -1.96f, 0.56f,  28.0f, 0.92f, 2.65f, 3.10f, 0.74f, "attack",      "idle"},
-            {ants::sim::AntType::Swimmer, wt,  1.96f, 0.56f, -28.0f, 0.92f, 3.10f, 2.85f, 0.76f, "harvest",     "idle"},
-        };
-    } else {
+    const std::array<AntPlacement, 6> squad = [&]() -> std::array<AntPlacement, 6> {
+        if (!allied) {
+            const uint8_t wt = params.winner_team_a & 3u;
+            return {{
+                {ants::sim::AntType::Combat,  wt, -0.44f, 1.48f,  10.0f, 1.00f, 0.15f, 3.25f, 0.80f, "attack",      "idle"},
+                {ants::sim::AntType::Fire,    wt,  0.46f, 1.44f, -12.0f, 0.96f, 0.72f, 2.95f, 0.95f, "startfire",   "attack"},
+                {ants::sim::AntType::Worker,  wt, -1.24f, 1.14f,  20.0f, 0.94f, 1.35f, 3.45f, 0.76f, "harvest",     "idle"},
+                {ants::sim::AntType::Thief,   wt,  1.24f, 1.14f, -20.0f, 0.94f, 2.05f, 2.75f, 1.00f, "idlelookout", "idle"},
+                {ants::sim::AntType::Bomber,  wt, -1.96f, 0.56f,  28.0f, 0.92f, 2.65f, 3.10f, 0.74f, "attack",      "idle"},
+                {ants::sim::AntType::Swimmer, wt,  1.96f, 0.56f, -28.0f, 0.92f, 3.10f, 2.85f, 0.76f, "harvest",     "idle"},
+            }};
+        }
         const uint8_t ta = params.winner_team_a & 3u;
         const uint8_t tb = params.winner_team_b & 3u;
-        squad = {
+        return {{
             {ants::sim::AntType::Combat,  ta, -0.52f, 1.48f,  12.0f, 0.98f, 0.20f, 3.30f, 0.80f, "attack",      "idle"},
             {ants::sim::AntType::Combat,  tb,  0.52f, 1.48f, -12.0f, 0.98f, 0.90f, 3.05f, 0.80f, "attack",      "idle"},
             {ants::sim::AntType::Worker,  ta, -1.42f, 1.12f,  22.0f, 0.94f, 1.45f, 3.45f, 0.76f, "harvest",     "idle"},
             {ants::sim::AntType::Thief,   tb,  1.42f, 1.12f, -22.0f, 0.94f, 2.15f, 2.75f, 1.00f, "idlelookout", "idle"},
             {ants::sim::AntType::Bomber,  ta, -2.22f, 0.58f,  30.0f, 0.92f, 2.75f, 3.15f, 0.74f, "attack",      "idle"},
             {ants::sim::AntType::Fire,    tb,  2.22f, 0.58f, -30.0f, 0.92f, 3.25f, 2.90f, 0.95f, "startfire",   "attack"},
-        };
-    }
+        }};
+    }();
 
     const bool celebrating = params.victory && !params.waiting;
     for (size_t i = 0; i < squad.size(); ++i) {

@@ -61,7 +61,7 @@
   {
    "id": "grid_default_is_legacy_orphan_water",
    "file": "include/ants_sim/grid.hpp",
-   "old": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true);",
+   "old": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = true, bool file_bombs_neutral = true);",
    "new": "bool init_from_level(const ants::assets::LevelData& level, bool fire_wall_as_original = true, bool ignore_orphan_water_block4 = false);",
    "build": [
     "test_loader_fidelity",
@@ -83,7 +83,7 @@
   {
    "id": "engine_ignores_its_flag",
    "file": "src/ants_sim/sim_engine.cpp",
-   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_);",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_);",
    "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, true);",
    "build": [
     "test_loader_fidelity",
@@ -94,7 +94,7 @@
   {
    "id": "engine_always_legacy_orphan_water",
    "file": "src/ants_sim/sim_engine.cpp",
-   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_);",
+   "old": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, impl_->ignore_orphan_water_block4_, impl_->file_bombs_neutral_);",
    "new": "impl_->grid_.init_from_level(level, impl_->fire_wall_as_original_, false);",
    "build": [
     "test_loader_fidelity",
@@ -105,7 +105,7 @@
   {
    "id": "set_game_mode_keeps_legacy_orphan_water",
    "file": "src/ants_sim/sim_engine.cpp",
-   "old": " impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->bite_skips_empty_record_ = true;",
+   "old": " impl_->fire_wall_as_original_ = true; impl_->ignore_orphan_water_block4_ = true; impl_->file_bombs_neutral_ = true; impl_->bite_skips_empty_record_ = true;",
    "new": " impl_->fire_wall_as_original_ = true; impl_->bite_skips_empty_record_ = true;",
    "build": "test_loader_fidelity",
    "test": "timeout 900 ./build/tests/test_sim/test_loader_fidelity"
@@ -168,7 +168,7 @@
   {
    "id": "number_14_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRules || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo",
    "new": "(rules == kSimRules || rules == kSimRulesBeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -177,7 +177,7 @@
   {
    "id": "number_15_of_187_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo",
+   "old": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeFileBombsNeutral || rules == kSimRulesMode187BeforeOrphanWater || rules == kSimRulesMode187BeforeCantGo",
    "new": "(rules == kSimRulesMode187 || rules == kSimRulesMode187BeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -186,7 +186,7 @@
   {
    "id": "head_refuses_187_under_15",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo",
+   "old": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeFileBombsNeutral || h.sim_rules == kSimRulesMode187BeforeOrphanWater || h.sim_rules == kSimRulesMode187BeforeCantGo",
    "new": "(h.sim_rules == kSimRulesMode187 || h.sim_rules == kSimRulesMode187BeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",
@@ -195,7 +195,7 @@
   {
    "id": "head_refuses_the_original_under_14",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo",
    "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGo",
    "build": "test_rules_orphan_water",
    "test": "timeout 900 ./build/tests/test_replay/test_rules_orphan_water",

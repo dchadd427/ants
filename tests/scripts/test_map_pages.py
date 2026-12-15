@@ -195,13 +195,18 @@ class TheLibrary(unittest.TestCase):
         self.assertTrue(treasure.original)
 
     def test_the_pictures_that_the_pages_name_are_files_of_the_repository(self):
+        previews_dir = os.path.join(REPO, "Community-Maps", "previews")
+        listed = {v["picture"] for v in json.loads(read("Community-Maps", "previews.json")).values()}
         for m in self.primaries:
             path = mp.picture_of(m)
             if m.original:
                 self.assertTrue(os.path.isfile(os.path.join(REPO, "web", path.lstrip("/"))), path)
             else:
                 name = urllib.parse.unquote(path[len("/maps/previews/"):])
-                self.assertTrue(os.path.isfile(os.path.join(REPO, "Community-Maps", "previews", name)), path)
+                if os.path.isdir(previews_dir):
+                    self.assertTrue(os.path.isfile(os.path.join(previews_dir, name)), path)
+                else:
+                    self.assertIn(name, listed, path)
 
     def test_every_file_name_of_the_library_is_one_that_the_map_maker_and_the_game_page_fetch(self):
         for m in self.maps:

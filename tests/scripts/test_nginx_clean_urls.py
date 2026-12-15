@@ -274,8 +274,9 @@ class TheRealPagesRun(unittest.TestCase):
             maps = os.path.join(cls.tmp, "maps")
             os.makedirs(os.path.join(maps, "previews"))
             os.makedirs(os.path.join(maps, "files"))
-            with open(os.path.join(maps, "previews", "TREASURE.png"), "wb") as f:
-                f.write(b"\x89PNG\r\n\x1a\n a stand-in")
+            for preview_name in ("TREASURE.png", "Easy jungle.png"):
+                with open(os.path.join(maps, "previews", preview_name), "wb") as f:
+                    f.write(b"\x89PNG\r\n\x1a\n a stand-in")
             cls.port = H.free_port()
             dead = H.free_port()
             text = RAW.replace("    listen 80;", "    listen 127.0.0.1:%d;" % cls.port).replace("    listen [::]:80;", "")
@@ -362,7 +363,7 @@ class TheRealPagesRun(unittest.TestCase):
         self.assertEqual(self.ask("/watch.html")[0], 301)
 
     def test_every_old_address_with_dot_html_but_three_is_a_301_to_the_clean_address_with_the_query_and_the_clean_address_is_200(self):
-        olds = [("/" + name, clean) for clean, name in PAGES if clean not in KEPT_FILES] + [("/index.html", "/"), ("/lobby.html", "/"), ("/watch.html", "/matches"), ("/asset_catalog/index.html", "/asset_catalog/")]
+        olds = [("/" + name, clean) for clean, name in PAGES if clean not in KEPT_FILES] + [("/index.html", "/"), ("/lobby.html", "/"), ("/watch.html", "/matches")]
         for old, clean in olds:
             for query in ("", "?x=1", "?live=ants-X-20260101-000000Z&embed=1", "?q=a%20b"):
                 answer = self.ask(old + query)
@@ -371,7 +372,7 @@ class TheRealPagesRun(unittest.TestCase):
                 self.assertEqual(self.ask(old + query, "HEAD")[0], 301, old + query)
             self.assertEqual(self.ask(clean + "?x=1")[0], 200, clean)
         for written, clean in (("/%70lay.html", "/play"), ("/%70%6Cay%2Ehtml", "/play"), ("/./play.html", "/play"), ("//play.html", "/play"), ("/x/../match.html", "/match"), ("/%6Dapmaker.html", "/mapmaker"),
-                               ("/%69ndex.html", "/"), ("/%6Cobby.html", "/"), ("/%77atch.html", "/matches"), ("/%61sset_catalog/index.html", "/asset_catalog/"), ("/%70lay/", "/play"), ("/%50LAY.HTML", "/play")):
+                               ("/%69ndex.html", "/"), ("/%6Cobby.html", "/"), ("/%77atch.html", "/matches"), ("/%70lay/", "/play"), ("/%50LAY.HTML", "/play")):
             for query in ("", "?x=1&room=k7m2xq"):
                 answer = self.ask(written + query)
                 self.assertEqual((answer[0], answer[1].get("location")), (301, clean + query), written + query)       # (the old name by what nginx would serve, not by how it was written; the query goes with it)

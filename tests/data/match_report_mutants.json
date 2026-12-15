@@ -472,8 +472,8 @@
   {
    "id": "a_kill_200_turns_after_is_in_the_moment",
    "file": "src/ants_app/match_report.cpp",
-   "old": "kills[first].kill->turn < kMomentTurns) ++last;",
-   "new": "kills[first].kill->turn <= kMomentTurns) ++last;",
+   "old": "events[last + 1].turn - events[first].turn < kMomentTurns) ++last;",
+   "new": "events[last + 1].turn - events[first].turn <= kMomentTurns) ++last;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -481,7 +481,7 @@
   {
    "id": "the_seconds_round_down",
    "file": "src/ants_app/match_report.cpp",
-   "old": "(span + MatchReport::kTurnsPerSecond - 1) / MatchReport::kTurnsPerSecond",
+   "old": "(span + MatchReport::kTurnsPerSecond - 1u) / MatchReport::kTurnsPerSecond",
    "new": "span / MatchReport::kTurnsPerSecond",
    "expect": "MR1.6",
    "build": "test_match_report",
@@ -499,8 +499,8 @@
   {
    "id": "one_kill_takes_a_second",
    "file": "src/ants_app/match_report.cpp",
-   "old": "play.kills == 1 ? 0u :",
-   "new": "false ? 0u :",
+   "old": "play.seconds = event_count <= 1u ? 0u :",
+   "new": "play.seconds = event_count == 0u ? 0u :",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -508,8 +508,8 @@
   {
    "id": "the_moment_is_at_its_last_kill",
    "file": "src/ants_app/match_report.cpp",
-   "old": "play.turn = begin.turn;",
-   "new": "play.turn = kills[last].kill->turn;",
+   "old": "play.turn = t_start;",
+   "new": "play.turn = t_end;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -517,8 +517,8 @@
   {
    "id": "the_moment_s_place_is_its_last_kill",
    "file": "src/ants_app/match_report.cpp",
-   "old": "play.tile_x = begin.tile_x;",
-   "new": "play.tile_x = kills[last].kill->tile_x;",
+   "old": "compute_focus_tile(cluster, focus_weights, play.tile_x, play.tile_y);",
+   "new": "play.tile_x = cluster.back()->tile_x; play.tile_y = cluster.back()->tile_y;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -526,8 +526,8 @@
   {
    "id": "a_drowned_kill_is_a_kill_of_the_play",
    "file": "src/ants_app/match_report.cpp",
-   "old": "        if (!is_kill_of_a_seat(kill)) continue;\n        Scored scored;",
-   "new": "        if (kill.killer >= kSeats) continue;\n        Scored scored;",
+   "old": "        if (!is_kill_of_a_seat(kill)) continue;\n        ScoredEvent ev;",
+   "new": "        if (kill.killer >= kSeats || kill.killer == kill.victim) continue;\n        ScoredEvent ev;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -535,8 +535,8 @@
   {
    "id": "the_kills_of_all_seats_are_one_seat_s",
    "file": "src/ants_app/match_report.cpp",
-   "old": "by_seat[kill.killer].push_back(scored);",
-   "new": "by_seat[0].push_back(scored);",
+   "old": "by_seat[kill.killer].push_back(ev);",
+   "new": "by_seat[0].push_back(ev);",
    "expect": "MR1.",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -544,8 +544,8 @@
   {
    "id": "the_fewest_points_is_the_best_moment",
    "file": "src/ants_app/match_report.cpp",
-   "old": "moment.points > best.points",
-   "new": "moment.points < best.points",
+   "old": "if (a.points != b.points) return a.points > b.points;",
+   "new": "if (a.points != b.points) return a.points < b.points;",
    "expect": "MR1.10",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -553,8 +553,8 @@
   {
    "id": "of_two_equal_moments_the_later",
    "file": "src/ants_app/match_report.cpp",
-   "old": "moment.points == best.points && moment.turn < best.turn",
-   "new": "moment.points == best.points && moment.turn > best.turn",
+   "old": "if (a.turn != b.turn) return a.turn > b.turn;",
+   "new": "if (a.turn != b.turn) return a.turn < b.turn;",
    "expect": "MR1.10",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -562,8 +562,8 @@
   {
    "id": "of_two_equal_moments_the_higher_seat",
    "file": "src/ants_app/match_report.cpp",
-   "old": "moment.points == best.points && moment.turn < best.turn",
-   "new": "moment.points == best.points && moment.turn <= best.turn",
+   "old": "return a.seat < b.seat;",
+   "new": "return a.seat > b.seat;",
    "expect": "MR1.10",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -571,8 +571,8 @@
   {
    "id": "moments_are_not_sorted_by_turn",
    "file": "src/ants_app/match_report.cpp",
-   "old": "std::stable_sort(kills.begin(), kills.end(), [](const Scored& a, const Scored& b) { return a.kill->turn < b.kill->turn; });",
-   "new": "(void)kills;",
+   "old": "std::stable_sort(events.begin(), events.end(), [](const ScoredEvent& a, const ScoredEvent& b) { return a.turn < b.turn; });",
+   "new": "(void)events;",
    "expect": "MR1.6",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -580,7 +580,7 @@
   {
    "id": "a_knockout_is_10_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kKnockoutPoints = 20;",
+   "old": "constexpr uint32_t kKnockoutPoints = 18;",
    "new": "constexpr uint32_t kKnockoutPoints = 10;",
    "expect": "MR1.7",
    "build": "test_match_report",
@@ -589,7 +589,7 @@
   {
    "id": "a_knockout_is_30_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kKnockoutPoints = 20;",
+   "old": "constexpr uint32_t kKnockoutPoints = 18;",
    "new": "constexpr uint32_t kKnockoutPoints = 30;",
    "expect": "MR1.7",
    "build": "test_match_report",
@@ -643,8 +643,8 @@
   {
    "id": "the_bonuses_of_a_moment_are_not_kept",
    "file": "src/ants_app/match_report.cpp",
-   "old": "play.bonuses = static_cast<uint8_t>(play.bonuses | kills[k].bonuses);",
-   "new": "(void)0;",
+   "old": "play.bonuses = static_cast<uint8_t>(play.bonuses | ev.kill_bonuses);",
+   "new": "(void)ev.kill_bonuses;",
    "expect": "MR1.7",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -652,7 +652,7 @@
   {
    "id": "a_saved_hill_is_14_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kSavedHillPoints = 15;",
+   "old": "constexpr uint32_t kSavedHillPoints = 12;",
    "new": "constexpr uint32_t kSavedHillPoints = 14;",
    "expect": "MR1.8",
    "build": "test_match_report",
@@ -661,7 +661,7 @@
   {
    "id": "a_saved_hill_is_16_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kSavedHillPoints = 15;",
+   "old": "constexpr uint32_t kSavedHillPoints = 12;",
    "new": "constexpr uint32_t kSavedHillPoints = 16;",
    "expect": "MR1.8",
    "build": "test_match_report",
@@ -769,7 +769,7 @@
   {
    "id": "a_group_is_14_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kWipedGroupPoints = 15;",
+   "old": "constexpr uint32_t kWipedGroupPoints = 18;",
    "new": "constexpr uint32_t kWipedGroupPoints = 14;",
    "expect": "MR1.9",
    "build": "test_match_report",
@@ -778,7 +778,7 @@
   {
    "id": "a_group_is_16_points",
    "file": "src/ants_app/match_report.cpp",
-   "old": "constexpr uint32_t kWipedGroupPoints = 15;",
+   "old": "constexpr uint32_t kWipedGroupPoints = 18;",
    "new": "constexpr uint32_t kWipedGroupPoints = 16;",
    "expect": "MR1.9",
    "build": "test_match_report",
@@ -805,8 +805,8 @@
   {
    "id": "a_group_with_company_is_wiped_out",
    "file": "src/ants_app/match_report.cpp",
-   "old": "if (kill.mates_near != 0) continue;",
-   "new": "if (false) continue;",
+   "old": "if (kill.mates_near == 0) {",
+   "new": "if (true) {",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -832,7 +832,7 @@
   {
    "id": "a_group_is_of_any_seat",
    "file": "src/ants_app/match_report.cpp",
-   "old": "return other.victim == kill.victim && distance(",
+   "old": "return other.victim == kill.victim &&\n                           distance(",
    "new": "return distance(",
    "expect": "MR1.9",
    "build": "test_match_report",
@@ -841,8 +841,8 @@
   {
    "id": "a_group_is_wiped_out_twice_in_a_place",
    "file": "src/ants_app/match_report.cpp",
-   "old": "        if (group < kGroupMin || std::any_of(wiped.begin(), wiped.end(), [&](const MatchStats::Kill* earlier) { return close(*earlier); })) continue;",
-   "new": "        if (group < kGroupMin) continue;",
+   "old": "                if (group >= kGroupMin &&\n                    !std::any_of(wiped.begin(), wiped.end(), [&](const MatchStats::Kill* earlier) { return close(*earlier); })) {",
+   "new": "                if (group >= kGroupMin) {",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -850,8 +850,8 @@
   {
    "id": "a_wipe_blocks_every_place_of_its_seat",
    "file": "src/ants_app/match_report.cpp",
-   "old": "return close(*earlier); })) continue;",
-   "new": "return earlier->victim == kill.victim; })) continue;",
+   "old": "!std::any_of(wiped.begin(), wiped.end(), [&](const MatchStats::Kill* earlier) { return close(*earlier); })",
+   "new": "!std::any_of(wiped.begin(), wiped.end(), [&](const MatchStats::Kill* earlier) { return earlier->victim == kill.victim; })",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -859,8 +859,8 @@
   {
    "id": "a_group_counts_the_kills_before_the_moment",
    "file": "src/ants_app/match_report.cpp",
-   "old": "for (size_t m = first; m <= k; ++m) group",
-   "new": "for (size_t m = 0; m <= k; ++m) group",
+   "old": "for (const MatchStats::Kill* earlier : cluster_kills) group += close(*earlier) ? 1u : 0u;",
+   "new": "for (const MatchStats::Kill& earlier : st.kills) if (earlier.turn <= kill.turn) group += close(earlier) ? 1u : 0u;",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
@@ -868,8 +868,8 @@
   {
    "id": "a_group_counts_the_kills_after_the_wipe",
    "file": "src/ants_app/match_report.cpp",
-   "old": "for (size_t m = first; m <= k; ++m) group",
-   "new": "for (size_t m = first; m <= last; ++m) group",
+   "old": "for (const MatchStats::Kill* earlier : cluster_kills) group += close(*earlier) ? 1u : 0u;",
+   "new": "for (const ScoredEvent* ev2 : cluster) if (ev2->is_kill) group += close(*ev2->kill) ? 1u : 0u;",
    "expect": "MR1.9",
    "build": "test_match_report",
    "test": "timeout 600 ./build/tests/test_app/test_match_report"
