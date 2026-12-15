@@ -114,7 +114,8 @@ private:
           idle_jobs_(kIdleJobs, tactics_),
           power_stand_(kPowerStand, tactics_),
           fight_plan_(kFightPlan, tactics_),
-          strip_(kStrip, tactics_) {
+          strip_(kStrip, tactics_),
+          retreat_(kRetreat, tactics_) {
         thief_guard_.attach(&walls_);
         island_.attach(&harvest_);
         expedition_.attach(&island_);
@@ -133,6 +134,7 @@ public:
     // ---- for the tests and the reports ----
     const HarvestTask& harvest() const noexcept { return harvest_; }
     const FightTask& fight() const noexcept { return fight_; }
+    const RetreatTask& retreat() const noexcept { return retreat_; }
     const CarrierAidTask& aid() const noexcept { return aid_; }
     const WallTask& walls() const noexcept { return walls_; }
     const PowerUpTask& powerups() const noexcept { return powerups_; }
@@ -238,6 +240,7 @@ public:
     static constexpr TaskId kPowerStand = 33;
     static constexpr TaskId kFightPlan = 34;
     static constexpr TaskId kStrip = 35;
+    static constexpr TaskId kRetreat = 36;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -405,6 +408,7 @@ private:
     PowerStandTask power_stand_;
     FightPlanTask fight_plan_;
     StripTask strip_;
+    RetreatTask retreat_;
     RefusalMemory refusals_;
     void note_repeat(const sim::Command& command, uint64_t tick);
     void note_refused_carriers(const BotView& view);

@@ -212,18 +212,37 @@ void WallTask::step(TaskContext& c) {
     // 3. is there work? un-walling our own gate ring comes first when walled in; then an open hole tile to build on, or a wall to renew
     bool have_counter = counter_job_.decided != 0;
     sim::TileCoord counter_tile = counter_job_.tile;
-    if (plan.score_discipline && plan.counters && !have_counter && ring_lit && !intruded) {
+    const bool sealed_by_fire = plan.score_discipline && plan.counters && standard_detail::own_hill_sealed_by_fire(v, c.map, c.seat);
+    if (plan.score_discipline && plan.counters && !have_counter && (ring_lit || sealed_by_fire) && !intruded) {
         int32_t best_r = 0;
+        const bool skip_free_hit = sealed_by_fire && keeper->hp >= 6;
         for (const sim::TileCoord& r : SabotageTask::ring_of(hill)) {
-            if (!grid.in_bounds(r) || !grid.has_fire_at(r) || free_hit(r)) continue;
+            if (!grid.in_bounds(r) || !grid.has_fire_at(r) || (!skip_free_hit && free_hit(r))) continue;
             const auto b = counter_black_.find(static_cast<int64_t>(r.y) * 4096 + r.x);
             if (b != counter_black_.end() && b->second > now) continue;
-            if (plan.fire_defence && fired_in_wall(v, hill, plan, r, hold_over)) continue;
+            if (plan.fire_defence && !sealed_by_fire && fired_in_wall(v, hill, plan, r, hold_over)) continue;
             const int32_t d = keeper->tile.chebyshev_dist(r);
             if (!have_counter || d < best_r) {
                 have_counter = true;
                 best_r = d;
                 counter_tile = r;
+            }
+        }
+        // Also catch wider human fire rings (e.g. y = origin.y - 3, x = origin.x - 2..origin.x + 4) that seal our hill without touching the 8 tight ring tiles
+        if (!have_counter && sealed_by_fire) {
+            for (const FireWallView& w : v.fire_walls()) {
+                bool is_hole = false;
+                for (const sim::TileCoord& e : tiles) is_hole = is_hole || e == w.tile;
+                if (is_hole || w.tile.chebyshev_dist(hill.origin) > 6 || (!skip_free_hit && free_hit(w.tile))) continue;
+                if (plan.own_ground_counters && hazard_ground(v, c.map, plan, w.tile) != HazardGround::Own) continue;
+                const auto b = counter_black_.find(static_cast<int64_t>(w.tile.y) * 4096 + w.tile.x);
+                if (b != counter_black_.end() && b->second > now) continue;
+                const int32_t d = keeper->tile.chebyshev_dist(w.tile);
+                if (!have_counter || d < best_r) {
+                    have_counter = true;
+                    best_r = d;
+                    counter_tile = w.tile;
+                }
             }
         }
     }
@@ -301,13 +320,14 @@ void WallTask::step(TaskContext& c) {
         if (c.ledger.owner(keeper_) == id()) c.ledger.release(keeper_, id());          // nothing to do: back to the economy
         return;
     }
+    const bool laden_ok = sealed_by_fire && have_counter && pick < 0 && renew < 0;
     const TaskId owner = c.ledger.owner(keeper_);
     if (owner != id()) {
-        if (keeper->holding || keeper->carried_points > 0 || !keeper->takes_orders()) return;     // it is busy with a harvest: the work waits for the deposit
+        if (((keeper->holding || keeper->carried_points > 0) && !laden_ok) || !keeper->takes_orders()) return;     // it is busy with a harvest: the work waits for the deposit (except when sealed by fire)
         if (!c.ledger.take(keeper_, id())) return;
     }
     // (an ant that walks to a pile can be ordered as well: its harvest loop is the engine's, the claim alone does not stop it)
-    if (!jobs_.empty() || !keeper->takes_orders() || keeper->state == sim::UnitState::Stunned || keeper->holding || keeper->carried_points > 0) return;
+    if (!jobs_.empty() || !keeper->takes_orders() || keeper->state == sim::UnitState::Stunned || ((keeper->holding || keeper->carried_points > 0) && !laden_ok)) return;
 
     // 4. build
     if (pick >= 0) {

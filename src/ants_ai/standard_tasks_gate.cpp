@@ -21,7 +21,7 @@ void HatchTask::step(TaskContext& c) {
     const LevelPlan& plan = tactics_.plan;
     const Memory& m = tactics_.memory;
     if (start_ants_ == 0) start_ants_ = v.mine().size();
-    if (!plan.hatches || v.eggs() == 0 || now < next_after_ || v.ticks_left() < plan.hatch_min_left) return;
+    if (v.eggs() == 0 || now < next_after_ || v.ticks_left() < plan.hatch_min_left) return;
     // a click that left the egg count where it was and started nothing was refused (the own score was below 200: an ally's points show in the box): leave it for a while
     if (clicked_ && v.eggs() >= eggs_before_ && !v.hatching()) {
         refused_until_ = now + 900u;
@@ -31,6 +31,41 @@ void HatchTask::step(TaskContext& c) {
     }
     if (now < refused_until_) return;
     const bool allied = v.ally() < sim::MAX_PLAYERS;
+    if (!plan.hatches) {
+        // Tightly-gated emergency hatch when plan.hatches is off (Medium/Hard with score_discipline):
+        // if we are nearly wiped out (<= 1 ant, or <= 2 ants all holding food unable to bank) with plenty of score and an open exit, hatch a fresh Worker so we don't stall for minutes.
+        if (!plan.score_discipline || !plan.idle_swap || v.game_mode() != sim::GameMode::HighestScore || v.hatching()) return;
+        if (emergency_hatches_ >= 2u || now < emergency_next_) return;
+        const int32_t emergency_need = 400 + (allied ? 400 : 0);
+        if (v.score() < emergency_need) return;
+        const HillInfo& own_hill = c.map.hill(c.seat);
+        if (!own_hill.present || !v.has_grid()) return;
+        if (standard_detail::ring_walls_lit_count(v, own_hill) >= standard_detail::kShutRingWalls) return;  // don't hatch straight into a sealed fire trap
+        const size_t n = v.mine().size();
+        bool all_laden_stuck = n > 0 && n <= 2u;
+        if (all_laden_stuck) {
+            const MapInfo::NowField nf = c.map.field_now(v.grid(), c.seat, v.walk_context(), v.walkable_mask(c.seat));
+            for (const AntView& a : v.mine()) {
+                if ((!a.holding && a.carried_points == 0) || c.map.reaches_hill(nf, a.tile, a.type)) {
+                    all_laden_stuck = false;
+                    break;
+                }
+            }
+        }
+        const bool crit_low = n <= 1u;
+        if (!crit_low && !all_laden_stuck) return;
+        const bool stalled = now >= tactics_.last_progress_tick + 1200u;
+        const bool recent_loss = m.last_loss() != 0 && now <= m.last_loss() + 600u;
+        if (!stalled && !(crit_low && recent_loss)) return;
+        c.orders.hatch();
+        ++hatches_ordered_;
+        ++emergency_hatches_;
+        clicked_ = true;
+        eggs_before_ = v.eggs();
+        next_after_ = now + 70u;
+        emergency_next_ = now + 600u;
+        return;
+    }
     // the box shows the own score plus the ally's, the click looks at the own: with an ally ask for a margin
     const int32_t need = 200 + static_cast<int32_t>(plan.hatch_reserve) + (allied ? 400 : 0);
     if (v.score() < need) return;
