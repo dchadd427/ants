@@ -478,6 +478,44 @@ function isGameWsPath(pathname) {
   return typeof pathname === 'string' && (pathname === '/ws' || GAME_WS_SHARD_PATH_RE.test(pathname));
 }
 
+function isMapMakerUrl(rawUrl, serverOrigin) {
+  if (typeof rawUrl !== 'string' || !rawUrl || !serverOrigin) return false;
+  if (!isSameOriginAsBase(rawUrl, serverOrigin)) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return /^\/mapmaker(?:\/|$)/i.test(parsed.pathname);
+  } catch (_err) {
+    return false;
+  }
+}
+
+function isMapMakerAiPath(pathname) {
+  return pathname === '/hub/ai/keys' || pathname === '/hub/ai/keys/revoke' || pathname === '/hub/ai/ws';
+}
+
+function attachHubSessionCookie(headers, cookieHeader) {
+  const cleanCookie = typeof cookieHeader === 'string' ? cookieHeader.trim() : '';
+  if (!cleanCookie) return;
+  let cookieKey = '';
+  for (const key of Object.keys(headers)) {
+    if (key.toLowerCase() === 'cookie') cookieKey = key;
+  }
+  const existingCookie = cookieKey ? String(headers[cookieKey] || '').trim() : '';
+  if (!/(?:^|;\s*)(?:__Host-ants_hub|ants_hub|ants_dev_user)=/.test(existingCookie)) {
+    if (cookieKey && cookieKey !== 'Cookie') delete headers[cookieKey];
+    headers.Cookie = existingCookie ? `${existingCookie}; ${cleanCookie}` : cleanCookie;
+  }
+}
+
+function stripFrameAncestorsDirective(cspValue) {
+  if (typeof cspValue !== 'string') return cspValue;
+  return cspValue
+    .split(';')
+    .map((part) => part.trim())
+    .filter((part) => part && !/^frame-ancestors(?:\s|$)/i.test(part))
+    .join('; ');
+}
+
 function applyDesktopWsBeforeSendHeaders(details, options) {
   const headers = details && details.requestHeaders ? { ...details.requestHeaders } : {};
   const opts = options && typeof options === 'object' ? options : {};
@@ -491,9 +529,6 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     !details ||
     details.webContentsId !== mainWindowId
   ) {
-    return headers;
-  }
-  if (mainFrame && details.frame && details.frame !== mainFrame) {
     return headers;
   }
 
@@ -511,6 +546,41 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
     if (key.toLowerCase() === 'origin') originKey = key;
   }
   const curOrigin = originKey ? String(headers[originKey] || '').trim().toLowerCase() : '';
+  const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
+
+  // Map Maker "Connect an AI" (/hub/ai/keys, /hub/ai/keys/revoke, /hub/ai/ws):
+  // Scoped strictly to the embedded /mapmaker subFrame inside mainWindow on serverOrigin.
+  // Chromium omits SameSite=Strict hub cookies inside an iframe whose top-level ancestor is file://,
+  // and nginx/hub require Sec-Fetch-Site: same-origin.
+  if (isMapMakerAiPath(pathname)) {
+    if (
+      !httpOrigin ||
+      !isSameOriginAsBase(details.url, httpOrigin) ||
+      parsedUrl.search ||
+      !mainFrame ||
+      !details.frame ||
+      details.frame === mainFrame ||
+      !isMapMakerUrl(details.frame.url, httpOrigin)
+    ) {
+      return headers;
+    }
+    const expectedType = pathname === '/hub/ai/ws' ? 'webSocket' : 'xhr';
+    if (rtype && rtype !== expectedType) {
+      return headers;
+    }
+    const expectedOrigin = httpOrigin.toLowerCase();
+    if (curOrigin && curOrigin !== expectedOrigin) {
+      return headers;
+    }
+    deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
+    headers['Sec-Fetch-Site'] = 'same-origin';
+    attachHubSessionCookie(headers, opts.cookieHeader);
+    return headers;
+  }
+
+  if (mainFrame && details.frame && details.frame !== mainFrame) {
+    return headers;
+  }
 
   if (isGameWsPath(pathname)) {
     if (httpOrigin && isSameOriginAsBase(details.url, httpOrigin)) {
@@ -531,23 +601,13 @@ function applyDesktopWsBeforeSendHeaders(details, options) {
       deleteHeaderCaseInsensitive(headers, 'sec-fetch-site');
       headers['Sec-Fetch-Site'] = 'same-origin';
     }
-    const cookieHeader = typeof opts.cookieHeader === 'string' ? opts.cookieHeader.trim() : '';
-    if (cookieHeader && httpOrigin) {
-      let cookieKey = '';
-      for (const key of Object.keys(headers)) {
-        if (key.toLowerCase() === 'cookie') cookieKey = key;
-      }
-      const existingCookie = cookieKey ? String(headers[cookieKey] || '').trim() : '';
-      if (!/(?:^|;\s*)(?:__Host-ants_hub|ants_hub|ants_dev_user)=/.test(existingCookie)) {
-        if (cookieKey && cookieKey !== 'Cookie') delete headers[cookieKey];
-        headers.Cookie = existingCookie ? `${existingCookie}; ${cookieHeader}` : cookieHeader;
-      }
+    if (httpOrigin) {
+      attachHubSessionCookie(headers, opts.cookieHeader);
     }
     return headers;
   }
 
   // Scoped strictly to mainWindow + mainFrame + exact /hub/img/<32hex>(.t)?.<jpg|png|gif> or /hub/pic/<32hex>.png on serverOrigin
-  const rtype = typeof details.resourceType === 'string' ? details.resourceType : '';
   const isImgResource = !rtype || rtype === 'image' || rtype === 'xhr';
   if (
     isImgResource &&
@@ -581,11 +641,17 @@ function applyMapMakerEmbedResponseHeaders(details, options) {
     if (lower === 'x-frame-options') {
       delete headers[key];
     } else if (lower === 'content-security-policy' && Array.isArray(headers[key])) {
-      headers[key] = headers[key].map((val) =>
-        typeof val === 'string'
-          ? val.replace(/\bframe-ancestors\s+(?:'none'|'self')/gi, 'frame-ancestors *')
-          : val
-      );
+      // Strip frame-ancestors cleanly rather than rewriting to `frame-ancestors *`:
+      // per W3C CSP, `*` excludes `file:`, which blocks the packaged Electron renderer
+      // from embedding /mapmaker?embed=1. All other CSP directives stay intact.
+      const cleaned = headers[key]
+        .map((val) => (typeof val === 'string' ? stripFrameAncestorsDirective(val) : val))
+        .filter((val) => (typeof val === 'string' ? val.length > 0 : true));
+      if (cleaned.length > 0) {
+        headers[key] = cleaned;
+      } else {
+        delete headers[key];
+      }
     }
   }
   return headers;

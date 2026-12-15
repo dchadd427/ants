@@ -2521,7 +2521,7 @@ function configureMapMakerEmbedHeaders() {
   if (!serverOrigin) return;
 
   // Single combined onHeadersReceived listener scoped strictly to mainWindow:
-  // - /mapmaker* (subFrame): strip X-Frame-Options & relax frame-ancestors for embedded Map Maker.
+  // - /mapmaker* (subFrame): strip X-Frame-Options & frame-ancestors so the file:// renderer can embed Map Maker while keeping all other CSP/COEP/COOP headers intact.
   // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame image/xhr): allow CORP cross-origin for file:// renderer while preserving sandbox CSP & nosniff.
   session.defaultSession.webRequest.onHeadersReceived(
     { urls: [`${serverOrigin}/mapmaker*`, `${serverOrigin}/hub/img/*`, `${serverOrigin}/hub/pic/*`], types: ['subFrame', 'image', 'xhr'] },
@@ -2550,13 +2550,14 @@ function configureDesktopGameWsHeaders() {
   const wsOrigin = `${wsProto}//${serverUrl.host}`;
   if (!httpOrigin || !wsOrigin) return;
 
-  // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow's mainFrame:
-  // - /ws and /ws/<shard> (strictly validated in applyDesktopWsBeforeSendHeaders): strip file:// or
-  //   null pseudo-origin so Electron identifies as a native desktop client.
-  // - /hub/ws: rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
-  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite=Lax cookies on
+  // Single combined onBeforeSendHeaders listener scoped strictly to mainWindow:
+  // - /ws and /ws/<shard> (mainFrame only): strip file:// or null pseudo-origin so Electron identifies as a native desktop client.
+  // - /hub/ws (mainFrame only): rewrite file:// or null pseudo-origin to server origin + Sec-Fetch-Site: same-origin,
+  //   and attach the stored HttpOnly hub session cookie (Chromium omits SameSite cookies on
   //   cross-site file:// -> ws(s):// WebSocket handshakes).
-  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png: set Sec-Fetch-Site: same-origin so nginx serves chat images and avatars.
+  // - /hub/img/<32hex>(.t)?.<jpg|png|gif> & /hub/pic/<32hex>.png (mainFrame only): set Sec-Fetch-Site: same-origin so nginx serves chat images and avatars.
+  // - /hub/ai/keys, /hub/ai/keys/revoke, /hub/ai/ws (embedded /mapmaker subFrame only): set Sec-Fetch-Site: same-origin
+  //   and attach the stored HttpOnly hub session cookie so Map Maker's "Connect an AI" works inside Electron.
   session.defaultSession.webRequest.onBeforeSendHeaders(
     {
       urls: [
@@ -2568,6 +2569,10 @@ function configureDesktopGameWsHeaders() {
         `${httpOrigin}/hub/ws`,
         `${httpOrigin}/hub/img/*`,
         `${httpOrigin}/hub/pic/*`,
+        `${httpOrigin}/hub/ai/keys`,
+        `${httpOrigin}/hub/ai/keys/revoke`,
+        `${wsOrigin}/hub/ai/ws`,
+        `${httpOrigin}/hub/ai/ws`,
       ],
       types: ['webSocket', 'image', 'xhr'],
     },
@@ -2578,11 +2583,17 @@ function configureDesktopGameWsHeaders() {
         mainFrame: alive ? mainWindow.webContents.mainFrame : null,
         httpOrigin,
       };
-      let isHubWs = false;
+      let needsHubCookie = false;
       try {
-        isHubWs = new URL(details.url).pathname === '/hub/ws';
+        const parsed = new URL(details.url);
+        needsHubCookie =
+          parsed.pathname === '/hub/ws' ||
+          (!parsed.search &&
+            (parsed.pathname === '/hub/ai/ws' ||
+              parsed.pathname === '/hub/ai/keys' ||
+              parsed.pathname === '/hub/ai/keys/revoke'));
       } catch (_err) {}
-      if (isHubWs && alive && details.webContentsId === opts.mainWindowId) {
+      if (needsHubCookie && alive && details.webContentsId === opts.mainWindowId) {
         fetchHubSessionCookieHeader(httpOrigin)
           .then((cookieHeader) => {
             const headers = applyDesktopWsBeforeSendHeaders(details, { ...opts, cookieHeader });
