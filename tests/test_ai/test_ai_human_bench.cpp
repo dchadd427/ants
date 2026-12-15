@@ -243,7 +243,7 @@ void run_human_bench_tests() {
             const uint32_t bomber = sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{own.x + 6, own.y + 6});
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{kFightHills[1].x + 2, kFightHills[1].y + 6});
             // Place a reachable Fire power-up (type 2 = Fire) nearby and light one tile of seat 0's gate ring
-            sim.grid_mut().place_powerup(static_cast<uint32_t>(own.x + 10), static_cast<uint32_t>(own.y + 6), 2);
+            sim.grid_mut().place_powerup(own.x + 10, own.y + 6, 2);
             const std::array<TileCoord, 8> ring = SabotageTask::ring_of(MapInfo(sim).hill(0));
             sim.grid_mut().place_firewall(static_cast<uint32_t>(ring[0].x), static_cast<uint32_t>(ring[0].y), 1);
 
