@@ -1,5 +1,5 @@
 {
- "note": "Mutants of the round trips of the seats (network protocol 31, docs/NETWORK_PORT.md 'Protocol 31') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): each breaks one rule of the Pings and the case that is named in 'expect' must notice. The host sends a Ping to every person once a second and a Pong measures it; the host tells everybody the numbers in a Pings message once a second, none for a person that has not answered lately (three seconds) and none for a seat that is no person here; a client answers every Ping, shows what it heard for four seconds, shows none for a number that is not known, a computer player and itself; the message has the type 43 and four u16 in nine bytes and nothing else; a hosting game reads its guests' numbers and tells 0 for its own seat; the card of the countdown and the list of connections have a number for every person and none for the computer player, and say \"server\" in every person's row. Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/pings_mutants.json --keep-going --jobs 1 --timeout 1500.",
+ "note": "Mutants of the round trips of the seats (network protocol 31, docs/NETWORK_PORT.md 'Protocol 31') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): each breaks one rule of the Pings and the case that is named in 'expect' must notice. The host sends a Ping to every person once a second and a Pong measures it; the host tells everybody the numbers in a Pings message once a second, none for a person that has not answered lately (three seconds) and none for a seat that is no person here; a client answers every Ping, shows what it heard for four seconds, shows the server's broadcast for every human seat including itself (falling back to local ping_ms() only before the first broadcast), and shows none for a number that is not known or a computer player; the message has the type 43 and four u16 in nine bytes and nothing else; a hosting game reads its guests' numbers and tells 0 for its own seat; the card of the countdown and the list of connections have a number for every person and none for the computer player, and say \"server\" in every person's row. Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/pings_mutants.json --keep-going --jobs 1 --timeout 1500.",
  "mutants": [
   {
    "id": "host_pings_every_ten_seconds",
@@ -176,6 +176,17 @@
    ],
    "test": "timeout 900 ./build/tests/test_app/test_hud_layout",
    "expect": "row words"
+  },
+  {
+   "id": "own_seat_ignores_server_broadcast",
+   "file": "include/ants_app/countdown_card.hpp",
+   "old": "if (broadcast_rtt_ms >= 0) return std::min<int32_t>(broadcast_rtt_ms, 999);",
+   "new": "if (!is_my_seat && broadcast_rtt_ms >= 0) return std::min<int32_t>(broadcast_rtt_ms, 999);",
+   "build": [
+    "test_hud_layout"
+   ],
+   "test": "timeout 900 ./build/tests/test_app/test_hud_layout",
+   "expect": "displayed_seat_ping_ms"
   }
  ]
 }

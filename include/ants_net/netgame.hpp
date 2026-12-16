@@ -412,9 +412,9 @@ public:
     /// that it handles (group moves, special orders, attacks, Stop) is also applied to the predicted engine at once and the answer is that engine's own verdict.
     sim::CommandResult submit(const sim::Command& command) override;
 
-    // ---- the round trips of the other people (protocol 31) ------------------------------------------------------------------------------------------
+    // ---- the round trips of the people (protocol 31) ------------------------------------------------------------------------------------------------
     /// The round trip in milliseconds of the person of `seat` to the host, as the host measures it with its own Pings and tells everybody once a second (a dedicated server's room, or the host of a game on
-    /// the local network); -1 for no number: this player's own seat (its own number is ping_ms()), a seat that is not a person that is here, a person that has not answered lately, no match yet
+    /// the local network), including this player's own seat (0 for a playing host's own seat); -1 for no number: a seat that is not a person that is here, a person that has not answered lately, no broadcast yet, or no match yet
     int32_t peer_rtt_ms(uint8_t seat) const noexcept;
 
     // ---- the prediction of one's own orders (prediction.hpp, docs/NETWORK_PORT.md "Prediction of one's own orders") --------------------------------------

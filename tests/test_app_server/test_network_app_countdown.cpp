@@ -312,11 +312,125 @@ void run_countdown_look_tests() {
             }
             ASSERT_EQ(with_words, people);
             ASSERT_EQ(rows.size(), with_bot ? 4u : 2u);
-            for (uint8_t seat = 0; seat < 4; ++seat) {                                                  // (NetGame says the same: another person's number, from the server; the player's own is the corner's own ping, a computer player's none)
+            for (uint8_t seat = 0; seat < 4; ++seat) {                                                  // (NetGame exposes the server's broadcast RTT for every human seat including my_seat, and -1 for bots or empty seats)
                 const int32_t ms = app.net()->peer_rtt_ms(seat);
-                if (!seats[seat].plays || seats[seat].computer || seat == app.net()->my_seat()) ASSERT_EQ(ms, -1);
+                if (!seats[seat].plays || seats[seat].computer) ASSERT_EQ(ms, -1);
                 else ASSERT_TRUE(ms >= 0 && ms < 999);
             }
         }
+    } TEST_END();
+
+    TEST_CASE("N5.108 Protocol 31 Ping Parity (Issue #189): Side-By-Side Clients Show Identical Server-Broadcast Pings For Every Seat Including Own Seat On Countdown Card And Connections Overlay, Falling Back To Local ping_ms() Only Before First Broadcast") {
+        Server srv;
+        ASSERT_TRUE(srv.listener != nullptr);
+        server::RoomSpec spec;
+        spec.code = "CDN-10";
+        spec.map = "TINY.LVL";
+        spec.players = 2;
+        spec.has_seed = true;
+        spec.seed = 4242;
+        spec.countdown_s = net::kMatchCountdownSeconds;
+        ASSERT_TRUE(srv.mgr.create_room(spec, srv.now).ok);
+
+        ApplicationConfig cfg_a = headless_config();
+        cfg_a.net_role = ApplicationConfig::NetRole::Join;
+        cfg_a.net_address = "127.0.0.1";
+        cfg_a.net_port = srv.port();
+        cfg_a.net_room = spec.code;
+        cfg_a.player_name = "Ana";
+        Application app_a;
+        ASSERT_TRUE(app_a.init(cfg_a));
+
+        ApplicationConfig cfg_b = headless_config();
+        cfg_b.net_role = ApplicationConfig::NetRole::Join;
+        cfg_b.net_address = "127.0.0.1";
+        cfg_b.net_port = srv.port();
+        cfg_b.net_room = spec.code;
+        cfg_b.player_name = "Bob";
+        Application app_b;
+        ASSERT_TRUE(app_b.init(cfg_b));
+
+        Hall hall{srv, &app_a, {}, &app_b};
+        ASSERT_TRUE(hall.until([&]() {
+            return app_a.state() == AppState::Playing && app_a.hud().is_match_countdown_active() &&
+                   app_b.state() == AppState::Playing && app_b.hud().is_match_countdown_active();
+        }, 15000));
+
+        const uint8_t seat_a = app_a.net()->my_seat();
+        const uint8_t seat_b = app_b.net()->my_seat();
+        ASSERT_TRUE(seat_a < 4u && seat_b < 4u && seat_a != seat_b);
+
+        // Before the server's first measured Pings broadcast (~1 s of server time), own seat falls back to local ping_ms()
+        // while the remote seat remains -1 until broadcast arrives.
+        ASSERT_TRUE(hall.until([&]() { return app_a.net()->ping_ms().has_value() && app_b.net()->ping_ms().has_value(); }, 2000));
+        ASSERT_EQ(app_a.net()->peer_rtt_ms(seat_a), -1);
+        ASSERT_EQ(app_b.net()->peer_rtt_ms(seat_b), -1);
+        const int32_t fallback_a = static_cast<int32_t>(std::min<uint32_t>(*app_a.net()->ping_ms(), 999u));
+        const int32_t fallback_b = static_cast<int32_t>(std::min<uint32_t>(*app_b.net()->ping_ms(), 999u));
+        ASSERT_EQ(app_a.hud().countdown_seats()[seat_a].ping_ms, fallback_a);
+        ASSERT_EQ(app_a.connection_seats()[seat_a].ping_ms, fallback_a);
+        ASSERT_EQ(app_a.hud().countdown_seats()[seat_b].ping_ms, -1);
+        ASSERT_EQ(app_a.connection_seats()[seat_b].ping_ms, -1);
+        ASSERT_EQ(app_b.hud().countdown_seats()[seat_b].ping_ms, fallback_b);
+        ASSERT_EQ(app_b.connection_seats()[seat_b].ping_ms, fallback_b);
+        ASSERT_EQ(app_b.hud().countdown_seats()[seat_a].ping_ms, -1);
+        ASSERT_EQ(app_b.connection_seats()[seat_a].ping_ms, -1);
+
+        // Advance the server clock in 80 ms jumps while each client advances 10 ms per step so the server's
+        // measured RTT (~80 ms) intentionally diverges from each client's local PingMeter (~0-20 ms).
+        for (int step = 0; step < 80; ++step) {
+            srv.now += 80;
+            srv.update();
+            ants_test::short_pause();
+            app_a.pump_network(0.010f);
+            app_a.update_simulation(0.010f);
+            app_b.pump_network(0.010f);
+            app_b.update_simulation(0.010f);
+            ants_test::short_pause();
+        }
+        // Drain any in-flight PingsMsg with clocks frozen so both clients hold the exact same latest broadcast.
+        for (int i = 0; i < 40; ++i) {
+            srv.update();
+            app_a.pump_network(0.0f);
+            app_b.pump_network(0.0f);
+            ants_test::short_pause();
+        }
+
+        ASSERT_TRUE(app_a.hud().is_match_countdown_active() && app_b.hud().is_match_countdown_active());
+        ASSERT_TRUE(app_a.net()->ping_ms().has_value() && app_b.net()->ping_ms().has_value());
+
+        const int32_t local_a = static_cast<int32_t>(std::min<uint32_t>(*app_a.net()->ping_ms(), 999u));
+        const int32_t local_b = static_cast<int32_t>(std::min<uint32_t>(*app_b.net()->ping_ms(), 999u));
+        const int32_t bcast_a_on_a = app_a.net()->peer_rtt_ms(seat_a);
+        const int32_t bcast_b_on_a = app_a.net()->peer_rtt_ms(seat_b);
+        const int32_t bcast_a_on_b = app_b.net()->peer_rtt_ms(seat_a);
+        const int32_t bcast_b_on_b = app_b.net()->peer_rtt_ms(seat_b);
+
+        // Confirm the server broadcast genuinely diverged from each client's local PingMeter.
+        ASSERT_TRUE(bcast_a_on_a >= 50 && bcast_a_on_a < 999);
+        ASSERT_TRUE(bcast_b_on_b >= 50 && bcast_b_on_b < 999);
+        ASSERT_TRUE(local_a < bcast_a_on_a);
+        ASSERT_TRUE(local_b < bcast_b_on_b);
+        ASSERT_EQ(bcast_a_on_a, bcast_a_on_b);
+        ASSERT_EQ(bcast_b_on_a, bcast_b_on_b);
+
+        // Both countdown cards and connections overlays must show the server-broadcast value for EVERY seat
+        // (including own seat, overriding the lower local ping_ms()), achieving exact side-by-side parity.
+        const auto cd_a = app_a.hud().countdown_seats();
+        const auto cd_b = app_b.hud().countdown_seats();
+        const auto conn_a = app_a.connection_seats();
+        const auto conn_b = app_b.connection_seats();
+
+        for (const uint8_t seat : {seat_a, seat_b}) {
+            const int32_t expected = app_a.net()->peer_rtt_ms(seat);
+            ASSERT_EQ(cd_a[seat].ping_ms, expected);
+            ASSERT_EQ(cd_b[seat].ping_ms, expected);
+            ASSERT_EQ(conn_a[seat].ping_ms, expected);
+            ASSERT_EQ(conn_b[seat].ping_ms, expected);
+        }
+        ASSERT_TRUE(cd_a[seat_a].ping_ms != local_a);
+        ASSERT_TRUE(cd_b[seat_b].ping_ms != local_b);
+        ASSERT_TRUE(conn_a[seat_a].ping_ms != local_a);
+        ASSERT_TRUE(conn_b[seat_b].ping_ms != local_b);
     } TEST_END();
 }

@@ -12,6 +12,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 #include <string>
 
 #include "ants_app/display_name.hpp"
@@ -190,6 +191,15 @@ inline CountdownRowWords countdown_row_words(const CountdownSeat& who, bool mine
     w.tag = who.shows_ping ? "server" : "in";
     if (who.shows_ping) w.ping = who.ping_ms >= 0 ? std::to_string(std::min<int32_t>(who.ping_ms, 999)) + " ms" : "-- ms";
     return w;
+}
+
+/// Ping (in ms, clamped to 999, or -1 if unavailable) shown for one seat on the countdown card and connections overlay:
+/// prefer the server-broadcast RTT (`broadcast_rtt_ms`, protocol 31) for every seat including the local player so side-by-side
+/// clients display identical values; fall back to `local_ping_ms` only for the local player before the first server broadcast arrives.
+inline int32_t displayed_seat_ping_ms(int32_t broadcast_rtt_ms, bool is_my_seat, std::optional<uint32_t> local_ping_ms) noexcept {
+    if (broadcast_rtt_ms >= 0) return std::min<int32_t>(broadcast_rtt_ms, 999);
+    if (is_my_seat && local_ping_ms) return static_cast<int32_t>(std::min<uint32_t>(*local_ping_ms, 999u));
+    return -1;
 }
 
 /// The color of a number by how good the round trip is (net::ping_quality): green under 80 ms, gold under 150, red from there, gray for no number (the card's rows and the list of connections in a match)
