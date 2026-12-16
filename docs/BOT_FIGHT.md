@@ -2,6 +2,37 @@
 
 The Hard computer player ([BOTS.md](BOTS.md)) took too few chances to kill an ant, and stood around on many maps. This page says what was found, what the Hard player does now, and what was measured. Easy and Medium are not changed (except for the counters of the section on hazards on another hill's ground, which Medium shares).
 
+## Hard Round 6.1 (#184)
+
+The TREASURE replay behind #180 and #184 showed a defender receiving an escape and a later stop on the same look. Hard now drops stale recalls, tracks the actual send time of a flank, and gives returning defenders up to 60 ticks to disengage. A new intrusion inside the base can still call them back. Defenders within five tiles of home return to work. A closed east hole or a Thief carrying food no longer ties up a keeper.
+
+Hard checks deflected knockbacks and nearby attackers before valuing a water kill. Only a local wall justifies a fire flank. One fighter opens while a partner approaches a separate tile. Wounded specialists withdraw earlier, and an aborted mining trip sends the Bomber home with a 160-tick mining cooldown. Loaded Thieves check newly visible bombs and take a homeward escape arc under pursuit. Survival retains the carrier for 40 ticks so the gate cannot immediately reverse the turn.
+
+With no opposing Fire Ant or reachable Fire Hat, one healthy Fire Ant can siege even with three ants left. It approaches a safe casting stand, lights dry ground, waits for visible fire, then follows a cardinal route to the gate ring. A blocked branch can leave it waiting on fire. A lit wall is never clicked with a special order, which would extinguish it. The caster relights gaps after expiry. Enemy Fire capability and nearby Bombers interrupt the plan. With eggs, an open hill and at least 1,800 ticks left, Hard can order up to six replacement hatches to rebuild to five ants, or six when at least 500 behind. The score threshold is 400 solo or 800 allied, falling to 200 with three ants or fewer.
+
+Mud movement uses timed HUD clicks. Fighters close across mud and switch to an attack in reach. Harvest, delivery, pickup, raid, siege and escape walks can start a chain after leaving grass. The last click preserves the destination. Hard limits chains across the team and skips routine chains during urgent orders or a home fire. AI62.36-42 exercise these decisions.
+
+A first run exposed a command budget overrun. Timed mud follow-ups now wait for available clicks and expire if they miss their window. In AI62.42 the timed crossing took 136 ticks versus 141 walking. The fixture also starts a pickup on grass, checks the switch on mud, and checks that combat suppresses routine trips. AI11.9 and AI20.2 count the full draft separately from the opener's attack. AI62.33 places the threat at the new eight-tile boundary.
+
+The first complete run exposed seven failures in Part 2. AI25.9 showed that a flanked three-worker hunt needed to release its finishers after the first hits. In AI34.5 the guards walked across an incoming Thief's path. With an open hole they now cover the approach and wait until the moving target is within two tiles. Both styles landed three blows before the fourth raid.
+
+AI31.4b counts both flank moves and attack orders from the far shore. AI36.11 checks the healing lock until the Worker recovers to full health. The original AI39 and AI58.6 tests exposed two more problems. An aborted pile trip could block the next home mine in the alternating schedule. With that option enabled, the Bomber avoids a two-tile area around the aborted pile approach for 600 ticks. Applying the area cooldown to all mining hurt the TREASURE result. Only the individual 160-tick retreat cooldown applies to every abort. When mining on a carrier route is allowed, the bot also keeps clear of depleted pile cells.
+
+On islands, launching before returning to the home island cost Thieves their deposits. A loaded Thief now checks whether a pursuer can reach it across water. Without a bomb or knockback hazard, it only changes course for an escape tile closer to home. Both the mining and endgame island comparisons retain their original settings and thresholds.
+
+Full matches on seeds 1-4The final Release run passed AI62 (42/42 using ANTS_TEST_FILTER), Part 1 (406/406) and Part 2 (331/331). AI62 is included in Part 1. Fog bots passed 6/6, AI worker 23/23, history details 31/31, history deaths 37/37, replay application 48/48, match report 25/25 and arena self-tests 191/191. Strict Clang checks and the LF-normalized check of 1,975 mutations in 58 matching specs passed.
+
+Full matches on seeds 1-4 with rotated seats and four threads gave the following results by score. All 32 replays matched.
+
+| Hard opponent | Map | Wins-draws-losses | Standard score | Opponent score |
+|---|---|---|---:|---:|
+| Human | TREASURE | 7-0-1 | 20765 | 16580 |
+| Human | SMALL | 5-1-2 | 14830 | 13450 |
+| Predator | TREASURE | 5-0-3 | 12355 | 7375 |
+| Predator | SMALL | 5-0-3 | 10795 | 10175 |
+
+The results against Predator fell from the previous round's 8-0-0 and 7-0-1. The arena still recorded two prolonged can't-go loops across the Predator matches. The two-defender fixture covers the opening orders only.
+
 ## Hard Round 6 (#180)
 
 The TREASURE replay showed a solo Bomber repeatedly walking past a defended hill, defenders abandoning a wounded target or chasing a runner, and a late push breaking up for food.
@@ -243,15 +274,15 @@ Playtest analysis on `TREASURE.LVL` showed a lone Combat Ant locking onto a flee
 
 ## Round 3 tactical discipline (`r3_tactics`, Issue #81)
 
-Live replay diagnostics from Round 2 playtesting on `TREASURE.LVL` (`ants-TREASURE-20261215-135505.antsrep`) revealed six tactical gaps on Hard — all implemented cleanly under `LevelPlan::r3_tactics` (Hard-only, cleared in `without_score_batch()` so legacy `score_batch=0` fixtures stay bit-identical):
+Live replay diagnostics from Round 2 playtesting on `TREASURE.LVL` (`ants-TREASURE-20261215-135505.antsrep`) revealed six tactical gaps on Hard  -  all implemented cleanly under `LevelPlan::r3_tactics` (Hard-only, cleared in `without_score_batch()` so legacy `score_batch=0` fixtures stay bit-identical):
 
 1. **Multi-ant chase leash & base-guard strength (`FightTask`, `defence.cpp`):** `base_guard_strength()` counts food-carrying defenders standing inside their own base (`in_base`), and `FightTask::run_fight` tracks `prev_target_hill_d` to abort & recall any pursuing pack (not just isolated ants) being baited by a fleeing runner into the enemy hill perimeter unless landing an adjacent one-blow kill or holding a decisive breach odds margin (`110%` assault / `150%` defence vs `base_guard_strength`).
-2. **Full-HP gate & pre-sabotage healing (`SabotageTask`):** Wounded Fire Ants (`hp < 10`) are never sent across the map for offensive sabotage — when the own hill is enterable and unsealed, `SabotageTask` routes the Fire Ant home into `healing_` until `hp == 10` before launching (`heals_started()`). When the home hill is unenterable/sealed, sabotage requires `hp >= 8`.
+2. **Full-HP gate & pre-sabotage healing (`SabotageTask`):** Wounded Fire Ants (`hp < 10`) are never sent across the map for offensive sabotage  -  when the own hill is enterable and unsealed, `SabotageTask` routes the Fire Ant home into `healing_` until `hp == 10` before launching (`heals_started()`). When the home hill is unenterable/sealed, sabotage requires `hp >= 8`.
 3. **Protect-the-lead score-lead discipline (`tactics.cpp`, `SabotageTask`, `HarassTask`, `FightTask`):** `standing_of()` computes `lead`, `lead_pct`, and `lead_tier` (`0` normal, `1` comfortable lead past opening, `2` commanding lead). At tier 1, lone sabotage requires Combat escorts, `HarassTask` avoids enemy bases and far-half targets, and assaults/skirmishes demand `+30%` higher odds; at tier 2, offensive sabotage/harass/assaults pause to lock down the lead while keeping aggressive pressure when tied, behind, or early game.
 4. **Vulnerable special-cast threat guard (`standard_tasks_shared.hpp`, `WallTask`, `SabotageTask`, `BombTask`, `MineTask`, `IslandTask`, `FlowerLinkTask`):** Before starting any interruptible cast (`Fire` ignite/extinguish, `Bomber` plant/defuse, or land-side `Swimmer` bridge dig), `cast_threatened()` checks both caster tile and target tile against nearby enemies in actionable melee states (`Idle`, `GuardIdle`, `Walking`, `Attacking`, `CantGo`). Underwater `Swimmer` bridge digging (`kTerrainWater`) is invulnerable to melee and is **never** blocked.
 5. **Sealed-in activity (`StandardBot`, `MineTask`, `FightTask`):** `tactics_.sealed_in` flags when the own hill is fire-sealed; `MineTask` keeps Bombers laying defensive home mines around the sealed base even at zero surplus, low ant count (`<= 2`), or before `mine_home_after`, and `FightTask::start_intruder_fights` engages walking enemy Fire/Thief ants inside the sealed base.
-6. **Self-defence under reserve, stun-cancel & HUD-parity mud humping (`FightTask`, `RetreatTask`, `defence.cpp`, `standard_tasks_shared.hpp`):** Struck ants at the last-ant reserve (`<= reserve_of`) and struck `wall_keeper` Fire Ants now self-defend or sidestep away from water (`water_push_danger` / `safe_escape_tile`), cancel `UnitState::Stunned` (action 3, accepted by `can_take_user_order`) immediately instead of waiting out the stun, and execute rhythmic `Orders::chain` mud-humping (100% HUD-parity `GroupMove` clicks, saving 10.5%–18.8% across mud) in `RetreatTask`.
-- **Regression tests & benchmark:** `AI62.10`–`AI62.15` in `tests/test_ai/test_ai_human_bench.cpp`; 24 rotated `bot_arena` games `standard:hard` vs `human:hard` on `TREASURE` & `SMALL` (seeds `1..6`): `19/24` wins, `12/12` on `TREASURE` (`2,982` avg score, `+334` pts/game over Round 2 baseline `2,648`), `7/12` on `SMALL` (`1,825` vs `1,729` avg), can't-go reactions `-28.3%` (`495 -> 355`), refused orders `-22.2%` (`99 -> 77`, `3.3` per 1,000), `24/24` replay-verified with `0` filtered / `0` rejected orders.
+6. **Self-defence under reserve, stun-cancel & HUD-parity mud humping (`FightTask`, `RetreatTask`, `defence.cpp`, `standard_tasks_shared.hpp`):** Struck ants at the last-ant reserve (`<= reserve_of`) and struck `wall_keeper` Fire Ants now self-defend or sidestep away from water (`water_push_danger` / `safe_escape_tile`), cancel `UnitState::Stunned` (action 3, accepted by `can_take_user_order`) immediately instead of waiting out the stun, and execute rhythmic `Orders::chain` mud-humping (100% HUD-parity `GroupMove` clicks, saving 10.5%-18.8% across mud) in `RetreatTask`.
+- **Regression tests & benchmark:** `AI62.10`-`AI62.15` in `tests/test_ai/test_ai_human_bench.cpp`; 24 rotated `bot_arena` games `standard:hard` vs `human:hard` on `TREASURE` & `SMALL` (seeds `1..6`): `19/24` wins, `12/12` on `TREASURE` (`2,982` avg score, `+334` pts/game over Round 2 baseline `2,648`), `7/12` on `SMALL` (`1,825` vs `1,729` avg), can't-go reactions `-28.3%` (`495 -> 355`), refused orders `-22.2%` (`99 -> 77`, `3.3` per 1,000), `24/24` replay-verified with `0` filtered / `0` rejected orders.
 
 ## Hard Round 5 (issue #142)
 
@@ -264,7 +295,7 @@ Hard enables `r5_tactics`. Compare seats with `standard+r5=1:hard` and `standard
 - During an active siege, one free Combat Ant or Worker with at least 6 HP can step onto an open gate-ring tile to deny ignition, even when the caster stands on fire. The bot checks knockback from the proposed tile, leaves the east thief-hole walls clear and respects survival orders. A safe blocker stays on its tile while a caster threatens it within two steps. Attacks and Thief interception take priority at every look.
 - Replacement hatching requires a score of 400 solo or 800 allied, with a 400-tick cooldown and three-click cap. The arena-only `predator:hard` exercises focus attacks, paired Fire pressure and successive Thief raids. AI62.17 and AI62.19 through AI62.26 cover these decisions.
 
-The first rotated comparison against `standard+r5=0:hard` exposed a wasted trip on TREASURE. Escorts could leave before the caster had any safe ignition. Checking for a viable cast before recruiting and releasing the group when no target remains improved the mean TREASURE margin from −311.67 to +54.17 points. The rerun still lost eight of twelve games there. Across TREASURE, SMALL and ISLANDS the result was 18–18. Against Human and Predator on the first two maps, Hard won 18 and 20 of 24 respectively, with one draw against Human. All 84 full games replayed successfully (seeds 1–6, both seat orders, four threads).
+The first rotated comparison against `standard+r5=0:hard` exposed a wasted trip on TREASURE. Escorts could leave before the caster had any safe ignition. Checking for a viable cast before recruiting and releasing the group when no target remains improved the mean TREASURE margin from -311.67 to +54.17 points. The rerun still lost eight of twelve games there. Across TREASURE, SMALL and ISLANDS the result was 18-18. Against Human and Predator on the first two maps, Hard won 18 and 20 of 24 respectively, with one draw against Human. All 84 full games replayed successfully (seeds 1-6, both seat orders, four threads).
 
 AI25.8 now runs both TREASURE diagonals. Widening the search did not produce safe mines on seats 0/2, and allowing mines in carrier lanes risked blocking food deliveries. With the route filter intact, seats 1/3 planted 65 mines across eight games. The test requires at least eight mines across 16 games and checks hunts and banking on each diagonal. AI58.17 keeps the ferry on for ISLANDS seed 1 and turns it off for seed 10 so the guard has a stranded load to release. Both seeds check the 600-tick rule on and off and replay both games. The Release run passed 721 AI cases, 23 worker cases, 25 match-report cases and 191 arena self-checks.
 
@@ -274,13 +305,13 @@ The TREASURE playtest exposed a conflict between protecting the gate and contest
 
 Hard skips offensive pile mining in the last 3,000 ticks while food remains. In the last 5,400 ticks or beyond 24 tiles from home, it requires enemy activity within ten tiles of the pile unless the pile is within 22 tiles of home. A bounded flood fill rejects mine placements that leave an approach in a pocket of fewer than four tiles. AI62.26 through AI62.30 cover the gate, raids, mining, long casts, escape and harvest orders.
 
-All 84 full matches passed replay checks with seeds 1–6, rotated seats and four threads. Results are Hard wins, losses and draws. Margins are mean points per game.
+All 84 full matches passed replay checks with seeds 1-6, rotated seats and four threads. Results are Hard wins, losses and draws. Margins are mean points per game.
 
 | Opponent | TREASURE | SMALL | ISLANDS | Total | Margin |
 | --- | --- | --- | --- | --- | ---: |
-| Human Hard | 11–1–0 | 9–2–1 | N/A | 20–3–1 | +347.29 |
-| Predator Hard | 9–3–0 | 10–2–0 | N/A | 19–5–0 | +366.88 |
-| Hard with `r5=0` | 5–7–0 | 9–3–0 | 6–6–0 | 20–16–0 | +14.31 |
+| Human Hard | 11-1-0 | 9-2-1 | N/A | 20-3-1 | +347.29 |
+| Predator Hard | 9-3-0 | 10-2-0 | N/A | 19-5-0 | +366.88 |
+| Hard with `r5=0` | 5-7-0 | 9-3-0 | 6-6-0 | 20-16-0 | +14.31 |
 
 Three historical comparisons use the pre-Round-5 plan on both sides, with their original seeds and thresholds. AI22.10 measured 354 versus 398 refused orders with the older movement fixes on and off. With Round 5 enabled the counts were 317 versus 330, below the required 10% improvement. AI25.8 saw no gate hunts on one diagonal with Round 5 enabled. Its gate-hunt counter excludes direct intrusion responses. The isolated comparison recorded 56 and 60 hunts and 200 mines across both diagonals. AI62.27 checks the actual Hard attack orders at the hole. AI58.7 isolates the original Fire Hat bridge comparison after the combined plan fell below three return tiles. AI53.10 now checks the shipped Hard seats in the arena on TREASURE seeds 1 and 6. The island fixture disables idle tactics and failed the 2,000-tick wall check on seed 1, while the full plan completed all three walls for all four seats on both seeds.
 

@@ -945,6 +945,8 @@ void run_heal_tests() {
             for (int t = 0; t < 200; ++t) {
                 keep_attacking(sim, 1, enemy, victim);
                 rig.tick();
+                // Once fully healed and released, this worker can legitimately defend again.
+                if (heal && sim.get_unit(hurt_ant).hp == 10) break;
                 for (const uint32_t d : rig.as<StandardBot>().fight().defenders_of(enemy)) defenders.insert(d);
                 fight_held = fight_held || rig.as<StandardBot>().ledger().owner(hurt_ant) == StandardBot::kFight;
             }

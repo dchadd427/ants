@@ -6,6 +6,7 @@
 #include <iterator>
 
 #include "ants_ai/island_info.hpp"
+#include "ants_ai/opportunity_task.hpp"
 #include "ants_sim/movement_tables.hpp"
 
 namespace ants::ai {
@@ -37,12 +38,138 @@ void SabotageTask::release_escorts(AntLedger& ledger) {
     escort_since_ = 0;
 }
 
+// Reverse cardinal flood from open ring tiles. Only a confirmed wall
+// can be a movement goal after the first ignition.
+bool SabotageTask::siege(TaskContext& c, const HillInfo& hill) {
+    using Tile = sim::TileCoord;
+    const auto& v = c.view;
+    const auto& grid = v.grid();
+    const auto now = v.tick();
+    const auto ring = ring_of(hill);
+    const auto* caster = find_ant(v.mine(), tactics_.siege_caster);
+    const bool fresh = !caster;
+    if (fresh) {
+        if (now < retry_) return false;
+        for (const auto& a : v.mine()) {
+            if (a.type != sim::AntType::Fire || a.hp < 8 || a.holding || !a.takes_orders() ||
+                (a.id == tactics_.wall_keeper && tactics_.wall_demand && !east_state(grid, c.map.hill(c.seat)).shut()) ||
+                (c.ledger.owner(a.id) != id() && c.ledger.rank(c.ledger.owner(a.id)) > 1)) continue;
+            if (!caster || a.tile.chebyshev_dist(hill.entrance) < caster->tile.chebyshev_dist(hill.entrance)) caster = &a;
+        }
+        if (!caster || v.has_pending_path(caster->id)) return false;
+        anchor_ = job_tile_ = {-1, -1};
+    } else if (c.ledger.owner(caster->id) != id() || caster->type != sim::AntType::Fire ||
+               caster->holding || caster->hp < 5) return false;
+    const Tile here = caster->tile;
+    const bool lit = grid.has_fire_at(here) && here.chebyshev_dist(hill.entrance) <= 10;
+    const auto safe = [&](Tile t) {
+        if (!grid.in_bounds(t) || grid.has_bomb_at(t) || standard_detail::bomber_near(v, t)) return false;
+        for (int y = -1; y <= 1; ++y) for (int x = -1; x <= 1; ++x) {
+            const Tile n{t.x + x, t.y + y};
+            if (grid.in_bounds(n) && grid.terrain_class_at(n) == sim::movement::kTerrainWater) return false;
+        }
+        return true;
+    };
+    if (standard_detail::bomber_near(v, here)) return false;
+    if (!caster->takes_orders() || now < retry_ || v.has_pending_path(caster->id)) return true;
+    if (job_tile_.x >= 0 && !grid.has_fire_at(job_tile_) && now < job_decided_ + 60u) return true;
+    const auto ignite = [&](Tile tile) {
+        c.orders.special(ant_, tile, Priority::Urgent);
+        job_tile_ = tile;
+        job_sent_ = kPending;
+        job_decided_ = now;
+        ++walls_ordered_;
+        retry_ = now + 12u;
+    };
+    const auto advance = [&](Tile tile) {
+        if (safe(tile) && grid.has_fire_at(tile) && !occupied(v, tile)) {
+            c.orders.move({ant_}, tile, Priority::Urgent);
+            retry_ = now + 12u;
+        }
+    };
+    if (job_tile_.x >= 0 && grid.has_fire_at(job_tile_) &&
+        std::abs(here.x - job_tile_.x) + std::abs(here.y - job_tile_.y) == 1 &&
+        safe(job_tile_) && !occupied(v, job_tile_)) {
+        advance(job_tile_);
+        return true;
+    }
+    job_tile_ = {-1, -1};
+    if (fresh) {
+        if (!c.ledger.take(caster->id, id())) return false;
+        ant_ = tactics_.siege_caster = caster->id;
+        working_ = true;
+    }
+    if (lit || anchor_.x < 0) {
+        const auto key = [&](Tile t) { return standard_detail::tile_index(grid, t); };
+        std::vector<Tile> queue;
+        std::map<size_t, Tile> next;
+        const auto add = [&](Tile t, Tile parent) {
+            if (!grid.in_bounds(t) || t.chebyshev_dist(hill.entrance) > 10 || next.count(key(t)) ||
+                (!grid.has_fire_at(t) && !bomb_ground(grid, t)) || (t != here && occupied(v, t)) || !safe(t)) return;
+            queue.push_back(t);
+            next[key(t)] = parent;
+        };
+        for (const auto t : ring) if (grid.in_bounds(t) && !grid.has_fire_at(t)) add(t, t);
+        if (queue.empty()) {
+            if (!lit) return false;
+            if (std::find(ring.begin(), ring.end(), here) != ring.end()) return true;
+            for (const auto t : ring) if (grid.in_bounds(t) && grid.has_fire_at(t)) add(t, t);
+        }
+        constexpr Tile dirs[] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+        for (size_t i = 0; i < queue.size() && (!lit || !next.count(key(here))); ++i) {
+            const auto t = queue[i];
+            for (const auto d : dirs) add({t.x + d.x, t.y + d.y}, t);
+        }
+        if (lit) {
+            if (!next.count(key(here))) return true;
+            const auto t = next.at(key(here));
+            if (grid.has_fire_at(t)) advance(t);
+            else ignite(t);
+            return true;
+        }
+        std::stable_sort(queue.begin(), queue.end(), [&](Tile x, Tile y) {
+            return here.chebyshev_dist(x) < here.chebyshev_dist(y);
+        });
+        for (const auto t : queue) {
+            const int radius = t.chebyshev_dist(hill.entrance);
+            if (radius < 4 || radius > 8 || grid.has_fire_at(t) || t == here) continue;
+            int closest = 10000;
+            for (const auto d : dirs) {
+                const Tile s{t.x + d.x, t.y + d.y};
+                if (s.chebyshev_dist(here) >= closest || !safe(s) || (s != here && occupied(v, s)) ||
+                    !MapInfo::walkable(grid, c.seat, s, v.walk_context()) || !walk_reaches(c.map, c.seat, here, s)) continue;
+                AntView probe = *caster;
+                probe.tile = s;
+                if (cast_threatened(v, probe, t)) continue;
+                closest = s.chebyshev_dist(here);
+                anchor_ = t;
+                stand_ = s;
+            }
+            if (anchor_.x >= 0) break;
+        }
+        if (anchor_.x < 0) { retry_ = now + 60u; return false; }
+    }
+    if (!safe(anchor_) || !safe(stand_) || !bomb_ground(grid, anchor_) || occupied(v, anchor_) ||
+        standard_detail::push_risk(v, *caster) || cast_threatened(v, *caster, anchor_)) {
+        if (!fresh && caster->state == sim::UnitState::Walking) c.orders.stop({ant_}, Priority::Urgent);
+        retry_ = now + 40u;
+        return false;
+    }
+    if (here == stand_) ignite(anchor_);
+    else if (fresh || caster->state != sim::UnitState::Walking) {
+        c.orders.move({ant_}, stand_, Priority::Normal);
+        retry_ = now + 16u;
+    }
+    return true;
+}
+
 void SabotageTask::step(TaskContext& c) {
     const BotView& v = c.view;
     const uint64_t now = v.tick();
     const LevelPlan& plan = tactics_.plan;
     const auto give_back = [&]() {
         if (ant_ != 0 && c.ledger.owner(ant_) == id()) c.ledger.release(ant_, id());
+        tactics_.siege_caster = 0;
         working_ = false;
         healing_ = false;
         heal_since_ = 0;
@@ -54,6 +181,42 @@ void SabotageTask::step(TaskContext& c) {
     if (plan.r5_tactics) {
         const auto* caster = find_ant(v.mine(), ant_);
         const auto fires = std::count_if(v.mine().begin(), v.mine().end(), [](const auto& a) { return a.type == sim::AntType::Fire; });
+        // Check the monopoly before ordinary roster and escort restrictions.
+        const auto& own = c.map.hill(c.seat);
+        const bool spare = fires >= 2 || (fires == 1 && own.present && v.has_grid() && east_state(v.grid(), own).shut() &&
+            std::none_of(v.others().begin(), v.others().end(), [&](const auto& e) {
+                return e.hp && e.team != v.ally() && !e.holding && in_base(own, e.tile);
+            }));
+        if (plan.sabotage && spare && !tactics_.base_fire_in && v.mine().size() >= 3u && v.has_grid() &&
+            !v.fog_of_war() && now >= plan.sabotage_after && (tactics_.siege_caster || v.ticks_left() >= 900u) &&
+            std::none_of(v.others().begin(), v.others().end(), [&](const auto& e) {
+                return e.team != v.ally() && e.hp && e.type == sim::AntType::Fire;
+            })) {
+            int foe = -1;
+            bool pickup = false;
+            for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+                const auto& row = v.rows()[t];
+                if (t == c.seat || t == v.ally() || !row.present || row.dropped || !c.map.hill(t).present) continue;
+                for (const auto& p : v.powerups()) {
+                    if (p.kind == sim::AntType::Fire && reachable_by(c.map, t, p.tile)) pickup = true;
+                }
+                if (foe < 0 || row.score > v.rows()[static_cast<size_t>(foe)].score) foe = t;
+            }
+            if (tactics_.siege_caster && target_ >= 0 && !v.rows()[static_cast<size_t>(target_)].dropped) foe = target_;
+            if (!pickup && foe >= 0) {
+                release_escorts(c.ledger);
+                target_ = foe;
+                if (siege(c, c.map.hill(static_cast<uint8_t>(foe)))) return;
+                give_back();
+                return;
+            }
+        }
+        if (tactics_.siege_caster) {
+            if (caster && c.ledger.owner(ant_) == id() && caster->state == sim::UnitState::Walking)
+                c.orders.stop({ant_}, Priority::Urgent);
+            give_back();
+            return;
+        }
         const bool pause = tactics_.base_fire_in || fires <= 1 || v.mine().size() <= 4u;
         if (caster && c.ledger.owner(ant_) == id()) {
             if (pause && caster->state == sim::UnitState::Walking) c.orders.stop({ant_}, Priority::Urgent);

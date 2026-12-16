@@ -28,6 +28,7 @@
 #include <vector>
 
 #include "ai_test.hpp"
+#include "../../src/ants_ai/standard_tasks_shared.hpp"
 #include "ants_ai/arena.hpp"
 #include "ants_ai/defence.hpp"
 #include "ants_ai/standard_bot.hpp"
@@ -1356,7 +1357,7 @@ void run_human_bench_tests() {
         const auto keeper = sim.spawn_unit(0, sim::AntType::Fire, {9, 6});
         const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {11, 9});
         const auto runner = sim.spawn_unit(1, sim::AntType::Worker, {14, 9});
-        sim.spawn_unit(1, sim::AntType::Thief, {17, 6});
+        sim.spawn_unit(1, sim::AntType::Thief, {15, 6});  // Eight tiles from the open hole.
         const MapInfo map(sim);
         Tactics tactics;
         tactics.plan = plan_for(Level::Hard);
@@ -1442,5 +1443,336 @@ void run_human_bench_tests() {
             ASSERT_EQ(p.opening_order[1], sim::AntType::Bomber);
         }
         ASSERT_EQ(variants.size(), 4u);
+    } TEST_END();
+
+    TEST_CASE("AI62.36 A second intrusion takes over a walking defender without a stale stop") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6236);
+        sim.grid_mut().set_anthill(0, {20, 40});
+        for (int i = 0; i < 6; ++i) sim.spawn_unit(0, sim::AntType::Worker, {5 + i, 5});
+        const auto first = sim.spawn_unit(1, sim::AntType::Fire, {24, 41});
+        const auto defender = sim.spawn_unit(0, sim::AntType::Fire, {26, 42});
+        sim.spawn_unit(0, sim::AntType::Combat, {25, 42});
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.defenders = 2;
+        AntLedger ledger;
+        Profile profile{};
+        FightTask fight(StandardBot::kFight, tactics);
+        const auto look = [&]() {
+            Orders orders;
+            const auto view = BotView::build(sim, 0, &map);
+            TaskContext c{view, orders, ledger, profile, map, 0};
+            fight.step(c);
+            return orders;
+        };
+        look();
+        ASSERT_EQ(ledger.owner(defender), StandardBot::kFight);
+        sim.remove_unit_silent(first);
+        const auto second = sim.spawn_unit(1, sim::AntType::Fire, {24, 42});
+        sim.get_unit(defender).state = sim::UnitState::Walking;
+        sim.mark_world_state_dirty();
+        const auto next = look();
+        const auto team = fight.defenders_of(second);
+        ASSERT_TRUE(std::find(team.begin(), team.end(), defender) != team.end());
+        ASSERT_TRUE(std::any_of(next.intents().begin(), next.intents().end(), [&](const auto& in) {
+            return in.command.type == CommandType::GroupMove && in.command.ants.front() == defender;
+        }));
+        ASSERT_FALSE(ordered(next, defender, CommandType::Stop, {0, 0}));
+    } TEST_END();
+
+    TEST_CASE("AI62.37 Deflected and second-attacker drowning override a favorable water push") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6237);
+        sim.spawn_unit(0, sim::AntType::Fire, {26, 42});
+        sim.spawn_unit(1, sim::AntType::Worker, {25, 42});
+        sim.grid_mut().set_terrain_class(24, 42, sim::movement::kTerrainWater);
+        sim.grid_mut().get_cell_mut(27, 42).static_solid = true;
+        for (const int y : {41, 43}) sim.grid_mut().set_terrain_class(27, y, sim::movement::kTerrainWater);
+        const auto check = [&]() {
+            const auto view = BotView::build(sim, 0);
+            const auto& a = view.mine().front();
+            const auto& foe = view.others().front();
+            ASSERT_TRUE(knock_landing(view, a, foe).hazard == Hazard::Water);
+            ASSERT_TRUE(standard_detail::push_risk(view, a));
+            ASSERT_EQ(TradeEvaluator{view}.score(a, foe), -1000);
+        };
+        check();
+        sim.grid_mut().get_cell_mut(27, 42).static_solid = false;
+        sim.spawn_unit(1, sim::AntType::Thief, {25, 41});
+        check();
+        const MapInfo map(sim);
+        StandardBot bot(plan_for(Level::Hard));
+        bot.start(BotContext{0, Profile{}, 1, &map});
+        Orders orders;
+        bot.think(BotView::build(sim, 0, &map), orders);
+        ASSERT_FALSE(ordered(orders, 1, CommandType::GroupAttack, {25, 42}));
+    } TEST_END();
+
+    TEST_CASE("AI62.38 TREASURE three-Fire monopoly crosses confirmed walls and replenishes past three hatches") {
+        sim::SimulationEngine sim;
+        sim.init(level_of("TREASURE"), 6238, 3);
+        for (uint8_t team : {uint8_t{0}, uint8_t{1}}) {
+            for (auto id : ants_of(sim, team)) sim.remove_unit_silent(id);
+        }
+        const auto initial = BotView::build(sim, 0);
+        for (const auto& p : initial.powerups()) if (p.kind == sim::AntType::Fire) sim.grid_mut().clear_powerup(p.tile.x, p.tile.y);
+        const MapInfo map(sim);
+        const auto& hill = map.hill(1);
+        const auto own = map.hill(0).origin;
+        const auto caster = sim.spawn_unit(0, sim::AntType::Fire, {hill.origin.x - 5, hill.origin.y});
+        for (int i = 0; i < 2; ++i) sim.spawn_unit(0, sim::AntType::Fire, {own.x - 1, own.y + i});
+        for (int i = 0; i < 5; ++i) sim.spawn_unit(1, sim::AntType::Worker, {hill.origin.x + 4, hill.origin.y + i});
+        sim.set_player_score(1, 800);
+        auto plan = plan_for(Level::Hard);
+        plan.sabotage_after = 0;
+        plan.wall_trigger = WallTrigger::Never;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        bool lit = false;
+        size_t walked = 0;
+        bool harvest = false;
+        for (int i = 0; i < 640; ++i) {
+            rig.tick();
+            ASSERT_TRUE(alive(sim, caster));
+            const auto t = sim.get_unit(caster).pos;
+            const auto& bot = rig.as<StandardBot>();
+            if (bot.ledger().count(StandardBot::kHarvest) >= 1u) harvest = true;
+            if (sim.grid().has_fire_at(t)) { lit = true; ++walked; }
+            if (lit) ASSERT_TRUE(sim.grid().has_fire_at(t));
+        }
+        ASSERT_TRUE(walked > 40u && harvest);
+        ASSERT_EQ(ants_of(sim, 0).size(), 3u);
+        ASSERT_EQ(rig.as<StandardBot>().sabotage().escorts(), 0u);
+        ASSERT_TRUE(rig.as<StandardBot>().sabotage().walls_ordered() >= 3u);
+        sim::SimulationEngine roster;
+        empty_field(roster, 6238);
+        for (int i = 0; i < 3; ++i) roster.spawn_unit(0, sim::AntType::Worker, {10 + i, 10});
+        roster.spawn_unit(1, sim::AntType::Worker, {30, 30});
+        roster.set_player_eggs(0, 6);
+        roster.set_player_score(0, 1000);
+        const MapInfo terrain(roster);
+        Tactics tactics;
+        tactics.plan = plan;
+        HatchTask hatch(StandardBot::kHatch, tactics);
+        AntLedger ledger;
+        Profile profile{};
+        for (uint32_t i = 1; i <= 4; ++i) {
+            Orders orders;
+            const auto v = BotView::build(roster, 0, &terrain);
+            TaskContext c{v, orders, ledger, profile, terrain, 0};
+            hatch.step(c);
+            ASSERT_EQ(hatch.hatches_ordered(), i);
+            tick_all(roster, 400);
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.39 Sealed east walls and a loaded central Thief leave the Fire keeper free") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6239);
+        sim.grid_mut().set_anthill(0, {21, 34});
+        const auto fire = sim.spawn_unit(0, sim::AntType::Fire, {25, 36});
+        const auto thief = sim.spawn_unit(1, sim::AntType::Thief, {29, 29});
+        sim.get_unit(thief).pick_up_food(1, 25);
+        add_pile(sim, 20, 29, 80, 25);
+        for (uint32_t y = 35; y <= 37; ++y) sim.grid_mut().place_firewall(25, y, 0);
+        const MapInfo map(sim);
+        StandardBot bot(plan_for(Level::Hard));
+        bot.start(BotContext{0, Profile{}, 1, &map});
+        Orders orders;
+        bot.think(BotView::build(sim, 0, &map), orders);
+        ASSERT_EQ(bot.tactics().hole_anchor, 0u);
+        ASSERT_TRUE(bot.ledger().owner(fire) != StandardBot::kHomePost);
+    } TEST_END();
+
+    TEST_CASE("AI62.40 Paired fighters stagger contact and acknowledge a separate flank") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6240);
+        const auto lead = sim.spawn_unit(0, sim::AntType::Combat, {10, 6});
+        const auto partner = sim.spawn_unit(0, sim::AntType::Combat, {12, 7});
+        for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, {25, 25 + i});
+        sim.spawn_unit(1, sim::AntType::Fire, {8, 6});
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.defenders = 2;
+        FightTask fight(StandardBot::kFight, tactics);
+        AntLedger ledger;
+        Profile profile{};
+        for (int i = 0; i < 3; ++i) {
+            Orders orders;
+            const auto view = BotView::build(sim, 0, &map);
+            TaskContext c{view, orders, ledger, profile, map, 0};
+            fight.step(c);
+            if (!i) {
+                ASSERT_TRUE(ordered(orders, lead, CommandType::GroupAttack, {8, 6}));
+                ASSERT_FALSE(ordered(orders, partner, CommandType::GroupAttack, {8, 6}));
+                ASSERT_TRUE(std::any_of(orders.intents().begin(), orders.intents().end(), [&](const auto& in) {
+                    return in.command.type == CommandType::GroupMove && in.command.ants.front() == partner &&
+                        tc(in.command.tile_x, in.command.tile_y) != tc(9, 6);
+                }));
+                for (const auto& in : orders.intents()) fight.on_command(in.command, Bot::Fate::Sent, 3);
+            } else ASSERT_TRUE(orders.intents().empty());
+            tick_all(sim, 4);
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.41 Survival rate limit, preventive healing, aborted mining and loaded escape") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6241);
+        const auto fire = sim.spawn_unit(0, sim::AntType::Fire, {29, 29});
+        sim.spawn_unit(1, sim::AntType::Worker, {29, 28});
+        sim.spawn_unit(1, sim::AntType::Worker, {30, 29});
+        const auto thief = sim.spawn_unit(0, sim::AntType::Thief, {40, 26});
+        sim.get_unit(thief).pick_up_food(1, 50);
+        sim.spawn_unit(1, sim::AntType::Worker, {39, 26});
+        sim.grid_mut().place_bomb(39, 25, 1);
+        sim.grid_mut().set_terrain_class(41, 26, sim::movement::kTerrainWater);
+        const auto hurt = sim.spawn_unit(0, sim::AntType::Bomber, {21, 16});
+        sim.get_unit(hurt).hp = 4;
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        AntLedger ledger;
+        Profile profile{};
+        SurvivalTask survival;
+        int attacks = 0;
+        int last = -20;
+        for (int i = 0; i < 32; i += 4) {
+            Orders orders;
+            const auto v = BotView::build(sim, 0, &map);
+            TaskContext c{v, orders, ledger, profile, map, 0};
+            survival.step(c, tactics);
+            ASSERT_EQ(ledger.owner(thief), StandardBot::kSurvival);
+            if (!i) ASSERT_TRUE(ordered(orders, hurt, CommandType::GroupMove, map.hill(0).entrance));
+            bool escaped = false;
+            for (const auto& in : orders.intents()) {
+                const auto& cmd = in.command;
+                if (cmd.type == CommandType::GroupAttack && cmd.ants.front() == fire) {
+                    ASSERT_TRUE(i - last >= 8);
+                    last = i;
+                    ++attacks;
+                }
+                if (cmd.type == CommandType::GroupMove && cmd.ants.front() == thief) {
+                    ASSERT_TRUE(cmd.tile_x <= 40 && cmd.tile_y < 26 && !sim.grid().has_bomb_at({cmd.tile_x, cmd.tile_y}));
+                    escaped = true;
+                }
+            }
+            if (!i) ASSERT_TRUE(escaped);
+            tick_all(sim, 4);
+        }
+        ASSERT_TRUE(attacks >= 2);
+        sim::SimulationEngine field;
+        empty_field(field, 6241);
+        const auto bomber = field.spawn_unit(0, sim::AntType::Bomber, {10, 10});
+        add_pile(field, 31, 10, 100, 25);
+        field.spawn_unit(1, sim::AntType::Worker, {40, 10});
+        const MapInfo terrain(field);
+        ledger.release_all(StandardBot::kSurvival);
+        tactics.plan.mine_percent = 300;
+        tactics.plan.mine_home = tactics.plan.mine_gate = tactics.plan.behind_mine_gate = 0;
+        tactics.plan.mine_per_pile = 40;
+        tactics.plan.mine_apart = tactics.plan.mine_min_units = 1;
+        tactics.plan.war_free_only = false;
+        MineTask mine(StandardBot::kMines, tactics);
+        const auto look = [&]() {
+            Orders orders;
+            const auto v = BotView::build(field, 0, &terrain);
+            TaskContext c{v, orders, ledger, profile, terrain, 0};
+            mine.step(c);
+            return orders;
+        };
+        ASSERT_FALSE(look().intents().empty());
+        field.get_unit(bomber).state = sim::UnitState::Walking;
+        field.spawn_unit(1, sim::AntType::Worker, {31, 13});
+        field.spawn_unit(1, sim::AntType::Worker, {32, 13});
+        ASSERT_TRUE(ordered(look(), bomber, CommandType::GroupMove, terrain.hill(0).queue));
+        ASSERT_TRUE(!tactics.retreat_requests.empty() && look().intents().empty());
+    } TEST_END();
+
+    TEST_CASE("AI62.42 Hard chains combat and harvest mud clicks, beats plain walking and reserves the urgent budget") {
+        const auto crossing = [](bool fast, uint64_t& ticks) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6242);
+            for (int y = 2; y < 30; ++y) for (int x = 14; x <= 21; ++x)
+                sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainMud);
+            const auto worker = sim.spawn_unit(0, sim::AntType::Worker, {14, 12});
+            add_pile(sim, 25, 12, 100, 25);
+            const MapInfo map(sim);
+            StandardBot bot(plan_for(Level::Hard));
+            bot.start(BotContext{0, Profile{}, 1, &map});
+            Orders orders;
+            bot.think(BotView::build(sim, 0, &map), orders);
+            ASSERT_EQ(bot.ledger().owner(worker), StandardBot::kHarvest);
+            ASSERT_EQ(orders.chains(), 1u);
+            const auto& last = orders.intents().back().command;
+            ASSERT_TRUE(last.tile_x >= 23);
+            if (!fast) sim.issue_group_move_order({worker}, {last.tile_x, last.tile_y});
+            int due = 0;
+            for (const auto& in : orders.intents()) {
+                if (!in.chain) continue;
+                due += static_cast<int>(in.gap_lo);
+                while (static_cast<int>(sim.current_tick()) < due) sim.tick();
+                if (fast) sim.issue_group_move_order({worker}, {in.command.tile_x, in.command.tile_y});
+            }
+            while (sim.current_tick() < 250 && sim.get_unit(worker).pos.x < 22) sim.tick();
+            ticks = sim.current_tick();
+        };
+        uint64_t quick = 0, slow = 0;
+        crossing(true, quick);
+        crossing(false, slow);
+        ASSERT_TRUE(quick < slow);
+        // The original pickup was ordered on grass. Only the later walk
+        // on mud should be accelerated, preserving the pickup marker.
+        {
+            sim::SimulationEngine race;
+            empty_field(race, 6244);
+            for (int y = 2; y <= 24; ++y) for (int x = 12; x <= 17; ++x)
+                race.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainMud);
+            const auto runner = race.spawn_unit(0, sim::AntType::Worker, {10, 12});
+            race.grid_mut().place_powerup(19, 12, 2);
+            const MapInfo terrain(race);
+            StandardBot hard(plan_for(Level::Hard));
+            hard.start(BotContext{0, Profile{}, 1, &terrain});
+            Orders start;
+            hard.think(BotView::build(race, 0, &terrain), start);
+            ASSERT_EQ(start.chains(), 0u);
+            ASSERT_TRUE(ordered(start, runner, CommandType::GroupMove, {19, 12}));
+            for (const auto& in : start.intents()) hard.on_command(in.command, Bot::Fate::Sent, 0);
+            race.issue_group_move_order({runner}, {19, 12});
+            while (race.current_tick() < 100 && race.get_unit(runner).pos.x < 12) race.tick();
+            ASSERT_TRUE(race.get_unit(runner).state == sim::UnitState::Walking);
+            Orders walking;
+            hard.think(BotView::build(race, 0, &terrain), walking);
+            ASSERT_EQ(walking.chains(), 1u);
+            ASSERT_TRUE(walking.intents().back().pickup && ordered(walking, runner, CommandType::GroupMove, {19, 12}));
+        }
+        sim::SimulationEngine sim;
+        empty_field(sim, 6243);
+        for (int x = 9; x <= 15; ++x) sim.grid_mut().set_terrain_class(x, 6, sim::movement::kTerrainMud);
+        const auto combat = sim.spawn_unit(0, sim::AntType::Combat, {14, 6});
+        for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, {23, 16 + i});
+        sim.spawn_unit(1, sim::AntType::Fire, {8, 6});
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.defenders = 1;
+        AntLedger ledger;
+        Orders orders;
+        Profile profile{};
+        const auto v = BotView::build(sim, 0, &map);
+        TaskContext c{v, orders, ledger, profile, map, 0};
+        const auto& a = v.mine().front();
+        orders.attack({combat}, {8, 6}, Priority::Urgent);
+        ASSERT_FALSE(standard_detail::try_mud_hump_chain(c, a, {9, 6}, tactics, false));
+        orders.clear();
+        tactics.base_fire_in = true;
+        ASSERT_FALSE(standard_detail::try_mud_hump_chain(c, a, {9, 6}, tactics, false));
+        tactics.base_fire_in = false;
+        FightTask fight(StandardBot::kFight, tactics);
+        fight.step(c);
+        ASSERT_EQ(orders.chains(), 1u);
+        ASSERT_TRUE(ordered(orders, combat, CommandType::GroupMove, {9, 6}));
+        ASSERT_FALSE(standard_detail::try_mud_hump_chain(c, a, {9, 6}, tactics));
     } TEST_END();
 }

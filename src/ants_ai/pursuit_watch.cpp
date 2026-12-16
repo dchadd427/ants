@@ -155,7 +155,7 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
             continue;
         }
 
-        if (plan.r5_tactics && own.present) tactics_.return_home_until[aid] = now + 160u;
+        if (plan.r5_tactics && own.present) tactics_.return_home_until[aid] = now + 60u;
         if (owner != kNoTask) c.ledger.release(aid, owner);
         if (near_foe_hill(a->tile) && a->type != sim::AntType::Thief && !a->holding && a->carried_points == 0) {
             tactics_.retreat_requests.push_back(aid);

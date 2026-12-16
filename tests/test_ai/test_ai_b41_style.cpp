@@ -494,16 +494,21 @@ void run_b41_style_tests() {
             LevelPlan plan = Pinned::plan(level, Style::Aggressive);
             plan.harass = false;                                                                                   // (the strike back is the subject here)
             Rig rig(sim, 0, level, std::make_unique<StandardBot>(plan), 4, 4);
+            size_t drafted = 0;
             for (int t = 0; t < 300; ++t) {
                 keep_attacking(sim, 1, enemy, victim);
                 rig.tick();
+                if (!drafted) drafted = rig.as<StandardBot>().fight().defenders_of(enemy).size();
             }
             const std::pair<uint64_t, Command>* first = nullptr;
             for (const auto& e : rig.sent) {
                 if (e.second.type == CommandType::GroupAttack && first == nullptr) first = &e;
             }
             ASSERT_TRUE(first != nullptr);
-            ASSERT_EQ(first->second.ants.size(), static_cast<size_t>(plan_for(level).defenders + 1u));
+            // Hard now sends a separate flank. Count the whole initial
+            // draft, including partners whose attack waits for contact.
+            ASSERT_EQ(drafted, static_cast<size_t>(plan_for(level).defenders + 1u));
+            ASSERT_EQ(first->second.ants.size(), plan.r5_tactics ? 1u : drafted);
         }
         // the squad's reach: a Combat Ant at (30, 30), a carrier of team 1 on (38, 30) (8 tiles) or on (43, 30) (13 tiles), no other enemy near it
         for (const Level level : {Level::Medium, Level::Hard}) {

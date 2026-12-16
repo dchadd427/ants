@@ -930,6 +930,9 @@ struct Tactics {
     /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
     std::map<uint32_t, uint64_t> chase_shun;
     std::map<uint32_t, uint64_t> return_home_until;
+    std::map<uint32_t, uint64_t> mud_hump_until;
+    uint64_t next_mud_chain{0};
+    uint32_t siege_caster{0};
     uint32_t hole_anchor{0};
     bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
         const auto it = chase_shun.find(ant);

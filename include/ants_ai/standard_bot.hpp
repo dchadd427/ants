@@ -383,6 +383,13 @@ private:
     const MapInfo* map_{nullptr};
     AntLedger ledger_;
     Tactics tactics_;
+    struct Trip {
+        TaskId owner;
+        sim::TileCoord tile;
+        bool pickup;
+    };
+    std::map<uint32_t, Trip> trips_;
+    void accelerate_trips(TaskContext& c);
     HarvestTask harvest_;
     FightTask fight_;
     CarrierAidTask aid_;

@@ -1029,6 +1029,14 @@ uint32_t MineTask::defensive_count(const BotView& v, const HillInfo& hill) {
 static bool exposed_mine(const TaskContext& c, const Tactics& tactics, sim::TileCoord tile, const AntView* actor = nullptr) {
     if (!tactics.plan.r5_tactics) return false;
     const BotView& v = c.view;
+    const auto& hill = c.map.hill(c.seat);
+    if ((!hill.present || tile.chebyshev_dist(hill.origin) > 9) &&
+        std::count_if(v.others().begin(), v.others().end(), [&](const auto& e) {
+            return e.hp && e.team != v.ally() && e.tile.chebyshev_dist(tile) <= 10;
+        }) >= 2 && std::none_of(v.mine().begin(), v.mine().end(), [&](const auto& mate) {
+            return mate.hp && mate.type == sim::AntType::Combat && mate.tile.chebyshev_dist(tile) <= 6 &&
+                   (!actor || mate.tile.chebyshev_dist(actor->tile) <= 6);
+        })) return true;
     for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
         if (team == c.seat || team == v.ally() || !c.map.hill(team).present || tile.chebyshev_dist(c.map.hill(team).origin) > 14) continue;
         int alive = 0;
@@ -1389,6 +1397,14 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out, bo
                 }
                 if (by_pile || (on_route && !plan.home_on_route)) break;                          // (the tile is turned down whatever the other piles say)
             }
+            // A depleted pile drops out of the HUD list while carriers are
+            // still leaving it. Preserve the visible map's pile clearances.
+            if (plan.r5_tactics && plan.home_on_route && !by_pile) {
+                for (uint32_t i = 0; const auto* pile = c.map.pile(i); ++i) {
+                    for (const auto cell : pile->cells) by_pile = by_pile || cell.chebyshev_dist(t) <= 2;
+                    if (by_pile) break;
+                }
+            }
             if (emergency_sealed) on_route = false;
             if (by_pile || (on_route && !(plan.home_on_route && lane <= plan.home_route_lane))) continue;      // (plan.home_on_route: the way of the carriers is open to a mine where the enemy's shortest way runs)
             bool crowded = false;
@@ -1574,10 +1590,18 @@ void MineTask::step(TaskContext& c) {
             over = true;
         } else if (plan.r5_tactics && !mines.count(key_of(j.tile)) &&
                    ((tactics_.base_fire_in && !j.home && !j.raid && a->state == sim::UnitState::Walking) ||
-                    abort_walk_in(c, *a, j.tile))) {
-            if (tactics_.base_fire_in && !j.home && !j.raid && a->state == sim::UnitState::Walking)
-                c.orders.stop({a->id}, Priority::Urgent);
-            cast_after_ = now + 24u;
+                    ((a->state == sim::UnitState::Walking || a->idle()) &&
+                     ((a->tile.chebyshev_dist(j.tile) <= 6 && cast_threatened(v, *a, j.tile)) ||
+                      (!j.home && !j.raid && exposed_mine(c, tactics_, j.tile, a)))))) {
+            tactics_.retreat_requests.push_back(a->id);
+            mine_after_[a->id] = now + 160u;
+            // In the alternating schedule a failed pile trip also blocks
+            // the next home mine. Skip this approach on the next rotation.
+            if (plan.home_first && !j.home && !j.raid) for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
+                const sim::TileCoord nearby{j.tile.x + dx, j.tile.y + dy};
+                if (v.grid().in_bounds(nearby)) cool_[key_of(nearby)] = now + 600u;
+            }
+            if (home.present) c.orders.move({a->id}, home.queue, Priority::Urgent);
             over = true;
         } else if (mines.count(key_of(j.tile)) != 0) {
             ++planted_;
@@ -1631,6 +1655,7 @@ void MineTask::step(TaskContext& c) {
         int32_t actor_d = 0;
         for (const AntView& a : v.mine()) {
             if (a.type != sim::AntType::Bomber || a.hp < 5 || a.holding || a.carried_points > 0 || !standard_detail::orderable_now(a, plan.r3_tactics || plan.r5_tactics) || jobs_.count(a.id) != 0) continue;
+            if (plan.r5_tactics && now < mine_after_[a.id]) continue;
             // Home-only plans never send a Bomber across the map. Adjacent hills on
             // compact maps can put the entire defensive lane inside the attack radius.
             if ((!targets[i].home || mixed) && exposed_mine(c, tactics_, tile, &a)) continue;

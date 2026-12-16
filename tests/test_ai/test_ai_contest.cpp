@@ -40,12 +40,15 @@ void run_contest_tests() {
             sim::SimulationEngine sim;
             const uint32_t carrier = build(sim, 4, 0);
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
-            rig.run(300);
+            rig.run(4);
             const StandardBot& bot = rig.as<StandardBot>();
+            const auto team = bot.fight().defenders_of(carrier);
+            rig.run(296);
             ASSERT_TRUE(bot.fight().offence_started() >= 1);
             const auto attacks = attacks_of(rig);
             ASSERT_TRUE(!attacks.empty());
-            ASSERT_TRUE(attacks.front().second.ants.size() >= 2 && attacks.front().second.ants.size() <= plan.skirmish_force);       // a force, not an ant
+            ASSERT_TRUE(team.size() >= 2 && team.size() <= plan.skirmish_force);
+            ASSERT_EQ(attacks.front().second.ants.size(), 1u);  // The rest flank while the opener closes.
             ASSERT_TRUE(!alive(sim, carrier) || sim.get_unit(carrier).hp < 10);                                                      // the blows landed
             ASSERT_TRUE(attacks.size() >= 2);                                                                                        // one order is one blow: it is ordered again
         }

@@ -512,6 +512,9 @@ void BotController::release_timed(const sim::SimulationEngine& sim, Seat& s, uin
                 finished.push_back(id);
                 break;
             }
+            // Optional movement chains can wait within the timing window.
+            // Urgent precision chains retain their guaranteed release.
+            if (p.priority == Priority::Background && s.tokens_milli < kToken) break;
             bool alive = false;
             for (const sim::AntSnapshot& a : sim.get_world_state().ants) {
                 if (a.id == ch.ant && a.player_id == s.seat && a.hp > 0 && a.state != sim::UnitState::Dead && a.state != sim::UnitState::Drowning) alive = true;

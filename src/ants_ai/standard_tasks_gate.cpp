@@ -22,39 +22,16 @@ void HatchTask::step(TaskContext& c) {
     const Memory& m = tactics_.memory;
     if (start_ants_ == 0) start_ants_ = v.mine().size();
     if (plan.r5_tactics) {
-        if (hatches_ordered_ >= 3u || now < next_after_ || v.hatching() || !v.hill_enterable() || tactics_.sealed_in) return;
-        if (v.eggs() > 0 && v.ticks_left() >= 2400u && v.ticks_left() <= 8400u && v.mine().size() < 6u &&
-            tactics_.standing.deficit >= (v.mine().size() <= 4u ? 500 : 600) &&
-            v.score() >= (v.ally() < sim::MAX_PLAYERS ? 800 : 400)) {
+        if (hatches_ordered_ >= 6u || now < next_after_ || v.hatching() || !v.hill_enterable() || tactics_.sealed_in) return;
+        const size_t floor = tactics_.standing.deficit >= 500 && v.score() >= 400 ? 6u : 5u;
+        const int32_t budget = v.mine().size() <= 3u ? 200 : (v.ally() < sim::MAX_PLAYERS ? 800 : 400);
+        if (v.eggs() && v.ticks_left() >= 1800u && v.mine().size() < floor && v.score() >= budget) {
             c.orders.hatch();
             ++hatches_ordered_;
-            next_after_ = now + 360u;
+            next_after_ = now + 400u;
             return;
         }
-        if (v.eggs() > 0 && v.ticks_left() >= 2400u && v.mine().size() <= 4u &&
-            v.score() >= (v.ally() < sim::MAX_PLAYERS ? 800 : 400)) {
-            bool fire = false;
-            bool foe = false;
-            bool pickup = false;
-            for (const auto& a : v.mine()) fire = fire || a.type == sim::AntType::Fire;
-            for (const auto& e : v.others()) foe = foe || (e.team != v.ally() && e.type == sim::AntType::Fire);
-            uint8_t present = 0;
-            for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
-                if (v.rows()[t].present) present = static_cast<uint8_t>(present | (1u << t));
-            }
-            for (const auto& p : v.powerups()) {
-                if (p.kind != sim::AntType::Fire || !reachable_by(c.map, c.seat, p.tile)) continue;
-                bool dropped = c.map.flower_at(p.tile) == nullptr;
-                for (const auto& start : c.map.powerups()) if (start.tile == p.tile) dropped = false;
-                if (dropped || power_up_side(c.map, p.tile, present) == c.seat) pickup = true;
-            }
-            if (v.mine().size() <= 3u || (!fire && foe && pickup)) {
-                c.orders.hatch();
-                ++hatches_ordered_;
-                next_after_ = now + 400u;
-                return;
-            }
-        }
+        if (hatches_ordered_ >= 3u) return;
     }
     if (v.eggs() == 0 || now < next_after_ || v.ticks_left() < plan.hatch_min_left) return;
     // a click that left the egg count where it was and started nothing was refused (the own score was below 200: an ally's points show in the box): leave it for a while

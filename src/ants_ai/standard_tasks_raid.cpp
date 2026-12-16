@@ -89,9 +89,11 @@ bool RaidTask::black(uint8_t team, uint64_t tick) const noexcept {
 }
 
 void RaidTask::on_command(const sim::Command& command, Bot::Fate fate, uint64_t tick) {
-    if (command.type != sim::CommandType::GroupSpecial || command.ants.size() != 1) return;
+    const bool move = tactics_.plan.r5_tactics && command.type == sim::CommandType::GroupMove;
+    if ((!move && command.type != sim::CommandType::GroupSpecial) || command.ants.size() != 1) return;
     const auto it = raids_.find(command.ants[0]);
     if (it == raids_.end() || it->second.sent != kPending) return;
+    if (move && it->second.resume != sim::TileCoord{command.tile_x, command.tile_y}) return;
     if (fate == Bot::Fate::Sent) {
         it->second.sent = tick;
         return;
@@ -282,8 +284,11 @@ bool RaidTask::launch(TaskContext& c, const AntView& thief) {
             }
             if (click.x < 0) continue;                                                      // (the whole mound is covered by ants: the next look)
         }
-        c.orders.special(thief.id, click, Priority::Normal);
+        // A move click on an enemy mound also starts a Thief raid.
+        if (!standard_detail::try_mud_hump_chain(c, thief, click, tactics_, false))
+            c.orders.special(thief.id, click, Priority::Normal);
         Raid r;
+        r.resume = click;
         r.team = t;
         r.decided = now;
         r.origin = thief.tile;
@@ -496,6 +501,8 @@ void RaidTask::step(TaskContext& c) {
                 continue;
             }
             if (tactics_.plan.raid_recheck && r.sent != kPending && a.state == sim::UnitState::Walking && recheck(c, a, it)) continue;     // the hole is shut: another hill, or home
+            if (r.sent != kPending && a.state == sim::UnitState::Walking && r.resume.x >= 0 &&
+                standard_detail::try_mud_hump_chain(c, a, r.resume, tactics_, false)) continue;
             if (r.sent != kPending && a.idle() && now >= r.sent + 40u) {
                 if (a.tile.chebyshev_dist(r.origin) <= 1) {                             // it never got going: the way is shut (a wall that came up, nobody can reach)
                     black_[r.team] = now + tactics_.plan.raid_black_ticks;
