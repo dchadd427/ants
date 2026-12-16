@@ -2604,7 +2604,7 @@
   const HUB_WS_LIVENESS_TIMEOUT_MS = 45000;
   const HUB_WS_STABILITY_WINDOW_MS = 10000;
   const HUB_MIN_WAKE_GAP_MS = 1000;
-  const HUB_STARTUP_JOIN_SUPPRESS_MS = 45000;
+  const HUB_STARTUP_JOIN_SUPPRESS_MS = 60000;
   const LOBBY_LEAVE_GRACE_MS = 15000;
 
   function hubReconnectRandomUnit() {
@@ -6884,7 +6884,7 @@
     }
     const selfNameLower = String((state.discordUser && state.discordUser.name) || '').trim().toLowerCase();
     const nowMs = Date.now();
-    const suppressNotices = isInitialSnapshot || (typeof state.hubJoinSuppressUntilMs === 'number' && state.hubJoinSuppressUntilMs > nowMs);
+    const suppressNotices = isInitialSnapshot || msg.quiet === true || (typeof state.hubJoinSuppressUntilMs === 'number' && state.hubJoinSuppressUntilMs > nowMs);
     const leaveGraceMs = typeof LOBBY_LEAVE_GRACE_MS === 'number' ? LOBBY_LEAVE_GRACE_MS : 15000;
 
     const cancelPendingLeave = (key) => {
@@ -6950,8 +6950,12 @@
           const wasActive = Boolean(prevRow);
           state.whoRowsById.delete(key);
           if (!isInitialSnapshot && wasActive && !isGuest && !prevRow.guest && key !== state.myWhoRowId) {
-            state.whoKnownNames.set(key, row.name);
-            if (!suppressNotices) scheduleGraceLeave(key, row.name);
+            if (suppressNotices) {
+              state.whoKnownNames.delete(key);
+            } else {
+              state.whoKnownNames.set(key, row.name);
+              scheduleGraceLeave(key, row.name);
+            }
           }
           continue;
         }
@@ -7711,8 +7715,11 @@
       state.whoInitialized = false;
       state.whoRowsById = new Map();
       state.whoKnownNames = new Map();
-      const suppressWindowMs = typeof HUB_STARTUP_JOIN_SUPPRESS_MS === 'number' ? HUB_STARTUP_JOIN_SUPPRESS_MS : 45000;
-      if (typeof msg.uptime === 'number' && Number.isFinite(msg.uptime) && msg.uptime >= 0) {
+      const defaultGraceMs = typeof HUB_STARTUP_JOIN_SUPPRESS_MS === 'number' ? HUB_STARTUP_JOIN_SUPPRESS_MS : 60000;
+      const suppressWindowMs = (typeof msg.join_leave_grace === 'number' && Number.isFinite(msg.join_leave_grace) && msg.join_leave_grace >= 0)
+        ? Math.floor(msg.join_leave_grace * 1000)
+        : defaultGraceMs;
+      if (suppressWindowMs > 0 && typeof msg.uptime === 'number' && Number.isFinite(msg.uptime) && msg.uptime >= 0) {
         const remainMs = Math.max(0, suppressWindowMs - Math.floor(msg.uptime * 1000));
         state.hubJoinSuppressUntilMs = remainMs > 0 ? Date.now() + remainMs : 0;
       } else {

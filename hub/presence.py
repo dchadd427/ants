@@ -205,7 +205,9 @@ class Presence:
         self.seq = 0                    # the order in which pages said what they do (the newer one wins between two sockets of one account that do the same)
         self.sent = None                # the list as it was last sent: {"n", "g", "more", "rows": {id: row}}
         self.sent_bytes = None          # ... as one frame, for the next page that asks
+        self.sent_bytes_quiet = False   # whether cached sent_bytes was stamped during startup grace
         self.sent_at = float("-inf")    # when the list was last sent: the next send is `who_seconds` after that at the soonest, whatever happens
+        self.startup_grace_until = None # optional monotonic deadline set by Hub.__init__ while join/leave chat notices are suppressed
         self.limited = (frozenset(), frozenset())       # the accounts that are banned and muted, as the store last said
         self.limited_seq = None                         # ... the store's number of its last change of them when it said so (None: it has not said yet)
         self.limited_until = float("inf")               # ... and when the soonest of those mutes runs out
@@ -216,6 +218,7 @@ class Presence:
         self.counted_version = None
         self.clients = {}               # peer -> (platform, version): Admin/Mod-only client info (Issue #95)
         self.sent_staff_bytes = None
+        self.sent_staff_bytes_quiet = False
         self._staff_dirty = False
 
     def alive(self, peer):
@@ -440,6 +443,19 @@ class Presence:
                 return dict({"t": "who", "full": False}, **numbers, rows=up, gone=gone)
         return dict({"t": "who", "full": True}, **numbers, rows=list(view["rows"].values()))
 
+    def in_startup_grace(self, now=None):
+        """True while the hub is within its post-startup grace window where clients should suppress lobby join/leave chat notices."""
+        if self.startup_grace_until is None:
+            return False
+        t = self.clock() if now is None else now
+        return t < self.startup_grace_until
+
+    def _frame_for(self, view, previous, now=None):
+        payload = self.frame(view, previous)
+        if self.in_startup_grace(now):
+            payload["quiet"] = True
+        return payload
+
     def refresh(self, now, force=False):
         """Look at the list, and send the change to the pages that watch it: every page gets the same frame, and not sooner than `who_seconds` after the last send, whatever happens (a person who flaps, a
         crowd that comes: changes that come while the last send is young wait for it to be old, and are one send). `force` looks at once and sends to nobody who was not watching: for the first page that
@@ -455,7 +471,7 @@ class Presence:
         self._staff_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
-            self._send_watch_update(view, previous)
+            self._send_watch_update(view, previous, now)
         self.chat.follows.after_refresh()           # (the people who follow somebody are sent their list again: the numbers of the rows of those who came or went)
 
     async def refresh_async(self, now, run_db, force=False):
@@ -471,35 +487,39 @@ class Presence:
         self._staff_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
-            self._send_watch_update(view, previous)
+            self._send_watch_update(view, previous, now)
         await self.chat.follows.after_refresh_async(run_db)
 
-    def snapshot(self):
-        if self.sent_bytes is None:
-            self.sent_bytes = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=False))
+    def snapshot(self, now=None):
+        quiet = self.in_startup_grace(now)
+        if self.sent_bytes is None or self.sent_bytes_quiet != quiet:
+            self.sent_bytes_quiet = quiet
+            self.sent_bytes = self.dumps(self._decorate_frame(self._frame_for(self.sent, None, now), staff=False))
         return self.sent_bytes
 
-    def snapshot_for(self, peer):
+    def snapshot_for(self, peer, now=None):
         if self._is_staff(peer):
-            if self.sent_staff_bytes is None:
-                self.sent_staff_bytes = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=True))
+            quiet = self.in_startup_grace(now)
+            if self.sent_staff_bytes is None or self.sent_staff_bytes_quiet != quiet:
+                self.sent_staff_bytes_quiet = quiet
+                self.sent_staff_bytes = self.dumps(self._decorate_frame(self._frame_for(self.sent, None, now), staff=True))
             return self.sent_staff_bytes
-        return self.snapshot()
+        return self.snapshot(now)
 
     def _is_staff(self, peer):
         return peer.identity is not None and self.chat.is_mod(peer.identity.account_id)
 
-    def _send_watch_update(self, view, previous):
+    def _send_watch_update(self, view, previous, now=None):
         pub_data = None
         staff_data = None
         for peer in list(self.watchers):
             if self._is_staff(peer):
                 if staff_data is None:
-                    staff_data = self.dumps(self._decorate_frame(self.frame(view, previous), staff=True))
+                    staff_data = self.dumps(self._decorate_frame(self._frame_for(view, previous, now), staff=True))
                 peer.send_text(staff_data)
             else:
                 if pub_data is None:
-                    pub_data = self.dumps(self._decorate_frame(self.frame(view, previous), staff=False))
+                    pub_data = self.dumps(self._decorate_frame(self._frame_for(view, previous, now), staff=False))
                 peer.send_text(pub_data)
 
     def _row_clients(self):
@@ -608,7 +628,7 @@ class Presence:
             self.sent_staff_bytes = None
             staff_watchers = [p for p in list(self.watchers) if self._is_staff(p)]
             if staff_watchers:
-                data = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=True))
+                data = self.dumps(self._decorate_frame(self._frame_for(self.sent, None, now), staff=True))
                 for peer in staff_watchers:
                     peer.send_text(data)
 
@@ -623,7 +643,7 @@ class Presence:
         if self.sent is None or not any(self.alive(p) for p in self.watchers):
             self.refresh(now, force=True)           # (nobody has kept the list current: look now; nobody else is sent anything)
         self.watchers.add(peer)                     # (every watcher has the list as last sent, and every change after that is sent to it too)
-        peer.send_text(self.snapshot_for(peer))
+        peer.send_text(self.snapshot_for(peer, now))
 
     async def on_who_async(self, peer, run_db):
         now = self.clock()
@@ -636,7 +656,7 @@ class Presence:
         if not self.alive(peer):
             return
         self.watchers.add(peer)
-        peer.send_text(self.snapshot_for(peer))
+        peer.send_text(self.snapshot_for(peer, now))
 
     def on_here(self, peer, msg):
         self.seq += 1

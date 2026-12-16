@@ -542,7 +542,7 @@ test('#113: lobby leave messages fire cleanly after away grace/gone/full diff an
   const sandbox = {
     state,
     LOBBY_LEAVE_GRACE_MS: 15000,
-    HUB_STARTUP_JOIN_SUPPRESS_MS: 45000,
+    HUB_STARTUP_JOIN_SUPPRESS_MS: 60000,
     Date: { now: () => fakeNow },
     Map,
     Set,
@@ -568,14 +568,33 @@ test('#113: lobby leave messages fire cleanly after away grace/gone/full diff an
     sandbox
   );
 
-  // 1. Hub just started (uptime 5s -> suppress next 40s): reconnect flood produces zero join spam
-  state.hubJoinSuppressUntilMs = fakeNow + 40000;
-  sandbox.applyWhoRowsMessage({ t: 'who', full: true, n: 1, g: 0, rows: [{ i: 1, name: 'Me', at: 'look' }] });
-  sandbox.applyWhoRowsMessage({ t: 'who', full: false, n: 3, g: 0, rows: [{ i: 2, name: 'Alice', at: 'look' }, { i: 3, name: 'Bob', at: 'look' }], gone: [] });
-  assert.deepEqual(lines, [], 'reconnect wave during Hub startup grace window must not spam join messages');
+  // 0. Source defaults to 60s startup grace and honors Hub welcome.join_leave_grace
+  assert.match(appSrc, /const HUB_STARTUP_JOIN_SUPPRESS_MS = 60000;/);
+  assert.match(appSrc, /msg\.join_leave_grace/);
 
-  // 2. After startup window expires, normal joins appear
-  fakeNow += 45000;
+  // 1. Hub just started (60s grace, uptime 5s -> suppress next 55s): reconnect flood produces zero join/leave spam while presence updates live
+  state.hubJoinSuppressUntilMs = fakeNow + 55000;
+  sandbox.applyWhoRowsMessage({ t: 'who', full: true, quiet: true, n: 1, g: 0, rows: [{ i: 1, name: 'Me', at: 'look' }] });
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, quiet: true, n: 3, g: 0, rows: [{ i: 2, name: 'Alice', at: 'look' }, { i: 3, name: 'Bob', at: 'look' }], gone: [] });
+  assert.equal(state.onlineCount, 3, 'online count updates live during startup grace');
+  assert.deepEqual(state.onlinePlayers.map((p) => p.name).sort(), ['Alice', 'Bob', 'Me'], 'online player list updates live during startup grace');
+  // Temporary disconnect (away + gone) inside quiet grace emits no leave notice and schedules no timer
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, quiet: true, n: 3, g: 0, rows: [{ i: 9, name: 'TempUser', at: 'look' }], gone: [] });
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, quiet: true, n: 3, g: 0, rows: [{ i: 9, name: 'TempUser', at: 'away' }], gone: [] });
+  assert.equal(timers.size, 0, 'away during startup grace does not schedule a leave timer');
+  assert.deepEqual(lines, [], 'reconnect wave during Hub startup grace window must not spam join/leave messages');
+
+  // 2. After startup window expires, normal joins appear AND delayed gone for TempUser (who went away during grace) does not emit phantom leave
+  fakeNow += 60000;
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, n: 3, g: 0, rows: [], gone: [9] });
+  assert.deepEqual(lines, [], 'delayed gone for player who went away during grace must not emit phantom leave');
+  // Even if client timer expired early, a server-flagged quiet:true frame still suppresses chat spam while updating presence
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, quiet: true, n: 4, g: 0, rows: [{ i: 10, name: 'QuietJoin', at: 'look' }], gone: [] });
+  assert.deepEqual(lines, [], 'server quiet:true frame suppresses join notice');
+  assert.equal(state.onlineCount, 4);
+  sandbox.applyWhoRowsMessage({ t: 'who', full: false, quiet: true, n: 3, g: 0, rows: [], gone: [10] });
+  assert.deepEqual(lines, [], 'server quiet:true frame suppresses leave notice');
+
   sandbox.applyWhoRowsMessage({ t: 'who', full: false, n: 4, g: 0, rows: [{ i: 4, name: 'Carol', at: 'look' }], gone: [] });
   assert.deepEqual(lines, ['Carol joined the lobby.']);
 

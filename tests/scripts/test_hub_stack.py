@@ -214,6 +214,7 @@ class TheServices(unittest.TestCase):
             self.assertIn("ANTS_HUB_DISCORD_CLIENT_ID: ${ANTS_HUB_DISCORD_CLIENT_ID:-}\n", hub + "\n", name)           # (from the stack's environment, and nothing in the file: no default, no value)
             self.assertIn("ANTS_HUB_DISCORD_CLIENT_SECRET: ${ANTS_HUB_DISCORD_CLIENT_SECRET:-}\n", hub + "\n", name)
             self.assertIn("ANTS_HUB_MIN_ACCOUNT_DAYS: ${ANTS_HUB_MIN_ACCOUNT_DAYS:-7}\n", hub + "\n", name)
+            self.assertIn("HUB_JOIN_LEAVE_GRACE_SECONDS: ${HUB_JOIN_LEAVE_GRACE_SECONDS:-60}\n", hub + "\n", name)
             self.assertNotIn("ANTS_HUB_TEST", hub, name)
         self.assertIn("ANTS_HUB_PUBLIC_URL: ${ANTS_HUB_PUBLIC_URL:-https://beta.playants.org}", service(self.files["stack"], "ants-hub"))
 

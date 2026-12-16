@@ -24,6 +24,8 @@ MAX_RECHECK_SECONDS = 3600
 RECHECK_SECONDS = 180                                       # how often the role of everybody who is here is asked again (ANTS_HUB_ROLE_RECHECK_SECONDS)
 MAX_MIN_ACCOUNT_DAYS = 3650
 MIN_ACCOUNT_DAYS = 7                                                         # the default age that a Discord account needs to write (ANTS_HUB_MIN_ACCOUNT_DAYS)
+DEFAULT_JOIN_LEAVE_GRACE_SECONDS = 60                                        # default post-startup grace window suppressing main-lobby join/leave chat notices (HUB_JOIN_LEAVE_GRACE_SECONDS)
+MAX_JOIN_LEAVE_GRACE_SECONDS = 3600
 
 
 class ConfigError(Exception):
@@ -68,6 +70,7 @@ class Config:
     mariadb_analytics: object = dataclasses.field(default=None, repr=False) # external MariaDB settings for analytics data (ANTS_DB_HOST + ANTS_DB_ANALYTICS); None uses local SQLite
     server_shards: tuple = ()                                               # optional multi-shard ants_server list (ANTS_SERVER_SHARDS); empty defaults to single-shard ants-server
     server_shards_poll_seconds: float = shardsmod.DEFAULT_POLL_SECONDS      # how often the shard directory polls each shard (ANTS_SERVER_SHARDS_POLL_SECONDS)
+    join_leave_grace_seconds: int = DEFAULT_JOIN_LEAVE_GRACE_SECONDS        # HUB_JOIN_LEAVE_GRACE_SECONDS: suppress main-lobby join/leave chat notices for this many seconds after Hub startup (0 disables)
 
     @property
     def login_on(self):
@@ -254,6 +257,16 @@ def load(env):
         raise ConfigError("ANTS_HUB_MIN_ACCOUNT_DAYS must be a number of days")
     if not 0 <= cfg.min_account_days <= MAX_MIN_ACCOUNT_DAYS:
         raise ConfigError("ANTS_HUB_MIN_ACCOUNT_DAYS must be 0 to %d" % MAX_MIN_ACCOUNT_DAYS)
+    raw_grace = env.get("HUB_JOIN_LEAVE_GRACE_SECONDS", "").strip()
+    if not raw_grace:
+        raw_grace = env.get("ANTS_HUB_JOIN_LEAVE_GRACE_SECONDS", "").strip()
+    if raw_grace:
+        try:
+            cfg.join_leave_grace_seconds = int(raw_grace)
+        except ValueError:
+            raise ConfigError("HUB_JOIN_LEAVE_GRACE_SECONDS must be a number of seconds")
+        if not 0 <= cfg.join_leave_grace_seconds <= MAX_JOIN_LEAVE_GRACE_SECONDS:
+            raise ConfigError("HUB_JOIN_LEAVE_GRACE_SECONDS must be 0 to %d" % MAX_JOIN_LEAVE_GRACE_SECONDS)
     if cfg.test_login and not is_loopback(cfg.host):
         raise ConfigError("ANTS_HUB_TEST_LOGIN=1 is for tests only: it needs ANTS_HUB_HOST to be a loopback address")
     if env.get("ANTS_HUB_TEST_DISCORD_URL", "").strip():
