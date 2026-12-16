@@ -446,6 +446,10 @@ ArenaRecording record_arena_match(const Map& m, uint32_t seed, uint64_t max_tick
         engine.clear_audio_events();
         rec.on_tick(engine);
     }
+    for (; next < out.match.log.size() && out.match.log[next].step == out.match.steps; ++next) {      // (orders that the arena gave after its last tick: recorded at the final turn, as history_fixtures.hpp and Playback::end() do)
+        engine.apply_command(out.match.log[next].command);
+        rec.on_command(out.match.log[next].command);
+    }
     if (next != out.match.log.size()) out.error = "the arena's log was not used up";
     out.hash = engine.state_hash().total;
     if (out.error.empty()) out.file = rec.finish(engine, out.error);

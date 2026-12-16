@@ -252,6 +252,10 @@ int main() {
             engine.clear_audio_events();
             rec.on_tick(engine);
         }
+        for (; next < match.log.size() && match.log[next].step == match.steps; ++next) {      // (orders that the arena gave after its last tick: recorded at the final turn, as history_fixtures.hpp and Playback::end() do)
+            engine.apply_command(match.log[next].command);
+            rec.on_command(match.log[next].command);
+        }
         ASSERT_EQ(next, match.log.size());
         std::string error;
         const std::vector<uint8_t> file = rec.finish(engine, error);
