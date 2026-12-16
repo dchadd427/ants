@@ -32,15 +32,15 @@ std::string bot_sides_of(const std::string& room_teams, uint8_t roster) {
     std::string why;
     if (room_teams.empty() || !sim::parse_start_teams(room_teams, teams, why) || !teams.set) return "ffa";
     const sim::StartTeamsPlan plan = sim::plan_start_teams(teams, roster);
-    if (!plan.why.empty() || plan.pairs.empty()) return "ffa";
+    if (!plan.why.empty() || plan.groups.empty()) return "ffa";
     std::vector<uint8_t> sides;                             // (a bit for each seat of a side)
     uint8_t used = 0;
-    for (const std::array<uint8_t, 2>& pair : plan.pairs) {
-        sides.push_back(static_cast<uint8_t>((1u << pair[0]) | (1u << pair[1])));
-        used = static_cast<uint8_t>(used | sides.back());
+    for (const uint8_t group : plan.groups) {
+        sides.push_back(group);
+        used = static_cast<uint8_t>(used | group);
     }
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
-        if ((roster & (1u << seat)) != 0 && (used & (1u << seat)) == 0) sides.push_back(static_cast<uint8_t>(1u << seat));      // (a bot that plays alone: the third of three)
+        if ((roster & (1u << seat)) != 0 && (used & (1u << seat)) == 0) sides.push_back(static_cast<uint8_t>(1u << seat));      // (a bot that plays alone: the third of three or the solo boss of 3v1)
     }
     std::sort(sides.begin(), sides.end(), [](uint8_t a, uint8_t b) { return (a & -a) < (b & -b); });
     std::string text;
@@ -359,7 +359,23 @@ bool RoomManager::start_bot_match(uint32_t now_ms, const BotMatchSpec& choice, s
     for (const ai::BotSpec& bot : spec.bots) roster = static_cast<uint8_t>(roster | (1u << bot.seat));
     const std::vector<sim::StartTeams> team_choices = sim::roster_team_choices(roster);
     if (choice.teams == BotTeamsChoice::Random) {
-        spec.teams = team_choices[bot_rng_() % team_choices.size()];            // (the room starts with them: Room::update, sim::start_teams_for; the replay's head and the live match carry them)
+        if (spec.players == sim::MAX_PLAYERS && team_choices.size() == 4u) {
+            // 4 bots: FFA (20%), three 2v2 splits (60%), or 3v1 boss raid (20%, uniformly choosing the solo boss seat).
+            const uint32_t tdraw = static_cast<uint32_t>(bot_rng_() % 5u);
+            if (tdraw < 4u) {
+                spec.teams = team_choices[tdraw];
+            } else {
+                const uint8_t boss = static_cast<uint8_t>(bot_rng_() % sim::MAX_PLAYERS);
+                std::array<uint8_t, 3> trio{};
+                size_t k = 0;
+                for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {
+                    if (s != boss) trio[k++] = s;
+                }
+                spec.teams = sim::StartTeams::from_seat_teams(sim::pack_trio(trio[0], trio[1], trio[2]));
+            }
+        } else {
+            spec.teams = team_choices[bot_rng_() % team_choices.size()];            // (the room starts with them: Room::update, sim::start_teams_for; the replay's head and the live match carry them)
+        }
     } else if (choice.teams == BotTeamsChoice::Split) {
         const std::vector<BotSplit>& splits = bot_splits(spec.players);
         if (choice.split >= 0 && static_cast<size_t>(choice.split) < splits.size()) {
@@ -368,6 +384,23 @@ bool RoomManager::start_bot_match(uint32_t now_ms, const BotMatchSpec& choice, s
             spec.teams.a = spec.bots[split.pair[0]].seat;
             spec.teams.b = spec.bots[split.pair[1]].seat;
         }
+    }
+    // Enforce fair automatic team compositions whenever every playing bot's difficulty was drawn
+    // (never override explicit admin-fixed levels): symmetric 2v2, underdog handicap 2v1, boss raid 3v1, matched FFA (Issue #150).
+    bool all_drawn_levels = !spec.bots.empty();
+    bool all_allow_easy = !spec.bots.empty();
+    for (size_t i = 0; i < spec.bots.size(); ++i) {
+        const BotLevelChoice lc = choice.levels[i];
+        if (lc != BotLevelChoice::RandomMediumHard && lc != BotLevelChoice::RandomAny) {
+            all_drawn_levels = false;
+            break;
+        }
+        if (lc != BotLevelChoice::RandomAny) all_allow_easy = false;
+    }
+    if (all_drawn_levels) {
+        const uint32_t draw_main = static_cast<uint32_t>(bot_rng_());
+        const uint32_t draw_order = static_cast<uint32_t>(bot_rng_());
+        assign_fair_bot_levels(spec.bots, spec.teams, all_allow_easy, draw_main, draw_order);
     }
     const bool islands_only = named && choice.map == kIslands;                  // (ISLANDS is played in the original's game only: a match that is dealt its rules by a coin is dealt that)
     if (choice.rules == BotRules::Random && !islands_only) spec.mode = static_cast<uint8_t>(bot_rng_() % 2 == 0 ? sim::GameMode::HighestScore : sim::GameMode::Kills187);      // (the coin: the room's mode reaches the lobby, the start data, the engine of the referee and the replay's head)

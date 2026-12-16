@@ -266,12 +266,12 @@ void run_bot_match_tests() {
         ASSERT_TRUE(w.mgr.create_room(spec_of("BM-PLAIN", 2), w.now).ok && !w.status("BM-PLAIN").bots_only);
     } TEST_END();
 
-    TEST_CASE("S3.183 The Timer's Match Is Free For All Or A Match Of Teams, Every Way To Seat Them Comes Up And Never Teams For Two; The Teams Are Drawn Last, So The First Match Of A Seed Chooses The Rest As Before") {
+    TEST_CASE("S3.183 The Timer's Match Is Free For All Or A Fair Match Of Teams (2v1, 2v2, 3v1), Every Way To Seat Them Comes Up And Never Teams For Two; Reproducible From Seed") {
         ReplayClock clock;
         std::string why;
         std::set<std::string> seen;                                          // "<bots> <teams>" of every match that the seeds made
         std::string pinned;
-        for (uint32_t seed = 1; seed <= 150; ++seed) {
+        for (uint32_t seed = 1; seed <= 250; ++seed) {
             World w;
             ASSERT_TRUE(w.mgr.enable_replays(replay_config("botmatch-teams", &clock), false, why));
             w.mgr.seed_bot_matches(seed);
@@ -283,8 +283,11 @@ void run_bot_match_tests() {
             ASSERT_TRUE(made != nullptr);
             uint8_t roster = 0;
             for (const RoomStatus::Bot& b : made->bots) roster = static_cast<uint8_t>(roster | (1u << b.seat));
-            std::vector<std::string> choices;                                // what a match of these seats may be: free for all ("") or one of the ways to make teams
+            std::vector<std::string> choices;                                // what a match of these seats may be: free for all ("") or one of the ways to make teams (incl. 3v1 trios for 4 bots)
             for (const sim::StartTeams& c : sim::roster_team_choices(roster)) choices.push_back(c.set ? sim::start_teams_text(c) : std::string());
+            if (made->bots.size() == 4) {
+                for (const char* trio : {"t:0111", "t:1011", "t:1101", "t:1110"}) choices.push_back(trio);
+            }
             ASSERT_TRUE(std::find(choices.begin(), choices.end(), made->room_teams) != choices.end());
             if (made->bots.size() == 2) ASSERT_EQ(made->room_teams, std::string());
             seen.insert(std::to_string(made->bots.size()) + " " + (made->room_teams.empty() ? std::string("ffa") : made->room_teams));
@@ -292,9 +295,9 @@ void run_bot_match_tests() {
         }
         std::string all_seen;
         for (const std::string& one : seen) all_seen += one + "; ";
-        // two bots: free for all only; three: free for all and every pair of seats that the draw gave (the third plays alone); four: free for all and each of the three splits
-        ASSERT_EQ(all_seen, std::string("2 ffa; 3 0+1; 3 0+2; 3 0+3; 3 1+2; 3 1+3; 3 2+3; 3 ffa; 4 0+1; 4 0+2; 4 0+3; 4 ffa; "));
-        ASSERT_EQ(pinned, std::string("TINY.LVL players 3 0:medium 1:hard 3:medium teams 0+3"));      // (seed 7: the seats and levels that the timer chose before it drew teams, and the teams drawn after them; the map is a draw from the list of the rules that the coin dealt, so it is one of that list)
+        // two bots: free for all only; three: free for all and every 2v1 pair; four: free for all, all three 2v2 splits, and all four 3v1 boss raids
+        ASSERT_EQ(all_seen, std::string("2 ffa; 3 0+1; 3 0+2; 3 0+3; 3 1+2; 3 1+3; 3 2+3; 3 ffa; 4 0+1; 4 0+2; 4 0+3; 4 ffa; 4 t:0111; 4 t:1011; 4 t:1101; 4 t:1110; "));
+        ASSERT_EQ(pinned, std::string("TINY.LVL players 3 0:medium 1:hard 3:medium teams 0+3"));      // (seed 7: 2 Medium (0+3) vs 1 Hard (1) — fair 2v1 underdog handicap)
     } TEST_END();
 
     TEST_CASE("S3.184 A Room Of Computer Players With Teams Starts As A Match Of Those Teams (Every Engine Of The Match Has Them Before The First Turn), The Third Of Three Plays Alone, And The Replay Has Them In Its Head And Plays Out") {
@@ -730,5 +733,176 @@ void run_bot_match_tests() {
         std::string code4;
         ASSERT_TRUE(w.mgr.start_bot_match(w.now, tiny, code4, reason));
         ASSERT_EQ(code4, std::string("room-5"));
+    } TEST_END();
+
+    TEST_CASE("S3.184j Fair Automatic Bot Match Compositions (Issue #150): Symmetric 2v2, Underdog Handicap 2v1, Boss Raid 3v1, Matched FFA, And Zero Lopsided Matchups") {
+        const auto mk = [](std::initializer_list<std::pair<uint8_t, ai::Level>> list) {
+            std::vector<ai::BotSpec> out;
+            for (const auto& kv : list) out.push_back(ai::BotSpec{kv.first, "standard", kv.second});
+            return out;
+        };
+        const sim::StartTeams ffa = sim::StartTeams::ffa();
+        const sim::StartTeams p01{true, 0, 1};
+        const sim::StartTeams trio012 = sim::StartTeams::from_seat_teams(sim::pack_trio(0, 1, 2));
+
+        // 1. Direct predicate checks: fair compositions pass, lopsided compositions fail.
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}}), ffa));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Medium}, {2, ai::Level::Medium}}), ffa));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Medium}}), ffa));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Medium}, {2, ai::Level::Medium}}), ffa));
+
+        // 2v2: symmetric only
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Hard}, {3, ai::Level::Hard}}), p01));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Medium}, {2, ai::Level::Medium}, {3, ai::Level::Medium}}), p01));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Medium}, {2, ai::Level::Medium}, {3, ai::Level::Hard}}), p01));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Hard}, {3, ai::Level::Medium}}), p01));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Medium}, {3, ai::Level::Medium}}), p01));
+
+        // 2v1: underdog handicap only (never Medium+Hard vs Medium, never 2 Hard vs 1 Medium, never 2 Hard vs 1 Hard)
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Medium}, {2, ai::Level::Hard}}), p01));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Easy}, {1, ai::Level::Easy}, {2, ai::Level::Medium}}), p01));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Easy}, {1, ai::Level::Easy}, {2, ai::Level::Hard}}), p01));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Hard}, {2, ai::Level::Medium}}), p01));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Medium}}), p01));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Hard}}), p01));
+
+        // 3v1: boss raid only (3 weaker vs 1 stronger)
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Easy}, {1, ai::Level::Easy}, {2, ai::Level::Easy}, {3, ai::Level::Hard}}), trio012));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Medium}, {2, ai::Level::Medium}, {3, ai::Level::Hard}}), trio012));
+        ASSERT_TRUE(bot_match_composition_fair(mk({{0, ai::Level::Easy}, {1, ai::Level::Easy}, {2, ai::Level::Easy}, {3, ai::Level::Medium}}), trio012));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Medium}, {1, ai::Level::Hard}, {2, ai::Level::Medium}, {3, ai::Level::Hard}}), trio012));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Hard}, {3, ai::Level::Medium}}), trio012));
+        ASSERT_FALSE(bot_match_composition_fair(mk({{0, ai::Level::Hard}, {1, ai::Level::Hard}, {2, ai::Level::Hard}, {3, ai::Level::Hard}}), trio012));
+
+        // 2. End-to-end RoomManager::start_bot_match verification across both RandomMediumHard and RandomAny (300 matches each).
+        const auto check_pool = [&](bool allow_easy, uint32_t seed) {
+            ReplayClock clock;
+            World w;
+            std::string why;
+            ASSERT_TRUE(w.mgr.enable_replays(replay_config(allow_easy ? "botmatch-fair-any" : "botmatch-fair-rmh", &clock), false, why));
+            w.mgr.seed_bot_matches(seed);
+            BotMatchSpec spec;
+            spec.map = "TINY.LVL";
+            if (allow_easy) {
+                spec.levels = {BotLevelChoice::RandomAny, BotLevelChoice::RandomAny, BotLevelChoice::RandomAny, BotLevelChoice::RandomAny};
+            }
+            bool saw_ffa = false, saw_2v1_mm_h = false, saw_2v1_ee_m = false;
+            bool saw_2v2_hh = false, saw_2v2_mm = false, saw_2v2_hm = false;
+            bool saw_3v1_mmm_h = false, saw_3v1_eee_h = false;
+            bool saw_3v1_sides = false;
+            for (int round = 0; round < 320; ++round) {
+                std::string code, reason;
+                ASSERT_TRUE(w.mgr.start_bot_match(w.now, spec, code, reason));
+                const RoomStatus s = w.status(code);
+                std::vector<ai::BotSpec> bots;
+                for (const RoomStatus::Bot& b : s.bots) {
+                    ai::Level lv = ai::Level::Medium;
+                    ASSERT_TRUE(ai::parse_level(b.level, lv));
+                    if (!allow_easy) ASSERT_TRUE(lv != ai::Level::Easy);
+                    bots.push_back(ai::BotSpec{b.seat, b.kind, lv});
+                }
+                sim::StartTeams parsed{};
+                if (!s.room_teams.empty()) {
+                    std::string pwhy;
+                    ASSERT_TRUE(sim::parse_start_teams(s.room_teams, parsed, pwhy));
+                }
+                ASSERT_MSG(bot_match_composition_fair(bots, parsed), "unfair match round=" + std::to_string(round) + " teams=" + s.room_teams);
+
+                uint8_t roster = 0;
+                for (const ai::BotSpec& b : bots) roster = static_cast<uint8_t>(roster | (1u << b.seat));
+                const sim::StartTeamsPlan plan = sim::plan_start_teams(parsed, roster);
+                if (plan.groups.empty()) {
+                    saw_ffa = true;
+                } else if (plan.has_trio()) {
+                    int easy_c = 0, med_c = 0, hard_c = 0;
+                    for (const ai::BotSpec& b : bots) {
+                        if (b.level == ai::Level::Easy) ++easy_c;
+                        else if (b.level == ai::Level::Medium) ++med_c;
+                        else ++hard_c;
+                    }
+                    if (med_c == 3 && hard_c == 1) saw_3v1_mmm_h = true;
+                    if (easy_c == 3 && hard_c == 1) saw_3v1_eee_h = true;
+                    const std::vector<BotMatchInfo> infos = w.mgr.bot_matches(w.now);
+                    for (const BotMatchInfo& info : infos) {
+                        if (info.code == code) {
+                            ASSERT_EQ(info.sides.size(), size_t{5});              // "012-3", "0-123", "013-2", or "023-1"
+                            ASSERT_TRUE(info.sides.find('-') != std::string::npos);
+                            saw_3v1_sides = true;
+                        }
+                    }
+                } else if (plan.groups.size() == 2u) {
+                    int med_c = 0, hard_c = 0;
+                    for (const ai::BotSpec& b : bots) {
+                        if (b.level == ai::Level::Medium) ++med_c;
+                        else if (b.level == ai::Level::Hard) ++hard_c;
+                    }
+                    if (hard_c == 4) saw_2v2_hh = true;
+                    if (med_c == 4) saw_2v2_mm = true;
+                    if (med_c == 2 && hard_c == 2) saw_2v2_hm = true;
+                } else if (bots.size() == 3u) {
+                    int easy_c = 0, med_c = 0, hard_c = 0;
+                    for (const ai::BotSpec& b : bots) {
+                        if (b.level == ai::Level::Easy) ++easy_c;
+                        else if (b.level == ai::Level::Medium) ++med_c;
+                        else ++hard_c;
+                    }
+                    if (med_c == 2 && hard_c == 1) saw_2v1_mm_h = true;
+                    if (easy_c == 2 && med_c == 1) saw_2v1_ee_m = true;
+                }
+                ASSERT_TRUE(w.mgr.close_room(code, w.now));
+                if (round % 40 == 39) w.run(31000);
+            }
+            ASSERT_TRUE(saw_ffa && saw_2v1_mm_h && saw_2v2_hh && saw_2v2_mm && saw_2v2_hm && saw_3v1_mmm_h && saw_3v1_sides);
+            if (allow_easy) ASSERT_TRUE(saw_2v1_ee_m && saw_3v1_eee_h);
+        };
+        check_pool(false, 20261501u);
+        check_pool(true, 20261502u);
+
+        // 3. Explicit Split with drawn levels is also kept fair (e.g. 3-bot split "1-23" -> 2 Medium vs 1 Hard).
+        {
+            ReplayClock clock;
+            World w;
+            std::string why;
+            ASSERT_TRUE(w.mgr.enable_replays(replay_config("botmatch-fair-split", &clock), false, why));
+            w.mgr.seed_bot_matches(20261503u);
+            BotMatchSpec split3;
+            split3.map = "TINY.LVL";
+            split3.bots = 3;
+            split3.teams = BotTeamsChoice::Split;
+            split3.split = 0;  // "1-23": bot 0 solo vs bots 1+2 allied
+            for (int i = 0; i < 20; ++i) {
+                std::string code, reason;
+                ASSERT_TRUE(w.mgr.start_bot_match(w.now, split3, code, reason));
+                const RoomStatus s = w.status(code);
+                ASSERT_EQ(s.bots.size(), size_t{3});
+                ASSERT_EQ(s.bots[0].level, std::string("hard"));
+                ASSERT_EQ(s.bots[1].level, std::string("medium"));
+                ASSERT_EQ(s.bots[2].level, std::string("medium"));
+                ASSERT_TRUE(w.mgr.close_room(code, w.now));
+            }
+        }
+
+        // 4. Live 3v1 boss raid room starts and forms the 3-way alliance cleanly on the simulation engine.
+        {
+            ReplayClock clock;
+            World w;
+            std::string why;
+            ASSERT_TRUE(w.mgr.enable_replays(replay_config("botmatch-3v1-live", &clock), false, why));
+            RoomSpec boss = bots_only_spec("BM-3V1", 4);
+            boss.bots[0].level = ai::Level::Easy;
+            boss.bots[1].level = ai::Level::Easy;
+            boss.bots[2].level = ai::Level::Easy;
+            boss.bots[3].level = ai::Level::Hard;
+            boss.teams = trio012;
+            ASSERT_TRUE(w.mgr.create_room(boss, w.now).ok);
+            ASSERT_TRUE(run_until(w, [&] { return w.status("BM-3V1").state == RoomState::Running; }, 12000));
+            const RoomStatus s = w.status("BM-3V1");
+            ASSERT_EQ(s.room_teams, std::string("t:1110"));
+            ASSERT_EQ(s.teams, std::string("t:1110"));
+            ASSERT_EQ(s.allies[3], uint8_t{4});  // solo Hard boss has no ally
+            const std::vector<BotMatchInfo> infos = w.mgr.bot_matches(w.now);
+            ASSERT_EQ(infos.size(), size_t{1});
+            ASSERT_EQ(infos[0].sides, std::string("012-3"));
+        }
     } TEST_END();
 }
