@@ -619,7 +619,7 @@ jobs:
           run=true
           case "$EVENT" in
             pull_request)
-              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.staging.yml docker-compose.yml docker-compose.server.yml build_web.sh web/ electron-client/renderer/ electron-client/src/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
+              changed=$(git diff --name-only "$PR_BASE_SHA" HEAD -- Dockerfile Dockerfile.server Dockerfile.hub Dockerfile.img .dockerignore docker/ docker-compose.stack.yml docker-compose.scale.yml docker-compose.worker.yml build_web.sh web/ electron-client/renderer/ electron-client/src/ hub/ imgconv/ src/ include/ assets/ Original-Ants/ Community-Maps/ CMakeLists.txt cmake/ VERSION CHANGELOG.md tools/changelog_to_html.py)
               echo "changed image-affecting files: ${changed:-none}"
               [ -n "$changed" ] || run=false
               ;;

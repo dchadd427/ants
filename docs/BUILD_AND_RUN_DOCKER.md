@@ -18,7 +18,7 @@ docker run -d -p 19980:80 --name ants-beta ants-beta
 The site is then at `http://localhost:19980/`.
 
 - The compose file joins a Docker network named `proxy-network` that must exist already (`docker network create proxy-network`). It binds `127.0.0.1:19980:80` by default (`ANTS_WEB_BIND_PREFIX` defaults to `127.0.0.1:`; set empty to publish on all interfaces, and `ANTS_PORT` changes the port).
-- The `ants-beta` container runs hardened in both `docker-compose.yml` and `docker-compose.stack.yml`: `read_only: true`, `cap_drop: [ALL]`, minimal `cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]`, `security_opt: ["no-new-privileges:true"]`, `mem_limit: 512m` (`cpus: 2`), `pids_limit: 256`, and bounded `tmpfs` mounts (`rw,noexec,nosuid,nodev`) for `/var/cache/nginx` (128m), `/var/run` (16m), `/var/log/ants` (128m), and `/tmp` (64m).
+- The `ants-beta` container runs hardened in `docker-compose.stack.yml`: `read_only: true`, `cap_drop: [ALL]`, minimal `cap_add: [CHOWN, SETUID, SETGID, NET_BIND_SERVICE]`, `security_opt: ["no-new-privileges:true"]`, `mem_limit: 512m` (`cpus: 2`), `pids_limit: 256`, and bounded `tmpfs` mounts (`rw,noexec,nosuid,nodev`) for `/var/cache/nginx` (128m), `/var/run` (16m), `/var/log/ants` (128m), and `/tmp` (64m).
 - The image holds the web game and its pages only. Online play needs the game server container as well: the page reaches it through `/ws`, which answers 502 until the server is there. `docker-compose.stack.yml` runs both ([`SERVER.md`](SERVER.md#the-stack-docker)).
 
 What the image serves:

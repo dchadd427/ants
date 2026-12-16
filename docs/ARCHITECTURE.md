@@ -223,11 +223,9 @@ ants-cross-platform/
 ├── CHANGELOG.md                        # What changed in each release, a few lines each (also served at
 │                                       # /changelog)
 ├── CMakeLists.txt                      # Root CMake build configuration
-├── docker-compose.yml                  # The web game alone (service ants-beta); the whole site is
-│                                       # docker-compose.stack.yml
-├── docker-compose.server.yml           # Example service of the dedicated game server
-├── docker-compose.stack.yml            # The web game, the game server and the chat hub together as one stack
-│                                       # (the stack that the host's own update follows)
+├── docker-compose.stack.yml            # The web game, the game server, the chat hub and the image converter together as one stack
+├── docker-compose.scale.yml            # Optional horizontal scaling override for docker-compose.stack.yml
+├── docker-compose.worker.yml           # Compute-only worker shard stack for multi-server scaling
 ├── Dockerfile                          # Multi-stage Emscripten + Nginx build
 ├── Dockerfile.server                   # The dedicated game server (the six official maps, community maps, and
 │                                       # ants_thumb_3d Python/NumPy/Pillow 3D map previewer; no SDL2 or ants.chd)
