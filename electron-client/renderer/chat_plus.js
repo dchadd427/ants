@@ -552,7 +552,32 @@
 
     const selfLower = String(v.selfName || '').trim().toLowerCase();
     const isSelf = Boolean(selfLower && targetName.toLowerCase() === selfLower);
+    const isGuest = Boolean(p.guest === true);
     const sections = [];
+
+    if (isGuest) {
+      const primary = [];
+      if (!isSelf && p.liveMatch) {
+        primary.push({
+          id: 'spectate',
+          label: 'Spectate Match',
+          icon: '\ud83d\udc41',
+          accent: true,
+        });
+      }
+      if (primary.length) {
+        sections.push({ id: 'primary', items: primary });
+      }
+      sections.push({ id: 'utility', items: [{ id: 'copy', label: 'Copy Name', icon: '\ud83d\udccb' }] });
+      if (!isSelf && p.isLobbySeat && v.inLobby && v.lobbyIsLeader && Number.isInteger(p.seatIndex)) {
+        sections.push({
+          id: 'lobby',
+          label: 'Lobby Host',
+          items: [{ id: 'lobby-kick', label: 'Kick from Lobby', icon: '\u2715', danger: true }],
+        });
+      }
+      return sections;
+    }
 
     // 1. Primary social / match actions
     const primary = [];
@@ -1417,7 +1442,9 @@
       const meta = createEl('div', 'player-ctx-meta');
       const nameRow = createEl('div', 'player-ctx-name');
       appendFormattedAuthor(nameRow, enriched.name, enriched.tag || '');
-      if (isModRole(enriched.role) && !isAdminRole(enriched.role)) {
+      if (enriched.guest === true) {
+        nameRow.appendChild(createEl('span', 'p-guest-badge', 'Guest'));
+      } else if (isModRole(enriched.role) && !isAdminRole(enriched.role)) {
         nameRow.appendChild(createEl('span', 'role-badge mod', 'MOD'));
       }
       meta.appendChild(nameRow);

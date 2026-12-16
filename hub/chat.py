@@ -317,6 +317,8 @@ class Chat:
                    "online": self.presence.people(), "history": [self.line_of(l, names) for l in lines]}
         if you:
             welcome["me"] = self.presence.row_id(you.account_id)       # (the number of the account's own row in the list: the page leaves that row out of its groups)
+        else:
+            welcome["me"] = self.presence.guest_row_id(peer)           # (the number of this guest socket's own row in the list)
         return welcome
 
     def usernames(self, accounts):
@@ -461,13 +463,25 @@ class Chat:
             self.mistake(peer, "bad")
 
     async def _on_here_async(self, peer, msg, run_db):
-        if peer.identity is None:
-            return self.mistake(peer, "login")
         self.presence.seq += 1
         where = presencemod.parse_here(msg, self.presence.seq)
         room = presencemod.parse_room(msg, self.presence.seq)
-        if where is None or room is False or (room is not None and where.at != "wait"):
+        name_present, raw_name, name_ok = self.presence.parse_guest_name_field(msg)
+        if where is None or room is False or not name_ok or (room is not None and (where.at != "wait" or peer.identity is None)):
             return self.mistake(peer, presencemod.REFUSED)
+        if peer.identity is None:
+            self.presence.where[peer] = presencemod.guest_where(where)
+            self.presence.rooms.pop(peer, None)
+            if name_present:
+                if not raw_name or not raw_name.strip():
+                    self.presence.guest_names.pop(peer, None)
+                else:
+                    cached = self.presence.guest_names.get(peer)
+                    if cached is None or cached[0] != raw_name:
+                        resolved = await run_db(self.presence.resolve_guest_name, raw_name)
+                        if self.presence.alive(peer):
+                            self.presence.guest_names[peer] = (raw_name, resolved)
+            return
         self.presence.where[peer] = where
         if room is None:
             self.presence.rooms.pop(peer, None)

@@ -28,8 +28,8 @@
     {
       "id": "guests_are_not_counted",
       "file": "hub/presence.py",
-      "old": "            if who is None:\n                guests += 1\n                continue",
-      "new": "            if who is None:\n                continue",
+      "old": "            if who is None:\n                guests += 1\n                guest_peers.append(peer)\n                continue",
+      "new": "            if who is None:\n                guest_peers.append(peer)\n                continue",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -105,8 +105,8 @@
     {
       "id": "moderators_are_not_first",
       "file": "hub/presence.py",
-      "old": "key=lambda item: (item[0] not in mods,",
-      "new": "key=lambda item: (item[0] in mods,",
+      "old": "            tier = 0 if account in mods else 1",
+      "new": "            tier = 1 if account in mods else 0",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -119,29 +119,29 @@
     {
       "id": "the_cap_is_not_applied",
       "file": "hub/presence.py",
-      "old": "for account, (_, name, where, young) in order[:self.limits.who_rows_max]:",
-      "new": "for account, (_, name, where, young) in order:",
+      "old": "        for _, kind, target, name, where, young in order[:self.limits.who_rows_max]:",
+      "new": "        for _, kind, target, name, where, young in order:",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "the_rest_is_not_counted",
       "file": "hub/presence.py",
-      "old": "\"more\": max(0, len(people) - self.limits.who_rows_max), \"rows\": rows}",
+      "old": "\"more\": max(0, len(entries) - self.limits.who_rows_max), \"rows\": rows}",
       "new": "\"more\": 0, \"rows\": rows}",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "a_moderator_is_not_marked",
       "file": "hub/presence.py",
-      "old": "    if mod:\n        row[\"mod\"] = True",
-      "new": "    if False:\n        row[\"mod\"] = True",
+      "old": "        if mod:\n            row[\"mod\"] = True",
+      "new": "        if False:\n            row[\"mod\"] = True",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "a_row_has_the_account_id",
       "file": "hub/presence.py",
       "old": "rows[ident] = row_of(ident, name[0],",
-      "new": "rows[ident] = row_of(int(account), name[0],",
+      "new": "rows[ident] = row_of(int(target), name[0],",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -154,8 +154,8 @@
     {
       "id": "the_numbers_of_people_who_left_stay_when_nobody_watches",
       "file": "hub/presence.py",
-      "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
-      "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n\n        if self.watchers:\n            self.refresh(now)",
+      "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
+      "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -280,15 +280,15 @@
     {
       "id": "a_guest_may_say_where_it_is",
       "file": "hub/presence.py",
-      "old": "        if peer.identity is None:\n            return self.chat.mistake(peer, \"login\")\n        self.seq += 1",
-      "new": "        self.seq += 1",
+      "old": "        if peer.identity is None:\n            self.where[peer] = guest_where(where)",
+      "new": "        if peer.identity is None:\n            self.where[peer] = where",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "a_wrong_here_is_no_mistake",
       "file": "hub/presence.py",
-      "old": "        if where is None or room is False or (room is not None and where.at != \"wait\"):\n            return self.chat.mistake(peer, REFUSED)",
-      "new": "        if where is None or room is False or (room is not None and where.at != \"wait\"):\n            return",
+      "old": "        if where is None or room is False or not name_ok or (room is not None and (where.at != \"wait\" or peer.identity is None)):\n            return self.chat.mistake(peer, REFUSED)",
+      "new": "        if where is None or room is False or not name_ok or (room is not None and (where.at != \"wait\" or peer.identity is None)):\n            return",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -504,22 +504,22 @@
     {
       "id": "a_banned_account_loses_its_number",
       "file": "hub/presence.py",
-      "old": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
-      "new": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if (a in here or a in self.away) and a not in self.restricted()[0]}\n        if self.watchers:\n            self.refresh(now)",
+      "old": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
+      "new": "            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if (a in here or a in self.away) and a not in self.restricted()[0]}\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "a_muted_account_keeps_the_details",
       "file": "hub/presence.py",
-      "old": "(young or account in muted)",
+      "old": "(young or target in muted)",
       "new": "young",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
       "id": "a_young_account_keeps_the_details",
       "file": "hub/presence.py",
-      "old": "(young or account in muted)",
-      "new": "account in muted",
+      "old": "(young or target in muted)",
+      "new": "target in muted",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -812,8 +812,8 @@
     {
       "id": "away_row_is_new_each_time",
       "file": "hub/presence.py",
-      "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        if self.watchers:\n            self.refresh(now)",
-      "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here}\n        if self.watchers:\n            self.refresh(now)",
+      "old": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
+      "new": "        for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:\n            del self.away[account]\n        self.ids = {a: i for a, i in self.ids.items() if a in here}\n        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}\n        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}\n        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}\n        if self.watchers:\n            self.refresh(now)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {
@@ -854,8 +854,8 @@
     {
       "id": "away_is_counted_as_here",
       "file": "hub/presence.py",
-      "old": "return {\"n\": len(best) + guests, \"g\": guests, \"more\": max(0, len(people)",
-      "new": "return {\"n\": len(best) + len(away) + guests, \"g\": guests, \"more\": max(0, len(people)",
+      "old": "return {\"n\": len(best) + guests, \"g\": guests, \"more\": max(0, len(entries)",
+      "new": "return {\"n\": len(best) + len(away) + guests, \"g\": guests, \"more\": max(0, len(entries)",
       "test": "PYTHONDONTWRITEBYTECODE=1 timeout 600 python3 -m unittest -f tests.scripts.test_hub_presence tests.scripts.test_hub_core"
     },
     {

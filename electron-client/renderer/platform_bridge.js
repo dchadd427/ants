@@ -1253,6 +1253,7 @@
           }
         }
         if (lighting) params.set('lighting', lighting);
+        if (opts.fog === true && !localBots) params.set('fog', 'tactical');
         appendGraphicsParams(params);
         params.set('view', '3d');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;

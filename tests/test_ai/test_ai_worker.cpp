@@ -922,17 +922,17 @@ void run_worker_tests() {
             d.run(200);
             ASSERT_TRUE(d.worker()->harvest().rescues() >= 1u);
         }
-        // whole matches, alone on a seat: TREASURE seat 0 at Hard, seed 5 (the carrier that stands on the tile in front of the gate, (35, 23), after the walk home was refused: it waits
+        // whole matches, alone on a seat: TREASURE seat 0 at Medium, seed 12 (the carrier that stands on the tile in front of the gate, (34, 24), after the walk home was refused: it waits
         // for ever without the clock) and TINY seed 2 on seat 3 (the carrier that stands at its pile with its food after a bite, 7 tiles from the hill). (Until the walking costs of a hill
         // started from its whole queue row, TREASURE seat 0 at Medium had this jam around tick 240 in seeds 1, 2, 3, 9, 10 and 12; the cheaper start swaps the first two piles of its six ants
-        // and the jam comes rarely and late now: of seeds 1 to 12 only seed 5 at Hard and seed 7 at Easy have it, of seeds 1 to 60 at Medium only 26 and 50.)
+        // and the jam comes rarely and late now; under rules 20/21, which open six orphan land tiles on TREASURE, seed 5 at Hard no longer jams while seed 12 at Medium jams at (34, 24).)
         for (const bool treasure : {true, false}) {
             const char* map = treasure ? "TREASURE" : "TINY";
             const uint8_t seat = treasure ? 0 : 3;
             sim::SimulationEngine engine;
             engine.init(level_of(map), 2, 0x0F);
             const TileCoord entrance = MapInfo(engine).hill(seat).entrance;
-            ArenaSpec jam = match_of(map, treasure ? 5 : 2, static_cast<uint8_t>(1u << seat), treasure ? Level::Hard : Level::Medium, 0, 3, true);
+            ArenaSpec jam = match_of(map, treasure ? 12 : 2, static_cast<uint8_t>(1u << seat), Level::Medium, 0, 3, true);
             jam.start_hold = 0;                                                                               // these two matches are the jam of v0.1.0's opening (the start hold moves every tick of the economy by 100 and
                                                                                                               // more: the jam may not come at all): the rescue is measured on them as they were, from tick 1
             const ArenaResult r = play_match(jam);
@@ -942,10 +942,10 @@ void run_worker_tests() {
                 if (c.command.type == CommandType::GroupMove && c.command.ants.size() == 1 && c.command.tile_x == entrance.x && c.command.tile_y == entrance.y && first_home == 0) first_home = c.tick;
             }
             if (treasure) {
-                // after the clock: the carrier was first seen standing idle with its food at the look of tick 6677, so the look of tick 6677 + 900 sends it, and a Hard reaction (6 to
-                // 10 ticks) and the turn boundary of the room's latency later it is applied (7588); one look earlier or 100 ticks of clock less would be outside
-                ASSERT_TRUE(first_home >= 6677 + 900 && first_home <= 6677 + 900 + 30);
-                ASSERT_TRUE(r.seats[seat].score >= 2900);                                                     // 2845 when it was left standing for the whole match
+                // after the clock: the carrier was first seen standing idle with its food at the look of tick 8781, so the look of tick 8781 + 900 sends it, and a Medium reaction (18 to
+                // 30 ticks) and the turn boundary of the room's latency later it is applied (9704); one look earlier or 100 ticks of clock less would be outside
+                ASSERT_TRUE(first_home >= 8781 + 900 && first_home <= 8781 + 900 + 35);
+                ASSERT_TRUE(r.seats[seat].score >= 2900);                                                     // 2975 with the rescue
             } else {
                 ASSERT_TRUE(first_home >= 1700 && first_home <= 2000);                                        // a few looks after the bite at tick 1725
                 ASSERT_TRUE(r.seats[seat].score >= 1700);                                                     // 1380 without

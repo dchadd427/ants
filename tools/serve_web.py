@@ -33,8 +33,20 @@ import urllib.parse
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 REVALIDATED = (".html", ".js", ".css", ".wasm", ".data")       # AGENTS.md rule 6: sent with Cache-Control: no-cache, must-revalidate
 KEPT = (".png", ".jpg", ".jpeg", ".gif", ".ico", ".bmp", ".wav", ".mp3", ".ogg")
-MAP_FILE = re.compile(r"[ -.0-\[\]-~]{1,80}\.(?:lvl|LVL)")     # a name that is no path: no slash, no backslash
+MAP_FILE = re.compile(r"[ -.0-9;-@A-\[\]-~]{1,80}\.(?:lvl|LVL)")     # a name that is no path: no slash, no backslash, no colon (Windows drive-relative paths)
 ORIGINALS = ("tiny", "small", "medium", "gauntlet", "treasure", "islands")
+
+
+def safe_child_file(folder, filename):
+    """Canonical path to a regular file directly inside `folder`, or None if `filename` escapes `folder` (including symlinks and Windows drive-relative paths)."""
+    if not filename or "\x00" in filename or "/" in filename or "\\" in filename or ":" in filename or filename in (".", ".."):
+        return None
+    base = os.path.realpath(folder)
+    prefix = base if base.endswith(os.sep) else base + os.sep
+    candidate = os.path.normpath(os.path.realpath(os.path.join(base, filename)))
+    if not candidate.startswith(prefix):
+        return None
+    return candidate if os.path.isfile(candidate) else None
 
 
 def map_folders(given):
@@ -75,15 +87,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def clean(self, path, query):
         """The file that an address stands for: the page of a clean address, the index of a folder, else the address itself"""
-        root = self.directory
+        root = os.path.realpath(self.directory)
         if path == "/":
             front = self.front()
             return "/" + front if front and "join" not in urllib.parse.parse_qs(query) else "/index.html"
         name = path[1:]
-        if re.fullmatch(r"[A-Za-z0-9_-]+", name) and os.path.isfile(os.path.join(root, name + ".html")):
+        if re.fullmatch(r"[A-Za-z0-9_-]+", name) and safe_child_file(root, name + ".html") is not None:
             return "/" + name + ".html"
-        if path.endswith("/") and os.path.isfile(os.path.join(self.translate_path(path), "index.html")):
-            return path + "index.html"
+        if path.endswith("/"):
+            prefix = root if root.endswith(os.sep) else root + os.sep
+            candidate = os.path.normpath(os.path.realpath(os.path.join(self.translate_path(path), "index.html")))
+            if not candidate.startswith(prefix):
+                return path
+            if os.path.isfile(candidate):
+                return path + "index.html"
         return path
 
     def list_directory(self, path):
@@ -101,9 +118,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.wfile.write(data)
 
     def send_map(self, name, head):
+        if not MAP_FILE.fullmatch(name):
+            self.send_error(404)
+            return
         for folder in self.maps:
-            path = os.path.join(folder, name)
-            if os.path.isfile(path):
+            try:
+                entries = os.listdir(folder)
+            except OSError:
+                continue
+            match = next((entry for entry in entries if entry == name and MAP_FILE.fullmatch(entry)), None)
+            if match is None:
+                continue
+            path = safe_child_file(folder, match)
+            if path is not None:
                 with open(path, "rb") as f:
                     data = f.read()
                 self.send_response(200)

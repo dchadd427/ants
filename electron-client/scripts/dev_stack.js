@@ -2181,12 +2181,13 @@ function createDevHub(hubOpts) {
     }
     const rowMatch = /^row:([1-9][0-9]*)$/i.exec(word);
     if (rowMatch) {
-      const idx = Number(rowMatch[1]) - 1;
+      const targetId = Number(rowMatch[1]);
       const players = buildPlayersList();
-      if (idx < 0 || idx >= players.length || !players[idx] || !players[idx].name) {
+      const found = players.find((p) => p && p.rowId === targetId && !p.guest);
+      if (!found || !found.user) {
         return { error: 'who' };
       }
-      return { user: players[idx].name };
+      return { user: found.user };
     }
     const lower = word.toLowerCase();
     for (const peerInfo of clients.values()) {
@@ -2268,15 +2269,40 @@ function createDevHub(hubOpts) {
     return base;
   }
 
+  const accountRowIds = new Map();
+  let nextWhoRowId = 1;
+  function rowIdForAccount(user) {
+    const key = String(user || '').toLowerCase();
+    let id = accountRowIds.get(key);
+    if (!id) {
+      id = nextWhoRowId++;
+      accountRowIds.set(key, id);
+    }
+    return id;
+  }
+  function makeDefaultGuestName() {
+    return `Guest ${100000 + crypto.randomInt(900000)}`;
+  }
+  function resolveDevGuestName(raw) {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (/^Guest [1-9][0-9]{5}$/.test(trimmed)) return trimmed;
+    const candidate = trimmed.replace(/\s+\(Guest\)$/i, '').trim();
+    const checked = checkNickRules(candidate);
+    if (!checked.ok) return '';
+    if (findNickOwner(checked.nick, '')) return '';
+    return `${checked.nick} (Guest)`;
+  }
+
   function buildPlayersList() {
     const byName = new Map();
     const bestMeta = new Map();
     const bestPing = new Map();
+    const guestEntries = [];
     const statePriority = { play: 3, wait: 2, watch: 1, look: 0 };
 
     for (const info of clients.values()) {
-      if (!info.user) continue;
-      const profile = userProfiles.get(info.user);
       const here = info.here && typeof info.here === 'object' ? info.here : { at: 'look' };
       const rawAt = typeof here.at === 'string' ? here.at.trim().toLowerCase() : 'look';
 
@@ -2285,6 +2311,27 @@ function createDevHub(hubOpts) {
       else if (rawAt === 'wait') playerState = 'wait';
       else if (rawAt === 'watch') playerState = 'watch';
 
+      if (!info.user) {
+        const isPrivate = here.priv === true;
+        let detail = 'Looking for a game';
+        if (playerState === 'play') detail = isPrivate ? 'Private Match' : 'Playing';
+        else if (playerState === 'watch') detail = 'Spectating';
+        else if (playerState === 'wait') detail = isPrivate ? 'Private Lobby' : 'In Lobby';
+        guestEntries.push({
+          rowId: info.rowId,
+          name: info.guestName || info.defaultGuestName,
+          guest: true,
+          role: 'none',
+          at: playerState,
+          state: playerState,
+          ...(isPrivate ? { priv: true } : {}),
+          ...(typeof info.pingMs === 'number' ? { ping: info.pingMs } : {}),
+          detail,
+        });
+        continue;
+      }
+
+      const profile = userProfiles.get(info.user);
       const isPublic = here.pub === true;
       const isPrivate = here.priv === true;
       const isSolo = here.solo === true && !isPrivate && !isPublic;
@@ -2315,6 +2362,8 @@ function createDevHub(hubOpts) {
       const displayName = effectiveDisplayNameOf(info.user);
       const displayTag = effectiveTagOf(info.user);
       const entry = {
+        rowId: rowIdForAccount(info.user),
+        user: info.user,
         name: displayName,
         ...(displayTag ? { tag: displayTag } : {}),
         role: roleOfUser(info.user),
@@ -2358,7 +2407,7 @@ function createDevHub(hubOpts) {
         if (bp) entry.ping = bp.ping;
       }
     }
-    return Array.from(byName.values());
+    return Array.from(byName.values()).concat(guestEntries);
   }
 
   function sendWs(ws, payload) {
@@ -2386,14 +2435,15 @@ function createDevHub(hubOpts) {
       if (!info.user) guests++;
     }
     const rows = players.map((p, idx) => ({
-      i: idx + 1,
+      i: Number.isInteger(p.rowId) && p.rowId > 0 ? p.rowId : idx + 1,
       name: p.name,
-      ...(p.tag ? { tag: p.tag } : {}),
+      ...(p.guest ? { guest: true } : {}),
+      ...(!p.guest && p.tag ? { tag: p.tag } : {}),
       at: p.state || 'look',
-      role: p.role || 'none',
-      ...(isMod(p.role) ? { mod: true } : {}),
-      ...(p.avatar ? { avatar: p.avatar } : {}),
-      ...(p.pub === true
+      ...(!p.guest ? { role: p.role || 'none' } : {}),
+      ...(!p.guest && isMod(p.role) ? { mod: true } : {}),
+      ...(!p.guest && p.avatar ? { avatar: p.avatar } : {}),
+      ...(!p.guest && p.pub === true
         ? {
             pub: true,
             ...(p.map ? { map: p.map } : {}),
@@ -2404,7 +2454,7 @@ function createDevHub(hubOpts) {
           }
         : p.priv === true
         ? { priv: true }
-        : p.solo === true
+        : !p.guest && p.solo === true
         ? { solo: true, ...(p.map ? { map: p.map } : {}) }
         : {}),
       ...(typeof p.ping === 'number' ? { ping: p.ping } : {}),
@@ -2436,8 +2486,11 @@ function createDevHub(hubOpts) {
     const sessionKey = resolved ? resolved.sessionKey : '';
     const info = {
       id: nextClientId++,
+      rowId: user ? rowIdForAccount(user) : nextWhoRowId++,
       user,
       sessionKey,
+      defaultGuestName: user ? '' : makeDefaultGuestName(),
+      guestName: '',
       here: { at: 'look' },
       hereSeq: 0,
       colorRoom: '',
@@ -2462,6 +2515,7 @@ function createDevHub(hubOpts) {
       v: 1,
       login: true,
       presence: true,
+      me: info.rowId,
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
@@ -2629,19 +2683,27 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'here') {
-        if (!info.user) {
-          sendWs(ws, { t: 'err', code: 'login' });
+        const hasName = Object.prototype.hasOwnProperty.call(msg, 'name');
+        if (hasName && msg.name !== null && (typeof msg.name !== 'string' || msg.name.length > 64)) {
+          sendWs(ws, { t: 'err', code: 'here' });
           recordStrike(ws, info);
           return;
         }
         const parsed = parseDevHereFrame(msg);
-        if (!parsed) {
+        if (!parsed || (!info.user && msg.inv !== undefined && msg.inv !== null)) {
           sendWs(ws, { t: 'err', code: 'here' });
           recordStrike(ws, info);
           return;
         }
         const seq = ++nextHereSeq;
-        info.here = parsed.here;
+        if (!info.user) {
+          info.here = parsed.here.priv === true ? { at: parsed.here.at, priv: true } : { at: parsed.here.at };
+          if (hasName) {
+            info.guestName = msg.name === null ? '' : resolveDevGuestName(msg.name);
+          }
+        } else {
+          info.here = parsed.here;
+        }
         info.hereSeq = seq;
         if (parsed.ping !== null) {
           info.pingMs = parsed.ping;

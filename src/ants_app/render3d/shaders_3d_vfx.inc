@@ -146,7 +146,7 @@ vec3 blackbodyFire(float t) {
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
         if (fogVis < 0.01) discard;
     }
 
@@ -317,7 +317,7 @@ vec3 sparkColor(float heat) {
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
         if (fogVis < 0.01) discard;
     }
 
@@ -458,7 +458,7 @@ vec3 bbFireRamp(float t) {
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_meta.w < 0.5) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
         if (fogVis < 0.01) discard;
     }
 
@@ -655,7 +655,7 @@ void main() {
     if (v_meta.w < 0.5 && (v_worldPos.x < 0.0 || v_worldPos.z < 0.0 || v_worldPos.x > u_mapSize.x || v_worldPos.z > u_mapSize.y)) discard;
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_meta.w < 0.5) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r);
         if (fogVis < 0.01) discard;
     }
 

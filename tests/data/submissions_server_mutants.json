@@ -386,7 +386,7 @@
     {
       "id": "visitors_header_believed_always",
       "file": "src/ants_server/upload_common.cpp",
-      "old": "    if (trust_header) {\n        const std::string* h = request.header(\"x-client-address\");",
+      "old": "    if (trust_header && (trusted_proxies == nullptr || (!request.peer.empty() && trusted_proxies->contains(request.peer)))) {\n        const std::string* h = request.header(\"x-client-address\");",
       "new": "    if (true || trust_header) {\n        const std::string* h = request.header(\"x-client-address\");"
     },
     {

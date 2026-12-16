@@ -661,22 +661,24 @@ static void run_suite_5_terrain() {
             // Legacy rules (rules <= 15, authentic 1998 Ants.exe FUN_01006f0e): every Block-4 waypoint is solid.
             SimulationEngine sim_legacy;
             sim_legacy.set_ignore_orphan_water_block4(false);
+            sim_legacy.set_ignore_orphan_block4_all(false);
             sim_legacy.init(lvl, 1);
             for (const auto& wp : lvl.waypoints) {
                 ASSERT_TRUE(sim_legacy.grid().is_solid_object(TileCoord{static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y)}));
             }
-            // Current rules (rules >= 16): orphaned Block-4 records on empty water (ISLANDS.LVL's 5 center water tiles)
-            // are not marked solid; real Block-4 flowers/plants and land waypoints remain solid on every shipped map.
-            const bool is_islands = std::string(name) == "ISLANDS.LVL";
-            const auto is_islands_orphan = [&](uint16_t wx, uint16_t wy) {
-                return is_islands && ((wx == 29 && wy == 27) || (wx == 27 && wy == 29) ||
-                                      (wx == 30 && wy == 29) || (wx == 31 && wy == 29) || (wx == 29 && wy == 31));
-            };
+            // Current rules (rules >= 20): ALL orphaned Block-4 records (empty L2, no Block-1 plant, L1 solid bit 0, y > 0)
+            // are not marked solid; real Block-4 flowers/plants, non-empty L2, L1 solid bits, and row 0 remain solid on every shipped map.
             int orphan_seen = 0;
             int real_wp_seen = 0;
             for (const auto& wp : lvl.waypoints) {
                 const TileCoord tc{static_cast<int32_t>(wp.x), static_cast<int32_t>(wp.y)};
-                if (is_islands_orphan(wp.x, wp.y)) {
+                bool has_plant = false;
+                for (const MapPlant& p : sim.grid().plants()) {
+                    if (p.x == wp.x && p.y == wp.y) { has_plant = true; break; }
+                }
+                const auto& c1 = lvl.get_cell_layer1(wp.x, wp.y);
+                const bool is_orphan = wp.y > 0 && !has_plant && (c1.flags & 1u) == 0 && sim.grid().get_cell(tc).interactive_id == TILE_EMPTY;
+                if (is_orphan) {
                     ASSERT_FALSE(sim.grid().is_solid_object(tc));
                     ++orphan_seen;
                 } else {
@@ -684,9 +686,13 @@ static void run_suite_5_terrain() {
                     ++real_wp_seen;
                 }
             }
-            if (is_islands) {
-                ASSERT_TRUE(orphan_seen == 8);      // 8 orphaned Block-4 records across the 5 center water tiles
+            if (std::string(name) == "ISLANDS.LVL") {
+                ASSERT_TRUE(orphan_seen >= 8);      // 8 orphaned water records + land orphans on ISLANDS
                 ASSERT_TRUE(real_wp_seen > 0);      // real Block-4 flowers on ISLANDS remain solid
+            }
+            if (std::string(name) == "TREASURE.LVL") {
+                ASSERT_FALSE(sim.grid().is_solid_object(TileCoord{29, 31}));
+                ASSERT_TRUE(real_wp_seen > 0);
             }
         }
     } TEST_END();
@@ -731,6 +737,7 @@ static void run_suite_5_terrain() {
             {
                 SimulationEngine sim;
                 sim.set_ignore_orphan_water_block4(false);
+                sim.set_ignore_orphan_block4_all(false);
                 sim.init(lvl, 1);
                 ASSERT_TRUE(sim.grid().is_solid_object(target));
                 const uint32_t s = sim.spawn_unit(0, AntType::Swimmer, start);

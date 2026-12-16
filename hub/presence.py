@@ -1,24 +1,26 @@
 """Who is on the front page right now (docs/HUB.md, "Presence"): the list that Home shows beside the Yard. No sockets here: a peer is the object that hub.chat talks to.
 
 A socket that is let in with a login is a named person (by the name that the chat shows: the person's Discord display name or username, as they picked; a name is not unique, so a row is told
-from another only by its number `i`, and the person's own row by `me`, never by the name); a socket without a login is a guest, counted and never named, and so is an account that is banned
-from the chat. A row never holds a username that the person chose not to show: the list is one frame for every page, so it holds nothing that only moderators may see. A page says what its visitor is doing (looking, waiting in a room that has not started, in a match) and asks for the list; the hub sends the list once and then the changes, to every page that
+from another only by its number `i`, and the person's own row by `me`, never by the name); a socket without a login is an individual guest row marked `guest`:true (with their validated guest name
+or a per-connection random `Guest XXXXXX` label, and their activity with no public room details), while an account that is banned from the chat is counted in `n` and `g` and never named. A row never holds a username that the person chose not to show: the list is one frame for every page, so it holds nothing that only moderators may see. A page says what its visitor is doing (looking, waiting in a room that has not started, in a match) and asks for the list; the hub sends the list once and then the changes, to every page that
 watches it at once, at most every `who_seconds`. All of it is memory, for as long as a socket is open: nothing goes to the database, the log has no name or number of a person, and a person is out of the list
 one send after the socket closes.
 
 Messages (JSON, docs/HUB.md has the table):
   up    {"t":"who"}                                    watch the list: it is answered at once with the whole list as it was last sent
-        {"t":"here","at":"look"|"wait"|"play"|"watch", ...} what this page's visitor is doing (a login is needed); a room that is public may say its map, seats and code, a private one only that it is private (`pub`:false), a game against the computer `solo`:true and its map, a spectator (`watch`) `pub`:true and its map; an account that
-                                                       may not chat (muted, too new) has none of it kept
+        {"t":"here","at":"look"|"wait"|"play"|"watch", ...} what this page's visitor is doing; for a logged-in account, a room that is public may say its map, seats and code, a private one only that it is private (`pub`:false), a game against the computer `solo`:true and its map, a spectator (`watch`) `pub`:true and its map; an account that
+                                                       may not chat (muted, too new) has none of it kept; a guest may send `at`, `pub`:false, optional `ping`, and optional `name` (sanitized via guest nickname rules) and never public room details or `inv`
   down  {"t":"who","full":bool,"n","g","more","rows":[row,...],"gone":[id,...]}
-        the welcome of a login says `me`, the number of the row that is the account's own
+        the welcome says `me`, the number of the socket's own row (account row for a login, guest row for a guest)
 A private room or match is a row with `priv`:true (kept for an account that may not chat too: a fact, never a map, seats or code); a game against the computer is `solo`:true, with `map` where the page said one. A row is {"i": a number that names it while the person is here, "name", "at", "pic" (the public name of the account's picture, 32 hex digits, where it has one that may be shown), "mod" and "role" (`mod` or `admin`: moderators only), "ping" (optional client-reported RTT ms, 0 to 9999, never on `away` and omitted for accounts that may not chat), and for a public room "pub", "map" (a file name), "n", "of", "code"}. A socket that said nothing is looking.
 A `here` of a page that waits in a room may carry `inv` {"code","map","n","of"}: the room's code (even of an invite-only room), its map's file name and its seats, kept for invitations only (docs/HUB_PEOPLE.md) and never in a row or a frame.
 A `here` that is not what a page says is refused with the code `here` and is a mistake of the socket; a second `who` too soon is not (it costs the socket a frame more, like any refusal that is not its doing).
 """
 import collections
 import re
+import secrets
 
+from . import nickrules, text
 from .store import StoreError
 
 AT = ("look", "wait", "play", "watch")                # (what a page may say; the hub itself adds "away" to a row: an account whose last socket closed a short while ago)
@@ -27,6 +29,8 @@ WEIGHT = {"look": 0, "watch": 1, "wait": 2, "play": 2}  # of the sockets of one 
 RANK = {"wait": 0, "play": 1, "watch": 2, "look": 3, "away": 4}    # when there are more people than rows: moderators first, then those who wait (a Join is there), those who play, those who spectate, those who look
 SEATS = 4
 PING_MAX = 9999
+GUEST_NAME_MAX = 64
+GUEST_LABEL = re.compile(r"Guest [1-9][0-9]{5}\Z")      # (default browser/client 6-digit guest label)
 REFUSED = "here"                                        # the code of the `err` for a `here` that is not what a page says (the chat's own codes are for its lines)
 ROOM_CODE = re.compile(r"[a-z0-9_-]{1,32}\Z")           # (the codes that the game server makes for a room: lower case, the page's own rule)
 MAP_FILE = re.compile(r"[ -~]{5,64}\Z")                 # (a map's file name as the game takes it, net::valid_map_name: printable ASCII, 5 to 64 characters; double spaces and dots are fine)
@@ -109,17 +113,25 @@ def bare(where):
     return Where(where.at, None, None, None, False, None, where.seq, where.priv)
 
 
-def row_of(ident, name, mod, where, pic=None, tag=""):
-    """`mod` is False, True, or the role's word (`mod`, `admin`): a moderator's row says `mod` (for both roles, as it always did) and, with the word, `role`; `tag` is the person's tag (docs/HUB_NICKNAMES.md), none when it has none."""
+def guest_where(where):
+    """What a guest is doing (activity, private mark, optional ping) with no public room details, map names, seats, or room codes."""
+    return Where(where.at, None, None, None, False, None, where.seq, where.priv, False, where.ping)
+
+
+def row_of(ident, name, mod, where, pic=None, tag="", guest=False):
+    """`mod` is False, True, or the role's word (`mod`, `admin`): a moderator's row says `mod` (for both roles, as it always did) and, with the word, `role`; `tag` is the person's tag (docs/HUB_NICKNAMES.md), none when it has none; `guest` is True for an unauthenticated guest socket."""
     row = {"i": ident, "name": name, "at": where.at if where else "look"}
-    if tag:
-        row["tag"] = tag
-    if pic:
-        row["pic"] = pic                        # (the public name of the account's picture, 32 hex digits, where the account has one that may be shown)
-    if mod:
-        row["mod"] = True
-        if mod in ("mod", "admin"):
-            row["role"] = mod
+    if guest:
+        row["guest"] = True
+    else:
+        if tag:
+            row["tag"] = tag
+        if pic:
+            row["pic"] = pic                        # (the public name of the account's picture, 32 hex digits, where the account has one that may be shown)
+        if mod:
+            row["mod"] = True
+            if mod in ("mod", "admin"):
+                row["role"] = mod
     if where is not None and where.pub:
         row["pub"] = True
         for key, value in (("map", where.map), ("n", where.n), ("of", where.of), ("code", where.code)):
@@ -170,6 +182,9 @@ class Presence:
         self.watchers = set()           # the peers that asked for the list
         self.asked = {}                 # peer -> when it last asked for the whole list
         self.ids = {}                   # account id -> the number that names its row for as long as the account has a socket open (the welcome says it to the account's own sockets, never the account)
+        self.guest_ids = {}             # guest peer -> the number that names its row for as long as the guest socket is open (kept separate from `ids` so `row:N` account commands never target guests)
+        self.guest_defaults = {}        # guest peer -> per-connection random "Guest XXXXXX" fallback label (never derived from IP, fd, or account id)
+        self.guest_names = {}           # guest peer -> (raw_input, resolved_shown_or_None) from `here`
         self.next_id = 1
         self.seq = 0                    # the order in which pages said what they do (the newer one wins between two sockets of one account that do the same)
         self.sent = None                # the list as it was last sent: {"n", "g", "more", "rows": {id: row}}
@@ -215,6 +230,75 @@ class Presence:
             self.next_id += 1
         return ident
 
+    def guest_row_id(self, peer):
+        """The number of a guest socket's row: allocated from the same `next_id` space so it never collides with an account row, but kept out of `self.ids`."""
+        ident = self.guest_ids.get(peer)
+        if ident is None:
+            ident = self.guest_ids[peer] = self.next_id
+            self.next_id += 1
+        return ident
+
+    def guest_default(self, peer):
+        """Stable per-connection default label (`Guest 100000`..`Guest 999999`), generated once per guest socket without leaking IP or socket metadata."""
+        label = self.guest_defaults.get(peer)
+        if label is None:
+            label = self.guest_defaults[peer] = "Guest %d" % (100000 + secrets.randbelow(900000))
+        return label
+
+    def guest_name_of(self, peer):
+        """The display name shown for a guest socket: validated custom name (`Name (Guest)`), validated `Guest XXXXXX`, or the hub's per-connection default."""
+        cached = self.guest_names.get(peer)
+        if cached is not None and cached[1]:
+            return cached[1]
+        return self.guest_default(peer)
+
+    def clear_guest_name_collisions(self, nick):
+        """When an account claims a nickname, drop any active guest custom name that collides with it so the guest falls back to its default label."""
+        if not nick:
+            return
+        target = text.squash(nick)
+        suffix = nickrules.GUEST_SUFFIX
+        for peer, (raw, shown) in list(self.guest_names.items()):
+            if shown and shown.endswith(suffix):
+                base = shown[:-len(suffix)]
+                if text.squash(base) == target:
+                    self.guest_names[peer] = (raw, None)
+
+    def parse_guest_name_field(self, msg):
+        """Validate the shape of an optional `name` field on a `here` frame. Returns (present, value_or_None, ok)."""
+        if "name" not in msg:
+            return False, None, True
+        raw = msg["name"]
+        if raw is None:
+            return True, "", True
+        if not isinstance(raw, str) or len(raw) > GUEST_NAME_MAX:
+            return True, None, False
+        return True, raw, True
+
+    def resolve_guest_name(self, raw):
+        """Sanitize and validate a guest's requested presence name: returns `"Guest XXXXXX"`, `"Clean (Guest)"`, or None (fall back to default)."""
+        cleaned = raw.strip()
+        if not cleaned:
+            return None
+        if GUEST_LABEL.match(cleaned):
+            return cleaned
+        if cleaned.lower().endswith(nickrules.GUEST_SUFFIX.lower()):
+            cleaned = cleaned[:-len(nickrules.GUEST_SUFFIX)].strip()
+        checked, valid = self.chat.nicknames.guest_check(cleaned)
+        if checked.get("ok") and valid:
+            return nickrules.guest_shown(valid)
+        return None
+
+    def apply_guest_name(self, peer, raw):
+        """Update cached guest name synchronously for `peer`."""
+        if not raw or not raw.strip():
+            self.guest_names.pop(peer, None)
+            return
+        cached = self.guest_names.get(peer)
+        if cached is not None and cached[0] == raw:
+            return
+        self.guest_names[peer] = (raw, self.resolve_guest_name(raw))
+
     def restricted(self):
         """The accounts that are banned and the accounts that are muted now, as the store says. A look that finds nothing changed is one small read, whatever the number of bans and mutes: the two lists are
         read again only when the store's number of its last change of them is another (a ban or a mute made or lifted here or by the command line) or when the soonest mute has run out. A store that does
@@ -250,16 +334,17 @@ class Presence:
     # ---- the list --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
     def view(self):
-        """The list as it is now: the people (an account once), who of them is where, in the order that decides who is left out when there are more than `who_rows_max`. An account that is banned from the chat is
-        a guest here (counted, never named); one that is muted, or too new to chat, is named and has none of the room's details: what a page says is kept for the accounts that may speak."""
+        """The list as it is now: the people (an account once, plus each active guest socket individually), who of them is where, in the order that decides who is left out when there are more than `who_rows_max`.
+        An account that is banned from the chat is counted in `g` and `n` and never named; one that is muted, or too new to chat, is named and has none of the room's details; an active guest has its sanitized name, `guest`:true, and activity without public room details."""
         banned, muted = self.restricted()
-        best, pings, guests = {}, {}, 0
+        best, pings, guest_peers, guests = {}, {}, [], 0
         for peer in self.chat.peers:
             if getattr(peer, "closed", False):
                 continue
             who = peer.identity
             if who is None:
                 guests += 1
+                guest_peers.append(peer)
                 continue
             where = self.where.get(peer)
             key = (WEIGHT[where.at], where.seq) if where else (0, 0)
@@ -282,13 +367,31 @@ class Presence:
         away = {a: (None, entry[1], gone, False) for a, entry in self.away.items() if a not in best and a not in banned and entry[0] > soon}       # (an Away row is never a second row of a person who is here again, and never of a banned account)
         mods = {account: self.chat.roles.role_of(account) for account in list(best) + list(away)}
         mods = {account: role for account, role in mods.items() if role != "none"}
-        people = list(best.items()) + list(away.items())
-        order = sorted(people, key=lambda item: (item[0] not in mods, RANK[item[1][2].at if item[1][2] else "look"], item[1][1], item[0]))
+        # Build unified candidate list: moderators first, then signed-in active, then active guests, then non-mod away rows.
+        entries = []
+        for account, (_, name, where, young) in best.items():
+            at = where.at if where else "look"
+            tier = 0 if account in mods else 1
+            entries.append(((tier, RANK[at], name, account), "account", account, name, where, young))
+        for peer in guest_peers:
+            ident = self.guest_row_id(peer)
+            gname = self.guest_name_of(peer)
+            where = self.where.get(peer)
+            at = where.at if where else "look"
+            entries.append(((2, RANK[at], (gname, ""), ident), "guest", peer, gname, where, False))
+        for account, (_, name, where, young) in away.items():
+            tier = 0 if account in mods else 3
+            entries.append(((tier, RANK[AWAY], name, account), "account", account, name, where, young))
+        order = sorted(entries, key=lambda item: item[0])
         rows = {}
-        for account, (_, name, where, young) in order[:self.limits.who_rows_max]:
-            ident = self.row_id(account)
-            rows[ident] = row_of(ident, name[0], mods.get(account, False), bare(where) if where is not None and (young or account in muted) else where, self.picture_of(account), name[1])
-        return {"n": len(best) + guests, "g": guests, "more": max(0, len(people) - self.limits.who_rows_max), "rows": rows}
+        for _, kind, target, name, where, young in order[:self.limits.who_rows_max]:
+            if kind == "guest":
+                ident = self.guest_row_id(target)
+                rows[ident] = row_of(ident, name, False, where, None, "", guest=True)
+            else:
+                ident = self.row_id(target)
+                rows[ident] = row_of(ident, name[0], mods.get(target, False), bare(where) if where is not None and (young or target in muted) else where, self.picture_of(target), name[1])
+        return {"n": len(best) + guests, "g": guests, "more": max(0, len(entries) - self.limits.who_rows_max), "rows": rows}
 
     def picture_of(self, account):
         """The name of the account's picture, where the hub has pictures and the account has one that may be shown (a banned account is never in the list, so its picture is not either)."""
@@ -371,13 +474,18 @@ class Presence:
         peer.send_text(self.snapshot())
 
     def on_here(self, peer, msg):
-        if peer.identity is None:
-            return self.chat.mistake(peer, "login")
         self.seq += 1
         where = parse_here(msg, self.seq)
         room = parse_room(msg, self.seq)
-        if where is None or room is False or (room is not None and where.at != "wait"):
+        name_present, raw_name, name_ok = self.parse_guest_name_field(msg)
+        if where is None or room is False or not name_ok or (room is not None and (where.at != "wait" or peer.identity is None)):
             return self.chat.mistake(peer, REFUSED)
+        if peer.identity is None:
+            self.where[peer] = guest_where(where)
+            self.rooms.pop(peer, None)
+            if name_present:
+                self.apply_guest_name(peer, raw_name)
+            return
         self.where[peer] = where
         if room is None:
             self.rooms.pop(peer, None)
@@ -438,6 +546,9 @@ class Presence:
         for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:
             del self.away[account]
         self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}
+        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}
+        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}
+        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}
         if self.watchers:
             self.refresh(now)
 
@@ -465,5 +576,8 @@ class Presence:
         for account in [a for a, entry in self.away.items() if a in here or entry[0] <= now]:
             del self.away[account]
         self.ids = {a: i for a, i in self.ids.items() if a in here or a in self.away}
+        self.guest_ids = {p: i for p, i in self.guest_ids.items() if p in alive}
+        self.guest_defaults = {p: n for p, n in self.guest_defaults.items() if p in alive}
+        self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}
         if self.watchers:
             await self.refresh_async(now, run_db)

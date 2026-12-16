@@ -880,14 +880,19 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     const uintptr_t grid_data = reinterpret_cast<uintptr_t>(grid.cells().data());
     const uintptr_t tile_anim_data = reinterpret_cast<uintptr_t>(tile_anim_id.data());
     const size_t tile_anim_size = tile_anim_id.size();
-    const uintptr_t fog_data = world.fog_of_war_enabled ? reinterpret_cast<uintptr_t>(world.fog_revealed.data()) : 0u;
-    const size_t fog_size = world.fog_of_war_enabled ? world.fog_revealed.size() : 0u;
+    const bool use_tactical_fog = world.fog_of_war_enabled && world.fog_tactical && !world.fog_visibility.empty();
+    const uintptr_t fog_data = !world.fog_of_war_enabled ? 0u
+        : (use_tactical_fog ? reinterpret_cast<uintptr_t>(world.fog_visibility.data())
+                            : reinterpret_cast<uintptr_t>(world.fog_revealed.data()));
+    const size_t fog_size = !world.fog_of_war_enabled ? 0u
+        : (use_tactical_fog ? world.fog_visibility.size() : world.fog_revealed.size());
 
     const bool resized = (cols != cols_ || rows != rows_);
     if (!resized && map_uploaded_ && fog_uploaded_ &&
         world.match_time_remaining_ms > 0u &&
         world.match_time_remaining_ms == last_sync_match_ms_ &&
         world.fog_of_war_enabled == last_sync_fog_ &&
+        use_tactical_fog == last_sync_fog_tactical_ &&
         level_set == last_sync_level_set_ &&
         hud_team_id == last_sync_hud_team_ &&
         grid_data == last_sync_grid_data_ &&
@@ -929,31 +934,43 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
 
     const size_t total_cells = static_cast<size_t>(cols) * static_cast<size_t>(rows);
 
-    // 1. Sync R8 fogTex first (O(1) when fog is off; fast memcmp dirty check when fog is on)
+    // 1. Sync R8 fogTex first (0 = Unexplored, 128 = Explored Shroud, 255 = Active Vision; O(1) when fog is off)
     bool fog_changed = false;
-    if (world.fog_of_war_enabled && !world.fog_revealed.empty()) {
+    if (world.fog_of_war_enabled && (!world.fog_revealed.empty() || !world.fog_visibility.empty())) {
+        const std::vector<uint8_t>& src_vec = use_tactical_fog ? world.fog_visibility : world.fog_revealed;
         const bool same_raw = fog_uploaded_ && !fog_all_revealed_ &&
-                              world.fog_revealed.size() == total_cells &&
+                              use_tactical_fog == last_sync_fog_tactical_ &&
+                              src_vec.size() == total_cells &&
                               fog_raw_cache_.size() == total_cells &&
-                              std::memcmp(fog_raw_cache_.data(), world.fog_revealed.data(), total_cells) == 0;
+                              std::memcmp(fog_raw_cache_.data(), src_vec.data(), total_cells) == 0;
         if (!same_raw) {
             scratch_fog_bytes_.resize(total_cells);
             fog_changed = !fog_uploaded_ || (fog_bytes_.size() != total_cells);
-            if (world.fog_revealed.size() == total_cells) {
-                const uint8_t* raw = world.fog_revealed.data();
+            if (src_vec.size() == total_cells) {
+                const uint8_t* raw = src_vec.data();
                 fog_raw_cache_.assign(raw, raw + total_cells);
                 fog_all_revealed_ = false;
-                for (size_t idx = 0u; idx < total_cells; ++idx) {
-                    const uint8_t v = raw[idx] != 0u ? 255u : 0u;
-                    scratch_fog_bytes_[idx] = v;
-                    if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
+                if (use_tactical_fog) {
+                    for (size_t idx = 0u; idx < total_cells; ++idx) {
+                        const uint8_t s = raw[idx];
+                        const uint8_t v = (s >= 2u) ? uint8_t{255u} : (s == 1u ? uint8_t{128u} : uint8_t{0u});
+                        scratch_fog_bytes_[idx] = v;
+                        if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
+                    }
+                } else {
+                    for (size_t idx = 0u; idx < total_cells; ++idx) {
+                        const uint8_t v = raw[idx] != 0u ? uint8_t{255u} : uint8_t{0u};
+                        scratch_fog_bytes_[idx] = v;
+                        if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
+                    }
                 }
             } else {
                 fog_raw_cache_.clear();
                 for (uint32_t r = 0u; r < rows; ++r) {
                     for (uint32_t c = 0u; c < cols; ++c) {
                         const size_t idx = static_cast<size_t>(r) * cols + c;
-                        const uint8_t v = world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r)) ? 255u : 0u;
+                        const uint8_t s = world.tile_visibility(static_cast<int32_t>(c), static_cast<int32_t>(r));
+                        const uint8_t v = (s >= 2u) ? uint8_t{255u} : (s == 1u ? uint8_t{128u} : uint8_t{0u});
                         scratch_fog_bytes_[idx] = v;
                         if (!fog_changed && fog_bytes_[idx] != v) fog_changed = true;
                     }
@@ -1009,7 +1026,8 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
         tile_anim_data == last_sync_tile_anim_data_ &&
         tile_anim_size == last_sync_tile_anim_size_ &&
         world.fog_of_war_enabled == last_sync_fog_ &&
-        (!fog_changed || !cached_any_fire_)) {
+        use_tactical_fog == last_sync_fog_tactical_ &&
+        (!cached_any_fire_ || (!fog_changed && hud_team_id == last_sync_hud_team_))) {
         const auto* cells = cells_vec.data();
         const uint32_t* sigs = cached_cell_sig_.data();
         bool any_sig_diff = false;
@@ -1030,8 +1048,10 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     bool terrain_changed = !map_uploaded_ || (map_rgba_.size() != scratch_map_rgba_.size());
     bool any_map_change = terrain_changed;
     const auto* cells = cells_vec.size() == total_cells ? cells_vec.data() : nullptr;
-    const bool fog_fast = world.fog_of_war_enabled && world.fog_revealed.size() == total_cells;
-    const uint8_t* fog_raw = fog_fast ? world.fog_revealed.data() : nullptr;
+    const bool fog_fast_vis = use_tactical_fog && world.fog_visibility.size() == total_cells;
+    const bool fog_fast_rev = world.fog_of_war_enabled && !use_tactical_fog && world.fog_revealed.size() == total_cells;
+    const uint8_t* fog_vis_raw = fog_fast_vis ? world.fog_visibility.data() : nullptr;
+    const uint8_t* fog_rev_raw = fog_fast_rev ? world.fog_revealed.data() : nullptr;
 
     for (uint32_t r = 0u; r < rows; ++r) {
         const size_t row_off = static_cast<size_t>(r) * cols;
@@ -1057,8 +1077,19 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
             if (is_south_row && (atlas_idx == kAtlasWater || cell.terrain_type == ants::sim::TERRAIN_WATER)) south_water = true;
             const bool has_fire = cell.has_fire();
             if (has_fire) any_fire = true;
-            const bool fire_visible = has_fire && (!world.fog_of_war_enabled ||
-                (fog_raw != nullptr ? (fog_raw[idx] != 0u) : world.is_tile_revealed(static_cast<int32_t>(c), static_cast<int32_t>(r))));
+            bool fire_visible = false;
+            if (has_fire) {
+                if (!world.fog_of_war_enabled) {
+                    fire_visible = true;
+                } else {
+                    const uint8_t vis = fog_vis_raw != nullptr ? fog_vis_raw[idx]
+                        : (fog_rev_raw != nullptr ? (fog_rev_raw[idx] != 0u ? uint8_t{2u} : uint8_t{0u})
+                                                  : world.tile_visibility(static_cast<int32_t>(c), static_cast<int32_t>(r)));
+                    const bool allied_fire = cell.interactive_owner < ants::sim::MAX_PLAYERS &&
+                                             world.are_allies(hud_team_id, cell.interactive_owner);
+                    fire_visible = (vis >= 2u) || (allied_fire && vis >= 1u);
+                }
+            }
             const size_t o = idx * 4u;
             const uint8_t fire_u8 = fire_visible ? 255u : 0u;
             scratch_map_rgba_[o + 0u] = atlas_idx;
@@ -1178,6 +1209,7 @@ void TerrainRenderer3D::sync_map_and_fog(const ants::sim::Grid& grid,
     }
     last_sync_match_ms_ = world.match_time_remaining_ms;
     last_sync_fog_ = world.fog_of_war_enabled;
+    last_sync_fog_tactical_ = use_tactical_fog;
     last_sync_level_set_ = level_set;
     last_sync_hud_team_ = hud_team_id;
     last_sync_grid_data_ = grid_data;

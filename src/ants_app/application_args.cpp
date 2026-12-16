@@ -98,6 +98,27 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
                     cfg.start_sky_phase_given = true;
                 }
             }
+        } else if (std::strcmp(argv[i], "--fog") == 0) {
+            cfg.fog_of_war = true;
+            cfg.fog_mode = sim::FogMode::Tactical3State;
+        } else if (std::strcmp(argv[i], "--fog-mode") == 0) {
+            if (i + 1 >= argc) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--fog-mode needs off, tactical or classic";
+            } else {
+                std::string mode_text = argv[++i];
+                for (char& ch : mode_text) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+                if (mode_text == "off" || mode_text == "none" || mode_text == "0") {
+                    cfg.fog_of_war = false;
+                } else if (mode_text == "tactical" || mode_text == "3state" || mode_text == "on" || mode_text == "1") {
+                    cfg.fog_of_war = true;
+                    cfg.fog_mode = sim::FogMode::Tactical3State;
+                } else if (mode_text == "classic" || mode_text == "2state") {
+                    cfg.fog_of_war = true;
+                    cfg.fog_mode = sim::FogMode::Classic2State;
+                } else if (cfg.startup_error.empty()) {
+                    cfg.startup_error = "--fog-mode needs off, tactical or classic, not \"" + std::string(argv[i]) + "\"";
+                }
+            }
         } else if (std::strcmp(argv[i], "--lighting") == 0 || std::strcmp(argv[i], "--ambience") == 0) {
             const char* flag_name = argv[i];
             if (i + 1 >= argc) {
@@ -552,8 +573,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
 #endif
     if (cfg.tutorial && cfg.startup_error.empty() &&
-        (cfg.net_role != ApplicationConfig::NetRole::None || !cfg.net_room.empty() || !cfg.replay_path.empty() || !cfg.bots.empty() || cfg.alone || cfg.play_at_once)) {
-        cfg.startup_error = "--tutorial runs offline solo training: it cannot be combined with --host, --join, --join-url, --room, --replay, --bot, --alone or --play.";
+        (cfg.net_role != ApplicationConfig::NetRole::None || !cfg.net_room.empty() || !cfg.replay_path.empty() || !cfg.bots.empty() || cfg.alone || cfg.play_at_once || cfg.fog_of_war)) {
+        cfg.startup_error = "--tutorial runs offline solo training: it cannot be combined with --host, --join, --join-url, --room, --replay, --bot, --alone, --play or --fog.";
     }
     if (!cfg.replay_path.empty() && cfg.startup_error.empty() && (cfg.net_role != ApplicationConfig::NetRole::None || !cfg.bots.empty() || cfg.alone || cfg.play_at_once)) {
         cfg.startup_error = "--replay shows a recorded match: it cannot be combined with --host, --join, --join-url, --bot, --alone or --play.";
