@@ -865,8 +865,19 @@ function loadMainWithFakeDiscord(options) {
   const mainPath = path.join(CLIENT_DIR, 'main.js');
   const rpcPath = require.resolve('../src/discord_rpc');
   const origLoad = Module._load;
-  const prevEnv = { watch: process.env.ANTS_NO_WATCH, client: process.env.ANTS_DISCORD_CLIENT_ID };
+  const origHomedir = os.homedir;
+  const prevEnv = {
+    watch: process.env.ANTS_NO_WATCH,
+    client: process.env.ANTS_DISCORD_CLIENT_ID,
+    sdlPref: process.env.ANTS_SDL_PREF_DIR,
+    appData: process.env.APPDATA,
+    xdgData: process.env.XDG_DATA_HOME,
+  };
   process.env.ANTS_NO_WATCH = '1';
+  process.env.ANTS_SDL_PREF_DIR = path.join(userDataDir, 'Ants', 'Ants');
+  process.env.APPDATA = userDataDir;
+  process.env.XDG_DATA_HOME = userDataDir;
+  os.homedir = () => userDataDir;
   if (opts.clientId) process.env.ANTS_DISCORD_CLIENT_ID = opts.clientId;
   else delete process.env.ANTS_DISCORD_CLIENT_ID;
   delete require.cache[mainPath];
@@ -889,10 +900,17 @@ function loadMainWithFakeDiscord(options) {
   };
   const restore = () => {
     Module._load = origLoad;
+    os.homedir = origHomedir;
     if (prevEnv.watch === undefined) delete process.env.ANTS_NO_WATCH;
     else process.env.ANTS_NO_WATCH = prevEnv.watch;
     if (prevEnv.client === undefined) delete process.env.ANTS_DISCORD_CLIENT_ID;
     else process.env.ANTS_DISCORD_CLIENT_ID = prevEnv.client;
+    if (prevEnv.sdlPref === undefined) delete process.env.ANTS_SDL_PREF_DIR;
+    else process.env.ANTS_SDL_PREF_DIR = prevEnv.sdlPref;
+    if (prevEnv.appData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = prevEnv.appData;
+    if (prevEnv.xdgData === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevEnv.xdgData;
     delete require.cache[mainPath];
     delete require.cache[rpcPath];
   };

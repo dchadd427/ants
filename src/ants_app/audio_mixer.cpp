@@ -743,17 +743,19 @@ std::shared_ptr<const std::vector<uint8_t>> AudioMixer::load_music_bytes(const s
     }
 
     std::string candidate = filepath;
-    std::ifstream f(candidate, std::ios::binary | std::ios::ate);
+    std::ifstream f(std::filesystem::u8path(candidate), std::ios::binary | std::ios::ate);
     if (!f.is_open()) {
-        const std::string base = std::filesystem::path(filepath).filename().string();
-        const std::array<std::string, 4> fallbacks = {
+        const std::string base = std::filesystem::u8path(filepath).filename().u8string();
+        const std::array<std::string, 6> fallbacks = {
             std::string("assets/audio/music/") + base,
+            std::string("../assets/audio/music/") + base,
+            std::string("../../assets/audio/music/") + base,
             std::string("Original-Ants/") + base,
             std::string("Original-Ants/") + filepath,
             std::string("../") + filepath
         };
         for (const std::string& fb : fallbacks) {
-            f.open(fb, std::ios::binary | std::ios::ate);
+            f.open(std::filesystem::u8path(fb), std::ios::binary | std::ios::ate);
             if (f.is_open()) {
                 candidate = fb;
                 break;

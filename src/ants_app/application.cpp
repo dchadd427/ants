@@ -265,7 +265,8 @@ bool Application::init(const ApplicationConfig& config) {
         audio_mixer_.init_sdl_audio(1024);
         auto pick_music = [&](const char* filename) {
             const std::string standalone = config_.data_root + "assets/audio/music/" + filename;
-            if (std::filesystem::exists(standalone)) return standalone;
+            std::error_code ec;
+            if (std::filesystem::exists(std::filesystem::u8path(standalone), ec) && !ec) return standalone;
             return config_.data_root + "Original-Ants/" + filename;
         };
         audio_mixer_.preload_music_async({
@@ -482,7 +483,7 @@ bool Application::init(const ApplicationConfig& config) {
         }
         match_over_handled_ = false;
         hud_.reset();
-        midi_player_.stop(); // In-game music stays silent
+        play_next_ingame_music();
     });
 
     scorecard_.set_on_watch([this](uint32_t turn, int32_t tile_x, int32_t tile_y) { watch_play(turn, tile_x, tile_y); });    // (the Play of the game's Watch: the recording of this match, five seconds before the moment)
@@ -678,8 +679,12 @@ bool Application::init(const ApplicationConfig& config) {
     } else if (!config_.start_in_map_select) {
         state_ = AppState::Playing;
         match_started_ = true;
-        audio_mixer_.stop_music();
-        midi_player_.stop();
+        if (config_.show_scorecard) {
+            audio_mixer_.stop_music();
+            midi_player_.stop();
+        } else {
+            play_next_ingame_music();
+        }
         if (config_.select_ant_id > 0) {
             hud_.select_ant(static_cast<uint32_t>(config_.select_ant_id));
             if (renderer_) {

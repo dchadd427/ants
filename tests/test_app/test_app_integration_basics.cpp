@@ -2263,6 +2263,66 @@ void run_suite_9_gameplay_mechanics_and_options() {
                     track.find("ANTSFUN3.mp3") != std::string::npos);
     } TEST_END();
 
+    TEST_CASE("9.11c Music (#172): Direct --map Desktop Match Starts And Decodes Non-Zero Standalone MP3 Frames; Scorecard Preview Stays Silent") {
+        auto count_non_zero_music_samples = [](AudioMixer& mixer) {
+            int non_zero = 0;
+            for (int block = 0; block < 64; ++block) {                                // ~3.0 s at 44.1 kHz (clears the 2.0 s MIDI lead-in silence on ANTS2A/2B/FUN3)
+                const auto pcm = mixer.render_frames(2048);
+                for (int16_t s : pcm) {
+                    if (s != 0) ++non_zero;
+                }
+            }
+            return non_zero;
+        };
+
+        // 1. Verify all 4 standalone MP3 tracks in assets/audio/music/ open and decode non-zero PCM with headless_mode=false (no SFX)
+        for (const char* name : {"INTRO.mp3", "ANTS2A.mp3", "ANTS2B.mp3", "ANTSFUN3.mp3"}) {
+            AudioMixer mixer;
+            mixer.set_headless_mode(false);
+            mixer.set_music_volume(0.65f);
+            const std::string path = std::string("assets/audio/music/") + name;
+            ASSERT_TRUE(mixer.play_music(path, false));
+            ASSERT_TRUE(mixer.is_music_playing());
+            ASSERT_GT(count_non_zero_music_samples(mixer), 1000);
+        }
+
+        // 2. Direct --map match (start_in_map_select = false, as launched by CLI or Electron solo/bot games) starts in-game music immediately
+        {
+            Application app;
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = false;
+            cfg.default_map_path = "assets/maps/TREASURE.LVL";
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_EQ(static_cast<int>(app.state()), static_cast<int>(AppState::Playing));
+            auto& mixer = app.audio_mixer();
+            ASSERT_TRUE(mixer.is_music_playing());
+            const std::string track = mixer.music_filepath();
+            ASSERT_TRUE(track.find("INTRO") == std::string::npos);
+            ASSERT_TRUE(track.find("ANTS2A.mp3") != std::string::npos ||
+                        track.find("ANTS2B.mp3") != std::string::npos ||
+                        track.find("ANTSFUN3.mp3") != std::string::npos);
+            ASSERT_GT(count_non_zero_music_samples(mixer), 1000);
+            // Focus loss/regain resumes music cleanly because music_open_ is armed
+            app.set_app_active(false);
+            ASSERT_FALSE(mixer.is_music_playing());
+            app.set_app_active(true);
+            ASSERT_TRUE(mixer.is_music_playing());
+        }
+
+        // 3. Scorecard preview (--scorecard) represents an ended match and keeps music closed
+        {
+            Application app;
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = false;
+            cfg.show_scorecard = true;
+            cfg.default_map_path = "assets/maps/TREASURE.LVL";
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_FALSE(app.audio_mixer().is_music_playing());
+        }
+    } TEST_END();
+
     TEST_CASE("9.12 Options: Every Setting Is Written When Its Callback Runs And The Next Start Reads It (FUN_0100c20c, FUN_0100a2c9)") {
         const std::filesystem::path dir = temp_path_of_this_run("ants_test_settings");
         std::filesystem::remove_all(dir);

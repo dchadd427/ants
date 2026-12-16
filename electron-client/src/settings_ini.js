@@ -665,6 +665,29 @@
     };
   }
 
+  function isTransientFsError(err) {
+    const code = err && typeof err.code === 'string' ? err.code : '';
+    return code === 'EBUSY' || code === 'EPERM' || code === 'EACCES' || code === 'EMFILE';
+  }
+
+  function readIniStrict(iniPath) {
+    const maxAttempts = 5;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        return fs.readFileSync(iniPath, 'utf8');
+      } catch (err) {
+        if (err && err.code === 'ENOENT') {
+          return '';
+        }
+        if (isTransientFsError(err) && attempt + 1 < maxAttempts) {
+          continue;
+        }
+        throw err;
+      }
+    }
+    return '';
+  }
+
   function writeIniAtomic(iniPath, content) {
     if (!fs || !path || !crypto) return;
     fs.mkdirSync(path.dirname(iniPath), { recursive: true });
@@ -672,7 +695,18 @@
     const tmpPath = `${iniPath}.${suffix}.tmp`;
     try {
       fs.writeFileSync(tmpPath, content, 'utf8');
-      fs.renameSync(tmpPath, iniPath);
+      const maxAttempts = 5;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+        try {
+          fs.renameSync(tmpPath, iniPath);
+          break;
+        } catch (err) {
+          if (isTransientFsError(err) && attempt + 1 < maxAttempts) {
+            continue;
+          }
+          throw err;
+        }
+      }
     } catch (err) {
       try {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
@@ -684,8 +718,8 @@
   function loadGameSettingsIni(iniPath) {
     let raw = '';
     try {
-      if (fs && iniPath && fs.existsSync(iniPath)) {
-        raw = fs.readFileSync(iniPath, 'utf8');
+      if (fs && iniPath) {
+        raw = readIniStrict(iniPath);
       }
     } catch (_err) {
       raw = '';
@@ -695,14 +729,9 @@
 
   function saveGameSettingsIni(iniPath, patch) {
     if (!iniPath || !fs) return { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys(), ...(patch || {}) };
-    let raw = '';
-    try {
-      if (fs.existsSync(iniPath)) {
-        raw = fs.readFileSync(iniPath, 'utf8');
-      }
-    } catch (_err) {
-      raw = '';
-    }
+    // Never fall back to an empty base map if an existing settings.ini cannot be read:
+    // doing so would silently wipe unrelated persisted keys (fps_limit, graphics_quality, zoom, etc.).
+    const raw = readIniStrict(iniPath);
     const map = parseIniText(raw);
     applyGameSettingsToMap(map, patch);
     writeIniAtomic(iniPath, serializeIniMap(map));
@@ -713,14 +742,7 @@
     if (!iniPath || !fs) {
       return { ...DEFAULT_GAME_SETTINGS, hotkeys: cloneDefaultHotkeys() };
     }
-    let raw = '';
-    try {
-      if (fs.existsSync(iniPath)) {
-        raw = fs.readFileSync(iniPath, 'utf8');
-      }
-    } catch (_err) {
-      raw = '';
-    }
+    const raw = readIniStrict(iniPath);
     const res = resetIniText(raw, options);
     writeIniAtomic(iniPath, res.text);
     return res.settings;

@@ -274,11 +274,31 @@ function createFakeElectronHarness(opts) {
 
   const mainPath = path.join(CLIENT_DIR, 'main.js');
   const prevNoWatch = process.env.ANTS_NO_WATCH;
+  const prevSdlPref = process.env.ANTS_SDL_PREF_DIR;
+  const prevAppData = process.env.APPDATA;
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  const origHomedir = os.homedir;
   const origLoad = Module._load;
   const origFetch = global.fetch;
   global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
   process.env.ANTS_NO_WATCH = '1';
+  process.env.ANTS_SDL_PREF_DIR = path.join(userDataDir, 'Ants', 'Ants');
+  process.env.APPDATA = userDataDir;
+  process.env.XDG_DATA_HOME = userDataDir;
+  os.homedir = () => userDataDir;
   delete require.cache[mainPath];
+
+  const restoreEnv = () => {
+    os.homedir = origHomedir;
+    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    if (prevSdlPref === undefined) delete process.env.ANTS_SDL_PREF_DIR;
+    else process.env.ANTS_SDL_PREF_DIR = prevSdlPref;
+    if (prevAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = prevAppData;
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdgData;
+  };
 
   let fakeBinPath = '';
   if (options.createFakeBinary) {
@@ -309,8 +329,7 @@ function createFakeElectronHarness(opts) {
   } catch (err) {
     global.fetch = origFetch;
     Module._load = origLoad;
-    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
-    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    restoreEnv();
     fs.rmSync(userDataDir, { recursive: true, force: true });
     throw err;
   }
@@ -322,8 +341,7 @@ function createFakeElectronHarness(opts) {
     } catch (_err) {}
     global.fetch = origFetch;
     Module._load = origLoad;
-    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
-    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    restoreEnv();
     delete require.cache[mainPath];
     fs.rmSync(userDataDir, { recursive: true, force: true });
   };

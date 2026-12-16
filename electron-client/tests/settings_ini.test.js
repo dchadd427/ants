@@ -354,3 +354,57 @@ test('fps_limit defaults to unlimited, round-trips valid caps, and falls back sa
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Issue #173: saveGameSettingsIni preserves unrelated persisted keys and refuses to wipe on persistent read error', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ants-ini-preserve-'));
+  const iniPath = path.join(dir, 'settings.ini');
+  try {
+    const initial = [
+      'bots=1:hard,2:hard,3:hard',
+      'fps_limit=60',
+      'graphics_quality=ultra',
+      'host_fill=none',
+      'name=dAwGy_testing',
+      'zoom=0.779',
+      '',
+    ].join('\n');
+    fs.writeFileSync(iniPath, initial, 'utf8');
+
+    saveGameSettingsIni(iniPath, { hideTutorialBanner: true });
+    const parsed = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(parsed.get('bots'), '1:hard,2:hard,3:hard');
+    assert.equal(parsed.get('fps_limit'), '60');
+    assert.equal(parsed.get('graphics_quality'), 'ultra');
+    assert.equal(parsed.get('host_fill'), 'none');
+    assert.equal(parsed.get('name'), 'dAwGy_testing');
+    assert.equal(parsed.get('zoom'), '0.779');
+    assert.equal(parsed.get('hide_tutorial_banner'), 'on');
+
+    // Simulate a persistent EBUSY read failure on Windows: saveGameSettingsIni must throw and leave settings.ini intact
+    const origReadFileSync = fs.readFileSync;
+    let attempts = 0;
+    fs.readFileSync = function patchedRead(target, ...rest) {
+      if (target === iniPath) {
+        attempts += 1;
+        const err = new Error('EBUSY: resource busy or locked');
+        err.code = 'EBUSY';
+        throw err;
+      }
+      return origReadFileSync.call(this, target, ...rest);
+    };
+    try {
+      assert.throws(() => saveGameSettingsIni(iniPath, { name: 'ShouldNotWipe' }), /EBUSY/);
+      assert.equal(attempts, 5, 'readIniStrict should retry transient EBUSY errors before failing closed');
+    } finally {
+      fs.readFileSync = origReadFileSync;
+    }
+
+    const afterErr = parseIniText(fs.readFileSync(iniPath, 'utf8'));
+    assert.equal(afterErr.get('fps_limit'), '60');
+    assert.equal(afterErr.get('graphics_quality'), 'ultra');
+    assert.equal(afterErr.get('zoom'), '0.779');
+    assert.equal(afterErr.get('name'), 'dAwGy_testing');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
