@@ -59,7 +59,12 @@ void Application::handle_events() {
                     // (which would swallow two-finger scrolls and set pointer_outside_ on finger lift).
                     continue;
                 }
+                gamepad_.on_other_input();
                 if (!game_menu_open_) feed_touch(event.tfinger);   // (what the model says is queued and comes first, before the next event of SDL's; no finger is the game's while the settings panel is up)
+                continue;
+            }
+            if (event.type == SDL_CONTROLLERDEVICEADDED || event.type == SDL_CONTROLLERDEVICEREMOVED) {
+                handle_gamepad_device_event(event);
                 continue;
             }
             if (event.type == touch_cancel_event_type()) {   // (the page's touchcancel, behind the finger events that came before it: cancel_touch_queued)
@@ -157,6 +162,11 @@ void Application::handle_events() {
             continue;
         }
 
+        if (event.type == SDL_MOUSEMOTION || event.type == SDL_MOUSEBUTTONDOWN || event.type == SDL_MOUSEBUTTONUP) {
+            gamepad_.on_other_input();
+            if (event.type == SDL_MOUSEMOTION) gamepad_.sync_cursor(event.motion.x, event.motion.y);
+            else gamepad_.sync_cursor(event.button.x, event.button.y);
+        }
         // Alt+Enter: fullscreen on / off (native builds). The key is the window's, not a screen's: no screen sees it (Enter would send the chat text), and a held key toggles once.
         if (event.type == SDL_KEYDOWN && (event.key.keysym.sym == SDLK_RETURN || event.key.keysym.sym == SDLK_KP_ENTER) && (event.key.keysym.mod & KMOD_ALT) != 0) {
             if (event.key.repeat == 0) toggle_fullscreen();
@@ -375,6 +385,7 @@ void Application::handle_window_event(const SDL_WindowEvent& we) {
     if (we.event == SDL_WINDOWEVENT_FOCUS_LOST) {
         window_focused_ = false;
         cancel_touch();                                                        // (a finger whose lift will never be heard of must not hold a press, nor block the next ones)
+        cancel_gamepad_holds();
         wheel_.reset();                                                        // drop partial wheel/trackpad scroll accumulator across OS overlay / focus transitions
         if (smooth_zoom_active_) {
             smooth_zoom_active_ = false;

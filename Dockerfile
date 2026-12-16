@@ -326,7 +326,7 @@ COPY web/404.html web/50x.html /usr/share/nginx/html/
 # The front page, the unified Ants & Uncles lobby UI (electron-client/renderer/): served at "/" via /lobby.html (while /?join= and /play serve the WebAssembly game); the old address /four.html redirects to "/".
 COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
 COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css electron-client/renderer/chat_talk.css /usr/share/nginx/html/
-COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js /usr/share/nginx/html/
+COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js electron-client/renderer/gamepad_ui.js /usr/share/nginx/html/
 COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
@@ -412,6 +412,7 @@ COPY web/local_time.js /usr/share/nginx/html/local_time.js
 # The touch buttons for the game's hotkeys (docs/TOUCH.md "The hotkey buttons"): the game page makes them on a touch screen during a match (touch_keys.js, touch_keys.css)
 COPY web/touch_keys.js /usr/share/nginx/html/touch_keys.js
 COPY web/touch_keys.css /usr/share/nginx/html/touch_keys.css
+COPY web/gamepad_bridge.js /usr/share/nginx/html/gamepad_bridge.js
 
 # The settings menu (docs/GAME_MENU.md): the panel that Esc opens over the game, its script and its style, fetched by the game page once the game runs (game_menu.js, game_menu.css)
 COPY web/game_menu.js /usr/share/nginx/html/game_menu.js

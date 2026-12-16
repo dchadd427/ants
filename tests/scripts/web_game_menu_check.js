@@ -363,8 +363,8 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     ['sound', 'video', 'interface', 'game'].forEach((s) => { p.tab(s); drawn.push.apply(drawn, p.rows().map((r) => r.name)); });
     expect('every row of the table is drawn once, and nothing else', drawn.slice().sort(), MATCH_ROWS.map((r) => r.label).sort());
     p.tab('controls');
-    ok('the Controls list: the mouse, the keys, and a note, with no control in it', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,KEYS' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 0);
-    ok('...each group\'s lines are in one grid under its heading (two columns of pairs on a wide panel: both columns have the heading above them)', p.qa('.gm-kgrid').length === 2 && p.qa('.gm-kgrid')[0].children.length === CONTROLS.mouse.length && p.qa('.gm-kgrid')[1].children.length === CONTROLS.keys.length);
+    ok('the Controls list: the mouse, the gamepad, the keys, and a note, with no control in it', p.qa('.gm-gh').map((h) => h.textContent).join() === 'MOUSE,GAMEPAD,KEYS' && p.qa('.gm-krow').length === CONTROLS.mouse.length + CONTROLS.gamepad.length + CONTROLS.keys.length && p.qa('.gm-fine').length === 1 && p.qa('.gm-panel input').length === 0);
+    ok('...each group\'s lines are in one grid under its heading (two columns of pairs on a wide panel: both columns have the heading above them)', p.qa('.gm-kgrid').length === 3 && p.qa('.gm-kgrid')[0].children.length === CONTROLS.mouse.length && p.qa('.gm-kgrid')[1].children.length === CONTROLS.gamepad.length && p.qa('.gm-kgrid')[2].children.length === CONTROLS.keys.length);
     ok('...the Esc line says what Esc does now', p.qa('.gm-krow').some((r) => r.textContent.indexOf('Esc') === 0 && r.textContent.indexOf('Deselect; then this menu') > 0));
     ok('...a chord is its keys', p.qa('.gm-krow').some((r) => r.querySelectorAll('.gm-kbd').map((k) => k.textContent).join('+') === 'Ctrl+N+P' && r.textContent.indexOf('/') > 0));
     p.menu.close();
@@ -373,7 +373,7 @@ const names = (rows, sec) => rows.filter((r) => r.sec === sec).map((r) => r.labe
     const p = makePage({ touch: true }).ready();
     p.open();
     p.tab('controls');
-    ok('a touch screen has the touch list and not the mouse\'s', p.qa('.gm-gh').map((h) => h.textContent).join() === 'TOUCH,KEYS' && p.qa('.gm-krow').length === CONTROLS.touch.length + CONTROLS.keys.length);
+    ok('a touch screen has the touch list and not the mouse\'s', p.qa('.gm-gh').map((h) => h.textContent).join() === 'TOUCH,GAMEPAD,KEYS' && p.qa('.gm-krow').length === CONTROLS.touch.length + CONTROLS.gamepad.length + CONTROLS.keys.length);
     p.tab('video');
     ok('...and no Fullscreen mouse row (a finger never locks)', p.rows().map((r) => r.name).indexOf('Fullscreen mouse') < 0 && p.rows().length === names(MATCH_ROWS, 'video').length - 1);
     expect('the tabs are a row there', p.q('[role=tablist]').getAttribute('aria-orientation'), 'horizontal');
@@ -474,7 +474,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.tab('interface');
     expect('the Interface section is the same rows', p.rows().map((r) => r.name), names(WATCH_ROWS, 'interface'));
     p.tab('controls');
-    ok('the Controls list is the view-only one', p.qa('.gm-krow').length === CONTROLS.mouseWatch.length + CONTROLS.keys.filter((k) => !k[2]).length);
+    ok('the Controls list is the view-only one', p.qa('.gm-krow').length === CONTROLS.mouseWatch.length + CONTROLS.gamepadWatch.length + CONTROLS.keys.filter((k) => !k[2]).length);
     p.menu.close();
     const live = makePage({ watch: true, live: true }).ready();
     live.open();
@@ -599,7 +599,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.game.calls.length = 0;
     p.tab('interface');
     const iface = p.qa('[role=radiogroup]');
-    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On']]);
+    expect('the Interface section button groups', iface.map((g) => g.children.map((b) => b.textContent)), [['Hurt ants', 'All ants', 'Off'], ['Bar', 'Number'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['Off', 'On'], ['All chat', 'Team only'], ['Off', 'On'], ['Auto', 'Xbox', 'PlayStation', 'Nintendo']]);
     expect('Ant health starts on the game\'s value (Hurt ants), Show health as on Bar', [iface[0], iface[1]].map((g) => g.children.map((b) => b.getAttribute('aria-checked'))), [['true', 'false', 'false'], ['true', 'false']]);
     iface[0].children[2].click();
     expect('Ant health is row 8, and its words are its values in their order (Off is 2), shown pressed in', [p.game.calls[0], iface[0].children.map((b) => b.getAttribute('aria-checked'))], [['set', 8, 2], ['false', 'false', 'true']]);
@@ -609,7 +609,7 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     expect('Show health as is row 15: Number is value 1, and is shown pressed in', [p.game.calls[2], iface[1].children.map((b) => b.getAttribute('aria-checked'))], [['set', 15, 1], ['false', 'true']]);
     expect('...and the game\'s own rows are kept at once (the save flag is 1)', p.game.saves.filter((x) => x[0] === 8 || x[0] === 15), [[8, 2, 1], [8, 1, 1], [15, 1, 1]]);
     const ifaceSliders = p.qa('.gm-panel input');
-    expect('Map scroll speed and Cursor size stay 0..99', ifaceSliders.map((s) => [s.min, s.max]), [['0', '99'], ['0', '99']]);
+    expect('Map scroll speed and Cursor size stay 0..99, controller deadzone 5..45, sensitivity 10..100', ifaceSliders.map((s) => [s.min, s.max]), [['0', '99'], ['0', '99'], ['5', '45'], ['10', '100']]);
     const scroll = ifaceSliders[0];
     scroll.value = '12';
     scroll.fire('change', {});

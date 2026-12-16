@@ -283,10 +283,22 @@ void Application::touch_feedback() {
 void Application::render_touch_feedback() {
     if (!touch_view_open()) return;
     const uint32_t now = touch_now();
-    const std::optional<TouchControl::Mark> ring = touch_.ring(now);
-    const std::optional<TouchControl::Mark> pulse = touch_.pulse(now);
+    std::optional<TouchControl::Mark> ring = touch_.ring(now);
+    std::optional<TouchControl::Mark> pulse = touch_.pulse(now);
     if (!ring && !pulse) return;
-    draw_touch_feedback(*renderer_, ring, pulse, touch_.slop());
+    // Keep edge-of-screen long-press rings comfortably inside the picture bounds on phones/tablets.
+    const double slop = touch_.slop();
+    const double pad = std::min(touch::ring_end_radius(slop), std::min(static_cast<double>(picture_.w), static_cast<double>(picture_.h)) * 0.25);
+    const auto clamp_mark = [this, pad](std::optional<TouchControl::Mark>& m) {
+        if (!m || picture_.w <= 0 || picture_.h <= 0) return;
+        const double max_x = std::max(pad, static_cast<double>(picture_.w) - 1.0 - pad);
+        const double max_y = std::max(pad, static_cast<double>(picture_.h) - 1.0 - pad);
+        m->x = std::clamp(m->x, pad, max_x);
+        m->y = std::clamp(m->y, pad, max_y);
+    };
+    clamp_mark(ring);
+    clamp_mark(pulse);
+    draw_touch_feedback(*renderer_, ring, pulse, slop);
 }
 
 // ---- A phone's keyboard for the match's chat box (docs/TOUCH.md "The chat box and the on-screen keyboard"). A phone has no keyboard that SDL hears, so

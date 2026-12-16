@@ -4946,3 +4946,126 @@ dialog.map-picker-dialog[open] {
   @keyframes lsp-enter { from { opacity: 0; transform: translateY(3px); } }
   @keyframes lsp-pulse { 50% { opacity: .42; } }
 }
+
+/* ==================== GAMEPAD & CONTROLLER UI POLISH ==================== */
+.gp-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-dim);
+  background: var(--glass-card);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gp-status-badge.is-connected {
+  color: #7cd8a3;
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+.seg-2.seg-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+body.is-gamepad-active :focus,
+body.is-gamepad-active :focus-visible {
+  outline: 2.5px solid var(--gold, #f0bc56) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(240, 188, 86, 0.22);
+}
+
+/* ==================== MOBILE & TABLET PORTRAIT / LANDSCAPE POLISH ==================== */
+@media (max-width: 1024px) and (min-width: 769px) {
+  .settings-modal,
+  .map-picker-modal {
+    width: min(94vw, 880px);
+    max-height: calc(100dvh - 32px);
+  }
+  .chat-input-bar .btn-sm,
+  .settings-nav-btn,
+  .seg-btn {
+    min-height: 40px;
+  }
+}
+
+@media (max-width: 768px), (max-height: 500px) {
+  .modal-backdrop {
+    padding: max(8px, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) max(8px, env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px));
+    overscroll-behavior: contain;
+  }
+  .modal-card,
+  .settings-modal,
+  .map-picker-modal {
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px) + env(safe-area-inset-bottom, 0px)));
+    overflow: hidden;
+  }
+  .settings-body,
+  .map-picker-modal-body,
+  .modal-body {
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .settings-nav {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .settings-nav::-webkit-scrollbar {
+    display: none;
+  }
+  .settings-nav-btn,
+  .modal-close {
+    min-height: 40px;
+    min-width: 40px;
+  }
+  .seg-2.seg-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .s-card-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .gp-status-badge {
+    max-width: 100%;
+  }
+  .chat-input-bar {
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+}
+
+@media (max-height: 500px) {
+  .settings-modal .modal-head,
+  .map-picker-modal .modal-head {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .settings-modal .modal-foot {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+  .settings-nav-btn {
+    min-height: 36px;
+    padding: 5px 10px;
+    font-size: 12px;
+  }
+  .chat-head {
+    min-height: 36px;
+    padding: 4px 10px;
+  }
+  .chat-input-bar {
+    min-height: 44px;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+  .room-header {
+    padding: 8px 10px;
+  }
+}

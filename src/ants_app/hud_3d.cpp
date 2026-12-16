@@ -243,12 +243,16 @@ Layout Layout::compute(const ScreenLayout& screen,
         const int32_t min_x = out.chat_panel.right() + 8;
         const int32_t max_x = out.minimap_frame.x - 8 - group_w;
         int32_t gx = (W - group_w) / 2;
+        int32_t gy = H - kBottomMargin - card_h;
         if (max_x >= min_x) {
             gx = std::clamp(gx, min_x, max_x);
         } else {
-            gx = std::max(kMargin, (W - group_w) / 2);
+            // Narrow/mobile viewports where chat + anthill card + minimap cannot share one row:
+            // center horizontally and lift cleanly above the bottom HUD row so controls never overlap.
+            gx = std::clamp((W - group_w) / 2, kMargin, std::max(kMargin, W - kMargin - group_w));
+            const int32_t clear_top = std::min(out.chat_panel.y, out.minimap_frame.y) - 8 - card_h;
+            gy = std::max(out.top_bar.bottom() + 8, clear_top);
         }
-        const int32_t gy = H - kBottomMargin - card_h;
         out.selection_card = LayoutRect{gx, gy, card_w, card_h};
         if (hatch_visible) {
             out.btn_hatch = LayoutRect{out.selection_card.right() + hatch_gap, gy, hatch_w, card_h};

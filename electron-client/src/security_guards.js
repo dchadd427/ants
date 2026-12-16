@@ -28,6 +28,9 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'notifyJoinSound',
   'notifyLeaveSound',
   'notifyLobbyChatSound',
+  'gamepadDeadzone',
+  'gamepadSensitivity',
+  'gamepadGlyphs',
 ]);
 
 const ALLOWED_CLOSE_ACTIONS = new Set(['ask', 'tray', 'quit']);
@@ -164,6 +167,27 @@ function sanitizeSettingsPatch(patch) {
       const n = Number(patch[key]);
       if (Number.isFinite(n)) {
         out.uiAudioVolume = Math.max(0, Math.min(100, Math.round(n)));
+      }
+      continue;
+    }
+    if (key === 'gamepadDeadzone') {
+      const n = Number(patch[key]);
+      if (Number.isFinite(n)) {
+        out.gamepadDeadzone = Math.max(5, Math.min(45, Math.round(n)));
+      }
+      continue;
+    }
+    if (key === 'gamepadSensitivity') {
+      const n = Number(patch[key]);
+      if (Number.isFinite(n)) {
+        out.gamepadSensitivity = Math.max(10, Math.min(100, Math.round(n)));
+      }
+      continue;
+    }
+    if (key === 'gamepadGlyphs') {
+      const raw = typeof patch[key] === 'string' ? patch[key].trim().toLowerCase() : '';
+      if (raw === 'auto' || raw === 'xbox' || raw === 'playstation' || raw === 'nintendo') {
+        out.gamepadGlyphs = raw;
       }
       continue;
     }
