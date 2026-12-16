@@ -834,6 +834,7 @@ const DEV_ADMIN_STATIC_ASSETS = new Set([
   '/admin_analytics.css',
   '/admin_page.js',
   '/admin_bots.js',
+  '/admin_rooms.js',
   '/admin_analytics.js',
   '/admin_map_pick.js',
   '/front/topnav.css',
@@ -5659,6 +5660,7 @@ async function main() {
       p === '/admin_analytics.css' ||
       p === '/admin_page.js' ||
       p === '/admin_bots.js' ||
+      p === '/admin_rooms.js' ||
       p === '/admin_analytics.js' ||
       p === '/admin_map_pick.js' ||
       p === '/favicon.png' ||

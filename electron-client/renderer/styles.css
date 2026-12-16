@@ -508,6 +508,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 }
 .badge.open { background: rgba(22, 138, 74, 0.22); color: #7cd8a3; border: 1px solid rgba(22, 138, 74, 0.5); }
 .badge.live { background: rgba(239, 68, 68, 0.2); color: #fca5a5; border: 1px solid rgba(239, 68, 68, 0.45); }
+.badge.paused { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.35); }
 .badge.locked { background: rgba(148, 163, 184, 0.14); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.25); }
 .badge.mode { background: rgba(240, 188, 86, 0.14); color: var(--gold); border: 1px solid rgba(240, 188, 86, 0.35); }
 .badge.your-room {

@@ -1,8 +1,8 @@
 // Runs the admin page's OWN code (web/admin_page.js) with a small fake of the DOM and a fake server (the game server's /admin/api, the hub's /hub/admin/api, /hub/me, /hub/logout and /busy): who is let in and what they
-// see (signed out, a player, a moderator, an admin, the owner), the shell (the chip and its menu, the four sections as tabs and as a select), the Maps section (the lists, the questions before Approve and Take down, the
+// see (signed out, a player, a moderator, an admin, the owner), the shell (the chip and its menu, the sections as tabs and as a select), the Maps section (the lists, the questions before Approve and Take down, the
 // empty states), the Chat section (the form that mutes or bans and its question, the lists, the pictures), the Log (one list, three filters), the Status (all well, trouble, a part that does not answer), what every
 // button sends and with which token, and that nothing a person typed becomes markup and no Discord id is shown or sent. tests/scripts/test_web_admin.py runs this with node (the quick tier).
-// usage: node web_admin_check.js web/admin_page.js [web/admin_bots.js [web/admin_map_pick.js [web/admin_analytics.js]]]     (exit 0: every check holds; every failure is printed)
+// usage: node web_admin_check.js web/admin_page.js [web/admin_bots.js [web/admin_map_pick.js [web/admin_analytics.js [web/admin_rooms.js]]]]     (exit 0: every check holds; every failure is printed)
 'use strict';
 const path = require('path');
 const { makeDocument } = require('./web_mapmaker_fake_dom.js');
@@ -10,6 +10,7 @@ const { makeDocument } = require('./web_mapmaker_fake_dom.js');
 // (and the list of the server's maps that it uses, the page's other file: admin_map_pick.js, loaded before it; a broken copy of that is the fourth argument)
 global.AntsTime = require('./quiet_time.js').real;       // (the page's one formatter of dates and times: web/local_time.js, loaded before the page's own files)
 global.AntsAdminMapPick = require(process.argv[4] ? path.resolve(process.argv[4]) : path.join(__dirname, '..', '..', 'web', 'admin_map_pick.js'));
+global.AntsAdminRooms = require(process.argv[6] ? path.resolve(process.argv[6]) : path.join(__dirname, '..', '..', 'web', 'admin_rooms.js'));
 global.AntsAdminBots = require(process.argv[3] ? path.resolve(process.argv[3]) : path.join(__dirname, '..', '..', 'web', 'admin_bots.js'));
 global.AntsAdminAnalytics = require(process.argv[5] ? path.resolve(process.argv[5]) : path.join(__dirname, '..', '..', 'web', 'admin_analytics.js'));      // (the section "Analytics", the page's third file: a broken copy of it is the fifth argument; the section's own checks are web_admin_analytics_check.js)
 const A = require(path.resolve(process.argv[2]));
@@ -125,6 +126,7 @@ function world(overrides) {
             health: { roles: 'ok', roles_known: 14, kind: null, status: null, retry: null }, last_picture: { kind: 'ok', age: 180 }, version: { code: '9f3c1a2e', started: at('2026-10-16T16:30:00Z') }
         },
         bots: botWorld(),
+        rooms: [],
         botsOff: false,
         calls: [],
         replies: {}
@@ -166,10 +168,18 @@ function world(overrides) {
         if (url === '/hub/admin/api/me') return reply(w.hubMe.status, w.hubMe.json);
         if (url === '/hub/me') return reply(w.hubYou.status, w.hubYou.json);
         if (url === '/busy') return reply(200, w.busy);
-        if (url.indexOf('/admin/api/audit') === 0) {                                              // (the server filters by the kind of line: maps = every action that is not a bot's, bots = the actions that start with bot_)
+        if (method === 'GET' && url === '/admin/api/rooms') return reply(200, { total: w.roomsTotal === undefined ? w.rooms.length : w.roomsTotal, rooms: w.rooms, untrusted: true, untrusted_fields: ['code', 'map', 'title', 'name'] });
+        const closing = method === 'POST' && /^\/admin\/api\/rooms\/([A-Za-z0-9_-]+)\/close$/.exec(url);
+        if (closing) {
+            const room = w.rooms.filter((x) => x.code === closing[1])[0];
+            if (!room) return reply(404, { error: 'no_room', message: 'There is no such room: it may have ended already.' });
+            w.rooms = w.rooms.filter((x) => x !== room);
+            return reply(200, { closed: room });
+        }
+        if (url.indexOf('/admin/api/audit') === 0) {                                              // (the server filters by the kind of line: bots = the actions that start with bot_, rooms = with room_, maps = neither)
             const kind = (/[?&]kind=([a-z]*)/.exec(url) || [])[1];
-            const bot = (e) => String(e.action).indexOf('bot_') === 0;
-            return reply(200, { entries: w.audit.filter((e) => kind === 'bots' ? bot(e) : kind === 'maps' ? !bot(e) : true), untrusted: true, untrusted_fields: ['who', 'target', 'detail'] });
+            const bot = (e) => String(e.action).indexOf('bot_') === 0, room = (e) => String(e.action).indexOf('room_') === 0;
+            return reply(200, { entries: w.audit.filter((e) => kind === 'bots' ? bot(e) : kind === 'rooms' ? room(e) : kind === 'maps' ? !bot(e) && !room(e) : true), untrusted: true, untrusted_fields: ['who', 'target', 'detail'] });
         }
         if (url === '/hub/admin/api/bans') return reply(200, { bans: w.bans, untrusted: true, untrusted_fields: ['name', 'by_name'] });
         if (url === '/hub/admin/api/mutes') return reply(200, { mutes: w.mutes, untrusted: true, untrusted_fields: ['name', 'by_name'] });
@@ -289,7 +299,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world({ me: who('Dave', role) });
         const { app, page } = await open(w);
         same(role + ': the question who is here is asked once, with the cookie, then the list of the Maps section and the number of bot matches that go (the badge) and nothing else', [w.calls.map((c) => c.url), w.calls[0].credentials, w.calls[0].method], [['/admin/api/me', '/admin/api/maps?state=waiting', '/admin/api/bot-matches'], 'same-origin', 'GET']);
-        same(role + ': the title, the line under it and the six sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Maps that players sent, bans and mutes in the chat, visitors, the logs, and how the site is doing.'], ['tab-maps', 'tab-chat', 'tab-bots', 'tab-analytics', 'tab-log', 'tab-status'], ['maps', 'chat', 'bots', 'analytics', 'log', 'status']]);
+        same(role + ': the title, the line under it and the seven sections as tabs', [texts(app, 'h1'), texts(app, '.pt p'), all(app, '.atab').map((b) => b.id), page.sections()], [['Admin'], ['Maps that players sent, bans and mutes in the chat, visitors, the logs, and how the site is doing.'], ['tab-maps', 'tab-chat', 'tab-bots', 'tab-rooms', 'tab-analytics', 'tab-log', 'tab-status'], ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']]);
         same(role + ': the chip shows the name, the role and the first letter, once', [texts(app, '.acct .wn b'), texts(app, '.acct .wn small'), texts(app, '.acct .av'), all(app, '.acct').length], [['Dave'], [roleWords], ['D'], 1]);
         same(role + ': the chip is a button that opens a menu, and the menu is closed', [all(app, '.acct')[0].tagName, all(app, '.acct')[0].getAttribute('aria-haspopup'), all(app, '.acct')[0].getAttribute('aria-expanded'), all(app, '.amenu').length, all(app, 'a').length], ['button', 'menu', 'false', 0, 0]);
         same(role + ': only the owner\'s role is in gold', all(app, '.acct .wn small')[0].className, role === 'owner' ? 'own' : '');
@@ -396,29 +406,29 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const w = world();
         const { app, page } = await open(w);
         same('the tabs: a tab list with its name, the Maps one chosen, the number of maps that wait on it', [all(app, '.atabs')[0].getAttribute('role'), all(app, '.atabs')[0].getAttribute('aria-label'), texts(app, '.atab'), all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.atab').map((b) => b.getAttribute('role')), texts(app, '.atab .cnt')],
-            ['tablist', 'Sections', ['Maps2', 'Chat', 'Bot matches4', 'Analytics', 'Log', 'Status'], ['true', 'false', 'false', 'false', 'false', 'false'], ['tab', 'tab', 'tab', 'tab', 'tab', 'tab'], ['2', '4']]);
-        same('the select of a phone: a label, the six sections, the Maps one chosen with its count in words', [texts(app, '.asel label'), all(app, '.asel label')[0].getAttribute('for'), all(app, 'select')[0].id, all(app, 'option').map((o) => o.value), all(app, 'option').map((o) => o.textContent), all(app, 'select')[0].value],
-            [['Section'], 'asec', 'asec', ['maps', 'chat', 'bots', 'analytics', 'log', 'status'], ['Maps (2 waiting)', 'Chat', 'Bot matches (4 running)', 'Analytics', 'Log', 'Status'], 'maps']);
-        same('the section is a panel that the tabs control', [all(app, '#secpanel')[0].getAttribute('role'), all(app, '.atab').map((b) => b.getAttribute('aria-controls'))], ['tabpanel', ['secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel']]);
+            ['tablist', 'Sections', ['Maps2', 'Chat', 'Bot matches4', 'Rooms', 'Analytics', 'Log', 'Status'], ['true', 'false', 'false', 'false', 'false', 'false', 'false'], ['tab', 'tab', 'tab', 'tab', 'tab', 'tab', 'tab'], ['2', '4']]);
+        same('the select of a phone: a label, the seven sections, the Maps one chosen with its count in words', [texts(app, '.asel label'), all(app, '.asel label')[0].getAttribute('for'), all(app, 'select')[0].id, all(app, 'option').map((o) => o.value), all(app, 'option').map((o) => o.textContent), all(app, 'select')[0].value],
+            [['Section'], 'asec', 'asec', ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status'], ['Maps (2 waiting)', 'Chat', 'Bot matches (4 running)', 'Rooms', 'Analytics', 'Log', 'Status'], 'maps']);
+        same('the section is a panel that the tabs control', [all(app, '#secpanel')[0].getAttribute('role'), all(app, '.atab').map((b) => b.getAttribute('aria-controls'))], ['tabpanel', ['secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel', 'secpanel']]);
         w.calls.length = 0;
         await section(app, 'Chat');
-        same('a tab shows its section: the chosen tab, the select and the content change, and Maps is gone', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, 'select')[0].value, all(app, '.cgrid').length, all(app, '.chip').length > 0 && all(app, '.arow').length > 0], [['false', 'true', 'false', 'false', 'false', 'false'], 'chat', 1, false]);
+        same('a tab shows its section: the chosen tab, the select and the content change, and Maps is gone', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, 'select')[0].value, all(app, '.cgrid').length, all(app, '.chip').length > 0 && all(app, '.arow').length > 0], [['false', 'true', 'false', 'false', 'false', 'false', 'false'], 'chat', 1, false]);
         same('the badges stay on the tabs while another section is shown: the maps that wait and the bot matches that go', texts(app, '.atab .cnt'), ['2', '4']);
         all(app, 'select')[0].value = 'log';
         all(app, 'select')[0].fire('change', {});
         await settle();
-        same('the select changes the section too', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.alist2').length, all(app, '.cgrid').length], [['false', 'false', 'false', 'false', 'true', 'false'], 1, 0]);
-        const tab = all(app, '.atab')[4];
+        same('the select changes the section too', [all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.alist2').length, all(app, '.cgrid').length], [['false', 'false', 'false', 'false', 'false', 'true', 'false'], 1, 0]);
+        const tab = all(app, '.atab')[5];
         const ev = { key: 'ArrowRight', prevented: false, preventDefault() { this.prevented = true; } };
         tab.fire('keydown', ev);
         await settle();
-        same('the arrow keys move between the tabs: the next one is shown and has the focus, the last one has no next', [ev.prevented, all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.sgrid').length], [true, ['false', 'false', 'false', 'false', 'false', 'true'], 1]);
+        same('the arrow keys move between the tabs: the next one is shown and has the focus, the last one has no next', [ev.prevented, all(app, '.atab').map((b) => b.getAttribute('aria-selected')), all(app, '.sgrid').length], [true, ['false', 'false', 'false', 'false', 'false', 'false', 'true'], 1]);
         const last = { key: 'ArrowRight', prevented: false, preventDefault() { this.prevented = true; } };
-        all(app, '.atab')[5].fire('keydown', last);
-        same('past the last tab nothing happens', [last.prevented, all(app, '.atab')[5].getAttribute('aria-selected')], [false, 'true']);
-        all(app, '.atab')[5].fire('keydown', { key: 'ArrowLeft', preventDefault() {} });
+        all(app, '.atab')[6].fire('keydown', last);
+        same('past the last tab nothing happens', [last.prevented, all(app, '.atab')[6].getAttribute('aria-selected')], [false, 'true']);
+        all(app, '.atab')[6].fire('keydown', { key: 'ArrowLeft', preventDefault() {} });
         await settle();
-        same('and back', all(app, '.atab').map((b) => b.getAttribute('aria-selected')), ['false', 'false', 'false', 'false', 'true', 'false']);
+        same('and back', all(app, '.atab').map((b) => b.getAttribute('aria-selected')), ['false', 'false', 'false', 'false', 'false', 'true', 'false']);
         await section(app, 'Maps');
         same('Maps again: its list is asked for again, from the first tab', [all(app, '.arow').length, all(app, '.chip.on').map((c) => c.textContent)], [2, ['Waiting (2)']]);
         same('every call of all these changes was a read', w.calls.filter((c) => c.method !== 'GET').length, 0);
@@ -572,8 +582,8 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
     {
         const w = world();
         const { app, page } = await open(w);
-        same('admin page: the section registry holds the six sections', page.sections(), ['maps', 'chat', 'bots', 'analytics', 'log', 'status']);
-        same('admin page: the title once, and the Maps tab is the chosen one', [texts(app, 'h1'), all(app, '.atab').map((b) => b.getAttribute('aria-selected'))], [['Admin'], ['true', 'false', 'false', 'false', 'false', 'false']]);
+        same('admin page: the section registry holds the seven sections', page.sections(), ['maps', 'chat', 'bots', 'rooms', 'analytics', 'log', 'status']);
+        same('admin page: the title once, and the Maps tab is the chosen one', [texts(app, 'h1'), all(app, '.atab').map((b) => b.getAttribute('aria-selected'))], [['Admin'], ['true', 'false', 'false', 'false', 'false', 'false', 'false']]);
         same('admin page: four tabs with their counts, the first chosen', [texts(app, '.chip'), all(app, '.chip').map((c) => c.className.indexOf(' on') > 0)], [['Waiting (2)', 'Approved (1)', 'Declined (1)', 'Taken down (1)'], [true, false, false, false]]);
         check('admin page: no link anywhere (no navigation, nothing that leads out)', all(app, 'a').length === 0);
         same('admin page: the lead of the tab and its foot', [texts(app, '.alead'), texts(app, '.qfoot')], [['Maps players sent that wait for you. Approve puts a map in the lobby list.'], ['Declining asks for a short reason that the maker can read. Nothing is deleted.']]);
@@ -1305,8 +1315,8 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const { app } = await open(w);
         w.calls.length = 0;
         await section(app, 'Log');
-        same('Log: the hub\'s log and the two kinds of the server\'s log (the server filters them) are asked for, all reads, and nothing else', w.calls.map((c) => c.method + ' ' + c.url), ['GET /hub/admin/api/modlog', 'GET /admin/api/audit?kind=maps', 'GET /admin/api/audit?kind=bots']);
-        same('Log: the four filters with their counts, All chosen, and the lead of All', [texts(app, '.lhead .chip'), all(app, '.lhead .chip').map((c) => c.getAttribute('aria-selected')), texts(app, '.alead')], [['All (9)', 'Chat actions (6)', 'Map decisions (3)', 'Bot matches (0)'], ['true', 'false', 'false', 'false'], ['Chat actions (the last 30 days), map decisions and bot matches, newest first.']]);
+        same('Log: the hub\'s log and the three kinds of the server\'s log (the server filters them) are asked for, all reads, and nothing else', w.calls.map((c) => c.method + ' ' + c.url), ['GET /hub/admin/api/modlog', 'GET /admin/api/audit?kind=maps', 'GET /admin/api/audit?kind=bots', 'GET /admin/api/audit?kind=rooms']);
+        same('Log: the five filters with their counts, All chosen, and the lead of All', [texts(app, '.lhead .chip'), all(app, '.lhead .chip').map((c) => c.getAttribute('aria-selected')), texts(app, '.alead')], [['All (9)', 'Chat actions (6)', 'Map decisions (3)', 'Bot matches (0)', 'Rooms (0)'], ['true', 'false', 'false', 'false', 'false'], ['Chat actions (the last 30 days), map decisions, bot matches and rooms, newest first.']]);
         same('Log: the rows are in one list, newest first, each with its time (the visitor\'s zone), who and what', texts(app, '.arow2 .tm'), ['today, 12:02 PM', 'today, 11:47 AM', 'today, 11:30 AM', 'today, 10:02 AM', 'today, 9:12 AM', 'yesterday, 11:00 AM', 'yesterday, 11:00 AM', 'Oct 13, 11:00 AM', 'Oct 12, 11:00 AM']);
         const rows = all(app, '.arow2').map((r) => r.children.map((c) => c.textContent));
         same('Log: the words of each row', rows.map((r) => r[1] + ' | ' + r[2]), [
@@ -1319,10 +1329,10 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         same('Log: the map names are in an em and the reason of a decline in a span of its own', [texts(app, '.arow2 em'), texts(app, '.arow2 .why')], [['Mossy Ridge', 'Test 1', 'Old Bridge'], ['Reason: Same as an existing map.']]);
         same('Log: a person that has no name left is shown by the short code, in a code element', all(app, '.arow2 code').map((n) => n.textContent), ['bbbbbbbbbbbbbbbb', 'cccccccccccccccc']);
         await press(app, 'Chat actions (6)');
-        same('Chat actions: only the hub\'s rows, no tag, the lead says 30 days', [all(app, '.arow2').length, all(app, '.arow2 .src').length, texts(app, '.alead'), all(app, '.lhead .chip').map((c) => c.getAttribute('aria-selected'))], [6, 0, ['What moderators and admins did in the chat, the last 30 days.'], ['false', 'true', 'false', 'false']]);
+        same('Chat actions: only the hub\'s rows, no tag, the lead says 30 days', [all(app, '.arow2').length, all(app, '.arow2 .src').length, texts(app, '.alead'), all(app, '.lhead .chip').map((c) => c.getAttribute('aria-selected'))], [6, 0, ['What moderators and admins did in the chat, the last 30 days.'], ['false', 'true', 'false', 'false', 'false']]);
         await press(app, 'Map decisions (3)');
         same('Map decisions: only the maps, with the decider as a username (the words earlier admin for the old accounts)', [all(app, '.arow2').length, all(app, '.arow2 .wh').map((n) => n.textContent), texts(app, '.alead')], [3, ['basil', 'tess', 'earlier admin'], ['What was decided about the maps that players sent.']]);
-        same('and nothing was asked again for a filter', w.calls.length, 3);
+        same('and nothing was asked again for a filter', w.calls.length, 4);
         noMarkup('Log', app);
         noId('Log', app, w.calls);
         // every action word, and a word that this page does not know
@@ -1339,7 +1349,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         }
         same('and with nothing in either list the page says so', (await (async () => { const e = await open(world({ modlog: [], audit: [] })); await section(e.app, 'Log'); return [texts(e.app, '.none'), all(e.app, '.alist2').length]; })()), [['Nothing was done in this time.'], 0]);
         // one of the two lists that cannot be had: the other is shown, and the page says which is missing
-        for (const [label, key, said, left] of [['the hub\'s log', 'GET /hub/admin/api/modlog', 'The chat\u2019s log could not be loaded.', 3], ['the map decisions', 'GET /admin/api/audit?kind=maps', 'The map decisions could not be loaded.', 6], ['the bot matches\u2019 log', 'GET /admin/api/audit?kind=bots', 'The bot matches\u2019 log could not be loaded.', 9]]) {
+        for (const [label, key, said, left] of [['the hub\'s log', 'GET /hub/admin/api/modlog', 'The chat\u2019s log could not be loaded.', 3], ['the map decisions', 'GET /admin/api/audit?kind=maps', 'The map decisions could not be loaded.', 6], ['the bot matches\u2019 log', 'GET /admin/api/audit?kind=bots', 'The bot matches\u2019 log could not be loaded.', 9], ['the rooms\u2019 log', 'GET /admin/api/audit?kind=rooms', 'The rooms\u2019 log could not be loaded.', 9]]) {
             const f = world({ replies: { [key]: { status: 500, json: { error: 'x' } } } });
             const o = await open(f);
             await section(o.app, 'Log');
@@ -1348,7 +1358,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         const none = world({ replies: { 'GET /hub/admin/api/modlog': () => { throw new Error('network'); } } });
         const n = await open(none);
         await section(n.app, 'Log');
-        same('no answer at all is said too, and the page does not call it empty', [texts(n.app, '.msg'), texts(n.app, '.none')], [['The chat\u2019s log could not be loaded.', 'The map decisions could not be loaded.', 'The bot matches\u2019 log could not be loaded.'], []]);
+        same('no answer at all is said too, and the page does not call it empty', [texts(n.app, '.msg'), texts(n.app, '.none')], [['The chat\u2019s log could not be loaded.', 'The map decisions could not be loaded.', 'The bot matches\u2019 log could not be loaded.', 'The rooms\u2019 log could not be loaded.'], []]);
         // names that carry markup
         const evil = '<img src=x onerror=alert(1)>';
         const bad = world({ modlog: [{ at: at('2026-10-18T19:00:00Z'), action: 'ban', actor: '22b2222222222222', actor_name: evil, target: '66f6666666666666', target_name: '"><script>alert(2)</script>', detail: '' }], audit: [{ at: at('2026-10-18T18:00:00Z'), who: evil, ref: 'x', action: 'map_declined', target: evil, detail: evil }] });
@@ -1470,7 +1480,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
         await section(app, 'Status');
         await section(app, 'Maps');
         const urls = w.calls.map((c) => c.url);
-        same('every address that the page asked for is one of the known ones, and none holds a query but the maps\'', urls.filter((u) => !/^(\/admin\/api\/(me|audit\?kind=(maps|bots)|bot-matches|maps\?state=\w+)|\/hub\/admin\/api\/(me|bans|mutes|hidden|imagesoff|modlog|status)|\/busy)$/.test(u)), []);
+        same('every address that the page asked for is one of the known ones, and none holds a query but the maps\'', urls.filter((u) => !/^(\/admin\/api\/(me|audit\?kind=(maps|bots|rooms)|rooms|rooms\/[A-Za-z0-9_-]+\/close|bot-matches|maps\?state=\w+)|\/hub\/admin\/api\/(me|bans|mutes|hidden|imagesoff|modlog|status)|\/busy)$/.test(u)), []);
         noId('the whole visit', app, w.calls);
     }
     // ---- the section "Bot matches": Start now, Running and Schedules, what each button sends, what the server's refusals are told as, and that every typed word is text
@@ -2225,7 +2235,7 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             const w = world({ audit: rows });
             const { app } = await open(w);
             await section(app, 'Log');
-            same('Log: the fourth filter, and the counts: the maps are not counted twice', [texts(app, '.lhead .chip'), texts(app, '.alead')], [['All (16)', 'Chat actions (6)', 'Map decisions (1)', 'Bot matches (9)'], ['Chat actions (the last 30 days), map decisions and bot matches, newest first.']]);
+            same('Log: the fourth filter, and the counts: the maps are not counted twice', [texts(app, '.lhead .chip'), texts(app, '.alead')], [['All (16)', 'Chat actions (6)', 'Map decisions (1)', 'Bot matches (9)', 'Rooms (0)'], ['Chat actions (the last 30 days), map decisions, bot matches and rooms, newest first.']]);
             await press(app, 'Bot matches (9)');
             same('Bot matches: only those rows, with no tag, and the words of each action (the rotation lists and the starts that were cancelled too)', [all(app, '.arow2').length, all(app, '.arow2 .src').length, all(app, '.arow2 .wt').map((n) => n.textContent), texts(app, '.alead')], [9, 0, [
                 'Started bot matches: 2 matches 2 matches, TREASURE.LVL, rules 187, 4 bots', 'Stopped the bot match on GAUNTLET', 'Added the schedule <script>x</script> at 6:00 PM, 8:00 PM, 10:00 PM (Pacific time) · 4 matches', 'Turned off the schedule ISLANDS practice',
@@ -2236,6 +2246,77 @@ process.on('unhandledRejection', (e) => { console.log('FAIL an error was thrown 
             await press(app, 'All (16)');
             same('All: a bot line has its own tag, and a map line its own', all(app, '.arow2 .src').map((n) => n.className).filter((c) => c !== 'src chat'), ['src bot', 'src bot', 'src bot', 'src bot', 'src bot', 'src bot', 'src bot', 'src bot', 'src bot', 'src map']);
             noMarkup('Log with bot lines', app);
+        }
+    }
+    // ---- the section "Rooms": what waits, loads and plays, and the Force-close of a room, after a question
+    {
+        const room = (code, extra) => Object.assign({ slot: 0, code, map: 'TREASURE', title: '', state: 'running', phase: 'playing', players: [{ seat: 0, name: 'Dave', kind: 'person', bot: false, connected: true }, { seat: 1, name: 'Bot', kind: 'bot', bot: true, connected: true }],
+            elapsed_seconds: 3725, paused: false, paused_seconds: 0, max_pause_seconds: 300, live_id: null }, extra || {});
+        const rows = () => [room('STUCK1', { slot: 3, phase: 'paused', paused: true, paused_seconds: 75, players: [{ seat: 0, name: 'hazel_b', kind: 'person', bot: false, connected: false }, { seat: 1, name: 'Bot', kind: 'bot', bot: true, connected: true }] }),
+            room('PLAY-2', { title: 'Friday game' }), room('WAIT3', { state: 'waiting', phase: 'waiting', elapsed_seconds: 42, players: [] })];
+        const opened = async (opts) => {
+            const w = world(Object.assign({ rooms: rows() }, opts || {}));
+            const o = await open(w);
+            await section(o.app, 'Rooms');
+            return Object.assign({ w }, o);
+        };
+        const posts = (w) => w.calls.filter((c) => c.method === 'POST');
+        const closeButton = (app, code) => all(app, 'button').filter((b) => b.getAttribute('data-close') === code)[0];
+        {
+            const { w, app } = await opened();
+            same('Rooms: one row for each room, asked for with a plain read', [all(app, '.rmrow').length, w.calls.filter((c) => c.url === '/admin/api/rooms').map((c) => c.method)], [3, ['GET']]);
+            same('Rooms: the slot, the code and the phase of each', all(app, '.rmrow .t1').map((n) => n.textContent), ['Slot 3STUCK1Paused', 'PLAY-2Playing', 'WAIT3Waiting']);
+            same('Rooms: the map, the title, how long it is open and the pause that was used', texts(app, '.rmrow .am'), ['Map TREASURE · Open 1 h 2 min · Paused, 1 min 15 s of 5 min 0 s used', 'Map TREASURE · Title Friday game · Open 1 h 2 min', 'Map TREASURE · Open 42 s']);
+            same('Rooms: who is in it, with their seats, the bots and who is not connected, and an empty room is said', texts(app, '.rmp'), ['hazel_b seat 1 · not connected', 'Bot seat 2 · bot', 'Dave seat 1', 'Bot seat 2 · bot', 'Nobody is in this room']);
+            same('Rooms: every code, map, title and name is player text and marked, and the words of the page are not', [all(app, '.rmrow [data-untrusted]').every((n) => n.getAttribute('data-untrusted') === 'player-text'), all(app, '.rmrow [data-untrusted]').map((n) => n.textContent)],
+                [true, ['STUCK1', 'TREASURE', 'hazel_b', 'Bot', 'PLAY-2', 'TREASURE', 'Friday game', 'Dave', 'Bot', 'WAIT3', 'TREASURE']]);
+            same('Rooms: a Force-close button on each, and nothing asked yet', [all(app, '.rmrow button').map((b) => b.textContent), all(app, '.dlg').length, posts(w).length], [['Force-close room', 'Force-close room', 'Force-close room'], 0, 0]);
+            closeButton(app, 'STUCK1').click();
+            await settle();
+            same('Force-close asks first, in a box with its name, with Cancel in focus', [texts(app, '.dlg h2'), all(app, '.dlg')[0].getAttribute('aria-modal'), texts(app, '.dlg-foot button'), posts(w).length], [['Force-close this room?'], 'true', ['Cancel', 'Force-close'], 0]);
+            check('the box names the room and marks its text', all(app, '.dlg [data-untrusted]').map((n) => n.textContent).indexOf('hazel_b') >= 0 && all(app, '.dlg [data-untrusted]').every((n) => n.getAttribute('data-untrusted') === 'player-text'));
+            await press(app, 'Cancel');
+            same('Cancel closes the box and sends nothing', [all(app, '.dlg').length, all(app, '.rmrow').length, posts(w).length], [0, 3, 0]);
+            closeButton(app, 'STUCK1').click();
+            await settle();
+            guard.step = 100;
+            closeButton(app, 'STUCK1').click();
+            await press(app, 'Force-close');
+            same('a press that comes at once is not an answer', [all(app, '.dlg').length, posts(w).length], [1, 0]);
+            guard.step = 1000;
+            await press(app, 'Force-close');
+            const post = posts(w)[0];
+            same('Force-close: one POST of {} to the room\'s close route, with the CSRF token, the JSON type and the cookie', [posts(w).length, post.url, post.body, post.headers['X-Ants-Csrf'] !== undefined && post.headers['X-Ants-Csrf'] !== '', post.headers['Content-Type'], post.credentials], [1, '/admin/api/rooms/STUCK1/close', {}, true, 'application/json', 'same-origin']);
+            same('after it the box is gone, a notice says so and the list was asked again without the room', [all(app, '.dlg').length, texts(app, '.toast'), all(app, '.rmrow').length, w.calls.filter((c) => c.url === '/admin/api/rooms').length], [0, ['The room was closed.'], 2, 2]);
+            noMarkup('Rooms', app);
+            noId('Rooms', app, w.calls);
+        }
+        {
+            const { w, app, doc } = await opened();
+            closeButton(app, 'PLAY-2').click();
+            await settle();
+            doc.key('Escape');
+            await settle();
+            same('Escape closes the box, sends nothing and puts the focus back on the button', [all(app, '.dlg').length, posts(w).length, doc.activeElement === closeButton(app, 'PLAY-2'), (doc.listeners.keydown || []).length], [0, 0, true, 0]);
+            closeButton(app, 'PLAY-2').click();
+            await settle();
+            w.rooms = w.rooms.filter((r) => r.code !== 'PLAY-2');
+            await press(app, 'Force-close');
+            same('a room that ended meanwhile: the server\'s words, and the list is asked again', [texts(app, '.toast'), all(app, '.rmrow').length, all(app, '.dlg').length], [['There is no such room: it may have ended already.'], 2, 0]);
+        }
+        {
+            const evil = '<img src=x onerror=alert(1)>';
+            const { app } = await opened({ rooms: [room('EVIL', { map: evil, title: evil, players: [{ seat: 0, name: evil, kind: 'person', bot: false, connected: true }] })] });
+            same('a map, a title and a name with markup are text', all(app, '.rmrow [data-untrusted]').map((n) => n.textContent), ['EVIL', evil, evil, evil]);
+            noMarkup('Rooms with markup in it', app);
+        }
+        {
+            const { app } = await opened({ rooms: [] });
+            same('no rooms at all is said', [texts(app, '.empty .e1'), all(app, '.rmrow').length], [['No rooms are open'], 0]);
+            const bad = await opened({ replies: { 'GET /admin/api/rooms': { status: 500, json: {} } } });
+            same('a list that cannot be had is said, not shown empty', [texts(bad.app, '.msg'), all(bad.app, '.empty').length, texts(bad.app, '.mtools button')], [['The rooms could not be loaded.'], 0, ['Refresh']]);
+            const many = await opened({ roomsTotal: 450 });
+            same('more rooms than were sent is said', texts(many.app, '.qfoot')[0], 'Showing 3 of 450 rooms: the paused ones come first.');
         }
     }
     // what the whole run sent, seen from outside: the bot calls of the page went to the routes of the admin API and to no other address, with the methods that those routes take

@@ -44,6 +44,9 @@ public:
     /// token, the same origin and a JSON object), so it has no gate of its own. `body` is the parsed object of a change and the null value for a read; `now_ms` is the steady clock of the main loop.
     using BotRoutes = std::function<ctl::HttpResponse(const ctl::HttpRequest& request, const AdminIdentity& who, const std::string& tail, const ctl::JsonValue& body, int64_t now_s, uint32_t now_ms)>;
     void set_bot_routes(BotRoutes routes) { bot_routes_ = std::move(routes); }
+    /// What answers the calls whose tail is "rooms" or starts with "rooms/" (admin_rooms.hpp: the section "Rooms" of the admin page), after the same checks as the bot routes'
+    using RoomRoutes = BotRoutes;
+    void set_room_routes(RoomRoutes routes) { room_routes_ = std::move(routes); }
     /// Called after the set of approved maps changed (an approval, a take-down, a put-back), so that the lobby's list follows
     void set_on_approved_changed(std::function<void()> fn) { on_approved_changed_ = std::move(fn); }
     /// The limit on the body of a request, asked on its head: 512 KB for a Classic map, 4 MiB for an Extended one, a few KB for anything else (DoorOptions::body_limit)
@@ -75,6 +78,7 @@ private:
     AdminGate gate_;
     std::function<void()> on_approved_changed_;
     BotRoutes bot_routes_;
+    RoomRoutes room_routes_;
     std::map<std::string, std::vector<int64_t>> attempts_;      // address identity -> the seconds of its recent POSTs
     CheckWindow window_;                                        // the checks of real submissions
     std::map<int, int64_t> pass_logged_;                        // PassVerdict -> the second of the last line about it

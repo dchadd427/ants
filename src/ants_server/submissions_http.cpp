@@ -155,6 +155,11 @@ HttpResponse closed_reply() { return error_reply(403, "closed", "The admin page 
 // A server that has no way to run matches of computer players from the page (no routes were given)
 HttpResponse bots_off_reply() { return error_reply(503, "bots_off", "Bot matches are not available on this server."); }
 
+// ... and one that has no way to show or close its rooms
+HttpResponse rooms_off_reply() { return error_reply(503, "rooms_off", "The rooms are not available on this server."); }
+
+bool room_tail(const std::string& tail) { return tail == "rooms" || tail.compare(0, 6, "rooms/") == 0; }
+
 }  // namespace
 
 // Checks the pass of a request (once: a pass that was used is refused). The reason a pass is refused goes to the operator's log as a kind and nothing else, once a minute for each kind.
@@ -215,6 +220,7 @@ HttpResponse SubmissionApi::admin_routes(const HttpRequest& request, int64_t now
     const std::string tail = path.substr(11);
     if (request.method == "GET") {
         if (tail.compare(0, 4, "bot-") == 0) return bot_routes_ ? bot_routes_(request, who, tail, JsonValue::null_value(), now_s, now_ms) : bots_off_reply();
+        if (room_tail(tail)) return room_routes_ ? room_routes_(request, who, tail, JsonValue::null_value(), now_s, now_ms) : rooms_off_reply();
         Failure why;
         if (tail == "maps") {
             std::string state;
@@ -268,6 +274,7 @@ HttpResponse SubmissionApi::admin_post(const HttpRequest& request, const AdminId
     HttpResponse refusal;
     if (!post_guard(request, who, body, refusal)) return refusal;
     if (tail.compare(0, 4, "bot-") == 0) return bot_routes_ ? bot_routes_(request, who, tail, body, now_s, now_ms) : bots_off_reply();
+    if (room_tail(tail)) return room_routes_ ? room_routes_(request, who, tail, body, now_s, now_ms) : rooms_off_reply();
     if (tail.compare(0, 5, "maps/") != 0) return not_found();
     const std::string rest = tail.substr(5);
     const size_t slash = rest.find('/');
@@ -305,14 +312,15 @@ HttpResponse SubmissionApi::admin_post(const HttpRequest& request, const AdminId
     return json_reply(200, o);
 }
 
-// The log of what was done: the newest 200 lines, of all kinds, or (kind=maps, kind=bots) of one kind, chosen in the query: the page asks for each kind, so that the lines of one never push the other's out
+// The log of what was done: the newest 200 lines, of all kinds, or (kind=maps, kind=bots, kind=rooms) of one kind, chosen in the query: the page asks for each kind, so that the lines of one never push the other's out
 HttpResponse SubmissionApi::audit_list(const HttpRequest& request) {
     std::string kind;
     AdminAudit::Kind which = AdminAudit::Kind::All;
     if (query_value(request.query, "kind", kind) && !kind.empty()) {
         if (kind == "maps") which = AdminAudit::Kind::Maps;
         else if (kind == "bots") which = AdminAudit::Kind::Bots;
-        else return error_reply(400, "bad_kind", "The kind of lines is maps or bots.");
+        else if (kind == "rooms") which = AdminAudit::Kind::Rooms;
+        else return error_reply(400, "bad_kind", "The kind of lines is maps, bots or rooms.");
     }
     JsonValue arr = JsonValue::make_array();
     for (const AuditEntry& e : audit_.list(200, which)) {

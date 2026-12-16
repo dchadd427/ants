@@ -444,6 +444,7 @@ COPY --from=builder /src/web/admin.html /usr/share/nginx/html/admin.html
 COPY web/admin.css /usr/share/nginx/html/admin.css
 COPY web/admin_map_pick.js /usr/share/nginx/html/admin_map_pick.js
 COPY web/admin_bots.js /usr/share/nginx/html/admin_bots.js
+COPY web/admin_rooms.js /usr/share/nginx/html/admin_rooms.js
 COPY web/admin_analytics.js /usr/share/nginx/html/admin_analytics.js
 COPY web/admin_analytics.css /usr/share/nginx/html/admin_analytics.css
 COPY web/admin_discord.js /usr/share/nginx/html/admin_discord.js

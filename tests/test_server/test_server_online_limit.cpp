@@ -607,14 +607,21 @@ void run_online_limit_tests() {
         w.mgr.mutable_store().set_approved({approved_map(dir, "Edge 65536.lvl", 128, 512, true)});
         Client& first = w.connect_page("Pia", "bigo0001", lobby_block_of());
         const net::SeatKey first_key = first.lobby->key();
-        ASSERT_TRUE(first.lobby->request_plan(plan_for("Edge 65536.lvl", {K::Open, K::Medium, K::Nobody, K::Nobody})));
+        Client& pal = w.connect_page("Ria", "bigo0001", lobby_block_of());      // (two people: a match of one person against computer players ends by itself after a minute, S3.373)
+        w.run(300);
+        const net::SeatKey pal_key = pal.lobby->key();
+        ASSERT_TRUE(first.lobby->request_plan(plan_for("Edge 65536.lvl", {K::Open, K::Open, K::Nobody, K::Nobody})));
+        w.run(300);
+        ASSERT_TRUE(pal.lobby->request_ready(true));
         w.run(300);
         ASSERT_TRUE(first.lobby->request_start());
         w.run(200);
         Client& first_game = w.connect_game("Pia", "bigo0001", first_key, false, dir.string());
+        Client& pal_game = w.connect_game("Ria", "bigo0001", pal_key, false, dir.string());
         w.run(4000);
         ASSERT_TRUE(w.status("bigo0001").state == RoomState::Running);                                // (seven of the eight places)
-        first_game.end->close();                                                                      // Pia closes her tab: a minute on, nobody has come back
+        first_game.end->close();                                                                      // both close their tabs: a minute on, nobody has come back
+        pal_game.end->close();
         w.run(62000);
         Client& second = w.connect_page("Bea", "bigo0002", lobby_block_of());
         const net::SeatKey second_key = second.lobby->key();
@@ -626,6 +633,31 @@ void run_online_limit_tests() {
         w.run(4000);
         ASSERT_TRUE(said(second_game.room_chat).empty());                                             // (7 + 7 > 8, and ending the abandoned match frees seven: it is seated)
         ASSERT_TRUE(w.status("bigo0002").state == RoomState::Running && w.status("bigo0001").code.empty());
+        fs::remove_all(dir);
+    } TEST_END();
+
+    TEST_CASE("S3.376 The Finished Room Of A Match That Its One Person Had Left Holds No Public Place: A START That Needs The Places Gets Them At Once, While That Room Is Still Kept") {
+        const fs::path dir = fresh_dir("s376");
+        World w(limits_with(8));
+        w.mgr.mutable_store().set_approved({approved_map(dir, "Edge 65536.lvl", 128, 512, true)});
+        const char* codes[2] = {"gone0001", "next0001"};
+        for (int i = 0; i < 2; ++i) {
+            Client& page = w.connect_page(i == 0 ? "Pia" : "Bea", codes[i], lobby_block_of());
+            const net::SeatKey key = page.lobby->key();
+            ASSERT_TRUE(page.lobby->request_plan(plan_for("Edge 65536.lvl", {K::Open, K::Medium, K::Nobody, K::Nobody})));
+            w.run(300);
+            ASSERT_TRUE(page.lobby->request_start());
+            w.run(200);
+            Client& game = w.connect_game(i == 0 ? "Pia" : "Bea", codes[i], key, false, dir.string());
+            w.run(4000);
+            ASSERT_TRUE(said(game.room_chat).empty());                                                // (7 + 7 > 8: the second is seated only because the first holds nothing)
+            ASSERT_MSG(w.status(codes[i]).state == RoomState::Running, codes[i]);
+            if (i == 0) {
+                game.end->close();
+                w.run(62000);
+                ASSERT_TRUE(w.status("gone0001").state == RoomState::Finished);                       // (still kept: its result can be asked for)
+            }
+        }
         fs::remove_all(dir);
     } TEST_END();
 

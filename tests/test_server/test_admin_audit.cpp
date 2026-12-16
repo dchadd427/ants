@@ -101,6 +101,23 @@ int main() {
         shut.maintenance(kT0);
     } TEST_END();
 
+    TEST_CASE("AUD1.3 The lines of a force-closed room are a kind of their own: asked for by rooms, and not among the maps or the bot matches") {
+        db::Database database;
+        open_server_db(database, "");
+        AdminAudit log(database);
+        std::string why;
+        ASSERT_TRUE(log.open(why));
+        const Actor dave{"0123456789abcdef", "dave"};
+        log.record(dave, kT0, "map_approved", "Run One", "");
+        log.record(dave, kT0 + 1, "bot_stopped", "GAUNTLET", "");
+        log.record(dave, kT0 + 2, "room_closed", "ADM-1", "TINY.LVL");
+        const std::vector<AuditEntry> rooms = log.list(200, AdminAudit::Kind::Rooms);
+        ASSERT_TRUE(rooms.size() == 1 && rooms[0].action == "room_closed" && rooms[0].target == "ADM-1");
+        ASSERT_TRUE(log.list(200, AdminAudit::Kind::Maps).size() == 1 && log.list(200, AdminAudit::Kind::Maps)[0].action == "map_approved");
+        ASSERT_TRUE(log.list(200, AdminAudit::Kind::Bots).size() == 1 && log.list(200, AdminAudit::Kind::Bots)[0].action == "bot_stopped");
+        ASSERT_EQ(log.list(200).size(), size_t{3});
+    } TEST_END();
+
     TEST_CASE("AUD1.2 The log keeps 180 days and at most 20,000 lines (the newest): maintenance drops the rest") {
         db::Database database;
         open_server_db(database, "");

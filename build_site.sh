@@ -48,7 +48,7 @@ cp -f "${SCRIPT_DIR}/web/replay_plays.js" "${SCRIPT_DIR}/web/replay_likes.js" "$
 cp -f "${SCRIPT_DIR}/web/replay_stats.css" "${DIST_DIR}/"
 cp -f "${SCRIPT_DIR}/web/hub_here.js" "${DIST_DIR}/"
 sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" -e "s/@@BUILD_DATE@@/${BUILD_DATE}/g" "${SCRIPT_DIR}/web/admin.html" > "${DIST_DIR}/admin.html"   # the admin page (docs/MAP_SUBMISSIONS.md): typed by hand, with the bar and its stamps
-cp -f "${SCRIPT_DIR}/web/admin.css" "${SCRIPT_DIR}/web/admin_map_pick.js" "${SCRIPT_DIR}/web/admin_bots.js" "${SCRIPT_DIR}/web/admin_analytics.js" "${SCRIPT_DIR}/web/admin_analytics.css" "${SCRIPT_DIR}/web/admin_discord.js" "${SCRIPT_DIR}/web/admin_page.js" "${DIST_DIR}/"
+cp -f "${SCRIPT_DIR}/web/admin.css" "${SCRIPT_DIR}/web/admin_map_pick.js" "${SCRIPT_DIR}/web/admin_bots.js" "${SCRIPT_DIR}/web/admin_rooms.js" "${SCRIPT_DIR}/web/admin_analytics.js" "${SCRIPT_DIR}/web/admin_analytics.css" "${SCRIPT_DIR}/web/admin_discord.js" "${SCRIPT_DIR}/web/admin_page.js" "${DIST_DIR}/"
 printf '{"front": "lobby.html"}\n' > "${DIST_DIR}/serve_web.json"      # tools/serve_web.py: the front page of this folder is the lobby
 python3 "${SCRIPT_DIR}/tools/make_ai_skills.py" --build "${DIST_DIR}"        # the skills for a person's AI (docs/MAP_AI.md, "The skills"), served at /ai/skills/
 

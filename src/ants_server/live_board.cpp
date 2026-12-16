@@ -131,6 +131,11 @@ void LiveBoard::set_scores(const std::string& id, const LiveScores& scores) {
     it->scores = kept;
 }
 
+void LiveBoard::set_paused(const std::string& id, bool paused) {
+    const auto it = std::find_if(running_.begin(), running_.end(), [&id](const Running& r) { return r.id == id; });
+    if (it != running_.end()) it->paused = paused;
+}
+
 void LiveBoard::end(const std::string& id, const std::string& kept_file) {
     forget_old();
     const auto it = std::find_if(running_.begin(), running_.end(), [&id](const Running& r) { return r.id == id; });
@@ -172,6 +177,7 @@ std::vector<LiveMatch> LiveBoard::list() const {
         m.started = it->started;
         m.turns = it->recorder->turns();
         m.slot = it->slot;
+        m.paused = it->paused;
         m.players = it->players;
         out.push_back(std::move(m));
     }

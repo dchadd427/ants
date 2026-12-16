@@ -783,8 +783,12 @@ void Room::update_finish(uint32_t now_ms) {
     if (takeover_due_ != 0) seat_takeovers();                    // (also handle any seat takeover triggered during finish)
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         const net::Attendance::State st = session_->attendance().state(seat);
-        if (st == net::Attendance::State::Present || st == net::Attendance::State::CatchingUp) last_person_ms_ = now_ms;
+        if (st == net::Attendance::State::Present || st == net::Attendance::State::CatchingUp) {
+            last_person_ms_ = now_ms;
+            person_seen_ = true;
+        }
     }
+    sync_live_pause();
     if (record_ != nullptr && restart_store_ != nullptr && net::time_reached(now_ms, next_sync_ms_)) sync_record(now_ms);       // the record is made durable once a second (what write() leaves to the operating system)
     last_turns_ = session_->turns_sealed();
     if (sim_) {
@@ -810,7 +814,8 @@ void Room::update_finish(uint32_t now_ms) {
     // somebody is there when a player is connected or a seat is held for a player who may come back: a room whose players all lost their connection waits for them (until the cap)
     bool anybody = false;
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) anybody = anybody || session_->client_present(seat) || session_->seat_held(seat);
-    if (!anybody && !spec_.bots_only) finish("everybody left", now_ms);          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
+    if (!anybody && !spec_.bots_only) { finish("everybody left", now_ms); return; }          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
+    sync_solo_abandonment(now_ms);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -1026,9 +1031,41 @@ void Room::publish_live_scores() {
     live_board_->set_scores(live_id_, scores);
 }
 
+void Room::sync_live_pause() {
+    if (live_board_ == nullptr || live_id_.empty() || session_ == nullptr) return;
+    const bool paused = session_->paused();
+    if (paused == live_paused_) return;
+    live_paused_ = paused;
+    live_board_->set_paused(live_id_, paused);
+}
+
+bool Room::solo_match() const noexcept {
+    if (roster_ == 0 || spec_.bots_only) return false;
+    uint8_t bots = 0;
+    for (const ai::BotSpec& b : bot_specs_) bots = static_cast<uint8_t>(bots | (1u << b.seat));
+    return seats_in(static_cast<uint8_t>(roster_ & ~bots)) == 1;
+}
+
+void Room::sync_solo_abandonment(uint32_t now_ms) {
+    if (!solo_match()) return;
+    const uint32_t away = abandoned_ms(now_ms);
+    const uint32_t limit = std::min(spec_.max_pause_ms, restored_ && !person_seen_ ? kSoloRestoredGraceMs : kSoloAbandonedPauseMs);
+    if (away >= limit) {
+        left_alone_ = true;
+        return finish("everybody left", now_ms);
+    }             // (as the pause cap ends it: the seat would be dropped and nobody is left; nothing to restore)
+    // the mark of the restart record: only a person who was here and has gone counts (a room that a restart just brought back waits for its player)
+    const bool abandoned = person_seen_ && away >= kSoloAbandonedMarkMs;
+    if (abandoned == marked_abandoned_ || record_ == nullptr || restart_store_ == nullptr) return;
+    marked_abandoned_ = abandoned;
+    if (abandoned) restart_store_->mark_abandoned(record_->path());
+    else restart_store_->unmark_abandoned(record_->path());
+}
+
 void Room::live_end(const std::string& kept_file) {
     if (live_board_ != nullptr && !live_id_.empty()) live_board_->end(live_id_, kept_file);
     live_id_.clear();
+    live_paused_ = false;
 }
 
 // The match is over, or the room failed or was closed (it may never have started): a match that was recorded is written as a file and handed to the store when it ran 600 turns (kReplayMinTurns),
@@ -1330,6 +1367,7 @@ bool Room::begin_restored(uint32_t now_ms, std::string& why) {
     restored_turns_ = replay_turns_;
     last_turns_ = session_->turns_sealed();
     last_ticks_ = static_cast<uint32_t>(sim_->current_tick());
+    sync_live_pause();                                          // (every seat of a person is held from now: the list says so at once)
     if (sim_->is_match_over()) finish("the match had ended when the server stopped", now_ms);
     return true;
 }
@@ -1469,6 +1507,19 @@ RoomStatus Room::status(uint32_t now_ms) const {
     s.ignored_seat_moves = lobby_.ignored_seat_moves() + (session_ ? session_->ignored_seat_moves() : 0u);                 // (the late ones of a running match are the session's)
     s.state = state_;
     s.reason = reason_;
+    s.title = lobby_.room_title();
+    s.live_id = live_id_;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+        bool here = false;
+        if (state_ == RoomState::Running && session_ != nullptr) {
+            const net::Attendance::State at = session_->attendance().state(seat);
+            here = at == net::Attendance::State::Present || at == net::Attendance::State::CatchingUp;
+        } else if (state_ == RoomState::Waiting || state_ == RoomState::Loading) {
+            const net::Connection* c = lobby_.connection_of(seat);
+            here = c != nullptr && c->is_open();
+        }
+        if (here) s.connected = static_cast<uint8_t>(s.connected | (1u << seat));
+    }
     s.joined = static_cast<uint8_t>(from_record_ ? seats_in(roster_) : lobby_.players());       // (a room made from a record has no lobby that knows its players: the roster of its match does)
     if (sim_ != nullptr) {                                                                // (what the match started with, and where the referee's engine stands: for the tests)
         s.teams = sim::start_teams_text(start_teams_);

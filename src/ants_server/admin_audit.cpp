@@ -27,7 +27,8 @@ std::vector<AuditEntry> AdminAudit::list(size_t limit, Kind kind) {
     std::vector<AuditEntry> out;
     db::Statement st;
     const char* sql = kind == Kind::Bots ? "SELECT at, actor, actor_ref, action, target, detail FROM admin_audit WHERE action LIKE 'bot\\_%' ESCAPE '\\' ORDER BY id DESC LIMIT ?"
-                    : kind == Kind::Maps ? "SELECT at, actor, actor_ref, action, target, detail FROM admin_audit WHERE action NOT LIKE 'bot\\_%' ESCAPE '\\' ORDER BY id DESC LIMIT ?"
+                    : kind == Kind::Rooms ? "SELECT at, actor, actor_ref, action, target, detail FROM admin_audit WHERE action LIKE 'room\\_%' ESCAPE '\\' ORDER BY id DESC LIMIT ?"
+                    : kind == Kind::Maps ? "SELECT at, actor, actor_ref, action, target, detail FROM admin_audit WHERE action NOT LIKE 'bot\\_%' ESCAPE '\\' AND action NOT LIKE 'room\\_%' ESCAPE '\\' ORDER BY id DESC LIMIT ?"
                                          : "SELECT at, actor, actor_ref, action, target, detail FROM admin_audit ORDER BY id DESC LIMIT ?";
     if (!db_.prepare(st, sql).ok() || !st.bind_int64(1, static_cast<int64_t>(limit)).ok()) return out;
     while (st.step() == db::Statement::Step::Row) {

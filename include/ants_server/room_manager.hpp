@@ -160,7 +160,8 @@ struct RestoreItem {
     enum class Outcome : uint8_t {
         Restored,           // the room is back: running, paused until its players come back
         Ended,              // the record was read, but its match cannot go on (or its replay did not agree): the room is there as a failed room with the reason (status, log, result file)
-        Unreadable          // the file is no record that can be read (corrupt, another format, too big, a code that is taken): nothing of it is left but a line in the log
+        Unreadable,         // the file is no record that can be read (corrupt, another format, too big, a code that is taken): nothing of it is left but a line in the log
+        Abandoned           // a match of one person who had left it when the server stopped: the record is deleted, no room is made
     };
     std::string file;       // the record's file name (never a path)
     std::string code;       // the room's code ("" when the file could not be read)

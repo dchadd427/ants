@@ -26,6 +26,16 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## Next
+
+**For players:**
+- A live match that is waiting for a player now says **Paused** on its card.
+- A match of one person against computer players that the person has left ends after a minute, so its room is free again.
+
+**For operators:**
+- The admin page has a **Rooms** section: what waits and plays, and a Force-close for a stuck room, written to the Log.
+- A server restart no longer brings back a match of one person that the person had already left.
+
 ## v0.29.0 - 2026-12-15 - Tactical Fog of War, Live Match Stats, Locked Launch Sync, and Polish
 
 **For players:**
