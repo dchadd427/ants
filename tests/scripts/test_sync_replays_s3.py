@@ -11,8 +11,10 @@ import unittest
 import urllib.parse
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path.insert(0, os.path.dirname(__file__))
 sys.path.insert(0, os.path.join(REPO, "tools"))
 
+import quick_http  # noqa: E402
 import sync_replays_s3 as s3sync  # noqa: E402
 
 
@@ -109,7 +111,7 @@ class FakeS3Server:
                 self.send_response(404)
                 self.end_headers()
 
-        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._srv = quick_http.QuickThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self._srv.server_address[1]
         self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
         self._thread.start()
@@ -148,7 +150,7 @@ class FakeDrainShard:
                 self.end_headers()
                 self.wfile.write(body)
 
-        self._srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self._srv = quick_http.QuickThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.port = self._srv.server_address[1]
         self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
         self._thread.start()

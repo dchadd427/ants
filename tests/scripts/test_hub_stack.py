@@ -200,7 +200,7 @@ class TheServices(unittest.TestCase):
                 "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_GAME_ADMIN_URL", "ANTS_HUB_IMAGE_CONVERTER_URL", "ANTS_HUB_IMAGE_DIR",
                 "ANTS_HUB_MIN_ACCOUNT_DAYS", "ANTS_HUB_OWNER", "ANTS_HUB_PUBLIC_URL",
                 "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_RECHECK_SECONDS",
-                "ANTS_HUB_TRUSTED_PROXIES",
+                "ANTS_HUB_TRUSTED_PROXIES", "ANTS_SERVER_SHARDS", "ANTS_SERVER_SHARDS_POLL_SECONDS",
             ]), name)
             for secret in ("ANTS_HUB_DISCORD_BOT_TOKEN", "ANTS_HUB_DISCORD_GUILD", "ANTS_HUB_ROLE_ADMIN", "ANTS_HUB_ROLE_MOD", "ANTS_HUB_ROLE_IMAGES", "ANTS_HUB_OWNER", "ANTS_ADMIN_GATE_SECRET", *db_vars):
                 self.assertIn("%s: ${%s:-}\n" % (secret, secret), hub + "\n", name)                  # (secrets and optional external MariaDB settings come from the stack's environment only, empty by default)
