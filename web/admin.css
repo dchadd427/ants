@@ -8,6 +8,7 @@
 }
 button { font: inherit; color: inherit; }
 .adm { min-height: 100vh; }
+html[data-embed="1"] header.topnav, body.embed header.topnav, .adm header.topnav.hidden { display: none; }
 .adm .wrap { max-width: 1220px; padding: 16px 30px 32px; }
 .adm .mtools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
 .adm .chips { display: inline-flex; gap: 8px; flex-wrap: wrap; }

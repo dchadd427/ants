@@ -36,7 +36,9 @@
   cursor: not-allowed;
 }
 
-.topnav .hidden {
+.topnav .hidden,
+.topnav.hidden,
+body.embed .topnav {
   display: none !important;
 }
 

@@ -314,13 +314,36 @@
         topnav.appendChild(right);
     }
 
+    function isEmbeddedAdmin(win, pageKind) {
+        if (pageKind !== 'admin') return false;
+        var search = (win && win.location && win.location.search) || '';
+        if (/(^|[?&])embed=1(&|$)/.test(search)) {
+            try {
+                if (win.sessionStorage && typeof win.sessionStorage.setItem === 'function') {
+                    win.sessionStorage.setItem('ants_admin_embed', '1');
+                }
+            } catch (e) {}
+            return true;
+        }
+        try {
+            return !!(win && win.sessionStorage && typeof win.sessionStorage.getItem === 'function' &&
+                win.sessionStorage.getItem('ants_admin_embed') === '1');
+        } catch (e) {
+            return false;
+        }
+    }
+
     function init(win, doc) {
         if (!win || !doc || !doc.body) return null;
-        if (doc.body.classList && doc.body.classList.contains('embed')) return null;
         var topnav = doc.querySelector ? doc.querySelector('header.topnav') : null;
+        var pageKind = (topnav && topnav.getAttribute && topnav.getAttribute('data-topnav-page')) || '';
+        if ((doc.body.classList && doc.body.classList.contains('embed')) || isEmbeddedAdmin(win, pageKind)) {
+            if (doc.body.classList && doc.body.classList.add) doc.body.classList.add('embed');
+            if (topnav && topnav.classList && topnav.classList.add) topnav.classList.add('hidden');
+            return null;
+        }
         if (!topnav) return null;
 
-        var pageKind = (topnav.getAttribute && topnav.getAttribute('data-topnav-page')) || '';
         var isSiteMode = !!pageKind && pageKind !== 'play';
         var isPlayMode = !isSiteMode;
 
@@ -734,6 +757,7 @@
         init: init,
         isAdminRole: isAdminRole,
         isModRole: isModRole,
-        extractYou: extractYou
+        extractYou: extractYou,
+        isEmbeddedAdmin: isEmbeddedAdmin
     };
 });
