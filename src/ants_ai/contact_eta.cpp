@@ -11,8 +11,11 @@ struct Step {
     int32_t estimate;
     int32_t cost;
     Tile tile;
-    bool operator<(const Step& other) const {
-        return estimate == other.estimate ? cost < other.cost : estimate > other.estimate;
+    bool operator<(const Step& other) const noexcept {
+        if (estimate != other.estimate) return estimate > other.estimate;
+        if (cost != other.cost) return cost < other.cost;
+        if (tile.y != other.tile.y) return tile.y > other.tile.y;
+        return tile.x > other.tile.x;
     }
 };
 
@@ -116,7 +119,9 @@ int32_t contact(const BotView& v, Tile tile, int32_t limit, bool any) {
         candidates.push_back(&e);
     }
     std::sort(candidates.begin(), candidates.end(), [&](const auto* left, const auto* right) {
-        return left->tile.chebyshev_dist(tile) < right->tile.chebyshev_dist(tile);
+        const int32_t dl = left->tile.chebyshev_dist(tile);
+        const int32_t dr = right->tile.chebyshev_dist(tile);
+        return dl != dr ? dl < dr : left->id < right->id;
     });
     for (const auto* candidate : candidates) {
         const auto& e = *candidate;
