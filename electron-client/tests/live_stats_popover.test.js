@@ -46,6 +46,7 @@ function setup() {
     fire(delay) {
       for (const [fn, ms] of [...timers]) if (ms === delay) { timers.delete(fn); fn(); }
     },
+    getTeamsApi: () => null,
     formatMapLabel: s => s, appendNameWithTagSafe: (n, s) => { n.textContent = s; },
     buildMapThumb: document.createElement, buildTileArtImg: document.createElement,
     createEyeIconSvg: document.createElement,
@@ -55,7 +56,8 @@ function setup() {
     assert.ok(start > 0);
     return src.slice(start, src.indexOf('\n  }', start) + 4);
   };
-  vm.runInNewContext(['el', 'formatMatchClock', 'buildLobbyRosterGrid', 'renderLiveGames',
+  vm.runInNewContext(['el', 'formatMatchClock', 'appendSeatIdentity', 'buildEmptySlotCard', 'renderLiveGames',
+    'buildLobbyRosterGrid', 'isListedLobbyJoinableSafe', 'describeListedLobbyStatusSafe', 'buildOpenRoomCard',
     'renderAllRoomsUnified', 'buildLiveMatchCardSig', 'reconcileCards'].map(fn).join('\n') +
     '\n' + src.slice(src.indexOf('  function parseLivePlayerEntry('), src.indexOf('  function reconcileCards(')), ctx);
   return ctx;
@@ -145,7 +147,7 @@ test('2v2 team match popover displays both individual player scores and combined
   assert.equal(rows[5].children[1].textContent, '450');
   // Card seat chip tooltip mentions both individual and combined team score
   const card = build(match2v2);
-  assert.equal(card.children[2].children[0].title, 'Alice — Score: 600 (Team: 1,000)');
+  assert.equal(find(card, 'matchup-member')[0].title, 'Alice — Score: 600 (Team: 1,000)');
 });
 
 test('2v1 team match popover shows team total + individual scores for allies and plain score for solo (#160)', () => {
@@ -210,7 +212,7 @@ test('starting matches retain long literal untrusted names and missing stats', (
   const card = ctx.buildLiveMatchCard({ ...match, players: [match.players[1]] });
   const chip = card.children[2].firstChild;
   assert.equal(chip.title, 'Pip (BOT · Hard) — Score: 5');
-  assert.match(chip.firstChild.className, /dot-r/);
+  assert.match(chip.firstChild.firstChild.className, /dot-r/);
 });
 
 test('delayed hover, portal transfer, immediate switching, Escape, focus and scroll', () => {
@@ -292,7 +294,7 @@ test('polling restores keyboard focus without undoing Escape', () => {
   assert.equal(ctx.grid.firstChild.attrs['aria-describedby'], undefined);
 });
 
-test('Mode 187 live cards display unambiguous kills, living ants, elimination status, and readable full-width rows (#98, #148)', () => {
+test('Mode 187 live cards display unambiguous kills, living ants, elimination status, and readable pods (#98, #148)', () => {
   const ctx = setup();
   const match187 = {
     id: 'm187', map: 'GAUNTLET.LVL', seconds: 90, mode: '187',
@@ -329,7 +331,7 @@ test('Mode 187 live cards display unambiguous kills, living ants, elimination st
   };
   const singleCard = ctx.buildLiveMatchCard(single187);
   assert.match(singleCard.children[2].children[0].textContent, /Turtle.*0 kills · 1 ant/);
-  assert.match(singleCard.children[2].children[1].textContent, /Bumble.*1 kill · 2 ants/);
+  assert.match(singleCard.children[2].children[2].textContent, /Bumble.*1 kill · 2 ants/);
 
   // Popover shows Out badge for eliminated seat and falls back to scores when kills omitted
   const portal = new Element('div');
@@ -344,9 +346,106 @@ test('Mode 187 live cards display unambiguous kills, living ants, elimination st
   assert.doesNotMatch(legacyCard.children[2].children[0].textContent, /\b6K\b/);
   ctx.renderLiveStatsPopoverContent(portal, legacy187);
   assert.equal(portal.children[1].children[1].children[0].children[1].textContent, '6');
+});
 
-  // CSS gives live-card rosters full-width single-column rows in tile view so names are not squished to 1 letter
-  const css = require('node:fs').readFileSync(require.resolve('../renderer/styles.css'), 'utf8');
-  assert.match(css, /\.view-tiles\s+\.live-card\s+\.card-roster\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
-  assert.match(css, /\.seat-name\s*\{[^}]*flex:\s*1\s+1\s+auto/);
+function find(node, cls) {
+  const matches = (node.className || '').split(' ').includes(cls) ? [node] : [];
+  return matches.concat(node.children.flatMap(n => find(n, cls)));
+}
+const texts = (node, cls) => find(node, cls).map(n => n.textContent);
+
+test('two sides keep allies first and center VS between labelled player groups', () => {
+  const { buildLiveMatchCard: build } = setup();
+  for (const [sides, format] of [[[1, 0], '1v1'], [[0, 1, 1], '2v1'], [[1, 0, 1, 0], '2v2'], [[0, 1, 1, 1], '3v1']]) {
+    const card = build({ players: match.players.slice(0, sides.length), sides });
+    assert.deepEqual(texts(card, 'card-meta'), ['Highest Score · ' + format]);
+    assert.equal(card.children.length, 4);
+    const body = card.children[2];
+    assert.equal(body.className, 'live-matchup');
+    assert.deepEqual(body.children.map(n => n.className), ['matchup-side side-left', 'matchup-vs', 'matchup-side side-right']);
+    assert.deepEqual(texts(body, 'matchup-vs'), ['VS']);
+    assert.deepEqual(texts(body, 'matchup-side-label'), [format === '1v1' ? 'SOLO' : 'TEAM 1', format === '2v2' ? 'TEAM 2' : 'SOLO']);
+    assert.deepEqual(texts(body, 'matchup-side-score'), ['—', '—']);
+    assert.equal(find(body, 'matchup-side-rows').map(n => n.children.length).join('v'), format);
+    assert.equal(texts(body, 'seat-name')[0], ['2v1', '3v1'].includes(format) ? 'Pip' : 'Alice');
+    for (const bot of find(body, 'seat-bot-tag')) {
+      assert.equal(bot.parentNode.children[1].className, 'seat-name');
+      assert.equal(bot.parentNode.children[2], bot);
+    }
+  }
+});
+
+test('team numbers follow second occurrences in both card and popover, without double counting', () => {
+  const ctx = setup();
+  const data = { ...match, sides: [8, 3, 3, 8], scores: [900, 1420, 1420, 900], individual_scores: [300, 820, 600, 600] };
+  const card = ctx.buildLiveMatchCard(data);
+  assert.deepEqual(texts(card, 'matchup-side-score'), ['1,420', '900']);
+  assert.deepEqual(texts(card, 'seat-score'), ['820', '600', '300', '600']);
+  assert.deepEqual(texts(find(card, 'side-left')[0], 'seat-name'), ['Pip', 'Bot']);
+  const portal = new Element('div');
+  ctx.renderLiveStatsPopoverContent(portal, data);
+  assert.deepEqual(texts(portal, 'lsp-team-row').map(t => t.slice(0, 6)), ['Team 2', 'Team 1']);
+  assert.match(texts(portal, 'lsp-team-member').find(t => t.includes('Pip')), /T1/);
+});
+
+test('Mode 187 combines kills and living ants and distinguishes OUT from Left', () => {
+  const { buildLiveMatchCard: build } = setup();
+  const data = { ...match, mode: '187', sides: [1, 1, 2, 2], scores: [9, 3, 1, null], ants: [7, 4, 0, 0] };
+  const card = build(data);
+  assert.deepEqual(texts(card, 'card-meta'), ['Mode 187 · 2v2']);
+  assert.deepEqual(texts(card, 'matchup-side-score'), ['12 kills · 11 ants', 'OUT']);
+  assert.deepEqual(texts(card, 'seat-score'), ['9 kills · 7 ants', '3 kills · 4 ants', '1 kill · OUT', 'Left']);
+  assert.equal(find(card, 'eliminated-seat').length, 2);
+  assert.doesNotMatch(card.textContent, /\b\d+K\b/);
+  assert.deepEqual(texts(build({ ...data, ants: undefined, scores: [9, 3, null, null] }), 'matchup-side-score'), ['12 kills', 'Left']);
+});
+
+test('FFA pods keep BOT beside the name and team tags only on allies', () => {
+  const { buildLiveMatchCard: build } = setup();
+  for (const sides of [[0, 1, 2], [0, 1, 2, 3], [1, 2, 2, 3]]) {
+    const card = build({ ...match, sides, players: match.players.slice(0, sides.length) });
+    const allied = sides[1] === sides[2];
+    assert.deepEqual(texts(card, 'card-meta'), ['Highest Score · ' + (allied ? '2v1v1' : 'FFA')]);
+    assert.equal(card.children[2].className, 'card-roster live-ffa-grid');
+    assert.equal(find(card, 'live-ffa-pod').length, sides.length);
+    assert.deepEqual(texts(card, 'seat-team-tag'), allied ? ['T1', 'T1'] : []);
+    for (const pod of find(card, 'bot-seat')) {
+      const [top, sub] = pod.children;
+      assert.equal(top.className, 'seat-chip-top');
+      assert.equal(top.children[1].className, 'seat-name');
+      assert.equal(top.children[2].className, 'seat-bot-tag');
+      assert.equal(sub.className, 'seat-chip-sub');
+      assert.doesNotMatch(sub.textContent, /BOT/);
+    }
+  }
+});
+
+test('waiting tiles keep the four seat grid, host marker, inline bot and Join action', () => {
+  const card = setup().buildOpenRoomCard({
+    code: 'abc', people: 1, bots: 1, size: 4,
+    players: [{ name: 'Anna', host: true }, { name: 'Pip', bot: true }],
+  }, '');
+  assert.equal(card.children[2].className, 'card-roster');
+  assert.equal(find(card, 'seat-chip').length, 4);
+  assert.equal(find(card, 'empty-seat').length, 2);
+  assert.equal(find(card, 'seat-host-star').length, 1);
+  assert.deepEqual(texts(card, 'bot-seat'), ['PipBOT']);
+  assert.deepEqual(texts(card, 'btn-sm'), ['Join']);
+});
+
+test('open slot keeps the list action and a capacity-independent tile CTA', () => {
+  const ctx = setup();
+  const hosted = [];
+  ctx.modalsCtrl = { openHostPrompt: n => hosted.push(n) };
+  const slot = ctx.buildEmptySlotCard(7);
+  assert.deepEqual(texts(slot, 'empty-slot-list-row'), ['+Lobby #7+ Host here']);
+  assert.deepEqual(texts(slot, 'empty-slot-tile-head'), ['#7Lobby 7• OPEN']);
+  assert.equal(find(slot, 'open-colony-crest')[0].attrs['aria-hidden'], 'true');
+  assert.deepEqual(texts(slot, 'slot-colony-label'), ['CLAIM THIS COLONY']);
+  assert.deepEqual(texts(slot, 'empty-slot-tile-foot'), ['Open lobby+ HOST']);
+  assert.equal(find(slot, 'seat-pips').length, 0);
+  assert.doesNotMatch(slot.textContent, /4 Ant Slots|0\/4/i);
+  slot.events.click();
+  slot.events.keydown({ key: 'Enter', preventDefault() {} });
+  assert.deepEqual(hosted, [7, 7]);
 });

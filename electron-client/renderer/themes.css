@@ -1145,6 +1145,50 @@
   color: var(--text);
 }
 
+/* Matchups use warm gold even when the theme's --gold is blue or violet.
+   Dark themes inherit the defaults and use their own elevated surfaces. */
+[data-theme] {
+  --team-left-bg: color-mix(in srgb, #d79516 13%, var(--bg-elev));
+  --team-right-bg: color-mix(in srgb, #0284c7 16%, var(--bg-elev));
+  --live-pod-bg: var(--glass-solid);
+  --open-crest-bg: color-mix(in srgb, #fbbf24 12%, var(--glass-solid));
+}
+
+[data-theme="sunlit-sandstone"],
+[data-theme="meadow-morning"],
+[data-theme="picnic-linen"],
+[data-theme="glacier-daylight"],
+[data-theme="honeycomb-ivory"],
+[data-theme="lavender-mist"] {
+  --team-left-accent: #854d08;
+  --team-left-bg: #fff7df;
+  --team-left-border: #d6a649;
+  --team-left-tag-bg: #ffe8ac;
+  --team-right-accent: #0369a1;
+  --team-right-bg: #eaf8ff;
+  --team-right-border: #68b7da;
+  --team-right-tag-bg: #cceeff;
+  --matchup-vs-bg: #fff;
+  --matchup-vs-border: #94a3b8;
+  --matchup-vs-text: #334155;
+  --matchup-divider: #33415538;
+  --live-pod-bg: #ffffffde;
+  --live-pod-border: #47556950;
+  --open-crest-bg: #fff5d9;
+  --open-crest-border: #c78a25;
+  --open-crest-icon: #955300;
+  --open-cta-text: #784509;
+  --open-host-pill-bg: #dcfce7;
+  --open-host-pill-border: #40936b;
+  --open-host-pill-text: #14532d;
+}
+
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) {
+  & .seat-bot-tag { color: var(--team-right-accent); background: var(--team-right-tag-bg); }
+  & .lobby-card:not(.live-card) .seat-chip { background: var(--live-pod-bg); border-color: var(--live-pod-border); }
+  & .badge.paused { color: var(--matchup-vs-text); }
+}
+
 [data-theme] .view-list .empty-slot {
   background: var(--slot-list-bg);
   border-color: var(--border-gold);

@@ -97,6 +97,14 @@ The CI (see [Continuous Integration](TESTING.md#continuous-integration)) shows p
 
 The suites of the game server are in their own table.
 
-## Lobby tile heights (#200)
+## Lobby tiles (#200, #209)
 
-Run `node --test electron-client/tests/uniform_lobby_tile_heights.test.js electron-client/tests/live_stats_popover.test.js` to check the shared Web and Electron stylesheet and live roster behavior. The CSS tests check declarations. For a visual check, put a four-player match in the first row of All Lobbies with waiting rooms and empty slots in later rows. All rows in `#allRoomsGrid` should share the same height, starting at 178px and growing together if names wrap. Check the Empty Rooms grid at the same widths. Both grids use two columns at 960px and one at 768px or below, or when the viewport is at most 500px tall.
+Run `node --test electron-client/tests/uniform_lobby_tile_heights.test.js electron-client/tests/live_stats_popover.test.js electron-client/tests/live_card_paused.test.js electron-client/tests/themes.test.js` for the shared Web and Electron renderer.
+
+The DOM tests cover team numbering by repeated side, combined and individual scores, Mode 187 elimination and missing stats, inline bot tags, the open colony action, paused badges and polling. The CSS tests check the gold and cyan tokens across all 15 themes, centered rosters, grid breakpoints and the 168px tile budget. Inside the border and padding, a 29px header, two 4px gaps and a 27px footer leave 88px for the body.
+
+### Browser checks
+
+- Test All Lobbies and Empty Rooms at 1440×900, 1250×900, 900×800 and 390×844. Both grids use two columns at 960px and one at 768px or below, or when the viewport is at most 500px tall.
+- Mix waiting rooms, empty slots, 1v1, 2v1, 2v2, 3v1, three- and four-player FFA and 2v1v1. Include both modes, long names and bots. After fonts load, check that each tile measures 168px and that `scrollHeight <= clientHeight` on tiles, sides, rows and pods.
+- Compare the gold left and cyan right headers with the hover totals in each theme. Check that long names truncate before the inline BOT tag, solo rows are centered, and the Host, Join and Spectate controls align. Switch to List and check that rosters fit beside the header and footer where space permits, and empty slots retain their single-row action.
