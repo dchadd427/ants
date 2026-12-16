@@ -20,9 +20,41 @@ const { WebSocketServer } = require('ws');
 const { validMapName, findMapFileInDir } = require('../src/map_cache');
 const NameLetters = require('../../web/front/name_letters.js');
 const BotNames = require('../../web/front/bot_names.js');
+const { resolveBuildInfo } = require('./stamp_build_info');
 
 const ELECTRON_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(ELECTRON_DIR, '..');
+
+let cachedDevBuildInfo = null;
+function getDevBuildInfo() {
+  if (!cachedDevBuildInfo) {
+    cachedDevBuildInfo = resolveBuildInfo({ cwd: REPO_ROOT });
+  }
+  return cachedDevBuildInfo;
+}
+
+function escapeHtmlAttr(val) {
+  return String(val == null ? '' : val)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function stampDevLobbyHtml(html) {
+  const info = getDevBuildInfo();
+  let version = '';
+  try {
+    version = fs.readFileSync(path.join(REPO_ROOT, 'VERSION'), 'utf8').trim();
+  } catch (_err) {}
+  const attrs = [];
+  if (version) attrs.push(`data-version="v${escapeHtmlAttr(version)}"`);
+  if (info.buildId) attrs.push(`data-build="${escapeHtmlAttr(info.buildId)}"`);
+  if (info.buildDate) attrs.push(`data-built="${escapeHtmlAttr(info.buildDate)}"`);
+  if (info.buildNumber) attrs.push(`data-build-number="${escapeHtmlAttr(info.buildNumber)}"`);
+  if (!attrs.length) return html;
+  return html.replace('<header class="topnav">', `<header class="topnav" ${attrs.join(' ')}>`);
+}
 
 function loadEnvFile(filePath) {
   if (!fs.existsSync(filePath)) return;
@@ -5425,7 +5457,19 @@ async function main() {
           }
         } catch (_err) {}
       }
-      if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
+      try {
+        const rawHtml = fs.readFileSync(path.join(ELECTRON_DIR, 'renderer', 'index.html'), 'utf8');
+        const body = Buffer.from(stampDevLobbyHtml(rawHtml), 'utf8');
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Content-Length': body.length,
+          'Cache-Control': 'no-store',
+        });
+        res.end(body);
+        return;
+      } catch (_err) {
+        if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', 'index.html'))) return;
+      }
     }
     if (
       p === '/styles.css' ||
@@ -5493,6 +5537,7 @@ async function main() {
       p === '/src/lobby_pool.js' ||
       p === '/src/lobby_teams.js' ||
       p === '/src/map_catalog.js' ||
+      p === '/src/build_info.js' ||
       p === '/src/hub_reconnect.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'src', p.slice('/src/'.length)))) return;

@@ -760,6 +760,10 @@
             devUser = String(me.data.you.name);
           }
         }
+        const buildApi = root.AntsBuildInfo;
+        const buildInfo = buildApi && typeof buildApi.readDomBuildInfo === 'function'
+          ? buildApi.readDomBuildInfo(root.document)
+          : { buildNumber: '', buildId: '', buildDate: '' };
         return {
           os: 'web',
           arch: 'browser',
@@ -771,6 +775,7 @@
           devMode: IS_LOCAL_WEB_DEV,
           devUser,
           appVersion: APP_VERSION,
+          buildInfo,
           gameRunning: false,
         };
       },

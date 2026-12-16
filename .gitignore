@@ -150,3 +150,4 @@ assets/models_3d/
 electron-client/node_modules/
 electron-client/dist/
 electron-client/release/
+electron-client/build_info.json

@@ -760,6 +760,19 @@
       renderSettingsProfileCard(s);
       const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.29.0';
       $('settingsAppVersion').textContent = `v${appVer}`;
+      const buildMetaEl = $('settingsBuildMeta');
+      if (buildMetaEl) {
+        const buildApi = root.AntsBuildInfo;
+        const rawBuildInfo =
+          (info && info.buildInfo) ||
+          (buildApi && typeof buildApi.readDomBuildInfo === 'function' ? buildApi.readDomBuildInfo(root.document) : null);
+        const metaText =
+          buildApi && typeof buildApi.formatBuildMetaLine === 'function'
+            ? buildApi.formatBuildMetaLine(rawBuildInfo)
+            : '';
+        buildMetaEl.textContent = metaText;
+        buildMetaEl.classList.toggle('hidden', !metaText);
+      }
       const updatesTitle = $('settingsUpdatesTitle');
       const updatesDesc = $('settingsUpdatesDesc');
       const updatesStatus = $('updaterStatusLabel');

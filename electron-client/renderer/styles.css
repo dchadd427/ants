@@ -2119,6 +2119,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px;
   background: var(--glass); border: 1px solid var(--border-gold); color: var(--gold); font-weight: 700;
 }
+.build-meta-line {
+  font-size: 11px; color: var(--text-muted); margin: 3px 0 2px; letter-spacing: 0.01em;
+}
 
 .credit-list { display: flex; flex-direction: column; gap: 10px; }
 .credit-item {
