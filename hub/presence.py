@@ -45,6 +45,12 @@ def whole(value, low, high):
     return isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
 
 
+def server_ping_of(peer):
+    """Server-measured RFC 6455 PING/PONG RTT in ms (0..PING_MAX), immune to client renderer throttling, or None."""
+    rtt = getattr(peer, "server_rtt_ms", None)
+    return rtt if whole(rtt, 0, PING_MAX) else None
+
+
 def map_file(value):
     """The file name if the game takes it as the name of a map (net::valid_map_name: printable ASCII, 5 to 64 characters, none of / \\ : * ? " < > |, no leading dot, no Windows reserved device name, ending in .lvl or .LVL), else None."""
     if not isinstance(value, str) or not MAP_FILE.match(value) or NOT_IN_A_FILE_NAME & set(value) or value[0] == "." or not value.endswith((".lvl", ".LVL")):
@@ -337,7 +343,7 @@ class Presence:
         """The list as it is now: the people (an account once, plus each active guest socket individually), who of them is where, in the order that decides who is left out when there are more than `who_rows_max`.
         An account that is banned from the chat is counted in `g` and `n` and never named; one that is muted, or too new to chat, is named and has none of the room's details; an active guest has its sanitized name, `guest`:true, and activity without public room details."""
         banned, muted = self.restricted()
-        best, pings, guest_peers, guests = {}, {}, [], 0
+        best, pings, server_pings, guest_peers, guests = {}, {}, {}, [], 0
         for peer in self.chat.peers:
             if getattr(peer, "closed", False):
                 continue
@@ -354,10 +360,20 @@ class Presence:
                 prev = pings.get(who.account_id)
                 if prev is None or where.seq > prev[0]:
                     pings[who.account_id] = (where.seq, where.ping)
+            sping = server_ping_of(peer)
+            if sping is not None:
+                sprev = server_pings.get(who.account_id)
+                if sprev is None or key > sprev[0]:
+                    server_pings[who.account_id] = (key, sping)
         for account, (_, ping) in pings.items():
             entry = best.get(account)
             if entry is not None and entry[2] is not None and entry[2].ping is None:
                 best[account] = (entry[0], entry[1], entry[2]._replace(ping=ping), entry[3])
+        for account, (_, ping) in server_pings.items():
+            entry = best.get(account)
+            if entry is not None:
+                w = entry[2] if entry[2] is not None else Where("look", None, None, None, False, None, 0)
+                best[account] = (entry[0], entry[1], w._replace(ping=ping), entry[3])
         # (the numbers of people who left are dropped once a tick, in flush: a look between a close and the tick must not take the number of a person who is about to be Away)
         for account in banned.intersection(best):
             del best[account]
@@ -377,6 +393,9 @@ class Presence:
             ident = self.guest_row_id(peer)
             gname = self.guest_name_of(peer)
             where = self.where.get(peer)
+            sping = server_ping_of(peer)
+            if sping is not None:
+                where = (where if where is not None else Where("look", None, None, None, False, None, 0))._replace(ping=sping)
             at = where.at if where else "look"
             entries.append(((2, RANK[at], (gname, ""), ident), "guest", peer, gname, where, False))
         for account, (_, name, where, young) in away.items():
