@@ -1,4 +1,5 @@
 #include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/thief_guard.hpp"
 #include "standard_tasks_shared.hpp"
 
 #include <algorithm>
@@ -628,6 +629,7 @@ void BombTask::step(TaskContext& c) {
             }
             for (const BombView& b : v.bombs()) {
                 if (b.owner == c.seat || (ally < sim::MAX_PLAYERS && b.owner == ally)) continue;
+                if (plan.own_ground_counters && b.owner < sim::MAX_PLAYERS && hazard_ground(v, c.map, plan, b.tile) == HazardGround::Foreign) continue;
                 const auto bl = black_.find(key_of(b.tile));
                 if (bl != black_.end() && bl->second > now) continue;
                 if (std::find(route_bombs_.begin(), route_bombs_.end(), b.tile) != route_bombs_.end()) cands.push_back(Cand{&b, 3});
@@ -648,19 +650,33 @@ void BombTask::step(TaskContext& c) {
                     int32_t side_cost = -1;
                     static const int kSideX[4] = {0, 0, -1, 1};
                     static const int kSideY[4] = {-1, 1, 0, 0};
+                    const auto enemy_side = [&](sim::TileCoord t) -> bool {
+                        if (!plan.own_ground_counters || tactics_.island_play || !hill.present || k.bomb->owner >= sim::MAX_PLAYERS) return false;
+                        const int32_t d_own = t.chebyshev_dist(hill.origin);
+                        for (uint8_t rt = 0; rt < sim::MAX_PLAYERS; ++rt) {
+                            const TeamRow& rrow = v.rows()[rt];
+                            if (rt == c.seat || !rrow.present || rrow.dropped || (ally < sim::MAX_PLAYERS && rt == ally) || !c.map.hill(rt).present) continue;
+                            if (t.chebyshev_dist(c.map.hill(rt).origin) < d_own) return true;
+                        }
+                        return false;
+                    };
                     for (int s4 = 0; s4 < 4; ++s4) {
                         const sim::TileCoord n{k.bomb->tile.x + kSideX[s4], k.bomb->tile.y + kSideY[s4]};
+                        const int32_t side_pen = enemy_side(n) ? 10000 : 0;
                         if (n == a.tile) {
-                            side = n;
-                            side_cost = 0;
-                            break;
+                            const int32_t d = side_pen;
+                            if (side_cost < 0 || d < side_cost) {
+                                side = n;
+                                side_cost = d;
+                            }
+                            continue;
                         }
                         if (!grid.in_bounds(n) || safe[at(n)] == 0 || occupied(v, n)) continue;
                         if (field.empty()) field = MapInfo::cost_field(grid, safe, a.tile);
                         const int32_t d = field[at(n)];
-                        if (d >= 0 && (side_cost < 0 || d < side_cost)) {
+                        if (d >= 0 && (side_cost < 0 || d + side_pen < side_cost)) {
                             side = n;
-                            side_cost = d;
+                            side_cost = d + side_pen;
                         }
                     }
                     if (side_cost < 0) continue;
@@ -687,8 +703,20 @@ void BombTask::step(TaskContext& c) {
         }
         if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *routed_actor, routed_pick->tile)) return;
         if (!c.ledger.take(routed_actor->id, id())) return;
+        bool on_enemy_approach = false;
+        if (plan.own_ground_counters && !tactics_.island_play && hill.present && routed_pick->owner < sim::MAX_PLAYERS) {
+            const int32_t d_own = routed_actor->tile.chebyshev_dist(hill.origin);
+            for (uint8_t rt = 0; rt < sim::MAX_PLAYERS; ++rt) {
+                const TeamRow& rrow = v.rows()[rt];
+                if (rt == c.seat || !rrow.present || rrow.dropped || (route_ally < sim::MAX_PLAYERS && rt == route_ally) || !c.map.hill(rt).present) continue;
+                if (routed_actor->tile.chebyshev_dist(c.map.hill(rt).origin) < d_own) {
+                    on_enemy_approach = true;
+                    break;
+                }
+            }
+        }
         const bool beside = routed_side == routed_actor->tile || !BombDetour::approach_crosses(v, *routed_actor, routed_pick->tile);       // (the engine's own walk to the bomb crosses no other: the order goes as it was)
-        if (beside) {
+        if (beside && (!on_enemy_approach || routed_side == routed_actor->tile)) {
             c.orders.special(routed_actor->id, routed_pick->tile, Priority::Normal);
         } else {
             c.orders.move({routed_actor->id}, routed_side, Priority::Normal);
@@ -1165,6 +1193,134 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
     for (const Target& t : chosen) out.push_back(t);
 }
 
+// (r4_tactics, Issue #132) Adaptive anti-raid mining: once enemy thefts hit our hill (`raid_pressure >= 1`),
+// plant 2..4 mines along enemy approaches to our east thief hole (`own_hill.raid`, rings 3..8), strictly keeping
+// `east_tiles`, `ThiefGuardTask` posts, piles, and our own carrier lanes clear.
+void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) const {
+    const BotView& v = c.view;
+    const LevelPlan& plan = tactics_.plan;
+    const sim::Grid& grid = v.grid();
+    const uint64_t now = v.tick();
+    if (!plan.r4_tactics || tactics_.raid_pressure == 0u) return;
+    const HillInfo& own_hill = c.map.hill(c.seat);
+    const std::vector<int32_t>& own_field = c.map.cost_field_of(c.seat);
+    if (!own_hill.present || own_field.empty()) return;
+    const int32_t width = static_cast<int32_t>(grid.width());
+    const uint32_t cap = std::min<uint32_t>(4u, 1u + static_cast<uint32_t>(tactics_.raid_pressure));
+    uint32_t standing = 0u;
+    for (const BombView& b : v.bombs()) {
+        if (b.owner == c.seat && b.tile.chebyshev_dist(own_hill.raid) <= 8) ++standing;
+    }
+    for (const auto& j : jobs_) {
+        if (j.second.raid || j.second.tile.chebyshev_dist(own_hill.raid) <= 8) ++standing;
+    }
+    if (standing >= cap) return;
+
+    std::vector<const std::vector<int32_t>*> foes;
+    std::vector<int32_t> foe_to_raid;
+    const auto east = east_tiles(own_hill);
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const TeamRow& row = v.rows()[t];
+        if (t == c.seat || !row.present || row.dropped || (v.ally() < sim::MAX_PLAYERS && t == v.ally()) || !c.map.hill(t).present || !tactics_.memory.plays(t)) continue;
+        const std::vector<int32_t>& field = c.map.cost_field_of(t);
+        if (field.empty()) continue;
+        int32_t best_cost = -1;
+        for (const sim::TileCoord& e : east) {
+            if (!grid.in_bounds(e)) continue;
+            const size_t ei = static_cast<size_t>(e.y) * static_cast<size_t>(width) + static_cast<size_t>(e.x);
+            if (own_field[ei] < 0 || field[ei] < 0) continue;
+            if (best_cost < 0 || own_field[ei] + field[ei] < best_cost) best_cost = own_field[ei] + field[ei];
+        }
+        if (best_cost < 0) continue;
+        foes.push_back(&field);
+        foe_to_raid.push_back(best_cost);
+    }
+    if (foes.empty()) return;
+
+    const auto walkable = [&](sim::TileCoord t) {
+        return grid.in_bounds(t) && own_field[static_cast<size_t>(t.y) * static_cast<size_t>(width) + static_cast<size_t>(t.x)] >= 0;
+    };
+    const int32_t apart_min = static_cast<int32_t>(std::max<uint32_t>(plan.mine_home_apart, 2u));
+    std::vector<Target> here;
+    for (int32_t dy = -6; dy <= 6; ++dy) {
+        for (int32_t dx = -6; dx <= 6; ++dx) {
+            const sim::TileCoord t{own_hill.raid.x + dx, own_hill.raid.y + dy};
+            const int32_t ring = t.chebyshev_dist(own_hill.raid);
+            if (ring < 3 || ring > 6 || !grid.in_bounds(t)) continue;
+            if (!grid.get_cell(t).can_place_bomb() || v.powerup_at(t) != nullptr || occupied(v, t)) continue;
+            // Stay strictly on our own side of the map (never plant raid mines inside or nearer to an enemy's hill).
+            bool nearer_foe = false;
+            const int32_t d_own = t.chebyshev_dist(own_hill.origin);
+            for (uint8_t fteam = 0; fteam < sim::MAX_PLAYERS; ++fteam) {
+                if (fteam == c.seat || (v.ally() < sim::MAX_PLAYERS && fteam == v.ally()) || !c.map.hill(fteam).present) continue;
+                if (t.chebyshev_dist(c.map.hill(fteam).origin) <= d_own) {
+                    nearer_foe = true;
+                    break;
+                }
+            }
+            if (nearer_foe) continue;
+            const auto cl = cool_.find(key_of(t));
+            if (cl != cool_.end() && cl->second > now) continue;
+            // Never mine east_tiles (reserved for walls & blockers) or ThiefGuardTask guard posts (+/-1 tile).
+            bool reserved = false;
+            for (const sim::TileCoord& e : east) reserved = reserved || (e == t);
+            for (size_t n = 0; n < 5 && !reserved; ++n) {
+                if (ThiefGuardTask::post_of(own_hill, n).chebyshev_dist(t) <= 1) reserved = true;
+            }
+            if (reserved) continue;
+            const size_t idx = static_cast<size_t>(t.y) * static_cast<size_t>(width) + static_cast<size_t>(t.x);
+            if (own_field[idx] < 0) continue;
+            int32_t lane = -1;
+            for (size_t i = 0; i < foes.size(); ++i) {
+                const int32_t f = (*foes[i])[idx];
+                if (f < 0) continue;
+                const int32_t off = f + own_field[idx] - foe_to_raid[i];
+                if (off <= kHomeLaneSlack + 40 && (lane < 0 || off < lane)) lane = std::max(off, 0);
+            }
+            if (lane < 0) continue;
+            int32_t open = 0;
+            for (int32_t ny = -1; ny <= 1; ++ny) {
+                for (int32_t nx = -1; nx <= 1; ++nx) open += (nx != 0 || ny != 0) && walkable(sim::TileCoord{t.x + nx, t.y + ny}) ? 1 : 0;
+            }
+            if (open < 7) continue;
+            bool by_pile = false;
+            bool on_route = false;
+            for (const PileView& p : v.piles()) {
+                const PileInfo* info = c.map.pile(p.index);
+                if (info == nullptr) continue;
+                for (const sim::TileCoord& q : info->cells) by_pile = by_pile || q.chebyshev_dist(t) <= 2;
+                if (!by_pile && !on_route && p.remaining >= plan.mine_min_units && info->approach[c.seat].reachable() && !info->cells.empty()) {
+                    int32_t near = 1 << 20;
+                    for (const sim::TileCoord& q : info->cells) near = std::min(near, q.chebyshev_dist(t));
+                    on_route = own_field[idx] + 20 * near <= info->approach[c.seat].cost + kRouteSlack;
+                }
+                if (by_pile || on_route) break;
+            }
+            if (by_pile || on_route) continue;
+            bool crowded = false;
+            for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < apart_min;
+            for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < apart_min;
+            if (crowded) continue;
+            Target tgt;
+            tgt.tile = t;
+            tgt.score = 100 - lane - 8 * std::abs(ring - 4);
+            tgt.home = true;
+            tgt.raid = true;
+            here.push_back(tgt);
+        }
+    }
+    std::stable_sort(here.begin(), here.end(), [](const Target& x, const Target& y) { return x.score > y.score; });
+    const uint32_t need = cap - standing;
+    std::vector<Target> chosen;
+    for (const Target& t : here) {
+        if (chosen.size() >= need) break;
+        bool apart = true;
+        for (const Target& o : chosen) apart = apart && o.tile.chebyshev_dist(t.tile) >= apart_min;
+        if (apart) chosen.push_back(t);
+    }
+    for (const Target& t : chosen) out.push_back(t);
+}
+
 bool home_mine_turn(const LevelPlan& plan, uint32_t home_laid, uint32_t other_laid) noexcept {
     return plan.home_first && plan.mine_home > 0 && home_laid < std::min<uint32_t>(plan.mine_home, other_laid / 2u + 2u);
 }
@@ -1181,7 +1337,8 @@ void MineTask::step(TaskContext& c) {
     for (const int64_t k : known_) {
         if (mines.count(k) == 0) {
             ++gone_;
-            cool_[k] = now + plan.mine_replant_ticks;
+            const bool was_raid = known_raid_.erase(k) != 0;
+            cool_[k] = now + (was_raid ? uint64_t{60} : static_cast<uint64_t>(plan.mine_replant_ticks));
         }
     }
     known_ = mines;
@@ -1194,7 +1351,8 @@ void MineTask::step(TaskContext& c) {
     }
     const bool emergency_sealed = plan.r3_tactics && tactics_.sealed_in && !have_fire;
     const uint32_t eff_mine_home = emergency_sealed ? std::max<uint32_t>(plan.mine_home, 3u) : plan.mine_home;
-    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0) && v.has_grid() && !tactics_.guard_stance && v.ticks_left() > 300;
+    const bool raid_mine_on = plan.r4_tactics && tactics_.raid_pressure >= 1u;
+    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0 || raid_mine_on) && v.has_grid() && !tactics_.guard_stance && v.ticks_left() > 300;
     for (auto it = jobs_.begin(); it != jobs_.end();) {                                  // the jobs under way
         const Job& j = it->second;
         const AntView* a = find_ant(v.mine(), it->first);
@@ -1204,7 +1362,9 @@ void MineTask::step(TaskContext& c) {
         } else if (mines.count(key_of(j.tile)) != 0) {
             ++planted_;
             home_planted_ += j.home ? 1u : 0u;
+            raid_planted_ += j.raid ? 1u : 0u;
             island_planted_ += j.island ? 1u : 0u;
+            if (j.raid) known_raid_.insert(key_of(j.tile));
             over = true;
         } else if (j.sent != kPending && ((now >= j.sent + 200u && a->idle()) || now >= j.sent + 700u)) {
             cool_[key_of(j.tile)] = now + 300u;                                          // it did not get there (or did nothing): the tile is left alone for a while
@@ -1222,13 +1382,15 @@ void MineTask::step(TaskContext& c) {
     }
     const bool behind_free = plan.behind_war && tactics_.standing.war >= 1 && tactics_.standing.war >= plan.behind_free_tier;      // (a bot far behind lays mines with ants that have work: it will not out-eat the leader)
     const bool sealed_home = emergency_sealed && eff_mine_home > 0;
-    const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining() || sealed_home;
+    const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining() || sealed_home || raid_mine_on;
     if (!on || (!free_to_mine && !(eff_mine_home > 0 && now >= plan.mine_home_after))) return;
     const bool low_ant_guard = plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && tactics_.memory.last_loss() != 0 && !tactics_.gone && !tactics_.no_work;
     if (low_ant_guard && !sealed_home) return;
     std::vector<Target> targets;
     const bool home_turn = sealed_home || home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
-    if (home_turn) collect_home_targets(c, targets);
+    if (sealed_home) collect_home_targets(c, targets);
+    if (targets.empty() && raid_mine_on) collect_raid_targets(c, targets);
+    if (targets.empty() && home_turn && !sealed_home) collect_home_targets(c, targets);
     if (!low_ant_guard) {
         if (targets.empty() && free_to_mine) collect_pile_targets(c, targets);
         if (targets.empty() && free_to_mine) collect_island_targets(c, targets);
@@ -1275,6 +1437,7 @@ void MineTask::step(TaskContext& c) {
         j.decided = now;
         j.home = targets[i].home;
         j.island = targets[i].comp >= 0;
+        j.raid = targets[i].raid;
         jobs_[actor->id] = j;
         return;
     }

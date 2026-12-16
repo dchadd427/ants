@@ -45,6 +45,7 @@ public:
     uint32_t thieves_gone() const noexcept { return thieves_gone_; }
     /// Meetings under way now, and the fighters of the one against `thief` (empty: none)
     size_t meets() const noexcept { return meets_.size(); }
+    uint32_t sentinel() const noexcept { return sentinel_; }
     std::vector<uint32_t> fighters_of(uint32_t thief) const;
     /// The post that the plan gives the n-th fighter at a hill (the column just east of the three tiles in front of the hole)
     static sim::TileCoord post_of(const HillInfo& hill, size_t n) noexcept;
@@ -68,6 +69,8 @@ private:
     };
     void release_all(TaskContext& context);
     void end_meet(TaskContext& context, std::map<uint32_t, Meet>::iterator it, bool gone);
+    void keep_sentinel(TaskContext& context, const HillInfo& hill);
+    bool in_any_meet(uint32_t ant) const noexcept;
     bool wanted(const BotView& view, const HillInfo& hill, const AntView& thief, bool gate_closed, uint64_t now) const;
     void top_up(TaskContext& context, Meet& meet, const AntView& thief, const HillInfo& hill);
     void run(TaskContext& context, Meet& meet, const AntView& thief, const HillInfo& hill, bool gate_closed);
@@ -76,6 +79,9 @@ private:
     WallTask* walls_{nullptr};
     std::map<uint32_t, Meet> meets_;                       // by the Thief's id
     std::map<uint32_t, uint64_t> rest_;                    // Thief -> the tick until which a meeting with it is not begun again (the last one ran out its time)
+    uint32_t sentinel_{0};                                 // (r4_tactics) home raid sentinel parked east of the thief hole
+    sim::TileCoord sentinel_post_{-1, -1};
+    uint64_t sentinel_moved_{0};
     uint32_t meets_started_{0};
     uint32_t strikes_{0};
     uint32_t trap_opens_{0};

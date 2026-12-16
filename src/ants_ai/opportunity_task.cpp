@@ -209,6 +209,7 @@ void OpportunityTask::seek(TaskContext& c) {
     std::vector<Candidate> cands;
     for (const AntView& e : v.others()) {
         if (is_ally(v, e.team) || e.hp == 0 || shunned(e.id, now) || !attackable(v, e) || striker_of(e.id) != 0) continue;
+        if (plan.r4_tactics && tactics_.is_chase_shunned(e.id, now)) continue;
         const bool walking = e.state == sim::UnitState::Walking;
         // the nearest striker: only ants within reach of the target at all
         bool near = false;

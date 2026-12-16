@@ -366,7 +366,8 @@ void FightTask::start_fire_defence(TaskContext& c) {
         }
         return false;
     };
-    if (!ring && !plan.raider_hunt) return;
+    const bool raid_intercept_on = plan.r4_tactics && tactics_.raid_pressure >= 1u;
+    if (!ring && !plan.raider_hunt && !raid_intercept_on) return;
     size_t active_fire = 0;
     bool fire_ant_hunted = false;
     for (const auto& f : fights_) {
@@ -393,13 +394,27 @@ void FightTask::start_fire_defence(TaskContext& c) {
     const AntView* best = nullptr;
     int32_t best_key = 0;
     bool best_ring = false;
+    bool best_raid_intercept = false;
+    const auto is_raid_escort = [&](const AntView& e) -> bool {
+        if (!raid_intercept_on || e.type != sim::AntType::Fire) return false;
+        const int32_t dr = e.tile.chebyshev_dist(hill.raid);
+        if (dr > plan.fire_defence_radius + 6) return false;
+        const sim::TileCoord prev = tactics_.memory.enemy_fire_before(e.id);
+        const bool closing = prev.x < 0 || prev.chebyshev_dist(hill.raid) >= dr;
+        if (!closing && dr > plan.fire_defence_radius) return false;
+        for (const AntView& o : v.others()) {
+            if (o.type == sim::AntType::Thief && o.team == e.team && o.hp > 0 && o.tile.chebyshev_dist(e.tile) <= 5) return true;
+        }
+        return false;
+    };
     for (const AntView& e : v.others()) {
         const bool fire_ant = e.type == sim::AntType::Fire;
         if ((!fire_ant && !(plan.raider_hunt && e.type == sim::AntType::Bomber)) || fights_.count(e.id) != 0 || !attackable(v, e, fire_ant && striker_near(e)) || shunned(e.id, now)) continue;
         if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
         const int32_t d = e.tile.chebyshev_dist(hill.origin);
         const bool ring_target = ring && fire_ant && d <= plan.fire_defence_radius;
-        if ((active_fire >= 1 && !ring_target) || (!ring_target && !(plan.raider_hunt && near_work(e)))) continue;
+        const bool raid_escort = !ring_target && is_raid_escort(e);
+        if ((active_fire >= 1 && !ring_target) || (!ring_target && !raid_escort && !(plan.raider_hunt && near_work(e)))) continue;
         // Odds check: avoid letting an enemy Fire Ant bait our fighters into a losing trap
         if (plan.score_discipline && fire_ant) {
             const size_t wanted_fire = plan.defenders + (ring_target ? plan.fire_defence_extra : plan.raider_extra);
@@ -407,12 +422,13 @@ void FightTask::start_fire_defence(TaskContext& c) {
             std::vector<const AntView*> near_fire;
             for (const AntView& a : v.mine()) {
                 const bool fire_striker = ring_target && plan.fire_duel && a.type == sim::AntType::Fire && a.id != duel_spare && draft_ant(v, a, fire_draft_shut);
+                const bool borrow_sent = raid_escort && a.id == tactics_.raid_sentinel && c.ledger.owner(a.id) == StandardBot::kThiefGuard;
                 if (!(can_fight(v, a) || fire_striker || (ring_target && plan.fire_draft && draft_ant(v, a, fire_draft_shut)))) continue;
-                if (a.tile.chebyshev_dist(e.tile) > (ring_target && plan.fire_draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
+                if (a.tile.chebyshev_dist(e.tile) > (ring_target && plan.fire_draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach + (raid_escort ? 4 : 0))) continue;
                 if (plan.reach_fights && !fire_striker && !walk_reaches(c.map, c.seat, a.tile, e.tile)) continue;
                 const TaskId owner = c.ledger.owner(a.id);
                 if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) continue;
-                if (owner != kNoTask && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;
+                if (owner != kNoTask && !borrow_sent && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;
                 near_fire.push_back(&a);
             }
             std::stable_sort(near_fire.begin(), near_fire.end(), [&](const AntView* x, const AntView* y) {
@@ -424,24 +440,27 @@ void FightTask::start_fire_defence(TaskContext& c) {
             if (near_fire.size() > wanted_fire) near_fire.resize(wanted_fire);
             Strength own_fire;
             for (const AntView* a : near_fire) own_fire.add(a->hp, blow_damage(a->type));
-            const Strength theirs_fire = enemy_strength(v, e.tile, plan.skirmish_near, e.id, plan.skirmish_enemy_cap, &tactics_.strikers, now);
-            if (theirs_fire.n > 0 && own_fire.value() * 100u < theirs_fire.value() * 80u) continue;
+            const Strength theirs_fire = enemy_strength(v, e.tile, plan.skirmish_near, raid_escort ? 0u : e.id, plan.skirmish_enemy_cap, &tactics_.strikers, now);
+            const uint32_t req_pct = raid_escort ? 100u : 80u;
+            if (theirs_fire.n > 0 && own_fire.value() * 100u < theirs_fire.value() * req_pct) continue;
         }
         const int32_t key = plan.health_aware ? static_cast<int32_t>(blows_to_kill(e.hp, 1)) * 4 + d : d;
         if (best == nullptr || key < best_key) {
             best = &e;
             best_key = key;
             best_ring = ring_target;
+            best_raid_intercept = raid_escort;
         }
     }
     if (best == nullptr) return;
     Fight f;
     f.target = best->id;
-    f.anchor = best_ring ? hill.origin : best->tile;
+    f.anchor = best_ring ? hill.origin : best_raid_intercept ? hill.raid : best->tile;
     f.started = now;
     f.last_alarm = now;
     f.fire = true;
-    f.raider = !best_ring;
+    f.raider = !best_ring && !best_raid_intercept;
+    f.raid_intercept = best_raid_intercept;
     fights_.emplace(best->id, std::move(f));
     ++fights_started_;
     if (best_ring) ++fire_hunts_;
@@ -573,6 +592,7 @@ void FightTask::start_offence(TaskContext& c) {
     uint32_t best_odds = assault_odds;                                                               // (the odds that the chosen assault asked for)
     for (const AntView& e : v.others()) {
         if (fights_.count(e.id) != 0 || !attackable(v, e) || shunned(e.id, now)) continue;
+        if (plan.r4_tactics && tactics_.is_chase_shunned(e.id, now) && !(hill.present && in_base(hill, e.tile))) continue;
         if (plan.r3_tactics && st.lead_tier >= 2u && hill.present && e.tile.chebyshev_dist(hill.origin) > plan.leash_tiles + 4) continue;
         const bool deep = plan.score_discipline && e.team < sim::MAX_PLAYERS && in_base(c.map.hill(e.team), e.tile);
         // a kill that is available: of a WOUNDED ant (or a non-Swimmer near unbridged water), by the plan of the real blows (kill_plan or water_push_blows); a survivor with one
@@ -922,7 +942,8 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         const bool driven_off = plan.score_discipline && !f.raider && own_hill.present && target->tile.chebyshev_dist(own_hill.entrance) >= 10 &&
                                 target->state == sim::UnitState::Walking && now >= std::max(f.started, f.last_hurt) + 160u;
         const bool deep_fire = deep_chase() || (plan.score_discipline && plan.idle_swap && target->team < sim::MAX_PLAYERS && c.map.hill(target->team).present && in_base(c.map.hill(target->team), target->tile));
-        if (!kind_ok || deep_fire || target->tile.chebyshev_dist(f.anchor) > (f.raider ? plan.raider_radius : plan.fire_defence_radius) + 4 || now > f.started + 1200u || (weak && !wounded) || driven_off) {
+        const int32_t fire_leash = f.raid_intercept ? plan.fire_defence_radius + 6 : (f.raider ? plan.raider_radius : plan.fire_defence_radius) + 4;
+        if (!kind_ok || deep_fire || target->tile.chebyshev_dist(f.anchor) > fire_leash || now > f.started + 1200u || (weak && !wounded) || driven_off) {
             if (driven_off) shunned_[f.target] = now + 120u;
             if (deep_fire) shunned_[f.target] = now + 300u;
             if (plan.score_discipline && plan.idle_swap) f.recall = true;
@@ -940,8 +961,21 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             const Strength all_foes = enemy_strength(v, target->tile, plan.skirmish_near, 0u, plan.skirmish_enemy_cap, strikers_ptr, now);
             return f.defenders.size() <= 1u || (own.n > 0 && own.value() * 100u < all_foes.value() * 110u);
         }();
-        if (deep_def || target->tile.chebyshev_dist(f.anchor) > plan.leash_tiles + (wounded ? 4 : 0) || (!by_strength && now > f.last_alarm + static_cast<uint64_t>(plan.fight_linger_ticks) * (wounded ? uint64_t{3} : uint64_t{1}))) {
-            if (deep_def) shunned_[f.target] = now + 300u;
+        const bool home_leashed = [&]() {
+            if (!plan.r4_tactics || wounded || target->state != sim::UnitState::Walking || f.defenders.empty()) return false;
+            const HillInfo& own_h = c.map.hill(c.seat);
+            if (!own_h.present) return false;
+            if (target->team < sim::MAX_PLAYERS && c.map.hill(target->team).present) {
+                if (target->tile.chebyshev_dist(c.map.hill(target->team).entrance) >= target->tile.chebyshev_dist(own_h.entrance)) return false;
+            }
+            const int32_t h_leash = standard_detail::home_leash_of(v, c.map, c.seat);
+            for (const AntView* a : def_ptrs) {
+                if (a->tile.chebyshev_dist(own_h.entrance) <= h_leash) return false;
+            }
+            return true;
+        }();
+        if (deep_def || home_leashed || target->tile.chebyshev_dist(f.anchor) > plan.leash_tiles + (wounded ? 4 : 0) || (!by_strength && now > f.last_alarm + static_cast<uint64_t>(plan.fight_linger_ticks) * (wounded ? uint64_t{3} : uint64_t{1}))) {
+            if (deep_def || home_leashed) shunned_[f.target] = now + 300u;
             if (plan.score_discipline && plan.idle_swap) f.recall = true;
             end = true;                                                          // it left the leash, chased into an enemy base, or the fight is over (by_strength: keep_defence says when)
             return;
@@ -981,13 +1015,28 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             }
         }
         bool pull_water = plan.r3_tactics && f.self_defence && a != nullptr && !carrying && standard_detail::water_push_danger(v, *a, *target);
+        sim::TileCoord water_threat = target->tile;
+        if (!pull_water && plan.r4_tactics && !tactics_.island_play && a != nullptr && !carrying && a->type != sim::AntType::Swimmer) {
+            const bool finishing = (target->hp <= blow_damage(a->type) && a->tile.chebyshev_dist(target->tile) <= 1) || w_blows == 1u;
+            if (!finishing) {
+                for (const AntView& e : v.others()) {
+                    if ((v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) || !standard_detail::threat_state(e.state)) continue;
+                    const int32_t push_r = e.type == sim::AntType::Combat ? 2 : 1;
+                    if (e.tile.chebyshev_dist(a->tile) <= push_r && standard_detail::water_push_danger(v, *a, e)) {
+                        pull_water = true;
+                        water_threat = e.tile;
+                        break;
+                    }
+                }
+            }
+        }
         if (a == nullptr || c.ledger.owner(it->first) != id() || a->hp < (f.self_defence ? uint8_t{2} : keep) || carrying || pull_from_enemy_base || pull_water) {
             if (a == nullptr) ++f.losses;
             if (a != nullptr) {
                 c.ledger.release(it->first, id());
                 if (pull_from_enemy_base || pull_water) {
                     tactics_.retreat_requests.push_back(it->first);
-                    if (pull_water) tactics_.retreat_threats[it->first] = target->tile;
+                    if (pull_water) tactics_.retreat_threats[it->first] = water_threat;
                 }
             }
             it = f.defenders.erase(it);
@@ -1071,11 +1120,12 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             if (f.defenders.count(a.id) != 0 || !(can_fight(v, a) || fire_striker || (draft && draft_ant(v, a, shut))) || (plan.reach_fights && !fire_striker && !walk_reaches(c.map, c.seat, a.tile, target->tile))) continue;
             if (f.ally && a.tile.chebyshev_dist(target->tile) > plan.ally_help_radius) continue;
             if (f.offence && a.tile.chebyshev_dist(target->tile) > (f.hunt ? plan.hunt_reach : f.assault ? plan.assault_reach : plan.skirmish_reach)) continue;
-            if (fire_like && a.tile.chebyshev_dist(target->tile) > (draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach)) continue;
+            if (fire_like && a.tile.chebyshev_dist(target->tile) > (draft && a.type == sim::AntType::Combat ? plan.fire_draft_far : kFireHuntReach + (f.raid_intercept ? 4 : 0))) continue;
             if (f.assault && !assault_ant(a, f.pull, eg_now, plan.score_discipline)) continue;          // (an assault is made of the free ants, and of the Combat Ants of a bot that is behind)
             const TaskId owner = c.ledger.owner(a.id);
+            const bool borrow_sent = f.raid_intercept && a.id == tactics_.raid_sentinel && owner == StandardBot::kThiefGuard;
             if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) continue;
-            if (owner != kNoTask && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;         // the ants of a pick-up, a raid or a fight are not taken (the Fire Ant of the walls is, for the duel)
+            if (owner != kNoTask && !borrow_sent && c.ledger.rank(owner) >= 3 && !(fire_striker && c.ledger.rank(owner) < c.ledger.rank(id()))) continue;         // the ants of a pick-up, a raid or a fight are not taken (the Fire Ant of the walls is, for the duel)
             cands.push_back(&a);
         }
         std::stable_sort(cands.begin(), cands.end(), [&](const AntView* x, const AntView* y) {
@@ -1089,6 +1139,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         });
         for (const AntView* a : cands) {
             if (f.defenders.size() >= wanted) break;
+            if (f.raid_intercept && a->id == tactics_.raid_sentinel && c.ledger.owner(a->id) == StandardBot::kThiefGuard) c.ledger.release(a->id, StandardBot::kThiefGuard);
             if (!c.ledger.take(a->id, id())) continue;
             f.defenders[a->id] = Defender{};
             f.had_defenders = true;
@@ -1154,6 +1205,22 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         // (a target in its hit clip is not ordered at: the order would be refused and the ant would stand in the can't-go clip. With plan.hit_in_clip an ant that stands two tiles or more from it is: its walk to
         // the target's tile takes longer than the rest of the clip, as a person clicks during the clip)
         if (!need || (in_hit_clip && !(plan.hit_in_clip && a->tile.chebyshev_dist(target->tile) >= kInClipDistance))) continue;
+        // (r4_tactics) Water-edge approach guard: never walk onto a water-backed tile to trade blows; flank to a landward neighbor first.
+        if (plan.r4_tactics && !tactics_.island_play && a->type != sim::AntType::Swimmer && w_blows == 0u &&
+            !(a->tile.chebyshev_dist(target->tile) <= 1 && target->hp <= blow_damage(a->type))) {
+            const sim::TileCoord approach = standard_detail::approach_tile_to(a->tile, target->tile);
+            if (standard_detail::water_backed(v, approach, *target)) {
+                const sim::TileCoord land = standard_detail::landward_attack_tile(v, c.seat, a->tile, *target);
+                if (land.x >= 0 && land != a->tile) {
+                    if (!standard_detail::try_mud_hump_chain(c, *a, land)) c.orders.move({a->id}, land, Priority::Urgent);
+                    d.second.ordered = true;
+                    d.second.decided = now;
+                    d.second.sent = now;
+                    continue;
+                }
+                if (land.x < 0) continue;
+            }
+        }
         d.second.ordered = true;
         d.second.decided = now;
         d.second.sent = kPending;
@@ -1180,7 +1247,7 @@ void FightTask::step(TaskContext& c) {
         bool end = false;
         run_fight(c, it->second, end, attacks);
         if (end) {
-            const bool recall = it->second.recall;
+            const bool recall = it->second.recall || (tactics_.plan.r4_tactics && !it->second.offence && !it->second.intruder);
             for (const auto& d : it->second.defenders) {
                 if (recall) {
                     const AntView* a = find_ant(c.view.mine(), d.first);
@@ -1195,9 +1262,10 @@ void FightTask::step(TaskContext& c) {
                                 }
                             }
                         }
+                        const bool on_bridge = c.view.has_grid() && c.view.grid().in_bounds(a->tile) && c.view.grid().get_cell(a->tile).has_completed_bridge();
                         if (near_foe_base && a->type != sim::AntType::Thief && !a->holding && a->carried_points == 0) {
                             tactics_.retreat_requests.push_back(a->id);
-                        } else if (a->state == sim::UnitState::Walking || a->state == sim::UnitState::Attacking || c.view.has_pending_path(a->id)) {
+                        } else if (!on_bridge && (a->state == sim::UnitState::Walking || a->state == sim::UnitState::Attacking || c.view.has_pending_path(a->id))) {
                             recall_stop.push_back(a->id);
                         }
                     }
@@ -1312,6 +1380,13 @@ void RetreatTask::step(TaskContext& c) {
         if (th_it != threats.end()) {
             j.has_threat = true;
             j.threat = th_it->second;
+        } else if (plan.r4_tactics && j.has_threat) {
+            int32_t best_d = 4;
+            for (const AntView& e : v.others()) {
+                if ((v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) || !standard_detail::threat_state(e.state)) continue;
+                const int32_t d = e.tile.chebyshev_dist(a->tile);
+                if (d < best_d) { best_d = d; j.threat = e.tile; }
+            }
         }
         if (a->state == sim::UnitState::CantGo) {
             if (!j.cant_go) ++j.refused;
@@ -1368,6 +1443,7 @@ void RetreatTask::step(TaskContext& c) {
     //    or (r3_tactics) stunned on mud with an adjacent attacker pushing toward water.
     for (const AntView& a : v.mine()) {
         if (jobs_.count(a.id) != 0 || a.type == sim::AntType::Thief || a.holding || a.carried_points > 0) continue;
+        if (grid.in_bounds(a.tile) && grid.get_cell(a.tile).has_completed_bridge()) continue;
         if (!standard_detail::orderable_r3(a, plan.r3_tactics)) continue;
         if (plan.r3_tactics && !on_home_land(a.tile)) continue;
         const TaskId owner = c.ledger.owner(a.id);
@@ -1389,11 +1465,13 @@ void RetreatTask::step(TaskContext& c) {
                     if (nearby.value() > solo.value()) endangered = true;
                 }
             }
-        } else if (plan.r3_tactics && a.state == sim::UnitState::Stunned && grid.in_bounds(a.tile) &&
-                   grid.terrain_class_at(a.tile) == sim::movement::kTerrainMud) {
+        } else if ((plan.r3_tactics && a.state == sim::UnitState::Stunned && grid.in_bounds(a.tile) &&
+                    grid.terrain_class_at(a.tile) == sim::movement::kTerrainMud) ||
+                   (plan.r4_tactics && !tactics_.island_play && a.type != sim::AntType::Swimmer)) {
             for (const AntView& e : v.others()) {
-                if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
-                if (e.tile.chebyshev_dist(a.tile) <= 2 && standard_detail::water_push_danger(v, a, e)) {
+                if ((v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) || !standard_detail::threat_state(e.state)) continue;
+                const int32_t rad = (plan.r4_tactics && a.state != sim::UnitState::Stunned) ? (e.type == sim::AntType::Combat ? 2 : 1) : 2;
+                if (e.tile.chebyshev_dist(a.tile) <= rad && standard_detail::water_push_danger(v, a, e)) {
                     endangered = true;
                     threat_tile = e.tile;
                     break;

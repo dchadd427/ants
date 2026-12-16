@@ -79,6 +79,13 @@ public:
     bool shunned(uint32_t enemy, uint64_t tick) const noexcept;
     /// The defenders of the fight against `enemy` (empty when there is none)
     std::vector<uint32_t> defenders_of(uint32_t enemy) const;
+    /// (r4_tactics) Whether `ant` is currently assigned to an assault fight (exempt from PursuitWatch non-offence leash)
+    bool is_assault(uint32_t ant) const noexcept {
+        for (const auto& f : fights_) {
+            if (f.second.assault && f.second.defenders.count(ant) != 0) return true;
+        }
+        return false;
+    }
 
 private:
     static constexpr uint64_t kPending = ~uint64_t{0};
@@ -115,6 +122,7 @@ private:
         bool recall{false};                  // the fight was called off mid-chase (e.g., into an enemy base): cancel the in-flight GroupAttack and disengage
         bool self_defence{false};            // (r3_tactics) in-place self-defence for a struck ant even at the last-ant reserve (1 defender, tight leash)
         int32_t prev_target_hill_d{999};     // (r3_tactics) target's Chebyshev distance to its own hill at the previous look (detects fleeing runners)
+        bool raid_intercept{false};          // (r4_tactics) proactive intercept of an enemy Fire Ant escorting Thieves toward our raid tile
     };
 
     void start_fights(TaskContext& context);
@@ -481,26 +489,33 @@ private:
         uint64_t sent{kPending};
         bool home{false};                                // a mine round the own hill
         bool island{false};                              // a mine at a pile on an island
+        bool raid{false};                                // (r4_tactics) defensive anti-raid mine covering approaches to own hill.raid
     };
     struct Target {
         sim::TileCoord tile{};
         int32_t score{0};
         bool home{false};
         int32_t comp{-1};                                // (island mines) the walker component that the Bomber must stand on: the pile's island
+        bool raid{false};
     };
     void collect_pile_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_island_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_gate_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_home_targets(TaskContext& context, std::vector<Target>& out) const;
+    void collect_raid_targets(TaskContext& context, std::vector<Target>& out) const;
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;                       // by the Bomber's id
     std::map<int64_t, uint64_t> cool_;                   // tile -> not before this tick (a mine just went, or a job failed there)
     std::set<int64_t> known_;                            // the tiles of the bot's own mines at the last look
+    std::set<int64_t> known_raid_;                       // (r4_tactics) own raid-approach mines (shorter replant cooldown when tripped)
     uint32_t planted_{0};
     uint32_t home_planted_{0};
+    uint32_t raid_planted_{0};
     uint32_t island_planted_{0};
     uint32_t gone_{0};
     uint32_t failures_{0};
+public:
+    uint32_t raid_planted() const noexcept { return raid_planted_; }
 };
 
 /// Whether a home mine comes before a pile mine at this look (plan.home_first): fewer home mines have been laid than min(plan.mine_home, the other mines laid / 2 + 2). False without the flag or without mine_home,
