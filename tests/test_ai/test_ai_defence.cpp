@@ -901,6 +901,7 @@ void run_defence_tests() {
             for (int i = 0; i < 3; ++i) sim.spawn_unit(1, sim::AntType::Combat, TileCoord{h.x + 7, h.y + 1 + i});      // (its guard: the fight is called off on the odds, the Fire Ant stays)
             LevelPlan plan = plan_as_was(Level::Hard);
             without_thief_batch(plan);
+            plan.r4_tactics = false;  // Test intruder holds independently of the pursuit leash.
             plan.intruder_defence = intruders;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(3);
@@ -923,6 +924,7 @@ void run_defence_tests() {
             sim.spawn_unit(1, sim::AntType::Fire, TileCoord{h.x + 9, h.y - 1});
             LevelPlan plan = plan_as_was(Level::Hard);
             without_thief_batch(plan);
+            plan.r4_tactics = false;  // Test intruder holds independently of the pursuit leash.
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(300);
             ASSERT_TRUE(lights_at_hole(rig) >= 1u);
@@ -938,6 +940,7 @@ void run_defence_tests() {
             sim.spawn_unit(1, sim::AntType::Worker, TileCoord{hole[0].x, hole[0].y - 2});                    // two tiles from the first tile of the hole, three from the others
             LevelPlan plan = plan_as_was(Level::Hard);
             without_thief_batch(plan);
+            plan.r4_tactics = false;  // Test intruder holds independently of the pursuit leash.
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(200);
             ASSERT_TRUE(lights_at_hole(rig) >= 1u);

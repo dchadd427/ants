@@ -658,7 +658,7 @@ void StrikeTask::step(TaskContext& c) {
     std::vector<const AntView*> cands;
     for (const AntView& a : v.mine()) {
         if (force_.count(a.id) == 0) {
-            if (!can_fight(v, a) || a.hp < 7) continue;
+            if (!can_fight(v, a, plan.r3_tactics || plan.r5_tactics) || a.hp < 7) continue;
             if (!workers_join && a.type != sim::AntType::Combat) continue;
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && c.ledger.rank(owner) >= 3) continue;           // the ants of a pick-up, a raid, a wall, a bomb or a fight are not taken
@@ -932,7 +932,7 @@ void RushTask::step(TaskContext& c) {
     std::vector<const AntView*> cands;
     for (const AntView& a : v.mine()) {
         if (force_.count(a.id) != 0) continue;
-        if (!can_strike(v, a) || (a.type == sim::AntType::Worker && !tactics_.plan.rush_workers)) continue;
+        if (!can_strike(v, a, plan.r3_tactics || plan.r5_tactics) || (a.type == sim::AntType::Worker && !tactics_.plan.rush_workers)) continue;
         if (tactics_.wall_demand && a.id == tactics_.wall_keeper) continue;           // (the Fire Ant that keeps the walls of the thief hole stays while a thief threatens, as it does for the duel)
         const TaskId owner = c.ledger.owner(a.id);
         if (owner != kNoTask && (c.ledger.rank(owner) == 3 || c.ledger.rank(owner) >= c.ledger.rank(id()))) continue;       // a pick-up, a raid, the sabotage, the islands; a fight (the ledger gives nothing to a task of the same rank)

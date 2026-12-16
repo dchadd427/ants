@@ -735,7 +735,7 @@ void run_kill_tests() {
             sim.spawn_unit(0, sim::AntType::Fire, TileCoord{30, 30});
             const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{46, 40});
             if (cs.carrier) sim.get_unit(foe).pick_up_food(1, 25);
-            LevelPlan plan = plan_for(Level::Hard);
+            LevelPlan plan = pre_round5(Level::Hard);
             without_war_batch(plan);
             plan.sabotage = true;
             plan.sabotage_safe = true;

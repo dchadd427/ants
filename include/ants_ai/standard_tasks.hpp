@@ -79,6 +79,13 @@ public:
     bool shunned(uint32_t enemy, uint64_t tick) const noexcept;
     /// The defenders of the fight against `enemy` (empty when there is none)
     std::vector<uint32_t> defenders_of(uint32_t enemy) const;
+    /// (r4_tactics) Whether `ant` is currently assigned to an assault fight (exempt from PursuitWatch non-offence leash)
+    bool is_assault(uint32_t ant) const noexcept {
+        for (const auto& f : fights_) {
+            if (f.second.assault && f.second.defenders.count(ant) != 0) return true;
+        }
+        return false;
+    }
 
 private:
     static constexpr uint64_t kPending = ~uint64_t{0};
@@ -112,6 +119,10 @@ private:
         uint32_t losses{0};                  // own ants lost in this fight without killing the target (stops 1-by-1 feeding on offence)
         bool had_defenders{false};           // at least one own ant joined this fight
         bool dead_end{false};                // the reach guard took an attack of this fight out (no walk takes the ants to the target): the fight ends and the target is left alone, as for a refused attack
+        bool recall{false};                  // the fight was called off mid-chase (e.g., into an enemy base): cancel the in-flight GroupAttack and disengage
+        bool self_defence{false};            // (r3_tactics) in-place self-defence for a struck ant even at the last-ant reserve (1 defender, tight leash)
+        int32_t prev_target_hill_d{999};     // (r3_tactics) target's Chebyshev distance to its own hill at the previous look (detects fleeing runners)
+        bool raid_intercept{false};          // (r4_tactics) proactive intercept of an enemy Fire Ant escorting Thieves toward our raid tile
     };
 
     void start_fights(TaskContext& context);
@@ -161,6 +172,38 @@ public:
     uint32_t intruder_fights() const noexcept { return intruder_fights_; }
     /// ... and those called off because the own force was weaker than the intruder and the enemy ants round it
     uint32_t intruder_aborts() const noexcept { return intruder_aborts_; }
+};
+
+/// Rank 5 (kRankFight): disengages lone or wounded ants that end up inside an enemy base (or are handed off by FightTask) and walks them back toward the own hill
+/// with hysteresis so FightTask / OpportunityTask / ContactTask / FightPlanTask cannot immediately re-recruit them 6 ticks later (gated on score_discipline && idle_swap).
+class RetreatTask final : public Task {
+public:
+    RetreatTask(TaskId id, Tactics& tactics) : Task(id), tactics_(tactics) {}
+    const char* name() const noexcept override { return "retreat"; }
+    void step(TaskContext& context) override;
+    void finish(AntLedger& ledger) override;
+    size_t retreating() const noexcept { return jobs_.size(); }
+    uint32_t started() const noexcept { return started_; }
+    uint32_t mud_humps() const noexcept { return mud_humps_; }
+    uint32_t stun_cancels() const noexcept { return stun_cancels_; }
+
+private:
+    struct Job {
+        uint8_t enemy_team{sim::MAX_PLAYERS};
+        uint64_t claimed{0};
+        uint64_t last_order{0};
+        uint64_t chain_until{0};
+        uint32_t orders{0};
+        uint32_t refused{0};
+        bool cant_go{false};
+        bool has_threat{false};
+        sim::TileCoord threat{-1, -1};
+    };
+    Tactics& tactics_;
+    std::map<uint32_t, Job> jobs_;
+    uint32_t started_{0};
+    uint32_t mud_humps_{0};
+    uint32_t stun_cancels_{0};
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------
@@ -239,7 +282,8 @@ private:
     bool swappable(const AntView& ant, sim::AntType kind, uint64_t now) const;
     void watch(TaskContext& context);
     uint32_t swimmers_{0};                       // the own Swimmers at the last look (the Thief of the island play is made of one of them while the ferry keeps its own: LevelPlan::endraid_keep_swimmers)
-    bool emergency_fire_swap_{false};            // own gate ring is burning with 0 Fire Ants alive: allow immediate Bomber/Swimmer swap onto a Fire power-up
+    bool emergency_fire_swap_{false};            // own base has fire near it with 0 Fire Ants alive: allow immediate swap onto a Fire power-up
+    bool trapped_fire_swap_{false};              // own hill is sealed by fire with 0 Fire Ants alive: allow laden/wounded/any-type ants to grab a Fire Hat to break out
     sim::TileCoord free_spot(TaskContext& context, sim::TileCoord drop, const std::vector<int32_t>& field, sim::TileCoord from, uint32_t self) const;
     bool is_link_flower(sim::TileCoord drop) const noexcept;
     void step_off(TaskContext& context);
@@ -308,11 +352,13 @@ public:
     uint32_t unreachable() const noexcept { return unreachable_; }
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     struct Job {
         sim::TileCoord tile{};
         uint64_t decided{0};
         uint64_t sent{kPending};
+        uint64_t idle_since{0};
         bool extinguish{false};
     };
     Tactics& tactics_;
@@ -326,6 +372,8 @@ private:
     uint32_t keeper_{0};
     std::map<int, Job> jobs_;                      // by east tile index
     std::map<int, uint64_t> failed_until_;
+    std::map<int, uint64_t> retry_until_;          // short transient retry waits (stepping aside, passing ant, arrival bounce) that keep the keeper claimed
+    std::map<int, uint32_t> retries_;              // consecutive transient retries per east tile before escalating to failed_until_
     Job counter_job_;                              // the enemy wall that is being put out (tile; decided 0: none)
     std::map<int64_t, uint64_t> counter_black_;    // enemy walls that could not be put out, until when they are left alone
     uint64_t ring_lit_since_{0};                   // since when walls have been lit on the ring round the own gate (0: none are)
@@ -367,6 +415,7 @@ public:
     uint32_t side_walks() const noexcept { return side_walks_; }       // defuses that began with a walk to a side tile that holds no bomb
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     // (plan.bomb_route) the bombs of other teams that shut a route that the seat works: a pile's way from the hill with no walk round them, or one more than a quarter longer
     void find_route_bombs(const BotView& view, const MapInfo& map, const std::vector<uint8_t>& open_mask);
@@ -432,6 +481,7 @@ public:
     static constexpr int32_t kHomeLaneSlack = 60;
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     static int64_t key_of(sim::TileCoord t) noexcept { return static_cast<int64_t>(t.y) * 4096 + t.x; }
     static constexpr int32_t kHomeNear = 5;              // the home mines lie this far from the hill at least (never on the doorstep) ...
@@ -445,26 +495,33 @@ private:
         uint64_t sent{kPending};
         bool home{false};                                // a mine round the own hill
         bool island{false};                              // a mine at a pile on an island
+        bool raid{false};                                // (r4_tactics) defensive anti-raid mine covering approaches to own hill.raid
     };
     struct Target {
         sim::TileCoord tile{};
         int32_t score{0};
         bool home{false};
         int32_t comp{-1};                                // (island mines) the walker component that the Bomber must stand on: the pile's island
+        bool raid{false};
     };
     void collect_pile_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_island_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_gate_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_home_targets(TaskContext& context, std::vector<Target>& out) const;
+    void collect_raid_targets(TaskContext& context, std::vector<Target>& out) const;
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;                       // by the Bomber's id
     std::map<int64_t, uint64_t> cool_;                   // tile -> not before this tick (a mine just went, or a job failed there)
     std::set<int64_t> known_;                            // the tiles of the bot's own mines at the last look
+    std::set<int64_t> known_raid_;                       // (r4_tactics) own raid-approach mines (shorter replant cooldown when tripped)
     uint32_t planted_{0};
     uint32_t home_planted_{0};
+    uint32_t raid_planted_{0};
     uint32_t island_planted_{0};
     uint32_t gone_{0};
     uint32_t failures_{0};
+public:
+    uint32_t raid_planted() const noexcept { return raid_planted_; }
 };
 
 /// Whether a home mine comes before a pile mine at this look (plan.home_first): fewer home mines have been laid than min(plan.mine_home, the other mines laid / 2 + 2). False without the flag or without mine_home,
@@ -736,14 +793,22 @@ public:
     /// How many fire-ins were given up because the escorts did not reach the entrance within plan.sabotage_escort_wait
     uint32_t escort_timeouts() const noexcept { return escort_timeouts_; }
     bool gave_up(uint8_t team, uint64_t tick) const noexcept { return team < sim::MAX_PLAYERS && giveup_until_[team] > tick; }
+    uint32_t heals_started() const noexcept { return heals_started_; }
     /// The tiles around the gate of `hill` that seal the queue row (see above)
     static std::array<sim::TileCoord, 8> ring_of(const HillInfo& hill) noexcept;
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     Tactics& tactics_;
     uint32_t ant_{0};
     bool working_{false};
+    bool healing_{false};
+    uint64_t heal_since_{0};
+    uint64_t heal_last_order_{0};
+    uint32_t heal_refused_{0};
+    bool heal_cant_go_{false};
+    uint32_t heals_started_{0};
     int target_{-1};
     sim::TileCoord job_tile_{-1, -1};
     uint64_t job_decided_{0};
@@ -843,6 +908,8 @@ private:
     bool clicked_{false};                // a click was proposed at the last eligible look
     uint32_t eggs_before_{0};
     uint64_t refused_until_{0};
+    uint32_t emergency_hatches_{0};      // tightly-gated boxed-in/near-wiped emergency hatches when plan.hatches is off
+    uint64_t emergency_next_{0};
 };
 
 // ---- the gate -----------------------------------------------------------------------------------------------------------------------------------------------

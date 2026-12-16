@@ -251,7 +251,8 @@ public:
     HarvestTask(TaskId id, const Params& params) : Task(id), params_(params), throttle_(std::max<uint32_t>(1u, params.max_ants_per_look)) {}
 
     const char* name() const noexcept override { return "harvest"; }
-    void step(TaskContext& context) override;
+    void step(TaskContext& context) override { step(context, false); }
+    void step(TaskContext& context, bool keep_fire_near_home);
     void on_command(const sim::Command& command, Bot::Fate fate, uint64_t tick) override;
 
     // ---- for the tests and the reports ----

@@ -639,4 +639,78 @@ void run_thief_tests() {
         ASSERT_TRUE(unwalled_no_keeper.first >= 1u);                                                            // walls down and no keeper: ThiefGuardTask activates
         ASSERT_EQ(unwalled_no_keeper.second, 300);                                                              // hill score protected
     } TEST_END();
+
+    TEST_CASE("AI53.10 Fire Ring Completion: Keeper Finishes All 3 Home Fire Walls After Stepping Aside Around Blocked Ground, Brief Tile Occupancy, Or Real TREASURE Match Contention")
+    {
+        // 1. Keeper standing on the 3rd open east tile while (target.x + 2, target.y) is unwalkable water and a nearby food pile tempts HarvestTask (Hard and Medium)
+        for (const Level level : {Level::Hard, Level::Medium}) {
+            WallWorld w;
+            w.build(true, 0);
+            const MapInfo probe(w.sim);
+            const HillInfo& hill = probe.hill(0);
+            const std::array<TileCoord, 3> east = east_tiles(hill);
+            w.sim.set_fire_at(east[0], 3600);
+            w.sim.set_fire_at(east[2], 3600);
+            w.sim.set_terrain(east[1].x + 2, east[1].y, sim::TERRAIN_WATER);                                    // old hardcoded target.x + 2 was unwalkable
+            place_crackers(w.sim, 20, static_cast<uint16_t>(hill.origin.x + 8), static_cast<uint16_t>(hill.origin.y + 4));
+            w.sim.spawn_unit(0, sim::AntType::Fire, east[1]);                                                   // standing directly on the 3rd open tile
+            LevelPlan plan = quiet_plan(level);
+            plan.secure_side = false;
+            Rig rig(w.sim, 0, level, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(3);
+            w.let_enemy_play();
+            rig.run(360);
+            ASSERT_TRUE(east_state(w.sim.grid(), hill).shut());
+        }
+
+        // 2. 3rd open east tile momentarily occupied by a friendly worker while a nearby food pile tempts HarvestTask: keeper stays on the job and finishes the 3rd fire
+        {
+            WallWorld w;
+            w.build(true, 0);
+            const MapInfo probe(w.sim);
+            const HillInfo& hill = probe.hill(0);
+            const std::array<TileCoord, 3> east = east_tiles(hill);
+            w.sim.set_fire_at(east[0], 3600);
+            w.sim.set_fire_at(east[1], 3600);
+            place_crackers(w.sim, 20, static_cast<uint16_t>(hill.origin.x + 2), static_cast<uint16_t>(hill.origin.y + 8));
+            const uint32_t passer = w.sim.spawn_unit(0, sim::AntType::Worker, east[2]);
+            w.sim.spawn_unit(0, sim::AntType::Fire, TileCoord{hill.origin.x + 1, hill.origin.y + 4});
+            LevelPlan plan = quiet_plan(Level::Hard);
+            plan.secure_side = false;
+            Rig rig(w.sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(3);
+            w.let_enemy_play();
+            rig.run(24);
+            w.sim.apply_command(command_of(CommandType::GroupMove, 0, {passer}, east[2].x + 5, east[2].y));     // passer clears the 3rd tile
+            rig.run(240);
+            ASSERT_TRUE(east_state(w.sim.grid(), hill).shut());
+        }
+
+        // 3. Real TREASURE match regression (seeds 1 and 6): all four styled Hard seats complete all 3 home fire walls within 2,000 ticks
+        for (const uint32_t seed : {1u, 6u}) {
+            // The island fixture disables the idle batch and several island jobs.
+            // Use the arena to exercise the shipped Hard plan on all four seats.
+            ArenaSpec spec;
+            spec.level = &level_of("TREASURE");
+            spec.seed = seed;
+            spec.max_ticks = 2000;
+            for (uint8_t seat = 0; seat < 4; ++seat) {
+                BotSpec bot;
+                bot.seat = seat;
+                bot.kind = "standard";
+                bot.level = Level::Hard;
+                bot.style = Style::Random;
+                spec.bots.push_back(bot);
+            }
+            std::array<bool, 4> shut{};
+            spec.on_tick = [&](const sim::SimulationEngine& sim) {
+                if (sim.current_tick() != spec.max_ticks) return;
+                const MapInfo map(sim);
+                for (uint8_t seat = 0; seat < 4; ++seat) shut[seat] = east_state(sim.grid(), map.hill(seat)).shut();
+            };
+            const auto result = play_match(spec);
+            ASSERT_TRUE(result.error.empty());
+            for (const bool closed : shut) ASSERT_TRUE(closed);
+        }
+    } TEST_END();
 }

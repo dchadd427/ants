@@ -524,6 +524,10 @@ struct LevelPlan {
     bool thief_guard{false};             // an enemy Thief on its way to the own hole, standing at it or walking home with loot is met by the nearest free fighters (ThiefGuardTask)
     bool thief_guard_unwalled{false};    // ... conditional guard: active only when the hill's fire walls are down or no live wall-keeper Fire Ant exists (zero economy tax while walls are intact)
     bool score_discipline{true};         // Highest-Score discipline batch: conservative offence odds/refill/pause, odds-gated fire defence, low-ant economy protection, and pre-controller click guard
+    bool wall_ring_finish{true};         // Fire Ant finishes all 3 defensive fire walls: safe step-aside, transient retry wait holding keeper claim, and fast stalled-order recovery (#130)
+    bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
+    bool r5_tactics{false};
+    bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
     uint32_t thief_guard_block{3};       // ... the blockers: one ant on each tile in front of the hole that the walls and bombs leave open shuts the hole (a raid order ends in "Can't go there.") while the Thief is near
@@ -711,7 +715,7 @@ struct ObservedHill {
 class Memory {
 public:
     /// Called once at every look, before the tasks: compares the view with the previous one
-    void update(const BotView& view, const MapInfo& map);
+    void update(const BotView& view, const MapInfo& map, bool round5 = false);
 
     uint64_t now() const noexcept { return now_; }
     /// The own ants that lost hit points since the previous look, or died (a hit is only seen when the ant was in the previous view)
@@ -760,6 +764,21 @@ public:
         }
         return false;
     }
+    /// (r4_tactics) Number of detected enemy thefts against our hill within the last `window` ticks (HUD-visible score drops / raid-tile infiltrations)
+    uint32_t steals_within(uint64_t window) const noexcept {
+        uint32_t n = 0;
+        for (const uint64_t t : steals_) {
+            if (now_ <= t + window) ++n;
+        }
+        return n;
+    }
+    /// (r4_tactics) Last tick an enemy Thief+Fire raid squad (or multi-Thief pack) was seen approaching our raid tile (0: never)
+    uint64_t raid_squad_last_seen() const noexcept { return raid_squad_seen_; }
+    /// (r4_tactics) Previous-look tile of an enemy Fire Ant (`{-1,-1}` if not seen at previous look)
+    sim::TileCoord enemy_fire_before(uint32_t ant) const noexcept {
+        const auto it = enemy_fire_prev_.find(ant);
+        return it != enemy_fire_prev_.end() ? it->second : sim::TileCoord{-1, -1};
+    }
 
 private:
     struct Last {
@@ -788,6 +807,15 @@ private:
     std::vector<FlowerLog> flowers_;                               // the flower droppers whose droplets have been seen
     std::vector<ObservedPile> observed_piles_;                     // genuinely observed piles (refreshed/expired on re-observation)
     std::vector<ObservedHill> discovered_hills_;                   // genuinely discovered hills
+    std::vector<uint64_t> steals_;                                 // (r4_tactics) ticks of enemy thefts against our own hill
+    int32_t last_own_score_{0};
+    bool has_last_score_{false};
+    uint32_t prev_eggs_{0};
+    size_t last_own_ants_{0};
+    std::map<uint32_t, uint64_t> infilt_counted_;                  // enemy Thief id -> tick last counted infiltrating our raid tile
+    uint64_t raid_squad_seen_{0};
+    std::map<uint32_t, sim::TileCoord> enemy_fire_tile_;
+    std::map<uint32_t, sim::TileCoord> enemy_fire_prev_;
 };
 
 /// Where the bot stands in the match by the score boxes (what a person reads on the screen): its own box (its score plus its ally's), the leader (the highest box of the teams that are
@@ -803,6 +831,9 @@ struct Standing {
     uint8_t tier{0};                     // 0 not behind enough, 1 .. 3 the escalation (plan.catchup_tier1 / 2 / 3, and the war tier below; the last minute puts a bot that is behind at 3: plan.endgame)
     uint8_t war{0};                      // (plan.behind_war) 0 .. 3: the pressure against plan.behind_tier1 / 2 / 3; the rules of the war batch (assault, mines, fire-in) grow with it
     bool guard{false};                   // the last minute and the bot leads: it guards (plan.endgame)
+    int32_t lead{0};                     // (r3_tactics) positive points ahead of the best non-allied rival
+    uint32_t lead_pct{0};                // (r3_tactics) lead as a percentage of remaining earnable points
+    uint8_t lead_tier{0};                // (r3_tactics) 0 normal, 1 comfortable lead (protect-the-lead), 2 commanding lead (lockdown)
 };
 
 Standing standing_of(const LevelPlan& plan, const BotView& view, const MapInfo& map);
@@ -876,6 +907,27 @@ struct Tactics {
     /// The raid tiles on which an own Thief with loot has shown the can't-go clip for LevelPlan::rescue_after ticks (set by note_shut_in_thieves at every look; docs/BOT_UNSTUCK.md): the plan wants a Fire Ant for the walls in front of them
     std::vector<sim::TileCoord> shut_in;
     std::map<uint32_t, std::pair<uint64_t, uint64_t>> shut_seen;       // Thief -> the first and the latest look of its streak in the clip on a raid tile
+    /// Enemy ants that recently struck an own ant (enemy id -> last hit tick): used under score_discipline so carriers actively fighting count in enemy_strength
+    std::map<uint32_t, uint64_t> strikers;
+    /// Own ant IDs handed off from FightTask to RetreatTask at this look to disengage cleanly from an enemy base
+    std::vector<uint32_t> retreat_requests;
+    /// Optional threat tile for a retreating ant (ant id -> enemy tile) so RetreatTask can sidestep away from water / push axis
+    std::map<uint32_t, sim::TileCoord> retreat_threats;
+    /// Tick at which the bot's score last increased (synced from StandardBot::progress_tick_ for emergency boxed-in recovery)
+    uint64_t last_progress_tick{0};
+    /// (r3_tactics) true when the seat's own hill is currently sealed off by fire walls (computed once per look in StandardBot::think)
+    bool sealed_in{false};
+    /// (r4_tactics) adaptive anti-raid pressure tier (0 = none, 1 = raided once, 2 = repeated raids / squad, 3 = heavy sustained raids)
+    uint8_t raid_pressure{0};
+    /// (r4_tactics) own ant ID currently stationed as home raid sentinel by ThiefGuardTask (0 = none)
+    bool base_fire_in{false};
+    bool fire_def_active{false};
+    /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
+    std::map<uint32_t, uint64_t> chase_shun;
+    bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
+        const auto it = chase_shun.find(ant);
+        return it != chase_shun.end() && it->second > now;
+    }
 };
 
 /// Updates Tactics::shut_in at a look: the raid tiles of the hills (any team's) on which an own Thief with loot has stood in the can't-go clip for LevelPlan::rescue_after ticks (a streak ends when the Thief has not shown the
@@ -893,8 +945,8 @@ bool wall_demand(const Tactics& tactics, const BotView& view, const MapInfo& map
 bool reachable_by(const MapInfo& map, uint8_t team, sim::TileCoord tile) noexcept;
 
 bool attackable(const BotView& view, const AntView& enemy, bool from_fire = false);
-bool can_fight(const BotView& view, const AntView& ant);
-bool can_strike(const BotView& view, const AntView& ant);
+bool can_fight(const BotView& view, const AntView& ant, bool accept_stun = false);
+bool can_strike(const BotView& view, const AntView& ant, bool accept_stun = false);
 
 struct KillPlan {
     bool possible{false};

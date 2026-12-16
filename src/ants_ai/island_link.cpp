@@ -1,3 +1,4 @@
+#include "ants_ai/contact_eta.hpp"
 #include "ants_ai/island_link.hpp"
 
 #include <algorithm>
@@ -5,6 +6,7 @@
 #include <limits>
 
 #include "ants_sim/movement_tables.hpp"
+#include "standard_tasks_shared.hpp"
 
 namespace ants::ai {
 
@@ -219,9 +221,20 @@ void FlowerLinkTask::step(TaskContext& c) {
     if (tactics_.plan.island_endraid && tactics_.endraid) {
         for (const AntView& a : v.mine()) thief_waits = thief_waits || (a.type == sim::AntType::Thief && a.idle() && !a.holding && a.carried_points == 0 && a.hp >= 4 && c.ledger.owner(a.id) == kNoTask);
     }
-    if (jobs_on && (wanted < 0 || thief_waits)) {
+    bool fire_waits = false;
+    if (tactics_.plan.r3_tactics && tactics_.plan.fire_hats) {
+        const int32_t hill_comp = c.map.hill_component(c.seat);
+        for (const AntView& a : v.mine()) {
+            if (a.type == sim::AntType::Fire && a.idle() && !a.holding && a.carried_points == 0 && c.ledger.owner(a.id) == kNoTask &&
+                hill_comp >= 0 && c.map.ant_component(c.seat, a.tile) >= 0 && c.map.ant_component(c.seat, a.tile) != hill_comp) {
+                fire_waits = true;
+                break;
+            }
+        }
+    }
+    if (jobs_on && (wanted < 0 || thief_waits || fire_waits)) {
         const BridgeJob* found = planner_.look(c, tactics_, islands_->info(), swimmers, unusable);
-        if (found != nullptr && (wanted < 0 || found->kind == BridgeJob::Kind::Raid)) {
+        if (found != nullptr && (wanted < 0 || found->kind == BridgeJob::Kind::Raid || (fire_waits && found->kind == BridgeJob::Kind::Home))) {
             job = found;
             want_tiles = &job->tiles;
             want_key = kJobKey + job->key();
@@ -311,6 +324,7 @@ void FlowerLinkTask::step(TaskContext& c) {
         return;
     }
     blocked_since_ = 0;
+    if ((tactics_.plan.r5_tactics ? cast_threatened(v, *d, target) : tactics_.plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *d, target))) return;
     c.orders.special(digger_, target);
     ordered_ = true;
     ordered_tile_ = target;

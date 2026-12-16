@@ -191,6 +191,9 @@ bool apply_tune(ai::LevelPlan& p, const std::string& key, int64_t v, std::string
     if (key == "idleposts") { p.idle_posts = static_cast<uint32_t>(v); return true; }
     if (key == "idleheal") { p.idle_heal_hp = static_cast<uint32_t>(v); return true; }
     if (key == "plugs") return flag(p.plugs);                                       // the power-ups that plug a way are taken (0: the bot as it was; docs/BOT_UNSTUCK.md)
+    if (key == "r3") return flag(p.r3_tactics);
+    if (key == "r5") return flag(p.r5_tactics);
+    if (key == "r4") return flag(p.r4_tactics);
     if (key == "sabotage") return flag(p.sabotage);
     if (key == "fireextra") { p.fire_extra = static_cast<uint32_t>(v); return true; }
     if (key == "sabkeeper") return flag(p.sabotage_spare_keeper);

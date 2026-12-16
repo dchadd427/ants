@@ -578,7 +578,8 @@ void run_ownground_tests() {
                     if (busy && was_busy[a.id] == 0 && a.player_id != 0 && a.player_id < 4) {
                         const sim::TileCoord here{a.tile_x, a.tile_y};
                         const auto cheb = [](sim::TileCoord p, sim::TileCoord q) { return std::max(std::abs(p.x - q.x), std::abs(p.y - q.y)); };
-                        if (cheb(here, hill0) < cheb(here, hills[a.player_id])) ++tally.trips;
+                        const sim::TileCoord center_pile{29, 29};                                           // shared contested center pile (Claimed by all 4 seats under own_ground_counters)
+                        if (cheb(here, hill0) < cheb(here, hills[a.player_id]) && cheb(here, center_pile) > 3) ++tally.trips;
                     }
                     was_busy[a.id] = busy ? 1 : 0;
                 }

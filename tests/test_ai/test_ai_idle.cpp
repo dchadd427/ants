@@ -299,6 +299,7 @@ void run_idle_tests() {
             if (!gone) without_gone_batch(plan);
             plan.thief_answer = false;
             plan.thief_guard_unwalled = false;
+            plan.r5_tactics = false;  // Test the legacy idle holder assignments.
             plan.idle_jobs = rule;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(1500);                                                                       // the batch begins after 400 ticks, the ants have stood idle for 200 by then
@@ -335,6 +336,7 @@ void run_idle_tests() {
         without_war_batch(plan);
         without_gone_batch(plan);                                                                // (no food gone: only the Thief that was seen asks for the posts)
         plan.thief_answer = false;
+        plan.r5_tactics = false;  // Test the legacy idle holder assignments.
         plan.idle_jobs = true;
         Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
         rig.run(120);
@@ -439,7 +441,10 @@ void run_idle_tests() {
                     spec.bots.push_back(b);
                 }
                 spec.factory = [rule](const BotSpec& b) {
-                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) { plan.fire_hats = rule; }));
+                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) {
+                        plan.r5_tactics = false;  // Compare the original Fire Hat and bridge rules.
+                        plan.fire_hats = rule;
+                    }));
                 };
                 const ArenaResult r = play_match(spec);
                 for (const ArenaSeatResult& seat : r.seats) {
@@ -749,7 +754,10 @@ void run_idle_tests() {
     TEST_CASE("AI58.17 Whole Matches Of Four Hard Bots On ISLANDS: The Island Guard Gives Back The Ants That Hold A Load For 600 Ticks With No Bridge Home When The Loaded Rule Is On (The Bridge Planner Digs For Them), And Never With It Off; Every Match Replays") {
         assets::LevelData level;
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
-        for (const uint32_t seed : {1u, 10u}) {   // (rules 20: the guard releases one load on seed 1 and two on seed 10; none on the old seed 13)
+        // Exercise the guard with the ferry running and with the bridge planner alone.
+        // On seed 10 the ferry otherwise prevents the long stranded-load scenario.
+        for (const uint32_t seed : {1u, 10u}) {
+            const bool ferry = seed == 1u;
             uint32_t released[2] = {0, 0};
             for (const int rule : {1, 0}) {
                 ArenaSpec spec;
@@ -763,9 +771,10 @@ void run_idle_tests() {
                     b.level = Level::Hard;
                     spec.bots.push_back(b);
                 }
-                spec.factory = [rule](const BotSpec& b) {
-                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) {
+                spec.factory = [rule, ferry](const BotSpec& b) {
+                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule, ferry](LevelPlan& plan) {
                         plan.bridge_loaded = rule == 1;
+                        plan.island_ferry = ferry;
                         plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the matches whose guards held loads are those of the plan before it)
                         plan.intruder_defence = false;
                         plan.breach = false;

@@ -37,7 +37,7 @@ namespace {
 
 // The plan of a level with the war batch taken out (what the bots played before it)
 LevelPlan without_war(Level level) {
-    LevelPlan p = plan_for(level);
+    LevelPlan p = pre_round5(level);
     without_war_batch(p);
     without_idle_batch(p);                                                                       // (the subject is the war batch: the blows of the idle batch's contact rule are none of its count)
     return p;
@@ -135,7 +135,7 @@ void run_war_tests() {
 
     TEST_CASE("AI24.2 The Mines: A Bomber Of The Economy Lays Them Round A Pile That An Enemy Works, Where Nobody Stands, Far From The Own Hill; None Without The Plan, None At A Pile The Bot Reaches First; An Ant Of A Task Of A Higher Rank Is Not Taken; With The Free Rule Only While An Ant Has Nothing To Harvest")
     {
-        LevelPlan plan = plan_for(Level::Hard);
+        LevelPlan plan = pre_round5(Level::Hard);
         plan.assault = false;
         plan.raider_hunt = false;
         plan.sabotage = false;
@@ -370,7 +370,7 @@ void run_war_tests() {
 
     TEST_CASE("AI24.4 The Raider Hunt: An Enemy Fire Ant Or Bomber Within The Plan's Radius Of The Own Hill Is Hunted Without Walls On The Ring, Not A Worker, Not One Farther Away, Not Without The Plan; The Hunt Of A Raider Is Not A Hunt Of The Walls' Fire Ant")
     {
-        LevelPlan plan = plan_for(Level::Hard);
+        LevelPlan plan = pre_round5(Level::Hard);
         plan.assault = false;
         plan.sabotage = false;
         plan.war_bombers = plan.war_fires = plan.mine_per_pile = plan.mine_gate = 0;
@@ -618,7 +618,7 @@ void run_war_tests() {
         // (c) the mines of a bot that is behind: the world of AI24.2 (a) with the rule of the free ants on - the economy has no hand to spare, so the mines wait for a bot that is level and are laid by
         //     a bot that is behind (1,100 points of a pile of 1,500: war tier 3 at Hard)
         {
-            LevelPlan plan = plan_for(Level::Hard);
+            LevelPlan plan = pre_round5(Level::Hard);
             plan.assault = plan.raider_hunt = plan.sabotage = false;
             plan.war_bombers = 1;
             plan.mine_per_pile = 2;
@@ -643,7 +643,7 @@ void run_war_tests() {
     {
         // the world: six workers of the bot at home with nothing to harvest (no food on the field: the pressure is the deficit in percent of 100, so the scores make the war tier), the enemy ants stand
         // where the case puts them; the assault is of Hard unless a case says otherwise
-        LevelPlan plan = plan_for(Level::Hard);
+        LevelPlan plan = pre_round5(Level::Hard);
         plan.raider_hunt = false;
         plan.sabotage = false;
         plan.war_bombers = plan.war_fires = plan.mine_per_pile = plan.mine_gate = 0;
@@ -764,7 +764,7 @@ void run_war_tests() {
         }
         {   // (f) the Bomber for the mines: a plan with the free rule (the mines wait for an ant with nothing to harvest) asks for it from war tier 3 on - the economy has no hand to spare, the war says it has - and
             //     not at tier 2 or level. Four workers on a pile far away, an enemy worker that walks (the bot sees that the enemy plays)
-            LevelPlan mp = plan_for(Level::Hard);
+            LevelPlan mp = pre_round5(Level::Hard);
             mp.raider_hunt = mp.sabotage = mp.assault = false;
             mp.war_bombers = 1;
             mp.mine_per_pile = 2;
@@ -807,7 +807,7 @@ void run_war_tests() {
         {   // (h) the mines go to the piles of the leader first: two piles in front of the hills of teams 1 and 2, an enemy worker at each, the Bomber of the bot lays one mine at a time; whoever leads is mined
             //     first. The second pile stands where the walk is a little dearer for the enemy than for the bot at one place (y = 37: the first pile is the better by 12 points, the 40 of the leader's
             //     bonus turn it) and a little cheaper at the other (y = 38: the second is the better by 28), so that each run with the other team in the lead shows the rule
-            LevelPlan mp = plan_for(Level::Hard);
+            LevelPlan mp = pre_round5(Level::Hard);
             mp.raider_hunt = mp.sabotage = mp.assault = false;
             mp.war_free_only = false;
             mp.war_bombers = 1;

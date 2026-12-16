@@ -9,6 +9,7 @@ add_library(ants_ai STATIC
     island_info.cpp
     reach_guard.cpp
     refusal_memory.cpp
+    pursuit_watch.cpp
     bomb_detour.cpp
     gate_info.cpp
     gate_goal.cpp
@@ -33,6 +34,9 @@ add_library(ants_ai STATIC
     defence.cpp
     group_fight.cpp
     heal_task.cpp
+    survival_task.cpp
+    trade_evaluator.cpp
+    contact_eta.cpp
     knock.cpp
     chore_worth.cpp
     opportunity_task.cpp

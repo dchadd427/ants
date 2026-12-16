@@ -329,6 +329,7 @@ void run_island_task_tests() {
             without_war_batch(p);
             without_kill_batch(p);                                                                                           // (the match of the premise: before the kill batch)
             without_idle_batch(p);
+            without_score_batch(p);
         });
         m.run(7200);
         std::map<uint32_t, uint64_t> last;

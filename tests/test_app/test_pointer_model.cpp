@@ -233,6 +233,25 @@ void test_cursor_with_own_ants() {
         // the box of the ant reaches into the neighbouring tile: 20 px left of the enemy's centre is still the enemy
         expect_cursor((w + "pointer in the tile next to the enemy but inside its box").c_str(), f.cursor_tile(24, 15, 30, 0), CursorType::Attack);
     }
+    // Issue #72: enemy Combat Ant standing directly to the left of (or directly below) own hill:
+    // clicking the part of its hitbox that overlaps the adjacent hill edge must still show Attack (not Move),
+    // while an own ant overlapping the own hill edge still leaves the hill clickable as Move (for banking).
+    {
+        Fixture h;
+        h.sim.grid_mut().set_anthill(0, TileCoord{36, 20});                              // TREASURE.LVL Green hill [36..39, 20..23]
+        const uint32_t sel = h.spawn(0, AntType::Thief, 32, 24);
+        const uint32_t foe_left = h.spawn(1, AntType::Combat, 35, 22);                   // directly left of own hill: px=1136, hitbox x in [1112, 1160), overlaps hill tile x=36 [1152, 1160)
+        const uint32_t foe_below = h.spawn(1, AntType::Combat, 37, 24);                  // directly below own hill: py=784, hitbox y in [746, 800), overlaps hill tile y=23 [746, 768)
+        const uint32_t own_left = h.spawn(0, AntType::Worker, 35, 20);                   // own ant directly left of own hill: overlaps hill tile (36, 20)
+        (void)foe_left; (void)foe_below; (void)own_left;
+        h.settle();
+        h.hud.select_ant(sel);
+        h.look_at(36, 22);
+        expect_cursor("enemy Combat Ant left of own hill: body centre is Attack", h.cursor_px(h.sx(35 * 32 + 16), h.sy(22 * 32 + 16)), CursorType::Attack);
+        expect_cursor("enemy Combat Ant left of own hill: right hitbox overlap on hill edge (x=36*32+4) is still Attack", h.cursor_px(h.sx(36 * 32 + 4), h.sy(22 * 32 + 16)), CursorType::Attack);
+        expect_cursor("enemy Combat Ant below own hill: upper hitbox overlap on hill edge (y=23*32+20) is still Attack", h.cursor_px(h.sx(37 * 32 + 16), h.sy(23 * 32 + 20)), CursorType::Attack);
+        expect_cursor("own ant left of own hill: hill tile overlap stays Move (banking)", h.cursor_px(h.sx(36 * 32 + 2), h.sy(20 * 32 + 16)), CursorType::Move);
+    }
     Scene fs = make_scene(true);
     Fixture& g = *fs.f;
     g.hud.select_ant(fs.mine);

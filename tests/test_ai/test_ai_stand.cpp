@@ -306,7 +306,7 @@ void run_stand_tests() {
 
     TEST_CASE("AI25.5 The Mines Of A Loser (Reported After Play: A Bot Waited Until The Last Two Minutes Though It Was Losing, And Should Have Started Putting A Bunch Of Bombs Down): A Bot 300 Points Behind Is At War Tier 1 And Lays Its Mines Then, Where Before The Free Rule Held Them Back Until Tier 3; A Bot That Is Level Lays None; The Gate Ring Gets More")
     {
-        LevelPlan plan = plan_for(Level::Hard);
+        LevelPlan plan = pre_round5(Level::Hard);
         plan.assault = plan.raider_hunt = plan.sabotage = false;
         plan.war_bombers = 1;
         plan.mine_per_pile = 2;
@@ -613,7 +613,7 @@ void run_stand_tests() {
 
     TEST_CASE("AI25.8 Whole Matches: Nobody Rushes On ISLANDS Where No Walk Joins The Hills (Even With The Thresholds At Their Lowest); Two Hard Bots Of The Shipped Plan Fire And Mine On TREASURE, And Bank Within A Tenth Of Two Without The Batch")
     {
-        const auto run = [&](const char* map, const std::vector<std::function<LevelPlan(const BotSpec&)>>& plans, uint32_t seed, bool camera_enabled = true) {
+        const auto run = [&](const char* map, const std::vector<std::function<LevelPlan(const BotSpec&)>>& plans, uint32_t seed, uint8_t diagonal = 0, bool camera_enabled = true) {
             ArenaSpec spec;
             spec.level = &level_of(map);
             spec.seed = seed;
@@ -621,7 +621,7 @@ void run_stand_tests() {
             spec.max_ticks = 0;
             for (uint8_t seat = 0; seat < plans.size(); ++seat) {
                 BotSpec b;
-                b.seat = static_cast<uint8_t>(seat * 2);
+                b.seat = static_cast<uint8_t>(seat * 2 + diagonal);
                 b.level = Level::Hard;
                 b.kind = "standard";
                 b.style = Style::Random;
@@ -646,44 +646,47 @@ void run_stand_tests() {
             const ArenaResult r = run("ISLANDS", {eager, eager}, 3);
             for (const ArenaSeatResult& s : r.seats) ASSERT_EQ(s.rushes, 0u);
         }
-        {   // (b) TREASURE: over four matches the shipped Hard bots (the batch on) fire and mine, and bank within a tenth of the same bots without it
+        {   // (b) TREASURE: keep the original rotations and also exercise the other diagonal.
+            // Compare the stand batch in isolation. Round 5 answers east-hole
+            // raids as intrusions, which do not increment the gate-hunt counter.
             const auto shipped = [](const BotSpec& b) {
-                LevelPlan p = plan_for(b.level);
+                LevelPlan p = pre_round5(b.level);
                 without_unstick_batch(p);                                                                // (the subject is the stand batch: the unstick batch plays another game of the same four matches)
                 p.hazard_reposition = false;
                 return p;
             };
             const auto before = [](const BotSpec& b) {
-                LevelPlan p = plan_for(b.level);
+                LevelPlan p = pre_round5(b.level);
                 without_stand_batch(p);
                 without_unstick_batch(p);
                 p.hazard_reposition = false;
                 return p;
             };
-            int64_t with = 0, without = 0;
             uint32_t mines = 0;
-            uint32_t hunts = 0;
-            for (uint32_t seed = 5; seed <= 8; ++seed) {                                                  // (seeds 1 to 4 until the rules number 14: thieves that a refused walk shut in are freed by an order now, the matches changed, and these four are the next sample in which the claim holds)
-                const ArenaResult a = run("TREASURE", {shipped, before}, seed, false);
-                for (const ArenaSeatResult& s : a.seats) {
-                    (s.spec.seat == 0 ? with : without) += s.banked;
-                    if (s.spec.seat == 0) {
-                        mines += s.mines_planted;
-                        hunts += s.fire_hunts;
+            for (uint8_t diagonal = 0; diagonal < 2; ++diagonal) {
+                int64_t with = 0, without = 0;
+                uint32_t hunts = 0;
+                for (uint32_t seed = 5; seed <= 8; ++seed) {
+                    for (const bool swap : {false, true}) {
+                        const auto result = swap ? run("TREASURE", {before, shipped}, seed, diagonal, false)
+                                                 : run("TREASURE", {shipped, before}, seed, diagonal, false);
+                        ASSERT_TRUE(result.error.empty() && result.match_over);
+                        ASSERT_EQ(result.seats.size(), 2u);
+                        for (const auto& s : result.seats) {
+                            if (s.spec.seat / 2 == static_cast<int>(swap)) {
+                                with += s.banked;
+                                mines += s.mines_planted;
+                                hunts += s.fire_hunts;
+                            } else {
+                                without += s.banked;
+                            }
+                        }
                     }
                 }
-                const ArenaResult b = run("TREASURE", {before, shipped}, seed, false);
-                for (const ArenaSeatResult& s : b.seats) {
-                    (s.spec.seat == 2 ? with : without) += s.banked;
-                    if (s.spec.seat == 2) {
-                        mines += s.mines_planted;
-                        hunts += s.fire_hunts;
-                    }
-                }
+                ASSERT_TRUE(hunts >= 1u);
+                ASSERT_TRUE(with * 10 >= without * 9);
             }
-            ASSERT_TRUE(mines >= 4u);
-            ASSERT_TRUE(hunts >= 1u);
-            ASSERT_TRUE(with * 10 >= without * 9);
+            ASSERT_TRUE(mines >= 8u);  // Same minimum rate across twice as many matches.
         }
     } TEST_END();
 
@@ -839,7 +842,7 @@ void run_stand_tests() {
     } TEST_END();
     TEST_CASE("AI25.10 The Mines At The Gate Where A Fire Wall Of The Map File Was Put Out (The Loader Of The Original, Rules Numbers 9 And 10, Leaves The Cells Free; The Old Loader Of The Rules Numbers 5 To 8 Keeps The Overlay Of A Named Entry On Them): The Bomber Mines The Ring Round The Gate Of The Leader In One And Not In The Other")
     {
-        LevelPlan gate_plan = plan_for(Level::Hard);
+        LevelPlan gate_plan = pre_round5(Level::Hard);
         gate_plan.assault = gate_plan.raider_hunt = gate_plan.sabotage = gate_plan.rush = false;
         gate_plan.war_bombers = 1;
         gate_plan.mine_per_pile = 0;

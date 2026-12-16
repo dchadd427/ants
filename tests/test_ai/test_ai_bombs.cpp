@@ -518,7 +518,7 @@ void run_bombs_tests() {
             if (k == Case::Guarded) {
                 for (int i = 0; i < 2; ++i) sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 6, foe.y + 1 + i});
             }
-            LevelPlan plan = plan_for(Level::Hard);
+            LevelPlan plan = pre_round5(Level::Hard);
             plan.breach = k != Case::Off;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             uint32_t stunned = 0, longest = 0;                                                                  // (the Thief's stun after the blast, in ticks)

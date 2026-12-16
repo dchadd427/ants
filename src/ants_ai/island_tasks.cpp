@@ -1,3 +1,4 @@
+#include "ants_ai/contact_eta.hpp"
 #include "ants_ai/island_tasks.hpp"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 
 #include "ants_ai/map_info.hpp"
 #include "ants_sim/movement_tables.hpp"
+#include "standard_tasks_shared.hpp"
 
 namespace ants::ai {
 
@@ -455,6 +457,7 @@ void IslandTask::step_builder(TaskContext& c, uint32_t ant, Builder& b) {
         return;
     }
     b.blocked_since = 0;
+    if ((tactics_.plan.r5_tactics ? cast_threatened(v, *a, t) : tactics_.plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *a, t))) return;
     c.orders.special(ant, t);
     b.ordered = true;
     b.decided = now;

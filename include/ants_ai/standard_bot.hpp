@@ -48,6 +48,7 @@
 #include "ants_ai/gate_task.hpp"
 #include "ants_ai/heal_task.hpp"
 #include "ants_ai/hazard_safety.hpp"
+#include "ants_ai/survival_task.hpp"
 #include "ants_ai/idle_jobs_task.hpp"
 #include "ants_ai/island_expedition.hpp"
 #include "ants_ai/island_ferry.hpp"
@@ -58,6 +59,7 @@
 #include "ants_ai/opportunity_task.hpp"
 #include "ants_ai/plug_task.hpp"
 #include "ants_ai/power_stand.hpp"
+#include "ants_ai/pursuit_watch.hpp"
 #include "ants_ai/refusal_memory.hpp"
 #include "ants_ai/thief_guard.hpp"
 #include "ants_ai/standard_tasks.hpp"
@@ -118,7 +120,9 @@ private:
           power_stand_(kPowerStand, tactics_),
           fight_plan_(kFightPlan, tactics_),
           strip_(kStrip, tactics_),
-          explore_(kExplore) {
+          explore_(kExplore),
+          retreat_(kRetreat, tactics_),
+          pursuit_(tactics_) {
         thief_guard_.attach(&walls_);
         island_.attach(&harvest_);
         expedition_.attach(&island_);
@@ -137,6 +141,8 @@ public:
     // ---- for the tests and the reports ----
     const HarvestTask& harvest() const noexcept { return harvest_; }
     const FightTask& fight() const noexcept { return fight_; }
+    const RetreatTask& retreat() const noexcept { return retreat_; }
+    const PursuitWatch& pursuit() const noexcept { return pursuit_; }
     const CarrierAidTask& aid() const noexcept { return aid_; }
     const WallTask& walls() const noexcept { return walls_; }
     const PowerUpTask& powerups() const noexcept { return powerups_; }
@@ -247,6 +253,9 @@ public:
     static constexpr TaskId kStrip = 35;
     static constexpr TaskId kExplore = 36;
     static constexpr TaskId kHazardSafety = 37;
+    static constexpr TaskId kRetreat = 38;
+    static constexpr TaskId kSurvival = 39;
+    static constexpr TaskId kRingBlock = 40;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -403,6 +412,7 @@ private:
     BrawlTask brawl_;
     OpportunityTask opportunity_;
     MinerFlightTask miner_flight_;
+    SurvivalTask survival_;
     HealTask heal_;
     FlowerLinkTask flower_link_;
     ThiefGuardTask thief_guard_;
@@ -417,6 +427,8 @@ private:
     FightPlanTask fight_plan_;
     StripTask strip_;
     ExploreTask explore_;
+    RetreatTask retreat_;
+    PursuitWatch pursuit_;
     RefusalMemory refusals_;
     void note_repeat(const sim::Command& command, uint64_t tick);
     void note_refused_carriers(const BotView& view);

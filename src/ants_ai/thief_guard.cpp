@@ -43,8 +43,8 @@ size_t wall_east_tiles(const sim::Grid& grid, const HillInfo& hill) noexcept {
 }
 
 // An ant that may be sent: it can strike at all, is of the level's own kind, a Combat Ant, or a Swimmer that stands on land, and is free or holds a chore of rank 2 or less (the economy, the guard, the ferry)
-bool fighter_ok(const BotView& v, const AntLedger& ledger, TaskId mine, const AntView& a, bool idle_only) noexcept {
-    if (!can_strike(v, a) || (idle_only && !a.idle() && ledger.owner(a.id) != mine)) return false;               // (the answer mode: an ant that stands idle, not a worker on its way to a pile)
+bool fighter_ok(const BotView& v, const AntLedger& ledger, TaskId mine, const AntView& a, bool idle_only, bool accept_stun) noexcept {
+    if (!can_strike(v, a, accept_stun) || (idle_only && !a.idle() && ledger.owner(a.id) != mine)) return false;               // (the answer mode: an ant that stands idle, not a worker on its way to a pile)
     if (a.type == sim::AntType::Swimmer) {
         if (!v.has_grid() || v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainWater) return false;
     } else if (a.type != v.default_ant_type() && a.type != sim::AntType::Combat) {
@@ -90,26 +90,67 @@ void ThiefGuardTask::on_command(const sim::Command& command, Bot::Fate fate, uin
 }
 
 void ThiefGuardTask::release_all(TaskContext& c) {
+    const BotView& v = c.view;
+    std::vector<uint32_t> stops;
     for (const auto& m : meets_) {
-        for (const auto& f : m.second.fighters) c.ledger.release(f.first, id());
+        for (const auto& f : m.second.fighters) {
+            if (tactics_.plan.r4_tactics && f.second.struck != 0) {
+                const AntView* a = find_ant(v.mine(), f.first);
+                if (a != nullptr && (a->state == sim::UnitState::Walking || a->state == sim::UnitState::Attacking || v.has_pending_path(f.first))) {
+                    stops.push_back(f.first);
+                }
+            }
+            c.ledger.release(f.first, id());
+        }
+    }
+    if (!stops.empty()) {
+        std::sort(stops.begin(), stops.end());
+        stops.erase(std::unique(stops.begin(), stops.end()), stops.end());
+        c.orders.stop(stops, Priority::Urgent);
     }
     meets_.clear();
 }
 
 void ThiefGuardTask::end_meet(TaskContext& c, std::map<uint32_t, Meet>::iterator it, bool gone) {
-    for (const auto& f : it->second.fighters) c.ledger.release(f.first, id());
+    const BotView& v = c.view;
+    const AntView* e = find_ant(v.others(), it->second.thief);
+    std::vector<uint32_t> stops;
+    for (const auto& f : it->second.fighters) {
+        const AntView* a = find_ant(v.mine(), f.first);
+        if (tactics_.plan.r4_tactics && !gone && f.second.struck != 0 && a != nullptr &&
+            (a->state == sim::UnitState::Walking || a->state == sim::UnitState::Attacking || v.has_pending_path(f.first))) {
+            const bool one_blow = e != nullptr && a->tile.chebyshev_dist(e->tile) <= 1 && e->hp <= blow_damage(a->type);
+            if (!one_blow) {
+                stops.push_back(f.first);
+            }
+        }
+        c.ledger.release(f.first, id());
+    }
+    if (!stops.empty()) {
+        std::sort(stops.begin(), stops.end());
+        stops.erase(std::unique(stops.begin(), stops.end()), stops.end());
+        c.orders.stop(stops, Priority::Urgent);
+    }
     if (gone) ++thieves_gone_;
     meets_.erase(it);
 }
 
-// Whether an enemy Thief is a target now: the loot thief near the hill, the Thief at the raid tile (waited for), the one that comes nearer or stands within the radius (a Thief whose way
-// is shut by the walls is a target only while it stands in front of them)
 bool ThiefGuardTask::wanted(const BotView& v, const HillInfo& hill, const AntView& e, bool gate_closed, uint64_t /*now*/) const {
     const LevelPlan& plan = tactics_.plan;
     const int32_t d = e.tile.chebyshev_dist(hill.raid);
     if (e.state == sim::UnitState::Infiltrating || e.tile == hill.raid) return true;
+    if (plan.r5_tactics) {
+        if (gate_closed || e.holding) return false;
+        const int32_t thief_eta = d * 8;
+        if (thief_eta > 96) return false;
+        for (const auto& s : tactics_.memory.thieves()) {
+            if (s.ant == e.id && s.before.x >= 0 && s.before.chebyshev_dist(hill.raid) < d) return false;
+        }
+        return d <= 3 || e.state == sim::UnitState::Walking;
+    }
     if (e.holding) return d <= kLootRadius && attackable(v, e);
-    if (d > plan.thief_guard_radius) return false;
+    const int32_t eff_radius = plan.thief_guard_radius + (plan.r4_tactics && tactics_.raid_pressure >= 1u ? 4 : 0);
+    if (d > eff_radius) return false;
     if (gate_closed) return false;                                                        // the walls shut the hole: a Thief in front of them is no threat, and nobody stands guard for it
     if (e.state != sim::UnitState::Walking) return true;                                  // it stands (in front of the hole, or after a blow)
     for (const ThiefSighting& s : tactics_.memory.thieves()) {
@@ -146,6 +187,7 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
     size_t blockers = 0;
     size_t strikers = 0;
     for (const auto& f : meet.fighters) (f.second.blocker ? blockers : strikers) += 1;
+    if (plan.r5_tactics) open.clear();
     const size_t want_blockers = std::min<size_t>(open.size() + blockers, plan.thief_guard_block);
     const size_t want_strikers = plan.thief_guard_force;
     if (blockers >= want_blockers && strikers >= want_strikers) return;
@@ -156,10 +198,11 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
         int32_t d;
     };
     std::vector<Cand> cands;
-    const bool unwalled_guard = plan.thief_guard_unwalled && open_east_tiles(grid, hill) > 0 && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50;
+    const bool raid_guard = !plan.r5_tactics && plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
+    const bool unwalled_guard = raid_guard || (plan.thief_guard_unwalled && open_east_tiles(grid, hill) > 0 && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50);
     const bool idle_only = !(plan.thief_guard || unwalled_guard);
     for (const AntView& a : v.mine()) {
-        if (!fighter_ok(v, c.ledger, id(), a, idle_only) || c.ledger.owner(a.id) == id()) continue;
+        if (!fighter_ok(v, c.ledger, id(), a, idle_only, plan.r3_tactics || plan.r5_tactics) || (c.ledger.owner(a.id) == id())) continue;
         const int32_t d = a.tile.chebyshev_dist(centre);
         if (d > static_cast<int32_t>(plan.thief_guard_reach)) continue;
         if (!walk_reaches(c.map, c.seat, a.tile, centre)) continue;
@@ -179,12 +222,14 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
         } else {
             for (size_t n = 0; n < 5 && post.x < 0; ++n) {
                 const sim::TileCoord t = post_of(hill, n);
+                const auto east = east_tiles(hill);
+                if (plan.r5_tactics && std::find(east.begin(), east.end(), t) != east.end()) continue;
                 if (!grid.in_bounds(t) || grid.has_fire_at(t) || grid.has_bomb_at(t) || v.powerup_at(t) != nullptr) continue;
                 if (std::find(used.begin(), used.end(), t) != used.end() || (occupied(v, t) && k.a->tile != t)) continue;
                 if (MapInfo::walkable(grid, c.seat, t, v.walk_context())) post = t;
             }
         }
-        if (post.x < 0 || !c.ledger.take(k.a->id, id())) return false;
+        if (post.x < 0 || (c.ledger.owner(k.a->id) != id() && !c.ledger.take(k.a->id, id()))) return false;
         Fighter f;
         f.blocker = block;
         f.post = post;
@@ -226,7 +271,15 @@ void ThiefGuardTask::run(TaskContext& c, Meet& meet, const AntView& e, const Hil
     size_t ready = 0;
     for (auto it = meet.fighters.begin(); it != meet.fighters.end();) {
         const AntView* a = find_ant(v.mine(), it->first);
-        if (a == nullptr || c.ledger.owner(it->first) != id() || a->hp < 3 || a->holding || a->carried_points > 0) {
+        bool interrupted = false;
+        if (plan.r5_tactics && a != nullptr) {
+            for (const auto& foe : v.others()) {
+                if (foe.type == sim::AntType::Thief || is_ally(v, foe.team) || foe.tile.chebyshev_dist(a->tile) > 4) continue;
+                if (foe.state == sim::UnitState::Attacking && foe.tile.chebyshev_dist(a->tile) <= 1) interrupted = true;
+                for (const Hit& hit : tactics_.memory.hits()) if (hit.ant == a->id) interrupted = true;
+            }
+        }
+        if (interrupted || (plan.r5_tactics && a && a->hp <= 3) || a == nullptr || c.ledger.owner(it->first) != id() || a->hp < 3 || a->holding || a->carried_points > 0) {
             if (a != nullptr && c.ledger.owner(it->first) == id()) c.ledger.release(it->first, id());
             it = meet.fighters.erase(it);
             continue;
@@ -236,11 +289,27 @@ void ThiefGuardTask::run(TaskContext& c, Meet& meet, const AntView& e, const Hil
         const bool at_post = a->tile == f.post || (!f.blocker && a->tile.chebyshev_dist(f.post) <= 1);
         if (at_post && a->idle()) ++ready;
         const bool kill_mode = standing && meet.stood_since != 0 && now >= meet.stood_since + plan.thief_guard_kill_after;
-        if ((!f.blocker || kill_mode) && e_hit && (de <= kStrikeRange || (standing && de <= static_cast<int32_t>(plan.thief_guard_reach)))) {
+        // (r4_tactics) Raid-tile tether: never re-click attack on a Thief once our fighter has already been pulled past kLootRadius.
+        const bool tethered_back = plan.r4_tactics && a->tile.chebyshev_dist(hill.raid) > kLootRadius && de > kStrikeRange;
+        // (r4_tactics) Water-edge safety: sidestep instead of fighting with unbridged water at our back.
+        const bool one_blow_fin = de <= 1 && e.hp <= blow_damage(a->type);
+        const bool water_risk = plan.r4_tactics && !one_blow_fin && a->type != sim::AntType::Swimmer &&
+                                (standard_detail::water_push_danger(v, *a, e) ||
+                                 (de <= 3 && standard_detail::water_backed(v, standard_detail::approach_tile_to(a->tile, e.tile), e)));
+        if (water_risk && a->takes_orders() && now >= f.moved + 25u) {
+            const sim::TileCoord esc = standard_detail::safe_escape_tile(v, c.seat, a->tile, e.tile, f.post);
+            if (!standard_detail::try_mud_hump_chain(c, *a, esc)) c.orders.move({a->id}, esc, Priority::Urgent);
+            f.moved = now;
+            f.sent = kPending;
+        } else if (tethered_back && now >= f.moved + 30u && v.powerup_at(f.post) == nullptr && !grid.has_fire_at(f.post) && !grid.has_bomb_at(f.post)) {
+            c.orders.move({a->id}, f.post, Priority::Urgent);
+            f.moved = now;
+            f.sent = kPending;
+        } else if ((!f.blocker || kill_mode) && e_hit && (de <= kStrikeRange || (standing && de <= static_cast<int32_t>(plan.thief_guard_reach)))) {
             // the blow: an idle fighter at once (the order that left a few ticks ago has struck by now), a fighter that walks at the target when its order is old
             const bool idle_again = a->idle() && !v.has_pending_path(a->id) && (f.struck == 0 || now >= f.struck + kBlowGap);
             const bool stale = a->state == sim::UnitState::Walking && f.struck != 0 && now >= f.struck + kChaseGap && de > 1;
-            if (idle_again || stale) {
+            if (idle_again || stale || (a->state == sim::UnitState::Stunned && standard_detail::orderable_now(*a, plan.r3_tactics || plan.r5_tactics))) {
                 c.orders.attack({a->id}, e.tile, Priority::Urgent);
                 f.struck = now;
                 f.sent = kPending;
@@ -277,10 +346,17 @@ void ThiefGuardTask::step(TaskContext& c) {
     }
     const sim::Grid& grid = v.grid();
     const bool gate_closed = open_east_tiles(grid, hill) == 0;
-    const bool unwalled_guard = plan.thief_guard_unwalled && !gate_closed && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50;
-    if (!(plan.thief_guard || plan.thief_answer || unwalled_guard)) {
-        if (!meets_.empty()) release_all(c);
+    const bool raid_guard = !plan.r5_tactics && plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
+    const bool unwalled_guard = raid_guard || (plan.thief_guard_unwalled && !gate_closed && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50);
+    if (plan.r5_tactics && gate_closed) {
+        release_all(c);
         return;
+    }
+    if (!plan.r5_tactics || !plan.thief_guard_unwalled) {
+        if (!(plan.thief_guard || plan.thief_answer || unwalled_guard)) {
+            if (!meets_.empty()) release_all(c);
+            return;
+        }
     }
     for (auto it = rest_.begin(); it != rest_.end();) it = it->second <= now ? rest_.erase(it) : std::next(it);
     // the meetings in hand: the Thief is still a target, or was a moment ago
@@ -294,6 +370,10 @@ void ThiefGuardTask::step(TaskContext& c) {
         if (e->state == sim::UnitState::Walking) m.stood_since = 0;
         else if (m.stood_since == 0) m.stood_since = now;
         if (wanted(v, hill, *e, gate_closed, now)) m.last_threat = now;
+        else if (plan.r5_tactics) {
+            end_meet(c, it++, false);
+            continue;
+        }
         const bool raiding = e->state == sim::UnitState::Infiltrating || e->tile == hill.raid;
         const uint64_t limit = raiding ? kRaidWait + 120u : plan.thief_guard_ticks;
         if (now > m.last_threat + kLingerTicks || now > m.started + std::max<uint64_t>(limit, plan.thief_guard_ticks)) {
@@ -307,6 +387,7 @@ void ThiefGuardTask::step(TaskContext& c) {
     std::vector<const AntView*> targets;
     for (const AntView& e : v.others()) {
         if (e.type != sim::AntType::Thief || e.hp == 0 || is_ally(v, e.team) || meets_.count(e.id) != 0) continue;
+        if (plan.r4_tactics && tactics_.is_chase_shunned(e.id, now) && e.state != sim::UnitState::Infiltrating && e.tile != hill.raid && e.tile.chebyshev_dist(hill.raid) > kLootRadius) continue;
         const auto rest = rest_.find(e.id);
         if (rest != rest_.end() && rest->second > now && e.state != sim::UnitState::Walking) continue;         // (one that stands in front of the hole is left alone while the bot rests; one that walks in is met)
         if (wanted(v, hill, e, gate_closed, now)) targets.push_back(&e);

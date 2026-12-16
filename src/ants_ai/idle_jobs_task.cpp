@@ -35,6 +35,21 @@ void IdleJobsTask::step(TaskContext& c) {
         return;
     }
     const sim::Grid& grid = v.grid();
+    if (plan.r5_tactics) {
+        // An intercept can end on the ignition column. Clear it even if the keeper is still en route.
+        const auto east = east_tiles(hill);
+        for (const auto& a : v.mine()) {
+            if (!a.idle() || a.holding || a.carried_points || a.type == sim::AntType::Fire ||
+                !c.ledger.is_free(a.id) || std::find(east.begin(), east.end(), a.tile) == east.end()) continue;
+            for (int32_t dy : {0, -1, 1}) {
+                const sim::TileCoord aside{a.tile.x + 1, a.tile.y + dy};
+                if (!MapInfo::walkable(grid, c.seat, aside, v.walk_context()) || occupied(v, aside) ||
+                    grid.has_bomb_at(aside) || v.powerup_at(aside)) continue;
+                c.orders.move({a.id}, aside, Priority::Normal);
+                break;
+            }
+        }
+    }
     // who stands idle with empty hands and no task, and since when
     std::map<uint32_t, Idle> next;
     for (const AntView& a : v.mine()) {
@@ -89,7 +104,7 @@ void IdleJobsTask::step(TaskContext& c) {
         const AntView* a = find_ant(v.mine(), it->first);
         const bool owned = a != nullptr && c.ledger.owner(it->first) == id();
         const bool post_ok = std::find(open.begin(), open.end(), it->second.tile) != open.end() || (a != nullptr && a->tile == it->second.tile);
-        if (!owned || !hold_on || !post_ok || a->hp < 5 || a->holding || a->carried_points > 0 || v.ticks_left() < 200) {
+        if (plan.r5_tactics || !owned || !hold_on || !post_ok || a->hp < 5 || a->holding || a->carried_points > 0 || v.ticks_left() < 200) {
             if (owned) c.ledger.release(it->first, id());
             it = holders_.erase(it);
             continue;
@@ -114,7 +129,7 @@ void IdleJobsTask::step(TaskContext& c) {
             }
         }
     }
-    if (!hold_on || v.ticks_left() < 400) return;
+    if (plan.r5_tactics || !hold_on || v.ticks_left() < 400) return;
     // the posts in front of the hole: one ant for each open tile that has none
     std::vector<sim::TileCoord> free_posts;
     for (const sim::TileCoord& t : open) {
