@@ -61,6 +61,9 @@
         </nav>
       </div>
 
+      <!-- Top-bar single status toast slot -->
+      <div id="toastContainer" class="toast-container" role="region" aria-label="Status notifications" aria-live="polite" aria-atomic="true"></div>
+
       <div class="nav-right">
         <span id="devServerBadge" class="dev-pill hidden" title="Connected to local development server">
           DEV &middot; localhost:8080
@@ -1487,9 +1490,6 @@
         <div class="splash-status">Connecting to Ants &amp; Uncles&hellip;</div>
       </div>
     </div>
-
-    <!-- Toast Notifications -->
-    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
   </div>
 
   <script src="../src/themes.js"></script>
