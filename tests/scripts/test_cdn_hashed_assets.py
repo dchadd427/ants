@@ -324,7 +324,7 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
         self.assertNotIn('"*"', cors_map)
         self.assertNotIn("$http_origin;", cors_map)
 
-    def test_dockerfile_and_build_web_wiring(self):
+    def test_dockerfile_compose_and_build_web_wiring(self):
         dockerfile = stats.read("Dockerfile")
         build_web = stats.read("build_web.sh")
         self.assertIn("COPY tools/hash_game_assets.py /src/tools/hash_game_assets.py", dockerfile)
@@ -335,6 +335,11 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
         self.assertIn('ln "$f.gz" "assets/$h/$f.gz"', runner)
         self.assertIn("tools/hash_game_assets.py", build_web)
         self.assertIn('--asset-origin "${ANTS_ASSET_ORIGIN:-}"', build_web)
+        for compose in ("docker-compose.yml", "docker-compose.stack.yml", "docker-compose.staging.yml"):
+            with self.subTest(compose=compose):
+                yml = stats.read(compose)
+                self.assertIn("ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}", yml)
+                self.assertIn("ANTS_ASSET_ALLOW_ORIGIN: ${ANTS_ASSET_ALLOW_ORIGIN:-}", yml)
 
 
 def _posix_sh():
@@ -345,7 +350,7 @@ def _posix_sh():
 
 @unittest.skipUnless(_posix_sh(), "POSIX /bin/sh runtime tests run on Linux/macOS")
 class WebLogAssetOriginTests(unittest.TestCase):
-    def _run_web_log(self, env_overrides, argv, with_html=True):
+    def _run_web_log(self, env_overrides, argv, with_html=True, html_content=None):
         tmp = tempfile.mkdtemp(prefix="ants_weblog_cdn.")
         log_dir = os.path.join(tmp, "logs")
         runtime_dir = os.path.join(tmp, "runtime")
@@ -359,9 +364,14 @@ class WebLogAssetOriginTests(unittest.TestCase):
             f.write("worker_processes auto;\nhttp {\n    include /etc/nginx/conf.d/*.conf;\n}\n")
         if with_html:
             os.makedirs(html_dir, exist_ok=True)
+            body = (
+                html_content
+                if html_content is not None
+                else '<body data-asset-origin="" data-data-hash="11111111"></body>\n'
+            )
             for page in ("index.html", "play.html"):
                 with open(os.path.join(html_dir, page), "w", encoding="utf-8") as f:
-                    f.write('<body data-asset-origin="" data-data-hash="11111111"></body>\n')
+                    f.write(body)
         stub = os.path.join(tmp, "nginx")
         with open(stub, "w", encoding="utf-8") as f:
             f.write(
@@ -439,7 +449,9 @@ class WebLogAssetOriginTests(unittest.TestCase):
         self.assertIn('game "$ants_csp_common; script-src \'self\' %s \'wasm-unsafe-eval\' \'unsafe-eval\';' % origin, code)
         # Lobby and generic pages must NOT gain the CDN origin in script-src
         self.assertIn("lobby \"$ants_csp_common; script-src 'self'; frame-ancestors 'none'\";", code)
-        # Runtime HTML stamped and aliased via exact locations
+        # Runtime HTML stamped and aliased via exact locations (clean /play rewrites internally to /play.html)
+        self.assertEqual(code.count("location = /play {"), 1)
+        self.assertIn("rewrite ^ /play.html last;", code)
         for page in ("index.html", "play.html"):
             self.assertIn('data-asset-origin="%s"' % origin, rendered_html[page])
             self.assertIn("location = /%s {" % page, code)
@@ -449,6 +461,62 @@ class WebLogAssetOriginTests(unittest.TestCase):
             '"~^(?:GET|HEAD) /assets/[0-9a-f]{8}/index\\.(?:data|wasm|js)\\|https://staging\\.example\\.org\\z" "https://staging.example.org";',
             code,
         )
+
+    def test_minified_unquoted_and_alternate_asset_origin_attributes_are_stamped(self):
+        origin = "https://assets.playants.org"
+        want = 'data-asset-origin="%s"' % origin
+        cases = (
+            (
+                "minified_unquoted_empty",
+                "<body data-build-ver=1700 data-data-size=42 data-asset-origin= data-data-hash=11111111 data-wasm-hash=22222222 data-js-hash=33333333></body>\n",
+                "<body data-build-ver=1700 data-data-size=42 %s data-data-hash=11111111 data-wasm-hash=22222222 data-js-hash=33333333></body>\n" % want,
+            ),
+            (
+                "minified_unquoted_empty_before_gt",
+                "<body data-build-ver=1700 data-asset-origin=></body>\n",
+                "<body data-build-ver=1700 %s></body>\n" % want,
+            ),
+            (
+                "minified_unquoted_non_empty",
+                "<body data-asset-origin=https://old.example data-data-hash=11111111></body>\n",
+                "<body %s data-data-hash=11111111></body>\n" % want,
+            ),
+            (
+                "minified_unquoted_non_empty_before_gt",
+                "<body data-asset-origin=https://old.example></body>\n",
+                "<body %s></body>\n" % want,
+            ),
+            (
+                "bare_boolean_before_space",
+                "<body data-asset-origin data-data-hash=11111111></body>\n",
+                "<body %s data-data-hash=11111111></body>\n" % want,
+            ),
+            (
+                "bare_boolean_before_gt",
+                "<body data-asset-origin></body>\n",
+                "<body %s></body>\n" % want,
+            ),
+            (
+                "single_quoted_empty",
+                "<body data-asset-origin='' data-data-hash='11111111'></body>\n",
+                "<body %s data-data-hash='11111111'></body>\n" % want,
+            ),
+            (
+                "double_quoted_non_empty",
+                '<body data-asset-origin="https://old.example" data-data-hash="11111111"></body>\n',
+                '<body %s data-data-hash="11111111"></body>\n' % want,
+            ),
+        )
+        for label, src_html, expected_html in cases:
+            with self.subTest(label=label):
+                rc, stderr, _, _, rendered_html, _ = self._run_web_log(
+                    {"ANTS_ASSET_ORIGIN": origin},
+                    ["__STUB_NGINX__", "-g", "daemon off;"],
+                    html_content=src_html,
+                )
+                self.assertEqual(rc, 0, stderr)
+                for page in ("index.html", "play.html"):
+                    self.assertEqual(rendered_html[page], expected_html, page)
 
     def test_invalid_asset_origin_fails_closed(self):
         bad_origins = [
@@ -611,6 +679,145 @@ class LiveNginxImmutableAssetsTest(unittest.TestCase):
         missing = H.fetch(self.port, "/assets/00000000/index.data")
         self.assertEqual(missing.status, 404)
         self.assertNotIn("immutable", (missing.get("cache-control") or ""))
+
+    @unittest.skipUnless(_posix_sh(), "POSIX /bin/sh runtime tests run on Linux/macOS")
+    def test_runtime_web_log_serves_stamped_minified_play_and_join_html(self):
+        origin = "https://assets.playants.org"
+        tmp = tempfile.mkdtemp(prefix="ants_cdn_live_wl.")
+        proc = None
+        try:
+            docroot = os.path.join(tmp, "html")
+            maps = os.path.join(tmp, "maps")
+            folder = os.path.join(tmp, "live")
+            logs = os.path.join(tmp, "logs")
+            runtime = os.path.join(tmp, "runtime")
+            os.makedirs(docroot)
+            os.makedirs(maps)
+            for sub in ("tmp", "cache_stats", "cache_history", "cache_hub_pics"):
+                os.makedirs(os.path.join(folder, sub), exist_ok=True)
+            minified = (
+                "<!doctype html><html><body data-build-ver=1700 data-data-size=42 "
+                "data-asset-origin= data-data-hash=11111111 data-wasm-hash=22222222 "
+                "data-js-hash=33333333></body></html>\n"
+            )
+            for page in ("index.html", "play.html"):
+                with open(os.path.join(docroot, page), "w", encoding="utf-8") as f:
+                    f.write(minified)
+            with open(os.path.join(docroot, "lobby.html"), "w", encoding="utf-8") as f:
+                f.write("<!doctype html><html><body>lobby</body></html>\n")
+
+            port = H.free_port()
+            upstream = H.free_port()
+            text = H.RAW
+            for old, new, count in (
+                ("    listen 80;", "    listen 127.0.0.1:%d;" % port, 1),
+                ("    listen [::]:80;", "", 1),
+            ):
+                assert text.count(old) == count, old
+                text = text.replace(old, new)
+            text = text.replace("/usr/share/nginx/html", docroot).replace("/srv/community-maps", maps)
+            text = (
+                text.replace("/var/cache/nginx/ants_stats", folder + "/cache_stats")
+                .replace("/var/cache/nginx/ants_history", folder + "/cache_history")
+                .replace("/var/cache/nginx/ants_hub_pics", folder + "/cache_hub_pics")
+            )
+            text, n = re.subn(
+                r"set \$(\w+) [a-z-]+:\d+;",
+                lambda m: "set $%s 127.0.0.1:%d;" % (m.group(1), upstream),
+                text,
+            )
+            assert n >= 10, n
+            text = text.replace(
+                "access_log /var/log/ants/web.log ants_noquery;",
+                "access_log %s/access.log ants_noquery;" % folder,
+            ).replace("error_log /var/log/ants/web.log", "error_log %s/loc.log" % folder)
+
+            site_conf = os.path.join(folder, "site.conf")
+            main_conf = os.path.join(folder, "nginx.conf")
+            with open(site_conf, "w", encoding="utf-8") as f:
+                f.write(text)
+            with open(main_conf, "w", encoding="utf-8") as f:
+                f.write(
+                    "daemon off;\nmaster_process off;\npid %(t)s/nginx.pid;\nerror_log %(t)s/error.log;\n"
+                    "events { worker_connections 256; }\nhttp {\n  %(mime)s\n  default_type application/octet-stream;\n"
+                    "  sendfile on;\n  client_body_temp_path %(t)s/tmp/b;\n  proxy_temp_path %(t)s/tmp/p;\n"
+                    "  fastcgi_temp_path %(t)s/tmp/f;\n  uwsgi_temp_path %(t)s/tmp/u;\n"
+                    "  scgi_temp_path %(t)s/tmp/s;\n  include /etc/nginx/conf.d/*.conf;\n}\n"
+                    % {"t": folder, "mime": H.mime_line()}
+                )
+            env = {
+                "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                "ANTS_LOG_DIR": logs,
+                "ANTS_LOG_TICK": "3600",
+                "ANTS_NGINX_MAIN_CONF": main_conf,
+                "ANTS_NGINX_SITE_CONF": site_conf,
+                "ANTS_NGINX_RUNTIME_DIR": runtime,
+                "ANTS_HTML_DIR": docroot,
+                "ANTS_ASSET_ORIGIN": origin,
+            }
+            proc = subprocess.Popen(
+                [_posix_sh(), WEB_LOG_SH, H.nginx_binary(), "-p", folder],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                start_new_session=True,
+            )
+            for _ in range(100):
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=0.5).close()
+                    break
+                except OSError:
+                    if proc.poll() is not None:
+                        message = proc.stderr.read().decode(errors="replace")
+                        if "unknown directive" in message:
+                            self.skipTest("this nginx lacks a module that the file needs: " + message.strip()[:200])
+                        self.fail("nginx via web-log.sh would not start: " + message[:600])
+                    time.sleep(0.05)
+            else:
+                self.fail("nginx via web-log.sh did not come up")
+
+            # Clean URL /play serves runtime-stamped play.html with CDN CSP
+            play = H.fetch(port, "/play")
+            self.assertEqual(play.status, 200)
+            play_body = play.body.decode("utf-8")
+            self.assertIn('data-asset-origin="%s"' % origin, play_body)
+            self.assertNotIn("data-asset-origin= ", play_body)
+            play_csp = play.get("content-security-policy") or ""
+            self.assertIn("script-src 'self' %s 'wasm-unsafe-eval' 'unsafe-eval'" % origin, play_csp)
+            self.assertIn("connect-src 'self' %s " % origin, play_csp)
+            self.assertIn("img-src 'self' data: blob: https://cdn.buymeacoffee.com %s;" % origin, play_csp)
+
+            # /?join=... serves runtime-stamped index.html with CDN CSP
+            join = H.fetch(port, "/?join=ABCD")
+            self.assertEqual(join.status, 200)
+            self.assertIn('data-asset-origin="%s"' % origin, join.body.decode("utf-8"))
+            self.assertIn("script-src 'self' %s 'wasm-unsafe-eval' 'unsafe-eval'" % origin, join.get("content-security-policy") or "")
+
+            # / (lobby) stays on lobby.html without CDN origin in script-src
+            lobby = H.fetch(port, "/")
+            self.assertEqual(lobby.status, 200)
+            self.assertIn("lobby", lobby.body.decode("utf-8"))
+            self.assertNotIn("script-src 'self' %s" % origin, lobby.get("content-security-policy") or "")
+
+            # /play.html still 301-redirects to clean /play
+            redir = H.fetch(port, "/play.html?map=TREASURE.LVL")
+            self.assertEqual(redir.status, 301)
+            self.assertEqual(redir.get("location"), "/play?map=TREASURE.LVL")
+        finally:
+            if proc is not None:
+                try:
+                    os.killpg(proc.pid, signal.SIGTERM)
+                    proc.wait(5)
+                except (ProcessLookupError, OSError):
+                    pass
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except (ProcessLookupError, OSError):
+                        pass
+                if proc.stderr:
+                    proc.stderr.close()
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":
