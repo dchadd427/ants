@@ -292,7 +292,7 @@ test('polling restores keyboard focus without undoing Escape', () => {
   assert.equal(ctx.grid.firstChild.attrs['aria-describedby'], undefined);
 });
 
-test('Mode 187 live cards display per-player kills, living ants, elimination status, and active colony count (#98)', () => {
+test('Mode 187 live cards display unambiguous kills, living ants, elimination status, and readable full-width rows (#98, #148)', () => {
   const ctx = setup();
   const match187 = {
     id: 'm187', map: 'GAUNTLET.LVL', seconds: 90, mode: '187',
@@ -305,17 +305,31 @@ test('Mode 187 live cards display per-player kills, living ants, elimination sta
     ants: [7, 4, 0, 0],
   };
   const card = ctx.buildLiveMatchCard(match187);
+  assert.match(card.className, /\bmode-187-card\b/);
   const roster = card.children[2];
   const chips = roster.children;
   assert.equal(chips.length, 4);
-  assert.match(chips[0].textContent, /Alice.*9K · 7/);
-  assert.match(chips[1].textContent, /Pip.*3K · 4/);
-  assert.match(chips[2].textContent, /Bob.*1K · OUT/);
+  assert.match(chips[0].textContent, /Alice.*9 kills · 7 ants/);
+  assert.match(chips[1].textContent, /Pip.*3 kills · 4 ants/);
+  assert.match(chips[2].textContent, /Bob.*1 kill · OUT/);
   assert.match(chips[2].className, /eliminated-seat/);
   assert.match(chips[3].textContent, /Cara.*Left/);
   assert.match(chips[3].className, /eliminated-seat/);
+  for (const chip of chips) {
+    assert.doesNotMatch(chip.textContent, /\b\d+K\b/, 'Mode 187 chips must not use deceiving K suffix');
+  }
   const footer = card.children[3];
   assert.match(footer.textContent, /Last Colony · 2\/4 active/);
+
+  // Singular/zero kill & ant grammar check
+  const single187 = {
+    id: 'm187-one', map: 'TINY.LVL', seconds: 30, mode: '187',
+    players: ['Green (Turtle (bot, Medium))', 'Red (Bumble (bot, Hard))'],
+    scores: [0, 1], sides: [0, 1], kills: [0, 1], deaths: [0, 0], hatches: [0, 0], ants: [1, 2],
+  };
+  const singleCard = ctx.buildLiveMatchCard(single187);
+  assert.match(singleCard.children[2].children[0].textContent, /Turtle.*0 kills · 1 ant/);
+  assert.match(singleCard.children[2].children[1].textContent, /Bumble.*1 kill · 2 ants/);
 
   // Popover shows Out badge for eliminated seat and falls back to scores when kills omitted
   const portal = new Element('div');
@@ -326,7 +340,13 @@ test('Mode 187 live cards display per-player kills, living ants, elimination sta
 
   const legacy187 = { id: 'old187', map: 'TINY.LVL', seconds: 45, mode: '187', players: ['Green (Alice)', 'Red (Bob)'], scores: [6, 2] };
   const legacyCard = ctx.buildLiveMatchCard(legacy187);
-  assert.match(legacyCard.children[2].children[0].textContent, /Alice.*6K/);
+  assert.match(legacyCard.children[2].children[0].textContent, /Alice.*6 kills/);
+  assert.doesNotMatch(legacyCard.children[2].children[0].textContent, /\b6K\b/);
   ctx.renderLiveStatsPopoverContent(portal, legacy187);
   assert.equal(portal.children[1].children[1].children[0].children[1].textContent, '6');
+
+  // CSS gives live-card rosters full-width single-column rows in tile view so names are not squished to 1 letter
+  const css = require('node:fs').readFileSync(require.resolve('../renderer/styles.css'), 'utf8');
+  assert.match(css, /\.view-tiles\s+\.live-card\s+\.card-roster\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
+  assert.match(css, /\.seat-name\s*\{[^}]*flex:\s*1\s+1\s+auto/);
 });
