@@ -65,9 +65,13 @@ uint32_t blow_damage(sim::AntType type) noexcept { return type == sim::AntType::
 uint32_t blows_to_kill(uint32_t hp, uint32_t damage) noexcept { return damage == 0 ? hp : (hp + damage - 1) / damage; }
 
 Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap,
-                        const std::map<uint32_t, uint64_t>* strikers, uint64_t now) {
+                        const std::map<uint32_t, uint64_t>* strikers, uint64_t now, const HillInfo* defended) {
     std::vector<std::pair<uint32_t, uint32_t>> near;                              // (hit points, damage)
     for (const AntView& e : view.others()) {
+        // A Thief busy raiding is a target, not another escort for the caster.
+        if (defended && in_base(*defended, centre) && e.type == sim::AntType::Thief &&
+            e.tile.chebyshev_dist(defended->raid) <= 5 && e.state != sim::UnitState::Attacking &&
+            (!strikers || !strikers->count(e.id) || now > strikers->at(e.id) + 120u)) continue;
         if (strikers != nullptr && e.holding && e.id != exclude && e.tile.chebyshev_dist(centre) <= radius &&
             !(view.ally() < sim::MAX_PLAYERS && e.team == view.ally())) {
             const auto it = strikers->find(e.id);

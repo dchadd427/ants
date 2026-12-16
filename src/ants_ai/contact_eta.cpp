@@ -146,34 +146,19 @@ bool cast_threatened(const BotView& v, const AntView& a, Tile target) {
     Cast clip = Cast::DigLand;
     if (a.type == sim::AntType::Fire) clip = grid.has_fire_at(target) ? Cast::Extinguish : Cast::Ignite;
     if (a.type == sim::AntType::Bomber) clip = grid.has_bomb_at(target) ? Cast::Defuse : Cast::Plant;
-    // Even the fastest possible walk cannot beat a guard who can
-    // already cover every legal approach. Avoid a map-wide caster search.
-    const int32_t min_window = 6 * std::max(0, a.tile.chebyshev_dist(target) - 1) + 6 + static_cast<int32_t>(clip);
-    if (min_window >= 95) {
-        bool covered = true;
-        for (uint8_t dir = 0; dir < 8; dir = static_cast<uint8_t>(dir + 2)) {
-            const auto delta = sim::movement::dir_delta(dir);
-            const Tile side{target.x + delta.dcol, target.y + delta.drow};
-            if (!grid.in_bounds(side) || (!MapInfo::walkable(grid, a.team, side, v.walk_context()) &&
-                !(a.type == sim::AntType::Fire && grid.has_fire_at(side)) && a.type != sim::AntType::Swimmer)) continue;
-            if (contact(v, side, 90, true) > 90) {
-                covered = false;
-                break;
-            }
-        }
-        if (covered) return true;
-    }
+    // Distant dispatch checks the clip locally. Recheck travel time on approach.
     Tile approach{};
     const int32_t walk = route(v, a, target, 1, [&](Tile t) {
         return std::abs(t.x - target.x) + std::abs(t.y - target.y) == 1;
     }, approach, false, kNoContact);
     if (walk == kNoContact) return true;
-    const int32_t window = walk + 6 + static_cast<int32_t>(clip);
+    const int32_t window = (a.tile.chebyshev_dist(target) <= 6 ? walk : 0) + 6 + static_cast<int32_t>(clip);
     return contact(v, approach, window, true) <= window;
 }
 
 bool abort_walk_in(TaskContext& c, const AntView& a, Tile target) {
     if (a.state != sim::UnitState::Walking && a.state != sim::UnitState::Idle) return false;
+    if (a.tile.chebyshev_dist(target) > 6) return false;
     if (!cast_threatened(c.view, a, target)) return false;
     c.orders.stop({a.id}, Priority::Urgent);
     return true;

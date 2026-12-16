@@ -646,14 +646,15 @@ void run_stand_tests() {
             for (const ArenaSeatResult& s : r.seats) ASSERT_EQ(s.rushes, 0u);
         }
         {   // (b) TREASURE: keep the original rotations and also exercise the other diagonal.
-            // On 0/2 the safe approaches overlap carrier lanes. On 1/3 the Bomber has room to plant.
+            // Compare the stand batch in isolation. Round 5 answers east-hole
+            // raids as intrusions, which do not increment the gate-hunt counter.
             const auto shipped = [](const BotSpec& b) {
-                LevelPlan p = plan_for(b.level);
+                LevelPlan p = pre_round5(b.level);
                 without_unstick_batch(p);                                                                // (the subject is the stand batch: the unstick batch plays another game of the same four matches)
                 return p;
             };
             const auto before = [](const BotSpec& b) {
-                LevelPlan p = plan_for(b.level);
+                LevelPlan p = pre_round5(b.level);
                 without_stand_batch(p);
                 without_unstick_batch(p);
                 return p;

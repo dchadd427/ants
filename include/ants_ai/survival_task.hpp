@@ -12,6 +12,7 @@ public:
 
 private:
     struct Job {
+        uint64_t evade_until{0};
         uint64_t retry{0};
         uint64_t hurt_until{0};
         bool healing{false};
