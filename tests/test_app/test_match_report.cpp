@@ -1230,7 +1230,7 @@ int main(int argc, char* argv[]) {
         Played hellraiser, treasure, popcorn;
     };
     const auto matches = []() -> const Matches& {
-        static const Matches m = {play_bots("HELLRAISER.lvl", 1, 6000, true), play_bots("TREASURE.LVL", 8, 4000, true), play_bots("POPcOrN.lvl", 12, 6000, true)};
+        static const Matches m = {play_bots("HELLRAISER.lvl", 1, 6000, true), play_bots("TREASURE.LVL", 2, 4000, true), play_bots("POPcOrN.lvl", 12, 6000, true)};
         return m;
     };
 

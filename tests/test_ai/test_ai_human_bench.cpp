@@ -11,6 +11,14 @@
 //           the own gate ring is burning with 0 Fire Ants alive.
 //   AI62.6  Multi-seed TREASURE.LVL benchmark regression (Hard vs HumanStyleBot, rotated seats): replayable, zero filtered/rejected orders, Hard competitive.
 //   AI62.7  Multi-seed SMALL.LVL benchmark regression (Hard vs HumanStyleBot, rotated seats): replayable, zero filtered/rejected orders, Hard competitive.
+//   AI62.8  Issue #72 boxed-in recovery: trapped laden Thieves with 0 Fire Ants equip reachable Fire Hat and extinguish sealing ring.
+//   AI62.9  Issue #72 enemy-base disengage & retreat hysteresis.
+//   AI62.10 Issue #81 multi-ant chase leash & base_guard_strength counting carrying home defenders.
+//   AI62.11 Issue #81 full-HP gate & pre-sabotage healing for wounded Fire Ant.
+//   AI62.12 Issue #81 protect-the-lead score-lead discipline (lead_tier 0/1/2 + sabotage/harass lockdown).
+//   AI62.13 Issue #81 vulnerable special-cast threat guard (Fire, Bomber, land-Swimmer blocked; underwater Swimmer NOT blocked).
+//   AI62.14 Issue #81 non-Fire ant activity when base is fired in (defensive home mining at low ant count).
+//   AI62.15 Issue #81 passive Fire Ant self-defence under reserve, anti-water escape & HUD-parity mud-humping chain.
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -21,9 +29,12 @@
 
 #include "ai_test.hpp"
 #include "ants_ai/arena.hpp"
+#include "ants_ai/defence.hpp"
 #include "ants_ai/standard_bot.hpp"
+#include "ants_sim/movement_tables.hpp"
 #include "b41_helpers.hpp"
 #include "bench_aggressor.hpp"
+#include "flower_lab.hpp"
 
 using namespace ai_test;
 using namespace ants;
@@ -371,5 +382,310 @@ void run_human_bench_tests() {
         ASSERT_TRUE(rig.as<StandardBot>().retreat().started() >= 1u);
         ASSERT_TRUE(alive(sim, combat));
         ASSERT_TRUE(sim.get_unit(combat).pos.chebyshev_dist(own) < start_home_dist - 6);
+    } TEST_END();
+
+    TEST_CASE("AI62.10 Issue #81 Multi-Ant Chase Leash & Base Guard Strength: Carrying Home Defenders Count Inside Enemy Base And 3-Ant Pack Aborts Chasing Fleeing Runner Into Enemy Perimeter") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6211);
+        const TileCoord foe = kFightHills[1];
+        const uint32_t a1 = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{38, 10});
+        const uint32_t a2 = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{38, 11});
+        const uint32_t a3 = sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{38, 12});
+        // Spare home ants so we are well above reserve
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{8, 8});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{9, 8});
+        // Enemy Fire runner + 2 food-carrying base defenders standing inside foe's base
+        const uint32_t runner = sim.spawn_unit(1, sim::AntType::Fire, TileCoord{39, 10});
+        const uint32_t gd1 = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x - 1, foe.y + 6});
+        const uint32_t gd2 = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x, foe.y + 6});
+        sim.get_unit(gd1).pick_up_food(1, 25);
+        sim.get_unit(gd2).pick_up_food(1, 25);
+
+        // Verify base_guard_strength counts food-carrying defenders inside in_base(foe), whereas plain enemy_strength ignores them
+        const MapInfo map(sim);
+        const BotView v = BotView::build(sim, 0, &map);
+        const Strength plain = enemy_strength(v, TileCoord{foe.x - 1, foe.y + 6}, 3, 0u, 3u);
+        const Strength guarded = base_guard_strength(v, map, 1, TileCoord{foe.x - 1, foe.y + 6}, 3, 3u);
+        ASSERT_EQ(plain.n, 0u);
+        ASSERT_EQ(guarded.n, 2u);
+
+        // Runner hits our Fire Ant, then flees straight back into its own base perimeter where gd1 & gd2 stand guard
+        LevelPlan plan = peace_plan(Level::Hard);
+        plan.r3_tactics = true;
+        plan.score_discipline = true;
+        plan.idle_swap = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        sim.issue_group_attack_order({runner}, TileCoord{38, 10});
+        rig.run(16);
+        sim.issue_group_move_order({runner}, TileCoord{foe.x - 1, foe.y + 5});
+        rig.run(240);
+
+        const HillInfo& fh = map.hill(1);
+        for (const uint32_t aid : {a1, a2, a3}) {
+            ASSERT_TRUE(alive(sim, aid));
+            ASSERT_FALSE(in_base(fh, sim.get_unit(aid).pos));
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.11 Issue #81 Full-HP Gate & Pre-Sabotage Healing: Wounded Fire Ant Heals To Full 10 HP At Own Hill Before Launching Offensive Sabotage") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6212);
+        const TileCoord own = kFightHills[0];
+        const TileCoord foe = kFightHills[1];
+        sim.set_player_score(1, 300);
+        const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 6, own.y + 6});
+        sim.get_unit(fire).hp = 6;
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 5, own.y + 8});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 6, own.y + 8});
+        sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.x + 2, foe.y + 8});
+
+        LevelPlan plan = peace_plan(Level::Hard);
+        plan.r3_tactics = true;
+        plan.sabotage = true;
+        plan.sabotage_after = 0;
+        plan.sabotage_safe = false;
+        plan.sabotage_spare_keeper = false;
+        plan.sabotage_escort = 0;
+        plan.chore_worth = false;
+        plan.score_discipline = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+
+        bool left_home_wounded = false;
+        for (int step = 0; step < 28; ++step) {
+            rig.run(10);
+            if (alive(sim, fire) && sim.get_unit(fire).hp < sim::AntUnit::MAX_HP && sim.get_unit(fire).pos.x > 25) {
+                left_home_wounded = true;
+            }
+        }
+        ASSERT_FALSE(left_home_wounded);
+        ASSERT_TRUE(rig.as<StandardBot>().sabotage().heals_started() >= 1u);
+        ASSERT_TRUE(alive(sim, fire));
+        ASSERT_EQ(sim.get_unit(fire).hp, sim::AntUnit::MAX_HP);
+    } TEST_END();
+
+    TEST_CASE("AI62.12 Issue #81 Protect-The-Lead Score-Lead Discipline: Standing Lead Tiers (0/1/2) And Lockdown Of Risky Sabotage/Harass When Comfortably Leading") {
+        sim::SimulationEngine sim;
+        sim.init_test_world(60, 60, 6213, 14400u * sim::TICK_MS);
+        sim.grid_mut().set_anthill(0, kFightHills[0]);
+        sim.grid_mut().set_anthill(1, kFightHills[1]);
+        add_pile(sim, 30, 30, 100, 25);
+        const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{10, 10});
+        const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{11, 10});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{12, 10});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{13, 10});
+        sim.spawn_unit(1, sim::AntType::Worker, TileCoord{50, 12});
+        sim.spawn_unit(1, sim::AntType::Worker, TileCoord{51, 12});
+
+        // Advance past opening (tick >= 2400)
+        tick_all(sim, 2500);
+        const MapInfo map(sim);
+        const LevelPlan hard = plan_for(Level::Hard);
+
+        sim.set_player_score(0, 400);
+        sim.set_player_score(1, 400);
+        tick_all(sim, 1);
+        ASSERT_EQ(standing_of(hard, BotView::build(sim, 0, &map), map).lead_tier, 0u);
+
+        sim.set_player_score(0, 200);
+        sim.set_player_score(1, 600);
+        tick_all(sim, 1);
+        ASSERT_EQ(standing_of(hard, BotView::build(sim, 0, &map), map).lead_tier, 0u);
+
+        sim.set_player_score(0, 900);
+        sim.set_player_score(1, 400);
+        tick_all(sim, 1);
+        const Standing st1 = standing_of(hard, BotView::build(sim, 0, &map), map);
+        ASSERT_EQ(st1.lead, 500);
+        ASSERT_EQ(st1.lead_tier, 1u);
+
+        sim.set_player_score(0, 1800);
+        sim.set_player_score(1, 400);
+        tick_all(sim, 1);
+        const Standing st2 = standing_of(hard, BotView::build(sim, 0, &map), map);
+        ASSERT_EQ(st2.lead, 1400);
+        ASSERT_EQ(st2.lead_tier, 2u);
+
+        // Under commanding lead (lead_tier == 2), neither SabotageTask nor HarassTask dives across the map
+        LevelPlan plan = peace_plan(Level::Hard);
+        plan.r3_tactics = true;
+        plan.score_discipline = true;
+        plan.sabotage = true;
+        plan.sabotage_after = 0;
+        plan.sabotage_safe = false;
+        plan.sabotage_spare_keeper = false;
+        plan.sabotage_escort = 0;
+        plan.chore_worth = false;
+        plan.harass = true;
+        plan.harass_station = true;
+        plan.harass_range = 0;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        rig.run(140);
+        ASSERT_TRUE(alive(sim, fire) && sim.get_unit(fire).pos.x < 25);
+        ASSERT_TRUE(alive(sim, combat) && sim.get_unit(combat).pos.x < 25);
+    } TEST_END();
+
+    TEST_CASE("AI62.13 Issue #81 Vulnerable Special-Cast Threat Guard: Fire, Bomber And Land-Side Swimmer Hold Off Under Melee Threat While Underwater Swimmer Digs Unblocked") {
+        // (a) WallTask (Fire Ant): holds off lighting when an enemy Worker is walking 1 tile beside the Fire Ant
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6214);
+            const TileCoord own = kFightHills[0];
+            sim.spawn_unit(0, sim::AntType::Fire, TileCoord{own.x + 3, own.y + 4});
+            sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 1, own.y + 6});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{own.x + 2, own.y + 5});
+            sim.spawn_unit(1, sim::AntType::Thief, TileCoord{30, 30});
+            sim.issue_group_move_order({foe}, TileCoord{own.x + 4, own.y + 5});
+            LevelPlan plan = peace_plan(Level::Hard);
+            plan.r3_tactics = true;
+            plan.intruder_defence = true;
+            plan.defenders = 0;
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(28);
+            ASSERT_EQ(rig.as<StandardBot>().walls().walls_ordered(), 0u);
+        }
+        // (b) MineTask (Bomber): holds off planting a mine when an enemy Worker stands 1 tile beside the Bomber
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6215);
+            const TileCoord own = kFightHills[0];
+            sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{own.x + 6, own.y + 6});
+            sim.spawn_unit(1, sim::AntType::Worker, TileCoord{own.x + 7, own.y + 6});
+            LevelPlan plan = peace_plan(Level::Hard);
+            plan.r3_tactics = true;
+            plan.mine_home = 6;
+            plan.mine_home_after = 0;
+            plan.war_free_only = false;
+            plan.defenders = 0;
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(60);
+            ASSERT_EQ(rig.as<StandardBot>().mines().planted(), 0u);
+        }
+        // (c) Swimmer bridge dig (FlowerLinkTask on ISLANDS): land-side Swimmer blocked by adjacent enemy; underwater Swimmer is invulnerable and NOT blocked
+        {
+            for (const bool underwater : {false, true}) {
+                flower_lab::Lab lab([](LevelPlan& p) {
+                    p.r3_tactics = true;
+                    p.island_link_cost = true;
+                    p.island_return = false;
+                    p.island_feeder = false;
+                    p.island_power_bridge = false;
+                    p.island_ferry = false;
+                    p.defenders = 0;
+                    p.opportunity = false;
+                    p.assault = false;
+                    p.hunt = false;
+                }, "ISLANDS", 0x03);
+                const TileCoord bridge{36, 52};
+                TileCoord water_pos{-1, -1};
+                TileCoord land_pos{-1, -1};
+                TileCoord foe_land{-1, -1};
+                const MapInfo imap(lab.sim);
+                for (int32_t dy = -1; dy <= 1; ++dy) {
+                    for (int32_t dx = -1; dx <= 1; ++dx) {
+                        if (dx == 0 && dy == 0) continue;
+                        const TileCoord n{bridge.x + dx, bridge.y + dy};
+                        if (!lab.sim.grid().in_bounds(n)) continue;
+                        if (lab.sim.grid().terrain_class_at(n) == sim::movement::kTerrainWater) {
+                            if (water_pos.x < 0) water_pos = n;
+                        } else if (lab.sim.grid().get_cell(n).is_empty_overlay()) {
+                            if (land_pos.x < 0) {
+                                // Find an adjacent empty land tile on the same bank for the enemy worker
+                                for (int32_t ey = -1; ey <= 1 && foe_land.x < 0; ++ey) {
+                                    for (int32_t ex = -1; ex <= 1 && foe_land.x < 0; ++ex) {
+                                        if (ex == 0 && ey == 0) continue;
+                                        const TileCoord e{n.x + ex, n.y + ey};
+                                        if (e != bridge && lab.sim.grid().in_bounds(e) &&
+                                            lab.sim.grid().terrain_class_at(e) != sim::movement::kTerrainWater &&
+                                            lab.sim.grid().get_cell(e).is_empty_overlay() &&
+                                            imap.ant_component(0, e) == imap.ant_component(0, n)) {
+                                            land_pos = n;
+                                            foe_land = e;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                ASSERT_TRUE(water_pos.x >= 0 && land_pos.x >= 0 && foe_land.x >= 0);
+                lab.sim.spawn_unit(0, sim::AntType::Swimmer, underwater ? water_pos : land_pos);
+                lab.sim.spawn_unit(0, sim::AntType::Worker, TileCoord{45, 53});
+                lab.sim.spawn_unit(1, sim::AntType::Worker, foe_land);
+                lab.run(220);
+                if (underwater) {
+                    ASSERT_TRUE(lab.bot()->flower_link().tiles_ordered() >= 1u);
+                    ASSERT_TRUE(lab.bridge_at(bridge));
+                } else {
+                    ASSERT_EQ(lab.bot()->flower_link().tiles_ordered(), 0u);
+                }
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.14 Issue #81 Sealed-In Activity: Bomber Lays Defensive Home Mines When Own Hill Is Fire-Sealed Even At Low Ant Count And Before mine_home_after") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6216);
+        const TileCoord own = kFightHills[0];
+        const std::array<TileCoord, 8> ring = SabotageTask::ring_of(MapInfo(sim).hill(0));
+        // Only 2 ants alive (Bomber + Worker outside the fire ring) -> zero surplus & <= 2 ants
+        sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{own.x + 8, own.y + 8});
+        sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.x + 9, own.y + 8});
+        const uint32_t foe_w = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{kFightHills[1].x + 2, kFightHills[1].y + 8});
+        // Add a food pile so !tactics_.gone and !tactics_.no_work
+        add_pile(sim, 30, 30, 40, 25);
+
+        LevelPlan plan = plan_for(Level::Hard);
+        plan.mine_home = 6;
+        plan.mine_home_after = 6000;
+        // Construct Rig before enemy lights the fire ring (matching a real match where MapInfo is built at match start)
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        // Move seat 1's ant so Memory::plays(1) registers seat 1 as an active opponent before Bomber picks its first mine
+        sim.apply_command(command_of(sim::CommandType::GroupMove, 1, {foe_w}, kFightHills[1].x - 3, kFightHills[1].y + 12));
+        rig.run(12);
+        for (const TileCoord& t : ring) {
+            sim.grid_mut().place_firewall(static_cast<uint32_t>(t.x), static_cast<uint32_t>(t.y), 1);
+        }
+        rig.run(320);
+        ASSERT_TRUE(rig.as<StandardBot>().mines().home_planted() >= 1u);
+    } TEST_END();
+
+    TEST_CASE("AI62.15 Issue #81 Passive Fire Ant Self-Defence Under Reserve, Anti-Water Sidestep & HUD-Parity Mud Humping Chain") {
+        // (a) Lone Fire Ant (below reserve) struck on dry land fights back instead of standing passively
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6217);
+            const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{20, 20});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{21, 20});
+            LevelPlan plan = plan_for(Level::Hard);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            sim.issue_group_attack_order({foe}, TileCoord{20, 20});
+            rig.run(140);
+            ASSERT_TRUE(alive(sim, fire));
+            ASSERT_TRUE(rig.as<StandardBot>().fight().fights_started() >= 1u);
+            ASSERT_TRUE(!alive(sim, foe) || sim.get_unit(foe).hp < 10u);
+        }
+        // (b) Fire Ant struck on mud near water escapes via anti-water sidestep + rhythmic Orders::chain mud-humping (0 filtered/rejected)
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6218);
+            for (int32_t y = 16; y <= 24; ++y) {
+                for (int32_t x = 14; x <= 22; ++x) {
+                    sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainMud);
+                }
+                for (int32_t x = 23; x <= 26; ++x) {
+                    sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainWater);
+                }
+            }
+            const uint32_t fire = sim.spawn_unit(0, sim::AntType::Fire, TileCoord{21, 20});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{20, 20});
+            LevelPlan plan = plan_for(Level::Hard);
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            sim.issue_group_attack_order({foe}, TileCoord{21, 20});
+            rig.run(180);
+            ASSERT_TRUE(alive(sim, fire));
+            ASSERT_TRUE(rig.as<StandardBot>().retreat().started() >= 1u);
+            ASSERT_TRUE(rig.as<StandardBot>().retreat().mud_humps() >= 1u);
+            ASSERT_TRUE(sim.get_unit(fire).pos.x < 21);
+        }
     } TEST_END();
 }
