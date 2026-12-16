@@ -48,6 +48,7 @@
 #include "ants_server/map_store.hpp"
 #include "ants_server/restart_record.hpp"
 #include "ants_server/room.hpp"
+#include "ants_server/sim_thread_pool.hpp"
 
 namespace ants::server {
 
@@ -101,6 +102,7 @@ struct ServerLimits {
     size_t room_log_bytes{net::TurnLog::kDefaultMaxBytes};          // the limit of one room's turn log (16 MiB)
     uint64_t log_budget_bytes{256ull * 1024ull * 1024ull};          // the memory that all the rooms' logs may take together; a log that cannot grow is not kept (its room drops a lost seat at once)
     AddressLimits address;                                          // the limits per address (--address-*, docs/ADDRESS_LIMITS.md); a Limits made by code has none (the ants_server default is AddressLimits::standard())
+    size_t sim_threads{1};                                          // worker threads for parallel per-room simulation (--sim-threads; 0 = auto, 1 = single-threaded main loop; a Limits made by code defaults to 1, ants_server defaults to 0)
 };
 
 /// A public room's cap on the match's pauses: the match of a page's link that nobody comes back to must not hold one of the few public places for the server's 30 minutes. A public room takes the smaller of
@@ -349,6 +351,8 @@ public:
     void set_address_limits(const AddressLimits& limits) { guard_.set_limits(limits); limits_.address = limits; }
 
     size_t room_count() const noexcept { return rooms_.size(); }
+    /// Effective simulation worker thread count (1 = main thread only, N > 1 = main thread + N-1 worker threads)
+    size_t sim_threads() const noexcept { return sim_pool_ != nullptr ? sim_pool_->thread_count() : size_t{1}; }
     /// The rooms of matches that gave their code to the lobby of their rematch and answer their last connections (see the paragraph at the top), and the lobbies that were opened again so
     size_t retired_count() const noexcept { return retired_.size(); }
     uint64_t rooms_reopened() const noexcept { return reopened_; }
@@ -529,6 +533,7 @@ private:
     mutable size_t bot_map_loads_{0};
     std::vector<std::string> room_notes_;        // what the rooms said (Room::take_notes), for the log (take_notices)
     bool draining_{false};                       // graceful drain mode: no new rooms, existing rooms continue
+    std::unique_ptr<SimThreadPool> sim_pool_;    // worker pool for parallel per-room simulation (declared after rooms_ so workers join before rooms are destroyed)
 };
 
 }  // namespace ants::server

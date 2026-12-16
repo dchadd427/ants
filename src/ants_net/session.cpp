@@ -485,20 +485,11 @@ void HostSession::police_laggards(uint32_t now_ms) {
 }
 
 void HostSession::run_local(uint32_t dt_ms) {
-    for (const LockstepRunner::Executed& e : runner_->update(dt_ms)) {
-        sequencer_.on_ack(cfg_.host_player, e.turn);
-        for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
-            if (is_bot_seat(p)) sequencer_.on_ack(p, e.turn);                  // a bot has no connection to say it: it has executed what this machine has
-        }
-        if (!e.has_hash) continue;
-        if (seatless() && on_referee_hash_) on_referee_hash_(e.turn, e.hash);         // (the restart record's checkpoint)
-        if (seatless()) sequencer_.on_referee_hash(e.turn, e.hash);                   // the referee: its own engine's hash is what every client is compared with (judge_hashes)
-        else report_hash(cfg_.host_player, e.turn, e.hash);
-    }
+    update_finish(update_simulate(dt_ms));
 }
 
-void HostSession::update(uint32_t now_ms) {
-    if (!started_) return;
+uint32_t HostSession::update_prepare(uint32_t now_ms) {
+    if (!started_) return 0u;
     const uint32_t dt = now_ms - last_ms_;
     last_ms_ = now_ms;
     delay_.on_frame(now_ms);
@@ -558,8 +549,33 @@ void HostSession::update(uint32_t now_ms) {
         ++sealed;
     }
     if (seatless() && started_ && !frozen_) police_laggards(now_ms);
-    run_local(dt);
+    return dt;
+}
+
+std::vector<LockstepRunner::Executed> HostSession::update_simulate(uint32_t dt_ms) {
+    if (!started_) return {};
+    return runner_->update(dt_ms);
+}
+
+void HostSession::update_finish(const std::vector<LockstepRunner::Executed>& executed) {
+    if (!started_) return;
+    for (const LockstepRunner::Executed& e : executed) {
+        sequencer_.on_ack(cfg_.host_player, e.turn);
+        for (uint8_t p = 0; p < sim::MAX_PLAYERS; ++p) {
+            if (is_bot_seat(p)) sequencer_.on_ack(p, e.turn);                  // a bot has no connection to say it: it has executed what this machine has
+        }
+        if (!e.has_hash) continue;
+        if (seatless() && on_referee_hash_) on_referee_hash_(e.turn, e.hash);         // (the restart record's checkpoint)
+        if (seatless()) sequencer_.on_referee_hash(e.turn, e.hash);                   // the referee: its own engine's hash is what every client is compared with (judge_hashes)
+        else report_hash(cfg_.host_player, e.turn, e.hash);
+    }
     if (seatless()) judge_hashes();
+}
+
+void HostSession::update(uint32_t now_ms) {
+    if (!started_) return;
+    const uint32_t dt = update_prepare(now_ms);
+    run_local(dt);
 }
 
 // ---- reconnect: Presence, the door for a returning player, the stream of the log ---------------------------------------------------------------------------

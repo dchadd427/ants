@@ -42,6 +42,7 @@ int main() {
     run_loop_pass_tests();
     run_restore_tests();
     run_drain_tests();
+    run_sim_threads_tests();
 #if !defined(_WIN32) && defined(ANTS_SERVER_BINARY)
     run_persist_process_tests();
     run_persist_review_process_tests();

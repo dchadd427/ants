@@ -17,7 +17,12 @@ namespace fs = std::filesystem;
 
 namespace ants::server {
 
-RoomManager::RoomManager(MapStore store, ServerLimits limits) : store_(std::move(store)), limits_(limits), log_budget_(limits.log_budget_bytes), code_source_(random_bytes) {
+RoomManager::RoomManager(MapStore store, ServerLimits limits)
+    : store_(std::move(store)),
+      limits_(limits),
+      log_budget_(limits.log_budget_bytes),
+      code_source_(random_bytes),
+      sim_pool_(std::make_unique<SimThreadPool>(SimThreadPool::resolve_threads(limits_.sim_threads))) {
     if (!store_.scanned()) store_.scan();           // (the server's main has scanned it and logged the notes; a manager made by hand lists its folders here)
     live_board_.set_delay_seconds(limits_.live_delay_s);
     guard_.set_limits(limits_.address);
@@ -738,9 +743,40 @@ void RoomManager::update(uint32_t now_ms) {
     // 4. the rooms (a lobby room whose match the rules have just ended is opened again below, the rematch)
     std::vector<std::string> rematches;
     const Room::BeginGate begin_gate = [this, now_ms]() { return bot_start_headroom(now_ms); };      // (a room of computer players alone asks before its match begins: a start is due, and a heavy pass holds it)
+    const bool parallel_sim = sim_pool_ != nullptr && sim_pool_->thread_count() > 1u && rooms_.size() > 1u;
+    if (parallel_sim) {
+        // Phase A (main thread): lobby/socket I/O, match starts, turn sealing, restart record writes, and any abandoned-room eviction.
+        for (auto it = rooms_.begin(); it != rooms_.end(); ++it) {
+            it->second->update_prepare(now_ms, &begin_gate);
+            if (loop_pass_ != nullptr) {
+                loop_pass_->lap(PassPart::Rooms);
+                loop_pass_->move(PassPart::Rooms, PassPart::Starts, it->second->pass_work().start_us);
+            }
+        }
+        // Collect surviving rooms with pending simulation AFTER Phase A so no evicted room pointer can dangle.
+        std::vector<Room*> sim_rooms;
+        sim_rooms.reserve(rooms_.size());
+        for (auto& kv : rooms_) {
+            if (kv.second->has_pending_sim()) sim_rooms.push_back(kv.second.get());
+        }
+        // Phase B (worker pool): pure CPU simulation + AI ticks with zero shared mutable state between rooms.
+        if (!sim_rooms.empty()) {
+            sim_pool_->run(sim_rooms.size(), [&](size_t i) { sim_rooms[i]->update_simulate(); });
+            lap(PassPart::Rooms);
+        }
+    }
+    // Phase C (main thread): finish simulated rooms (or run full update inline when single-threaded), publish live scores, flush records, collect notes/rematches/expirations.
     for (auto it = rooms_.begin(); it != rooms_.end();) {
-        it->second->update(now_ms, &begin_gate);
-        lap_room(*it->second);
+        if (parallel_sim) {
+            if (it->second->has_pending_sim()) it->second->update_finish(now_ms);
+            if (loop_pass_ != nullptr) {
+                loop_pass_->lap(PassPart::Rooms);
+                loop_pass_->move(PassPart::Rooms, PassPart::Flush, it->second->pass_work().flush_us);
+            }
+        } else {
+            it->second->update(now_ms, &begin_gate);
+            lap_room(*it->second);
+        }
         for (std::string& line : it->second->take_notes()) room_notes_.push_back(std::move(line));
         if (it->second->rematch_due()) rematches.push_back(it->first);
         if (it->second->expired(now_ms)) {

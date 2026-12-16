@@ -21,6 +21,7 @@
 //   --community-maps DIR  a second folder of maps, the players' maps (Community-Maps/ of the repository: the .lvl files with maps.json and previews.json; the image has it in /community-maps). The lobby
 //                      may choose every map of --maps and of this folder, and GET /maps on the replay port lists them. Left out: only the --maps folder (the default)
 //   --max-rooms N      the most rooms at a time (default 256)
+//   --sim-threads N    worker threads for parallel per-room simulation/AI ticks (0 = auto: max(1, min(8, cores - 1)), 1 = single-threaded main loop with zero threading overhead, max 64; default 0)
 //   --demo-rooms N     for a public test page: a Hello that carries a create block (network protocol 15: the map, the seats 2 - 4, the teams and whether a full room waits for its leader's
 //                      START) for a room that does not exist makes it, at most N public rooms at a time. The code is only a name (the game makes 6 random letters and numbers). N is 1 to
 //                      --max-rooms - 1 (255 by default); the option is left out to switch public rooms off (the default): 0 and more than that stop the server at startup
@@ -214,6 +215,7 @@ struct Options {
     std::string results_dir;
     std::string secret_file;
     size_t max_rooms{256};
+    size_t sim_threads{0};                     // --sim-threads (0 = auto, 1 = single-threaded, max 64)
     size_t demo_rooms{0};
     std::string demo_map;
     std::vector<std::string> demo_maps;
@@ -269,7 +271,7 @@ struct Options {
 void usage(FILE* to) {
     std::fprintf(to,
                  "usage: ants_server --maps DIR [--port 4001] [--ws-port N] [--ctl-port N] [--public] [--ws-any-interface] [--ctl-any-interface]\n"
-                 "                    [--results-dir DIR] [--secret-file PATH] [--max-rooms N] [--community-maps DIR]\n"
+                 "                    [--results-dir DIR] [--secret-file PATH] [--max-rooms N] [--sim-threads N] [--community-maps DIR]\n"
                  "                    [--demo-rooms N --demo-map NAME [--demo-maps A.LVL,B.LVL,...] [--demo-lobbies N]]\n"
                  "                    [--reconnect | --no-reconnect] [--hold-vote-seconds 5-3600] [--max-pause-seconds 60-86400]\n"
                  "                    [--max-catch-up-seconds 10-3600] [--resume-countdown-seconds 0-60] [--countdown-hold-seconds 10-3600] [--start-countdown-seconds 0-60] [--solo-countdown-seconds 0-60] [--live-delay-seconds 0-300] [--log-mb 1-256]\n"
@@ -456,6 +458,11 @@ int main(int argc, char** argv) {
             o.max_rooms = static_cast<size_t>(std::strtoul(value("--max-rooms"), nullptr, 10));
             if (o.max_rooms == 0) {
                 std::fprintf(stderr, "--max-rooms takes a positive number\n");
+                return 2;
+            }
+        } else if (a == "--sim-threads") {
+            if (!ants::server::parse_sim_threads(value("--sim-threads"), o.sim_threads)) {
+                std::fprintf(stderr, "--sim-threads takes a whole number from 0 (auto) to %zu\n", ants::server::SimThreadPool::kMaxThreads);
                 return 2;
             }
         } else if (a == "--demo-rooms") {
@@ -705,6 +712,7 @@ int main(int argc, char** argv) {
     limits.live_delay_s = static_cast<uint32_t>(o.live_delay_s);
     limits.room_log_bytes = static_cast<size_t>(o.log_mb) * 1024u * 1024u;
     limits.address = o.no_address_limits ? ants::server::AddressLimits() : o.address_limits;
+    limits.sim_threads = o.sim_threads;
     ants::server::TrustedProxies proxies = ants::server::TrustedProxies::standard();
     {                                                                 // the proxies whose X-Client-Address the WebSocket door believes: the option, else ANTS_TRUSTED_PROXIES, else the private networks
         const char* env = std::getenv("ANTS_TRUSTED_PROXIES");
@@ -791,6 +799,8 @@ int main(int argc, char** argv) {
     std::signal(SIGPIPE, SIG_IGN);
 #endif
     log(std::string("ants_server ") + std::string(ants::VERSION_STRING) + " build " + std::string(ants::BUILD_ID) + " (network protocol " + std::to_string(ants::net::kProtocolVersion) + "), maps in " + o.maps_dir);
+    log("simulation worker pool: " + std::to_string(rooms.sim_threads()) + " thread(s) (" +
+        (o.sim_threads == 0 ? "auto; --sim-threads 1 forces single-threaded" : "--sim-threads") + ")");
     // The database (docs/SERVER.md "The database"): the file --db, else ants.db in the results folder, unless switched off. It is opened, brought to the schema of this program and kept open until the server
     // stops. Whatever cannot be done (a file that is no database, a newer one, a read-only folder) stops the server: the file is left as it is, and --no-db starts the server without one.
     ants::db::Database database;
