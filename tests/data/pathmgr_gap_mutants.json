@@ -114,8 +114,8 @@
   {
    "id": "game_mode_keeps_the_old_setting",
    "file": "src/ants_sim/sim_engine.cpp",
-   "old": " impl_->path_answers_after_commands_ = true;       // (the rules of a match that is played now;",
-   "new": "       // (the rules of a match that is played now;",
+   "old": " impl_->path_answers_after_commands_ = true; impl_->cantgo_holding_returns_home_ = true;       // (the rules of a match that is played now;",
+   "new": " impl_->cantgo_holding_returns_home_ = true;       // (the rules of a match that is played now;",
    "build": [
     "test_pathmgr_gap"
    ],
@@ -180,7 +180,7 @@
   {
    "id": "number_13_is_not_played",
    "file": "include/ants_replay/replay.hpp",
-   "old": "(rules == kSimRules || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord",
+   "old": "(rules == kSimRules || rules == kSimRulesBeforeCantGoHolding || rules == kSimRulesBeforeClearAbsentHillSolid || rules == kSimRulesBeforeOrphanBlock4All || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeCantGo || rules == kSimRulesBeforeEmptyRecord",
    "new": "(rules == kSimRules || rules == kSimRulesBeforeFileBombsNeutral || rules == kSimRulesBeforeOrphanWater || rules == kSimRulesBeforeEmptyRecord",
    "build": [
     "test_rules_cantgo"
@@ -213,7 +213,7 @@
   {
    "id": "head_refuses_the_original_under_13",
    "file": "src/ants_replay/replay.cpp",
-   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo || h.sim_rules == kSimRulesBeforeEmptyRecord",
+   "old": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeCantGoHolding || h.sim_rules == kSimRulesBeforeClearAbsentHillSolid || h.sim_rules == kSimRulesBeforeOrphanBlock4All || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeCantGo || h.sim_rules == kSimRulesBeforeEmptyRecord",
    "new": "(h.sim_rules == kSimRules || h.sim_rules == kSimRulesBeforeFileBombsNeutral || h.sim_rules == kSimRulesBeforeOrphanWater || h.sim_rules == kSimRulesBeforeEmptyRecord",
    "build": [
     "test_rules_cantgo"

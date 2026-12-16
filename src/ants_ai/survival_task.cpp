@@ -96,7 +96,13 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
             continue;
         }
         const bool defending = thief_at_own_hole && a.hp >= 5 && a.tile.chebyshev_dist(hill.raid) <= 5;
-        if (v.hill_enterable() && (job.healing || a.hp <= 3 || (top_up && !defending && a.tile.chebyshev_dist(hill.queue) <= 9))) {
+        // On island maps, do not march non-Swimmers across temporary Swimmer bridges (or override a bridge evacuation)
+        // to heal; BridgePlanner tracks bridge lifetimes and brings off-island ants home safely.
+        const bool on_bridge = v.has_grid() && v.grid().has_bridge_at(a.tile);
+        const int32_t hill_comp = c.map.hill_component(c.seat);
+        const bool same_island = a.type == Type::Swimmer || tactics.gate_map || tactics.field_map ||
+                                 (!on_bridge && (hill_comp < 0 || c.map.ant_component(c.seat, a.tile) == hill_comp));
+        if (v.hill_enterable() && same_island && (job.healing || a.hp <= 3 || (top_up && !defending && a.tile.chebyshev_dist(hill.queue) <= 9))) {
             const int32_t walk = home_distance(v, a, hill);
             if (walk < kNoContact && (job.healing || a.hp <= 2 || (top_up && walk <= 8) ||
                 (a.hp <= 3 && (walk <= 18 || distance <= 5 || now < job.hurt_until))) && c.ledger.take(a.id, survival)) {

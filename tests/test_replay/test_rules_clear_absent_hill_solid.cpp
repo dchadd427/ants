@@ -125,16 +125,16 @@ int main() {
     const assets::LevelData level = scenario::level();
 
     TEST_CASE("RP21.1 This build plays 5, 8, 9, 13, 14, 16, 18, 20 and 22 for the original's game and 6, 7, 10, 11, 12, 15, 17, 19, 21 and 23 for 187; only 22+ clear absent-hill Layer-1 solid bits; a refusal names all nineteen") {
-        ASSERT_TRUE(kSimRules == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesClearAbsentHillSolidFirst == 22 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesOrphanBlock4AllFirst == 20 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
-        ASSERT_TRUE(kSimRulesMode187 == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 23);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 22 && sim_rules_for_mode(1) == 23 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
+        ASSERT_TRUE(kSimRules == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesClearAbsentHillSolidFirst == 22 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesOrphanBlock4AllFirst == 20 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesBeforeFireWall == 8 && kSimRulesBeforeLastSide == 5);
+        ASSERT_TRUE(kSimRulesMode187 == 23 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesMode187Heal == 6 && kSimRulesNewest == 24);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 24 && sim_rules_for_mode(1) == 23 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
         for (uint16_t rules = 0; rules < 26; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22);
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24);
             ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
             ASSERT_FALSE(plays_mode_rules(2, rules));
             ASSERT_EQ(clear_absent_hill_solid_rules(rules), rules >= 22);
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 and 23"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24"));
         Header head;
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
@@ -147,14 +147,14 @@ int main() {
                 r.head = h;
                 std::string why;
                 const std::vector<uint8_t> bytes = encode(r, why);
-                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
-                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22);
+                const bool mode_has_it = mode == 0 ? (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24) : (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
+                const bool other_mode_has_it = mode == 0 ? (rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23) : (rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24);
                 ASSERT_EQ(plays_here(h), mode_has_it);
                 ASSERT_EQ(!bytes.empty(), !other_mode_has_it && (mode == 0 || rules >= 6));
             }
         }
         // begin_match configures clear_absent_hill_solid from the head's rules number in both modes
-        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}}) {
+        for (const uint16_t rules : {uint16_t{5}, uint16_t{8}, uint16_t{9}, uint16_t{13}, uint16_t{14}, uint16_t{16}, uint16_t{18}, uint16_t{20}, uint16_t{22}, uint16_t{24}}) {
             sim::SimulationEngine engine;
             Replay r;
             r.head = scenario_head(0, rules);
@@ -175,9 +175,9 @@ int main() {
             ASSERT_TRUE(engine.grid().is_solid_object(scenario::kBlackRow0));
         }
         Header foreign = head;
-        foreign.sim_rules = 24;
+        foreign.sim_rules = 25;
         ASSERT_FALSE(plays_here(foreign));
-        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 24; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 and 23") != std::string::npos);
+        ASSERT_TRUE(rules_refusal(foreign).find("simulation rules 25; this build plays simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24") != std::string::npos);
     } TEST_END();
 
     TEST_CASE("RP21.2 Recordings under 20 (original's game) and 21 (187) preserve Layer-1 solid bits under erased absent-team hills: Worker is blocked from (21,20) and replay playback matches every hash") {
@@ -232,7 +232,7 @@ int main() {
         ASSERT_TRUE(!now187_as_old.ok && now187_as_old.first_bad_turn > 0u && now187_as_old.first_bad_turn <= 100u);
 
         // Unknown / wrong-mode rules numbers are not played
-        ASSERT_FALSE(play(with_rules(now0.replay, 24), level).ran);
+        ASSERT_FALSE(play(with_rules(now0.replay, 25), level).ran);
         ASSERT_FALSE(play(with_rules(now0.replay, 23), level).ran);
         ASSERT_FALSE(play(with_rules(now187.replay, 22), level).ran);
     } TEST_END();
