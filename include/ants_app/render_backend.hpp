@@ -61,6 +61,45 @@ struct Color4u8 {
     uint8_t a{255};
 };
 
+/// Pure desktop presentation / frame-pacing decisions (unit-testable without a live GL context).
+struct FramePacingPolicy {
+    static constexpr int32_t kDefaultRefreshHz = 60;
+    static constexpr int32_t kMinFallbackRefreshHz = 30;
+    static constexpr int32_t kMaxFallbackRefreshHz = 240;
+
+    /// OpenGL swap interval requested for desktop presentation:
+    /// Always requests standard tear-free VSync (1) instead of adaptive late-swap tearing (-1,
+    /// WGL_EXT_swap_control_tear / GLX_EXT_swap_control_tear), which tears mid-scanout whenever
+    /// a 3D frame misses vblank during vertical panning or on high-refresh displays.
+    static constexpr int32_t desired_swap_interval(int32_t /*fps_limit*/) noexcept {
+        return 1;
+    }
+
+    /// True when the active OpenGL swap interval guarantees vblank-synchronized, tear-free presentation.
+    /// Both 0 (immediate) and negative values (-1 adaptive late-swap tearing) permit screen tearing.
+    static constexpr bool swap_interval_is_tear_free(int32_t active_interval) noexcept {
+        return active_interval > 0;
+    }
+
+    /// Effective software FPS cap used by Application::run() on desktop:
+    /// - Explicit user cap (fps_limit > 0): pace strictly to fps_limit.
+    /// - Unlimited (fps_limit <= 0) with active tear-free VSync: return 0 (no double-throttling;
+    ///   VSync paces swaps smoothly at the display's native refresh rate).
+    /// - Unlimited (fps_limit <= 0) when VSync is unavailable/inactive (active_interval <= 0):
+    ///   fall back to pacing at the display's refresh rate (clamped to [30, 240], default 60 Hz)
+    ///   to prevent uncapped GPU queue saturation and screen tearing.
+    static constexpr int32_t effective_software_fps_cap(int32_t fps_limit,
+                                                        bool vsync_active,
+                                                        int32_t display_refresh_hz) noexcept {
+        if (fps_limit > 0) return fps_limit;
+        if (vsync_active) return 0;
+        if (display_refresh_hz <= 0) return kDefaultRefreshHz;
+        if (display_refresh_hz < kMinFallbackRefreshHz) return kMinFallbackRefreshHz;
+        if (display_refresh_hz > kMaxFallbackRefreshHz) return kMaxFallbackRefreshHz;
+        return display_refresh_hz;
+    }
+};
+
 class IRenderBackend2D {
 public:
     virtual ~IRenderBackend2D() = default;
@@ -124,6 +163,10 @@ public:
     virtual void flush_batch() {}
     /// Requests a synchronous GPU flush on the next present() so DWM / OS screenshot tools capture a fresh frame.
     virtual void set_present_sync(bool sync) { (void)sync; }
+    /// Sets the OpenGL swap interval (1 = tear-free VSync, 0 = immediate). Returns true on success.
+    virtual bool set_swap_interval(int32_t interval) { (void)interval; return false; }
+    /// Returns the active swap interval (1+ = tear-free VSync, 0 = immediate/unavailable, -1 = adaptive tear).
+    virtual int32_t swap_interval() const noexcept { return 0; }
     virtual void present() = 0;
 };
 
@@ -178,6 +221,7 @@ public:
     void copy(TextureHandle tex, const SDL_Rect* src, const SDL_Rect* dst) override;
     void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) override;
     bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) override;
+    int32_t swap_interval() const noexcept override { return vsync_active_ ? 1 : 0; }
     void present() override;
 
 private:
@@ -187,6 +231,7 @@ private:
     SDL_Window* window_{nullptr};
     SDL_Renderer* renderer_{nullptr};
     bool software_{false};
+    bool vsync_active_{false};
     int32_t max_tex_w_{0};
     int32_t max_tex_h_{0};
     std::string last_error_;
@@ -261,6 +306,8 @@ public:
     void copy_f(TextureHandle tex, const SDL_Rect* src, const SDL_FRect* dst) override;
     bool read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int32_t pitch) override;
     void set_present_sync(bool sync) override { present_sync_ = sync; }
+    bool set_swap_interval(int32_t interval) override;
+    int32_t swap_interval() const noexcept override;
     void flush_batch() override { flush(); }
     void present() override;
 

@@ -148,7 +148,7 @@ struct ApplicationConfig {
     /// --no-shadows / --shadows on | off (the settings key `shadows` when the command line does not say): 3D dynamic sun shadows.
     bool shadows{game_menu::kDefaultShadows};
     bool shadows_given{false};
-    /// --fps-limit unlimited | 30 | 60 | 120 | 144 (the settings key `fps_limit` when the command line does not say): 0 = Unlimited (adaptive VSync).
+    /// --fps-limit unlimited | 30 | 60 | 120 | 144 (the settings key `fps_limit` when the command line does not say): 0 = Unlimited (tear-free VSync).
     int32_t fps_limit{game_menu::kDefaultFpsLimit};
     bool fps_limit_given{false};
     /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
@@ -1117,6 +1117,8 @@ private:
     void confirm_quit();                                  // the quit dialog's Yes (FUN_0101453f): the quit ends the match while one other side is left, else the player leaves
     void load_game_menu_settings();                       // the settings menu's new settings (game_menu::MenuSettings) from the settings file; the HUD's ant health marks, mixer and 3D renderer take them
     void apply_graphics_settings();                       // applies menu_settings_.graphics_quality and menu_settings_.shadows to the 3D renderer (and WebGL backing scale on Emscripten)
+    void apply_frame_pacing();                            // applies tear-free VSync swap interval on desktop after init, fps_limit change, or display-mode switch
+    int32_t active_display_refresh_hz() const noexcept;   // active monitor refresh rate in Hz (used as fallback cap when desktop VSync is unavailable)
     void apply_zoom_preference();                         // applies menu_settings_.zoom_enabled (Off locks view immediately to original 1:1 FOV)
     void update_smooth_zoom(float dt);                    // advances smooth 3D wheel zoom interpolation toward zoom_target_
     void sync_game_menu_settings();                       // Ctrl+L flipped the ant health marks: remembered

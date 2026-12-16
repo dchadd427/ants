@@ -1293,6 +1293,35 @@ bool Application::should_run_web_frame(double now_ms) noexcept {
     return false;
 }
 
+void Application::apply_frame_pacing() {
+#if !defined(__EMSCRIPTEN__)
+    if (config_.headless || !renderer_) return;
+    renderer_->set_swap_interval(FramePacingPolicy::desired_swap_interval(menu_settings_.fps_limit));
+#endif
+}
+
+int32_t Application::active_display_refresh_hz() const noexcept {
+#if defined(__EMSCRIPTEN__)
+    return FramePacingPolicy::kDefaultRefreshHz;
+#else
+    if (window_ == nullptr || config_.headless) return FramePacingPolicy::kDefaultRefreshHz;
+    SDL_DisplayMode dm{};
+    const int display = SDL_GetWindowDisplayIndex(window_);
+    if (display >= 0) {
+        if (SDL_GetCurrentDisplayMode(display, &dm) == 0 && dm.refresh_rate > 0) {
+            return static_cast<int32_t>(dm.refresh_rate);
+        }
+        if (SDL_GetDesktopDisplayMode(display, &dm) == 0 && dm.refresh_rate > 0) {
+            return static_cast<int32_t>(dm.refresh_rate);
+        }
+    }
+    if (SDL_GetWindowDisplayMode(window_, &dm) == 0 && dm.refresh_rate > 0) {
+        return static_cast<int32_t>(dm.refresh_rate);
+    }
+    return FramePacingPolicy::kDefaultRefreshHz;
+#endif
+}
+
 int Application::run() {
     last_frame_time_ = SDL_GetPerformanceCounter();
     headless_frame_count_ = 0;
@@ -1311,19 +1340,29 @@ int Application::run() {
 
         run_frame_with_delta(delta_time);
 
-        // User-selected frame rate cap (0 = Unlimited: adaptive VSync paces swaps without an artificial software cap).
-        const int32_t cap_fps = menu_settings_.fps_limit;
-        if (!config_.headless && cap_fps > 0 && perf_freq > 0) {
-            const uint64_t target_ticks = static_cast<uint64_t>(
-                static_cast<double>(perf_freq) / static_cast<double>(cap_fps));
-            const uint64_t deadline = current_time + target_ticks;
-            for (;;) {
-                const uint64_t now = SDL_GetPerformanceCounter();
-                if (now >= deadline) break;
-                const double remaining_ms =
-                    (static_cast<double>(deadline - now) * 1000.0) / static_cast<double>(perf_freq);
-                if (remaining_ms > 2.0) {
-                    SDL_Delay(static_cast<uint32_t>(remaining_ms - 1.5));
+        // User-selected frame rate cap (0 = Unlimited: tear-free VSync paces swaps at native refresh rate;
+        // when the driver rejects VSync, fall back to software pacing at the active display's refresh rate).
+        if (!config_.headless && perf_freq > 0) {
+            const int32_t user_cap = menu_settings_.fps_limit;
+            int32_t cap_fps = user_cap;
+            if (cap_fps <= 0) {
+                const bool vsync_active = (renderer_ != nullptr) &&
+                    FramePacingPolicy::swap_interval_is_tear_free(renderer_->swap_interval());
+                cap_fps = FramePacingPolicy::effective_software_fps_cap(
+                    user_cap, vsync_active, vsync_active ? 0 : active_display_refresh_hz());
+            }
+            if (cap_fps > 0) {
+                const uint64_t target_ticks = static_cast<uint64_t>(
+                    static_cast<double>(perf_freq) / static_cast<double>(cap_fps));
+                const uint64_t deadline = current_time + target_ticks;
+                for (;;) {
+                    const uint64_t now = SDL_GetPerformanceCounter();
+                    if (now >= deadline) break;
+                    const double remaining_ms =
+                        (static_cast<double>(deadline - now) * 1000.0) / static_cast<double>(perf_freq);
+                    if (remaining_ms > 2.0) {
+                        SDL_Delay(static_cast<uint32_t>(remaining_ms - 1.5));
+                    }
                 }
             }
         }
