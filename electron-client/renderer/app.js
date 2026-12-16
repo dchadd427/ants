@@ -4750,6 +4750,70 @@
     else feed.scrollTop = feed.scrollHeight;
   }
 
+  function trackSelectInputModality(sel, onBlur) {
+    if (!sel || sel._antsModalityTracked) return;
+    sel._antsModalityTracked = true;
+    sel._antsLastNavWasKeyboard = false;
+    sel.addEventListener('pointerdown', () => { sel._antsLastNavWasKeyboard = false; });
+    sel.addEventListener('mousedown', () => { sel._antsLastNavWasKeyboard = false; });
+    sel.addEventListener('keydown', (ev) => {
+      const k = ev && ev.key;
+      if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight' ||
+          k === 'Home' || k === 'End' || k === 'PageUp' || k === 'PageDown') {
+        sel._antsLastNavWasKeyboard = true;
+      } else if (k === 'Enter' || k === 'Escape') {
+        sel._antsLastNavWasKeyboard = false;
+      }
+    });
+    sel.addEventListener('blur', () => {
+      sel._antsLastNavWasKeyboard = false;
+      if (typeof onBlur === 'function') setTimeout(onBlur, 0);
+    });
+  }
+
+  function syncLobbyRuleSelects() {
+    const isConnected = state.lobby.connected;
+    const isLeader = !isConnected || state.lobby.isLeader;
+    const modeSel = $('lobbyModeSelect');
+    if (modeSel) {
+      const modeDisabled = !isLeader;
+      if (modeSel.disabled !== modeDisabled) modeSel.disabled = modeDisabled;
+      if ((document.activeElement !== modeSel || modeDisabled) && modeSel.value !== state.lobby.gameMode) {
+        modeSel.value = state.lobby.gameMode;
+      }
+    }
+    const lightSel = $('lobbyLightingSelect');
+    if (lightSel) {
+      const nextLight = state.lobby.lighting || 'day';
+      const lightDisabled = !isLeader;
+      if (lightSel.disabled !== lightDisabled) lightSel.disabled = lightDisabled;
+      if ((document.activeElement !== lightSel || lightDisabled) && lightSel.value !== nextLight) {
+        lightSel.value = nextLight;
+      }
+      lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
+    }
+    const fogSel = $('lobbyFogSelect');
+    if (fogSel) {
+      const nextFog = state.lobby.fog ? 'on' : 'off';
+      const fogDisabled = !isLeader;
+      if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
+      if ((document.activeElement !== fogSel || fogDisabled) && fogSel.value !== nextFog) {
+        fogSel.value = nextFog;
+      }
+      fogSel.title = !isLeader
+        ? 'Host controls Fog of War'
+        : 'Enable Fog of War';
+    }
+    const cdSel = $('lobbyCountdownSelect');
+    if (cdSel) {
+      const nextCd = String(state.lobby.countdown);
+      if (cdSel.disabled !== isConnected) cdSel.disabled = isConnected;
+      if ((document.activeElement !== cdSel || isConnected) && cdSel.value !== nextCd) {
+        cdSel.value = nextCd;
+      }
+    }
+  }
+
   function renderLobbyView() {
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -4842,34 +4906,7 @@
       btn.classList.toggle('active', btn.dataset.vis === vis);
       btn.disabled = !isLeader;
     });
-    const modeSel = $('lobbyModeSelect');
-    if (modeSel) {
-      if (document.activeElement !== modeSel && modeSel.value !== state.lobby.gameMode) modeSel.value = state.lobby.gameMode;
-      if (modeSel.disabled !== !isLeader) modeSel.disabled = !isLeader;
-    }
-    const lightSel = $('lobbyLightingSelect');
-    if (lightSel) {
-      const nextLight = state.lobby.lighting || 'day';
-      if (document.activeElement !== lightSel && lightSel.value !== nextLight) lightSel.value = nextLight;
-      if (lightSel.disabled !== !isLeader) lightSel.disabled = !isLeader;
-      lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
-    }
-    const fogSel = $('lobbyFogSelect');
-    if (fogSel) {
-      const nextFog = state.lobby.fog ? 'on' : 'off';
-      const fogDisabled = !isLeader;
-      if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
-      if ((fogDisabled || document.activeElement !== fogSel) && fogSel.value !== nextFog) fogSel.value = nextFog;
-      fogSel.title = !isLeader
-        ? 'Host controls Fog of War'
-        : 'Enable Fog of War';
-    }
-    const cdSel = $('lobbyCountdownSelect');
-    if (cdSel) {
-      const nextCd = String(state.lobby.countdown);
-      if (document.activeElement !== cdSel && cdSel.value !== nextCd) cdSel.value = nextCd;
-      if (cdSel.disabled !== isConnected) cdSel.disabled = isConnected;
-    }
+    syncLobbyRuleSelects();
 
     renderSeatCards();
     renderCustomTeamsBar();
@@ -5554,9 +5591,29 @@
     return bar;
   }
 
-  function renderSeatCards() {
+  let seatCardsDeferred = false;
+  let seatCardsDeferredEl = null;
+  function flushDeferredSeatCards() {
+    if (!seatCardsDeferred) return;
+    seatCardsDeferred = false;
+    seatCardsDeferredEl = null;
+    if (state.activeView === 'lobby') {
+      renderSeatCards();
+      if (typeof syncLobbyRuleSelects === 'function') syncLobbyRuleSelects();
+      renderCustomTeamsBar();
+      updateLaunchSummary();
+    }
+  }
+
+  function renderSeatCards(opts) {
+    const force = Boolean(opts && opts.force);
+    const restoreFocusSeat = (opts && Number.isInteger(opts.restoreFocusSeat)) ? opts.restoreFocusSeat : null;
     const grid = $('seatGrid');
     if (!grid) return;
+    if (force) {
+      seatCardsDeferred = false;
+      seatCardsDeferredEl = null;
+    }
     const playerName = getActivePlayDisplayName();
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -5694,7 +5751,19 @@
             if (youOpt.textContent !== nextYouLabel) youOpt.textContent = nextYouLabel;
           }
           if (sel.value !== seat.role) {
-            sel.value = seat.role;
+            if (force || typeof document === 'undefined' || document.activeElement !== sel) {
+              sel.value = seat.role;
+            } else {
+              seatCardsDeferred = true;
+              if (seatCardsDeferredEl !== sel) {
+                seatCardsDeferredEl = sel;
+                const onBlur = () => {
+                  sel.removeEventListener('blur', onBlur);
+                  setTimeout(flushDeferredSeatCards, 0);
+                };
+                sel.addEventListener('blur', onBlur);
+              }
+            }
           }
         }
         const controlRowEl = existing.querySelector ? existing.querySelector('.seat-controls-row') : null;
@@ -5861,7 +5930,9 @@
       });
 
       const sel = el('select', 'ui-select');
+      sel.dataset.seatSelect = String(idx);
       sel.setAttribute('aria-label', `${getSeatColonyName(idx)} occupant`);
+      if (typeof trackSelectInputModality === 'function') trackSelectInputModality(sel);
       const options = [
         { value: 'you', label: `${playerName} (You)` },
         { value: 'open', label: 'Open Seat (Online Player)' },
@@ -5884,8 +5955,13 @@
         const curSeat = state.lobby.seats[idx] || { role: 'open' };
         const connectedNow = Boolean(state.lobby.connected && state.lobbyClient && state.lobbyClient.canAct());
         const leaderNow = !state.lobby.connected || state.lobby.isLeader;
+        const keepKeyboardFocus = Boolean(sel._antsLastNavWasKeyboard);
+        if (!keepKeyboardFocus && typeof sel.blur === 'function') {
+          sel.blur();
+        }
+        const renderOpts = { force: true, restoreFocusSeat: keepKeyboardFocus ? idx : null };
         if (!leaderNow) {
-          renderSeatCards();
+          renderSeatCards(renderOpts);
           return;
         }
         if (connectedNow) {
@@ -5894,8 +5970,9 @@
             if (ok) {
               swapCustomColors(state.lobby.youSeat, idx);
               swapPendingPlanSeats(state.lobby.youSeat, idx);
+              if (typeof sel.blur === 'function') sel.blur();
             } else {
-              renderSeatCards();
+              renderSeatCards(renderOpts);
             }
             return;
           }
@@ -5906,18 +5983,20 @@
               if (ok) {
                 swapCustomColors(idx, targetSeat);
                 swapPendingPlanSeats(idx, targetSeat);
+                if (typeof sel.blur === 'function') sel.blur();
               } else {
-                renderSeatCards();
+                renderSeatCards(renderOpts);
               }
             } else {
-              renderSeatCards();
+              renderSeatCards(renderOpts);
             }
             return;
           }
           state.lobby.seats[idx] = { ...curSeat, role: nextVal };
           maskLobbySeatTeams();
           pushLobbyPlan();
-          renderSeatCards();
+          if (typeof syncLobbyRuleSelects === 'function') syncLobbyRuleSelects();
+          renderSeatCards(renderOpts);
           renderCustomTeamsBar();
           updateLaunchSummary();
           return;
@@ -5938,7 +6017,8 @@
         }
         state.lobby.seats[idx] = { ...curSeat, role: nextVal };
         maskLobbySeatTeams();
-        renderSeatCards();
+        if (typeof syncLobbyRuleSelects === 'function') syncLobbyRuleSelects();
+        renderSeatCards(renderOpts);
         renderCustomTeamsBar();
         updateLaunchSummary();
       });
@@ -5958,6 +6038,13 @@
     if (botCount > 0) parts.push(`${botCount} Bot${botCount === 1 ? '' : 's'}`);
     if (openCount > 0) parts.push(`${openCount} Open`);
     $('seatSummaryNote').textContent = parts.join(' \u00b7 ');
+    if (restoreFocusSeat !== null && grid) {
+      const nextSel = grid.querySelector(`select[data-seat-select="${restoreFocusSeat}"]`);
+      if (nextSel && typeof nextSel.focus === 'function') {
+        nextSel._antsLastNavWasKeyboard = true;
+        nextSel.focus();
+      }
+    }
   }
 
   function getSelectedMapMetadata() {
@@ -9268,20 +9355,38 @@
       });
       lobbyTitleInput.addEventListener('blur', commitLobbyTitle);
     }
-    $('lobbyModeSelect').addEventListener('change', (ev) => {
-      if (state.lobby.connected && !state.lobby.isLeader) return;
-      state.lobby.gameMode = ev.target.value;
-      $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
-      pushLobbyPlan({ gameMode: state.lobby.gameMode });
-    });
+    const syncRulesOnBlur = () => {
+      if (state.activeView === 'lobby') syncLobbyRuleSelects();
+    };
+    const modeSel = $('lobbyModeSelect');
+    if (modeSel) {
+      trackSelectInputModality(modeSel, syncRulesOnBlur);
+      modeSel.addEventListener('change', (ev) => {
+        const nextVal = ev.target.value;
+        const keepKeyboardFocus = Boolean(modeSel._antsLastNavWasKeyboard);
+        if (!keepKeyboardFocus && typeof modeSel.blur === 'function') modeSel.blur();
+        if (state.lobby.connected && !state.lobby.isLeader) {
+          modeSel.value = state.lobby.gameMode;
+          return;
+        }
+        state.lobby.gameMode = nextVal;
+        $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
+        updateLaunchSummary();
+        pushLobbyPlan({ gameMode: state.lobby.gameMode });
+      });
+    }
     const lightingSel = $('lobbyLightingSelect');
     if (lightingSel) {
+      trackSelectInputModality(lightingSel, syncRulesOnBlur);
       lightingSel.addEventListener('change', (ev) => {
+        const nextVal = ev.target.value;
+        const keepKeyboardFocus = Boolean(lightingSel._antsLastNavWasKeyboard);
+        if (!keepKeyboardFocus && typeof lightingSel.blur === 'function') lightingSel.blur();
         if (state.lobby.connected && !state.lobby.isLeader) {
           lightingSel.value = state.lobby.lighting || 'day';
           return;
         }
-        state.lobby.lighting = ev.target.value || 'day';
+        state.lobby.lighting = nextVal || 'day';
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ lighting: state.lobby.lighting });
@@ -9290,8 +9395,12 @@
     }
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
+      trackSelectInputModality(fogSel, syncRulesOnBlur);
       fogSel.addEventListener('change', (ev) => {
-        const nextEnabled = ev.target.value === 'on' || ev.target.value === 'tactical';
+        const nextVal = ev.target.value;
+        const keepKeyboardFocus = Boolean(fogSel._antsLastNavWasKeyboard);
+        if (!keepKeyboardFocus && typeof fogSel.blur === 'function') fogSel.blur();
+        const nextEnabled = nextVal === 'on' || nextVal === 'tactical';
         if (state.lobby.connected && !state.lobby.isLeader) {
           fogSel.value = state.lobby.fog ? 'on' : 'off';
           return;
@@ -9304,7 +9413,17 @@
         }
       });
     }
-    $('lobbyCountdownSelect').addEventListener('change', (ev) => { state.lobby.countdown = Number(ev.target.value); });
+    const countdownSel = $('lobbyCountdownSelect');
+    if (countdownSel) {
+      trackSelectInputModality(countdownSel, syncRulesOnBlur);
+      countdownSel.addEventListener('change', (ev) => {
+        const nextVal = ev.target.value;
+        const keepKeyboardFocus = Boolean(countdownSel._antsLastNavWasKeyboard);
+        if (!keepKeyboardFocus && typeof countdownSel.blur === 'function') countdownSel.blur();
+        state.lobby.countdown = Number(nextVal);
+        updateLaunchSummary();
+      });
+    }
 
     $('btnStartGame').addEventListener('click', launchFromLobby);
     const readyBtn = $('btnLobbyReady');
