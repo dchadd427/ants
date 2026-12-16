@@ -45,7 +45,7 @@ APP_ICONS_BUDGET = 420_000
 # the browser-tab 3D icon (web/favicon.png + multi-size web/favicon.ico, measured 101,047 bytes)
 FAVICON_BUDGET = 120_000
 # the update notice (web/update_notice.js and web/update_notice.css together: the strip and the "What's new" window that every page with the version stamped loads)
-UPDATE_NOTICE_BUDGET, UPDATE_NOTICE_GZIP_BUDGET = 24_000, 7_900
+UPDATE_NOTICE_BUDGET, UPDATE_NOTICE_GZIP_BUDGET = 26_500, 8_900
 
 # The budgets of the pages that only the working repository has are in tools/size_limits_private.py, the same kind of table: its names are added here when the file is there, and a tree without
 # those pages has no such file.

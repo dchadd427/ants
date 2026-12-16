@@ -394,6 +394,44 @@ const newer = file('1.3.0', [rel('1.3.0', '2026-01-03')]);
     const all = p.doc.body.all();
     check('no element gets a style (the admin page allows none)', all.every((n) => Object.keys(n.style).length === 0 && !n.hasAttribute('style')));
 
+    // ---- PR/issue/release linkification in What's New --------------------------------------------------------------------------------------
+    {
+        const linked = file('1.2.0', [rel('1.2.0', '2026-01-02', [
+            [seg('Tactical fog (#80).', true), seg(' Live stats #104, PR #121, and PR#128.')],
+            [seg('Linked [#97](https://github.com/dchadd427/ants/issues/97) and [v0.29.0](https://github.com/dchadd427/ants/releases/tag/v0.29.0).')],
+            [seg('Ignored: #0, #111824, #123abc, foo#42, https://example.com/#99, [xss](javascript:alert(1)), [#9](https://evil.example/pull/9), [blob](https://github.com/dchadd427/ants/blob/main/a), [trav](https://github.com/dchadd427/ants/releases/tag/v1/../x).')],
+        ], [[seg('Fixed bug (#130).')]])]);
+        p = page({ seen: '1.0.0', answer: linked });
+        await p.advance(800);
+        w = p.win();
+        const links = w ? w.all().filter((n) => n.tagName === 'a' && n.className === 'u-pr') : [];
+        same('PR, issue, and allowlisted release links are rendered with exact hrefs and labels',
+            links.map((a) => [a.textContent, a.getAttribute('href'), a.getAttribute('target'), a.getAttribute('rel')]), [
+                ['#80', 'https://github.com/dchadd427/ants/pull/80', '_blank', 'noopener noreferrer'],
+                ['#104', 'https://github.com/dchadd427/ants/pull/104', '_blank', 'noopener noreferrer'],
+                ['PR #121', 'https://github.com/dchadd427/ants/pull/121', '_blank', 'noopener noreferrer'],
+                ['PR#128', 'https://github.com/dchadd427/ants/pull/128', '_blank', 'noopener noreferrer'],
+                ['#97', 'https://github.com/dchadd427/ants/issues/97', '_blank', 'noopener noreferrer'],
+                ['v0.29.0', 'https://github.com/dchadd427/ants/releases/tag/v0.29.0', '_blank', 'noopener noreferrer'],
+                ['#130', 'https://github.com/dchadd427/ants/pull/130', '_blank', 'noopener noreferrer'],
+            ]);
+        check('untrusted markdown links stay plain text with zero extra anchors',
+            !!w && w.textContent.indexOf('[xss](javascript:alert(1))') !== -1 && w.textContent.indexOf('[#9](https://evil.example/pull/9)') !== -1 && links.length === 7);
+        check('linked elements still carry no inline style', links.every((n) => Object.keys(n.style).length === 0 && !n.hasAttribute('style')));
+
+        // Web click does not preventDefault when no Electron openExternal bridge is present
+        let webPrevented = false;
+        links[0].fire('click', { preventDefault: () => { webPrevented = true; } });
+        check('on Web, clicking a PR link lets native target=_blank navigation proceed', !webPrevented);
+
+        // Electron click intercepts and delegates to openExternal
+        const opened = [];
+        p.AntsPlatform = { isElectron: true, openExternal: (u) => { opened.push(u); } };
+        let electronPrevented = false;
+        links[0].fire('click', { preventDefault: () => { electronPrevented = true; } });
+        same('in Electron, clicking a PR link prevents default and opens via openExternal', [electronPrevented, opened], [true, ['https://github.com/dchadd427/ants/pull/80']]);
+    }
+
     // ---- the game page's own call ----------------------------------------------------------------------------------------------------------
     {
         const text = fs.readFileSync(SHELL, 'utf8');
