@@ -246,6 +246,8 @@ bool Application::init(const ApplicationConfig& config) {
 
     // 4. Initialize Simulation Engine. A local game that starts at once with bots (or --alone) plays the seats that are taken (you and the bots): a team nobody plays has no hill
     // and no ants (the setup screen's game does the same in start_game)
+    sim_.set_fog_mode(config_.fog_mode);
+    sim_.set_fog_of_war_enabled(config_.fog_of_war && !config_.tutorial && config_.replay_path.empty());
     sim_.set_game_mode(static_cast<sim::GameMode>(config_.game_mode));     // (a game of this machine plays by --game-mode; every init() after this one keeps it, "Play again" too. A room's match sets its own in load_match)
     if (local_seats && !config_.start_in_map_select) {
         if (local_roster_ != 0x0F) current_level_ = current_level_.for_roster(local_roster_);
@@ -536,6 +538,9 @@ bool Application::init(const ApplicationConfig& config) {
     local_player_name_ = player_name;
     map_select_.set_player_name(player_name);
     map_select_.set_player_team(config_.local_player_id);
+    if (config_.fog_of_war && config_.bots.empty()) {
+        map_select_.set_fog_of_war(true);
+    }
     scorecard_.set_local_player_name(player_name);
     hud_.set_player_name(player_name);
     if (config_.local_player_id < 4) {
@@ -858,7 +863,10 @@ void Application::run_frame_with_delta(float delta_time) {
     }
     if (state_ == AppState::MapSelect) {
         map_select_.update(delta_time);
-        if (use_ui_3d()) {
+        if (launch_sync_active()) {
+            launch_sync_3d_.update(delta_time);
+            if (use_ui_3d()) menu_backdrop_3d_.update(delta_time);
+        } else if (use_ui_3d()) {
             map_select_3d_.update(delta_time);
             const std::string want_map = map_select_3d_.selected_map_path();
             if (!want_map.empty() && want_map != menu_backdrop_3d_.loaded_map_path()) {
@@ -1026,6 +1034,8 @@ void Application::refresh_page_visibility() {
 
 bool Application::background_pump() {
     refresh_page_visibility();                               // (what the browser says, not only what its events said)
+    // A hidden page draws no frame, so nothing else starts the piece that follows one that ended (a wish for other music waits for the page to be shown)
+    if (is_running_ && !advancing_ && page_hidden_ && pending_music_ == PendingMusic::None) update_music(0.0f);
     return background_step();
 }
 

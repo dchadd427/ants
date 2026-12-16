@@ -48,6 +48,10 @@ struct LiveScores {
     bool known{false};
     std::array<int32_t, kSeats> box{};                     // the number in the seat's box: its score and its ally's together, from 0 to kBoxMax
     std::array<uint8_t, kSeats> side{};                    // the side of the seat: the lowest seat of the seat and its ally, so allies share a number; the seat itself with no ally
+    std::array<uint32_t, kSeats> kills{};                  // enemy ants killed by each seat so far
+    std::array<uint32_t, kSeats> deaths{};                 // friendly ants lost by each seat so far
+    std::array<uint32_t, kSeats> hatches{};                // new ants hatched by each seat so far
+    std::array<uint32_t, kSeats> ants{};                   // living ants currently owned by each seat
     uint8_t covered{0};                                    // bit s: the box of seat s is covered in the game (the seat left the match): it shows no number
 };
 

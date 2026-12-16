@@ -354,36 +354,47 @@ class TheCount(WorldTest):
 
 class TheList(WorldTest):
     def names(self, page):
-        return [r["name"] for r in page.rows.values()]
+        return [r["name"] for r in page.rows.values() if not r.get("guest")]
+
+    def named_rows(self, page):
+        return {i: r for i, r in page.rows.items() if not r.get("guest")}
 
     def test_the_first_ask_is_answered_at_once_with_the_whole_list_the_asker_in_it(self):
         a = self.w.join(person(1, "alice"))
         self.w.join(person(2, "bob"))
-        self.w.join(None)
+        g = self.w.join(None)
         self.w.here(a, "look")
         page = self.w.watch(a).update()
         self.assertEqual(len(a.frames()), 1)
         self.assertIs(a.frames()[0]["full"], True)
         self.assertEqual((page.n, page.g, page.more), (3, 1, 0))
         self.assertEqual(sorted(self.names(page)), ["alice", "bob"])
+        guests = [r for r in page.rows.values() if r.get("guest")]
+        self.assertEqual(len(guests), 1)
+        self.assertEqual(guests[0]["i"], self.w.presence.guest_row_id(g))
+        self.assertRegex(guests[0]["name"], r"^Guest [1-9][0-9]{5}\Z")
 
-    def test_the_welcome_of_a_login_says_which_row_is_its_own_and_a_reader_has_none(self):
+    def test_the_welcome_of_a_login_says_which_row_is_its_own_and_a_guest_gets_its_own_guest_row_id(self):
         a1, a2, b, g = self.w.join(person(1, "alice")), self.w.join(person(1, "alice")), self.w.join(person(2, "bob")), self.w.join(None)
         mine = [self.w.chat.welcome(p)["me"] for p in (a1, a2, b)]
         self.assertEqual((mine[0], len(set(mine))), (mine[1], 2), "an account has one row, however many tabs; two accounts two")
-        self.assertNotIn("me", self.w.chat.welcome(g))
+        guest_me = self.w.chat.welcome(g)["me"]
+        self.assertIsInstance(guest_me, int)
+        self.assertNotIn(guest_me, mine, "guest row id never collides with account row ids")
+        self.assertNotIn(guest_me, self.w.presence.ids.values(), "guest row id is kept separate from account ids")
         page = self.w.watch(g).update()
-        self.assertEqual(sorted(page.rows), sorted(mine[1:]), "the number is the row's own, and the same in the list")
+        self.assertEqual(sorted(self.named_rows(page)), sorted(mine[1:]), "the number is the row's own, and the same in the list")
+        self.assertEqual(page.rows[guest_me]["guest"], True)
         self.assertEqual(page.rows[mine[0]]["name"], "alice")
         a3 = self.w.join(person(1, "alice"))
         self.assertEqual(self.w.chat.welcome(a3)["me"], mine[0], "and it stays while the account has a socket")
         self.w.leave(a1)
         self.w.leave(a2)
         self.w.advance(2.5)
-        self.assertEqual(sorted(r["name"] for r in page.update().rows.values()), ["alice", "bob"], "a third tab keeps the row")
+        self.assertEqual(sorted(self.names(page.update())), ["alice", "bob"], "a third tab keeps the row")
         self.w.leave(a3)
         self.w.advance(2.5)
-        self.assertEqual([r["name"] for r in page.update().rows.values()], ["bob"])
+        self.assertEqual(self.names(page.update()), ["bob"])
         self.assertNotEqual(self.w.chat.welcome(self.w.join(person(1, "alice")))["me"], mine[0], "an account that came back is a new row")
 
     def test_a_row_has_the_name_and_where_and_never_an_account_id(self):
@@ -395,11 +406,16 @@ class TheList(WorldTest):
         self.assertNotIn("1001", json.dumps(a.frames()))
         self.assertNotIn("9001", json.dumps(a.frames()))
 
-    def test_a_guest_is_counted_and_never_named(self):
-        self.w.join(None)
-        g = self.w.join(None)
-        page = self.w.watch(g).update()
-        self.assertEqual((page.n, page.g, page.rows), (2, 2, {}))
+    def test_each_guest_is_listed_individually_and_counted(self):
+        g1 = self.w.join(None)
+        g2 = self.w.join(None)
+        page = self.w.watch(g2).update()
+        self.assertEqual((page.n, page.g, len(page.rows)), (2, 2, 2))
+        self.assertEqual(set(page.rows), {self.w.presence.guest_row_id(g1), self.w.presence.guest_row_id(g2)})
+        for row in page.rows.values():
+            self.assertIs(row["guest"], True)
+            self.assertEqual(row["at"], "look")
+            self.assertRegex(row["name"], r"^Guest [1-9][0-9]{5}\Z")
 
     def test_an_account_with_two_sockets_is_one_row_and_the_one_that_does_the_most_is_its_row(self):
         a1, a2 = self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
@@ -407,39 +423,39 @@ class TheList(WorldTest):
         self.w.here(a1, "wait", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr")
         self.w.here(a2, "look")
         self.w.advance(2.5)
-        row = watcher.update().rows
+        row = self.named_rows(watcher.update())
         self.assertEqual([r["at"] for r in row.values()], ["wait"], "a socket that looks does not hide one that waits")
         self.w.here(a2, "play", pub=True, map="ISLANDS.LVL", n=3)
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "ISLANDS.LVL")], "a newer match supersedes an older room")
+        self.assertEqual([(r["at"], r["map"]) for r in self.named_rows(watcher.update()).values()], [("play", "ISLANDS.LVL")], "a newer match supersedes an older room")
         self.w.here(a1, "look")
         self.w.advance(2.5)
-        self.assertEqual([r["at"] for r in watcher.update().rows.values()], ["play"], "a socket that looks never hides a match")
+        self.assertEqual([r["at"] for r in self.named_rows(watcher.update()).values()], ["play"], "a socket that looks never hides a match")
         self.w.here(a1, "wait", pub=True, map="TINY.LVL", n=1, of=2, code="t1ny00")
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"], r["code"]) for r in watcher.update().rows.values()], [("wait", "TINY.LVL", "t1ny00")], "a newer lobby wait supersedes a stale play socket")
+        self.assertEqual([(r["at"], r["map"], r["code"]) for r in self.named_rows(watcher.update()).values()], [("wait", "TINY.LVL", "t1ny00")], "a newer lobby wait supersedes a stale play socket")
         self.assertEqual(self.w.presence.doing(a1.identity.account_id), "wait")
         self.w.here(a2, "play", pub=True, map="ISLANDS.LVL", n=2)
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "ISLANDS.LVL")], "a newer play supersedes an older wait again")
+        self.assertEqual([(r["at"], r["map"]) for r in self.named_rows(watcher.update()).values()], [("play", "ISLANDS.LVL")], "a newer play supersedes an older wait again")
 
     def test_newer_wait_lobby_supersedes_stale_play_socket_in_view_and_doing(self):
         game, lobby, home = self.w.join(person(1, "alice")), self.w.join(person(1, "alice")), self.w.join(person(1, "alice"))
         watcher = self.w.watch(self.w.join(None))
         self.w.here(game, "play", pub=True, map="TREASURE.LVL", n=2)
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"]) for r in watcher.update().rows.values()], [("play", "TREASURE.LVL")])
+        self.assertEqual([(r["at"], r["map"]) for r in self.named_rows(watcher.update()).values()], [("play", "TREASURE.LVL")])
         self.assertEqual(self.w.presence.doing(game.identity.account_id), "play")
         # Player returns to a lobby while old game socket stays open on stale "play"
         self.w.here(lobby, "wait", pub=True, map="ISLANDS.LVL", n=1, of=4, code="l0bby4")
         self.w.here(home, "look")
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["map"], r["code"]) for r in watcher.update().rows.values()], [("wait", "ISLANDS.LVL", "l0bby4")])
+        self.assertEqual([(r["at"], r["map"], r["code"]) for r in self.named_rows(watcher.update()).values()], [("wait", "ISLANDS.LVL", "l0bby4")])
         self.assertEqual(self.w.presence.doing(game.identity.account_id), "wait")
         # Spectating on another tab still does not override waiting in a lobby
         self.w.here(home, "watch", pub=True, map="SMALL.LVL")
         self.w.advance(2.5)
-        self.assertEqual([(r["at"], r["code"]) for r in watcher.update().rows.values()], [("wait", "l0bby4")])
+        self.assertEqual([(r["at"], r["code"]) for r in self.named_rows(watcher.update()).values()], [("wait", "l0bby4")])
         self.assertEqual(self.w.presence.doing(game.identity.account_id), "wait")
 
     def test_of_two_sockets_that_do_the_same_the_newer_word_wins(self):
@@ -448,15 +464,15 @@ class TheList(WorldTest):
         self.w.here(a1, "wait", pub=True, map="TREASURE.LVL", n=2, of=4, code="aaaaaa")
         self.w.here(a2, "wait", pub=True, map="ISLANDS.LVL", n=1, of=4, code="bbbbbb")
         self.w.advance(2.5)
-        self.assertEqual([r["code"] for r in watcher.update().rows.values()], ["bbbbbb"])
+        self.assertEqual([r["code"] for r in self.named_rows(watcher.update()).values()], ["bbbbbb"])
         self.w.here(a1, "wait", pub=True, map="TREASURE.LVL", n=3, of=4, code="aaaaaa")
         self.w.advance(2.5)
-        self.assertEqual([r["code"] for r in watcher.update().rows.values()], ["aaaaaa"])
+        self.assertEqual([r["code"] for r in self.named_rows(watcher.update()).values()], ["aaaaaa"])
 
     def test_a_socket_that_said_nothing_is_looking_and_a_moderator_is_marked(self):
         self.w.join(MOD)
         watcher = self.w.watch(self.w.join(None)).update()
-        (row,) = watcher.rows.values()
+        (row,) = self.named_rows(watcher).values()
         self.assertEqual((row["at"], row["mod"]), ("look", True))
 
     def test_the_order_is_moderators_then_those_who_wait_then_those_who_play_then_those_who_look_each_by_name(self):
@@ -470,8 +486,10 @@ class TheList(WorldTest):
         self.w.here(peers["cat"], "wait")
         self.w.here(mod, "play")
         watcher = self.w.watch(self.w.join(None))
-        order = [r["name"] for r in watcher.update().peer.frames()[0]["rows"]]
+        rows = watcher.update().peer.frames()[0]["rows"]
+        order = [r["name"] for r in rows if not r.get("guest")]
         self.assertEqual(order, ["moddy", "cat", "zed", "bob", "amy", "dan", "eve"])
+        self.assertTrue(rows[-1].get("guest"), "active guests come after signed-in active players")
 
     def test_more_people_than_rows_leaves_out_the_last_and_counts_them(self):
         w = World(limits=limitmod.Limits(who_rows_max=5))
@@ -482,8 +500,8 @@ class TheList(WorldTest):
                 w.here(peer, "wait")
         w.join(None)
         watcher = w.watch(w.join(MOD)).update()
-        self.assertEqual((watcher.n, watcher.g, watcher.more), (10, 1, 4))
-        self.assertEqual(sorted(r["name"] for r in watcher.rows.values()), ["moddy", "p01", "p02", "p07", "p08"], "the moderator, the two who wait, then those who look by name")
+        self.assertEqual((watcher.n, watcher.g, watcher.more), (10, 1, 5))
+        self.assertEqual(sorted(r["name"] for r in watcher.rows.values()), ["moddy", "p01", "p02", "p07", "p08"], "the moderator, the two who wait, then those who look by name; guests never crowd out signed-in players")
 
     def test_the_biggest_frame_is_the_size_that_the_docs_say(self):
         for n in range(1, 201):
@@ -506,12 +524,12 @@ class TheList(WorldTest):
         a, b = self.w.join(shown(1)), self.w.join(shown(2))
         watcher = self.w.watch(self.w.join(None)).update()
         mine = (self.w.chat.welcome(a)["me"], self.w.chat.welcome(b)["me"])
-        self.assertEqual((sorted(self.names(watcher)), len(set(mine)), set(watcher.rows)), (["Maple Leaf", "Maple Leaf"], 2, set(mine)))
+        self.assertEqual((sorted(self.names(watcher)), len(set(mine)), set(self.named_rows(watcher))), (["Maple Leaf", "Maple Leaf"], 2, set(mine)))
         self.assertEqual(self.w.chat.welcome(a)["you"]["name"], self.w.chat.welcome(b)["you"]["name"])
         self.assertNotEqual(self.w.chat.welcome(a)["me"], self.w.chat.welcome(b)["me"], "a name is not how the page knows its own row")
         self.w.here(a, "wait")
         self.w.advance(2.5)
-        self.assertEqual({r["i"]: r["at"] for r in watcher.update().rows.values()}, {mine[0]: "wait", mine[1]: "look"})
+        self.assertEqual({r["i"]: r["at"] for r in self.named_rows(watcher.update()).values()}, {mine[0]: "wait", mine[1]: "look"})
 
     def test_the_rows_of_people_who_show_the_same_name_are_in_the_order_of_their_accounts_and_every_send_is_the_same_whoever_asks(self):
         for n in (3, 1, 2):
@@ -534,28 +552,28 @@ class TheList(WorldTest):
     def test_a_switch_of_the_name_is_a_new_name_in_the_row_when_the_sockets_come_back_and_the_row_keeps_its_number(self):
         a = self.w.join(shown(1))
         watcher = self.w.watch(self.w.join(None))
-        before = dict(watcher.update().rows)
+        before = dict(self.named_rows(watcher.update()))
         self.assertEqual([r["name"] for r in before.values()], ["Maple Leaf"])
         self.w.leave(a)
         self.w.join(session.Identity("1101", "user.1", False, None, 0, "user.1", "username", "Maple Leaf"))          # (the page connects again after a switch: the welcome of the new socket)
         self.w.advance(2.5)
-        after = watcher.update().rows
+        after = self.named_rows(watcher.update())
         self.assertEqual([r["name"] for r in after.values()], ["user.1"])
         self.assertEqual(list(after), list(before), "the same person: the same number")
 
     def test_the_number_of_a_row_stays_while_the_person_is_here_and_is_new_when_they_come_back(self):
         a = self.w.join(person(1, "alice"))
         watcher = self.w.watch(self.w.join(None))
-        first = list(watcher.update().rows)
+        first = list(self.named_rows(watcher.update()))
         self.w.here(a, "wait")
         self.w.advance(2.5)
-        self.assertEqual(list(watcher.update().rows), first)
+        self.assertEqual(list(self.named_rows(watcher.update())), first)
         self.w.leave(a)
         self.w.advance(2.5)
-        self.assertEqual(watcher.update().rows, {})
+        self.assertEqual(self.named_rows(watcher.update()), {})
         self.w.join(person(1, "alice"))
         self.w.advance(2.5)
-        self.assertNotEqual(list(watcher.update().rows), first)
+        self.assertNotEqual(list(self.named_rows(watcher.update())), first)
 
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -628,13 +646,13 @@ class WhatAPageSays(WorldTest):
         self.w.here(front, "look")
         self.w.here(game, "play", pub=True, map="ISLANDS.LVL", n=3)
         self.assertEqual(self.row()["at"], "play")
-        self.assertEqual(len(self.watcher.rows), 1, "one person, one row")
+        self.assertEqual(len([r for r in self.watcher.rows.values() if not r.get("guest")]), 1, "one person, one row")
         self.w.leave(front)
         self.assertEqual(self.row()["at"], "play", "the front page's socket closes at the hand-over: the person stays")
         self.w.leave(game)
         self.w.advance(2.5)
         self.watcher.update()
-        self.assertEqual(self.watcher.rows, {}, "the game page closes: the person is gone one send later")
+        self.assertEqual([r for r in self.watcher.rows.values() if not r.get("guest")], [], "the game page closes: the person is gone one send later")
 
     def test_the_game_page_closing_while_the_front_page_is_open_is_back_to_what_the_front_page_says(self):
         front, game = self.a, self.w.join(person(1, "alice"))
@@ -755,13 +773,23 @@ class WhatAPageSays(WorldTest):
             self.w.chat.on_text(self.a, raw)
         self.assertEqual(self.a.codes(), ["here", "here", "here"])
 
-    def test_a_guest_cannot_say_where_it_is(self):
+    def test_a_guest_here_keeps_activity_and_sanitized_name_but_strips_room_details_and_refuses_inv(self):
         g = self.w.join(None)
-        self.w.here(g, "wait", pub=True)
-        self.assertEqual((g.codes(), g.strikes), (["login"], 1))
+        self.w.here(g, "wait", pub=True, map="TREASURE.LVL", n=2, of=4, code="c1v3rr", name="Wren", ping=33)
+        self.assertEqual((g.codes(), g.strikes), ([], 0))
         self.w.advance(2.5)
-        self.assertEqual(self.watcher.update().rows.keys(), self.watcher.rows.keys())
+        self.watcher.update()
+        gid = self.w.presence.guest_row_id(g)
+        self.assertEqual(self.watcher.rows[gid], {"i": gid, "name": "Wren (Guest)", "at": "wait", "guest": True, "ping": 33})
+        self.assertNotIn("c1v3rr", json.dumps(self.watcher.peer.sent))
+        self.assertNotIn("TREASURE", json.dumps(self.watcher.peer.sent))
         self.assertEqual(self.watcher.g, 2, "it is still counted, as a guest")
+        # Guests cannot attach room invitations (`inv`) or non-string/oversized `name`
+        self.w.here(g, "wait", inv={"code": "room1", "map": "TREASURE.LVL", "n": 1, "of": 4})
+        self.w.here(g, "look", name=12345)
+        self.w.here(g, "look", name="x" * 65)
+        self.assertEqual((g.codes(), g.strikes), (["here", "here", "here"], 3))
+        self.assertNotIn(g, self.w.presence.rooms)
 
     def test_unknown_fields_are_not_kept(self):
         self.w.here(self.a, "look", name="mallory", mod=True, text="buy things")
@@ -842,7 +870,7 @@ class WhoMayChat(WorldTest):
 
     def rows(self):
         self.w.advance(2.5)
-        return {r["name"]: {k: v for k, v in r.items() if k != "i"} for r in self.watcher.update().rows.values()}
+        return {r["name"]: {k: v for k, v in r.items() if k != "i"} for r in self.watcher.update().rows.values() if not r.get("guest")}
 
     def test_a_muted_account_is_named_and_has_none_of_the_rooms_details_and_they_are_back_when_it_may_speak(self):
         a, b = self.w.join(person(1, "alice")), self.w.join(person(2, "bob"))
@@ -896,7 +924,8 @@ class WhoMayChat(WorldTest):
         self.w.store.ban("1001", "9001", "alice")
         self.w.advance(2.5)
         page = self.watcher.update()
-        self.assertEqual((page.n, page.g, sorted(r["name"] for r in page.rows.values())), (3, 2, ["bob"]), "the watcher and the banned account are guests, the count is the same")
+        self.assertEqual((page.n, page.g, sorted(r["name"] for r in page.rows.values() if not r.get("guest"))), (3, 2, ["bob"]), "the watcher and the banned account are guests, the count is the same")
+        self.assertEqual(len([r for r in page.rows.values() if r.get("guest")]), 1, "only the actual guest socket has a guest row, never the banned account")
         self.assertEqual(self.w.presence.people(), 3, "and so is the chat's")
         for text in ("alice", "c1v3rr", "TREASURE"):
             self.assertNotIn(text, json.dumps(self.watcher.peer.sent))
@@ -1135,12 +1164,13 @@ class WhatIsSent(WorldTest):
         for n in range(100):
             self.w.here(a, "wait" if n % 2 else "look")
         self.w.join(person(2, "bob"))
-        self.w.join(None)
+        g2 = self.w.join(None)
         self.w.advance(0.5)
         frames = asker.peer.frames()
         self.assertEqual(len(frames), 2, "a change after a quiet time goes out at the next look: one frame for all of it")
         self.assertIs(frames[1]["full"], False)
-        self.assertEqual(sorted(r["name"] for r in frames[1]["rows"]), ["alice", "bob"])
+        self.assertEqual(sorted(r["name"] for r in frames[1]["rows"] if not r.get("guest")), ["alice", "bob"])
+        self.assertEqual([r["i"] for r in frames[1]["rows"] if r.get("guest")], [self.w.presence.guest_row_id(g2)])
         self.assertEqual((frames[1]["n"], frames[1]["g"]), (4, 2))
 
     def test_a_change_that_comes_while_the_last_send_is_young_waits_for_it_to_be_two_seconds_old(self):
@@ -1172,15 +1202,18 @@ class WhatIsSent(WorldTest):
         self.assertEqual((asker.peer.frames()[-1]["rows"], asker.peer.frames()[-1]["gone"]), ([], [ids["bob"]]))
         self.assertEqual(asker.update().n, 2)
 
-    def test_only_the_guests_changing_is_a_frame_with_the_new_numbers_and_no_rows(self):
+    def test_a_guest_joining_and_leaving_sends_individual_guest_row_and_gone_id(self):
         asker = self.w.watch(self.w.join(person(1)))
         g = self.w.join(None)
         self.w.advance(2.5)
+        gid = self.w.presence.guest_row_id(g)
         last = asker.peer.frames()[-1]
-        self.assertEqual((last["full"], last["rows"], last["gone"], last["n"], last["g"]), (False, [], [], 2, 1))
+        self.assertEqual((last["full"], [r["i"] for r in last["rows"]], last["gone"], last["n"], last["g"]), (False, [gid], [], 2, 1))
+        self.assertIs(last["rows"][0]["guest"], True)
         self.w.leave(g)
         self.w.advance(2.5)
-        self.assertEqual((asker.peer.frames()[-1]["n"], asker.peer.frames()[-1]["g"]), (1, 0))
+        gone_frame = asker.peer.frames()[-1]
+        self.assertEqual((gone_frame["rows"], gone_frame["gone"], gone_frame["n"], gone_frame["g"]), ([], [gid], 1, 0))
 
     def test_a_change_of_more_rows_than_the_limit_is_the_whole_list(self):
         asker = self.w.watch(self.w.join(None))
@@ -1190,11 +1223,11 @@ class WhatIsSent(WorldTest):
         last = asker.peer.frames()[-1]
         self.assertIs(last["full"], True)
         self.assertNotIn("gone", last)
-        self.assertEqual(len(last["rows"]), 51)
+        self.assertEqual(len(last["rows"]), 52)
         for n in range(52, 103):
             self.w.join(person(n))
         self.w.advance(2.5)
-        self.assertEqual((asker.peer.frames()[-1]["full"], len(asker.peer.frames()[-1]["rows"])), (True, 102))
+        self.assertEqual((asker.peer.frames()[-1]["full"], len(asker.peer.frames()[-1]["rows"])), (True, 103))
         for n in range(103, 153):
             self.w.join(person(n))
         self.w.advance(2.5)
@@ -1218,7 +1251,8 @@ class WhatIsSent(WorldTest):
         g = self.w.join(None)
         self.w.join(person(1, "alice"))
         page = self.w.watch(g).update()
-        self.assertEqual((page.n, page.g, [r["name"] for r in page.rows.values()]), (2, 1, ["alice"]))
+        self.assertEqual((page.n, page.g, [r["name"] for r in page.rows.values() if not r.get("guest")]), (2, 1, ["alice"]))
+        self.assertEqual(len([r for r in page.rows.values() if r.get("guest")]), 1)
 
     def test_the_person_who_comes_and_asks_at_once_is_in_the_list_that_it_gets(self):
         self.w.join(person(1, "alice"))
@@ -1274,7 +1308,7 @@ class WhatIsSent(WorldTest):
         for _ in range(50):
             self.w.advance(3600.0)                               # (hours pass: nobody watches, so nobody looks)
         late = self.w.watch(self.w.join(None)).update()
-        self.assertEqual((sorted(r["name"] for r in late.rows.values()), late.n, late.g), (["p2", "p3", "p4"], 4, 1), "not the list of hours ago")
+        self.assertEqual((sorted(r["name"] for r in late.rows.values() if not r.get("guest")), late.n, late.g), (["p2", "p3", "p4"], 4, 1), "not the list of hours ago")
 
     def test_the_clock_does_not_look_at_the_list_when_nobody_watches(self):
         self.w.join(person(1))
@@ -1288,7 +1322,7 @@ class WhatIsSent(WorldTest):
         self.assertEqual(len(looked), 1, "the first page to ask gets it made, once")
         self.w.advance(2.5)
         self.assertGreater(len(looked), 1, "and while somebody watches the clock looks")
-        self.assertEqual(len(watcher.update().rows), 1)
+        self.assertEqual(len(watcher.update().rows), 2)
 
     def test_a_watcher_that_closed_is_not_kept_while_nothing_changes(self):
         a = self.w.watch(self.w.join(person(1)))
@@ -1484,17 +1518,17 @@ class MemoryOnly(WorldTest):
         self.w.leave(g)
         self.w.advance(2.5)
         p = self.w.presence
-        self.assertEqual((p.where, p.asked, p.watchers, p.ids), ({}, {}, set(), {}))
+        self.assertEqual((p.where, p.asked, p.watchers, p.ids, p.guest_ids, p.guest_defaults, p.guest_names), ({}, {}, set(), {}, {}, {}, {}))
         self.assertEqual(p.people(), 0)
         self.assertEqual(page.update().rows.keys(), page.rows.keys())
 
     def test_a_socket_that_is_closed_but_not_yet_let_go_of_is_out_of_the_list_at_the_next_send(self):
         a = self.w.join(person(1, "alice"))
         page = self.w.watch(self.w.join(None))
-        self.assertEqual(len(page.update().rows), 1)
+        self.assertEqual(len([r for r in page.update().rows.values() if not r.get("guest")]), 1)
         a.closed = True
         self.w.advance(2.5)
-        self.assertEqual((page.update().rows, page.n), ({}, 1))
+        self.assertEqual(([r for r in page.update().rows.values() if not r.get("guest")], page.n), ([], 1))
 
     def test_a_peer_that_is_closed_is_not_sent_the_change(self):
         a = self.w.watch(self.w.join(person(1)))
@@ -1572,36 +1606,44 @@ class OnTheWire(ths.RigTest):
         self.assertEqual(list(alice_sees.rows), [welcome["me"]], "the row that is hers is the one that the welcome named")
         guest = hc.Client(self.rig.port)
         self.clients.append(guest)
-        guest.recv_json()
+        guest_welcome = guest.recv_json()
+        self.assertIsInstance(guest_welcome["me"], int)
         send_json(guest, t="who")
         guest_sees = Model()
         guest_sees.take(who_frames(guest, 1.0))
-        self.assertEqual((guest_sees.n, guest_sees.g, [r["name"] for r in guest_sees.rows.values()]), (2, 1, ["alice"]), "the list that the guest has, and what was sent after it")
+        self.assertEqual((guest_sees.n, guest_sees.g, [r["name"] for r in guest_sees.rows.values() if not r.get("guest")]), (2, 1, ["alice"]), "the list that the guest has, and what was sent after it")
+        self.assertIs(guest_sees.rows[guest_welcome["me"]]["guest"], True)
         alice_sees.take(who_frames(alice, 0.5))
         self.assertEqual((alice_sees.n, alice_sees.g), (2, 1), "the member hears that a guest came")
         bob, _ = self.login("1002:bob")
         send_json(bob, t="here", at="look")
         guest_sees.take(who_frames(guest, 1.0))
-        self.assertEqual((guest_sees.n, guest_sees.g, sorted((r["name"], r.get("mod")) for r in guest_sees.rows.values())), (3, 1, [("alice", None), ("bob", True)]), "bob is a moderator of this rig")
+        self.assertEqual((guest_sees.n, guest_sees.g, sorted((r["name"], r.get("mod")) for r in guest_sees.rows.values() if not r.get("guest"))), (3, 1, [("alice", None), ("bob", True)]), "bob is a moderator of this rig")
         bob.close()
         guest_sees.take(who_frames(guest, 1.0))
-        self.assertEqual((guest_sees.n, sorted(r["name"] for r in guest_sees.rows.values())), (2, ["alice"]), "a person who goes is out of the list")
+        self.assertEqual((guest_sees.n, sorted(r["name"] for r in guest_sees.rows.values() if not r.get("guest"))), (2, ["alice"]), "a person who goes is out of the list")
 
-    def test_a_name_that_is_not_a_username_is_a_guest_not_a_row(self):
+    def test_a_name_that_is_not_a_username_is_a_guest_row(self):
         c = hc.Client(self.rig.port, login="1001:Eve!")
         self.clients.append(c)
         welcome = c.recv_json()
         self.assertIsNone(welcome["you"])
         send_json(c, t="who")
         (frame,) = who_frames(c)
-        self.assertEqual((frame["rows"], frame["g"], frame["n"]), ([], 1, 1))
+        self.assertEqual((len(frame["rows"]), frame["g"], frame["n"]), (1, 1, 1))
+        self.assertIs(frame["rows"][0]["guest"], True)
+        self.assertNotIn("Eve", json.dumps(frame))
 
-    def test_a_guest_that_says_where_it_is_is_told_to_log_in_and_a_bad_here_is_refused(self):
+    def test_a_guest_here_updates_row_and_a_bad_here_is_refused(self):
         guest = hc.Client(self.rig.port)
         self.clients.append(guest)
-        guest.recv_json()
-        send_json(guest, t="here", at="look")
-        self.assertEqual(guest.recv_reply(), {"t": "err", "code": "login"})
+        gw = guest.recv_json()
+        send_json(guest, t="here", at="wait", pub=True, map="TREASURE.LVL", code="c1v3rr", name="Wren")
+        send_json(guest, t="who")
+        (frame,) = who_frames(guest)
+        self.assertEqual(frame["rows"], [{"i": gw["me"], "name": "Wren (Guest)", "at": "wait", "guest": True}])
+        send_json(guest, t="here", at="wait", inv={"code": "c1v3rr", "map": "TREASURE.LVL", "n": 1, "of": 4})
+        self.assertEqual(guest.recv_reply(), {"t": "err", "code": "here"})
         alice, _ = self.login("1001:alice")
         send_json(alice, t="here", at="wait", pub=True, map="../../etc/passwd.LVL")
         self.assertEqual(alice.recv_reply(), {"t": "err", "code": "here"}, "a refused here has a code of its own: the chat's `bad` is for its lines")
@@ -1973,6 +2015,84 @@ class AwayOnTheWire(ths.RigTest):
         self.rig.loop.call_soon_threadsafe(lambda: self.rig.hub.end_logins(account="1003"))
         sees.take(who_frames(watcher, 0.6))
         self.assertNotIn(w3["me"], sees.rows, "a logout (or a forget-me) is not kept")
+
+
+class IndividualGuests(WorldTest):
+    """Issue #83: each connected guest appears individually with sanitized name, activity, strict privacy, and cap priority."""
+
+    def test_guest_names_sanitized_validated_and_collisions_cleared(self):
+        a = self.w.join(person(1, "alice"))
+        g1 = self.w.join(None)
+        g2 = self.w.join(None)
+        watcher = self.w.watch(a).update()
+        gid1 = self.w.presence.guest_row_id(g1)
+        gid2 = self.w.presence.guest_row_id(g2)
+        default1 = watcher.rows[gid1]["name"]
+        self.assertRegex(default1, r"^Guest [1-9][0-9]{5}\Z")
+
+        # Client-provided 6-digit Guest label is accepted directly
+        self.w.here(g1, "look", name="Guest 482913")
+        # Custom guest name is validated and formatted as "<Name> (Guest)"
+        self.w.here(g2, "play", pub=False, name="Wren", ping=44)
+        self.w.advance(2.5)
+        rows = watcher.update().rows
+        self.assertEqual(rows[gid1], {"i": gid1, "name": "Guest 482913", "at": "look", "guest": True})
+        self.assertEqual(rows[gid2], {"i": gid2, "name": "Wren (Guest)", "at": "play", "guest": True, "priv": True, "ping": 44})
+
+        # Reserved / HTML / rude / script-mixed guest names fall back cleanly to the hub default
+        for bad in ("Admin", "<b>evil</b>", "Guest 123", "A", "ab\u202ecd"):
+            self.w.here(g1, "look", name=bad)
+            self.w.advance(2.5)
+            self.assertEqual(watcher.update().rows[gid1]["name"], default1, repr(bad))
+            self.assertNotIn("evil", json.dumps(watcher.peer.sent))
+            self.assertNotIn("Admin", json.dumps(watcher.peer.sent))
+
+        # When a signed-in account claims the nickname "Wren", active guest collision clears immediately
+        self.w.send(a, t="name", r=1, nick="Wren", tag="", save=True)
+        self.w.advance(2.5)
+        rows = watcher.update().rows
+        self.assertRegex(rows[gid2]["name"], r"^Guest [1-9][0-9]{5}\Z")
+
+    def test_guest_row_ids_cannot_be_targeted_by_moderation_or_invites_and_async_here_works(self):
+        import asyncio
+        admin = self.w.join(MOD)
+        self.w.chat.roles.roles[MOD.account_id] = "admin"
+        g = self.w.join(None)
+        gid = self.w.chat.welcome(g)["me"]
+        self.assertNotIn(gid, self.w.presence.ids.values())
+        self.w.send(admin, t="say", text="/kick row:%d" % gid)
+        self.assertEqual(admin.codes()[-1:], ["who"])
+        self.assertFalse(g.closed)
+
+        async def run_db(fn, *args, **kwargs):
+            return fn(*args, **kwargs)
+
+        asyncio.run(self.w.chat.on_text_async(g, json.dumps({"t": "here", "at": "watch", "pub": True, "map": "ISLANDS.LVL", "name": "Scout", "ping": 21}), run_db))
+        view = self.w.presence.view()
+        self.assertEqual(view["rows"][gid], {"i": gid, "name": "Scout (Guest)", "at": "watch", "guest": True, "ping": 21})
+        asyncio.run(self.w.chat.on_text_async(g, json.dumps({"t": "here", "at": "wait", "inv": {"code": "r1", "map": "TINY.LVL", "n": 1, "of": 4}}), run_db))
+        self.assertEqual(g.codes()[-1:], ["here"])
+
+    def test_guests_prioritized_below_signed_in_active_and_above_non_mod_away(self):
+        w = World(limits=dataclasses.replace(LIMITS, away_seconds=600.0, who_rows_max=3))
+        self.addCleanup(w.close)
+        a = w.join(person(1, "alice"))
+        b = w.join(person(2, "bob"))
+        g1 = w.join(None)
+        w.here(g1, "wait", name="Wren")
+        w.advance(2.5)
+        w.leave(a)
+        w.advance(2.5)
+        view = w.presence.view()
+        # With cap=3 and bob (active) + g1 (guest) + alice (away): all 3 fit, ordered bob -> Wren (Guest) -> alice (away)
+        ordered_names = [r["name"] for r in view["rows"].values()]
+        self.assertEqual(ordered_names, ["bob", "Wren (Guest)", "alice"])
+        # Adding a second guest pushes away alice out first (active guests beat offline away rows)
+        g2 = w.join(None)
+        w.here(g2, "look", name="Guest 654321")
+        view2 = w.presence.view()
+        self.assertEqual(list(r["name"] for r in view2["rows"].values()), ["bob", "Wren (Guest)", "Guest 654321"])
+        self.assertEqual(view2["more"], 1)
 
 
 if __name__ == "__main__":

@@ -379,6 +379,7 @@
       seatTeams: 0,
       teamsExpanded: false,
       gameMode: 'highest-score',
+      fog: false,
       lighting: 'day',
       countdown: 10,
       selectedMapName: 'TREASURE.LVL',
@@ -441,6 +442,7 @@
     desktopAppDetected: false,
     lastBeaconProbeAt: 0,
     globalChatLines: [],
+    pendingUiDeleteCount: 0,
     onlinePlayers: [],
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -1462,6 +1464,20 @@
         requestDeleteImage: (line, triggerEl) => {
           if (chatImagesCtrl) chatImagesCtrl.requestDeleteImage(line, triggerEl);
         },
+        requestDeleteMessage: (line) => {
+          if (!line || !Number.isInteger(line.id) || line.id <= 0) return false;
+          if (!state.wsAuthenticated) {
+            showToast('Sign in with Discord to moderate chat.', true);
+            return false;
+          }
+          const ok = sendHubWsFrame({ t: 'say', text: `/del ${line.id}` });
+          if (!ok) {
+            showToast('Global chat is offline right now.', true);
+            return false;
+          }
+          state.pendingUiDeleteCount = Math.min(50, (state.pendingUiDeleteCount || 0) + 1);
+          return true;
+        },
         showToast,
       })
     : null;
@@ -1531,6 +1547,7 @@
           }
           updateProfileHeader();
           updateLaunchSummary();
+          sendHubPresence(true);
           if (state.activeView === 'lobby') renderLobbyView();
         },
         onSavedSignedIn: () => {
@@ -1627,6 +1644,9 @@
         if (modalsCtrl && typeof modalsCtrl.markGuestWelcomeSeen === 'function') {
           modalsCtrl.markGuestWelcomeSeen();
         }
+      }
+      if (!state.wsAuthenticated) {
+        sendHubPresence(true);
       }
       if (state.lobbyClient && state.lobbyClient.canAct()) {
         state.lobbyClient.rename(getActivePlayDisplayName(), state.wsAuthenticated ? (state.playIdentity.pass || '') : '');
@@ -1770,6 +1790,7 @@
 
   function applyLobbyViewMode(mode, persist) {
     const next = mode === 'tiles' ? 'tiles' : 'list';
+    if (state.lobbyViewMode !== next) hideLiveStats();
     state.lobbyViewMode = next;
     const hub = $('viewHub');
     hub.classList.toggle('view-list', next === 'list');
@@ -1863,6 +1884,7 @@
   }
 
   function setActiveView(view) {
+    if (view !== state.activeView) hideLiveStats();
     if (view !== 'lobby') {
       closeColorPopover();
       closeMapPickerModal();
@@ -2423,7 +2445,16 @@
         continue;
       }
       const seatIdx = Number.isInteger(entry.seat) && entry.seat >= 0 ? entry.seat : i;
-      const chip = el('div', entry.bot ? 'seat-chip bot-seat' : 'seat-chip');
+      const chipCls = [
+        'seat-chip',
+        entry.bot ? 'bot-seat' : '',
+        entry.eliminated ? 'eliminated-seat' : '',
+      ].filter(Boolean).join(' ');
+      const chip = el('div', chipCls);
+      const baseTitle = entry.bot
+        ? entry.name + (entry.botDifficulty ? ' (BOT · ' + entry.botDifficulty + ')' : ' (BOT)')
+        : entry.name || 'Player';
+      chip.title = entry.scoreTitle ? `${baseTitle} — ${entry.scoreTitle}` : baseTitle;
       chip.appendChild(el('span', `seat-dot dot-${colors[seatIdx % 4]}`));
       const nameSpan = el('span', 'seat-name');
       appendNameWithTagSafe(nameSpan, entry.name || 'Player', '');
@@ -2537,7 +2568,7 @@
     const subParts = [];
     if (customTitle) subParts.push(formatMapLabel(room.map));
     subParts.push(modeLabel);
-    if (room.fog) subParts.push('Fog');
+    if (room.fog) subParts.push('Tactical Fog');
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -2648,9 +2679,203 @@
     return slot;
   }
 
+  function parseLivePlayerEntry(rawName, fallbackIdx) {
+    const colors = ['Green', 'Red', 'Blue', 'Black'];
+    const raw = typeof rawName === 'string' ? rawName : '';
+    const prefix = /^(Green|Red|Blue|Black)(?: \(([\s\S]*)\))?$/.exec(raw.trim());
+    const seat = prefix ? colors.indexOf(prefix[1]) : (fallbackIdx || 0) % 4;
+    const label = (prefix ? prefix[2] || prefix[1] : raw.trim()) || 'Player';
+    const named = /^(.+?)\s+\(bot(?:,\s*(Easy|Medium|Hard))?\)$/i.exec(label);
+    const generic = /^Bot(?: \((Easy|Medium|Hard)\))?$/i.exec(label);
+    const level = named?.[2] || generic?.[1] || '';
+    return {
+      seat, colorName: colors[seat], raw,
+      name: named ? named[1] : generic ? 'Bot' : label,
+      bot: Boolean(named || generic),
+      botDifficulty: level ? level[0].toUpperCase() + level.slice(1).toLowerCase() : '',
+    };
+  }
+
+  function renderLiveStatsPopoverContent(portal, match) {
+    const players = Array.isArray(match.players) ? match.players : [];
+    const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
+    const teams = [...new Set(sides.filter((side, i) =>
+      Number.isInteger(side) && sides.indexOf(side) !== i))];
+    const is187 = match.mode === '187';
+    const head = el('div', 'lsp-head');
+    head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
+    head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
+    if (teams.length) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
+    const clock = el('span', 'lsp-clock', formatMatchClock(match.seconds ?? match.turns / 20));
+    head.appendChild(clock);
+
+    const table = el('table', 'lsp-table');
+    const headers = table.appendChild(el('thead')).appendChild(el('tr'));
+    const columns = ['Kills', 'Deaths', 'Hatches', 'Ants'];
+    if (!is187) columns.unshift('Score');
+    for (const label of ['Player', ...columns]) {
+      headers.appendChild(el('th', '', label)).scope = 'col';
+    }
+    const body = table.appendChild(el('tbody'));
+    const leaders = is187 ? (Array.isArray(match.kills) ? match.kills : match.scores) : match.scores;
+    const best = Math.max(0, ...players.map((_, i) => leaders?.[i] || 0));
+    players.forEach((raw, i) => {
+      const player = parseLivePlayerEntry(raw, i);
+      const isLeft = match.scores?.[i] === null;
+      const isOut = is187 && !isLeft && match.ants?.[i] === 0 && Number(match.deaths?.[i]) > 0;
+      const rowCls = [
+        best > 0 && leaders?.[i] === best ? 'lsp-leader' : '',
+        isOut || isLeft ? 'lsp-out' : '',
+      ].filter(Boolean).join(' ');
+      const row = body.appendChild(el('tr', rowCls));
+      const cell = row.appendChild(el('th'));
+      cell.scope = 'row';
+      const identity = cell.appendChild(el('div', 'lsp-player'));
+      identity.appendChild(el('span', 'seat-dot dot-' + 'grbk'[player.seat]));
+      const nameEl = el('span', 'lsp-name');
+      appendNameWithTagSafe(nameEl, player.name, '');
+      identity.appendChild(nameEl);
+      if (player.bot) identity.appendChild(el('span', 'lsp-pill',
+        player.botDifficulty ? 'BOT · ' + player.botDifficulty : 'BOT'));
+      const team = teams.indexOf(sides[i]);
+      if (team !== -1) identity.appendChild(el('span', 'lsp-pill lsp-team', 'T' + (team + 1)));
+      if (isLeft) identity.appendChild(el('span', 'lsp-pill', 'Left'));
+      else if (isOut) identity.appendChild(el('span', 'lsp-pill lsp-eliminated', 'Out'));
+      for (const label of columns) {
+        const key = label === 'Score' ? 'scores' : label.toLowerCase();
+        let stat = match[key]?.[i];
+        if (is187 && key === 'kills' && !Number.isFinite(stat) && Number.isFinite(match.scores?.[i])) {
+          stat = match.scores[i];
+        }
+        row.appendChild(el('td', '', Number.isFinite(stat) ? stat.toLocaleString() : '—'));
+      }
+    });
+    portal.replaceChildren(head, table);
+    if (!Array.isArray(match.scores)) {
+      portal.appendChild(el('div', 'lsp-wait', 'Starting — waiting for first stats…'));
+    }
+    portal.appendChild(el('div', 'lsp-hint', 'Click Spectate to watch live'));
+  }
+
+  function positionLiveStats(portal, card) {
+    const rect = card.getBoundingClientRect();
+    const { width, height } = portal.getBoundingClientRect();
+    const maxX = window.innerWidth - width - 12;
+    const maxY = window.innerHeight - height - 12;
+    let left = (rect.left + rect.right - width) / 2;
+    let top = rect.bottom + 6;
+    if (top > maxY) {
+      if (rect.top - height - 6 >= 12) top = rect.top - height - 6;
+      else if (rect.right + 6 <= maxX || rect.left >= width + 18) {
+        left = rect.right + 6 <= maxX ? rect.right + 6 : rect.left - width - 6;
+        top = rect.top;
+      } else if (rect.top > window.innerHeight - rect.bottom) top = rect.top - height - 6;
+    }
+    portal.style.left = Math.max(12, Math.min(left, maxX)) + 'px';
+    portal.style.top = Math.max(12, Math.min(top, maxY)) + 'px';
+  }
+
+  const liveMatches = new WeakMap();
+  let livePortal, liveAnchor, liveOpenTimer, liveHideTimer;
+
+  function hideLiveStats() {
+    clearTimeout(liveOpenTimer);
+    clearTimeout(liveHideTimer);
+    liveAnchor?.removeAttribute('aria-describedby');
+    liveAnchor = null;
+    if (livePortal) livePortal.hidden = true;
+  }
+
+  function scheduleLiveStatsHide() {
+    clearTimeout(liveHideTimer);
+    liveHideTimer = setTimeout(() => {
+      if (!liveAnchor?.matches(':hover, :focus-within') && !livePortal?.matches(':hover')) hideLiveStats();
+    }, 140);
+  }
+
+  function showLiveStats(card, refreshing = false) {
+    if (!refreshing) clearTimeout(liveHideTimer);
+    clearTimeout(liveOpenTimer);
+    if (!card.isConnected) return;
+    if (!livePortal) {
+      livePortal = el('div', 'live-stats-popover');
+      livePortal.id = 'liveStatsPopover';
+      livePortal.hidden = true;
+      livePortal.setAttribute('role', 'tooltip');
+      document.body.appendChild(livePortal);
+      livePortal.addEventListener('mouseenter', () => clearTimeout(liveHideTimer));
+      livePortal.addEventListener('mouseleave', scheduleLiveStatsHide);
+      window.addEventListener('resize', hideLiveStats);
+    }
+    liveAnchor?.removeAttribute('aria-describedby');
+    liveAnchor = card;
+    renderLiveStatsPopoverContent(livePortal, liveMatches.get(card));
+    livePortal.hidden = false;
+    positionLiveStats(livePortal, card);
+    card.setAttribute('aria-describedby', livePortal.id);
+  }
+
+  function bindLiveStats(card, match) {
+    liveMatches.set(card, match);
+    card.dataset.liveId = String(match.id || match.code || 'slot:' + (match.slot || 1));
+    card.tabIndex = 0;
+    card.addEventListener('mouseenter', () => {
+      clearTimeout(liveHideTimer);
+      clearTimeout(liveOpenTimer);
+      if (liveAnchor) showLiveStats(card);
+      else liveOpenTimer = setTimeout(() => showLiveStats(card), 120);
+    });
+    card.addEventListener('mouseleave', () => {
+      clearTimeout(liveOpenTimer);
+      scheduleLiveStatsHide();
+    });
+    card.addEventListener('focusin', () => {
+      if (!restoringLiveFocus) showLiveStats(card);
+    });
+    card.addEventListener('focusout', scheduleLiveStatsHide);
+  }
+
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') hideLiveStats();
+  }, true);
+  window.addEventListener('scroll', (ev) => {
+    if (ev.target !== livePortal) hideLiveStats();
+  }, true);
+
+  let restoringLiveFocus = false;
+
+  function reconcileLiveCards(container, entries) {
+    const focused = document.activeElement;
+    const focusedCard = focused?.closest('.live-card');
+    const activeKey = liveAnchor?.dataset.liveId;
+    const focusKey = focusedCard?.dataset.liveId;
+    reconcileCards(container, entries);
+    let anchor;
+    for (const [index, entry] of entries.entries()) {
+      if (!entry.match) continue;
+      const card = container.children[index];
+      liveMatches.set(card, entry.match);
+      if (card.dataset.liveId === activeKey) anchor = card;
+      if (card.dataset.liveId === focusKey && card !== focusedCard) {
+        const target = focused === focusedCard ? card : card.querySelector('.btn-spectate');
+        // Restoring focus must not reopen a dismissed tooltip or override a different hovered card.
+        if (target && typeof target.focus === 'function') {
+          restoringLiveFocus = true;
+          try { target.focus({ preventScroll: true }); }
+          finally { restoringLiveFocus = false; }
+        }
+      }
+    }
+    if (!activeKey) return;
+    if (!anchor) hideLiveStats();
+    else if (anchor !== liveAnchor) showLiveStats(anchor, true);
+    else positionLiveStats(livePortal, anchor);
+  }
+
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const card = el('div', 'lobby-card live-card');
+    bindLiveStats(card, match);
     card.appendChild(buildTileArtImg(slotNum));
 
     const header = el('div', 'card-header');
@@ -2671,6 +2896,9 @@
 
     const players = Array.isArray(match.players) ? match.players : [];
     const scores = Array.isArray(match.scores) ? match.scores : [];
+    const kills = Array.isArray(match.kills) ? match.kills : [];
+    const deaths = Array.isArray(match.deaths) ? match.deaths : [];
+    const ants = Array.isArray(match.ants) ? match.ants : [];
     const is187 = match.mode === '187';
     const subParts = [];
     if (liveTitle) subParts.push(formatMapLabel(match.map));
@@ -2686,18 +2914,47 @@
     card.appendChild(header);
 
     const rosterEntries = players.slice(0, 4).map((rawName, idx) => {
-      const nameStr = typeof rawName === 'string' ? rawName : 'Player';
-      const isBot = /\(bot\b/i.test(nameStr);
-      const cleanName = isBot ? nameStr.replace(/\s*\(bot[^)]*\)\s*$/i, '').trim() : nameStr;
-      const sc = !is187 && idx < scores.length && typeof scores[idx] === 'number'
-        ? scores[idx].toLocaleString()
-        : '';
+      const player = parseLivePlayerEntry(rawName, idx);
+      const isLeft = idx < scores.length && scores[idx] === null;
+      let sc = '';
+      let scoreTitle = '';
+      let eliminated = isLeft;
+      if (is187) {
+        const kVal = idx < kills.length && typeof kills[idx] === 'number'
+          ? kills[idx]
+          : (idx < scores.length && typeof scores[idx] === 'number' ? scores[idx] : null);
+        const aVal = idx < ants.length && typeof ants[idx] === 'number' ? ants[idx] : null;
+        const isOut = !isLeft && aVal === 0 && Number(deaths[idx]) > 0;
+        if (isOut) eliminated = true;
+        if (isLeft) {
+          sc = 'Left';
+          scoreTitle = 'Left match';
+        } else if (isOut) {
+          sc = kVal !== null ? `${kVal.toLocaleString()}K · OUT` : 'OUT';
+          scoreTitle = kVal !== null ? `${kVal.toLocaleString()} kills · Eliminated` : 'Eliminated';
+        } else if (kVal !== null && aVal !== null) {
+          sc = `${kVal.toLocaleString()}K · ${aVal.toLocaleString()}`;
+          scoreTitle = `${kVal.toLocaleString()} kills · ${aVal.toLocaleString()} ants alive`;
+        } else if (kVal !== null) {
+          sc = `${kVal.toLocaleString()}K`;
+          scoreTitle = `${kVal.toLocaleString()} kills`;
+        } else if (aVal !== null) {
+          sc = `${aVal.toLocaleString()} ants`;
+          scoreTitle = `${aVal.toLocaleString()} ants alive`;
+        }
+      } else if (isLeft) {
+        sc = 'Left';
+        scoreTitle = 'Left match';
+      } else if (idx < scores.length && typeof scores[idx] === 'number') {
+        sc = scores[idx].toLocaleString();
+        scoreTitle = `Score: ${sc}`;
+      }
       return {
-        seat: idx,
-        name: cleanName || nameStr,
-        bot: isBot,
+        ...player,
         host: false,
+        eliminated,
         scoreText: sc,
+        scoreTitle,
       };
     });
     if (rosterEntries.length > 0) {
@@ -2706,8 +2963,18 @@
 
     const footer = el('div', 'card-footer');
     if (is187) {
-      const activeCount = players.length || scores.length || 2;
-      footer.appendChild(el('span', 'score-status-187', `Last Colony \u00b7 ${activeCount} active`));
+      const totalCount = players.length || scores.length || 2;
+      const activeCount = players.length > 0 && (ants.length === players.length || scores.length === players.length)
+        ? players.filter((_, idx) => {
+          if (scores[idx] === null) return false;
+          if (idx < ants.length && typeof ants[idx] === 'number' && ants[idx] === 0 && Number(deaths[idx]) > 0) return false;
+          return true;
+        }).length
+        : totalCount;
+      const statusText = activeCount < totalCount
+        ? `Last Colony \u00b7 ${activeCount}/${totalCount} active`
+        : `Last Colony \u00b7 ${activeCount} active`;
+      footer.appendChild(el('span', 'score-status-187', statusText));
     } else {
       footer.appendChild(el('span', 'card-foot-note', `${players.length || 2} players in match`));
     }
@@ -2810,8 +3077,8 @@
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const title = typeof match.title === 'string' ? match.title.trim() : '';
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-    const playersSig = Array.isArray(match.players) ? match.players.join(',') : '';
-    const scoresSig = Array.isArray(match.scores) ? match.scores.join(',') : '';
+    const stats = JSON.stringify([match.players, match.scores, match.sides,
+      match.kills, match.deaths, match.hatches, match.ants]);
     return [
       'live',
       slotNum,
@@ -2820,8 +3087,7 @@
       match.map || '',
       match.mode || '',
       formatMatchClock(secs),
-      playersSig,
-      scoresSig,
+      stats,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
       state.hubFilter || '',
@@ -2853,6 +3119,7 @@
         const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : entry.slot;
         entries.push({
           key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+          match,
           sig: buildLiveMatchCardSig(match),
           build: () => buildLiveMatchCard(match),
         });
@@ -2865,7 +3132,7 @@
         });
       }
     }
-    reconcileCards(container, entries);
+    reconcileLiveCards(container, entries);
   }
 
   function renderOpenGames(lobbies) {
@@ -2923,7 +3190,7 @@
     if (!container) return;
 
     if (!liveList.length) {
-      reconcileCards(container, [{
+      reconcileLiveCards(container, [{
         key: 'empty-state:live',
         sig: 'empty-state:live',
         build: () => {
@@ -2940,11 +3207,12 @@
       const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
       return {
         key: `live:${slotNum}:${match.id || match.code || slotNum}`,
+        match,
         sig: buildLiveMatchCardSig(match),
         build: () => buildLiveMatchCard(match),
       };
     });
-    reconcileCards(container, entries);
+    reconcileLiveCards(container, entries);
   }
 
   // ==================== UNIFIED GAME LOBBY (REAL-TIME /ws SYNC) ====================
@@ -2966,6 +3234,7 @@
       map: state.lobby.selectedMapName || 'TREASURE.LVL',
       title: state.lobby.roomTitle || '',
       gameMode: state.lobby.gameMode || 'highest-score',
+      fog: Boolean(state.lobby.fog),
       seatTeams: state.lobby.seatTeams || 0,
       seats: Array.isArray(state.lobby.seats)
         ? state.lobby.seats.map((s) => ({ ...s }))
@@ -3073,7 +3342,9 @@
       ? (patch.mode === 1 ? 1 : 0)
       : ((patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0);
     const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
-    const fog = hasBots ? false : Boolean(patch.fog !== undefined ? patch.fog : (room && room.fog));
+    const wantFog = patch.fog !== undefined ? Boolean(patch.fog) : Boolean(state.lobby.fog);
+    const fog = hasBots ? false : wantFog;
+    state.lobby.fog = fog;
     const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
     state.lobby.roomTitle = title;
 
@@ -3172,6 +3443,7 @@
       const srvTeams = NET.validSeatTeams(room.seatTeams) ? room.seatTeams : 0;
       if (planMatches && srvTeams !== pending.seatTeams) planMatches = false;
       if (planMatches && (room.mode === 1 ? 1 : 0) !== pending.mode) planMatches = false;
+      if (planMatches && Boolean(room.fog) !== Boolean(pending.fog)) planMatches = false;
       if (planMatches && (typeof room.title === 'string' ? room.title : '') !== pending.title) planMatches = false;
       if (planMatches && typeof room.lighting === 'number' && room.lighting !== pending.lighting) planMatches = false;
       if (planMatches && Array.isArray(room.customColors) && room.customColors.length === 4 && Array.isArray(pending.customColors)) {
@@ -3198,6 +3470,7 @@
         state.lobby.selectedMapName = room.map;
       }
       state.lobby.gameMode = pending.mode === 1 ? '187' : 'highest-score';
+      state.lobby.fog = Boolean(pending.fog);
       state.lobby.roomTitle = typeof pending.title === 'string' ? pending.title : '';
       if (typeof pending.lighting === 'number' && pending.lighting >= 0 && pending.lighting < lightingNames.length) {
         state.lobby.lighting = lightingNames[pending.lighting];
@@ -3210,6 +3483,7 @@
         state.lobby.selectedMapName = room.map;
       }
       state.lobby.gameMode = room.mode === 1 ? '187' : 'highest-score';
+      state.lobby.fog = Boolean(room.fog);
       state.lobby.roomTitle = typeof room.title === 'string' ? room.title : '';
       if (typeof room.lighting === 'number' && room.lighting >= 0 && room.lighting < lightingNames.length) {
         state.lobby.lighting = lightingNames[room.lighting];
@@ -3595,6 +3869,7 @@
           lighting: launchLighting,
           teamColors: launchTeamColors,
           name: getActivePlayDisplayName(),
+          launchSync: true,
           fromDeepLink: fromExternal,
           userInitiated: !fromExternal,
         });
@@ -3765,6 +4040,7 @@
           lighting: state.lobby.lighting,
           teamColors: state.lobby.customColors.slice(),
           name: getActivePlayDisplayName(),
+          launchSync: true,
           fromDeepLink: fromExternal,
           userInitiated: !fromExternal,
         })).then((res) => {
@@ -4099,6 +4375,22 @@
       if (document.activeElement !== lightSel && lightSel.value !== nextLight) lightSel.value = nextLight;
       if (lightSel.disabled !== !isLeader) lightSel.disabled = !isLeader;
       lightSel.title = isLeader ? 'Choose shared match ambience for all players' : 'Host controls game ambience';
+    }
+    const fogSel = $('lobbyFogSelect');
+    if (fogSel) {
+      const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
+      if (hasBotsInLobby && state.lobby.fog) {
+        state.lobby.fog = false;
+      }
+      const nextFog = state.lobby.fog ? 'tactical' : 'off';
+      if (document.activeElement !== fogSel && fogSel.value !== nextFog) fogSel.value = nextFog;
+      const fogDisabled = !isLeader || hasBotsInLobby;
+      if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
+      fogSel.title = !isLeader
+        ? 'Host controls Fog of War'
+        : (hasBotsInLobby
+          ? 'Remove bots to enable 3-State Tactical Fog of War'
+          : '3-State Tactical Fog of War (Unexplored / Shroud / Active Vision)');
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -5538,8 +5830,9 @@
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
+    const fogPart = state.lobby.fog ? ' \u00b7 Tactical Fog' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
-    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel} \u00b7 ${dispLabel}`;
+    $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
     const isConnected = state.lobby.connected;
     const isLeader = !isConnected || state.lobby.isLeader;
@@ -5674,6 +5967,7 @@
           alone: true,
           teams: 'ffa',
           gameMode: state.lobby.gameMode,
+          fog: Boolean(state.lobby.fog),
           startCardSeconds: Number(state.lobby.countdown),
           lighting: state.lobby.lighting,
           teamColors: launchTeamColors,
@@ -5727,6 +6021,7 @@
       startCardSeconds: Number(state.lobby.countdown),
       teams: localTeamsArg,
       gameMode: state.lobby.gameMode,
+      fog: bots.length === 0 && Boolean(state.lobby.fog),
       lighting: state.lobby.lighting,
       teamColors: state.lobby.customColors.slice(),
       userInitiated: true,
@@ -5890,10 +6185,17 @@
     const selfNameLower = String((state.discordUser && state.discordUser.name) || '').trim().toLowerCase();
     if (Array.isArray(msg.gone)) {
       for (const id of msg.gone) {
+        const prevRow = state.whoRowsById.get(id);
         state.whoRowsById.delete(id);
         const leftName = state.whoKnownNames.get(id);
         state.whoKnownNames.delete(id);
-        if (!isFull && leftName && leftName.toLowerCase() !== selfNameLower) {
+        if (
+          !isFull &&
+          leftName &&
+          !(prevRow && prevRow.guest) &&
+          leftName.toLowerCase() !== selfNameLower &&
+          id !== state.myWhoRowId
+        ) {
           appendGlobalChatLine('System', `${leftName} left the lobby.`, 'sys');
         }
       }
@@ -5903,6 +6205,7 @@
         if (!row || typeof row !== 'object' || typeof row.name !== 'string') continue;
         const key = row.i !== undefined ? row.i : row.name.toLowerCase();
         const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
+        const isGuest = row.guest === true || row.signed_in === false;
         if (at === 'away') {
           // Keep key in whoKnownNames while away so minimizing/maximizing never spams join/leave
           if (!state.whoKnownNames.has(key)) state.whoKnownNames.set(key, row.name);
@@ -5911,26 +6214,33 @@
         }
         const wasKnown = state.whoKnownNames.has(key);
         state.whoKnownNames.set(key, row.name);
-        if (!isFull && !wasKnown && row.name.toLowerCase() !== selfNameLower) {
+        if (
+          !isFull &&
+          !wasKnown &&
+          !isGuest &&
+          row.name.toLowerCase() !== selfNameLower &&
+          key !== state.myWhoRowId
+        ) {
           appendGlobalChatLine('System', `${row.name} joined the lobby.`, 'sys');
         }
         const rowPing = normalizePingMs(row.ping);
         state.whoRowsById.set(key, {
           ...(Number.isInteger(row.i) && row.i > 0 ? { rowId: row.i } : {}),
           name: row.name,
-          ...(typeof row.tag === 'string' && row.tag ? { tag: row.tag } : {}),
-          role: row.role || (row.mod ? 'mod' : 'none'),
+          ...(isGuest ? { guest: true } : {}),
+          ...(!isGuest && typeof row.tag === 'string' && row.tag ? { tag: row.tag } : {}),
+          role: isGuest ? 'none' : (row.role || (row.mod ? 'mod' : 'none')),
           at,
           state: at,
-          ...(row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}),
-          ...(typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
+          ...(!isGuest ? (row.avatar ? { avatar: row.avatar } : row.pic ? { pic: row.pic } : {}) : {}),
+          ...(!isGuest && typeof row.pub === 'boolean' ? { pub: row.pub } : {}),
           ...(row.priv === true ? { priv: true } : {}),
-          ...(row.solo === true ? { solo: true } : {}),
-          ...(typeof row.map === 'string' && row.map ? { map: row.map } : {}),
-          ...(Number.isInteger(row.n) && row.n >= 0 && row.n <= 4 ? { n: row.n } : {}),
-          ...(Number.isInteger(row.of) && row.of >= 1 && row.of <= 4 ? { of: row.of } : {}),
-          ...(Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
-          ...(typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+          ...(!isGuest && row.solo === true ? { solo: true } : {}),
+          ...(!isGuest && typeof row.map === 'string' && row.map ? { map: row.map } : {}),
+          ...(!isGuest && Number.isInteger(row.n) && row.n >= 0 && row.n <= 4 ? { n: row.n } : {}),
+          ...(!isGuest && Number.isInteger(row.of) && row.of >= 1 && row.of <= 4 ? { of: row.of } : {}),
+          ...(!isGuest && Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
+          ...(!isGuest && typeof row.code === 'string' && row.code ? { code: row.code } : {}),
           ...(rowPing !== null ? { ping: rowPing } : {}),
         });
       }
@@ -5940,8 +6250,9 @@
       state.onlineGuests = Math.max(0, Math.floor(msg.g));
     }
     if (typeof msg.n === 'number') {
-      const guests = typeof msg.g === 'number' ? state.onlineGuests : 0;
-      state.onlineCount = Math.max(state.onlinePlayers.length, msg.n + guests);
+      const listedGuests = state.onlinePlayers.reduce((acc, p) => acc + (p && p.guest ? 1 : 0), 0);
+      const unlistedGuests = typeof msg.g === 'number' ? Math.max(0, state.onlineGuests - listedGuests) : 0;
+      state.onlineCount = Math.max(state.onlinePlayers.length + unlistedGuests, msg.n);
       updateNavStats();
     }
     renderSidebarPlayers();
@@ -6188,7 +6499,8 @@
   }
 
   function sendCustomPresence(patch, force) {
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+    const isGuest = !state.wsAuthenticated;
     const rawAt = (patch && typeof patch.at === 'string' ? patch.at.trim().toLowerCase() : '') || 'look';
     const at = rawAt === 'home' ? 'look' : (rawAt === 'wait' || rawAt === 'play' || rawAt === 'watch' ? rawAt : 'look');
     const payload = { t: 'here', at };
@@ -6209,32 +6521,41 @@
       return /^[a-z0-9_-]{1,32}$/.test(clean) ? clean : '';
     };
     if (at !== 'look') {
-      if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
-      if (payload.pub === true) {
-        const safeMap = patch ? sanitizeMap(patch.map) : '';
-        if (safeMap) payload.map = safeMap;
-        if (at === 'wait') {
-          if (
-            patch &&
-            Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4 &&
-            Number.isInteger(patch.of) && patch.of >= 1 && patch.of <= 4 &&
-            patch.n <= patch.of
-          ) {
-            payload.n = patch.n;
-            payload.of = patch.of;
+      if (isGuest) {
+        if (patch && patch.pub === false) payload.pub = false;
+      } else {
+        if (patch && typeof patch.pub === 'boolean') payload.pub = patch.pub;
+        if (payload.pub === true) {
+          const safeMap = patch ? sanitizeMap(patch.map) : '';
+          if (safeMap) payload.map = safeMap;
+          if (at === 'wait') {
+            if (
+              patch &&
+              Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4 &&
+              Number.isInteger(patch.of) && patch.of >= 1 && patch.of <= 4 &&
+              patch.n <= patch.of
+            ) {
+              payload.n = patch.n;
+              payload.of = patch.of;
+            }
+            if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
+            const safeCode = patch ? sanitizeCode(patch.code) : '';
+            if (safeCode && payload.pub === true) payload.code = safeCode;
+          } else if (at === 'play') {
+            if (patch && Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4) payload.n = patch.n;
+            if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
           }
-          if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
-          const safeCode = patch ? sanitizeCode(patch.code) : '';
-          if (safeCode && payload.pub === true) payload.code = safeCode;
-        } else if (at === 'play') {
-          if (patch && Number.isInteger(patch.n) && patch.n >= 0 && patch.n <= 4) payload.n = patch.n;
-          if (patch && Number.isInteger(patch.slot) && patch.slot > 0) payload.slot = patch.slot;
+        } else if (payload.pub !== false && at === 'play' && patch && patch.solo === true) {
+          payload.solo = true;
+          const safeMap = sanitizeMap(patch.map);
+          if (safeMap) payload.map = safeMap;
         }
-      } else if (payload.pub !== false && at === 'play' && patch && patch.solo === true) {
-        payload.solo = true;
-        const safeMap = sanitizeMap(patch.map);
-        if (safeMap) payload.map = safeMap;
       }
+    }
+    if (isGuest) {
+      const customNick = typeof loadStoredGuestName === 'function' ? loadStoredGuestName() : '';
+      const guestLabel = customNick || (typeof getDefaultGuestName === 'function' ? getDefaultGuestName() : '');
+      if (guestLabel) payload.name = guestLabel;
     }
     const normalizedPing = normalizePingMs(state.myPingMs);
     let reportedPing = normalizedPing;
@@ -6341,7 +6662,7 @@
 
   function sendHubPresence(force) {
     syncDiscordPresence(force);
-    if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) return;
+    if (!state.ws || state.ws.readyState !== WebSocket.OPEN) return;
     const isConfirmedPublic = Boolean(
       state.lobby.connected &&
       state.lobby.serverRoom &&
@@ -6511,6 +6832,7 @@
     }
 
     if (msg.t === 'welcome') {
+      state.pendingUiDeleteCount = 0;
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
       state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
@@ -6572,6 +6894,9 @@
       if (state.activeView === 'lobby') renderLobbyView();
     } else if (msg.t === 'you') {
       const prev = state.discordUser;
+      const prevAuth = Boolean(state.wsAuthenticated);
+      const prevRole = prev ? prev.role || 'none' : 'none';
+      const prevK = prev ? prev.k || '' : '';
       const prevSig = prev ? `${prev.name}|${prev.nick || ''}|${prev.tag || ''}` : '';
       if (msg.you && msg.you.name) {
         state.wsAuthenticated = true;
@@ -6585,8 +6910,12 @@
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
       }
       const next = state.discordUser;
+      const nextAuth = Boolean(state.wsAuthenticated);
+      const nextRole = next ? next.role || 'none' : 'none';
+      const nextK = next ? next.k || '' : '';
       const nextSig = next ? `${next.name}|${next.nick || ''}|${next.tag || ''}` : '';
       const identityChanged = prevSig !== nextSig;
+      const modPrivChanged = prevAuth !== nextAuth || prevRole !== nextRole || prevK !== nextK;
       if (identityChanged) {
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
         if (state.wsAuthenticated) {
@@ -6598,6 +6927,7 @@
       renderPinnedBanner();
       updateProfileHeader();
       renderSidebarPlayers();
+      if (modPrivChanged) renderGlobalChat(false);
       if (state.activeView === 'lobby') renderLobbyView();
       if (chatImagesCtrl) chatImagesCtrl.syncControls();
       if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
@@ -6612,7 +6942,8 @@
     } else if (msg.t === 'del' && typeof msg.id === 'number') {
       state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
       if (chatImagesCtrl) chatImagesCtrl.onLineDeleted(msg.id);
-      renderGlobalChat();
+      if (chatPlusCtrl) chatPlusCtrl.onLineDeleted(msg.id);
+      renderGlobalChat(false);
     } else if (msg.t === 'reply') {
       let text = msg.text || '';
       if (!text && msg.c === 'bots') {
@@ -6653,7 +6984,12 @@
       appendGlobalChatLine('System', text, 'sys');
     } else if (msg.t === 'ok') {
       const okCode = msg.c || msg.action || 'ok';
-      appendGlobalChatLine('System', msg.text || describeHubOk(okCode), 'sys');
+      if (okCode === 'del' && state.pendingUiDeleteCount > 0) {
+        state.pendingUiDeleteCount = Math.max(0, state.pendingUiDeleteCount - 1);
+        showToast('Message deleted.');
+      } else {
+        appendGlobalChatLine('System', msg.text || describeHubOk(okCode), 'sys');
+      }
     } else if (msg.t === 'line' && (typeof msg.text === 'string' || (msg.img && typeof msg.img === 'object'))) {
       appendGlobalChatLine(
         msg.who || msg.name || 'Player',
@@ -6742,6 +7078,10 @@
       }
     } else if (msg.t === 'err') {
       if (chatImagesCtrl) chatImagesCtrl.onWsError(msg.code);
+      if (state.pendingUiDeleteCount > 0) {
+        state.pendingUiDeleteCount = Math.max(0, state.pendingUiDeleteCount - 1);
+        renderGlobalChat(false);
+      }
       appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
     }
   }
@@ -7363,14 +7703,15 @@
       }
     }
 
+    const sortSignedInFirst = (arr) => arr.slice().sort((a, b) => Number(Boolean(a && a.guest)) - Number(Boolean(b && b.guest)));
     const groupSpecs = [
       ['Administrators', admins],
       ['Moderators', mods],
-      ['Playing', playing],
-      ['Spectating', spectating],
-      ['Waiting', waiting],
+      ['Playing', sortSignedInFirst(playing)],
+      ['Spectating', sortSignedInFirst(spectating)],
+      ['Waiting', sortSignedInFirst(waiting)],
     ];
-    if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', looking]);
+    if (state.sidebarFilter !== 'active') groupSpecs.push(['Looking', sortSignedInFirst(looking)]);
 
     const preparedGroups = [];
     const sigParts = [hasChatMenu ? '1' : '0', isOnlineState ? '1' : '0'];
@@ -7378,13 +7719,15 @@
       const title = groupSpecs[g][0];
       const items = groupSpecs[g][1];
       if (!items.length) continue;
-      const slice = items.slice(0, 30);
+      const slice = items.slice(0, 60);
       const rows = [];
       sigParts.push(`G:${title}:${items.length}`);
       for (let i = 0; i < slice.length; i++) {
         const item = slice[i];
         const pres = item._pres || resolvePlayerPresence(item);
-        const displayName = item.name || 'Player';
+        const isGuest = Boolean(item && item.guest === true);
+        const rawName = item.name || 'Player';
+        const displayName = isGuest ? (rawName.replace(/\s+\(Guest\)$/i, '').trim() || rawName) : rawName;
         const isSelfRow = isSelfWhoRow(item, myNameLower);
         const seatPing = lookupActiveLobbySeatPing(item, isSelfRow);
         const selfPing = isSelfRow ? normalizePingMs(state.myPingMs) : null;
@@ -7393,32 +7736,35 @@
           ? seatPing
           : (selfPing !== null ? selfPing : directPing);
         const selfAvatarFallback =
+          !isGuest &&
           state.wsAuthenticated &&
           state.discordUser &&
           (state.discordUser.name === item.name ||
             (state.discordUser.nick && state.discordUser.nick === item.name))
             ? state.discordUser.avatarUrl
             : '';
-        const rawPic = item.pic || item.avatar || selfAvatarFallback;
-        const avatarUrl =
-          typeof resolveRenderableAvatarUrl === 'function'
+        const rawPic = isGuest ? '' : (item.pic || item.avatar || selfAvatarFallback);
+        const avatarUrl = rawPic
+          ? (typeof resolveRenderableAvatarUrl === 'function'
             ? resolveRenderableAvatarUrl(rawPic, baseUrl)
-            : resolveSafeAvatarUrl(rawPic, baseUrl);
-        const initial = getAvatarInitialSafe(item.name || '?');
-        const tag = typeof item.tag === 'string' ? item.tag : '';
-        const role = item.role || 'none';
+            : resolveSafeAvatarUrl(rawPic, baseUrl))
+          : '';
+        const initial = getAvatarInitialSafe(displayName || '?');
+        const tag = !isGuest && typeof item.tag === 'string' ? item.tag : '';
+        const role = isGuest ? 'none' : (item.role || 'none');
         const rowId = Number.isInteger(item.rowId) && item.rowId > 0 ? item.rowId : 0;
-        const joinCode = pres.joinCode || '';
-        const slot = pres.slot || 0;
+        const joinCode = isGuest ? '' : (pres.joinCode || '');
+        const slot = isGuest ? 0 : (pres.slot || 0);
         const joinCodeLower = joinCode ? joinCode.toLowerCase() : '';
         const isListedPublicRoom = !reconcileWithHubLobbies || (Boolean(joinCodeLower) && listedPublicCodes.has(joinCodeLower));
         const canJoinRoom = Boolean(joinCode) && isListedPublicRoom && !(activeRoomLower && activeRoomLower === joinCodeLower);
         sigParts.push(
-          `${rowId}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
+          `${rowId}\x1f${isGuest ? 1 : 0}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
         );
         rows.push({
           item,
           pres,
+          isGuest,
           displayName,
           isSelfRow,
           pingVal,
@@ -7433,11 +7779,6 @@
         });
       }
       preparedGroups.push({ title, total: items.length, rows });
-    }
-
-    const guestCount = state.sidebarFilter !== 'active' && state.onlineGuests > 0 ? state.onlineGuests : 0;
-    if (guestCount > 0) {
-      sigParts.push(`G:Guests:${guestCount}`);
     }
 
     const sidebarSig = sigParts.join('\x1e');
@@ -7457,14 +7798,23 @@
 
       for (let i = 0; i < grp.rows.length; i++) {
         const r = grp.rows[i];
-        const row = el('div', 'p-row is-interactive');
-        row.setAttribute('tabindex', '0');
+        const rowInteractive = Boolean(!r.isGuest || chatPlusCtrl);
+        const rowCls = [
+          'p-row',
+          r.isGuest ? 'p-row-guest' : '',
+          rowInteractive ? 'is-interactive' : '',
+        ].filter(Boolean).join(' ');
+        const row = el('div', rowCls);
+        if (rowInteractive) {
+          row.setAttribute('tabindex', '0');
+        }
         const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
-        row.title = `${pingTooltip} \u00b7 Right-click for options`;
+        row.title = rowInteractive ? `${pingTooltip} \u00b7 Right-click for options` : pingTooltip;
         const playerMenuPayload = {
           name: r.displayName,
           tag: r.tag,
           role: r.role,
+          ...(r.isGuest ? { guest: true } : {}),
           state: r.pres.dotCls,
           detail: r.pres.detail,
           joinCode: r.canJoinRoom ? r.joinCode : '',
@@ -7485,7 +7835,7 @@
           });
         }
 
-        const av = el('div', 'p-av');
+        const av = el('div', r.isGuest ? 'p-av p-av-guest' : 'p-av');
         if (r.avatarUrl) {
           const fallbackText = document.createTextNode(r.initial);
           av.appendChild(fallbackText);
@@ -7533,7 +7883,11 @@
         if (r.isSelfRow) {
           nameEl.appendChild(el('span', 'p-you-badge', 'YOU'));
         }
-        appendRoleBadge(nameEl, r.item.role);
+        if (r.isGuest) {
+          nameEl.appendChild(el('span', 'p-guest-badge', 'Guest'));
+        } else {
+          appendRoleBadge(nameEl, r.item.role);
+        }
         info.appendChild(nameEl);
         info.appendChild(el('div', `p-status ${r.pres.statusCls}`.trim(), r.pres.detail));
         row.appendChild(info);
@@ -7564,31 +7918,6 @@
         row.appendChild(rightMeta);
         group.appendChild(row);
       }
-      list.appendChild(group);
-    }
-
-    if (guestCount > 0) {
-      const group = el('div', 'p-group-guests');
-      const head = el('div', 'p-group-label');
-      head.appendChild(el('span', '', 'Guests'));
-      head.appendChild(el('span', '', String(guestCount)));
-      group.appendChild(head);
-
-      const row = el('div', 'p-row p-row-guest');
-      const av = el('div', 'p-av p-av-guest');
-      av.appendChild(document.createTextNode('G'));
-      av.appendChild(el('span', 'p-dot look'));
-      row.appendChild(av);
-
-      const info = el('div', 'p-info');
-      const nameEl = el('div', 'p-name');
-      const label = `${guestCount} ${guestCount === 1 ? 'guest' : 'guests'} online`;
-      nameEl.appendChild(el('span', 'p-name-text', label));
-      info.appendChild(nameEl);
-      info.appendChild(el('div', 'p-status', 'Browsing \u00b7 Not signed in'));
-      row.appendChild(info);
-
-      group.appendChild(row);
       list.appendChild(group);
     }
 
@@ -7850,6 +8179,7 @@
 
     $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
       pill.addEventListener('click', () => {
+        hideLiveStats();
         state.hubFilter = pill.dataset.filter || 'all';
         $('hubFilterPills').querySelectorAll('.pill').forEach((p) => p.classList.toggle('active', p === pill));
         renderHubView();
@@ -8019,6 +8349,22 @@
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ lighting: state.lobby.lighting });
+        }
+      });
+    }
+    const fogSel = $('lobbyFogSelect');
+    if (fogSel) {
+      fogSel.addEventListener('change', (ev) => {
+        const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
+        if ((state.lobby.connected && !state.lobby.isLeader) || (ev.target.value !== 'off' && hasBotsInLobby)) {
+          fogSel.value = state.lobby.fog ? 'tactical' : 'off';
+          if (hasBotsInLobby) showToast('Remove bots to enable Fog of War.', true);
+          return;
+        }
+        state.lobby.fog = ev.target.value === 'tactical';
+        updateLaunchSummary();
+        if (state.lobby.connected && state.lobby.isLeader) {
+          pushLobbyPlan({ fog: state.lobby.fog });
         }
       });
     }
@@ -8526,6 +8872,7 @@
             state.lobby.selectedMapName = snap.map || state.lobby.selectedMapName;
             state.lobby.roomTitle = snap.title || '';
             state.lobby.gameMode = snap.gameMode || 'highest-score';
+            state.lobby.fog = Boolean(snap.fog);
             state.lobby.seatTeams = snap.seatTeams || 0;
             state.lobby.seats = Array.isArray(snap.seats)
               ? snap.seats.map((s) => ({ ...s }))

@@ -393,6 +393,7 @@ test('launch_args: tutorial mode emits --tutorial and strips all online, map, bo
     '--map', '--play', '--map-server', '--map-cache', '--bot', '--fill-bots',
     '--alone', '--teams', '--game-mode', '--start-card-seconds', '--replay',
     '--replay-live', '--lighting', '--team-colors', '--seat-key', '--name-pass',
+    '--fog', '--fog-mode',
   ]) {
     assert.ok(!args.includes(forbidden), `tutorial args must omit ${forbidden}`);
   }
@@ -441,6 +442,7 @@ test('main.js live IPC: hideTutorialBanner syncs with settings.ini and tutorial 
       teams: '0+1',
       lighting: 'storm',
       teamColors: '112233',
+      fog: true,
       autoMinimize: false,
     });
     assert.equal(res.ok, true);
@@ -449,7 +451,7 @@ test('main.js live IPC: hideTutorialBanner syncs with settings.ini and tutorial 
     assert.ok(child.args.includes('--tutorial'), 'native binary receives --tutorial');
     assert.equal(child.args[child.args.indexOf('--view') + 1], '3d');
     assert.equal(child.args[child.args.indexOf('--name') + 1], 'Scout');
-    for (const forbidden of ['--join-url', '--server', '--room', '--map', '--map-server', '--map-cache', '--bot', '--teams', '--lighting', '--team-colors']) {
+    for (const forbidden of ['--join-url', '--server', '--room', '--map', '--map-server', '--map-cache', '--bot', '--teams', '--lighting', '--team-colors', '--fog', '--fog-mode']) {
       assert.ok(!child.args.includes(forbidden), `spawned tutorial must omit ${forbidden}`);
     }
     assert.equal(child.spawnOpts.env.ANTS_EXTERNAL_LOBBY, '1');

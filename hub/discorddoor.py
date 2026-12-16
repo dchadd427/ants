@@ -17,7 +17,7 @@ Security invariants:
   - DISCORD_BOT_TOKEN lives strictly in server memory (`cfg.discord_bridge_token`, `repr=False`) and is NEVER returned in any API response, error, or log.
   - Key format: `antsdc_<8-hex-id>_<43-base64url-secret>`. Only SHA-256 of secret is stored; verified with `hmac.compare_digest` even on missing IDs.
   - Guild-scoped default-allow with Disallow List (blocklist): all non-category channels in the configured guild (`ANTS_DISCORD_BRIDGE_GUILD` / `ANTS_HUB_DISCORD_GUILD`) that the bot can see are allowed by default unless listed on the Owner's disallow list (`block_all` hides and blocks read/write; `block_write` restricts to read-only). Channels outside the configured guild (or when no guild is configured) are ALWAYS refused.
-  - Write protection: `post_message` requires a `write`-scoped key on a guild channel not blocked for reads or writes, and always sends `allowed_mentions: {"parse": []}`.
+  - Write protection: `post_message` (including optional `thread_id`) and `update_thread` require a `write`-scoped key on a guild channel not blocked for reads or writes; `post_message` always sends `allowed_mentions: {"parse": []}`.
 """
 import asyncio
 import hashlib
@@ -41,6 +41,7 @@ BLOCK_ALL = "block_all"      # Disallowed for both read and write (hidden from l
 BLOCK_WRITE = "block_write"  # Read-only (visible in list_channels with can_write=False, writes refused); stored as flag 1
 CHANNEL_MODES = (BLOCK_ALL, BLOCK_WRITE)
 DISCORD_CATEGORY_TYPE = 4
+DISCORD_FORUM_TYPE = 15
 
 MANAGE_ROUTES = {
     "/hub/discord/manage/status": ("GET",),
@@ -482,8 +483,12 @@ class Door:
             if tool.scope == discordtools.WRITE and mode == BLOCK_WRITE:
                 raise ToolError("channel_not_allowed", "This channel is marked read-only on the server-side disallow list.")
         thread_id = norm.get("thread_id")
-        if thread_id and self._channel_mode(disallowed.get(thread_id)) == BLOCK_ALL:
-            raise ToolError("channel_not_allowed", "This thread is blocked by the server-side disallow list.")
+        if thread_id:
+            thread_mode = self._channel_mode(disallowed.get(thread_id))
+            if thread_mode == BLOCK_ALL:
+                raise ToolError("channel_not_allowed", "This thread is blocked by the server-side disallow list.")
+            if tool.scope == discordtools.WRITE and thread_mode == BLOCK_WRITE:
+                raise ToolError("channel_not_allowed", "This thread is marked read-only on the server-side disallow list.")
         if not self.hub.cfg.discord_bridge_guild:
             raise ToolError("channel_not_allowed", "Discord guild ID (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD) is not configured.")
         if tool.scope == discordtools.WRITE and not self.budgets.take_write():
@@ -511,6 +516,8 @@ class Door:
                 result = await self._exec_search_messages(norm, token)
             elif name == "post_message":
                 result = await self._exec_post_message(norm, token)
+            elif name == "update_thread":
+                result = await self._exec_update_thread(norm, token)
             else:
                 raise ToolError("unknown_tool")
             ok = 1
@@ -568,6 +575,20 @@ class Door:
                 entry["topic"] = info["topic"]
             if type(info.get("type")) is int:
                 entry["type"] = info["type"]
+            if info.get("type") == DISCORD_FORUM_TYPE and isinstance(info.get("available_tags"), list):
+                tags = []
+                for tag in info["available_tags"]:
+                    if not isinstance(tag, dict):
+                        continue
+                    tid = tag.get("id")
+                    if not isinstance(tid, str) or not config.SNOWFLAKE.match(tid):
+                        continue
+                    tags.append({
+                        "id": tid,
+                        "name": str(tag.get("name", "")),
+                        "moderated": bool(tag.get("moderated", False)),
+                    })
+                entry["available_tags"] = tags
             if rule and rule.label:
                 entry["label"] = rule.label
             out.append(entry)
@@ -662,9 +683,10 @@ class Door:
         return out
 
     async def _exec_post_message(self, args, token):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
         embeds = [args["embed"]] if args["embed"] is not None else None
         try:
-            status, data, _ = await self.client.post_message(args["channel_id"], token, content=args["content"], embeds=embeds)
+            status, data, _ = await self.client.post_message(target_id, token, content=args["content"], embeds=embeds)
         except discordmod.DiscordError as e:
             raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
         if status == 429:
@@ -673,4 +695,33 @@ class Door:
             raise ToolError("channel_not_allowed", "Discord bot does not have permission to post to this channel.")
         if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("id"), str):
             raise ToolError("discord_error")
-        return {"id": data["id"], "channel_id": args["channel_id"], "timestamp": str(data.get("timestamp", ""))}
+        out = {"id": data["id"], "channel_id": args["channel_id"], "timestamp": str(data.get("timestamp", ""))}
+        if args.get("thread_id"):
+            out["thread_id"] = args["thread_id"]
+        return out
+
+    async def _exec_update_thread(self, args, token):
+        target_id = await self._resolve_target_channel(args["channel_id"], args["thread_id"], token)
+        try:
+            status, data, _ = await self.client.update_thread(target_id, token, args["patch"])
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status == 403:
+            raise ToolError("channel_not_allowed", "Discord bot does not have permission to update this thread.")
+        if status == 400:
+            raise ToolError("bad_args", "Discord rejected the thread update fields.")
+        if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("id"), str):
+            raise ToolError("discord_error")
+        meta = data.get("thread_metadata") if isinstance(data.get("thread_metadata"), dict) else {}
+        raw_tags = data.get("applied_tags") if isinstance(data.get("applied_tags"), list) else []
+        applied_tags = [t for t in raw_tags if isinstance(t, str) and config.SNOWFLAKE.match(t)]
+        return {
+            "channel_id": args["channel_id"],
+            "thread_id": target_id,
+            "archived": bool(meta.get("archived", False)),
+            "locked": bool(meta.get("locked", False)),
+            "applied_tags": applied_tags,
+            "name": str(data.get("name", "")),
+        }

@@ -756,6 +756,150 @@ void test_getpow_and_subtick_timing() {
     check(overlays_sorted, "sorted_overlays ordered by ascending created_ms (newest on top)");
 }
 
+// ============================================================================
+// 6. 3-State Tactical Fog of War (Unexplored / Shroud / Active Vision)
+// ============================================================================
+void test_tactical_3state_shroud_gating() {
+    group("tactical-fog-3state",
+          "Shroud (1) hides live enemies, enemy bombs/fires, powerups & fog-gated VFX while keeping remembered landmarks");
+
+    assets::LevelData lvl = make_blank_level(32, 32, false);
+    place_hill(lvl, 2, 2, 248u, 154u, 0u);    // own hill (team 0)
+    place_hill(lvl, 20, 20, 247u, 155u, 1u);  // enemy hill (team 1)
+    constexpr uint16_t kFoodTile = 266;
+    lvl.tile_dictionary[kFoodTile] = "cake1";
+    lvl.food_schedules.push_back(assets::FoodSchedule{14u, 14u, 4u, 10u, {{4u, kFoodTile}}});
+
+    sim::Grid grid;
+    check(grid.init_from_level(lvl), "tactical fog grid init");
+    {
+        auto& anchor = grid.get_cell_mut(14, 14);
+        anchor.interactive_id = kFoodTile;
+        anchor.is_food = true;
+        anchor.anchor_x = 14;
+        anchor.anchor_y = 14;
+    }
+    grid.place_bomb(8, 8, 0u);   // own bomb
+    grid.place_bomb(16, 8, 1u);  // enemy bomb
+    grid.place_firewall(9, 8, 0u);   // own fire wall
+    grid.place_firewall(17, 8, 1u);  // enemy fire wall
+    {
+        auto& pu = grid.get_cell_mut(18, 8);
+        pu.interactive_id = sim::PU_BOMBER;
+        pu.is_powerup = true;
+        pu.powerup_type = 1u;
+    }
+    grid.get_cell_mut(15, 8).interactive_id = sim::TILE_LUNCHBOX;
+    grid.get_cell_mut(12, 8).interactive_id = sim::TILE_BRIDGE1;
+
+    const SceneLevelCache cache = SceneLevelCache::build(lvl, nullptr);
+
+    sim::WorldState world;
+    world.width = 32;
+    world.height = 32;
+    world.fog_of_war_enabled = true;
+    world.fog_tactical = true;
+    world.fog_revealed.assign(32u * 32u, 1u);
+    world.fog_visibility.assign(32u * 32u, static_cast<uint8_t>(sim::TileVisibility::Shroud));
+    world.player_alliances.fill(255);
+    world.player_alliances[0] = 2;
+    world.player_alliances[2] = 0;
+
+    auto set_vis = [&](int32_t x, int32_t y, sim::TileVisibility v) {
+        const size_t idx = static_cast<size_t>(y) * world.width + static_cast<size_t>(x);
+        world.fog_visibility[idx] = static_cast<uint8_t>(v);
+        world.fog_revealed[idx] = (v != sim::TileVisibility::Unexplored) ? 1u : 0u;
+    };
+
+    auto make_ant = [](uint32_t id, uint8_t player, int32_t tx, int32_t ty, int32_t burn_ms = -1) {
+        sim::AntSnapshot a;
+        a.id = id;
+        a.player_id = player;
+        a.type = sim::AntType::Worker;
+        a.raw_type = sim::AntType::Worker;
+        a.tile_x = tx;
+        a.tile_y = ty;
+        a.px = tx * 32 + 16;
+        a.py = ty * 32 + 16;
+        a.hp = 6;
+        a.max_hp = 10;
+        a.burn_elapsed_ms = burn_ms;
+        return a;
+    };
+
+    world.ants = {
+        make_ant(201, 0, 5, 5, -1),    // own ant
+        make_ant(202, 2, 6, 5, -1),    // allied ant
+        make_ant(203, 1, 16, 16, -1),  // enemy ant in shroud
+        make_ant(204, 3, 17, 16, 90),  // burning enemy ant in shroud
+    };
+
+    sim::FlowerDropperSnapshot fd;
+    fd.x = 18;
+    fd.y = 11;
+    fd.drop_x = 18;
+    fd.drop_y = 12;
+    fd.powerup_type = 1;
+    fd.is_dropping = true;
+    fd.drop_elapsed_ms = 100;
+    world.flower_droppers.push_back(fd);
+
+    sim::VisualEffect eff_gated;
+    eff_gated.anim_name = "bombex";
+    eff_gated.px = 19 * 32 + 16;
+    eff_gated.py = 16 * 32 + 16;
+    eff_gated.duration_ms = 500;
+    eff_gated.fog_gated = true;
+    world.effects.push_back(eff_gated);
+
+    SceneInputs in;
+    in.cull_enabled = false;
+    in.viewer_team_id = 0;
+    in.overlay_now_ms = 1000;
+
+    SceneList sc;
+    scene_list::build(world, grid, cache, in, sc);
+
+    // Own/allied ants and remembered static landmarks stay visible in Shroud (1).
+    check(has_ant(sc, 201), "own ant visible in Shroud");
+    check(has_ant(sc, 202), "allied ant visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::Anthill, 21, 21), "remembered enemy hill visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::Food, 14, 14), "remembered food visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::Lunchbox, 15, 8), "remembered lunchbox visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::Bridge, 12, 8), "remembered bridge visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::Bomb, 8, 8), "own bomb visible in Shroud");
+    check(has_structure_at(sc, SceneStructureKind::FireWall, 9, 8), "own fire wall visible in Shroud");
+
+    // Live enemy units, enemy bombs/fires, power-ups, flower droppers, and fog-gated VFX are hidden in Shroud (1).
+    check(!has_ant(sc, 203), "enemy ant hidden in Shroud");
+    check(!has_ant(sc, 204), "burning enemy ant hidden in Shroud");
+    check(!has_burn(sc, 204), "burning enemy burn overlay hidden in Shroud");
+    check(!has_structure_at(sc, SceneStructureKind::Bomb, 16, 8), "enemy bomb hidden in Shroud");
+    check(!has_structure_at(sc, SceneStructureKind::FireWall, 17, 8), "enemy fire wall hidden in Shroud");
+    check(!has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "power-up hidden in Shroud");
+    check(sc.flower_droppers.empty(), "flower dropper hidden in Shroud");
+    check(sc.effects.empty(), "fog-gated VFX hidden in Shroud");
+
+    // Promote tiles to Active Vision (2) -> live enemy units/items/VFX appear.
+    set_vis(16, 16, sim::TileVisibility::Visible);
+    set_vis(17, 16, sim::TileVisibility::Visible);
+    set_vis(16, 8, sim::TileVisibility::Visible);
+    set_vis(17, 8, sim::TileVisibility::Visible);
+    set_vis(18, 8, sim::TileVisibility::Visible);
+    set_vis(18, 12, sim::TileVisibility::Visible);
+    set_vis(19, 16, sim::TileVisibility::Visible);
+
+    scene_list::build(world, grid, cache, in, sc);
+    check(has_ant(sc, 203), "enemy ant visible in Active Vision");
+    check(has_ant(sc, 204), "burning enemy ant visible in Active Vision");
+    check(has_burn(sc, 204), "burning enemy burn overlay visible in Active Vision");
+    check(has_structure_at(sc, SceneStructureKind::Bomb, 16, 8), "enemy bomb visible in Active Vision");
+    check(has_structure_at(sc, SceneStructureKind::FireWall, 17, 8), "enemy fire wall visible in Active Vision");
+    check(has_structure_at(sc, SceneStructureKind::PowerUp, 18, 8), "power-up visible in Active Vision");
+    check(sc.flower_droppers.size() == 1u, "flower dropper visible in Active Vision");
+    check(sc.effects.size() == 1u, "fog-gated VFX visible in Active Vision");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -766,6 +910,7 @@ int main(int argc, char* argv[]) {
     test_540_map_quirks();
     test_small_and_extended_maps();
     test_getpow_and_subtick_timing();
+    test_tactical_3state_shroud_gating();
 
     std::printf("\n=======================================================\n");
     std::printf("test_scene_list: %d checks, %d failures\n", g_checks, g_failures);

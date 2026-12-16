@@ -51,10 +51,12 @@
 #include "ants_app/local_teams.hpp"
 #include "ants_app/midi_player.hpp"
 #include "ants_app/others_view.hpp"
+#include "ants_app/steal_score_cue_sync.hpp"
 #include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_select_3d.hpp"
+#include "ants_app/launch_sync_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
@@ -134,6 +136,8 @@ struct ApplicationConfig {
     ViewMode view_mode{ViewMode::View2D};
     bool view_mode_given{false};
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
+    bool fog_of_war{false};                           // --fog / --fog-mode tactical|classic|off: Fog of War for local/direct matches
+    sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
     float start_sky_phase{0.0f};                      // --start-sky-phase 0..1 (optional deterministic Start Menu diurnal sky phase)
     bool start_sky_phase_given{false};
     /// --quality low | medium | high | ultra (the settings key `graphics_quality` when the command line does not say): 3D graphics quality (0 = Low, 1 = Medium, 2 = High, 3 = Ultra).
@@ -201,6 +205,7 @@ struct ApplicationConfig {
     std::string net_room;                       // Join: the room of a server (--room CODE); "" for a LAN / direct host
     std::string net_token;                      // Join: the credential that came with the room code (--token T)
     std::string net_seat_key_hex;               // Join: explicit 32-hex seat rejoin key (--seat-key HEX) for lobby handover
+    bool launch_sync{false};                    // --launch-sync: launched from unified Electron/Web Lobby into a starting match (skip editable C++ setup screen)
     uint8_t net_seat{255};                      // Join: the seat asked for (--seat N, 0 .. 3: the colors green, red, blue, black); 255: any free seat
     /// --start-when N (1 .. 4; 0 = off, the default): when this game leads a server's room it presses START itself (the S key of the setup screen, the same path as a click) once N
     /// players are in the room, again every second until the match starts. The web front page's card gives it to the game of a match (1 + the card's Friend rows: the START of the
@@ -237,6 +242,13 @@ struct ApplicationConfig {
     int32_t display_index{-1};
     /// --audio-focus: a window that does not have the input focus is silent (four games on one machine: you hear the one you play)
     bool audio_follows_focus{false};
+    /// The original's rule: losing the input focus closes the music, getting it back starts a new random piece. Off in the web build, where a tab switch, a minimised
+    /// window or a click beside the page takes the focus away: there the piece plays on (and a hidden page's wake-ups start the next one when it ends)
+#if defined(__EMSCRIPTEN__)
+    bool focus_loss_closes_music{false};
+#else
+    bool focus_loss_closes_music{true};
+#endif
     std::string player_name;                    // this player's name (--name); empty: the system user, or "Player" in a network game
     std::string name_pass;                      // the hub's pass for that name (--name-pass; protocol 29, docs/NETWORK_PORT.md "Protocol 29"): told in the Hello of a game on a server, which takes the name as it is only with it (else the name is a guest's)
     std::array<std::string, 4> team_names{};    // names of the teams of a local game (-N<team><name> as in the original, --team-name)
@@ -344,6 +356,9 @@ public:
     StartMenu& start_menu() noexcept { return start_menu_; }
     ui_3d::StartMenu3D& start_menu_3d() noexcept { return start_menu_3d_; }
     ui_3d::MapSelect3D& map_select_3d() noexcept { return map_select_3d_; }
+    const ui_3d::LaunchSync3D& launch_sync_3d() const noexcept { return launch_sync_3d_; }
+    bool launch_sync_active() const noexcept;
+    void sync_launch_sync_3d();
     ui_3d::MenuBackdrop3D& menu_backdrop_3d() noexcept { return menu_backdrop_3d_; }
     const ui_3d::OpeningFlyIn& opening_fly_in() const noexcept { return opening_fly_in_; }
     const ui_3d::ScorecardVignette& scorecard_vignette() const noexcept { return scorecard_vignette_; }
@@ -359,6 +374,7 @@ public:
     /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
     void sync_map_select_3d_settings();
     void handle_map_select_3d_event(const SDL_Event& event);
+    void handle_launch_sync_3d_event(const SDL_Event& event);
     void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     bool start_game(const std::string& map_path);
     void return_to_map_select();
@@ -626,6 +642,8 @@ public:
     /// Who plays which cue of a network match that predicts (net::CueRouter): the own ants' own actions from the predicted engine, in step with the picture, everything else from the confirmed
     /// engine. Public for the tests (what was played from where, what was dropped)
     const net::CueRouter& cue_router() const noexcept { return cue_router_; }
+    /// Synchronizes predicted own-thief steal `BaseScoreDn` cues with latch close (Issue #53). Public for tests.
+    const StealScoreCueSync& steal_score_sync() const noexcept { return steal_score_sync_; }
     /// Advances the network by `dt` seconds of game time and handles what it reports (run once per frame; the tests call it directly). `gap_seconds` is real time that
     /// `dt` did not count (a hidden page that was not woken for a while, see background_run): once the connection has been read, a host that said nothing has been silent
     /// for that time as well (NetGame::note_gap).
@@ -644,8 +662,8 @@ public:
     /// arrive. So while the page is hidden a ROOM or a MATCH of the network is driven by those events instead of by the frame loop: every message of the game server wakes
     /// the game (NetGame::set_on_wake), and `background_pump` does what a frame does for the network (the network clock, the session and the lock-step runner with every
     /// tick that is due, the acknowledgements and hashes that go back, the room and start events) and nothing that is drawn or heard: no frame, no sound effect (the
-    /// events of the ticks are drained and dropped, not saved up), and no music: a match that begins, ends or is lost in a hidden page leaves its music for when the page is
-    /// shown (the piece that plays goes on meanwhile). Without it a hidden seat stopped executing and acknowledging turns, and the server dropped it.
+    /// events of the ticks are drained and dropped, not saved up), and no new music: a match that begins, ends or is lost in a hidden page leaves its music for when the page is
+    /// shown (the piece that plays goes on meanwhile; `background_pump` starts the next one when it ends). Without it a hidden seat stopped executing and acknowledging turns, and the server dropped it.
     /// A local game just stands still while the page is hidden, as the native game does when minimised.
     /// The match has ONE driver at a time. `page_hidden` (the browser's visibilitychange, which the web build registers itself; the tests call set_page_hidden) says
     /// whether the wake-ups MAY drive it: a shown page is driven by its frames only. A hidden page is driven by the wake-ups, unless the frame loop keeps up with the turns
@@ -659,7 +677,8 @@ public:
     bool background_driven() const noexcept { return page_hidden_ && network_active(); }
     /// One wake-up with the real time that has passed since the clocks were last advanced (by a frame or a wake-up). False, and nothing done, unless the wake-ups drive
     /// the match now and no step is running. The web build asks the browser first whether the page is hidden (so a visibilitychange that was missed cannot leave the
-    /// match without a driver). The page's timer for a quiet server calls it too (ants_background_pump).
+    /// match without a driver). The page's timer for a quiet server calls it too (ants_background_pump). A hidden page also gets the next music piece here when the one
+    /// that played has ended (no frame runs to do it), with a match or without one.
     bool background_pump();
     /// The player leaves a network match ON PURPOSE and the page is about to navigate away (the web build's Menu button and link: ants_leave_match): the
     /// server is told (Leave: the seat is dropped at once and the others do not wait for it) and the key is let go of. Does nothing without a network game. A closed tab or a reload never gets here:
@@ -794,7 +813,7 @@ public:
     /// (With --audio-focus, several games on one machine, the deactivation HOLDS the piece and the activation continues it: see `set_app_active`.)
     /// `update_music` runs once per frame in every state (the tests call it directly).
     void update_music(float dt);
-    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus
+    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus. Nothing happens with `focus_loss_closes_music` off (the web build) and no --audio-focus
     void set_app_active(bool active);
     /// The results screen (docs 5.49): a match that has ended opens it, in its waiting phase; its clock builds the rows 250 ms later and the machine's one winner or loser
     /// cue plays then. Once per frame in every state (the tests call it directly).
@@ -884,6 +903,8 @@ private:
     ui_3d::StartMenu3D start_menu_3d_;
     ui_3d::OnlineLobbies3D online_lobbies_3d_;
     ui_3d::MapSelect3D map_select_3d_;
+    ui_3d::LaunchSync3D launch_sync_3d_;
+    std::string launch_sync_backdrop_map_;
     ui_3d::MenuBackdrop3D menu_backdrop_3d_;
     ui_3d::OpeningFlyIn opening_fly_in_;
     ui_3d::ScorecardVignette scorecard_vignette_;
@@ -955,6 +976,7 @@ private:
     std::unique_ptr<RejoinStore> rejoin_store_;           // the keys of the seats (before net_: its callbacks write here, and leave() writes last)
     std::unique_ptr<net::NetGame> net_;
     net::CueRouter cue_router_;                           // which of the two engines each cue is heard from (a match of the network that predicts); reset with every match
+    StealScoreCueSync steal_score_sync_;                  // synchronizes predicted own-thief steal BaseScoreDn cues with base latch close; reset with every match
     net::FeltDelayMeter felt_delay_;                      // what the player feels of an order while the prediction is on (order_delay_ms); reset with every match
     uint64_t prediction_cooldowns_reported_{0};           // the cool-downs of this match's prediction that the console has said so of
     uint64_t orders_seen_{0};                             // the orders that the prediction has taken and the felt delay has been told of

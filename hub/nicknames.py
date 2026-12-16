@@ -202,6 +202,7 @@ class Nicknames:
             shown = nickrules.shown(new_nick, new_tag or "") if saved else None
         self.reply(peer, r, {"ok": ok, "nick": nick_field, "tag": tag_field, "shown": shown, "saved": saved})
         if saved:
+            self.chat.presence.clear_guest_name_collisions(new_nick)
             self.changed(account)
 
     async def on_frame_async(self, peer, msg, run_db):
@@ -263,6 +264,7 @@ class Nicknames:
         ok, nick_field, tag_field, shown, saved, profile, new_row = await run_db(_check_and_save)
         self.reply(peer, r, {"ok": ok, "nick": nick_field, "tag": tag_field, "shown": shown, "saved": saved})
         if saved:
+            self.chat.presence.clear_guest_name_collisions(new_nick)
             await self.changed_async(account, run_db, profile=profile, row=new_row)
 
     def save(self, account, nick, tag, now, nick_field):

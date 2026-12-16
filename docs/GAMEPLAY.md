@@ -221,14 +221,20 @@ The brackets are `dogears` (green) at 9 or 10 hit points, `yelears` (yellow) at 
 
 ### Fog of War
 
-Fog of war is an option of the setup screen. Ground that none of your ants has seen is covered by a dithered veil, and what has been seen stays explored for the rest of the match. A tile that is not explored hides the enemy ants, the food, the bombs, the fire walls, the power-ups and the effects on it.
+Fog of war is an option of the lobby/setup screen (`--fog` / `--fog-mode <off|tactical|classic>`). New matches with Fog of War enabled use **3-State Tactical Fog of War** ([`TACTICAL_FOG.md`](TACTICAL_FOG.md)):
 
-- The ground is uncovered the way the original does it: a 13 x 13 square around an ant whenever the position of one of your ants or your teammate's is updated. Nothing is uncovered around a hill, and nothing when an alliance forms (an ally's ants uncover ground when they next move).
+- **Unexplored (`0`):** Never seen; hides terrain and all entities.
+- **Explored Shroud (`1`):** Previously seen tiles outside current live sight; terrain and static landmarks (hills, bridges, remembered food/lunchboxes, own/allied bombs & fire walls) stay dimly visible, while live enemy ants, enemy bombs, enemy fire walls, power-ups, flower droppers, and live VFX are hidden and non-clickable.
+- **Active Vision (`2`):** Tiles currently inside live circular sight of own or allied living ants (base radius 6, `+1` for SwimAnts on water, `-3` while carrying stolen enemy food) or own/allied home hills (radius 7).
+
+Legacy `.antsrep` replays without `kFieldFogMode` (and matches started with `--fog-mode classic`) retain the original 1998 2-state sticky 13 x 13 exploration box:
+
+- Ground uncovered around an ant stays permanently lit for the rest of the match; nothing is uncovered around a hill.
 - The ground's objects are drawn from three cells beyond the view.
 - An object whose anchor is unexplored is drawn again from every explored cell of its footprint (the original's second path of the layer-2 pass).
 - Food is hidden only while neither its anchor nor a cell of its current stage's footprint is explored.
 
-Ground truth: [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) sections 5.54 and 5.57.
+Ground truth: [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) sections 5.54 and 5.57; 3-state details in [`TACTICAL_FOG.md`](TACTICAL_FOG.md).
 
 ## End of the Match
 

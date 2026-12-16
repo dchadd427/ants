@@ -18,15 +18,15 @@ A self-hosted **Discord MCP (Streamable HTTP) + REST bridge** built into `ants-h
    - The full key is shown **once** on creation and can be revoked immediately by the Owner.
    - Scopes:
      - `read`: `list_channels`, `list_threads`, `read_messages`, `search_messages`.
-     - `write`: all `read` tools plus `post_message` (only to guild channels not blocked on the disallow list).
+     - `write`: all `read` tools plus `post_message` (to channels or verified threads) and `update_thread` (only on guild channels/threads not blocked on the disallow list).
 4. **Guild-Scoped Default-Allow with Disallow List (Blocklist) & Mention Safety:**
    - All non-category channels inside the configured Discord guild (`ANTS_DISCORD_BRIDGE_GUILD`, falling back to `ANTS_HUB_DISCORD_GUILD`) that the bot has Discord permissions to see are allowed by default (readable by `read` and `write` keys, writable by `write` keys).
    - **Strict Guild Boundary:** If no guild ID is configured, or if an AI passes a channel/thread ID outside the configured guild (e.g. another server or DM), the bridge fails closed with `403 {"error": "channel_not_allowed"}`.
    - **Owner Disallow List (Blocklist):** The Owner can explicitly add sensitive/private channel (or thread) IDs to the disallow list in two modes:
-     - `block_all` (default): completely hides the channel from `list_channels` and blocks `list_threads`, `read_messages`, `search_messages`, and `post_message` (including any child threads).
-     - `block_write`: keeps the channel readable (`can_write: false` in `list_channels`) while blocking `post_message` even for `write`-scoped keys.
-   - `post_message` requires a `write`-scoped key on a non-blocked guild channel and always sends `allowed_mentions: {"parse": []}` so AI agents can never ping `@everyone`, `@here`, or roles.
-   - All human-typed Discord message contents, author names, and channel labels are marked with `untrusted: true` and `untrusted_fields` (plus an explicit untrusted-data warning in MCP responses).
+     - `block_all` (default): completely hides the channel from `list_channels` and blocks `list_threads`, `read_messages`, `search_messages`, `post_message`, and `update_thread` (including any child threads).
+     - `block_write`: keeps the channel readable (`can_write: false` in `list_channels`) while blocking `post_message` and `update_thread` even for `write`-scoped keys.
+   - `post_message` and `update_thread` require a `write`-scoped key on a non-blocked guild channel (and verify `thread_id`'s `parent_id == channel_id` in the configured guild whenever `thread_id` is supplied). `post_message` always sends `allowed_mentions: {"parse": []}` so AI agents can never ping `@everyone`, `@here`, or roles.
+   - All human-typed Discord message contents, author names, thread titles, forum tag names, and channel labels are marked with `untrusted: true` and `untrusted_fields` (plus an explicit untrusted-data warning in MCP responses).
 5. **Rate Limiting & Audit Logging:**
    - Enforced at both nginx (`ants_hub_discord`, `ants_hub_discord_calls`) and hub levels: per-key burst/refill, global hourly cap, stricter write burst/refill, and per-address bad-key lockout.
    - Every tool call logs metadata only (`at`, `key_id`, `tool`, `channel_id`, `ok`, `ms`) — never secrets or message bodies.
@@ -38,7 +38,7 @@ Set the following environment variables on `ants-hub` (e.g. in your server `.env
 | Variable | Required | Default | Description |
 | --- | --- | --- | --- |
 | `ANTS_HUB_OWNER` | Yes (for management) | *(unset)* | Discord user ID (snowflake) of the site Owner. Only this account can view/manage the Discord Bridge. |
-| `DISCORD_BOT_TOKEN` | Yes (to enable) | *(unset = OFF)* | Discord bot token with `View Channels`, `Read Message History`, and (for write channels) `Send Messages` / `Embed Links` permissions. |
+| `DISCORD_BOT_TOKEN` | Yes (to enable) | *(unset = OFF)* | Discord bot token with `View Channels`, `Read Message History`, and (for write/thread actions) `Send Messages`, `Send Messages in Threads`, `Embed Links`, and `Manage Threads` permissions. |
 | `ANTS_DISCORD_BRIDGE` | No | `on` | Set to `off` to force-disable the bridge at the server level even when `DISCORD_BOT_TOKEN` is set. |
 | `ANTS_DISCORD_BRIDGE_GUILD` | Yes (or `ANTS_HUB_DISCORD_GUILD`) | `ANTS_HUB_DISCORD_GUILD` | Discord guild/server ID whose channels are exposed by the bridge. Enforces the guild boundary; if unset, all channel tools fail closed with `403 channel_not_allowed`. |
 
@@ -84,20 +84,22 @@ OpenAPI 3.1 schema (when enabled): `GET https://<your-site>/hub/discord/v1/opena
 
 | Tool | Scope | Arguments |
 | --- | --- | --- |
-| `list_channels` | `read` | `{}` (returns all non-category channels in the configured guild not hidden by `block_all`) |
+| `list_channels` | `read` | `{}` (returns all non-category channels in the configured guild not hidden by `block_all`, including `available_tags` for forum channels) |
 | `list_threads` | `read` | `channel_id` (accessible guild forum/parent channel), optional `include_archived` (default `true`), `limit` (1-50) |
 | `read_messages` | `read` | `channel_id`, optional `thread_id` (verified child of `channel_id`), `limit` (1-50), `before`, `after` |
 | `search_messages` | `read` | `channel_id`, `query`, optional `thread_id`, `author`, `limit` (1-50), `scan_limit` (1-100), `before` |
-| `post_message` | `write` | `channel_id`, `content` (1-2000 chars) and/or `embed` (`title`, `description`, `color`, `url`, `fields`, `footer`) |
+| `post_message` | `write` | `channel_id`, optional `thread_id` (verified child of `channel_id`), `content` (1-2000 chars) and/or `embed` (`title`, `description`, `color`, `url`, `fields`, `footer`) |
+| `update_thread` | `write` | `channel_id`, `thread_id` (verified child of `channel_id`), and at least one of `archived` (bool), `locked` (bool), `applied_tags` (0-5 tag snowflakes), or `name` (1-100 chars) |
 
 ### Common Workflows
 
 1. **Blocking Private Channels & Protecting Read-Only Channels:**
    - Add private channels (e.g. `#admin-chat`, `#mod-log`) to the **Disallow List** with mode `block_all` (`Block read + write`) so they never appear in `list_channels` and cannot be read or written.
    - Add channels like `#rules` or `#feature-requests` with mode `block_write` (`Block writes only`) so AI agents can read/triage them without ever posting there.
-2. **Triaging `#feature-requests` & `#bug-reports` (including Forum Channels):**
-   - Issue a `read`-scoped key for triage agents.
-   - AI calls `list_channels`, then `list_threads` on a forum channel, then `read_messages` / `search_messages` passing `channel_id` + `thread_id`.
+2. **Triaging & Closing `#feature-requests` & `#bug-reports` (including Forum Channels):**
+   - Issue a `read`-scoped key for read-only triage agents, or a `write`-scoped key for agents that reply to and close resolved forum posts.
+   - AI calls `list_channels` (which includes `available_tags` on forum channels), then `list_threads` on a forum channel, then `read_messages` / `search_messages` passing `channel_id` + `thread_id`.
+   - With a `write`-scoped key, AI can reply inside a forum post using `post_message` with `channel_id` + `thread_id`, and close/lock/tag/rename it using `update_thread` (for example, `{"archived": true, "applied_tags": ["<implemented-tag-id>"]}`).
 3. **Posting Formatted "What's New" Release Announcements:**
    - Issue a `write`-scoped key for your release agent (and ensure `#announcements` / `#whats-new` is not write-blocked).
    - AI calls `post_message` with an `embed` containing `title`, `description`, `color`, categorized `fields` (e.g. *New Features*, *Bug Fixes*, *Improvements*), and `footer`. Server-side `allowed_mentions: {"parse": []}` guarantees no accidental `@everyone` pings.

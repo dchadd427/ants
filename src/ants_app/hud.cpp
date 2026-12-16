@@ -1,4 +1,5 @@
 #include "ants_app/hud.hpp"
+#include "ants_app/health_changes.hpp"
 #include "hud_internal.hpp"
 #include "ants_app/display_name.hpp"
 #include "ants_app/minimap_tables.hpp"
@@ -255,6 +256,17 @@ void HUD::update(const sim::WorldState& world, uint32_t delta_ticks) {
     update_chat_tasks();
 
     // 1. The status line (CLEARSTAT and TXTFLASH tasks) and the text that a selection change decides
+    // Drop inspection of an enemy ant that disappeared into Fog of War shroud.
+    if (world.fog_of_war_enabled && world.fog_tactical && selected_ant_id_ != 0 && selected_base_team_id_ < 0) {
+        for (const auto& a : world.ants) {
+            if (a.id == selected_ant_id_) {
+                if (a.player_id != local_player_id_ && !health::ant_drawn(world, local_player_id_, a)) {
+                    clear_selection();
+                }
+                break;
+            }
+        }
+    }
     status_line_.update(delta_ticks);
     apply_selection_status(world);
     check_selected_pickups(world);

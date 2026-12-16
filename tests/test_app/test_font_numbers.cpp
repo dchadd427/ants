@@ -18,6 +18,7 @@
 
 #include "zoom_scene.hpp"
 
+#include "ants_app/floating_text_scale.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
@@ -552,6 +553,144 @@ void test_phone_digits_have_no_border(const assets::AssetArchive& arc) {
     rig.renderer.refit_canvas();
 }
 
+// HiDPI / Retina floating-text scaling parity (Issue #48): verifies consistent physical proportions
+// across 1x and 2x HiDPI scale factors for ant health text, floating +N food deposit popups,
+// heal popups, and damage/hit numbers (both pure projection math and real rendered pixels).
+void test_hidpi_scaling(const assets::AssetArchive& arc) {
+    std::printf("[hidpi] floating text scaling parity across 1x and 2x HiDPI scale factors\n");
+    namespace ft = ants::app::floating_text;
+
+    // 1. Pure scaling math across representative 1x vs 2x Retina desktop & WebGL2 display pairs.
+    struct DisplayPair { int cw, ch, w1, h1, w2, h2; const char* name; };
+    const DisplayPair pairs[] = {
+        {960, 540, 1280, 720, 2560, 1440, "16:9 1280x720 1x vs 2x Retina"},
+        {960, 600, 1440, 900, 2880, 1800, "16:10 1440x900 1x vs 2x Retina"},
+        {960, 540, 1920, 1080, 3840, 2160, "16:9 1920x1080 1x vs 2x Retina"},
+        {960, 640, 1512, 982, 3024, 1964, "3:2 1512x982 1x vs 2x MBP 14 Retina"}
+    };
+    for (const DisplayPair& p : pairs) {
+        const ft::ScaleMetrics s1 = ft::compute_scale(p.cw, p.ch, p.w1, p.h1, p.w1, p.h1);
+        const ft::ScaleMetrics s2 = ft::compute_scale(p.cw, p.ch, p.w2, p.h2, p.w1, p.h1);
+        check(s1.valid && s2.valid, std::string(p.name) + ": scale metrics valid");
+        check(std::fabs(s1.dpi_scale - 1.0) < 1e-6 && std::fabs(s2.dpi_scale - 2.0) < 1e-6,
+              std::string(p.name) + ": dpi_scale is 1.0 vs 2.0");
+        check(std::fabs(s2.output_scale - 2.0 * s1.output_scale) < 1e-4,
+              std::string(p.name) + ": output_scale doubles cleanly on 2x HiDPI");
+
+        // Ant health digits (10 canvas frame, 1 canvas margin -> 8 canvas glyph height)
+        const ft::PlainDigitMetrics hp1 = ft::plain_digit_metrics(10.0, 1.0, s1.output_scale);
+        const ft::PlainDigitMetrics hp2 = ft::plain_digit_metrics(10.0, 1.0, s2.output_scale);
+        const double hp1_c = static_cast<double>(hp1.digit_px) / s1.output_scale;
+        const double hp2_c = static_cast<double>(hp2.digit_px) / s2.output_scale;
+        check(std::fabs(hp1_c - 8.0) <= 0.5 && std::fabs(hp2_c - 8.0) <= 0.5 && std::fabs(hp1_c - hp2_c) <= 0.5,
+              std::string(p.name) + ": ant health logical height matches across 1x/2x (" + num(hp1_c) + " vs " + num(hp2_c) + ")");
+
+        // Damage/heal popups at birth (shrink=1.0) and mid-fade (shrink=0.775)
+        for (const double shrink : {1.0, 0.775}) {
+            const ft::PlainDigitMetrics ch1 = ft::plain_digit_metrics(12.0 * shrink, shrink, s1.output_scale);
+            const ft::PlainDigitMetrics ch2 = ft::plain_digit_metrics(12.0 * shrink, shrink, s2.output_scale);
+            const double c1 = static_cast<double>(ch1.digit_px) / s1.output_scale;
+            const double c2 = static_cast<double>(ch2.digit_px) / s2.output_scale;
+            check(std::fabs(c1 - c2) <= 0.5,
+                  std::string(p.name) + ": damage/heal logical height matches across 1x/2x (" + num(c1) + " vs " + num(c2) + ")");
+        }
+
+        // Logical projection of a 2x-rasterized texture matches 1x-rasterized texture in canvas space
+        const ft::LogicalRectF b1 = ft::place_number_box_logical(320.0, 200.0, true, true, 36, 20, 4, 2, 28, 16, 0.85, 0, s1.output_scale);
+        const ft::LogicalRectF b2 = ft::place_number_box_logical(320.0, 200.0, true, true, 72, 40, 8, 4, 56, 32, 0.85, 0, s2.output_scale);
+        check(std::fabs(b1.w - b2.w) <= 1.0f && std::fabs(b1.h - b2.h) <= 1.0f &&
+              std::fabs(b1.x - b2.x) <= 1.0f && std::fabs(b1.y - b2.y) <= 1.0f,
+              std::string(p.name) + ": place_number_box_logical stays invariant from 1x to 2x HiDPI");
+
+        const ft::LogicalRectF t1 = ft::place_aligned_text_logical(480.0, 270.0, 120, 15, 2, 60, 28, 4, 3, 52, 22, s1.output_scale);
+        const ft::LogicalRectF t2 = ft::place_aligned_text_logical(480.0, 270.0, 120, 15, 2, 120, 56, 8, 6, 104, 44, s2.output_scale);
+        check(std::fabs(t1.w - t2.w) <= 1.0f && std::fabs(t1.h - t2.h) <= 1.0f &&
+              std::fabs(t1.x - t2.x) <= 1.0f && std::fabs(t1.y - t2.y) <= 1.0f,
+              std::string(p.name) + ": place_aligned_text_logical stays invariant from 1x to 2x HiDPI");
+    }
+
+    // Squeeze continuity: no cliff around 0.70 at Retina scales
+    check(std::fabs(ft::squeeze_ratio(68.0, 100) - 0.68) < 1e-9, "squeeze_ratio stays continuous below 0.70 (no width snap cliff)");
+    check(std::fabs(ft::squeeze_ratio(100.0, 100) - 1.0) < 1e-9, "squeeze_ratio identity at 1.0");
+
+    // 2. Rendered pixel consistency across 1x (1440x810, scale=1.5) and 2x HiDPI (2880x1620, scale=3.0)
+    //    for all 4 floating text types: ant health, +N food deposit popup, heal popup, and damage number.
+    PixelRig rig(arc, "MEDIUM", kWideW, kWideH);
+    check(rig.ok, "hidpi pixel rig is up");
+    if (!rig.ok) return;
+    rig.renderer.set_classic_numbers(false);
+    rig.world.ants = {sprite_less(1, 600, 500, 10)};
+    hc::ChangeTracker dmg = with_number(600, 500, 2, false);
+    hc::ChangeTracker heal = with_number(600, 500, 5, true);
+
+    auto measure_at = [&](int out_w, int out_h, Box& hp_b, Box& dmg_b, Box& heal_b, Box& score_b, HealColors& heal_c) {
+        SDL_SetWindowSize(rig.win, out_w, out_h);
+        rig.renderer.refit_canvas();
+        rig.look(500.0, 400.0, 1.0f);
+        auto read_out = [&]() {
+            Picture p;
+            SDL_GetRendererOutputSize(rig.renderer.get_sdl_renderer(), &p.w, &p.h);
+            p.px.assign(static_cast<size_t>(p.w) * static_cast<size_t>(p.h) * 4u, 0);
+            SDL_RenderReadPixels(rig.renderer.get_sdl_renderer(), nullptr, SDL_PIXELFORMAT_RGBA32, p.px.data(), p.w * 4);
+            return p;
+        };
+        const Picture base = shoot_output(rig, nullptr, 0);
+        // Ant health text
+        rig.renderer.set_health_marks(kNumbers, 1.0);
+        rig.renderer.begin_frame();
+        rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        hp_b = delta(base, read_out());
+        // Damage number
+        dmg_b = delta(base, shoot_output(rig, &dmg, 0));
+        // Heal number
+        const Picture heal_pic = shoot_output(rig, &heal, 0);
+        heal_b = delta(base, heal_pic);
+        heal_c = heal_colors(base, heal_pic, heal_b);
+        // Floating +N food deposit popup (outlined draw_number_text, matching 3D draw_score_number)
+        rig.renderer.set_health_marks(kOff, 1.0);
+        rig.renderer.begin_frame();
+        rig.renderer.render_world(rig.world, rig.engine.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+        rig.renderer.draw_number_text("+250", 480, 270, 120, 15, NumberAlign::Centre, assets::ColorRGBA{255, 224, 108, 255}, true);
+        score_b = delta(base, read_out());
+        // Verify logical size was never altered or left off
+        int lw = 0, lh = 0;
+        SDL_RenderGetLogicalSize(rig.renderer.get_sdl_renderer(), &lw, &lh);
+        check(lw == kWideW && lh == kWideH, "logical size stays intact across all 4 floating text types");
+    };
+
+    Box hp1, dmg1, heal1, score1;
+    Box hp2, dmg2, heal2, score2;
+    HealColors hc1, hc2;
+    measure_at(1440, 810, hp1, dmg1, heal1, score1, hc1);   // 1.5x canvas (1x HiDPI)
+    measure_at(2880, 1620, hp2, dmg2, heal2, score2, hc2);  // 3.0x canvas (2x HiDPI)
+
+    auto check_2x_box = [&](const char* label, const Box& b1, const Box& b2) {
+        check(b1.n > 20 && b2.n > 60, std::string(label) + ": drawn at both 1x and 2x");
+        const double h1_c = static_cast<double>(b1.h()) / 1.5;
+        const double h2_c = static_cast<double>(b2.h()) / 3.0;
+        const double w1_c = static_cast<double>(b1.w()) / 1.5;
+        const double w2_c = static_cast<double>(b2.w()) / 3.0;
+        const double cx1_c = b1.cx() / 1.5;
+        const double cx2_c = b2.cx() / 3.0;
+        const double cy1_c = b1.cy() / 1.5;
+        const double cy2_c = b2.cy() / 3.0;
+        check(std::fabs(h1_c - h2_c) <= 1.8 && std::fabs(w1_c - w2_c) <= 2.5,
+              std::string(label) + ": 1x vs 2x HiDPI size matches in canvas units (" +
+              num(w1_c) + "x" + num(h1_c) + " vs " + num(w2_c) + "x" + num(h2_c) + ")");
+        check(std::fabs(cx1_c - cx2_c) <= 1.5 && std::fabs(cy1_c - cy2_c) <= 1.5,
+              std::string(label) + ": 1x vs 2x HiDPI position matches in canvas units (" +
+              num(cx1_c) + "," + num(cy1_c) + " vs " + num(cx2_c) + "," + num(cy2_c) + ")");
+    };
+    check_2x_box("ant health text", hp1, hp2);
+    check_2x_box("damage popup", dmg1, dmg2);
+    check_2x_box("heal popup", heal1, heal2);
+    check_2x_box("food deposit +250 popup", score1, score2);
+    check(hc1.plus_first && hc2.plus_first, "heal popup keeps green + left of white digits at both 1x and 2x HiDPI");
+
+    SDL_SetWindowSize(rig.win, kWideW, kWideH);
+    rig.renderer.refit_canvas();
+}
+
 }  // namespace
 
 int main(int, char**) {
@@ -568,6 +707,7 @@ int main(int, char**) {
     test_output_and_cache(arc);
     test_face_and_outline(arc);
     test_phone_digits_have_no_border(arc);
+    test_hidpi_scaling(arc);
     scorecases::test_hud(arc);
     scorecases::test_results(arc);
     scorecases::test_fit(arc);

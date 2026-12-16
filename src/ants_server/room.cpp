@@ -581,10 +581,20 @@ void Room::lobby_waiting_pass(uint32_t now_ms, uint8_t asked_by, const std::arra
 }
 
 void Room::update(uint32_t now_ms, const BeginGate* begin_gate) {
+    if (update_prepare(now_ms, begin_gate)) {
+        update_simulate();
+        update_finish(now_ms);
+    }
+}
+
+bool Room::update_prepare(uint32_t now_ms, const BeginGate* begin_gate) {
     pass_work_ = PassWork();
-    if (state_ == RoomState::Failed) return;
+    pending_sim_ = false;
+    pending_sim_dt_ = 0;
+    pending_executed_.clear();
+    if (state_ == RoomState::Failed) return false;
     if (state_ == RoomState::Finished) {
-        if (connections_closed_) return;
+        if (connections_closed_) return false;
         // The match is over, but a player that was far behind when it ended (a laggard that catches up at four times the speed, up to a minute of turns) has not run the last turns
         // yet, and a client that is not answered for 10 s gives up on the server: the session goes on (it is frozen: it seals nothing) and answers pings and takes acknowledgements
         // until every player that is still here has acknowledged the last turn, but at least for the grace period and at most for kEndWaitMs.
@@ -593,7 +603,7 @@ void Room::update(uint32_t now_ms, const BeginGate* begin_gate) {
         bool level = true;
         for (uint8_t seat = 0; seat < sim::MAX_PLAYERS && session_; ++seat) level = level && (!session_->client_present(seat) || session_->behind_ms(seat) == 0);
         if (since >= kEndWaitMs || (since >= kGraceMs && level)) close_connections();
-        return;
+        return false;
     }
 
     lobby_.update(now_ms);
@@ -618,7 +628,10 @@ void Room::update(uint32_t now_ms, const BeginGate* begin_gate) {
             retry_pending_ = false;
         }
         if (ev.type == net::HostLobby::Event::Type::Cancelled || ev.type == net::HostLobby::Event::Type::LoadFailed) {
-            if (state_ == RoomState::Loading && !spec_.lobby && ++cancels_ >= kMaxFailedStarts) return fail("the start failed too many times (a player could not load the map or left)", now_ms);
+            if (state_ == RoomState::Loading && !spec_.lobby && ++cancels_ >= kMaxFailedStarts) {
+                fail("the start failed too many times (a player could not load the map or left)", now_ms);
+                return false;
+            }
             if (state_ == RoomState::Loading) {
                 state_ = RoomState::Waiting;
                 retry_at_ms_ = now_ms + (spec_.lobby ? lobby_pause_ms(now_ms) : kRetryMs);
@@ -666,7 +679,10 @@ void Room::update(uint32_t now_ms, const BeginGate* begin_gate) {
             const uint8_t roster = roster_with(fill_seats);           // the seats that play: a map is playable for some rosters and not for others (a start marker outside the grid)
             const assets::LevelValidation check = level_.validate(roster, assets::LevelLimits::for_play_extended());
             if (!check.playable) {
-                if (full) return fail("the map cannot be played by these seats: " + check.reason(), now_ms);
+                if (full) {
+                    fail("the map cannot be played by these seats: " + check.reason(), now_ms);
+                    return false;
+                }
                 // (an early start for seats that the map cannot be played by: nothing happens, the room waits for the others, it does not fail; the leader who asked for bots is told)
                 if (!fill_seats.empty() && retry_open(now_ms)) lobby_.notify(asked_by, net::kNoticeFillMap);
             } else if (retry_open(now_ms)) {
@@ -677,43 +693,72 @@ void Room::update(uint32_t now_ms, const BeginGate* begin_gate) {
         } else if (now_ms - created_ms_ >= spec_.wait_ms) {
             if (full && holds) fail("the room was full but its leader did not start the match (" + std::to_string(lobby_.players()) + " players)", now_ms);
             else fail("the players did not all come (" + std::to_string(lobby_.players()) + " of " + std::to_string(spec_.players) + ")", now_ms);
-            return;
+            return false;
         }
     }
 
     if (state_ == RoomState::Running && session_) {
-        session_->update(now_ms);
-        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
-            const net::Attendance::State st = session_->attendance().state(seat);
-            if (st == net::Attendance::State::Present || st == net::Attendance::State::CatchingUp) last_person_ms_ = now_ms;
-        }
-        if (record_ != nullptr && restart_store_ != nullptr && net::time_reached(now_ms, next_sync_ms_)) sync_record(now_ms);       // the record is made durable once a second (what write() leaves to the operating system)
-        last_turns_ = session_->turns_sealed();
-        if (sim_) {
-            last_ticks_ = static_cast<uint32_t>(sim_->current_tick());
-            sim_->clear_news_events();                                   // the screen's queues: nobody on a server reads them, and they would only grow
-            sim_->clear_audio_events();
-        }
-        if (!session_->desyncs().empty()) {                              // every seat at the table differed from the referee (HostSession::judge_hashes): it may be the one that is wrong, so none was dropped
-            const std::vector<net::DesyncMsg>& desyncs = session_->desyncs();
-            std::string seats = desyncs.size() == 1 ? "seat " : "seats ";
-            for (size_t i = 0; i < desyncs.size(); ++i) seats += (i == 0 ? "" : i + 1 == desyncs.size() ? " and " : ", ") + std::to_string(static_cast<int>(desyncs[i].player));
-            return fail("the simulation of " + seats + " diverged at turn " + std::to_string(desyncs.front().turn) + " and no seat agreed with the referee", now_ms);
-        }
-        if (sim_ && sim_->is_match_over()) {
-            ended_by_rules_ = true;                                      // (the rules ended it: every machine shows the results, and a lobby room's people may have their rematch)
-            finish("the match ended", now_ms);
-            return;
-        }
-        // the limit is on the time that the match ran: a pause (a seat that is away) is not play (a room that waited minutes for a player must not fail "took longer than the limit")
-        const uint32_t elapsed_ms = now_ms - started_ms_;
-        const uint32_t paused_ms = session_->attendance().held_ms(now_ms);      // (the pauses as they were, and the countdowns after them: the match did not run then either)
-        if ((elapsed_ms > paused_ms ? elapsed_ms - paused_ms : 0u) >= spec_.run_ms) return fail("the match took longer than the room's limit", now_ms);
-        // somebody is there when a player is connected or a seat is held for a player who may come back: a room whose players all lost their connection waits for them (until the cap)
-        bool anybody = false;
-        for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) anybody = anybody || session_->client_present(seat) || session_->seat_held(seat);
-        if (!anybody && !spec_.bots_only) finish("everybody left", now_ms);          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
+        pending_sim_dt_ = session_->update_prepare(now_ms);
+        pending_sim_ = true;
+        return true;
     }
+    return false;
+}
+
+void Room::update_simulate() {
+    if (!pending_sim_ || state_ != RoomState::Running || session_ == nullptr) return;
+    struct DeferGuard {
+        bool& flag;
+        explicit DeferGuard(bool& f) noexcept : flag(f) { flag = true; }
+        ~DeferGuard() { flag = false; }
+    } guard(defer_live_scores_);
+    pending_executed_ = session_->update_simulate(pending_sim_dt_);
+}
+
+void Room::update_finish(uint32_t now_ms) {
+    if (!pending_sim_) return;
+    pending_sim_ = false;
+    if (state_ != RoomState::Running || session_ == nullptr) {
+        pending_executed_.clear();
+        has_pending_live_scores_ = false;
+        return;
+    }
+    if (has_pending_live_scores_) {
+        has_pending_live_scores_ = false;
+        if (live_board_ != nullptr && !live_id_.empty()) live_board_->set_scores(live_id_, pending_live_scores_);
+    }
+    session_->update_finish(pending_executed_);
+    pending_executed_.clear();
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
+        const net::Attendance::State st = session_->attendance().state(seat);
+        if (st == net::Attendance::State::Present || st == net::Attendance::State::CatchingUp) last_person_ms_ = now_ms;
+    }
+    if (record_ != nullptr && restart_store_ != nullptr && net::time_reached(now_ms, next_sync_ms_)) sync_record(now_ms);       // the record is made durable once a second (what write() leaves to the operating system)
+    last_turns_ = session_->turns_sealed();
+    if (sim_) {
+        last_ticks_ = static_cast<uint32_t>(sim_->current_tick());
+        sim_->clear_news_events();                                   // the screen's queues: nobody on a server reads them, and they would only grow
+        sim_->clear_audio_events();
+    }
+    if (!session_->desyncs().empty()) {                              // every seat at the table differed from the referee (HostSession::judge_hashes): it may be the one that is wrong, so none was dropped
+        const std::vector<net::DesyncMsg>& desyncs = session_->desyncs();
+        std::string seats = desyncs.size() == 1 ? "seat " : "seats ";
+        for (size_t i = 0; i < desyncs.size(); ++i) seats += (i == 0 ? "" : i + 1 == desyncs.size() ? " and " : ", ") + std::to_string(static_cast<int>(desyncs[i].player));
+        return fail("the simulation of " + seats + " diverged at turn " + std::to_string(desyncs.front().turn) + " and no seat agreed with the referee", now_ms);
+    }
+    if (sim_ && sim_->is_match_over()) {
+        ended_by_rules_ = true;                                      // (the rules ended it: every machine shows the results, and a lobby room's people may have their rematch)
+        finish("the match ended", now_ms);
+        return;
+    }
+    // the limit is on the time that the match ran: a pause (a seat that is away) is not play (a room that waited minutes for a player must not fail "took longer than the limit")
+    const uint32_t elapsed_ms = now_ms - started_ms_;
+    const uint32_t paused_ms = session_->attendance().held_ms(now_ms);      // (the pauses as they were, and the countdowns after them: the match did not run then either)
+    if ((elapsed_ms > paused_ms ? elapsed_ms - paused_ms : 0u) >= spec_.run_ms) return fail("the match took longer than the room's limit", now_ms);
+    // somebody is there when a player is connected or a seat is held for a player who may come back: a room whose players all lost their connection waits for them (until the cap)
+    bool anybody = false;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) anybody = anybody || session_->client_present(seat) || session_->seat_held(seat);
+    if (!anybody && !spec_.bots_only) finish("everybody left", now_ms);          // (a match of computer players alone has nobody to leave: the rules, or the room's time limit, end it)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -867,6 +912,7 @@ void Room::replay_begin(const net::StartMsg& start, bool register_live) {
     head.seed = start.seed;
     head.roster = start.roster;
     head.fog = start.fog;
+    head.fog_mode = start.fog ? static_cast<uint8_t>(sim::FogMode::Tactical3State) : uint8_t{0};
     head.set_mode(start.mode);                                   // (field 17 and the rules number that goes with the mode, when it is not the original's game)
     head.lighting = start.lighting;                              // (field 21: shared match ambience)
     head.custom_colors = start.custom_colors;                    // (field 20: custom colony RGB colors)
@@ -902,13 +948,27 @@ void Room::publish_live_scores() {
     LiveScores scores;
     scores.known = true;
     const uint8_t roster = sim_->roster_mask();
+    std::array<uint32_t, LiveScores::kSeats> living{};
+    for (const sim::AntSnapshot& ant : sim_->get_ant_snapshots()) {
+        if (ant.player_id < sim::MAX_PLAYERS && ant.hp > 0) ++living[static_cast<size_t>(ant.player_id)];
+    }
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         scores.side[seat] = seat;
         if ((roster & (1u << seat)) == 0) continue;
         scores.box[seat] = sim_->get_display_score(seat);
+        const sim::PlayerMatchStats ps = sim_->get_player_stats(seat);
+        scores.kills[seat] = ps.enemy_killed;
+        scores.deaths[seat] = ps.friendly_lost;
+        scores.hatches[seat] = ps.ants_hatched;
+        scores.ants[seat] = living[static_cast<size_t>(seat)];
         const uint8_t ally = sim_->alliance_of(seat);
         if (ally < sim::MAX_PLAYERS && ally != seat && (roster & (1u << ally)) != 0) scores.side[seat] = std::min(seat, ally);
         if (sim_->is_player_dropped(seat)) scores.covered = static_cast<uint8_t>(scores.covered | (1u << seat));
+    }
+    if (defer_live_scores_) {
+        pending_live_scores_ = scores;
+        has_pending_live_scores_ = true;
+        return;
     }
     live_board_->set_scores(live_id_, scores);
 }

@@ -1225,6 +1225,9 @@
           if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
             params.set('start', String(opts.startWhen));
           }
+          if (opts.launchSync === true) {
+            params.set('launchsync', '1');
+          }
           if (opts.name) {
             const cleanName = String(opts.name).trim();
             if (cleanName) {
@@ -1253,6 +1256,7 @@
           }
         }
         if (lighting) params.set('lighting', lighting);
+        if (opts.fog === true && !localBots) params.set('fog', 'tactical');
         appendGraphicsParams(params);
         params.set('view', '3d');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;

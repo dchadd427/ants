@@ -96,6 +96,13 @@ const list = R.chipsOf(doc, ['Green (Mika)', 'Red (Bot (Medium))', 'Blue', 'Blac
 same('a list of five chips', list.children.length, 5);
 same('the list is labelled', list.attrs['aria-label'], 'Who played');
 const chip = (i) => list.children[i];
+same('group of controls', [list.tag, list.attrs.role], ['div', 'group']);
+for (let i = 0; i < 4; i++) {
+    same('follow button ' + i, [chip(i).tag, chip(i).type, chip(i).attrs.type, chip(i).className,
+        chip(i).attrs['data-seat'], chip(i).attrs['aria-pressed']], ['button', 'button', 'button', 'chip', String(i), 'false']);
+}
+same('unknown seat disabled', chip(4).disabled, true);
+same('sparse roster', R.chipsOf(doc, ['Black']).children[0].attrs['data-seat'], '3');
 same('color of the first', chip(0).attrs['data-c'], 'Green');
 same('name of the first', chip(0).children[1]._text, 'Mika');
 same('tip of the first', chip(0).title, 'Green: Mika');

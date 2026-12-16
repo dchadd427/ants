@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "ants_app/canvas_layout.hpp"
+#include "ants_app/floating_text_scale.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_app/health_marks.hpp"
 #include "ants_app/renderer.hpp"
@@ -318,58 +319,46 @@ const Renderer::NumberPicture* Renderer::number_picture(const std::string& text,
 #endif
 }
 
-// A picture copied by the box of what shows. (x, y) is its left and top edge in canvas pixels (the middle when centred); `width_px` > 0 stretches it to that many output pixels wide,
+// A picture copied by the box of what shows in logical canvas coordinates, rasterized at `output_scale` physical pixels per canvas pixel.
+// (x, y) is its left and top edge in canvas pixels (the middle when centred); `width_px` > 0 stretches it to that many output pixels wide,
 // about the same middle, so that a glyph takes the width of the sprite digit that it replaces.
-void Renderer::draw_number_box(const NativeFrame& f, const NumberPicture& pic, double x, double y, bool centre_x, bool centre_y, health::Color color, int32_t alpha, double width_px, int32_t shift_px) {
-    const double k = width_px > 0.0 ? width_px / static_cast<double>(pic.box_w) : 1.0;
-    const double sx = (k > 0.7 && k < 1.45) ? k : 1.0;       // (a stretch only where it stays slight)
-    const int32_t box_w = static_cast<int32_t>(std::lround(static_cast<double>(pic.box_w) * sx));
-    int32_t dx = f.x + static_cast<int32_t>(std::lround(x * f.scale)) + shift_px;
-    int32_t dy = f.y + static_cast<int32_t>(std::lround(y * f.scale)) + shift_px;
-    if (centre_x) dx -= box_w / 2;
-    if (centre_y) dy -= pic.box_h / 2;
-    const SDL_Rect dst{dx - static_cast<int32_t>(std::lround(static_cast<double>(pic.box_x) * sx)), dy - pic.box_y, static_cast<int32_t>(std::lround(static_cast<double>(pic.w) * sx)), pic.h};
+void Renderer::draw_number_box(double output_scale, const NumberPicture& pic, double x, double y, bool centre_x, bool centre_y, health::Color color, int32_t alpha, double width_px, int32_t shift_px) {
+    const double sx = floating_text::squeeze_ratio(width_px, pic.box_w);
+    const floating_text::LogicalRectF r = floating_text::place_number_box_logical(
+        x, y, centre_x, centre_y,
+        pic.w, pic.h, pic.box_x, pic.box_y, pic.box_w, pic.box_h,
+        sx, shift_px, output_scale);
+    const SDL_FRect dst{r.x, r.y, r.w, r.h};
     backend_->set_texture_color_mod(pic.texture, color.r, color.g, color.b);
     backend_->set_texture_alpha_mod(pic.texture, static_cast<uint8_t>(std::clamp(alpha, 0, 255)));
-    backend_->copy(pic.texture, nullptr, &dst);
+    backend_->copy_f(pic.texture, nullptr, &dst);
 }
-
-// The size of a plain digit and where it stands inside the frame that its number is placed by. A number's size is counted as it always was (what the old drawing's ink measured: the digit and one scaled font
-// pixel of margin on every side, `frame_px` tall in all) and the digit is what is left of it, `2 x margin` shorter; it stands `2 x margin` in from the frame's top left corner. Both are output pixels, and the
-// margin is `margin_scale` rounded, at least 1. So a number keeps the glyph's size and place that it had.
-namespace {
-
-struct DigitFrame {
-    int32_t digit_px;
-    int32_t margin_px;
-    int32_t inset_px() const { return 2 * margin_px; }
-};
-DigitFrame digit_frame(double frame_px, double margin_scale) {
-    const int32_t margin = std::max(1, static_cast<int32_t>(std::lround(margin_scale)));
-    const int32_t frame = std::max(4, static_cast<int32_t>(std::lround(frame_px)));
-    return DigitFrame{std::max(2, frame - 2 * margin), margin};
-}
-
-}  // namespace
 
 // The hit point numbers: plain glyphs where the old cell's ink stood (2 pixels under the sprite's position, and one scaled pixel out on the phone), as tall as the old ink
 // (10 canvas pixels: (10 + 2) x the scale less the margin on the phone).
 void Renderer::draw_font_digits(const LayoutRect& view, double zoom) {
     if (deferred_digits_.empty()) return;
-    const NativeFrame f = begin_native();
-    if (f.on) {
-        const int32_t px = std::max(1, digit_scale_);
-        const int32_t pad = px > 1 ? px : 0;                                     // (the margin of the frame, canvas pixels: one scaled font pixel on the phone)
-        const DigitFrame fr = digit_frame(static_cast<double>(10 * px + 2 * pad) * f.scale, static_cast<double>(std::max(1, pad)) * f.scale);
-        for (const DeferredDigits& d : deferred_digits_) {
-            const int32_t sx = view.x + static_cast<int32_t>(std::floor((static_cast<double>(d.wx) - static_cast<double>(camera_.x)) * zoom));
-            const int32_t sy = view.y + static_cast<int32_t>(std::floor((static_cast<double>(d.wy) - static_cast<double>(camera_.y)) * zoom));
-            const NumberPicture* pic = number_picture(d.text, fr.digit_px, 0);
-            if (pic == nullptr) continue;
-            const SDL_Rect at = placed(sx - pad, sy + 2 * px - pad, 0, 0);
-            draw_number_box(f, *pic, at.x, at.y, false, false, health::Color{255, 255, 255}, 255, 0.0, fr.inset_px());
+    if (backend_ && !in_world_target_) {
+        int32_t out_w = 0;
+        int32_t out_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+        if (sm.valid) {
+            const int32_t px = std::max(1, digit_scale_);
+            const int32_t pad = px > 1 ? px : 0;                                     // (the margin of the frame, canvas pixels: one scaled font pixel on the phone)
+            const floating_text::PlainDigitMetrics fr = floating_text::plain_digit_metrics(
+                static_cast<double>(10 * px + 2 * pad),
+                static_cast<double>(std::max(1, pad)),
+                sm.output_scale);
+            for (const DeferredDigits& d : deferred_digits_) {
+                const int32_t sx = view.x + static_cast<int32_t>(std::floor((static_cast<double>(d.wx) - static_cast<double>(camera_.x)) * zoom));
+                const int32_t sy = view.y + static_cast<int32_t>(std::floor((static_cast<double>(d.wy) - static_cast<double>(camera_.y)) * zoom));
+                const NumberPicture* pic = number_picture(d.text, fr.digit_px, 0);
+                if (pic == nullptr) continue;
+                const SDL_Rect at = placed(sx - pad, sy + 2 * px - pad, 0, 0);
+                draw_number_box(sm.output_scale, *pic, at.x, at.y, false, false, health::Color{255, 255, 255}, 255, 0.0, fr.inset_px);
+            }
         }
-        end_native(f);
     }
     deferred_digits_.clear();
 }
@@ -378,8 +367,13 @@ void Renderer::draw_font_digits(const LayoutRect& view, double zoom) {
 // health::scale_at, about the number's own middle, so that it stays over the ant. Every size is its own picture (one output pixel steps, a bounded cache): crisp at every size. The glyphs are squeezed
 // as they were fitted: the old ink's width (7 pixels a character and one more, times the scale) was shared between the glyphs and the margins round them, and the glyphs keep their share.
 void Renderer::draw_font_changes() {
-    const NativeFrame f = begin_native();
-    if (!f.on) return;
+    if (!backend_ || in_world_target_) return;
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+    if (!sm.valid) return;
+    const double scale = sm.output_scale;
     const double zoom = static_cast<double>(camera_.zoom);
     const LayoutRect view = layout_.view();
     const health::Rect screen{view.x, view.y, view.w, view.h};
@@ -389,7 +383,10 @@ void Renderer::draw_font_changes() {
         const int32_t alpha = health::alpha_at(age);
         if (alpha <= 0 || num.hidden) continue;
         const double shrink = health::scale_at(age);
-        const DigitFrame fr = digit_frame(static_cast<double>(health::kGlyphHeight + 2) * f.scale * shrink, f.scale * shrink);
+        const floating_text::PlainDigitMetrics fr = floating_text::plain_digit_metrics(
+            static_cast<double>(health::kGlyphHeight + 2) * shrink,
+            shrink,
+            scale);
         const std::string digits = std::to_string(std::min<int32_t>(num.amount, 9999));
         const std::string text = std::string(num.heal ? "+" : "-") + digits;
         int32_t plus_w = 0;                                          // (a heal number's plus and its digits, alone: where the green ends. Made before `pic`: a new picture may move the others)
@@ -410,32 +407,42 @@ void Renderer::draw_font_changes() {
         const int32_t width = static_cast<int32_t>(text.size()) * health::kGlyphAdvance + 2;
         if (!health::overlaps(health::Rect{sx - width / 2, centre - rise - 6, width, 12}, screen)) continue;
         const SDL_Rect at = placed(sx, centre - rise, 0, 0);
-        const double old_ink = static_cast<double>(std::lround(static_cast<double>(static_cast<int32_t>(text.size()) * health::kGlyphAdvance + 1) * f.scale * shrink));       // (the old glyphs' ink: 7 pixels a character and one more: "-2" is 15 wide)
+        const double old_ink = static_cast<double>(static_cast<int32_t>(text.size()) * health::kGlyphAdvance + 1) * scale * shrink;       // (the old glyphs' ink: 7 pixels a character and one more: "-2" is 15 wide)
         const double glyphs = static_cast<double>(pic->box_w);
-        const double squeezed = old_ink * glyphs / (glyphs + 4.0 * static_cast<double>(fr.margin_px));       // (the margins on both sides were 4 x margin wide in all)
+        const double squeezed = old_ink * glyphs / (glyphs + 4.0 * fr.margin_px);       // (the margins on both sides were 4 x margin wide in all)
         if (!num.heal) {
-            draw_number_box(f, *pic, at.x, at.y, true, true, health::kDamageColor, alpha, squeezed);
+            draw_number_box(scale, *pic, at.x, at.y, true, true, health::kDamageColor, alpha, squeezed);
             continue;
         }
-        // A heal number is drawn twice, the same picture in two colors, each clipped to its part of it: the plus in green on the left of the middle of the gap between the plus and the digits, the digits in
-        // the heal color on the right of it. The glyphs keep the place and the squeeze that the whole text has.
-        const double k = squeezed / static_cast<double>(pic->box_w);
-        const double stretch = (k > 0.7 && k < 1.45) ? k : 1.0;                 // (as draw_number_box takes it)
-        const int32_t ink_left = f.x + static_cast<int32_t>(std::lround(at.x * f.scale)) - static_cast<int32_t>(std::lround(static_cast<double>(pic->box_w) * stretch)) / 2;
-        const double plus_right = static_cast<double>(ink_left) + static_cast<double>(plus_w) * stretch;
-        const double digits_left = static_cast<double>(ink_left) + static_cast<double>(pic->box_w - digits_w) * stretch;
-        const int32_t cut = static_cast<int32_t>(std::lround((plus_right + digits_left) / 2.0));
-        const SDL_Rect whole = backend_->get_clip_rect();
-        const int32_t split = std::clamp(cut, whole.x, whole.x + whole.w);
-        const SDL_Rect sign_side{whole.x, whole.y, split - whole.x, whole.h};
-        const SDL_Rect digit_side{split, whole.y, whole.x + whole.w - split, whole.h};
-        backend_->set_clip_rect(&sign_side);
-        draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealSignColor, alpha, squeezed);
-        backend_->set_clip_rect(&digit_side);
-        draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealColor, alpha, squeezed);
-        backend_->set_clip_rect(&whole);
+        // A heal number is drawn twice from the same texture via exact texel source sub-rects: the plus in green on the left
+        // of the midpoint of the gap between the plus and the digits, and the digits in the heal color on the right.
+        const double stretch = floating_text::squeeze_ratio(squeezed, pic->box_w);
+        const floating_text::LogicalRectF r = floating_text::place_number_box_logical(
+            at.x, at.y, true, true,
+            pic->w, pic->h, pic->box_x, pic->box_y, pic->box_w, pic->box_h,
+            stretch, 0, scale);
+        const double plus_right_tex = static_cast<double>(pic->box_x + plus_w);
+        const double digits_left_tex = static_cast<double>(pic->box_x + (pic->box_w - digits_w));
+        const int32_t split_tex = std::clamp(
+            static_cast<int32_t>(std::lround((plus_right_tex + digits_left_tex) * 0.5)),
+            0, pic->w);
+        const float frac = pic->w > 0 ? (static_cast<float>(split_tex) / static_cast<float>(pic->w)) : 0.0f;
+        const float split_w = r.w * frac;
+        const uint8_t alpha_u8 = static_cast<uint8_t>(std::clamp(alpha, 0, 255));
+        backend_->set_texture_alpha_mod(pic->texture, alpha_u8);
+        if (split_tex > 0 && split_w > 0.0f) {
+            const SDL_Rect src_sign{0, 0, split_tex, pic->h};
+            const SDL_FRect dst_sign{r.x, r.y, split_w, r.h};
+            backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);
+            backend_->copy_f(pic->texture, &src_sign, &dst_sign);
+        }
+        if (split_tex < pic->w && (r.w - split_w) > 0.0f) {
+            const SDL_Rect src_digits{split_tex, 0, pic->w - split_tex, pic->h};
+            const SDL_FRect dst_digits{r.x + split_w, r.y, r.w - split_w, r.h};
+            backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);
+            backend_->copy_f(pic->texture, &src_digits, &dst_digits);
+        }
     }
-    end_native(f);
 }
 
 // The score numbers: the original's field (a slot of 9 world pixels per digit, the sign in the slot of the first digit that is not a zero). Each glyph is as tall as the digit sprite's INK
@@ -443,48 +450,53 @@ void Renderer::draw_font_changes() {
 // A world art: scaled by the zoom.
 void Renderer::draw_deferred_scores() {
     if (deferred_scores_.empty()) return;
-    const NativeFrame f = begin_native();
-    if (f.on) {
-        const double zoom = static_cast<double>(camera_.zoom);
-        const AnimBounds zero = anim_ink(anim_id_digit_[0]);
-        const int32_t ink_h = zero.valid ? std::max(1, zero.y1 - zero.y0) : 10;
-        const int32_t height_px = std::max(4, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * zoom * f.scale)));
-        const int32_t outline_px = health::number_outline_px(zoom * f.scale);
-        for (const ScoreDigit& s : deferred_scores_) {
-            int32_t value = std::clamp(s.amount < 0 ? -s.amount : s.amount, 0, 999999);
-            int32_t divisor = 100000;
-            bool leading = true;
-            bool sign_pending = true;
-            int32_t x = s.wx;
-            const auto put = [&](int32_t anim_id, const std::string& glyph) {
-                const AnimBounds b = anim_ink(anim_id);
-                if (!b.valid) return;
-                const NumberPicture* pic = number_picture(glyph, height_px, outline_px);
-                if (pic == nullptr) return;
-                int32_t sx = 0;
-                int32_t sy = 0;
-                camera_.world_to_screen(x + (b.x0 + b.x1) / 2, s.wy + (zero.valid ? (zero.y0 + zero.y1) / 2 : (b.y0 + b.y1) / 2), sx, sy);
-                const SDL_Rect at = placed(sx, sy, 0, 0);
-                const int32_t want_w = static_cast<int32_t>(std::lround(static_cast<double>(b.x1 - b.x0) * zoom * f.scale));
-                draw_number_box(f, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, want_w);
-            };
-            while (divisor > 0) {
-                const int32_t digit = value / divisor;
-                value %= divisor;
-                if (digit != 0 || divisor == 1) leading = false;
-                if (!leading) {
-                    if (sign_pending) {
-                        put(s.amount > 0 ? anim_id_plus_ : anim_id_minus_, s.amount > 0 ? "+" : "-");
-                        x += 9;
-                        sign_pending = false;
+    if (backend_ && !in_world_target_) {
+        int32_t out_w = 0;
+        int32_t out_h = 0;
+        backend_->get_output_size(out_w, out_h);
+        const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+        if (sm.valid) {
+            const double scale = sm.output_scale;
+            const double zoom = static_cast<double>(camera_.zoom);
+            const AnimBounds zero = anim_ink(anim_id_digit_[0]);
+            const int32_t ink_h = zero.valid ? std::max(1, zero.y1 - zero.y0) : 10;
+            const int32_t height_px = std::max(4, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * zoom * scale)));
+            const int32_t outline_px = health::number_outline_px(zoom * scale);
+            for (const ScoreDigit& s : deferred_scores_) {
+                int32_t value = std::clamp(s.amount < 0 ? -s.amount : s.amount, 0, 999999);
+                int32_t divisor = 100000;
+                bool leading = true;
+                bool sign_pending = true;
+                int32_t x = s.wx;
+                const auto put = [&](int32_t anim_id, const std::string& glyph) {
+                    const AnimBounds b = anim_ink(anim_id);
+                    if (!b.valid) return;
+                    const NumberPicture* pic = number_picture(glyph, height_px, outline_px);
+                    if (pic == nullptr) return;
+                    int32_t sx = 0;
+                    int32_t sy = 0;
+                    camera_.world_to_screen(x + (b.x0 + b.x1) / 2, s.wy + (zero.valid ? (zero.y0 + zero.y1) / 2 : (b.y0 + b.y1) / 2), sx, sy);
+                    const SDL_Rect at = placed(sx, sy, 0, 0);
+                    const double want_w = static_cast<double>(b.x1 - b.x0) * zoom * scale;
+                    draw_number_box(scale, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, want_w);
+                };
+                while (divisor > 0) {
+                    const int32_t digit = value / divisor;
+                    value %= divisor;
+                    if (digit != 0 || divisor == 1) leading = false;
+                    if (!leading) {
+                        if (sign_pending) {
+                            put(s.amount > 0 ? anim_id_plus_ : anim_id_minus_, s.amount > 0 ? "+" : "-");
+                            x += 9;
+                            sign_pending = false;
+                        }
+                        put(anim_id_digit_[digit], std::to_string(digit));
                     }
-                    put(anim_id_digit_[digit], std::to_string(digit));
+                    divisor /= 10;
+                    x += 9;
                 }
-                divisor /= 10;
-                x += 9;
             }
         }
-        end_native(f);
     }
     deferred_scores_.clear();
 }
@@ -493,64 +505,54 @@ void Renderer::draw_deferred_scores() {
 // tall as the old drawing's ink was (the outline grows outward from it, about the middle); without it (the HUD) plain glyphs `ink_h` tall. Starting at `x`, ending there or centred on it, squeezed to `box_w`
 // canvas pixels when wider (the draw_text_squeezed rule: the height stays).
 bool Renderer::draw_number_text(const std::string& text, int32_t x, int32_t y, int32_t box_w, int32_t ink_h, NumberAlign align, ants::assets::ColorRGBA color, bool outlined) {
-    if (text.empty() || !font_numbers() || ink_h < 2 || box_w < 2) return false;
-    const NativeFrame f = begin_native();
-    if (!f.on) return false;
-    bool drawn = false;
-    const int32_t height_px = std::max(4, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * f.scale)));
-    const NumberPicture* pic = number_picture(text, height_px, outlined ? health::number_outline_px(f.scale) : 0);
-    if (pic != nullptr) {
-        const SDL_Rect at = placed(x, y, 0, 0);
-        const int32_t avail = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(box_w) * f.scale)));
-        const double k = pic->box_w > avail ? static_cast<double>(avail) / static_cast<double>(pic->box_w) : 1.0;
-        const int32_t shown_w = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(pic->box_w) * k)));
-        const int32_t back = align == NumberAlign::Right ? shown_w : (align == NumberAlign::Centre ? shown_w / 2 : 0);
-        const int32_t left = f.x + static_cast<int32_t>(std::lround(static_cast<double>(at.x) * f.scale)) - back;
-        const int32_t mid = f.y + static_cast<int32_t>(std::lround((static_cast<double>(at.y) + static_cast<double>(ink_h) / 2.0) * f.scale));
-        const SDL_Rect dst{left - static_cast<int32_t>(std::lround(static_cast<double>(pic->box_x) * k)), mid - pic->box_h / 2 - pic->box_y,
-                           static_cast<int32_t>(std::lround(static_cast<double>(pic->w) * k)), pic->h};
-        backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
-        backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));              // (under the alpha scale: a window that is see-through takes its numbers with it)
-        backend_->copy(pic->texture, nullptr, &dst);
-        drawn = true;
-    }
-    end_native(f);
-    return drawn;
+    if (text.empty() || !font_numbers() || ink_h < 2 || box_w < 2 || !backend_ || in_world_target_) return false;
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+    if (!sm.valid) return false;
+    const double scale = sm.output_scale;
+    const int32_t height_px = std::max(4, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * scale)));
+    const NumberPicture* pic = number_picture(text, height_px, outlined ? health::number_outline_px(scale) : 0);
+    if (pic == nullptr) return false;
+    const SDL_Rect at = placed(x, y, 0, 0);
+    const int align_mode = (align == NumberAlign::Right) ? 1 : (align == NumberAlign::Centre ? 2 : 0);
+    const floating_text::LogicalRectF r = floating_text::place_aligned_text_logical(
+        at.x, at.y, box_w, ink_h, align_mode,
+        pic->w, pic->h, pic->box_x, pic->box_y, pic->box_w, pic->box_h, scale);
+    const SDL_FRect dst{r.x, r.y, r.w, r.h};
+    backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
+    backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));              // (under the alpha scale: a window that is see-through takes its numbers with it)
+    backend_->copy_f(pic->texture, nullptr, &dst);
+    return true;
 }
 
 bool Renderer::draw_world_label(const std::string& text, int32_t center_x, int32_t y, int32_t max_w, int32_t ink_h, ants::assets::ColorRGBA color) {
-    if (text.empty() || number_path_.empty() || ink_h < 2 || max_w < 2) return false;
-    const NativeFrame f = begin_native();
-    if (!f.on) return false;
-    bool drawn = false;
-    const int32_t height_px = std::max(6, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * f.scale)));
-    const int32_t outline_px = std::max(2, health::number_outline_px(f.scale));
+    if (text.empty() || number_path_.empty() || ink_h < 2 || max_w < 2 || !backend_ || in_world_target_) return false;
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+    if (!sm.valid) return false;
+    const double scale = sm.output_scale;
+    const int32_t height_px = std::max(6, static_cast<int32_t>(std::lround(static_cast<double>(ink_h) * scale)));
+    const int32_t outline_px = std::max(2, health::number_outline_px(scale));
     const NumberPicture* pic = number_picture(text, height_px, outline_px);
-    if (pic != nullptr && pic->texture) {
-        const SDL_Rect at = placed(center_x, y, 0, 0);
-        const int32_t avail = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(max_w) * f.scale)));
-        const double k = pic->box_w > avail ? static_cast<double>(avail) / static_cast<double>(pic->box_w) : 1.0;
-        const int32_t shown_w = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(pic->box_w) * k)));
-        const int32_t left = f.x + static_cast<int32_t>(std::lround(static_cast<double>(at.x) * f.scale)) - shown_w / 2;
-        const int32_t mid = f.y + static_cast<int32_t>(std::lround((static_cast<double>(at.y) + static_cast<double>(ink_h) * 0.5) * f.scale));
-        const SDL_Rect dst{
-            left - static_cast<int32_t>(std::lround(static_cast<double>(pic->box_x) * k)),
-            mid - pic->box_h / 2 - pic->box_y,
-            static_cast<int32_t>(std::lround(static_cast<double>(pic->w) * k)),
-            pic->h
-        };
-        backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
-        backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));
-        backend_->copy(pic->texture, nullptr, &dst);
-        drawn = true;
-    }
-    end_native(f);
-    return drawn;
+    if (pic == nullptr || !pic->texture) return false;
+    const SDL_Rect at = placed(center_x, y, 0, 0);
+    const floating_text::LogicalRectF r = floating_text::place_aligned_text_logical(
+        at.x, at.y, max_w, ink_h, 2 /* Centre */,
+        pic->w, pic->h, pic->box_x, pic->box_y, pic->box_w, pic->box_h, scale);
+    const SDL_FRect dst{r.x, r.y, r.w, r.h};
+    backend_->set_texture_color_mod(pic->texture, color.r, color.g, color.b);
+    backend_->set_texture_alpha_mod(pic->texture, scaled_alpha(color.a));
+    backend_->copy_f(pic->texture, nullptr, &dst);
+    return true;
 }
 
 bool Renderer::draw_directional_arrow(float cx, float cy, float ux, float uy, float radius,
                                       ants::assets::ColorRGBA fill, ants::assets::ColorRGBA outline) {
-    if (!backend_ || radius < 1.5f) return false;
+    if (!backend_ || in_world_target_ || radius < 1.5f) return false;
     const float ulen = std::hypot(ux, uy);
     if (ulen < 1e-4f) return false;
     const float nx = ux / ulen;
@@ -558,10 +560,13 @@ bool Renderer::draw_directional_arrow(float cx, float cy, float ux, float uy, fl
     const float px_axis = -ny;
     const float py_axis = nx;
 
-    const NativeFrame f = begin_native();
-    if (!f.on) return false;
+    int32_t out_w = 0;
+    int32_t out_h = 0;
+    backend_->get_output_size(out_w, out_h);
+    const floating_text::ScaleMetrics sm = floating_text::compute_scale(canvas_w_, canvas_h_, out_w, out_h);
+    if (!sm.valid) return false;
 
-    const float scale = static_cast<float>(std::max(0.5, f.scale));
+    const float scale = static_cast<float>(std::max(0.5, sm.output_scale));
     const float r_px = std::clamp(radius * scale, 5.0f, 96.0f);
     const float outline_px = std::max(1.5f, 1.35f * scale);
     const int32_t half_dim = static_cast<int32_t>(std::ceil(r_px + outline_px + 3.0f));
@@ -671,16 +676,14 @@ bool Renderer::draw_directional_arrow(float cx, float cy, float ux, float uy, fl
     if (arrow_tex_) {
         const float pic_cx = static_cast<float>(picture_.x) + cx;
         const float pic_cy = static_cast<float>(picture_.y) + cy;
-        const float nat_cx = static_cast<float>(f.x) + pic_cx * static_cast<float>(f.scale);
-        const float nat_cy = static_cast<float>(f.y) + pic_cy * static_cast<float>(f.scale);
-        const float fdim = static_cast<float>(dim);
-        const SDL_FRect dst{nat_cx - fdim * 0.5f, nat_cy - fdim * 0.5f, fdim, fdim};
+        const float inv_s = 1.0f / static_cast<float>(sm.output_scale);
+        const float logical_dim = static_cast<float>(dim) * inv_s;
+        const SDL_FRect dst{pic_cx - logical_dim * 0.5f, pic_cy - logical_dim * 0.5f, logical_dim, logical_dim};
         backend_->set_texture_color_mod(arrow_tex_, 255, 255, 255);
         backend_->set_texture_alpha_mod(arrow_tex_, alpha_scale_);
         backend_->copy_f(arrow_tex_, nullptr, &dst);
         drawn = true;
     }
-    end_native(f);
     return drawn;
 }
 

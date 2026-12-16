@@ -166,26 +166,33 @@
         }
         return out;
     }
-    // The chips of a match as a list element: a square in the color and the name (the color word where nothing was typed); the color word is a tip and for a screen reader. Text only.
+    // Use the seat color, since a sparse roster can skip seats.
     function chipsOf(doc, players) {
-        var ul = doc.createElement('ul');
-        ul.className = 'chips';
-        ul.setAttribute('aria-label', 'Who played');
+        var group = doc.createElement('div');
+        group.className = 'chips';
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', 'Who played');
         (players || []).forEach(function (p) {
             var q = parsePlayer(p);
-            var li = doc.createElement('li');
-            li.className = 'chip';
-            li.setAttribute('data-c', SEATS.indexOf(q.color) !== -1 ? q.color : '');
-            li.title = q.name ? q.color + ': ' + q.name : q.color;
-            var square = doc.createElement('i');
+            var seat = SEATS.indexOf(q.color);
+            var btn = doc.createElement('button');
+            btn.className = 'chip';
+            btn.type = 'button';
+            btn.setAttribute('type', 'button');
+            btn.setAttribute('data-c', seat !== -1 ? q.color : '');
+            if (seat !== -1) {
+                btn.setAttribute('data-seat', String(seat));
+                btn.setAttribute('aria-pressed', 'false');
+            } else btn.disabled = true;
+            btn.title = q.name ? q.color + ': ' + q.name : q.color;
             var nm = doc.createElement('span');
             nm.className = 'nm';
             nm.textContent = q.name || q.color;
-            li.appendChild(square);
-            li.appendChild(nm);
-            ul.appendChild(li);
+            btn.appendChild(doc.createElement('i'));
+            btn.appendChild(nm);
+            group.appendChild(btn);
         });
-        return ul;
+        return group;
     }
 
     // ---- the camera of a replay (docs/REPLAYS.md "Camera"): Auto follows the action, Manual leaves the picture where it is put ----

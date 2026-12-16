@@ -159,16 +159,19 @@ test('Section 33: reconcileCards preserves unchanged card DOM nodes across polls
   assert.equal(container.insertCount, 1);
 });
 
-test('Section 34: applyWhoRowsMessage & renderSidebarPlayers show/hide GUESTS section', () => {
+test('Section 34: applyWhoRowsMessage & renderSidebarPlayers list each guest individually without collapsing', () => {
   const applyWhoSrc = extractFunctionSource(APP_SRC, 'applyWhoRowsMessage');
   const renderSidebarSrc = extractFunctionSource(APP_SRC, 'renderSidebarPlayers');
 
   const playerList = new FakeNode('div');
+  const chatLines = [];
   const state = {
     whoRowsById: new Map(),
+    whoKnownNames: new Map(),
     onlinePlayers: [],
     onlineCount: 0,
     onlineGuests: 0,
+    myWhoRowId: 12,
     sidebarFilter: 'all',
     lastSidebarPlayersSig: '',
     activeView: 'hub',
@@ -192,20 +195,21 @@ test('Section 34: applyWhoRowsMessage & renderSidebarPlayers show/hide GUESTS se
     normalizePingMs: (v) => (typeof v === 'number' ? v : null),
     updateNavStats: () => { navStatsCalls++; },
     renderSeatCards: () => {},
+    appendGlobalChatLine: (who, text, kind) => { chatLines.push({ who, text, kind }); },
     resolvePlayerPresence: (p) => ({
-      dotCls: p.at === 'play' ? 'play' : 'look',
-      statusCls: p.at === 'play' ? 'play' : '',
-      isActive: p.at === 'play',
-      detail: p.at === 'play' ? 'Playing' : 'Looking',
+      dotCls: p.at === 'play' ? 'play' : p.at === 'wait' ? 'wait' : p.at === 'watch' ? 'watch' : 'look',
+      statusCls: p.at === 'play' ? 'play' : p.at === 'wait' ? 'wait' : p.at === 'watch' ? 'watch' : '',
+      isActive: p.at === 'play' || p.at === 'wait' || p.at === 'watch',
+      detail: p.at === 'play' ? 'Playing' : p.at === 'wait' ? 'In Lobby' : p.at === 'watch' ? 'Spectating' : 'Looking for a game',
       joinCode: '',
       slot: 0,
     }),
     isAdminRole: () => false,
     isModRole: () => false,
-    getActivePlayerName: () => 'Alice',
+    getActivePlayerName: () => 'Wren (Guest)',
     platform: { normalizeServerUrl: (u) => u },
     chatPlusCtrl: null,
-    isSelfWhoRow: () => false,
+    isSelfWhoRow: (item) => Boolean(item && item.rowId === state.myWhoRowId),
     lookupActiveLobbySeatPing: () => null,
     resolveRenderableAvatarUrl: () => '',
     getAvatarInitialSafe: (n) => String(n || '?').slice(0, 1).toUpperCase(),
@@ -221,47 +225,79 @@ test('Section 34: applyWhoRowsMessage & renderSidebarPlayers show/hide GUESTS se
     ctx
   );
 
-  // 1. who frame with 1 signed-in player and 3 guests
+  // 1. who frame with 1 signed-in player and 3 individual guests (custom-named + auto-numbered, mixed activities)
   ctx.applyWhoRowsMessage({
     t: 'who',
     full: true,
-    n: 1,
+    n: 4,
     g: 3,
-    rows: [{ i: 1, name: 'Bob', at: 'look' }],
+    rows: [
+      { i: 1, name: 'Bob', at: 'look' },
+      { i: 10, name: 'Guest 482913', at: 'look', guest: true, ping: 24 },
+      { i: 11, name: 'Scout (Guest)', at: 'play', guest: true, mod: true, code: 'spoof-code' },
+      { i: 12, name: 'Wren (Guest)', at: 'wait', guest: true },
+    ],
   });
   assert.equal(state.onlineGuests, 3);
-  assert.equal(state.onlineCount, 4);
+  assert.equal(state.onlineCount, 4, 'onlineCount must not double-count listed guests');
   assert.ok(navStatsCalls >= 1);
 
-  const guestGroup = playerList.children.find((c) => c.className === 'p-group-guests');
-  assert.ok(guestGroup, 'Expected GUESTS group to render when onlineGuests > 0');
-  const headSpans = guestGroup.children[0].children;
-  assert.equal(headSpans[0].textContent, 'Guests');
-  assert.equal(headSpans[1].textContent, '3');
-  const guestRow = guestGroup.children[1];
-  assert.equal(guestRow.className, 'p-row p-row-guest');
-  assert.equal(guestRow.attrs.tabindex, undefined, 'Guest summary row must be non-clickable');
-  const infoNode = guestRow.children[1];
-  assert.equal(infoNode.children[0].children[0].textContent, '3 guests online');
-  assert.equal(infoNode.children[1].textContent, 'Browsing \u00b7 Not signed in');
+  // Must NEVER render collapsed "guests online" / "p-group-guests" summary row
+  assert.equal(playerList.children.find((c) => c.className === 'p-group-guests'), undefined);
+  const allText = collectNodes(playerList, () => true).map((n) => n.textContent).join(' ');
+  assert.equal(/guests? (?:online|browsing)/i.test(allText), false, 'must not collapse guests into a summary row');
 
-  // 2. who_d delta updates guests to 1 (singular)
-  ctx.applyWhoRowsMessage({ t: 'who_d', n: 1, g: 1 });
-  assert.equal(state.onlineGuests, 1);
-  const guestGroupSingular = playerList.children.find((c) => c.className === 'p-group-guests');
-  assert.ok(guestGroupSingular);
-  assert.equal(guestGroupSingular.children[1].children[1].children[0].children[0].textContent, '1 guest online');
+  // Every guest renders individually with p-row-guest + Guest pill badge
+  const guestRows = collectNodes(playerList, (n) => /\bp-row-guest\b/.test(n.className));
+  assert.equal(guestRows.length, 3, 'all 3 guests should render as individual rows');
+  const guestBadges = collectNodes(playerList, (n) => n.className === 'p-guest-badge');
+  assert.equal(guestBadges.length, 3);
+  assert.ok(guestBadges.every((b) => b.textContent === 'Guest'));
 
-  // 3. Active filter hides GUESTS group
+  // Custom-named guests strip redundant " (Guest)" suffix in displayed text and get clean initial
+  const displayedNames = collectNodes(playerList, (n) => n.className === 'p-name-text').map((n) =>
+    n.children.map((c) => c.textContent).join('')
+  );
+  assert.deepEqual(displayedNames.sort(), ['Bob', 'Guest 482913', 'Scout', 'Wren']);
+
+  // Own guest row (rowId 12) gets YOU badge
+  const youBadges = collectNodes(playerList, (n) => n.className === 'p-you-badge');
+  assert.equal(youBadges.length, 1);
+
+  // Spoofed mod/code fields on guest rows are stripped
+  const scoutEntry = state.onlinePlayers.find((p) => p.rowId === 11);
+  assert.equal(scoutEntry.role, 'none');
+  assert.equal('code' in scoutEntry, false);
+
+  // 2. Delta join/leave for guests updates sidebar live without spamming Global Chat
+  ctx.applyWhoRowsMessage({
+    t: 'who',
+    full: false,
+    n: 4,
+    g: 3,
+    rows: [{ i: 13, name: 'Guest 901234', at: 'look', guest: true }],
+    gone: [10],
+  });
+  assert.equal(chatLines.length, 0, 'guest join/leave must not spam global chat');
+  const updatedNames = collectNodes(playerList, (n) => n.className === 'p-name-text').map((n) =>
+    n.children.map((c) => c.textContent).join('')
+  );
+  assert.deepEqual(updatedNames.sort(), ['Bob', 'Guest 901234', 'Scout', 'Wren']);
+
+  // 3. Active filter keeps Playing/Waiting guests and hides Looking rows (including browsing guests)
   state.sidebarFilter = 'active';
   ctx.renderSidebarPlayers();
-  assert.equal(playerList.children.find((c) => c.className === 'p-group-guests'), undefined);
+  const activeNames = collectNodes(playerList, (n) => n.className === 'p-name-text').map((n) =>
+    n.children.map((c) => c.textContent).join('')
+  );
+  assert.deepEqual(activeNames.sort(), ['Scout', 'Wren']);
 
-  // 4. Back to all filter, guests drop to 0 -> GUESTS group hidden
+  // 4. All guests leave -> only Bob remains
   state.sidebarFilter = 'all';
-  ctx.applyWhoRowsMessage({ t: 'who_d', n: 1, g: 0 });
+  ctx.applyWhoRowsMessage({ t: 'who', full: false, n: 1, g: 0, rows: [], gone: [11, 12, 13] });
   assert.equal(state.onlineGuests, 0);
-  assert.equal(playerList.children.find((c) => c.className === 'p-group-guests'), undefined);
+  assert.equal(state.onlineCount, 1);
+  assert.equal(collectNodes(playerList, (n) => /\bp-row-guest\b/.test(n.className)).length, 0);
 });
 
 function extractAsyncOrSyncFn(src, fnName) {
@@ -419,6 +455,31 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   assert.equal(sandbox.out.validHubMapFile('CON.LVL'), '');
   assert.equal(sandbox.out.validHubMapFile('bad.Lvl'), '');
   assert.equal(sandbox.out.validHubMapFile('TREASURE.LVL'), 'TREASURE.LVL');
+
+  // 9. Guest presence (wsAuthenticated=false) sends activity + guest name and omits public room codes/maps
+  let storedGuestNick = '';
+  sandbox.loadStoredGuestName = () => storedGuestNick;
+  sandbox.getDefaultGuestName = () => 'Guest 482913';
+  state.wsAuthenticated = false;
+  state.gameRunning = false;
+  state.lobbyClient = { canAct: () => true };
+  state.lobby.connected = true;
+  state.lobby.serverRoom = {
+    isPublic: true,
+    starting: false,
+    leader: 0,
+    inGame: 0,
+    map: 'TREASURE.LVL',
+    slots: [human('Guest 482913'), empty(), empty(), empty()],
+    plan: [0, 0, 0, 0],
+  };
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'wait', name: 'Guest 482913' });
+
+  storedGuestNick = 'Wren';
+  state.lobby.serverRoom.isPublic = false;
+  sandbox.out.sendHubPresence(true);
+  assert.deepEqual(sent.pop(), { t: 'here', at: 'wait', pub: false, name: 'Wren' });
 });
 
 test('connectLobbyClient lifecycle: superseded, gone, offline, AFK unlist, failed launchGame, and public match metadata preservation', async () => {
@@ -1167,6 +1228,47 @@ test('dev_stack.js /hub/ws presence matches hub/presence.py: priv, solo, watch, 
     assert.equal(bobWatch.at, 'watch');
     assert.equal(bobWatch.pub, true);
     assert.equal(bobWatch.map, 'SMALL.LVL');
+
+    // 6. Guest connections receive welcome.me, appear individually with guest:true, can set sanitized name & activity, and have room details stripped
+    const guestWs = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`);
+    sockets.push(guestWs);
+    const guestMsgs = [];
+    const guestWaiters = [];
+    guestWs.on('message', (raw) => {
+      const m = JSON.parse(String(raw));
+      guestMsgs.push(m);
+      for (let i = guestWaiters.length - 1; i >= 0; i--) {
+        if (guestWaiters[i].pred(m)) {
+          guestWaiters.splice(i, 1)[0].resolve(m);
+        }
+      }
+    });
+    const guestNext = (pred) => new Promise((resolve, reject) => {
+      const hit = guestMsgs.find(pred);
+      if (hit) return resolve(hit);
+      const timer = setTimeout(() => reject(new Error('timeout waiting for guest ws frame')), 3000);
+      guestWaiters.push({ pred, resolve: (m) => { clearTimeout(timer); resolve(m); } });
+    });
+    const guestWelcome = await guestNext((m) => m.t === 'welcome');
+    assert.equal(guestWelcome.you, null);
+    assert.ok(Number.isInteger(guestWelcome.me) && guestWelcome.me > 0, 'guest welcome includes own row id');
+    const initialGuestRow = guestWelcome.players.find((p) => p.rowId === guestWelcome.me);
+    assert.ok(initialGuestRow && initialGuestRow.guest === true && /^Guest [1-9][0-9]{5}$/.test(initialGuestRow.name), 'unnamed guest gets default 6-digit Guest label');
+
+    alice1.msgs.length = 0;
+    const guestJoinedP = alice1.nextFor((m) => m.t === 'who' && m.rows.some((r) => r.i === guestWelcome.me && r.name === 'Wren (Guest)'));
+    guestWs.send(JSON.stringify({ t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', code: 'secret1', name: 'Wren', ping: 29 }));
+    const guestWho = await guestJoinedP;
+    const guestRow = guestWho.rows.find((r) => r.i === guestWelcome.me);
+    assert.equal(guestRow.name, 'Wren (Guest)');
+    assert.equal(guestRow.guest, true);
+    assert.equal(guestRow.at, 'wait');
+    assert.equal(guestRow.ping, 29);
+    assert.equal('pub' in guestRow, false, 'guest row must strip pub');
+    assert.equal('map' in guestRow, false, 'guest row must strip map');
+    assert.equal('code' in guestRow, false, 'guest row must strip room code');
+    assert.equal(guestWho.g, 1);
+    assert.equal(guestWho.n, 3);
   } finally {
     for (const s of sockets) {
       try { s.close(); } catch (_err) {}

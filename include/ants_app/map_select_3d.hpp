@@ -314,7 +314,10 @@ public:
     MapSelect3DAction take_pending_action();
     void set_locked(bool locked) noexcept {
         locked_ = locked;
-        if (locked_) close_color_popover();
+        if (locked_) {
+            close_color_popover();
+            lighting_menu_open_ = false;
+        }
     }
     bool is_locked() const noexcept { return locked_; }
     void set_notice(std::string text) { notice_ = std::move(text); }
@@ -365,6 +368,7 @@ public:
     const std::vector<MapCatalogEntry>& entries_for(MapCategory cat) const noexcept;
     size_t filtered_count() const noexcept { return filtered_indices_.size(); }
     const MapCatalogEntry* selected_entry() const noexcept;
+    const MapCatalogEntry* find_entry_by_filename(const std::string& filename) const noexcept;
     std::string selected_map_path() const;
     std::string selected_map_filename() const;
     bool select_by_filename(const std::string& filename);
@@ -445,6 +449,7 @@ private:
     bool leads_open_lobby() const noexcept { return !locked_ && !lobby_meta_.starting && leads_server_room() && lobby_meta_.lobby; }
     bool can_change_map() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
     bool can_change_rules() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || (leads_server_room() && lobby_meta_.lobby)); }
+    bool can_change_lighting() const noexcept { return !locked_ && !lobby_meta_.starting; }
     bool can_start_match() const noexcept { return !locked_ && !lobby_meta_.starting && (!room_.networked || room_.is_host || room_.leader); }
     bool is_guest() const noexcept { return room_.networked && !room_.is_host && !room_.leader; }
     bool leads_server_room() const noexcept { return room_.networked && !room_.is_host && room_.leader; }
