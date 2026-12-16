@@ -268,7 +268,12 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             return right_capture_ != 0;
         }
         if (over_map(x, y)) {
-            if (view_only_) return false;
+            if (view_only_) {
+                view_only_pressed_ = true;
+                view_only_press_x_ = x;
+                view_only_press_y_ = y;
+                return false;
+            }
             is_dragging_ = true;
             drag_start_x_ = x;
             drag_start_y_ = y;
@@ -359,7 +364,12 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         return true;
     }
     if (over_map(x, y)) {
-        if (view_only_) return false;                           // (a replay: no rubber band)
+        if (view_only_) {
+            view_only_pressed_ = true;
+            view_only_press_x_ = x;
+            view_only_press_y_ = y;
+            return false;                                   // (a replay: no rubber band, preserves touch pan)
+        }
         is_dragging_ = true;
         drag_start_x_ = x;
         drag_start_y_ = y;
@@ -533,6 +543,16 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
             drag_curr_x_ = x;
             drag_curr_y_ = y;
         }
+        if (view_only_) {
+            const bool was_view_click = view_only_pressed_ &&
+                                        std::abs(x - view_only_press_x_) <= 4 &&
+                                        std::abs(y - view_only_press_y_) <= 4;
+            view_only_pressed_ = false;
+            if (!in_strip && was_view_click) pointer_release(sim, camera, x, y, false);
+            is_dragging_ = false;
+            return was_view_click || over_map(x, y);
+        }
+        view_only_pressed_ = false;
         if (!in_strip) pointer_release(sim, camera, x, y, is_shift_held() || (mod & KMOD_SHIFT) != 0);
         is_dragging_ = false;
         return was_dragging || over_map(x, y);
@@ -688,6 +708,7 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
 
 void HUD::cancel_press() noexcept {
     release_capture();
+    view_only_pressed_ = false;
     for (UIButton* b : {&help_button_, &options_button_, &quit_button_, &fullscreen_button_, &send_to_button_, &team_button_, &move_pedestal_button_, &ability_pedestal_button_, &stop_button_, &hatch_button_, &team_up_button_}) {
         b->is_pressed = false;
     }
@@ -705,7 +726,7 @@ void HUD::sync_hud_3d_layout() noexcept {
     hud_3d_.sync_layout_only(layout_, static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
                              local_player_id_, chat_writable(), has_visible_chat_entries(),
                              selected_ant_id_ != 0 || !selected_ant_ids_.empty(), selected_base_team_id_,
-                             roster_mask_);
+                             roster_mask_, view_only_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
     copy_rect(help_button_, LayoutRect{});
@@ -731,7 +752,7 @@ void HUD::sync_hud_3d_world(const sim::WorldState& world) noexcept {
                        selected_ant_id_, selected_ant_ids_, selected_base_team_id_,
                        chat_writable(), has_visible_chat_entries(),
                        static_cast<int32_t>(radar_map_w_), static_cast<int32_t>(radar_map_h_),
-                       roster_mask_);
+                       roster_mask_, view_only_);
     const auto& l = hud_3d_.layout();
     auto copy_rect = [](UIButton& b, const LayoutRect& r) { b.x = r.x; b.y = r.y; b.w = r.w; b.h = r.h; };
     copy_rect(help_button_, LayoutRect{});

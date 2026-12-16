@@ -284,7 +284,23 @@ CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, c
         return current_cursor_;
     }
 
-    if (view_only_ || countdown_takes_camera()) {                                             // a replay, and the countdown card: the picture is not a place to click, the pointer over it is the plain arrow
+    if (countdown_takes_camera()) {                                                           // the countdown card: the picture is not a place to click, the pointer over it is the plain arrow
+        current_cursor_ = CursorType::Normal;
+        return current_cursor_;
+    }
+
+    if (view_only_) {                                                                         // replay / live spectate: hovering a revealed anthill shows Select to inspect remaining eggs; everything else is Normal
+        if (over_ground(screen_x, screen_y, camera, grid)) {
+            const int32_t wx = camera.world_x_at(screen_x - layout_.view().x);
+            const int32_t wy = camera.world_y_at(screen_y - layout_.view().y);
+            const int32_t tx = wx / 32;
+            const int32_t ty = wy / 32;
+            const bool fogged = world.fog_of_war_enabled && !world.is_tile_revealed(tx, ty);
+            if (!fogged && hill_at(world, tx, ty) != nullptr) {
+                current_cursor_ = CursorType::Select;
+                return current_cursor_;
+            }
+        }
         current_cursor_ = CursorType::Normal;
         return current_cursor_;
     }
@@ -739,6 +755,21 @@ size_t HUD::tick_special_queue(sim::SimulationEngine& sim) {
 void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift) {
     const auto& world = world_of(sim);
     if (!over_ground(x, y, camera, sim.grid())) return;     // the black around a small map is no ground: a click there does nothing at all (no deselect, no order, no marker)
+    if (view_only_) {                                       // replay / live spectate: read-only anthill inspection (never selects ants, never issues orders or markers)
+        const int32_t world_x = camera.world_x_at(x - layout_.view().x);
+        const int32_t world_y = camera.world_y_at(y - layout_.view().y);
+        const int32_t tx = world_x / 32;
+        const int32_t ty = world_y / 32;
+        const bool fogged = world.fog_of_war_enabled && !world.is_tile_revealed(tx, ty);
+        const assets::AnthillSpawn* hill = fogged ? nullptr : hill_at(world, tx, ty);
+        if (hill != nullptr) {
+            select_base(static_cast<int32_t>(hill->team_id));
+        } else {
+            clear_selection();
+        }
+        unlatch_pedestals();
+        return;
+    }
     sim_query_ = &sim;                                      // (the special-target question is asked of the engine whose world the click picks from: the one the screen shows)
     const CursorType mode = evaluate_cursor_with_shift(x, y, world, sim.grid(), camera, shift);
     const int32_t world_x = camera.world_x_at(x - layout_.view().x);
@@ -900,6 +931,7 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
 // ------------------------------------------------------------------------------------------------
 
 bool HUD::pedestal_press(sim::SimulationEngine& sim, int32_t x, int32_t y) {
+    if (view_only_) return false;                           // replay / live spectate: read-only, never fires Hatch/Ally/Stop/Move/Ability pedestals
     if (modern_3d_hud_) return false;
     if (over_map(x, y)) return false;
     const auto& world = world_of(sim);

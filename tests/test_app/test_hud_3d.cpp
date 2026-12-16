@@ -1341,6 +1341,208 @@ int main(int argc, char* argv[]) {
         ASSERT_LT(std::fabs(dy_spike), 45.0f);
     } TEST_END();
 
+    TEST_CASE("H3D.31 Spectator / Replay Clicking Any Colony Anthill Shows Read-Only Remaining Egg Count (Live Updates, Zero Overlap With Replay Dock, Touch-Pan Safe, Active Gameplay Untouched)") {
+        using namespace ants::app;
+        g_fake_clock_ms = 1000u;
+
+        ants::sim::SimulationEngine engine;
+        engine.init(treasure, 77u);
+        engine.set_player_eggs(0, 7u);
+        engine.set_player_eggs(1, 4u);
+        engine.set_player_eggs(2, 12u);
+        engine.set_player_eggs(3, 0u);
+        for (int t = 0; t < 4; ++t) engine.tick();
+
+        std::array<ants::sim::TileCoord, 4> hills{};
+        for (const auto& h : engine.grid().anthills()) {
+            if (h.team_id < 4u) hills[h.team_id] = ants::sim::TileCoord{static_cast<int32_t>(h.x) + 1, static_cast<int32_t>(h.y) + 1};
+        }
+        // Find a living ant not standing on an anthill tile, plus an open non-anthill tile.
+        ants::sim::TileCoord ant_tile{-1, -1};
+        const auto on_any_hill = [&](int32_t tx, int32_t ty) {
+            for (const auto& h : engine.grid().anthills()) {
+                if (tx >= static_cast<int32_t>(h.x) && tx < static_cast<int32_t>(h.x) + 4 &&
+                    ty >= static_cast<int32_t>(h.y) && ty < static_cast<int32_t>(h.y) + 4) return true;
+            }
+            return false;
+        };
+        for (const auto& a : engine.get_world_state().ants) {
+            if (!on_any_hill(a.tile_x, a.tile_y)) {
+                ant_tile = ants::sim::TileCoord{a.tile_x, a.tile_y};
+                break;
+            }
+        }
+        ASSERT_TRUE(ant_tile.x >= 0);
+        ants::sim::TileCoord empty_tile{0, 0};
+        for (int32_t ty = 2; ty < static_cast<int32_t>(engine.grid().height()) - 2; ++ty) {
+            bool found = false;
+            for (int32_t tx = 2; tx < static_cast<int32_t>(engine.grid().width()) - 2; ++tx) {
+                if (on_any_hill(tx, ty)) continue;
+                bool has_ant = false;
+                for (const auto& a : engine.get_world_state().ants) {
+                    if (a.tile_x == tx && a.tile_y == ty) { has_ant = true; break; }
+                }
+                if (!has_ant) {
+                    empty_tile = ants::sim::TileCoord{tx, ty};
+                    found = true;
+                    break;
+                }
+            }
+            if (found) break;
+        }
+
+        const ScreenLayout full = ScreenLayout::full_bleed_size(1280, 720);
+        ViewportCamera cam;
+        cam.set_view(full.view());
+
+        HUD hud;
+        hud.set_ticks_function(&fake_clock_ms);
+        hud.set_layout(full);
+        hud.set_modern_3d_hud(true);
+        hud.init(0, false);
+        hud.set_sim_query(&engine);
+        hud.set_roster_mask(0x0Fu);
+        hud.set_team_names(std::array<std::string, 4>{"Alice", "Bob", "", "BotHard"});
+        hud.set_view_only(true);
+        hud_3d::ReplayDockState dock;
+        dock.visible = true;
+        dock.is_live = true;
+        dock.roster_mask = 0x0Fu;
+        dock.team_names = {"Alice", "Bob", "", "BotHard"};
+        hud.set_replay_dock_state(dock);
+
+        struct CountingSink : ants::sim::CommandSink {
+            int count{0};
+            ants::sim::CommandResult submit(const ants::sim::Command&) override { ++count; return {}; }
+        } cmd_sink;
+        int markers = 0;
+        hud.set_command_sink(&cmd_sink);
+        hud.set_on_spawn_click_marker([&](int32_t, int32_t) { ++markers; });
+
+        const auto focus_and_screen = [&](ants::sim::TileCoord t) -> std::pair<int32_t, int32_t> {
+            const int32_t wx = t.x * 32 + 16;
+            const int32_t wy = t.y * 32 + 16;
+            cam.center_on(wx, wy, engine.grid().width(), engine.grid().height());
+            return {full.view().x + (wx - cam.world_x), full.view().y + (wy - cam.world_y)};
+        };
+        const auto click_tile = [&](ants::sim::TileCoord t) {
+            const auto [sx, sy] = focus_and_screen(t);
+            const bool captured = hud.handle_mouse_down(sx, sy, SDL_BUTTON_LEFT, engine, cam);
+            ASSERT_FALSE(captured);                    // never captures map press -> single-finger touch pan (#117) unaffected
+            ASSERT_FALSE(hud.is_dragging());
+            hud.handle_mouse_up(sx, sy, SDL_BUTTON_LEFT, engine, cam);
+        };
+
+        // Cursor: Select over anthills, Normal over ants and empty ground in view-only mode
+        {
+            const auto [hx, hy] = focus_and_screen(hills[2]);
+            ASSERT_TRUE(hud.evaluate_cursor(hx, hy, engine.get_world_state(), engine.grid(), cam) == CursorType::Select);
+            const auto [ax, ay] = focus_and_screen(ant_tile);
+            ASSERT_TRUE(hud.evaluate_cursor(ax, ay, engine.get_world_state(), engine.grid(), cam) == CursorType::Normal);
+            const auto [gx, gy] = focus_and_screen(empty_tile);
+            ASSERT_TRUE(hud.evaluate_cursor(gx, gy, engine.get_world_state(), engine.grid(), cam) == CursorType::Normal);
+        }
+
+        // Clicking an ant in view-only mode never selects it
+        click_tile(ant_tile);
+        ASSERT_EQ(hud.get_selected_ant_id(), 0u);
+        ASSERT_EQ(hud.get_selected_base_team_id(), -1);
+        ASSERT_FALSE(hud.hud_3d().spectator_base_card_visible());
+
+        // Dragging (>4 px) across the map and releasing over an anthill does NOT select it
+        {
+            const auto [hx, hy] = focus_and_screen(hills[1]);
+            ASSERT_FALSE(hud.handle_mouse_down(hx - 24, hy - 24, SDL_BUTTON_LEFT, engine, cam));
+            hud.handle_mouse_up(hx, hy, SDL_BUTTON_LEFT, engine, cam);
+            ASSERT_EQ(hud.get_selected_base_team_id(), -1);
+        }
+
+        // Click Red's anthill (team 1, named "Bob", 4 eggs)
+        click_tile(hills[1]);
+        ASSERT_EQ(hud.get_selected_base_team_id(), 1);
+        ASSERT_TRUE(hud.hud_3d().spectator_base_card_visible());
+        ASSERT_FALSE(hud.hud_3d().hatch_visible());
+        ASSERT_EQ(hud.hud_3d().inspected_base_team_id(), 1);
+
+        RecordingRenderer rec;
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_TRUE(rec.has_text_substr("Bob"));
+        ASSERT_TRUE(rec.has_text_substr("Eggs Remaining: 4"));
+        ASSERT_FALSE(rec.has_text_substr("Hatch"));
+
+        // Non-overlap with Replay Dock, Chat, Minimap, and Top Bar at 1280x720 and narrow 640x480
+        for (const ScreenLayout& scr : {full, ScreenLayout::full_bleed_size(640, 480)}) {
+            hud.set_layout(scr);
+            rec.clear();
+            hud.render(rec, archive, engine.get_world_state(), cam);
+            const auto& l = hud.hud_3d().layout();
+            ASSERT_TRUE(l.selection_card.w > 0 && l.selection_card.h > 0);
+            ASSERT_TRUE(l.btn_hatch.w == 0 && l.btn_hatch.h == 0);
+            ASSERT_TRUE(l.selection_card.bottom() <= l.replay_dock.y);
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.replay_dock));
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.minimap_frame));
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.top_bar));
+            ASSERT_FALSE(rects_overlap(l.selection_card, l.chat_panel));
+        }
+        hud.set_layout(full);
+
+        // Live egg count updates while selected (4 -> 2 -> 0)
+        engine.set_player_eggs(1, 2u);
+        engine.tick();
+        rec.clear();
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_TRUE(rec.has_text_substr("Eggs Remaining: 2"));
+
+        engine.set_player_eggs(1, 0u);
+        engine.tick();
+        rec.clear();
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_TRUE(rec.has_text_substr("Eggs Remaining: 0"));
+
+        // Clicking on the read-only card itself shields the map (keeps card open) and submits 0 commands
+        {
+            const LayoutRect card = hud.hud_3d().layout().selection_card;
+            ASSERT_TRUE(hud.handle_mouse_down(card.x + card.w / 2, card.y + card.h / 2, SDL_BUTTON_LEFT, engine, cam));
+            hud.handle_mouse_up(card.x + card.w / 2, card.y + card.h / 2, SDL_BUTTON_LEFT, engine, cam);
+            ASSERT_EQ(hud.get_selected_base_team_id(), 1);
+            ASSERT_EQ(cmd_sink.count, 0);
+        }
+
+        // Switching to another colony's anthill (team 2, unnamed -> "<Color> Anthill", 12 eggs) + Web mode (dock hidden)
+        dock.visible = false;
+        hud.set_replay_dock_state(dock);
+        click_tile(hills[2]);
+        ASSERT_EQ(hud.get_selected_base_team_id(), 2);
+        rec.clear();
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_TRUE(rec.has_text_substr("Anthill"));
+        ASSERT_TRUE(rec.has_text_substr("Eggs Remaining: 12"));
+        ASSERT_FALSE(rec.has_text_substr("Hatch"));
+
+        // Clicking empty ground dismisses the card
+        click_tile(empty_tile);
+        ASSERT_EQ(hud.get_selected_base_team_id(), -1);
+        ASSERT_FALSE(hud.hud_3d().spectator_base_card_visible());
+        ASSERT_EQ(cmd_sink.count, 0);
+        ASSERT_EQ(markers, 0);
+
+        // Active gameplay untouched: view_only=false shows Hatch on own anthill (0), hides card on enemy anthill (1)
+        hud.set_view_only(false);
+        hud.select_base(1);
+        rec.clear();
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_FALSE(hud.hud_3d().selection_visible());
+        ASSERT_FALSE(rec.has_text_substr("Eggs Remaining:"));
+
+        hud.select_base(0);
+        rec.clear();
+        hud.render(rec, archive, engine.get_world_state(), cam);
+        ASSERT_TRUE(hud.hud_3d().selection_visible());
+        ASSERT_TRUE(hud.hud_3d().hatch_visible());
+        ASSERT_TRUE(rec.has_text_substr("Eggs Ready: 7"));
+        ASSERT_TRUE(rec.has_text_substr("Hatch"));
+    } TEST_END();
+
     // 5. Real live OpenGL 3.3 Core full-bleed 3D HUD render & screenshot captures
     if (!require_gl && is_dummy_driver_env()) {
         std::cout << "  [SKIP] live OpenGL 3D HUD render test skipped under SDL_VIDEODRIVER=dummy\n";

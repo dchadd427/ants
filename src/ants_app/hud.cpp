@@ -66,6 +66,7 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     selected_ant_id_ = 0;
     selected_ant_ids_.clear();
     selected_base_team_id_ = -1;
+    view_only_pressed_ = false;
     slot_latched_[0] = slot_latched_[1] = false;
     btnpush_until_ms_[0] = btnpush_until_ms_[1] = btnpush_until_ms_[2] = 0;
     input_lock_ticks_ = 0;
@@ -506,7 +507,7 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     int left_mode = 1;
     PedestalKind right_kind = PedestalKind::Hidden;
     int right_mode = 1;
-    if (selected_base_team_id_ >= 0) {
+    if (selected_base_team_id_ >= 0 && !view_only_) {
         if (selected_base_team_id_ == local_player_id_) {
             // Home anthill (Ants.exe FUN_01027f07 mode 2): hatch pedestal ("egg" kind) only while eggs remain
             if (eggs_now > 0) { left_kind = PedestalKind::Egg; left_mode = (hatch_button_.is_pressed || flashing(0)) ? 2 : 1; }
@@ -553,7 +554,14 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     }
 
     if (selected_base_team_id_ >= 0) {
-        if (selected_base_team_id_ == local_player_id_) {
+        if (view_only_) {
+            const uint32_t spec_eggs = (static_cast<size_t>(selected_base_team_id_) < world.player_eggs.size())
+                ? world.player_eggs[static_cast<size_t>(selected_base_team_id_)] : 0u;
+            if (spec_eggs > 0) {
+                const std::string tray = "egg" + std::to_string(std::min<uint32_t>(spec_eggs, 9u));
+                draw_ui(renderer, assets, tray.c_str(), layout_.dx(), 0);
+            }
+        } else if (selected_base_team_id_ == local_player_id_) {
             // Egg tray egg<N> (N = min(eggs, 9)) and the Stop button; both are animations with absolute part coordinates
             if (eggs_now > 0) {
                 const std::string tray = "egg" + std::to_string(std::min<uint32_t>(eggs_now, 9u));
@@ -956,6 +964,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.selected_ant_id = selected_ant_id_;
     params.selected_ant_ids = &selected_ant_ids_;
     params.selected_base_team_id = selected_base_team_id_;
+    params.view_only = view_only_;
     params.chat_writable = chat_writable();
     params.is_on_team = is_on_team_;
     params.chat_input = chat_input_;
