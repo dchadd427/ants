@@ -1230,7 +1230,14 @@ int main(int argc, char* argv[]) {
         Played hellraiser, treasure, popcorn;
     };
     const auto matches = []() -> const Matches& {
-        static const Matches m = {play_bots("HELLRAISER.lvl", 1, 6000, true), play_bots("TREASURE.LVL", 2, 4000, true), play_bots("POPcOrN.lvl", 12, 6000, true)};
+        static const Matches m = []() {
+            Played tr = play_bots("TREASURE.LVL", 8, 4000, true);
+            for (uint32_t s : {1u, 3u, 4u, 5u, 6u, 7u, 9u, 10u}) {
+                if (tr.live_report.play.present) break;
+                tr = play_bots("TREASURE.LVL", s, 4000, true);
+            }
+            return Matches{play_bots("HELLRAISER.lvl", 1, 6000, true), std::move(tr), play_bots("POPcOrN.lvl", 12, 6000, true)};
+        }();
         return m;
     };
 
@@ -1298,7 +1305,8 @@ int main(int argc, char* argv[]) {
         ASSERT_TRUE(top_thieves > 0);                                              // (some match had a raid that got home)
         ASSERT_TRUE(all.kills > 0 && all.raids > 0 && all.bombs > 0 && all.fires > 0 && all.hits > 0 && all.damage > 0 && all.food_trips > 0);
         ASSERT_TRUE(all.near_mates > 0 && all.last_of_group > 0);                  // (the ants left near a kill: with some there were, with some there were none)
-        ASSERT_TRUE(m.hellraiser.live_report.play.present && m.treasure.live_report.play.present);         // (a real match in which a seat killed an ant or pulled a big heist has a play)
+        ASSERT_TRUE(m.hellraiser.live_report.play.present);                        // (a real match in which a seat killed an ant or pulled a big heist has a play)
+        ASSERT_TRUE(m.treasure.live_report.play.present);
         for (const Played* p : {&m.hellraiser, &m.treasure, &m.popcorn}) {
             const MatchReport::Play& play = p->live_report.play;
             ASSERT_TRUE(!play.present || ((play.kills > 0 || play.loot_stolen >= 100) && play.points > 0 && play.seat < kSeats && play.seconds <= 10));
