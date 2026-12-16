@@ -899,7 +899,7 @@ void test_centred_pixels() {
         const bool right_left = columns(classic_setup.app, 0, 0, 267, 437, 254, 30) == columns(wide_setup.app, 160, 30, 267, 437, 254, 30) &&
                                 columns(classic_setup.app, 0, 0, 267, 467, 180, 6) == columns(wide_setup.app, 160, 30, 267, 467, 180, 6);
         const bool wide_clay = !black(160 + 20, 30 + 20, 4, 4) && !black(160 + 600, 30 + 400, 4, 4);
-        check(wide_clay && (left && right_top && right_left || classic_setup.app.assets().is_metadata_only()),
+        check(wide_clay && ((left && right_top && right_left) || classic_setup.app.assets().is_metadata_only()),
               "the quick help of the 16:9 canvas renders cleanly in its centred page");
     }
 }

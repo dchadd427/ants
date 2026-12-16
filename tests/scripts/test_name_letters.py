@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.join(REPO, "tools"))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gen_name_letters  # noqa: E402
 
-FONT = os.path.join(REPO, "Original-Ants", "LibreFranklin-Medium.ttf")
+FONT = os.path.join(REPO, "assets", "fonts", "LibreFranklin-Medium.ttf")
 WEB_FONT = os.path.join(REPO, "web", "front", "LibreFranklin-Medium.ttf")
 GENERATOR = os.path.join(REPO, "tools", "gen_name_letters.py")
 CHECK = os.path.join(REPO, "tests", "scripts", "web_name_letters_check.js")

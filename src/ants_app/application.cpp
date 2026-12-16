@@ -325,7 +325,7 @@ bool Application::init(const ApplicationConfig& config) {
 
     const char* sdl_driver = SDL_GetCurrentVideoDriver();
     const bool dummy_video = (sdl_driver != nullptr && std::strcmp(sdl_driver, "dummy") == 0);
-    const bool want_gl = !config_.headless && !dummy_video;
+    const bool want_gl = !config_.headless && !dummy_video && config_.gl_backend;
     if (!create_window_and_renderer(want_gl)) {
         std::cerr << "[Application] Failed to initialize "
                   << (want_gl ? "OpenGL 3D Window / Renderer" : "Headless Window / Renderer")
@@ -376,7 +376,7 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_storm_seed_3d(storm_session_seed_);
     renderer_->set_custom_team_colors(config_.custom_team_colors);
 
-    if (!config_.headless && !dummy_video) {
+    if (!config_.headless && (!dummy_video || !config_.gl_backend)) {
         std::string err_3d;
         if (!renderer_->enable_view_3d({}, &err_3d)) {
             std::cerr << "[Application] Failed to initialize 3D view (" << err_3d

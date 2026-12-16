@@ -47,7 +47,6 @@ void check(bool ok, const std::string& what) {
 
 namespace {
 
-constexpr int kGrow = 2;      // what the thick outline of the score numbers adds to what shows, at 1:1: 2 * (2 - 1) output pixels (the glyphs keep the size that the old one-pixel outline left them)
 constexpr int kShorter = 2;   // the hit point digits at 1:1 against the raster's: 8 pixels tall, not 10, and 2 pixels in from its corner (the room that their old border took)
 
 std::string num(double v) { char b[32]; std::snprintf(b, sizeof b, "%.2f", v); return b; }

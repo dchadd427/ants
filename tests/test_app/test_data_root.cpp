@@ -328,10 +328,11 @@ int main(int argc, char* argv[]) {
         const std::string root = find_data_root(std::string(), with_separator(pkg / "bin"));
         ASSERT_EQ(root, with_separator(pkg));
 
-        // 1. Interactive 3D launch under dummy driver (no OpenGL) MUST fail closed instead of falling back to 2D.
+        // 1. Interactive 3D launch when 3D view init fails MUST fail closed instead of falling back to 2D.
         {
             ApplicationConfig cfg;
             cfg.headless = false;
+            cfg.gl_backend = false;  // deterministically forces enable_view_3d() failure under both dummy and GPU drivers
             cfg.fullscreen = false;
             cfg.has_window_size = true;
             cfg.window_w = 640;

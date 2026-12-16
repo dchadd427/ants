@@ -99,8 +99,6 @@ void run_rematch_app_tests() {
         ASSERT_TRUE(server.listener != nullptr && server.mgr.create_room(spec, server.now).ok);
         ApplicationConfig lead_cfg = join_config(server, "RMT-PICK", "Leader");
         ApplicationConfig guest_cfg = join_config(server, "RMT-PICK", "Guest");
-        for (ApplicationConfig* cfg : {&lead_cfg, &guest_cfg}) {                                          // (the 3D results page has the two buttons: the classic 2D page has Leave Game only)
-        }
         Application leader;
         Application guest;
         ASSERT_TRUE(leader.init(lead_cfg));

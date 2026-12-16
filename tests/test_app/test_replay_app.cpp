@@ -1742,13 +1742,12 @@ int main(int argc, char* argv[]) {
         Viewer v(bot_match().bytes);
         ASSERT_TRUE(v.ok);
         AudioMixer& mixer = v.app.audio_mixer();
-        const assets::AssetArchive& archive = v.app.assets();
         uint32_t longest = 0;
-        for (uint32_t id = 0; id < archive.sound_count(); ++id) {
-            if (archive.get_sound(id).pcm_data.size() > archive.get_sound(longest).pcm_data.size()) longest = id;
+        for (uint32_t id = 0; id < mixer.sound_count(); ++id) {
+            if (mixer.sound_sample_count(id) > mixer.sound_sample_count(longest)) longest = id;
         }
         constexpr size_t kFrames = 4096;
-        ASSERT_GT(archive.get_sound(longest).pcm_data.size(), 2 * kFrames);
+        ASSERT_GT(mixer.sound_sample_count(longest), 2 * kFrames);
         // The sound at (1000, 0) is heard from (0, 0) and from (900, 0), and from the first place until the view has moved to the second after `moved` frames (a zoom at the pointer moves the middle of the view)
         const auto render = [&](int32_t from_x, int32_t to_x, size_t moved) {
             mixer.stop_all();

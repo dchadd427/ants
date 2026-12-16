@@ -351,6 +351,16 @@ const ants::assets::SoundClip* AudioMixer::lookup_clip(uint32_t sound_id) const 
     return nullptr;
 }
 
+uint32_t AudioMixer::sound_count() const noexcept {
+    if (!owned_clips_.empty()) return static_cast<uint32_t>(owned_clips_.size());
+    return archive_ ? static_cast<uint32_t>(archive_->sound_count()) : 0u;
+}
+
+size_t AudioMixer::sound_sample_count(uint32_t sound_id) const noexcept {
+    const ants::assets::SoundClip* clip = lookup_clip(sound_id);
+    return clip ? clip->pcm_data.size() : 0u;
+}
+
 bool AudioMixer::init_sdl_audio(uint16_t buffer_samples) {
     if (headless_mode_) return true;
 

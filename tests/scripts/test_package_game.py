@@ -344,6 +344,7 @@ class TheGuards(unittest.TestCase):
             write(os.path.join(tmp, "assets", "metadata", "anim_meta.bin"), "data")
             write(os.path.join(tmp, "elsewhere.mp3"), MP3_START + b"x")
             pg.check_data_names(["assets/metadata/anim_meta.bin"], pg.Path(tmp))
+            os.makedirs(os.path.join(tmp, "assets", "audio", "music"), exist_ok=True)
             os.symlink(os.path.join(tmp, "elsewhere.mp3"), os.path.join(tmp, "assets", "audio", "music", "INTRO.mp3"))
             pg.check_data_names(["assets/audio/music/INTRO.mp3"])                                 # (the names alone are fine: it is the disk that tells)
             with self.assertRaises(pg.PackageError):

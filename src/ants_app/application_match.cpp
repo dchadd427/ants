@@ -694,7 +694,6 @@ void Application::quit() {
     // a match or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT)
     // exits the entire application.
     const bool lobby_available = !launched_from_external_lobby() &&
-                                 !config_.headless &&
                                  (menu_enabled_ || config_.start_in_map_select);
     if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
         return_to_map_select();

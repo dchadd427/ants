@@ -624,7 +624,7 @@ bool Application::wide_pages() const {
 void Application::update_picture() {
     map_select_.set_wide_layout(wide_setup());                                              // (the screen is drawn and answers the pointer as its wide version when the canvas is 960 x 540)
     const bool wide = wide_pages();
-    scorecard_.set_mode_3d(use_ui_3d());  // (modern frosted-glass 3D scorecard for interactive 3D UI)
+    scorecard_.set_mode_3d(use_ui_3d() || on_back_to_room_ || on_back_to_hub_);  // (modern frosted-glass 3D scorecard for interactive 3D UI and page-backed lobby rooms)
     scorecard_.set_screen(canvas().width, canvas().height, renderer_ ? renderer_->output_scale() : 1.0);       // (the 3D results page is laid out for the canvas and its output)
     scorecard_.set_wide_layout(wide);                                                       // (so are the results, the start menu and the quick help's button: they stand where the wide pages put them)
     start_menu_.set_wide_layout(wide);

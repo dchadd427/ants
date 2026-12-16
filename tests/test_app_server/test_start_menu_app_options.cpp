@@ -682,7 +682,10 @@ void run_start_menu_app_options_tests() {
             y_ev.type = SDL_KEYDOWN;
             y_ev.keysym.sym = SDLK_y;
             app.handle_key_down(y_ev);
-            ASSERT_FALSE(app.is_running());                                                    // (the menu is for network games: a single-player game ends the program as the original does)
+            ASSERT_TRUE(app.is_running());                                                     // (unconditional 3D mode: leaving a single-player match returns to Map Selection lobby instead of exiting the app)
+            ASSERT_EQ(app.state(), AppState::MapSelect);
+            app.map_select().handle_key_down(SDLK_q);                                         // Leave from MapSelect still exits cleanly
+            ASSERT_FALSE(app.is_running());
         }
         for (const bool holds : {false, true}) {   // the room closes under a player who sits at seat 1 with the quit dialog, the match's quick help and the options open: back at the menu with all of them closed, seat 0 again (a server that holds no seats says "lost"; the default's answer is the way back's refusal)
             Server server(4, kAllMaps, holds);
