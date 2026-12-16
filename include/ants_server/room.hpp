@@ -56,6 +56,12 @@
 // server's ReplayStore. A match is kept when it ran 600 turns (30 seconds), however it ended; a seat has the name that the room showed everybody (what the person typed: replay_person_name; a seat that has no name
 // of its own is the color in the readers) or, for a computer player, its display name. A room that was brought back from a restart record records from tick 0 as its saved turns are replayed, and joins the live board once the restore finishes.
 // The status says whether the match was kept, under what name and, if not, why. A room made with `"record": false` records nothing.
+//
+// Mid-match bot takeover (RoomSpec::bot_takeover, room_takeover.cpp, docs/BOT_TAKEOVER.md). A room that lets it asks, through the session's hook, at the very moment a person's seat would be dropped for good: when
+// a bot may play it, no Drop goes into the turn stream, the session makes the seat a bot seat, and after the session's pass the room seats a standard bot over the referee's own engine (which IS the match at
+// that turn: no catch-up is needed) whose commands go through the same sequencer and turns as every bot's. Every client, the recording and its replay run exactly the turns that were sealed, so nothing of
+// the protocol, the replay format or the rules changes; the people are told "Bot took over Ann (Green)" (a Chat from the room), the status lists the bot (`takeover`) and the seats (`taken_over`). A
+// taken-over seat keeps its person's name, and is not given to that person at the rematch (they left). The restart record ends at a takeover (a record cannot say that a seat is a bot's now).
 
 #include <array>
 #include <cstdint>
@@ -164,6 +170,12 @@ struct RoomSpec {
     /// on the pauses is then the only one). At the limit every seat that is not present is dropped and the match goes on without it (net::Attendance::Config::countdown_hold_ms). A spec built by code says 0;
     /// the server's rooms start from RoomManager::default_spec() (--countdown-hold-seconds, default net::kCountdownHoldMs = 60 s; the control key "countdown_hold_seconds").
     uint32_t countdown_hold_ms{0};
+    /// Mid-match bot takeover (docs/BOT_TAKEOVER.md): a person's seat that is gone FOR GOOD while the match runs (it left, was thrown out or dropped by the lag policy; in a room that holds seats, only once the
+    /// vote, the cap on the pauses or the countdown hold has dropped it: a lost link that may come back is never taken) is played on by a standard bot of `takeover_level` that the referee runs, instead of being
+    /// dropped. Never with Fog of War (bots and fog never mix), never for the last person at the table (a room with nobody left ends "everybody left" as before). Off (the default): a seat that goes is dropped,
+    /// exactly as before. A spec built by code says what it wants (off here); the server's rooms start from RoomManager::default_spec() (--bot-takeover; the control key "bot_takeover").
+    bool bot_takeover{false};
+    ai::Level takeover_level{ai::Level::Medium};
 };
 
 /// The bounds of the room's reconnect settings (the control interface refuses others, RoomManager::create_room too)
@@ -276,6 +288,7 @@ struct RoomStatus {
         std::string style;                  // the style that the specification pins ("aggressive", "economic", "raider", "defensive"), "random" for a bot that draws its own at the start of the match; "" for a kind without styles
         std::string name;                   // "Bot (Medium)"
         bool fill{false};                   // seated by the leader's START (false: by the room's specification)
+        bool takeover{false};               // seated in the match to play on the seat of a person who went for good (RoomSpec::bot_takeover)
     };
     std::vector<Bot> bots;
     std::string teams;                      // the teams that the match started with, "ffa" or "A+B" (protocol 13; "" before the match), and the referee's own alliances by seat now (4: none): for the tests, not shown by
@@ -283,6 +296,9 @@ struct RoomStatus {
     std::array<int32_t, 4> scores{};        // the referee's score boxes by seat as the game draws them (the display scores, 0 to 999999; 0 for a seat that does not play): for the tests, which compare the live list's numbers with them; not shown by the control interface
     std::string room_teams;                 // the room's own teams, "A+B" ("" when it has none: the leader's START chooses): for the tests, not shown by the control interface
     bool bots_only{false};                  // a match of computer players alone, the server's own (RoomSpec::bots_only): not a game that the site's statistics count
+    bool bot_takeover{false};               // the room lets a bot play on the seat of a person who went for good (RoomSpec::bot_takeover), at this level
+    std::string takeover_level;             // ("easy", "medium", "hard"; "" when off)
+    uint8_t taken_over{0};                  // the seats (a bit for each) that a bot took over in this match: the person's name stays the seat's name (names, rows), the bot is listed in `bots` (takeover)
     bool bot_controller{false};             // the server built a bot controller for this room's match (only a room with a bot seat has one: a room without bots runs no bot code, docs/BOTS.md rule 8)
     uint32_t bot_start_hold{0};             // ... and its start hold in ticks (BotController::start_hold: ai::kStartHoldTicks, the product's opening; 0 without a controller): for the tests, not shown by the control interface
     uint32_t bot_decisions{0};              // how many times the room's bots have looked at the match since its controller was made (the sum of BotController::SeatStats::decisions): a controller that is called after every tick
@@ -576,6 +592,10 @@ private:
     void unseat_fill();
     void notify_people(const std::string& text);             // the room says a line to every person in it (a notice)
     bool start_bots(uint32_t seed, std::string& why);
+    // Mid-match bot takeover (room_takeover.cpp, docs/BOT_TAKEOVER.md)
+    bool want_take_over(uint8_t seat);                       // the session's question (HostSession::set_on_take_over): may a bot play on this person's seat? (marks it for seat_takeovers)
+    void seat_takeovers();                  // after the session's pass: the bots of the seats that were taken over sit down, everybody is told, the log says so
+    bool seat_match_bot(const ai::BotSpec& bot, std::string& why);      // a bot sits down in the running match (the controller is made now for a room that had none, with its hook after every tick of the referee)
     // Starting the match from the waiting room (the full room, the leader's START, a lobby room's plan)
     uint8_t roster_with(const std::vector<std::pair<uint8_t, net::FillLevel>>& fill_seats) const;
     bool start_lobby(uint32_t now_ms, uint8_t roster, const std::vector<std::pair<uint8_t, net::FillLevel>>& fill_seats, const sim::StartTeams& wanted);
@@ -621,6 +641,8 @@ private:
     bool reopened_{false};                   // ... this lobby room is that lobby (reopen)
     std::vector<ai::BotSpec> bot_specs_;     // the bots that sit in the room now, by seat (the specification's and the fill's)
     uint8_t fill_seats_{0};                  // bit s: seat s holds a bot that the leader's START seated (it goes again when the start is cancelled)
+    uint8_t taken_over_{0};                  // bit s: a bot took seat s over in the match (its person went for good: RoomSpec::bot_takeover)
+    uint8_t takeover_due_{0};                // ... and its bot has not sat down yet (seat_takeovers, after the session's pass)
     sim::StartTeams start_teams_;            // the teams of the match's Start (protocol 13): every engine of the match made them before its first tick
     std::vector<std::unique_ptr<net::Connection>> connections_;
     std::unique_ptr<sim::SimulationEngine> sim_;

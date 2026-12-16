@@ -214,6 +214,19 @@ public:
     /// Called when a player leaves the match (its connection closed, it was thrown out, it fell silent). The drop-out itself travels in the turn
     /// stream (a Drop command of the sequencer), so that every machine drops the team at the same tick; this callback is for the presentation.
     void set_on_player_left(std::function<void(uint8_t)> fn) { on_left_ = std::move(fn); }
+    /// MID-MATCH BOT TAKEOVER (a host without a seat only: the dedicated server's room, docs/BOT_TAKEOVER.md). Asked once for a person's seat that is gone FOR GOOD, at the moment its Drop would be
+    /// put into the turn stream: it left (Leave), it was thrown out (violations, the lag policy), its connection was lost in a room that cannot hold it, or the attendance dropped a held seat (a
+    /// won vote, the cap on the pauses, the countdown hold, a player who quit while catching up). Never for a seat that is only HELD (a lost link that may come back), never for a Quit (a seat
+    /// whose state differed from the referee's, drop_diverged), a bot's seat or a seat that the engine has dropped already. True: NO Drop is sealed: the seat stays in the match on every machine
+    /// (the engine does not drop it, so the state hash and the result are those of a seat that plays) and becomes a bot seat of this host (is_bot_seat, submit_bot: the owner seats the bot that
+    /// plays it); what the person handed in for a turn after the next one goes, its key is still told "dropped". False (or no hook): the Drop is sealed, exactly as before. The hook must not
+    /// change the session; it may read it (client_present, seat_held, is_bot_seat).
+    void set_on_take_over(std::function<bool(uint8_t seat)> fn) { on_take_over_ = std::move(fn); }
+    /// The seats (a bit for each) that a bot took over in this match (set_on_take_over)
+    uint8_t taken_over_seats() const noexcept { return taken_over_; }
+    /// The room itself speaks to every person who is at the table (a Chat from kRoomSender, protocol 11: "Bot took over Ann (Green)"). A game of before this notice in a match ignores a line
+    /// that is not a seat's, so nothing new is asked of a client. A host with a seat has no room to speak for: ignored.
+    void notice(const std::string& text);
     /// Called for every chat message the host receives from a client (already relayed) and for its own. A host with a seat is a receiver like the guests: it hears a team line only when it
     /// is the sender or the sender's ally (the same rule as the relay's); a host without a seat (a dedicated server) is the referee and hears every line (a hook for a log: the server's rooms install none today, so nothing is logged).
     void set_on_chat(std::function<void(const ChatMsg&)> fn) { on_chat_ = std::move(fn); }
@@ -348,6 +361,7 @@ private:
     void violation(uint8_t player);
     void drop(uint8_t player, bool as_quit = false);
     void announce_drop(uint8_t player, bool as_quit = false);
+    bool take_over(uint8_t player);                    // mid-match bot takeover: the seat becomes a bot seat instead of being dropped (true), or not (false: the Drop is sealed)
     void judge_hashes();                               // a host without a seat: the seats that Sequencer::judge_hashes finds wrong are dropped, or the match is stopped
     void drop_diverged(const DesyncMsg& d);
     void broadcast(const std::vector<uint8_t>& msg, uint8_t except = 255);
@@ -399,6 +413,8 @@ private:
     std::vector<DesyncMsg> desyncs_;
     uint32_t diverged_drops_{0};
     std::function<void(uint8_t)> on_left_;
+    std::function<bool(uint8_t)> on_take_over_;     // mid-match bot takeover (set_on_take_over)
+    uint8_t taken_over_{0};                         // ... the seats that a bot took over
     std::function<void(const ChatMsg&)> on_chat_;
     std::function<void(const TurnMsg&)> on_seal_;                       // the restart record's turn (set_on_seal)
     std::function<void(uint32_t, const sim::StateHash&)> on_referee_hash_;     // ... and its checkpoint (set_on_referee_hash)

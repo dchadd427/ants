@@ -204,7 +204,9 @@ std::optional<net::Rematch> Room::take_rematch() {
     rematch_given_ = true;
     net::Rematch r = lobby_.rematch();
     if (sim_ != nullptr) {
-        r.people.erase(std::remove_if(r.people.begin(), r.people.end(), [this](const net::Rematch::Person& p) { return sim_->is_player_dropped(p.seat); }), r.people.end());
+        r.people.erase(std::remove_if(r.people.begin(), r.people.end(), [this](const net::Rematch::Person& p) {
+                           return sim_->is_player_dropped(p.seat) || (p.seat < sim::MAX_PLAYERS && (taken_over_ & (1u << p.seat)) != 0);       // (a person whose seat a bot took over left the match too)
+                       }), r.people.end());
     }
     if (r.people.empty()) return std::nullopt;
     return r;
@@ -324,6 +326,29 @@ bool Room::start_bots(uint32_t seed, std::string& why) {
     return true;
 }
 
+// A bot sits down in the match that runs (a mid-match takeover, room_takeover.cpp): over the referee's own engine, which is the match at this turn, with a sink into the session like every bot's. A room that had no
+// bot gets its controller now, and the hook that calls it after every tick of the referee (the controller seats a bot that comes after the start hold with no hold of its own: it looks at the next tick).
+bool Room::seat_match_bot(const ai::BotSpec& bot, std::string& why) {
+    if (sim_ == nullptr || session_ == nullptr) {
+        why = "the match does not run";
+        return false;
+    }
+    if (bot_controller_ == nullptr) {
+        bot_controller_ = std::make_unique<ai::BotController>(*sim_, seed_);
+        session_->runner().set_on_tick([this]() {
+            if (bot_controller_ != nullptr && sim_ != nullptr) bot_controller_->on_tick(*sim_);
+        });
+    }
+    bot_sinks_.push_back(std::make_unique<BotSink>(*this, bot.seat));
+    if (!bot_controller_->add(bot, *bot_sinks_.back(), why)) {
+        bot_sinks_.pop_back();
+        return false;
+    }
+    bot_specs_.push_back(bot);
+    std::sort(bot_specs_.begin(), bot_specs_.end(), [](const ai::BotSpec& a, const ai::BotSpec& b) { return a.seat < b.seat; });
+    return true;
+}
+
 // The session of the match, as a match that starts and a match that is restored both make it: a host without a seat that holds seats when the room says so
 void Room::build_session(uint32_t restart_vote_after_ms, uint32_t start_delay_ms) {
     net::HostSession::Config hc;
@@ -347,6 +372,7 @@ void Room::build_session(uint32_t restart_vote_after_ms, uint32_t start_delay_ms
         const auto seats = [](uint8_t n) { return std::to_string(static_cast<unsigned>(n)) + (n == 1 ? " seat" : " seats"); };
         notes_.push_back("room " + spec_.code + ": " + seats(differ) + " dropped at turn " + std::to_string(turn) + " for a state that differed from the referee's; " + seats(agree) + " agreed with it");
     });
+    if (spec_.bot_takeover) session_->set_on_take_over([this](uint8_t seat) { return want_take_over(seat); });       // (a room without it has no hook: every seat that goes is dropped, as before)
 }
 
 std::vector<std::string> Room::take_notes() {
@@ -699,6 +725,7 @@ bool Room::update_prepare(uint32_t now_ms, const BeginGate* begin_gate) {
 
     if (state_ == RoomState::Running && session_) {
         pending_sim_dt_ = session_->update_prepare(now_ms);
+        if (takeover_due_ != 0) seat_takeovers();                // (the seats that the session made bot seats in this pass get their bots before simulation runs)
         pending_sim_ = true;
         return true;
     }
@@ -729,6 +756,7 @@ void Room::update_finish(uint32_t now_ms) {
     }
     session_->update_finish(pending_executed_);
     pending_executed_.clear();
+    if (takeover_due_ != 0) seat_takeovers();                    // (also handle any seat takeover triggered during finish)
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         const net::Attendance::State st = session_->attendance().state(seat);
         if (st == net::Attendance::State::Present || st == net::Attendance::State::CatchingUp) last_person_ms_ = now_ms;
@@ -1439,8 +1467,12 @@ RoomStatus Room::status(uint32_t now_ms) const {
         row.style = b.kind == "standard" ? ai::style_name(b.style) : std::string();                // (only the standard bot has a style)
         row.name = bot_name_of(b);
         row.fill = b.seat < sim::MAX_PLAYERS && (fill_seats_ & (1u << b.seat)) != 0;
+        row.takeover = b.seat < sim::MAX_PLAYERS && (taken_over_ & (1u << b.seat)) != 0;
         s.bots.push_back(std::move(row));
     }
+    s.bot_takeover = spec_.bot_takeover;
+    s.takeover_level = spec_.bot_takeover ? std::string(ai::level_name(spec_.takeover_level)) : std::string();
+    s.taken_over = taken_over_;
     const net::RoomMsg& room = lobby_.room();
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         s.names[seat] = room.slots[seat].state == net::SlotState::Empty ? std::string() : room.slots[seat].name;

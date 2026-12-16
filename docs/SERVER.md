@@ -51,6 +51,7 @@ A later start does not print the secret again. With demo rooms, a line "public r
 | `--hold-vote-seconds N` | 30 | The others may vote on going on without a seat once it has been away N seconds in all (5 - 3600). |
 | `--max-pause-seconds N` | 1800 | The cap on a match's total paused time: at the cap every seat that is not present is dropped (60 - 86400). A demo room takes the smaller of this and 10 minutes. |
 | `--countdown-hold-seconds N` | 60 | The most that a match that has not begun to play (the countdown) is held, in all, for seats that are away: then every seat that is not present is dropped and the match goes on without it (10 - 3600). The vote still goes on sooner; [`MATCH_COUNTDOWN.md`](MATCH_COUNTDOWN.md#how-long-a-seat-can-hold-the-countdown). |
+| `--bot-takeover off\|easy\|medium\|hard` | off | A standard bot of that level plays on for a person who leaves a running match for good, instead of the seat being dropped ([`BOT_TAKEOVER.md`](BOT_TAKEOVER.md)). |
 | `--max-catch-up-seconds N` | 300 | The time that one absence may spend catching up, over all its attempts: then the catch-up fails, the seat is absent (the vote and the cap apply) and its key is refused (10 - 3600). |
 | `--resume-countdown-seconds N` | 10 | After a pause of 3 s or more the match is held this long before it goes on; the players are told the seconds (0 - 60, 0 = none). |
 | `--start-countdown-seconds N` | 30 | A room with two or more people (not the computer players) holds the first turn of its match this long, with the chat open, instead of the 5 s "Get ready" dialog; the Begin tells the seconds (network protocol 21; 0 - 60, 0 = none). One person alone holds it `--solo-countdown-seconds` (default 10): [`MATCH_COUNTDOWN.md`](MATCH_COUNTDOWN.md). |
@@ -183,6 +184,7 @@ The body of `POST /rooms` is a JSON object, and only `map` is required:
 | `hold_vote_seconds` | 30 | 5 - 3600, as `--hold-vote-seconds`. |
 | `max_pause_seconds` | 1800 | 60 - 86400, as `--max-pause-seconds`. |
 | `countdown_hold_seconds` | 60 | 10 - 3600, as `--countdown-hold-seconds`. |
+| `bot_takeover` | the server's `--bot-takeover` | `false`, `true` (the server's level) or `"easy"`, `"medium"`, `"hard"`: [`BOT_TAKEOVER.md`](BOT_TAKEOVER.md#turning-it-on). |
 | `max_catch_up_seconds` | 300 | 10 - 3600, as `--max-catch-up-seconds`. |
 | `resume_countdown_seconds` | 10 | 0 - 60, as `--resume-countdown-seconds`. |
 | `countdown_seconds` | 30 | 0 - 60, as `--start-countdown-seconds`. |
@@ -216,6 +218,7 @@ When the body leaves a key out, the six reconnect keys take what the server was 
 | `vote` | `{"seat", "continue", "voters"}`, or null. |
 | `paused_seconds`, `rejoins`, `drops_by_vote`, `drops_by_cap`, `rejoins_refused`, `catch_up_expired`, `streamed_bytes` | What the pauses of the match came to. Never a key. |
 | `drops_by_countdown_hold` | The seats dropped because the match was held for them as long as `countdown_hold_seconds` before it began to play (the status of one room, not the list). |
+| `bot_takeover`, `taken_over_seats` | Only with takeover on: its level, and the seats that a bot took over (a bot row says `"takeover": true`): [`BOT_TAKEOVER.md`](BOT_TAKEOVER.md#the-rooms-status). |
 | `drops_by_state` | The seats dropped because their state differed from the referee's (a room that holds seats or not). The log has a line when it happens: the room, the turn, how many seats differed and how many agreed. |
 | `heavy_order_seats`, `orders` | `heavy_order_seats` (only when a seat has the mark) lists the seats whose commands went over one of their budgets at some time of the match (the "heavy order rate": [`NETWORK_PORT.md`](NETWORK_PORT.md), "The order budgets"); `orders` (not in the list of rooms) has `over_budget` and `without_ants`, four counts by seat: the commands that were not sealed because of a budget, and the orders that named no ant that the seat can order. Neither is a violation and the seat plays on. A match that is brought back after a restart starts them again. The mark is in the replay's head and the match's history record too, and the log line of the room's end names the seats. |
 | `log` | `{"turns", "bytes", "usable"}`: the turn log that a returning player is given. |

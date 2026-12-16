@@ -291,7 +291,7 @@
   {
    "id": "server_leaver_kept",
    "file": "src/ants_server/room.cpp",
-   "old": "        r.people.erase(std::remove_if(r.people.begin(), r.people.end(), [this](const net::Rematch::Person& p) { return sim_->is_player_dropped(p.seat); }), r.people.end());",
+   "old": "        r.people.erase(std::remove_if(r.people.begin(), r.people.end(), [this](const net::Rematch::Person& p) {\n                           return sim_->is_player_dropped(p.seat) || (p.seat < sim::MAX_PLAYERS && (taken_over_ & (1u << p.seat)) != 0);       // (a person whose seat a bot took over left the match too)\n                       }), r.people.end());",
    "new": "",
    "build": "test_server",
    "test": "timeout 900 env ANTS_TEST_FILTER=S3.200 ./build/tests/test_server/test_server"

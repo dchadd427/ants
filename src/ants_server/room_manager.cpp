@@ -41,6 +41,8 @@ RoomSpec RoomManager::default_spec() const {
     spec.countdown_s = limits_.countdown_s;
     spec.solo_countdown_s = limits_.solo_countdown_s;
     spec.countdown_hold_ms = limits_.countdown_hold_ms;
+    spec.bot_takeover = limits_.bot_takeover;
+    spec.takeover_level = limits_.takeover_level;
     return spec;
 }
 

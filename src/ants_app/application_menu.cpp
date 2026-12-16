@@ -1011,6 +1011,11 @@ void Application::attach_net() {
     auto remote_ping_limiters = std::make_shared<std::array<PingRateLimiter, 4>>();
     auto local_ping_limiter = std::make_shared<PingRateLimiter>();
     net_->set_on_chat([this, remote_ping_limiters](const net::ChatMsg& m) {
+        if (m.sender == net::kRoomSender && !m.team) {                            // the server's room itself speaks in the match ("Bot took over Ann (Green)": docs/BOT_TAKEOVER.md): the chat log and the status line
+            hud_.receive_chat_message(m.sender, "Server", m.text, false, sim_.get_world_state());
+            hud_.post_status(m.text);
+            return;
+        }
         if (m.sender == local_player_id_ || m.sender >= 4) return;                // the own text is in the log already
         if (m.team && is_ping_wire_message(m.text)) {
             PingKind kind = PingKind::Danger;

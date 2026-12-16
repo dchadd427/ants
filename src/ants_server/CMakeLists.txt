@@ -11,6 +11,7 @@ add_library(ants_server_core STATIC
     address_limits.cpp
     sim_thread_pool.cpp
     room.cpp
+    room_takeover.cpp
     room_manager.cpp
     room_manager_limits.cpp
     room_manager_bots.cpp

@@ -48,6 +48,9 @@
 //   --countdown-hold-seconds N
 //                      a match that has not begun to play (the countdown) is held at most this long in all for seats that are away: then every seat that is not present is dropped and the match goes on
 //                      without it (10 - 3600, default 60; the control interface's "countdown_hold_seconds")
+//   --bot-takeover off|easy|medium|hard
+//                      mid-match bot takeover (default off): a standard bot of this level plays on the seat of a person who went for good (left, thrown out, or dropped by the vote, the cap or the lag policy),
+//                      instead of the seat being dropped; never with Fog of War, never for the last person at the table (docs/BOT_TAKEOVER.md; the control interface's "bot_takeover")
 //   --resume-countdown-seconds N
 //                      after a pause of 3 s or more the match is held this long before it goes on (0 - 60, default 10, 0 = none; the control interface's "resume_countdown_seconds")
 //   --start-countdown-seconds N
@@ -223,6 +226,8 @@ struct Options {
     size_t demo_lobbies{0};                    // --demo-lobbies (protocol 16)
     bool demo_lobbies_given{false};
     bool reconnect{ants::server::kReconnectByDefault};
+    bool bot_takeover{false};                  // --bot-takeover LEVEL (off by default): a bot plays on the seat of a person who went for good (docs/BOT_TAKEOVER.md)
+    ants::ai::Level takeover_level{ants::ai::Level::Medium};
     long hold_vote_s{30};
     long max_pause_s{1800};
     long max_catch_up_s{300};
@@ -273,7 +278,7 @@ void usage(FILE* to) {
                  "usage: ants_server --maps DIR [--port 4001] [--ws-port N] [--ctl-port N] [--public] [--ws-any-interface] [--ctl-any-interface]\n"
                  "                    [--results-dir DIR] [--secret-file PATH] [--max-rooms N] [--sim-threads N] [--community-maps DIR]\n"
                  "                    [--demo-rooms N --demo-map NAME [--demo-maps A.LVL,B.LVL,...] [--demo-lobbies N]]\n"
-                 "                    [--reconnect | --no-reconnect] [--hold-vote-seconds 5-3600] [--max-pause-seconds 60-86400]\n"
+                 "                    [--reconnect | --no-reconnect] [--hold-vote-seconds 5-3600] [--max-pause-seconds 60-86400] [--bot-takeover off|easy|medium|hard]\n"
                  "                    [--max-catch-up-seconds 10-3600] [--resume-countdown-seconds 0-60] [--countdown-hold-seconds 10-3600] [--start-countdown-seconds 0-60] [--solo-countdown-seconds 0-60] [--live-delay-seconds 0-300] [--log-mb 1-256]\n"
                  "                    [--restart-dir DIR | --no-restart-records] [--restart-vote-seconds 30-3600] [--restart-budget-mb 1-4096]\n"
                  "                    [--replays-dir DIR | --no-replays] [--replay-demo] [--replays-days 1-3650] [--replays-max-mb 1-4096]\n"
@@ -488,6 +493,16 @@ int main(int argc, char** argv) {
             o.reconnect = true;
         } else if (a == "--no-reconnect") {
             o.reconnect = false;
+        } else if (a == "--bot-takeover") {
+            const std::string level = value("--bot-takeover");
+            if (level == "off") {
+                o.bot_takeover = false;
+            } else if (ants::ai::parse_level(level, o.takeover_level)) {
+                o.bot_takeover = true;
+            } else {
+                std::fprintf(stderr, "--bot-takeover takes off, easy, medium or hard\n");
+                return 2;
+            }
         } else if (a == "--restart-dir") {
             o.restart_dir = value("--restart-dir");
             if (o.restart_dir.empty()) {
@@ -702,6 +717,8 @@ int main(int argc, char** argv) {
         limits.demo_lobbies = std::min(kDefaultDemoLobbies, o.max_rooms - o.demo_rooms - 1);      // (demo_rooms < max_rooms was checked above)
     }
     limits.reconnect = o.reconnect;
+    limits.bot_takeover = o.bot_takeover;
+    limits.takeover_level = o.takeover_level;
     limits.hold_vote_ms = static_cast<uint32_t>(o.hold_vote_s * 1000);
     limits.max_pause_ms = static_cast<uint32_t>(o.max_pause_s * 1000);
     limits.max_catch_up_ms = static_cast<uint32_t>(o.max_catch_up_s * 1000);
@@ -1063,6 +1080,8 @@ int main(int argc, char** argv) {
     } else {
         log("rooms hold no seats (--no-reconnect): a player whose connection is lost is dropped at once, unless a room's specification says \"reconnect\": true");
     }
+    log(o.bot_takeover ? std::string("a bot (") + ants::ai::level_name(o.takeover_level) + ") plays on the seat of a person who goes for good in the middle of a match (--bot-takeover)"
+                       : std::string("a person who goes for good in the middle of a match is dropped (--bot-takeover off, the default)"));
     log(o.start_countdown_s > 0 ? "a room with two or more people holds the first turn of its match " + std::to_string(o.start_countdown_s) + " s, with the chat open (--start-countdown-seconds)"
                                 : "no countdown before the first turn (--start-countdown-seconds 0): the plain 5 s dialog");
     log(o.start_countdown_s > 0 && o.solo_countdown_s > 0

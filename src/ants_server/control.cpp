@@ -79,9 +79,18 @@ JsonValue status_to_json(const RoomStatus& s, bool in_list) {
         if (!b.style.empty()) row.set("style", JsonValue::make_string(b.style));                // (the worker and the idle bot have no style: the key is absent, not "random")
         row.set("name", JsonValue::make_string(b.name));
         row.set("fill", JsonValue::make_bool(b.fill));
+        if (b.takeover) row.set("takeover", JsonValue::make_bool(true));                       // (a bot that plays on the seat of a person who went for good: the key exists only for such a bot)
         bots.push_back(std::move(row));
     }
     o.set("bots", std::move(bots));
+    if (s.bot_takeover) {                                           // mid-match bot takeover (docs/BOT_TAKEOVER.md): the keys exist only in a room that has it, so the status of every other room is what it was
+        o.set("bot_takeover", JsonValue::make_string(s.takeover_level));
+        JsonValue taken = JsonValue::make_array();
+        for (uint8_t seat = 0; seat < 4; ++seat) {
+            if ((s.taken_over & (1u << seat)) != 0) taken.push_back(JsonValue::make_int(seat));
+        }
+        o.set("taken_over_seats", std::move(taken));
+    }
     o.set("ticks", JsonValue::make_int(s.ticks));
     if (s.state == RoomState::Finished) {                           // the referee's state at the end of the match, as 16 hex digits (what every player's game stands at, at `ticks`)
         static const char kHex[] = "0123456789abcdef";
@@ -353,6 +362,19 @@ bool spec_from_json(const JsonValue& body, RoomSpec& out, std::string& error) {
                 return false;
             }
             spec.bots.push_back(parsed);
+        }
+    }
+    // Mid-match bot takeover (docs/BOT_TAKEOVER.md): false, true (the server's level, "medium" unless --bot-takeover named one) or the level itself; left out: the server's own setting (--bot-takeover)
+    if (const JsonValue* v = body.find("bot_takeover")) {
+        ai::Level level = spec.takeover_level;
+        if (v->is_bool()) {
+            spec.bot_takeover = v->as_bool_or(false);
+        } else if (v->is_string() && ai::parse_level(v->str(), level)) {
+            spec.bot_takeover = true;
+            spec.takeover_level = level;
+        } else {
+            error = "\"bot_takeover\" must be true, false, \"easy\", \"medium\" or \"hard\"";
+            return false;
         }
     }
     // Replays: the match is kept on the server unless the body says "record": false (a server that keeps none keeps none whatever the body says)

@@ -30,6 +30,7 @@ Complete index of player, operator, contributor, and reverse-engineering documen
 ## Multiplayer, Server & Hub
 
 - [The dedicated server](SERVER.md): `ants_server` flags, control interface, reconnecting, database, and Docker stack
+- [Mid-match bot takeover](BOT_TAKEOVER.md): opt-in server bot takeover for permanently dropped seats, reconnect rules, status JSON, and replay determinism
 - [Address limits](ADDRESS_LIMITS.md): per-IP rate and room limits on the game server
 - [Kept matches on the server](SERVER_REPLAYS.md): replay retention limits and scheduled/admin bot matches
 - [History service](HISTORY_SERVICE.md): match history storage and query routes
