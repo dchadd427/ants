@@ -66,6 +66,7 @@
 #                                                   <this address>/hub/callback, and puts the id and the secret here). BOTH come from this stack's environment and never from a file of
 #                                                   the repository; without them the chat is read-only for everybody and says so. The secret is read by the hub and printed nowhere
 #   ANTS_HUB_MIN_ACCOUNT_DAYS=7                     a Discord account younger than this many days cannot write in the chat (0 lets every account write; optional; this is the default)
+#   HUB_JOIN_LEAVE_GRACE_SECONDS=60                 seconds after Hub startup during which main-lobby join/leave chat notices are suppressed while players reconnect (0 disables; default 60; presence lists still update immediately)
 #   ANTS_HUB_DISCORD_BOT_TOKEN, ANTS_HUB_DISCORD_GUILD, ANTS_HUB_ROLE_ADMIN, ANTS_HUB_ROLE_MOD    who may moderate the chat: the hub asks the site's Discord server, with the bot's token, which
 #                                                   roles a logged-in person holds (docs/HUB_ROLES.md, "Roles"): the server's id and the two roles' ids. ALL come from this stack's environment and never
 #                                                   from a file of the repository; the token is read by the hub and printed nowhere. Without them nobody moderates in the chat (optional)
@@ -207,6 +208,7 @@ services:
       ANTS_HUB_DISCORD_CLIENT_ID: ${ANTS_HUB_DISCORD_CLIENT_ID:-}
       ANTS_HUB_DISCORD_CLIENT_SECRET: ${ANTS_HUB_DISCORD_CLIENT_SECRET:-}
       ANTS_HUB_MIN_ACCOUNT_DAYS: ${ANTS_HUB_MIN_ACCOUNT_DAYS:-7}
+      HUB_JOIN_LEAVE_GRACE_SECONDS: ${HUB_JOIN_LEAVE_GRACE_SECONDS:-60}
       ANTS_HUB_DISCORD_BOT_TOKEN: ${ANTS_HUB_DISCORD_BOT_TOKEN:-}
       ANTS_HUB_DISCORD_GUILD: ${ANTS_HUB_DISCORD_GUILD:-}
       ANTS_HUB_ROLE_ADMIN: ${ANTS_HUB_ROLE_ADMIN:-}

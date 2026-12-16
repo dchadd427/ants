@@ -252,6 +252,8 @@ class Hub:
         self.clock = clock
         self.started_at = clock()
         self.chat = chatmod.Chat(store, roles or rolesmod.Roles(cfg, self.limits, clock, log), self.limits, clock, sessions.login)
+        grace_s = max(0, int(getattr(cfg, "join_leave_grace_seconds", configmod.DEFAULT_JOIN_LEAVE_GRACE_SECONDS)))
+        self.chat.presence.startup_grace_until = (self.started_at + grace_s) if grace_s > 0 else None
         self.chat.on_store_error = self.store_trouble
         if cfg.admin_gate_on:
             self.chat.nicknames.pass_maker = namepass.Maker(cfg.admin_gate_secret)      # (the game server takes a name only with the pass that the key it shares with the hub signs: hub/namepass.py)
@@ -722,9 +724,21 @@ class Hub:
         self.log.event("open", tag=peer.tag, sockets=len(self.chat.peers), account="yes" if peer.identity else "no")
         return peer
 
+    def join_leave_grace_seconds(self):
+        return max(0, int(getattr(self.cfg, "join_leave_grace_seconds", configmod.DEFAULT_JOIN_LEAVE_GRACE_SECONDS)))
+
+    def join_leave_grace_active(self, now=None):
+        """True while the Hub is within its post-startup grace window suppressing main-lobby join/leave chat notices."""
+        grace_s = self.join_leave_grace_seconds()
+        if grace_s <= 0:
+            return False
+        t = self.clock() if now is None else now
+        return (t - self.started_at) < grace_s
+
     def _welcome_payload(self, peer, **kwargs):
         frame = self.chat.welcome(peer, **kwargs)
         frame["uptime"] = max(0, int(self.clock() - self.started_at))
+        frame["join_leave_grace"] = self.join_leave_grace_seconds()
         return frame
 
     def store_trouble(self, error):

@@ -9,7 +9,7 @@ import os
 import tempfile
 import unittest
 
-from hub import config, limits, login, presence, server, settingsdoor
+from hub import config, limits, login, presence, server, session, settingsdoor
 from hub.log import Log
 from hub.store import MariaDbStore, Store as SqliteStore
 from tests.scripts import fake_mariadb
@@ -245,7 +245,7 @@ class PresenceSlotTests(unittest.TestCase):
         for bad_slot in (0, -1, 1000, True, "7"):
             self.assertIsNone(presence.parse_here({"t": "here", "at": "play", "pub": True, "slot": bad_slot}, 5))
 
-    def test_hub_welcome_payload_reports_monotonic_uptime(self):
+    def test_hub_welcome_payload_reports_monotonic_uptime_and_grace(self):
         now = [1000.0]
         with tempfile.TemporaryDirectory() as tmp:
             st = SqliteStore(os.path.join(tmp, "hub.db"), clock=lambda: 1_700_000_000.0)
@@ -256,9 +256,140 @@ class PresenceSlotTests(unittest.TestCase):
                 class _FakePeer:
                     identity = None
 
-                self.assertEqual(hub_inst._welcome_payload(_FakePeer())["uptime"], 0)
+                w0 = hub_inst._welcome_payload(_FakePeer())
+                self.assertEqual(w0["uptime"], 0)
+                self.assertEqual(w0["join_leave_grace"], 60)
+                self.assertTrue(hub_inst.join_leave_grace_active())
+
                 now[0] = 1047.8
-                self.assertEqual(hub_inst._welcome_payload(_FakePeer())["uptime"], 47)
+                w1 = hub_inst._welcome_payload(_FakePeer())
+                self.assertEqual(w1["uptime"], 47)
+                self.assertEqual(w1["join_leave_grace"], 60)
+                self.assertTrue(hub_inst.join_leave_grace_active())
+
+                now[0] = 1060.0
+                self.assertFalse(hub_inst.join_leave_grace_active())
+            finally:
+                st.close()
+
+    def test_join_leave_grace_config_env_parsing(self):
+        self.assertEqual(config.load({}).join_leave_grace_seconds, 60)
+        self.assertEqual(config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": ""}).join_leave_grace_seconds, 60)
+        self.assertEqual(config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": "0"}).join_leave_grace_seconds, 0)
+        self.assertEqual(config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": "120"}).join_leave_grace_seconds, 120)
+        self.assertEqual(config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": "3600"}).join_leave_grace_seconds, 3600)
+        # Fallback alias works when primary is unset; primary (including "0") wins when both are set
+        self.assertEqual(config.load({"ANTS_HUB_JOIN_LEAVE_GRACE_SECONDS": "90"}).join_leave_grace_seconds, 90)
+        self.assertEqual(
+            config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": "0", "ANTS_HUB_JOIN_LEAVE_GRACE_SECONDS": "90"}).join_leave_grace_seconds,
+            0,
+        )
+        for bad in ("-1", "3601", "abc", "12.5"):
+            with self.assertRaises(config.ConfigError, msg=bad) as caught:
+                config.load({"HUB_JOIN_LEAVE_GRACE_SECONDS": bad})
+            self.assertIn("HUB_JOIN_LEAVE_GRACE_SECONDS", str(caught.exception))
+
+    def test_presence_suppresses_join_leave_notices_during_startup_grace_without_delaying_updates(self):
+        now = [500.0]
+        with tempfile.TemporaryDirectory() as tmp:
+            st = SqliteStore(os.path.join(tmp, "hub.db"), clock=lambda: 1_700_000_000.0)
+            try:
+                cfg = _make_cfg()
+                cfg.join_leave_grace_seconds = 60
+                lim = limits.Limits(away_seconds=0.0, who_seconds=2.0)
+                hub_inst = server.Hub(cfg, st, login.DiscordLogin(cfg), Log(None), lim, clock=lambda: now[0])
+
+                class _FakePeer:
+                    def __init__(self, ident):
+                        self.identity = ident
+                        self.closed = False
+                        self.sent = []
+                        self.charges = 0
+
+                    def send_text(self, data):
+                        self.sent.append(json.loads(data.decode("utf-8")))
+
+                    def charge(self):
+                        self.charges += 1
+
+                alice = _FakePeer(session.Identity("1001", "Alice", False))
+                bob = _FakePeer(session.Identity("1002", "Bob", False))
+                carol = _FakePeer(session.Identity("1003", "Carol", False))
+                dave = _FakePeer(session.Identity("1004", "Dave", False))
+
+                # t=0s (inside 60s grace): Alice connects and watches presence -> snapshot has quiet=True + live rows
+                hub_inst.chat.peers.add(alice)
+                hub_inst.chat.presence.on_who(alice)
+                snap0 = alice.sent[-1]
+                self.assertEqual(snap0["t"], "who")
+                self.assertTrue(snap0["full"])
+                self.assertTrue(snap0.get("quiet"))
+                self.assertEqual(snap0["n"], 1)
+                self.assertEqual([r["name"] for r in snap0["rows"]], ["Alice"])
+
+                # t=10s (still inside grace): Bob reconnects -> live diff updates immediately AND carries quiet=True
+                now[0] = 510.0
+                hub_inst.chat.peers.add(bob)
+                hub_inst.chat.presence.flush(now[0])
+                diff_join = alice.sent[-1]
+                self.assertFalse(diff_join["full"])
+                self.assertTrue(diff_join.get("quiet"))
+                self.assertEqual(diff_join["n"], 2)
+                self.assertEqual([r["name"] for r in diff_join["rows"]], ["Bob"])
+
+                # t=20s (still inside grace): Bob leaves -> gone list updates immediately AND carries quiet=True
+                now[0] = 520.0
+                bob.closed = True
+                hub_inst.chat.peers.discard(bob)
+                hub_inst.chat.presence.flush(now[0])
+                diff_leave = alice.sent[-1]
+                self.assertTrue(diff_leave.get("quiet"))
+                self.assertEqual(diff_leave["n"], 1)
+                self.assertEqual(len(diff_leave["gone"]), 1)
+
+                # t=60s (grace expired): cached snapshot must NOT carry stale quiet=True for a late watcher
+                now[0] = 560.0
+                hub_inst.chat.peers.add(carol)
+                hub_inst.chat.presence.on_who(carol)
+                snap_after = carol.sent[-1]
+                self.assertTrue(snap_after["full"])
+                self.assertNotIn("quiet", snap_after)
+
+                # t=65s (after grace): Dave joins -> diff omits quiet so clients emit normal join announcement
+                now[0] = 565.0
+                hub_inst.chat.peers.add(dave)
+                hub_inst.chat.presence.flush(now[0])
+                diff_after = alice.sent[-1]
+                self.assertNotIn("quiet", diff_after)
+                self.assertEqual(diff_after["n"], 3)
+                self.assertIn("Dave", [r["name"] for r in diff_after["rows"]])
+            finally:
+                st.close()
+
+    def test_presence_grace_disabled_when_zero(self):
+        now = [500.0]
+        with tempfile.TemporaryDirectory() as tmp:
+            st = SqliteStore(os.path.join(tmp, "hub.db"), clock=lambda: 1_700_000_000.0)
+            try:
+                cfg = _make_cfg()
+                cfg.join_leave_grace_seconds = 0
+                hub_inst = server.Hub(cfg, st, login.DiscordLogin(cfg), Log(None), limits.Limits(away_seconds=0.0), clock=lambda: now[0])
+
+                class _FakePeer:
+                    def __init__(self, ident):
+                        self.identity = ident
+                        self.closed = False
+                        self.sent = []
+
+                    def send_text(self, data):
+                        self.sent.append(json.loads(data.decode("utf-8")))
+
+                alice = _FakePeer(session.Identity("1001", "Alice", False))
+                hub_inst.chat.peers.add(alice)
+                self.assertFalse(hub_inst.join_leave_grace_active())
+                self.assertEqual(hub_inst._welcome_payload(alice)["join_leave_grace"], 0)
+                hub_inst.chat.presence.on_who(alice)
+                self.assertNotIn("quiet", alice.sent[-1])
             finally:
                 st.close()
 

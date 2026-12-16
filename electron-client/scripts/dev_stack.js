@@ -1659,6 +1659,11 @@ function createDevHub(hubOpts) {
   const roleOverrides = opts.roles && typeof opts.roles === 'object' ? opts.roles : null;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
   const hubStartedAt = nowFn();
+  const rawGraceSec =
+    typeof opts.joinLeaveGraceSeconds === 'number'
+      ? opts.joinLeaveGraceSeconds
+      : Number(process.env.HUB_JOIN_LEAVE_GRACE_SECONDS ?? process.env.ANTS_HUB_JOIN_LEAVE_GRACE_SECONDS ?? 60);
+  const hubJoinLeaveGraceSeconds = Number.isFinite(rawGraceSec) && rawGraceSec >= 0 ? Math.min(3600, Math.floor(rawGraceSec)) : 60;
   const rateOpts = opts.rateLimits && typeof opts.rateLimits === 'object' ? opts.rateLimits : {};
   const discordCfg = opts.discordCfg || getDiscordOAuthConfig();
   const cookieSecret =
@@ -2611,7 +2616,8 @@ function createDevHub(hubOpts) {
         ...(staffClient ? { client: staffClient.client, ...(staffClient.ver ? { client_ver: staffClient.ver } : {}) } : {}),
       };
     });
-    return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
+    const inGrace = hubJoinLeaveGraceSeconds > 0 && nowFn() - hubStartedAt < hubJoinLeaveGraceSeconds * 1000;
+    return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows, ...(inGrace ? { quiet: true } : {}) };
   }
 
   function broadcastPresence() {
@@ -2680,6 +2686,7 @@ function createDevHub(hubOpts) {
       presence: true,
       me: info.rowId,
       uptime: Math.max(0, Math.floor((nowFn() - hubStartedAt) / 1000)),
+      join_leave_grace: hubJoinLeaveGraceSeconds,
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
