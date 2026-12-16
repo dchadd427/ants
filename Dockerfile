@@ -262,6 +262,14 @@ RUN python3 tools/stamp_web_assets.py \
         /src/changelog/changelog.html \
         --root /src/map_site/html
 
+# Compute content-addressed hashes for the heavy WebAssembly game payload and stamp them into index.html (runner hardlinks /assets/<sha8>/ copies below).
+COPY tools/hash_game_assets.py /src/tools/hash_game_assets.py
+RUN python3 tools/hash_game_assets.py \
+        --dir /src/build_web/src/ants_app \
+        --html /src/build_web/src/ants_app/index.html \
+        --no-emit && \
+    ! grep -Eq '@@(ASSET_ORIGIN|DATA_HASH|WASM_HASH|JS_HASH)@@' /src/build_web/src/ants_app/index.html
+
 
 # The skills that teach a person's own AI to make maps (docs/MAP_AI.md, "The skills"): the committed folders of ai_skills/ packed by tools/make_ai_skills.py --build (Python standard library only; it reads nothing but
 # ai_skills/, the tests hold the numbers inside the skills to their sources) into one zip for each skill, all.zip, the folders and index.json, served at /ai/skills/. After the compile layers, so that it does not rebuild the game.
@@ -283,7 +291,16 @@ COPY --from=builder /src/build_web/src/ants_app/index.* /usr/share/nginx/html/
 
 # The game page also answers at a path of its own, play.html (the games on this computer: START for one on the front page opens it with ?map=...): a copy of index.html. nginx serves "/" with
 # the lobby unless the address is a game's (?join=: docker/nginx.conf), so index.html is still what every old game address opens.
-RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html
+# Content-hashed immutable paths (/assets/<sha8>/index.{data,wasm,js}{,.gz}) are hardlinked beside /index.* for long-lived browser/CDN caching while keeping /index.* for backward compatibility.
+RUN cp /usr/share/nginx/html/index.html /usr/share/nginx/html/play.html && \
+    cd /usr/share/nginx/html && \
+    for f in index.data index.wasm index.js; do \
+        h=$(sha256sum "$f" | cut -c1-8) && \
+        mkdir -p "assets/$h" && \
+        ln "$f" "assets/$h/$f" && \
+        test -s "assets/$h/$f" && \
+        if [ -f "$f.gz" ]; then ln "$f.gz" "assets/$h/$f.gz" && test -s "assets/$h/$f.gz"; fi || exit 1; \
+    done
 
 # The map core for the browser (docs/MAP_FORMAT.md, "In the browser"): lvl_core.js + lvl_core.wasm (the module of its own that the same build makes) and the wrapper that a page loads with it.
 # The map maker's page (mapmaker.html, below) loads them; the web job also runs the module in node from this image (tests/scripts/lvl_core_check.js, tests/scripts/web_mapmaker_core_check.js).

@@ -26,6 +26,8 @@ services:
       ANTS_DNS_RESOLVER: ${ANTS_DNS_RESOLVER:-}
       ANTS_SERVER_HOST: ${ANTS_SERVER_HOST:-}
       ANTS_HUB_HOST: ${ANTS_HUB_HOST:-}
+      ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}
+      ANTS_ASSET_ALLOW_ORIGIN: ${ANTS_ASSET_ALLOW_ORIGIN:-}
 
   ants-img:
     container_name: !reset ""

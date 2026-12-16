@@ -12,9 +12,11 @@
 #
 # ANTS_LOG_DIR (/var/log/ants), ANTS_LOG_TICK (600 seconds) and ANTS_LOG_MAX_BYTES (67108864 = 64 MiB) are overridable for tests; the number of days is not a setting.
 # Optional runtime nginx overrides (strictly validated before rendering into a writable runtime dir so read_only containers work cleanly):
-#   ANTS_DNS_RESOLVER  (default: 127.0.0.11)   IPv4, [IPv6], or RFC 1123 hostname (with optional :port)
-#   ANTS_SERVER_HOST   (default: ants-server)  IPv4, [IPv6], or RFC 1123 hostname (no port)
-#   ANTS_HUB_HOST      (default: ants-hub)     IPv4, [IPv6], or RFC 1123 hostname (no port)
+#   ANTS_DNS_RESOLVER        (default: 127.0.0.11)   IPv4, [IPv6], or RFC 1123 hostname (with optional :port)
+#   ANTS_SERVER_HOST         (default: ants-server)  IPv4, [IPv6], or RFC 1123 hostname (no port)
+#   ANTS_HUB_HOST            (default: ants-hub)     IPv4, [IPv6], or RFC 1123 hostname (no port)
+#   ANTS_ASSET_ORIGIN        (default: empty)        http(s)://host[:port] CDN/asset host for hashed /assets/<sha8>/ game payload
+#   ANTS_ASSET_ALLOW_ORIGIN  (default: empty)        optional extra http(s)://host[:port] site origin allowlisted for hashed asset CORS
 set -u
 umask 077
 KEEP_DAYS=14
@@ -161,9 +163,24 @@ validate_resolver() {
     esac
 }
 
+validate_origin() {
+    case "$1" in
+        ''|*"$NL"*) return 1 ;;
+        http://*) origin_rest=${1#http://} ;;
+        https://*) origin_rest=${1#https://} ;;
+        *) return 1 ;;
+    esac
+    case "$origin_rest" in
+        ''|*/*|*\?*|*#*|*@*|*[!][A-Za-z0-9.:-]*) return 1 ;;
+    esac
+    validate_resolver "$origin_rest"
+}
+
 DNS_RESOLVER=${ANTS_DNS_RESOLVER:-}
 SERVER_HOST=${ANTS_SERVER_HOST:-}
 HUB_HOST=${ANTS_HUB_HOST:-}
+ASSET_ORIGIN=${ANTS_ASSET_ORIGIN:-}
+ASSET_ALLOW_ORIGIN=${ANTS_ASSET_ALLOW_ORIGIN:-}
 
 if [ -n "$DNS_RESOLVER" ] && ! validate_resolver "$DNS_RESOLVER"; then
     echo "web-log.sh: invalid ANTS_DNS_RESOLVER" >&2
@@ -177,6 +194,14 @@ if [ -n "$HUB_HOST" ] && ! validate_host "$HUB_HOST"; then
     echo "web-log.sh: invalid ANTS_HUB_HOST" >&2
     exit 1
 fi
+if [ -n "$ASSET_ORIGIN" ] && ! validate_origin "$ASSET_ORIGIN"; then
+    echo "web-log.sh: invalid ANTS_ASSET_ORIGIN" >&2
+    exit 1
+fi
+if [ -n "$ASSET_ALLOW_ORIGIN" ] && ! validate_origin "$ASSET_ALLOW_ORIGIN"; then
+    echo "web-log.sh: invalid ANTS_ASSET_ALLOW_ORIGIN" >&2
+    exit 1
+fi
 
 DNS_RESOLVER=${DNS_RESOLVER:-127.0.0.11}
 SERVER_HOST=${SERVER_HOST:-ants-server}
@@ -185,8 +210,9 @@ HUB_HOST=${HUB_HOST:-ants-hub}
 NGINX_MAIN_CONF=${ANTS_NGINX_MAIN_CONF:-/etc/nginx/nginx.conf}
 NGINX_SITE_CONF=${ANTS_NGINX_SITE_CONF:-/etc/nginx/conf.d/default.conf}
 NGINX_RUNTIME_DIR=${ANTS_NGINX_RUNTIME_DIR:-/tmp/ants-nginx}
+HTML_DIR=${ANTS_HTML_DIR:-/usr/share/nginx/html}
 
-if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] || [ "$HUB_HOST" != "ants-hub" ]; then
+if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] || [ "$HUB_HOST" != "ants-hub" ] || [ -n "$ASSET_ORIGIN" ] || [ -n "$ASSET_ALLOW_ORIGIN" ]; then
     case "$NGINX_RUNTIME_DIR" in
         ''|*"$NL"*|*[!A-Za-z0-9._/-]*|*..*|*/../*)
             echo "web-log.sh: invalid ANTS_NGINX_RUNTIME_DIR" >&2
@@ -207,6 +233,84 @@ if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] ||
             echo "web-log.sh: failed to render $rendered_site" >&2
             exit 1
         }
+        if [ -n "$ASSET_ORIGIN" ]; then
+            rendered_tmp="$NGINX_RUNTIME_DIR/default.conf.tmp"
+            sed \
+                -e "s|img-src 'self' data: blob: https://cdn\.buymeacoffee\.com;|img-src 'self' data: blob: https://cdn.buymeacoffee.com ${ASSET_ORIGIN};|" \
+                -e "s|connect-src 'self' \$ants_ws_sources;|connect-src 'self' ${ASSET_ORIGIN} \$ants_ws_sources;|" \
+                -e "s|game \"\$ants_csp_common; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval';|game \"\$ants_csp_common; script-src 'self' ${ASSET_ORIGIN} 'wasm-unsafe-eval' 'unsafe-eval';|" \
+                "$rendered_site" > "$rendered_tmp" && mv "$rendered_tmp" "$rendered_site" || {
+                echo "web-log.sh: failed to inject ANTS_ASSET_ORIGIN CSP into $rendered_site" >&2
+                exit 1
+            }
+            if [ -f "$HTML_DIR/index.html" ] || [ -f "$HTML_DIR/play.html" ]; then
+                runtime_html="$NGINX_RUNTIME_DIR/html"
+                mkdir -p "$runtime_html" && chmod 755 "$runtime_html" || {
+                    echo "web-log.sh: cannot create runtime html dir $runtime_html" >&2
+                    exit 1
+                }
+                override_blocks="$NGINX_RUNTIME_DIR/asset_html_locations.inc"
+                : > "$override_blocks"
+                for game_page in index.html play.html; do
+                    if [ -f "$HTML_DIR/$game_page" ]; then
+                        sed "s|data-asset-origin=\"[^\"]*\"|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
+                            "$HTML_DIR/$game_page" > "$runtime_html/$game_page" || {
+                            echo "web-log.sh: failed to stamp $runtime_html/$game_page" >&2
+                            exit 1
+                        }
+                        chmod 644 "$runtime_html/$game_page" || :
+                        cat >> "$override_blocks" <<EOF
+
+    location = /${game_page} {
+        root ${runtime_html};
+        error_page 500 502 503 504 /50x.html;
+        add_header Cache-Control "no-cache, must-revalidate" always;
+        add_header Content-Security-Policy \$ants_csp always;
+        add_header X-Frame-Options \$ants_frame_options always;
+        add_header Referrer-Policy \$ants_referrer_policy always;
+        add_header Permissions-Policy \$ants_permissions_policy always;
+        add_header Cross-Origin-Opener-Policy "same-origin" always;
+        add_header Cross-Origin-Embedder-Policy "require-corp" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Strict-Transport-Security "max-age=604800" always;
+    }
+EOF
+                    fi
+                done
+                if [ -s "$override_blocks" ]; then
+                    ANTS_AWK_INC="$override_blocks" awk '
+                        !done && index($0, "location ~* \\.(html|css|js)$ {") > 0 {
+                            inc = ENVIRON["ANTS_AWK_INC"]
+                            while ((getline line < inc) > 0) print line
+                            close(inc)
+                            done = 1
+                        }
+                        { print }
+                    ' "$rendered_site" > "$rendered_tmp" && mv "$rendered_tmp" "$rendered_site" || {
+                        echo "web-log.sh: failed to inject runtime game HTML locations into $rendered_site" >&2
+                        exit 1
+                    }
+                fi
+                rm -f "$override_blocks"
+            fi
+        fi
+        if [ -n "$ASSET_ALLOW_ORIGIN" ]; then
+            rendered_tmp="$NGINX_RUNTIME_DIR/default.conf.tmp"
+            escaped_allow=$(printf '%s' "$ASSET_ALLOW_ORIGIN" | sed -e 's/\./\\./g' -e 's/\[/\\[/g' -e 's/\]/\\]/g')
+            ANTS_AWK_PAT="$escaped_allow" ANTS_AWK_VAL="$ASSET_ALLOW_ORIGIN" awk '
+                index($0, "map \"$request_method $uri|$http_origin\" $ants_asset_cors_origin {") > 0 {
+                    in_cors = 1
+                }
+                in_cors && $0 ~ /^[[:space:]]*\}[[:space:]]*$/ {
+                    printf "    \"~^(?:GET|HEAD) /assets/[0-9a-f]{8}/index\\.(?:data|wasm|js)\\|%s\\z\" \"%s\";\n", ENVIRON["ANTS_AWK_PAT"], ENVIRON["ANTS_AWK_VAL"]
+                    in_cors = 0
+                }
+                { print }
+            ' "$rendered_site" > "$rendered_tmp" && mv "$rendered_tmp" "$rendered_site" || {
+                echo "web-log.sh: failed to inject ANTS_ASSET_ALLOW_ORIGIN into $rendered_site" >&2
+                exit 1
+            }
+        fi
         chmod 644 "$rendered_site" || :
         if [ -f "$NGINX_MAIN_CONF" ]; then
             rendered_main="$NGINX_RUNTIME_DIR/nginx.conf"
