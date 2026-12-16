@@ -1,10 +1,10 @@
-// OPT-IN, not part of ./run_tests.sh: the bar at the top of every page (web/site_nav.css, web/site_nav.js; docs/SITE_NAV.md) in a REAL browser (Chromium through Playwright), on a small static
-// server of the repository's own files (the pages with their clean addresses, /live and /history answered with made-up lists). For each page (Matches, Match, Legal, Changelog, Map maker,
+// OPT-IN, not part of ./run_tests.sh: the legacy site bar (web/site_nav.css, web/site_nav.js; docs/SITE_NAV.md) in a REAL browser (Chromium through Playwright), on a small static
+// server of the repository's own files (the pages with their clean addresses, /live and /history answered with made-up lists). For each page (Legal, Map maker,
 // Sprites and sounds), each size (320, 390, 450, 721, 768, 1280 wide and a phone held sideways, 667 x 375) and with no match live and two live, it checks:
 //   1. the page does not scroll sideways, and nothing in the bar is wider than the window;
 //   2. the bar's visible buttons are 44 px tall or more and do not overlap each other;
 //   3. a phone (under 720 px): Home and the Menu are shown, the row of pages is not; from 720 px: the row of four is shown (Home, Matches, Map maker, Discord) and the phone's Home is not;
-//   4. the page that is open is marked aria-current in the row (Matches for Matches and Match, Map maker), and in the Menu for Legal, Changelog and Sprites and sounds;
+//   4. the page that is open is marked aria-current in the row (Map maker), and in the Menu for Legal and Sprites and sounds;
 //   5. the live mark, at every width: with two live it says "2 live", is named "2 live: see them on the front page" and links to "/" (on Matches and Match, which ask when they open); with none it is hidden;
 //   6. nothing moves when the count arrives (the Home button, the row and the Menu button keep their places);
 //   6b. the bar draws no logo (no picture in it), a link to the front page is shown, and the first button starts at the page's left edge (no gap where the logo was);
@@ -17,10 +17,8 @@
 // Needs `playwright` (npm) and a Chromium that it can start; without them it says so and exits 0 (nothing was checked). Exit status: 0 every check passed (or none could be run), 1 a check failed.
 'use strict';
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const http = require('http');
-const { spawnSync } = require('child_process');
 
 let playwright = null;
 try { playwright = require('playwright'); } catch (e) { /* not installed */ }
@@ -33,7 +31,7 @@ const PREFIX = arg('--prefix') || 'after';
 const CHECKS = process.argv.indexOf('--no-checks') === -1;
 const SIZES = [['320', 320, 640], ['390', 390, 844], ['450', 450, 800], ['721', 721, 900], ['768', 768, 900], ['1280', 1280, 800], ['667x375', 667, 375]];
 const PAGES = [   // legacy site_nav pages: name, address, what the row marks (null: in the Menu), the Menu's mark
-    ['legal', '/legal', null, 'Legal'], ['changelog', '/changelog', null, 'What’s new'], ['mapmaker', '/mapmaker', 'Map maker', null], ['catalog', '/asset_catalog/', null, 'Sprites and sounds'],
+    ['legal', '/legal', null, 'Legal'], ['mapmaker', '/mapmaker', 'Map maker', null], ['catalog', '/asset_catalog/', null, 'Sprites and sounds'],
 ];
 let checks = 0;
 let failures = 0;
@@ -61,8 +59,6 @@ function pageText(file, extra) {
     text = text.replace('@@SITE_TITLE@@', '').replace('@@SITE_FOOTER@@', '');
     return extra ? extra(text) : text;
 }
-const CHANGELOG = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ants_nav_')), 'changelog.html');
-spawnSync('python3', [path.join(ROOT, 'tools', 'changelog_to_html.py'), path.join(ROOT, 'CHANGELOG.md'), CHANGELOG, '--version', 'v1.2.3', '--build-id', 'abc1234'], { cwd: ROOT });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ttf': 'font/ttf', '.ico': 'image/x-icon', '.json': 'application/json' };
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -72,7 +68,6 @@ const server = http.createServer((req, res) => {
     if (p === '/match') return send(200, TYPES['.html'], pageText('web/match.html'));
     if (p === '/legal') return send(200, TYPES['.html'], fs.readFileSync(path.join(ROOT, 'web/legal.html')));
     if (p === '/mapmaker') return send(200, TYPES['.html'], fs.readFileSync(path.join(ROOT, 'web/mapmaker.html')));
-    if (p === '/changelog') return send(200, TYPES['.html'], fs.readFileSync(CHANGELOG));
     if (p === '/asset_catalog/') return send(200, TYPES['.html'], fs.readFileSync(path.join(ROOT, 'asset_catalog/index.html')));
     if (p === '/live') return send(200, TYPES['.json'], JSON.stringify(liveList()));
     if (p === '/history' || p === '/history/') return send(200, TYPES['.json'], JSON.stringify({ history: [REC, Object.assign({}, REC, { id: 'ants-TINY-20261015-041557Z' })], count: 2, total: 2 }));

@@ -119,7 +119,7 @@ def walk(page):
 
 
 def stamps(page):
-    """What the bar carries for the last line of its Menu: {data-version, data-build, data-built} (only those that were given)."""
+    """Build stamps on the shared topbar: {data-version, data-build, data-built} (only those that were given)."""
     return dict(re.findall(r'\b(data-(?:version|build|built))="([^"]*)"', part(page, "header")))
 
 
@@ -156,18 +156,16 @@ class MadeUpFiles(unittest.TestCase):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
         self.assertTrue(self.text.startswith("<!DOCTYPE html>"))
 
-    def test_the_header_is_the_site_bar_with_a_way_to_the_front_page_and_no_picture(self):
+    def test_unified_topbar_precedes_the_narrow_content(self):
         header = part(self.text, "header")
-        self.assertIn('<header class="sb" data-live="menu"', header)                                # (web/site_nav.css and web/site_nav.js make the bar; this page is in its Menu: Changelog)
-        self.assertEqual(re.findall(r'<nav aria-label="Pages">.*?</nav>', header, re.S)[0].count("<a "), 4)
-        self.assertIn('<a class="btn sbhome" href="/">', header)                                     # Home goes to the front page
-        self.assertNotIn("<img", header)
+        self.assertRegex(header, r'^<header class="topnav topnav--site" data-topnav-page="changelog"[^>]*></header>$')
+        self.assertIn('<div class="screen">\n' + header + '\n<div class="wrap narrow">', self.text)
         self.assertIn('<div class="pt"><h1>', self.text)
 
-    def test_version_and_build_are_on_the_bar_for_the_menu_and_the_page_has_no_footer(self):
+    def test_version_and_build_are_on_the_bar_and_the_page_has_no_footer(self):
         self.assertEqual(stamps(self.text), {"data-version": "v1.2.0", "data-build": "abc1234", "data-built": "2026-01-02 09:30 PT"})
         self.assertNotIn("game-version", self.text)
-        self.assertNotIn("build abc1234", self.text)                                                  # (the page shows no line of its own: web/site_nav.js writes it in the Menu)
+        self.assertNotIn("build abc1234", self.text)
 
     def test_without_version_and_build_the_bar_has_no_stamp(self):
         out = os.path.join(self.tmp.name, "plain.html")
@@ -251,20 +249,32 @@ class MadeUpFiles(unittest.TestCase):
     def test_the_title_block_names_the_source_file(self):
         self.assertIn("Generated from CHANGELOG.md when the site image is built", self.text)
 
-    def test_the_page_is_in_the_classic_look_and_loads_only_the_font_and_the_one_stylesheet(self):
+    def test_shared_theme_and_topbar_assets(self):
         page = walk(self.text)
         self.assertEqual(page.errors, [])
         self.assertEqual(page.stack, [])
         self.assertEqual([(l.get("rel"), l.get("href")) for l in page.links],
-                         [("canonical", "@@SITE_ORIGIN@@/changelog"), ("icon", "/favicon.png?v=0f8ec6d3"), ("preload", "/front/LibreFranklin-Medium.ttf"), ("stylesheet", "/front/classic.css"), ("stylesheet", "/site_nav.css"), ("stylesheet", "/update_notice.css")])
+                         [("canonical", "@@SITE_ORIGIN@@/changelog"), ("icon", "/favicon.png?v=0f8ec6d3"), ("preload", "/front/LibreFranklin-Medium.ttf"), ("stylesheet", "/front/classic.css"),
+                          ("stylesheet", "/update_notice.css"), ("stylesheet", "/site_theme.css"), ("stylesheet", "/front/topnav.css")])
         self.assertEqual([i.get("src") for i in page.imgs], [])
-        self.assertEqual(page.scripts, ["script", "script", "script", "script", "script"])                             # (the one inline script that makes the pages: TheScript, below, and the site bar's file, the update notice's and the counter's at the end)
-        self.assertIn('</div>\n<script src="/local_time.js"></script>\n<script src="/site_nav.js"></script>\n<script src="/update_notice.js"></script>\n<script src="/analytics.js"></script>\n</body>', self.text)
+        self.assertEqual(page.scripts, ["script"] * 6)
+        head = part(self.text, "head")
+        self.assertIn('<meta name="color-scheme" content="dark light">', head)
+        self.assertIn('<meta name="theme-color" content="#070b10">', head)
+        self.assertLess(head.index('<script src="/site_theme_sync.js"></script>'), head.index('rel="stylesheet"'))
+        self.assertIn('</div>\n<script src="/local_time.js"></script>\n<script src="/site_topnav.js"></script>\n<script src="/update_notice.js"></script>\n<script src="/analytics.js"></script>\n</body>', self.text)
         style = re.search(r"<style>(.*?)</style>", self.text, re.S).group(1)
         self.assertNotIn("@import", style)
         self.assertNotIn("url(", style)
         self.assertNotRegex(style, r"--(?:clay|teal|gold|inset|frame|edge|shadow|cream)\s*:")      # (the tokens are the stylesheet's: the page does not make its own)
         self.assertLess(len(style), 8000)
+        self.assertNotRegex(style, r"#[0-9a-fA-F]{3,8}\b")
+        for selector, tokens in ((".pt h1", ("gold",)), (".panel", ("card-surface", "border", "shadow-card")),
+                                 (".panel code", ("input-bg", "border-strong", "text")), (".rel", ("gold", "on-gold")),
+                                 (".versions a.here", ("accent-soft", "gold"))):
+            rule = re.search(re.escape(selector) + r" \{([^}]*)\}", style).group(1)
+            for token in tokens:
+                self.assertIn("var(--%s)" % token, rule, selector)
         for needle in ('<div class="screen">', '<div class="pt"><h1>', '<details class="versions panel" id="versions" open><summary>Jump to a version</summary><nav aria-label="Versions">'):
             self.assertIn(needle, self.text)
         self.assertEqual(self.text.count("<h1"), 1)
@@ -339,8 +349,7 @@ class RealFile(unittest.TestCase):
         nav = part(text, "nav", r' aria-label="Versions"')
         self.assertEqual(re.findall(r'<a href="#([^"]+)">', nav), sections, "the list of releases is the sections, in order")
         self.assertEqual(len(re.findall(r'<span class="rel">v', text)), len(versions), "every release heading has its version plate")
-        header = part(text, "header")
-        self.assertEqual(re.findall(r'<a class="btn[a-z ]*" href="([^"]*)"', re.search(r"<nav.*?</nav>", header, re.S).group(0)), ["/", "/matches", "/mapmaker", "https://discord.gg/WaWrXQnKPj"])
+        self.assertIn('data-topnav-page="changelog"', part(text, "header"))
         self.assertEqual(re.search(r"<h1>(.*?)</h1>", text).group(1), re.search(r"^# (.*)$", self.md, re.M).group(1))
         self.assertIn("Generated from CHANGELOG.md when the site image is built", part(text, "div", r' class="pt"'))
         self.assertEqual(stamps(text), {"data-version": "v1.2.0", "data-build": "abc1234", "data-built": "2026-01-02 09:30 PT"})
@@ -453,7 +462,7 @@ class ThePagesOfThePage(unittest.TestCase):
     def test_without_the_script_the_page_is_the_whole_list(self):
         for page in (self.real, self.long, self.short):
             bare = re.sub(r"<script>.*?</script>", "", re.sub(r"<style>.*?</style>", "", page, flags=re.S), flags=re.S)
-            self.assertNotRegex(bare.replace('<a class="btn sblive" href="/" hidden>', ""), r"<[^>]*\shidden[\s>=]")                                         # (no release is hidden by the page: only the script hides, and only when it runs)
+            self.assertNotRegex(bare, r"<[^>]*\shidden[\s>=]")                                         # (no release is hidden by the page: only the script hides, and only when it runs)
             self.assertNotRegex(bare, r"pager|pages-top|class=\"tab|class=\"foot")             # (the tabs and the Newer / Older bar are made by the script)
             self.assertIn('<details class="versions panel" id="versions" open>', bare)         # (the list of versions is open: it is all that a visitor without JavaScript has to jump with)
             sections = re.findall(r'<section id="([^"]+)" class="panel">', bare)
@@ -462,11 +471,11 @@ class ThePagesOfThePage(unittest.TestCase):
 
     def test_one_inline_script_after_the_releases(self):
         for page in (self.real, self.long, self.short):
-            self.assertEqual(page.count("<script"), 5)                                               # (the page's own, and the formatter of times, the site bar's file, the update notice's and the counter's at the end)
-            self.assertEqual(page.count("</script>"), 5)
+            self.assertEqual(re.findall(r"<script([^>]*)>", page),
+                             [' src="/site_theme_sync.js"', '', ' src="/local_time.js"', ' src="/site_topnav.js"',
+                              ' src="/update_notice.js"', ' src="/analytics.js"'])
+            self.assertEqual(page.count("</script>"), 6)
             self.assertIn("</main>\n<script>\n(function () {", page)
-            self.assertLess(page.index("</main>"), page.index("</script>"))
-            self.assertNotRegex(page.replace('<script src="/local_time.js"></script>', "").replace('<script src="/site_nav.js"></script>', "").replace('<script src="/update_notice.js"></script>', "").replace('<script src="/analytics.js"></script>', ""), r"<script[^>]*\b(src|type|defer|async)=")
             self.assertNotIn("@", script_of(page))                                           # (every placeholder of the template was filled)
 
     def test_the_script_is_the_same_for_every_changelog(self):
@@ -512,11 +521,9 @@ class ThePagesOfThePage(unittest.TestCase):
         rule = lambda selector: re.search(re.escape(selector) + r" \{([^}]*)\}", style).group(1)
         face = lambda text: re.search(r"background: ([^;]+);", text).group(1)
         self.assertNotEqual(face(rule(".pager .tab")), face(rule(".pager .tab.on")))
-        classic = re.sub(r"/\*.*?\*/", "", read_text(os.path.join(REPO, "web", "front", "classic.css")), flags=re.S)
-        pressed = re.search(r"\.btn\.on \{([^}]*)\}", classic).group(1)
-        for prop in ("background", "color", "transform", "box-shadow"):                          # (the chosen page is a pressed button: what .btn.on of the stylesheet is)
-            self.assertEqual(re.search(prop + r": ([^;]+);", rule(".pager .tab.on")).group(1), re.search(r"(?<![-\w])" + prop + r": ([^;]+);", pressed).group(1), prop)
-        self.assertNotEqual(re.search(r"box-shadow: ([^;]+);", rule(".pager .tab")).group(1), re.search(r"box-shadow: ([^;]+);", rule(".pager .tab.on")).group(1))
+        self.assertEqual(face(rule(".pager .tab.on")), "var(--gold)")
+        self.assertIn("color: var(--on-gold)", rule(".pager .tab.on"))
+        self.assertIn("color: inherit", rule(".pager .tab.on span"))
         self.assertLess(float(re.search(r"opacity: (\.?\d+(?:\.\d+)?);", rule(".pager .off")).group(1)), 1.0)           # (Newer on the first page and Older on the last are dim, and take no click)
         self.assertIn("pointer-events: none", rule(".pager .off"))
 
@@ -542,7 +549,7 @@ class TheScriptRunByNode(unittest.TestCase):
 
     def write(self, name, page):
         path = os.path.join(self.tmp.name, name + ".html")
-        with open(path, "w", encoding="utf-8") as f:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(page)
         return path
 

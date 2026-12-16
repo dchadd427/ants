@@ -42,18 +42,18 @@ def changelog_page():
         import changelog_to_html
     finally:
         sys.path.pop(0)
-    return changelog_to_html.convert(read("CHANGELOG.md"), changelog_to_html.DEFAULT_REPO_BLOB, version="v0.0.0", build_id="0000000")
+    return changelog_to_html.convert(read("CHANGELOG.md"), changelog_to_html.DEFAULT_REPO_BLOB, version="@@GAME_VERSION@@", build_id="@@BUILD_ID@@", build_date="@@BUILD_DATE@@")
 
 
 # Pages still on the legacy site_nav bar (name -> (page text, marked href or None, data-live))
 PAGES = {
     "legal": (read("web", "legal.html"), None, "menu"),
-    "changelog": (changelog_page(), None, "menu"),
     "mapmaker": (site_pages.expanded("web", "mapmaker.html"), "/mapmaker", "menu"),
     "catalog": (site_pages.expanded("asset_catalog", "index.html"), None, "menu"),
 }
 # Site pages migrated to the unified 62px lobby topbar (web/front/topnav.css + web/site/site_topnav.js)
 UNIFIED_PAGES = {
+    "changelog": (changelog_page(), "changelog"),
     "matches": (read("web", "matches.html"), "matches"),
     "match": (read("web", "match.html"), "match"),
     "admin": (read("web", "admin.html"), "admin"),
@@ -250,19 +250,6 @@ class TheMenusLastLine(unittest.TestCase):
             add(page + ":version", raw.replace("@@GAME_VERSION@@", "v9.8.7"))                             # (a stamp that has the version and not the build)
             add(page + ":nodate", raw.replace("@@GAME_VERSION@@", "v9.8.7").replace("@@BUILD_ID@@", "abc1234"))      # (the version and the build, no date)
             add(page + ":buildonly", raw.replace("@@BUILD_ID@@", "abc1234"))                              # (a build with no version)
-        sys.path.insert(0, os.path.join(REPO, "tools"))
-        try:
-            import changelog_to_html
-        finally:
-            sys.path.pop(0)
-        md = read("CHANGELOG.md")
-        add("changelog:stamped", changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB, version="v9.8.7", build_id="abc1234", build_date="2026-01-02 09:30 PT"))
-        for zone in ZONES:
-            add("changelog:stamped:" + zone, changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB, version="v9.8.7", build_id="abc1234", build_date="2026-01-02 09:30 PT"), zone)
-        add("changelog:raw", changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB))
-        add("changelog:version", changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB, version="v9.8.7"))
-        add("changelog:nodate", changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB, version="v9.8.7", build_id="abc1234"))
-        add("changelog:buildonly", changelog_to_html.convert(md, changelog_to_html.DEFAULT_REPO_BLOB, build_id="abc1234"))
         with open(os.path.join(cls.tmp, "manifest.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f)
         done = subprocess.run(["node", os.path.join(REPO, "tests", "scripts", "web_site_nav_menu_check.js"), os.path.join(cls.tmp, "manifest.json")], capture_output=True, text=True, timeout=120)
@@ -279,7 +266,7 @@ class TheMenusLastLine(unittest.TestCase):
         return items[-1] if items and items[-1]["cls"] == "sbver" else None
 
     def test_a_stamped_page_ends_its_menu_with_the_version_and_the_build_as_text(self):
-        for page in BAR_PAGES + ("changelog",):
+        for page in BAR_PAGES:
             line = self.last_line(page + ":stamped")
             self.assertIsNotNone(line, page)
             expected = "Version v9.8.7 - build abc1234 (Jan 2, 5:30 PM)" + (" - Map maker " + self.maker if page == "mapmaker" else "")
@@ -289,7 +276,7 @@ class TheMenusLastLine(unittest.TestCase):
             self.assertEqual([i["cls"] for i in self.found[page + ":stamped"]["items"]].count("sbver"), 1, page)
 
     def test_the_build_time_is_the_visitors_own_clock_in_every_zone_and_never_24_hours(self):
-        for page in BAR_PAGES + ("changelog",):
+        for page in BAR_PAGES:
             for zone, said in ZONES.items():
                 line = self.last_line(page + ":stamped:" + zone)
                 self.assertIsNotNone(line, page + " " + zone)
@@ -297,7 +284,7 @@ class TheMenusLastLine(unittest.TestCase):
                 self.assertNotIn(" PT", line["text"], page + " " + zone)
 
     def test_a_page_that_nobody_stamped_shows_no_line_and_never_a_placeholder(self):
-        for page in BAR_PAGES + ("changelog",):
+        for page in BAR_PAGES:
             items = self.found[page + ":raw"]["items"]
             for item in items:
                 self.assertNotIn("@", item["text"], page)
@@ -311,12 +298,12 @@ class TheMenusLastLine(unittest.TestCase):
                 self.assertEqual(items[-1]["cls"], "sbsmall", page + ": the small links are the last thing")
 
     def test_a_stamp_that_has_only_the_version_shows_the_version_alone(self):
-        for page in BAR_PAGES + ("changelog",):
+        for page in BAR_PAGES:
             line = self.last_line(page + ":version")
             self.assertEqual(line["text"], "Version v9.8.7" + (" - Map maker " + self.maker if page == "mapmaker" else ""), page)
 
     def test_a_build_with_no_date_has_no_brackets_and_a_build_with_no_version_shows_nothing(self):
-        for page in BAR_PAGES + ("changelog",):
+        for page in BAR_PAGES:
             maker = " - Map maker " + self.maker if page == "mapmaker" else ""
             self.assertEqual(self.last_line(page + ":nodate")["text"], "Version v9.8.7 - build abc1234" + maker, page)
             only = self.last_line(page + ":buildonly")
@@ -342,7 +329,7 @@ class TheLiveMark(unittest.TestCase):
     """The small red mark of the bar (docs/SITE_NAV.md "The live mark"), run with the real web/site_nav.js on the real markup of the pages, against a fake /live: shown only while at least one match
     runs, named for a screen reader, linked to the front page; not there for none, for an answer that is no list, a failure, an error status or an answer that never comes."""
 
-    PAGE_NAMES = ("legal", "mapmaker", "changelog", "catalog")        # (legacy site_nav pages: data-live="menu")
+    PAGE_NAMES = ("legal", "mapmaker", "catalog")        # (legacy site_nav pages: data-live="menu")
     CASES = [("one", {"count": 1}), ("twelve", {"count": 12}), ("none", None), ("fail", "fail"), ("status", "status"), ("never", "never"), ("notlist", "notlist"), ("many", {"count": 120})]
     # the tab comes back to the front: (case, the first answer, the answer from then on, the states fired, whether the Menu is opened)
     AGAIN = [("more", {"count": 1}, {"count": 4}, None, True), ("ended", {"count": 3}, None, None, True), ("appears", None, {"count": 2}, None, True), ("fails", {"count": 3}, "fail", None, True),
@@ -478,7 +465,7 @@ class TheOldPageIsNotLinked(unittest.TestCase):
 
 
 class TheUnifiedTopnav(unittest.TestCase):
-    """Unified 62px lobby topbar (web/front/topnav.css + web/site/site_topnav.js) on /admin, /matches, /match and /play."""
+    """Unified 62px lobby topbar (web/front/topnav.css + web/site/site_topnav.js) on /admin, /matches, /match, /changelog and /play."""
 
     def test_migrated_site_pages_carry_full_bleed_csp_safe_topnav_header_and_no_footer(self):
         for name, (page, kind) in UNIFIED_PAGES.items():
@@ -486,7 +473,7 @@ class TheUnifiedTopnav(unittest.TestCase):
             self.assertEqual(len(re.findall(r'<header class="sb"', page)), 0, name)
             self.assertIn('data-topnav-page="%s"' % kind, page, name)
             self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', page, name)
-            self.assertLess(page.index('<header class="topnav topnav--site"'), page.index('class="wrap"'), name + ": header must be full-bleed before .wrap")
+            self.assertLess(page.index('<header class="topnav topnav--site"'), page.index('class="wrap narrow"' if name == "changelog" else 'class="wrap"'), name + ": header must be full-bleed before .wrap")
             self.assertEqual(len(re.findall(r'href="/?front/topnav\.css"', page)), 1, name)
             self.assertEqual(len(re.findall(r'src="/?site_topnav\.js"', page)), 1, name)
             self.assertLess(page.index('<header class="topnav topnav--site"'), page.index("site_topnav.js"), name)

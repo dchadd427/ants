@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The changelog page's pages in a REAL browser (opt-in; see tests/scripts/test_web_changelog.sh).
 
-Needs a running web page (the web image of this tree, or tools/web_without_docker.py, or any folder that holds the generated changelog.html with /front/ beside it), a Chromium-based browser and
+Needs a running web page (the web image of this tree, or tools/web_without_docker.py, or any folder that holds the generated changelog.html with its shared site assets), a Chromium-based browser and
 Python 3. The check opens /changelog in a throwaway headless browser, as a desktop (1280 wide) and as a phone (390 wide, touch, mobile metrics), and reads what the page does:
 
   * the first page shows ten releases (five on the phone) and no others, the tabs name the pages by their versions, and the list of versions is folded;
@@ -114,6 +114,12 @@ def main():
             tab.emulate(width, height, profile["dpr"], mobile=profile["mobile"], touch=profile["mobile"])
             load(tab, url)
             st = state(tab)
+            check(tab.ev("""(function () {
+              var bar = document.querySelector('.screen > header.topnav.topnav--site[data-topnav-page="changelog"]');
+              return !!bar && !!bar.querySelector('#tabHistory') && bar.nextElementSibling.matches('.wrap.narrow') &&
+                bar.offsetWidth === document.documentElement.clientWidth &&
+                getComputedStyle(document.querySelector('.pt h1')).color === getComputedStyle(document.querySelector('.rel')).backgroundColor;
+            })()"""), "the full-width lobby bar precedes the content and the title and version badge share the theme accent")
             n = len(st["all"])
             pages = max(1, round(n / per + 1e-9))
             check(n >= 2 * per, "the page holds %d releases (more than two pages of %d)" % (n, per))
@@ -154,7 +160,7 @@ def main():
             geometry = json.loads(tab.ev("""(function () {
               var top = document.getElementById('pages-top'), foot = document.querySelector('.pager.foot'), box = top.getBoundingClientRect(), tabs = Array.prototype.slice.call(top.children);
               var widths = tabs.map(function (t) { return Math.round(t.getBoundingClientRect().width); }), rows = {};
-              tabs.forEach(function (t) { rows[t.offsetTop] = (rows[t.offsetTop] || 0) + 1; });                        // (offsetTop: the chosen tab is moved by a transform)
+              tabs.forEach(function (t) { rows[t.offsetTop] = (rows[t.offsetTop] || 0) + 1; });
               var inside = function (e, p) { var r = e.getBoundingClientRect(), q = p.getBoundingClientRect(); return r.left >= q.left - 1 && r.right <= q.right + 1; };
               var fb = foot.getBoundingClientRect();
               return JSON.stringify({ widths: widths, rows: Object.keys(rows).map(Number).sort(function (a, b) { return a - b; }).map(function (k) { return rows[k]; }),

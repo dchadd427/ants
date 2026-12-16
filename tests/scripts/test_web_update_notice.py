@@ -81,7 +81,7 @@ class ThePages(unittest.TestCase):
 
     def test_the_script_comes_after_the_bar_it_mounts_under(self):
         for name, (page, window) in STAMPED.items():
-            bar = '<header class="topnav' if name in ("game", "matches", "match", "admin") else '<header class="sb"'
+            bar = '<header class="topnav' if name in ("game", "matches", "match", "admin", "changelog") else '<header class="sb"'
             self.assertLess(page.index(bar), page.index("update_notice.js"), name)
 
     def test_the_game_page_hands_the_script_its_two_hooks_inside_the_block_that_the_node_check_runs(self):
