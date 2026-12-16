@@ -81,6 +81,7 @@ add_library(ants_app STATIC
     hud_chat.cpp
     hud_keys.cpp
     hud_pointer.cpp
+    group_special_queue.cpp
     minimap_tables.cpp
     map_preview.cpp
     map_thumbnail.cpp

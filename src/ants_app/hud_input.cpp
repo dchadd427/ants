@@ -11,6 +11,7 @@
 #include "ants_app/health_changes.hpp"
 #include "ants_net/sequencer.hpp"
 #include "ants_sim/game_strings.hpp"
+#include "ants_sim/group_special.hpp"
 
 namespace ants::app {
 
@@ -71,6 +72,26 @@ HUD::PanelMode HUD::panel_mode(const sim::WorldState& world) const {
         }
     }
     return PanelMode::None;
+}
+
+size_t HUD::selected_own_count(const sim::WorldState& world) const {
+    size_t own = 0u;
+    for (uint32_t id : selected_ant_ids_) {
+        for (const auto& a : world.ants) {
+            if (a.id == id && a.player_id == local_player_id_) {
+                ++own;
+                break;
+            }
+        }
+    }
+    if (own == 0u && selected_ant_id_ != 0u && selected_base_team_id_ < 0) {
+        for (const auto& a : world.ants) {
+            if (a.id == selected_ant_id_ && a.player_id == local_player_id_) {
+                return 1u;
+            }
+        }
+    }
+    return own;
 }
 
 bool HUD::homogeneous_type(const sim::WorldState& world, sim::AntType& type, bool for_orders) const {
@@ -164,6 +185,10 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
         }
     }
     if (slot_latched_[1] && query->is_special_target_valid(type, tile, false, local_player_id_)) return true;
+    if (panel == PanelMode::Ants && type == sim::AntType::Thief && selected_own_count(world) >= 2u &&
+        query->is_special_target_valid(type, tile, true, local_player_id_)) {
+        return true;
+    }
     return panel == PanelMode::OneAnt && query->is_special_target_valid(type, tile, true, local_player_id_);
 }
 
@@ -220,6 +245,10 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
             current_cursor_ = CursorType::Normal;
             return current_cursor_;
         }
+    }
+    if (special_paint_.active()) {
+        current_cursor_ = CursorType::Target;
+        return current_cursor_;
     }
 
     // 5. By panel mode
@@ -349,6 +378,7 @@ uint32_t HUD::order_selected(sim::SimulationEngine& sim, sim::TileCoord tile, bo
             }
         }
     }
+    special_queue_.release_ants(targets);
     return issue_group_order(sim, tile, special, attack, targets);
 }
 
@@ -454,6 +484,190 @@ void HUD::stop_selected(sim::SimulationEngine& sim) {
     const ChunkedResult result = submit_in_chunks(sim, cmd, own);
     post_status_id(sim::strings::kStopping);                                     // always posted (0x1028b43)
     if (result.left_out != 0) post_click_limit(own.size() - result.left_out);
+    special_queue_.release_ants(own);
+}
+
+uint32_t HUD::issue_multi_thief_raid(sim::SimulationEngine& sim, sim::TileCoord tile) {
+    const auto& world = sim.get_world_state();
+    std::vector<uint32_t> raw = selected_ant_ids_;
+    if (raw.empty() && selected_ant_id_ != 0u) raw.push_back(selected_ant_id_);
+    std::vector<uint32_t> targets;
+    targets.reserve(raw.size());
+    for (uint32_t aid : raw) {
+        for (const auto& a : world.ants) {
+            if (a.id == aid && a.player_id == local_player_id_ && a.hp > 0 && !a.is_drowning) {
+                targets.push_back(aid);
+                break;
+            }
+        }
+    }
+    if (targets.empty()) return 0u;
+
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    if (ally < sim::MAX_PLAYERS) {
+        if (const assets::AnthillSpawn* allied_hill = hill_at(world, tile.x, tile.y);
+            allied_hill != nullptr && allied_hill->team_id == ally) {
+            return order_selected(sim, tile, false, false);
+        }
+    }
+
+    const sim::GroupSpecialPlan plan = sim::plan_group_special_commands(
+        sim, local_player_id_, targets, {tile}, sim::GroupSpecialKind::ThiefRaid, kMaxCommandsPerClick);
+    if (plan.empty()) return 0u;
+
+    special_queue_.release_ants(targets);
+    slot2_attack_kind_ = false;
+    uint32_t total_needing = 0u;
+    uint32_t first_ack = 0u;
+    bool voiced = false;
+    for (const sim::Command& cmd : plan.commands) {
+        const sim::CommandResult res = submit_command(sim, cmd);
+        total_needing += res.needing_order;
+        if (!voiced && res.needing_order > 0u) {
+            voiced = true;
+            first_ack = res.ack_ant;
+        }
+    }
+    if (total_needing == 0u) {
+        if (plan.ants_left_out != 0u) post_click_limit(targets.size() - plan.ants_left_out);
+        return 0u;
+    }
+    if (first_ack != 0u) {
+        const uint32_t sound = sim::get_ability_voice_sound(sim::AntType::Thief);
+        if (sound != sim::NoVoice) play_sfx(sound);
+        post_status_id(sim::strings::kMyPleasure);
+    }
+    order_feedback(true, false);
+    if (plan.ants_left_out != 0u) post_click_limit(targets.size() - plan.ants_left_out);
+    return first_ack;
+}
+
+sim::GroupSpecialKind HUD::infer_visible_special_kind(const sim::SimulationEngine& sim,
+                                                      const sim::WorldState& world,
+                                                      sim::AntType type,
+                                                      const std::vector<sim::TileCoord>& tiles) const {
+    if (!sim::supports_group_special_paint(type)) return sim::GroupSpecialKind::None;
+    for (const sim::TileCoord& tile : tiles) {
+        if (!sim.grid().in_bounds(tile)) continue;
+        if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
+        const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
+        const auto& cell = sim.grid().get_cell(tile);
+        const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
+                                  world.are_allies(local_player_id_, cell.interactive_owner);
+        if (type == sim::AntType::Fire) {
+            if (cell.has_fire() && (!shrouded || allied_owner)) {
+                return sim::GroupSpecialKind::FireExtinguish;
+            }
+            if (shrouded && cell.has_fire() && !allied_owner) {
+                return sim::GroupSpecialKind::FireIgnite;
+            }
+            if (sim::is_group_special_tile_valid(sim, local_player_id_, sim::GroupSpecialKind::FireIgnite, tile) ||
+                sim::is_group_special_tile_transiently_blocked(sim, sim::GroupSpecialKind::FireIgnite, tile)) {
+                return sim::GroupSpecialKind::FireIgnite;
+            }
+        } else if (type == sim::AntType::Bomber) {
+            if (cell.has_bomb() && (!shrouded || allied_owner)) {
+                return sim::GroupSpecialKind::BomberDefuse;
+            }
+            if (shrouded && cell.has_bomb() && !allied_owner) {
+                return sim::GroupSpecialKind::BomberPlant;
+            }
+            if (sim::is_group_special_tile_valid(sim, local_player_id_, sim::GroupSpecialKind::BomberPlant, tile) ||
+                sim::is_group_special_tile_transiently_blocked(sim, sim::GroupSpecialKind::BomberPlant, tile)) {
+                return sim::GroupSpecialKind::BomberPlant;
+            }
+        }
+    }
+    return sim::GroupSpecialKind::None;
+}
+
+std::vector<sim::TileCoord> HUD::filter_visible_special_tiles(const sim::SimulationEngine& sim,
+                                                              const sim::WorldState& world,
+                                                              sim::GroupSpecialKind kind,
+                                                              const std::vector<sim::TileCoord>& tiles) const {
+    std::vector<sim::TileCoord> out;
+    out.reserve(tiles.size());
+    for (const sim::TileCoord& tile : tiles) {
+        if (!sim.grid().in_bounds(tile)) continue;
+        if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) continue;
+        if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y)) {
+            const auto& cell = sim.grid().get_cell(tile);
+            const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
+                                      world.are_allies(local_player_id_, cell.interactive_owner);
+            if (kind == sim::GroupSpecialKind::BomberDefuse && (!cell.has_bomb() || !allied_owner)) continue;
+            if (kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) continue;
+        }
+        out.push_back(tile);
+    }
+    return out;
+}
+
+GroupSpecialDispatchResult HUD::commit_group_special_tiles(sim::SimulationEngine& sim,
+                                                           const std::vector<sim::TileCoord>& tiles,
+                                                           bool append) {
+    GroupSpecialDispatchResult empty_res;
+    if (tiles.empty() || view_only_) return empty_res;
+    const auto& sim_world = sim.get_world_state();
+    std::vector<uint32_t> raw = selected_ant_ids_;
+    if (raw.empty() && selected_ant_id_ != 0u) raw.push_back(selected_ant_id_);
+    std::vector<uint32_t> targets;
+    targets.reserve(raw.size());
+    for (uint32_t aid : raw) {
+        for (const auto& a : sim_world.ants) {
+            if (a.id == aid && a.player_id == local_player_id_ && a.hp > 0 && !a.is_drowning) {
+                targets.push_back(aid);
+                break;
+            }
+        }
+    }
+    if (targets.empty()) return empty_res;
+
+    sim::AntType common_type = sim::AntType::Worker;
+    if (!sim::is_homogeneous_group_special(sim, local_player_id_, targets, common_type) ||
+        !sim::supports_group_special_paint(common_type)) {
+        return empty_res;
+    }
+
+    const sim::WorldState& drawn = world_of(sim);
+    const sim::GroupSpecialKind kind = infer_visible_special_kind(sim, drawn, common_type, tiles);
+    if (kind == sim::GroupSpecialKind::None) return empty_res;
+
+    const std::vector<sim::TileCoord> visible_tiles = filter_visible_special_tiles(sim, drawn, kind, tiles);
+    if (visible_tiles.empty()) return empty_res;
+
+    const auto submit_fn = [this, &sim](const sim::Command& cmd) {
+        return submit_command(sim, cmd);
+    };
+    const GroupSpecialDispatchResult res = special_queue_.submit_tiles(
+        sim, local_player_id_, targets, visible_tiles, append, submit_fn, kind);
+
+    if (res.commands_sent > 0u) {
+        slot2_attack_kind_ = false;
+        if (!res.dispatched_tiles.empty()) {
+            const sim::TileCoord& marker_tile = res.dispatched_tiles.front();
+            spawn_click_marker(marker_tile.x * TILE_SIZE + TILE_SIZE / 2,
+                               marker_tile.y * TILE_SIZE + TILE_SIZE / 2);
+        }
+        if (res.ack_ant != 0u) {
+            const uint32_t sound = sim::get_ability_voice_sound(common_type);
+            if (sound != sim::NoVoice) play_sfx(sound);
+            if (common_type == sim::AntType::Fire) post_status_id(sim::strings::kBurn);
+        }
+        order_feedback(true, false);
+    } else if (res.queued_tiles > 0u) {
+        const sim::TileCoord& marker_tile = visible_tiles.front();
+        spawn_click_marker(marker_tile.x * TILE_SIZE + TILE_SIZE / 2,
+                           marker_tile.y * TILE_SIZE + TILE_SIZE / 2);
+    }
+    return res;
+}
+
+size_t HUD::tick_special_queue(sim::SimulationEngine& sim) {
+    if (view_only_ || special_queue_.empty()) return 0u;
+    const auto submit_fn = [this, &sim](const sim::Command& cmd) {
+        return submit_command(sim, cmd);
+    };
+    return special_queue_.tick(sim, submit_fn);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -517,10 +731,17 @@ void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int3
             spawn_click_marker(world_x, world_y);
             order_selected(sim, tile, false, false);
             return;
-        case CursorType::Target:                               // mode 4: special 1
+        case CursorType::Target: {                             // mode 4: special 1
             spawn_click_marker(world_x, world_y);
-            order_selected(sim, tile, true, false);
+            sim::AntType common = sim::AntType::Worker;
+            if (panel_mode(world) == PanelMode::Ants && homogeneous_type(world, common, true) &&
+                common == sim::AntType::Thief && selected_own_count(world) >= 2u) {
+                issue_multi_thief_raid(sim, tile);
+            } else {
+                order_selected(sim, tile, true, false);
+            }
             return;
+        }
         case CursorType::Attack: {                             // mode 5: the order targets the tile of the ant under the pointer (FUN_01026904)
             spawn_click_marker(world_x, world_y);
             if (const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y)) {
@@ -565,6 +786,14 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
         const int32_t mh = static_cast<int32_t>(sim.grid().height());
         minimap_point_px(press_x, press_y, mw * 32, mh * 32, wx, wy, minimap_rect_for_map(mw, mh));
         const sim::TileCoord tile{wx / 32, wy / 32};
+        sim::AntType common = sim::AntType::Worker;
+        if (panel == PanelMode::Ants && homogeneous_type(world, common, true) &&
+            common == sim::AntType::Thief && selected_own_count(world) >= 2u &&
+            special_target(&sim, world, tile, panel)) {
+            spawn_click_marker(wx, wy);
+            issue_multi_thief_raid(sim, tile);
+            return;
+        }
         const bool special = panel == PanelMode::OneAnt && special_target(&sim, world, tile, panel);
         spawn_click_marker(wx, wy);
         order_selected(sim, tile, special, false);
@@ -595,6 +824,11 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
     const bool on_ally_ant = pressed_ant != nullptr && ally < sim::MAX_PLAYERS && pressed_ant->player_id == ally;
     sim::AntType type = sim::AntType::Worker;
     const bool homogeneous = homogeneous_type(world, type, true);
+    if (!on_ally_ant && mode == CursorType::Target && panel == PanelMode::Ants &&
+        homogeneous && type == sim::AntType::Thief && selected_own_count(world) >= 2u) {
+        issue_multi_thief_raid(sim, tile);
+        return;
+    }
     const bool move = on_ally_ant || panel == PanelMode::Ants || !homogeneous || type == sim::AntType::Worker || type == sim::AntType::Combat;
     order_selected(sim, tile, !move, false);
 }

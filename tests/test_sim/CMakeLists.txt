@@ -533,3 +533,19 @@ target_include_directories(test_tactical_fog PRIVATE
 )
 
 add_test(NAME test_tactical_fog COMMAND test_tactical_fog)
+
+# Group special commands (Issue #79): multi-Thief simultaneous raid, cooperative multi-Fire / multi-Bomber planning and lockstep determinism
+add_executable(test_group_specials
+    test_group_specials.cpp
+)
+
+target_link_libraries(test_group_specials PRIVATE
+    ants_sim
+    ants_assets
+)
+
+target_include_directories(test_group_specials PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+)
+
+add_test(NAME test_group_specials COMMAND test_group_specials)

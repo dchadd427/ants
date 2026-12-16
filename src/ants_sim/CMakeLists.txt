@@ -21,6 +21,7 @@ add_library(ants_sim STATIC
     event_queue.cpp
     order_claims.cpp
     tutorial_hooks.cpp
+    group_special.cpp
 )
 
 target_include_directories(ants_sim PUBLIC
