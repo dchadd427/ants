@@ -1077,8 +1077,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
-        const uint64_t pose_hash = units_.shadow_pose_hash();
-        const bool units_moved = (pose_hash != last_shadow_pose_hash_);
+        const uint64_t pose_hash = combine_shadow_pose_hashes(
+            units_.shadow_pose_hash(), items_.dynamic_shadow_pose_hash());
+        const bool dynamic_moved = (pose_hash != last_shadow_pose_hash_);
         const float sun_delta =
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
             std::fabs(preset.terrain.key_dir[1] - last_shadow_key_dir_[1]) +
@@ -1093,17 +1094,18 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
         const bool within_shadow_pad = (pan_dx <= pad_x) && (pan_dz <= pad_z);
         const bool is_panning = (pan_dx > 0.01f) || (pan_dz > 0.01f);
 #if defined(__EMSCRIPTEN__)
-        // Split WebGL2 shadows: static shadow_tex_ (hills, props, items, grass) stays cached while
-        // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants
-        // and carried lunchboxes so walking ants never bake ghost shadows into shadow_tex_.
+        // Split WebGL2 shadows: static shadow_tex_ (hills, props, static items, grass) stays cached while
+        // within_shadow_pad is true (rebuilt only on leaving the pad); 1024^2 shadow_dyn_tex_ renders ants,
+        // carried lunchboxes, and spinning power-ups smoothly every frame without baking stale shadows.
         const bool split_dyn = (shadow_dyn_fbo_ != 0u && shadow_dyn_tex_ != 0u);
+        const size_t dyn_item_count = items_.dynamic_shadow_instance_count();
         const size_t static_item_count = split_dyn
-            ? (item_count >= carried_lunchboxes_.size() ? (item_count - carried_lunchboxes_.size()) : 0u)
+            ? (item_count >= dyn_item_count ? (item_count - dyn_item_count) : 0u)
             : item_count;
-        const size_t dyn_unit_count = split_dyn ? (unit_count + carried_lunchboxes_.size()) : unit_count;
+        const size_t dyn_unit_count = split_dyn ? (unit_count + dyn_item_count) : unit_count;
         const float web_shadow_dt = web_shadow_cadence_for(view.graphics_quality, web_is_mobile_gpu());
         const float time_since_dyn = std::fabs(view.time_sec - last_shadow_dyn_time_sec_);
-        const bool web_motion_ok = !units_moved || (web_shadow_dt > 0.0f && time_since_dyn < web_shadow_dt);
+        const bool web_motion_ok = !dynamic_moved || (web_shadow_dt > 0.0f && time_since_dyn < web_shadow_dt);
         const bool static_unchanged =
             shadow_valid_ && !flyover && within_shadow_pad &&
             (is_panning || static_item_count == last_shadow_items_) &&
@@ -1154,8 +1156,9 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
-        // ONLY when visible units have not moved/animated; always sync immediately on ant motion/pose steps.
-        const bool sim_unchanged = !units_moved && ((world.match_time_remaining_ms > 0u)
+        // ONLY when visible units and spinning power-ups have not moved/animated; always sync immediately
+        // on ant motion/pose steps or power-up spin/hover updates.
+        const bool sim_unchanged = !dynamic_moved && ((world.match_time_remaining_ms > 0u)
             ? (last_shadow_match_ms_ != UINT32_MAX &&
                (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
                              : (world.match_time_remaining_ms == last_shadow_match_ms_)))

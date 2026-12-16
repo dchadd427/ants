@@ -167,6 +167,11 @@ public:
         return static_cast<uint64_t>(kWebDynShadowMapSize) * static_cast<uint64_t>(kWebDynShadowMapSize) * 4ull;
     }
 
+    static constexpr uint64_t combine_shadow_pose_hashes(uint64_t unit_pose_hash,
+                                                         uint64_t dynamic_item_pose_hash) noexcept {
+        return unit_pose_hash ^ (dynamic_item_pose_hash * UINT64_C(0x9E3779B97F4A7C15));
+    }
+
     static constexpr int32_t web_shadow_map_size_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
         (void)is_mobile;
         switch (quality) {
@@ -394,6 +399,8 @@ public:
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
     const std::vector<uint8_t>& terrain_fog_bytes() const noexcept { return terrain_.fog_bytes(); }
     size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
+    size_t last_dynamic_shadow_item_count() const noexcept { return items_.dynamic_shadow_instance_count(); }
+    uint64_t last_dynamic_shadow_item_hash() const noexcept { return items_.dynamic_shadow_pose_hash(); }
     uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }
     uint64_t approx_vram_bytes() const noexcept;

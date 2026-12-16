@@ -104,8 +104,28 @@ void ItemsRenderer3D::shutdown() noexcept {
     last_time_sec_ = -1.0f;
     has_initial_frame_ = false;
     lunchbox_item_idx_ = -1;
+    dynamic_shadow_pose_hash_ = kDynamicShadowHashSeed;
+    dynamic_shadow_instances_ = 0u;
     loaded_count_ = 0u;
     vram_bytes_ = 0u;
+}
+
+uint64_t ItemsRenderer3D::mix_dynamic_shadow_instance(uint64_t hash,
+                                                      int32_t item_idx,
+                                                      const InstanceData3D& inst) noexcept {
+    const uint64_t qid = static_cast<uint64_t>(static_cast<uint32_t>(item_idx));
+    const uint64_t qx = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.x * 64.0f))));
+    const uint64_t qy = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.y * 64.0f))));
+    const uint64_t qz = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.z * 64.0f))));
+    const uint64_t qyaw = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.yaw * 64.0f))));
+    const uint64_t qpose = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.pose_row * 8.0f))));
+    const uint64_t qscale = static_cast<uint64_t>(static_cast<uint32_t>(static_cast<int32_t>(std::floor(inst.scale * 32.0f))));
+    hash ^= (qid * UINT64_C(0x517CC1B727220A95)) ^
+            (qx * UINT64_C(0x9E3779B97F4A7C15)) ^ (qy * UINT64_C(0xD6E8FEB86659FD93)) ^
+            (qz * UINT64_C(0xBF58476D1CE4E5B9)) ^ (qyaw * UINT64_C(0x94D049BB133111EB)) ^
+            (qpose * UINT64_C(0x2545F4914F6CDD1D)) ^ (qscale * UINT64_C(0xA0761D6478BD642F));
+    hash *= UINT64_C(1099511628211);
+    return hash;
 }
 
 const GlModelAsset* ItemsRenderer3D::ensure_loaded(int32_t item_idx,
@@ -253,6 +273,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     draw_groups_.clear();
     fire_emitters_.clear();
     spark_emitters_.clear();
+    dynamic_shadow_pose_hash_ = kDynamicShadowHashSeed;
+    dynamic_shadow_instances_ = 0u;
 
     if (scene.map_width == 0u || scene.map_height == 0u) return;
 
@@ -619,25 +641,38 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
         }
     }
 
-    // Flatten static/map items into single frame instance vector for one GPU upload
+    // Flatten static/map items into single frame instance vector for one GPU upload.
+    // Spinning power-ups are marked is_dynamic_shadow so WebGL2 renders them in shadow_dyn_tex_
+    // (never baking stale rotated shadows into the cached static shadow map) and both OpenGL 3.3
+    // and WebGL2 refresh their shadows smoothly every frame via dynamic_shadow_pose_hash_.
     for (int32_t item_idx : active_item_order_) {
         const auto& vec = buckets_[item_idx];
         if (vec.empty()) continue;
-        const GlModelAsset* asset = models_[static_cast<size_t>(item_idx)].get();
+        const size_t uidx = static_cast<size_t>(item_idx);
+        const GlModelAsset* asset = models_[uidx].get();
         if (asset == nullptr) continue;
         const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
         const uint32_t count = static_cast<uint32_t>(vec.size());
         flat_instances_.insert(flat_instances_.end(), vec.begin(), vec.end());
+        const bool skip_sh = skip_shadow_[uidx] != 0u;
+        const bool is_pu = is_powerup_[uidx] != 0u;
+        const bool is_dyn = item_uses_dynamic_shadow(is_pu, skip_sh);
+        if (is_dyn) {
+            dynamic_shadow_instances_ += vec.size();
+            for (const InstanceData3D& inst : vec) {
+                dynamic_shadow_pose_hash_ = mix_dynamic_shadow_instance(dynamic_shadow_pose_hash_, item_idx, inst);
+            }
+        }
         draw_groups_.push_back(DrawGroup{
             asset,
             base,
             count,
-            skip_shadow_[static_cast<size_t>(item_idx)] != 0u,
-            is_grass_[static_cast<size_t>(item_idx)] != 0u,
+            skip_sh,
+            is_grass_[uidx] != 0u,
             asset->is_jello(),
-            is_powerup_[static_cast<size_t>(item_idx)] != 0u,
-            is_canopy_[static_cast<size_t>(item_idx)] != 0u,
-            false
+            is_pu,
+            is_canopy_[uidx] != 0u,
+            is_dyn
         });
     }
 
@@ -650,16 +685,24 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             const uint32_t base = static_cast<uint32_t>(flat_instances_.size());
             const uint32_t count = static_cast<uint32_t>(carried_lunchboxes.size());
             flat_instances_.insert(flat_instances_.end(), carried_lunchboxes.begin(), carried_lunchboxes.end());
+            const bool lb_skip = skip_shadow_[static_cast<size_t>(lunchbox_item_idx_)] != 0u;
+            const bool lb_dyn = !lb_skip;
+            if (lb_dyn) {
+                dynamic_shadow_instances_ += carried_lunchboxes.size();
+                for (const InstanceData3D& inst : carried_lunchboxes) {
+                    dynamic_shadow_pose_hash_ = mix_dynamic_shadow_instance(dynamic_shadow_pose_hash_, lunchbox_item_idx_, inst);
+                }
+            }
             draw_groups_.push_back(DrawGroup{
                 asset,
                 base,
                 count,
-                skip_shadow_[static_cast<size_t>(lunchbox_item_idx_)] != 0u,
+                lb_skip,
                 false,
                 asset->is_jello(),
                 false,
                 false,
-                true
+                lb_dyn
             });
         }
     }
