@@ -18,7 +18,7 @@ URL_RE = re.compile(r"https?://[^\s<>\"']{1,500}\Z")
 ERRORS = {
     "bridge_off": (503, "The Discord bridge is disabled."),
     "bad_key": (401, "Missing, expired, revoked, or invalid API key."),
-    "read_only": (403, "This API key has read-only scope and cannot post messages."),
+    "read_only": (403, "This API key has read-only scope and cannot perform write actions."),
     "channel_not_allowed": (403, "This channel is blocked by the server-side disallow list or is outside the configured guild."),
     "unknown_tool": (400, "Unknown tool."),
     "bad_request": (400, "Invalid request body."),
@@ -39,13 +39,14 @@ class Tool:
     description: str
     schema: dict
     untrusted_fields: tuple = ()
+    idempotent: bool = None
 
     def annotations(self):
         return {
             "title": self.title,
             "readOnlyHint": self.scope == READ,
             "destructiveHint": False,
-            "idempotentHint": self.scope == READ,
+            "idempotentHint": (self.scope == READ) if self.idempotent is None else bool(self.idempotent),
             "openWorldHint": self.scope == WRITE,
         }
 
@@ -59,9 +60,9 @@ TOOLS_LIST = (
         name="list_channels",
         title="List accessible Discord guild channels",
         scope=READ,
-        description="List Discord channels in the configured guild that are not blocked by the site Owner's disallow list, including whether posting is permitted on each channel.",
+        description="List Discord channels in the configured guild that are not blocked by the site Owner's disallow list, including whether posting is permitted on each channel and available_tags for forum channels.",
         schema={"type": "object", "additionalProperties": False, "properties": {}},
-        untrusted_fields=("channels[].label", "channels[].name", "channels[].topic"),
+        untrusted_fields=("channels[].label", "channels[].name", "channels[].topic", "channels[].available_tags[].name"),
     ),
     Tool(
         name="list_threads",
@@ -122,15 +123,16 @@ TOOLS_LIST = (
     ),
     Tool(
         name="post_message",
-        title="Post a message or formatted announcement to a guild channel",
+        title="Post a message or formatted announcement to a guild channel or thread",
         scope=WRITE,
-        description="Post a text message and/or a formatted embed (e.g. What's New release announcement with fields & footer) to an accessible Discord guild channel that is not write-blocked. Mentions (@everyone, @here, roles, users) are disabled server-side.",
+        description="Post a text message and/or a formatted embed (e.g. What's New release announcement with fields & footer, or a reply inside a forum post/thread) to an accessible Discord guild channel that is not write-blocked. Mentions (@everyone, @here, roles, users) are disabled server-side.",
         schema={
             "type": "object",
             "required": ["channel_id"],
             "additionalProperties": False,
             "properties": {
                 "channel_id": _snowflake_schema("Discord guild channel ID (must not be blocked or marked read-only on the disallow list)."),
+                "thread_id": _snowflake_schema("Optional thread/forum-post ID whose parent_id must match channel_id."),
                 "content": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Message text (1 to 2000 characters). Required unless embed is provided."},
                 "embed": {
                     "type": "object",
@@ -161,6 +163,33 @@ TOOLS_LIST = (
             },
         },
         untrusted_fields=(),
+    ),
+    Tool(
+        name="update_thread",
+        title="Update a forum post or thread (archive, lock, tags, or title)",
+        scope=WRITE,
+        description="Update an existing forum post or thread inside an accessible, non-write-blocked guild channel: close/reopen (archived), lock/unlock (locked), set forum applied_tags (0 to 5 tag IDs), and/or rename (name). At least one patch field is required.",
+        schema={
+            "type": "object",
+            "required": ["channel_id", "thread_id"],
+            "additionalProperties": False,
+            "properties": {
+                "channel_id": _snowflake_schema("Discord guild parent/forum channel ID (must not be blocked or marked read-only on the disallow list)."),
+                "thread_id": _snowflake_schema("Thread/forum-post ID whose parent_id must match channel_id."),
+                "archived": {"type": "boolean", "description": "Set true to archive/close the thread or forum post, or false to reopen it."},
+                "locked": {"type": "boolean", "description": "Set true to lock the thread, or false to unlock it."},
+                "applied_tags": {
+                    "type": "array",
+                    "minItems": 0,
+                    "maxItems": 5,
+                    "items": _snowflake_schema("Discord forum tag snowflake ID (see list_channels available_tags)."),
+                    "description": "Forum tag snowflake IDs to apply to the post (0 to 5).",
+                },
+                "name": {"type": "string", "minLength": 1, "maxLength": 100, "description": "New title for the thread/forum post (1 to 100 characters)."},
+            },
+        },
+        untrusted_fields=("name",),
+        idempotent=True,
     ),
 )
 
@@ -259,6 +288,9 @@ def validate_arguments(name, args):
         return None, {"channel_id": channel_id, "thread_id": thread_id, "query": query.strip(), "author": author.strip() if author else None, "limit": limit, "scan_limit": scan_limit, "before": before}
 
     if name == "post_message":
+        thread_id = args.get("thread_id")
+        if thread_id is not None and not _is_snowflake(thread_id):
+            return ("bad_args", "thread_id must be a valid Discord snowflake."), None
         content = args.get("content", "")
         if "content" in args and (not isinstance(content, str) or not 1 <= len(content) <= 2000 or not content.strip()):
             return ("bad_args", "content must be a non-empty string up to 2000 characters."), None
@@ -309,7 +341,42 @@ def validate_arguments(name, args):
                 return ("bad_args", "embed must include at least title, description, or fields."), None
         if not content and embed is None:
             return ("bad_args", "Provide content, embed, or both."), None
-        return None, {"channel_id": channel_id, "content": content, "embed": embed}
+        return None, {"channel_id": channel_id, "thread_id": thread_id, "content": content, "embed": embed}
+
+    if name == "update_thread":
+        thread_id = args.get("thread_id")
+        if not _is_snowflake(thread_id):
+            return ("bad_args", "thread_id must be a valid Discord snowflake."), None
+        patch = {}
+        if "archived" in args:
+            if type(args["archived"]) is not bool:
+                return ("bad_args", "archived must be a boolean."), None
+            patch["archived"] = args["archived"]
+        if "locked" in args:
+            if type(args["locked"]) is not bool:
+                return ("bad_args", "locked must be a boolean."), None
+            patch["locked"] = args["locked"]
+        if "applied_tags" in args:
+            raw_tags = args["applied_tags"]
+            if not isinstance(raw_tags, list) or len(raw_tags) > 5:
+                return ("bad_args", "applied_tags must be a list of 0 to 5 Discord snowflakes."), None
+            clean_tags = []
+            seen_tags = set()
+            for tag_id in raw_tags:
+                if not _is_snowflake(tag_id):
+                    return ("bad_args", "Each applied_tags entry must be a valid Discord snowflake."), None
+                if tag_id not in seen_tags:
+                    seen_tags.add(tag_id)
+                    clean_tags.append(tag_id)
+            patch["applied_tags"] = clean_tags
+        if "name" in args:
+            raw_name = args["name"]
+            if not isinstance(raw_name, str) or len(raw_name) > 100 or not 1 <= len(raw_name.strip()) <= 100:
+                return ("bad_args", "name must be a non-empty string up to 100 characters."), None
+            patch["name"] = raw_name.strip()
+        if not patch:
+            return ("bad_args", "Specify at least one of archived, locked, applied_tags, or name."), None
+        return None, {"channel_id": channel_id, "thread_id": thread_id, "patch": patch}
 
     return ("unknown_tool", "Unknown tool."), None
 
@@ -355,7 +422,7 @@ def format_thread(raw):
     if not isinstance(tid, str):
         return None
     meta = raw.get("thread_metadata") if isinstance(raw.get("thread_metadata"), dict) else {}
-    return {
+    out = {
         "id": tid,
         "name": str(raw.get("name", "")),
         "parent_id": str(raw.get("parent_id", "")),
@@ -365,3 +432,6 @@ def format_thread(raw):
         "message_count": int(raw.get("message_count", 0)) if type(raw.get("message_count")) is int else 0,
         "created_at": str(meta.get("create_timestamp", "")),
     }
+    if isinstance(raw.get("applied_tags"), list):
+        out["applied_tags"] = [t for t in raw["applied_tags"] if isinstance(t, str) and config.SNOWFLAKE.match(t)]
+    return out
