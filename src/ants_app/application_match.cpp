@@ -690,10 +690,13 @@ void Application::quit() {
         emscripten_run_script("if (window.antsPlayerLeave && typeof window.antsPlayerLeave.disarm === 'function') window.antsPlayerLeave.disarm(); window.location.reload();");
     }
 #else
-    // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving
-    // a match or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT)
-    // exits the entire application.
+    // Interactive desktop play returns to the Map Selection lobby when leaving a single-player match
+    // or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT) exits
+    // the entire application. Direct-CLI networked runs (where `network_active()` is true without
+    // Start Menu; menu-launched network matches return to Start Menu in `leave_game()`) exit cleanly
+    // instead of stranding the user on a local Map Select screen.
     const bool lobby_available = !launched_from_external_lobby() &&
+                                 !network_active() &&
                                  (menu_enabled_ || config_.start_in_map_select);
     if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
         return_to_map_select();
