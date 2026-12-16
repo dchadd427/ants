@@ -280,6 +280,30 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   font-size: 10.5px;
 }
 
+.desktop-handoff-bar {
+  background:
+    linear-gradient(90deg, rgba(14, 42, 62, 0.94) 0%, rgba(12, 26, 36, 0.92) 55%, rgba(14, 21, 31, 0.94) 100%);
+  border-bottom-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(125, 211, 252, 0.16);
+}
+.desktop-handoff-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.24), 0 0 10px rgba(56, 189, 248, 0.85);
+  animation: none;
+}
+.desktop-handoff-status {
+  color: #bae6fd;
+}
+.desktop-handoff-pill {
+  background: rgba(14, 116, 144, 0.28);
+  border-color: rgba(56, 189, 248, 0.48);
+  color: #e0f2fe;
+}
+.desktop-handoff-note {
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
 .avatar {
   width: 32px; height: 32px; border-radius: 50%; position: relative; flex-shrink: 0; overflow: hidden;
   background: linear-gradient(135deg, #168a4a, #0e4a2b); border: 1.5px solid var(--gold);
@@ -3420,6 +3444,18 @@ dialog.map-picker-dialog[open] {
   background: rgba(79, 70, 229, 0.12);
   border-color: rgba(79, 70, 229, 0.42);
   color: #3730a3;
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .desktop-handoff-bar {
+  background: linear-gradient(90deg, rgba(2, 132, 199, 0.13) 0%, var(--glass, rgba(255, 255, 255, 0.92)) 60%);
+  border-bottom-color: rgba(2, 132, 199, 0.38);
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .desktop-handoff-status {
+  color: #0369a1;
+}
+:is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .desktop-handoff-pill {
+  background: rgba(2, 132, 199, 0.12);
+  border-color: rgba(2, 132, 199, 0.42);
+  color: #0369a1;
 }
 :is([data-theme="sunlit-sandstone"], [data-theme="meadow-morning"], [data-theme="picnic-linen"], [data-theme="glacier-daylight"], [data-theme="honeycomb-ivory"], [data-theme="lavender-mist"]) .mobile-tab-bar {
   box-shadow: 0 -4px 16px var(--lt-shadow-sm);

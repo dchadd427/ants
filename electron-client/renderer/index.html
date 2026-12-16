@@ -185,6 +185,21 @@
       </div>
     </div>
 
+    <!-- Desktop App Handoff Banner (shown in Web tab after handing a lobby room off to the Desktop App) -->
+    <div id="desktopHandoffBar" class="active-room-bar desktop-handoff-bar hidden" role="status" aria-live="polite">
+      <div class="active-room-info">
+        <span class="active-room-dot desktop-handoff-dot" aria-hidden="true"></span>
+        <span class="active-room-status desktop-handoff-status">Opened in Desktop App</span>
+        <span class="active-room-sep" aria-hidden="true">&middot;</span>
+        <span id="desktopHandoffRoomPill" class="active-room-slot-pill desktop-handoff-pill">Lobby #1</span>
+        <span id="desktopHandoffNote" class="desktop-handoff-note">Left this browser seat so you only occupy one seat.</span>
+      </div>
+      <div class="active-room-actions">
+        <button id="btnDesktopHandoffRejoin" class="btn-sm btn-emerald active-room-return-btn" type="button">Rejoin in Browser</button>
+        <button id="btnDesktopHandoffDismiss" class="btn-sm btn-ghost active-room-leave-btn" type="button">Dismiss</button>
+      </div>
+    </div>
+
     <!-- Main Workspace -->
     <div class="workspace">
       <div class="center-col">
