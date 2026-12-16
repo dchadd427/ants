@@ -40,7 +40,7 @@ test('Issue #146: lobby Fog of War control uses plain Off / On label without 3-S
   );
 });
 
-test('Issue #146: Web platform_bridge.js propagates fog=on on non-bot /play launches and player_boot.js parses it', async () => {
+test('Issue #146 & #74: Web platform_bridge.js propagates fog=on on /play launches (with or without bots) and player_boot.js parses it', async () => {
   function runWebLaunch(opts) {
     let navigatedUrl = '';
     const sandbox = {
@@ -90,7 +90,7 @@ test('Issue #146: Web platform_bridge.js propagates fog=on on non-bot /play laun
     userInitiated: true,
   });
   assert.equal(fogWithBots.ok, true);
-  assert.equal(new URL(fogWithBots.url).searchParams.get('fog'), null);
+  assert.equal(new URL(fogWithBots.url).searchParams.get('fog'), 'on');
 
   // Confirm web/player_boot.js accepts fog=on and emits --fog
   const bootJs = readRepo('web/player_boot.js');
@@ -99,7 +99,12 @@ test('Issue #146: Web platform_bridge.js propagates fog=on on non-bot /play laun
   const allowed = fogMatch[1].split('|');
   assert.ok(allowed.includes('on'), 'web/player_boot.js must accept fog=on');
 
-  // Confirm desktop launch_args.js emits --fog for solo non-bot launches
+  // Confirm desktop launch_args.js emits --fog for solo launches (with or without bots)
   const desktopFog = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: true }, { resolution: '1920x1080', displayMode: 'borderless' });
   assert.ok(desktopFog.includes('--fog'), 'Electron desktop solo launch must pass --fog');
+  const desktopFogBots = buildGameArgs(
+    { map: 'TREASURE.LVL', player: 0, fog: true, bots: [{ seat: 1, level: 'hard' }] },
+    { resolution: '1920x1080', displayMode: 'borderless' }
+  );
+  assert.ok(desktopFogBots.includes('--fog'), 'Electron desktop solo+bot launch must pass --fog');
 });

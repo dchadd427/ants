@@ -2170,6 +2170,7 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
     updateProfileHeader: () => {},
     updateNavStats: () => {},
     refreshPlayIdentity: () => {},
+    refreshRejoinMatchOffer: () => {},
     renderLobbyView: () => {},
     renderSeatCards: () => { seatCardRenders++; },
     sendHubPresence: (force) => {
