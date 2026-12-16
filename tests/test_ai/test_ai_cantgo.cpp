@@ -389,6 +389,7 @@ void run_cantgo_tests() {
                 ArenaSpec spec;
                 spec.level = &level_of("TREASURE");
                 spec.seed = seed;
+                spec.camera_enabled = false;
                 for (uint8_t seat = 0; seat < 4; ++seat) {
                     BotSpec b;
                     b.seat = seat;
@@ -396,7 +397,17 @@ void run_cantgo_tests() {
                     b.level = Level::Hard;
                     spec.bots.push_back(b);
                 }
-                spec.factory = [aware](const BotSpec& b) { return std::make_unique<StandardBot>(b.level, b.style, [aware](LevelPlan& p) { without_kill_batch(p); without_thief_batch(p); p.cantgo_aware = aware; }); };      // (the kill batch refuses fewer orders by itself: AI31.4; the thief batch plays another game of the same matches, and the ratio of this test is a sample of sixteen: it is measured without it)
+                // Compare the original can't-go rules on the same pre-Round-5 / pre-camera plan.
+                // The kill, Thief, and hazard-reposition batches also change which orders are issued.
+                spec.factory = [aware](const BotSpec& b) {
+                    return std::make_unique<StandardBot>(b.level, b.style, [aware](LevelPlan& p) {
+                        without_kill_batch(p);
+                        without_thief_batch(p);
+                        p.hazard_reposition = false;
+                        p.r5_tactics = false;
+                        p.cantgo_aware = aware;
+                    });
+                };
                 const ArenaResult r = play_match(spec);
                 ASSERT_TRUE(r.error.empty());
                 ASSERT_TRUE(r.match_over);

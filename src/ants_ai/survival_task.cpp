@@ -65,10 +65,20 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
         const AntView* lethal = nullptr;
         const AntView* hazard = nullptr;
         const AntView* nearest = nullptr;
+        bool thief_at_own_hole = false;
+        bool combat_near = false;
+        int nearby = 0;
+        const AntView* strike = nullptr;
         bool fire_near = false;
         for (const auto& e : v.others()) {
-            if (!e.hp || e.team == v.ally() || busy_ticks(e.state) == kNoContact) continue;
+            if (!e.hp || e.team == v.ally()) continue;
+            if (e.type == Type::Thief && e.tile.chebyshev_dist(hill.raid) <= 5) thief_at_own_hole = true;
+            if (busy_ticks(e.state) == kNoContact) continue;
             const int32_t gap = a.tile.chebyshev_dist(e.tile);
+            if (gap <= 3 && e.type == Type::Combat) combat_near = true;
+            if (gap <= 2 && e.type != Type::Fire) ++nearby;
+            if (a.type == Type::Fire && gap == 1 && attackable(v, e, true) &&
+                (e.hp <= blow_damage(a.type) || TradeEvaluator{v}.score(a, e) >= 0)) strike = &e;
             if (gap <= 4 && e.type == Type::Fire) fire_near = true;
             if (!nearest || gap < a.tile.chebyshev_dist(nearest->tile)) nearest = &e;
             if (finish(v, hill, a, e)) lethal = &e;
@@ -85,7 +95,8 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
             c.ledger.take(a.id, survival);
             continue;
         }
-        if (v.hill_enterable() && (job.healing || a.hp <= 3 || (top_up && a.tile.chebyshev_dist(hill.queue) <= 9))) {
+        const bool defending = thief_at_own_hole && a.hp >= 5 && a.tile.chebyshev_dist(hill.raid) <= 5;
+        if (v.hill_enterable() && (job.healing || a.hp <= 3 || (top_up && !defending && a.tile.chebyshev_dist(hill.queue) <= 9))) {
             const int32_t walk = home_distance(v, a, hill);
             if (walk < kNoContact && (job.healing || a.hp <= 2 || (top_up && walk <= 8) ||
                 (a.hp <= 3 && (walk <= 18 || distance <= 5 || now < job.hurt_until))) && c.ledger.take(a.id, survival)) {
@@ -101,11 +112,17 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
         // Reserve the escape while its click is in transit. Repeating it every
         // look can starve the command bucket before the first step completes.
         const auto evade = [&](Tile dest) {
-            if (!stunned && !job.landing && !job.healing && now < job.retry) return;
+            if (!stunned && !job.landing && !job.healing && now < job.retry) return false;
             c.orders.move({a.id}, dest, Priority::Urgent);
             if (!job.healing) job.retry = now + 16u;
+            return true;
         };
-        if (a.type == Type::Fire && !fire_near && distance <= 2) {
+        if (a.type == Type::Fire && !fire_near && distance <= 2 && !thief_at_own_hole &&
+            (combat_near || nearby >= 2 || a.hp <= 5)) {
+            if (!combat_near && strike && !hazard && c.ledger.take(a.id, survival)) {
+                c.orders.attack({a.id}, strike->tile);
+                continue;
+            }
             Tile refuge{-1, -1};
             for (const auto& wall : v.fire_walls()) {
                 const int32_t gap = a.tile.chebyshev_dist(wall.tile);
@@ -120,6 +137,11 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
         }
         const bool counter = a.hp >= 4 && (stunned || job.landing) && distance == 1;
         if (!hazard && !counter) {
+            if (distance <= 3 && now < job.evade_until && !defending) {
+                c.ledger.take(a.id, survival);
+                continue;
+            }
+            job.evade_until = 0;
             if (!job.healing) job.retry = 0;
             continue;
         }
@@ -127,7 +149,8 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
             if (c.ledger.take(a.id, survival)) c.orders.attack({a.id}, nearest->tile);
         } else {
             const Tile escape = safe_escape_tile(v, a, hazard ? *hazard : *nearest);
-            if (escape.x >= 0 && c.ledger.take(a.id, survival)) evade(escape);
+            if (escape.x >= 0 && c.ledger.take(a.id, survival) && evade(escape) && !job.healing)
+                job.evade_until = now + 24u;
         }
     }
     if (!home.empty()) c.orders.move(home, hill.entrance, Priority::Urgent);

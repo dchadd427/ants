@@ -1047,12 +1047,177 @@ void run_human_bench_tests() {
         bot.think(BotView::build(sim, 0, &map), orders);
         ASSERT_TRUE(ordered(orders, defender, CommandType::GroupMove, {5, 2}));
         ASSERT_EQ(bot.ledger().owner(defender), StandardBot::kRingBlock);
+        sim.get_unit(defender).set_tile_pos(5, 2);
+        sim.mark_world_state_dirty();
+        Orders holding;
+        bot.think(BotView::build(sim, 0, &map), holding);
+        ASSERT_EQ(bot.ledger().owner(defender), StandardBot::kRingBlock);
+        ASSERT_TRUE(holding.intents().empty());
         sim.remove_unit_silent(caster);
         Orders after;
         bot.think(BotView::build(sim, 0, &map), after);
         ASSERT_TRUE(bot.tactics().base_fire_in);
         ASSERT_EQ(bot.ledger().count(StandardBot::kRingBlock), 0u);
         ASSERT_FALSE(ordered(after, defender, CommandType::GroupMove, {5, 2}));
+    } TEST_END();
+
+    TEST_CASE("AI62.27 The east-hole keeper fights a doser and the Combat Ant intercepts a Thief") {
+        for (const bool doser : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6230);
+            const auto keeper = sim.spawn_unit(0, sim::AntType::Fire, {9, doser ? 5 : 6});
+            const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {9, 7});
+            sim.grid_mut().place_firewall(8, 5, 0);
+            if (doser) {
+                const auto fire = sim.spawn_unit(1, sim::AntType::Fire, {8, 5});
+                sim.get_unit(fire).state = sim::UnitState::ExtinguishingFire;
+                sim.spawn_unit(1, sim::AntType::Thief, {8, 7});
+            }
+            sim.spawn_unit(1, sim::AntType::Thief, {8, 6});
+            const MapInfo map(sim);
+            StandardBot bot(plan_for(Level::Hard));
+            bot.start(BotContext{0, Profile{}, 1, &map});
+            Orders orders;
+            bot.think(BotView::build(sim, 0, &map), orders);
+            ASSERT_FALSE(bot.tactics().base_fire_in);
+            ASSERT_EQ(bot.ledger().count(StandardBot::kRingBlock), 0u);
+            ASSERT_TRUE(ordered(orders, keeper, CommandType::GroupAttack, {8, doser ? 5 : 6}));
+            ASSERT_TRUE(ordered(orders, guard, CommandType::GroupAttack, {8, 6}) ||
+                        ordered(orders, guard, CommandType::GroupAttack, {8, 7}));
+            for (const auto& intent : orders.intents()) {
+                ASSERT_TRUE(intent.command.type != CommandType::Stop);
+                ASSERT_TRUE(intent.command.type != CommandType::GroupMove);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.28 Late untouched piles and the last exit from a Bomber pocket") {
+        const auto mine = [](sim::SimulationEngine& sim, bool hard) {
+            const MapInfo map(sim);
+            Tactics tactics;
+            tactics.plan = plan_for(Level::Hard);
+            tactics.plan.r5_tactics = hard;
+            tactics.plan.war_free_only = false;
+            tactics.plan.mine_home = tactics.plan.mine_gate = tactics.plan.behind_mine_gate = 0;
+            tactics.plan.mine_per_pile = 40;
+            tactics.plan.mine_apart = 1;
+            tactics.plan.mine_min_units = 1;
+            AntLedger ledger;
+            Orders orders;
+            Profile profile{};
+            const auto v = BotView::build(sim, 0, &map);
+            TaskContext c{v, orders, ledger, profile, map, 0};
+            MineTask task(StandardBot::kMines, tactics);
+            task.step(c);
+            return orders;
+        };
+        for (const auto ticks : {2400u, 5000u, 9000u}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6231, ticks);
+            sim.spawn_unit(0, sim::AntType::Bomber, {9, 6});
+            sim.spawn_unit(1, sim::AntType::Worker, {52, 7});
+            add_pile(sim, 38, 9, 100, 25);
+            add_pile(sim, 12, 9, 100, 25);
+            ASSERT_FALSE(mine(sim, false).intents().empty());
+            ASSERT_TRUE(mine(sim, true).intents().empty());
+        }
+
+        sim::SimulationEngine edge;
+        empty_field(edge, 6232);
+        const auto bomber = edge.spawn_unit(0, sim::AntType::Bomber, {56, 26});
+        edge.spawn_unit(1, sim::AntType::Worker, {48, 25});
+        place_pile(edge, 57, 28, 40, 25, {{40, 372}, {0, kPileGone}});
+        // The west opening is the only available plant site and the only way home.
+        for (uint32_t x = 54; x < 60; ++x) {
+            for (uint32_t y = 25; y <= 30; ++y) {
+                if ((y == 26 && x <= 56) || (x == 56 && y == 27) || (x == 57 && y == 28)) continue;
+                edge.grid_mut().place_bomb(x, y, 0);
+            }
+        }
+        ASSERT_TRUE(ordered(mine(edge, false), bomber, CommandType::GroupSpecial, {55, 26}));
+        ASSERT_TRUE(mine(edge, true).intents().empty());
+        const MapInfo map(edge);
+        const auto v = BotView::build(edge, 0, &map);
+        ASSERT_TRUE(home_distance(v, v.mine().front(), map.hill(0)) < kNoContact);
+    } TEST_END();
+
+    TEST_CASE("AI62.29 A distant cast keeps walking and a sidestep survives the next look") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6233);
+        const auto fire = sim.spawn_unit(0, sim::AntType::Fire, {31, 6});
+        sim.get_unit(fire).state = sim::UnitState::Walking;
+        sim.spawn_unit(1, sim::AntType::Thief, {25, 6});
+        const auto thief = sim.spawn_unit(0, sim::AntType::Thief, {40, 25});
+        sim.spawn_unit(1, sim::AntType::Worker, {39, 25});
+        sim.grid_mut().set_terrain_class(41, 25, sim::movement::kTerrainWater);
+        const MapInfo map(sim);
+        Orders orders;
+        AntLedger ledger;
+        Profile profile{};
+        SurvivalTask survival;
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        const auto look = [&]() {
+            const auto v = BotView::build(sim, 0, &map);
+            TaskContext c{v, orders, ledger, profile, map, 0};
+            ASSERT_FALSE(cast_threatened(v, v.mine().front(), {8, 6}));
+            ASSERT_FALSE(abort_walk_in(c, v.mine().front(), {8, 6}));
+            survival.step(c, tactics);
+        };
+        look();
+        ASSERT_EQ(ledger.owner(thief), StandardBot::kSurvival);
+        sim.get_unit(thief).set_tile_pos(40, 24);
+        tick_all(sim, 4);
+        orders.clear();
+        look();
+        ASSERT_EQ(ledger.owner(thief), StandardBot::kSurvival);
+        ASSERT_TRUE(orders.intents().empty());
+        tick_all(sim, 24);
+        look();
+        ASSERT_EQ(ledger.owner(thief), kNoTask);
+    } TEST_END();
+
+    TEST_CASE("AI62.30 Only outbound distant Fire harvests stop during a threat") {
+        for (const bool far : {false, true}) {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6234);
+            const auto fire = sim.spawn_unit(0, sim::AntType::Fire, {10, 6});
+            add_pile(sim, far ? 30 : 14, 6, 100, 25);
+            const MapInfo map(sim);
+            HarvestTask::Params params;
+            params.extra_types = static_cast<uint8_t>(1u << static_cast<unsigned>(sim::AntType::Fire));
+            HarvestTask harvest(StandardBot::kHarvest, params);
+            AntLedger ledger;
+            Profile profile = profile_for(Level::Hard);
+            Orders orders;
+            const auto look = [&](int x, bool threat) {
+                orders.clear();
+                sim.get_unit(fire).set_tile_pos(x, 6);
+                sim.mark_world_state_dirty();
+                const auto v = BotView::build(sim, 0, &map);
+                TaskContext c{v, orders, ledger, profile, map, 0};
+                harvest.step(c, threat);
+            };
+            look(10, false);
+            ASSERT_EQ(orders.intents().size(), 1u);
+            harvest.on_command(orders.intents().front().command, Bot::Fate::Sent, 0);
+            sim.get_unit(fire).state = sim::UnitState::Walking;
+            look(11, true);
+            ASSERT_TRUE(orders.intents().empty());
+            look(10, true);
+            ASSERT_TRUE(orders.intents().empty());
+            look(11, true);
+            if (far) {
+                ASSERT_EQ(orders.intents().size(), 1u);
+                ASSERT_TRUE(orders.intents().front().command.type == CommandType::Stop);
+                sim.get_unit(fire).state = sim::UnitState::Idle;
+                look(11, true);
+                ASSERT_TRUE(orders.intents().empty());
+            } else {
+                ASSERT_TRUE(orders.intents().empty());
+                ASSERT_EQ(ledger.owner(fire), StandardBot::kHarvest);
+            }
+        }
     } TEST_END();
 
     TEST_CASE("AI62.24 Countered sabotage and unsupported enemy gate mines stay home") {

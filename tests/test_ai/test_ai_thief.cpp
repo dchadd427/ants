@@ -688,15 +688,29 @@ void run_thief_tests() {
 
         // 3. Real TREASURE match regression (seeds 1 and 6): all four styled Hard seats complete all 3 home fire walls within 2,000 ticks
         for (const uint32_t seed : {1u, 6u}) {
-            island_test::Match m;
-            m.styled = true;
-            m.latency = 3;
-            m.init("TREASURE", seed, 0x0F, Level::Hard, 0);
-            const MapInfo map(m.sim);
-            m.run(2000);
+            // The island fixture disables the idle batch and several island jobs.
+            // Use the arena to exercise the shipped Hard plan on all four seats.
+            ArenaSpec spec;
+            spec.level = &level_of("TREASURE");
+            spec.seed = seed;
+            spec.max_ticks = 2000;
             for (uint8_t seat = 0; seat < 4; ++seat) {
-                ASSERT_TRUE(east_state(m.sim.grid(), map.hill(seat)).shut());
+                BotSpec bot;
+                bot.seat = seat;
+                bot.kind = "standard";
+                bot.level = Level::Hard;
+                bot.style = Style::Random;
+                spec.bots.push_back(bot);
             }
+            std::array<bool, 4> shut{};
+            spec.on_tick = [&](const sim::SimulationEngine& sim) {
+                if (sim.current_tick() != spec.max_ticks) return;
+                const MapInfo map(sim);
+                for (uint8_t seat = 0; seat < 4; ++seat) shut[seat] = east_state(sim.grid(), map.hill(seat)).shut();
+            };
+            const auto result = play_match(spec);
+            ASSERT_TRUE(result.error.empty());
+            for (const bool closed : shut) ASSERT_TRUE(closed);
         }
     } TEST_END();
 }

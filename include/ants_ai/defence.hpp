@@ -42,7 +42,7 @@ struct Strength {
 /// What answers a blow near `centre`: the enemy ants within `radius` tiles that do not carry food (a carrier is no fighter) and are not `exclude`, the `cap` strongest of them. The ally's ants
 /// are no enemies. Hit points are on the view for every ant (a project decision). When `strikers` is supplied (score_discipline), carriers that are actively attacking or struck within 120 ticks also count.
 Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap,
-                        const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0);
+                        const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0, const HillInfo* defended = nullptr);
 
 /// Same as enemy_strength, but also counts food-carrying ants of `foe_team` (and its ally) standing inside their own base (in_base), since defenders at home can drop/attack on one click.
 Strength base_guard_strength(const BotView& view, const MapInfo& map, uint8_t foe_team, sim::TileCoord centre, int32_t radius, uint32_t cap,

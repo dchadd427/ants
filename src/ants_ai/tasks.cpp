@@ -262,7 +262,8 @@ void HarvestTask::reask(const TaskContext& c) {
     now_field_ = std::move(field.cost);
 }
 
-void HarvestTask::step(TaskContext& c) {
+void HarvestTask::step(TaskContext& c, bool keep_fire_near_home) {
+    const auto home_origin = c.map.hill(c.seat).origin;
     const BotView& v = c.view;
     const uint64_t now = v.tick();
     const Profile& profile = c.profile;
@@ -356,7 +357,15 @@ void HarvestTask::step(TaskContext& c) {
                 // the watchdog: an ant on its way to a pile that walks, or waits for its path, on the same tile for stall_ticks is jammed (a carrier on its way home is not stopped: it would
                 // stand with its food and lose its place in the queue)
                 const auto w = watch_.find(ant_id);
-                if (w == watch_.end() || w->second.tile != a->tile) {
+                // Use the previous observed step, not just the direction of the pile.
+                const int32_t distance = a->tile.chebyshev_dist(home_origin);
+                if (keep_fire_near_home && a->type == sim::AntType::Fire && a->hp > 3 &&
+                    a->state == sim::UnitState::Walking && distance >= 6 && bite &&
+                    bite->anchor.chebyshev_dist(home_origin) > 10 && w != watch_.end() &&
+                    w->second.tile.chebyshev_dist(home_origin) < distance) {
+                    c.orders.stop({ant_id}, Priority::Urgent);
+                    erase = true;
+                } else if (w == watch_.end() || w->second.tile != a->tile) {
                     watch_[ant_id] = Watch{a->tile, now};
                 } else if (now >= w->second.since + params_.stall_ticks) {
                     stalled.push_back(ant_id);
@@ -681,6 +690,7 @@ void HarvestTask::step(TaskContext& c) {
         const bool surplus = race_on && (fill_micro * static_cast<int64_t>(params_.race_gap_ticks) >= 1000000 * static_cast<int64_t>(params_.race_slack_percent) / 100 || at_race < params_.race_floor);
         const std::vector<size_t>& order = surplus ? race_order : plain_order;
         for (const size_t k : order) {
+            if (keep_fire_near_home && a->type == sim::AntType::Fire && cands[k].click.chebyshev_dist(home_origin) > 10) continue;
             if (excluded(a->id, cands[k].pile, now)) continue;                              // this ant failed there lately
             if (hopeless_out && cands[k].cls == static_cast<uint8_t>(PileClass::Hopeless)) continue;     // (skip_hopeless)
             if (cands[k].load >= cands[k].limit) continue;                                  // (a limit holds for the fallback below as well)

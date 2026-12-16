@@ -441,7 +441,10 @@ void run_idle_tests() {
                     spec.bots.push_back(b);
                 }
                 spec.factory = [rule](const BotSpec& b) {
-                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) { plan.fire_hats = rule; }));
+                    return std::unique_ptr<Bot>(std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& plan) {
+                        plan.r5_tactics = false;  // Compare the original Fire Hat and bridge rules.
+                        plan.fire_hats = rule;
+                    }));
                 };
                 const ArenaResult r = play_match(spec);
                 for (const ArenaSeatResult& seat : r.seats) {
