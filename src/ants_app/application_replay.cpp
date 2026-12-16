@@ -368,8 +368,10 @@ void Application::start_replay() {
     uint8_t seat = 0;
     while (seat < 3 && ((roster >> seat) & 1u) == 0) ++seat;               // (the score line at the top is the first seat's)
     current_level_ = replay_level_;
-    if ((roster & 0x0Fu) != 0x0Fu) current_level_ = current_level_.for_roster(roster);
-    replay::begin_match(sim_, *replay_file_, current_level_, false);
+    if ((roster & 0x0Fu) != 0x0Fu) {
+        current_level_ = current_level_.for_roster(roster, replay::clear_absent_hill_solid_rules(replay::sim_rules_of(head)));
+    }
+    replay::begin_match(sim_, *replay_file_, replay_level_, false);
     local_roster_ = roster;
     player_name_ = head.names[seat];
     local_player_name_ = head.names[seat];
@@ -624,7 +626,7 @@ void Application::rebuild_replay_activity_curve(bool start_stats_pass) {
     replay_stats_level_ = replay_level_;
     const uint8_t roster = replay_file_->head.roster;
     if ((roster & 0x0Fu) != 0x0Fu) {
-        replay_stats_level_ = replay_stats_level_.for_roster(roster);
+        replay_stats_level_ = replay_stats_level_.for_roster(roster, replay::clear_absent_hill_solid_rules(replay::sim_rules_of(replay_file_->head)));
     }
     replay_stats_pass_ = std::make_unique<replay::StatsPlayback>(*replay_file_, replay_stats_level_);
     // For short/medium matches (<= 3 minutes), complete the combat stats pass immediately so full peaks appear on frame 1.

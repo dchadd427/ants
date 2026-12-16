@@ -305,6 +305,7 @@ std::vector<uint64_t> play_with_orders(const LevelData& level, uint8_t roster, u
     sim.set_path_answers_after_commands(false);                                          // (the pins are of the rules of the numbers 13 and before: the answers of the path manager given at once)
     sim.set_ignore_orphan_water_block4(false);                                           // (and 1998 Block-4 solidity on orphaned water tiles, rules 15 and before)
     sim.set_ignore_orphan_block4_all(false);                                             // (and 1998 Block-4 solidity on orphaned land tiles, rules 19 and before)
+    sim.set_clear_absent_hill_solid(false);                                              // (and Layer-1 solid bits under absent teams' erased hills, rules 21 and before)
     sim.init(level, seed, roster);
     const int32_t width = static_cast<int32_t>(sim.grid().width());
     const int32_t height = static_cast<int32_t>(sim.grid().height());
@@ -529,6 +530,7 @@ int main() {
             sim.set_path_answers_after_commands(false);                                      // (the pins are of the build before the default ant type existed: the rules of the numbers 13 and before, the answers of the path manager given at once)
             sim.set_ignore_orphan_water_block4(false);                                       // (and 1998 Block-4 solidity on orphaned water tiles, rules 15 and before)
             sim.set_ignore_orphan_block4_all(false);                                         // (and 1998 Block-4 solidity on orphaned land tiles, rules 19 and before)
+            sim.set_clear_absent_hill_solid(false);                                          // (and Layer-1 solid bits under absent teams' erased hills, rules 21 and before)
             sim.init(level, 11, static_cast<uint8_t>(pin.roster));
             ASSERT_EQ(sim.grid().default_ant_tile(), kNoDefault);
             auto compare = [&](const char* when, uint64_t got, uint64_t want) {

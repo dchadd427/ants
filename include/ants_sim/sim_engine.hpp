@@ -594,6 +594,12 @@ public:
     /// set_game_mode (which sets it back to the rule of a match played now) and before init(), which keeps it. The state hash carries static_solid.
     void set_ignore_orphan_block4_all(bool on);
     bool ignore_orphan_block4_all() const noexcept;
+    /// The loader of the recording that is being played (replay::kSimRulesBeforeClearAbsentHillSolid, kSimRulesMode187BeforeClearAbsentHillSolid and the numbers before them): with `on` (the default, the rules of a match played now,
+    /// replay::kSimRulesClearAbsentHillSolidFirst = 22) erasing an absent team's anthill in `LevelData::for_roster` also clears the baked Layer-1 solid bit (`flags & 1`, preserving row 0) so unspawned 4x4 anthill footprints in
+    /// 1v1/2p/3p matches are truly walkable plain ground instead of invisible obstacles; with `on` unset, absent-team Layer-1 solid bits stay set as in rules 5..21. The same for both game modes (the loader knows no mode). It is
+    /// chosen after set_game_mode (which sets it back to the rule of a match played now) and before init(), which keeps it. The state hash carries static_solid.
+    void set_clear_absent_hill_solid(bool on);
+    bool clear_absent_hill_solid() const noexcept;
     /// The rules number of the recording that is being played (replay::kSimRulesBeforeEmptyRecord, kSimRulesMode187BeforeNoDrops and the numbers before them): with `on` (the default, the rules of a match played now) the bite
     /// of an ant that starts to harvest an anchor takes its unit from the first object of that anchor that still has one (Grid::food_object_first_with_units_at), so a lunchbox that falls on the anchor of an emptied pile is
     /// eaten once; with `on` unset it takes it from the first object of the anchor whatever it holds, as the original does (FUN_01008c63), and that lunchbox is eaten again and again. The same for both game modes (187 now has no

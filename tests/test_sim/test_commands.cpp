@@ -762,7 +762,7 @@ void run_roster_tests() {
                     const Status st = sim.apply_command(make_command(CommandType::Hatch, cmd_issuer)).status;
                     ASSERT_EQ(st, present ? Status::Applied : Status::RejectedIssuer);       // a team without a player has no voice
                 }
-                // the mound of an absent team is plain ground: no owner, no hole, no thief tile
+                // the mound of an absent team is plain walkable ground: no owner, no hole, no thief tile, no residual Layer-1 solid bit
                 for (const auto& hill : full.grid().anthills()) {
                     if ((roster >> hill.team_id) & 1) continue;
                     for (int dy = 0; dy < 4; ++dy) {
@@ -771,6 +771,11 @@ void run_roster_tests() {
                             ASSERT_EQ(c.base_owner_team, 255);
                             ASSERT_FALSE(c.is_base_hole);
                             ASSERT_FALSE(c.is_thief_only);
+                            if (hill.y + dy > 0) {
+                                ASSERT_FALSE(c.static_solid);
+                                ASSERT_FALSE(c.is_obstacle_overlay);
+                                if (c.terrain_type != TERRAIN_WATER) ASSERT_TRUE(c.is_passable());
+                            }
                         }
                     }
                 }
