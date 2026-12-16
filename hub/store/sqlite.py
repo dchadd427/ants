@@ -1484,6 +1484,8 @@ class Store(StoreBase):
             self.db.execute("INSERT OR REPLACE INTO bans (account, at, by, name) VALUES (?, ?, ?, ?)", (account, int(self.clock()), by, name))
             self.drop_picture(self.ref(account))                    # (a banned account is a guest in the list: it shows no picture, and none is fetched while the ban stands)
             self.drop_ai(self.ref(account))                         # (and the keys of its AI stop at once: they are deleted, not only switched off)
+            if self.has_reactions():
+                self.db.execute("DELETE FROM reactions WHERE ref = ?", (self.ref(account),))
             self.write_note(note)
         self.unsettled = True
 

@@ -143,12 +143,15 @@ class TheReactions(unittest.TestCase):
         w.chat.on_text(alice, json.dumps({"t": "react", "id": line_id, "emoji": "\U0001f44d"}))
         self.assertEqual(alice.codes()[-1], "rate")
 
-        # Muted & banned refused
+        # Muted & banned refused; banning also wipes the banned account's existing reactions (matching MariaDB)
+        w.chat.on_text(bob, json.dumps({"t": "react", "id": line_id, "emoji": "\U0001f44d"}))
+        self.assertIn("Bob", w.store.reactions_for_lines([line_id]).get(line_id, {}).get("\U0001f44d", []))
         w.store.mute(BOB.account_id, 10, "modref", "bob_u")
         w.chat.on_text(bob, json.dumps({"t": "react", "id": line_id, "emoji": "\U0001f44d"}))
         self.assertEqual(bob.codes()[-1], "muted")
         w.store.mute(BOB.account_id, 0, "modref", "")
         w.store.ban(BOB.account_id, "modref", "bob_u")
+        self.assertNotIn("Bob", w.store.reactions_for_lines([line_id]).get(line_id, {}).get("\U0001f44d", []))
         w.chat.on_text(bob, json.dumps({"t": "react", "id": line_id, "emoji": "\U0001f44d"}))
         self.assertEqual(bob.codes()[-1], "banned")
 
