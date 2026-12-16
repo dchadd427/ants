@@ -9,7 +9,9 @@
 #include <string>
 #include <vector>
 
+#include "ants_ai/bot.hpp"
 #include "ants_ctl/json.hpp"
+#include "ants_sim/start_teams.hpp"
 
 namespace ants::server {
 
@@ -129,5 +131,18 @@ std::string bot_what_words(const BotWhat& what);
 std::string bot_spacing_words(uint32_t every_s);
 /// Whether the text is the shape of a map's file name that a batch may carry (a name of 1 to 96 characters, no path, ends in .lvl in any case)
 bool bot_map_name_shape_ok(const std::string& name);
+
+/// Returns true iff a concrete bot match composition (seats, levels, and starting teams) is fair
+/// for automated showcase/scheduled matches (Issue #150):
+/// - FFA (2..4 bots): all bots have matched difficulty.
+/// - 2v2: symmetric sorted difficulty multisets on both teams (e.g. 2H vs 2H, 2M vs 2M, H+M vs H+M).
+/// - 2v1: underdog handicap where both allied bots share one difficulty strictly weaker than the solo player (e.g. 2M vs 1H, 2E vs 1M, 2E vs 1H).
+/// - 3v1: boss raid where all three allied bots share one difficulty strictly weaker than the solo boss (e.g. 3E vs 1H, 3M vs 1H, 3E vs 1M).
+bool bot_match_composition_fair(const std::vector<ai::BotSpec>& bots, const sim::StartTeams& teams);
+
+/// Assigns balanced bot difficulty levels for `bots` given `teams` and deterministic RNG draws.
+/// When `allow_easy` is false (`RandomMediumHard`), only Medium and Hard are used; when true (`RandomAny`),
+/// Easy, Medium, and Hard are used. Guaranteed to satisfy `bot_match_composition_fair(bots, teams)`.
+void assign_fair_bot_levels(std::vector<ai::BotSpec>& bots, const sim::StartTeams& teams, bool allow_easy, uint32_t draw_main, uint32_t draw_order);
 
 }  // namespace ants::server

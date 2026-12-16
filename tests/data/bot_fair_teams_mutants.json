@@ -1,0 +1,95 @@
+{
+ "note": "Mutants for fair automatic bot match team compositions (Issue #150: bot_match_composition_fair and assign_fair_bot_levels in src/ants_server/bot_match_spec.cpp, 3v1 boss raid generation, bot_sides_of trio formatting, and automatic fair assignment in src/ants_server/room_manager_bots.cpp; docs/SERVER_REPLAYS.md 'Matches of computer players'). Each mutant must be caught by test_server S3.184j (or S3.183).",
+ "mutants": [
+  {
+   "id": "bot_fair_skip_assign_in_start",
+   "file": "src/ants_server/room_manager_bots.cpp",
+   "old": "if (all_drawn_levels) {",
+   "new": "if (false && all_drawn_levels) {",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_drop_3v1_boss_raid_bucket",
+   "file": "src/ants_server/room_manager_bots.cpp",
+   "old": "const uint32_t tdraw = static_cast<uint32_t>(bot_rng_() % 5u);",
+   "new": "const uint32_t tdraw = static_cast<uint32_t>(bot_rng_() % 4u);",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_sides_uses_pairs_breaks_3v1",
+   "file": "src/ants_server/room_manager_bots.cpp",
+   "old": "for (const uint8_t group : plan.groups) {\n        sides.push_back(group);\n        used = static_cast<uint8_t>(used | group);\n    }",
+   "new": "for (const sim::StartTeamsPlan::Pair& pair : plan.pairs) {\n        const uint8_t group = static_cast<uint8_t>((1u << pair.a) | (1u << pair.b));\n        sides.push_back(group);\n        used = static_cast<uint8_t>(used | group);\n    }",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_override_explicit_admin_levels",
+   "file": "src/ants_server/room_manager_bots.cpp",
+   "old": "if (lc != BotLevelChoice::RandomMediumHard && lc != BotLevelChoice::RandomAny) {\n            all_drawn_levels = false;\n            break;\n        }",
+   "new": "if (false && lc != BotLevelChoice::RandomMediumHard && lc != BotLevelChoice::RandomAny) {\n            all_drawn_levels = false;\n            break;\n        }",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.271 ./build/tests/test_server/test_server",
+   "expect": "S3.271"
+  },
+  {
+   "id": "bot_fair_allow_easy_in_rmh",
+   "file": "src/ants_server/room_manager_bots.cpp",
+   "old": "if (lc != BotLevelChoice::RandomAny) all_allow_easy = false;",
+   "new": "if (false && lc != BotLevelChoice::RandomAny) all_allow_easy = false;",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_check_accepts_unequal_ffa",
+   "file": "src/ants_server/bot_match_spec.cpp",
+   "old": "if (bots[sides[i][0]].level != first) return false;",
+   "new": "if (false && bots[sides[i][0]].level != first) return false;",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_check_accepts_asymmetric_2v2",
+   "file": "src/ants_server/bot_match_spec.cpp",
+   "old": "return a == b;",
+   "new": "return (a == b) || true;",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_check_accepts_equal_level_handicap",
+   "file": "src/ants_server/bot_match_spec.cpp",
+   "old": "return have_group && have_solo && static_cast<uint8_t>(group_level) < static_cast<uint8_t>(solo_level);",
+   "new": "return have_group && have_solo && static_cast<uint8_t>(group_level) <= static_cast<uint8_t>(solo_level);",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_check_accepts_mixed_allied_team",
+   "file": "src/ants_server/bot_match_spec.cpp",
+   "old": "if (bots[s[k]].level != group_level) return false;",
+   "new": "if (false && bots[s[k]].level != group_level) return false;",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  },
+  {
+   "id": "bot_fair_assign_handicap_inverted",
+   "file": "src/ants_server/bot_match_spec.cpp",
+   "old": "const ai::Level lv = s.size() >= 2u ? group_lv : solo_lv;",
+   "new": "const ai::Level lv = s.size() >= 2u ? solo_lv : group_lv;",
+   "build": "test_server",
+   "test": "timeout 300 env ANTS_TEST_FILTER=S3.184j ./build/tests/test_server/test_server",
+   "expect": "S3.184j"
+  }
+ ]
+}
