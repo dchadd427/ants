@@ -17,6 +17,7 @@
 #   ANTS_HUB_HOST            (default: ants-hub)     IPv4, [IPv6], or RFC 1123 hostname (no port)
 #   ANTS_ASSET_ORIGIN        (default: empty)        http(s)://host[:port] CDN/asset host for hashed /assets/<sha8>/ game payload
 #   ANTS_ASSET_ALLOW_ORIGIN  (default: empty)        optional extra http(s)://host[:port] site origin allowlisted for hashed asset CORS
+#   ANTS_SERVER_SHARDS       (default: empty)        optional comma-separated id=host[:ws_port[:replay_port]] map for /ws/<shard> routing
 set -u
 umask 077
 KEEP_DAYS=14
@@ -176,11 +177,92 @@ validate_origin() {
     validate_resolver "$origin_rest"
 }
 
+is_valid_shard_id() {
+    case "$1" in
+        ''|*[!a-z0-9_-]*) return 1 ;;
+    esac
+    [ "${#1}" -ge 1 ] && [ "${#1}" -le 32 ]
+}
+
+# Validates ANTS_SERVER_SHARDS and writes nginx map lines ("/ws/<id>" "<host>:<ws_port>";) to $2 if $2 is non-empty.
+parse_server_shards() {
+    raw_shards=$1
+    out_file=$2
+    shard_count=0
+    seen_ids=" "
+    if [ -n "$out_file" ]; then
+        : > "$out_file" || return 1
+    fi
+    old_ifs=$IFS
+    IFS=,
+    set -f
+    set -- $raw_shards
+    set +f
+    IFS=$old_ifs
+    for entry in "$@"; do
+        trimmed=$(printf '%s' "$entry" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        [ -n "$trimmed" ] || return 1
+        case "$trimmed" in
+            *=*) ;;
+            *) return 1 ;;
+        esac
+        sid=$(printf '%s' "${trimmed%%=*}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        target=$(printf '%s' "${trimmed#*=}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+        is_valid_shard_id "$sid" || return 1
+        case "$seen_ids" in
+            *" $sid "*) return 1 ;;
+        esac
+        seen_ids="${seen_ids}${sid} "
+        shard_count=$((shard_count + 1))
+        [ "$shard_count" -le 64 ] || return 1
+        shost=
+        sport_rest=
+        case "$target" in
+            '['*']'*)
+                shost="${target%%\]*}]"
+                sport_rest="${target#*\]}"
+                ;;
+            *)
+                shost="${target%%:*}"
+                if [ "$shost" != "$target" ]; then
+                    sport_rest=":${target#*:}"
+                fi
+                ;;
+        esac
+        validate_host "$shost" || return 1
+        ws_port=4002
+        if [ -n "$sport_rest" ]; then
+            case "$sport_rest" in
+                :*) sport_rest="${sport_rest#:}" ;;
+                *) return 1 ;;
+            esac
+            case "$sport_rest" in
+                *:*:*) return 1 ;;
+                *:*)
+                    ws_port="${sport_rest%%:*}"
+                    rep_port="${sport_rest#*:}"
+                    is_valid_port "$ws_port" || return 1
+                    is_valid_port "$rep_port" || return 1
+                    ;;
+                *)
+                    ws_port="$sport_rest"
+                    is_valid_port "$ws_port" || return 1
+                    ;;
+            esac
+        fi
+        if [ -n "$out_file" ]; then
+            printf '    "/ws/%s" "%s:%s";\n' "$sid" "$shost" "$ws_port" >> "$out_file" || return 1
+        fi
+    done
+    [ "$shard_count" -ge 1 ]
+}
+
 DNS_RESOLVER=${ANTS_DNS_RESOLVER:-}
 SERVER_HOST=${ANTS_SERVER_HOST:-}
 HUB_HOST=${ANTS_HUB_HOST:-}
 ASSET_ORIGIN=${ANTS_ASSET_ORIGIN:-}
 ASSET_ALLOW_ORIGIN=${ANTS_ASSET_ALLOW_ORIGIN:-}
+SERVER_SHARDS=${ANTS_SERVER_SHARDS:-}
 
 if [ -n "$DNS_RESOLVER" ] && ! validate_resolver "$DNS_RESOLVER"; then
     echo "web-log.sh: invalid ANTS_DNS_RESOLVER" >&2
@@ -202,6 +284,10 @@ if [ -n "$ASSET_ALLOW_ORIGIN" ] && ! validate_origin "$ASSET_ALLOW_ORIGIN"; then
     echo "web-log.sh: invalid ANTS_ASSET_ALLOW_ORIGIN" >&2
     exit 1
 fi
+if [ -n "$SERVER_SHARDS" ] && ! parse_server_shards "$SERVER_SHARDS" ""; then
+    echo "web-log.sh: invalid ANTS_SERVER_SHARDS" >&2
+    exit 1
+fi
 
 DNS_RESOLVER=${DNS_RESOLVER:-127.0.0.11}
 SERVER_HOST=${SERVER_HOST:-ants-server}
@@ -212,7 +298,7 @@ NGINX_SITE_CONF=${ANTS_NGINX_SITE_CONF:-/etc/nginx/conf.d/default.conf}
 NGINX_RUNTIME_DIR=${ANTS_NGINX_RUNTIME_DIR:-/tmp/ants-nginx}
 HTML_DIR=${ANTS_HTML_DIR:-/usr/share/nginx/html}
 
-if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] || [ "$HUB_HOST" != "ants-hub" ] || [ -n "$ASSET_ORIGIN" ] || [ -n "$ASSET_ALLOW_ORIGIN" ]; then
+if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] || [ "$HUB_HOST" != "ants-hub" ] || [ -n "$ASSET_ORIGIN" ] || [ -n "$ASSET_ALLOW_ORIGIN" ] || [ -n "$SERVER_SHARDS" ]; then
     case "$NGINX_RUNTIME_DIR" in
         ''|*"$NL"*|*[!A-Za-z0-9._/-]*|*..*|*/../*)
             echo "web-log.sh: invalid ANTS_NGINX_RUNTIME_DIR" >&2
@@ -310,6 +396,40 @@ EOF
                 echo "web-log.sh: failed to inject ANTS_ASSET_ALLOW_ORIGIN into $rendered_site" >&2
                 exit 1
             }
+        fi
+        if [ -n "$SERVER_SHARDS" ]; then
+            rendered_tmp="$NGINX_RUNTIME_DIR/default.conf.tmp"
+            shard_map_entries="$NGINX_RUNTIME_DIR/shard_ws_map.inc"
+            parse_server_shards "$SERVER_SHARDS" "$shard_map_entries" || {
+                echo "web-log.sh: invalid ANTS_SERVER_SHARDS" >&2
+                exit 1
+            }
+            ANTS_AWK_SHARDS="$shard_map_entries" awk '
+                !map_done && $0 ~ /^server[[:space:]]*\{/ {
+                    print "map $uri $ants_shard_ws_target {"
+                    print "    default \"\";"
+                    inc = ENVIRON["ANTS_AWK_SHARDS"]
+                    while ((getline line < inc) > 0) print line
+                    close(inc)
+                    print "}"
+                    map_done = 1
+                }
+                index($0, "location ~ \"^/ws/[a-z0-9_-]{1,32}\\z\" {") > 0 {
+                    in_ws_shard = 1
+                }
+                in_ws_shard && $0 ~ /^[[:space:]]*set \$ants_server [^;]+;/ {
+                    print "        if ($ants_shard_ws_target = \"\") { return 404; }"
+                    print "        set $ants_server $ants_shard_ws_target;"
+                    in_ws_shard = 0
+                    next
+                }
+                { print }
+            ' "$rendered_site" > "$rendered_tmp" && mv "$rendered_tmp" "$rendered_site" || {
+                rm -f "$shard_map_entries"
+                echo "web-log.sh: failed to inject ANTS_SERVER_SHARDS into $rendered_site" >&2
+                exit 1
+            }
+            rm -f "$shard_map_entries"
         fi
         chmod 644 "$rendered_site" || :
         if [ -f "$NGINX_MAIN_CONF" ]; then

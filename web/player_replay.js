@@ -701,7 +701,10 @@
         return true;
     }
     function snapshot() {
-        return fetch('/live/' + LIVE_ID, { cache: 'no-store', credentials: 'same-origin' }).then(function (response) {
+        var req = LIVE_ID.indexOf('/') !== -1
+            ? fetch('/hub/shards/live/' + LIVE_ID, { cache: 'no-store', credentials: 'same-origin' })
+            : fetch('/live/' + LIVE_ID, { cache: 'no-store', credentials: 'same-origin' });
+        return req.then(function (response) {
             if (response.status === 200) {
                 if (/^\s*text\/html/i.test(response.headers.get('content-type') || '')) return { kind: 'error' };
                 var told = R.liveInfoOf(response.headers.get('X-Ants-Live'));

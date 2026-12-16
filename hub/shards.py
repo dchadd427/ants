@@ -19,6 +19,9 @@ from . import discord as discordmod, http, limits as limitmod
 ROUTE_PREFIX = "/hub/shards"
 SHARD_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
 SHARD_HOST = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?\Z")
+LIVE_ID_RE = re.compile(r"[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?\Z")
+X_ANTS_LIVE_RE = re.compile(r"now=[0-9]{1,9}; shown=[0-9]{1,9}; delay=[0-9]{1,9}\Z")
+LIVE_SNAPSHOT_MAX_BYTES = 17 * 1024 * 1024
 DEFAULT_WS_PORT = 4002
 DEFAULT_REPLAY_PORT = 4020
 MAX_SHARDS = 64
@@ -191,6 +194,7 @@ class ShardState:
     public_lobby_count: int = 0
     live: tuple = ()
     sim_rules: int = None
+    stats: dict = dataclasses.field(default_factory=dict)
     last_poll: float = float("-inf")
     last_ok: float = float("-inf")
 
@@ -235,11 +239,60 @@ async def fetch_json(host, port, path, body_max, connect_seconds=2.0, total_seco
         return None
 
 
+async def fetch_raw(host, port, path, body_max, connect_seconds=2.0, total_seconds=10.0, accept="*/*"):
+    """Strict HTTP/1.1 GET returning `(status, body_bytes, headers_dict)` or `None` on error/timeout."""
+    connect_host = host[1:-1] if host.startswith("[") and host.endswith("]") else host
+    host_header = "%s:%d" % (host, port)
+    lines = [
+        "GET %s HTTP/1.1" % path,
+        "Host: " + host_header,
+        "User-Agent: " + USER_AGENT,
+        "Accept: " + accept,
+        "Accept-Encoding: identity",
+        "Connection: close",
+    ]
+    raw_req = ("\r\n".join(lines) + "\r\n\r\n").encode("ascii")
+
+    async def _exchange():
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(connect_host, port, limit=65536), connect_seconds)
+        try:
+            writer.write(raw_req)
+            await writer.drain()
+            status, body, fields = await read_answer(None, reader, body_max)
+        finally:
+            writer.transport.abort()
+        if 300 <= status < 400:
+            return None
+        return status, body, fields
+
+    try:
+        return await asyncio.wait_for(_exchange(), total_seconds)
+    except (asyncio.TimeoutError, OSError, ValueError, EOFError, UnicodeError, RecursionError, discordmod.DiscordError):
+        return None
+
+
+def _binary_response(status, payload, content_type="application/octet-stream", headers=None):
+    """Build an HTTP/1.1 binary response with strict header validation and no-store/nosniff defaults."""
+    lines = [
+        "HTTP/1.1 %d %s" % (status, http.REASONS.get(status, "Status")),
+        "Content-Type: " + content_type,
+        "Content-Length: %d" % len(payload),
+        "Cache-Control: no-store",
+        "X-Content-Type-Options: nosniff",
+        "Connection: close",
+    ]
+    for name, value in (headers or {}).items():
+        if not http.HEADER_NAME.match(name) or not http.HEADER_VALUE.match(str(value)):
+            raise ValueError("unsafe header")
+        lines.append("%s: %s" % (name, value))
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + payload
+
+
 class ShardDirectory:
-    """Polls configured `ants_server` shards, merges lobbies/live views, and performs drain-aware placement."""
+    """Polls configured `ants_server` shards, merges lobbies/live/stats views, and performs drain-aware placement."""
 
     def __init__(self, specs=None, *, limits=None, clock=time.monotonic, poll_seconds=DEFAULT_POLL_SECONDS,
-                 stale_seconds=None, fetcher=None, log=None):
+                 stale_seconds=None, fetcher=None, raw_fetcher=None, log=None):
         resolved = tuple(specs) if specs else (DEFAULT_SINGLE_SHARD,)
         self.specs = resolved
         self.limits = limits or limitmod.Limits()
@@ -247,6 +300,7 @@ class ShardDirectory:
         self.poll_seconds = float(poll_seconds)
         self.stale_seconds = float(stale_seconds) if stale_seconds is not None else max(15.0, self.poll_seconds * 5.0)
         self.fetcher = fetcher
+        self.raw_fetcher = raw_fetcher
         self.log = log
         self.states = tuple(ShardState(spec=s) for s in self.specs)
         self._by_id = {st.spec.id: st for st in self.states}
@@ -281,8 +335,60 @@ class ShardDirectory:
             total_seconds=self.limits.shard_poll_timeout_seconds,
         )
 
+    async def _get_raw(self, host, port, path, body_max):
+        if self.raw_fetcher is not None:
+            return await self.raw_fetcher(host, port, path, body_max)
+        return await fetch_raw(
+            host,
+            port,
+            path,
+            body_max,
+            connect_seconds=self.limits.shard_connect_seconds,
+            total_seconds=max(10.0, self.limits.shard_poll_timeout_seconds),
+        )
+
+    def register_shard(self, spec):
+        """Dynamically add or update a shard at runtime without restarting the hub.
+
+        Returns `(created_bool, ShardState)`. Raises `ValueError` if invalid or over `MAX_SHARDS`.
+        """
+        if not isinstance(spec, ShardSpec) or not SHARD_ID.match(spec.id) or not _valid_host(spec.host):
+            raise ValueError("invalid shard spec")
+        existing = self._by_id.get(spec.id)
+        if existing is not None:
+            updated = ShardState(spec=spec)
+            self.states = tuple(updated if st.spec.id == spec.id else st for st in self.states)
+            self.specs = tuple(st.spec for st in self.states)
+            self._by_id[spec.id] = updated
+            return False, updated
+        if len(self.states) >= MAX_SHARDS:
+            raise ValueError("too many shards")
+        added = ShardState(spec=spec)
+        self.states = self.states + (added,)
+        self.specs = tuple(st.spec for st in self.states)
+        self._by_id[spec.id] = added
+        return True, added
+
+    def unregister_shard(self, shard_id, *, force=False, now=None):
+        """Dynamically remove a shard from the directory.
+
+        Returns `"missing"` if absent, `"busy"` if `not force` and the shard is fresh with active matches
+        or restoring rooms (guarding zero-drop scale-down), or `"removed"` once dropped.
+        """
+        st = self._by_id.get(shard_id)
+        if st is None:
+            return "missing"
+        now = self.clock() if now is None else now
+        if not force and self._is_fresh(st, now) and (st.matches > 0 or st.restoring > 0):
+            return "busy"
+        self.states = tuple(item for item in self.states if item.spec.id != shard_id)
+        self.specs = tuple(item.spec for item in self.states)
+        self._by_id.pop(shard_id, None)
+        self._pick_seq.pop(shard_id, None)
+        return "removed"
+
     async def poll_shard(self, state):
-        """Poll one shard's `/readyz`, `/busy`, `/lobbies`, and `/live` endpoints."""
+        """Poll one shard's `/readyz`, `/busy`, `/stats`, `/lobbies`, and `/live` endpoints."""
         spec = state.spec
         body_max = self.limits.shard_body_max
         ready_res = await self._get_json(spec.host, spec.ws_port, "/readyz", body_max)
@@ -294,6 +400,7 @@ class ShardDirectory:
             state.lobbies = ()
             state.public_lobby_count = 0
             state.live = ()
+            state.stats = {}
             return state
         status, rdata = ready_res
         if status not in (200, 503):
@@ -302,6 +409,7 @@ class ShardDirectory:
             state.lobbies = ()
             state.public_lobby_count = 0
             state.live = ()
+            state.stats = {}
             return state
 
         draining = bool(rdata.get("draining", False))
@@ -313,8 +421,9 @@ class ShardDirectory:
         state.restoring = restoring
         state.last_ok = now
 
-        busy_res, lobbies_res, live_res = await asyncio.gather(
+        busy_res, stats_res, lobbies_res, live_res = await asyncio.gather(
             self._get_json(spec.host, spec.ws_port, "/busy", body_max),
+            self._get_json(spec.host, spec.ws_port, "/stats", body_max),
             self._get_json(spec.host, spec.replay_port, "/lobbies", body_max),
             self._get_json(spec.host, spec.replay_port, "/live", body_max),
         )
@@ -323,6 +432,15 @@ class ShardDirectory:
             bdata = busy_res[1]
             state.matches = max(0, _safe_int(bdata.get("matches", 0), 0))
             state.players = max(0, _safe_int(bdata.get("players", 0), 0))
+
+        if stats_res is not None and stats_res[0] == 200 and isinstance(stats_res[1], dict):
+            cleaned = {}
+            for k, v in stats_res[1].items():
+                if isinstance(k, str) and len(k) <= 48 and isinstance(v, int) and not isinstance(v, bool) and v >= 0:
+                    cleaned[k] = v
+            state.stats = cleaned
+        else:
+            state.stats = {}
 
         if lobbies_res is not None and lobbies_res[0] == 200 and isinstance(lobbies_res[1].get("lobbies"), list):
             raw_lobbies = [row for row in lobbies_res[1]["lobbies"] if isinstance(row, dict)]
@@ -421,12 +539,44 @@ class ShardDirectory:
                 else:
                     prefixed = "%s/%s" % (st.spec.id, raw_id) if raw_id else st.spec.id
                     tagged["id"] = prefixed
-                    tagged["live_path"] = "/live/" + prefixed
+                    tagged["live_path"] = ROUTE_PREFIX + "/live/" + prefixed
                 rows.append(tagged)
         out = {"count": len(rows), "live": rows}
         if sim_rules is not None:
             out["sim_rules"] = sim_rules
         return out
+
+    def aggregated_stats(self, now=None):
+        """Aggregate numeric `/stats` counters across all fresh reachable shards."""
+        now = self.clock() if now is None else now
+        fresh = [st for st in self.states if self._is_fresh(st, now)]
+        if not fresh:
+            return None
+        totals = {}
+        for st in fresh:
+            for k, v in st.stats.items():
+                totals[k] = totals.get(k, 0) + v
+        totals["ready_shards"] = sum(1 for st in fresh if st.ready and not st.draining and st.restoring == 0)
+        totals["draining_shards"] = sum(1 for st in fresh if st.draining)
+        totals["reachable_shards"] = len(fresh)
+        totals["total_shards"] = len(self.states)
+        return totals
+
+    async def fetch_live_snapshot(self, shard_id, raw_id):
+        """Fetch raw live snapshot bytes (and validated `X-Ants-Live` header) from a specific shard."""
+        if not SHARD_ID.match(shard_id or "") or not LIVE_ID_RE.match(raw_id or ""):
+            return None
+        st = self._by_id.get(shard_id)
+        if st is None:
+            return None
+        res = await self._get_raw(st.spec.host, st.spec.replay_port, "/live/" + raw_id, LIVE_SNAPSHOT_MAX_BYTES)
+        if res is None:
+            return None
+        status, body, fields = res
+        live_hdr = fields.get("x-ants-live") if isinstance(fields, dict) else None
+        if live_hdr is not None and not X_ANTS_LIVE_RE.match(live_hdr):
+            live_hdr = None
+        return status, body, live_hdr
 
     def aggregated_busy(self, now=None):
         """Aggregate active match/player counts and shard readiness across all configured shards."""
@@ -530,6 +680,61 @@ class ShardDoor:
     def forget_idle(self, now):
         self.rate.forget_idle(now)
 
+    def ensure_directory(self):
+        """Promote single-shard fallback to an active `ShardDirectory` when shards are dynamically added."""
+        if self.directory is None:
+            self.directory = ShardDirectory(
+                (),
+                limits=self.hub.limits,
+                clock=self.hub.clock,
+                poll_seconds=self.hub.cfg.server_shards_poll_seconds,
+                log=self.hub.log,
+            )
+            self.directory.specs = ()
+            self.directory.states = ()
+            self.directory._by_id = {}
+        return self.directory
+
+    def register_shard(self, raw_spec):
+        """Parse and dynamically register a single `id=host[:ws[:replay]]` shard without restarting the hub."""
+        specs = parse_shards(raw_spec)
+        if len(specs) != 1:
+            raise ValueError("expected exactly one shard spec")
+        directory = self.ensure_directory()
+        created, state = directory.register_shard(specs[0])
+        if getattr(self.hub, "server", None) is not None:
+            directory.start()
+        return created, state
+
+    def unregister_shard(self, shard_id, *, force=False):
+        """Dynamically remove a shard; returns `'missing'`, `'busy'`, or `'removed'`."""
+        if not SHARD_ID.match(shard_id or "") or self.directory is None:
+            return "missing"
+        outcome = self.directory.unregister_shard(shard_id, force=force, now=self.hub.clock())
+        if outcome == "removed" and not self.directory.states:
+            self.directory.stop()
+            self.directory = None
+        return outcome
+
+    def status_snapshot(self):
+        """Current directory status for both public `/hub/shards` and authenticated `/hub/admin/api/shards`."""
+        if self.directory is None:
+            return {
+                "shards": [{
+                    "id": DEFAULT_SINGLE_SHARD.id,
+                    "ws_path": DEFAULT_SINGLE_SHARD.ws_path,
+                    "reachable": True,
+                    "ready": True,
+                    "draining": False,
+                    "restoring": 0,
+                    "drain_safe": False,
+                }],
+                "ready_count": 1,
+                "total_count": 1,
+                "single_shard": True,
+            }
+        return self.directory.snapshot(self.hub.clock())
+
     async def serve(self, request, address):
         path, query = request.split()
         if query:
@@ -542,30 +747,18 @@ class ShardDoor:
         if not self.rate.take(address, self.hub.clock()):
             return http.response(429, {"error": "rate"}, {"Retry-After": "2"})
 
+        live_prefix = ROUTE_PREFIX + "/live/"
         if self.directory is None:
             # Backward-compatible single-shard fallback when ANTS_SERVER_SHARDS is unset
             if path == ROUTE_PREFIX:
-                return http.response(200, {
-                    "shards": [{
-                        "id": DEFAULT_SINGLE_SHARD.id,
-                        "ws_path": DEFAULT_SINGLE_SHARD.ws_path,
-                        "reachable": True,
-                        "ready": True,
-                        "draining": False,
-                        "restoring": 0,
-                        "drain_safe": False,
-                    }],
-                    "ready_count": 1,
-                    "total_count": 1,
-                    "single_shard": True,
-                })
+                return http.response(200, self.status_snapshot())
             if path == ROUTE_PREFIX + "/assign":
                 return http.response(200, {
                     "shard": DEFAULT_SINGLE_SHARD.id,
                     "ws_path": DEFAULT_SINGLE_SHARD.ws_path,
                     "single_shard": True,
                 })
-            if path in (ROUTE_PREFIX + "/lobbies", ROUTE_PREFIX + "/live", ROUTE_PREFIX + "/busy"):
+            if path in (ROUTE_PREFIX + "/lobbies", ROUTE_PREFIX + "/live", ROUTE_PREFIX + "/busy", ROUTE_PREFIX + "/stats") or path.startswith(live_prefix):
                 return http.response(503, {"error": "shards_off"})
             return http.response(404, {"error": "not_found"})
 
@@ -592,9 +785,36 @@ class ShardDoor:
             if merged is None:
                 return http.response(503, {"error": "shards_unavailable"})
             return http.response(200, merged)
+        if path.startswith(live_prefix):
+            rest = path[len(live_prefix):]
+            if "/" not in rest:
+                return http.response(404, {"error": "no_such_live_match", "ended": False, "replay": ""})
+            shard_id, _, raw_id = rest.partition("/")
+            if "/" in raw_id or not SHARD_ID.match(shard_id) or not LIVE_ID_RE.match(raw_id):
+                return http.response(404, {"error": "no_such_live_match", "ended": False, "replay": ""})
+            snap = await self.directory.fetch_live_snapshot(shard_id, raw_id)
+            if snap is None:
+                return http.response(404, {"error": "no_such_live_match", "ended": False, "replay": ""})
+            status, body, live_hdr = snap
+            if status == 200:
+                hdrs = {"X-Ants-Live": live_hdr} if live_hdr else {}
+                return _binary_response(200, body, "application/octet-stream", hdrs)
+            if status == 404:
+                try:
+                    parsed = json.loads(body.decode("utf-8"), parse_constant=_refuse_constant) if body else None
+                except (ValueError, UnicodeDecodeError, RecursionError):
+                    parsed = None
+                if isinstance(parsed, dict) and "ended" in parsed:
+                    return http.response(404, parsed)
+            return http.response(404, {"error": "no_such_live_match", "ended": False, "replay": ""})
         if path == ROUTE_PREFIX + "/busy":
             busy = self.directory.aggregated_busy(now)
             if busy is None:
                 return http.response(503, {"error": "shards_unavailable"})
             return http.response(200, busy)
+        if path == ROUTE_PREFIX + "/stats":
+            stats = self.directory.aggregated_stats(now)
+            if stats is None:
+                return http.response(503, {"error": "shards_unavailable"})
+            return http.response(200, stats)
         return http.response(404, {"error": "not_found"})

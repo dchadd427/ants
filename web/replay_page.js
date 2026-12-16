@@ -27,20 +27,27 @@
         return typeof file === 'string' && FILE_RE.test(file) ? file : null;
     }
 
-    // The live match that an address asks for (?live=<id>): the id when it has the shape above, else null
+    // The live match that an address asks for (?live=<id> or ?live=<shard>/<id>): the id when it has the shape above, else null
+    var LIVE_SHARD_RE = /^[a-z0-9_-]{1,32}\/[A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?$/;
     function liveIdOf(search) {
         var q;
         try { q = new URLSearchParams(search); } catch (e) { return null; }
         var id = q.get('live');
-        return typeof id === 'string' && LIVE_RE.test(id) ? id : null;
+        return typeof id === 'string' && (LIVE_RE.test(id) || LIVE_SHARD_RE.test(id)) ? id : null;
+    }
+    function liveUrlOf(id) {
+        if (typeof id !== 'string') return '/live/';
+        return LIVE_SHARD_RE.test(id) ? '/hub/shards/live/' + id : '/live/' + id;
     }
     // The map's stem of an id ("TREASURE"), and when the match began in seconds since 1970 (UTC, from the stamp in the id); '' and null for text of another shape
     function liveMap(id) {
-        var m = /^([A-Za-z0-9_]{1,24})-[0-9]{8}-[0-9]{6}Z/.exec(typeof id === 'string' ? id : '');
+        var raw = typeof id === 'string' && id.indexOf('/') !== -1 ? id.slice(id.indexOf('/') + 1) : id;
+        var m = /^([A-Za-z0-9_]{1,24})-[0-9]{8}-[0-9]{6}Z/.exec(typeof raw === 'string' ? raw : '');
         return m ? m[1] : '';
     }
     function startedOf(id) {
-        var m = /^[A-Za-z0-9_]{1,24}-([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})Z/.exec(typeof id === 'string' ? id : '');
+        var raw = typeof id === 'string' && id.indexOf('/') !== -1 ? id.slice(id.indexOf('/') + 1) : id;
+        var m = /^[A-Za-z0-9_]{1,24}-([0-9]{4})([0-9]{2})([0-9]{2})-([0-9]{2})([0-9]{2})([0-9]{2})Z/.exec(typeof raw === 'string' ? raw : '');
         if (!m) return null;
         var ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
         return isFinite(ms) ? Math.floor(ms / 1000) : null;
@@ -890,7 +897,7 @@
         };
     }
 
-    var api = { barPointer: barPointer, barZone: barZone, ZONE_PX: ZONE_PX, ZONE_GAP: ZONE_GAP, gapOf: gapOf, ZONE_REST_PX: ZONE_REST_PX, ZONE_DWELL_MS: ZONE_DWELL_MS, ZONE_LEAVE_MS: ZONE_LEAVE_MS, REWIND_SECONDS: REWIND_SECONDS, rewindTurn: rewindTurn, rewindControl: rewindControl, CAM_KEY: CAM_KEY, CAM_NOTE_MS: CAM_NOTE_MS, camLoad: camLoad, camSave: camSave, camLabel: camLabel, camTitle: camTitle, camNoteDue: camNoteDue, cameraControl: cameraControl, FILE_RE: FILE_RE, LIVE_RE: LIVE_RE, SEATS: SEATS, LIVE_LAG: LIVE_LAG, AT_LIVE: AT_LIVE, FOLLOW_SLACK: FOLLOW_SLACK, fileOf: fileOf, liveIdOf: liveIdOf, liveMap: liveMap, startedOf: startedOf, endedOf: endedOf, startedText: startedText,
+    var api = { barPointer: barPointer, barZone: barZone, ZONE_PX: ZONE_PX, ZONE_GAP: ZONE_GAP, gapOf: gapOf, ZONE_REST_PX: ZONE_REST_PX, ZONE_DWELL_MS: ZONE_DWELL_MS, ZONE_LEAVE_MS: ZONE_LEAVE_MS, REWIND_SECONDS: REWIND_SECONDS, rewindTurn: rewindTurn, rewindControl: rewindControl, CAM_KEY: CAM_KEY, CAM_NOTE_MS: CAM_NOTE_MS, camLoad: camLoad, camSave: camSave, camLabel: camLabel, camTitle: camTitle, camNoteDue: camNoteDue, cameraControl: cameraControl, FILE_RE: FILE_RE, LIVE_RE: LIVE_RE, LIVE_SHARD_RE: LIVE_SHARD_RE, SEATS: SEATS, LIVE_LAG: LIVE_LAG, AT_LIVE: AT_LIVE, FOLLOW_SLACK: FOLLOW_SLACK, fileOf: fileOf, liveIdOf: liveIdOf, liveUrlOf: liveUrlOf, liveMap: liveMap, startedOf: startedOf, endedOf: endedOf, startedText: startedText,
                 lengthText: lengthText, mapKey: mapKey, mapTitle: mapTitle, speedText: speedText, liveVerdict: liveVerdict, tooShort: tooShort, liveInfoOf: liveInfoOf, liveNowTurn: liveNowTurn, liveBehind: liveBehind, delayText: delayText, FEED_MS: FEED_MS, standbyOf: standbyOf, STALL_MS: STALL_MS, HOLD_TURNS: HOLD_TURNS, atLive: atLive, liveTag: liveTag, parsePlayer: parsePlayer, playersOf: playersOf, chipsOf: chipsOf,
                 LOCAL_MAX_BYTES: LOCAL_MAX_BYTES, HEAD_MAX_BYTES: HEAD_MAX_BYTES, crc32: crc32, localSizeOk: localSizeOk, localCheck: localCheck, ownName: ownName, sizeText: sizeText,
                 OWN_KEEP_MS: OWN_KEEP_MS, ownIdOf: ownIdOf, ownRandomId: ownRandomId, ownStore: ownStore, ownStoreOf: ownStoreOf, ownOpen: ownOpen,

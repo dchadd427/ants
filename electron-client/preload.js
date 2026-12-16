@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('antsBridge', {
   getLoginItemSettings: () => ipcRenderer.invoke('system:getLoginItemSettings'),
   setLoginItemSettings: (enabled) => ipcRenderer.invoke('system:setLoginItemSettings', Boolean(enabled)),
   fetchHubState: () => ipcRenderer.invoke('hub:fetchState'),
+  assignShard: () => ipcRenderer.invoke('hub:assignShard'),
   fetchHubPlayIdentity: () => ipcRenderer.invoke('hub:fetchPlayIdentity'),
   checkActiveMatch: () => ipcRenderer.invoke('rejoin:checkActiveMatch'),
   saveActiveMatch: (payload) => ipcRenderer.invoke('rejoin:saveActiveMatch', payload),

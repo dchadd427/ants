@@ -105,6 +105,8 @@ services:
       ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}
       # Optional extra site origin allowlisted for hashed-asset CORS when self-hosting on a custom domain (empty = built-in site origins only).
       ANTS_ASSET_ALLOW_ORIGIN: ${ANTS_ASSET_ALLOW_ORIGIN:-}
+      # Optional multi-shard game server map (id=host[:ws_port[:replay_port]],...) for /ws/<shard> routing (empty = single-shard ants-server).
+      ANTS_SERVER_SHARDS: ${ANTS_SERVER_SHARDS:-}
     # A list of reverse proxies of your own (ANTS_TRUSTED_PROXIES_FILE, see the header), or nothing: /dev/null is an empty file, which changes nothing (the web image's list is used). The path must name an existing FILE:
     # for a path that does not exist Docker makes a directory there and nginx stops with "Is a directory". The image's list names a reverse proxy at a private address, so that the limits per address (map sends,
     # sign-in tries, map files) count each visitor's own address; a proxy at a public address goes in a list of your own.
@@ -249,6 +251,9 @@ services:
       ANTS_DB_TLS: ${ANTS_DB_TLS:-}
       ANTS_DB_CA_FILE: ${ANTS_DB_CA_FILE:-}
       ANTS_DB_POOL_SIZE: ${ANTS_DB_POOL_SIZE:-}
+      # Optional multi-shard game server directory (docs/LOAD_BALANCING.md); empty defaults to single-shard ants-server.
+      ANTS_SERVER_SHARDS: ${ANTS_SERVER_SHARDS:-}
+      ANTS_SERVER_SHARDS_POLL_SECONDS: ${ANTS_SERVER_SHARDS_POLL_SECONDS:-2.0}
     volumes:
       - ants-hub-data:/data
       - ants-hub-images:/images
