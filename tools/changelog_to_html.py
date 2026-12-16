@@ -4,8 +4,7 @@
 Usage: changelog_to_html.py IN.md OUT.html [REPO_BLOB_URL]
            [--version vX.Y.Z] [--build-id ID] [--whats-new OUT.json]
 
-  --version, --build-id, --build-date   which build of the site this is: the last line of the page's Menu names it ("Version v0.1.0 - build abc1234 (2026-01-02 09:30 PT)"; the bar
-                          carries the three as data-version, data-build and data-built, and web/site_nav.js writes the line as text)
+  --version, --build-id, --build-date   build stamps carried by the shared topbar as data-version, data-build and data-built
 
   --whats-new OUT.json    also writes the data file of the update notice (web/update_notice.js, docs/SITE_NAV.md "The update notice"): the live version (--version is required) and the newest
                           releases, each with only the bullets under **For players:** and **Fixes:** (see whats_new() below), never a title, a link or a commit
@@ -13,7 +12,7 @@ Usage: changelog_to_html.py IN.md OUT.html [REPO_BLOB_URL]
 An HTML comment (<!-- ... -->, the template at the top of CHANGELOG.md) is dropped, and so is every paragraph of the label **Details:** (the commit range links; tools/public_changelog.py
 is the one place that reads a paragraph of a label).
 
-The page is in the Classic look of the front page: it links the site's /front/classic.css (the tokens, the buttons, the frame), preloads the font from /front/, and adds only the rules of its own panels here. Nothing else is loaded; a long line scrolls inside its panel.
+The page shares the lobby theme and topbar. Long lines scroll inside their own panels.
 
 The page is the whole list of releases (a long page that works without JavaScript); a small inline script shows it in pages (PAGE_SIZE releases, PAGE_SIZE_PHONE on a phone), named by the versions
 they hold, and the address of a release (#v0-12-30 or #v0.12.30) opens the page that has it. The script touches nothing it cannot put back: it hides the releases of the other pages and adds the page
@@ -46,56 +45,68 @@ PAGE_SIZE = 10
 PAGE_SIZE_PHONE = 5
 PHONE_WIDTH = 700
 
-# The page's own rules (the look itself is /front/classic.css): the panels of the intro, the list of releases and each release; a release's heading, its text, links and code; the page bar
-STYLE = """main { margin: 26px 0 32px; }
-.panel { margin: 0 0 22px; padding: 16px 22px; overflow-x: auto; overflow-wrap: anywhere; }
+# Page-specific layout and controls use the shared site palette.
+STYLE = """.pt { display: block; margin: 12px 0 20px; }
+.pt h1 { color: var(--gold); font-size: clamp(28px, 4vw, 38px); letter-spacing: -.025em; }
+.pt p { margin: 6px 0 0; color: var(--text-dim); line-height: 1.5; }
+main { margin-bottom: 36px; }
+.panel { margin-bottom: 18px; padding: 20px 24px; overflow-x: auto; overflow-wrap: anywhere;
+    background: var(--card-surface); border: 1px solid var(--border); box-shadow: var(--shadow-card); color: var(--text); }
 .panel > :last-child { margin-bottom: 0; }
-.panel p, .panel li { font-size: 15px; line-height: 1.55; }
+.panel p, .panel li { font-size: 15px; line-height: 1.6; }
 .panel p { margin: 0 0 10px; }
-.panel ul { margin: 0 0 12px; padding-left: 22px; }
-.panel li { margin: 0 0 8px; }
-.panel li:last-child { margin-bottom: 0; }
+.panel ul { margin: 0 0 16px; padding-left: 22px; }
+.panel li + li { margin-top: 8px; }
 .panel li::marker { color: var(--gold); }
-.panel strong { font-weight: 500; color: #fff; -webkit-text-stroke: .5px currentColor; }
+.panel strong { font-weight: 700; color: var(--text); }
 .panel p > strong:first-child { color: var(--gold); }
-.panel a { color: var(--mint); text-underline-offset: 2px; }
-.panel a:hover { color: #fff; }
-.panel code { color: #d7f3e5; background: #0d1a16; border: 1px solid #1d4a3a; border-radius: 3px; padding: 0 4px; }
-details.versions { padding: 0; }
-.versions summary { cursor: pointer; padding: 10px 22px; font-size: 15px; color: var(--mint); }
-.versions nav { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 2px 22px 12px; font-size: 14px; line-height: 1.8; }
-.versions a.here { color: var(--gold); }
-.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 22px; }
-.pager .btn { min-width: 44px; color: var(--cream); text-decoration: none; }
-.pager .btn:hover { color: #fff; }
-.pager .off { opacity: .4; cursor: default; pointer-events: none; box-shadow: none; }
-.pager .where { margin: 0 auto; color: var(--muted); font-size: 14px; line-height: 1.3; text-align: center; }
-.pager.tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
-.pager .tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; min-height: 52px; padding: 6px 8px; font-size: 16px; line-height: 1.15;
-    color: var(--cream); text-decoration: none; background: var(--sheen) var(--teal); border: 2px solid var(--edge); border-radius: 8px; box-shadow: var(--btn-shadow-sm); }
-.pager .tab span { font-size: 12.5px; color: #cfe3da; }
-.pager .tab:hover { background-color: var(--teal-hi); }
-.pager .tab.on { background: var(--pressed); color: var(--pressed-ink); transform: translate(1px, 2px); box-shadow: var(--btn-shadow-chosen); }
-.pager .tab.on span { color: #c9b66a; }
-section h2 { margin: 0 0 12px; font-size: 20px; font-weight: 500; line-height: 1.7; color: var(--gold); }
-section h2 a { color: var(--gold); }
-.rel { display: inline-block; margin-right: 12px; padding: 0 12px; line-height: 1.4; background: var(--sheen, none) var(--teal); border: 2px solid var(--edge); border-radius: 8px; box-shadow: var(--btn-shadow-sm); }
+.panel a { color: var(--link); text-underline-offset: 3px; }
+.panel a:hover { color: var(--gold); }
+.panel code { background: var(--input-bg); border: 1px solid var(--border-strong); color: var(--text); border-radius: 5px; padding: 1px 5px; }
+.intro { background: var(--glass-card); color: var(--text-dim); }
+.intro p { font-size: 14px; }
+section.panel { scroll-margin-top: 16px; }
+section:hover { border-color: var(--border-gold); }
+section h2 { margin: 0 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    color: var(--text); font-size: 19px; font-weight: 700; line-height: 1.55; }
+.rel { display: inline-block; vertical-align: middle; margin-right: 8px; padding: 3px 11px; border-radius: 999px;
+    background: var(--gold); color: var(--on-gold); font-size: 14px; font-variant-numeric: tabular-nums; }
 main:not(.paged) section:target { border-color: var(--gold); }
 section.deep { border-color: var(--gold); }
+details.versions { padding: 0; }
+.versions summary { cursor: pointer; padding: 15px 20px; font-size: 15px; font-weight: 700; color: var(--gold); }
+.versions summary:hover { background: var(--glass-hover); }
+.versions nav { display: flex; flex-wrap: wrap; gap: 7px; padding: 4px 20px 16px; max-height: 18rem; overflow-y: auto; }
+.versions a { padding: 6px 10px; background: var(--glass-card); color: var(--text-dim); border: 1px solid var(--border-strong);
+    border-radius: 999px; font-size: 14px; text-decoration: none; }
+.versions a.here { background: var(--accent-soft); color: var(--gold); border-color: var(--border-gold); font-weight: 700; }
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 14px; }
+.pager.tabs { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.pager .tab { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px;
+    padding: 6px 8px; font-size: 15px; line-height: 1.2; color: var(--text); text-decoration: none;
+    background: var(--glass-card); border: 1px solid var(--border-strong); border-radius: 8px; }
+.pager .tab span { font-size: 13px; color: var(--text-dim); }
+.versions a:hover, .pager .tab:hover { background: var(--glass-hover); border-color: var(--gold); color: var(--gold); }
+.pager .tab.on { background: var(--gold); color: var(--on-gold); border-color: var(--gold); }
+.pager .tab.on span { color: inherit; }
+.pager.foot { justify-content: space-between; }
+.pager .btn { min-height: 44px; min-width: 100px; color: var(--text); text-decoration: none; }
+.pager .off { opacity: .45; cursor: default; pointer-events: none; box-shadow: none; }
+.pager .where { color: var(--text-dim); font-size: 14px; text-align: center; }
+.panel :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.versions summary:focus-visible { outline-offset: -3px; }
 @media (max-width: @PHONE_WIDTH@px) {
-    main { margin: 16px 0 24px; }
-    .panel { padding: 14px 14px; }
-    .versions summary { padding: 10px 14px; }
-    .versions nav { padding: 2px 14px 12px; max-height: 9.5em; overflow-y: auto; }
-    .pager { padding: 12px 14px; gap: 8px; }
+    .pt { margin: 4px 0 16px; }
+    .panel { padding: 14px; margin-bottom: 14px; }
+    section h2 { font-size: 17px; }
+    .versions summary { padding: 14px; }
+    .versions nav { padding: 4px 14px 12px; max-height: 12rem; }
+    .pager { padding: 10px; gap: 8px; }
     .pager .prev, .pager .next { flex: 1 1 40%; min-height: 44px; }
-    .pager .prev { order: 1; }
-    .pager .next { order: 2; }
-    .pager .where { order: 3; flex: 1 1 100%; margin: 0; }
+    .pager .where { order: 1; flex: 1 1 100%; }
     .pager.tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    .pager .tab { padding: 6px 4px; font-size: 15px; }
-    .pager .tab span { font-size: 11.5px; }
-    section h2 { font-size: 18px; }
+    .pager .tab { padding: 6px 2px; font-size: 14px; }
+    .pager .tab span { font-size: 12px; }
 }""".replace("@PHONE_WIDTH@", str(PHONE_WIDTH))
 
 # The page's one script: shows the releases in pages. Without it (or when it fails) the page is the whole list. It reads the sections of <main> and the labels of the version list (the details
@@ -240,23 +251,23 @@ PAGE = """<!DOCTYPE html>
 <meta property="og:image:alt" content="The Treasure map of Ants, seen from above.">
 <meta name="twitter:card" content="summary">
 <link rel="icon" type="image/png" href="/favicon.png?v=0f8ec6d3">
-<meta name="theme-color" content="#2b5f43">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070b10">
 <link rel="preload" href="/front/LibreFranklin-Medium.ttf" as="font" type="font/ttf" crossorigin>
+<script src="/site_theme_sync.js"></script>
 <link rel="stylesheet" href="/front/classic.css">
-<link rel="stylesheet" href="/site_nav.css">
 <link rel="stylesheet" href="/update_notice.css">
+<link rel="stylesheet" href="/site_theme.css">
+<link rel="stylesheet" href="/front/topnav.css">
 <style>
 {style}
 </style>
 </head>
 <body>
 <div class="screen">
+<header class="topnav topnav--site" data-topnav-page="changelog"{stamps}></header>
 <div class="wrap narrow">
-<header class="sb" data-live="menu"{stamps}><a class="btn sbhome" href="/"><span class="sbchev" aria-hidden="true">&lsaquo;</span>Home</a>
-    <nav aria-label="Pages"><a class="btn" href="/">Home</a><a class="btn" href="/matches">Matches</a><a class="btn" href="/mapmaker">Map maker</a><a class="btn sbdc" href="https://discord.gg/WaWrXQnKPj" target="_blank" rel="noopener noreferrer" aria-label="Discord server"><svg class="dc" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a></nav>
-    <span class="sbgrow"></span><a class="btn sblive" href="/" hidden></a>
-    <button class="btn sbtn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="sbm"><i class="sbbars"></i></button></header>
-<div class="pt"><h1>{title}</h1><p>What changed in each version, newest first. Generated from {source} when the site image is built, so this page always matches the running build.</p></div>
+<div class="pt"><h1>{title}</h1><p>Features, fixes and rule changes, newest first. Generated from {source} when the site image is built.</p></div>
 <main>
 {intro}
 <details class="versions panel" id="versions" open><summary>Jump to a version</summary><nav aria-label="Versions">{nav}</nav></details>
@@ -267,8 +278,7 @@ PAGE = """<!DOCTYPE html>
 </script>
 </div>
 </div>
-<script src="/local_time.js"></script>
-<script src="/site_nav.js"></script>
+<script src="/site_topnav.js"></script>
 <script src="/update_notice.js"></script>
 <script src="/analytics.js"></script>
 </body>
@@ -313,7 +323,7 @@ def inline(text, repo_blob):
 
 
 def stamp_attributes(version, build_id, build_date=""):
-    """The bar's attributes that web/site_nav.js writes as the last line of the Menu ("Version v0.5.0 - build abc1234 (2026-01-02 09:30 PT)"): only the part that is known, nothing when none is."""
+    """Return escaped topbar attributes for the available build stamps."""
     out = ""
     for name, value in (("data-version", version), ("data-build", build_id), ("data-built", build_date)):
         if value:
@@ -523,7 +533,7 @@ def main(argv):
         except OperatorLine as e:
             print("changelog_to_html: %s" % e, file=sys.stderr)
             return 2
-    with open(args.output, "w", encoding="utf-8") as f:
+    with open(args.output, "w", encoding="utf-8", newline="\n") as f:
         f.write(out)
     if data is not None:
         with open(args.whats_new, "w", encoding="utf-8", newline="\n") as f:

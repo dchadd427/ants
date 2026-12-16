@@ -29,6 +29,7 @@ PENDING = {
 
 # Pages migrated to the shared 15-theme system (/site_theme_sync.js + /site_theme.css, or inline 15-theme tokens on web/shell.html) with zero legacy #db4b13 orange.
 THEMED = {
+    "changelog.html (generated from CHANGELOG.md)",
     "web/404.html",
     "web/50x.html",
     "web/admin.html",
@@ -154,23 +155,12 @@ class TheSitesPages(unittest.TestCase):
 
 
 class TheReleasePlates(unittest.TestCase):
-    def test_a_release_plate_has_the_corners_and_the_sheen_of_the_buttons(self):
-        # "v0.8.1" on a changelog page is a teal plate with the buttons' bevel: it is cut and lit like them (requested on 2026-10-05: a little more round, less flat)
-        classic = re.sub(r"/\*.*?\*/", "", read("web", "front", "classic.css"), flags=re.S)
-        button = re.search(r"\.btn, \.banner \{([^}]*)\}", classic).group(1)
-        radius = re.search(r"border-radius: (\d+px);", button).group(1)
-        face = re.search(r"background: ([^;]+);", button).group(1)
-        self.assertEqual(face, "var(--sheen) var(--teal)")       # (the color goes last: the sheen is several layers, and a color may only be in the last)
-        found = 0
-        for name, page in sorted(pages().items()):
-            if "generated" not in name:
-                continue
-            plate = re.search(r"\.rel \{([^}]*)\}", page)
-            self.assertIsNotNone(plate, name)
-            self.assertIn("border-radius: " + radius + ";", plate.group(1), name)
-            self.assertIn("background: " + face.replace("var(--sheen)", "var(--sheen, none)") + ";", plate.group(1), name)       # (the plate takes the token from the style sheet: flat teal, not transparent, with an older one)
-            found += 1
-        self.assertEqual(found, 1)
+    def test_changelog_versions_are_contrasting_pills_in_the_shared_palette(self):
+        page = pages()["changelog.html (generated from CHANGELOG.md)"]
+        plate = re.search(r"\.rel \{([^}]*)\}", page)
+        self.assertIsNotNone(plate)
+        for declaration in ("border-radius: 999px;", "background: var(--gold);", "color: var(--on-gold);"):
+            self.assertIn(declaration, plate.group(1))
 
 
 class TheInlineCopies(unittest.TestCase):

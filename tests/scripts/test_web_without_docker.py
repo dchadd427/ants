@@ -437,6 +437,10 @@ class TheRealDockerfileReplayed(Scratch):
         page = self.page("plain", "changelog.html")
         self.assertIn("v" + read("VERSION").strip(), page)
         self.assertIn("Generated from CHANGELOG.md when the site image is built", page)
+        self.assertIn('<header class="topnav topnav--site" data-topnav-page="changelog"', page)
+        for asset in ("site_theme_sync.js", "site_theme.css", "front/topnav.css", "site_topnav.js"):
+            self.assertRegex(page, r'"/%s(?:\?v=[0-9a-f]+)?"' % re.escape(asset))
+            self.assertTrue(os.path.isfile(os.path.join(self.html("plain"), asset)), asset)
         self.assertEqual(sorted(name for name in os.listdir(self.html("plain")) if name.startswith("changelog")), ["changelog.html"])
 
     def test_the_pages_carry_the_sites_one_address_and_the_files_for_search_engines_are_made_from_it(self):

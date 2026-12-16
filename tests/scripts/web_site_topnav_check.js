@@ -310,6 +310,15 @@ function allHrefs(root) {
             h.all().every((n) => n.styleSet.length === 0 && !n.innerHTMLUsed));
     }
 
+    {
+        const env = makeEnv({ pageKind: 'changelog' });
+        await flush();
+        check('/changelog links to the lobby and history without marking history active',
+            env.doc.getElementById('tabLobbies').getAttribute('href') === '/?view=lobbies' &&
+            env.doc.getElementById('tabHistory').getAttribute('href') === '/matches' &&
+            !env.doc.getElementById('tabHistory').classList.contains('active'));
+    }
+
     // 2. /match marks Match History active too
     {
         const env = makeEnv({ pageKind: 'match' });
