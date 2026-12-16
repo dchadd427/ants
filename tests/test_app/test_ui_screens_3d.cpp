@@ -544,6 +544,20 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(buttons.size(), size_t{7});
         ASSERT_EQ(buttons[0].id, ants::app::ui_3d::MainButtonId::Rejoin);
         ASSERT_TRUE(buttons[0].label.find("k7m 2xq") != std::string::npos);
+
+        base.set_rejoin(ants::app::RejoinOffer{"room-1", 0, ants::app::ServerAddress{}});
+        ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
+        ASSERT_EQ(buttons.at(0).label, std::string("Rejoin (room-1)"));
+
+        // Dynamically clearing a stale Rejoin offer while on Main resets StartMenu3D focus cleanly off Rejoin
+        ui.enter(base, false);
+        ASSERT_EQ(ui.selected_main(), ants::app::ui_3d::MainButtonId::Rejoin);
+        base.set_rejoin(std::nullopt);
+        ui.update(0.016f, base);
+        ASSERT_EQ(ui.selected_main(), ants::app::ui_3d::MainButtonId::SinglePlayer);
+        ui.compute_main_layout(960, 540, base, logo, buttons, notice, ver);
+        ASSERT_EQ(buttons.size(), size_t{6});
+        ASSERT_EQ(buttons.at(0).id, ants::app::ui_3d::MainButtonId::SinglePlayer);
     } TEST_END();
 
     // 4. 3-Column Dark-Glass Map Selection + Room Chat + NO 2D Classic toggle
@@ -1811,12 +1825,12 @@ int main(int argc, char* argv[]) {
         acct.hub_connected = true;
         acct.signed_in = true;
         acct.verified = true;
-        acct.display_name = "DChadd";
+        acct.display_name = "imgonna";
         panel.set_account(acct);
         const auto pill = panel.compute_discord_pill(944, 14, 34, false, &rec);
         rec.clear();
         panel.render_discord_pill(rec, pill);
-        ASSERT_TRUE(rec.has_text_substr("DChadd"));
+        ASSERT_TRUE(rec.has_text("imgonna \xC2\xB7 Verified"));
         ASSERT_TRUE(rec.has_text("Sign out"));
         ASSERT_TRUE(panel.on_pill_mouse_down(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill));
         ASSERT_EQ(panel.on_pill_mouse_up(pill.sign_out.x + 6, pill.sign_out.y + 6, SDL_BUTTON_LEFT, pill).kind,

@@ -720,6 +720,7 @@ void Application::shutdown() {
     flush_pending_zoom_save();
     finish_recording();                                   // (a match that the program ends in the middle of: its file, as for any match that is left)
     if (menu_enabled_) start_menu_.flush();
+    rejoin_checker_.stop();
     stop_online_services();
     stop_map_catalog_services();
 #if defined(__APPLE__) && !defined(__EMSCRIPTEN__)

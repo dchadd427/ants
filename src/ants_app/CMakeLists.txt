@@ -126,6 +126,7 @@ add_library(ants_app STATIC
     room_chat.cpp
     host_lookup.cpp
     http_client.cpp
+    rejoin_check.cpp
     lobby_directory.cpp
     hub_client.cpp
     hub_protocol.cpp

@@ -60,6 +60,7 @@
 #include "ants_app/launch_sync_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/net_overlay.hpp"
+#include "ants_app/rejoin_check.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_app/host_lookup.hpp"
 #include "ants_app/hub_client.hpp"
@@ -297,6 +298,10 @@ struct ApplicationConfig {
     /// A test hook: the random bits of the code of a hosted room (32 bits per call; empty: the system's entropy). A test that makes the server hold the very code that the menu is about to
     /// make (the one-in-900-million collision) needs it to be known.
     std::function<uint32_t()> room_code_random;
+    /// Test hooks for Start Menu rejoin liveness verification (rejoin_check.hpp):
+    /// `rejoin_liveness_probe` injects a deterministic probe callback; `enable_rejoin_liveness_check_for_test` enables real HTTP POST /rejoin-check even in headless runs.
+    RejoinProbeFn rejoin_liveness_probe;
+    bool enable_rejoin_liveness_check_for_test{false};
     /// What is wrong with the command line (parse_arguments cannot fail any other way: a --bot or a --server that does not parse). init() refuses to start with it.
     std::string startup_error;
 };
@@ -634,6 +639,8 @@ public:
     /// The application writes a key when a server's room hands it out and lets go of it when it is of no more use (NetGame::set_on_key / set_on_forget_key); a join that names a room, and the
     /// start menu's "Rejoin your match", look a key up here. Public for the tests.
     RejoinStore* rejoin_store() noexcept { return rejoin_store_.get(); }
+    /// True while an asynchronous Start Menu /rejoin-check verification is in flight (public for tests).
+    bool rejoin_check_pending() const { return rejoin_checker_.pending(); }
     /// The network of a room or a match (nullptr unless started with --host / --join)
     net::NetGame* net() noexcept { return net_.get(); }
     /// True while a room or a network match exists
@@ -1047,6 +1054,7 @@ private:
     bool window_icon_set_{false};                         // init() gave the window the original's icon (app_icon.hpp)
     StartMenu start_menu_;                                // the desktop start menu: its model (always there; it is part of a run only when menu_enabled_)
     HostLookup host_lookup_;                              // the menu's name lookup, on a worker thread
+    RejoinLivenessChecker rejoin_checker_;                // non-blocking Start Menu POST /rejoin-check verifier
     HubClient hub_client_;                                // native Ants & Uncles Hub chat, presence & Discord auth worker
     LobbyDirectory lobby_directory_;                      // background GET /lobbies + GET /live slot poller
     bool online_hub_started_{false};                      // true once hub_client_ & lobby_directory_ were started in interactive 3D mode
@@ -1160,6 +1168,8 @@ private:
                                const net::CreateBlock* create = nullptr);
     void begin_menu_rejoin(const MenuRequest& request);   // "Rejoin your match": the key of the offer's seat, from the store, joins that room on that server
     std::optional<RejoinOffer> rejoin_offer();            // the newest fresh key that the menu can use (a server of host:port: the browser's entries are for its page), or none
+    void begin_start_menu_rejoin_check();                 // starts non-blocking POST /rejoin-check liveness verification on entering Start Menu
+    void pump_rejoin_check();                             // applies completed /rejoin-check results on the main thread (pruning stale keys and updating Start Menu)
     void pump_menu_connection();                          // the name lookup, the join, the room: what became of them
     void menu_connection_failed(const std::string& message);
     void abort_menu_connection();                         // Cancel, Back from the room, a failure: nothing of the connection stays

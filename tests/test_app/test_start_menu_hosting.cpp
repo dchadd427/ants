@@ -354,6 +354,9 @@ void run_start_menu_hosting_tests() {
         ASSERT_EQ(make_room_code([]() { return 0xFFFFFFFFu; }).back(), kRoomCodeAlphabet[0xFFFFFFFFu % 31u]);
         // what the screens show: two groups of three (read out, typed); the code that is copied is the plain one
         ASSERT_EQ(room_code_display("k7m2xq"), std::string("k7m 2xq"));
+        ASSERT_EQ(room_code_display("A0b1Z9"), std::string("A0b 1Z9"));
+        ASSERT_EQ(room_code_display("room-1"), std::string("room-1"));
+        ASSERT_EQ(room_code_display("a_bc12"), std::string("a_bc12"));
         ASSERT_EQ(room_code_display("RP-1"), std::string("RP-1"));                         // a code of another length (a room of the control interface) as it is
         ASSERT_EQ(room_code_display(""), std::string());
         ASSERT_EQ(room_code_display("abcdefghi"), std::string("abcdefghi"));

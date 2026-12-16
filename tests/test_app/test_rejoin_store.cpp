@@ -3,9 +3,12 @@
 // says, the temp file's too), the atomic write (a reader sees the old file or the new one, never half of one) and the web backend's names and values over a map.
 //
 // A KEY IS A SECRET: no test prints one (a failed assertion names its condition, never a value).
+#include "ants_app/rejoin_check.hpp"
 #include "ants_app/rejoin_store.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -19,6 +22,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #include "../common/test_assert.hpp"
 
@@ -590,6 +594,167 @@ void run_other_store_tests() {
     } TEST_END();
 }
 
+void run_rejoin_check_tests() {
+    TEST_CASE("RS7.1 Rejoin-Check URL Derivation: wss/ws Loopback Derive Exact HTTP(S) Origin, Plain TCP Requires Dev Loopback Override, And Release Builds Pin Strictly To Production Origin") {
+        HttpBaseUrl base;
+        ServerAddress srv;
+        std::string why;
+
+        ASSERT_TRUE(parse_server("wss://play.playants.org/ws", srv, why));
+        ASSERT_TRUE(derive_rejoin_check_base_url(srv, "", base, true));
+        ASSERT_EQ(format_http_base_url(base), std::string("https://play.playants.org"));
+
+        ASSERT_TRUE(parse_server("wss://play.example.org:8443/game", srv, why));
+        ASSERT_TRUE(derive_rejoin_check_base_url(srv, "", base, false));
+        ASSERT_EQ(format_http_base_url(base), std::string("https://play.example.org:8443"));
+        ASSERT_FALSE(derive_rejoin_check_base_url(srv, "", base, true));  // release build pins to production origin
+
+        // Plain TCP loopback: refused without override, allowed in dev with loopback override, refused in release
+        ASSERT_TRUE(parse_server("127.0.0.1:4001", srv, why));
+        ASSERT_TRUE(srv.tcp);
+        ASSERT_FALSE(derive_rejoin_check_base_url(srv, "", base, false));
+        ASSERT_TRUE(derive_rejoin_check_base_url(srv, "http://127.0.0.1:4020", base, false));
+        ASSERT_EQ(format_http_base_url(base), std::string("http://127.0.0.1:4020"));
+        ASSERT_FALSE(derive_rejoin_check_base_url(srv, "http://127.0.0.1:4020", base, true));
+
+        // Plain TCP LAN host: never HTTP-probed even when override is present
+        ASSERT_TRUE(parse_server("192.168.1.42:4001", srv, why));
+        ASSERT_TRUE(srv.tcp);
+        ASSERT_FALSE(derive_rejoin_check_base_url(srv, "http://127.0.0.1:4020", base, false));
+
+        // Non-loopback plain http:// override refused
+        ASSERT_TRUE(parse_server("127.0.0.1:4001", srv, why));
+        ASSERT_FALSE(derive_rejoin_check_base_url(srv, "http://play.example.org:4020", base, false));
+    } TEST_END();
+
+    TEST_CASE("RS7.2 Rejoin-Check Request Formatting And Response Classification: Compact <=256-Byte JSON Body, Authoritative 200 Boolean rejoinable, And Non-200/Malformed Treated As Indeterminate") {
+        std::string body;
+        const net::SeatKey k = key_of(11);
+        ASSERT_TRUE(format_rejoin_check_body("room-1", k, body));
+        ASSERT_TRUE(body.size() <= kMaxRejoinCheckRequestBytes);
+        ASSERT_EQ(body, "{\"room\":\"room-1\",\"key\":\"" + rejoin_key_hex(k) + "\"}");
+        wipe_string(body);
+
+        // Invalid room or zero key refused
+        ASSERT_FALSE(format_rejoin_check_body("", k, body));
+        ASSERT_FALSE(format_rejoin_check_body("bad room", k, body));
+        ASSERT_FALSE(format_rejoin_check_body("room-1", net::SeatKey{}, body));
+
+        // Authoritative 200 JSON responses
+        ASSERT_EQ(parse_rejoin_check_response(200, "{\"rejoinable\":true,\"room\":\"room-1\",\"seat\":0,\"in_game\":true}"),
+                  RejoinProbeOutcome::Live);
+        ASSERT_EQ(parse_rejoin_check_response(200, "{\"rejoinable\":false}"), RejoinProbeOutcome::NotRejoinable);
+
+        // Non-200 or malformed JSON -> Indeterminate (never prune rejoin.txt!)
+        ASSERT_EQ(parse_rejoin_check_response(0, ""), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(400, "{\"rejoinable\":false}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(404, "{\"error\":\"not found\"}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(405, ""), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(429, "{\"rejoinable\":false}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(500, "{\"rejoinable\":false}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(503, "{\"rejoinable\":false}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(200, ""), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(200, "{}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(200, "{\"rejoinable\":\"false\"}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(200, "{\"rejoinable\":0}"), RejoinProbeOutcome::Indeterminate);
+        ASSERT_EQ(parse_rejoin_check_response(200, "not-json"), RejoinProbeOutcome::Indeterminate);
+    } TEST_END();
+
+    TEST_CASE("RS7.3 Candidate Evaluation And Async RejoinLivenessChecker: Prunes Stale Entries, Picks First Live Match, Preserves Fallback And Short-Circuits Dead Origins On Transport Errors, And Cancels Cleanly") {
+        auto make_cand = [](const std::string& room, uint8_t seat, uint8_t seed, const std::string& origin_url) {
+            RejoinProbeCandidate c;
+            c.entry.server = "wss://play.example.org/ws";
+            c.entry.room = room;
+            c.entry.seat = seat;
+            c.entry.key = key_of(seed);
+            c.entry.written_ms = 1'700'000'000'000;
+            std::string why;
+            parse_server(c.entry.server, c.server, why);
+            if (!origin_url.empty()) {
+                c.has_http_url = parse_http_base_url(origin_url, c.base_url, why);
+            }
+            return c;
+        };
+
+        // 1) Newest dead, second live -> prunes newest, returns second, stops without probing third
+        {
+            std::vector<RejoinProbeCandidate> cands = {
+                make_cand("room-1", 0, 1, "https://play.example.org"),
+                make_cand("room-2", 1, 2, "https://play.example.org"),
+                make_cand("room-3", 2, 3, "https://play.example.org"),
+            };
+            std::vector<std::string> probed;
+            std::atomic<bool> cancel{false};
+            const RejoinCheckBatchResult r = evaluate_rejoin_candidates(
+                cands,
+                [&](const RejoinProbeCandidate& c, const std::atomic<bool>&) {
+                    probed.push_back(c.entry.room);
+                    if (c.entry.room == "room-1") return RejoinProbeReply{RejoinProbeOutcome::NotRejoinable, false};
+                    return RejoinProbeReply{RejoinProbeOutcome::Live, false};
+                },
+                cancel);
+            ASSERT_EQ(probed.size(), size_t{2});
+            ASSERT_TRUE(r.live_offer.has_value() && r.live_offer->room == "room-2" && r.live_offer->seat == 1);
+            ASSERT_FALSE(r.indeterminate_fallback.has_value());
+            ASSERT_EQ(r.stale_keys.size(), size_t{1});
+            ASSERT_EQ(r.stale_keys[0].room, std::string("room-1"));
+        }
+
+        // 2) Transport failure on an origin -> preserves keys, keeps first fallback, short-circuits duplicate origin
+        {
+            std::vector<RejoinProbeCandidate> cands = {
+                make_cand("room-1", 0, 1, "https://play.example.org"),
+                make_cand("room-2", 1, 2, "https://play.example.org"),
+            };
+            int calls = 0;
+            std::atomic<bool> cancel{false};
+            const RejoinCheckBatchResult r = evaluate_rejoin_candidates(
+                cands,
+                [&](const RejoinProbeCandidate&, const std::atomic<bool>&) {
+                    ++calls;
+                    return RejoinProbeReply{RejoinProbeOutcome::Indeterminate, true};
+                },
+                cancel);
+            ASSERT_EQ(calls, 1);
+            ASSERT_FALSE(r.live_offer.has_value());
+            ASSERT_TRUE(r.indeterminate_fallback.has_value() && r.indeterminate_fallback->room == "room-1");
+            ASSERT_TRUE(r.stale_keys.empty());
+        }
+
+        // 3) Async worker completes cleanly and supersedes cancelled checks without leaking stale results
+        {
+            RejoinLivenessChecker checker;
+            ASSERT_FALSE(checker.pending());
+            std::vector<RejoinProbeCandidate> batch1 = {make_cand("room-old", 0, 1, "https://play.example.org")};
+            std::vector<RejoinProbeCandidate> batch2 = {make_cand("room-new", 2, 2, "https://play.example.org")};
+            std::atomic<bool> gate{false};
+            checker.start_check(batch1, [&](const RejoinProbeCandidate&, const std::atomic<bool>& cancel) {
+                for (int i = 0; i < 100 && !cancel.load() && !gate.load(); ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                return RejoinProbeReply{RejoinProbeOutcome::NotRejoinable, false};
+            });
+            ASSERT_TRUE(checker.pending());
+            // Immediately supersede with batch2 -> batch1 is cancelled and never delivered
+            checker.start_check(batch2, [](const RejoinProbeCandidate&, const std::atomic<bool>&) {
+                return RejoinProbeReply{RejoinProbeOutcome::Live, false};
+            });
+            gate.store(true);
+            RejoinCheckBatchResult done;
+            bool got = false;
+            for (int i = 0; i < 2000 && !got; ++i) {
+                got = checker.take_completed(done);
+                if (!got) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            ASSERT_TRUE(got);
+            ASSERT_FALSE(checker.pending());
+            ASSERT_TRUE(done.live_offer.has_value() && done.live_offer->room == "room-new" && done.live_offer->seat == 2);
+            ASSERT_TRUE(done.stale_keys.empty());
+            checker.stop();
+        }
+    } TEST_END();
+}
+
 int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
@@ -599,6 +764,7 @@ int main(int argc, char* argv[]) {
     run_text_tests();
     run_file_tests();
     run_other_store_tests();
+    run_rejoin_check_tests();
     std::cout << "\n" << g_test_count << " tests, " << g_assert_count << " assertions, " << g_test_failures << " failures\n";
     if (g_test_failures == 0) {
         std::cout << "ALL TESTS PASSED\n";
