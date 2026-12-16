@@ -1,6 +1,7 @@
 #include "ants_ai/bot_controller.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <functional>
 #include <limits>
 #include <set>
@@ -19,6 +20,26 @@ constexpr uint64_t kNever = std::numeric_limits<uint64_t>::max();     // the rel
 bool is_rejection(sim::CommandResult::Status status) noexcept {
     using S = sim::CommandResult::Status;
     return status == S::RejectedIssuer || status == S::RejectedMalformed || status == S::RejectedNotAllowed;
+}
+
+using AntPosList = std::vector<std::pair<uint32_t, sim::TileCoord>>;
+
+bool command_focus(const sim::Command& c, const AntPosList& positions, sim::TileCoord& out) noexcept {
+    if (!sim::has_ant_list(c.type) || c.ants.empty()) return false;
+    int64_t sx = 0;
+    int64_t sy = 0;
+    size_t count = 0;
+    for (const uint32_t id : c.ants) {
+        const auto it = std::lower_bound(positions.begin(), positions.end(), id, [](const std::pair<uint32_t, sim::TileCoord>& e, uint32_t want) { return e.first < want; });
+        if (it != positions.end() && it->first == id) {
+            sx += static_cast<int64_t>(it->second.x);
+            sy += static_cast<int64_t>(it->second.y);
+            ++count;
+        }
+    }
+    if (count == 0) return false;
+    out = sim::TileCoord{static_cast<int32_t>(sx / static_cast<int64_t>(count)), static_cast<int32_t>(sy / static_cast<int64_t>(count))};
+    return true;
 }
 
 }  // namespace
@@ -70,6 +91,12 @@ const Profile* BotController::profile(uint8_t seat) const noexcept {
     return s != nullptr ? &s->profile : nullptr;
 }
 
+sim::TileCoord BotController::camera(uint8_t seat) const noexcept {
+    const Seat* s = find(seat);
+    if (s == nullptr || !s->has_camera) return sim::TileCoord{-1, -1};
+    return sim::TileCoord{s->cam_x, s->cam_y};
+}
+
 bool BotController::add(const BotSpec& spec, sim::CommandSink& sink, std::string& error) {
     std::unique_ptr<Bot> bot = make_bot(spec);
     if (!bot) {
@@ -111,6 +138,12 @@ bool BotController::add(const BotSpec& spec, std::unique_ptr<Bot> bot, sim::Comm
         s->fog->sync(*sim_);
         seat_map = &s->fog->map();
     }
+    const HillInfo& hill = seat_map->hill(spec.seat);
+    if (hill.present) {
+        s->has_camera = true;
+        s->cam_x = hill.origin.x + 2;
+        s->cam_y = hill.origin.y + 2;
+    }
     s->bot = std::move(bot);
     s->bot->start(BotContext{spec.seat, s->profile, s->rng.next(), seat_map});
     const auto where = std::find_if(seats_.begin(), seats_.end(), [&](const std::unique_ptr<Seat>& o) { return o->seat > spec.seat; });
@@ -126,6 +159,7 @@ void BotController::on_tick(const sim::SimulationEngine& sim) {
         if (sim.is_player_dropped(s.seat)) {                       // the team is out of the match: its bot has nothing left to say
             s.queue.clear();
             s.chains.clear();
+            s.cam_panning = false;
             continue;
         }
         if (tick >= s.next_decision) decide(sim, s, tick);
@@ -334,6 +368,12 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
         if (it->second + kFollowUpWindow < tick) it = s.last_attack.erase(it);
         else ++it;
     }
+    if (s.cam_panning && tick >= s.cam_arrive_tick) {
+        s.cam_x = s.cam_target_x;
+        s.cam_y = s.cam_target_y;
+        s.has_camera = true;
+        s.cam_panning = false;
+    }
     if (s.queue.empty()) {
         s.chains.clear();                                                               // (a chain with no step in the queue is over)
         return;
@@ -426,25 +466,121 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
 
     // 3. release what is due and paid for: the highest priority first, first come first served inside a class, except that the first click of a timed chain goes before the others of its class
     // (the engine finds paths in the order in which the orders reach it, one a tick: an order that was sent first would start the walk of the chain's ant a tick late and the second click would
-    // come too early); an ant that was ordered a moment ago is left alone unless the order is urgent
+    // come too early); inside a class, orders within the seat's virtual viewport (camera_radius tiles of (cam_x, cam_y)) go before orders that require a cross-map camera jump; an ant that was
+    // ordered a moment ago is left alone unless the order is urgent. Switching attention to ants outside the current viewport incurs Profile::camera_pan_cooldown ticks before orders there release.
+    const bool camera_enabled = camera_enabled_ && s.profile.camera_radius > 0 && s.profile.camera_pan_cooldown > 0;
+    AntPosList ant_positions;
+    bool positions_known = false;
+    const auto ensure_positions = [&]() {
+        if (positions_known) return;
+        for (const sim::AntSnapshot& a : sim.get_world_state().ants) {
+            if (a.player_id == s.seat && a.hp > 0 && a.state != sim::UnitState::Dead && a.state != sim::UnitState::Drowning) {
+                ant_positions.emplace_back(a.id, sim::TileCoord{a.tile_x, a.tile_y});
+            }
+        }
+        std::sort(ant_positions.begin(), ant_positions.end(), [](const std::pair<uint32_t, sim::TileCoord>& a, const std::pair<uint32_t, sim::TileCoord>& b) { return a.first < b.first; });
+        positions_known = true;
+    };
+    const auto focus_in_view = [&](const sim::Command& cmd, bool& has_focus, sim::TileCoord& focus) -> bool {
+        has_focus = false;
+        if (!camera_enabled || !sim::has_ant_list(cmd.type)) return true;
+        ensure_positions();
+        has_focus = command_focus(cmd, ant_positions, focus);
+        if (!has_focus || !s.has_camera) return true;
+        const int32_t dist = std::max(std::abs(focus.x - s.cam_x), std::abs(focus.y - s.cam_y));
+        return dist <= s.profile.camera_radius;
+    };
+    if (s.cam_panning && camera_enabled) {
+        // If every pending spatial order in the pan target's viewport was pruned, superseded, or expired mid-pan, abort the empty pan.
+        bool target_wanted = false;
+        for (const Pending& q : s.queue) {
+            if (q.release == kNever || !sim::has_ant_list(q.command.type)) continue;
+            ensure_positions();
+            sim::TileCoord qf{};
+            if (!command_focus(q.command, ant_positions, qf)) continue;
+            if (std::max(std::abs(qf.x - s.cam_target_x), std::abs(qf.y - s.cam_target_y)) <= s.profile.camera_radius) {
+                target_wanted = true;
+                break;
+            }
+        }
+        if (!target_wanted) s.cam_panning = false;
+    }
+    bool live_chain_in_view = false;
+    if (camera_enabled && s.has_camera && !s.chains.empty()) {
+        for (const auto& entry : s.chains) {
+            if (entry.second.state != Chain::State::Live) continue;
+            ensure_positions();
+            const auto it = std::lower_bound(ant_positions.begin(), ant_positions.end(), entry.second.ant,
+                                             [](const std::pair<uint32_t, sim::TileCoord>& e, uint32_t want) { return e.first < want; });
+            if (it != ant_positions.end() && it->first == entry.second.ant &&
+                std::max(std::abs(it->second.x - s.cam_x), std::abs(it->second.y - s.cam_y)) <= s.profile.camera_radius) {
+                live_chain_in_view = true;
+                break;
+            }
+        }
+    }
+    const auto higher_priority_in_view_soon = [&](Priority cand_prio) -> bool {
+        if (!camera_enabled || !s.has_camera) return false;
+        const uint64_t horizon = tick + static_cast<uint64_t>(s.profile.camera_pan_cooldown);
+        for (const Pending& q : s.queue) {
+            if (q.release == kNever || q.release > horizon || q.priority <= cand_prio) continue;
+            bool q_has_focus = false;
+            sim::TileCoord qf{};
+            if (focus_in_view(q.command, q_has_focus, qf) && q_has_focus) return true;
+        }
+        return false;
+    };
     while (s.tokens_milli >= kToken) {
         size_t best = s.queue.size();
+        bool best_in_view = false;
+        bool best_has_focus = false;
+        sim::TileCoord best_focus{};
         for (size_t i = 0; i < s.queue.size(); ++i) {
             const Pending& p = s.queue[i];
             if (p.release > tick) continue;
-            if (best != s.queue.size()) {
-                const Pending& b = s.queue[best];
-                const bool head = p.chain != 0, best_head = b.chain != 0;      // (only the first step of a chain is in the queue with a release time: the others have kNever)
-                if (!(p.priority > b.priority || (p.priority == b.priority && ((head && !best_head) || (head == best_head && p.seq < b.seq))))) continue;
-            }
+            if (p.chain != 0 && s.sink->applied_at(tick) <= s.last_spatial_applied) continue;   // timed chain heads must be the first path-requesting order applied on their turn boundary
             if (p.priority != Priority::Urgent) {
                 bool held = false;
                 for (const uint32_t id : p.command.ants) held = held || s.last_order.count(id) != 0;
                 if (held) continue;
             }
+            bool has_focus = false;
+            sim::TileCoord focus{};
+            const bool in_view = focus_in_view(p.command, has_focus, focus);
+            if (s.cam_panning && has_focus) continue;                                   // mid-pan to another front: spatial orders wait until the camera arrives (HUD clicks still go through)
+            if (has_focus && !in_view) {
+                if (live_chain_in_view && p.priority != Priority::Urgent) continue;     // finish an active timed chain in the current viewport before panning away for routine work
+                if (higher_priority_in_view_soon(p.priority)) continue;                 // don't pan away for a lower-priority chore right before an in-view Urgent order releases
+            }
+            if (best != s.queue.size()) {
+                const Pending& b = s.queue[best];
+                const bool head = p.chain != 0, best_head = b.chain != 0;      // (only the first step of a chain is in the queue with a release time: the others have kNever)
+                const bool better = p.priority > b.priority ||
+                                    (p.priority == b.priority &&
+                                     ((head && !best_head) ||
+                                      (head == best_head && ((in_view && !best_in_view) || (in_view == best_in_view && p.seq < b.seq)))));
+                if (!better) continue;
+            }
             best = i;
+            best_in_view = in_view;
+            best_has_focus = has_focus;
+            best_focus = focus;
         }
         if (best == s.queue.size()) break;
+        if (best_has_focus) {
+            if (!s.has_camera) {
+                s.cam_x = best_focus.x;
+                s.cam_y = best_focus.y;
+                s.has_camera = true;
+            } else if (!best_in_view) {
+                s.cam_panning = true;
+                s.cam_target_x = best_focus.x;
+                s.cam_target_y = best_focus.y;
+                s.cam_arrive_tick = tick + static_cast<uint64_t>(s.profile.camera_pan_cooldown);
+                ++s.stats.camera_jumps;
+                break;
+            }
+        }
         const uint32_t chain = s.queue[best].chain;
         sim::Command c = std::move(s.queue[best].command);
         s.queue.erase(s.queue.begin() + static_cast<std::ptrdiff_t>(best));
@@ -457,6 +593,7 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
         break_chains_of(s, c.ants, chain, tick);                                        // (the later click of a person wins: a chain that is under way for the ant is over)
         const uint64_t applies = s.sink->applied_at(tick);
         const sim::CommandResult result = s.sink->submit(c);
+        if (sim::has_ant_list(c.type) && applies > s.last_spatial_applied) s.last_spatial_applied = applies;
         ++s.stats.released;
         if (is_rejection(result.status)) ++s.stats.rejected;
         if (chain != 0) {                                                               // the first step of a chain: the others are counted from the moment it is applied
@@ -527,6 +664,7 @@ void BotController::release_timed(const sim::SimulationEngine& sim, Seat& s, uin
             s.tokens_milli -= kToken;
             s.last_order[ch.ant] = tick;
             const sim::CommandResult result = s.sink->submit(c);
+            if (sim::has_ant_list(c.type) && applies > s.last_spatial_applied) s.last_spatial_applied = applies;
             ++s.stats.released;
             if (is_rejection(result.status)) ++s.stats.rejected;
             if (!result.accepted()) ch.state = Chain::State::Broken;

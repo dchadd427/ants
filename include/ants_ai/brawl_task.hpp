@@ -40,8 +40,13 @@ public:
     void step(TaskContext& context) override;
     void on_command(const sim::Command& command, Bot::Fate fate, uint64_t tick) override;
 
+    // ---- for tests and reports ----
+    uint32_t repositions() const noexcept { return repositions_; }
+    uint32_t post_kill_repositions() const noexcept { return post_kill_repositions_; }
+    uint32_t sacrifices() const noexcept { return sacrifices_; }
+
 private:
-    enum class Kind : uint8_t { None, Attack, Home, March };
+    enum class Kind : uint8_t { None, Attack, Home, March, Reposition };
     static constexpr uint64_t kPending = ~uint64_t{0};
     struct Job {
         Kind kind{Kind::None};
@@ -73,6 +78,12 @@ private:
     std::map<uint32_t, Fight> fights_;   // by victim
     std::map<std::pair<uint32_t, uint32_t>, Refusal> refusals_;
     std::map<std::pair<uint32_t, uint32_t>, uint64_t> shun_;   // (own ant, enemy ant) -> until when the pair is left alone: an attack that showed "can't go" (the enemy stands where no walk joins them)
+    std::map<uint32_t, uint64_t> reposition_cooldown_;         // own ant -> earliest tick for next idle hazard reposition
+    std::map<uint32_t, uint64_t> post_kill_;                   // own ant -> tick when its Attack target was killed (persists across Attacking clip)
+    std::map<uint32_t, std::pair<sim::TileCoord, uint64_t>> idle_since_;   // own ant -> (tile, since tick) for trapped-bomb self-sacrifice
+    uint32_t repositions_{0};
+    uint32_t post_kill_repositions_{0};
+    uint32_t sacrifices_{0};
 };
 
 }  // namespace ants::ai

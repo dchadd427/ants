@@ -64,6 +64,7 @@ void StandardBot::start(const BotContext& context) {
     ledger_.set_rank(kThiefGuard, kRankFight);                    // (the fighters that meet an enemy Thief: taken from the economy, the guard and the ferry, never from a pick-up, a raid, a wall or a fight)
     ledger_.set_rank(kPlugs, kRankPowerUps);                      // (the ant that takes a power-up that plugs the way of the seat: the stranded ants first, else an ant the economy can spare)
     ledger_.set_rank(kIdleJobs, kRankGuard);                      // (the ants that walk home to heal or hold a post at the own thief hole: a task of a higher rank takes them; the economy, of a lower one, does not, so the task ends its holds itself when the food is no longer gone)
+    ledger_.set_rank(kHazardSafety, kRankGuard);                  // (post-kill and idle non-Swimmer ants stepping off hazard edges onto safe inland ground)
     ledger_.set_rank(kContact, kRankFight);                       // (the ant that strikes the enemy beside it: taken from the economy, the guard and the ferry, like a fight's)
     ledger_.set_rank(kHeadOn, kRankFight);                        // (the ant that gives way on a bridge: taken from every task below a fight, never from a fight, a heal or a goal)
     ledger_.set_rank(kStrip, kRankFight);                         // (the posts at a flower strip that strike or leave: taken from the swarm, the watcher and the economy, never from a fight)
@@ -291,6 +292,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     }
     if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context);
+    hazard_safety_.step(context);                                                            // (post-kill and idle unclaimed non-Swimmer ants step off water, bomb, or fire edges onto safe inland ground)
     // (cg=0 is the bot as it was: no guard either. On a walled map (the gate play, the field breach) the tasks order ants to places behind the walls that they are about to open with fire and bombs:
     // there the orders are theirs to judge, as before)
     if (plan.reach_guard && plan.cantgo_aware && !tactics_.gate_map && !tactics_.field_map) {
@@ -531,6 +533,7 @@ void StandardBot::on_proposed(const sim::Command& command, Fate fate, uint64_t t
     aid_.on_command(command, fate, tick);
     explore_.on_command(command, fate, tick);
     harvest_.on_command(command, fate, tick);
+    hazard_safety_.on_command(command, fate, tick);
 }
 
 }  // namespace ants::ai

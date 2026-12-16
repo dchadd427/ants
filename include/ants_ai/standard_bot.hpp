@@ -47,6 +47,7 @@
 #include "ants_ai/free_thief_task.hpp"
 #include "ants_ai/gate_task.hpp"
 #include "ants_ai/heal_task.hpp"
+#include "ants_ai/hazard_safety.hpp"
 #include "ants_ai/idle_jobs_task.hpp"
 #include "ants_ai/island_expedition.hpp"
 #include "ants_ai/island_ferry.hpp"
@@ -113,6 +114,7 @@ private:
           head_on_(kHeadOn, tactics_),
           contact_(kContact, tactics_),
           idle_jobs_(kIdleJobs, tactics_),
+          hazard_safety_(kHazardSafety, tactics_),
           power_stand_(kPowerStand, tactics_),
           fight_plan_(kFightPlan, tactics_),
           strip_(kStrip, tactics_),
@@ -173,6 +175,8 @@ public:
     const BridgeHeadOnTask& head_on() const noexcept { return head_on_; }
     const ContactTask& contact() const noexcept { return contact_; }
     const IdleJobsTask& idle_jobs() const noexcept { return idle_jobs_; }
+    const HazardSafetyTask& hazard_safety() const noexcept { return hazard_safety_; }
+    const BrawlTask& brawl() const noexcept { return brawl_; }
     const PowerStandTask& power_stand() const noexcept { return power_stand_; }
     const FightPlanTask& fight_plan() const noexcept { return fight_plan_; }
     const StripTask& strip() const noexcept { return strip_; }
@@ -242,6 +246,7 @@ public:
     static constexpr TaskId kFightPlan = 34;
     static constexpr TaskId kStrip = 35;
     static constexpr TaskId kExplore = 36;
+    static constexpr TaskId kHazardSafety = 37;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -313,6 +318,7 @@ private:
     static BrawlParams brawl_params(const LevelPlan& plan) {
         BrawlParams p = plan.brawl;
         p.follow_up = plan.hit_follow_up;
+        p.hazard_reposition = plan.hazard_reposition;
         return p;
     }
     static FerryTask::Params ferry_params(const LevelPlan& plan) {
@@ -406,6 +412,7 @@ private:
     BridgeHeadOnTask head_on_;
     ContactTask contact_;
     IdleJobsTask idle_jobs_;
+    HazardSafetyTask hazard_safety_;
     PowerStandTask power_stand_;
     FightPlanTask fight_plan_;
     StripTask strip_;

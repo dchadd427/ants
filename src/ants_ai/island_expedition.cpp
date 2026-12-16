@@ -929,6 +929,11 @@ void ExpeditionTask::note_taken(TaskContext& c) {
             continue;
         }
         if (v.powerup_at(it->second) == nullptr) {                                                    // (the token is gone, another team's: an ant that stands behind hats comes out over them)
+            if (chained_.count(a->id) != 0 && chain_guarded(a->id, now) &&
+                std::find(row_.begin(), row_.end(), a->tile) == row_.end()) {
+                ++it;
+                continue;                                                                             // let an in-flight timed chain finish crossing the hats before stranding
+            }
             strand(*a);
             row_before_.erase(it->first);
             it = row_ant_.erase(it);

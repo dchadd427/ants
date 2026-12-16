@@ -76,6 +76,8 @@ struct Profile {
     uint32_t max_ants_per_pile{8};
     uint32_t follow_up_reaction{0};      // the next attack click of an ant that is in a fight (Intent::follow_up) is released this many ticks after the look, not after reaction_delay: a person who has an ant on a
                                          // victim keeps clicking it, and the reaction time models a surprise, not the next blow of a fight he is in (0: no such lane, the click waits the reaction time like any other; Hard 4)
+    int32_t camera_radius{22};           // half-extent in tiles (Chebyshev) of the seat's simulated viewport around (cam_x, cam_y) (~1 screen radius); orders within release at normal speed (0: no camera limit)
+    uint32_t camera_pan_cooldown{18};    // ticks to pan/switch attention to an order whose focus lies outside the current viewport (Hard 10 = 0.5s, Medium 18 = 0.9s, Easy 28 = 1.4s; 0: instant)
 };
 
 Profile profile_for(Level level) noexcept;

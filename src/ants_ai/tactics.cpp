@@ -372,6 +372,7 @@ void without_idle_batch(LevelPlan& p) noexcept {
     p.fire_hats = false;
     p.bridge_more = false;
     p.idle_jobs = false;
+    p.hazard_reposition = false;
 }
 
 void without_score_batch(LevelPlan& p) noexcept {

@@ -18,6 +18,7 @@ struct BrawlParams {
     uint32_t ring_bonus{1000};           // the enemy seat that the ring of the seats names for this seat counts this many points (10 = a tile) nearer; 0: no ring (docs/BOT_187.md, "Who is struck first")
     bool follow_up{false};               // a pack that struck and is idle again is clicked on again as a follow-up click (Orders::attack: the controller's follow-up lane; LevelPlan::hit_follow_up)
     uint32_t solo_ants{4};               // a side with this many living ants or fewer sends one ant at a victim (per_target 1); 0: always per_target
+    bool hazard_reposition{true};        // post-kill and idle non-Swimmer ants on hazard edges (1..2 tiles from water, bombs, or fire) step back onto safe inland ground
 };
 
 }  // namespace ants::ai

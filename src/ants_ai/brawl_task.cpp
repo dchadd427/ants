@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 
+#include "ants_ai/hazard_safety.hpp"
 #include "ants_ai/tactics.hpp"
 
 namespace ants::ai {
@@ -14,6 +15,10 @@ constexpr uint64_t kCantGoWindow = 24;     // an attack that shows "can't go" wi
 constexpr uint64_t kShunTicks = 300;       // ... twice within kRefusalWindow ticks, and the pair is left alone this long
 constexpr uint64_t kRefusalWindow = 160;
 constexpr uint64_t kAttackTicks = 600;     // an ant on its way to a victim is given this long before it is sent to another
+constexpr uint64_t kRepositionTicks = 120; // maximum time a hazard-edge step-back stays active before rejoining the brawl
+constexpr uint64_t kRepositionCooldown = 40;
+constexpr uint64_t kPostKillWindow = 60;   // remembers a kill across the attacker's finishing Attacking clip
+constexpr uint64_t kBrawlTrappedIdle = 160;
 constexpr int64_t kFar = 1 << 20;          // the walk between two hills that no walk joins
 
 const AntView* find_ant(const std::vector<AntView>& ants, uint32_t id) noexcept {
@@ -118,6 +123,14 @@ void BrawlTask::step(TaskContext& c) {
         if (find_ant(v.mine(), it->first) == nullptr) it = jobs_.erase(it);
         else ++it;
     }
+    for (auto it = reposition_cooldown_.begin(); it != reposition_cooldown_.end();) {
+        if (now >= it->second || find_ant(v.mine(), it->first) == nullptr) it = reposition_cooldown_.erase(it);
+        else ++it;
+    }
+    for (auto it = post_kill_.begin(); it != post_kill_.end();) {
+        if (now > it->second + kPostKillWindow || find_ant(v.mine(), it->first) == nullptr) it = post_kill_.erase(it);
+        else ++it;
+    }
 
     // an attack that left and was followed by "can't go" within a few ticks was refused: either no walk joins the two ants, or the victim was in a blow of another ant (engaged, in its hit clip), which
     // passes. A pair that is refused twice in a short time is left alone for a while
@@ -158,7 +171,9 @@ void BrawlTask::step(TaskContext& c) {
     // ---- my ants: the wounded go home; those that strike a victim stay in its pack; the rest are ready
     std::map<uint32_t, std::vector<uint32_t>> pack;                        // victim -> the ants that strike it
     std::vector<const AntView*> ready;
+    std::vector<const AntView*> post_kill_hazard;
     std::vector<uint32_t> going_home;
+    ReservedTiles reserved_safe;
     for (const AntView& a : v.mine()) {
         Job& job = jobs_[a.id];
         if (a.hp <= params_.retreat_hp && v.hill_enterable()) {       // (no hill to heal in: in 187 now an ant cannot enter it, so a hurt ant fights on like any other)
@@ -167,16 +182,53 @@ void BrawlTask::step(TaskContext& c) {
             continue;
         }
         if (job.kind == Kind::Home && a.hp < params_.return_hp && !a.idle()) continue;
+        if (job.kind == Kind::Reposition) {
+            const bool arrived = a.tile == job.tile;
+            const bool still_moving = a.state == sim::UnitState::Walking || pending(job, c.profile, now);
+            if (!arrived && still_moving && now < job.decided + kRepositionTicks) {
+                reserved_safe.insert({job.tile.x, job.tile.y});
+                continue;
+            }
+            job.kind = Kind::None;
+        }
         if (job.kind == Kind::Attack) {
             if (foe_by_id(job.target) != nullptr && now < job.decided + kAttackTicks && !shunned(a.id, job.target, now)) {
                 pack[job.target].push_back(a.id);
                 continue;
             }
+            const AntView* raw_target = find_ant(v.others(), job.target);
+            const bool target_killed = raw_target == nullptr ||
+                                       raw_target->hp == 0 ||
+                                       raw_target->state == sim::UnitState::Dead ||
+                                       raw_target->state == sim::UnitState::Drowning ||
+                                       (v.has_grid() && raw_target->type != sim::AntType::Swimmer &&
+                                        v.grid().terrain_class_at(raw_target->tile) == sim::movement::kTerrainWater);
             job.kind = Kind::None;
+            if (target_killed && params_.hazard_reposition) post_kill_[a.id] = now;
         }
         if (!a.takes_orders()) continue;
+        if (params_.hazard_reposition && v.has_grid() && post_kill_.count(a.id) != 0 && on_hazard_edge(v.grid(), a.tile, a.type)) {
+            post_kill_.erase(a.id);
+            post_kill_hazard.push_back(&a);
+            continue;
+        }
         if (job.kind == Kind::March && (a.state == sim::UnitState::Walking || pending(job, c.profile, now))) continue;
         ready.push_back(&a);
+    }
+    if (!post_kill_hazard.empty()) {
+        for (const AntView* a : post_kill_hazard) {
+            const sim::TileCoord safe = find_safe_inland_tile(v, c.seat, *a, reserved_safe);
+            if (safe.x >= 0) {
+                jobs_[a->id] = Job{Kind::Reposition, 0, safe, now, kPending, false};
+                reposition_cooldown_[a->id] = now + kRepositionCooldown;
+                c.orders.move({a->id}, safe, Priority::Urgent);
+                reserved_safe.insert({safe.x, safe.y});
+                ++repositions_;
+                ++post_kill_repositions_;
+            } else {
+                ready.push_back(a);
+            }
+        }
     }
     if (!going_home.empty() && home.present) {
         for (const uint32_t id : going_home) {
@@ -310,6 +362,7 @@ void BrawlTask::step(TaskContext& c) {
     }
 
     // ---- nobody to strike: march to the nearest enemy hill that a walk reaches and wait at its door
+    std::set<uint32_t> marched;
     if (!idle_left.empty() && foes.empty()) {
         sim::TileCoord dest{kNoTile, kNoTile};
         int32_t best = 1 << 20;
@@ -330,11 +383,55 @@ void BrawlTask::step(TaskContext& c) {
                 Job& job = jobs_[id];
                 const AntView* a = find_ant(v.mine(), id);
                 if (a == nullptr || a->tile.chebyshev_dist(dest) <= 2) continue;
+                if (params_.hazard_reposition && v.has_grid() && a->tile.chebyshev_dist(dest) <= 5 &&
+                    !on_hazard_edge(v.grid(), a->tile, a->type) && on_hazard_edge(v.grid(), dest, a->type)) {
+                    continue;
+                }
                 if (job.kind == Kind::March && job.sent != kPending && now < job.sent + params_.march_gap_ticks) continue;
                 job = Job{Kind::March, 0, dest, now, kPending, false};
                 go.push_back(id);
+                marched.insert(id);
             }
             if (!go.empty()) c.orders.move(go, dest, Priority::Normal);
+        }
+    }
+    // ---- idle hazard-edge repositioning & trapped-behind-bomb self-sacrifice
+    {
+        std::map<uint32_t, std::pair<sim::TileCoord, uint64_t>> next_idle;
+        for (const uint32_t id : idle_left) {
+            if (marched.count(id) != 0) continue;
+            const AntView* a = find_ant(v.mine(), id);
+            if (a == nullptr || !a->idle()) continue;
+            const auto was = idle_since_.find(id);
+            next_idle[id] = (was != idle_since_.end() && was->second.first == a->tile) ? was->second : std::make_pair(a->tile, now);
+        }
+        idle_since_ = std::move(next_idle);
+    }
+    if (params_.hazard_reposition && v.has_grid() && !idle_left.empty()) {
+        for (const uint32_t id : idle_left) {
+            if (marched.count(id) != 0) continue;
+            if (reposition_cooldown_.count(id) != 0 && now < reposition_cooldown_[id]) continue;
+            const AntView* a = find_ant(v.mine(), id);
+            if (a == nullptr || !a->idle() || !a->takes_orders() || v.has_pending_path(id)) continue;
+            const auto idle_it = idle_since_.find(id);
+            if (a->hp <= 4 && idle_it != idle_since_.end() && now >= idle_it->second.second + kBrawlTrappedIdle) {
+                const sim::TileCoord bomb = find_trapped_bomb_sacrifice(v, c.seat, *a);
+                if (bomb.x >= 0) {
+                    jobs_[id] = Job{Kind::Reposition, 0, bomb, now, kPending, false};
+                    reposition_cooldown_[id] = now + kRepositionCooldown;
+                    c.orders.move({id}, bomb, Priority::Normal);
+                    ++sacrifices_;
+                    continue;
+                }
+            }
+            if (!on_hazard_edge(v.grid(), a->tile, a->type)) continue;
+            const sim::TileCoord safe = find_safe_inland_tile(v, c.seat, *a, reserved_safe);
+            if (safe.x < 0) continue;
+            jobs_[id] = Job{Kind::Reposition, 0, safe, now, kPending, false};
+            reposition_cooldown_[id] = now + kRepositionCooldown;
+            c.orders.move({id}, safe, Priority::Normal);
+            reserved_safe.insert({safe.x, safe.y});
+            ++repositions_;
         }
     }
 }

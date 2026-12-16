@@ -50,11 +50,12 @@ struct Run {
     int32_t score{0};
 };
 
-Run play(Level level, uint8_t seat, uint32_t seed, int ticks, const std::function<void(LevelPlan&)>& tweak = {}, uint32_t latency = 0, int64_t skew = 0, const std::function<void(Match&, int)>& hook = {}) {
+Run play(Level level, uint8_t seat, uint32_t seed, int ticks, const std::function<void(LevelPlan&)>& tweak = {}, uint32_t latency = 0, int64_t skew = 0, const std::function<void(Match&, int)>& hook = {}, bool camera_enabled = true) {
     Match m;
     m.latency = latency;
     m.expedition = true;
     m.ferry = true;                                                                                  // (the bot as it plays: the Swimmers of the expedition go to work at once)
+    m.camera_enabled = camera_enabled;
     m.init("ISLANDS", seed, static_cast<uint8_t>(1u << seat), level, 0, tweak);
     if (m.delayed != nullptr) m.delayed->skew_per_command = skew;
     Run r;
@@ -811,7 +812,7 @@ void run_island_expedition_tests() {
 
     TEST_CASE("AI17.27 An Ant That Cannot Hop Any More Still Counts For A Token Once It Stands On The Island Of The Row, For It Walks: A Hard Bot On Seat 0 (Seed 22) Has An Ant Left With 2 Hit Points By The Last Flight, And The Crew Of Two Is Not One Ant Short Of Two Tokens (12 Hops, 13 Bombs, Three Swimmers); Counted Out, Both Bombers Would Fly On For Nothing (14 And 14)")
     {
-        const Run r = play(Level::Hard, 0, 22, 3200, kOldRow);
+        const Run r = play(Level::Hard, 0, 22, 3200, kOldRow, 0, 0, {}, false);                       // (seed 22 exact 12-hop/13-bomb dud count pinned on pre-camera trajectory)
         ASSERT_EQ(r.swimmers, 3u);
         ASSERT_EQ(r.given_up, 0u);
         ASSERT_EQ(r.hops, 12u);
@@ -960,6 +961,7 @@ void run_island_expedition_tests() {
         Match m;
         m.expedition = true;
         m.ferry = true;
+        m.camera_enabled = false;                                                                    // (Easy seed 1 exact 3-token/2-HP premise pinned on pre-camera trajectory)
         m.init("ISLANDS", 1, 1u, Level::Easy, 0);
         const ExpeditionTask& ex = m.bot(0)->expedition();
         uint64_t hurt_at = 0;

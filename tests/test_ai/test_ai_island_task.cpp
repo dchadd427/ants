@@ -322,6 +322,7 @@ void run_island_task_tests() {
         Match m;
         m.expedition = true;
         m.ferry = true;
+        m.camera_enabled = false;                                                                                         // (seed 2 premise was counted on the pre-camera match trajectory)
         m.init("SMALL", 2, 0x0F, Level::Hard, 0, [](LevelPlan& p) {
             p.gate_leaver_ticks = 0;                                                                                          // (the gate's wait for the ant that leaves is off and the food is eaten in the plain order,
             p.denial_order = false;                                                                                          // not the denial order: the match on which the premise below was counted)

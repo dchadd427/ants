@@ -115,12 +115,14 @@ Profile profile_for(Level level) noexcept {
             p.intent_ttl = 120;
             p.value_aware_piles = false;
             p.max_ants_per_pile = 4;
+            p.camera_pan_cooldown = 28;            // 1.4 s to pan camera to a distant front
             break;
         case Level::Medium:
             p.decision_interval = 20;
             p.reaction_delay = 24;
             p.rate_milli_cps = 1500;
             p.burst = 6;
+            p.camera_pan_cooldown = 18;            // 0.9 s to pan camera to a distant front
             break;
         case Level::Hard:
             p.decision_interval = 4;
@@ -128,6 +130,7 @@ Profile profile_for(Level level) noexcept {
             p.rate_milli_cps = 3000;
             p.burst = 10;
             p.follow_up_reaction = 4;              // 200 ms: the next click of a fight that is going on (the bot's own switch, LevelPlan::hit_follow_up, says whether it asks for it)
+            p.camera_pan_cooldown = 10;            // 0.5 s to pan camera to a distant front
             break;
     }
     return p;
