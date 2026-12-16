@@ -863,7 +863,10 @@ void Application::run_frame_with_delta(float delta_time) {
     }
     if (state_ == AppState::MapSelect) {
         map_select_.update(delta_time);
-        if (use_ui_3d()) {
+        if (launch_sync_active()) {
+            launch_sync_3d_.update(delta_time);
+            if (use_ui_3d()) menu_backdrop_3d_.update(delta_time);
+        } else if (use_ui_3d()) {
             map_select_3d_.update(delta_time);
             const std::string want_map = map_select_3d_.selected_map_path();
             if (!want_map.empty() && want_map != menu_backdrop_3d_.loaded_map_path()) {

@@ -214,6 +214,7 @@ var ANTS_PAGE = (function () {
         var fill = antsFillPlanArg(q.get('fill'));
         var teams = antsTeamsArg(q.get('teams'));
         var start = antsStartArg(q.get('start'));
+        var launchSync = q.get('launchsync') === '1';
         if (join && /^\/ws(\/[A-Za-z0-9._~\/-]*)?$/.test(join) && join.indexOf('//') === -1 && join.indexOf('..') === -1) {
             out.args.push('--join-url', (secure ? 'wss://' : 'ws://') + host + join);
             if (room && /^[A-Za-z0-9_-]{1,32}$/.test(room)) {
@@ -228,6 +229,7 @@ var ANTS_PAGE = (function () {
             if (fill) out.args.push('--fill-bots', fill);
             if (teams) out.args.push('--teams', teams);
             if (start) out.args.push('--start-when', start);
+            if (launchSync) out.args.push('--launch-sync');
             if (name) {
                 name = AntsNameLetters.wireOnly(name, 32).trim();
                 if (name) out.args.push('--name', name);

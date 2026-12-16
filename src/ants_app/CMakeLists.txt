@@ -102,6 +102,7 @@ add_library(ants_app STATIC
     map_select_3d_colors.cpp
     map_select_3d_preview.cpp
     map_select_3d_render.cpp
+    launch_sync_3d.cpp
     options_state.cpp
     hotkeys.cpp
     game_menu_panel.cpp

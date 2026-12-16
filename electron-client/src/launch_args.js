@@ -328,6 +328,9 @@ function buildGameArgs(options, settings, policyOpts) {
     if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
       args.push('--start-when', String(opts.startWhen));
     }
+    if (opts.launchSync === true) {
+      args.push('--launch-sync');
+    }
   } else {
     if (typeof opts.server === 'string' && opts.server.trim()) {
       const menuServerUrl = toGameWsUrl(opts.server, urlPolicy);

@@ -1903,3 +1903,46 @@ endif()
 
 add_test(NAME test_hotkeys COMMAND test_hotkeys)
 set_tests_properties(test_hotkeys PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Issue #111: Locked 3D Launch-Sync screen ("Waiting for players to connect...")
+add_executable(test_launch_sync_3d
+    test_launch_sync_3d.cpp
+)
+
+target_include_directories(test_launch_sync_3d PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_launch_sync_3d PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_launch_sync_3d PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_launch_sync_3d PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_launch_sync_3d POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_launch_sync_3d>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_launch_sync_3d POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_launch_sync_3d>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_launch_sync_3d COMMAND test_launch_sync_3d)
+set_tests_properties(test_launch_sync_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

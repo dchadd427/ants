@@ -56,6 +56,7 @@
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
 #include "ants_app/map_select_3d.hpp"
+#include "ants_app/launch_sync_3d.hpp"
 #include "ants_app/menu_backdrop_3d.hpp"
 #include "ants_app/net_overlay.hpp"
 #include "ants_app/rejoin_store.hpp"
@@ -204,6 +205,7 @@ struct ApplicationConfig {
     std::string net_room;                       // Join: the room of a server (--room CODE); "" for a LAN / direct host
     std::string net_token;                      // Join: the credential that came with the room code (--token T)
     std::string net_seat_key_hex;               // Join: explicit 32-hex seat rejoin key (--seat-key HEX) for lobby handover
+    bool launch_sync{false};                    // --launch-sync: launched from unified Electron/Web Lobby into a starting match (skip editable C++ setup screen)
     uint8_t net_seat{255};                      // Join: the seat asked for (--seat N, 0 .. 3: the colors green, red, blue, black); 255: any free seat
     /// --start-when N (1 .. 4; 0 = off, the default): when this game leads a server's room it presses START itself (the S key of the setup screen, the same path as a click) once N
     /// players are in the room, again every second until the match starts. The web front page's card gives it to the game of a match (1 + the card's Friend rows: the START of the
@@ -354,6 +356,9 @@ public:
     StartMenu& start_menu() noexcept { return start_menu_; }
     ui_3d::StartMenu3D& start_menu_3d() noexcept { return start_menu_3d_; }
     ui_3d::MapSelect3D& map_select_3d() noexcept { return map_select_3d_; }
+    const ui_3d::LaunchSync3D& launch_sync_3d() const noexcept { return launch_sync_3d_; }
+    bool launch_sync_active() const noexcept;
+    void sync_launch_sync_3d();
     ui_3d::MenuBackdrop3D& menu_backdrop_3d() noexcept { return menu_backdrop_3d_; }
     const ui_3d::OpeningFlyIn& opening_fly_in() const noexcept { return opening_fly_in_; }
     const ui_3d::ScorecardVignette& scorecard_vignette() const noexcept { return scorecard_vignette_; }
@@ -369,6 +374,7 @@ public:
     /// Syncs and applies 3D Match Setup actions (public for unit and integration tests).
     void sync_map_select_3d_settings();
     void handle_map_select_3d_event(const SDL_Event& event);
+    void handle_launch_sync_3d_event(const SDL_Event& event);
     void apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act);
     bool start_game(const std::string& map_path);
     void return_to_map_select();
@@ -897,6 +903,8 @@ private:
     ui_3d::StartMenu3D start_menu_3d_;
     ui_3d::OnlineLobbies3D online_lobbies_3d_;
     ui_3d::MapSelect3D map_select_3d_;
+    ui_3d::LaunchSync3D launch_sync_3d_;
+    std::string launch_sync_backdrop_map_;
     ui_3d::MenuBackdrop3D menu_backdrop_3d_;
     ui_3d::OpeningFlyIn opening_fly_in_;
     ui_3d::ScorecardVignette scorecard_vignette_;

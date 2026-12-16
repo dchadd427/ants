@@ -629,6 +629,103 @@ test('buildGameArgs emits --fps-limit for valid caps and ignores invalid values'
   assert.ok(!invalid.includes('--fps-limit'));
 });
 
+test('Issue #111: unified lobby launch emits --launch-sync on Electron, launchsync=1 on Web, and --launch-sync in player_boot.js', async () => {
+  const fs = require('fs');
+  const path = require('path');
+  const vm = require('vm');
+
+  // 1. Electron launch_args.js emits --launch-sync ONLY for online launches with launchSync: true
+  const onlineSynced = buildGameArgs(
+    {
+      joinUrl: 'https://play.playants.org',
+      room: 'room-1',
+      seat: 0,
+      seatKey: 'a1b2c3d4e5f60718293a4b5c6d7e8f90',
+      launchSync: true,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(onlineSynced.includes('--launch-sync'));
+
+  const onlinePlain = buildGameArgs(
+    {
+      joinUrl: 'https://play.playants.org',
+      room: 'room-1',
+      seat: 0,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!onlinePlain.includes('--launch-sync'));
+
+  const localIgnore = buildGameArgs(
+    {
+      map: 'TREASURE.LVL',
+      launchSync: true,
+    },
+    BASE_SETTINGS
+  );
+  assert.ok(!localIgnore.includes('--launch-sync'));
+
+  // 2. Web platform_bridge.js forwards launchsync=1 in /play URL
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
+  const storage = new Map();
+  const win = {
+    location: { protocol: 'https:', origin: 'https://play.playants.org', href: 'https://play.playants.org/', search: '', pathname: '/' },
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => { storage.set(k, String(v)); },
+      removeItem: (k) => { storage.delete(k); },
+    },
+    sessionStorage: {
+      getItem: () => null,
+      setItem: () => {},
+      removeItem: () => {},
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    URLSearchParams,
+    URL,
+    console,
+  };
+  win.window = win;
+  win.self = win;
+  vm.runInNewContext(bridgeSrc, win);
+
+  const webRes = await win.AntsPlatform.launchGame({
+    joinUrl: 'https://play.playants.org',
+    room: 'room-1',
+    seat: 1,
+    seatKey: '11223344556677889900aabbccddeeff',
+    launchSync: true,
+    name: 'BobWeb',
+  });
+  assert.equal(webRes.ok, true);
+  const playUrl = new URL(webRes.url);
+  assert.equal(playUrl.searchParams.get('launchsync'), '1');
+
+  // 3. web/player_boot.js joinArguments converts ?launchsync=1 into --launch-sync and ignores invalid values
+  const bootSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'player_boot.js'), 'utf8');
+  const begin = bootSrc.indexOf('// ANTS_PAGE_BEGIN');
+  const end = bootSrc.indexOf('// ANTS_PAGE_END');
+  assert.ok(begin >= 0 && end > begin);
+  const shapesSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'shapes.js'), 'utf8');
+  const nameLettersSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'web', 'front', 'name_letters.js'), 'utf8');
+  const bootCtx = {
+    URLSearchParams,
+    window: { location: { search: '', protocol: 'https:', host: 'play.playants.org', pathname: '/play', hash: '' } },
+    document: { getElementById: () => null, body: { style: { setProperty: () => {} } } },
+  };
+  vm.runInNewContext(shapesSrc + '\n' + nameLettersSrc + '\n' + bootSrc.slice(begin, end), bootCtx);
+  const parsedSynced = bootCtx.ANTS_PAGE.joinArguments('?join=/ws&room=room-1&seat=1&launchsync=1', true, 'play.playants.org');
+  assert.ok(parsedSynced.args.includes('--launch-sync'));
+  const parsedUnsynced = bootCtx.ANTS_PAGE.joinArguments('?join=/ws&room=room-1&seat=1&launchsync=0', true, 'play.playants.org');
+  assert.ok(!parsedUnsynced.args.includes('--launch-sync'));
+
+  // 4. Unified lobby app.js passes launchSync: true when starting a match
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+  assert.ok(appSrc.includes('launchSync: true'), 'app.js must pass launchSync: true when launching from starting lobby');
+});
+
 test('buildGameArgs emits --fog only for offline non-bot non-tutorial launches', () => {
   const soloFog = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: true }, BASE_SETTINGS);
   assert.ok(soloFog.includes('--fog'));

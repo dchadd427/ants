@@ -1325,6 +1325,7 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             apply_custom_team_colors(map_select_3d_.custom_colors(), true);
             break;
         case ui_3d::MapSelect3DActionKind::LightingChanged:
+            if (launch_sync_active() || map_select_.is_locked()) break;
             config_.lighting_preset = act.text;
             if (renderer_) renderer_->set_lighting_preset_3d(static_cast<render3d::LightingPreset>(act.value));
             break;

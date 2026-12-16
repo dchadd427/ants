@@ -1225,6 +1225,9 @@
           if (Number.isInteger(opts.startWhen) && opts.startWhen >= 1 && opts.startWhen <= 4) {
             params.set('start', String(opts.startWhen));
           }
+          if (opts.launchSync === true) {
+            params.set('launchsync', '1');
+          }
           if (opts.name) {
             const cleanName = String(opts.name).trim();
             if (cleanName) {
