@@ -38,7 +38,7 @@ NOT_IN_A_FILE_NAME = frozenset('/\\:*?"<>|')
 RESERVED_WINDOWS_NAMES = frozenset(("CON", "PRN", "AUX", "NUL") + tuple("COM%d" % i for i in range(1, 10)) + tuple("LPT%d" % i for i in range(1, 10)))
 
 Room = collections.namedtuple("Room", "code map n of seq")        # the room that a page that waits in one is in, as it told the hub for invitations (docs/HUB_PEOPLE.md): never in the list, never to a page, only in an invitation's alert
-Where = collections.namedtuple("Where", "at map n of pub code seq priv solo ping", defaults=(False, False, None))       # priv: the page said the room or match is private (a fact and nothing else); solo: a game against the computer (no room); ping: optional client-reported RTT ms
+Where = collections.namedtuple("Where", "at map n of pub code seq priv solo ping slot", defaults=(False, False, None, None))       # priv: the page said the room or match is private (a fact and nothing else); solo: a game against the computer (no room); ping: optional client-reported RTT ms; slot: optional public lobby/match slot number (1..999)
 
 
 def whole(value, low, high):
@@ -90,10 +90,17 @@ def parse_here(msg, seq):
     ping = msg.get("ping")
     if ping is not None and not whole(ping, 0, PING_MAX):
         return None
+    slot = msg.get("slot")
+    if slot is not None and not whole(slot, 1, 999):
+        return None
     where = _parse_where(msg, seq)
-    if where is None or ping is None:
-        return where
-    return where._replace(ping=ping)
+    if where is None:
+        return None
+    if ping is not None:
+        where = where._replace(ping=ping)
+    if slot is not None and where.pub and where.at in ("play", "wait"):
+        where = where._replace(slot=slot)
+    return where
 
 
 def parse_room(msg, seq):
@@ -140,7 +147,7 @@ def row_of(ident, name, mod, where, pic=None, tag="", guest=False):
                 row["role"] = mod
     if where is not None and where.pub:
         row["pub"] = True
-        for key, value in (("map", where.map), ("n", where.n), ("of", where.of), ("code", where.code)):
+        for key, value in (("map", where.map), ("n", where.n), ("of", where.of), ("code", where.code), ("slot", where.slot)):
             if value is not None:
                 row[key] = value
     elif where is not None and where.priv:

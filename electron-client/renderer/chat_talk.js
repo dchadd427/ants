@@ -249,10 +249,13 @@
         var lead = before && !/\s$/.test(before) ? ' ' : '', tail = after && !/^\s/.test(after) ? ' ' : '';
         return { value: before + lead + t + tail + after, caret: (before + lead + t).length };
     }
-    function recognition(win) {                                // the browser's constructor, or null: hidden on insecure pages, file://, Electron without Speech API keys, or unsupported browsers
-        if (!win || win.isSecureContext !== true) return null;
-        if (win.location && win.location.protocol === 'file:') return null;
-        if (win.navigator && /Electron\//i.test(String(win.navigator.userAgent || ''))) return null;
+    function recognition(win) {                                // the browser's constructor, or null: hidden on insecure remote pages or unsupported browsers; enabled in both Web HTTPS/localhost and Electron desktop
+        if (!win) return null;
+        var isElectronFile = Boolean(
+            win.location && win.location.protocol === 'file:' &&
+            win.navigator && /Electron\//i.test(String(win.navigator.userAgent || ''))
+        );
+        if (win.isSecureContext !== true && !isElectronFile) return null;
         var C = win.SpeechRecognition || win.webkitSpeechRecognition;
         return typeof C === 'function' ? C : null;
     }

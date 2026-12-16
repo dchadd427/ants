@@ -453,7 +453,9 @@
 
 .chat-jump-btn {
   position: absolute;
-  right: 16px;
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
   bottom: 10px;
   z-index: 15;
   height: 26px;
@@ -471,7 +473,7 @@
 }
 
 .chat-jump-btn:hover {
-  transform: translateY(-1px);
+  transform: translateX(-50%) translateY(-1px);
   background: var(--glass-hover);
 }
 
@@ -1230,7 +1232,9 @@
     margin-left: 0;
   }
   .chat-jump-btn {
-    right: 10px;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
     bottom: 8px;
     height: 30px;
   }

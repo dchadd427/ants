@@ -937,12 +937,12 @@ test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room l
   const spoken = talk.speak('hi', 'hello \u{1F41C} world <script>', '', 100, true);
   assert.equal(spoken.value, 'hi hello world script', 'ASCII-only room voice strips non-ASCII & angle brackets');
 
-  // Mic recognition gate: hidden when missing, insecure, file://, or Electron UA
+  // Mic recognition gate: enabled on HTTPS and Electron/file:// secure contexts; hidden when insecure or unsupported
   function FakeRec() {}
   assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Chrome/130' } }), FakeRec);
   assert.equal(talk.recognition({ isSecureContext: false, SpeechRecognition: FakeRec, location: { protocol: 'http:' } }), null);
-  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'file:' } }), null);
-  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/35.0' } }), null);
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'file:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' } }), FakeRec);
+  assert.equal(talk.recognition({ isSecureContext: true, SpeechRecognition: FakeRec, location: { protocol: 'https:' }, navigator: { userAgent: 'Mozilla/5.0 Electron/45.0' } }), FakeRec);
   assert.equal(talk.recognition({ isSecureContext: true, location: { protocol: 'https:' } }), null);
 
   // Mount order check: global gets [Emoji, Mic] before Send; room gets [Mic] only before Send

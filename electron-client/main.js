@@ -55,6 +55,7 @@ const {
   isAllowedMainRendererUrl,
   isAuthorizedIpcEvent,
   isPermissionAllowed,
+  buildTextContextMenuTemplate,
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
@@ -1598,9 +1599,18 @@ async function launchGame(options) {
   const launchRoom = isOnlineLaunch && typeof opts.room === 'string' ? opts.room.trim() : '';
   const iniPathForSync = getGameSettingsIniPath();
   let iniRawBeforeGame = null;
+  let iniMapBeforeGame = new Map();
   try {
+    if (settings.hideTutorialBanner) {
+      const existingRaw = fs.existsSync(iniPathForSync) ? fs.readFileSync(iniPathForSync, 'utf8') : '';
+      const existingMap = parseIniText(existingRaw);
+      if (!existingMap.has('hide_tutorial_banner')) {
+        saveGameSettingsIni(iniPathForSync, { hideTutorialBanner: true });
+      }
+    }
     if (fs.existsSync(iniPathForSync)) {
       iniRawBeforeGame = fs.readFileSync(iniPathForSync, 'utf8');
+      iniMapBeforeGame = parseIniText(iniRawBeforeGame);
     }
   } catch (_err) {}
 
@@ -1763,6 +1773,7 @@ async function launchGame(options) {
       const iniRawAfterGame = fs.existsSync(iniPathForSync) ? fs.readFileSync(iniPathForSync, 'utf8') : null;
       if (iniRawAfterGame !== iniRawBeforeGame) {
         const ini = loadGameSettingsIni(iniPathForSync);
+        const iniMapAfterGame = parseIniText(iniRawAfterGame || '');
         let stored = {};
         const settingsPath = getSettingsPath();
         try {
@@ -1771,6 +1782,12 @@ async function launchGame(options) {
             if (parsed && typeof parsed === 'object') stored = parsed;
           }
         } catch (_err) {}
+        const beforeHideRaw = iniMapBeforeGame.has('hide_tutorial_banner') ? iniMapBeforeGame.get('hide_tutorial_banner') : null;
+        const afterHideRaw = iniMapAfterGame.has('hide_tutorial_banner') ? iniMapAfterGame.get('hide_tutorial_banner') : null;
+        const nextHideTutorialBanner =
+          afterHideRaw !== beforeHideRaw
+            ? Boolean(ini.hideTutorialBanner)
+            : Boolean(stored.hideTutorialBanner);
         const synced = sanitizeSettingsPatch({
           ...DEFAULT_SETTINGS,
           ...stored,
@@ -1783,7 +1800,7 @@ async function launchGame(options) {
           zoomEnabled: ini.zoomEnabled !== false,
           showFps: Boolean(ini.showFps),
           showPing: Boolean(ini.showPing),
-          hideTutorialBanner: Boolean(ini.hideTutorialBanner),
+          hideTutorialBanner: nextHideTutorialBanner,
         });
         if (!IS_PACKAGED && typeof stored.gameBinaryPath === 'string' && stored.gameBinaryPath) {
           synced.gameBinaryPath = stored.gameBinaryPath;
@@ -2024,6 +2041,7 @@ function createWindow() {
     openExternalWithPrompt(url, mainWindow);
     return { action: 'deny' };
   });
+  attachNativeTextContextMenu(mainWindow.webContents, mainWindow);
 
   mainWindow.loadFile(RENDERER_INDEX_PATH);
   mainWindow.webContents.on('did-finish-load', () => {
@@ -2080,11 +2098,56 @@ function createWindow() {
     notifyRendererWake('restore');
   });
   mainWindow.on('focus', () => {
+    clearWindowAttention();
     notifyRendererWake('focus');
   });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
+}
+
+function attachNativeTextContextMenu(webContents, win) {
+  if (!webContents || typeof webContents.on !== 'function') return;
+  webContents.on('context-menu', (_event, params) => {
+    const template = buildTextContextMenuTemplate(params);
+    if (!template.length) return;
+    try {
+      const menu = Menu.buildFromTemplate(template);
+      menu.popup({ window: win && !win.isDestroyed() ? win : undefined });
+    } catch (_err) {}
+  });
+}
+
+function clearWindowAttention() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    if (typeof mainWindow.flashFrame === 'function') {
+      mainWindow.flashFrame(false);
+    }
+  } catch (_err) {}
+}
+
+function requestWindowAttention() {
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, flashed: false };
+  const focused = typeof mainWindow.isFocused === 'function' ? mainWindow.isFocused() : false;
+  const minimized = typeof mainWindow.isMinimized === 'function' ? mainWindow.isMinimized() : false;
+  const visible = typeof mainWindow.isVisible === 'function' ? mainWindow.isVisible() : true;
+  if (focused && !minimized && visible) {
+    return { ok: true, flashed: false };
+  }
+  let flashed = false;
+  try {
+    if (process.platform === 'darwin') {
+      if (app && app.dock && typeof app.dock.bounce === 'function') {
+        app.dock.bounce('informational');
+        flashed = true;
+      }
+    } else if (typeof mainWindow.flashFrame === 'function') {
+      mainWindow.flashFrame(true);
+      flashed = true;
+    }
+  } catch (_err) {}
+  return { ok: true, flashed };
 }
 
 function notifyRendererWake(reason) {
@@ -3069,13 +3132,118 @@ async function saveChatImage(rawPath, suggestedName) {
   }
 }
 
+async function fetchCloudSettings() {
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, status: 0, settings: null, updated: 0 };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) {
+    return { ok: false, status: 401, settings: null, updated: 0 };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/settings`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookieHeader,
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, status: response.status, settings: null, updated: 0 };
+    }
+    const data = await response.json();
+    if (!data || typeof data !== 'object' || !data.settings || typeof data.settings !== 'object') {
+      return { ok: true, status: response.status, settings: {}, updated: 0 };
+    }
+    return {
+      ok: true,
+      status: response.status,
+      settings: data.settings,
+      updated: typeof data.updated === 'number' ? data.updated : 0,
+    };
+  } catch (_err) {
+    return { ok: false, status: 0, settings: null, updated: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveCloudSettings(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    return { ok: false, status: 400, settings: null, updated: 0 };
+  }
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false, status: 0, settings: null, updated: 0 };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) {
+    return { ok: false, status: 401, settings: null, updated: 0 };
+  }
+  let body = '';
+  try {
+    body = JSON.stringify(patch);
+  } catch (_err) {
+    return { ok: false, status: 400, settings: null, updated: 0 };
+  }
+  if (Buffer.byteLength(body, 'utf8') > 4096) {
+    return { ok: false, status: 413, settings: null, updated: 0 };
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/settings`, {
+      method: 'PUT',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookieHeader,
+      },
+      body,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { ok: false, status: response.status, settings: null, updated: 0 };
+    }
+    const data = await response.json();
+    return {
+      ok: true,
+      status: response.status,
+      settings: data && data.settings && typeof data.settings === 'object' ? data.settings : {},
+      updated: data && typeof data.updated === 'number' ? data.updated : 0,
+    };
+  } catch (_err) {
+    return { ok: false, status: 0, settings: null, updated: 0 };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function configureSessionSecurity() {
   if (!session || !session.defaultSession) return;
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
-    callback(isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL));
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    callback(isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL, details));
   });
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) => {
-    return isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL);
+  session.defaultSession.setPermissionCheckHandler((webContents, permission, _requestingOrigin, details) => {
+    return isPermissionAllowed(webContents, permission, mainWindow, RENDERER_INDEX_URL, details);
   });
   if (IS_PACKAGED && session.defaultSession.webRequest) {
     session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
@@ -3275,6 +3443,18 @@ function registerIpcHandlers() {
   ipcMain.handle('rejoin:launchActiveMatch', (event, options) => {
     assertAuthorizedIpc(event);
     return launchVerifiedActiveMatch(options);
+  });
+  ipcMain.handle('hub:loadCloudSettings', (event) => {
+    assertAuthorizedIpc(event);
+    return fetchCloudSettings();
+  });
+  ipcMain.handle('hub:saveCloudSettings', (event, patch) => {
+    assertAuthorizedIpc(event);
+    return saveCloudSettings(patch);
+  });
+  ipcMain.handle('window:requestAttention', (event) => {
+    assertAuthorizedIpc(event);
+    return requestWindowAttention();
   });
   ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
     assertAuthorizedIpc(event);

@@ -1176,10 +1176,10 @@
           }
         } catch (_err) {}
       }
-      await ctx.platform.saveGameSettings(gamePatch);
+      const savedGame = await ctx.platform.saveGameSettings(gamePatch);
       const saved = await ctx.platform.saveSettings(clientPatch);
       previewTheme(chosenTheme);
-      ctx.onSettingsSaved(saved || clientPatch);
+      ctx.onSettingsSaved(saved || clientPatch, savedGame || gamePatch);
       closeSettingsModal({ keepTheme: true });
       ctx.showToast('Settings saved.');
     }
@@ -1276,7 +1276,15 @@
       hostPromptSlot = slotNumber || null;
       syncHostPromptOnline();
       const tutBtn = $('btnHostTutorial');
-      if (tutBtn) tutBtn.disabled = false;
+      if (tutBtn) {
+        const s = ctx && typeof ctx.getSettings === 'function' ? ctx.getSettings() : null;
+        const g = ctx && typeof ctx.getGameSettings === 'function' ? ctx.getGameSettings() : null;
+        const hideTut = Boolean(
+          (s && s.hideTutorialBanner) || (g && g.hideTutorialBanner)
+        );
+        tutBtn.disabled = false;
+        tutBtn.classList.toggle('hidden', hideTut);
+      }
       const titleInput = $('hostRoomTitleInput');
       if (titleInput) titleInput.value = '';
       $('hostPromptOverlay').classList.remove('hidden');

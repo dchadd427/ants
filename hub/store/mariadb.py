@@ -567,6 +567,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("DELETE FROM `dms` WHERE `frm` = %s OR `tor` = %s", (ref, ref))
                 cur.execute("UPDATE `reports` SET `reporter` = '', `reporter_name` = '' WHERE `reporter` = %s", (ref,))
                 cur.execute("UPDATE `reports` SET `reported_name` = '' WHERE `reported` = %s", (ref,))
+                cur.execute("DELETE FROM `user_settings` WHERE `account` = %s", (account,))
                 self._drop_ai(cur, ref)
                 cur.execute("DELETE FROM `active_matches` WHERE `account` = %s", (account,))
             finally:
@@ -1008,6 +1009,33 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
     def last_restriction(self):
         row = self._fetchone("SELECT `v` FROM `meta` WHERE `k` = 'restrict_seq'")
         return int(row[0]) if row else 0
+
+    def user_settings(self, account):
+        row = self._fetchone("SELECT `data`, `updated` FROM `user_settings` WHERE `account` = %s", (account,))
+        return (row[0], int(row[1])) if row is not None else None
+
+    def save_user_settings(self, account, data):
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `user_settings` (`account`, `data`, `updated`) VALUES (%s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE `data` = VALUES(`data`), `updated` = VALUES(`updated`)",
+                    (account, str(data), now),
+                )
+            finally:
+                cur.close()
+        return now
+
+    def delete_user_settings(self, account):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `user_settings` WHERE `account` = %s", (account,))
+                return bool(cur.rowcount)
+            finally:
+                cur.close()
 
     def secret(self):
         if self._secret_cache is None:

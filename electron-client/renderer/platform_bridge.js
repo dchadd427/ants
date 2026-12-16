@@ -879,6 +879,14 @@
         try {
           if (root.localStorage) root.localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(saved));
         } catch (_err) {}
+        if (clean.hideTutorialBanner !== undefined && root.AntsSettingsIni && root.localStorage) {
+          try {
+            const existingRaw = root.localStorage.getItem(ANTS_SETTINGS_INI_KEY) || '';
+            const iniMap = root.AntsSettingsIni.parseIniText(existingRaw);
+            root.AntsSettingsIni.applyGameSettingsToMap(iniMap, { hideTutorialBanner: Boolean(clean.hideTutorialBanner) });
+            root.localStorage.setItem(ANTS_SETTINGS_INI_KEY, root.AntsSettingsIni.serializeIniMap(iniMap));
+          } catch (_err) {}
+        }
         saved.theme = normalizeTheme(saved.theme);
         saved.closeAction = normalizeCloseAction(saved.closeAction);
         saved.hideTutorialBanner = Boolean(saved.hideTutorialBanner);
@@ -1842,6 +1850,59 @@
       async setDiscordPresence() {
         return { ok: false };
       },
+      async loadCloudSettings() {
+        try {
+          const res = await fetch(`${WEB_SERVER_URL}/hub/settings`, {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { Accept: 'application/json' },
+          });
+          if (!res.ok) return { ok: false, status: res.status, settings: null, updated: 0 };
+          const data = await res.json();
+          if (!data || typeof data !== 'object' || !data.settings || typeof data.settings !== 'object') {
+            return { ok: true, status: res.status, settings: {}, updated: 0 };
+          }
+          return {
+            ok: true,
+            status: res.status,
+            settings: data.settings,
+            updated: typeof data.updated === 'number' ? data.updated : 0,
+          };
+        } catch (_err) {
+          return { ok: false, status: 0, settings: null, updated: 0 };
+        }
+      },
+      async saveCloudSettings(patch) {
+        if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+          return { ok: false, status: 400, settings: null, updated: 0 };
+        }
+        try {
+          const res = await fetch(`${WEB_SERVER_URL}/hub/settings`, {
+            method: 'PUT',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: {
+              Accept: 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(patch),
+          });
+          if (!res.ok) return { ok: false, status: res.status, settings: null, updated: 0 };
+          const data = await res.json();
+          return {
+            ok: true,
+            status: res.status,
+            settings: data && data.settings && typeof data.settings === 'object' ? data.settings : {},
+            updated: data && typeof data.updated === 'number' ? data.updated : 0,
+          };
+        } catch (_err) {
+          return { ok: false, status: 0, settings: null, updated: 0 };
+        }
+      },
+      async requestAttention() {
+        return { ok: true, flashed: false };
+      },
     };
   }
 
@@ -1985,6 +2046,18 @@
         typeof bridge.openExternal === 'function'
           ? bridge.openExternal(url)
           : Promise.resolve({ ok: false }),
+      loadCloudSettings: () =>
+        typeof bridge.loadCloudSettings === 'function'
+          ? bridge.loadCloudSettings()
+          : Promise.resolve({ ok: false, status: 0, settings: null, updated: 0 }),
+      saveCloudSettings: (patch) =>
+        typeof bridge.saveCloudSettings === 'function'
+          ? bridge.saveCloudSettings(patch)
+          : Promise.resolve({ ok: false, status: 0, settings: null, updated: 0 }),
+      requestAttention: () =>
+        typeof bridge.requestAttention === 'function'
+          ? bridge.requestAttention()
+          : Promise.resolve({ ok: false, flashed: false }),
     };
   }
 

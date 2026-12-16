@@ -1638,6 +1638,7 @@ function createDevHub(hubOpts) {
   const opts = hubOpts && typeof hubOpts === 'object' ? hubOpts : {};
   const roleOverrides = opts.roles && typeof opts.roles === 'object' ? opts.roles : null;
   const nowFn = typeof opts.now === 'function' ? opts.now : () => Date.now();
+  const hubStartedAt = nowFn();
   const rateOpts = opts.rateLimits && typeof opts.rateLimits === 'object' ? opts.rateLimits : {};
   const discordCfg = opts.discordCfg || getDiscordOAuthConfig();
   const cookieSecret =
@@ -1694,6 +1695,7 @@ function createDevHub(hubOpts) {
   const desktopCodes = new Map(); // sha256(loginCode) -> { exp, pollKey, userCode, addr }
   const desktopPolls = new Map(); // sha256(pollToken) -> { exp, codeKey, addr, done, token }
   const desktopConfirms = new Map(); // confirmToken -> { exp, codeKey, addr }
+  const userSettingsByUser = new Map(); // lower(user) -> { settings, updated }
   const allowDevBypass =
     !discordCfg.enabled ||
     opts.allowDevBypass === true ||
@@ -2586,6 +2588,7 @@ function createDevHub(hubOpts) {
       login: true,
       presence: true,
       me: info.rowId,
+      uptime: Math.max(0, Math.floor((nowFn() - hubStartedAt) / 1000)),
       you: buildYouPayload(user),
       online: clients.size,
       players: buildPlayersList(),
@@ -4115,6 +4118,154 @@ function createDevHub(hubOpts) {
         you: you ? { ...you, mod: isMod(you.role) } : null,
         ...(currentUser ? { play: buildPlayPayload(currentUser) } : {}),
       });
+      return true;
+    }
+
+    if (pathname === '/hub/settings') {
+      if (parsedUrl.search) {
+        sendJson(req, res, 404, { error: 'not_found' });
+        return true;
+      }
+      if (req.method !== 'GET' && req.method !== 'PUT') {
+        sendJson(req, res, 405, { error: 'method' }, { Allow: 'GET, PUT' });
+        return true;
+      }
+      if (!rateSession.take(addr)) {
+        sendJson(req, res, 429, { error: 'rate' }, { 'Retry-After': '5' });
+        return true;
+      }
+      const hasBrowserHdr =
+        req.headers.origin !== undefined ||
+        req.headers.cookie !== undefined ||
+        req.headers['sec-fetch-site'] !== undefined;
+      let authedUser = '';
+      if (!hasBrowserHdr) {
+        const token = extractBearerToken(req);
+        const resolved = resolveSessionToken(token, 'desktop');
+        if (resolved && resolved.user) authedUser = resolved.user;
+      } else {
+        const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+        if (req.method === 'PUT' && !isAllowedDevOrigin(origin, req)) {
+          sendJson(req, res, 403, { error: 'origin' });
+          return true;
+        }
+        if (origin && !isAllowedDevOrigin(origin, req)) {
+          sendJson(req, res, 403, { error: 'origin' });
+          return true;
+        }
+        authedUser = currentUser;
+      }
+      if (!authedUser) {
+        sendJson(req, res, 401, { error: 'login' });
+        return true;
+      }
+      const key = authedUser.toLowerCase();
+      if (req.method === 'GET') {
+        const stored = userSettingsByUser.get(key) || { settings: {}, updated: 0 };
+        sendJson(req, res, 200, { settings: { ...stored.settings }, updated: stored.updated });
+        return true;
+      }
+      const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      if (ctype !== 'application/json') {
+        sendJson(req, res, 415, { error: 'type' });
+        return true;
+      }
+      const clHeader = req.headers['content-length'];
+      if (clHeader !== undefined) {
+        const clNum = Number(clHeader);
+        if (!Number.isInteger(clNum) || clNum < 0) {
+          sendJson(req, res, 400, { error: 'body' });
+          return true;
+        }
+        if (clNum > 4096) {
+          sendJson(req, res, 413, { error: 'big' });
+          return true;
+        }
+      }
+      const bodyRes = await readRequestBuffer(req, 4096);
+      if (!bodyRes.ok) {
+        sendJson(req, res, bodyRes.status || 400, { error: bodyRes.error || 'body' });
+        return true;
+      }
+      const rawBody = bodyRes.buffer.toString('utf8');
+      let parsed;
+      try {
+        parsed = JSON.parse(rawBody);
+      } catch (_err) {
+        sendJson(req, res, 400, { error: 'body' });
+        return true;
+      }
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        sendJson(req, res, 400, { error: 'settings' });
+        return true;
+      }
+      const BOOL_KEYS = new Set([
+        'hideTutorialBanner', 'uiAudioMuted', 'notifyJoinSound', 'notifyLeaveSound',
+        'notifyLobbyChatSound', 'chatChimeMuted', 'mute', 'zoomEnabled',
+        'showFps', 'showPing', 'healthChanges', 'chat',
+      ]);
+      const INT_RANGES = {
+        uiAudioVolume: [0, 100], master: [0, 100], soundVolume: [0, 100],
+        musicVolume: [0, 100], weatherVolume: [0, 100], cantGoVolume: [0, 100],
+        scrollSpeed: [0, 99], cursorSize: [0, 99], startCardSeconds: [0, 30],
+      };
+      const ENUMS = {
+        lobbyViewMode: new Set(['tiles', 'list']),
+        antHealth: new Set(['hurt', 'all', 'off']),
+        antHealthStyle: new Set(['bar', 'number']),
+        chatFilter: new Set(['all', 'team']),
+      };
+      const HOTKEY_KEYS = new Set([
+        'select_all', 'home_hill', 'next_ant', 'prev_ant', 'stop', 'health_marks',
+        'quick_ping', 'open_settings', 'quit_dialog', 'vote_wait', 'vote_continue',
+      ]);
+      const replace = parsed.replace === true;
+      if (parsed.replace !== undefined && typeof parsed.replace !== 'boolean') {
+        sendJson(req, res, 400, { error: 'settings' });
+        return true;
+      }
+      let src = parsed;
+      if (Object.prototype.hasOwnProperty.call(parsed, 'settings')) {
+        if (!parsed.settings || typeof parsed.settings !== 'object' || Array.isArray(parsed.settings)) {
+          sendJson(req, res, 400, { error: 'settings' });
+          return true;
+        }
+        src = parsed.settings;
+      }
+      const patch = {};
+      for (const [k, v] of Object.entries(src)) {
+        if (BOOL_KEYS.has(k)) {
+          if (typeof v !== 'boolean') { sendJson(req, res, 400, { error: 'settings' }); return true; }
+          patch[k] = v;
+        } else if (Object.prototype.hasOwnProperty.call(INT_RANGES, k)) {
+          const [lo, hi] = INT_RANGES[k];
+          if (!Number.isInteger(v) || v < lo || v > hi) { sendJson(req, res, 400, { error: 'settings' }); return true; }
+          patch[k] = v;
+        } else if (Object.prototype.hasOwnProperty.call(ENUMS, k)) {
+          if (typeof v !== 'string' || !ENUMS[k].has(v)) { sendJson(req, res, 400, { error: 'settings' }); return true; }
+          patch[k] = v;
+        } else if (k === 'theme') {
+          if (typeof v !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(v)) { sendJson(req, res, 400, { error: 'settings' }); return true; }
+          patch.theme = v;
+        } else if (k === 'hotkeys') {
+          if (!v || typeof v !== 'object' || Array.isArray(v)) { sendJson(req, res, 400, { error: 'settings' }); return true; }
+          const hk = {};
+          for (const [ak, chord] of Object.entries(v)) {
+            if (!HOTKEY_KEYS.has(ak)) continue;
+            if (typeof chord !== 'string' || !/^[\x20-\x7e]{1,32}$/.test(chord.trim())) { sendJson(req, res, 400, { error: 'settings' }); return true; }
+            hk[ak] = chord.trim();
+          }
+          patch.hotkeys = hk;
+        }
+      }
+      const prev = !replace && userSettingsByUser.has(key) ? userSettingsByUser.get(key).settings : {};
+      const merged = { ...prev, ...patch };
+      if (patch.hotkeys && prev.hotkeys && !replace) {
+        merged.hotkeys = { ...prev.hotkeys, ...patch.hotkeys };
+      }
+      const updated = Math.floor(nowFn() / 1000);
+      userSettingsByUser.set(key, { settings: merged, updated });
+      sendJson(req, res, 200, { settings: merged, updated });
       return true;
     }
 

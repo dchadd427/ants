@@ -1,4 +1,4 @@
-// Game page hub presence socket (ES5). Opens /hub/ws for room/solo matches; sends only {"t":"here",...}.
+// Game page hub presence socket (ES5).
 (function (root, factory) {
     var api = factory();
     if (typeof module === 'object' && module.exports) module.exports = api;
@@ -10,9 +10,10 @@
     var BACKOFF = { min: 1000, max: 60000, low: 0.5, high: 1.5 };
     var MS = { tell: 3000, connect: 15000, stable: 10000, lobbies: 8000, watch: 2000, joinGrace: 15000, startGrace: 95000, waitIdle: 300000 };
     var ORIGINALS = { 'TINY.LVL': 1, 'SMALL.LVL': 1, 'MEDIUM.LVL': 1, 'GAUNTLET.LVL': 1, 'TREASURE.LVL': 1, 'ISLANDS.LVL': 1 };
-    var ROOM = /^[A-Za-z0-9_-]{1,32}$/, FRAME = /^\s*\{\s*"t"\s*:\s*"(welcome|bye|err)"/;
+    var ROOM = /^[A-Za-z0-9_-]{1,32}$/, SLOT = /^room-([1-9][0-9]{0,2})$/i, FRAME = /^\s*\{\s*"t"\s*:\s*"(welcome|bye|err)"/;
 
     function whole(v, low, high) { return typeof v === 'number' && v === Math.floor(v) && v >= low && v <= high; }
+    function slotOf(code) { var m = typeof code === 'string' ? SLOT.exec(code) : null; return m ? parseInt(m[1], 10) : 0; }
     function validMap(name) {
         return typeof name === 'string' && name.length >= 5 && name.length <= 64 && /^[\x20-\x7e]*$/.test(name) && !/[\/\\:*?"<>|]/.test(name) && name.charAt(0) !== '.' && /\.(lvl|LVL)$/.test(name);
     }
@@ -32,7 +33,7 @@
         }
         return out;
     }
-    // Lookup room visibility in GET /lobbies (handles full/starting/reserved public rows and skips private rows).
+    // Lookup room visibility in GET /lobbies.
     function listed(data, code) {
         var out = { pub: false }, rows = data && data.format === 1 && Array.isArray(data.lobbies) ? data.lobbies : [], i, r;
         for (i = 0; i < rows.length && i < 200; i++) {
@@ -41,6 +42,7 @@
             out = { pub: true };
             if (validMap(r.map)) out.map = r.map;
             if (whole(r.people, 0, 4) && whole(r.bots, 0, 4) && whole(r.size, 1, 4) && r.people + r.bots <= r.size) { out.n = r.people + r.bots; out.of = r.size; }
+            var rs = whole(r.slot, 1, 999) ? r.slot : slotOf(code); if (rs) out.slot = rs;
             break;
         }
         return out;
@@ -61,7 +63,7 @@
         var low = Math.max(BACKOFF.min, base * BACKOFF.low), high = Math.min(BACKOFF.max, base * BACKOFF.high);
         return Math.round(low + (high - low) * (random >= 0 && random <= 1 ? random : 0.5));
     }
-    // Build `here` frame: `play` while active, `wait` (no code/seats) on room results with a rematch seat, `look` when idle/ended/solo-over.
+    // Build `here` frame.
     function frameOf(details, over, pingMs) {
         var f = { t: 'here' }, k;
         if (over === 'look' || (over && details && details.solo === true)) { f.at = 'look'; }
@@ -72,6 +74,7 @@
             f.at = 'wait';
             f.pub = details.pub === true;
             if (f.pub && details.map) f.map = details.map;
+            if (f.pub && whole(details.slot, 1, 999)) f.slot = details.slot;
         }
         if (whole(pingMs, 0, 9999)) f.ping = pingMs;
         return f;
@@ -89,7 +92,7 @@
         if (mode.kind === 'room') {
             try { note = noteOf((env.session || win.sessionStorage).getItem(KEY), mode.code); } catch (e) { note = null; }
             if (note && note.named === 0) return null;
-            if (note) { details = { pub: note.pub }; copy(note, details, ['map', 'n', 'of']); }
+            if (note) { details = { pub: note.pub }; copy(note, details, ['map', 'n', 'of']); if (note.pub && slotOf(mode.code)) details.slot = slotOf(mode.code); }
         } else details = mode.map ? { solo: true, map: mode.map } : { solo: true };
         var sock = null, stopped = false, done = false, welcomed = false, attempt = 0, sentSig = null, lastSent = -1e15;
         var over = false, overCalled = false, rematchEnded = false, idleTimedOut = false, sawRunning = false, seatKnown = false, readyAt = -1;

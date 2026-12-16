@@ -154,6 +154,7 @@ class Store(StoreBase):
         self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
+        self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -434,6 +435,8 @@ class Store(StoreBase):
             if self.has_reports():
                 self.db.execute("UPDATE reports SET reporter = '', reporter_name = '' WHERE reporter = ?", (self.ref(account),))      # (a report stays, as a ban does: it is what keeps the others safe; the reporter is not in it any more, and the person that it is of keeps no name)
                 self.db.execute("UPDATE reports SET reported_name = '' WHERE reported = ?", (self.ref(account),))
+            if self.has_settings():
+                self.db.execute("DELETE FROM user_settings WHERE account = ?", (account,))
             self.drop_ai(self.ref(account))                          # (the keys of its AI go with it, and the log of their calls)
             if self.has_active_matches():
                 self.db.execute("DELETE FROM active_matches WHERE account = ?", (account,))
@@ -1131,6 +1134,7 @@ class Store(StoreBase):
             self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
+        self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
         return self.ai_tables
 
     def ensure_ai(self):
@@ -1402,6 +1406,43 @@ class Store(StoreBase):
 
     def bans(self):
         return self.db.execute("SELECT account, name, at, by FROM bans ORDER BY at").fetchall()
+
+    # ---- cloud-synced user preferences ----------------------------------------------------------------------------------------------------
+
+    def has_settings(self):
+        if not self.settings_tables:
+            self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
+        return self.settings_tables
+
+    def ensure_settings(self):
+        if not self.has_settings():
+            self.db.execute("CREATE TABLE IF NOT EXISTS user_settings (account TEXT PRIMARY KEY, data TEXT NOT NULL, updated INTEGER NOT NULL)")
+            self.db.execute("CREATE INDEX IF NOT EXISTS user_settings_updated ON user_settings (updated)")
+            self.settings_tables = True
+
+    def user_settings(self, account):
+        if not self.has_settings():
+            return None
+        row = self.db.execute("SELECT data, updated FROM user_settings WHERE account = ?", (account,)).fetchone()
+        return (row[0], int(row[1])) if row is not None else None
+
+    def save_user_settings(self, account, data):
+        now = int(self.clock())
+        with self.transaction():
+            self.ensure_settings()
+            self.db.execute(
+                "INSERT INTO user_settings (account, data, updated) VALUES (?, ?, ?) "
+                "ON CONFLICT(account) DO UPDATE SET data = excluded.data, updated = excluded.updated",
+                (account, str(data), now),
+            )
+        return now
+
+    def delete_user_settings(self, account):
+        if not self.has_settings():
+            return False
+        with self.transaction():
+            gone = self.db.execute("DELETE FROM user_settings WHERE account = ?", (account,)).rowcount
+        return bool(gone)
 
     # ---- the hub's secret and the moderators' log ----------------------------------------------------------------------------------------
 

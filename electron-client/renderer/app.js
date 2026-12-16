@@ -399,6 +399,7 @@
       youSeat: 0,
       leaderSeat: 0,
       ready: false,
+      wasAllGuestsReady: false,
       serverRoom: null,
       joinMode: false,
       starting: false,
@@ -431,6 +432,8 @@
     wsNextRetryAt: 0,
     wsRetryStatusTimer: null,
     wsSawWelcome: false,
+    cloudSettingsSyncedFor: '',
+    unmatchedPlaySince: new Map(),
     splashDone: false,
     initialAuthResolved: false,
     initialAuthSignedIn: false,
@@ -1461,6 +1464,7 @@
         switchTheme: (themeId) => {
           state.settings.theme = applyTheme(themeId);
           platform.saveSettings({ theme: state.settings.theme }).catch(() => {});
+          pushCloudSettingsPatch({ theme: state.settings.theme });
         },
         toggleReaction: (msgId, emoji) => {
           if (state.wsAuthenticated && sendHubWsFrame({ t: 'react', id: msgId, emoji })) {
@@ -1490,6 +1494,12 @@
           }
           state.pendingUiDeleteCount = Math.min(50, (state.pendingUiDeleteCount || 0) + 1);
           return true;
+        },
+        isElectron: Boolean(platform.isElectron),
+        requestDesktopAttention: () => {
+          if (typeof platform.requestAttention === 'function') {
+            platform.requestAttention().catch(() => {});
+          }
         },
         showToast,
       })
@@ -1648,9 +1658,14 @@
         state.settings.closeAction = action;
       }
     },
-    onSettingsSaved: (nextSettings) => {
+    onSettingsSaved: (nextSettings, nextGameSettings) => {
       state.settings = { ...platform.DEFAULT_SETTINGS, ...(nextSettings || {}) };
       state.settings.theme = applyTheme(state.settings.theme);
+      state.gameSettings = {
+        ...state.gameSettings,
+        ...(nextGameSettings && typeof nextGameSettings === 'object' ? nextGameSettings : {}),
+        hideTutorialBanner: Boolean(state.settings.hideTutorialBanner),
+      };
       const customGuest = !state.wsAuthenticated ? cleanCustomGuestNameSafe(state.settings.playerName) : '';
       if (customGuest) {
         try { localStorage.setItem(GUEST_NAME_STORAGE_KEY, customGuest); } catch (_err) {}
@@ -1668,6 +1683,7 @@
       updateLaunchSummary();
       syncTutorialNavBanner();
       if (state.activeView === 'lobby') renderLobbyView();
+      pushCloudSettingsPatch(buildCloudSettingsSnapshot());
     },
     onAllSettingsReset: (res) => {
       const nextSettings = res && res.settings ? res.settings : platform.DEFAULT_SETTINGS;
@@ -1690,6 +1706,7 @@
       updateLaunchSummary();
       syncTutorialNavBanner();
       if (state.activeView === 'lobby') renderLobbyView();
+      pushCloudSettingsPatch(buildCloudSettingsSnapshot(), { replace: true });
     },
   });
 
@@ -1786,19 +1803,139 @@
     }
   }
 
+  function buildCloudSettingsSnapshot() {
+    const s = state.settings || {};
+    const g = state.gameSettings || {};
+    const snap = {
+      theme: typeof s.theme === 'string' && s.theme ? s.theme : 'colony-obsidian',
+      lobbyViewMode: state.lobbyViewMode === 'list' ? 'list' : 'tiles',
+      hideTutorialBanner: Boolean(s.hideTutorialBanner || g.hideTutorialBanner),
+      uiAudioVolume: Number.isFinite(Number(s.uiAudioVolume)) ? Math.max(0, Math.min(100, Math.round(Number(s.uiAudioVolume)))) : 70,
+      uiAudioMuted: Boolean(s.uiAudioMuted),
+      notifyJoinSound: s.notifyJoinSound !== false,
+      notifyLeaveSound: s.notifyLeaveSound !== false,
+      notifyLobbyChatSound: s.notifyLobbyChatSound !== false,
+      chatChimeMuted: Boolean(state.chatChimeMuted),
+      startCardSeconds: Number.isInteger(s.startCardSeconds) ? Math.max(0, Math.min(30, s.startCardSeconds)) : 10,
+      zoomEnabled: s.zoomEnabled !== false,
+      showFps: Boolean(s.showFps),
+      showPing: Boolean(s.showPing),
+    };
+    const intGameKeys = [
+      ['master', 0, 100],
+      ['soundVolume', 0, 100],
+      ['musicVolume', 0, 100],
+      ['weatherVolume', 0, 100],
+      ['cantGoVolume', 0, 100],
+      ['scrollSpeed', 0, 99],
+      ['cursorSize', 0, 99],
+    ];
+    for (const [k, lo, hi] of intGameKeys) {
+      if (g[k] !== undefined && Number.isFinite(Number(g[k]))) {
+        snap[k] = Math.max(lo, Math.min(hi, Math.round(Number(g[k]))));
+      }
+    }
+    if (typeof g.mute === 'boolean') snap.mute = g.mute;
+    if (typeof g.healthChanges === 'boolean') snap.healthChanges = g.healthChanges;
+    if (typeof g.chat === 'boolean') snap.chat = g.chat;
+    if (g.antHealth === 'hurt' || g.antHealth === 'all' || g.antHealth === 'off') snap.antHealth = g.antHealth;
+    if (g.antHealthStyle === 'bar' || g.antHealthStyle === 'number') snap.antHealthStyle = g.antHealthStyle;
+    if (g.chatFilter === 'all' || g.chatFilter === 'team') snap.chatFilter = g.chatFilter;
+    if (g.hotkeys && typeof g.hotkeys === 'object' && !Array.isArray(g.hotkeys)) {
+      snap.hotkeys = { ...g.hotkeys };
+    }
+    return snap;
+  }
+
+  function pushCloudSettingsPatch(patch, opts) {
+    if (!state.wsAuthenticated || typeof platform.saveCloudSettings !== 'function') return;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return;
+    const payload = opts && opts.replace ? { replace: true, settings: patch } : patch;
+    platform.saveCloudSettings(payload).catch(() => {});
+  }
+
+  async function syncCloudSettingsOnLogin() {
+    if (!state.wsAuthenticated || !state.discordUser || !state.discordUser.name) return;
+    if (typeof platform.loadCloudSettings !== 'function') return;
+    const accountKey = String(state.discordUser.username || state.discordUser.name || '').toLowerCase();
+    if (!accountKey || state.cloudSettingsSyncedFor === accountKey) return;
+    state.cloudSettingsSyncedFor = accountKey;
+    try {
+      const res = await platform.loadCloudSettings();
+      if (!res || !res.ok) {
+        state.cloudSettingsSyncedFor = '';
+        return;
+      }
+      const cloud = res.settings && typeof res.settings === 'object' ? res.settings : {};
+      const keys = Object.keys(cloud);
+      if (!keys.length || !res.updated) {
+        pushCloudSettingsPatch(buildCloudSettingsSnapshot());
+        return;
+      }
+      const clientPatch = {};
+      const gamePatch = {};
+      const CLIENT_KEYS = [
+        'theme', 'lobbyViewMode', 'hideTutorialBanner', 'uiAudioVolume', 'uiAudioMuted',
+        'notifyJoinSound', 'notifyLeaveSound', 'notifyLobbyChatSound', 'startCardSeconds',
+        'zoomEnabled', 'showFps', 'showPing',
+      ];
+      const GAME_KEYS = [
+        'master', 'mute', 'soundVolume', 'musicVolume', 'weatherVolume', 'cantGoVolume',
+        'scrollSpeed', 'cursorSize', 'zoomEnabled', 'showFps', 'showPing', 'antHealth',
+        'antHealthStyle', 'healthChanges', 'chatFilter', 'chat', 'hideTutorialBanner', 'hotkeys',
+      ];
+      for (const k of CLIENT_KEYS) {
+        if (cloud[k] !== undefined) clientPatch[k] = cloud[k];
+      }
+      for (const k of GAME_KEYS) {
+        if (cloud[k] !== undefined) gamePatch[k] = cloud[k];
+      }
+      if (typeof cloud.chatChimeMuted === 'boolean') {
+        state.chatChimeMuted = cloud.chatChimeMuted;
+        try { localStorage.setItem('ants_chat_chime_muted_v1', state.chatChimeMuted ? '1' : '0'); } catch (_err) {}
+        syncChatChimeButton();
+      }
+      if (Object.keys(clientPatch).length > 0) {
+        state.settings = { ...state.settings, ...clientPatch };
+        if (clientPatch.theme) state.settings.theme = applyTheme(clientPatch.theme);
+        if (clientPatch.lobbyViewMode) applyLobbyViewMode(clientPatch.lobbyViewMode, false);
+        if (Number.isInteger(clientPatch.startCardSeconds)) state.lobby.countdown = clientPatch.startCardSeconds;
+        platform.saveSettings(clientPatch).catch(() => {});
+      }
+      if (Object.keys(gamePatch).length > 0) {
+        state.gameSettings = { ...state.gameSettings, ...gamePatch };
+        if (typeof platform.saveGameSettings === 'function') {
+          platform.saveGameSettings(gamePatch).catch(() => {});
+        }
+      }
+      syncTutorialNavBanner();
+      updateLaunchSummary();
+    } catch (_err) {
+      state.cloudSettingsSyncedFor = '';
+    }
+  }
+
   function syncTutorialNavBanner() {
+    const hidden = Boolean(state.settings.hideTutorialBanner);
     const pill = $('tutorialNavPill');
-    if (!pill) return;
-    pill.classList.toggle('hidden', Boolean(state.settings.hideTutorialBanner));
+    if (pill) {
+      pill.classList.toggle('hidden', hidden);
+    }
+    const hostTutBtn = $('btnHostTutorial');
+    if (hostTutBtn) {
+      hostTutBtn.classList.toggle('hidden', hidden);
+    }
   }
 
   function hideTutorialNavBanner() {
     state.settings.hideTutorialBanner = true;
+    state.gameSettings = { ...state.gameSettings, hideTutorialBanner: true };
     syncTutorialNavBanner();
     platform.saveSettings({ hideTutorialBanner: true }).catch(() => {});
     if (typeof platform.saveGameSettings === 'function') {
       platform.saveGameSettings({ hideTutorialBanner: true }).catch(() => {});
     }
+    pushCloudSettingsPatch({ hideTutorialBanner: true });
     showToast('Tutorial button hidden. Re-enable anytime in Settings \u2192 Interface.');
   }
 
@@ -1814,6 +1951,7 @@
     });
     if (persist) {
       platform.saveSettings({ lobbyViewMode: next }).catch(() => {});
+      pushCloudSettingsPatch({ lobbyViewMode: next });
     }
   }
 
@@ -2400,6 +2538,8 @@
   const HUB_WS_LIVENESS_TIMEOUT_MS = 45000;
   const HUB_WS_STABILITY_WINDOW_MS = 10000;
   const HUB_MIN_WAKE_GAP_MS = 1000;
+  const HUB_STARTUP_JOIN_SUPPRESS_MS = 45000;
+  const LOBBY_LEAVE_GRACE_MS = 15000;
 
   function hubReconnectRandomUnit() {
     if (window.crypto && typeof window.crypto.getRandomValues === 'function') {
@@ -3905,6 +4045,9 @@
       if (chatPlusCtrl && typeof chatPlusCtrl.playJoinChime === 'function') {
         chatPlusCtrl.playJoinChime();
       }
+      if (chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') {
+        chatPlusCtrl.notifyAttention('join', `${whoName} joined your lobby`);
+      }
       pollHubState();
     });
 
@@ -3952,6 +4095,9 @@
       appendRoomChatLine(author, ev.text, kind);
       if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.playLobbyChatChime === 'function') {
         chatPlusCtrl.playLobbyChatChime({ isSelf: false });
+      }
+      if (!isSelf && chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') {
+        chatPlusCtrl.notifyAttention('lobby_chat', `Room Chat · ${author}`);
       }
     });
 
@@ -4360,6 +4506,7 @@
     clearLobbyReturnRetryTimer();
     clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
+    state.lobby.wasAllGuestsReady = false;
     disconnectLobbyClient('leave');
 
     const layout = state.hub.layout || computeSlotLayoutSafe(state.hub.lobbies, state.hub.live);
@@ -4432,6 +4579,7 @@
     clearLobbyReturnRetryTimer();
     clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
+    state.lobby.wasAllGuestsReady = false;
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
     if (state.lobby.titleDebounceTimer) {
@@ -4579,6 +4727,18 @@
       $('roomCodePill').classList.remove('hidden');
       $('roomCodeText').textContent = `CODE: ${state.lobby.roomCode}`;
       $('roomChatSub').textContent = `Room ${state.lobby.roomCode} \u00b7 Private${connStateTag}`;
+    }
+
+    const advBtn = $('btnAdvertiseRoom');
+    if (advBtn) {
+      advBtn.classList.toggle('hidden', !isLeader);
+      advBtn.disabled = !isLeader;
+    }
+    const copyInviteBtn = $('btnCopyInvite');
+    if (copyInviteBtn) {
+      const hideCopyInvite = !isLeader && vis !== 'public';
+      copyInviteBtn.classList.toggle('hidden', hideCopyInvite);
+      copyInviteBtn.disabled = hideCopyInvite;
     }
 
     $('lobbyModeBadge').textContent = state.lobby.gameMode === '187' ? '187' : 'Highest Score';
@@ -6102,6 +6262,17 @@
         const waitSeats = window.AntsLobbyNet.waitingFor(state.lobby.serverRoom);
         waitingNames = waitSeats.map((s) => (state.lobby.serverRoom.slots[s] && state.lobby.serverRoom.slots[s].name) || SEAT_META[s].name);
       }
+      const nowAllReady = Boolean(isConnected && isLeader && readyInfo.totalGuests > 0 && readyInfo.allReady);
+      if (nowAllReady && !state.lobby.wasAllGuestsReady) {
+        if (chatPlusCtrl && typeof chatPlusCtrl.playAllReadyChime === 'function') {
+          chatPlusCtrl.playAllReadyChime();
+        }
+        if (chatPlusCtrl && typeof chatPlusCtrl.notifyAttention === 'function') {
+          chatPlusCtrl.notifyAttention('all_ready', 'All Players Ready!');
+        }
+      }
+      state.lobby.wasAllGuestsReady = nowAllReady;
+
       startBtn.disabled = state.gameRunning || state.gameLaunching || state.lobby.starting || state.lobby.connecting;
       if (!state.gameRunning && !state.gameLaunching) {
         $('launchStatusBadge').textContent = waitingNames.length
@@ -6397,47 +6568,103 @@
   }
 
   function applyWhoRowsMessage(msg) {
-    const isFull = !state.whoRowsById || msg.full === true;
-    if (isFull) {
+    const isInitialSnapshot = !state.whoInitialized || !(state.whoRowsById instanceof Map);
+    const isFull = isInitialSnapshot || msg.full === true;
+    const prevActive = state.whoRowsById instanceof Map ? state.whoRowsById : new Map();
+    if (!(state.whoPendingLeaves instanceof Map)) {
+      state.whoPendingLeaves = new Map();
+    }
+    if (isInitialSnapshot) {
+      for (const pending of state.whoPendingLeaves.values()) {
+        if (pending && pending.timer && typeof clearTimeout === 'function') clearTimeout(pending.timer);
+      }
+      state.whoPendingLeaves.clear();
       state.whoRowsById = new Map();
       state.whoKnownNames = new Map();
-    } else if (!state.whoKnownNames) {
+    } else if (isFull) {
+      state.whoRowsById = new Map();
+      if (!(state.whoKnownNames instanceof Map)) state.whoKnownNames = new Map();
+    } else if (!(state.whoKnownNames instanceof Map)) {
       state.whoKnownNames = new Map();
     }
     const selfNameLower = String((state.discordUser && state.discordUser.name) || '').trim().toLowerCase();
+    const nowMs = Date.now();
+    const suppressNotices = isInitialSnapshot || (typeof state.hubJoinSuppressUntilMs === 'number' && state.hubJoinSuppressUntilMs > nowMs);
+    const leaveGraceMs = typeof LOBBY_LEAVE_GRACE_MS === 'number' ? LOBBY_LEAVE_GRACE_MS : 15000;
+
+    const cancelPendingLeave = (key) => {
+      const pending = state.whoPendingLeaves.get(key);
+      if (pending) {
+        if (pending.timer && typeof clearTimeout === 'function') clearTimeout(pending.timer);
+        state.whoPendingLeaves.delete(key);
+      }
+      return pending || null;
+    };
+
+    const emitLeave = (leftName) => {
+      if (!leftName || leftName.toLowerCase() === selfNameLower) return;
+      if (typeof state.hubJoinSuppressUntilMs === 'number' && state.hubJoinSuppressUntilMs > Date.now()) return;
+      appendGlobalChatLine('System', `${leftName} left the lobby.`, 'sys');
+    };
+
+    const scheduleGraceLeave = (key, leftName) => {
+      if (!leftName || leftName.toLowerCase() === selfNameLower) return;
+      if (state.whoPendingLeaves.has(key)) return;
+      if (typeof setTimeout !== 'function' || leaveGraceMs <= 0) {
+        state.whoKnownNames.delete(key);
+        emitLeave(leftName);
+        return;
+      }
+      const timer = setTimeout(() => {
+        state.whoPendingLeaves.delete(key);
+        if (state.whoRowsById instanceof Map && state.whoRowsById.has(key)) return;
+        if (state.whoKnownNames instanceof Map) state.whoKnownNames.delete(key);
+        emitLeave(leftName);
+      }, leaveGraceMs);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      state.whoPendingLeaves.set(key, { name: leftName, timer });
+    };
+
     if (Array.isArray(msg.gone)) {
       for (const id of msg.gone) {
         const prevRow = state.whoRowsById.get(id);
         state.whoRowsById.delete(id);
-        const leftName = state.whoKnownNames.get(id);
+        const pending = cancelPendingLeave(id);
+        const leftName = (pending && pending.name) || state.whoKnownNames.get(id);
         state.whoKnownNames.delete(id);
         if (
-          !isFull &&
+          !suppressNotices &&
           leftName &&
           !(prevRow && prevRow.guest) &&
-          leftName.toLowerCase() !== selfNameLower &&
           id !== state.myWhoRowId
         ) {
-          appendGlobalChatLine('System', `${leftName} left the lobby.`, 'sys');
+          emitLeave(leftName);
         }
       }
     }
+    const seenKeys = isFull ? new Set() : null;
     if (Array.isArray(msg.rows)) {
       for (const row of msg.rows) {
         if (!row || typeof row !== 'object' || typeof row.name !== 'string') continue;
         const key = row.i !== undefined ? row.i : row.name.toLowerCase();
+        if (seenKeys) seenKeys.add(key);
         const at = typeof row.at === 'string' ? row.at.toLowerCase() : 'look';
         const isGuest = row.guest === true || row.signed_in === false;
         if (at === 'away') {
-          // Keep key in whoKnownNames while away so minimizing/maximizing never spams join/leave
-          if (!state.whoKnownNames.has(key)) state.whoKnownNames.set(key, row.name);
+          const prevRow = prevActive.get(key);
+          const wasActive = Boolean(prevRow);
           state.whoRowsById.delete(key);
+          if (!isInitialSnapshot && wasActive && !isGuest && !prevRow.guest && key !== state.myWhoRowId) {
+            state.whoKnownNames.set(key, row.name);
+            if (!suppressNotices) scheduleGraceLeave(key, row.name);
+          }
           continue;
         }
+        cancelPendingLeave(key);
         const wasKnown = state.whoKnownNames.has(key);
         state.whoKnownNames.set(key, row.name);
         if (
-          !isFull &&
+          !suppressNotices &&
           !wasKnown &&
           !isGuest &&
           row.name.toLowerCase() !== selfNameLower &&
@@ -6467,6 +6694,23 @@
         });
       }
     }
+    if (isFull && !isInitialSnapshot) {
+      for (const [prevKey, prevRow] of prevActive.entries()) {
+        if (seenKeys && seenKeys.has(prevKey)) continue;
+        const pending = cancelPendingLeave(prevKey);
+        const leftName = (pending && pending.name) || state.whoKnownNames.get(prevKey) || (prevRow && prevRow.name);
+        state.whoKnownNames.delete(prevKey);
+        if (
+          !suppressNotices &&
+          leftName &&
+          !(prevRow && prevRow.guest) &&
+          prevKey !== state.myWhoRowId
+        ) {
+          emitLeave(leftName);
+        }
+      }
+    }
+    state.whoInitialized = true;
     state.onlinePlayers = Array.from(state.whoRowsById.values());
     if (typeof msg.g === 'number') {
       state.onlineGuests = Math.max(0, Math.floor(msg.g));
@@ -6539,7 +6783,7 @@
     if (state.globalChatLines.length > MAX_CHAT_LINES) state.globalChatLines.shift();
     if (!skipUnread) {
       if (chatPlusCtrl) {
-        if (entry.whisper) chatPlusCtrl.noteIncomingWhisper(entry.from);
+        if (entry.whisper) chatPlusCtrl.noteIncomingWhisper(entry.from, { inviteCode: entry.inviteCode });
         else chatPlusCtrl.noteIncomingLine(entry);
       }
       if (!state.chatExpanded || state.activeChatTab !== 'global') {
@@ -6685,7 +6929,16 @@
     state.wsPingSamplesCount = 0;
     state.wsPingWarmupFirstMs = null;
     state.wsPingSpikePendingMs = null;
+    if (state.whoPendingLeaves instanceof Map) {
+      for (const pending of state.whoPendingLeaves.values()) {
+        if (pending && pending.timer && typeof clearTimeout === 'function') clearTimeout(pending.timer);
+      }
+      state.whoPendingLeaves.clear();
+    }
+    state.whoInitialized = false;
     state.whoRowsById = new Map();
+    state.whoKnownNames = new Map();
+    state.hubJoinSuppressUntilMs = 0;
     state.onlineCount = 0;
     state.onlineGuests = 0;
     state.onlinePlayers = [];
@@ -6998,8 +7251,10 @@
           waitPatch.n = roomInfo.occupiedSeats;
           waitPatch.of = roomInfo.totalSeats;
         }
+        if (Number.isInteger(state.lobby.slotNumber) && state.lobby.slotNumber > 0) {
+          waitPatch.slot = state.lobby.slotNumber;
+        }
         if (roomInfo.joinable) {
-          waitPatch.slot = state.lobby.slotNumber || 0;
           waitPatch.code = state.lobby.roomCode;
         }
         sendCustomPresence(waitPatch, force);
@@ -7092,6 +7347,22 @@
 
     if (msg.t === 'welcome') {
       state.pendingUiDeleteCount = 0;
+      if (state.whoPendingLeaves instanceof Map) {
+        for (const pending of state.whoPendingLeaves.values()) {
+          if (pending && pending.timer && typeof clearTimeout === 'function') clearTimeout(pending.timer);
+        }
+        state.whoPendingLeaves.clear();
+      }
+      state.whoInitialized = false;
+      state.whoRowsById = new Map();
+      state.whoKnownNames = new Map();
+      const suppressWindowMs = typeof HUB_STARTUP_JOIN_SUPPRESS_MS === 'number' ? HUB_STARTUP_JOIN_SUPPRESS_MS : 45000;
+      if (typeof msg.uptime === 'number' && Number.isFinite(msg.uptime) && msg.uptime >= 0) {
+        const remainMs = Math.max(0, suppressWindowMs - Math.floor(msg.uptime * 1000));
+        state.hubJoinSuppressUntilMs = remainMs > 0 ? Date.now() + remainMs : 0;
+      } else {
+        state.hubJoinSuppressUntilMs = 0;
+      }
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
       state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
@@ -7149,6 +7420,9 @@
       sendHubPresence(true);
       if (state.wsAuthenticated) {
         refreshPlayIdentity({ renameLobby: Boolean(state.lobbyClient && state.lobbyClient.canAct()) });
+        if (typeof syncCloudSettingsOnLogin === 'function') syncCloudSettingsOnLogin();
+      } else {
+        state.cloudSettingsSyncedFor = '';
       }
       refreshRejoinMatchOffer(true);
       if (state.activeView === 'lobby') renderLobbyView();
@@ -7609,6 +7883,7 @@
     await platform.logoutDiscord();
     state.devUser = '';
     state.wsAuthenticated = false;
+    state.cloudSettingsSyncedFor = '';
     state.initialAuthSignedIn = false;
     state.discordUser = null;
     state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
@@ -7875,7 +8150,58 @@
     }
   }
 
-  function resolvePlayerPresence(p) {
+  function extractBarePlayerName(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    const seatMatch = /^(?:Green|Red|Blue|Black)\s*\((.*)\)$/i.exec(s);
+    const inner = (seatMatch ? seatMatch[1] : s).trim();
+    if (window.AntsNameLetters && typeof window.AntsNameLetters.split === 'function') {
+      const parts = window.AntsNameLetters.split(inner);
+      if (parts && parts.name) return parts.name.trim().toLowerCase();
+    }
+    return inner.replace(/^\[[^\]\s]{2,5}\]\s+/, '').trim().toLowerCase();
+  }
+
+  function findLiveMatchForPresence(p) {
+    const liveList = state.hub && Array.isArray(state.hub.live) ? state.hub.live : [];
+    if (!liveList.length || !p) return null;
+    const bare = extractBarePlayerName(p.name);
+    if (bare) {
+      for (let i = 0; i < liveList.length; i++) {
+        const match = liveList[i];
+        if (!match || !Array.isArray(match.players)) continue;
+        for (let j = 0; j < match.players.length; j++) {
+          if (extractBarePlayerName(match.players[j]) === bare) return match;
+        }
+      }
+    }
+    if (Number.isInteger(p.slot) && p.slot > 0) {
+      for (let i = 0; i < liveList.length; i++) {
+        const match = liveList[i];
+        if (match && Number.isInteger(match.slot) && match.slot === p.slot) return match;
+      }
+    }
+    return null;
+  }
+
+  function findLobbyForPresence(p) {
+    const lobbies = state.hub && Array.isArray(state.hub.lobbies) ? state.hub.lobbies : [];
+    if (!lobbies.length || !p) return null;
+    const rawCode = typeof p.code === 'string' ? p.code.trim().toLowerCase() : '';
+    const bare = extractBarePlayerName(p.name);
+    for (let i = 0; i < lobbies.length; i++) {
+      const room = lobbies[i];
+      if (!room || room.private === true) continue;
+      if (rawCode && typeof room.code === 'string' && room.code.trim().toLowerCase() === rawCode) return room;
+      if (bare && typeof room.host === 'string' && extractBarePlayerName(room.host) === bare) return room;
+    }
+    return null;
+  }
+
+  const STALE_PLAY_RECONCILE_GRACE_MS = 10000;
+
+  function resolvePlayerPresence(p, opts) {
+    const o = opts && typeof opts === 'object' ? opts : {};
     const st = String((p && (p.state || p.status || p.at)) || 'look').toLowerCase();
     const isPrivate = Boolean(p && (p.priv === true || p.pub === false));
     const isSolo = Boolean(p && p.solo === true && !isPrivate);
@@ -7891,14 +8217,72 @@
         derivedSlot = m ? parseInt(m[1], 10) : 0;
       }
     }
-    const slotNum = isPrivate ? 0 : (explicitSlot || derivedSlot);
+    let slotNum = isPrivate ? 0 : (explicitSlot || derivedSlot);
+    const trackKey = p && (p.rowId ? `id:${p.rowId}` : `n:${String(p.name || '').toLowerCase()}`);
 
     if (st.includes('play') || st.includes('game')) {
+      const matchedLive = !isPrivate && !isSolo ? findLiveMatchForPresence(p) : null;
+      if (matchedLive && !slotNum && Number.isInteger(matchedLive.slot) && matchedLive.slot > 0) {
+        slotNum = matchedLive.slot;
+      }
+      if (!isPrivate && !isSolo && state.hub && state.hub.online === true) {
+        if (matchedLive) {
+          if (trackKey && state.unmatchedPlaySince) state.unmatchedPlaySince.delete(trackKey);
+        } else {
+          const isSelfIdle = Boolean(o.isSelfRow && !state.gameRunning && !state.gameLaunching);
+          const nowMs = Date.now();
+          let firstAt = nowMs;
+          if (trackKey && state.unmatchedPlaySince) {
+            if (state.unmatchedPlaySince.has(trackKey)) {
+              firstAt = state.unmatchedPlaySince.get(trackKey);
+            } else {
+              state.unmatchedPlaySince.set(trackKey, nowMs);
+            }
+          }
+          const hasZeroLiveMatches = Array.isArray(state.hub.live) && state.hub.live.length === 0;
+          const staleExceeded = isSelfIdle || (nowMs - firstAt >= STALE_PLAY_RECONCILE_GRACE_MS);
+          if (staleExceeded && (isSelfIdle || hasZeroLiveMatches || !matchedLive)) {
+            if (isSelfIdle && typeof o.onSelfStalePlay === 'function') {
+              o.onSelfStalePlay();
+            }
+            const fallbackLobby = findLobbyForPresence(p);
+            if (fallbackLobby) {
+              const fbSlot = Number.isInteger(fallbackLobby.slot) && fallbackLobby.slot > 0
+                ? fallbackLobby.slot
+                : (typeof parseRoomSlotSafe === 'function' ? parseRoomSlotSafe(fallbackLobby.code) : 0);
+              const fbMap = fallbackLobby.map ? formatMapLabel(fallbackLobby.map) : '';
+              const fbDetail = fbSlot > 0
+                ? (fbMap ? `Lobby #${fbSlot} \u00b7 ${fbMap}` : `Lobby #${fbSlot} \u00b7 Waiting`)
+                : (fbMap ? `In Lobby \u00b7 ${fbMap}` : 'In Lobby');
+              return {
+                dotCls: 'wait',
+                statusCls: 'wait',
+                isActive: true,
+                detail: fbDetail,
+                joinCode: fallbackLobby.code || '',
+                slot: fbSlot,
+              };
+            }
+            return {
+              dotCls: 'look',
+              statusCls: '',
+              isActive: false,
+              detail: 'Looking for a game',
+              joinCode: '',
+              slot: 0,
+            };
+          }
+        }
+      }
+
+      const effectiveMapLabel = mapLabel || (matchedLive && matchedLive.map ? formatMapLabel(matchedLive.map) : '');
       let detail = (p && p.detail) || '';
       if (!detail) {
         if (isPrivate) detail = 'Private Match';
-        else if (isSolo) detail = mapLabel ? `Playing Solo \u00b7 ${mapLabel}` : 'Playing Solo';
-        else if (mapLabel) detail = `Playing \u00b7 ${mapLabel}`;
+        else if (isSolo) detail = effectiveMapLabel ? `Playing Solo \u00b7 ${effectiveMapLabel}` : 'Playing Solo';
+        else if (effectiveMapLabel && slotNum > 0) detail = `Playing \u00b7 ${effectiveMapLabel} (#${slotNum})`;
+        else if (effectiveMapLabel) detail = `Playing \u00b7 ${effectiveMapLabel}`;
+        else if (slotNum > 0) detail = `Playing (#${slotNum})`;
         else detail = 'Playing';
       }
       return {
@@ -7909,6 +8293,9 @@
         joinCode: '',
         slot: slotNum,
       };
+    }
+    if (trackKey && state.unmatchedPlaySince) {
+      state.unmatchedPlaySince.delete(trackKey);
     }
     if (st === 'watch' || st.includes('spectat')) {
       return {
@@ -7921,11 +8308,19 @@
       };
     }
     if (st.includes('wait') || st.includes('room') || st.includes('lobby')) {
+      if (!isPrivate && !slotNum) {
+        const matchedLobby = findLobbyForPresence(p);
+        if (matchedLobby) {
+          slotNum = Number.isInteger(matchedLobby.slot) && matchedLobby.slot > 0
+            ? matchedLobby.slot
+            : (typeof parseRoomSlotSafe === 'function' ? parseRoomSlotSafe(matchedLobby.code) : 0);
+        }
+      }
       let detail = (p && p.detail) || '';
       if (!detail) {
         if (isPrivate) detail = 'Private Lobby';
         else if (slotNum > 0 && mapLabel) detail = `Lobby #${slotNum} \u00b7 ${mapLabel}`;
-        else if (slotNum > 0) detail = `Lobby #${slotNum}`;
+        else if (slotNum > 0) detail = `Lobby #${slotNum} \u00b7 Waiting`;
         else if (mapLabel) detail = `In Lobby \u00b7 ${mapLabel}`;
         else detail = 'In Lobby';
       }
@@ -7973,10 +8368,16 @@
     const waiting = [];
     const looking = [];
 
+    const myNameLowerForResolve = getActivePlayerName().toLowerCase();
+    let needSelfPresenceResync = false;
     if (state.onlinePlayers.length > 0) {
       for (const p of state.onlinePlayers) {
         if (!p || typeof p.name !== 'string') continue;
-        const pres = resolvePlayerPresence(p);
+        const isSelfRow = isSelfWhoRow(p, myNameLowerForResolve);
+        const pres = resolvePlayerPresence(p, {
+          isSelfRow,
+          onSelfStalePlay: () => { needSelfPresenceResync = true; },
+        });
         const enriched = { ...p, _pres: pres };
         if (isAdminRole(p.role)) {
           if (state.sidebarFilter !== 'active' || pres.isActive) admins.push(enriched);
@@ -7991,9 +8392,14 @@
         else if (pres.dotCls === 'wait') waiting.push(enriched);
         else looking.push(enriched);
       }
+      if (needSelfPresenceResync) {
+        sendHubPresence(true);
+      }
     } else {
       for (const match of state.hub.live) {
         const mapLabel = formatMapLabel(match.map);
+        const matchSlot = Number.isInteger(match.slot) && match.slot > 0 ? match.slot : 0;
+        const playDetail = matchSlot > 0 ? `Playing \u00b7 ${mapLabel} (#${matchSlot})` : `Playing \u00b7 ${mapLabel}`;
         for (const raw of Array.isArray(match.players) ? match.players : []) {
           const m = /^(Green|Red|Blue|Black)(?: \((.*)\))?$/.exec(String(raw));
           const name = m ? m[2] || m[1] : String(raw);
@@ -8002,8 +8408,9 @@
               name,
               state: 'play',
               map: match.map,
-              detail: `Playing \u00b7 ${mapLabel}`,
-              _pres: { dotCls: 'play', statusCls: 'play', isActive: true, detail: `Playing \u00b7 ${mapLabel}`, joinCode: '', slot: match.slot || 0 },
+              slot: matchSlot,
+              detail: playDetail,
+              _pres: { dotCls: 'play', statusCls: 'play', isActive: true, detail: playDetail, joinCode: '', slot: matchSlot },
             });
           }
         }
@@ -8147,7 +8554,9 @@
           row.setAttribute('tabindex', '0');
         }
         const { node: pingBars, tooltip: pingTooltip } = buildPingBars(r.pingVal);
-        row.title = rowInteractive ? `${pingTooltip} \u00b7 Right-click for options` : pingTooltip;
+        row.title = rowInteractive
+          ? `${r.pres.detail} \u00b7 ${pingTooltip} \u00b7 Right-click for options`
+          : `${r.pres.detail} \u00b7 ${pingTooltip}`;
         const playerMenuPayload = {
           name: r.displayName,
           tag: r.tag,
@@ -8676,6 +9085,10 @@
     });
     $('btnLeaveLobby').addEventListener('click', () => leaveLobby());
     $('btnCopyInvite').addEventListener('click', async () => {
+      if (state.lobby.connected && !state.lobby.isLeader && state.lobby.visibility !== 'public') {
+        showToast('Only the lobby host can copy a private room invite link.', true);
+        return;
+      }
       const url = `${platform.normalizeServerUrl(state.settings.serverUrl)}/?room=${encodeURIComponent(state.lobby.roomCode)}`;
       try {
         if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -8690,6 +9103,10 @@
     if (advBtn) {
       const ADVERTISE_COOLDOWN_MS = 120000;
       advBtn.addEventListener('click', () => {
+        if (state.lobby.connected && !state.lobby.isLeader) {
+          showToast('Only the lobby host can advertise this game.', true);
+          return;
+        }
         if (!state.lobby.roomCode) return;
         if (!state.ws || state.ws.readyState !== WebSocket.OPEN || !state.wsAuthenticated) {
           showToast('Sign in to main chat to advertise your game.', true);
@@ -8970,6 +9387,7 @@
         state.chatChimeMuted = !state.chatChimeMuted;
         try { localStorage.setItem('ants_chat_chime_muted_v1', state.chatChimeMuted ? '1' : '0'); } catch (_err) {}
         syncChatChimeButton();
+        pushCloudSettingsPatch({ chatChimeMuted: state.chatChimeMuted });
         showToast(state.chatChimeMuted ? 'Mention & whisper chime muted.' : 'Mention & whisper chime enabled.');
       });
     }
@@ -9442,6 +9860,17 @@
         }
       };
       window.addEventListener('pageshow', () => {
+        if (state.gameRunning || state.gameLaunching || state.activeMatchMeta) {
+          state.gameRunning = false;
+          state.gameLaunching = false;
+          state.gameLaunchKind = '';
+          state.spectateMap = '';
+          state.activeMatchMeta = null;
+          state.lobby.starting = false;
+          updateProfileHeader();
+          updateLaunchSummary();
+          sendHubPresence(true);
+        }
         refreshWebSettingsFromStorage();
       });
       window.addEventListener('storage', (ev) => {
