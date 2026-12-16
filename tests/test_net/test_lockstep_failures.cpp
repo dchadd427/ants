@@ -1718,7 +1718,7 @@ void run_protocol17_tests() {
             const std::vector<uint8_t> original = encode(plain);
             plain.mode = 1;
             const std::vector<uint8_t> bytes = encode(plain);
-            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 5] == 1 && original[original.size() - 5] == 0 && bytes[bytes.size() - 4] == 0 && bytes[bytes.size() - 3] == 0 && bytes[bytes.size() - 2] == 0 && bytes.back() == 0 && original.back() == 0 && std::equal(bytes.begin(), bytes.end() - 5, original.begin()));      // (mode, ready mask, empty title len, lighting, empty custom_colors mask)
+            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 6] == 1 && original[original.size() - 6] == 0 && bytes[bytes.size() - 5] == 0 && bytes[bytes.size() - 4] == 0 && bytes[bytes.size() - 3] == 0 && bytes[bytes.size() - 2] == 0 && bytes.back() == 0 && original.back() == 0 && std::equal(bytes.begin(), bytes.end() - 6, original.begin()));      // (mode, ready mask, empty title len, lighting, empty custom_colors mask, countdown)
             RoomMsg back;
             ASSERT_TRUE(decode(bytes, back) && back.mode == 1 && !back.lobby() && encode(back) == bytes);
             ASSERT_TRUE(decode(original, back) && back.mode == 0 && encode(back) == original);
@@ -1731,14 +1731,14 @@ void run_protocol17_tests() {
             for (const std::vector<uint8_t>& base : {bytes, encode(lobby)}) {
                 for (unsigned value = 0; value < 256; ++value) {
                     std::vector<uint8_t> one = base;
-                    one[one.size() - 5] = static_cast<uint8_t>(value);                               // (mode: before ready mask, title, lighting, colors)
+                    one[one.size() - 6] = static_cast<uint8_t>(value);                               // (mode: before ready mask, title, lighting, colors, countdown)
                     RoomMsg got;
                     ASSERT_EQ(decode(one, got), value <= sim::kLastGameMode);
                     if (value <= sim::kLastGameMode) ASSERT_TRUE(got.mode == value && encode(got) == one);
                 }
-                std::vector<uint8_t> v16(base.begin(), base.end() - 5);                              // protocol 16's Room: no mode tail
+                std::vector<uint8_t> v16(base.begin(), base.end() - 6);                              // protocol 16's Room: no mode tail
                 ASSERT_FALSE(decode(v16, back));
-                std::vector<uint8_t> v26(base.begin(), base.end() - 4);                              // protocol 26's Room: the mode, no ready/title/lighting/colors tail
+                std::vector<uint8_t> v26(base.begin(), base.end() - 5);                              // protocol 26's Room: the mode, no ready/title/lighting/colors/countdown tail
                 ASSERT_FALSE(decode(v26, back));
                 std::vector<uint8_t> longer = base;
                 longer.push_back(0);
@@ -1759,13 +1759,13 @@ void run_protocol17_tests() {
             const std::vector<uint8_t> original = encode(plan);
             plan.mode = 1;
             const std::vector<uint8_t> bytes = encode(plan);
-            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 5] == 1 && original[original.size() - 5] == 0 && std::equal(bytes.end() - 4, bytes.end(), original.end() - 4) && std::equal(bytes.begin(), bytes.end() - 5, original.begin()));
+            ASSERT_TRUE(bytes.size() == original.size() && bytes[bytes.size() - 6] == 1 && original[original.size() - 6] == 0 && std::equal(bytes.end() - 5, bytes.end(), original.end() - 5) && std::equal(bytes.begin(), bytes.end() - 6, original.begin()));
             PlanMsg back;
             ASSERT_TRUE(decode(bytes, back) && back.mode == 1 && back.map_name == "TINY.LVL" && back.plan == plan.plan && back.teams() == sim::StartTeams({true, 0, 1}) && encode(back) == bytes);
             ASSERT_TRUE(decode(original, back) && back.mode == 0 && encode(back) == original);
             for (unsigned value = 0; value < 256; ++value) {
                 std::vector<uint8_t> one = bytes;
-                one[one.size() - 5] = static_cast<uint8_t>(value);
+                one[one.size() - 6] = static_cast<uint8_t>(value);
                 PlanMsg got;
                 ASSERT_EQ(decode(one, got), value <= sim::kLastGameMode);
                 if (value <= sim::kLastGameMode) ASSERT_TRUE(got.mode == value && encode(got) == one);
@@ -1774,10 +1774,10 @@ void run_protocol17_tests() {
             keep.map_name = "keep";
             keep.mode = 1;
             std::vector<uint8_t> two = bytes;
-            two[two.size() - 4] = 2;
+            two[two.size() - 6] = 2;
             ASSERT_FALSE(decode(two, keep));
             ASSERT_TRUE(keep.map_name == "keep" && keep.mode == 1);
-            std::vector<uint8_t> v16(bytes.begin(), bytes.end() - 5);                               // protocol 16's Plan: no mode, fog, title, lighting, or colors
+            std::vector<uint8_t> v16(bytes.begin(), bytes.end() - 6);                               // protocol 16's Plan: no mode, fog, title, lighting, colors, or countdown
             ASSERT_FALSE(decode(v16, back));
             std::vector<uint8_t> longer = bytes;
             longer.push_back(0);

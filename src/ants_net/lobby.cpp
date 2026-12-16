@@ -107,6 +107,7 @@ HostLobby::HostLobby(Config config) : cfg_(std::move(config)) {
     if (cfg_.lobby_room) {
         room_.flags = static_cast<uint8_t>(room_.flags | kRoomLobby);
         room_.room_title = sanitize_room_title(cfg_.room_title);
+        room_.countdown_seconds = static_cast<uint8_t>(std::min<uint32_t>(cfg_.default_countdown_seconds, kMaxCountdownSeconds));
     }
     cfg_.silence_ms = std::max<uint32_t>(cfg_.silence_ms, std::max<uint32_t>(3u * cfg_.ping_every_ms, 1000u));        // (a client answers each ping: a link that is alive is never quiet for longer than three of them)
     // room_.map_name stays empty until the host chooses a map (the setup screen lists what the Maps folder holds; no map is named in the program)
@@ -1048,6 +1049,8 @@ Rematch HostLobby::rematch() const {
     r.room_title = room_.room_title;                                                     // (protocol 32: keep the custom room title across rematch)
     r.lighting = room_.lighting;                                                         // (protocol 35: keep shared ambience across rematch)
     r.custom_colors = room_.custom_colors;                                               // (protocol 35: keep custom colony colors across rematch)
+    r.countdown_seconds = room_.countdown_seconds;                                       // (protocol 36: keep lobby countdown across rematch)
+    r.countdown_overridden = countdown_overridden_;
     r.public_by = public_ ? public_by_ : 0u;                                             // (a public room's lobby that follows is public too, for the person who made it so)
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) {                                     // (the seats as the Start made them: nothing moves in the lobby once its match has begun)
         if (room_.slots[s].state != SlotState::Client || key_is_zero(guests_[s].key)) continue;
@@ -1061,7 +1064,7 @@ Rematch HostLobby::rematch() const {
 
 bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     if (!cfg_.lobby_room || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
-    if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title) || !valid_lighting(r.lighting) || !valid_packed_colors(r.custom_colors)) return false;
+    if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title) || !valid_lighting(r.lighting) || !valid_packed_colors(r.custom_colors) || !valid_room_countdown(r.countdown_seconds)) return false;
     for (const PlanKind k : r.plan) {
         if (static_cast<uint8_t>(k) > kPlanKindLast) return false;
     }
@@ -1082,6 +1085,8 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     room_.room_title = r.room_title;
     room_.lighting = r.lighting;
     room_.custom_colors = r.custom_colors;
+    room_.countdown_seconds = r.countdown_seconds;
+    countdown_overridden_ = r.countdown_overridden;
     for (const Rematch::Person& p : r.people) {
         Guest& g = guests_[p.seat];
         g = Guest{};
@@ -1278,6 +1283,13 @@ bool HostLobby::apply_plan(const PlanMsg& plan) {
         room_.custom_colors = plan.custom_colors;
         changed = true;
     }
+    if (valid_room_countdown(plan.countdown_seconds)) {                                   // (protocol 36: kCountdownUnset keeps current countdown)
+        countdown_overridden_ = true;
+        if (room_.countdown_seconds != plan.countdown_seconds) {
+            room_.countdown_seconds = plan.countdown_seconds;
+            changed = true;
+        }
+    }
     if (!changed) return true;
     ++plan_changes_;
     broadcast_room();
@@ -1401,7 +1413,7 @@ bool ClientLobby::request_seat_move(uint8_t from, uint8_t to) {
 
 bool ClientLobby::request_plan(const PlanMsg& plan) {
     if (conn_ == nullptr || phase_ != Phase::InRoom || !is_leader() || !room_.lobby() || !conn_->is_open()) return false;
-    if (!sim::valid_game_mode(plan.mode) || !sim::valid_seat_teams(plan.seat_teams) || !valid_lighting(plan.lighting) || !valid_packed_colors(plan.custom_colors)) return false;          // (a mode, team, lighting or color value that this build does not know is no wish: the room would throw the sender out for it)
+    if (!sim::valid_game_mode(plan.mode) || !sim::valid_seat_teams(plan.seat_teams) || !valid_lighting(plan.lighting) || !valid_packed_colors(plan.custom_colors) || !valid_plan_countdown(plan.countdown_seconds)) return false;          // (a mode, team, lighting, color or countdown value that this build does not know is no wish: the room would throw the sender out for it)
     PlanMsg clean = plan;
     clean.room_title = sanitize_room_title(plan.room_title);
     return conn_->send(encode(clean));

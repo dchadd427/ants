@@ -55,8 +55,8 @@ Played play_match(uint32_t delay_ms) {
 }  // namespace
 
 void run_protocol21_tests() {
-    TEST_CASE("S2.17 Protocol 21, The Countdown Of A Dedicated Server's Room: The Referee Seals The First Turn Exactly 30 s After start() And Nothing Before It, Chat Is Relayed During The Wait, A Command In It Is Dropped Without A Violation, The Match Then Runs In Step") {
-        ASSERT_EQ(kMatchCountdownSeconds, 30u);                                     // the owner's 30 s
+    TEST_CASE("S2.17 Protocol 21/36, The Countdown Of A Dedicated Server's Room: The Referee Seals The First Turn Exactly 10 s After start() And Nothing Before It, Chat Is Relayed During The Wait, A Command In It Is Dropped Without A Violation, The Match Then Runs In Step") {
+        ASSERT_EQ(kMatchCountdownSeconds, 10u);                                     // the owner's default 10 s (protocol 36; was 30 s in 21..35)
         ASSERT_EQ(kMaxCountdownSeconds, 60u);
         ASSERT_EQ(kCountdownMinPeople, 2u);                                         // a room of one person keeps the 5 s dialog
         ASSERT_TRUE(kMatchCountdownSeconds * 1000u > kMatchStartDelayMs);
@@ -78,19 +78,19 @@ void run_protocol21_tests() {
                 quiet = quiet && !m.host->paused() && !m.host->waiting() && m.host->lagging_mask() == 0 && m.host->desyncs().empty() && m.referee.current_tick() == 0;
                 for (auto& c : m.clients) quiet = quiet && c->runner().queued() == 0 && c->runner().next_turn_to_execute() == 0 && !c->runner().stalled() && c->lagging_seat() == 255;
             }
-            if (now == 12000) said = m.clients[0]->chat("hi all", false);
-            if (now == 20000) early_order = m.clients[1]->submit(order_of(m.ids, 1, 12));
+            if (now == 4000) said = m.clients[0]->chat("hi all", false);
+            if (now == 6000) early_order = m.clients[1]->submit(order_of(m.ids, 1, 12));
             if (now == kCountdownMs + 1000) late_order = m.clients[1]->submit(order_of(m.ids, 1, 14));
         });
-        ASSERT_EQ(first_seal, kCountdownMs);                                        // sealed on the very pass that is 30 s after start()
+        ASSERT_EQ(first_seal, kCountdownMs);                                        // sealed on the very pass that is 10 s after start()
         ASSERT_EQ(sealed_when_quiet, 0u);
         ASSERT_TRUE(quiet);
         ASSERT_TRUE(said);
-        for (uint8_t p : {uint8_t{1}, uint8_t{2}}) {                                // the others hear it at once (a link of 40 ms there and 40 ms back), thirteen seconds before the match
+        for (uint8_t p : {uint8_t{1}, uint8_t{2}}) {                                // the others hear it at once (a link of 40 ms there and 40 ms back), six seconds before the match
             ASSERT_EQ(heard[p].size(), size_t{1});
             ASSERT_EQ(heard[p][0].second.sender, 0);                                 // the connection speaks, not the payload
             ASSERT_EQ(heard[p][0].second.text, std::string("hi all"));
-            ASSERT_TRUE(heard[p][0].first >= 12000 && heard[p][0].first <= 12200);
+            ASSERT_TRUE(heard[p][0].first >= 4000 && heard[p][0].first <= 4200);
         }
         ASSERT_TRUE(early_order && late_order);                                     // both were sent; the one in the wait was dropped, the one after the first seal was sealed
         ASSERT_TRUE(issuers_of(*m.host) == std::vector<uint8_t>{1});                // one command in the whole match: the second one
@@ -151,10 +151,11 @@ void run_protocol21_tests() {
     } TEST_END();
 
     TEST_CASE("S2.19 Protocol 21, A Seat Lost In The Countdown Pauses The Match For Everybody As It Did In The 5 s Dialog: Nothing Is Sealed Past The 30 s While The Seat Is Away, The Resume Countdown Follows Its Return, And The Match Then Runs In Step") {
+        constexpr uint32_t kLongCountdownMs = 30u * 1000u;                          // (explicit 30 s wait so the 10 s resume countdown finishes well before it)
         HoldOptions o;
         o.link = {30, 0};
         o.seed = 35;
-        o.host.start_delay_ms = kCountdownMs;
+        o.host.start_delay_ms = kLongCountdownMs;
         o.host.attendance.resume_countdown_ms = kResumeCountdownMs;               // (a server's room has it: the library's default is none)
         HoldMatch m(3, o);
         m.auto_reconnect[1] = false;                                                // seat 1's machine does not come back by itself (until the test says)
@@ -180,7 +181,7 @@ void run_protocol21_tests() {
             HoldOptions q;
             q.link = {30, 0};
             q.seed = 36;
-            q.host.start_delay_ms = kCountdownMs;
+            q.host.start_delay_ms = kLongCountdownMs;
             q.host.attendance.resume_countdown_ms = kResumeCountdownMs;
             HoldMatch n(3, q);
             n.auto_reconnect[1] = false;
@@ -191,7 +192,7 @@ void run_protocol21_tests() {
             n.auto_reconnect[1] = true;
             const uint32_t returned = n.now;
             ASSERT_TRUE(n.until([&]() { return n.sealed() >= 1; }, 60000));
-            ASSERT_TRUE(n.now < kCountdownMs);                                      // about 9 s + the way back + 10 s: before the 30 s that were left
+            ASSERT_TRUE(n.now < kLongCountdownMs);                                  // about 9 s + the way back + 10 s: before the 30 s that were left
             ASSERT_TRUE(n.now - returned >= kResumeCountdownMs - 1000);
             n.run(3000, false);
             n.settle();
@@ -200,12 +201,13 @@ void run_protocol21_tests() {
     } TEST_END();
     TEST_CASE("S2.58 Protocol 21, The Countdown Hold Through The Referee: A Seat That Is Lost In The Countdown And Does Not Come Back Is Dropped When The Hold Is Over (Here 20 s), The Others Wait Out The Resume Countdown And Go On Without It, The Drop At The Same Tick On Every Machine; A Seat That Is Back In Time Costs Nothing; After The First Turn The Hold Is Not Applied")
     {
+        constexpr uint32_t kLongCountdownMs = 30u * 1000u;
         const uint32_t hold_ms = 20000;
         const auto options = [&](uint32_t seed) {
             HoldOptions o;
             o.link = {30, 0};
             o.seed = seed;
-            o.host.start_delay_ms = kCountdownMs;
+            o.host.start_delay_ms = kLongCountdownMs;
             o.host.attendance.resume_countdown_ms = kResumeCountdownMs;
             o.host.attendance.countdown_hold_ms = hold_ms;
             return o;
@@ -268,7 +270,7 @@ void run_protocol21_tests() {
         }
         {   // the hold is a rule of the countdown: a seat that is lost after the first turn is held as long as the cap says, 20 s and more
             HoldMatch m(3, options(39));
-            m.run(kCountdownMs + 3000, false);
+            m.run(kLongCountdownMs + 3000, false);
             ASSERT_TRUE(m.sealed() > 20);
             m.auto_reconnect[1] = false;
             m.cut(1);

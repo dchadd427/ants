@@ -464,7 +464,7 @@ void run_protocol_tests() {
         ASSERT_EQ(kNoLeader, 255);
         // every value of the leader: nobody, and each seat that a guest holds; the byte is the fourth before the room's two team bytes, its rules and (protocol 16) its five lobby bytes and (protocol 17) its mode, the receiver's own seat
         // ("you") the one before it
-        const size_t lobby_tail = 5 + 1 + 1 + 2;                                                        // (the lobby bytes, mode, ready, empty title, lighting, empty custom_colors; seat_teams shrank 2->1)
+        const size_t lobby_tail = 5 + 1 + 1 + 2 + 1;                                                    // (the lobby bytes, mode, ready, empty title, lighting, empty custom_colors, countdown; seat_teams shrank 2->1)
         for (const uint8_t leader : {uint8_t{255}, uint8_t{0}, uint8_t{1}, uint8_t{3}}) {
             RoomMsg r = server_room_of(leader);
             for (const uint8_t you : {uint8_t{255}, uint8_t{0}, uint8_t{1}, uint8_t{3}}) {                     // (the receiver may or may not be the leader)

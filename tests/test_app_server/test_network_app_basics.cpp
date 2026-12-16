@@ -1651,12 +1651,12 @@ void run_guest_tests() {
         const uint32_t begin = srv.now;                                                      // (the frame of the Begin: within a few steps of it)
         ASSERT_TRUE(app.hud().is_match_countdown_active() && app.hud().is_modal_open());
         const int32_t first = app.countdown_seconds_left();
-        ASSERT_TRUE(first == 30 || first == 29);
+        ASSERT_TRUE(first == 10 || first == 9);
         ASSERT_EQ(app.sim().current_tick(), 0u);
         ASSERT_EQ(app.hud().status_line().text(), "Match starts in " + std::to_string(first) + " s");       // the status line says it, above the chat box
-        hall.step(5000);
+        hall.step(3000);
         const int32_t later = app.countdown_seconds_left();
-        ASSERT_TRUE(later >= 23 && later <= 26);                                              // the count follows the clock
+        ASSERT_TRUE(later >= 5 && later <= 8);                                                // the count follows the clock
         ASSERT_EQ(app.hud().status_line().text(), "Match starts in " + std::to_string(later) + " s");
         ASSERT_TRUE(app.sim().current_tick() == 0 && bob.sim.current_tick() == 0 && bob.net.phase() == net::NetGame::Phase::Playing);
         // the map is out of reach: a click on an own ant selects nothing (the dialog takes it), as in the 5 s dialog

@@ -54,8 +54,8 @@
 //   --resume-countdown-seconds N
 //                      after a pause of 3 s or more the match is held this long before it goes on (0 - 60, default 10, 0 = none; the control interface's "resume_countdown_seconds")
 //   --start-countdown-seconds N
-//                      protocol 21: a room with two or more people holds the first turn of its match this long, with the chat open, instead of the 5 s "Get ready" dialog (0 - 60, default 30, 0 = none; the
-//                      control interface's "countdown_seconds")
+//                      protocol 21/36: a room with two or more people holds the first turn of its match this long, with the chat open, instead of the 5 s "Get ready" dialog (0 - 60, default 10, 0 = none; the
+//                      control interface's "countdown_seconds"; in a lobby room the leader may also override it via PlanMsg)
 //   --live-delay-seconds N
 //                      the public live door (--replay-port; GET /live and GET /live/<id>, docs/SERVER_REPLAYS.md) shows a match with TWO OR MORE PEOPLE this many seconds late: the snapshot that it hands
 //                      out is cut that far behind the match, so nobody who plays it, or watches with one who does, sees what is current (0 - 300, default 30, 0 = as it is). A match of computer players,

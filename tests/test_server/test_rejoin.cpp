@@ -1964,7 +1964,7 @@ void run_way_back_tests() {
             }
         }
         ASSERT_EQ(w.status("RJ-28").countdown_s, net::kMatchCountdownSeconds);
-        w.run(8000);                                                                     // eight seconds into the wait: nothing runs on any machine, the room has sealed nothing
+        w.run(3000);                                                                     // three seconds into the wait: nothing runs on any machine, the room has sealed nothing
         ASSERT_TRUE(a.ticks == 0 && b.ticks == 0 && w.status("RJ-28").turns == 0 && w.status("RJ-28").state == RoomState::Running && !w.status("RJ-28").paused);
         ASSERT_EQ(a.net.phase(), NetGame::Phase::Playing);
         ASSERT_FALSE(a.net.paused() || b.net.paused());

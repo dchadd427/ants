@@ -16,6 +16,9 @@
     var LAST_GAME_MODE = 1;                                        // sim::kLastGameMode: 0 the original's highest score, 1 "187"; a byte above it is refused, never played as another mode
     var LAST_LIGHTING = 6;                                         // protocol 35: 0=day, 1=sunset, 2=night, 3=twilight, 4=overcast, 5=storm, 6=snow
     var LIGHTING_NAMES = ['day', 'sunset', 'night', 'twilight', 'overcast', 'storm', 'snow'];
+    var MAX_COUNTDOWN = 60;                                        // net::kMaxCountdownSeconds (protocol 21/36)
+    var DEFAULT_COUNTDOWN = 10;                                    // net::kMatchCountdownSeconds (protocol 36)
+    var COUNTDOWN_UNSET = 255;                                     // net::kCountdownUnset: PlanMsg sentinel to keep the room's current countdown (protocol 36)
     var MAX_NAME = 32, MAX_ROOM_CODE = 32, MAX_MAP_NAME = 64, MAX_CHAT = 500, MAX_NOTICE_BYTES = 240, MAX_ROOM_TITLE = 40;     // (net::kMaxNameChars, kMaxRoomCodeChars, kMaxMapNameChars, kMaxChatChars, kMaxNoticeBytes, kMaxRoomTitleChars)
     var PLAYERS = 4;                                               // sim::MAX_PLAYERS
     var NO_TEAM = 255, NO_LEADER = 255, ROOM_SENDER = 255;
@@ -168,6 +171,8 @@
         return c1 <= 3 && c2 <= 3;
     }
     function validRoomTitle(text) { return NL.validRoomTitle(text); }
+    function validRoomCountdown(n) { return isWhole(n) && n >= 0 && n <= MAX_COUNTDOWN; }
+    function validPlanCountdown(n) { return validRoomCountdown(n) || n === COUNTDOWN_UNSET; }
     // a line of chat that the server's decoder reads (ChatMsg): 1 - 100 printable ASCII characters, and not only blanks (a line of blanks says nothing; the game's own box sends none)
     function validChatLine(text) { return printable(text, MAX_CHAT) && text.replace(/ /g, '') !== ''; }
 
@@ -240,7 +245,7 @@
         }
         return out;
     }
-    function encodePlan(map, kinds, seatTeams, mode, fog, title, lighting, customColors) {
+    function encodePlan(map, kinds, seatTeams, mode, fog, title, lighting, customColors, countdown) {
         var st = seatTeams === undefined ? 0 : seatTeams;
         if (!validSeatTeams(st)) throw new RangeError('seatTeams ' + seatTeams);
         var gameMode = mode === undefined ? 0 : mode;
@@ -249,10 +254,12 @@
         if (title !== undefined && typeof title !== 'string') throw new RangeError('title ' + title);
         var light = lighting === undefined ? 0 : lighting;
         if (!isWhole(light) || light < 0 || light > LAST_LIGHTING) throw new RangeError('lighting ' + lighting);
+        var cd = countdown === undefined ? COUNTDOWN_UNSET : countdown;
+        if (!validPlanCountdown(cd)) throw new RangeError('countdown ' + countdown);
         var w = new Writer().u8(MSG.Plan).str8(map || '');
         for (var i = 0; i < PLAYERS; i++) w.u8(kinds[i]);
         w.u8(st).u8(gameMode).u8(fog ? 1 : 0).strRoomTitle(title || '').u8(light);
-        return writeCustomColors(w, customColors).done();
+        return writeCustomColors(w, customColors).u8(cd).done();
     }
     // a person's new name (protocol 29: with the hub's pass for it, or none)
     function encodeName(name, pass) { return new Writer().u8(MSG.Name).strName(name).str8(validPass(pass) ? pass : '').done(); }
@@ -304,7 +311,7 @@
             if (!validPlatform(slot.platform) || (slot.platform !== 0 && slot.state !== SLOT.Host && slot.state !== SLOT.Client)) return null;
             slots.push(slot);
         }
-        var m = { type: 'room', slots: slots, map: r.str8(), fog: r.u8(), you: r.u8(), leader: r.u8(), seatTeams: r.u8(), flags: r.u8(), plan: [], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''] };
+        var m = { type: 'room', slots: slots, map: r.str8(), fog: r.u8(), you: r.u8(), leader: r.u8(), seatTeams: r.u8(), flags: r.u8(), plan: [], inGame: 0, mode: 0, ready: 0, title: '', lighting: 0, customColors: ['', '', '', ''], countdown: 0 };
         for (var k = 0; k < PLAYERS; k++) m.plan.push(r.u8());
         m.inGame = r.u8();
         m.mode = r.u8();                                             // (protocol 17; 0 the original's highest score, 1 "187")
@@ -312,7 +319,8 @@
         m.title = r.strName();                                       // (protocol 32: optional custom UTF-8 room title; lobby rooms only)
         m.lighting = r.u8();                                         // (protocol 35: host-controlled shared match ambience 0..6)
         var colors = readCustomColors(r);                            // (protocol 35: host-controlled custom colony RGB colors)
-        if (!colors || !r.done() || m.mode > LAST_GAME_MODE || m.lighting > LAST_LIGHTING || m.fog > 1 || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
+        m.countdown = r.u8();                                        // (protocol 36: lobby room countdown seconds, 0..60)
+        if (!colors || !r.done() || m.mode > LAST_GAME_MODE || m.lighting > LAST_LIGHTING || !validRoomCountdown(m.countdown) || m.fog > 1 || (m.map !== '' && !validMapName(m.map)) || (m.you !== 255 && m.you >= PLAYERS)) return null;
         m.customColors = colors;
         if (m.leader !== NO_LEADER && (m.leader >= PLAYERS || slots[m.leader].state !== SLOT.Client)) return null;
         if (!validSeatTeams(m.seatTeams)) return null;
@@ -325,6 +333,7 @@
         if (m.isPublic && !m.lobby) return null;
         if (m.lobby && !m.leaderStarts) return null;
         if (!NL.validRoomTitle(m.title) || (m.title !== '' && !m.lobby)) return null;
+        if (m.countdown !== 0 && !m.lobby) return null;
         for (var p = 0; p < PLAYERS; p++) {
             if (m.plan[p] > PLAN.Nobody || (m.plan[p] !== 0 && !m.lobby)) return null;
             if (((m.inGame >> p) & 1) !== 0 && (!m.lobby || slots[p].state !== SLOT.Client)) return null;
@@ -400,7 +409,7 @@
                 events.push({ type: 'host', seat: next.leader, name: next.slots[next.leader].name, you: next.leader === next.you, before: before, back: back });
             }
         }
-        var planChanged = prev.map !== next.map || prev.seatTeams !== next.seatTeams || prev.mode !== next.mode || prev.fog !== next.fog || prev.title !== next.title;
+        var planChanged = prev.map !== next.map || prev.seatTeams !== next.seatTeams || prev.mode !== next.mode || prev.fog !== next.fog || prev.title !== next.title || prev.countdown !== next.countdown;
         for (s = 0; s < PLAYERS; s++) { if (prev.plan[s] !== next.plan[s]) planChanged = true; }
         if (planChanged) events.push({ type: 'plan' });
         if (prev.fog !== next.fog && next.leader !== NO_LEADER) events.push({ type: 'fog', on: next.fog, name: next.slots[next.leader].name, you: next.leader === next.you });       // (protocol 28: the leader switched Fog of War)
@@ -745,7 +754,9 @@
         var lighting = plan.lighting === undefined ? (r.lighting || 0) : plan.lighting;
         if (!isWhole(lighting) || lighting < 0 || lighting > LAST_LIGHTING) return false;
         var customColors = plan.customColors === undefined ? (r.customColors || ['', '', '', '']) : plan.customColors;
-        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title, lighting, customColors));
+        var countdown = plan.countdown === undefined ? COUNTDOWN_UNSET : plan.countdown;
+        if (!validPlanCountdown(countdown)) return false;
+        return this.send('plan', encodePlan(map, kinds, seatTeams, plan.mode, fog, title, lighting, customColors, countdown));
     };
     // The leader makes the room public (listed on the server's list of games) or private; saying public to a public room is the refresh that keeps it so (the server makes an unused public room private after 30 minutes)
     LobbyClient.prototype.setPublic = function (isPublic) {
@@ -817,9 +828,9 @@
     };
 
     return {
-        PROTOCOL: PROTOCOL, LAST_GAME_MODE: LAST_GAME_MODE, LAST_LIGHTING: LAST_LIGHTING, LIGHTING_NAMES: LIGHTING_NAMES, MSG: MSG, REJECT: REJECT, SLOT: SLOT, PLAN: PLAN, FILL: FILL, SEAT_TEAM: SEAT_TEAM, OS: OS, PLATFORM_BROWSER: PLATFORM_BROWSER, PLAYERS: PLAYERS,
+        PROTOCOL: PROTOCOL, LAST_GAME_MODE: LAST_GAME_MODE, LAST_LIGHTING: LAST_LIGHTING, LIGHTING_NAMES: LIGHTING_NAMES, MAX_COUNTDOWN: MAX_COUNTDOWN, DEFAULT_COUNTDOWN: DEFAULT_COUNTDOWN, COUNTDOWN_UNSET: COUNTDOWN_UNSET, MSG: MSG, REJECT: REJECT, SLOT: SLOT, PLAN: PLAN, FILL: FILL, SEAT_TEAM: SEAT_TEAM, OS: OS, PLATFORM_BROWSER: PLATFORM_BROWSER, PLAYERS: PLAYERS,
         NO_TEAM: NO_TEAM, NO_LEADER: NO_LEADER, ROOM_SENDER: ROOM_SENDER, MAX_NAME: MAX_NAME, MAX_CHAT: MAX_CHAT, MAX_ROOM_TITLE: MAX_ROOM_TITLE,
-        validMapName: validMapName, validRoomCode: validRoomCode, publicRoomCode: publicRoomCode, validPersonName: validPersonName, validPass: validPass, validTeams: validTeams, validSeatTeams: validSeatTeams, validRoomTitle: validRoomTitle, validPlatform: validPlatform, validChatLine: validChatLine,
+        validMapName: validMapName, validRoomCode: validRoomCode, publicRoomCode: publicRoomCode, validPersonName: validPersonName, validPass: validPass, validTeams: validTeams, validSeatTeams: validSeatTeams, validRoomTitle: validRoomTitle, validRoomCountdown: validRoomCountdown, validPlanCountdown: validPlanCountdown, validPlatform: validPlatform, validChatLine: validChatLine,
         encodeHello: encodeHello, encodeLeave: encodeLeave, encodePong: encodePong, encodePing: function (nonce, sentMs) { return encodePing(MSG.Ping, nonce, sentMs); },
         encodeSeatMove: encodeSeatMove, encodePlan: encodePlan, encodeName: encodeName, encodeRemove: encodeRemove, encodeTransferLeader: encodeTransferLeader, encodeVisibility: encodeVisibility, encodeReady: encodeReady, mustReady: mustReady, waitingFor: waitingFor, encodeStartRequest: encodeStartRequest, encodeChat: encodeChat,
         fillOfPlan: fillOfPlan, seatingHash: seatingHash, decode: decode, diffRooms: diffRooms, rejoinEntry: rejoinEntry, SEAT_MEMORY: SEAT_MEMORY, SEAT_MEMORY_MS: SEAT_MEMORY_MS, seatMemory: seatMemory, seatMemoryRead: seatMemoryRead, LobbyClient: LobbyClient,

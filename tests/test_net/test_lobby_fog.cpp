@@ -58,7 +58,7 @@ void run_lobby_fog_tests() {
         old_plan.pop_back();
         ASSERT_FALSE(decode(old_plan, scratch));
         std::vector<uint8_t> loud = wish;
-        loud.back() = 2;
+        loud[loud.size() - 5] = 2;                                                               // (fog byte before empty title, lighting, color mask, countdown)
         ASSERT_FALSE(decode(loud, scratch));
         ASSERT_TRUE(decode(wish, scratch) && scratch.fog);
     } TEST_END();

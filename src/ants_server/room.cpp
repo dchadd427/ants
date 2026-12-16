@@ -74,6 +74,7 @@ static net::HostLobby::Config lobby_config(const RoomSpec& spec) {
     cfg.name_gate = spec.name_gate;                                  // (protocol 29: a server that has the hub's key takes a name as it is only with the hub's pass; every other name is a guest's)
     cfg.lobby_room = spec.lobby;                                     // (protocol 16: the lobby checks that the room can be one, see HostLobby::Config)
     cfg.room_title = spec.room_title;                                // (protocol 32: initial custom lobby room title)
+    if (spec.lobby) cfg.default_countdown_seconds = static_cast<uint8_t>(std::min<uint32_t>(spec.countdown_s, net::kMaxCountdownSeconds));  // (protocol 36)
     cfg.no_persons = spec.bots_only;                                 // (a match of computer players alone starts with nobody in the room)
     cfg.hold_ms = spec.hold_ms;
     cfg.start_wait_ms = spec.start_wait_ms;
@@ -544,11 +545,13 @@ bool Room::start_lobby(uint32_t now_ms, uint8_t roster, const std::vector<std::p
         bot_specs_.push_back(bot);
         fill_seats_ = static_cast<uint8_t>(fill_seats_ | (1u << bot.seat));
     }
-    // Protocol 21: the people who play decide whether the first turn waits for a countdown (the Begin of this start tells the same seconds that the session holds the turn for): two or more people
-    // hold it the room's countdown, exactly one person the shorter of that and the solo countdown (0 there: the plain 5 s dialog), nobody (the server's own match of computer players) none
+    // Protocol 21/36: the people who play decide whether the first turn waits for a countdown (the Begin of this start tells the same seconds that the session holds the turn for): two or more people
+    // hold it the room's countdown, exactly one person the shorter of that and the solo countdown (0 there: the plain 5 s dialog), nobody (the server's own match of computer players) none; in a lobby room
+    // whose leader explicitly chose a countdown via PlanMsg (protocol 36), that choice overrides the room's default for any match with at least one person (0 keeps the plain 5 s dialog).
     const uint32_t people = static_cast<uint32_t>(lobby_.humans());
-    const uint32_t room_countdown = std::min(spec_.countdown_s, net::kMaxCountdownSeconds);
-    const uint32_t countdown = people >= net::kCountdownMinPeople ? room_countdown : people == 1 ? std::min(spec_.solo_countdown_s, room_countdown) : 0u;
+    const uint32_t room_countdown = std::min(spec_.lobby && lobby_.has_plan_countdown() ? static_cast<uint32_t>(lobby_.plan_countdown_seconds()) : spec_.countdown_s, net::kMaxCountdownSeconds);
+    const uint32_t default_countdown = people >= net::kCountdownMinPeople ? room_countdown : people == 1 ? std::min(spec_.solo_countdown_s, room_countdown) : 0u;
+    const uint32_t countdown = spec_.lobby && lobby_.has_plan_countdown() && people >= 1 ? room_countdown : default_countdown;
     lobby_.set_countdown_seconds(countdown);
     begin_delay_ms_ = countdown != 0 ? countdown * 1000u : net::kMatchStartDelayMs;
     if (seated && lobby_.start(seed_, map_.hash, now_ms, teams)) {
@@ -1568,7 +1571,7 @@ RoomStatus Room::status(uint32_t now_ms) const {
     s.max_pause_ms = spec_.max_pause_ms;
     s.max_catch_up_ms = spec_.max_catch_up_ms;
     s.resume_countdown_ms = spec_.resume_countdown_ms;
-    s.countdown_s = spec_.countdown_s;
+    s.countdown_s = spec_.lobby && lobby_.has_plan_countdown() ? static_cast<uint32_t>(lobby_.plan_countdown_seconds()) : spec_.countdown_s;
     s.solo_countdown_s = spec_.solo_countdown_s;
     s.countdown_hold_ms = spec_.countdown_hold_ms;
     s.connections = static_cast<uint32_t>(connections_.size());
