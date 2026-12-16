@@ -30,6 +30,7 @@ const {
 } = require('./src/rejoin_store');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
+const { normalizeBuildInfo } = require('./src/build_info');
 const {
   THUMB_SIZE,
   validMapName,
@@ -1883,6 +1884,42 @@ function resolveNativeDisplayResolution(rawW, rawH, scaleFactor, platform) {
   return { width, height };
 }
 
+let cachedBuildInfo = null;
+function getBuildInfo() {
+  if (cachedBuildInfo) return cachedBuildInfo;
+  try {
+    const metaPath = path.join(__dirname, 'build_info.json');
+    if (fs.existsSync(metaPath)) {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
+      const norm = normalizeBuildInfo(parsed);
+      if (norm.buildNumber || norm.buildId || norm.buildDate) {
+        cachedBuildInfo = norm;
+        return cachedBuildInfo;
+      }
+    }
+  } catch (_err) {}
+
+  let gitNumber = '';
+  let gitId = '';
+  if (!IS_PACKAGED) {
+    try {
+      const c = spawnSync('git', ['rev-list', '--count', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 2500 });
+      if (c && c.status === 0 && c.stdout) gitNumber = c.stdout.trim();
+    } catch (_err) {}
+    try {
+      const s = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf8', timeout: 2500 });
+      if (s && s.status === 0 && s.stdout) gitId = s.stdout.trim();
+    } catch (_err) {}
+  }
+
+  cachedBuildInfo = normalizeBuildInfo({
+    buildNumber: process.env.ANTS_BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER || gitNumber,
+    buildId: process.env.ANTS_BUILD_ID || process.env.GITHUB_SHA || gitId,
+    buildDate: process.env.ANTS_BUILD_DATE || (!IS_PACKAGED && (gitNumber || gitId) ? new Date().toISOString() : ''),
+  });
+  return cachedBuildInfo;
+}
+
 async function getPlatformInfo() {
   const settings = loadSettings();
   const primaryDisplay = screen.getPrimaryDisplay();
@@ -1924,6 +1961,7 @@ async function getPlatformInfo() {
     devMode: IS_DEV_SERVER,
     devUser,
     appVersion: app.getVersion(),
+    buildInfo: getBuildInfo(),
     gameRunning: Boolean(activeGameChild),
   };
 }

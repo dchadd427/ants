@@ -224,13 +224,21 @@ RUN ORIGIN="$(head -n 1 /src/web/SITE_ORIGIN | tr -d '[:space:]')" && \
     ! grep -rlE '@@(TITLE|DESCRIPTION|CANONICAL|IMAGE|BODY|SCRIPTS|GAME_VERSION|BUILD_ID|BUILD_DATE)@@' /src/map_site/html
 
 # The front page (electron-client/renderer/index.html) is stamped with the site's address in the same layer as the pages of web/ (its share card names the address),
-# and gets the web update-reload banner (update_notice.css/js + data-version on header.topnav) so browser visitors see new deploys immediately without affecting Electron: the runner takes the finished file from here.
+# and gets the web update-reload banner (update_notice.css/js + data-version/data-build/data-built on header.topnav) so browser visitors see build info and new deploys immediately without affecting Electron: the runner takes the finished file from here.
+ARG ANTS_BUILD_NUMBER=
 COPY electron-client/renderer/index.html /src/lobby.html
 RUN GAME_VERSION="v$(head -n 1 /src/VERSION | tr -d '[:space:]')" && \
-    sed -i "s|<header class=\"topnav\">|<header class=\"topnav\" data-version=\"${GAME_VERSION}\">|" /src/lobby.html && \
+    BUILD_ID="$(cat /src/build_id.txt)" && \
+    BUILD_DATE="$(cat /src/build_date.txt)" && \
+    BUILD_NUMBER="$(printf '%s' "${ANTS_BUILD_NUMBER}" | tr -cd '0-9')" && \
+    HEADER_STAMP="data-version=\"${GAME_VERSION}\" data-build=\"${BUILD_ID}\" data-built=\"${BUILD_DATE}\"" && \
+    if [ -n "${BUILD_NUMBER}" ]; then HEADER_STAMP="${HEADER_STAMP} data-build-number=\"${BUILD_NUMBER}\""; fi && \
+    sed -i "s|<header class=\"topnav\">|<header class=\"topnav\" ${HEADER_STAMP}>|" /src/lobby.html && \
     sed -i 's|</head>|  <link rel="stylesheet" href="/update_notice.css" />\n</head>|' /src/lobby.html && \
     sed -i 's|</body>|  <script src="/update_notice.js"></script>\n</body>|' /src/lobby.html && \
     grep -q "header class=\"topnav\" data-version=\"${GAME_VERSION}\"" /src/lobby.html && \
+    grep -q "data-build=\"${BUILD_ID}\"" /src/lobby.html && \
+    grep -q "data-built=\"${BUILD_DATE}\"" /src/lobby.html && \
     grep -q 'href="/update_notice.css"' /src/lobby.html && \
     grep -q 'src="/update_notice.js"' /src/lobby.html
 
@@ -319,7 +327,7 @@ COPY web/404.html web/50x.html /usr/share/nginx/html/
 COPY --from=builder /src/lobby.html /usr/share/nginx/html/lobby.html
 COPY electron-client/renderer/styles.css electron-client/renderer/themes.css electron-client/renderer/map_picker.css electron-client/renderer/match_detail.css electron-client/renderer/chat_plus.css electron-client/renderer/chat_images.css electron-client/renderer/chat_talk.css /usr/share/nginx/html/
 COPY electron-client/renderer/app.js electron-client/renderer/platform_bridge.js electron-client/renderer/auth_popup_done.js electron-client/renderer/name_sheet.js electron-client/renderer/match_detail.js electron-client/renderer/match_history.js electron-client/renderer/map_picker.js electron-client/renderer/chat_plus.js electron-client/renderer/chat_images.js electron-client/renderer/chat_talk.js electron-client/renderer/ui_modals.js electron-client/renderer/hotkeys_ui.js /usr/share/nginx/html/
-COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js /usr/share/nginx/html/src/
+COPY electron-client/src/themes.js electron-client/src/lobby_pool.js electron-client/src/lobby_teams.js electron-client/src/map_catalog.js electron-client/src/settings_ini.js electron-client/src/build_info.js /usr/share/nginx/html/src/
 COPY assets/ui_3d/app_icon_3d.png assets/ui_3d/ants_logo.png /usr/share/nginx/html/assets/ui_3d/
 COPY assets/ui_3d/lobby_art/ /usr/share/nginx/html/assets/ui_3d/lobby_art/
 COPY assets/ui_3d/map_previews_3d/ /usr/share/nginx/html/assets/ui_3d/map_previews_3d/

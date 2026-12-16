@@ -7626,19 +7626,73 @@
     return (state.platformInfo && state.platformInfo.appVersion) || platform.APP_VERSION || '0.29.0';
   }
 
+  function getCurrentBuildInfo() {
+    const info = state.platformInfo && state.platformInfo.buildInfo;
+    const api = window.AntsBuildInfo;
+    if (info && typeof info === 'object') {
+      return api && typeof api.normalizeBuildInfo === 'function' ? api.normalizeBuildInfo(info) : info;
+    }
+    if (api && typeof api.readDomBuildInfo === 'function') {
+      return api.readDomBuildInfo(document);
+    }
+    return { buildNumber: '', buildId: '', buildDate: '' };
+  }
+
+  function formatFooterVersionTooltip(opts) {
+    const api = window.AntsBuildInfo;
+    if (api && typeof api.formatVersionTooltip === 'function') {
+      return api.formatVersionTooltip({
+        ...(opts || {}),
+        buildInfo: getCurrentBuildInfo(),
+        isElectron: Boolean(platform.isElectron),
+      });
+    }
+    const ver = (opts && opts.version) || getCurrentAppVersion();
+    return platform.isElectron
+      ? `Ants & Uncles v${ver} — Click to check for updates`
+      : `Web client (v${ver}) — click to view Profile & Version`;
+  }
+
+  function updateSettingsBuildMetaDisplay() {
+    const buildMetaEl = $('settingsBuildMeta');
+    if (!buildMetaEl) return;
+    const api = window.AntsBuildInfo;
+    const metaText = api && typeof api.formatBuildMetaLine === 'function'
+      ? api.formatBuildMetaLine(getCurrentBuildInfo())
+      : '';
+    buildMetaEl.textContent = metaText;
+    buildMetaEl.classList.toggle('hidden', !metaText);
+  }
+
   function updateFooterVersionDisplay() {
+    updateSettingsBuildMetaDisplay();
     const btn = $('btnFooterVersion');
     if (!btn) return;
     const ver = getCurrentAppVersion();
     btn.textContent = `v${ver}`;
-    const st = (state.updaterStatus && state.updaterStatus.status) || 'idle';
+    const payload = state.updaterStatus || {};
+    const st = payload.status || 'idle';
     if (!platform.isElectron) {
-      btn.title = `Web client v${ver} — Click to view Profile & Version`;
-      btn.setAttribute('aria-label', `Web client version v${ver} — click to view Profile & Version`);
+      const tip = formatFooterVersionTooltip({ status: 'web', version: ver });
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
       return;
     }
     if (st === 'idle') {
-      btn.title = `Ants & Uncles v${ver} — Click to check for updates`;
+      const tip = formatFooterVersionTooltip({ status: 'idle', version: ver });
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
+    } else {
+      const tip = formatFooterVersionTooltip({
+        status: st,
+        version: payload.version || ver,
+        targetVersion: payload.version || '',
+        manualDownload: Boolean(payload.manualDownload),
+        percent: payload.percent,
+        error: payload.error,
+      });
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
     }
   }
 
@@ -7664,7 +7718,9 @@
       if (pill) pill.classList.add('hidden');
       if (footerVerBtn) {
         footerVerBtn.classList.remove('is-checking', 'is-update-ready');
-        footerVerBtn.title = `Web client (v${ver}) — click to view Profile & Version`;
+        const tip = formatFooterVersionTooltip({ status: 'web', version: ver });
+        footerVerBtn.title = tip;
+        footerVerBtn.setAttribute('aria-label', tip);
       }
       return;
     }
@@ -7693,12 +7749,15 @@
       if (!footerVerBtn) return;
       footerVerBtn.classList.toggle('is-checking', mode === 'checking');
       footerVerBtn.classList.toggle('is-update-ready', mode === 'ready');
-      if (titleText) footerVerBtn.title = titleText;
+      if (titleText) {
+        footerVerBtn.title = titleText;
+        footerVerBtn.setAttribute('aria-label', titleText);
+      }
     };
     if (st === 'checking') {
       if (statusLabel) statusLabel.textContent = 'Checking for updates...';
       setSettingsButtons('busy');
-      setFooterVerState('checking', 'Checking for updates...');
+      setFooterVerState('checking', formatFooterVersionTooltip({ status: 'checking', version: currentVer }));
     } else if (st === 'available') {
       if (payload.manualDownload) {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} available — download from GitHub Releases.`;
@@ -7708,20 +7767,26 @@
           pill.classList.remove('hidden');
         }
         setSettingsButtons('manual');
-        setFooterVerState('ready', `Update v${payload.version || ''} available — click to download`);
+        setFooterVerState(
+          'ready',
+          formatFooterVersionTooltip({ status: 'available', version: currentVer, targetVersion: payload.version || '', manualDownload: true })
+        );
         if (!isDuplicateTerminal) {
           showToast(`Update v${payload.version || ''} available — click Download Update to open GitHub Releases.`);
         }
       } else {
         if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} found. Downloading...`;
         setSettingsButtons('busy');
-        setFooterVerState('ready', `Update v${payload.version || ''} found — downloading...`);
+        setFooterVerState(
+          'ready',
+          formatFooterVersionTooltip({ status: 'available', version: currentVer, targetVersion: payload.version || '', manualDownload: false })
+        );
       }
     } else if (st === 'downloading') {
       const pct = payload.percent || 0;
       if (statusLabel) statusLabel.textContent = `Downloading update (${pct}%)...`;
       setSettingsButtons('busy');
-      setFooterVerState('ready', `Downloading update (${pct}%)...`);
+      setFooterVerState('ready', formatFooterVersionTooltip({ status: 'downloading', version: currentVer, percent: pct }));
     } else if (st === 'downloaded') {
       if (statusLabel) statusLabel.textContent = `Update v${payload.version || ''} ready to install.`;
       if (pill) {
@@ -7730,7 +7795,10 @@
         pill.classList.remove('hidden');
       }
       setSettingsButtons('install');
-      setFooterVerState('ready', `Update v${payload.version || ''} ready — click to restart & update`);
+      setFooterVerState(
+        'ready',
+        formatFooterVersionTooltip({ status: 'downloaded', version: currentVer, targetVersion: payload.version || '' })
+      );
       if (!isDuplicateTerminal) {
         showToast(`Update v${payload.version || ''} ready — click Restart & Update.`);
       }
@@ -7738,27 +7806,27 @@
       const ver = payload.version || currentVer;
       if (statusLabel) statusLabel.textContent = `Up to date (v${ver}).`;
       setSettingsButtons('idle');
-      setFooterVerState('idle', `Up to date (v${ver}) — click to check again`);
+      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'not-available', version: ver }));
     } else if (st === 'web') {
       const ver = payload.version || currentVer;
       if (statusLabel) statusLabel.textContent = `Web client (v${ver}) — always up to date.`;
       setSettingsButtons('idle');
-      setFooterVerState('idle', `Web client (v${ver}) — click to view Profile & Version`);
+      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'web', version: ver }));
     } else if (st === 'dev') {
       const ver = payload.version || currentVer;
       if (statusLabel) {
         statusLabel.textContent = `Development build (v${ver}).`;
       }
       setSettingsButtons('idle');
-      setFooterVerState('idle', `Development build (v${ver}) — click to open Profile & Updates`);
+      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'dev', version: ver }));
     } else if (st === 'error') {
       const errText = payload.error || 'Could not check for updates.';
       if (statusLabel) statusLabel.textContent = errText;
       setSettingsButtons('idle');
-      setFooterVerState('idle', `${errText} — click to retry`);
+      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'error', version: currentVer, error: errText }));
     } else {
       setSettingsButtons('idle');
-      setFooterVerState('idle', `Ants & Uncles v${currentVer} — Click to check for updates`);
+      setFooterVerState('idle', formatFooterVersionTooltip({ status: 'idle', version: currentVer }));
     }
   }
 

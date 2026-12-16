@@ -190,10 +190,13 @@ jobs:
         working-directory: electron-client
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          ANTS_BUILD_NUMBER: ${{ github.run_number }}
+          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
         run: |
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
             [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
           done
+          node scripts/stamp_build_info.js
           npx electron-builder --win nsis --publish never
           ls -la dist
           shopt -s nullglob
@@ -286,10 +289,13 @@ jobs:
         working-directory: electron-client
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+          ANTS_BUILD_NUMBER: ${{ github.run_number }}
+          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
         run: |
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
             [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
           done
+          node scripts/stamp_build_info.js
           npx electron-builder --mac dmg zip --publish never
           ls -la dist
           shopt -s nullglob
@@ -361,10 +367,14 @@ jobs:
 
       - name: Package Linux AppImage installer (no publish)
         working-directory: electron-client
+        env:
+          ANTS_BUILD_NUMBER: ${{ github.run_number }}
+          ANTS_BUILD_ID: ${{ needs.plan.outputs.sha }}
         run: |
           for f in manifest_3d.json textures_3d.pack ants_3d.pack items_3d.pack terrain_3d.pack; do
             [ -s "../assets/models_3d/$f" ] || { echo "::error::missing ../assets/models_3d/$f before packaging"; exit 1; }
           done
+          node scripts/stamp_build_info.js
           npx electron-builder --linux AppImage --publish never
           ls -la dist
           shopt -s nullglob
