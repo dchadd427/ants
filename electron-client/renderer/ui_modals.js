@@ -758,7 +758,7 @@
 
       // Profile & Updates
       renderSettingsProfileCard(s);
-      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.28.0';
+      const appVer = (info && info.appVersion) || ctx.platform.APP_VERSION || '0.29.0';
       $('settingsAppVersion').textContent = `v${appVer}`;
       const updatesTitle = $('settingsUpdatesTitle');
       const updatesDesc = $('settingsUpdatesDesc');

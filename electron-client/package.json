@@ -1,6 +1,6 @@
 {
   "name": "ants-and-uncles-client",
-  "version": "0.28.0",
+  "version": "0.29.0",
   "private": true,
   "description": "Ants & Uncles cross-platform Electron desktop hub",
   "main": "main.js",

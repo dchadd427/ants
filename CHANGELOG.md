@@ -26,10 +26,22 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
-## Next
+## v0.29.0 - 2026-12-15 - Tactical Fog of War, Live Match Stats, Locked Launch Sync, and Polish
+
+**For players:**
+- **3-State Tactical Fog of War:** Upgraded Fog of War to Unexplored, Explored Shroud (dimmed terrain and last-seen landmarks), and Active Vision across the 3D view, radar, lobby setup, and replays.
+- **Locked Launch-Sync & Live Match Stats:** Added a read-only **Waiting for players to connect** handoff screen with live seat status, live match stat popovers, live `187` scores, and clickable spectator player focus.
+- **Players List & Conveniences:** Listed each online guest individually in the Players sidebar, added **Start with Windows** in desktop Settings, and added **Copy Link** on Match History entries.
 
 **Fixes:**
-- In the browser, switching tabs or minimising the window no longer stops or restarts the music.
+- Fixed invisible blocked tiles from orphaned Block-4 waypoints across all terrain on `TREASURE.LVL` and 100+ community maps (replay rules 20/21), plus Combat Ant hitbox, selection bracket, and 3D shadow/movement sync.
+- Fixed macOS HiDPI floating text scaling and steal score-down SFX timing; switching browser tabs or minimizing the window no longer stops or restarts match music.
+- Fixed Firefox pointer-lock mouse/wheel coordinate drift and browser lobby update prompt behavior.
+
+**For operators:**
+- Added multi-threaded room simulation (`--sim-threads`), Phase 2B worker Compose (`docker-compose.worker.yml`), admin lobby chat deletion, Discord bridge forum replies and channel disallow list (`#64`/`#78`), security and Dependabot hardening (`#66`/`#114`), and faster CI (`#67`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/da0b79118...9e754b226)
 
 ## v0.28.0 - 2026-12-15 - Desktop Polish, On My Way Ping, Lobby Audio, and Discord Join
 
