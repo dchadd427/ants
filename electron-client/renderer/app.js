@@ -3358,7 +3358,8 @@
 
   function buildLiveMatchCard(match) {
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
-    const card = el('div', 'lobby-card live-card');
+    const is187 = match.mode === '187';
+    const card = el('div', is187 ? 'lobby-card live-card mode-187-card' : 'lobby-card live-card');
     bindLiveStats(card, match);
     card.appendChild(buildTileArtImg(slotNum));
 
@@ -3385,7 +3386,6 @@
     const kills = Array.isArray(match.kills) ? match.kills : [];
     const deaths = Array.isArray(match.deaths) ? match.deaths : [];
     const ants = Array.isArray(match.ants) ? match.ants : [];
-    const is187 = match.mode === '187';
     const subParts = [];
     if (liveTitle) subParts.push(formatMapLabel(match.map));
     subParts.push(is187 ? 'Mode 187' : 'Highest Score');
@@ -3411,22 +3411,24 @@
           : (idx < scores.length && typeof scores[idx] === 'number' ? scores[idx] : null);
         const aVal = idx < ants.length && typeof ants[idx] === 'number' ? ants[idx] : null;
         const isOut = !isLeft && aVal === 0 && Number(deaths[idx]) > 0;
+        const fmtKills = (n) => `${n.toLocaleString()} ${n === 1 ? 'kill' : 'kills'}`;
+        const fmtAnts = (n) => `${n.toLocaleString()} ${n === 1 ? 'ant' : 'ants'}`;
         if (isOut) eliminated = true;
         if (isLeft) {
           sc = 'Left';
           scoreTitle = 'Left match';
         } else if (isOut) {
-          sc = kVal !== null ? `${kVal.toLocaleString()}K · OUT` : 'OUT';
-          scoreTitle = kVal !== null ? `${kVal.toLocaleString()} kills · Eliminated` : 'Eliminated';
+          sc = kVal !== null ? `${fmtKills(kVal)} · OUT` : 'OUT';
+          scoreTitle = kVal !== null ? `${fmtKills(kVal)} · Eliminated` : 'Eliminated';
         } else if (kVal !== null && aVal !== null) {
-          sc = `${kVal.toLocaleString()}K · ${aVal.toLocaleString()}`;
-          scoreTitle = `${kVal.toLocaleString()} kills · ${aVal.toLocaleString()} ants alive`;
+          sc = `${fmtKills(kVal)} · ${fmtAnts(aVal)}`;
+          scoreTitle = `${fmtKills(kVal)} · ${fmtAnts(aVal)} alive`;
         } else if (kVal !== null) {
-          sc = `${kVal.toLocaleString()}K`;
-          scoreTitle = `${kVal.toLocaleString()} kills`;
+          sc = fmtKills(kVal);
+          scoreTitle = fmtKills(kVal);
         } else if (aVal !== null) {
-          sc = `${aVal.toLocaleString()} ants`;
-          scoreTitle = `${aVal.toLocaleString()} ants alive`;
+          sc = fmtAnts(aVal);
+          scoreTitle = `${fmtAnts(aVal)} alive`;
         }
       } else if (isLeft) {
         sc = 'Left';

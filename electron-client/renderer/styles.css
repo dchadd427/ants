@@ -628,6 +628,9 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .view-tiles .card-roster {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; min-width: 0;
 }
+.view-tiles .live-card .card-roster {
+  grid-template-columns: minmax(0, 1fr); gap: 4px;
+}
 .view-tiles .card-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-top: 6px; border-top: 1px solid rgba(148, 166, 186, 0.14);
@@ -652,14 +655,16 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .seat-dot.dot-b { background: #3b82f6; box-shadow: 0 0 5px rgba(59, 130, 246, 0.5); }
 .seat-dot.dot-k { background: #94a3b8; box-shadow: 0 0 5px rgba(148, 163, 184, 0.4); }
 .seat-dot.empty { background: transparent; border: 1px solid rgba(148, 166, 186, 0.42); }
-.seat-name { font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.seat-name { flex: 1 1 auto; font-size: 11px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .seat-chip.empty-seat .seat-name { font-weight: 400; color: var(--text-muted); opacity: 0.7; }
 .seat-host-star { font-size: 10px; color: #f0bc56; flex-shrink: 0; line-height: 1; }
 .seat-bot-tag {
   font-size: 9px; font-weight: 700; letter-spacing: 0.03em; padding: 0 4px; border-radius: 3px; flex-shrink: 0;
   background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3);
 }
-.seat-score { font-size: 10px; font-weight: 700; font-family: var(--font-mono, monospace); margin-left: auto; flex-shrink: 0; }
+.seat-score { font-size: 10px; font-weight: 700; font-family: var(--font-mono, monospace); margin-left: auto; flex-shrink: 0; white-space: nowrap; }
+.live-card.mode-187-card .seat-score { font-family: inherit; font-variant-numeric: tabular-nums; }
+.view-list .live-card .seat-chip { flex: 0 1 auto; max-width: 100%; }
 .view-tiles .card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .view-tiles .card-primary { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .view-tiles .card-top { display: flex; align-items: center; justify-content: space-between; gap: 5px; }
