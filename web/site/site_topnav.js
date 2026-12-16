@@ -396,16 +396,25 @@
             devBadge.classList.remove('hidden');
         }
 
-        // Show Desktop App CTA on desktop browsers
+        // Show Desktop App CTA on desktop browsers (never inside the Electron app or mobile browsers)
         var desktopCta = $('webDesktopAppCta');
         var ua = (win.navigator && win.navigator.userAgent) || '';
         var isMobile = /android|iphone|ipad|ipod|mobile/i.test(ua);
-        if (desktopCta && !isMobile) {
-            desktopCta.classList.remove('hidden');
+        var isElectron = /electron\//i.test(ua) || !!(win.antsApi) || !!(win.AntsPlatform && win.AntsPlatform.isElectron);
+        if (desktopCta) {
+            if (!isMobile && !isElectron) {
+                desktopCta.classList.remove('hidden');
+            } else {
+                desktopCta.classList.add('hidden');
+            }
         }
         var launchInstalled = $('btnLaunchInstalledApp');
         if (launchInstalled) {
+            if (isElectron && launchInstalled.classList) {
+                launchInstalled.classList.add('hidden');
+            }
             launchInstalled.addEventListener('click', function () {
+                if (isElectron) return;
                 try { win.location.href = 'ants3d://open'; } catch (e) {}
             });
         }

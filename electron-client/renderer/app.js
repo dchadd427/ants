@@ -450,6 +450,7 @@
     myWhoRowId: null,
     lastPresenceKey: '',
     desktopAppDetected: false,
+    desktopHandoff: null,
     lastBeaconProbeAt: 0,
     globalChatLines: [],
     pendingUiDeleteCount: 0,
@@ -1231,7 +1232,9 @@
       moveInto($('btnAdminPanel'), linksSlot);
       moveInto($('btnUpdateReady'), linksSlot);
       moveInto($('navStatsChip'), footerSlot);
-      moveInto($('webDesktopAppCta'), footerSlot);
+      if (!(typeof platform !== 'undefined' && platform && platform.isElectron)) {
+        moveInto($('webDesktopAppCta'), footerSlot);
+      }
       moveInto($('devServerBadge'), footerSlot);
       topnav.classList.add('is-mobile-menu-open');
       if (toggleBtn) {
@@ -4355,6 +4358,7 @@
     closeColorPopover();
     closeMapPickerModal();
     clearLobbyReturnRetryTimer();
+    clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
     disconnectLobbyClient('leave');
 
@@ -4426,6 +4430,7 @@
     closeColorPopover();
     closeMapPickerModal();
     clearLobbyReturnRetryTimer();
+    clearDesktopHandoffBar();
     state.lobby.lastMatchReturn = null;
     disconnectLobbyClient('leave');
     sendRoomColorsSync('');
@@ -8355,16 +8360,66 @@
     });
   }
 
-  function renderWebDesktopAppCta() {
-    if (platform.isElectron) {
-      syncLegalLinks();
+  function computeDesktopHandoffPlan(lobbyState, gameRunning, parseSlotFn) {
+    const lobby = lobbyState && typeof lobbyState === 'object' ? lobbyState : {};
+    const rawCode = !gameRunning && typeof lobby.roomCode === 'string' ? lobby.roomCode.trim() : '';
+    const slotNumber = rawCode
+      ? (Number.isInteger(lobby.slotNumber) && lobby.slotNumber >= 1
+        ? lobby.slotNumber
+        : (typeof parseSlotFn === 'function' ? (parseSlotFn(rawCode) || null) : null))
+      : null;
+    const slotLabel = rawCode
+      ? (slotNumber >= 1 ? `Lobby #${slotNumber}` : `Room ${rawCode}`)
+      : '';
+    const deepLink = rawCode ? `ants3d://join/${encodeURIComponent(rawCode)}` : 'ants3d://open';
+    return {
+      roomCode: rawCode,
+      slotNumber,
+      slotLabel,
+      deepLink,
+    };
+  }
+
+  function renderDesktopHandoffBar() {
+    const bar = $('desktopHandoffBar');
+    if (!bar) return;
+    const handoff = !platform.isElectron ? state.desktopHandoff : null;
+    const shouldShow = Boolean(handoff && handoff.roomCode && !state.lobby.roomCode && !state.gameRunning);
+    bar.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) return;
+    const pill = $('desktopHandoffRoomPill');
+    if (pill) pill.textContent = handoff.slotLabel || `Room ${handoff.roomCode}`;
+    const note = $('desktopHandoffNote');
+    if (note) {
+      note.textContent = 'Left this browser seat so you only occupy one seat.';
     }
+  }
+
+  function clearDesktopHandoffBar() {
+    state.desktopHandoff = null;
+    renderDesktopHandoffBar();
+  }
+
+  function renderWebDesktopAppCta() {
     const wrap = $('webDesktopAppCta');
-    if (!wrap || platform.isElectron) return;
-    wrap.classList.remove('hidden');
     const openBtn = $('btnOpenDesktopApp');
     const dlBtn = $('btnDownloadDesktopApp');
     const installedBtn = $('btnLaunchInstalledApp');
+    if (platform.isElectron) {
+      syncLegalLinks();
+      if (wrap) {
+        wrap.classList.add('hidden');
+        wrap.setAttribute('aria-hidden', 'true');
+      }
+      if (openBtn) openBtn.classList.add('hidden');
+      if (dlBtn) dlBtn.classList.add('hidden');
+      if (installedBtn) installedBtn.classList.add('hidden');
+      clearDesktopHandoffBar();
+      return;
+    }
+    if (!wrap) return;
+    wrap.classList.remove('hidden');
+    wrap.removeAttribute('aria-hidden');
     if (dlBtn) dlBtn.textContent = detectWebDownloadLabel();
     if (openBtn) openBtn.classList.toggle('hidden', !state.desktopAppDetected);
     if (dlBtn) dlBtn.classList.toggle('hidden', state.desktopAppDetected);
@@ -8408,32 +8463,54 @@
     renderWebDesktopAppCta();
   }
 
-  async function openInstalledDesktopApp() {
-    const currentRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
-    const deepLink = currentRoom ? `ants3d://join/${encodeURIComponent(currentRoom)}` : 'ants3d://open';
-    const openEndpoint = `${DESKTOP_BEACON_URL}/open`;
+  async function openInstalledDesktopApp(opts) {
+    if (platform.isElectron) return;
+    const tryBeacon = !opts || opts.tryBeacon !== false;
+    const plan = computeDesktopHandoffPlan(state.lobby, state.gameRunning, parseRoomSlotSafe);
 
-    const controller = typeof AbortController === 'function' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 1000) : null;
-    try {
-      const res = await fetch(openEndpoint, {
-        method: 'POST',
-        mode: 'cors',
-        cache: 'no-store',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(currentRoom ? { room: currentRoom } : {}),
-        signal: controller ? controller.signal : undefined,
-      });
-      if (res && res.ok) {
-        showToast('Switched to Ants & Uncles Desktop App.');
-        return;
-      }
-    } catch (_err) {
-      // Fall back to custom URL scheme below.
-    } finally {
-      if (timer) clearTimeout(timer);
+    // Release the browser tab's lobby seat BEFORE launching/focusing Electron so
+    // the player never sits in duplicate seats or triggers split-brain lobby state.
+    if (plan.roomCode) {
+      leaveLobby();
+      state.desktopHandoff = {
+        roomCode: plan.roomCode,
+        slotNumber: plan.slotNumber,
+        slotLabel: plan.slotLabel,
+        at: Date.now(),
+      };
+      renderDesktopHandoffBar();
     }
-    window.location.href = deepLink;
+
+    if (tryBeacon) {
+      const openEndpoint = `${DESKTOP_BEACON_URL}/open`;
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), 1000) : null;
+      try {
+        const res = await fetch(openEndpoint, {
+          method: 'POST',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(plan.roomCode ? { room: plan.roomCode } : {}),
+          signal: controller ? controller.signal : undefined,
+        });
+        if (res && res.ok) {
+          showToast(plan.roomCode
+            ? 'Opened lobby in Desktop App — browser seat released.'
+            : 'Switched to Ants & Uncles Desktop App.');
+          return;
+        }
+      } catch (_err) {
+        // Fall back to custom URL scheme below.
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    if (plan.roomCode) {
+      showToast('Opened lobby in Desktop App — browser seat released.');
+    }
+    window.location.href = plan.deepLink;
   }
 
   // ==================== EVENT WIRING ====================
@@ -8509,13 +8586,24 @@
     }
 
     const openDesktopBtn = $('btnOpenDesktopApp');
-    if (openDesktopBtn) openDesktopBtn.addEventListener('click', openInstalledDesktopApp);
+    if (openDesktopBtn) openDesktopBtn.addEventListener('click', () => openInstalledDesktopApp({ tryBeacon: true }));
     const launchInstalledBtn = $('btnLaunchInstalledApp');
     if (launchInstalledBtn) {
-      launchInstalledBtn.addEventListener('click', () => {
-        const currentRoom = state.activeView === 'lobby' && state.lobby.roomCode ? state.lobby.roomCode : '';
-        window.location.href = currentRoom ? `ants3d://join/${encodeURIComponent(currentRoom)}` : 'ants3d://open';
+      launchInstalledBtn.addEventListener('click', () => openInstalledDesktopApp({ tryBeacon: false }));
+    }
+    const handoffRejoinBtn = $('btnDesktopHandoffRejoin');
+    if (handoffRejoinBtn) {
+      handoffRejoinBtn.addEventListener('click', () => {
+        const handoff = state.desktopHandoff;
+        clearDesktopHandoffBar();
+        if (handoff && handoff.roomCode) {
+          joinOnlineRoom(handoff.roomCode, handoff.slotNumber);
+        }
       });
+    }
+    const handoffDismissBtn = $('btnDesktopHandoffDismiss');
+    if (handoffDismissBtn) {
+      handoffDismissBtn.addEventListener('click', () => clearDesktopHandoffBar());
     }
 
     $('hubFilterPills').querySelectorAll('.pill').forEach((pill) => {
@@ -9499,9 +9587,9 @@
     initSidebarAntShowcase();
     runStartupSplash();
 
+    renderWebDesktopAppCta();
     if (!platform.isElectron) {
       installWebAuthBroadcastListener();
-      renderWebDesktopAppCta();
       probeLocalDesktopApp(true);
     }
 
