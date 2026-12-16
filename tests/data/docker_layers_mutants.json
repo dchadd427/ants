@@ -188,8 +188,8 @@
     {
       "id": "tools_option_is_off_by_default",
       "file": "CMakeLists.txt",
-      "old": "replay_tool, lvl_tool)\" ON)",
-      "new": "replay_tool, lvl_tool)\" OFF)",
+      "old": "replay_tool, lvl_tool, gen_tutorial_map)\" ON)",
+      "new": "replay_tool, lvl_tool, gen_tutorial_map)\" OFF)",
       "test": "python3 tests/scripts/test_docker_layers.py",
       "expect": "test_the_option_is_on_by_default"
     },

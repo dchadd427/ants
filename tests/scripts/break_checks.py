@@ -75,7 +75,7 @@ MAP = {
     "test_web_game_menu.TheMutants": GAME_MENU,
     "test_web_game_menu.TheScrollingMutants": GAME_MENU,
     "test_web_game_menu.TheStyleMutants": GAME_MENU,
-    "test_web_hub_here.TheChecksAreNotVacuous": ("tests/scripts/test_web_hub_here.py", "tests/data/hub_here*mutants.json", "asset_catalog/index.html", "tests/scripts/site_pages.py",
+    "test_web_hub_here.TheChecksAreNotVacuous": ("tests/scripts/test_web_hub_here.py", "tests/data/hub_here*mutants.json", "tests/scripts/site_pages.py",
                                                  "tests/scripts/web_hub_here_check.js") + PAGES + ("Dockerfile", "build_site.sh"),
     "test_web_likes.TheChecksAreNotVacuous": ("tests/scripts/test_web_likes.py", "tests/data/replay_likes*mutants.json", "web/replay_likes.js", "web/history_page.js",
                                               "tests/scripts/web_likes_check.js", "tests/scripts/web_history_check.js") + WAKE_LOCK_HELPERS,

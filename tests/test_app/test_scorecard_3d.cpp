@@ -568,7 +568,7 @@ int main(int argc, char* argv[]) {
         }
 
         ants::assets::AssetArchive archive;
-        ASSERT_TRUE(archive.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
         ants::app::Renderer renderer;
         ASSERT_TRUE(renderer.init(win, archive, ants::app::BackendKind::Gl2d));
@@ -713,8 +713,7 @@ int main(int argc, char* argv[]) {
             cfg.skip_intro = true;
             cfg.start_menu = true;
             cfg.start_in_map_select = true;
-            cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
-            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
             cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
             cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
             cfg.lighting_preset = "snow";
@@ -745,8 +744,7 @@ int main(int argc, char* argv[]) {
             ants::app::ApplicationConfig cfg;
             cfg.headless = true;
             cfg.skip_intro = true;
-            cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
-            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
             cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
             cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
             cfg.screenshot_path = "never_written.png";

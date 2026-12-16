@@ -50,7 +50,6 @@ void ApplicationConfig::use_data_root(const std::string& root) {
     const ApplicationConfig defaults{};
     data_root = root;
     anim_meta_path = root + defaults.anim_meta_path;
-    chd_path = root + defaults.chd_path;
     maps_dir = root + defaults.maps_dir;
     midi_path = root + defaults.midi_path;
 }
@@ -70,17 +69,16 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--headless") == 0) {
             cfg.headless = true;
+            cfg.gl_backend = false;
             mode_given = true;
         } else if (std::strcmp(argv[i], "--gl-backend") == 0) {
             cfg.gl_backend = true;
         } else if (std::strcmp(argv[i], "--view") == 0) {
-            if (i + 1 >= argc || (std::strcmp(argv[i + 1], "2d") != 0 && std::strcmp(argv[i + 1], "3d") != 0)) {
-                if (cfg.startup_error.empty()) cfg.startup_error = "--view needs 2d or 3d";
+            if (i + 1 >= argc || std::strcmp(argv[i + 1], "3d") != 0) {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--view 2d has been retired: Ants runs in 3D mode only";
                 if (i + 1 < argc) ++i;
             } else {
-                cfg.view_mode = std::strcmp(argv[++i], "3d") == 0 ? ApplicationConfig::ViewMode::View3D : ApplicationConfig::ViewMode::View2D;
-                cfg.view_mode_given = true;
-                if (cfg.view_mode == ApplicationConfig::ViewMode::View3D) cfg.gl_backend = true;
+                ++i;
             }
         } else if (std::strcmp(argv[i], "--start-sky-phase") == 0) {
             if (i + 1 >= argc) {
@@ -589,11 +587,8 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
     }
     if (cfg.alone && !cfg.bots.empty() && cfg.startup_error.empty()) cfg.startup_error = "--alone cannot be used with --bot: a game for one has no other player.";
     if (cfg.play_at_once) cfg.start_in_map_select = true;                      // (--map names the map; it would start it at once, without the screens and without the START's own path)
-    // Interactive launches (desktop and Emscripten, without --headless or explicit --view 2d) default to 3D mode (Gl2dBackend + Renderer3D).
-    if (!cfg.headless && !cfg.view_mode_given) {
-        cfg.view_mode = ApplicationConfig::ViewMode::View3D;
-        cfg.gl_backend = true;
-    }
+    // Interactive launches (desktop and Emscripten, without --headless) unconditionally use 3D mode (Gl2dBackend + Renderer3D).
+    cfg.gl_backend = !cfg.headless;
 #if !defined(__EMSCRIPTEN__)
     // Interactive desktop launches default to a 10-second pre-match countdown card (matching solo server rooms & web) unless overridden.
     if (!cfg.headless && !cfg.start_card_seconds_given && !cfg.tutorial && cfg.startup_error.empty()) {

@@ -239,29 +239,25 @@ int main(int argc, char* argv[]) {
 
     std::cout << "=== test_ui_screens_3d ===\n";
 
-    // 1. 3D-first CLI defaults vs --headless and explicit --view 2d
-    TEST_CASE("Plain desktop CLI defaults to 3D mode + Start Menu while --headless and --view 2d stay 2D") {
+    // 1. Unconditional 3D CLI defaults vs --headless and retired --view 2d
+    TEST_CASE("Plain CLI unconditionally defaults to 3D mode + Start Menu, --headless disables GL, and --view 2d is rejected") {
         const auto plain = parse_cli({});
 #if !defined(__EMSCRIPTEN__)
-        ASSERT_EQ(plain.view_mode, ants::app::ApplicationConfig::ViewMode::View3D);
         ASSERT_TRUE(plain.gl_backend);
         ASSERT_TRUE(plain.start_menu);
         ASSERT_FALSE(plain.headless);
+        ASSERT_TRUE(plain.startup_error.empty());
 #endif
         const auto hl = parse_cli({"--headless"});
-        ASSERT_EQ(hl.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
         ASSERT_FALSE(hl.gl_backend);
         ASSERT_TRUE(hl.headless);
+        ASSERT_TRUE(hl.startup_error.empty());
 
         const auto v2 = parse_cli({"--view", "2d"});
-        ASSERT_EQ(v2.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
-        ASSERT_TRUE(v2.view_mode_given);
-        ASSERT_FALSE(v2.gl_backend);
+        ASSERT_FALSE(v2.startup_error.empty());
 
-        // Manually constructed ApplicationConfig keeps 2D defaults for zero regression in existing 2D tests.
         const ants::app::ApplicationConfig manual{};
-        ASSERT_EQ(manual.view_mode, ants::app::ApplicationConfig::ViewMode::View2D);
-        ASSERT_FALSE(manual.gl_backend);
+        ASSERT_TRUE(manual.gl_backend);
     } TEST_END();
 
     // 2. Reimagined 3D Logo Asset & Live 3D Fly-Over Backdrop Math
@@ -553,7 +549,7 @@ int main(int argc, char* argv[]) {
     // 4. 3-Column Dark-Glass Map Selection + Room Chat + NO 2D Classic toggle
     TEST_CASE("MapSelect3D supports Original/Community/Extended tabs, live search, Room Chat, bots, and ZERO 2D Classic toggle") {
         ants::assets::AssetArchive arc;
-        ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
         // Create a temporary Extended-Maps dir with a synthetic 512x512 version-9 Extended map
         const std::filesystem::path tmp_ext = std::filesystem::temp_directory_path() / "ants_test_ext_maps";
@@ -789,7 +785,7 @@ int main(int argc, char* argv[]) {
         cfg.skip_intro = true;
         cfg.local_player_id = 0;
         cfg.bots = {ants::ai::BotSpec{2, "standard", ants::ai::Level::Hard}};
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         ants::app::Application app;
         ASSERT_TRUE(app.init(cfg));
@@ -821,7 +817,7 @@ int main(int argc, char* argv[]) {
             solo_cfg.start_in_map_select = true;
             solo_cfg.skip_intro = true;
             solo_cfg.local_player_id = 0;
-            solo_cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            solo_cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
             solo_cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
             ants::app::Application solo_app;
             ASSERT_TRUE(solo_app.init(solo_cfg));
@@ -1195,7 +1191,7 @@ int main(int argc, char* argv[]) {
         cfg.start_in_map_select = true;
         cfg.aspect = ants::app::Aspect::Wide16x9;
         cfg.aspect_given = true;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         ants::app::Application app;
         ASSERT_TRUE(app.init(cfg));
@@ -1222,7 +1218,7 @@ int main(int argc, char* argv[]) {
 
     TEST_CASE("Live SDL2 OpenGL 3.3 Core renders StartMenu3D, MapSelect3D + Room Chat, and 1.1s Opening Fly-In") {
         ants::assets::AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
         ants::assets::LevelData treasure;
         ASSERT_TRUE(treasure.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
 
@@ -1546,8 +1542,6 @@ int main(int argc, char* argv[]) {
         ants::app::ApplicationConfig cfg;
         cfg.headless = false;
         cfg.gl_backend = true;
-        cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
-        cfg.view_mode_given = true;
         cfg.start_menu = true;
         cfg.start_in_map_select = true;
         cfg.skip_intro = false;  // MUST skip Loading automatically in 3D mode!
@@ -1559,7 +1553,7 @@ int main(int argc, char* argv[]) {
         cfg.window_w = 960;
         cfg.window_h = 540;
         cfg.lan_port = 0;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
 
         ants::app::Application app;

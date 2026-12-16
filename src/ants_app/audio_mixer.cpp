@@ -746,12 +746,10 @@ std::shared_ptr<const std::vector<uint8_t>> AudioMixer::load_music_bytes(const s
     std::ifstream f(std::filesystem::u8path(candidate), std::ios::binary | std::ios::ate);
     if (!f.is_open()) {
         const std::string base = std::filesystem::u8path(filepath).filename().u8string();
-        const std::array<std::string, 6> fallbacks = {
+        const std::array<std::string, 4> fallbacks = {
             std::string("assets/audio/music/") + base,
             std::string("../assets/audio/music/") + base,
             std::string("../../assets/audio/music/") + base,
-            std::string("Original-Ants/") + base,
-            std::string("Original-Ants/") + filepath,
             std::string("../") + filepath
         };
         for (const std::string& fb : fallbacks) {

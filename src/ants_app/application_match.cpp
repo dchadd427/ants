@@ -465,8 +465,7 @@ void Application::leave_network_match() {
 
 bool Application::room_choice_applies() const noexcept {
 #if !defined(__EMSCRIPTEN__)
-    if (!on_back_to_room_ && !on_back_to_hub_ && !replay_mode_ &&
-        config_.view_mode == ApplicationConfig::ViewMode::View3D) {
+    if (!on_back_to_room_ && !on_back_to_hub_ && !replay_mode_) {
         if (launched_from_external_lobby()) return true;
         if (menu_enabled_) return true;
         if (!config_.headless && config_.start_in_map_select) return true;
@@ -693,9 +692,9 @@ void Application::quit() {
 #else
     // Interactive desktop play (and 3D lobby sessions) returns to the Map Selection lobby when leaving
     // a match or post-match scorecard; only Start Menu's Quit button or OS window close (SDL_QUIT)
-    // exits the entire application. Headless 2D CLI / regression runs keep legacy direct-exit behavior.
+    // exits the entire application.
     const bool lobby_available = !launched_from_external_lobby() &&
-                                 (!config_.headless || config_.view_mode == ApplicationConfig::ViewMode::View3D) &&
+                                 !config_.headless &&
                                  (menu_enabled_ || config_.start_in_map_select);
     if (lobby_available && (state_ == AppState::Playing || scorecard_.is_open())) {
         return_to_map_select();

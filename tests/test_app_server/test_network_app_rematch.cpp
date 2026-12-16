@@ -100,7 +100,6 @@ void run_rematch_app_tests() {
         ApplicationConfig lead_cfg = join_config(server, "RMT-PICK", "Leader");
         ApplicationConfig guest_cfg = join_config(server, "RMT-PICK", "Guest");
         for (ApplicationConfig* cfg : {&lead_cfg, &guest_cfg}) {                                          // (the 3D results page has the two buttons: the classic 2D page has Leave Game only)
-            cfg->view_mode = ApplicationConfig::ViewMode::View3D;
         }
         Application leader;
         Application guest;

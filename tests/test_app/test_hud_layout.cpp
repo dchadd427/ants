@@ -7,7 +7,7 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
     assets::AssetArchive arc;
-    if (!arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+    if (!arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
         std::fprintf(stderr, "cannot load ants.chd\n");
         return 2;
     }

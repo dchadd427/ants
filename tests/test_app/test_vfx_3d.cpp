@@ -1439,7 +1439,7 @@ void run_gl_tests(const std::string& models_dir, const std::string& dump_dir) {
     ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
 
     ants::assets::AssetArchive archive;
-    ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+    ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
     ants::app::Gl2dBackend::configure_gl_attributes();
     SDL_Window* win = SDL_CreateWindow("ants_vfx_3d_test",

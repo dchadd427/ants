@@ -2005,9 +2005,9 @@ void test_other_screens() {
         cfg.headless = true;
         cfg.start_in_map_select = true;
         cfg.lan_port = 0;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
-        cfg.midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+        cfg.midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
         cfg.screenshot_path = "never_written.png";
         cfg.screenshot_frames = 1 << 30;
         const QuietStdout quiet;
@@ -2100,9 +2100,9 @@ void test_other_screens() {
         cfg.lan_port = 0;
         cfg.aspect = Aspect::Wide16x9;
         cfg.aspect_given = true;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
-        cfg.midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+        cfg.midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
         cfg.screenshot_path = "never_written.png";
         cfg.screenshot_frames = 1 << 30;
         const QuietStdout quiet;

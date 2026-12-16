@@ -204,17 +204,11 @@ bool Renderer::init(SDL_Window* window,
 #ifdef ANTS_ENABLE_SDL_TTF
     if (TTF_Init() == 0) {
         ttf_initialized_ = true;
-        // The original's labels use "Franklin Gothic Medium" (Ants.exe FUN_0102b05f). That font is commercial and was never part of the game (it came
-        // with the operating system), so it cannot be shipped here: it is used when a copy is found (next to the game, or in the Windows fonts
-        // folder). The bundled face is Libre Franklin Medium (SIL Open Font License, Original-Ants/LibreFranklin-OFL.txt), a free interpretation of
-        // the same Franklin Gothic; the rest are system fonts for a build without it. Every size is opened by its cell height (see below), so the
-        // layout is right with any of them.
+        // The bundled UI face is Libre Franklin Medium (SIL Open Font License, assets/fonts/LibreFranklin-OFL.txt).
+        // System fonts serve as a fallback only if the bundled asset is absent.
         const std::vector<std::string> font_candidates = {
             data_root_ + "assets/fonts/LibreFranklin-Medium.ttf",
-            data_root_ + "Original-Ants/Franklin Gothic Medium.ttf",
-            data_root_ + "Original-Ants/framd.ttf",
             "C:\\Windows\\Fonts\\framd.ttf",
-            data_root_ + "Original-Ants/LibreFranklin-Medium.ttf",
             "C:\\Windows\\Fonts\\arial.ttf",
             "C:\\Windows\\Fonts\\Arial.ttf",
             "/System/Library/Fonts/Supplemental/Arial.ttf",
@@ -255,9 +249,6 @@ bool Renderer::init(SDL_Window* window,
         // The numbers (hit points, damage and heal, scores) use the heavy face: Libre Franklin Black, bundled beside the Medium (same family and license), a thick outline round it. Without that file they use
         // the face that draw_text uses (the Medium on a normal install), with the same outline; with no face at all the classic digits are drawn.
         number_path_ = choose_number_face(ttf_path_, data_root_ + "assets/fonts/LibreFranklin-Black.ttf");
-        if (number_path_ == ttf_path_) {
-            number_path_ = choose_number_face(ttf_path_, data_root_ + "Original-Ants/LibreFranklin-Black.ttf");
-        }
         if (number_path_ != ttf_path_) std::cout << "[Renderer] Numbers font: " << number_path_ << std::endl;
     }
 #endif

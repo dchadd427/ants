@@ -474,9 +474,9 @@ inline ApplicationConfig base_config(Aspect aspect) {
     cfg.headless = true;
     cfg.start_in_map_select = false;                                  // the game starts in its match
     cfg.lan_port = 0;
-    cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+    cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
     cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
-    cfg.midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+    cfg.midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
     cfg.default_map_path = maps_dir() + "GAUNTLET.LVL";
     cfg.random_seed = 1337;
     cfg.player_name = "Tester";

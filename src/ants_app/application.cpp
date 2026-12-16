@@ -159,35 +159,13 @@ bool Application::init(const ApplicationConfig& config) {
         return false;
     }
 
-    // 2. Load Asset Metadata / Archive:
-    //    3D mode is 100% decoupled from Original-Ants/ants.chd and loads only pixel-free animation/bounds
-    //    metadata from assets/metadata/anim_meta.bin. Classic 2D (--view 2d) loads the full CHD archive.
-    {
-        const bool prefer_meta = (config_.view_mode == ApplicationConfig::ViewMode::View3D);
-        bool loaded = false;
-        if (prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
-            loaded = assets_.load_metadata_file(config_.anim_meta_path);
-        }
-        if (!loaded) {
-            loaded = assets_.load_from_file(config_.chd_path);
-        }
-        if (!loaded && !prefer_meta && std::filesystem::is_regular_file(config_.anim_meta_path)) {
-            loaded = assets_.load_metadata_file(config_.anim_meta_path);
-        }
-        if (!loaded) {
-            std::cerr << "[Application] Failed to load asset metadata (" << config_.anim_meta_path
-                      << ") or archive (" << config_.chd_path << ")" << std::endl;
-            return false;
-        }
+    // 2. Load pixel-free animation/bounds metadata (assets/metadata/anim_meta.bin; zero legacy CHD archive).
+    if (!assets_.load_metadata_file(config_.anim_meta_path)) {
+        std::cerr << "[Application] Failed to load asset metadata (" << config_.anim_meta_path << ")" << std::endl;
+        return false;
     }
 
-    // 3. Load Map Level: prefer standalone assets/maps, falling back to Original-Ants/Maps if needed.
-    if (!std::filesystem::is_directory(config_.maps_dir)) {
-        const std::string fallback_maps = config_.data_root + "Original-Ants/Maps";
-        if (std::filesystem::is_directory(fallback_maps)) {
-            config_.maps_dir = fallback_maps;
-        }
-    }
+    // 3. Load Map Level from assets/maps.
     map_select_.init(config_.maps_dir);
     map_select_3d_.init(config_.maps_dir, config_.data_root);
     start_menu_3d_.set_data_root(config_.data_root);
@@ -256,18 +234,13 @@ bool Application::init(const ApplicationConfig& config) {
         sim_.init(current_level_, config_.random_seed);
     }
 
-    // 5. Initialize Audio Subsystem (prefer standalone assets/audio/sfx/, fallback to ants.chd Table 2)
+    // 5. Initialize Audio Subsystem from standalone assets/audio/{sfx,music,midi}/
     audio_mixer_.set_headless_mode(config_.headless);
-    if (!audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx")) {
-        audio_mixer_.init(assets_);
-    }
+    (void)audio_mixer_.init_from_directory(config_.data_root + "assets/audio/sfx");
     if (!config_.headless) {
         audio_mixer_.init_sdl_audio(1024);
         auto pick_music = [&](const char* filename) {
-            const std::string standalone = config_.data_root + "assets/audio/music/" + filename;
-            std::error_code ec;
-            if (std::filesystem::exists(std::filesystem::u8path(standalone), ec) && !ec) return standalone;
-            return config_.data_root + "Original-Ants/" + filename;
+            return config_.data_root + "assets/audio/music/" + filename;
         };
         audio_mixer_.preload_music_async({
             pick_music("INTRO.mp3"),
@@ -320,9 +293,7 @@ bool Application::init(const ApplicationConfig& config) {
 
         window_title_ = config_.title;
 #if !defined(__EMSCRIPTEN__)
-        const bool explicit_2d = (config_.view_mode == ApplicationConfig::ViewMode::View2D && config_.view_mode_given);
-        window_icon_set_ = explicit_2d ? app_icon::set_window_icon(window_)
-                                       : app_icon::set_window_icon_3d(window_, config_.data_root);
+        window_icon_set_ = app_icon::set_window_icon_3d(window_, config_.data_root);
 #endif
         apply_window_layout();
 #if !defined(__EMSCRIPTEN__)
@@ -352,19 +323,13 @@ bool Application::init(const ApplicationConfig& config) {
         return true;
     };
 
-    const bool want_gl = !config_.headless && config_.gl_backend;
-    bool video_ready = false;
-    if (want_gl) {
-        video_ready = create_window_and_renderer(true);
-        if (!video_ready) {
-            std::cerr << "[Application] OpenGL 2D backend unavailable; falling back to SDL 2D backend" << std::endl;
-        }
-    }
-    if (!video_ready) {
-        video_ready = create_window_and_renderer(false);
-    }
-    if (!video_ready) {
-        std::cerr << "[Application] Failed to initialize Window / Renderer: " << SDL_GetError() << std::endl;
+    const char* sdl_driver = SDL_GetCurrentVideoDriver();
+    const bool dummy_video = (sdl_driver != nullptr && std::strcmp(sdl_driver, "dummy") == 0);
+    const bool want_gl = !config_.headless && !dummy_video;
+    if (!create_window_and_renderer(want_gl)) {
+        std::cerr << "[Application] Failed to initialize "
+                  << (want_gl ? "OpenGL 3D Window / Renderer" : "Headless Window / Renderer")
+                  << ": " << SDL_GetError() << std::endl;
         return false;
     }
     if (config_.graphics_quality_given) {
@@ -411,34 +376,16 @@ bool Application::init(const ApplicationConfig& config) {
     renderer_->set_storm_seed_3d(storm_session_seed_);
     renderer_->set_custom_team_colors(config_.custom_team_colors);
 
-    if (config_.view_mode == ApplicationConfig::ViewMode::View3D) {
+    if (!config_.headless && !dummy_video) {
         std::string err_3d;
         if (!renderer_->enable_view_3d({}, &err_3d)) {
-            if (assets_.is_metadata_only()) {
-                std::error_code ec;
-                ants::assets::AssetArchive chd_fallback;
-                const bool chd_loaded = std::filesystem::is_regular_file(config_.chd_path, ec) &&
-                                        !ec &&
-                                        chd_fallback.load_from_file(config_.chd_path);
-                if (chd_loaded && !chd_fallback.is_metadata_only()) {
-                    assets_ = std::move(chd_fallback);
-                    std::cerr << "[Application] 3D view unavailable (" << err_3d
-                              << "); loaded 2D sprite archive and falling back to 2D view" << std::endl;
-                } else if (!config_.headless) {
-                    std::cerr << "[Application] Failed to initialize 3D view (" << err_3d
-                              << ") and no 2D sprite archive (" << config_.chd_path
-                              << ") is available for fallback; ensure assets/models_3d/ packs are installed."
-                              << std::endl;
-                    shutdown();
-                    return false;
-                } else {
-                    std::cerr << "[Application] 3D view unavailable (" << err_3d
-                              << "); continuing headless with metadata-only assets" << std::endl;
-                }
-            } else {
-                std::cerr << "[Application] 3D view unavailable (" << err_3d << "); falling back to 2D view" << std::endl;
-            }
-        } else if (!config_.headless && renderer_->uses_hardware_cursor_3d()) {
+            std::cerr << "[Application] Failed to initialize 3D view (" << err_3d
+                      << "); ensure OpenGL 3.3 Core / WebGL2 and assets/models_3d/ packs are installed."
+                      << std::endl;
+            shutdown();
+            return false;
+        }
+        if (renderer_->uses_hardware_cursor_3d()) {
             SDL_ShowCursor(SDL_ENABLE);
             if (!pointer_outside_) renderer_->apply_hardware_cursor_3d(CursorType::Normal);
         }

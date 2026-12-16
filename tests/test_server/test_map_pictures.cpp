@@ -726,7 +726,7 @@ int main(int argc, char* argv[]) {
     // =================================================================================================================================================
     const char* const thumb_env = std::getenv("ANTS_THUMB");
     const std::string thumb = thumb_env != nullptr ? thumb_env : std::string();
-    const std::string archive = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+    const std::string archive = std::string(ANTS_SOURCE_DIR) + "/assets/ui_3d/mapmaker_atlas_3d/atlas.json";
 
     // the size of a PNG (IHDR) and its frame: the server's own look at it; the pixels are looked at by tests/scripts/test_thumbnail_png.py with the zlib of Python
     const auto size_of_png = [](const std::string& png, uint32_t& w, uint32_t& h) {

@@ -45,8 +45,7 @@ bool Renderer::render_world_image(const ants::assets::LevelData& level, const an
         if (why != nullptr) *why = reason;
         return false;
     };
-    if (!backend_ || archive_ == nullptr || !texture_cache_) return fail("the renderer is not up");
-    if (archive_->is_metadata_only()) return fail("metadata-only archive has no 2D sprite pixels");
+    if (!backend_ || archive_ == nullptr) return fail("the renderer is not up");
     if (!backend_->supports_render_targets()) return fail("the device has no render targets");
     const int64_t cols = level.width();
     const int64_t rows = level.height();

@@ -231,13 +231,8 @@ endif()
 
 # The programs of tools/ (below: not part of the normal build, but CMake needs their source files at configure time). -DANTS_BUILD_TOOLS=OFF leaves them out, so that a build that does not
 # make them does not need the folder tools/ at all (and the first, long layer of a container build does not change when a file there does). It needs BUILD_TESTS=OFF: the tests run the tools.
-option(ANTS_BUILD_TOOLS "Define the programs of tools/ (gen_food_footprints, map_sweep, bot_arena, bot_watch, replay_tool, lvl_tool)" ON)
-# Table generator (not part of the normal build): writes src/ants_sim/food_footprints_data.inc from Original-Ants/ants.chd
-#   cmake --build build --target gen_food_footprints && ./build/gen_food_footprints > src/ants_sim/food_footprints_data.inc
+option(ANTS_BUILD_TOOLS "Define the programs of tools/ (map_sweep, bot_arena, bot_watch, replay_tool, lvl_tool, gen_tutorial_map)" ON)
 if(NOT EMSCRIPTEN AND ANTS_BUILD_TOOLS)
-    add_executable(gen_food_footprints EXCLUDE_FROM_ALL tools/gen_food_footprints.cpp)
-    target_link_libraries(gen_food_footprints PRIVATE ants_sim ants_assets ants_test_paths)
-
     # Map sweep (not part of the normal build): plays every map of a folder headless with the real engine (loads, determinism, speed, memory)
     #   cmake --build build --target map_sweep && ./build/map_sweep <maps-folder> --out report.json   (./build/map_sweep --selftest checks the tool itself)
     find_package(Threads REQUIRED)

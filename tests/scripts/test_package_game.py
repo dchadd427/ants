@@ -71,11 +71,13 @@ def make_source(root, version="1.2.3"):
     write(os.path.join(root, "THIRD_PARTY_NOTICES.md"), "notices\n")
     os.makedirs(os.path.join(root, "assets", "ui_3d"), exist_ok=True)
     shutil.copyfile(os.path.join(REPO, "assets", "ui_3d", "app_icon_3d.png"), os.path.join(root, "assets", "ui_3d", "app_icon_3d.png"))
-    for name in ("ants.chd", "INTRO.MID", "INTRO.mp3", "LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf", "LibreFranklin-OFL.txt"):
-        write(os.path.join(root, "Original-Ants", name), made_up_bytes(name))
+    write(os.path.join(root, "assets", "metadata", "anim_meta.bin"), made_up_bytes("anim_meta.bin"))
+    write(os.path.join(root, "assets", "audio", "midi", "INTRO.MID"), made_up_bytes("INTRO.MID"))
+    write(os.path.join(root, "assets", "audio", "music", "INTRO.mp3"), made_up_bytes("INTRO.mp3"))
+    write(os.path.join(root, "assets", "audio", "sfx", "sound_000_buttonclick.wav"), made_up_bytes("sound_000.wav"))
     for name in ("TREASURE.LVL", "TINY.LVL"):
-        write(os.path.join(root, "Original-Ants", "Maps", name), "map " + name)
-    for name in ("LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"):
+        write(os.path.join(root, "assets", "maps", name), "map " + name)
+    for name in ("LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf", "LibreFranklin-OFL.txt", "LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"):
         write(os.path.join(root, "assets", "fonts", name), made_up_bytes(name))
     write(os.path.join(root, "assets", "tutorial", "TUTORIAL.LVL"), "map TUTORIAL.LVL")
     for name in ("ants_logo.png", "btn_icons.png"):
@@ -103,8 +105,9 @@ def run_tool(*args, env=None):
 
 
 EXPECTED_DATA = {
-    "Original-Ants/ants.chd", "Original-Ants/INTRO.MID", "Original-Ants/INTRO.mp3", "Original-Ants/LibreFranklin-Medium.ttf", "Original-Ants/LibreFranklin-Black.ttf",
-    "Original-Ants/LibreFranklin-OFL.txt", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/TINY.LVL", "assets/fonts/LibreBaskerville-Regular.ttf",
+    "assets/metadata/anim_meta.bin", "assets/audio/midi/INTRO.MID", "assets/audio/music/INTRO.mp3", "assets/audio/sfx/sound_000_buttonclick.wav",
+    "assets/fonts/LibreFranklin-Medium.ttf", "assets/fonts/LibreFranklin-Black.ttf", "assets/fonts/LibreFranklin-OFL.txt",
+    "assets/maps/TREASURE.LVL", "assets/maps/TINY.LVL", "assets/fonts/LibreBaskerville-Regular.ttf",
     "assets/fonts/LibreBaskerville-OFL.txt", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/ui_3d/app_icon_3d.png", "assets/ui_3d/btn_icons.png", "LICENSE", "THIRD_PARTY_NOTICES.md",
 }
 
@@ -157,7 +160,7 @@ class TheWindowsDownload(Folders):
         with zipfile.ZipFile(self.make()) as z:
             mode = {i.filename: (i.external_attr >> 16) & 0o777 for i in z.infolist()}
         self.assertEqual(mode["Ants-1.2.3/AntsRemake.exe"], 0o755)
-        self.assertEqual(mode["Ants-1.2.3/Original-Ants/ants.chd"], 0o644)
+        self.assertEqual(mode["Ants-1.2.3/assets/metadata/anim_meta.bin"], 0o644)
 
     def test_two_runs_on_the_same_files_make_the_same_bytes(self):
         env = dict(os.environ, SOURCE_DATE_EPOCH="1700000000")
@@ -179,29 +182,29 @@ class TheWindowsDownload(Folders):
         os.remove(os.path.join(self.build, "src", "ants_app", "ants.exe"))
         self.assertNotEqual(self.package("windows").returncode, 0)
         make_build(self.build)
-        os.remove(os.path.join(self.root, "Original-Ants", "ants.chd"))
+        os.remove(os.path.join(self.root, "assets", "metadata", "anim_meta.bin"))
         result = self.package("windows")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("ants.chd", result.stderr)
+        self.assertIn("anim_meta.bin", result.stderr)
         self.assertFalse(os.path.exists(self.out) and os.listdir(self.out))
 
 
     @unittest.skipIf(WINDOWS, "a link needs a privilege on Windows")
     def test_a_link_in_a_data_folder_is_never_followed_and_never_packaged(self):
-        link = os.path.join(self.root, "Original-Ants", "INTRO.mp3")
+        link = os.path.join(self.root, "assets", "audio", "music", "INTRO.mp3")
         os.remove(link)
         os.symlink("Ants.exe", link)                                                       # (to the planted stand-in for the original program: a file whose name is on no list but whose bytes must not ride along)
         with zipfile.ZipFile(self.make()) as z:
             names = z.namelist()
             data = b"".join(z.read(n) for n in names)
-        self.assertNotIn("Ants-1.2.3/Original-Ants/INTRO.mp3", names)
+        self.assertNotIn("Ants-1.2.3/assets/audio/music/INTRO.mp3", names)
         self.assertNotIn(b"must not be packaged", data)
 
     def test_a_file_whose_first_bytes_are_not_what_its_name_says_is_refused_and_no_program_gets_in_under_a_data_name(self):
         elf, script = b"\x7fELF\x02\x01\x01", b"#!/bin/sh\nexit 0\n"
-        wrong = (("Original-Ants/INTRO.mp3", PROGRAM_BYTES), ("Original-Ants/INTRO.mp3", b"just some text"), ("Original-Ants/LibreFranklin-Black.ttf", PROGRAM_BYTES),
-                 ("Original-Ants/LibreFranklin-Medium.ttf", b"just some text"), ("assets/ui_3d/ants_logo.png", b"just some text"), ("assets/ui_3d/btn_icons.png", PNG_START + b"x" * 8 + b"MZ"),
-                 ("Original-Ants/Maps/TINY.LVL", PROGRAM_BYTES), ("Original-Ants/LibreFranklin-OFL.txt", elf), ("assets/fonts/LibreBaskerville-OFL.txt", script), ("LICENSE", PROGRAM_BYTES))
+        wrong = (("assets/audio/music/INTRO.mp3", PROGRAM_BYTES), ("assets/audio/music/INTRO.mp3", b"just some text"), ("assets/fonts/LibreFranklin-Black.ttf", PROGRAM_BYTES),
+                 ("assets/fonts/LibreFranklin-Medium.ttf", b"just some text"), ("assets/ui_3d/ants_logo.png", b"just some text"), ("assets/ui_3d/btn_icons.png", PNG_START + b"x" * 8 + b"MZ"),
+                 ("assets/maps/TINY.LVL", PROGRAM_BYTES), ("assets/fonts/LibreFranklin-OFL.txt", elf), ("assets/fonts/LibreBaskerville-OFL.txt", script), ("LICENSE", PROGRAM_BYTES))
         for rel, content in wrong:
             with self.subTest(file=rel, starts=content[:4]):
                 write(os.path.join(self.root, rel), content)
@@ -210,12 +213,12 @@ class TheWindowsDownload(Folders):
                 self.assertIn(rel, result.stderr)
                 self.assertFalse(os.path.exists(self.out) and os.listdir(self.out))
                 make_source(self.root)
-        write(os.path.join(self.root, "Original-Ants", "INTRO.mp3"), b"\xff\xfb\x90\x00 an audio frame, no tag")
+        write(os.path.join(self.root, "assets", "audio", "music", "INTRO.mp3"), b"\xff\xfb\x90\x00 an audio frame, no tag")
         self.make()                                                                         # (the other start that an MP3 file has)
 
     @unittest.skipUnless(shutil.which("git"), "needs git")
     def test_in_a_git_checkout_only_the_files_that_git_tracks_are_packaged(self):
-        local = ("Original-Ants/EXTRA.mp3", "Original-Ants/Maps/LOCAL.LVL")                   # (a file that a pattern names and that only this machine has)
+        local = ("assets/audio/music/EXTRA.mp3", "assets/maps/LOCAL.LVL")                   # (a file that a pattern names and that only this machine has)
         for rel in local:
             write(os.path.join(self.root, rel), made_up_bytes(rel))
         with zipfile.ZipFile(self.make()) as z:
@@ -310,7 +313,7 @@ class TheDryRun(Folders):
             result = self.package(os_name, "--dry-run")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn(program, result.stdout)
-            self.assertIn("Original-Ants/ants.chd", result.stdout)
+            self.assertIn("assets/metadata/anim_meta.bin", result.stdout)
             self.assertNotIn("Ants.exe", result.stdout.replace("AntsRemake.exe", ""))
             self.assertFalse(os.path.exists(self.out))
 
@@ -324,7 +327,7 @@ class TheDryRun(Folders):
 
 class TheGuards(unittest.TestCase):
     def test_a_file_that_the_game_does_not_read_from_its_data_folders_is_refused(self):
-        pg.check_data_names(["Original-Ants/ants.chd", "Original-Ants/Maps/TINY.LVL", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/fonts/LibreBaskerville-Regular.ttf", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
+        pg.check_data_names(["assets/metadata/anim_meta.bin", "assets/maps/TINY.LVL", "assets/tutorial/TUTORIAL.LVL", "assets/ui_3d/ants_logo.png", "assets/fonts/LibreBaskerville-Regular.ttf", "AntsRemake.exe", "bin/ants", "lib/libSDL2-2.0.so.0"])
         for bad in ("Original-Ants/Ants.exe", "ants.EXE", "Ants.app/Contents/Ants.exe", "Original-Ants/notes.txt", "Original-Ants/Maps/sub/TINY.LVL", "assets/other.png", "assets/ui_3d/a.psd"):
             with self.assertRaises(pg.PackageError, msg=bad):
                 pg.check_data_names([bad])
@@ -338,15 +341,15 @@ class TheGuards(unittest.TestCase):
     @unittest.skipIf(WINDOWS, "a link needs a privilege on Windows")
     def test_a_link_is_refused_where_the_files_lie_on_disk_whatever_it_points_to(self):
         with tempfile.TemporaryDirectory() as tmp:
-            write(os.path.join(tmp, "Original-Ants", "ants.chd"), "data")
+            write(os.path.join(tmp, "assets", "metadata", "anim_meta.bin"), "data")
             write(os.path.join(tmp, "elsewhere.mp3"), MP3_START + b"x")
-            pg.check_data_names(["Original-Ants/ants.chd"], pg.Path(tmp))
-            os.symlink(os.path.join(tmp, "elsewhere.mp3"), os.path.join(tmp, "Original-Ants", "INTRO.mp3"))
-            pg.check_data_names(["Original-Ants/INTRO.mp3"])                                 # (the names alone are fine: it is the disk that tells)
+            pg.check_data_names(["assets/metadata/anim_meta.bin"], pg.Path(tmp))
+            os.symlink(os.path.join(tmp, "elsewhere.mp3"), os.path.join(tmp, "assets", "audio", "music", "INTRO.mp3"))
+            pg.check_data_names(["assets/audio/music/INTRO.mp3"])                                 # (the names alone are fine: it is the disk that tells)
             with self.assertRaises(pg.PackageError):
-                pg.check_data_names(["Original-Ants/INTRO.mp3"], pg.Path(tmp))
-            self.assertEqual(pg.folder_links(pg.Path(tmp)), ["Original-Ants/INTRO.mp3"])
-            self.assertNotIn("Original-Ants/INTRO.mp3", [rel for _, rel in pg.folder_files(pg.Path(tmp))])
+                pg.check_data_names(["assets/audio/music/INTRO.mp3"], pg.Path(tmp))
+            self.assertEqual(pg.folder_links(pg.Path(tmp)), ["assets/audio/music/INTRO.mp3"])
+            self.assertNotIn("assets/audio/music/INTRO.mp3", [rel for _, rel in pg.folder_files(pg.Path(tmp))])
 
     def test_the_first_bytes_of_a_file_must_be_what_its_name_says_and_never_a_program(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,7 +370,7 @@ class TheGuards(unittest.TestCase):
         files = pg.data_files(pg.Path(REPO))
         names = {rel for _, rel in files}
         pg.check_data_names(names, pg.Path(REPO))                                             # (the names, the links and the first bytes of the real files)
-        for needed in ("Original-Ants/ants.chd", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/INTRO.MID", "assets/fonts/LibreBaskerville-Regular.ttf", "assets/ui_3d/ants_logo.png"):
+        for needed in ("assets/metadata/anim_meta.bin", "assets/maps/TREASURE.LVL", "assets/audio/midi/INTRO.MID", "assets/fonts/LibreBaskerville-Regular.ttf", "assets/ui_3d/ants_logo.png"):
             self.assertIn(needed, names)
         self.assertTrue(all(os.path.isfile(src) for src, _ in files))
 
@@ -462,7 +465,7 @@ class TheGuards(unittest.TestCase):
         # Valid zip and tar.gz archives unpack cleanly into dest
         with tempfile.TemporaryDirectory() as tmp:
             src_folder = pg.Path(tmp) / "src"
-            write(str(src_folder / "Original-Ants" / "ants.chd"), b"chd-bytes")
+            write(str(src_folder / "assets" / "metadata" / "anim_meta.bin"), b"chd-bytes")
             write(str(src_folder / "ants"), b"#!/bin/sh\n")
             write(str(src_folder / pg.WINDOWS_PROGRAM), b"MZ")
             zip_path = pg.Path(tmp) / "Ants-1.2.3-windows-x86_64.zip"
@@ -470,8 +473,8 @@ class TheGuards(unittest.TestCase):
             zip_dest = pg.Path(tmp) / "zip_dest"
             zip_dest.mkdir()
             names, program, data_root = pg.unpack(zip_path, zip_dest)
-            self.assertIn("Ants-1.2.3/Original-Ants/ants.chd", names)
-            self.assertEqual((data_root / "Original-Ants" / "ants.chd").read_bytes(), b"chd-bytes")
+            self.assertIn("Ants-1.2.3/assets/metadata/anim_meta.bin", names)
+            self.assertEqual((data_root / "assets" / "metadata" / "anim_meta.bin").read_bytes(), b"chd-bytes")
             self.assertTrue(program.is_file())
 
             tar_path = pg.Path(tmp) / "Ants-1.2.3-linux-x86_64.tar.gz"
@@ -479,8 +482,8 @@ class TheGuards(unittest.TestCase):
             tar_dest = pg.Path(tmp) / "tar_dest"
             tar_dest.mkdir()
             names, program, data_root = pg.unpack(tar_path, tar_dest)
-            self.assertIn("Ants-1.2.3/Original-Ants/ants.chd", names)
-            self.assertEqual((data_root / "Original-Ants" / "ants.chd").read_bytes(), b"chd-bytes")
+            self.assertIn("Ants-1.2.3/assets/metadata/anim_meta.bin", names)
+            self.assertEqual((data_root / "assets" / "metadata" / "anim_meta.bin").read_bytes(), b"chd-bytes")
             self.assertTrue(program.is_file())
 
     def test_check_requires_packaged_binary_to_reject_loopback_server_unless_allow_dev_build(self):
@@ -502,7 +505,7 @@ class TheGuards(unittest.TestCase):
                 if "--screenshot" in cmd:
                     shot = cmd[cmd.index("--screenshot") + 1]
                     write(shot, b"BM" + b"\x00" * 1_100_000)
-                    font = os.path.join(os.path.dirname(cmd[0]), "Original-Ants", "LibreFranklin-Black.ttf")
+                    font = os.path.join(os.path.dirname(cmd[0]), "assets", "fonts", "LibreFranklin-Black.ttf")
                     return subprocess.CompletedProcess(cmd, 0, "[Renderer] Numbers font: %s\n" % font, "")
                 if "--server" in cmd:
                     if reject_loopback[0]:
@@ -564,7 +567,7 @@ class TheLinuxDownload(Folders):
         folder = os.path.join(self.tmp.name, "folder")
         write(os.path.join(folder, "ants"), "#!/bin/sh\n")
         os.chmod(os.path.join(folder, "ants"), 0o755)
-        write(os.path.join(folder, "Original-Ants", "ants.chd"), "data")
+        write(os.path.join(folder, "assets", "metadata", "anim_meta.bin"), "data")
         write(os.path.join(folder, "bin", "ants"), "elf")
         os.chmod(os.path.join(folder, "bin", "ants"), 0o755)
         made = []
@@ -575,9 +578,9 @@ class TheLinuxDownload(Folders):
         self.assertEqual(pg.sha256_of(pg.Path(made[0])), pg.sha256_of(pg.Path(made[1])))
         with tarfile.open(made[0]) as tar:
             members = {m.name: m for m in tar.getmembers()}
-        self.assertEqual(sorted(members), ["Ants-1.2.3", "Ants-1.2.3/Original-Ants", "Ants-1.2.3/Original-Ants/ants.chd", "Ants-1.2.3/ants", "Ants-1.2.3/bin", "Ants-1.2.3/bin/ants"])
+        self.assertEqual(sorted(members), ["Ants-1.2.3", "Ants-1.2.3/ants", "Ants-1.2.3/assets", "Ants-1.2.3/assets/metadata", "Ants-1.2.3/assets/metadata/anim_meta.bin", "Ants-1.2.3/bin", "Ants-1.2.3/bin/ants"])
         self.assertEqual(members["Ants-1.2.3/bin/ants"].mode, 0o755)
-        self.assertEqual(members["Ants-1.2.3/Original-Ants/ants.chd"].mode, 0o644)
+        self.assertEqual(members["Ants-1.2.3/assets/metadata/anim_meta.bin"].mode, 0o644)
         self.assertEqual((members["Ants-1.2.3/ants"].uid, members["Ants-1.2.3/ants"].uname), (0, ""))
 
     @unittest.skipUnless(sys.platform.startswith("linux") and CC, "needs Linux, ldd and a C compiler")
@@ -648,7 +651,7 @@ class TheMacApp(Folders):
             icon = f.read()
         self.assertEqual(icon[:4], b"icns")
         self.assertEqual(int.from_bytes(icon[4:8], "big"), len(icon))
-        self.assertTrue(os.path.isfile(os.path.join(app, "Resources", "Original-Ants", "ants.chd")))
+        self.assertTrue(os.path.isfile(os.path.join(app, "Resources", "assets", "metadata", "anim_meta.bin")))
 
     def test_a_universal_program_keeps_both_architectures_in_the_program_and_in_its_libraries(self):
         self.compile_pair(["arm64", "x86_64"])
@@ -848,7 +851,7 @@ if [ -n "$server" ] && [ "%(release_build)s" = "1" ]; then
 fi
 if [ -z "$shot" ]; then exit 0; fi
 echo "[Renderer] High-quality TrueType font loaded: /Windows/Fonts/framd.ttf"
-echo "[Renderer] Numbers font: %(font)s/Original-Ants/LibreFranklin-Black.ttf"
+echo "[Renderer] Numbers font: %(font)s/assets/fonts/LibreFranklin-Black.ttf"
 %(extra)s
 printf 'BM' > "$shot"
 head -c 1500000 /dev/zero >> "$shot"
@@ -917,7 +920,7 @@ class TheCheck(Folders):
 
     def test_a_download_without_its_license_or_its_archive_fails(self):
         good = self.download()
-        for missing in ("Ants-1.2.3/LICENSE", "Ants-1.2.3/Original-Ants/ants.chd"):
+        for missing in ("Ants-1.2.3/LICENSE", "Ants-1.2.3/assets/metadata/anim_meta.bin"):
             self.assertNotEqual(self.check(self.altered(good, drop=(missing,))).returncode, 0, missing)
 
     def test_a_library_with_no_license_text_in_the_download_fails_and_so_does_what_sdl2_ttf_carries(self):
@@ -932,16 +935,16 @@ class TheCheck(Folders):
 
     def test_a_link_in_the_download_fails_and_is_not_followed(self):
         good = self.download()
-        link = zipfile.ZipInfo("Ants-1.2.3/Original-Ants/INTRO.mp3")
+        link = zipfile.ZipInfo("Ants-1.2.3/assets/audio/music/INTRO.mp3")
         link.external_attr = (stat.S_IFLNK | 0o777) << 16
-        result = self.check(self.altered(good, drop=("Ants-1.2.3/Original-Ants/INTRO.mp3",), add=[(link, b"../AntsRemake.exe")]))
+        result = self.check(self.altered(good, drop=("Ants-1.2.3/assets/audio/music/INTRO.mp3",), add=[(link, b"../AntsRemake.exe")]))
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("link", result.stderr)
 
     def test_a_data_file_whose_first_bytes_are_not_what_its_name_says_fails(self):
         good = self.download()
-        for member, content in (("Ants-1.2.3/Original-Ants/INTRO.mp3", PROGRAM_BYTES), ("Ants-1.2.3/Original-Ants/LibreFranklin-Medium.ttf", b"plain text"), ("Ants-1.2.3/assets/ui_3d/ants_logo.png", b"plain text"),
-                                ("Ants-1.2.3/Original-Ants/ants.chd", PROGRAM_BYTES), ("Ants-1.2.3/licenses/SDL2/LICENSE.txt", PROGRAM_BYTES)):
+        for member, content in (("Ants-1.2.3/assets/audio/music/INTRO.mp3", PROGRAM_BYTES), ("Ants-1.2.3/assets/fonts/LibreFranklin-Medium.ttf", b"plain text"), ("Ants-1.2.3/assets/ui_3d/ants_logo.png", b"plain text"),
+                                ("Ants-1.2.3/assets/metadata/anim_meta.bin", PROGRAM_BYTES), ("Ants-1.2.3/licenses/SDL2/LICENSE.txt", PROGRAM_BYTES)):
             result = self.check(self.altered(good, replace={member: content}))
             self.assertNotEqual(result.returncode, 0, member)
             self.assertIn(member.split("/", 1)[1], result.stderr)
@@ -1006,7 +1009,7 @@ class ThePackagedGame(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         # (the face of the labels may be the system's own, which Windows has first; the face of the numbers is the package's file whichever face draws the labels)
         numbers = [line.split("Numbers font: ", 1)[1].strip() for line in result.stdout.splitlines() if "[Renderer] Numbers font: " in line]
-        self.assertEqual([os.path.realpath(path) for path in numbers], [os.path.realpath(os.path.join(self.data_root, "Original-Ants", "LibreFranklin-Black.ttf"))])
+        self.assertEqual([os.path.realpath(path) for path in numbers], [os.path.realpath(os.path.join(self.data_root, "assets", "fonts", "LibreFranklin-Black.ttf"))])
         with open(shot, "rb") as f:
             picture = f.read()
         self.assertEqual(picture[:2], b"BM")
@@ -1021,13 +1024,13 @@ class ThePackagedGame(unittest.TestCase):
         os.chmod(os.path.join(copy, os.path.basename(built_game())), 0o755)
         result = subprocess.run([os.path.join(copy, os.path.basename(built_game())), "--headless", "--screenshot", os.path.join(copy, "x.png")], capture_output=True, text=True, cwd=copy, timeout=60)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Original-Ants", result.stdout + result.stderr)
+        self.assertIn("anim_meta.bin", result.stdout + result.stderr)
 
     def test_a_game_that_runs_as_a_window_writes_nothing_into_the_package_or_the_working_folder(self):
         # (its settings, rejoin keys, replays and chat log go to the per-user folder that SDL names, src/ants_app/config_store.cpp; the folder of this test has a home of its own)
         before = self.files()
         shot = os.path.join(self.tmp.name, "kept.bmp")
-        result, elsewhere = self.start("--screenshot", shot, "--frames", "3", "--map-select")
+        result, elsewhere = self.start("--headless", "--screenshot", shot, "--frames", "3", "--map-select")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), before)
         self.assertEqual(os.listdir(elsewhere), [])

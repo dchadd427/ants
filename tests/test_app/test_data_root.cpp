@@ -106,9 +106,9 @@ Scratch& scratch() {
     return s;
 }
 
-// A folder that holds the marker of the data (a small file in the archive's place: the lookup asks whether the file is there, nothing reads it)
+// A folder that holds the marker of the data (a small file in anim_meta.bin's place: the lookup asks whether the file is there, nothing reads it)
 fs::path with_marker(const fs::path& folder) {
-    fs::create_directories(folder / "Original-Ants");
+    fs::create_directories(folder / "assets" / "metadata");
     std::ofstream(folder / kDataMarker, std::ios::binary) << "x";
     return folder;
 }
@@ -231,25 +231,27 @@ int main(int argc, char* argv[]) {
         cfg.default_map_path = "my map.lvl";
         cfg.use_data_root("/pkg/");
         ASSERT_EQ(cfg.data_root, std::string("/pkg/"));
-        ASSERT_EQ(cfg.chd_path, "/pkg/" + plain.chd_path);
+        ASSERT_EQ(cfg.anim_meta_path, "/pkg/" + plain.anim_meta_path);
         ASSERT_EQ(cfg.maps_dir, "/pkg/" + plain.maps_dir);
         ASSERT_EQ(cfg.midi_path, "/pkg/" + plain.midi_path);
         ASSERT_EQ(cfg.settings_path, std::string("my settings.ini"));
         ASSERT_EQ(cfg.default_map_path, std::string("my map.lvl"));
         cfg.use_data_root("/pkg/");
-        ASSERT_EQ(cfg.chd_path, "/pkg/" + plain.chd_path);                                          // (a second call does not put the folder in front twice)
+        ASSERT_EQ(cfg.anim_meta_path, "/pkg/" + plain.anim_meta_path);                                // (a second call does not put the folder in front twice)
     } TEST_END();
 
     TEST_CASE("DR3.1 A real application starts from a working folder that has no data when its config names the package's folder, and not without it") {
         const fs::path pkg = scratch().fresh("app_pkg");
-        fs::create_directories(pkg / "Original-Ants" / "Maps");
-        const fs::path source = fs::path(ORIGINAL_ASSETS_DIR);
-        fs::copy_file(source / "ants.chd", pkg / kDataMarker);
-        fs::copy_file(source / "Maps" / "TINY.LVL", pkg / "Original-Ants" / "Maps" / "TINY.LVL");
-        for (const char* file : {"INTRO.MID", "LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf"}) fs::copy_file(source / file, pkg / "Original-Ants" / file);
+        const fs::path src_root = fs::path(ANTS_SOURCE_DIR);
+        fs::create_directories(pkg / "assets" / "metadata");
+        fs::create_directories(pkg / "assets" / "maps");
+        fs::create_directories(pkg / "assets" / "audio" / "midi");
         fs::create_directories(pkg / "assets" / "fonts");
-        for (const char* file : {"LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"}) {
-            fs::copy_file(fs::path(ANTS_SOURCE_DIR) / "assets" / "fonts" / file, pkg / "assets" / "fonts" / file);
+        fs::copy_file(src_root / "assets" / "metadata" / "anim_meta.bin", pkg / kDataMarker);
+        fs::copy_file(src_root / "assets" / "maps" / "TINY.LVL", pkg / "assets" / "maps" / "TINY.LVL");
+        fs::copy_file(src_root / "assets" / "audio" / "midi" / "INTRO.MID", pkg / "assets" / "audio" / "midi" / "INTRO.MID");
+        for (const char* file : {"LibreFranklin-Medium.ttf", "LibreFranklin-Black.ttf", "LibreBaskerville-Regular.ttf", "LibreBaskerville-OFL.txt"}) {
+            fs::copy_file(src_root / "assets" / "fonts" / file, pkg / "assets" / "fonts" / file);
         }
         const fs::path elsewhere = scratch().fresh("app_cwd");
         const InFolder in(elsewhere);
@@ -273,11 +275,11 @@ int main(int argc, char* argv[]) {
         app.run_frame_with_delta(0.05f);
         std::cout.rdbuf(console);
         ASSERT_TRUE(started);
-        ASSERT_TRUE(log.str().find("Numbers font: " + with_separator(pkg) + "Original-Ants/LibreFranklin-Black.ttf") != std::string::npos);
+        ASSERT_TRUE(log.str().find("Numbers font: " + with_separator(pkg) + "assets/fonts/LibreFranklin-Black.ttf") != std::string::npos);
         ASSERT_TRUE(everything_under(pkg) == before);                                                // (nothing is written into the package: the settings and the rejoin keys go to the per-user folder)
     } TEST_END();
 
-    TEST_CASE("DR3.2 Interactive 3D Application::init fails closed when 3D view init fails on a metadata-only archive with no CHD fallback, while headless and CHD fallback succeed") {
+    TEST_CASE("DR3.2 Interactive 3D Application::init fails closed when 3D view init fails (no 2D fallback), while headless succeeds") {
         struct ScopedEnv {
             std::string name;
             std::string saved;
@@ -326,13 +328,10 @@ int main(int argc, char* argv[]) {
         const std::string root = find_data_root(std::string(), with_separator(pkg / "bin"));
         ASSERT_EQ(root, with_separator(pkg));
 
-        // 1. Interactive 3D launch with metadata-only assets and no CHD fallback MUST fail closed instead of opening a blank 2D viewport.
+        // 1. Interactive 3D launch under dummy driver (no OpenGL) MUST fail closed instead of falling back to 2D.
         {
             ApplicationConfig cfg;
             cfg.headless = false;
-            cfg.gl_backend = false;  // deterministically forces enable_view_3d() failure under both dummy and GPU drivers
-            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
-            cfg.view_mode_given = true;
             cfg.fullscreen = false;
             cfg.has_window_size = true;
             cfg.window_w = 640;
@@ -345,34 +344,11 @@ int main(int argc, char* argv[]) {
             ASSERT_FALSE(app.init(cfg));
         }
 
-        // 2. Headless 3D launch with metadata-only assets continues cleanly so headless simulation/UI tests are unaffected.
+        // 2. Headless launch with metadata-only assets continues cleanly so headless simulation/UI tests are unaffected.
         {
             ApplicationConfig cfg;
             cfg.headless = true;
-            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
-            cfg.view_mode_given = true;
             cfg.lan_port = 0;
-            cfg.use_data_root(root);
-
-            Application app;
-            ASSERT_TRUE(app.init(cfg));
-        }
-
-        // 3. When Original-Ants/ants.chd IS present alongside anim_meta.bin, interactive 3D failure loads the 2D CHD archive and falls back cleanly.
-        fs::create_directories(pkg / "Original-Ants");
-        fs::copy_file(fs::path(ORIGINAL_ASSETS_DIR) / "ants.chd", pkg / kDataMarker);
-        {
-            ApplicationConfig cfg;
-            cfg.headless = false;
-            cfg.gl_backend = false;
-            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
-            cfg.view_mode_given = true;
-            cfg.fullscreen = false;
-            cfg.has_window_size = true;
-            cfg.window_w = 640;
-            cfg.window_h = 360;
-            cfg.lan_port = 0;
-            cfg.settings_path = tmp_ini.string();
             cfg.use_data_root(root);
 
             Application app;

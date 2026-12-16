@@ -674,8 +674,7 @@ void Application::reset_all_settings() {
 #endif
     apply_graphics_settings();
 
-    const bool default_3d = (config_.view_mode == ApplicationConfig::ViewMode::View3D);
-    zoom_wanted_ = default_3d ? zoom::series(-2) : zoom::kNormal;
+    zoom_wanted_ = config_.headless ? zoom::kNormal : zoom::series(-2);
     apply_zoom_preference();
 
     display_mode_explicit_ = false;

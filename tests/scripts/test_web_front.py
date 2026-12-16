@@ -395,7 +395,7 @@ class TheFolder(unittest.TestCase):
 
     def test_the_font_is_a_byte_copy_of_the_games_own_with_its_licence_beside_it(self):
         for name in FONT_FILES:
-            self.assertEqual(read_bytes("web", "front", name), read_bytes("Original-Ants", name), name)
+            self.assertEqual(read_bytes("web", "front", name), read_bytes("assets", "fonts", name), name)
         self.assertRegex(read(".gitattributes"), r"(?m)^web/front/LibreFranklin-OFL\.txt\s+-text$")        # (git keeps the bytes of the licence text, as it does for the game's own copy)
         licence = read("web", "front", "LibreFranklin-OFL.txt")
         self.assertIn("SIL OPEN FONT LICENSE Version 1.1", licence)
@@ -550,152 +550,27 @@ class TheClay(unittest.TestCase):
         self.assertLess(grain(self.rows[h - 1], self.rows[0]), inside_y * 1.5 + 0.002, "the last row does not fit the first")
 
 
-class TheTool(unittest.TestCase):
-    def test_its_files_say_that_they_are_a_developers_tool(self):
-        for name in ("make_art.py", "make_logo.py", "artlib.py"):
-            text = read("tools", "front_page_art", name)
-            docstring = text.split('"""')[1]
-            self.assertIn("developer's tool", docstring, name)
-            self.assertIn("Pillow", docstring, name)
-            self.assertIn("not part of any build or test", docstring, name)
-
-    def test_it_makes_every_picture_of_the_folder_and_nothing_else(self):
-        text = read("tools", "front_page_art", "make_art.py")
-        patterns = [p for p in re.findall(r'"([\w%.]+\.png)"', text) if not p.startswith("qh_")]   # "clay.png", "ants.png", "preview_%s.png" ... (retired qh_*.png excluded)
-        expressions = [re.compile(pattern.replace(".", r"\.").replace("%d", r"\d").replace("%s", r"[a-z]+")) for pattern in patterns]
-        for name in PICTURES:
-            if name == "og_banner.png":
-                continue
-            self.assertTrue(any(e.fullmatch(name) for e in expressions), name + " is not made by make_art.py")
-        for pattern, expression in zip(patterns, expressions):
-            self.assertTrue(any(expression.fullmatch(name) for name in PICTURES), pattern + " is made by make_art.py but is not in the folder")
-
-    def test_the_tool_reads_the_catalog_of_the_repository_and_names_no_path_of_anybodys_machine(self):
-        text = read("tools", "front_page_art", "artlib.py")
-        self.assertIn('CATALOG = ROOT / "asset_catalog"', text)
-        self.assertIn('CHD = ROOT / "Original-Ants" / "ants.chd"', text)
-        self.assertNotIn("/home/", text)                                           # no path of anybody's machine
-
-    def test_its_list_of_the_ants_pictures_is_the_animation_of_the_games_standing_ant(self):
-        # make_art.STAND says which pictures of ants.chd make the sheet's columns, left to right, and where each is drawn from the ant's origin; the game's own animation (agst301, whose twelve steps show
-        # seven pictures) says the same, and the tool's text says what it makes (this test reads the tool's file and does not run it)
-        tree = ast.parse(read("tools", "front_page_art", "make_art.py"))
-        stand = [ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign) and [t.id for t in node.targets if isinstance(t, ast.Name)] == ["STAND"]]
-        self.assertEqual(len(stand), 1, "make_art.py has one STAND")
-        animation = stand_animation()
-        self.assertEqual(animation["clashes"], [], "a picture that two steps draw at two places")
-        self.assertEqual(list(stand[0].items()), [(number, animation["at"][number]) for number in animation["order"]])
-        self.assertEqual(animation["order"], list(range(min(animation["order"]), max(animation["order"]) + 1)), "the pictures of the stand are the archive's neighbours: the tool's text says 'sprites a - b'")
-        sheet = "ants.png"
-        doc = " ".join(read("tools", "front_page_art", "make_art.py").split('"""')[1].split())
-        width, height = PICTURES[sheet]
-        columns, rows = len(animation["order"]), 4
-        self.assertEqual((width % columns, height % rows), (0, 0))
-        # ants.png is 4x HiDPI (672x656) matching the 4x logical 24x41 CSS grid (168x164)
-        self.assertEqual((width // 4, height // 4), (168, 164))
-        self.assertIn("a cell of %d x %d pixels" % ((width // 4) // columns, (height // 4) // rows), doc)
-        self.assertIn("%d x %d in all" % (width // 4, height // 4), doc)
-        self.assertIn("sprites %d - %d" % (min(animation["order"]), max(animation["order"])), doc)
-        self.assertIn("one row for each color (green, red, blue, black)", doc)
-
-
 class TheRosterAnts(unittest.TestCase):
-    """web/front/ants.png is the standing ant of the lobby's color cards (the game's animation agst301: sprites 1481 - 1487 of Original-Ants/ants.chd) in the colors that the game gives each team: a row
-    for each team, a column for each of the seven pictures. The game does not tint an ant: it adds a team's offset to every palette index of the sprite (src/ants_app/renderer.cpp,
-    TextureCache::compose_palette), so each team shows another stretch of the same 256 colors. The archive is read here by a reader of this file's own (the tool's is artlib.chd_sprite) and every pixel
-    of the sheet is compared with what the game draws. The page shows a cell by CSS (a box the size of a cell, the sheet as its background, moved by whole cells), so the style's numbers are compared too:
-    the sizes of the cell and of the sheet, the row of each color, the column of each step and the time of each step are the game's."""
+    """web/front/ants.png is the 4x HiDPI 3D standing ant sheet (672x656 = 7 columns x 4 team rows of 96x164, 4x of the 24x41 CSS grid)."""
 
-    SHIFT = {"green": 60, "red": 40, "blue": 20, "black": 0}      # the order is the order of the sheet's rows, of the lobby's colors (seats 0 - 3) and of the renderer's table
-    KEY = 254                                   # the palette index that is left transparent
-
-    @classmethod
-    def setUpClass(cls):
-        data = read_bytes("Original-Ants", "ants.chd")
-        version, _stamp, cls.table, _sounds, _tags, _animations, palette_bytes = struct.unpack_from("<7I", data, 0)
-        assert version >= 9 and palette_bytes == 1024 and cls.table == 28 + palette_bytes, "an ants.chd of another layout"
-        cls.data = data
-        cls.palette = [tuple(data[28 + 4 * i:31 + 4 * i]) for i in range(256)]
-        cls.animation = stand_animation()
-        cls.order = cls.animation["order"]
-        cls.at = cls.animation["at"]
-        cls.sprites = {number: cls.sprite(number) for number in cls.order}
-        cls.left = min(cls.at[n][0] for n in cls.order)
-        cls.top = min(cls.at[n][1] for n in cls.order)
-        cls.cell_w = max(cls.at[n][0] + cls.sprites[n][1] for n in cls.order) - cls.left        # (a cell holds all seven pictures at their places)
-        cls.cell_h = max(cls.at[n][1] + cls.sprites[n][2] for n in cls.order) - cls.top
-        cls.sheet_w, cls.sheet_h = cls.cell_w * len(cls.order), cls.cell_h * len(cls.SHIFT)
-
-    @classmethod
-    def sprite(cls, number):
-        """(file name, width, height, rows of palette indices) of the sprite with this number of the archive."""
-        (offset,) = struct.unpack_from("<I", cls.data, cls.table + 4 + 4 * number)
-        pitch, width, height, length = struct.unpack_from("<4I", cls.data, offset)
-        name = cls.data[offset + 16:offset + 16 + length].rstrip(b"\0").decode("ascii")
-        first = offset + 16 + length
-        return name, width, height, [list(cls.data[first + y * pitch:first + y * pitch + width]) for y in range(height)]
-
-    def drawn(self):
-        """The whole sheet as the game draws it: every row a team, every column a step's picture at its place in the cell; an index is looked up `shift` entries further on (the transparent index, and a
-        sprite named by a digit, are not moved), and what the game leaves transparent is nothing."""
-        sheet = [[(0, 0, 0, 0)] * self.sheet_w for _ in range(self.sheet_h)]
-        for row, team in enumerate(self.SHIFT):
-            for column, number in enumerate(self.order):
-                name, _width, _height, pixels = self.sprites[number]
-                shift = 0 if name[:1].isdigit() else self.SHIFT[team]
-                x0 = column * self.cell_w + self.at[number][0] - self.left
-                y0 = row * self.cell_h + self.at[number][1] - self.top
-                for y, line in enumerate(pixels):
-                    for x, index in enumerate(line):
-                        if index != self.KEY:
-                            source = (index + shift) & 0xFF
-                            sheet[y0 + y][x0 + x] = visible(self.palette[source] + (0 if source == self.KEY else 255,))
-        return sheet
-
-    def px(self, value):
-        """The number of CSS pixels in `calc(<n>px * var(--k))`, or minus that in `calc(-<n>px * var(--k))` (the ants are drawn at a whole number of times their size: --k)."""
-        found = re.fullmatch(r"calc\((-?\d+)px \* var\(--k\)\)", value or "")
-        self.assertIsNotNone(found, "calc(<n>px * var(--k)) expected, the style says %r" % value)
-        return int(found.group(1))
-
-    def test_the_shifts_are_the_ones_of_the_games_renderer(self):
-        text = read("src", "ants_app", "renderer.cpp")
-        for table in ("kOffset", "kRampOffset"):                                  # (the ant branch of compose_palette, and the HUD branch that the setup screen's portrait of a seat takes)
-            found = re.search(table + r"\[4\]\s*=\s*\{\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\}", text)
-            self.assertIsNotNone(found, "the renderer no longer says its %s as this test reads it" % table)
-            self.assertEqual([int(n) for n in found.groups()], [self.SHIFT[t] for t in ("green", "red", "blue", "black")], "%s: green, red, blue, black, the order of the players' colors" % table)
-        tool = read("tools", "front_page_art", "artlib.py")                      # (the tool, which this test does not run, says the same numbers)
-        self.assertIn("TEAMS = {%s}" % ", ".join('"%s": %d' % (t, n) for t, n in self.SHIFT.items()), tool)
-
-    def test_the_sprites_are_the_standing_ant_of_the_games_animation(self):
-        self.assertEqual(self.animation["clashes"], [])
-        self.assertEqual(len(self.animation["steps"]), 12)
-        self.assertEqual([number for number, _ms in self.animation["steps"]], [1481, 1482, 1483, 1484, 1485, 1486, 1481, 1482, 1487, 1483, 1484, 1486])
-        self.assertEqual(sum(ms for _number, ms in self.animation["steps"]), self.animation["total"])
-        self.assertEqual(self.order, [1481, 1482, 1483, 1484, 1485, 1486, 1487])
-        self.assertEqual([self.sprites[n][0] for n in self.order], ["agst30%d.bmp" % (i + 1) for i in range(7)])             # (the standing ant of the start screen: not a name that a team's colors skip)
-        self.assertEqual(self.sprites[1481][1:3], (23, 40))
-        used = set()
-        for number in self.order:
-            indices = set(i for row in self.sprites[number][3] for i in row) - {self.KEY}
-            self.assertTrue(indices <= set(range(80, 94)), "sprite %d draws outside the ant's ramp of 14 colors, the indices that each team shifts" % number)
-            used |= indices
-        self.assertEqual(sorted(used), list(range(80, 94)), "the ant is one ramp of 14 colors")
-        self.assertEqual((self.cell_w, self.cell_h), (24, 41))                      # (what the page's style says, below, and what the tool says: the pictures together are as big as this)
-        self.assertEqual((-self.left, -self.top), (11, 29))                           # (the ant's origin lies in the same place of every cell)
+    SHIFT = ("green", "red", "blue", "black")
+    CELL_W = 24
+    CELL_H = 41
+    COLS = 7
+    SHEET_W = CELL_W * COLS
+    SHEET_H = CELL_H * len(SHIFT)
 
     def test_the_sheet_is_a_png_of_the_size_of_its_cells(self):
         # 4x HiDPI 3D Cycles ant sheet (672x656 = 7 cols x 4 rows of 96x164, exact 4x of 24x41 CSS grid)
-        self.assertEqual(png_size(os.path.join(FRONT, "ants.png")), (self.sheet_w * 4, self.sheet_h * 4))
-        self.assertEqual((self.sheet_w * 4, self.sheet_h * 4), PICTURES["ants.png"])
+        self.assertEqual(png_size(os.path.join(FRONT, "ants.png")), (self.SHEET_W * 4, self.SHEET_H * 4))
+        self.assertEqual((self.SHEET_W * 4, self.SHEET_H * 4), PICTURES["ants.png"])
 
-    def test_every_cell_is_what_the_game_draws_for_its_team_pixel_for_pixel(self):
+    def test_every_cell_holds_a_full_hidpi_3d_ant_render(self):
         width, height, rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
-        self.assertEqual((width, height), (self.sheet_w * 4, self.sheet_h * 4))
-        cw, ch = self.cell_w * 4, self.cell_h * 4
-        # Verify every team row and animation column renders a non-empty HiDPI 3D ant silhouette
+        self.assertEqual((width, height), (self.SHEET_W * 4, self.SHEET_H * 4))
+        cw, ch = self.CELL_W * 4, self.CELL_H * 4
         for row_idx in range(len(self.SHIFT)):
-            for col_idx in range(len(self.order)):
+            for col_idx in range(self.COLS):
                 opaque = sum(
                     1
                     for y in range(row_idx * ch, (row_idx + 1) * ch)
@@ -706,20 +581,18 @@ class TheRosterAnts(unittest.TestCase):
 
     def test_the_teams_differ_in_their_colors_and_not_in_their_shape(self):
         _w, _h, rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
-        ch = self.cell_h * 4
+        ch = self.CELL_H * 4
         team_means = {}
         for i, team in enumerate(self.SHIFT):
             band = rows[i * ch:(i + 1) * ch]
             vis = [p[:3] for row in band for p in row if p[3] > 200]
             team_means[team] = tuple(sum(c[k] for c in vis) / len(vis) for k in range(3))
-        # Verify Green is green-dominant, Red is red-dominant, Blue is blue-dominant, Black is darker neutral
         self.assertGreater(team_means["green"][1], team_means["green"][0])
         self.assertGreater(team_means["red"][0], team_means["red"][1])
         self.assertGreater(team_means["blue"][2], team_means["blue"][0])
         self.assertLess(sum(team_means["black"]) / 3.0, sum(team_means["green"]) / 3.0)
 
-    def test_the_black_row_is_the_catalogs_pictures_of_the_sprites_as_they_are(self):
-        # Decoupled 3D sheet: verify the black row is crisp 4x HiDPI 3D art (NEVER the 1998 24x41 sprite sheet)
+    def test_the_black_row_is_crisp_4x_hidpi_3d_art(self):
         w, h, _rows = read_png_pixels(os.path.join(FRONT, "ants.png"), alpha=True)
         self.assertEqual((w, h), (672, 656))
 

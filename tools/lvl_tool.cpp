@@ -615,18 +615,26 @@ int blank(const Options& o, std::ostream& out, std::ostream& err) {
         usage(err);
         return 2;
     }
-    const std::string chd = o.chd.empty() ? std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd" : o.chd;
-    if (const int status = refuse_output(o.files[0], {chd}, err)) return status;
-    std::vector<uint8_t> archive;
-    uint64_t size = 0;
-    if (read_file(chd, kMostBytesRead, archive, size) != Reading::Read) {
-        err << "lvl_tool: cannot read " << chd << "\n";
-        return 2;
+    if (o.chd.empty()) {
+        if (const int status = refuse_output(o.files[0], {}, err)) return status;
+    } else {
+        if (const int status = refuse_output(o.files[0], {o.chd}, err)) return status;
     }
-    const std::vector<std::string> names = tile_names_from_chd(archive.data(), archive.size());
-    if (names.empty()) {
-        err << "lvl_tool: " << chd << " is no archive of the game (no tile names)\n";
-        return 2;
+    std::vector<std::string> names;
+    if (o.chd.empty()) {
+        names = lvl_core::tile_names();
+    } else {
+        std::vector<uint8_t> archive;
+        uint64_t size = 0;
+        if (read_file(o.chd, kMostBytesRead, archive, size) != Reading::Read) {
+            err << "lvl_tool: cannot read " << o.chd << "\n";
+            return 2;
+        }
+        names = tile_names_from_chd(archive.data(), archive.size());
+        if (names.empty()) {
+            err << "lvl_tool: " << o.chd << " is no archive of the game (no tile names)\n";
+            return 2;
+        }
     }
     if (o.extended && o.new_map) {
         err << "lvl_tool: --extended has its own limits (at most 1,024 a side and 262,144 cells): it takes no --new-map\n";

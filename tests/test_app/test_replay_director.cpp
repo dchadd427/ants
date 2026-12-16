@@ -684,7 +684,7 @@ int main(int argc, char* argv[]) {
 
         // Interactive click shielding + command emission + zero 1998 sprite draws
         assets::AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
         sim::SimulationEngine sim;
         sim.init(sample.level, 99u);
@@ -844,7 +844,7 @@ int main(int argc, char* argv[]) {
         } else {
             TEST_CASE("RD5.1 Live OpenGL 3.3 Core renders native 3D Replay & Live Spectate Docks with YouTube-style Activity Graph") {
                 assets::AssetArchive archive;
-                ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+                ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
                 ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
 
                 Gl2dBackend::configure_gl_attributes();

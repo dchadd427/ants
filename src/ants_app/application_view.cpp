@@ -18,7 +18,7 @@ namespace ants::app {
 // --zoom, else the settings' key `zoom` (a number from 0.05 to 2: the remake's own key, written when the player zooms), else 0.7071 (series(-2)) in 3D mode or 1 in 2D Classic.
 // A settings file never stops the game: a value that is not a zoom is reported and ignored.
 void Application::choose_zoom() {
-    const bool default_3d = !config_.headless && config_.view_mode == ApplicationConfig::ViewMode::View3D;
+    const bool default_3d = !config_.headless;
     zoom_wanted_ = default_3d ? zoom::series(-2) : zoom::kNormal;
     if (config_.zoom_given) {
         zoom_wanted_ = config_.zoom;
@@ -624,7 +624,7 @@ bool Application::wide_pages() const {
 void Application::update_picture() {
     map_select_.set_wide_layout(wide_setup());                                              // (the screen is drawn and answers the pointer as its wide version when the canvas is 960 x 540)
     const bool wide = wide_pages();
-    scorecard_.set_mode_3d(use_ui_3d() || (config_.headless && config_.view_mode == ApplicationConfig::ViewMode::View3D));  // (modern frosted-glass 3D scorecard in 3D mode)
+    scorecard_.set_mode_3d(use_ui_3d());  // (modern frosted-glass 3D scorecard for interactive 3D UI)
     scorecard_.set_screen(canvas().width, canvas().height, renderer_ ? renderer_->output_scale() : 1.0);       // (the 3D results page is laid out for the canvas and its output)
     scorecard_.set_wide_layout(wide);                                                       // (so are the results, the start menu and the quick help's button: they stand where the wide pages put them)
     start_menu_.set_wide_layout(wide);

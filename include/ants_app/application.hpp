@@ -129,12 +129,8 @@ struct ApplicationConfig {
     bool show_fps{false};
     bool show_fps_given{false};
     bool headless{false};
-    /// --gl-backend: use Gl2dBackend on an SDL_WINDOW_OPENGL GL 3.3 Core / WebGL2 context (falls back to Sdl2dBackend if GL fails; --headless stays on Sdl2dBackend).
-    bool gl_backend{false};
-    /// --view 2d | 3d: requested scene view mode (--view 3d implies --gl-backend; 3D rendering arrives in later phases).
-    enum class ViewMode : uint8_t { View2D, View3D };
-    ViewMode view_mode{ViewMode::View2D};
-    bool view_mode_given{false};
+    /// --gl-backend: always true for interactive 3D launches (Gl2dBackend + Renderer3D on GL 3.3 Core / WebGL2; --headless uses SDL dummy stub).
+    bool gl_backend{true};
     std::string lighting_preset{"day"};               // --lighting / --ambience day|sunset|night|twilight|overcast|storm|snow (3D world ambience preset)
     bool fog_of_war{false};                           // --fog / --fog-mode tactical|classic|off: Fog of War for local/direct matches
     sim::FogMode fog_mode{sim::FogMode::Tactical3State}; // 3-state Tactical Fog (default) or Classic 2-State Fog
@@ -153,17 +149,16 @@ struct ApplicationConfig {
     /// --no-zoom / --zoom-enabled on | off (the settings key `zoom_enabled` when the command line does not say): allows map zoom (Off locks to original 1:1 FOV).
     bool zoom_enabled{true};
     bool zoom_enabled_given{false};
-    CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides; 2D Classic ignores)
+    CustomTeamColors custom_team_colors{};            // --team-colors RRGGBB,... (optional 3D colony RGB overrides)
     std::string anim_meta_path{"assets/metadata/anim_meta.bin"};
-    std::string chd_path{"Original-Ants/ants.chd"};
-    std::string maps_dir{"assets/maps"};            // official *.lvl maps (falls back to Original-Ants/Maps if absent)
+    std::string maps_dir{"assets/maps"};            // official *.lvl maps
     std::string map_server_url;                     // --map-server http(s)://... (desktop community map server; auto-derived from --join-url when empty)
     std::string map_cache_dir;                      // --map-cache DIR (writable community map cache; defaults to <settings_dir>/maps_cache on desktop)
     std::string default_map_path;                   // --map: the map of a game that starts without the setup screen; empty: the map that the setup screen highlights (TREASURE.LVL, else the first of the list)
-    std::string midi_path{"Original-Ants/INTRO.MID"};
-    /// The folder that holds `Original-Ants/` and `assets/` for a game that was unpacked from a download (data_root.hpp), with a closing separator; empty: they are relative to the working folder, as they
-    /// are for a run from the repository. parse_arguments finds it; use_data_root() puts it in front of every path of the data that this config names (chd_path, maps_dir, midi_path), and the
-    /// application puts it in front of the files that it reads by name (the music pieces, the fonts).
+    std::string midi_path{"assets/audio/midi/INTRO.MID"};
+    /// The folder that holds `assets/` for a game that was unpacked from a download (data_root.hpp), with a closing separator; empty: they are relative to the working folder, as they
+    /// are for a run from the repository. parse_arguments finds it; use_data_root() puts it in front of every path of the data that this config names (anim_meta_path, maps_dir, midi_path), and the
+    /// application puts it in front of the files that it reads by name (the music pieces, the fonts, the 3D packs).
     std::string data_root;
     void use_data_root(const std::string& root);
     /// --settings: where the options are remembered (a file; the original keeps them in the registry). Empty: the per-user application folder (the browser's local

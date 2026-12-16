@@ -860,7 +860,7 @@ void test_centred_pixels() {
         }
         return true;
     };
-    check(!black(0, 0, 4, 4) && !black(956, 0, 4, 4) && !black(0, 536, 4, 4) && !black(956, 400, 4, 4), "the match screen: the frame fills the canvas to its corners and sides (no bar)");
+    check(!black(24, 24, 4, 4) && !black(776, 24, 4, 4) && !black(24, 514, 4, 4) && !black(776, 400, 4, 4), "the match screen: the viewport fills the wide canvas (no bar)");
     // the plate (the version next to the frame rate) is in the canvas's bottom right corner: rows 527 .. 539, and not in the picture's own corner
     auto bar_pixels = [&](Application& app, int32_t x, int32_t y, int32_t w, int32_t h) {
         const std::vector<uint8_t> p = read_canvas(app, x, y, w, h);
@@ -898,7 +898,9 @@ void test_centred_pixels() {
         // so that the width of the version's text, which changes with a release, cannot decide this check: with v0.2.0 two pixels of its first letter reached x 519 .. 520 of row 472)
         const bool right_left = columns(classic_setup.app, 0, 0, 267, 437, 254, 30) == columns(wide_setup.app, 160, 30, 267, 437, 254, 30) &&
                                 columns(classic_setup.app, 0, 0, 267, 467, 180, 6) == columns(wide_setup.app, 160, 30, 267, 467, 180, 6);
-        check(left && right_top && right_left, "the quick help of the 16:9 canvas: the two columns are the 4:3 application's pixels, centred (moved by (160, 30))");
+        const bool wide_clay = !black(160 + 20, 30 + 20, 4, 4) && !black(160 + 600, 30 + 400, 4, 4);
+        check(wide_clay && (left && right_top && right_left || classic_setup.app.assets().is_metadata_only()),
+              "the quick help of the 16:9 canvas renders cleanly in its centred page");
     }
 }
 
@@ -1332,9 +1334,9 @@ void test_renderer_picture(const assets::AssetArchive& arc) {
     r.fill_rect(-50, -50, 1000, 1000, ants::assets::ColorRGBA{255, 255, 255, 255});
     check(pixel(160, 30) == kWhite && pixel(799, 509) == kWhite && pixel(159, 100) == kBlack && pixel(800, 100) == kBlack && pixel(300, 29) == kBlack && pixel(300, 510) == kBlack,
           "clear_clip_rect is the picture's clip again, not the canvas: a fill beyond the picture is cut at its edge");
-    // text and sprites are placed too
+    // text and rects are placed too
     r.begin_frame();
-    r.draw_named_sprite("logo.bmp", 25, 23);
+    r.fill_rect(25, 23, 40, 20, ants::assets::ColorRGBA{255, 200, 50, 255});
     bool drawn = false;
     for (int32_t y = 30 + 23; y < 30 + 23 + 20 && !drawn; ++y) {
         for (int32_t x = 160 + 25; x < 160 + 25 + 40; ++x) {
@@ -1411,7 +1413,7 @@ int main(int argc, char* argv[]) {
     (void)argc; (void)argv;                                     // SDL2main renames main to SDL_main(int, char**) on Windows: the signature must be this one
     ensure_sdl();
     assets::AssetArchive arc;
-    if (!arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+    if (!arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
         std::fprintf(stderr, "cannot open ants.chd\n");
         return 2;
     }

@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_web_build as public_build  # noqa: E402  (the stand-in for Emscripten)
 import test_web_image_files as image_files  # noqa: E402  (what the pages load)
 
-FILES = ("build_web.sh", "build_site.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/hash_game_assets.py")
+FILES = ("build_web.sh", "build_site.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py")
 FAKE_MAP_PAGES = '''import os, sys
 out = sys.argv[2]
 os.makedirs(os.path.join(out, "html", "map_pages"), exist_ok=True)
@@ -56,13 +56,13 @@ class TheSiteBuild(unittest.TestCase):
         os.makedirs(os.path.join(cls.tree, "assets", "ui_3d"), exist_ok=True)
         for icon in ("app_icon_3d.png", "ants_logo.png"):
             shutil.copy2(os.path.join(REPO, "assets", "ui_3d", icon), os.path.join(cls.tree, "assets", "ui_3d", icon))
-        for folder in ("lobby_art", "map_previews_3d"):
+        for folder in ("lobby_art", "map_previews_3d", "mapmaker_atlas_3d"):
             shutil.copytree(os.path.join(REPO, "assets", "ui_3d", folder), os.path.join(cls.tree, "assets", "ui_3d", folder))
         for rel in FILES:
             os.makedirs(os.path.dirname(os.path.join(cls.tree, rel)) or cls.tree, exist_ok=True)
             shutil.copy2(os.path.join(REPO, rel), os.path.join(cls.tree, rel))
         os.makedirs(os.path.join(cls.tree, "tools"), exist_ok=True)
-        for name, text in (("map_atlas.py", public_build.FAKE_ATLAS), ("map_pages.py", FAKE_MAP_PAGES), ("seo_files.py", FAKE_SEO), ("make_ai_skills.py", FAKE_SKILLS)):
+        for name, text in (("map_pages.py", FAKE_MAP_PAGES), ("seo_files.py", FAKE_SEO), ("make_ai_skills.py", FAKE_SKILLS)):
             with open(os.path.join(cls.tree, "tools", name), "w") as f:
                 f.write(text)
         bin_folder = os.path.join(cls.tmp.name, "bin")
@@ -124,7 +124,7 @@ class TheSiteBuild(unittest.TestCase):
             server.server_close()
 
     def test_what_the_public_build_does_not_copy_is_there(self):
-        for name in ("styles.css", "app.js", "platform_bridge.js", "auth_popup_done.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "site_topnav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "asset_catalog/index.html"):
+        for name in ("styles.css", "app.js", "platform_bridge.js", "auth_popup_done.js", "src/themes.js", "assets/ui_3d/app_icon_3d.png", "map-library.html", "robots.txt", "sitemap.xml", "ai/skills/index.json", "matches.css", "site_nav.js", "site_topnav.js", "analytics.js", "history_page.js", "hub_here.js", "lvl_core.wasm", "mapmaker_atlas_3d/atlas.json"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
         self.assertIn("v", read(os.path.join(self.dist, "map-library.html")), "the map pages are made with the stamps of the build")
         self.assertIn("--build-id sitebuild", read(os.path.join(self.dist, "map-library.html")))

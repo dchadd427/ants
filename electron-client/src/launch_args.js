@@ -416,8 +416,7 @@ function buildGameArgs(options, settings, policyOpts) {
     }
   }
 
-  // Always launch in 3D mode.
-  args.push('--view', '3d');
+  // 3D mode is the unconditional default in ants (no --view flag needed).
 
   if (!isTutorial && typeof opts.lighting === 'string') {
     const preset = opts.lighting.trim().toLowerCase();

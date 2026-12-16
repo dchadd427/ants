@@ -356,7 +356,7 @@ void test_clock(const assets::AssetArchive& arc) {
     const int kBoxL = 61, kBoxR = 129, kBoxT = 4, kBoxB = 18;           // (right and bottom exclusive)
     const assets::Sprite* top = arc.find_sprite("x0y0.bmp");
     check(top != nullptr, "the top bar's art is there");
-    if (top != nullptr) {
+    if (top != nullptr && !top->pixels.empty()) {
         const uint8_t inside = top->get_pixel(static_cast<uint32_t>(kBoxL + 1), static_cast<uint32_t>(kBoxT + 1));
         bool plain_box = true;
         for (int y = kBoxT; y < kBoxB; ++y) {
@@ -522,11 +522,11 @@ void test_hud_pixels(const assets::AssetArchive& arc) {
     }
     // the fallback face (no Black file: the Medium) has no outline either
     set_output(rig, kOutputs[1]);
-    rig.renderer.set_number_font_path("Original-Ants/LibreFranklin-Medium.ttf");
+    rig.renderer.set_number_font_path("assets/fonts/LibreFranklin-Medium.ttf");
     check(darker_than_grey(rig, 90, "98765", 252, 51, NumberAlign::Right, false, 10) == 0, "the Medium (no Black file): plain glyphs, no outline either");
     check(darker_than_grey(rig, 90, "98765", 252, 51, NumberAlign::Right, true, 12) > 40, "...and the results page's are outlined in it");
     // no face, or the classic numbers: nothing is drawn and the caller draws the digit sprites
-    rig.renderer.set_number_font_path("Original-Ants/LibreFranklin-Black.ttf");
+    rig.renderer.set_number_font_path("assets/fonts/LibreFranklin-Black.ttf");
     rig.renderer.set_classic_numbers(true);
     check(!rig.renderer.draw_number_text("12", 75, 6, 10, 10, NumberAlign::Centre, assets::ColorRGBA{255, 255, 255, 255}, false) && !rig.renderer.draw_number_text("12", 75, 6, 10, 10, NumberAlign::Right, assets::ColorRGBA{255, 255, 255, 255}, false),
           "the classic numbers: a plain number is refused (the HUD draws its digit sprites)");

@@ -8,9 +8,6 @@ if(NOT EMSCRIPTEN)
     add_subdirectory(src/ants_ctl)        # control interface of the game server (strict JSON, authenticated HTTP on the loopback address): sockets, native only
     add_subdirectory(src/ants_server)     # the dedicated game server (rooms, a referee per room): native only
     add_subdirectory(src/ants_history)    # the history service (the match history of the recordings, counted on a thread of its own, and its public pages): native only
-    if(ANTS_BUILD_APP)
-        add_subdirectory(src/ants_thumb)  # the picture maker of the game server (a map file as the setup screen draws it, no window): ants_app's renderer on SDL's dummy driver
-    endif()
     if(BUILD_TESTS AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests")
         add_subdirectory(tests/test_db)
         add_subdirectory(tests/test_ctl)

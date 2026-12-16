@@ -24,7 +24,7 @@
   {
    "id": "lvl_tool_blank_writes_into_the_library",
    "file": "tools/lvl_tool.cpp",
-   "old": "    if (const int status = refuse_output(o.files[0], {chd}, err)) return status;\n",
+   "old": "        if (const int status = refuse_output(o.files[0], {}, err)) return status;\n",
    "new": "",
    "build": [
     "lvl_tool"
@@ -174,30 +174,6 @@
    "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
   },
   {
-   "id": "previews_are_drawn_into_the_library",
-   "file": "tools/map_previews.py",
-   "old": "    library_guard.require_writable(out)\n",
-   "new": "",
-   "build": [],
-   "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
-  },
-  {
-   "id": "previews_index_is_written_into_the_library",
-   "file": "tools/map_previews.py",
-   "old": "    library_guard.require_writable(os.path.join(str(folder), INDEX))\n",
-   "new": "",
-   "build": [],
-   "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
-  },
-  {
-   "id": "atlas_is_written_into_the_library",
-   "file": "tools/map_atlas.py",
-   "old": "    if any(part.lower() in (\"original-ants\", \"community-maps\")",
-   "new": "    if False and any(part.lower() in (\"original-ants\", \"community-maps\")",
-   "build": [],
-   "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
-  },
-  {
    "id": "mutate_changes_a_library_file",
    "file": "tools/mutate.py",
    "old": "        why = library_guard.write_refusal(os.path.join(args.root, m[\"file\"]))\n",
@@ -325,22 +301,6 @@
     "bot_arena"
    ],
    "test": "python3 -m unittest tests.scripts.test_library_guard"
-  },
-  {
-   "id": "atlas_exits_with_one",
-   "file": "tools/map_atlas.py",
-   "old": "        sys.exit(2)",
-   "new": "        sys.exit(1)",
-   "build": [],
-   "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
-  },
-  {
-   "id": "previews_exit_with_one",
-   "file": "tools/map_previews.py",
-   "old": "        sys.exit(2)",
-   "new": "        sys.exit(1)",
-   "build": [],
-   "test": "python3 -m unittest tests.scripts.test_library_guard.TheGuard tests.scripts.test_library_guard.ThePythonTools"
   }
  ]
 }

@@ -469,8 +469,8 @@ void Renderer::draw_deferred_scores() {
                 bool sign_pending = true;
                 int32_t x = s.wx;
                 const auto put = [&](int32_t anim_id, const std::string& glyph) {
-                    const AnimBounds b = anim_ink(anim_id);
-                    if (!b.valid) return;
+                    AnimBounds b = anim_ink(anim_id);
+                    if (!b.valid) b = AnimBounds{true, 0, 0, 8, 10};
                     const NumberPicture* pic = number_picture(glyph, height_px, outline_px);
                     if (pic == nullptr) return;
                     int32_t sx = 0;

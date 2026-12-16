@@ -1,196 +1,105 @@
 #include "e2e_framework.hpp"
 #include "e2e_model.hpp"
+#include <filesystem>
 
 using namespace e2e;
 
-static const std::string CHD_PATH = "Original-Ants/ants.chd";
-static const std::string MAP_DIR = "Original-Ants/Maps/";
+static const std::string META_PATH = "assets/metadata/anim_meta.bin";
+static const std::string SFX_DIR = "assets/audio/sfx/";
+static const std::string MAP_DIR = "assets/maps/";
 
-// =========================================================================
-// FEATURE 1: ants.chd Header & Palette (Milestone 1)
-// =========================================================================
-
-E2E_TIER1_TEST(Tier1_Assets, feat1_chd_header_magic_and_version, 1) {
-    CHDHeader hdr;
-    std::array<ColorRGBA, 256> palette;
-    bool ok = ChdReader::load_file(CHD_PATH, hdr, palette);
-    ASSERT_TRUE(ok);
-    ASSERT_EQ(hdr.version, 9u);
-    ASSERT_EQ(hdr.timestamp, 0x378d661cu);
-    ASSERT_EQ(hdr.palette_bytes, 1024u);
+static bool read_meta_header(const std::string& path, uint32_t& ver, uint32_t& sp_count, uint32_t& tag_count, uint32_t& anim_count) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    char magic[8] = {0};
+    f.read(magic, 8);
+    if (f.gcount() != 8 || std::memcmp(magic, "ANTSMETA", 8) != 0) return false;
+    auto rd32 = [&](uint32_t& out) -> bool {
+        uint8_t b[4] = {0, 0, 0, 0};
+        f.read(reinterpret_cast<char*>(b), 4);
+        if (f.gcount() != 4) return false;
+        out = static_cast<uint32_t>(b[0]) | (static_cast<uint32_t>(b[1]) << 8) |
+              (static_cast<uint32_t>(b[2]) << 16) | (static_cast<uint32_t>(b[3]) << 24);
+        return true;
+    };
+    return rd32(ver) && rd32(sp_count) && rd32(tag_count) && rd32(anim_count);
 }
 
-E2E_TIER1_TEST(Tier1_Assets, feat1_chd_offsets_integrity, 1) {
-    CHDHeader hdr;
-    std::array<ColorRGBA, 256> palette;
-    ASSERT_TRUE(ChdReader::load_file(CHD_PATH, hdr, palette));
-    ASSERT_EQ(hdr.table1_offset, 1052u);
-    ASSERT_EQ(hdr.table2_offset, 6835937u);
-    ASSERT_EQ(hdr.table3_offset, 7903773u);
-    ASSERT_EQ(hdr.table4_offset, 7903835u);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat1_palette_256_entries_rgb, 1) {
-    CHDHeader hdr;
-    std::array<ColorRGBA, 256> palette;
-    ASSERT_TRUE(ChdReader::load_file(CHD_PATH, hdr, palette));
-    // Verify all 256 colors are loaded
-    for (size_t i = 0; i < 256; ++i) {
-        if (i != 254) {
-            ASSERT_EQ(palette[i].a, 255u);
-        }
-    }
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat1_palette_transparency_color_key_254, 1) {
-    CHDHeader hdr;
-    std::array<ColorRGBA, 256> palette;
-    ASSERT_TRUE(ChdReader::load_file(CHD_PATH, hdr, palette));
-    // Index 254 is DirectDraw color key (RGB 255, 0, 255) and must have alpha == 0
-    ASSERT_EQ(palette[254].r, 255u);
-    ASSERT_EQ(palette[254].g, 0u);
-    ASSERT_EQ(palette[254].b, 255u);
-    ASSERT_EQ(palette[254].a, 0u);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat1_palette_team_color_ranges, 1) {
-    CHDHeader hdr;
-    std::array<ColorRGBA, 256> palette;
-    ASSERT_TRUE(ChdReader::load_file(CHD_PATH, hdr, palette));
-    // Team 1 Blue: indices 34..39
-    ASSERT_GT(palette[34].b, palette[34].r);
-    // Team 3 Green: indices 49..52
-    ASSERT_GT(palette[49].g, palette[49].r);
-    // Team 2 Red: indices 178..181
-    ASSERT_GT(palette[178].r, palette[178].g);
-    ASSERT_GT(palette[178].r, palette[178].b);
+static bool read_wav_header(const std::string& path, uint16_t& fmt_tag, uint16_t& channels, uint32_t& sample_rate, uint16_t& bits_per_sample) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return false;
+    uint8_t hdr[44] = {};
+    f.read(reinterpret_cast<char*>(hdr), 44);
+    if (f.gcount() < 36) return false;
+    if (std::memcmp(hdr, "RIFF", 4) != 0 || std::memcmp(hdr + 8, "WAVE", 4) != 0) return false;
+    fmt_tag = static_cast<uint16_t>(hdr[20] | (hdr[21] << 8));
+    channels = static_cast<uint16_t>(hdr[22] | (hdr[23] << 8));
+    sample_rate = static_cast<uint32_t>(hdr[24]) | (static_cast<uint32_t>(hdr[25]) << 8) |
+                  (static_cast<uint32_t>(hdr[26]) << 16) | (static_cast<uint32_t>(hdr[27]) << 24);
+    bits_per_sample = static_cast<uint16_t>(hdr[34] | (hdr[35] << 8));
+    return true;
 }
 
 // =========================================================================
-// FEATURE 2: Table 1 Paletted Sprites (Milestone 1)
+// FEATURE 1 & 2: Standalone ANTSMETA Metadata (Milestone 1)
 // =========================================================================
 
-E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_count_2794, 2) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, count, offsets));
-    ASSERT_EQ(count, 2794u);
-    ASSERT_EQ(offsets.size(), 2794u);
+E2E_TIER1_TEST(Tier1_Assets, feat1_anim_meta_header_magic_and_version, 1) {
+    uint32_t ver = 0, sp = 0, tags = 0, anims = 0;
+    ASSERT_TRUE(read_meta_header(META_PATH, ver, sp, tags, anims));
+    ASSERT_EQ(ver, 1u);
 }
 
-E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_dimensions_and_pitch, 2) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, count, offsets));
-    SpriteInfo spr;
-    ASSERT_TRUE(ChdReader::read_sprite(CHD_PATH, offsets[0], spr));
-    ASSERT_GT(spr.width, 0u);
-    ASSERT_GT(spr.height, 0u);
-    ASSERT_GE(spr.pitch, spr.width);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_filenames_null_terminated, 2) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, count, offsets));
-    SpriteInfo spr;
-    ASSERT_TRUE(ChdReader::read_sprite(CHD_PATH, offsets[0], spr));
-    ASSERT_FALSE(spr.filename.empty());
-    ASSERT_TRUE(spr.filename.find(".bmp") != std::string::npos);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_pixel_buffer_size, 2) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, count, offsets));
-    SpriteInfo spr;
-    ASSERT_TRUE(ChdReader::read_sprite(CHD_PATH, offsets[0], spr));
-    ASSERT_EQ(spr.pixels.size(), spr.pitch * spr.height);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_palette_indices_valid, 2) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, count, offsets));
-    SpriteInfo spr;
-    ASSERT_TRUE(ChdReader::read_sprite(CHD_PATH, offsets[10], spr));
-    bool has_valid_pixel = false;
-    for (uint8_t px : spr.pixels) {
-        if (px < 255) has_valid_pixel = true;
-    }
-    ASSERT_TRUE(has_valid_pixel);
+E2E_TIER1_TEST(Tier1_Assets, feat2_sprite_metadata_count_2794, 2) {
+    uint32_t ver = 0, sp = 0, tags = 0, anims = 0;
+    ASSERT_TRUE(read_meta_header(META_PATH, ver, sp, tags, anims));
+    ASSERT_EQ(sp, 2794u);
+    ASSERT_EQ(tags, 4u);
 }
 
 // =========================================================================
-// FEATURE 3: Table 2 PCM Audio Clips (Milestone 1)
+// FEATURE 3: Standalone PCM Audio Clips (assets/audio/sfx/*.wav)
 // =========================================================================
 
 E2E_TIER1_TEST(Tier1_Assets, feat3_sound_count_91, 3) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, count, offsets));
-    ASSERT_EQ(count, 91u);
-    ASSERT_EQ(offsets.size(), 91u);
+    uint32_t wav_count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(SFX_DIR)) {
+        if (entry.is_regular_file() && entry.path().extension() == ".wav") ++wav_count;
+    }
+    ASSERT_EQ(wav_count, 91u);
 }
 
 E2E_TIER1_TEST(Tier1_Assets, feat3_sound_waveformat_pcm, 3) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, count, offsets));
-    SoundClip snd;
-    ASSERT_TRUE(ChdReader::read_sound(CHD_PATH, offsets[0], snd));
-    ASSERT_EQ(snd.format_tag, 1u); // WAVE_FORMAT_PCM
-    ASSERT_EQ(snd.bits_per_sample, 8u);
+    uint16_t fmt = 0, ch = 0, bits = 0;
+    uint32_t rate = 0;
+    ASSERT_TRUE(read_wav_header(SFX_DIR + "sound_000_buttonclick.wav", fmt, ch, rate, bits));
+    ASSERT_EQ(fmt, 1u);   // WAVE_FORMAT_PCM
+    ASSERT_EQ(bits, 8u);
 }
 
 E2E_TIER1_TEST(Tier1_Assets, feat3_sound_sample_rates, 3) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, count, offsets));
-    SoundClip snd;
-    ASSERT_TRUE(ChdReader::read_sound(CHD_PATH, offsets[0], snd));
-    bool valid_rate = (snd.samples_per_sec == 11025u || snd.samples_per_sec == 22050u);
+    uint16_t fmt = 0, ch = 0, bits = 0;
+    uint32_t rate = 0;
+    ASSERT_TRUE(read_wav_header(SFX_DIR + "sound_000_buttonclick.wav", fmt, ch, rate, bits));
+    bool valid_rate = (rate == 11025u || rate == 22050u);
     ASSERT_TRUE(valid_rate);
 }
 
 E2E_TIER1_TEST(Tier1_Assets, feat3_sound_channels_mono, 3) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, count, offsets));
-    SoundClip snd;
-    ASSERT_TRUE(ChdReader::read_sound(CHD_PATH, offsets[0], snd));
-    ASSERT_EQ(snd.channels, 1u); // Mono
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat3_sound_filenames_valid, 3) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, count, offsets));
-    SoundClip snd;
-    ASSERT_TRUE(ChdReader::read_sound(CHD_PATH, offsets[0], snd));
-    ASSERT_FALSE(snd.filename.empty());
-    ASSERT_TRUE(snd.filename.find(".wav") != std::string::npos);
+    uint16_t fmt = 0, ch = 0, bits = 0;
+    uint32_t rate = 0;
+    ASSERT_TRUE(read_wav_header(SFX_DIR + "sound_000_buttonclick.wav", fmt, ch, rate, bits));
+    ASSERT_EQ(ch, 1u); // Mono
 }
 
 // =========================================================================
-// FEATURE 4: Table 3 & 4 Animations (Milestone 1)
+// FEATURE 4: Standalone Table 3 & 4 Animations Metadata
 // =========================================================================
 
 E2E_TIER1_TEST(Tier1_Assets, feat4_anim_count_1344, 4) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table4_summary(CHD_PATH, count, offsets));
-    ASSERT_EQ(count, 1344u);
-    ASSERT_EQ(offsets.size(), 1344u);
-}
-
-E2E_TIER1_TEST(Tier1_Assets, feat4_anim_subitem_parsing, 4) {
-    uint32_t count = 0;
-    std::vector<uint32_t> offsets;
-    ASSERT_TRUE(ChdReader::load_table4_summary(CHD_PATH, count, offsets));
-    // Verify first offset is within CHD bounds
-    ASSERT_LT(offsets[0], 8411866u);
-    ASSERT_GT(offsets[0], 7903835u);
+    uint32_t ver = 0, sp = 0, tags = 0, anims = 0;
+    ASSERT_TRUE(read_meta_header(META_PATH, ver, sp, tags, anims));
+    ASSERT_EQ(anims, 1344u);
 }
 
 E2E_TIER1_TEST(Tier1_Assets, feat4_anim_frame_dx_dy_offsets, 4) {

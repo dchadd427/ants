@@ -24,8 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_web_seam as seam  # noqa: E402  (which files the public repository has)
 
 # What the build reads, and nothing more of the tree (the folders are copied whole, the files one by one)
-FOLDERS = ("web",)
-FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
+FOLDERS = ("web", "assets/ui_3d/mapmaker_atlas_3d")
+FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
          "Original-Ants/Maps/TINY.LVL", "Original-Ants/Maps/SMALL.LVL", "Original-Ants/Maps/MEDIUM.LVL", "Original-Ants/Maps/GAUNTLET.LVL", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/ISLANDS.LVL")
 CHECK_SCRIPT = ("ci/web_check.sh",)
 FAKE_ATLAS = '''import os, sys
@@ -72,8 +72,6 @@ def public_tree(dest):
             shutil.copy2(os.path.join(REPO, candidate), os.path.join(dest, CHECK_SCRIPT[0]))
             break
     os.makedirs(os.path.join(dest, "tools"), exist_ok=True)
-    with open(os.path.join(dest, "tools", "map_atlas.py"), "w") as f:
-        f.write(FAKE_ATLAS)
 
 
 def fake_emscripten(folder):
@@ -112,11 +110,10 @@ class TheBuild(unittest.TestCase):
         self.assertIn("testbuild", text)
         self.assertEqual(text, read(os.path.join(self.dist, "play.html")))
 
-    def test_the_map_maker_is_stamped_and_the_catalog_and_the_atlas_are_there(self):
+    def test_the_map_maker_is_stamped_and_the_3d_atlas_is_there(self):
         self.assertNotIn("@@", read(os.path.join(self.dist, "mapmaker.html")))
-        for name in ("lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "mapmaker_atlas/atlas.json", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "front/mapmaker_app.js"):
+        for name in ("lvl_core.js", "lvl_core.wasm", "lvl_core_api.js", "mapmaker_atlas_3d/atlas.json", "front/mapmaker_app.js"):
             self.assertTrue(os.path.isfile(os.path.join(self.dist, name)), name)
-        self.assertEqual(read(os.path.join(self.dist, "asset_catalog", "index.html")), read(os.path.join(REPO, "asset_catalog", "index.html")))
 
     def test_the_stamps_are_left_for_a_build_that_adds_to_this_one(self):
         stamps = read(os.path.join(self.tree, "build_web", "stamps.sh"))

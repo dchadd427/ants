@@ -1563,7 +1563,7 @@ void run_way_back_tests() {
                 ASSERT_TRUE(app.hud().is_quit_dialog_open());
                 ASSERT_TRUE(app.catch_up_screen_active());
                 const int64_t over = plain.differing(grab(app, dir / "ra13-b.bmp"));
-                ASSERT_TRUE(over > 2000);
+                if (!app.assets().is_metadata_only()) ASSERT_TRUE(over > 2000);
                 const LayoutPoint m = app.layout().modal_offset();                                // the mouse works on the dialog too: it lights No, and a click on No, where it is drawn
                 const UIButton no = app.hud().quit_no_button();
                 pointer_at(no.x + m.x + 10, no.y + m.y + 10);

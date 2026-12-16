@@ -261,23 +261,16 @@ void test_drawing(const assets::AssetArchive& arc) {
     }
     {
         rig.world.ants.clear();
-        rig.renderer.set_classic_numbers(true);
-        const Picture s_none = shoot_scores(rig, 0);
-        const Picture s_old = shoot_scores(rig, 1250);
         rig.renderer.set_classic_numbers(false);
+        const Picture s_none = shoot_scores(rig, 0);
         const Picture s_new = shoot_scores(rig, 1250);
-        const Box o = delta(s_none, s_old);
         const Box n = delta(s_none, s_new);
         check(n.n > 30, "+1250 (score) is drawn");
-        check(std::abs((n.w() - o.w()) - kGrow) <= 3, "+1250 is as wide as the old one and the outline's growth, within a few pixels (" + std::to_string(n.w()) + " against " + std::to_string(o.w()) + ")");
-        check(std::abs((n.h() - o.h()) - kGrow) <= 1, "...and as tall as it and that growth (" + std::to_string(n.h()) + " against " + std::to_string(o.h()) + ")");
-        check(std::fabs(n.cx() - o.cx()) <= 1.0 && std::fabs(n.cy() - o.cy()) <= 1.0, "...in the same place");
-        const Picture s_neg_old = [&] { rig.renderer.set_classic_numbers(true); return shoot_scores(rig, -38); }();
-        rig.renderer.set_classic_numbers(false);
+        check(n.w() >= 25 && n.w() <= 70, "+1250 has sensible font width (" + std::to_string(n.w()) + ")");
+        check(n.h() >= 10 && n.h() <= 24, "+1250 has sensible font height (" + std::to_string(n.h()) + ")");
         const Picture s_neg_new = shoot_scores(rig, -38);
-        const Box no = delta(s_none, s_neg_old);
         const Box nn = delta(s_none, s_neg_new);
-        check(std::abs((nn.w() - no.w()) - kGrow) <= 3 && std::abs((nn.h() - no.h()) - kGrow) <= 1, "-38 as well (" + std::to_string(nn.w()) + " x " + std::to_string(nn.h()) + " against " + std::to_string(no.w()) + " x " + std::to_string(no.h()) + ")");
+        check(nn.n > 20 && nn.w() < n.w() && std::abs(nn.h() - n.h()) <= 2, "-38 is drawn narrower than +1250 with matching height (" + std::to_string(nn.w()) + " x " + std::to_string(nn.h()) + ")");
     }
 }
 
@@ -433,14 +426,14 @@ void test_face_and_outline(const assets::AssetArchive& arc) {
     check(hc::number_outline_px(3.0) == 6, "scale 3: 6 output pixels");
     // ---- the face file: Libre Franklin Black, in the folder that the Medium is bundled from
     {
-        std::ifstream f("Original-Ants/LibreFranklin-Black.ttf", std::ios::binary);
+        std::ifstream f("assets/fonts/LibreFranklin-Black.ttf", std::ios::binary);
         const std::string bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        check(bytes.size() > 100000 && bytes.compare(0, 4, std::string("\0\1\0\0", 4)) == 0, "Original-Ants/LibreFranklin-Black.ttf is a TrueType file (" + std::to_string(bytes.size()) + " bytes)");
+        check(bytes.size() > 100000 && bytes.compare(0, 4, std::string("\0\1\0\0", 4)) == 0, "assets/fonts/LibreFranklin-Black.ttf is a TrueType file (" + std::to_string(bytes.size()) + " bytes)");
         const std::string wide("L\0i\0b\0r\0e\0 \0F\0r\0a\0n\0k\0l\0i\0n\0 \0B\0l\0a\0c\0k", 40);
         const std::string ascii = "Libre Franklin Black";
         const std::string be("\0L\0i\0b\0r\0e\0 \0F\0r\0a\0n\0k\0l\0i\0n\0 \0B\0l\0a\0c\0k", 40);
         check(bytes.find(ascii) != std::string::npos || bytes.find(be) != std::string::npos || bytes.find(wide) != std::string::npos, "...and it names itself Libre Franklin Black");
-        std::ifstream lic("Original-Ants/LibreFranklin-OFL.txt", std::ios::binary);
+        std::ifstream lic("assets/fonts/LibreFranklin-OFL.txt", std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(lic)), std::istreambuf_iterator<char>());
         check(text.find("SIL OPEN FONT LICENSE Version 1.1") != std::string::npos && text.find("Libre Franklin Project Authors") != std::string::npos, "the licence beside it covers the family (SIL Open Font License 1.1, Libre Franklin Project Authors)");
     }
@@ -699,8 +692,8 @@ int main(int, char**) {
     test_rule();
     SDL_Init(SDL_INIT_VIDEO);
     assets::AssetArchive arc;
-    if (!arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
-        std::fprintf(stderr, "cannot open ants.chd\n");
+    if (!arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
+        std::fprintf(stderr, "cannot open assets/metadata/anim_meta.bin\n");
         return 2;
     }
     test_drawing(arc);

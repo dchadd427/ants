@@ -264,10 +264,7 @@ void Application::render_frame() {
 void Application::start_intro_music() {
     if (state_ == AppState::Playing) return;
     music_open_ = true;
-    const std::string standalone = config_.data_root + "assets/audio/music/INTRO.mp3";
-    std::error_code ec;
-    const bool has_standalone = std::filesystem::exists(std::filesystem::u8path(standalone), ec) && !ec;
-    audio_mixer_.play_music(has_standalone ? standalone : (config_.data_root + "Original-Ants/INTRO.mp3"), false);
+    audio_mixer_.play_music(config_.data_root + "assets/audio/music/INTRO.mp3", false);
     if (config_.headless) {
         midi_player_.load_file(config_.midi_path);
         midi_player_.play(false);
@@ -297,12 +294,9 @@ void Application::play_next_ingame_music() {
     last_music_track_ = track;
 
     music_open_ = true;
-    const std::string standalone = config_.data_root + "assets/audio/music/" + IN_GAME_TRACKS[track] + ".mp3";
-    std::error_code ec;
-    const bool has_standalone = std::filesystem::exists(std::filesystem::u8path(standalone), ec) && !ec;
-    audio_mixer_.play_music(has_standalone ? standalone : (config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".mp3"), false);
+    audio_mixer_.play_music(config_.data_root + "assets/audio/music/" + IN_GAME_TRACKS[track] + ".mp3", false);
     if (config_.headless) {
-        midi_player_.load_file(config_.data_root + "Original-Ants/" + IN_GAME_TRACKS[track] + ".MID");
+        midi_player_.load_file(config_.data_root + "assets/audio/midi/" + IN_GAME_TRACKS[track] + ".MID");
         midi_player_.play(false);
     }
     if (music_held_) hold_music(true);

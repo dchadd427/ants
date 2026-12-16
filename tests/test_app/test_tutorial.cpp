@@ -1743,9 +1743,9 @@ void test_tutorial_music_switches_from_intro_to_ingame() {
         cfg.start_in_map_select = true;
         cfg.lan_port = 0;
         cfg.data_root = std::string(ANTS_SOURCE_DIR) + "/";
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
-        cfg.midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+        cfg.midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
         cfg.default_map_path = std::string(ANTS_SOURCE_DIR) + "/assets/maps/TINY.LVL";
         cfg.settings_path = tmp_ini.string();
 
@@ -1773,9 +1773,9 @@ void test_tutorial_music_switches_from_intro_to_ingame() {
         cfg.start_card_seconds = 0u;
         cfg.lan_port = 0;
         cfg.data_root = std::string(ANTS_SOURCE_DIR) + "/";
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
-        cfg.midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+        cfg.midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
         cfg.default_map_path = std::string(ANTS_SOURCE_DIR) + "/assets/maps/TINY.LVL";
         cfg.settings_path = tmp_ini.string();
 

@@ -19,7 +19,7 @@
     {
       "id": "window_not_given_the_icon",
       "file": "src/ants_app/application.cpp",
-      "old": "        window_icon_set_ = explicit_2d ? app_icon::set_window_icon(window_)\n                                       : app_icon::set_window_icon_3d(window_, config_.data_root);",
+      "old": "        window_icon_set_ = app_icon::set_window_icon_3d(window_, config_.data_root);",
       "new": "        window_icon_set_ = false;",
       "build": "test_app_icon",
       "test": "./build/tests/test_app/test_app_icon",

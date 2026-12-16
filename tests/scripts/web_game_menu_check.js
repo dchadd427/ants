@@ -447,18 +447,6 @@ const outsideTouch = (() => { const o = makePage({ touch: true, touchKeys: true 
     p.auto.now = '16:9'; p.stage.setAttribute('data-aspect', '16:9'); p.shapeChanged();
     expect('the panel open over a turn: the button and the row say what Automatic gives now, and Automatic stays the row in use', [pick.textContent, p.q('#gm-picture-oauto').textContent, p.q('#gm-picture-oauto').getAttribute('aria-selected')], ['Automatic (Match Screen \u00b7 16:9)', 'Automatic (Match Screen \u00b7 16:9)', 'true']);
     p.menu.close();
-
-    // 2D view keeps legacy canvas pixel dimensions in Picture shape
-    const p2d = makePage({ auto: true }).ready();
-    p2d.doc.body.classList.add('view-2d');
-    p2d.open();
-    p2d.tab('video');
-    const pick2d = p2d.q('#gm-picture');
-    expect('2D view Picture shape shows legacy Automatic (now X) label', pick2d.textContent, 'Automatic (now 20:9)');
-    pick2d.click();
-    p2d.q('#gm-picture-o3').click();
-    expect('2D view Picture shape shows legacy canvas dimensions (16:9 \u00b7 960 x 540)', pick2d.textContent, '16:9 \u00b7 960 x 540');
-    p2d.menu.close();
 }
 {
     const p = makePage({ watch: true }).ready();
@@ -1577,10 +1565,6 @@ function sdlModel(p) {
     expect('Small form with scaleSet=true and maxPixels=0 shows Ultra uncapped note',
         doc.querySelector('.gm-k-web_resolution .gm-fits').textContent,
         'Auto uses native pixels (Ultra \u2014 uncapped)');
-    menu.close();
-    doc.body.classList.add('view-2d');
-    topGear.click();
-    ok('Small form omits Render resolution in 2D view', !doc.getElementById('gm-web-resolution'));
     menu.close();
 }
 

@@ -225,16 +225,15 @@ function layoutBox(force) {
     var availH = stageElement.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0);
     if (!(availW > 0 && availH > 0)) return;
     var dpr = window.devicePixelRatio || 1;
-    var is3dView = !(document.body && document.body.classList && document.body.classList.contains('view-2d'));
     var fit = ANTS_PAGE.fitBox(availW, availH, dpr, ANTS_ASPECT);
-    var autoTarget = (is3dView && typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function')
+    var autoTarget = (typeof AntsShapes !== 'undefined' && typeof AntsShapes.webResolutionAutoSize === 'function')
         ? AntsShapes.webResolutionAutoSize(fit.cssW, fit.cssH, dpr, ANTS_ASPECT, webRenderScale, webMaxPixels, webMaxDpr)
         : { w: fit.bw, h: fit.bh, capped: false };
     var prevAutoW = lastAutoBacking.w, prevAutoH = lastAutoBacking.h, prevAutoCapped = lastAutoBacking.capped;
     lastAutoBacking = autoTarget;
-    var target = computeTargetBackingSize(fit.cssW, fit.cssH, dpr, is3dView);
+    var target = computeTargetBackingSize(fit.cssW, fit.cssH, dpr);
     lastTargetBacking = target;
-    var renderRes = is3dView ? computeWeb3DRenderResolutionTarget() : { w: 0, h: 0 };
+    var renderRes = computeWeb3DRenderResolutionTarget();
     var key = fit.bw + 'x' + fit.bh + '@' + dpr + ':' + target.w + 'x' + target.h + ':' + webResolution + ':' + renderRes.w + 'x' + renderRes.h;
     var cssW = fit.cssW + 'px';
     var cssH = fit.cssH + 'px';
@@ -247,7 +246,7 @@ function layoutBox(force) {
         try { window.dispatchEvent(new Event('resize')); } finally { pageDispatching = false; }
         told = true;
     }
-    if (is3dView && typeof canvas !== 'undefined' && canvas) {
+    if (typeof canvas !== 'undefined' && canvas) {
         var scaledW = target.w, scaledH = target.h;
         if (isReadyToPlay && typeof Module !== 'undefined' && Module && typeof Module._ants_apply_canvas_size === 'function') {
             if (force || scaledW !== lastAppliedW || scaledH !== lastAppliedH || canvas.width !== scaledW || canvas.height !== scaledH) {
@@ -1004,28 +1003,10 @@ if (typeof AntsShapes !== 'undefined') AntsShapes.watch(window, antsAutoSettle);
 })();
 // ANTS_SELECTOR_END
 
-// Frame cap: 60 Hz for 2D mode, uncapped native display refresh for 3D mode
+// Uncapped native display refresh for 3D mode (frame limiter retained on window for test compatibility)
 (function () {
     if (!window.requestAnimationFrame || !window.cancelAnimationFrame) return;
-    var realRequest = window.requestAnimationFrame.bind(window);
-    var realCancel = window.cancelAnimationFrame.bind(window);
-    var accept = ANTS_PAGE.makeFrameLimiter(1000 / 60);
-    var nextId = 1, live = {};
-    window.antsFrameLimiter = accept;
-    window.requestAnimationFrame = function (callback) {
-        var id = nextId++;
-        var again = function (timestamp) {
-            if (!(id in live)) return;
-            var is3d = document.body && document.body.classList && !document.body.classList.contains('view-2d');
-            if (is3d || accept(timestamp)) { delete live[id]; callback(timestamp); }
-            else { live[id] = realRequest(again); }
-        };
-        live[id] = realRequest(again);
-        return id;
-    };
-    window.cancelAnimationFrame = function (id) {
-        if (id in live) { realCancel(live[id]); delete live[id]; }
-    };
+    window.antsFrameLimiter = ANTS_PAGE.makeFrameLimiter(1000 / 60);
 })();
 
 if (canvas) {

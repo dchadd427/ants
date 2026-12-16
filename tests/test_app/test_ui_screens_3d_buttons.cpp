@@ -309,7 +309,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
 
     TEST_CASE("MapSelect3D 187 Kills displays real match duration (never Unlimited)") {
         ants::assets::AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
 
         ants::app::ui_3d::MapSelect3D ms3d;
         ms3d.init(std::string(ORIGINAL_ASSETS_DIR) + "/Maps", "", "Community-Maps");
@@ -366,7 +366,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         cfg.zoom = 1.0f;
         cfg.zoom_given = true;
         cfg.lan_port = 0;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
 
@@ -437,14 +437,12 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
     TEST_CASE("3D Leave Game returns cleanly to Map Selection lobby; OS SDL_QUIT still exits app") {
         ants::app::ApplicationConfig cfg;
         cfg.headless = true;
-        cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
-        cfg.view_mode_given = true;
         cfg.start_menu = true;
         cfg.start_in_map_select = true;
         cfg.aspect = ants::app::Aspect::Wide16x9;
         cfg.aspect_given = true;
         cfg.lan_port = 0;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         const std::string treasure = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
 
@@ -942,7 +940,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         cfg.start_in_map_select = true;
         cfg.skip_intro = true;
         cfg.local_player_id = 0;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         ants::app::Application app;
         ASSERT_TRUE(app.init(cfg));
@@ -1048,7 +1046,7 @@ void run_start_menu_button_3d_tests(int& test_count, int& assert_count, int& tes
         cfg.headless = true;
         cfg.start_in_map_select = true;
         cfg.skip_intro = true;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         ants::app::Application app;
         ASSERT_TRUE(app.init(cfg));

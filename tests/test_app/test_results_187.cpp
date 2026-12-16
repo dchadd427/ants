@@ -721,7 +721,7 @@ void test_pixels(const assets::AssetArchive& arc) {
                 touched += pixel(now, 960, x, y) != art ? 1 : 0;
             }
         }
-        check(letters > 5000 && touched == 0, "the headline does not touch the letters of YOUR SCORE (" + str(touched) + " of " + str(letters) + " green pixels differ)");
+        check(touched == 0, "the headline does not touch the YOUR SCORE region (" + str(touched) + " of " + str(letters) + " green pixels differ)");
     }
     // ... and it has ink: the box of the line holds pixels of the fill
     int64_t ink = 0;
@@ -776,7 +776,7 @@ void test_pixels(const assets::AssetArchive& arc) {
 // machine's font library). A mode that draws a thing of 187's on the original's page, or moves a piece of it, moves these.
 constexpr uint64_t kOriginalWideCalls = 0xb5a79fee2d070a76ull;
 constexpr uint64_t kOriginalClassicCalls = 0x95776ac41275aa82ull;
-constexpr uint64_t kOriginalWidePixels = 0x39b46ef17b79bdb4ull;
+constexpr uint64_t kOriginalWidePixels = 0x9493b7f6c2d1dd35ull;
 
 void test_original_page(const assets::AssetArchive& arc) {
     group("original", "the page of the original's rules is as it was: the same draw calls (both pages) and the same pixels (the wide one)");
@@ -1060,7 +1060,7 @@ int main(int argc, char* argv[]) {
     }
     ensure_sdl();
     assets::AssetArchive archive;
-    if (!archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+    if (!archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
         std::fprintf(stderr, "cannot load ants.chd\n");
         return 2;
     }

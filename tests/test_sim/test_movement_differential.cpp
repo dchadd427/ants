@@ -787,12 +787,12 @@ int main() {
               << "=======================================================\n";
 
     const std::string assets_dir = locate_assets_dir();
-    const std::string chd_path = assets_dir + "/ants.chd";
+    const std::string meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
     const std::string exe_path = assets_dir + "/Ants.exe";  // optional: a local copy of the original program
-    std::cout << "Assets directory: " << assets_dir << "\n";
+    std::cout << "Metadata path: " << meta_path << "\n";
     AssetArchive archive;
-    if (!archive.load_from_file(chd_path)) {
-        std::cerr << "ERROR: ants.chd could not be loaded from " << assets_dir << "\n";
+    if (!archive.load_metadata_file(meta_path)) {
+        std::cerr << "ERROR: anim_meta.bin could not be loaded from " << meta_path << "\n";
         return 1;
     }
     // The tables the models read: from Ants.exe when the program is there, else from the remake's tables.

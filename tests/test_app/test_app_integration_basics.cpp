@@ -814,8 +814,6 @@ void run_suite_4_audio_mixer() {
             ApplicationConfig cfg;
             cfg.headless = false;
             cfg.gl_backend = true;
-            cfg.view_mode = ApplicationConfig::ViewMode::View3D;
-            cfg.view_mode_given = true;
             cfg.start_menu = true;
             cfg.start_in_map_select = true;
             cfg.skip_intro = true;
@@ -825,18 +823,19 @@ void run_suite_4_audio_mixer() {
             cfg.window_h = 360;
             cfg.lan_port = 0;
             cfg.settings_path = tmp_ini.string();
-            cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+            cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
             cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
             cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL";
 
-            Application app;
-            ASSERT_TRUE(app.init(cfg));
-
             const char* vd = std::getenv("SDL_VIDEODRIVER");
             const bool dummy_video = (vd != nullptr && std::string(vd) == "dummy");
-            if (!dummy_video) {
-                ASSERT_TRUE(app.renderer().is_view_3d_active());
+            if (dummy_video) {
+                std::cout << "(skipped under SDL_VIDEODRIVER=dummy) ";
+                return;
             }
+            Application app;
+            ASSERT_TRUE(app.init(cfg));
+            ASSERT_TRUE(app.renderer().is_view_3d_active());
 
             if (app.renderer().is_view_3d_active()) {
                 // Start Menu must have all ambience off
@@ -927,18 +926,16 @@ void run_suite_4_audio_mixer() {
         }
     } TEST_END();
 
-    AssetArchive archive;
-    std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
-    bool loaded = archive.load_chd(chd_path);
-    if (!loaded) {
-        std::cout << "  SKIPPED: ants.chd not found at " << chd_path << "\n";
+    const std::string sfx_dir = std::string(ANTS_SOURCE_DIR) + "/assets/audio/sfx";
+    if (!std::filesystem::is_directory(sfx_dir)) {
+        std::cout << "  SKIPPED: assets/audio/sfx not found at " << sfx_dir << "\n";
         return;
     }
 
     TEST_CASE("4.1 32-Channel Saturation Allocation") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
 
         ASSERT_EQ(mixer.active_channel_count(), 0u);
 
@@ -953,7 +950,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.2 Priority Channel Preemption (Sound 58 Preemption)") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
 
         // Fill all 32 channels with priority 10
         for (uint32_t i = 0; i < 32; ++i) {
@@ -1000,7 +997,7 @@ void run_suite_4_audio_mixer() {
 
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
         mixer.set_listener_position(500, 500);
         float vl = 0.0f, vr = 0.0f;
 
@@ -1030,7 +1027,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.3b The Sound Volume Option Enters Every Sound And Follows The Playing Ones; Positional Sounds Follow The Moving View (FUN_0102f777)") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
         mixer.set_listener_position(500, 500);
         ASSERT_EQ(mixer.sound_volume(), 100);
 
@@ -1069,7 +1066,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.3c Tracked Sounds: A Stop Event Cuts The Sounds Of Its Owner And Only Those (FUN_0102bdab)") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
         mixer.set_listener_position(400, 400);
         AudioEvent a{SoundID::MeleeAttack, 400, 400, 1, 255};
         a.owner = 7;
@@ -1104,7 +1101,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.4 Ingestion of Simulation Audio Events & Targeted Filtering") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
 
         std::vector<AudioEvent> events;
         // Broadcast sound: VictoryFanfare
@@ -1125,7 +1122,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.4b Ant Can't-Go Volume & Per-Unit Repeat-Ducking (ev.owner 3.5s Sample Clock; 0 Mutes All; UI Refusal Untouched)") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive, 44100u);
+        mixer.init_from_directory(sfx_dir, 44100u);
         mixer.set_listener_position(100, 100);
         mixer.set_sound_volume(100);
         ASSERT_EQ(mixer.cant_go_volume(), 50);
@@ -1220,7 +1217,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.5 Software PCM Mixing & Non-Zero Dynamic Waveform Output") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
 
         // Play bombexp.wav (Sound 4, 22050 Hz) and scoreup.wav (Sound 87, 11025 Hz)
         mixer.play_sfx(4, 0.8f, 10, false);
@@ -1248,11 +1245,11 @@ void run_suite_4_audio_mixer() {
         };
         AudioMixer plain;
         plain.set_headless_mode(true);
-        plain.init(archive);
+        plain.init_from_directory("assets/audio/sfx");
         const std::vector<int16_t> full = render(plain, 4096);
         AudioMixer half;
         half.set_headless_mode(true);
-        half.init(archive);
+        half.init_from_directory("assets/audio/sfx");
         half.set_output_gain(0.5f);
         const std::vector<int16_t> halved = render(half, 4096);
         ASSERT_EQ(full.size(), halved.size());
@@ -1270,7 +1267,7 @@ void run_suite_4_audio_mixer() {
         // the ramp: the first frames are not the new gain at once (no step in the wave)
         AudioMixer steep;
         steep.set_headless_mode(true);
-        steep.init(archive);
+        steep.init_from_directory("assets/audio/sfx");
         steep.set_output_gain(0.0f);
         const std::vector<int16_t> fading = render(steep, 2048);
         int on_the_ramp = 0;
@@ -1286,7 +1283,7 @@ void run_suite_4_audio_mixer() {
         // a muted sound goes on playing: unmuted later, the mix is what the mixer that was never muted has at the same place
         AudioMixer muted;
         muted.set_headless_mode(true);
-        muted.init(archive);
+        muted.init_from_directory("assets/audio/sfx");
         muted.set_output_gain(0.0f);
         muted.play_sfx(4, 0.8f, 10, false);
         const std::vector<int16_t> silent = muted.render_frames(2048);
@@ -1302,7 +1299,7 @@ void run_suite_4_audio_mixer() {
         {
             AudioMixer a;
             a.set_headless_mode(true);
-            a.init(archive, 44100u);
+            a.init_from_directory("assets/audio/sfx", 44100u);
             a.set_listener_position(500, 500);
             const int ch_a = a.play_spatial(SoundID::BombDetonate, 721, 500, 10, 0.70f);
             ASSERT_GE(ch_a, 0);
@@ -1313,7 +1310,7 @@ void run_suite_4_audio_mixer() {
 
             AudioMixer b;
             b.set_headless_mode(true);
-            b.init(archive, 44100u);
+            b.init_from_directory("assets/audio/sfx", 44100u);
             b.set_listener_position(500, 500);
             ASSERT_GE(b.play_spatial(SoundID::BombDetonate, 721, 500, 10, 0.35f), 0);
             const auto pcm_b = b.render_frames(2048);
@@ -1338,7 +1335,7 @@ void run_suite_4_audio_mixer() {
         {
             AudioMixer hot;
             hot.set_headless_mode(true);
-            hot.init(archive, 44100u);
+            hot.init_from_directory("assets/audio/sfx", 44100u);
             for (int i = 0; i < 12; ++i) {
                 ASSERT_GE(hot.play_sfx(SoundID::BombDetonate, 1.0f, 10, false), 0);
             }
@@ -1360,7 +1357,7 @@ void run_suite_4_audio_mixer() {
         {
             AudioMixer pan;
             pan.set_headless_mode(true);
-            pan.init(archive, 44100u);
+            pan.init_from_directory("assets/audio/sfx", 44100u);
             pan.set_listener_position(500, 500);
             float vl = 0.0f, vr = 0.0f;
             for (int i = 0; i < 10; ++i) {
@@ -1390,7 +1387,7 @@ void run_suite_4_audio_mixer() {
     TEST_CASE("4.6 Native In-Engine MP3 Background Music Playback & Streaming Mixing") {
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(sfx_dir);
 
         ASSERT_FALSE(mixer.is_music_playing());
 
@@ -1439,7 +1436,7 @@ void run_suite_4_audio_mixer() {
 void run_suite_5_midi_player() {
     TEST_SUITE("Suite 5: AudioToolbox MIDI Lifecycle & Playback");
 
-    std::string midi_path = std::string(ORIGINAL_ASSETS_DIR) + "/INTRO.MID";
+    std::string midi_path = std::string(ANTS_SOURCE_DIR) + "/assets/audio/midi/INTRO.MID";
 
     TEST_CASE("5.1 Loading INTRO.MID & Sequence Properties") {
         MidiPlayer player;

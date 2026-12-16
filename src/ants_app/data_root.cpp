@@ -35,10 +35,9 @@ std::string program_folder() {
 std::string find_data_root(const std::string& working_folder, const std::string& program_dir, std::string* unusable) {
     if (unusable != nullptr) unusable->clear();
     std::error_code ec;
-    const fs::path marker_3d = fs::path(kDataMarker3D);
-    const fs::path marker_chd = fs::path(kDataMarker);
+    const fs::path marker = fs::path(kDataMarker);
     auto has_data = [&](const fs::path& dir) -> bool {
-        return fs::exists(dir / marker_3d, ec) || fs::exists(dir / marker_chd, ec);
+        return fs::exists(dir / marker, ec);
     };
     if (has_data(working_folder.empty() ? fs::path(".") : fs::u8path(working_folder))) return {};
     if (program_dir.empty()) return {};

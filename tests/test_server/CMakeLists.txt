@@ -364,10 +364,6 @@ target_include_directories(test_map_pictures PRIVATE
 
 add_test(NAME test_map_pictures COMMAND test_map_pictures)
 set_tests_properties(test_map_pictures PROPERTIES COST 12)
-if(TARGET ants_thumb)
-    add_dependencies(test_map_pictures ants_thumb)
-    set_property(TEST test_map_pictures APPEND PROPERTY ENVIRONMENT "ANTS_THUMB=$<TARGET_FILE:ants_thumb>")
-endif()
 
 # The admin page's log and the step that retired its accounts (ants_server/admin_audit.hpp, db_schema.cpp version 8, private_files.hpp): what a line holds, the caps, the migration of a copy of a version 7 database, the privacy of the database files
 add_executable(test_admin_audit
