@@ -8,6 +8,8 @@
 #include "ants_app/live_match_stats.hpp"
 #include "ants_app/match_report.hpp"
 #include "ants_ai/bot_controller.hpp"
+#include "ants_ai/standard_bot.hpp"
+#include "ants_ai/tactics.hpp"
 #include "ants_net/lockstep.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
@@ -336,7 +338,8 @@ Played play_bots(const char* map, uint32_t seed, uint32_t turns, bool counted) {
         spec.seat = seat;
         spec.level = ai::Level::Hard;
         std::string why;
-        if (!controller.add(spec, sink, why)) return out;
+        // (the match is a fixture of the report's cases, which need kills, raids, bombs and fires: play without the score batch so bots keep engaging on the chosen seeds)
+        if (!controller.add(spec, std::make_unique<ai::StandardBot>(spec.level, spec.style, [](ai::LevelPlan& p) { ai::without_score_batch(p); }), sink, why)) return out;
     }
     LiveMatchStats live;
     if (counted) live.start(engine);
