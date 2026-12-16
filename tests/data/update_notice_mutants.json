@@ -119,8 +119,29 @@
   {
    "id": "a_line_put_in_as_markup",
    "file": "web/update_notice.js",
-   "old": "li.appendChild(segs[i][0] === 'b' ? el('b', '', segs[i][1]) : d.createTextNode(segs[i][1]));",
+   "old": "if (segs[i][0] === 'b') { b = el('b'); appendLinked(b, segs[i][1]); li.appendChild(b); } else appendLinked(li, segs[i][1]);",
    "new": "li.innerHTML += segs[i][1];",
+   "test": "node tests/scripts/web_update_notice_check.js web/update_notice.js web/player_boot.js"
+  },
+  {
+   "id": "pr_links_not_linkified",
+   "file": "web/update_notice.js",
+   "old": "parent.appendChild(makeLink(label, url)); pos = end;",
+   "new": "parent.appendChild(d.createTextNode(label)); pos = end;",
+   "test": "node tests/scripts/web_update_notice_check.js web/update_notice.js web/player_boot.js"
+  },
+  {
+   "id": "pr_link_allowlist_bypassed",
+   "file": "web/update_notice.js",
+   "old": "function safeUrl(u) { return typeof u === 'string' && u.indexOf('..') === -1 && SAFE_URL.test(u) ? u : ''; }",
+   "new": "function safeUrl(u) { return typeof u === 'string' ? u : ''; }",
+   "test": "node tests/scripts/web_update_notice_check.js web/update_notice.js web/player_boot.js"
+  },
+  {
+   "id": "pr_link_electron_open_skipped",
+   "file": "web/update_notice.js",
+   "old": "a.addEventListener('click', function (ev) { if (openExt(href)) ev.preventDefault(); });",
+   "new": "a.addEventListener('click', function () {});",
    "test": "node tests/scripts/web_update_notice_check.js web/update_notice.js web/player_boot.js"
   },
   {

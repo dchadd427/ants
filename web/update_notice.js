@@ -14,6 +14,7 @@
     if (typeof w.fetch !== 'function') return;
     var FILE = '/whats_new.json', FIRST_MS = 3000, SOON_MS = 600, EVERY_MS = 300000, BACK_MS = 60000, HOLD_MS = 1000, SHOWN = 5;
     var SEEN = 'ants.seenVersion', LATER = 'ants.updateLater', MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var REPO = 'https://github.com/dchadd427/ants', SAFE_URL = /^https:\/\/github\.com\/dchadd427\/ants\/(?:pull\/[1-9]\d*|issues\/[1-9]\d*|releases(?:\/[A-Za-z0-9._~:@-]+)*)$/, REF_RE = /\[([^\]\r\n]+)\]\(([^)\s\r\n]+)\)|(?:PR[ \t]*)?#([1-9]\d*)/g;
     var canWindow = !(me && me.getAttribute('data-window') === 'no');
     var own = '', newer = '', later = '', strip = null, timer = 0, holding = 0, last = 0, tried = false, quiets = [], movers = [];
 
@@ -78,10 +79,31 @@
 
     // ---- the window ----------------------------------------------------------------------------------------------------
     function dateText(s) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ''); return m && +m[2] >= 1 && +m[2] <= 12 ? MONTHS[+m[2] - 1] + ' ' + (+m[3]) : ''; }
+    function safeUrl(u) { return typeof u === 'string' && u.indexOf('..') === -1 && SAFE_URL.test(u) ? u : ''; }
+    function openExt(u) { var a = w.AntsPlatform && w.AntsPlatform.isElectron ? w.AntsPlatform : w.antsDesktop; if (!a || typeof a.openExternal !== 'function') return false; try { a.openExternal(u); return true; } catch (e) { return false; } }
+    function makeLink(label, href) {
+        var a = el('a', 'u-pr', label); a.setAttribute('href', href); a.setAttribute('target', '_blank'); a.setAttribute('rel', 'noopener noreferrer');
+        a.addEventListener('click', function (ev) { if (openExt(href)) ev.preventDefault(); }); return a;
+    }
+    function appendLinked(parent, text) {
+        var pos = 0, m, url, end, label; REF_RE.lastIndex = 0;
+        while ((m = REF_RE.exec(text)) !== null) {
+            end = REF_RE.lastIndex;
+            if (m[1] !== undefined) { url = safeUrl(m[2]); label = m[1]; } else {
+                if ((m.index > 0 && /[A-Za-z0-9_\/]/.test(text.charAt(m.index - 1))) || (end < text.length && /[A-Za-z0-9_]/.test(text.charAt(end))) || (m[0].charAt(0) === '#' && m[3].length >= 6)) continue;
+                url = safeUrl(REPO + '/pull/' + m[3]); label = m[0];
+            }
+            if (!url) continue;
+            if (m.index > pos) parent.appendChild(d.createTextNode(text.slice(pos, m.index)));
+            parent.appendChild(makeLink(label, url)); pos = end;
+        }
+        if (pos < text.length) parent.appendChild(d.createTextNode(text.slice(pos)));
+    }
     function fill(li, segs) {
-        for (var i = 0; i < segs.length; i++) {
+        var i, b;
+        for (i = 0; i < segs.length; i++) {
             if (typeof array(segs[i])[1] !== 'string') continue;
-            li.appendChild(segs[i][0] === 'b' ? el('b', '', segs[i][1]) : d.createTextNode(segs[i][1]));
+            if (segs[i][0] === 'b') { b = el('b'); appendLinked(b, segs[i][1]); li.appendChild(b); } else appendLinked(li, segs[i][1]);
         }
     }
     function array(x) { return Object.prototype.toString.call(x) === '[object Array]' ? x : []; }

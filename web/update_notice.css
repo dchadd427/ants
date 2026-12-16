@@ -53,6 +53,8 @@ body > .upd-strip { width: 100%; max-width: 1280px; margin-bottom: 16px; }      
 .upd-win li { margin: 0 0 8px; font-size: 15px; line-height: 1.5; color: var(--u-text); overflow-wrap: anywhere; }
 .upd-win li::marker { color: var(--u-gold); }
 .upd-win li b { font-weight: 700; color: #fff; }
+.upd-win a.u-pr { color: var(--u-gold); font-weight: 600; text-underline-offset: 2px; }
+.upd-win a.u-pr:hover { color: #fff; }
 .upd-win .u-fx { margin: 6px 0 4px; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--u-muted); }
 
 /* the older releases are folded to one line each (their first line and how many more); a press opens one */
