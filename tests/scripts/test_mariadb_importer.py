@@ -157,6 +157,8 @@ def _make_hub_sqlite(path, *, materialize_lazy=True):
             st.report_add(ref_a, ref_b, "Alice", "Bob", "spam", msg.id)
             st.ai_key_add("1001", "00000001", "helper", "read", "c" * 64, 3600, 5, 10)
             st.ai_log_add("00000001", ref_a, "map_info", 4, True, 12)
+            st.reaction_toggle(l1.id, ref_a, "Alice", "\U0001f44d")
+            st.pinned_set("Welcome to Ants!", "Alice", ref_a)
     finally:
         st.close()
 
@@ -275,7 +277,7 @@ class ImporterValidationAndDryRunTests(unittest.TestCase):
         self.assertEqual(hub_snap["errors"], [])
         self.assertEqual(
             set(hub_snap["missing_lazy_tables"]),
-            {"alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings"},
+            {"alerts", "ignores", "nicknames", "nick_hold", "login_claim", "follows", "dms", "reports", "ai_keys", "ai_log", "discord_bridge_keys", "discord_bridge_channels", "discord_bridge_log", "active_matches", "user_settings", "reactions", "pins"},
         )
 
     def test_validation_rejects_corrupt_wrong_version_and_bounds_violations(self):
