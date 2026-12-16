@@ -132,11 +132,10 @@ void run_setup_tests() {
             none.fog = true;
             ASSERT_EQ(check_setup(none), "");
         }
-        {   // fog: a bot would see through it
+        {   // fog: fair Fog-of-War bots (Issue #74) are allowed with Fog of War enabled
             SetupInfo fog = ok;
             fog.fog = true;
-            const std::string why = check_setup(fog);
-            ASSERT_TRUE(why.find("Fog of War") != std::string::npos);
+            ASSERT_EQ(check_setup(fog), "");
         }
         {   // a seat that is not in the game: outside the roster, or not a seat at all
             SetupInfo out = ok;
@@ -171,8 +170,8 @@ void run_setup_tests() {
             ASSERT_TRUE(check_setup(all).find("at least one person") != std::string::npos);
             all.allow_all_bots = true;
             ASSERT_EQ(check_setup(all), "");
-            all.fog = true;                                                      // (fog is refused for the arena too)
-            ASSERT_FALSE(check_setup(all).empty());
+            all.fog = true;                                                      // (fair Fog-of-War bots work for the arena too, Issue #74)
+            ASSERT_EQ(check_setup(all), "");
         }
         {   // a person that is not in the roster does not count as a person
             SetupInfo gone = ok;

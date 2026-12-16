@@ -63,63 +63,57 @@ void run_lobby_fog_tests() {
         ASSERT_TRUE(decode(wish, scratch) && scratch.fog);
     } TEST_END();
 
-    TEST_CASE("N4.66 Bots And Fog Of War Never Mix: A Plan With Fog And A Color That Is A Computer Player Is Refused As A Whole (Nothing Of It Is Taken), The Leader Is Told With The Room's Words, It Counts As An Ignored Plan; Open, Nobody And Fog Together Are Fine, And Bots Come Back When Fog Goes Off") {
+    TEST_CASE("N4.66 Bots And Fog Of War Mix Cleanly (Issue #74): A Plan With Fog And Bots Is Accepted, And RoomMsg With Fog And Bots Decodes Cleanly") {
         Room room(lobby_room_config(502));
         const size_t ann = room.join_seat("Ann");
         const size_t bob = room.join_seat("Bob");
         room.run(100);
         notices_of(*room.guests[ann].lobby);
-        // fog with a Medium bot in Blue, a new map and a team pair: the whole plan is refused
+        // fog with a Medium bot in Blue, a new map and a team pair: accepted with fair Fog-of-War bots
         ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Open, K::Medium, K::Open}, true, 0, 2, "SMALL.LVL")));
         room.run(100);
-        ASSERT_TRUE(!room.host.fog() && fog_shown(room) == '0' && plan_text(room.host.room()) == "oooo -" && room.host.map_name() == "TINY.LVL");
-        ASSERT_TRUE(room.host.plan_changes() == 0u && room.host.ignored_plans() == 1u);
-        const std::vector<std::string> told = notices_of(*room.guests[ann].lobby);
-        ASSERT_TRUE(told.size() == 1 && told[0] == kNoticeFillFog && told[0] == "Bots cannot play with Fog of War.");
-        ASSERT_TRUE(notices_of(*room.guests[bob].lobby).empty());                                        // (the leader alone is told)
-        ASSERT_TRUE(room.host.occupied(room.guests[ann].lobby->my_seat()));                              // (no offence the first time)
-        // Easy and Hard are bots too; Nobody and Open are not
+        ASSERT_TRUE(room.host.fog() && fog_shown(room) == '1' && plan_text(room.host.room()) == "oomo 0+2" && room.host.map_name() == "SMALL.LVL");
+        ASSERT_TRUE(room.host.plan_changes() == 1u && room.host.ignored_plans() == 0u);
+        ASSERT_TRUE(notices_of(*room.guests[ann].lobby).empty());
+        ASSERT_TRUE(notices_of(*room.guests[bob].lobby).empty());
+        // Easy and Hard bots work with fog too
         for (const K bot : {K::Easy, K::Hard}) {
             room.run(1000);
             ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({bot, K::Open, K::Open, K::Open}, true)));
             room.run(100);
-            ASSERT_TRUE(!room.host.fog() && plan_text(room.host.room()) == "oooo -");
-            notices_of(*room.guests[ann].lobby);
+            ASSERT_TRUE(room.host.fog() && room.host.room().plan[0] == bot);
         }
-        ASSERT_EQ(room.host.ignored_plans(), 3u);
         room.run(1000);
         ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Nobody, K::Open, K::Nobody}, true)));
         room.run(100);
         ASSERT_TRUE(room.host.fog() && plan_text(room.host.room()) == "onon -" && notices_of(*room.guests[ann].lobby).empty());
-        // with fog on, a plan that adds a bot (fog stays on) is refused as a whole; the room stays as it was
+        // adding a bot while fog stays on succeeds cleanly
         room.run(1000);
         ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Nobody, K::Open, K::Easy}, true)));
         room.run(100);
-        ASSERT_TRUE(room.host.fog() && plan_text(room.host.room()) == "onon -");
-        ASSERT_EQ(notices_of(*room.guests[ann].lobby), std::vector<std::string>{kNoticeFillFog});
-        // the way out of fog: one plan that takes fog off and gives a color to a bot
+        ASSERT_TRUE(room.host.fog() && plan_text(room.host.room()) == "onoe -" && notices_of(*room.guests[ann].lobby).empty());
+        // switching fog off while keeping the bot also works cleanly
         room.run(1000);
         ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Nobody, K::Open, K::Easy}, false)));
         room.run(100);
         ASSERT_TRUE(!room.host.fog() && fog_shown(room) == '0' && plan_text(room.host.room()) == "onoe -" && notices_of(*room.guests[ann].lobby).empty());
-        // and the one plan that the question of the page sends: the bot colors open and fog on
         room.run(1000);
         ASSERT_TRUE(room.guests[ann].lobby->request_plan(fog_plan({K::Open, K::Nobody, K::Open, K::Open}, true)));
         room.run(100);
         ASSERT_TRUE(room.host.fog() && fog_shown(room) == '1' && plan_text(room.host.room()) == "onoo -");
-        // a Room message that has fog and a color of a computer player is no Room message (the decoder, as the room never says it)
+        // a Room message with fog and a planned bot round-trips cleanly
         RoomMsg m = room.host.room();
         ASSERT_TRUE(m.fog);
         RoomMsg back;
         ASSERT_TRUE(decode(encode(m), back) && back.fog);
         m.plan[3] = K::Easy;
-        m.slots[3].name = "Pip (bot, Easy)";                                                              // (the room names a planned bot on its empty color)
-        ASSERT_FALSE(decode(encode(m), back));
+        m.slots[3].name = "Pip (bot, Easy)";
+        ASSERT_TRUE(decode(encode(m), back) && back.fog && back.plan[3] == K::Easy);
         m.fog = false;
         ASSERT_TRUE(decode(encode(m), back) && !back.fog);
     } TEST_END();
 
-    TEST_CASE("N4.67 Fog Of War And The Room Around It: The Marks Of Ready Stay When It Changes, A Plan Is Not Heard While The START Waits, A New Leader Finds It As It Was And Can Switch It, And The Lobby After A Match Has Its Fog Again (A Rematch With Fog And A Bot Is Not Taken)") {
+    TEST_CASE("N4.67 Fog Of War And The Room Around It: The Marks Of Ready Stay When It Changes, A Plan Is Not Heard While The START Waits, A New Leader Finds It As It Was And Can Switch It, And The Lobby After A Match Has Its Fog Again (Including With Bots)") {
         {   // Ready marks stay; the leader leaves and the next one leads a room that is still in fog
             Room room(lobby_room_config(503));
             const size_t ann = join_with(room, page_config("Ann"));
@@ -166,7 +160,7 @@ void run_lobby_fog_tests() {
             room.run(100);
             ASSERT_TRUE(!room.host.fog() && fog_shown(room) == '0');
         }
-        {   // the rematch: the lobby that follows a match is a lobby with the match's fog; fog with a bot is not a match that could have been played, and is not taken
+        {   // the rematch: the lobby that follows a match keeps the match's fog, including with bots (Issue #74)
             Room room(lobby_room_config(505), false);
             Rematch r;
             r.map_name = "TINY.LVL";
@@ -176,13 +170,11 @@ void run_lobby_fog_tests() {
             r.people.push_back(Rematch::Person{1, "Bob", key_with(2), 2, static_cast<uint8_t>(kPlatformBrowser | kOsWindows)});
             ASSERT_TRUE(room.host.reopen(r, room.now));
             ASSERT_TRUE(room.host.fog() && room.host.room().fog && plan_text(room.host.room()) == "oono -");
-            Room bad(lobby_room_config(506), false);
+            Room with_fog_bot(lobby_room_config(506), false);
             Rematch with_bot = r;
             with_bot.plan[3] = K::Hard;
-            ASSERT_FALSE(bad.host.reopen(with_bot, bad.now));
-            ASSERT_TRUE(!bad.host.fog() && !bad.host.any_reserved());
-            with_bot.fog = false;
-            ASSERT_TRUE(bad.host.reopen(with_bot, bad.now) && !bad.host.fog() && plan_text(bad.host.room()) == "oonh -");
+            ASSERT_TRUE(with_fog_bot.host.reopen(with_bot, with_fog_bot.now));
+            ASSERT_TRUE(with_fog_bot.host.fog() && with_fog_bot.host.any_reserved() && plan_text(with_fog_bot.host.room()) == "oonh -");
         }
     } TEST_END();
 }

@@ -223,7 +223,6 @@ std::string bot_display_name(const BotSpec& spec) {
 
 std::string check_setup(const SetupInfo& info) {
     if (info.bots.empty()) return std::string();
-    if (info.fog) return "Bots cannot play with Fog of War: a bot would see through it.";
     uint8_t taken = 0;
     for (const BotSpec& b : info.bots) {
         if (b.seat >= sim::MAX_PLAYERS || (info.roster & bit(b.seat)) == 0) {

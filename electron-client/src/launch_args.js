@@ -426,7 +426,7 @@ function buildGameArgs(options, settings, policyOpts) {
     }
   }
 
-  if (!isTutorial && !isOnline && opts.fog === true && !(Array.isArray(opts.bots) && opts.bots.length > 0)) {
+  if (!isTutorial && !isOnline && opts.fog === true) {
     args.push('--fog');
   }
 

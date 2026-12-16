@@ -26,6 +26,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "ants_ai/map_info.hpp"
@@ -36,6 +37,8 @@
 #include "ants_sim/sim_engine.hpp"
 
 namespace ants::ai {
+
+class FogMemory;
 
 struct AntView {
     uint32_t id{0};
@@ -131,7 +134,8 @@ struct FireWallView {
 class BotView {
 public:
     /// Copies what `seat` may know from `sim`. `map` (optional) is the analysis of the match, handed through to the bot: it must outlive every use of the view (the controller owns it).
-    static BotView build(const sim::SimulationEngine& sim, uint8_t seat, const MapInfo* map = nullptr);
+    /// When Fog of War is enabled on `sim`, `fog` (optional) supplies the seat's remembered fog-sanitized grid & food table; if omitted, a strictly fog-filtered snapshot is built inline.
+    static BotView build(const sim::SimulationEngine& sim, uint8_t seat, const MapInfo* map = nullptr, const FogMemory* fog = nullptr);
 
     BotView() = default;
     /// A copy keeps what was copied and drops what was borrowed (see the top of this file)
@@ -198,6 +202,20 @@ public:
     /// view does not change within a look; a flood of the whole grid for each task was a fifth of the bots' time). The reference holds as long as the view; a task that changes the mask copies it
     const std::vector<uint8_t>& walkable_mask(uint8_t team) const;
 
+    /// Whether Fog of War is enabled in this match (bots receive strictly visibility-filtered entities, grid, and MapInfo).
+    bool fog_of_war() const noexcept { return fog_of_war_; }
+    int32_t fog_width() const noexcept { return fog_w_; }
+    int32_t fog_height() const noexcept { return fog_h_; }
+    /// Deterministic per-seat visibility grid (size fog_width * fog_height when fog_of_war() is true; 0=Unexplored, 1=Shroud, 2=Active Vision).
+    const std::vector<uint8_t>& visibility_grid() const noexcept { return vis_; }
+    uint8_t tile_visibility(sim::TileCoord t) const noexcept;
+    bool is_tile_revealed(sim::TileCoord t) const noexcept {
+        return !fog_of_war_ || tile_visibility(t) >= static_cast<uint8_t>(sim::TileVisibility::Shroud);
+    }
+    bool is_tile_visible(sim::TileCoord t) const noexcept {
+        return !fog_of_war_ || tile_visibility(t) >= static_cast<uint8_t>(sim::TileVisibility::Visible);
+    }
+
     /// Whether this view still borrows the engine (true for the view that think() gets; false for a copy)
     bool has_grid() const noexcept { return grid_ != nullptr; }
     /// The map as it is now: terrain, solid objects, food, power-ups, bombs with their owner, fire walls with their timers, bridges. A reference to the engine's own grid, valid
@@ -244,6 +262,11 @@ private:
     mutable std::array<std::vector<uint8_t>, sim::MAX_PLAYERS> walkable_;   // walkable_mask(), by team, made on the first ask
     mutable uint8_t walkable_made_{0};
     std::vector<sim::TileCoord> dying_;              // the tiles of the ants in their death clip (not in mine_ or others_)
+    bool fog_of_war_{false};
+    int32_t fog_w_{0};
+    int32_t fog_h_{0};
+    std::vector<uint8_t> vis_;                       // per-seat visibility grid when fog_of_war_ is true (0/1/2)
+    std::unique_ptr<sim::Grid> owned_fog_grid_;      // standalone fog-sanitized grid when built with fog=nullptr
 };
 
 }  // namespace ants::ai

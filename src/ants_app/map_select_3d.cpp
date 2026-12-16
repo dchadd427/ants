@@ -960,12 +960,7 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             if (room_.networked && lobby_meta_.lobby) {
                 if (is_occupied_human(seat) || !leads_open_lobby()) return act;
                 const uint8_t cur = static_cast<uint8_t>(lobby_meta_.seats[seat].plan);
-                uint8_t next = static_cast<uint8_t>((cur + 1u) % (net::kPlanKindLast + 1u));
-                if (fog_of_war_ && next >= static_cast<uint8_t>(net::PlanKind::Easy) &&
-                    next <= static_cast<uint8_t>(net::PlanKind::Hard)) {
-                    next = static_cast<uint8_t>(net::PlanKind::Nobody);
-                    notice_ = "Turn off Fog of War to add bots.";
-                }
+                const uint8_t next = static_cast<uint8_t>((cur + 1u) % (net::kPlanKindLast + 1u));
                 lobby_meta_.seats[seat].plan = static_cast<net::PlanKind>(next);
                 const uint8_t masked = sim::mask_seat_teams_to_roster(seat_teams_, active_roster_mask());
                 seat_teams_ = masked;
@@ -1055,10 +1050,6 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
         }
         case HitKind::FogOn:
             if (can_change_rules() && !fog_of_war_) {
-                if (room_.networked && lobby_meta_.lobby && lobby_has_any_bot()) {
-                    notice_ = net::kNoticeFillFog;
-                    return act;
-                }
                 fog_of_war_ = true;
                 act.kind = MapSelect3DActionKind::FogChanged;
                 act.flag = true;

@@ -726,7 +726,7 @@ test('Issue #111: unified lobby launch emits --launch-sync on Electron, launchsy
   assert.ok(appSrc.includes('launchSync: true'), 'app.js must pass launchSync: true when launching from starting lobby');
 });
 
-test('buildGameArgs emits --fog only for offline non-bot non-tutorial launches', () => {
+test('buildGameArgs emits --fog for offline solo/bot launches and omits it for online/tutorial', () => {
   const soloFog = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: true }, BASE_SETTINGS);
   assert.ok(soloFog.includes('--fog'));
 
@@ -737,7 +737,7 @@ test('buildGameArgs emits --fog only for offline non-bot non-tutorial launches',
     { map: 'TREASURE.LVL', player: 0, fog: true, bots: [{ seat: 1, level: 'hard' }] },
     BASE_SETTINGS
   );
-  assert.ok(!soloWithBots.includes('--fog'));
+  assert.ok(soloWithBots.includes('--fog'));
 
   const onlineFog = buildGameArgs(
     { joinUrl: 'https://play.playants.org', room: 'abc-123', fog: true },

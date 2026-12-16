@@ -206,13 +206,12 @@ void run_start_menu_app_play_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("A2.2 Single player with two bots: the match starts with exactly the bots that --bot 1:medium --bot 3:hard gives (same roster, names, bot seats, state after the dialog and 100 ticks, decisions); the fog option refuses START with the reason, without fog it starts") {
+    TEST_CASE("A2.2 Single player with two bots: the match starts with exactly the bots that --bot 1:medium --bot 3:hard gives (same roster, names, bot seats, state after the dialog and 100 ticks, decisions); fog starts cleanly with fair Fog-of-War bots (Issue #74)") {
         TempDir temp;
         Server server;
         write_no_quick_help(temp.file("a.ini"));
         write_no_quick_help(temp.file("b.ini"));
         Played via_menu;
-        std::string refusal;
         {
             Application app;
             ASSERT_TRUE(app.init(menu_config(server.address(), temp.file("a.ini"))));
@@ -226,13 +225,14 @@ void run_start_menu_app_play_tests() {
             click(app, MenuId::Continue);
             app.pump_network(0.01f);
             ASSERT_EQ(app.state(), AppState::MapSelect);
-            click_fog(app, true);                                                            // the setup screen's fog option: a bot would see through it
+            click_fog(app, true);                                                            // fair Fog-of-War bots (Issue #74): fog starts cleanly with bots
             ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
             app.map_select().handle_key_down(SDLK_RETURN);
-            ASSERT_EQ(app.state(), AppState::MapSelect);                                     // refused
-            ASSERT_TRUE(app.bots() == nullptr);
-            refusal = app.map_select().room().status;
-            ASSERT_HAS(refusal, "Fog of War");
+            ASSERT_EQ(app.state(), AppState::Playing);
+            ASSERT_TRUE(app.bots() != nullptr);
+            ASSERT_TRUE(app.sim().is_fog_of_war_enabled());
+            app.return_to_map_select();
+            ASSERT_EQ(app.state(), AppState::MapSelect);
             click_fog(app, false);
             app.map_select().handle_key_down(SDLK_RETURN);
             ASSERT_EQ(app.state(), AppState::Playing);
@@ -253,7 +253,9 @@ void run_start_menu_app_play_tests() {
             ASSERT_TRUE(app.init(cfg));
             click_fog(app, true);
             app.map_select().handle_key_down(SDLK_RETURN);
-            ASSERT_EQ(app.map_select().room().status, refusal);                              // the same refusal, in the same words
+            ASSERT_EQ(app.state(), AppState::Playing);
+            ASSERT_TRUE(app.sim().is_fog_of_war_enabled());
+            app.return_to_map_select();
             click_fog(app, false);
             app.map_select().handle_key_down(SDLK_RETURN);
             ASSERT_EQ(app.state(), AppState::Playing);

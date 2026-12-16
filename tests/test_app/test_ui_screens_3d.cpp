@@ -1977,12 +1977,18 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(ms.hub_chat().unread_count(), 1u);
 
         const auto lay = ants::app::ui_3d::MapSelect3DLayout::compute(1280, 720);
-        // Fog ON refused locally while seat 3 has a bot plan
+        // Fog ON allowed alongside bots (Issue #74: fair Fog-of-War bots)
         ASSERT_TRUE(ms.on_mouse_down(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720));
-        ASSERT_EQ(ms.on_mouse_up(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720).kind,
-                  ants::app::ui_3d::MapSelect3DActionKind::None);
+        const auto fog_on_act = ms.on_mouse_up(lay.btn_fog_on.x + 8, lay.btn_fog_on.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(fog_on_act.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
+        ASSERT_TRUE(fog_on_act.flag);
+        ASSERT_TRUE(ms.fog_of_war());
+        // Toggle Fog back OFF so subsequent assertions remain deterministic
+        ASSERT_TRUE(ms.on_mouse_down(lay.btn_fog_off.x + 8, lay.btn_fog_off.y + 8, SDL_BUTTON_LEFT, 1280, 720));
+        const auto fog_off_act = ms.on_mouse_up(lay.btn_fog_off.x + 8, lay.btn_fog_off.y + 8, SDL_BUTTON_LEFT, 1280, 720);
+        ASSERT_EQ(fog_off_act.kind, ants::app::ui_3d::MapSelect3DActionKind::FogChanged);
+        ASSERT_FALSE(fog_off_act.flag);
         ASSERT_FALSE(ms.fog_of_war());
-        ASSERT_EQ(ms.notice(), std::string(ants::net::kNoticeFillFog));
 
         // 5-state Seat Plan cycle on empty seat 2
         for (uint8_t want : std::array<uint8_t, 5>{{1u, 2u, 3u, 4u, 0u}}) {

@@ -115,8 +115,10 @@ public:
     static constexpr int32_t kTripOverheadTicks = 70;
 
     /// Analyses the map as it is now: the grid of `sim` (at the start of a match). A grid that is empty gives an empty analysis.
+    MapInfo() = default;
     explicit MapInfo(const sim::SimulationEngine& sim);
     explicit MapInfo(const sim::Grid& grid);
+    MapInfo(const sim::Grid& grid, const std::vector<sim::FlowerDropperSnapshot>& droppers);
 
     int width() const noexcept { return w_; }
     int height() const noexcept { return h_; }

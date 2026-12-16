@@ -520,7 +520,6 @@ void Application::send_initial_lobby_plan_and_visibility() {
     plan.mode = config_.game_mode;
     plan.fog = map_select_.is_fog_of_war_enabled();
     plan.room_title = menu_conn_.initial_title;
-    if (plan.fog && plan.has_bot()) plan.fog = false;
     net_->request_plan(plan);
     net_->request_visibility(menu_conn_.want_public);
     if (menu_conn_.want_public) last_public_refresh_ms_ = SDL_GetTicks();
@@ -1267,11 +1266,6 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
             } else if (leads_lobby()) {
                 net::PlanMsg plan = build_lobby_plan();
                 plan.fog = act.flag;
-                if (plan.fog && plan.has_bot()) {
-                    for (net::PlanKind& pk : plan.plan) {
-                        if (net::plan_fill_level(pk) != net::FillLevel::None) pk = net::PlanKind::Open;
-                    }
-                }
                 net_->request_plan(plan);
             }
             break;
@@ -1314,7 +1308,6 @@ void Application::apply_map_select_3d_action(const ui_3d::MapSelect3DAction& act
                 net::PlanMsg plan = build_lobby_plan();
                 plan.plan[act.seat] = static_cast<net::PlanKind>(act.value);
                 plan.seat_teams = map_select_3d_.seat_teams();
-                if (plan.fog && plan.has_bot()) plan.fog = false;
                 net_->request_plan(plan);
             }
             break;

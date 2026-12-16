@@ -192,14 +192,12 @@ const pressReady = (env) => { const button = env.$('start'), can = !button.disab
         await step('both pages see fog, and B is told who switched it', () => () => A.room.fog === true && B.room.fog === true && B.count('fog') === 1 && B.of('fog')[0].on === true && B.of('fog')[0].name === 'Ada' && B.of('fog')[0].you === false && A.of('fog')[0].you === true);
         check('(a plan that says nothing of fog keeps it: A changes a color to Nobody and fog stays on)', A.setPlan({ map: '', kinds: [0, 0, 0, 4], teamA: N.NO_TEAM, teamB: N.NO_TEAM }) === true);
         await step('(the plan is there, fog too)', () => () => A.room.plan.join() === '0,0,0,4' && B.room.plan.join() === '0,0,0,4' && A.room.fog === true && B.room.fog === true);
-        check('A sends a plan with fog and a Medium bot by hand (what no honest page sends): the server must refuse it as a whole', A.sendBytes(N.encodePlan('MEDIUM.LVL', [0, 2, 0, 4], 0, 0, true, '')) === true);
-        await step('A, the leader alone, is told in the room\'s words', () => () => A.of('notice').some((e) => e.text === 'Bots cannot play with Fog of War.'));
-        await sleep(400);
-        check('(nothing of the plan was taken: the map, the colors and fog are as they were, and B was told nothing)', A.room.map === 'TINY.LVL' && A.room.plan.join() === '0,0,0,4' && A.room.fog === true && B.room.fog === true && B.room.plan.join() === '0,0,0,4' && B.count('notice') === 0, A.room.plan.join());
-        check('(the page itself sends nothing for a bot with fog: the plan is refused by the client)', A.setPlan(none([0, 2, 0, 4], true)) === false);
+        check('A sends a plan with fog and a Medium bot (Issue #74 fair Fog-of-War bots): accepted cleanly', A.setPlan(none([0, 2, 0, 4], true)) === true);
+        await step('both pages see fog and the Medium bot', () => () => A.room.fog === true && B.room.fog === true && A.room.plan.join() === '0,2,0,4' && B.room.plan.join() === '0,2,0,4');
         check('A switches fog off, with a Medium bot in the same plan', A.setPlan(none([0, 2, 0, 4], false)) === true);
         await step('both pages see no fog and the bot', () => () => A.room.fog === false && B.room.fog === false && B.room.plan.join() === '0,2,0,4' && B.count('fog') === 2 && B.of('fog')[1].on === false);
-        check('(a Room that shows fog and a bot is no Room: A sets fog on again, with the bot still planned: refused by the page)', A.setPlan(none([0, 2, 0, 4], true)) === false);
+        check('A switches fog back on with the bot still planned', A.setPlan(none([0, 2, 0, 4], true)) === true);
+        await step('both pages see fog on again with the bot', () => () => A.room.fog === true && B.room.fog === true && B.room.plan.join() === '0,2,0,4');
         await sleep(200);
         check('(and nobody was dropped)', A.status === 'online' && B.status === 'online');
     });

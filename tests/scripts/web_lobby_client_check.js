@@ -230,8 +230,7 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
         check('fog: the room shows fog, a plan that says nothing of fog keeps it (sends 1)', c.room.fog === true && send(none) && fogOf() === 1 && send(Object.assign({}, none, { map: 'SMALL.LVL', seatTeams: 0x05 })) && fogOf() === 1);
         check('fog: { fog: false } switches it off (sends 0)', send(Object.assign({}, none, { fog: false })) && fogOf() === 0);
         const plansSent = () => w.last().sent.filter((b) => b[0] === 32).length;       // (the answers to the server's pings are sent too)
-        const sentBefore = plansSent();
-        check('fog: with a computer player in the plan nothing is sent (the room would refuse the whole plan)', [1, 2, 3].every((k) => send(Object.assign({}, none, { kinds: [0, 0, k, 0], fog: true })) === false) && send(Object.assign({}, none, { kinds: [0, 0, 2, 0] })) === false && plansSent() === sentBefore);
+        check('fog: bots with fog are sent cleanly (Issue #74 fair Fog-of-War bots)', [1, 2, 3].every((k) => send(Object.assign({}, none, { kinds: [0, 0, k, 0], fog: true })) === true && fogOf() === 1));
         check('fog: Open and Nobody colors with fog are sent', send(Object.assign({}, none, { kinds: [0, 4, 0, 4], fog: true })) && fogOf() === 1);
         check('fog: bots without fog are sent once the room is clear', (() => { w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, fog: false })); return send(Object.assign({}, none, { kinds: [0, 0, 2, 0] })) && fogOf() === 0; })());
         check('fog: what is no boolean is refused and sends nothing (1, "true", null, 2)', (() => { const n = plansSent(); return [1, 'true', null, 2].every((f) => send(Object.assign({}, none, { fog: f })) === false) && plansSent() === n; })());

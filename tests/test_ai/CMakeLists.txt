@@ -136,3 +136,23 @@ target_link_libraries(test_ai_worker PRIVATE ants_test_paths)
 
 add_test(NAME test_ai_worker COMMAND test_ai_worker)
 set_tests_properties(test_ai_worker PROPERTIES COST 60)
+
+# Fair Fog-of-War Bots suite (Issue #74): zero-peeking FogMemory/BotView, anti-cheat bit-identity across
+# Unexplored & Shroud mutations, ExploreTask scouting, and lifted Fog+Bot guards.
+add_executable(test_fog_bots
+    test_fog_bots.cpp
+)
+
+target_link_libraries(test_fog_bots PRIVATE
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+target_include_directories(test_fog_bots PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../include
+)
+
+add_test(NAME test_fog_bots COMMAND test_fog_bots)

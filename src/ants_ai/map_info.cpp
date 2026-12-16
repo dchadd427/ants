@@ -194,6 +194,11 @@ MapInfo::MapInfo(const sim::SimulationEngine& sim) {
 
 MapInfo::MapInfo(const sim::Grid& grid) { build(grid); }
 
+MapInfo::MapInfo(const sim::Grid& grid, const std::vector<sim::FlowerDropperSnapshot>& droppers) {
+    build(grid);
+    add_flowers(grid, droppers);
+}
+
 Approach MapInfo::approach_in(const sim::Grid& grid, const std::vector<int32_t>& field, const std::vector<sim::TileCoord>& cells, uint8_t team, const WalkContext& ctx) const {
     Approach best;
     if (field.empty()) return best;

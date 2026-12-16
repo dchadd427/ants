@@ -723,10 +723,6 @@ bool Room::update_prepare(uint32_t now_ms, const BeginGate* begin_gate) {
         // rule 8): the leader is told, and the match starts without bots if two people are there. The teams (protocol 13) are the room's own (its create block's) or else the leader's, and are checked against the seats that really play below.
         net::FillPlan fill;
         if (early && !full) fill = net::FillPlan(asked_fill);
-        if (fill.any() && lobby_.fog()) {
-            lobby_.notify(asked_by, net::kNoticeFillFog);
-            fill = net::FillPlan();
-        }
         const std::vector<std::pair<uint8_t, net::FillLevel>> fill_seats = net::plan_fill_seats(fill, lobby_.room(), spec_.players);       // (seat, level) of the bots that this START seats
         const bool can = !fill_seats.empty() ? lobby_.can_start_filled() : lobby_.can_start();
         if (can && ((full && !holds) || early)) {

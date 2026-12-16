@@ -48,6 +48,7 @@
 #include <vector>
 
 #include "ants_ai/bot.hpp"
+#include "ants_ai/fog_memory.hpp"
 #include "ants_ai/map_info.hpp"
 #include "ants_ai/rng.hpp"
 #include "ants_sim/command.hpp"
@@ -82,7 +83,8 @@ public:
     BotController& operator=(const BotController&) = delete;
 
     /// Seats a bot. `sink` is where the bot's commands go (it must outlive the controller): the simulation of a local game, the sequencer of a room. False
-    /// with the reason in `error` when the seat is not in the match, has a bot already, the kind does not exist, or Fog of War is on (a bot would see through it).
+    /// with the reason in `error` when the seat is not in the match, has a bot already, or the kind does not exist.
+    /// When Fog of War is enabled on the simulation, each seat owns a strictly fog-filtered FogMemory grid and MapInfo.
     bool add(const BotSpec& spec, sim::CommandSink& sink, std::string& error);
     /// The same for a bot that is not in the registry (the tests' scripted bots; later the arena): `spec` supplies the seat and the level (the profile)
     bool add(const BotSpec& spec, std::unique_ptr<Bot> bot, sim::CommandSink& sink, std::string& error);
@@ -154,6 +156,7 @@ private:
         std::map<uint32_t, uint64_t> last_attack;       // ant -> tick of the last attack click released for it (the follow-up lane: a fight that is going on)
         std::map<uint32_t, Chain> chains;               // the timed chains that have steps in the queue or are Live (by seat-wide number)
         uint32_t chain_base{0};
+        std::unique_ptr<FogMemory> fog;                 // non-null when Fog of War is enabled: strictly per-seat sanitized grid + MapInfo
         SeatStats stats;
     };
 

@@ -89,10 +89,6 @@ bool BotController::add(const BotSpec& spec, std::unique_ptr<Bot> bot, sim::Comm
         error = "seat " + std::to_string(static_cast<unsigned>(spec.seat)) + " is not in the match";
         return false;
     }
-    if (sim_->is_fog_of_war_enabled()) {
-        error = "bots cannot play with Fog of War: a bot would see through it";
-        return false;
-    }
     if (has_seat(spec.seat)) {
         error = "seat " + std::to_string(static_cast<unsigned>(spec.seat)) + " has a bot already";
         return false;
@@ -109,8 +105,14 @@ bool BotController::add(const BotSpec& spec, std::unique_ptr<Bot> bot, sim::Comm
     // The first look is on the hold's first tick or the next tick, whichever is later (set_start_hold): a seat that is seated after the hold has no hold. Either way the seats do not all think
     // on the same tick.
     s->next_decision = std::max<uint64_t>(sim_->current_tick() + 1u, hold_end_) + spec.seat;
+    const MapInfo* seat_map = &map_;
+    if (sim_->is_fog_of_war_enabled()) {
+        s->fog = std::make_unique<FogMemory>(spec.seat);
+        s->fog->sync(*sim_);
+        seat_map = &s->fog->map();
+    }
     s->bot = std::move(bot);
-    s->bot->start(BotContext{spec.seat, s->profile, s->rng.next(), &map_});
+    s->bot->start(BotContext{spec.seat, s->profile, s->rng.next(), seat_map});
     const auto where = std::find_if(seats_.begin(), seats_.end(), [&](const std::unique_ptr<Seat>& o) { return o->seat > spec.seat; });
     seats_.insert(where, std::move(s));
     return true;
@@ -146,37 +148,42 @@ bool BotController::allowed(const sim::SimulationEngine& sim, const Seat& s, con
     if (in.pickup && (c.type != CommandType::GroupMove || c.ants.size() != 1)) return false;   // a planned pick-up is ONE ant's plain click (never a group, never an attack or a special order)
     if (in.volley && (c.type != CommandType::GroupMove || c.ants.size() != 1 || in.pickup || in.chain != 0 || in.follow_up)) return false;   // a volley click is ONE ant's plain move (never a group, a pick-up, a chain's click or an attack)
     if (sim::is_group_order(c.type)) {
-        if (!sim.grid().in_bounds(c.tile_x, c.tile_y)) return false;
+        const bool fog_on = sim.is_fog_of_war_enabled();
+        const sim::Grid& view_grid = (fog_on && s.fog != nullptr) ? s.fog->grid() : sim.grid();
+        if (!view_grid.in_bounds(c.tile_x, c.tile_y)) return false;
         const sim::TileCoord tile{c.tile_x, c.tile_y};
         if (!sim.own_hill_enterable()) {                                                    // 187 now: an ant cannot enter its hill, so no click names it (no task sends an ant home to heal)
-            for (const assets::AnthillSpawn& hill : sim.grid().anthills()) {
+            for (const assets::AnthillSpawn& hill : view_grid.anthills()) {
                 if (hill.team_id == s.seat && tile.x >= static_cast<int32_t>(hill.x) && tile.x <= static_cast<int32_t>(hill.x) + 3 && tile.y >= static_cast<int32_t>(hill.y) && tile.y <= static_cast<int32_t>(hill.y) + 3) return false;
             }
         }
-        const bool powerup = sim.grid().has_powerup_at(tile);
+        const bool powerup = view_grid.has_powerup_at(tile) && (!fog_on || sim.is_tile_visible_for(s.seat, tile.x, tile.y));
         if (in.pickup && !powerup) return false;                                            // there is nothing to take on that tile (any more)
         if (powerup && !in.pickup) return false;                                            // a click on a power-up takes it: only a planned pick-up may name one (and no special order, no attack)
+        const uint8_t ally = sim.get_ally_id(s.seat);
+        const auto ant_visible_to_seat = [&](const sim::AntSnapshot& a) noexcept -> bool {
+            if (!fog_on) return true;
+            if (a.player_id == s.seat || (ally < sim::MAX_PLAYERS && a.player_id == ally)) return true;
+            return sim.is_tile_visible_for(s.seat, a.tile_x, a.tile_y);
+        };
         if (c.type == CommandType::GroupSpecial) {
-            // A special order (extinguish, defuse, plant, ignite, bridge, a thief's raid) is a click that shows the target cursor, and the cursor shows it only where NO ant is under the pointer: a
-            // click on an ant selects it or attacks it (src/ants_app/hud_input.cpp, evaluate_cursor, whose pick lists every ant that is not removed: one that dies on its clip is still there). So no
-            // special order names a tile that an ant of any team stands on, the seat's own included (the engine itself refuses fire and bombs on a tile with a living ant and says nothing about
-            // putting a fire out; the simulation is not changed for it).
+            // A special order (extinguish, defuse, plant, ignite, bridge, a thief's raid) is a click that shows the target cursor, and the cursor shows it only where NO visible ant is under the pointer.
             for (const sim::AntSnapshot& a : sim.get_world_state().ants) {
-                if (a.tile_x == c.tile_x && a.tile_y == c.tile_y) return false;
+                if (a.tile_x == c.tile_x && a.tile_y == c.tile_y && ant_visible_to_seat(a)) return false;
             }
         }
         if (c.type == CommandType::GroupAttack) {
-            // who stands on the tile: an ant of another team that is still an ant on the screen (an ally's: the attack needs the break of the alliance first)
-            const uint8_t ally = sim.get_ally_id(s.seat);
+            // who stands on the tile: a visible ant of another team that is still an ant on the screen (an ally's: the attack needs the break of the alliance first)
             bool foreign = false;
             for (const sim::AntSnapshot& a : sim.get_world_state().ants) {
                 if (a.tile_x != c.tile_x || a.tile_y != c.tile_y || a.player_id == s.seat) continue;
                 if (a.hp == 0 || a.state == sim::UnitState::Dead || a.state == sim::UnitState::Drowning) continue;
+                if (!ant_visible_to_seat(a)) continue;
                 if (a.player_id == ally && ally < sim::MAX_PLAYERS) return false;
                 foreign = true;
             }
             if (!foreign) return false;                                                     // an attack click is made on an enemy ant: with nobody there a person's click is a move
-            for (const assets::AnthillSpawn& hill : sim.grid().anthills()) {                 // an ant of another color on a hill tile gets the plain move cursor
+            for (const assets::AnthillSpawn& hill : view_grid.anthills()) {                 // an ant of another color on a hill tile gets the plain move cursor
                 if (tile.x >= static_cast<int32_t>(hill.x) && tile.x <= static_cast<int32_t>(hill.x) + 3 && tile.y >= static_cast<int32_t>(hill.y) && tile.y <= static_cast<int32_t>(hill.y) + 3) return false;
             }
         }
@@ -203,7 +210,15 @@ bool BotController::allowed(const sim::SimulationEngine& sim, const Seat& s, con
 }
 
 void BotController::decide(const sim::SimulationEngine& sim, Seat& s, uint64_t tick) {
-    const BotView view = BotView::build(sim, s.seat, &map_);
+    const MapInfo* seat_map = &map_;
+    const FogMemory* seat_fog = nullptr;
+    if (sim.is_fog_of_war_enabled()) {
+        if (!s.fog) s.fog = std::make_unique<FogMemory>(s.seat);
+        s.fog->sync(sim);
+        seat_map = &s.fog->map();
+        seat_fog = s.fog.get();
+    }
+    const BotView view = BotView::build(sim, s.seat, seat_map, seat_fog);
     Orders orders;
     s.bot->think(view, orders);
     ++s.stats.decisions;

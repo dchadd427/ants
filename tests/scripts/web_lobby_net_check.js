@@ -255,7 +255,7 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('room: invalid seat_teams (value 3 in a slot, or 4 seats on one team) are refused', N.decode(with_(L - 10, 0x03)) === null && N.decode(with_(L - 10, 0x55)) === null && N.decode(with_(L - 10, 0xAA)) === null);
     check('room: valid seat_teams (2v1v1 0x05, 2v2 0xA5, and 3v1 0x15/0x2A) are fine', (N.decode(with_(L - 10, 0x05)) || {}).seatTeams === 0x05 && (N.decode(with_(L - 10, 0xA5)) || {}).seatTeams === 0xA5 && (N.decode(with_(L - 10, 0x15)) || {}).seatTeams === 0x15 && (N.decode(with_(L - 10, 0x2A)) || {}).seatTeams === 0x2A);
     check('room: fog = 2', N.decode(with_(L - 13, 2)) === null);
-    check('room: fog with a bot in a seat is refused, though no color is a bot (protocol 28)', N.decode((() => { const c = Uint8Array.from(room); c[L - 13] = 1; c[L - 6] = 4; return c; })()) === null);
+    check('room: fog with a bot in a seat decodes cleanly (Issue #74 fair Fog-of-War bots)', (N.decode((() => { const c = Uint8Array.from(room); c[L - 13] = 1; c[L - 6] = 4; return c; })()) || {}).fog === true);
     check('room: the same room without fog is a room (a bot in seat 2, its color Nobody)', N.decode((() => { const c = Uint8Array.from(room); c[L - 6] = 4; return c; })()) !== null);
     check('room: the mode byte 1 (187) is fine and decodes as the mode', (N.decode(with_(L - 3, 1)) || {}).mode === 1);
     check('room: the mode byte 2 is refused', N.decode(with_(L - 3, 2)) === null);
@@ -291,12 +291,12 @@ check('welcome flags 3 is refused', N.decode(mutate('welcome-created', 19, 3)) =
     check('plan: fog is before empty title, lighting, colors: none and false are 0, true is 1', tail(fogWith(undefined), 4) === 0 && tail(fogWith(false), 4) === 0 && tail(fogWith(true), 4) === 1 && tail(fogWith(true), 3) === 0);
     check('plan: fog that is no boolean (1, 0, "true", null, 2) throws a RangeError', [1, 0, 'true', null, 2, NaN].every(throwsFog));
     check('plan: invalid seatTeams throws a RangeError', [0x03, 0x55, 0xAA, -1, 256, '0', null].every((st) => { try { N.encodePlan('', [0, 0, 0, 0], st); return false; } catch (e) { return e instanceof RangeError; } }));
-    // a room that shows fog and a color for a computer player is no room (the C++ decoder says the same); fog without such a color is a room that shows fog
+    // a room with fog decodes cleanly with Open, Nobody, and Easy/Medium/Hard bot seats (Issue #74 fair Fog-of-War bots)
     const lobby = Array.from(bytesOf('room-lobby-public'));
     const fogRoom = (kinds) => { const c = Uint8Array.from(lobby); c[c.length - 15] = 1; kinds.forEach((k, i) => { c[c.length - 10 + i] = k; }); return N.decode(c); };
     check('room: the fog byte is 15 from the end (before you, leader, seat_teams, flags, plan, games, mode, ready, empty title, lighting, colors)', Uint8Array.from(lobby)[lobby.length - 15] === 0 && fogRoom([0, 0, 0, 0]) !== null && fogRoom([0, 0, 0, 0]).fog === true);
     check('room: fog with Open and Nobody colors is a room', fogRoom([0, 4, 0, 4]) !== null && fogRoom([0, 4, 0, 4]).fog === true);
-    check('room: fog with an Easy, Medium or Hard color is no room', [1, 2, 3].every((k) => [0, 1, 2, 3].every((seat) => { const kinds = [0, 0, 0, 0]; kinds[seat] = k; return fogRoom(kinds) === null; })));
+    check('room: fog with an Easy, Medium or Hard color decodes cleanly (Issue #74)', [1, 2, 3].every((k) => [0, 1, 2, 3].every((seat) => { const kinds = [0, 0, 0, 0]; kinds[seat] = k; const d = fogRoom(kinds); return d !== null && d.fog === true; })));
     check('room: a fog byte of 2 is no room', (() => { const c = Uint8Array.from(lobby); c[c.length - 15] = 2; return N.decode(c) === null; })());
 }
 // a name with a character outside printable ASCII, a platform byte out of range, a platform on a bot

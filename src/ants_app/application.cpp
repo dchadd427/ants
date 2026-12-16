@@ -538,7 +538,7 @@ bool Application::init(const ApplicationConfig& config) {
     local_player_name_ = player_name;
     map_select_.set_player_name(player_name);
     map_select_.set_player_team(config_.local_player_id);
-    if (config_.fog_of_war && config_.bots.empty()) {
+    if (config_.fog_of_war) {
         map_select_.set_fog_of_war(true);
     }
     scorecard_.set_local_player_name(player_name);

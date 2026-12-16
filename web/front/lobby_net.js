@@ -327,7 +327,6 @@
         if (!NL.validRoomTitle(m.title) || (m.title !== '' && !m.lobby)) return null;
         for (var p = 0; p < PLAYERS; p++) {
             if (m.plan[p] > PLAN.Nobody || (m.plan[p] !== 0 && !m.lobby)) return null;
-            if (m.fog === 1 && ((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)) return null;       // (protocol 28: bots and Fog of War never mix: neither a color for a bot nor a bot in a seat)
             if (((m.inGame >> p) & 1) !== 0 && (!m.lobby || slots[p].state !== SLOT.Client)) return null;
             if (slots[p].state === SLOT.Empty && slots[p].name !== '' && (m.plan[p] < PLAN.Easy || m.plan[p] > PLAN.Hard || !/ \(bot(, (Easy|Medium|Hard))?\)$|^Bot \((Easy|Medium|Hard)\)$/.test(slots[p].name))) return null;       // (protocol 20: only a planned bot's label)
         }
@@ -740,7 +739,7 @@
         if (!kinds || kinds.length !== PLAYERS) return false;
         for (var i = 0; i < PLAYERS; i++) { if (!isWhole(kinds[i]) || kinds[i] < PLAN.Open || kinds[i] > PLAN.Nobody) return false; }
         var fog = plan.fog === undefined ? !!r.fog : plan.fog;           // (protocol 28: a plan that says nothing of fog keeps the room's, so a click on a map or a team never switches it off)
-        if (typeof fog !== 'boolean' || (fog && hasBotKind(kinds))) return false;        // (bots and Fog of War never mix: the room would refuse the whole plan, so nothing is sent)
+        if (typeof fog !== 'boolean') return false;
         var title = plan.title === undefined ? (r.title || '') : plan.title;
         if (typeof title !== 'string' || !NL.validRoomTitle(title)) return false;
         var lighting = plan.lighting === undefined ? (r.lighting || 0) : plan.lighting;

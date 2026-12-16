@@ -137,10 +137,6 @@ void NetGame::set_map(const std::string& map_name) {
 
 void NetGame::set_fog(bool fog) {
     if (role_ != Role::Host || phase_ != Phase::Room || !host_lobby_) return;
-    if (fog && host_lobby_->has_bot()) {
-        set_notice("Bots cannot play with Fog of War.");
-        return;
-    }
     host_lobby_->set_fog(fog);
     room_ = host_lobby_->room();
     room_.you = seat_;
@@ -155,10 +151,6 @@ void NetGame::set_mode(uint8_t mode) {
 
 bool NetGame::add_bot(uint8_t seat, const std::string& name) {
     if (role_ != Role::Host || phase_ != Phase::Room || !host_lobby_) return false;
-    if (host_lobby_->fog()) {
-        set_notice("Bots cannot play with Fog of War.");
-        return false;
-    }
     if (!host_lobby_->add_bot(seat, name)) return false;
     room_ = host_lobby_->room();
     room_.you = seat_;
@@ -174,11 +166,6 @@ void NetGame::remove_bot(uint8_t seat) {
 
 size_t NetGame::fill_bots(const FillPlan& plan, std::vector<uint8_t>* seats) {
     if (!plan.any() || role_ != Role::Host || phase_ != Phase::Room || !host_lobby_) return 0;
-    if (host_lobby_->fog()) {
-        set_notice(kNoticeFillFog);
-        refresh_status();                                            // (the status line says why at once, not with the next update)
-        return 0;
-    }
     size_t seated = 0;
     for (const auto& bot : plan_fill_seats(plan, host_lobby_->room(), sim::MAX_PLAYERS)) {         // (a room on the local network has four seats)
         if (!host_lobby_->add_bot(bot.first, fill_bot_name(bot.second))) break;

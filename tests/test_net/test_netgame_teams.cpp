@@ -308,15 +308,16 @@ void run_team_tests() {
             const NetGame::FooterTexts h = NetGame::start_footer(none, sim::StartTeams{true, 1, 2}, room_with({0, 1, 2}), false);
             ASSERT_TRUE(h.line[0] == std::vector<std::string>{"Teams at START:"} && h.line[1].front() == "Red + Blue against Green");
         }
-        // Fog of War seats no bots and says so; the teams still count
-        ASSERT_EQ(NetGame::start_prompt_texts(every_medium, ffa, room_with({0}), true).front(), std::string("Fog of War is on, so START seats no bots."));
-        ASSERT_EQ(NetGame::start_prompt(FillLevel::Hard, true), std::string("Fog of War is on, so START seats no bots."));
-        ASSERT_EQ(NetGame::start_prompt_texts(every_medium, sim::StartTeams{true, 0, 1}, room_with({0, 1, 2}), true).front(), std::string("Fog of War is on, so START seats no bots; teams Green + Red against Blue."));
-        ASSERT_TRUE(NetGame::start_footer(every_medium, ffa, room_with({0}), true).empty());
+        // Fog of War seats bots cleanly alongside teams (Issue #74)
+        ASSERT_EQ(NetGame::start_prompt_texts(every_medium, ffa, room_with({0}), true).front(), std::string("Press START: the empty seats get Medium bots."));
+        ASSERT_EQ(NetGame::start_prompt(FillLevel::Hard, true), std::string("Press START: the empty seats get Hard bots."));
+        ASSERT_EQ(NetGame::start_prompt_texts(every_medium, sim::StartTeams{true, 0, 1}, room_with({0, 1, 2}), true).front(), std::string("Press START: the empty seats get Medium bots; teams Green + Red against Blue + Black."));
+        ASSERT_FALSE(NetGame::start_footer(every_medium, ffa, room_with({0}), true).empty());
         ASSERT_TRUE(NetGame::start_prompt_texts(none, ffa, room_with({0}), true).empty());                  // (fog and no bots asked for: nothing to say)
         {
             const NetGame::FooterTexts f = NetGame::start_footer(every_medium, sim::StartTeams{true, 0, 1}, room_with({0, 1, 2}), true);
-            ASSERT_TRUE(f.line[0] == std::vector<std::string>{"Teams at START:"} && f.line[1].front() == "Green + Red against Blue");
+            ASSERT_EQ(f.line[0], (std::vector<std::string>{"Empty seats: Medium bots"}));
+            ASSERT_EQ(f.line[1].front(), std::string("Teams: Green + Red against Blue + Black"));
         }
         // the status line of a machine follows: a leader / host with a plan shows it, a guest never
         {
@@ -379,7 +380,7 @@ void run_team_tests() {
                   std::string("Press START: the empty seats get Medium bots; the room's teams: Green + Red against Blue + Black."));
         ASSERT_EQ(NetGame::start_prompt_texts(none, sim::StartTeams{true, 0, 3}, room_with({0, 1, 2}), false, true).front(), std::string("Press START: the room's teams: Green + Black (not with these seats)."));
         ASSERT_EQ(NetGame::start_prompt_texts(every_medium, sim::StartTeams{true, 0, 1}, room_with({0, 1, 2}), true, true).front(),
-                  std::string("Fog of War is on, so START seats no bots; the room's teams: Green + Red against Blue."));
+                  std::string("Press START: the empty seats get Medium bots; the room's teams: Green + Red against Blue + Black."));
         ASSERT_TRUE(NetGame::start_prompt_texts(none, sim::StartTeams{}, room_with({0}), false, true).empty());          // (no teams: nothing to say, whoever owns them)
         {
             const NetGame::FooterTexts f = NetGame::start_footer(none, sim::StartTeams{true, 1, 2}, room_with({0, 1, 2}), false, true);

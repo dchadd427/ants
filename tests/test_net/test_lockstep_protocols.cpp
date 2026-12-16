@@ -2461,17 +2461,17 @@ void run_protocol16_tests() {
                     RoomMsg with = room;
                     with.plan[seat] = bot;
                     with.fog = true;
-                    ASSERT_FALSE(decode(encode(with), got));
+                    ASSERT_TRUE(decode(encode(with), got) && got.fog && got.plan[seat] == bot);
                     with.fog = false;
-                    ASSERT_TRUE(decode(encode(with), got) && !got.fog && got.plan[seat] == bot);              // (the same room without fog is a room: bots plan freely)
+                    ASSERT_TRUE(decode(encode(with), got) && !got.fog && got.plan[seat] == bot);
                 }
             }
-            for (size_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {                                          // a computer player in a seat is no more a room with fog than a color for one (the colors say Open or Nobody here)
+            for (size_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
                 RoomMsg seated = room;
-                seated.leader = kNoLeader;                                                                    // (a bot never leads: a leader in the seat would make the room fail for that reason)
+                seated.leader = kNoLeader;
                 seated.slots[seat] = {SlotState::Bot, "Pip (bot, Hard)", 0};
                 seated.fog = true;
-                ASSERT_FALSE(decode(encode(seated), got));
+                ASSERT_TRUE(decode(encode(seated), got) && got.fog && got.slots[seat].state == SlotState::Bot);
                 seated.fog = false;
                 ASSERT_TRUE(decode(encode(seated), got) && !got.fog && got.slots[seat].state == SlotState::Bot);
             }
