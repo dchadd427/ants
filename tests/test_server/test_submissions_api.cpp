@@ -16,6 +16,7 @@
 #include "ants_server/address_limits.hpp"
 #include "ants_server/admin_audit.hpp"
 #include "ants_server/admin_pass.hpp"
+#include "ants_server/admin_rooms.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_assets/lvl_writer.hpp"
 #include "ants_server/crypto.hpp"
@@ -567,6 +568,33 @@ int main() {
             r.peer = "172.18.0.4";
             ASSERT_EQ(t.call(r).status, 201);
         }
+    } TEST_END();
+
+    TEST_CASE("API3.1 The admin page's rooms: nothing without the gate's pass, a change needs the page's token, the list names the rooms that are open, a force-close closes one and writes it to the log") {
+        Api t;
+        ASSERT_EQ(t.owner("GET", "/admin/api/rooms").status, 503);                              // (no routes: the server says so)
+        RoomManager rooms{MapStore(maps_dir()), ServerLimits()};
+        t.api->set_room_routes([&](const HttpRequest& request, const AdminIdentity& who, const std::string& tail, const ctl::JsonValue&, int64_t now_s, uint32_t now_ms) {
+            return handle_admin_rooms(rooms, *t.audit, request, who, tail, now_s, now_ms);
+        });
+        RoomSpec spec;
+        spec.code = "STUCK-1";
+        spec.map = "TINY.LVL";
+        ASSERT_TRUE(rooms.create_room(spec, t.now_ms).ok);
+        const HttpResponse bare = t.call(t.req("GET", "/admin/api/rooms"));
+        ASSERT_TRUE(bare.status != 200 && bare.body.find("STUCK-1") == std::string::npos);
+        const HttpResponse no_token = t.call(t.req("POST", "/admin/api/rooms/STUCK-1/close", "", {{"x-ants-admin-pass", t.pass()}, {"content-type", "application/json"}}, "{}"));
+        ASSERT_EQ(no_token.status, 403);
+        const HttpResponse cross = t.call(t.req("POST", "/admin/api/rooms/STUCK-1/close", "", {{"x-ants-admin-pass", t.pass()}, {"content-type", "application/json"}, {"x-ants-csrf", t.me().get("csrf").str()}, {"sec-fetch-site", "cross-site"}}, "{}"));
+        ASSERT_EQ(cross.status, 404);                                                      // (another site: there is no such route)
+        const ctl::JsonValue listed = parse_text(t.owner("GET", "/admin/api/rooms").body);
+        ASSERT_TRUE(listed.get("total").as_int_or(0) == 1 && listed.get("rooms").at(0).get("code").str() == "STUCK-1" && listed.get("rooms").at(0).get("phase").str() == "waiting");
+        ASSERT_EQ(t.owner("POST", "/admin/api/rooms/NO-SUCH/close", "", "{}").status, 404);
+        ASSERT_EQ(t.owner("POST", "/admin/api/rooms/STUCK-1/close", "", "{}").status, 200);
+        ASSERT_EQ(parse_text(t.owner("GET", "/admin/api/rooms").body).get("total").as_int_or(-1), 0);
+        ASSERT_EQ(t.owner("POST", "/admin/api/rooms/STUCK-1/close", "", "{}").status, 404);
+        const ctl::JsonValue log = parse_text(t.owner("GET", "/admin/api/audit", "kind=rooms").body);
+        ASSERT_TRUE(log.get("entries").size() == 1 && log.get("entries").at(0).get("action").str() == "room_closed" && log.get("entries").at(0).get("target").str() == "STUCK-1" && log.get("entries").at(0).get("who").str() == "dave");
     } TEST_END();
 
     std::cout << "\n" << g_test_count << " cases, " << g_assert_count << " assertions, " << g_test_failures << " failed\n";

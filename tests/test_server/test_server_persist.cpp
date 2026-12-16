@@ -1,5 +1,7 @@
 // Tests of the dedicated game server: a match survives a restart of the server (S3.84 and on) and the review of the restart records
 #include "server_fixtures.hpp"
+#include "ants_server/admin_audit.hpp"
+#include "ants_server/admin_rooms.hpp"
 
 
 void run_persist_server_tests() {
@@ -1625,6 +1627,151 @@ void run_persist_server_tests_6() {
         ASSERT_TRUE(w.report.count(RestoreItem::Outcome::Ended) == 2);
         ASSERT_TRUE(w.status("BZ-1").state == RoomState::Failed && w.status("BZ-2").state == RoomState::Failed);
         ASSERT_TRUE(busy().matches == 0 && busy().players == 0);
+    } TEST_END();
+
+    // A room of one person and one computer player, with the person's machine that does not come back by itself
+    const auto solo_room = [](PWorld& w, const char* code, uint32_t max_pause_ms) -> RClient& {
+        RoomSpec spec = held_spec(code, 2);
+        spec.max_pause_ms = max_pause_ms;
+        spec.bots.push_back(ai::BotSpec{1, "standard", ai::Level::Medium});
+        if (!w.mgr->create_room(spec, w.server_now()).ok) throw std::runtime_error(std::string("create_room refused ") + code);
+        RClient& person = w.connect("Pat", code);
+        w.run(8000 + kPre);
+        if (w.status(code).state != RoomState::Running) throw std::runtime_error(std::string(code) + " did not start");
+        return person;
+    };
+    const auto marked = [](const PWorld& w, const char* code) { return fs::exists(w.record_path(code) + ".abandoned"); };
+
+    TEST_CASE("S3.373 A Match Of One Person Against Computer Players That The Person Left Is Ended After 60 Seconds Of Waiting, Whatever The Room's Pause Cap Is; A Match Of Two People Waits For The Whole Cap, And A Person Who Comes Back In Time Keeps The Match") {
+        {
+            PWorld w("solo-cap");
+            w.start_server(500);
+            RClient& person = solo_room(w, "SOLO-1", 300000);
+            person.reconnects = false;
+            w.net.cut(person.end);
+            w.run(20000);
+            ASSERT_TRUE(w.status("SOLO-1").paused && marked(w, "SOLO-1"));
+            w.run(35000);
+            ASSERT_TRUE(w.status("SOLO-1").state == RoomState::Running);
+            w.run(8000);
+            const RoomStatus s = w.status("SOLO-1");
+            ASSERT_TRUE(s.state == RoomState::Finished && s.reason == "everybody left");
+            ASSERT_TRUE(w.record_files().empty() && !marked(w, "SOLO-1"));
+        }
+        {   // a person who comes back keeps the match, and the mark goes
+            PWorld w("solo-back");
+            w.start_server(500);
+            RClient& person = solo_room(w, "SOLO-2", 300000);
+            w.net.cut(person.end);
+            w.run(1000);
+            ASSERT_TRUE(!marked(w, "SOLO-2"));                                      // (a short outage is not an abandoned match)
+            ASSERT_TRUE(w.until([&]() { return !w.status("SOLO-2").paused; }, 30000));
+            w.run(90000);
+            ASSERT_TRUE(w.status("SOLO-2").state == RoomState::Running && !marked(w, "SOLO-2"));
+        }
+        {   // two people: the room's own cap
+            PWorld w("duo-cap");
+            w.start_server(500);
+            RoomSpec spec = held_spec("DUO-1", 2);
+            spec.max_pause_ms = 300000;
+            std::vector<RClient*> m = play_room(w, spec, 6000);
+            for (RClient* p : m) {
+                p->reconnects = false;
+                w.net.cut(p->end);
+            }
+            w.run(90000);
+            ASSERT_TRUE(w.status("DUO-1").state == RoomState::Running && w.status("DUO-1").paused && !marked(w, "DUO-1"));
+        }
+    } TEST_END();
+
+    TEST_CASE("S3.374 A Restart Does Not Bring Back A Match Of One Person That The Person Had Left (Its Record Is Deleted); One That The Person Was Playing Is Restored, And Waits For Them Five Minutes, Not One") {
+        {
+            PWorld w("solo-skip");
+            w.start_server(500);
+            RClient& person = solo_room(w, "SOLO-3", 1800000);
+            person.reconnects = false;
+            w.net.cut(person.end);
+            w.run(20000);
+            w.stop_server(true);
+            w.start_server(500);
+            ASSERT_TRUE(w.report.items.size() == 1 && w.report.items[0].outcome == RestoreItem::Outcome::Abandoned);
+            ASSERT_TRUE(w.record_files().empty() && !marked(w, "SOLO-3") && w.status("SOLO-3").code.empty());
+        }
+        {
+            PWorld w("solo-restore");
+            w.start_server(500);
+            RClient& person = solo_room(w, "SOLO-4", 1800000);
+            person.reconnects = false;
+            w.stop_server(true);
+            w.start_server(500);
+            ASSERT_TRUE(w.report.items.size() == 1 && w.report.items[0].outcome == RestoreItem::Outcome::Restored);
+            w.run(240000);
+            ASSERT_TRUE(w.status("SOLO-4").state == RoomState::Running && !marked(w, "SOLO-4"));
+            w.run(65000);
+            ASSERT_TRUE(w.status("SOLO-4").state == RoomState::Finished);
+            ASSERT_TRUE(w.record_files().empty());
+        }
+    } TEST_END();
+
+    TEST_CASE("S3.375 The Admin's Rooms: A Match That Runs Is Listed With Its People And Its Pause, GET /live Says That It Is Paused, And A Force-Close Takes It Off Both Lists And Deletes Its Restart Record") {
+        PWorld w("admin-rooms");
+        const std::string replays = (fs::path(temp_dir_for("admin-rooms-replays")) / "replays").string();
+        w.configure = [&replays](RoomManager& mgr) {
+            ReplayConfig c;
+            c.dir = replays;
+            c.game_version = "v0.0.0-test";
+            c.build_id = "abc123";
+            c.min_free_bytes = 0;
+            std::string why;
+            if (!mgr.enable_replays(c, false, why)) throw std::runtime_error("enable_replays: " + why);
+        };
+        w.start_server(500);
+        std::vector<RClient*> m = play_room(w, held_spec("ADM-1", 2), 40000);
+        db::Database database;                                                      // (a log that is not open: the lines of the log are test_submissions_api's)
+        AdminAudit audit(database);
+        const AdminIdentity who{};
+        const auto call = [&](const char* method, const std::string& tail) {
+            ctl::HttpRequest rq;
+            rq.method = method;
+            rq.path = "/admin/api/" + tail;
+            return handle_admin_rooms(*w.mgr, audit, rq, who, tail, 1791469929, w.server_now());
+        };
+        const auto live_paused = [&]() {
+            ctl::HttpRequest rq;
+            rq.method = "GET";
+            rq.path = "/live";
+            ctl::JsonValue v;
+            std::string why;
+            if (!ctl::parse_json(handle_public_replays(*w.mgr, rq, w.server_now()).body, v, &why) || v.get("live").size() != 1) return -1;
+            return v.get("live").at(0).get("paused").as_bool_or(false) ? 1 : 0;
+        };
+        const auto listed = [&]() {
+            ctl::JsonValue v;
+            std::string why;
+            ctl::parse_json(call("GET", "rooms").body, v, &why);
+            return v;
+        };
+        ASSERT_EQ(live_paused(), 0);
+        ctl::JsonValue j = listed();
+        ASSERT_TRUE(j.get("total").as_int_or(0) == 1 && j.get("untrusted").as_bool_or(false));
+        ctl::JsonValue row = j.get("rooms").at(0);
+        ASSERT_TRUE(row.get("code").str() == "ADM-1" && row.get("map").str() == "TINY.LVL" && row.get("phase").str() == "playing" && !row.get("paused").as_bool_or(true));
+        ASSERT_TRUE(row.get("players").size() == 2 && row.get("players").at(0).get("name").str() == "P0" && row.get("players").at(0).get("connected").as_bool_or(false) && row.get("players").at(1).get("kind").str() == "person");
+        ASSERT_TRUE(row.get("live_id").is_string() && row.get("elapsed_seconds").as_int_or(0) >= 40);
+        m[1]->reconnects = false;
+        w.net.cut(m[1]->end);
+        w.run(5000);
+        ASSERT_EQ(live_paused(), 1);
+        row = listed().get("rooms").at(0);
+        ASSERT_TRUE(row.get("phase").str() == "paused" && row.get("paused").as_bool_or(false) && !row.get("players").at(1).get("connected").as_bool_or(true));
+        ASSERT_EQ(w.record_files().size(), size_t{1});
+        ASSERT_EQ(call("POST", "rooms/NO-SUCH/close").status, 404);
+        const ctl::HttpResponse closed = call("POST", "rooms/ADM-1/close");
+        ASSERT_EQ(closed.status, 200);
+        ASSERT_TRUE(w.record_files().empty());
+        ASSERT_EQ(w.mgr->live_board().list().size(), size_t{0});
+        ASSERT_EQ(listed().get("total").as_int_or(-1), 0);
+        ASSERT_EQ(call("POST", "rooms/ADM-1/close").status, 404);
     } TEST_END();
 }
 

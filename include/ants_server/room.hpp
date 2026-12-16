@@ -191,6 +191,13 @@ inline constexpr uint32_t kMaxCountdownHoldMs = 3600u * 1000u;
 inline constexpr size_t kMinLogBytes = 1024;
 inline constexpr size_t kMaxLogBytes = size_t{1} << 30;
 
+/// A running match of ONE person (the other seats bots) that nobody is at is ended after this long, not after the whole pause cap (or the room's own cap when that is shorter): nobody else waits for it.
+inline constexpr uint32_t kSoloAbandonedPauseMs = 60u * 1000u;
+/// ... a room that a restart brought back, to which nobody has come back yet, keeps this long instead (its player needs time to notice and find the server again; as kRestoredBusyWindowMs).
+inline constexpr uint32_t kSoloRestoredGraceMs = 5u * 60u * 1000u;
+/// ... and its restart record is marked abandoned (not restored by the next start) once it has been without its person this long (a shorter gap, a proxy that was restarted before the server, is not abandonment).
+inline constexpr uint32_t kSoloAbandonedMarkMs = 15u * 1000u;
+
 enum class RoomState : uint8_t { Waiting, Loading, Running, Finished, Failed };
 const char* room_state_name(RoomState state) noexcept;
 
@@ -326,6 +333,9 @@ struct RoomStatus {
     uint32_t countdown_hold_ms{0};          // ... and the most that a match that has not begun to play is held for seats that are away (0: no such limit)
     uint8_t resume_s{0};                    // the countdown that follows a pause is running: the seconds that are left (0: none)
     bool paused{false};                     // the match waits for a seat (running rooms only)
+    uint8_t connected{0};                   // the seats (bit s) of persons who are there now (a lobby connection; present or catching up in a match); a bot has no bit. Admin page only
+    std::string title;                      // the lobby room's own title ("" when none). Admin page only
+    std::string live_id;                    // the match's id on the live board ("" when it is not listed). Admin page only
     struct Absent {
         uint8_t seat{255};
         std::string name;
@@ -572,8 +582,14 @@ public:
     /// there, whatever the clock says (a stalled loop makes a time old that is not an absence), and 0 for a room that does not run.
     /// RoomManager ends the demo room with the biggest number when a Hello needs its place (kDemoAbandonedMs).
     uint32_t abandoned_ms(uint32_t now_ms) const;
+    /// A match with exactly one seat held by a person (the rest are computer players). False before the match.
+    bool solo_match() const noexcept;
+    /// The match ended because its one person had left it (sync_solo_abandonment): it holds none of the public places while the finished room is kept
+    bool left_alone() const noexcept { return left_alone_; }
 
 private:
+    void sync_solo_abandonment(uint32_t now_ms);              // ends an abandoned match of one person, and keeps its restart record's "abandoned" mark
+    void sync_live_pause();                                  // tells the live board whether the match is paused (when that changed)
     bool lobby_listable() const noexcept;                     // an active waiting lobby room with at least one open connection (the conditions of both listings except the leader's public choice)
     void list_seats(ListedSeats& out) const;                  // the leader's name, the map, the mode, the seats and wait flags of a room that lobby_listable
     void fail(const std::string& reason, uint32_t now_ms);
@@ -665,6 +681,10 @@ private:
     LiveBoard* live_board_{nullptr};
     UnrecordedSink unrecorded_sink_;
     std::string live_id_;                    // the recording's id on the live board ("": it is not there)
+    bool live_paused_{false};                // what the board was last told of the match's pause
+    bool person_seen_{false};                // a person was at this running match since this process started it (or brought it back)
+    bool marked_abandoned_{false};           // the restart record has its "abandoned" mark
+    bool left_alone_{false};
     std::unique_ptr<replay::Recorder> recorder_;     // the match so far (null: it is not recorded, or it is over)
     std::string replay_file_;                // the match was kept under this name ...
     uint64_t replay_bytes_{0};

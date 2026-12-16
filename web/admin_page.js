@@ -1,8 +1,8 @@
 // The admin page (docs/MAP_SUBMISSIONS.md, "The admin page"), reached only by typing /admin: the bar at the top links out of it and nothing links in. The page asks for no login of its own: the site's web server asks the chat hub
 // (the Discord login) before it passes any /admin/api call on, the game server decides again on every call, and the hub decides again on every call of /hub/admin/api (docs/HUB_ROLES.md, "The admin page's door"). The page asks who is
 // here (GET /admin/api/me) and shows only what it is told:
-//   * an Admin or an Owner: the title with the person's chip (name, role, Front page, Log out) and six sections: Maps (the maps that players sent), Chat (mute, ban, hide a picture), Bot matches (start matches of
-//     computer players and their schedules: web/admin_bots.js, loaded before this file), Analytics (the visits to the site: web/admin_analytics.js, loaded before this file), Log (what moderators, admins and the map
+//   * an Admin or an Owner: the title with the person's chip (name, role, Front page, Log out) and seven sections: Maps (the maps that players sent), Chat (mute, ban, hide a picture), Bot matches (start matches of
+//     computer players and their schedules: web/admin_bots.js, loaded before this file), Rooms (the open rooms and the Force-close of a stuck one: web/admin_rooms.js, loaded before this file), Analytics (the visits to the site: web/admin_analytics.js, loaded before this file), Log (what moderators, admins and the map
 //     and bot match decisions did) and Status (how the site is doing);
 //   * nobody logged in (401): one card with a link to the Discord login; logged in without the admin role (403 not_allowed): the same card with the person's name, Front page and Log out (a moderator is told where the
 //     moderators' tools are); anything else (a part that is off or not running, no answer): one line. The line says plainly which part is off, with the name of the setting, only when the answer proves that an
@@ -27,6 +27,7 @@
     var BOTS = typeof AntsAdminBots === 'object' && typeof AntsAdminMapPick === 'object' ? AntsAdminBots : null;       // the section "Bot matches" (web/admin_bots.js, with the list of maps of web/admin_map_pick.js, both loaded before this file): without them the page has four sections
     var ANALYTICS = typeof AntsAdminAnalytics === 'object' ? AntsAdminAnalytics : null;           // the section "Analytics" (web/admin_analytics.js, loaded before this file): without it the page has no such section
     var DISCORD = typeof AntsAdminDiscord === 'object' ? AntsAdminDiscord : null;                 // Owner-only section "Discord Bridge" (web/admin_discord.js): strictly hidden from non-owner Admins
+    var ROOMS = typeof AntsAdminRooms === 'object' ? AntsAdminRooms : null;                       // the section "Rooms" (web/admin_rooms.js, loaded before this file): without it the page has no such section
     var TABS = [['waiting', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined'], ['taken_down', 'Taken down']];
     var LEADS = {
         waiting: 'Maps players sent that wait for you. Approve puts a map in the lobby list.',
@@ -378,10 +379,11 @@
             { id: 'maps', title: 'Maps', render: renderMaps },
             { id: 'chat', title: 'Chat', render: renderChat },
             { id: 'bots', title: 'Bot matches', render: renderBots },
+            { id: 'rooms', title: 'Rooms', render: renderRooms },
             { id: 'analytics', title: 'Analytics', render: renderAnalytics },
             { id: 'log', title: 'Log', render: renderLog },
             { id: 'status', title: 'Status', render: renderStatus }
-        ].filter(function (s) { return (s.id !== 'bots' || BOTS) && (s.id !== 'analytics' || ANALYTICS); });
+        ].filter(function (s) { return (s.id !== 'bots' || BOTS) && (s.id !== 'analytics' || ANALYTICS) && (s.id !== 'rooms' || ROOMS); });
         var SECTIONS = BASE_SECTIONS.slice();
 
         function paintTabs() {
@@ -479,6 +481,10 @@
                                                   setCleanup: function (fn) { cleanup = fn; } });
             }
             return analyticsTools.render(host);
+        }
+        function renderRooms(host) {
+            return ROOMS.render(host, { doc: doc, el: el, add: add, button: button, message: message, player: player, toast: toast, refused: refused, call: call,
+                                        questionBox: questionBox, inertOthers: inertOthers, clearInert: clearInert, tick: tick, ASK_DELAY: ASK_DELAY, setCleanup: function (fn) { cleanup = fn; } });
         }
         function renderDiscord(host) {
             DISCORD.render(host, { doc: doc, env: env, el: el, add: add, button: button, panel: panel, message: message, typed: typed, toast: toast, refused: refused });
@@ -945,7 +951,7 @@
 
         // ---- the section "Log": what moderators and admins did in the chat, and the decisions on maps, newest first ----
         function renderLog(host) {
-            var st = { mode: 'all', chat: null, maps: null, bots: null };
+            var st = { mode: 'all', chat: null, maps: null, bots: null, rooms: null };
             var tools = el('div', 'mtools lhead'), lead = el('p', 'alead'), body = el('div');
             add(host, tools, lead, body);
 
@@ -955,7 +961,7 @@
                 if (name) return add(w, typed('span', null, name));
                 return add(w, REFERENCE.test(actor || '') ? ref(actor) : doc.createTextNode('someone'));
             }
-            function tag(src, tagged) { return tagged ? el('span', 'src ' + src, src === 'chat' ? 'Chat' : 'Map') : null; }         // (the filter All says which list a row came from)
+            function tag(src, tagged) { return tagged ? el('span', 'src ' + src, src === 'chat' ? 'Chat' : src === 'room' ? 'Room' : 'Map') : null; }         // (the filter All says which list a row came from)
             function chatText(r, tagged) {
                 var wt = add(el('span', 'wt'), tag('chat', tagged));
                 var target = r.target ? (r.target_name ? typed('span', null, r.target_name) : ref(r.target)) : null;
@@ -987,12 +993,19 @@
                 if (!(BOTS && BOTS.logActions[r.action])) add(wt, doc.createTextNode(' '), typed('span', null, r.action));
                 return wt;
             }
+            function roomText(r, tagged) {                                                               // (a line about a room: its code and what was in it, both typed or chosen by people)
+                var wt = add(el('span', 'wt'), tag('room', tagged));
+                add(wt, doc.createTextNode(r.action === 'room_closed' ? 'Force-closed room ' : ''), typed('em', null, r.target));
+                if (r.detail) add(wt, doc.createTextNode(' '), typed('span', 'why', r.detail));
+                if (r.action !== 'room_closed') add(wt, doc.createTextNode(' '), typed('span', null, r.action));
+                return wt;
+            }
             function draw() {
-                var chat = st.chat || [], maps = st.maps || [], bots = st.bots || [], now = env.now();
+                var chat = st.chat || [], maps = st.maps || [], bots = st.bots || [], rooms = st.rooms || [], now = env.now();
                 tools.textContent = '';
                 var chips = el('span', 'chips');
                 chips.setAttribute('role', 'tablist');
-                [['all', 'All (' + (chat.length + maps.length + bots.length) + ')'], ['chat', 'Chat actions (' + chat.length + ')'], ['maps', 'Map decisions (' + maps.length + ')'], ['bots', 'Bot matches (' + bots.length + ')']].forEach(function (c) {
+                [['all', 'All (' + (chat.length + maps.length + bots.length + rooms.length) + ')'], ['chat', 'Chat actions (' + chat.length + ')'], ['maps', 'Map decisions (' + maps.length + ')'], ['bots', 'Bot matches (' + bots.length + ')'], ['rooms', 'Rooms (' + rooms.length + ')']].forEach(function (c) {
                     var b = el('button', 'chip' + (c[0] === st.mode ? ' on' : ''), c[1]);
                     b.type = 'button';
                     b.setAttribute('role', 'tab');
@@ -1001,15 +1014,17 @@
                     add(chips, b);
                 });
                 add(tools, chips);
-                lead.textContent = st.mode === 'bots' ? 'What was started and stopped, the schedules that were added, changed or deleted, and the changes of the rotation lists.' : st.mode === 'maps' ? 'What was decided about the maps that players sent.' : st.mode === 'chat' ? 'What moderators and admins did in the chat, the last 30 days.' : 'Chat actions (the last 30 days), map decisions and bot matches, newest first.';
+                lead.textContent = st.mode === 'rooms' ? 'The rooms that were force-closed.' : st.mode === 'bots' ? 'What was started and stopped, the schedules that were added, changed or deleted, and the changes of the rotation lists.' : st.mode === 'maps' ? 'What was decided about the maps that players sent.' : st.mode === 'chat' ? 'What moderators and admins did in the chat, the last 30 days.' : 'Chat actions (the last 30 days), map decisions, bot matches and rooms, newest first.';
                 body.textContent = '';
                 if (st.chat === null) add(body, message('The chat’s log could not be loaded.'));
                 if (st.maps === null) add(body, message('The map decisions could not be loaded.'));
                 if (st.bots === null) add(body, message('The bot matches’ log could not be loaded.'));
+                if (st.rooms === null) add(body, message('The rooms’ log could not be loaded.'));
                 var rows = [];
                 if (st.mode === 'all' || st.mode === 'chat') chat.forEach(function (r) { rows.push({ at: r.at, src: 'chat', who: who(r.actor, r.actor_name), what: chatText(r, st.mode === 'all') }); });
                 if (st.mode === 'all' || st.mode === 'bots') bots.forEach(function (r) { rows.push({ at: r.at, src: 'bot', who: who(r.ref, r.who), what: botText(r, st.mode === 'all') }); });
                 if (st.mode === 'all' || st.mode === 'maps') maps.forEach(function (r) { rows.push({ at: r.at, src: 'map', who: who(r.ref, r.who), what: mapText(r, st.mode === 'all') }); });
+                if (st.mode === 'all' || st.mode === 'rooms') rooms.forEach(function (r) { rows.push({ at: r.at, src: 'room', who: who(r.ref, r.who), what: roomText(r, st.mode === 'all') }); });
                 rows.sort(function (a, b) { return b.at - a.at; });                                        // (newest first; a stable sort keeps the order of the log for one second)
                 var hd = el('div', 'ahd');
                 add(hd, el('span', null, 'When'), el('span', null, 'Who'), el('span', null, 'What'));
@@ -1018,18 +1033,19 @@
                     add(list, add(el('div', 'arow2'), el('span', 'tm', AntsTime.whenText(r.at, now, true)), r.who, r.what));
                 });
                 if (rows.length) add(body, hd, list);
-                else if (st.chat !== null && st.maps !== null && st.bots !== null) add(body, el('p', 'none', 'Nothing was done in this time.'));
+                else if (st.chat !== null && st.maps !== null && st.bots !== null && st.rooms !== null) add(body, el('p', 'none', 'Nothing was done in this time.'));
                 add(body, el('div', 'logfoot', 'People are shown by their Discord username. A person with no profile left is shown by the short code that the hub keeps for them.'));
             }
             draw();
             // the server filters the log by the kind of line (maps, bots), so that a kind that is busy never pushes the other kind out of the newest lines that each call gives
-            return Promise.all([call('GET', HUB_API + 'modlog'), call('GET', '/admin/api/audit?kind=maps'), call('GET', '/admin/api/audit?kind=bots')]).then(function (rs) {
+            return Promise.all([call('GET', HUB_API + 'modlog'), call('GET', '/admin/api/audit?kind=maps'), call('GET', '/admin/api/audit?kind=bots'), call('GET', '/admin/api/audit?kind=rooms')]).then(function (rs) {
                 for (var i = 0; i < rs.length; i++) if (refused(rs[i])) return;
                 st.chat = rs[0].status === 200 ? rs[0].json.modlog || [] : null;
                 st.maps = rs[1].status === 200 ? rs[1].json.entries || [] : null;
                 st.bots = rs[2].status === 200 ? rs[2].json.entries || [] : null;
+                st.rooms = rs[3].status === 200 ? rs[3].json.entries || [] : null;
                 draw();
-            }, function () { st.chat = st.maps = st.bots = null; draw(); });
+            }, function () { st.chat = st.maps = st.bots = st.rooms = null; draw(); });
         }
 
         // ---- the section "Status": matches and players, the role checks, the pictures, the chat's store and the versions ----

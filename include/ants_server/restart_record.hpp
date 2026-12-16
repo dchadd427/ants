@@ -300,6 +300,11 @@ public:
     bool mark_replaying(const std::string& record_path);
     void unmark_replaying(const std::string& record_path);
     bool was_replaying(const std::string& record_path) const;
+    /// The mark of a record whose room had lost its one person (the empty file `<record>.abandoned` next to it): a start does not restore it (RoomManager::judge_record). Set while nobody is at the
+    /// match, taken off when the person is back; it goes with the record.
+    void mark_abandoned(const std::string& record_path);
+    void unmark_abandoned(const std::string& record_path);
+    bool was_abandoned(const std::string& record_path) const;
     bool is_stale(const std::string& path) const;
     size_t stale_count() const noexcept { return stale_.size(); }
 

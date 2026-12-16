@@ -782,6 +782,23 @@ int main() {
         ASSERT_TRUE(m.scores.ants[0] == 11u && m.scores.ants[2] == 9u && m.scores.ants[1] == 0u && m.scores.ants[3] == 0u);
     } TEST_END();
 
+    TEST_CASE("LB1.15 A Match Is Listed As Paused While Its Room Waits For A Seat, And As Running Again After; An Id That Is Not On The Board Changes Nothing") {
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        Rec first(f, 20), second(f, 20);
+        const std::string a = board.begin(*first.rec, 1, 0);
+        clock.now += 1;
+        const std::string b = board.begin(*second.rec, 2, 0);
+        ASSERT_TRUE(!board.list()[0].paused && !board.list()[1].paused);
+        board.set_paused(a, true);
+        board.set_paused("no-such-id", true);
+        std::vector<LiveMatch> list = board.list();
+        ASSERT_TRUE(list[0].id == b && !list[0].paused && list[1].id == a && list[1].paused);
+        board.set_paused(a, false);
+        list = board.list();
+        ASSERT_TRUE(!list[0].paused && !list[1].paused);
+    } TEST_END();
+
     TEST_CASE("LB1.16 LiveScores Preserves Per-Seat Individual Scores Clamped To 0..kBoxMax Independently From Combined Team Boxes For Active Roster Seats Only") {
         Clock clock;
         LiveBoard board([&clock]() { return clock.now; });

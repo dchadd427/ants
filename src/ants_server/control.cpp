@@ -515,6 +515,7 @@ ctl::HttpResponse handle_public_live(const RoomManager& rooms, const ctl::HttpRe
             e.set("started", JsonValue::make_int(m.started));
             e.set("turns", JsonValue::make_int(m.turns));
             e.set("seconds", JsonValue::make_int(m.turns / net::kTurnsPerSecond));
+            e.set("paused", JsonValue::make_bool(m.paused));
             if (m.slot > 0) e.set("slot", JsonValue::make_int(m.slot));
             JsonValue players = JsonValue::make_array();
             for (const std::string& p : m.players) players.push_back(JsonValue::make_string(p));

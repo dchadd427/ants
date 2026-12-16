@@ -175,6 +175,7 @@
 #include "ants_net/protocol.hpp"
 #include "ants_server/address_limits.hpp"
 #include "ants_server/admin_audit.hpp"
+#include "ants_server/admin_rooms.hpp"
 #include "ants_server/bot_matches.hpp"
 #include "ants_server/bot_rotation.hpp"
 #include "ants_server/private_files.hpp"
@@ -982,6 +983,9 @@ int main(int argc, char** argv) {
         refresh();
         submissions->take_approved_changed();
         submit_api->set_on_approved_changed(refresh);
+        submit_api->set_room_routes([&rooms, &audit](const ants::ctl::HttpRequest& request, const ants::server::AdminIdentity& who, const std::string& tail, const ants::ctl::JsonValue&, int64_t now_s, uint32_t now) {
+            return ants::server::handle_admin_rooms(rooms, *audit, request, who, tail, now_s, now);
+        });
         log("map submissions on: files in " + sc.dir + ", at most " + std::to_string(sc.max_waiting) + " waiting and " + std::to_string(sc.per_address_per_day) + " a day from one address; " +
             (submit_api->admin_api_on() ? std::string("the admin page's API is on (it answers a visitor whom the hub's gate lets in)") :
              submit_api->gate_key_is_sample() ? std::string("the admin page is CLOSED (ANTS_ADMIN_GATE_SECRET is the sample key of the documents, which is no key: make one with openssl rand -hex 32)") :

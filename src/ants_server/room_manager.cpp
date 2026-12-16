@@ -83,6 +83,12 @@ std::string RoomManager::new_code() {
 
 namespace {
 
+unsigned seats_of(uint8_t mask) noexcept {
+    unsigned n = 0;
+    for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) n += (static_cast<unsigned>(mask) >> seat) & 1u;
+    return n;
+}
+
 // The ranges of a room's specification (what create_room and the control interface refuse, and what a restart record's room must keep): "" when all is well, else what is wrong, as the sentence of a 400
 std::string spec_range_error(const RoomSpec& spec) {
     if (spec.wait_ms < 1000 || spec.wait_ms > 24u * 3600u * 1000u) return "wait_seconds must be 1 to 86400";
@@ -289,7 +295,7 @@ bool RoomManager::map_in_use(const std::string& file_name) const {
 
 // What a room in rooms_ holds of the public places (a lobby that waits holds none: its START asks for one)
 static size_t held_places(const Room& room) {
-    return room.public_room() && !room.lobby_waiting() ? static_cast<size_t>(room.map_places()) : 0u;
+    return room.public_room() && !room.lobby_waiting() && !room.left_alone() ? static_cast<size_t>(room.map_places()) : 0u;
 }
 
 size_t RoomManager::public_places() const {
@@ -1001,6 +1007,17 @@ void RoomManager::judge_record(const std::string& path, uint32_t now_ms) {
         item.outcome = RestoreItem::Outcome::Unreadable;
         item.note = "a room with the code " + head.code + " exists already";
         restart_->refuse_file(path);
+        restart_->note("restart record " + item.file + " was not restored: " + item.note);
+        report_.items.push_back(std::move(item));
+        return;
+    }
+    uint8_t bot_seats = 0;
+    for (const ai::BotSpec& b : head.bots) bot_seats = static_cast<uint8_t>(bot_seats | (1u << b.seat));
+    const unsigned persons = seats_of(static_cast<uint8_t>(head.start.roster & ~bot_seats));
+    if (persons == 1 && restart_->was_abandoned(path)) {                // (a match of one person who was gone when the server stopped: there is nobody to bring it back for)
+        item.outcome = RestoreItem::Outcome::Abandoned;
+        item.note = "the only person had left the match when the server stopped: the record is deleted";
+        restart_->remove_file(path);
         restart_->note("restart record " + item.file + " was not restored: " + item.note);
         report_.items.push_back(std::move(item));
         return;

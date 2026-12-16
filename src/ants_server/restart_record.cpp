@@ -851,6 +851,7 @@ uint32_t fnv1a32(const std::string& s) {
 constexpr const char* kRecordPrefix = "room-";
 constexpr const char* kTempSuffix = ".tmp";
 constexpr const char* kReplayingSuffix = ".replaying";
+constexpr const char* kAbandonedSuffix = ".abandoned";
 constexpr const char* kLockName = ".lock";
 constexpr const char* kRefusedName = "refused";
 
@@ -1089,6 +1090,7 @@ bool RestartStore::prepare(std::string& why) {
         if (name.compare(0, std::strlen(kRecordPrefix), kRecordPrefix) != 0) continue;
         if (has_suffix(name, kTempSuffix)) native_remove(it->path().string());
         else if (has_suffix(name, kReplayingSuffix) && !still_there(it->path().string().substr(0, it->path().string().size() - std::strlen(kReplayingSuffix)))) native_remove(it->path().string());
+        else if (has_suffix(name, kAbandonedSuffix) && !still_there(it->path().string().substr(0, it->path().string().size() - std::strlen(kAbandonedSuffix)))) native_remove(it->path().string());
     }
     purge_refused();                                                // (what was refused a day ago is not wanted any more)
     return true;
@@ -1127,9 +1129,21 @@ void RestartStore::unmark_replaying(const std::string& record_path) { native_rem
 
 bool RestartStore::was_replaying(const std::string& record_path) const { return still_there(record_path + kReplayingSuffix); }
 
+void RestartStore::mark_abandoned(const std::string& record_path) {
+    NativeFile f;
+    std::string why;
+    native_create_exclusive(record_path + kAbandonedSuffix, f, why);       // (one that is there already stays; a disk that refuses leaves the record unmarked: it is restored as before)
+    native_close(f);
+}
+
+void RestartStore::unmark_abandoned(const std::string& record_path) { native_remove(record_path + kAbandonedSuffix); }
+
+bool RestartStore::was_abandoned(const std::string& record_path) const { return still_there(record_path + kAbandonedSuffix); }
+
 bool RestartStore::refuse_file(const std::string& path) {
     const std::string name = fs::path(path).filename().string();
     unmark_replaying(path);                                         // (the record is judged: whatever stopped the server is dealt with)
+    unmark_abandoned(path);
     const auto drop = [&](const std::string& why) {
         remove_file(path);
         note("restart record " + name + " was refused and could not be kept (" + why + "): it was deleted");
@@ -1194,6 +1208,7 @@ bool RestartStore::remove_file(const std::string& path) {
     std::string why;
     native_remove(path, &why);
     if (!still_there(path)) {
+        unmark_abandoned(path);                                     // (the mark goes with its record; a record that stays keeps it)
         stale_.erase(std::remove(stale_.begin(), stale_.end(), path), stale_.end());
         return true;
     }
@@ -1242,6 +1257,7 @@ std::unique_ptr<RestartWriter> RestartStore::create(const RestartHead& head, std
         why = "no random numbers for a temporary name";
         return nullptr;
     }
+    unmark_abandoned(path);                                      // (the mark of an earlier room of this code says nothing about this one)
     const std::string tmp = path + "." + hex_digits(random, sizeof random) + kTempSuffix;
     NativeFile f;
     if (!native_create_exclusive(tmp, f, why)) {

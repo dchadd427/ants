@@ -67,6 +67,7 @@ struct LiveMatch {
     int64_t started{0};                              // seconds since 1970 UTC when the recording began
     uint32_t turns{0};                               // the turns run so far
     uint32_t slot{0};                                // optional 1-based lobby slot number (0 when unnumbered)
+    bool paused{false};                              // the match waits for a seat (Room::sync_live_pause); told at once, like the scores
     std::vector<std::string> players;                // the seats that play, "Green (Ann)", "Green" (no name) or "Red (Bot (Medium))", in seat order
 };
 
@@ -115,6 +116,8 @@ public:
     /// The room's sample of the score boxes of the match `id` (Room::publish_live_scores): the list shows it from now on, in place of the one before. An id that is not on the board (Fog of War, a match that is over, a made-up
     /// one) is ignored: nothing is made for it. The numbers are clamped to the box's range, and a seat that plays no part in the match keeps no number.
     void set_scores(const std::string& id, const LiveScores& scores);
+    /// The match `id` is paused (or goes on): the list shows it from now on. An id that is not on the board is ignored.
+    void set_paused(const std::string& id, bool paused);
     /// Takes the match off the board: the recording became a file (`kept_file` is the name the store gave it) or was dropped (`kept_file` empty). The match is remembered as ended (see above); an id that is not on the
     /// board is ignored.
     void end(const std::string& id, const std::string& kept_file);
@@ -143,6 +146,7 @@ private:
         LiveScores scores;
         int64_t started{0};
         uint32_t slot{0};
+        bool paused{false};
         std::vector<std::string> players;
         const replay::Recorder* recorder{nullptr};
         uint32_t delay_turns{0};                     // how late the match is shown, in turns: fixed when it began, from the people at its start

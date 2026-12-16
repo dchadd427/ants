@@ -21,6 +21,7 @@ import unittest
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SCRIPT = os.path.join(REPO, "web", "admin_page.js")
 BOTS = os.path.join(REPO, "web", "admin_bots.js")
+ROOMS = os.path.join(REPO, "web", "admin_rooms.js")
 CHECK_JS = os.path.join(REPO, "tests", "scripts", "web_admin_check.js")
 
 
@@ -217,7 +218,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
         return out
 
     def test_no_other_file_of_the_site_names_the_address_or_the_file(self):
-        mine = {"admin.html", "admin.css", "admin_analytics.css", "admin_page.js", "admin_bots.js", "admin_analytics.js", "admin_discord.js", "admin_map_pick.js"}
+        mine = {"admin.html", "admin.css", "admin_analytics.css", "admin_page.js", "admin_bots.js", "admin_rooms.js", "admin_analytics.js", "admin_discord.js", "admin_map_pick.js"}
         dynamic_admin_nav = os.path.join(REPO, "web", "site", "site_topnav.js")
         for path in self.web_files():
             if os.path.basename(path) in mine and os.path.dirname(path) == os.path.join(REPO, "web"):
@@ -238,7 +239,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
         self.assertIn('data-topnav-page="admin"', bar)
         self.assertIn('data-version="@@GAME_VERSION@@" data-build="@@BUILD_ID@@" data-built="@@BUILD_DATE@@"', bar)
         self.assertEqual(len(re.findall(r"<a\b", page)), 0)                                               # (no static links in admin.html; topbar is built by site_topnav.js)
-        self.assertEqual(re.findall(r'(?:href|src)="([^"]+)"', page.replace(bar, "")), ["/favicon.png?v=0f8ec6d3", "/site_theme_sync.js", "/front/classic.css", "/update_notice.css", "admin.css", "admin_analytics.css", "/site_theme.css", "/front/topnav.css", "/local_time.js", "/site_topnav.js", "/update_notice.js", "admin_map_pick.js", "admin_bots.js", "admin_analytics.js", "admin_discord.js", "admin_page.js"])
+        self.assertEqual(re.findall(r'(?:href|src)="([^"]+)"', page.replace(bar, "")), ["/favicon.png?v=0f8ec6d3", "/site_theme_sync.js", "/front/classic.css", "/update_notice.css", "admin.css", "admin_analytics.css", "/site_theme.css", "/front/topnav.css", "/local_time.js", "/site_topnav.js", "/update_notice.js", "admin_map_pick.js", "admin_bots.js", "admin_rooms.js", "admin_analytics.js", "admin_discord.js", "admin_page.js"])
         self.assertIn('<meta name="robots" content="noindex, nofollow">', page)
         self.assertNotRegex(page, r"<script>|<style|style=|onclick|onload|javascript:")
         self.assertEqual(len(re.findall(r'<div id="app"></div>', page)), 1)
@@ -254,7 +255,7 @@ class TheOnlyWayIsTheTypedAddress(unittest.TestCase):
             self.assertRegex(rule.group(0), r"min-height: (4[4-9]|[5-9][0-9])px", selector)
         self.assertIn("@media (forced-colors: active)", css)
         script = read("web", "admin_page.js")
-        self.assertEqual(sorted(set(re.findall(r"""['"](/[A-Za-z][^'"\s]*)""", script))), ["/admin/api/audit?kind=bots", "/admin/api/audit?kind=maps", "/admin/api/maps/", "/admin/api/maps?state=", "/admin/api/me", "/admin/api/next-name?name=", "/busy", "/hub/admin/api/", "/hub/login?next=admin", "/hub/logout", "/hub/me", "/picture"])
+        self.assertEqual(sorted(set(re.findall(r"""['"](/[A-Za-z][^'"\s]*)""", script))), ["/admin/api/audit?kind=bots", "/admin/api/audit?kind=maps", "/admin/api/audit?kind=rooms", "/admin/api/maps/", "/admin/api/maps?state=", "/admin/api/me", "/admin/api/next-name?name=", "/busy", "/hub/admin/api/", "/hub/login?next=admin", "/hub/logout", "/hub/me", "/picture"])
         self.assertNotRegex(script.replace("http://www.w3.org/2000/svg", ""), r"https?://")          # (the one name that SVG needs is not an address that is loaded)
         for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setTimeout('", 'setTimeout("', "localStorage", "sessionStorage", "document.cookie", "location.href"):
             self.assertNotIn(forbidden, script, forbidden)

@@ -3408,6 +3408,7 @@
     liveBadge.appendChild(el('span', 'dot-red'));
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
     liveBadge.appendChild(document.createTextNode(formatMatchClock(secs)));
+    if (match.paused === true) header.appendChild(el('span', 'badge paused', 'Paused'));
     header.appendChild(liveBadge);
     card.appendChild(header);
 
@@ -3594,6 +3595,7 @@
       match.map || '',
       match.mode || '',
       formatMatchClock(secs),
+      match.paused === true ? 1 : 0,
       stats,
       state.hub.online ? 1 : 0,
       state.hubViewMode || '',
