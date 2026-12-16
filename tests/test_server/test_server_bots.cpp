@@ -1412,7 +1412,7 @@ void run_bot_tests() {
         {   // the door's own check of the protocol, for a code that no room has
             World w;
             ASSERT_EQ(net::kProtocolVersion, ants_test::kPinnedProtocol);                  // (16 was the protocol of v0.12.0: a Start, a Room and a Plan without the mode byte; 15 was the protocol of v0.11.0: a Hello without a client kind; 14 was the protocol of v0.10.0: a Hello without a platform byte and a create block; 13 was the protocol of v0.8.0 to v0.8.2: its leader cannot move a color; 11 was the protocol of v0.1.0 and v0.1.1: a client of it counts its dialog in simulation ticks, which a host that seals its first turn 5 s late would block for 100 ticks of the running match; 12 was the protocol of v0.2.0 to v0.4.0: its leader sends the one-level StartRequest and its Start has no team bytes)
-            for (const uint16_t version : {uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{13}, uint16_t{14}, uint16_t{15}, uint16_t{16}, uint16_t{17}, uint16_t{18}, uint16_t{19}, uint16_t{20}, uint16_t{21}, uint16_t{22}, uint16_t{23}, uint16_t{24}, uint16_t{25}, uint16_t{26}, uint16_t{27}, static_cast<uint16_t>(ants_test::kPinnedProtocol + 1), uint16_t{1}, uint16_t{0}}) {      // (16: v0.12.0, whose Hello is the Hello of 17 byte for byte: the number alone refuses it; 18: v0.12.9, the Hello of 19 byte for byte; 20: v0.12.41, the Hello of 21 byte for byte; 21: v0.12.150, the Hello of 22 byte for byte; 22: v0.13.0, the Hello of 23 byte for byte; 23: v0.14.0, the Hello of 24 byte for byte; 24: the Hello of 25 byte for byte; 25: v0.18.0, the Hello of 26 byte for byte; 26 and 27: the Hello of 28 byte for byte; the pinned number plus one: a client from the future)
+            for (const uint16_t version : {uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{13}, uint16_t{14}, uint16_t{15}, uint16_t{16}, uint16_t{17}, uint16_t{18}, uint16_t{19}, uint16_t{20}, uint16_t{21}, uint16_t{22}, uint16_t{23}, uint16_t{24}, uint16_t{25}, uint16_t{26}, uint16_t{27}, uint16_t{35}, static_cast<uint16_t>(ants_test::kPinnedProtocol - 1), static_cast<uint16_t>(ants_test::kPinnedProtocol + 1), uint16_t{1}, uint16_t{0}}) {      // (16: v0.12.0, whose Hello is the Hello of 17 byte for byte: the number alone refuses it; 18: v0.12.9, the Hello of 19 byte for byte; 20: v0.12.41, the Hello of 21 byte for byte; 21: v0.12.150, the Hello of 22 byte for byte; 22: v0.13.0, the Hello of 23 byte for byte; 23: v0.14.0, the Hello of 24 byte for byte; 24: the Hello of 25 byte for byte; 25: v0.18.0, the Hello of 26 byte for byte; 26 and 27: the Hello of 28 byte for byte; 35: v0.28.0 / sim_rules 18, whose Hello is the Hello of 36 byte for byte: rejected at the door instead of desyncing on rules 20/21; the pinned number plus one: a client from the future)
                 auto ends = w.net.connect({20, 10});
                 w.mgr.add_connection(std::make_unique<Borrowed>(ends.first), "127.0.0.1", w.now);
                 net::HelloMsg hello;
@@ -1422,6 +1422,22 @@ void run_bot_tests() {
                 ends.second->send(net::encode(hello));
                 w.run(300);
                 ASSERT_EQ(reject_on(ends.second), static_cast<int>(net::RejectReason::VersionMismatch));
+            }
+            {   // regression (#159): an older v0.28.0 / protocol-35 client trying to join an open protocol-36 room on TREASURE.LVL receives VersionMismatch immediately and is never seated
+                ASSERT_TRUE(w.mgr.create_room(spec_of("PROTO-36", 4, "TREASURE.LVL"), w.now).ok);
+                w.connect("Host", "PROTO-36");
+                w.run(300);
+                ASSERT_EQ(w.status("PROTO-36").joined, uint8_t{1});
+                auto old_ends = w.net.connect({20, 10});
+                w.mgr.add_connection(std::make_unique<Borrowed>(old_ends.first), "127.0.0.1", w.now);
+                net::HelloMsg v35;
+                v35.version = 35;
+                v35.name = "OldV28";
+                v35.room = "PROTO-36";
+                old_ends.second->send(net::encode(v35));
+                w.run(300);
+                ASSERT_EQ(reject_on(old_ends.second), static_cast<int>(net::RejectReason::VersionMismatch));
+                ASSERT_EQ(w.status("PROTO-36").joined, uint8_t{1});
             }
             {   // the very bytes that v0.10.0 sent (protocol 14 has no platform byte and no create block): the door reads the version and the name, answers, and never reads the rest
                 auto old_ends = w.net.connect({20, 10});

@@ -554,8 +554,8 @@
     {
       "id": "codec_protocol_one_behind",
       "file": "include/ants_net/protocol.hpp",
-      "old": "inline constexpr uint16_t kProtocolVersion = 35;",
-      "new": "inline constexpr uint16_t kProtocolVersion = 34;",
+      "old": "inline constexpr uint16_t kProtocolVersion = 36;",
+      "new": "inline constexpr uint16_t kProtocolVersion = 35;",
       "build": [
         "test_lockstep",
         "test_lobby"
