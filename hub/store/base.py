@@ -33,12 +33,45 @@ AI_SCOPES = ("read", "edit")                                         # what a ke
 DiscordBridgeKey = collections.namedtuple("DiscordBridgeKey", "id name scope digest made ends used calls revoked")       # Owner-only Discord MCP/REST bridge key (docs/DISCORD_BRIDGE.md)
 DiscordBridgeKey.__repr__ = lambda self: "<DiscordBridgeKey %s>" % self.id
 DiscordBridgeChannel = collections.namedtuple("DiscordBridgeChannel", "channel_id label allow_write added")
+DiscordBridgeLogEntry = collections.namedtuple(
+    "DiscordBridgeLogEntry",
+    "id at key_id key_name tool channel_id channel_name thread_id thread_name message_id ok status summary ms",
+)
+DiscordBridgeLogEntry.__repr__ = lambda self: "<DiscordBridgeLogEntry %d %s %s>" % (self.id, self.tool, self.status)
 DISCORD_BRIDGE_SCOPES = ("read", "write")
 DISCORD_SNOWFLAKE = re.compile(r"[1-9][0-9]{4,19}\Z")
 ActiveMatch = collections.namedtuple("ActiveMatch", "room seat seat_key server map updated expires")
 ActiveMatch.__repr__ = lambda self: "<ActiveMatch %s:%d>" % (self.room, self.seat)       # (never expose seat_key in repr or logs)
 ACTIVE_MATCH_ROOM = re.compile(r"[A-Za-z0-9_-]{1,32}\Z")
 ACTIVE_MATCH_KEY = re.compile(r"[0-9a-f]{32}\Z")
+DISCORD_BRIDGE_LOG_STATUS = re.compile(r"[a-z0-9_]{1,32}\Z")
+DISCORD_BRIDGE_LOG_NAME_MAX = 128
+DISCORD_BRIDGE_LOG_SUMMARY_MAX = 1000
+_DISCORD_LOG_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_DISCORD_LOG_SECRET = re.compile(
+    r"(?:antsdc_[0-9a-f]{8}_[A-Za-z0-9_-]{8,}|Bearer\s+[A-Za-z0-9._~+/=-]{16,}|Bot\s+[A-Za-z0-9._~+/=-]{16,})",
+    re.IGNORECASE,
+)
+
+
+def clean_discord_log_text(value, limit):
+    """Sanitize and bound a text field for `discord_bridge_log` (never persists secrets or control chars)."""
+    if not isinstance(value, str) or not value:
+        return ""
+    cleaned = _DISCORD_LOG_CTRL.sub(" ", value)
+    cleaned = " ".join(cleaned.split())
+    cleaned = _DISCORD_LOG_SECRET.sub("[redacted]", cleaned)
+    if len(cleaned) > limit:
+        if limit >= 3:
+            cleaned = cleaned[: limit - 3].rstrip() + "..."
+        else:
+            cleaned = cleaned[: max(0, limit)]
+    return cleaned
+
+
+def escape_sql_like(text):
+    """Escape LIKE wildcard characters using '!' as the escape character (works identically in SQLite and MariaDB)."""
+    return text.replace("!", "!!").replace("%", "!%").replace("_", "!_")
 PICKS = ("display", "username")
 SESSION_KINDS = ("web", "desktop")             # the scope of a login: browser cookie (`web`) or native desktop Bearer token (`desktop`)
 MAX_LINES = 200                                # the store keeps the newest this many chat lines (every line counts, a moderator's and a deleted one too), and no line older than `retention`: whichever limit is smaller deletes first
@@ -548,12 +581,45 @@ class StoreBase:
         """Remove a channel from the disallow list (restoring default allow); True if removed."""
         raise NotImplementedError
 
-    def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):
-        """Record one Discord bridge audit log row (never secrets or message content)."""
+    def discord_bridge_log_add(
+        self,
+        key_id,
+        tool,
+        channel_id,
+        ok,
+        millis,
+        key_name="",
+        channel_name="",
+        thread_id="",
+        thread_name="",
+        message_id="",
+        status="",
+        summary="",
+    ):
+        """Record one Discord bridge audit log row (never raw bearer tokens or secrets)."""
         raise NotImplementedError
 
     def discord_bridge_log_recent(self, limit=50):
         """Most recent Discord bridge audit log rows, newest first: (at, key_id, tool, channel_id, ok, ms)."""
+        raise NotImplementedError
+
+    def discord_bridge_log_query(
+        self,
+        limit=50,
+        offset=0,
+        tool="",
+        status="",
+        channel="",
+        key_id="",
+        since=0,
+        until=0,
+        search="",
+    ):
+        """Paginated, filterable Discord bridge audit log query. Returns `(entries, total)` newest first."""
+        raise NotImplementedError
+
+    def discord_bridge_log_tools(self):
+        """Distinct tool names recorded in the Discord bridge audit log, sorted alphabetically."""
         raise NotImplementedError
 
     # ---- mutes and bans ----

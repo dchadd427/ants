@@ -1575,6 +1575,108 @@ class Contract(unittest.TestCase):
                     write()
         self.assertEqual((self.store.follows(a), [m.text for m in self.store.dm_thread(a, b)], [r.id for r in self.store.reports()]), ([(b, "Ben")], ["one"], [report]))
 
+    def test_discord_bridge_audit_log_persists_filters_paginates_and_redacts_secrets(self):
+        # Empty state before any bridge table/rows exist
+        self.assertEqual(self.store.discord_bridge_log_query(), ([], 0))
+        self.assertEqual(self.store.discord_bridge_log_tools(), [])
+
+        self.store.discord_bridge_key_add("00000001", "Antigravity", "write", "a" * 64, 86400, 10, 20)
+        self.store.discord_bridge_key_add("00000002", "Claude", "read", "b" * 64, 86400, 10, 20)
+
+        t0 = int(self.clock.now)
+        self.store.discord_bridge_log_add(
+            "00000001", "list_channels", "", True, 12,
+            key_name="Antigravity", status="ok", summary="Listed 4 channels",
+        )
+        self.clock.now += 60
+        self.store.discord_bridge_log_add(
+            "00000002", "read_messages", "222333444555666777", True, 45,
+            key_name="Claude", channel_name="bug-reports", thread_id="555666777888999001",
+            thread_name="100% crash_on_load!", status="ok", summary="Read 5 messages (limit=20)",
+        )
+        self.clock.now += 60
+        self.store.discord_bridge_log_add(
+            "00000001", "post_message", "333444555666777888", True, 180,
+            key_name="Antigravity", channel_name="whats-new", message_id="810000000000000001",
+            status="ok", summary='Posted "v0.28 release" antsdc_00000001_SUPERSECRETKEYVALUE12345678901234567890123',
+        )
+        self.clock.now += 60
+        # Refused error call (also tests fallback key_name join when key_name="" and status fallback when status="")
+        self.store.discord_bridge_log_add(
+            "00000002", "post_message", "333444555666777888", False, 3,
+            key_name="", channel_name="whats-new", status="read_only",
+            summary="read_only: Bearer SecretTokenValueThatMustNeverBeStored12345",
+        )
+        self.clock.now += 60
+        self.store.discord_bridge_log_add(
+            "00000001", "update_thread", "222333444555666777", True, 92,
+            key_name="Antigravity", channel_name="bug-reports", thread_id="555666777888999001",
+            thread_name="100% crash_on_load!", status="ok", summary="Archived resolved thread",
+        )
+
+        # Full query newest first + pagination
+        rows, total = self.store.discord_bridge_log_query(limit=2, offset=0)
+        self.assertEqual(total, 5)
+        self.assertEqual([r.tool for r in rows], ["update_thread", "post_message"])
+        self.assertEqual(rows[1].key_name, "Claude")  # joined fallback from discord_bridge_keys
+        self.assertEqual(rows[1].status, "read_only")
+        self.assertFalse(rows[1].ok)
+        self.assertNotIn("SecretTokenValueThatMustNeverBeStored", rows[1].summary)
+        self.assertIn("[redacted]", rows[1].summary)
+
+        page2, total2 = self.store.discord_bridge_log_query(limit=2, offset=2)
+        self.assertEqual(total2, 5)
+        self.assertEqual([r.tool for r in page2], ["post_message", "read_messages"])
+        self.assertEqual(page2[0].message_id, "810000000000000001")
+        self.assertNotIn("SUPERSECRETKEYVALUE", page2[0].summary)
+        self.assertIn("[redacted]", page2[0].summary)
+
+        # Distinct tools list
+        self.assertEqual(
+            self.store.discord_bridge_log_tools(),
+            ["list_channels", "post_message", "read_messages", "update_thread"],
+        )
+
+        # Filter by tool, status, key_id, channel (ID + name + thread + LIKE wildcard escaping), date range, and search
+        only_post, n_post = self.store.discord_bridge_log_query(tool="post_message")
+        self.assertEqual(n_post, 2)
+        self.assertTrue(all(r.tool == "post_message" for r in only_post))
+
+        only_err, n_err = self.store.discord_bridge_log_query(status="error")
+        self.assertEqual(n_err, 1)
+        self.assertEqual(only_err[0].status, "read_only")
+
+        only_ro, n_ro = self.store.discord_bridge_log_query(status="read_only")
+        self.assertEqual(n_ro, 1)
+        self.assertEqual(only_ro[0].key_id, "00000002")
+
+        only_ok, n_ok = self.store.discord_bridge_log_query(status="ok")
+        self.assertEqual(n_ok, 4)
+
+        by_key, n_key = self.store.discord_bridge_log_query(key_id="00000002")
+        self.assertEqual(n_key, 2)
+
+        by_ch_name, n_ch = self.store.discord_bridge_log_query(channel="WHATS-NEW")
+        self.assertEqual(n_ch, 2)
+
+        by_th_wild, n_th = self.store.discord_bridge_log_query(channel="100% crash_on")
+        self.assertEqual(n_th, 2)
+
+        by_th_id, n_th_id = self.store.discord_bridge_log_query(channel="555666777888999001")
+        self.assertEqual(n_th_id, 2)
+
+        by_range, n_range = self.store.discord_bridge_log_query(since=t0 + 60, until=t0 + 120)
+        self.assertEqual(n_range, 2)
+        self.assertEqual([r.tool for r in by_range], ["post_message", "read_messages"])
+
+        by_search, n_search = self.store.discord_bridge_log_query(search="810000000000000001")
+        self.assertEqual(n_search, 1)
+        self.assertEqual(by_search[0].tool, "post_message")
+
+        by_search_text, n_st = self.store.discord_bridge_log_query(search="archived resolved")
+        self.assertEqual(n_st, 1)
+        self.assertEqual(by_search_text[0].tool, "update_thread")
+
 
 class SqliteContract(Contract):
     """The default backend: one file."""

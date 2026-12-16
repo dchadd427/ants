@@ -81,7 +81,7 @@ def query_pattern():
 class TheLocations(unittest.TestCase):
     def test_the_two_addresses_have_their_two_locations_and_no_other_location_could_catch_them(self):
         locations = re.findall(r"^\s*location\s+(.*?)\s*\{", CONF, re.M)
-        self.assertEqual([l for l in locations if "history" in l], ["= /history", "= /history/deaths", "^~ /history/"])     # (no regular-expression location could also catch /history/x; the sum of a map's deaths is an exact one)
+        self.assertEqual([l for l in locations if "history" in l], ["= /hub/discord/manage/history", "= /history", "= /history/deaths", "^~ /history/"])     # (no regular-expression location could also catch /history/x; the sum of a map's deaths is an exact one)
         self.assertEqual(len(re.findall(r"location\s+= /history\s*\{", CONF)), 1)
         self.assertEqual(len(re.findall(r"location\s+\^~ /history/\s*\{", CONF)), 1)
         self.assertEqual([l for l in locations if "replays" in l], ["= /replays", "^~ /replays/", "@replays_off"])     # (the recorded matches are as they were)

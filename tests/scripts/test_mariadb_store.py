@@ -1469,6 +1469,52 @@ class MariaDbAsyncOffloadRegressionTests(unittest.TestCase):
         self.assertIsNone(cm.exception.__cause__)
         self.assertTrue(cm.exception.__suppress_context__)
 
+    def test_legacy_discord_bridge_log_table_migrates_additively_on_init(self):
+        backend = fake_mariadb.FakeMariaDbServer(precreated=("hub",))
+        self.addCleanup(backend.close)
+        cfg = mariadb_conn.MariaDbConfig(host="db.internal", port=3306, user="u", password="p", database="hub", tls="off")
+        # Simulate an existing MariaDB database with the legacy 7-column discord_bridge_log schema.
+        conn = backend.connect(cfg)
+        try:
+            cur = conn.cursor()
+            cur.execute(
+                "CREATE TABLE `discord_bridge_log` ("
+                "`id` BIGINT NOT NULL AUTO_INCREMENT, "
+                "`at` BIGINT NOT NULL, "
+                "`key_id` VARCHAR(16) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL, "
+                "`tool` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL, "
+                "`channel_id` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT '', "
+                "`ok` TINYINT NOT NULL, "
+                "`ms` BIGINT NOT NULL, "
+                "PRIMARY KEY (`id`), "
+                "KEY `discord_bridge_log_at` (`at`)"
+                ") ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin"
+            )
+            cur.execute(
+                "INSERT INTO `discord_bridge_log` (`at`, `key_id`, `tool`, `channel_id`, `ok`, `ms`) "
+                "VALUES (1700000000, 'a1b2c3d4', 'list_channels', '', 1, 15)"
+            )
+            conn.commit()
+            cur.close()
+        finally:
+            conn.close()
+
+        store = mariadb.MariaDbStore(cfg, clock=lambda: 1700000100.0, connect_fn=backend.connect)
+        self.addCleanup(store.close)
+        store.discord_bridge_log_add(
+            "a1b2c3d4", "post_message", "333444555666777888", True, 88,
+            key_name="Antigravity", channel_name="whats-new", message_id="810000000000000001",
+            status="ok", summary="Posted release notes",
+        )
+        rows, total = store.discord_bridge_log_query(limit=10)
+        self.assertEqual(total, 2)
+        self.assertEqual(rows[0].tool, "post_message")
+        self.assertEqual(rows[0].channel_name, "whats-new")
+        self.assertEqual(rows[0].message_id, "810000000000000001")
+        self.assertEqual(rows[1].tool, "list_channels")
+        self.assertEqual(rows[1].status, "ok")
+        self.assertTrue(rows[1].ok)
+
 
 if __name__ == "__main__":
     unittest.main()

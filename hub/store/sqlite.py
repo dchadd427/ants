@@ -14,7 +14,55 @@ import re
 import sqlite3
 import time
 
-from .base import ACTIVE_MATCH_KEY, ACTIVE_MATCH_ROOM, AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, DISCORD_BRIDGE_SCOPES, DISCORD_SNOWFLAKE, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, ActiveMatch, AiKey, Alert, DiscordBridgeChannel, DiscordBridgeKey, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
+from .base import (
+    ACTIVE_MATCH_KEY,
+    ACTIVE_MATCH_ROOM,
+    AI_DIGEST,
+    AI_KEY_ID,
+    AI_SCOPES,
+    ALERT_BODY_MAX,
+    ALERT_KINDS,
+    DISCORD_BRIDGE_LOG_NAME_MAX,
+    DISCORD_BRIDGE_LOG_STATUS,
+    DISCORD_BRIDGE_LOG_SUMMARY_MAX,
+    DISCORD_BRIDGE_SCOPES,
+    DISCORD_SNOWFLAKE,
+    IMAGE_NAME,
+    IMAGE_TYPES,
+    MAX_LINES,
+    NOIMAGES_MAX,
+    PICKS,
+    PICTURE_DAYS,
+    PICTURE_NAME,
+    PROFILE_DAYS,
+    PUBLIC,
+    REFERENCE,
+    REPORT_REASONS,
+    SESSION_KINDS,
+    SHOW_BLOCKED,
+    SHOW_OFF,
+    SHOW_ON,
+    Action,
+    ActiveMatch,
+    AiKey,
+    Alert,
+    DiscordBridgeChannel,
+    DiscordBridgeKey,
+    DiscordBridgeLogEntry,
+    Image,
+    ImageGone,
+    Line,
+    Message,
+    Nick,
+    Profile,
+    Report,
+    StoreBase,
+    StoreError,
+    Usage,
+    check_note,
+    clean_discord_log_text,
+    escape_sql_like,
+)
 from ..limits import Limits
 from ..pseudo import reference
 
@@ -157,6 +205,9 @@ class Store(StoreBase):
         self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
         self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
         self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
+        self.discord_bridge_log_migrated = False
+        if self.discord_bridge_tables:
+            self._ensure_discord_bridge_log_columns()
 
     def close(self):
         self.db.close()
@@ -1254,12 +1305,36 @@ class Store(StoreBase):
     # ---- Owner-only Discord MCP/REST bridge -----------------------------------------------------------------------------------------------
 
     DC_COLUMNS = "id, name, scope, digest, made, ends, used, calls, revoked"
+    DC_LOG_EXTRA_COLS = (
+        ("key_name", "TEXT NOT NULL DEFAULT ''"),
+        ("channel_name", "TEXT NOT NULL DEFAULT ''"),
+        ("thread_id", "TEXT NOT NULL DEFAULT ''"),
+        ("thread_name", "TEXT NOT NULL DEFAULT ''"),
+        ("message_id", "TEXT NOT NULL DEFAULT ''"),
+        ("status", "TEXT NOT NULL DEFAULT ''"),
+        ("summary", "TEXT NOT NULL DEFAULT ''"),
+    )
+
+    def _ensure_discord_bridge_log_columns(self):
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(discord_bridge_log)")}
+        if not cols:
+            return
+        missing = [(name, decl) for name, decl in self.DC_LOG_EXTRA_COLS if name not in cols]
+        if missing:
+            with self.transaction():
+                for name, decl in missing:
+                    self.db.execute("ALTER TABLE discord_bridge_log ADD COLUMN %s %s" % (name, decl))
+                self.db.execute("CREATE INDEX IF NOT EXISTS discord_bridge_log_tool ON discord_bridge_log (tool, id)")
+                self.db.execute("CREATE INDEX IF NOT EXISTS discord_bridge_log_channel ON discord_bridge_log (channel_id, id)")
+        self.discord_bridge_log_migrated = True
 
     def has_discord_bridge(self):
         if not self.discord_bridge_tables:
             self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
         self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
+        if self.discord_bridge_tables and not self.discord_bridge_log_migrated:
+            self._ensure_discord_bridge_log_columns()
         return self.discord_bridge_tables
 
     def ensure_discord_bridge(self):
@@ -1272,10 +1347,17 @@ class Store(StoreBase):
                                                             calls INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS discord_bridge_channels (channel_id TEXT PRIMARY KEY, label TEXT NOT NULL, allow_write INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS discord_bridge_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key_id TEXT NOT NULL, tool TEXT NOT NULL,
-                                                           channel_id TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, ms INTEGER NOT NULL);
+                                                           channel_id TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, ms INTEGER NOT NULL,
+                                                           key_name TEXT NOT NULL DEFAULT '', channel_name TEXT NOT NULL DEFAULT '',
+                                                           thread_id TEXT NOT NULL DEFAULT '', thread_name TEXT NOT NULL DEFAULT '',
+                                                           message_id TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT '',
+                                                           summary TEXT NOT NULL DEFAULT '');
             CREATE INDEX IF NOT EXISTS discord_bridge_log_at ON discord_bridge_log (at);
+            CREATE INDEX IF NOT EXISTS discord_bridge_log_tool ON discord_bridge_log (tool, id);
+            CREATE INDEX IF NOT EXISTS discord_bridge_log_channel ON discord_bridge_log (channel_id, id);
             COMMIT;""")
         self.discord_bridge_tables = True
+        self.discord_bridge_log_migrated = True
 
     def discord_bridge_enabled(self):
         row = self.db.execute("SELECT v FROM meta WHERE k = 'discord_bridge_off'").fetchone()
@@ -1358,14 +1440,41 @@ class Store(StoreBase):
             gone = self.db.execute("DELETE FROM discord_bridge_channels WHERE channel_id = ?", (channel_id,)).rowcount
         return bool(gone)
 
-    def discord_bridge_log_add(self, key_id, tool, channel_id, ok, millis):
+    def discord_bridge_log_add(
+        self,
+        key_id,
+        tool,
+        channel_id,
+        ok,
+        millis,
+        key_name="",
+        channel_name="",
+        thread_id="",
+        thread_name="",
+        message_id="",
+        status="",
+        summary="",
+    ):
         if not (isinstance(key_id, str) and AI_KEY_ID.match(key_id) and isinstance(tool, str) and AI_TOOL.match(tool)):
             raise ValueError("not a discord bridge log row")
         ch = channel_id if isinstance(channel_id, str) and DISCORD_SNOWFLAKE.match(channel_id) else ""
+        th = thread_id if isinstance(thread_id, str) and DISCORD_SNOWFLAKE.match(thread_id) else ""
+        msg = message_id if isinstance(message_id, str) and DISCORD_SNOWFLAKE.match(message_id) else ""
+        ok_int = 1 if ok else 0
+        st = status if isinstance(status, str) and DISCORD_BRIDGE_LOG_STATUS.match(status) else ("ok" if ok_int else "error")
+        kname = clean_discord_log_text(key_name, DISCORD_BRIDGE_LOG_NAME_MAX)
+        cname = clean_discord_log_text(channel_name, DISCORD_BRIDGE_LOG_NAME_MAX)
+        tname = clean_discord_log_text(thread_name, DISCORD_BRIDGE_LOG_NAME_MAX)
+        summ = clean_discord_log_text(summary, DISCORD_BRIDGE_LOG_SUMMARY_MAX)
+        ms = max(0, int(millis))
         self.ensure_discord_bridge()
         with self.transaction():
-            self.db.execute("INSERT INTO discord_bridge_log (at, key_id, tool, channel_id, ok, ms) VALUES (?, ?, ?, ?, ?, ?)",
-                            (int(self.clock()), key_id, tool, ch, 1 if ok else 0, int(millis)))
+            self.db.execute(
+                "INSERT INTO discord_bridge_log "
+                "(at, key_id, tool, channel_id, ok, ms, key_name, channel_name, thread_id, thread_name, message_id, status, summary) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (int(self.clock()), key_id, tool, ch, ok_int, ms, kname, cname, th, tname, msg, st, summ),
+            )
             self.db.execute("DELETE FROM discord_bridge_log WHERE id IN (SELECT id FROM discord_bridge_log WHERE id <= (SELECT id FROM discord_bridge_log ORDER BY id DESC LIMIT 1 OFFSET ?) ORDER BY id LIMIT ?)",
                             (Limits.discord_bridge_log_rows, TRIM_ROWS))
 
@@ -1373,6 +1482,84 @@ class Store(StoreBase):
         if not self.has_discord_bridge():
             return []
         return self.db.execute("SELECT at, key_id, tool, channel_id, ok, ms FROM discord_bridge_log ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+
+    def discord_bridge_log_query(
+        self,
+        limit=50,
+        offset=0,
+        tool="",
+        status="",
+        channel="",
+        key_id="",
+        since=0,
+        until=0,
+        search="",
+    ):
+        if not self.has_discord_bridge():
+            return [], 0
+        lim = max(1, min(100, int(limit)))
+        off = max(0, int(offset))
+        key_expr = "CASE WHEN l.key_name != '' THEN l.key_name ELSE COALESCE(k.name, '') END"
+        status_expr = "CASE WHEN l.status != '' THEN l.status WHEN l.ok = 1 THEN 'ok' ELSE 'error' END"
+        clauses = []
+        params = []
+        if isinstance(tool, str) and tool:
+            clauses.append("l.tool = ?")
+            params.append(tool)
+        if isinstance(status, str) and status:
+            if status == "ok":
+                clauses.append("l.ok = 1")
+            elif status == "error":
+                clauses.append("l.ok = 0")
+            else:
+                clauses.append("(%s) = ?" % status_expr)
+                params.append(status)
+        if isinstance(key_id, str) and key_id:
+            clauses.append("l.key_id = ?")
+            params.append(key_id)
+        if isinstance(channel, str) and channel.strip():
+            ch_q = channel.strip()
+            pat = "%" + escape_sql_like(ch_q.lower()) + "%"
+            clauses.append("(l.channel_id = ? OR l.thread_id = ? OR LOWER(l.channel_name) LIKE ? ESCAPE '!' OR LOWER(l.thread_name) LIKE ? ESCAPE '!')")
+            params.extend((ch_q, ch_q, pat, pat))
+        if since and int(since) > 0:
+            clauses.append("l.at >= ?")
+            params.append(int(since))
+        if until and int(until) > 0:
+            clauses.append("l.at <= ?")
+            params.append(int(until))
+        if isinstance(search, str) and search.strip():
+            pat = "%" + escape_sql_like(search.strip().lower()) + "%"
+            clauses.append(
+                "(LOWER(%s) LIKE ? ESCAPE '!' OR LOWER(l.key_id) LIKE ? ESCAPE '!' OR LOWER(l.tool) LIKE ? ESCAPE '!' "
+                "OR LOWER(l.channel_id) LIKE ? ESCAPE '!' OR LOWER(l.channel_name) LIKE ? ESCAPE '!' "
+                "OR LOWER(l.thread_id) LIKE ? ESCAPE '!' OR LOWER(l.thread_name) LIKE ? ESCAPE '!' "
+                "OR LOWER(l.message_id) LIKE ? ESCAPE '!' OR LOWER(%s) LIKE ? ESCAPE '!' OR LOWER(l.summary) LIKE ? ESCAPE '!')"
+                % (key_expr, status_expr)
+            )
+            params.extend((pat,) * 10)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        base_from = " FROM discord_bridge_log l LEFT JOIN discord_bridge_keys k ON k.id = l.key_id" + where
+        total = int(self.db.execute("SELECT COUNT(*)" + base_from, tuple(params)).fetchone()[0])
+        rows = self.db.execute(
+            "SELECT l.id, l.at, l.key_id, %s, l.tool, l.channel_id, l.channel_name, l.thread_id, l.thread_name, l.message_id, l.ok, %s, l.summary, l.ms"
+            % (key_expr, status_expr)
+            + base_from
+            + " ORDER BY l.id DESC LIMIT ? OFFSET ?",
+            tuple(params) + (lim, off),
+        ).fetchall()
+        entries = [
+            DiscordBridgeLogEntry(
+                int(r[0]), int(r[1]), r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], bool(r[10]), r[11], r[12], int(r[13])
+            )
+            for r in rows
+        ]
+        return entries, total
+
+    def discord_bridge_log_tools(self):
+        if not self.has_discord_bridge():
+            return []
+        return [r[0] for r in self.db.execute("SELECT DISTINCT tool FROM discord_bridge_log ORDER BY tool").fetchall()]
 
     # ---- reactions ------------------------------------------------------------------------------------------------------------------------
 

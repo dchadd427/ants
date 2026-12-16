@@ -15,6 +15,9 @@ import asyncio
 import json
 import os
 import re
+import shutil
+import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -348,6 +351,7 @@ class TestStrictOwnerOnlyAccess(unittest.TestCase):
         self.addCleanup(h.close)
         routes = [
             ("GET", "/hub/discord/manage/status", None),
+            ("POST", "/hub/discord/manage/history", {}),
             ("POST", "/hub/discord/manage/toggle", {"enabled": False}),
             ("POST", "/hub/discord/manage/keys", {"name": "rogue", "scope": "write", "days": 7}),
             ("POST", "/hub/discord/manage/keys/revoke", {"id": "00000001"}),
@@ -1127,6 +1131,7 @@ class TestNginxDiscordBridgeConfig(unittest.TestCase):
         for snippet in (
             "limit_req_zone $binary_remote_addr zone=ants_hub_discord:1m",
             "location = /hub/discord/manage/status",
+            "location = /hub/discord/manage/history",
             "location = /hub/discord/manage/toggle",
             "location = /hub/discord/manage/keys",
             "location = /hub/discord/manage/keys/revoke",
@@ -1146,6 +1151,207 @@ class TestNginxDiscordBridgeConfig(unittest.TestCase):
             block = conf[start:end]
             self.assertNotIn("Cookie", block, loc)
             self.assertIn("access_log off;", block, loc)
+        # Verify history management endpoint enforces POST, no query string, same-origin, and body cap
+        hstart = conf.index("location = /hub/discord/manage/history {")
+        hend = conf.index("\n    }", hstart)
+        hblock = conf[hstart:hend]
+        for required in (
+            "if ($request_method != POST)",
+            "if ($is_args) { return 404; }",
+            'if ($http_sec_fetch_site != "same-origin") { return 403; }',
+            "proxy_set_header Cookie $hub_cookie_session;",
+            "proxy_set_header X-Ants-Csrf $http_x_ants_csrf;",
+            "access_log off;",
+        ):
+            self.assertIn(required, hblock, required)
+
+
+class TestAuditLogHistoryAndFiltering(unittest.TestCase):
+    def _setup(self, h):
+        csrf = h.owner_csrf()
+        _, _, rkey = h.manage("POST", "/hub/discord/manage/keys", who="owner", body={"name": "Claude", "scope": "read", "days": 30}, csrf=csrf)
+        _, _, wkey = h.manage("POST", "/hub/discord/manage/keys", who="owner", body={"name": "Antigravity", "scope": "write", "days": 30}, csrf=csrf)
+        h.manage("POST", "/hub/discord/manage/channels", who="owner", body={"channel_id": CH_PRIVATE, "label": "Staff only", "mode": "block_all"}, csrf=csrf)
+        return csrf, rkey, wkey
+
+    def test_every_tool_call_and_refusal_persisted_with_metadata_and_zero_secrets(self):
+        h = BridgeHarness()
+        self.addCleanup(h.close)
+        csrf, rkey_obj, wkey_obj = self._setup(h)
+        rkey, wkey = rkey_obj["key"], wkey_obj["key"]
+
+        t0 = int(h.clock.now)
+        # 1. list_channels
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "list_channels", "args": {}})
+        self.assertEqual(st, 200)
+
+        # 2. list_threads
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "list_threads", "args": {"channel_id": CH_READ}})
+        self.assertEqual(st, 200)
+
+        # 3. read_messages inside a thread (resolves channel name AND thread name)
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "read_messages", "args": {"channel_id": CH_READ, "thread_id": TH_ALLOWED, "limit": 10}})
+        self.assertEqual(st, 200)
+
+        # 4. search_messages inside a thread
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "search_messages", "args": {"channel_id": CH_READ, "thread_id": TH_ALLOWED, "query": "stuck", "author": "PlayerOne"}})
+        self.assertEqual(st, 200)
+
+        # 5. post_message with content + embed AND attempted secret echo (must be redacted!)
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={
+            "tool": "post_message",
+            "args": {
+                "channel_id": CH_WRITE,
+                "content": "Release v0.28 " + wkey + " " + BOT_TOKEN,
+                "embed": {"title": "What's New", "description": "Audit trail added", "fields": [{"name": "Features", "value": "History"}]},
+            },
+        })
+        self.assertEqual(st, 200)
+
+        # 6. Refused read_only write attempt
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + rkey}, body={"tool": "post_message", "args": {"channel_id": CH_WRITE, "content": "nope"}})
+        self.assertEqual(st, 403)
+
+        # 7. Refused blocked channel attempt
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/v1/call", headers={"Authorization": "Bearer " + wkey}, body={"tool": "read_messages", "args": {"channel_id": CH_PRIVATE}})
+        self.assertEqual(st, 403)
+
+        # 8. Unknown MCP tool call
+        h.clock.now += 10
+        st, _, _ = h.call("POST", "/hub/discord/mcp", headers={"Authorization": "Bearer " + rkey}, body={"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "drop_table", "arguments": {}}})
+        self.assertEqual(st, 200)
+
+        # Query full audit history as Owner
+        st, _, hist = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"page": 1, "page_size": 25}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertTrue(hist["ok"])
+        self.assertEqual(hist["total"], 8)
+        self.assertEqual(hist["guild_id"], GUILD_ID)
+        blob = json.dumps(hist)
+        self.assertNotIn(rkey, blob)
+        self.assertNotIn(wkey, blob)
+        self.assertNotIn(BOT_TOKEN, blob)
+
+        by_tool = {}
+        for e in hist["entries"]:
+            by_tool.setdefault(e["tool"], []).append(e)
+
+        # Verify post_message success entry captured channel_name, message_id, redacted summary, key_name
+        post_ok = [e for e in by_tool["post_message"] if e["ok"]][0]
+        self.assertEqual(post_ok["key_name"], "Antigravity")
+        self.assertEqual(post_ok["channel_id"], CH_WRITE)
+        self.assertEqual(post_ok["channel_name"], "bot-updates")
+        self.assertEqual(post_ok["message_id"], "810000000000000001")
+        self.assertEqual(post_ok["status"], "ok")
+        self.assertIn("[redacted]", post_ok["summary"])
+        self.assertIn("What's New", post_ok["summary"])
+
+        # Verify read_messages thread entry captured BOTH channel_name and thread_name
+        read_ok = [e for e in by_tool["read_messages"] if e["ok"]][0]
+        self.assertEqual(read_ok["key_name"], "Claude")
+        self.assertEqual(read_ok["channel_name"], "general")
+        self.assertEqual(read_ok["thread_id"], TH_ALLOWED)
+        self.assertEqual(read_ok["thread_name"], "Ant stuck on hill")
+
+        # Verify refused entries recorded accurately
+        post_err = [e for e in by_tool["post_message"] if not e["ok"]][0]
+        self.assertEqual(post_err["status"], "read_only")
+        self.assertEqual(post_err["key_name"], "Claude")
+
+        priv_err = [e for e in by_tool["read_messages"] if not e["ok"]][0]
+        self.assertEqual(priv_err["status"], "channel_not_allowed")
+        self.assertEqual(priv_err["channel_id"], CH_PRIVATE)
+        self.assertEqual(priv_err["channel_name"], "Staff only")
+
+        # Verify filtering + pagination via HTTP endpoint
+        st, _, p1 = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"page": 1, "page_size": 3}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertEqual((len(p1["entries"]), p1["total"], p1["total_pages"]), (3, 8, 3))
+
+        st, _, errs = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"status": "error"}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertEqual(errs["total"], 3)
+
+        st, _, by_thread = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"channel": "stuck on hill"}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertEqual(by_thread["total"], 2)
+
+        st, _, by_search = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"search": "810000000000000001"}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertEqual(by_search["total"], 1)
+        self.assertEqual(by_search["entries"][0]["tool"], "post_message")
+
+        st, _, by_date = h.manage("POST", "/hub/discord/manage/history", who="owner", body={"since": t0 + 20, "until": t0 + 40}, csrf=csrf)
+        self.assertEqual(st, 200)
+        self.assertEqual(by_date["total"], 3)
+
+        # Strict validation rejects bad filters / inverted range / unknown keys / missing CSRF
+        for bad_body in (
+            {"page": 0},
+            {"page_size": 101},
+            {"tool": "DROP TABLE"},
+            {"key_id": "nothex"},
+            {"since": 200, "until": 100},
+            {"unknown_field": 1},
+        ):
+            st, _, res = h.manage("POST", "/hub/discord/manage/history", who="owner", body=bad_body, csrf=csrf)
+            self.assertEqual(st, 400, (bad_body, res))
+            self.assertEqual(res["error"], "bad")
+
+        st, _, res = h.manage("POST", "/hub/discord/manage/history", who="owner", body={}, csrf="bad-csrf")
+        self.assertEqual(st, 403)
+        self.assertEqual(res["error"], "csrf")
+
+    def test_legacy_sqlite_discord_bridge_log_migrates_seamlessly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "hub.db")
+            st0 = storemod.Store(path, clock=FakeClock())
+            st0.close()
+            # Manually create legacy 7-column discord_bridge_log schema as earlier versions did.
+            db = sqlite3.connect(path)
+            try:
+                db.executescript("""
+                    CREATE TABLE discord_bridge_keys (id TEXT PRIMARY KEY, name TEXT NOT NULL, scope TEXT NOT NULL, digest TEXT NOT NULL,
+                                                      made INTEGER NOT NULL, ends INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0,
+                                                      calls INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0);
+                    CREATE TABLE discord_bridge_channels (channel_id TEXT PRIMARY KEY, label TEXT NOT NULL, allow_write INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL);
+                    CREATE TABLE discord_bridge_log (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, key_id TEXT NOT NULL, tool TEXT NOT NULL,
+                                                     channel_id TEXT NOT NULL DEFAULT '', ok INTEGER NOT NULL, ms INTEGER NOT NULL);
+                    INSERT INTO discord_bridge_keys (id, name, scope, digest, made, ends) VALUES ('a1b2c3d4', 'LegacyAgent', 'read', 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', 1700000000, 1705000000);
+                    INSERT INTO discord_bridge_log (at, key_id, tool, channel_id, ok, ms) VALUES (1700000010, 'a1b2c3d4', 'list_channels', '', 1, 11);
+                """)
+                db.commit()
+            finally:
+                db.close()
+
+            st1 = storemod.Store(path, clock=FakeClock(1700000050.0))
+            try:
+                st1.discord_bridge_log_add(
+                    "a1b2c3d4", "read_messages", CH_READ, True, 24,
+                    key_name="LegacyAgent", channel_name="general", status="ok", summary="Read 2 messages",
+                )
+                rows, total = st1.discord_bridge_log_query()
+                self.assertEqual(total, 2)
+                self.assertEqual(rows[0].channel_name, "general")
+                self.assertEqual(rows[1].key_name, "LegacyAgent")
+                self.assertEqual(rows[1].status, "ok")
+            finally:
+                st1.close()
+
+
+class TestAdminDiscordHistoryUi(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is required to run web_admin_discord_check.js")
+    def test_web_admin_discord_history_ui_checks(self):
+        script = os.path.join(HERE, "web_admin_discord_check.js")
+        target = os.path.join(REPO, "web", "admin_discord.js")
+        done = subprocess.run([shutil.which("node"), script, target], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 if __name__ == "__main__":

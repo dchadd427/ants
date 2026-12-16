@@ -75,9 +75,32 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
             self._pool.close()
             raise
 
+    _DC_LOG_MIGRATE_COLS = (
+        ("key_name", "VARCHAR(128) NOT NULL DEFAULT ''"),
+        ("channel_name", "VARCHAR(128) NOT NULL DEFAULT ''"),
+        ("thread_id", "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT ''"),
+        ("thread_name", "VARCHAR(128) NOT NULL DEFAULT ''"),
+        ("message_id", "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT ''"),
+        ("status", "VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL DEFAULT ''"),
+        ("summary", "VARCHAR(1024) NOT NULL DEFAULT ''"),
+    )
+
     def _init_schema(self):
         with self._pool.connection() as conn:
             apply_ddl(conn, "hub")
+            cur = conn.cursor()
+            try:
+                cur.execute("SHOW COLUMNS FROM `discord_bridge_log`")
+                existing = {str(r[0]).lower() for r in cur.fetchall()}
+                altered = False
+                for col, decl in self._DC_LOG_MIGRATE_COLS:
+                    if col not in existing:
+                        cur.execute("ALTER TABLE `discord_bridge_log` ADD COLUMN `%s` %s" % (col, decl))
+                        altered = True
+                if altered and hasattr(conn, "commit"):
+                    conn.commit()
+            finally:
+                cur.close()
         with self._pool.transaction() as conn:
             cur = conn.cursor()
             try:
