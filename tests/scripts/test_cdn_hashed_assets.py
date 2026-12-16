@@ -186,7 +186,7 @@ class PlayerBootAssetUrlTests(unittest.TestCase):
         boot = stats.read("web", "player_boot.js")
         self.assertIn("s.crossOrigin = 'anonymous'", boot)
         self.assertIn("link.crossOrigin = 'anonymous'", boot)
-        self.assertIn("credentials: isCrossOriginUrl(DATA_URL) ? 'omit' : 'same-origin'", boot)
+        self.assertIn("credentials: crossOrigin ? 'omit' : 'same-origin'", boot)
         self.assertIn("credentials: isCrossOriginUrl(url) ? 'omit' : 'same-origin'", boot)
         self.assertIn("var SCRIPT_URL = Module.locateFile('index.js', '');", boot)
         self.assertIn("/(?:^|\\/)index\\.data(?:\\?|$)/.test(String(name))", boot)
@@ -262,7 +262,188 @@ assert.strictEqual(pat.test('/assets/aaaa1111/index.data'), true);
 assert.strictEqual(pat.test('https://assets.playants.org/assets/aaaa1111/index.data'), true);
 assert.strictEqual(pat.test('/assets/aaaa1111/index.wasm'), false);
 assert.strictEqual(pat.test('notindex.data'), false);
+
+// declaredStreamLength (Issue #198): never compare decompressed stream length against compressed/cross-origin Content-Length
+assert.strictEqual(P.declaredStreamLength('24248449', null, true, 47857140), 0);
+assert.strictEqual(P.declaredStreamLength('47857140', null, true, 47857140), 0);
+assert.strictEqual(P.declaredStreamLength('24248449', 'gzip', false, 47857140), 0);
+assert.strictEqual(P.declaredStreamLength('24248449', null, false, 47857140), 0);
+assert.strictEqual(P.declaredStreamLength('47857140', null, false, 47857140), 47857140);
+assert.strictEqual(P.declaredStreamLength('47857140', '', false, 0), 47857140);
+assert.strictEqual(P.declaredStreamLength('0', null, false, 0), 0);
+assert.strictEqual(P.declaredStreamLength('-5', null, false, 0), 0);
+assert.strictEqual(P.declaredStreamLength('abc', null, false, 0), 0);
+assert.strictEqual(P.badDownload('application/octet-stream', 47857140, 47857140), null);
+assert.ok(P.badDownload('application/octet-stream', 24248449, 47857140));
 console.log('OK');
+"""
+        )
+        done = subprocess.run([shutil.which("node")], input=harness, capture_output=True, text=True, timeout=30)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), "OK")
+
+    def test_cross_origin_gzipped_stream_and_same_origin_fallback(self):
+        if not shutil.which("node"):
+            self.skipTest("node is not installed")
+        player_boot = stats.read("web", "player_boot.js")
+        shapes_path = os.path.join(REPO, "web", "shapes.js")
+        start = player_boot.index("// ANTS_PAGE_BEGIN")
+        end = player_boot.index("var ANTS_ARGS =", start)
+        match = re.search(r"(window\.antsStartDataDownload\s*=\s*function\s*\(\)\s*\{.*?\n\};)", player_boot, re.S)
+        self.assertIsNotNone(match, "window.antsStartDataDownload not found in web/player_boot.js")
+        harness = (
+            "const assert = require('assert');\n"
+            "const vm = require('vm');\n"
+            + "var AntsShapes = require(%s);\n" % json.dumps(shapes_path)
+            + "var window = globalThis;\n"
+            + "var document = { body: { dataset: {} } };\n"
+            + "var _bodyDs = {};\n"
+            + "var AntsNameLetters = { wireOnly: function (s) { return s; } };\n"
+            + player_boot[start:end]
+            + "\nconst START_SRC = "
+            + json.dumps(match.group(1))
+            + ";\n"
+            + """
+async function runCase({ expectedSize, fetchImpl, failFirstScript }) {
+  const appendedScripts = [];
+  const fetchCalls = [];
+  let downloadError = null;
+  const ctx = {
+    ANTS_PAGE,
+    ANTS_ASSET_ORIGIN: 'https://assets.playants.org',
+    ANTS_ASSET_HASHES: { data: 'aaaa1111', wasm: 'bbbb2222', js: 'cccc3333' },
+    ANTS_BUILD_VER: '999',
+    ANTS_DATA_SIZE: expectedSize,
+    ANTS_REPLAY_MODE: false,
+    ANTS_TEST: null,
+    ANTS_LOCAL_FILE: '',
+    ANTS_NAME_GATE: { pending: () => false, when: (fn) => fn() },
+    isReadyToPlay: false,
+    antsDataPackage: null,
+    progressContainer: { style: {} },
+    progressFill: { style: {} },
+    statusElement: { textContent: '' },
+    showDownloadError: (err, kind) => { downloadError = { message: String(err && err.message || err), kind }; },
+    Module: {
+      locateFile: (p, prefix) => ANTS_PAGE.assetUrl(p, prefix, { data: 'aaaa1111', wasm: 'bbbb2222', js: 'cccc3333' }, 'https://assets.playants.org', '999'),
+    },
+    document: {
+      head: { appendChild: () => {} },
+      body: {
+        appendChild: (el) => {
+          appendedScripts.push({ src: el.src, crossOrigin: el.crossOrigin || '' });
+          if (failFirstScript && appendedScripts.length === 1 && typeof el.onerror === 'function') {
+            el.onerror();
+          }
+        },
+      },
+      createElement: (tag) => {
+        const el = { tag, attrs: {}, setAttribute(k, v) { this.attrs[k] = v; this[k] = v; } };
+        return el;
+      },
+    },
+    console: { warn: () => {}, error: () => {} },
+    setTimeout: (fn, ms) => {
+      if (ms <= 5000) return setTimeout(fn, 1);
+      return 0;
+    },
+    clearTimeout: () => {},
+    Promise,
+    Uint8Array,
+    Error,
+    Math,
+    String,
+    parseInt,
+    fetch: (url, opts) => {
+      fetchCalls.push({ url, opts });
+      return fetchImpl(url, opts, fetchCalls.length);
+    },
+  };
+  ctx.window = ctx;
+  ctx.window.location = { origin: 'https://play.playants.org' };
+  ctx.window.localStorage = { getItem: () => null, setItem: () => {} };
+  vm.runInNewContext(START_SRC, ctx);
+  ctx.window.antsStartDataDownload();
+  await new Promise((r) => setTimeout(r, 80));
+  return { ctx, fetchCalls, appendedScripts, downloadError };
+}
+
+function makeStreamResponse(totalBytes, contentLengthHeader, contentEncodingHeader) {
+  const half = Math.floor(totalBytes / 2);
+  const chunks = [new Uint8Array(half), new Uint8Array(totalBytes - half)];
+  let idx = 0;
+  return Promise.resolve({
+    ok: true,
+    status: 200,
+    headers: {
+      get: (k) => {
+        const lk = k.toLowerCase();
+        if (lk === 'content-type') return 'application/octet-stream';
+        if (lk === 'content-length') return contentLengthHeader;
+        if (lk === 'content-encoding') return contentEncodingHeader;
+        return null;
+      },
+    },
+    body: {
+      getReader: () => ({
+        read: () => {
+          if (idx < chunks.length) return Promise.resolve({ done: false, value: chunks[idx++] });
+          return Promise.resolve({ done: true });
+        },
+      }),
+    },
+  });
+}
+
+(async () => {
+  // 1. Cross-origin gzipped response with hidden Content-Encoding (null) and compressed Content-Length succeeds
+  const ok = await runCase({
+    expectedSize: 4096,
+    fetchImpl: (url) => {
+      if (url.endsWith('index.wasm')) return Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) });
+      return makeStreamResponse(4096, '1900', null);
+    },
+  });
+  assert.strictEqual(ok.downloadError, null, 'cross-origin gzipped response must not fail early-end check');
+  assert.ok(ok.ctx.antsDataPackage && ok.ctx.antsDataPackage.byteLength === 4096);
+  assert.strictEqual(ok.appendedScripts.length, 1);
+  assert.strictEqual(ok.appendedScripts[0].src, 'https://assets.playants.org/assets/cccc3333/index.js');
+  assert.strictEqual(ok.appendedScripts[0].crossOrigin, 'anonymous');
+
+  // 2. Truncated cross-origin stream is STILL rejected by badDownload
+  const trunc = await runCase({
+    expectedSize: 4096,
+    fetchImpl: (url) => {
+      if (url.endsWith('index.wasm')) return Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) });
+      return makeStreamResponse(3000, '1900', null);
+    },
+  });
+  assert.ok(trunc.downloadError && /3000 bytes/.test(trunc.downloadError.message), 'truncated cross-origin download must be rejected');
+
+  // 3. Same-origin fallback activates on attempt >= 2 when cross-origin CDN fails, AND script falls back once on onerror
+  let dataAttempts = 0;
+  const fallback = await runCase({
+    expectedSize: 4096,
+    failFirstScript: true,
+    fetchImpl: (url, opts) => {
+      if (url.endsWith('index.wasm')) return Promise.resolve({ arrayBuffer: () => Promise.resolve(new ArrayBuffer(4)) });
+      dataAttempts++;
+      if (url.startsWith('https://assets.playants.org/')) {
+        return Promise.reject(new Error('CDN unreachable'));
+      }
+      assert.strictEqual(url, '/assets/aaaa1111/index.data');
+      assert.strictEqual(opts.credentials, 'same-origin');
+      return makeStreamResponse(4096, '4096', null);
+    },
+  });
+  assert.strictEqual(fallback.downloadError, null, 'same-origin fallback must recover from CDN failure');
+  assert.strictEqual(dataAttempts, 3, 'two cross-origin attempts then same-origin fallback on attempt 2');
+  assert.deepStrictEqual(fallback.appendedScripts, [
+    { src: 'https://assets.playants.org/assets/cccc3333/index.js', crossOrigin: 'anonymous' },
+    { src: '/assets/cccc3333/index.js', crossOrigin: '' },
+  ]);
+  console.log('OK');
+})().catch((e) => { console.error(e); process.exit(1); });
 """
         )
         done = subprocess.run([shutil.which("node")], input=harness, capture_output=True, text=True, timeout=30)
@@ -287,6 +468,7 @@ class NginxImmutableAssetConfigTests(unittest.TestCase):
         self.assertNotIn('immutable" always', block)
         self.assertIn('add_header Cross-Origin-Resource-Policy "cross-origin" always;', block)
         self.assertIn("add_header Access-Control-Allow-Origin $ants_asset_cors_origin always;", block)
+        self.assertIn('add_header Access-Control-Expose-Headers "Content-Encoding, Content-Length" always;', block)
         self.assertIn('add_header Vary "Origin" always;', block)
         self.assertIn('add_header Cross-Origin-Opener-Policy "same-origin" always;', block)
         self.assertIn('add_header Cross-Origin-Embedder-Policy "require-corp" always;', block)
@@ -658,6 +840,7 @@ class LiveNginxImmutableAssetsTest(unittest.TestCase):
             self.assertEqual(ans.get("cache-control"), "public, max-age=31536000, immutable", path)
             self.assertEqual(ans.get("cross-origin-resource-policy"), "cross-origin", path)
             self.assertEqual(ans.get("access-control-allow-origin"), "https://play.playants.org", path)
+            self.assertEqual(ans.get("access-control-expose-headers"), "Content-Encoding, Content-Length", path)
             vary_values = ", ".join(v for k, v in ans.headers if k == "vary").lower()
             self.assertIn("origin", vary_values, path)
             self.assertEqual(ans.get("content-encoding"), "gzip", path)
