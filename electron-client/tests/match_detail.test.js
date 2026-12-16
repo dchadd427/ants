@@ -807,7 +807,26 @@ test('renderMatchDetail renders all sections, prevents XSS, and fetches map aggr
   legendBtn.click();
   assert.equal(legendBtn.getAttribute('aria-pressed'), 'true');
 
-  // Death map Points switch + colony filter pill
+  // Death map Points switch + colony filter pill + non-selectable / non-draggable stage
+  const dmStage = container.byClass('md-dm-stage')[0];
+  assert.ok(dmStage);
+  let dmDragPrevented = false;
+  let dmSelectPrevented = false;
+  dmStage.dispatchEvent({ type: 'dragstart', preventDefault() { dmDragPrevented = true; } });
+  dmStage.dispatchEvent({ type: 'selectstart', preventDefault() { dmSelectPrevented = true; } });
+  assert.equal(dmDragPrevented, true, 'md-dm-stage must prevent native dragstart');
+  assert.equal(dmSelectPrevented, true, 'md-dm-stage must prevent native selectstart');
+  const dmImg = container.byClass('md-dm-img')[0];
+  if (dmImg) {
+    assert.equal(dmImg.draggable, false);
+    assert.equal(dmImg.getAttribute('draggable'), 'false');
+  }
+  const matchDetailCss = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'match_detail.css'), 'utf8');
+  assert.match(matchDetailCss, /\.md-dm-stage \{[^}]*user-select:\s*none/);
+  assert.match(matchDetailCss, /\.md-dm-stage \{[^}]*-webkit-user-select:\s*none/);
+  assert.match(matchDetailCss, /\.md-dm-img \{[^}]*-webkit-user-drag:\s*none/);
+  assert.match(matchDetailCss, /\.md-dm-mini img \{[^}]*-webkit-user-drag:\s*none/);
+
   const pointsBtn = container.byTag('button').find((b) => b.textContent === 'Points');
   assert.ok(pointsBtn);
   pointsBtn.click();

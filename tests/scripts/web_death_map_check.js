@@ -246,6 +246,14 @@ function marks(card) { return svgOf(card).byClass('mkp'); }
     check('the wheel zooms, around the pointer, and a wheel outwards goes back', text(card.byClass('zl')[0]) === '156%' && (wheel(100, 280, 280), wheel(100, 280, 280), text(card.byClass('zl')[0]) === ''));
     wheel(-100, 280, 280); wheel(-100, 280, 280); wheel(-100, 280, 280);
     const g0 = st._geo, vx0 = g0.vx;
+    const mapImg = card.byClass('dm-img')[0], miniImg = card.byClass('dm-mini')[0].byTag('img')[0];
+    let dragPrevented = false, selectPrevented = false;
+    st.fire('dragstart', { preventDefault() { dragPrevented = true; } });
+    st.fire('selectstart', { preventDefault() { selectPrevented = true; } });
+    check('the map and mini images are non-draggable and dragstart/selectstart are prevented on the stage',
+        mapImg.draggable === false && mapImg.getAttribute('draggable') === 'false' &&
+        miniImg.draggable === false && miniImg.getAttribute('draggable') === 'false' &&
+        dragPrevented && selectPrevented);
     st.fire('pointerdown', { pointerId: 7, clientX: 300, clientY: 300 }); st.fire('pointermove', { pointerId: 7, clientX: 340, clientY: 300 }); st.fire('pointerup', { pointerId: 7, clientX: 340, clientY: 300, type: 'pointerup' });
     check('a drag moves the map (the view goes the other way) and is no tap', st._geo.vx < vx0 && card.byClass('dm-tt').length === 0);
     const vx1 = st._geo.vx;

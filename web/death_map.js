@@ -219,6 +219,7 @@
                 if (url) {
                     var img = el('img', 'dm-img'), gone = function () { if (img.parentNode) img.parentNode.removeChild(img); };
                     img.alt = '';
+                    img.draggable = false; img.setAttribute('draggable', 'false');
                     if (env.picker && env.picker.showPicture) env.picker.showPicture(img, url, gone);      // (an address that does not answer is tried in the other ending once)
                     else { img.addEventListener('error', gone); img.src = url; }
                     world.appendChild(img);
@@ -406,7 +407,7 @@
                     // the little map when zoomed in
                     var old = stage.querySelector ? stage.querySelector('.dm-mini') : null; if (old && old.parentNode) old.parentNode.removeChild(old);
                     if (st.zoom && url) {
-                        var mini = el('div', 'dm-mini'), mi = el('img'), bx = el('i'); mi.alt = ''; mi.src = url; mini.appendChild(mi);
+                        var mini = el('div', 'dm-mini'), mi = el('img'), bx = el('i'); mi.alt = ''; mi.draggable = false; mi.setAttribute('draggable', 'false'); mi.src = url; mini.appendChild(mi);
                         bx.style.left = (vx / m.w * 100) + '%'; bx.style.top = (vy / m.h * 100) + '%'; bx.style.width = (vw / m.w * 100) + '%'; bx.style.height = (vh / m.h * 100) + '%'; mini.appendChild(bx);
                         mini.style.setProperty('--ar', m.w + ' / ' + m.h); stage.appendChild(mini);
                     }
@@ -486,6 +487,8 @@
                     var found = findAt(ev.clientX, ev.clientY); st.pick = found; draw();
                 }
                 stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
+                stage.addEventListener('dragstart', function (ev) { ev.preventDefault(); });
+                stage.addEventListener('selectstart', function (ev) { ev.preventDefault(); });
                 stage.addEventListener('wheel', function (ev) { ev.preventDefault(); zoomAt(ev.deltaY < 0 ? 1.25 : 0.8, ev.clientX, ev.clientY); }, { passive: false });
                 stage.addEventListener('keydown', function (ev) {
                     var g = geometry(); if (!g) return;

@@ -210,6 +210,10 @@ class TheFiles(unittest.TestCase):
 
     def test_a_card_on_a_phone_lies_inside_the_screen_and_the_stage_lets_the_page_scroll_until_it_is_zoomed(self):
         self.assertRegex(self.css, r"\.dm-stage \{[^}]*touch-action: pan-y")
+        self.assertRegex(self.css, r"\.dm-stage \{[^}]*user-select: none")
+        self.assertRegex(self.css, r"\.dm-stage \{[^}]*-webkit-user-select: none")
+        self.assertRegex(self.css, r"\.dm-world img\.dm-img \{[^}]*-webkit-user-drag: none")
+        self.assertRegex(self.css, r"\.dm-mini img \{[^}]*-webkit-user-drag: none")
         self.assertRegex(self.css, r"\.dm-stage\.zoomed \{[^}]*touch-action: none")
         self.assertIn("@media (max-width: 720px)", self.css)
         self.assertRegex(self.css, r"\.dm-body \{[^}]*grid-template-columns: minmax\(0, 560px\) minmax\(0, 1fr\)")

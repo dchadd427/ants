@@ -1215,6 +1215,8 @@
   position: relative;
   height: 16px;
   margin-left: 24px;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-ruler-top span,
@@ -1238,6 +1240,8 @@
 
 .md-dm-ruler-left {
   position: relative;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-ruler-left span {
@@ -1255,11 +1259,17 @@
   border-radius: 9px;
   touch-action: pan-y;
   cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-stage.is-zoomed {
   touch-action: none;
   cursor: grab;
+}
+
+.md-dm-stage.is-zoomed:active {
+  cursor: grabbing;
 }
 
 .md-dm-stage:focus-visible {
@@ -1271,6 +1281,8 @@
   position: absolute;
   inset: 0;
   transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-img {
@@ -1280,6 +1292,9 @@
   height: 100%;
   object-fit: fill;
   filter: brightness(0.64) saturate(0.84);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .md-dm.is-dots .md-dm-img {
@@ -1292,6 +1307,8 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-svg text {
@@ -1389,6 +1406,8 @@
   background: var(--bg-deep, var(--bg));
   overflow: hidden;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  user-select: none;
+  -webkit-user-select: none;
 }
 
 .md-dm-mini img {
@@ -1397,6 +1416,9 @@
   object-fit: fill;
   display: block;
   filter: brightness(0.72);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-user-drag: none;
 }
 
 .md-dm-mini i {
