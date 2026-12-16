@@ -96,3 +96,7 @@ The numbers are `./run_tests.sh`'s; `--list` names every suite with its tier. A 
 The CI (see [Continuous Integration](TESTING.md#continuous-integration)) shows pass / fail for every pull request.
 
 The suites of the game server are in their own table.
+
+## Lobby tile heights (#200)
+
+Run `node --test electron-client/tests/uniform_lobby_tile_heights.test.js electron-client/tests/live_stats_popover.test.js` to check the shared Web and Electron stylesheet and live roster behavior. The CSS tests check declarations. For a visual check, put a four-player match in the first row of All Lobbies with waiting rooms and empty slots in later rows. All rows in `#allRoomsGrid` should share the same height, starting at 178px and growing together if names wrap. Check the Empty Rooms grid at the same widths. Both grids use two columns at 960px and one at 768px or below, or when the viewport is at most 500px tall.
