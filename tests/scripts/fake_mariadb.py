@@ -78,6 +78,11 @@ _RE_COMMIT = re.compile(r"^\s*COMMIT\s*;?\s*$", re.IGNORECASE)
 _RE_ROLLBACK = re.compile(r"^\s*ROLLBACK\s*;?\s*$", re.IGNORECASE)
 _RE_SELECT_DB = re.compile(r"^\s*SELECT\s+DATABASE\s*\(\s*\)\s*;?\s*$", re.IGNORECASE)
 _RE_SHOW_TABLES = re.compile(r"^\s*SHOW\s+TABLES\s*;?\s*$", re.IGNORECASE)
+_RE_SHOW_COLUMNS = re.compile(r"^\s*SHOW\s+COLUMNS\s+FROM\s+`?([A-Za-z0-9_]+)`?\s*;?\s*$", re.IGNORECASE)
+_RE_ALTER_ADD_COL = re.compile(
+    r"^\s*ALTER\s+TABLE\s+`?([A-Za-z0-9_]+)`?\s+ADD\s+COLUMN\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_]+)`?\s+(.*?)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _RE_SHOW_TABLE_STATUS = re.compile(r"^\s*SHOW\s+TABLE\s+STATUS(?:\s+LIKE\s+(?:'([^']+)'|%s|\?))?\s*;?\s*$", re.IGNORECASE)
 _RE_INFO_SCHEMA = re.compile(r"\binformation_schema\s*\.\s*tables\b", re.IGNORECASE)
 _RE_FOR_UPDATE = re.compile(r"\s+(?:FOR\s+UPDATE|FOR\s+SHARE|LOCK\s+IN\s+SHARE\s+MODE)\s*;?\s*$", re.IGNORECASE)
@@ -693,6 +698,32 @@ class FakeCursor:
             ).fetchall()
             self._set_results(rows, (("Tables",),), len(rows))
             return len(rows)
+
+        m_cols = _RE_SHOW_COLUMNS.match(raw_sql)
+        if m_cols:
+            tbl = m_cols.group(1)
+            rows = self._conn._sqlite.execute("PRAGMA table_info(`%s`)" % tbl).fetchall()
+            out_rows = [(r[1], r[2], "NO" if r[3] else "YES", "PRI" if r[5] else "", r[4], "") for r in rows]
+            desc = tuple((c,) for c in ("Field", "Type", "Null", "Key", "Default", "Extra"))
+            self._set_results(out_rows, desc, len(out_rows))
+            return len(out_rows)
+
+        m_addcol = _RE_ALTER_ADD_COL.match(raw_sql)
+        if m_addcol:
+            tbl, col_name, rest = m_addcol.groups()
+            rest = re.sub(r"\bCHARACTER\s+SET\s+[A-Za-z0-9_]+\b", "", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"\bCOLLATE\s+[A-Za-z0-9_]+\b", "", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"\b(?:TINYINT|SMALLINT|MEDIUMINT|BIGINT|INT)\b", "INTEGER", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"\b(?:TINYBLOB|MEDIUMBLOB|LONGBLOB)\b", "BLOB", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"\b(?:TINYTEXT|MEDIUMTEXT|LONGTEXT)\b", "TEXT", rest, flags=re.IGNORECASE)
+            rest = re.sub(r"\s+", " ", rest).strip()
+            self._conn._ensure_tx()
+            try:
+                self._conn._sqlite.execute("ALTER TABLE `%s` ADD COLUMN `%s` %s" % (tbl, col_name, rest))
+            except sqlite3.Error as exc:
+                raise _map_sqlite_error(exc) from exc
+            self._set_results([], None, 0)
+            return 0
 
         m_status = _RE_SHOW_TABLE_STATUS.match(raw_sql)
         if m_status:

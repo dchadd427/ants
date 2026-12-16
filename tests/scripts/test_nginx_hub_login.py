@@ -154,7 +154,7 @@ class TheText(unittest.TestCase):
                    "= /hub/forget": "$hub_cookie_session", "= /hub/active-match": "$hub_cookie_session", "= /hub/admin/gate": "$hub_cookie_session", "= /hub/likes/gate": "$hub_cookie_session", "^~ /admin/api/": None, "^~ /hub/admin/api/": "$hub_cookie_session",
                    "= /hub/img/up": "$hub_cookie_session",      # (the images' upload: the login's cookie and nothing else of the visitor's, tests/scripts/test_nginx_hub_img.py)
                    "= /hub/ai/keys": "$hub_cookie_session", "= /hub/ai/keys/revoke": "$hub_cookie_session", "= /hub/ai/ws": "$hub_cookie_session",
-                   "= /hub/discord/manage/status": "$hub_cookie_session", "= /hub/discord/manage/toggle": "$hub_cookie_session",
+                   "= /hub/discord/manage/status": "$hub_cookie_session", "= /hub/discord/manage/history": "$hub_cookie_session", "= /hub/discord/manage/toggle": "$hub_cookie_session",
                    "= /hub/discord/manage/keys": "$hub_cookie_session", "= /hub/discord/manage/keys/revoke": "$hub_cookie_session",
                    "= /hub/discord/manage/channels": "$hub_cookie_session", "= /hub/discord/manage/channels/remove": "$hub_cookie_session"}      # (the AI keys' pages, socket of an armed tab, and owner-only Discord bridge management routes: the login's cookie; the doors of an AI pass none)
         checked = 0

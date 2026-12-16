@@ -2,6 +2,7 @@
 
 Management routes (strictly Owner-only -- anonymous gets 401, regular users / Mods / non-owner Admins ALWAYS get 403):
   GET  /hub/discord/manage/status          bridge configuration status, runtime toggle, active keys (no secrets), disallowed channels, recent audit log, CSRF token
+  POST /hub/discord/manage/history         paginated, filterable AI agent action history / audit log
   POST /hub/discord/manage/toggle          {"enabled": true|false} runtime kill switch
   POST /hub/discord/manage/keys            {"name", "scope": "read"|"write", "days": 7|30|90} create key (raw key shown ONCE)
   POST /hub/discord/manage/keys/revoke     {"id"} revoke key immediately
@@ -45,12 +46,18 @@ DISCORD_FORUM_TYPE = 15
 
 MANAGE_ROUTES = {
     "/hub/discord/manage/status": ("GET",),
+    "/hub/discord/manage/history": ("POST",),
     "/hub/discord/manage/toggle": ("POST",),
     "/hub/discord/manage/keys": ("POST",),
     "/hub/discord/manage/keys/revoke": ("POST",),
     "/hub/discord/manage/channels": ("POST",),
     "/hub/discord/manage/channels/remove": ("POST",),
 }
+HISTORY_FILTER_KEYS = frozenset(("page", "page_size", "tool", "status", "channel", "key_id", "since", "until", "search"))
+TOOL_NAME_RE = re.compile(r"[a-z_]{1,32}\Z")
+STATUS_CODE_RE = re.compile(r"[a-z0-9_]{1,32}\Z")
+KEY_ID_RE = re.compile(r"[0-9a-f]{8}\Z")
+MAX_TIMESTAMP = 4102444800  # 2100-01-01T00:00:00Z
 AI_ROUTES = {
     "/hub/discord/mcp": ("POST",),
     "/hub/discord/v1/call": ("POST",),
@@ -247,6 +254,88 @@ class Door:
         return {"id": row.id, "name": row.name, "scope": row.scope, "made": row.made, "ends": row.ends, "used": row.used, "calls": row.calls}
 
     @staticmethod
+    def shown_log_entry(entry):
+        return {
+            "id": entry.id,
+            "at": entry.at,
+            "key_id": entry.key_id,
+            "key_name": entry.key_name,
+            "tool": entry.tool,
+            "channel_id": entry.channel_id,
+            "channel_name": entry.channel_name,
+            "thread_id": entry.thread_id,
+            "thread_name": entry.thread_name,
+            "message_id": entry.message_id,
+            "ok": bool(entry.ok),
+            "status": entry.status,
+            "summary": entry.summary,
+            "ms": entry.ms,
+        }
+
+    @staticmethod
+    def _preview_text(text, limit):
+        if not isinstance(text, str) or not text:
+            return ""
+        compact = " ".join(text.split())
+        if len(compact) > limit:
+            return compact[: max(0, limit - 3)].rstrip() + "..." if limit >= 3 else compact[: max(0, limit)]
+        return compact
+
+    @classmethod
+    def _summarize_call(cls, name, norm, result):
+        if name == "list_channels":
+            n = len(result.get("channels", ()))
+            return "Listed %d channel%s" % (n, "" if n == 1 else "s")
+        if name == "list_threads":
+            n = len(result.get("threads", ()))
+            extra = " (incl. archived)" if norm.get("include_archived") else ""
+            return "Listed %d thread%s%s" % (n, "" if n == 1 else "s", extra)
+        if name == "read_messages":
+            n = len(result.get("messages", ()))
+            opts = ["limit=%d" % int(norm.get("limit", 20))]
+            if norm.get("before"):
+                opts.append("before=%s" % norm["before"])
+            if norm.get("after"):
+                opts.append("after=%s" % norm["after"])
+            return "Read %d message%s (%s)" % (n, "" if n == 1 else "s", ", ".join(opts))
+        if name == "search_messages":
+            n = len(result.get("messages", ()))
+            scanned = int(result.get("scanned", 0))
+            q = cls._preview_text(norm.get("query", ""), 80)
+            author = cls._preview_text(norm.get("author") or "", 40)
+            author_part = ' author="%s"' % author if author else ""
+            return 'Searched "%s"%s -> %d match%s (scanned %d)' % (q, author_part, n, "" if n == 1 else "es", scanned)
+        if name == "post_message":
+            parts = []
+            content = cls._preview_text(norm.get("content", ""), 240)
+            if content:
+                parts.append('"%s"' % content)
+            embed = norm.get("embed")
+            if isinstance(embed, dict):
+                eparts = []
+                if embed.get("title"):
+                    eparts.append('"%s"' % cls._preview_text(embed["title"], 100))
+                if embed.get("description"):
+                    eparts.append(cls._preview_text(embed["description"], 140))
+                fields = embed.get("fields")
+                if isinstance(fields, list) and fields:
+                    eparts.append("%d field%s" % (len(fields), "" if len(fields) == 1 else "s"))
+                parts.append("[Embed: %s]" % (" - ".join(eparts) if eparts else "object"))
+            msg_id = result.get("id")
+            if isinstance(msg_id, str) and msg_id:
+                parts.append("msg %s" % msg_id)
+            return "Posted " + " | ".join(parts) if parts else "Posted message"
+        # Generic safe fallback for any future tool (e.g. update_thread)
+        parts = []
+        for k in sorted(norm):
+            v = norm[k]
+            if k in ("channel_id", "thread_id") or v is None or v == "":
+                continue
+            if isinstance(v, (str, int, float, bool)):
+                parts.append("%s=%s" % (k, cls._preview_text(str(v), 80)))
+        return "%s(%s)" % (name, ", ".join(parts)) if parts else name
+
+    @staticmethod
     def _channel_mode(row):
         """Return None (allowed), BLOCK_WRITE (read-only), or BLOCK_ALL (fully blocked)."""
         if row is None:
@@ -291,34 +380,106 @@ class Door:
                 enabled = hub.store.discord_bridge_enabled()
                 keys = [self.shown_key(r) for r in hub.store.discord_bridge_keys()]
                 channels = [self.shown_channel(c) for c in hub.store.discord_bridge_channels()]
-                log_rows = [
-                    {"at": r[0], "key_id": r[1], "tool": r[2], "channel_id": r[3], "ok": bool(r[4]), "ms": r[5]}
-                    for r in hub.store.discord_bridge_log_recent(50)
-                ]
-                return enabled, keys, channels, log_rows
+                entries, log_total = hub.store.discord_bridge_log_query(limit=50, offset=0)
+                log_rows = [self.shown_log_entry(e) for e in entries]
+                tools = sorted(set(t.name for t in discordtools.TOOLS_LIST) | set(hub.store.discord_bridge_log_tools()))
+                return enabled, keys, channels, log_rows, log_total, tools
 
-            enabled, keys, channels, recent_log = await hub.run_db(_load)
+            enabled, keys, channels, recent_log, log_total, tools = await hub.run_db(_load)
             return http.response(200, {
                 "ok": True,
                 "configured": hub.cfg.discord_bridge_on,
                 "enabled": enabled,
                 "active": bool(hub.cfg.discord_bridge_on and enabled),
                 "guild_configured": bool(hub.cfg.discord_bridge_guild),
+                "guild_id": hub.cfg.discord_bridge_guild,
                 "channel_policy": "denylist",
                 "keys": keys,
                 "channels": channels,
                 "recent_log": recent_log,
+                "log_total": log_total,
+                "tools": tools,
                 "max_keys": hub.limits.discord_bridge_keys_live,
                 "max_channels": hub.limits.discord_bridge_channels_max,
                 "days": list(DAYS),
                 "csrf": self.csrf_token(who),
                 "untrusted": True,
-                "untrusted_fields": ["keys[].name", "channels[].label"],
+                "untrusted_fields": [
+                    "keys[].name",
+                    "channels[].label",
+                    "recent_log[].key_name",
+                    "recent_log[].channel_name",
+                    "recent_log[].thread_name",
+                    "recent_log[].summary",
+                ],
             })
 
         data = discordtools.parse(await self.body(reader, length))
         if not isinstance(data, dict):
             return self.fail(400, "bad")
+
+        if path == "/hub/discord/manage/history":
+            if not set(data) <= HISTORY_FILTER_KEYS:
+                return self.fail(400, "bad")
+            page = data.get("page", 1)
+            page_size = data.get("page_size", 25)
+            tool = data.get("tool", "")
+            status_f = data.get("status", "")
+            channel_f = data.get("channel", "")
+            key_id_f = data.get("key_id", "")
+            since = data.get("since", 0)
+            until = data.get("until", 0)
+            search = data.get("search", "")
+            if (
+                type(page) is not int or not 1 <= page <= 1000
+                or type(page_size) is not int or not 1 <= page_size <= 100
+                or not isinstance(tool, str) or (tool != "" and not TOOL_NAME_RE.match(tool))
+                or not isinstance(status_f, str) or (status_f != "" and not STATUS_CODE_RE.match(status_f))
+                or not isinstance(channel_f, str) or len(channel_f) > 128
+                or not isinstance(key_id_f, str) or (key_id_f != "" and not KEY_ID_RE.match(key_id_f))
+                or type(since) is not int or not 0 <= since <= MAX_TIMESTAMP
+                or type(until) is not int or not 0 <= until <= MAX_TIMESTAMP
+                or (since > 0 and until > 0 and since > until)
+                or not isinstance(search, str) or len(search) > 128
+            ):
+                return self.fail(400, "bad")
+
+            offset = (page - 1) * page_size
+
+            def _query_history():
+                entries, total = hub.store.discord_bridge_log_query(
+                    limit=page_size,
+                    offset=offset,
+                    tool=tool,
+                    status=status_f,
+                    channel=channel_f,
+                    key_id=key_id_f,
+                    since=since,
+                    until=until,
+                    search=search,
+                )
+                tools = sorted(set(t.name for t in discordtools.TOOLS_LIST) | set(hub.store.discord_bridge_log_tools()))
+                return [self.shown_log_entry(e) for e in entries], total, tools
+
+            entries, total, tools = await hub.run_db(_query_history)
+            total_pages = max(1, (total + page_size - 1) // page_size)
+            return http.response(200, {
+                "ok": True,
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": total_pages,
+                "tools": tools,
+                "guild_id": hub.cfg.discord_bridge_guild,
+                "entries": entries,
+                "untrusted": True,
+                "untrusted_fields": [
+                    "entries[].key_name",
+                    "entries[].channel_name",
+                    "entries[].thread_name",
+                    "entries[].summary",
+                ],
+            })
 
         if path == "/hub/discord/manage/toggle":
             if set(data) != {"enabled"} or type(data["enabled"]) is not bool:
@@ -457,6 +618,15 @@ class Door:
             return http.response(200, discordmcp.rpc_error(ident, -32601, "Method not found"))
         name, args = params.get("name"), params.get("arguments", {})
         if not isinstance(name, str) or name not in discordtools.TOOLS:
+            raw_name = self._preview_text(name, 48) if isinstance(name, str) else ""
+            await self._record_audit(
+                key,
+                "unknown_tool",
+                ok=0,
+                millis=0,
+                status="unknown_tool",
+                summary=("unknown_tool (%s): Unknown tool" % raw_name) if raw_name else "unknown_tool: Unknown tool",
+            )
             return http.response(200, discordmcp.rpc_error(ident, -32602, "Unknown tool"))
         try:
             result = await self.run_tool(key, name, args, release)
@@ -464,72 +634,161 @@ class Door:
             return http.response(200, discordmcp.rpc_result(ident, discordmcp.error_result(e.code, e.message)))
         return http.response(200, discordmcp.rpc_result(ident, discordmcp.tool_result(name, result)))
 
-    async def run_tool(self, key, name, args, release):
-        tool = discordtools.TOOLS.get(name)
-        if tool is None:
-            raise ToolError("unknown_tool")
-        if tool.scope == discordtools.WRITE and key.scope != discordtools.WRITE:
-            raise ToolError("read_only")
-        err, norm = discordtools.validate_arguments(name, args)
-        if err is not None:
-            raise ToolError(err[0], err[1])
-        disallowed_rows = await self.hub.run_db(self.hub.store.discord_bridge_channels)
-        disallowed = {c.channel_id: c for c in disallowed_rows}
-        channel_id = norm.get("channel_id", "")
-        if channel_id:
-            mode = self._channel_mode(disallowed.get(channel_id))
-            if mode == BLOCK_ALL:
-                raise ToolError("channel_not_allowed", "This channel is blocked by the server-side disallow list.")
-            if tool.scope == discordtools.WRITE and mode == BLOCK_WRITE:
-                raise ToolError("channel_not_allowed", "This channel is marked read-only on the server-side disallow list.")
-        thread_id = norm.get("thread_id")
-        if thread_id:
-            thread_mode = self._channel_mode(disallowed.get(thread_id))
-            if thread_mode == BLOCK_ALL:
-                raise ToolError("channel_not_allowed", "This thread is blocked by the server-side disallow list.")
-            if tool.scope == discordtools.WRITE and thread_mode == BLOCK_WRITE:
-                raise ToolError("channel_not_allowed", "This thread is marked read-only on the server-side disallow list.")
-        if not self.hub.cfg.discord_bridge_guild:
-            raise ToolError("channel_not_allowed", "Discord guild ID (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD) is not configured.")
-        if tool.scope == discordtools.WRITE and not self.budgets.take_write():
-            raise ToolError("rate", "Write rate limit exceeded. Slow down and try again.")
-        if self.in_flight >= self.hub.limits.discord_bridge_in_flight_total:
-            raise ToolError("rate")
-
-        started, ok = time.monotonic(), 0
-        self.in_flight += 1
-        release()
+    async def _record_audit(
+        self,
+        key,
+        tool,
+        ok,
+        millis,
+        channel_id="",
+        channel_name="",
+        thread_id="",
+        thread_name="",
+        message_id="",
+        status="",
+        summary="",
+    ):
+        bot_token = self.hub.cfg.discord_bridge_token
+        if bot_token and summary and bot_token in summary:
+            summary = summary.replace(bot_token, "[redacted]")
+        st = status or ("ok" if ok else "error")
+        self.hub.log.event("discord_bridge_call", key=key.id, tool=tool, ok=ok, status=st, ms=millis)
         try:
+            await self.hub.run_db(
+                self.hub.store.discord_bridge_log_add,
+                key.id,
+                tool,
+                channel_id,
+                ok,
+                millis,
+                key_name=key.name,
+                channel_name=channel_name,
+                thread_id=thread_id,
+                thread_name=thread_name,
+                message_id=message_id,
+                status=st,
+                summary=summary,
+            )
+        except StoreError as e:
+            self.hub.store_trouble(e)
+
+    async def run_tool(self, key, name, args, release):
+        started = time.monotonic()
+        logged_tool = name if isinstance(name, str) and name in discordtools.TOOLS else "unknown_tool"
+        audit = {
+            "channel_id": "",
+            "channel_name": "",
+            "thread_id": "",
+            "thread_name": "",
+            "message_id": "",
+            "status": "error",
+            "summary": "",
+        }
+        if isinstance(args, dict):
+            raw_ch = args.get("channel_id")
+            if isinstance(raw_ch, str) and config.SNOWFLAKE.match(raw_ch):
+                audit["channel_id"] = raw_ch
+            raw_th = args.get("thread_id")
+            if isinstance(raw_th, str) and config.SNOWFLAKE.match(raw_th):
+                audit["thread_id"] = raw_th
+
+        ok = 0
+        in_flight_acquired = False
+        try:
+            tool = discordtools.TOOLS.get(name)
+            if tool is None:
+                raw_name = self._preview_text(name, 48) if isinstance(name, str) else ""
+                raise ToolError("unknown_tool", ("Unknown tool: %s" % raw_name) if raw_name else "Unknown tool.")
+            if tool.scope == discordtools.WRITE and key.scope != discordtools.WRITE:
+                raise ToolError("read_only")
+            err, norm = discordtools.validate_arguments(name, args)
+            if err is not None:
+                raise ToolError(err[0], err[1])
+            disallowed_rows = await self.hub.run_db(self.hub.store.discord_bridge_channels)
+            disallowed = {c.channel_id: c for c in disallowed_rows}
+            channel_id = norm.get("channel_id", "")
+            audit["channel_id"] = channel_id
+            if channel_id and channel_id in disallowed and disallowed[channel_id].label:
+                audit["channel_name"] = disallowed[channel_id].label
+            if channel_id:
+                mode = self._channel_mode(disallowed.get(channel_id))
+                if mode == BLOCK_ALL:
+                    raise ToolError("channel_not_allowed", "This channel is blocked by the server-side disallow list.")
+                if tool.scope == discordtools.WRITE and mode == BLOCK_WRITE:
+                    raise ToolError("channel_not_allowed", "This channel is marked read-only on the server-side disallow list.")
+            thread_id = norm.get("thread_id") or ""
+            audit["thread_id"] = thread_id
+            if thread_id and thread_id in disallowed and disallowed[thread_id].label:
+                audit["thread_name"] = disallowed[thread_id].label
+            if thread_id:
+                thread_mode = self._channel_mode(disallowed.get(thread_id))
+                if thread_mode == BLOCK_ALL:
+                    raise ToolError("channel_not_allowed", "This thread is blocked by the server-side disallow list.")
+                if tool.scope == discordtools.WRITE and thread_mode == BLOCK_WRITE:
+                    raise ToolError("channel_not_allowed", "This thread is marked read-only on the server-side disallow list.")
+            if not self.hub.cfg.discord_bridge_guild:
+                raise ToolError("channel_not_allowed", "Discord guild ID (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD) is not configured.")
+            if tool.scope == discordtools.WRITE and not self.budgets.take_write():
+                raise ToolError("rate", "Write rate limit exceeded. Slow down and try again.")
+            if self.in_flight >= self.hub.limits.discord_bridge_in_flight_total:
+                raise ToolError("rate")
+
+            self.in_flight += 1
+            in_flight_acquired = True
+            release()
+
             token = self.hub.cfg.discord_bridge_token
             if not token:
                 raise ToolError("bridge_off")
             live_channels = await self._fetch_guild_channels(token)
             if channel_id and channel_id not in live_channels:
                 raise ToolError("channel_not_allowed", "This channel is not in the configured Discord guild.")
+            if channel_id and channel_id in live_channels:
+                live_name = live_channels[channel_id].get("name")
+                if isinstance(live_name, str) and live_name:
+                    audit["channel_name"] = live_name
+
             if name == "list_channels":
                 result = self._exec_list_channels(live_channels, disallowed)
             elif name == "list_threads":
                 result = await self._exec_list_threads(norm, token, disallowed)
             elif name == "read_messages":
-                result = await self._exec_read_messages(norm, token)
+                result = await self._exec_read_messages(norm, token, audit=audit)
             elif name == "search_messages":
-                result = await self._exec_search_messages(norm, token)
+                result = await self._exec_search_messages(norm, token, audit=audit)
             elif name == "post_message":
-                result = await self._exec_post_message(norm, token)
+                result = await self._exec_post_message(norm, token, audit=audit)
+                if isinstance(result.get("id"), str):
+                    audit["message_id"] = result["id"]
             elif name == "update_thread":
-                result = await self._exec_update_thread(norm, token)
+                result = await self._exec_update_thread(norm, token, audit=audit)
             else:
                 raise ToolError("unknown_tool")
             ok = 1
+            audit["status"] = "ok"
+            audit["summary"] = self._summarize_call(name, norm, result)
             return discordtools.mark(name, result)
+        except ToolError as e:
+            audit["status"] = e.code
+            audit["summary"] = "%s: %s" % (e.code, e.message)
+            raise
         finally:
-            self.in_flight -= 1
-            millis = int((time.monotonic() - started) * 1000)
-            self.hub.log.event("discord_bridge_call", key=key.id, tool=name, ok=ok, ms=millis)
-            try:
-                await self.hub.run_db(self.hub.store.discord_bridge_log_add, key.id, name, channel_id, ok, millis)
-            except StoreError as e:
-                self.hub.store_trouble(e)
+            if in_flight_acquired:
+                self.in_flight -= 1
+            millis = max(0, int((time.monotonic() - started) * 1000))
+            await self._record_audit(
+                key,
+                logged_tool,
+                ok=ok,
+                millis=millis,
+                channel_id=audit["channel_id"],
+                channel_name=audit["channel_name"],
+                thread_id=audit["thread_id"],
+                thread_name=audit["thread_name"],
+                message_id=audit["message_id"],
+                status=audit["status"],
+                summary=audit["summary"],
+            )
 
     async def _fetch_guild_channels(self, token):
         """Fetch live non-category channels belonging to the configured Discord guild. Fails closed on missing guild or Discord errors."""
@@ -594,7 +853,7 @@ class Door:
             out.append(entry)
         return {"channels": out}
 
-    async def _resolve_target_channel(self, channel_id, thread_id, token):
+    async def _resolve_target_channel(self, channel_id, thread_id, token, audit=None):
         """Return `channel_id` when no `thread_id` is given, or verify that `thread_id`'s Discord `parent_id` (and `guild_id` if present) matches `channel_id`."""
         if not thread_id:
             return channel_id
@@ -611,6 +870,8 @@ class Door:
             raise ToolError("channel_not_allowed", "Thread does not belong to the configured guild.")
         if data.get("parent_id") != channel_id:
             raise ToolError("channel_not_allowed", "Thread does not belong to this guild channel.")
+        if audit is not None and isinstance(data.get("name"), str) and data["name"]:
+            audit["thread_name"] = data["name"]
         return thread_id
 
     async def _exec_list_threads(self, args, token, disallowed):
@@ -655,16 +916,16 @@ class Door:
             raise ToolError("discord_error")
         return [m for m in (discordtools.format_message(raw) for raw in data) if m is not None]
 
-    async def _exec_read_messages(self, args, token):
-        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
+    async def _exec_read_messages(self, args, token, audit=None):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token, audit=audit)
         messages = await self._fetch_messages(target_id, token, args["limit"], before=args["before"], after=args["after"])
         out = {"channel_id": args["channel_id"], "messages": messages}
         if args.get("thread_id"):
             out["thread_id"] = args["thread_id"]
         return out
 
-    async def _exec_search_messages(self, args, token):
-        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
+    async def _exec_search_messages(self, args, token, audit=None):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token, audit=audit)
         messages = await self._fetch_messages(target_id, token, args["scan_limit"], before=args["before"])
         needle = args["query"].lower()
         author_needle = args["author"].lower() if args["author"] else None
@@ -682,8 +943,8 @@ class Door:
             out["thread_id"] = args["thread_id"]
         return out
 
-    async def _exec_post_message(self, args, token):
-        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token)
+    async def _exec_post_message(self, args, token, audit=None):
+        target_id = await self._resolve_target_channel(args["channel_id"], args.get("thread_id"), token, audit=audit)
         embeds = [args["embed"]] if args["embed"] is not None else None
         try:
             status, data, _ = await self.client.post_message(target_id, token, content=args["content"], embeds=embeds)
@@ -700,8 +961,8 @@ class Door:
             out["thread_id"] = args["thread_id"]
         return out
 
-    async def _exec_update_thread(self, args, token):
-        target_id = await self._resolve_target_channel(args["channel_id"], args["thread_id"], token)
+    async def _exec_update_thread(self, args, token, audit=None):
+        target_id = await self._resolve_target_channel(args["channel_id"], args["thread_id"], token, audit=audit)
         try:
             status, data, _ = await self.client.update_thread(target_id, token, args["patch"])
         except discordmod.DiscordError as e:

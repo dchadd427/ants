@@ -455,3 +455,40 @@ html[data-embed="1"] header.topnav, body.embed header.topnav, .adm header.topnav
     .adm .rrow .bs { font-size: 14px; }
     .adm .rsave .sfoot .btn { flex: 1 1 100%; }
 }
+
+/* ---- the Owner-only "Discord Bridge" section: AI Agent History audit log viewer (web/admin_discord.js) ---- */
+.adm .dc-hlead { margin: 0 0 12px; color: var(--muted); }
+.adm .dc-hfilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 10px 12px; margin-bottom: 10px; }
+.adm .dc-hf { display: flex; flex-direction: column; min-width: 0; }
+.adm .dc-hf-wide { grid-column: span 2; }
+.adm .dc-hf label { font-size: 13.5px; color: var(--muted); margin-bottom: 3px; }
+.adm .dc-hf input, .adm .dc-hf select { min-height: 44px; width: 100%; padding: 6px 10px; font: inherit; font-size: 15.5px; color: var(--cream); background: #000; border: 2px solid var(--frame); border-color: var(--frame-bevel); border-radius: 4px; box-sizing: border-box; }
+.adm .dc-hf input:focus, .adm .dc-hf select:focus { outline: 3px solid var(--gold); outline-offset: 2px; }
+.adm .dc-hbtns { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 14px; }
+.adm .dc-hlist { display: grid; gap: 8px; }
+.adm .dc-hrow { padding: 10px 14px; background: #0d1b16; border: 1px solid var(--rule); border-left: 4px solid #2f7a4f; border-radius: 6px; color: var(--cream); }
+.adm .dc-hrow.dc-herr { border-left-color: #c24a4a; background: #1d1212; }
+.adm .dc-htop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 15px; }
+.adm .dc-htm { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.adm .dc-hwho { display: inline-flex; align-items: center; gap: 5px; }
+.adm .dc-hagent { font-weight: 500; color: var(--cream); }
+.adm .dc-tool { display: inline-block; padding: 1px 8px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; line-height: 1.5; border-radius: 3px; border: 1px solid; }
+.adm .dc-tool.read { color: var(--nv-ink); background: var(--nv-bg); border-color: var(--nv-edge); }
+.adm .dc-tool.write { color: var(--gold); background: var(--ext-bg); border-color: var(--ext-edge); }
+.adm .dc-hms { margin-left: auto; font-size: 13.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.adm .dc-htgt { margin-top: 5px; font-size: 14.5px; color: var(--cream); overflow-wrap: anywhere; }
+.adm .dc-hlbl { color: var(--muted); }
+.adm .dc-hch, .adm .dc-hth { color: var(--mint); }
+.adm .dc-hbody { margin-top: 5px; font-size: 15px; line-height: 1.4; color: #e3ece7; overflow-wrap: anywhere; }
+.adm .dc-hmsg { color: var(--muted); font-size: 14px; }
+.adm .dc-mlink { color: var(--gold); text-decoration: underline; white-space: nowrap; }
+.adm .dc-hpager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 14px; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.adm .dc-hpsize { display: inline-flex; align-items: center; gap: 6px; }
+.adm .dc-hpsize select { min-height: 44px; padding: 4px 10px; font: inherit; font-size: 15px; color: var(--cream); background: #000; border: 2px solid var(--frame); border-radius: 4px; }
+.adm .dc-hpnav { display: flex; gap: 8px; }
+@media (max-width: 600px) {
+    .adm .dc-hf-wide { grid-column: auto; }
+    .adm .dc-hms { margin-left: 0; }
+    .adm .dc-hpager { flex-direction: column; align-items: stretch; }
+    .adm .dc-hpnav .btn { flex: 1 1 0; }
+}

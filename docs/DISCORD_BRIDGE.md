@@ -27,9 +27,10 @@ A self-hosted **Discord MCP (Streamable HTTP) + REST bridge** built into `ants-h
      - `block_write`: keeps the channel readable (`can_write: false` in `list_channels`) while blocking `post_message` and `update_thread` even for `write`-scoped keys.
    - `post_message` and `update_thread` require a `write`-scoped key on a non-blocked guild channel (and verify `thread_id`'s `parent_id == channel_id` in the configured guild whenever `thread_id` is supplied). `post_message` always sends `allowed_mentions: {"parse": []}` so AI agents can never ping `@everyone`, `@here`, or roles.
    - All human-typed Discord message contents, author names, thread titles, forum tag names, and channel labels are marked with `untrusted: true` and `untrusted_fields` (plus an explicit untrusted-data warning in MCP responses).
-5. **Rate Limiting & Audit Logging:**
+5. **Rate Limiting & Full Persistent Audit Logging:**
    - Enforced at both nginx (`ants_hub_discord`, `ants_hub_discord_calls`) and hub levels: per-key burst/refill, global hourly cap, stricter write burst/refill, and per-address bad-key lockout.
-   - Every tool call logs metadata only (`at`, `key_id`, `tool`, `channel_id`, `ok`, `ms`) — never secrets or message bodies.
+   - Every tool call (including read, search, post, thread actions, and refused/failed attempts) is persisted in Hub's database (`discord_bridge_log`, SQLite + MariaDB compatible) with timestamp, agent/key public ID & label snapshot, tool name, target channel/thread ID & name, message ID (for posts), concise bounded summary, result status (`ok` or error code), and latency in milliseconds — **never** raw bearer tokens or `DISCORD_BOT_TOKEN`.
+   - The Owner can inspect, filter (by action, status, agent/key, channel/thread, date range, and text search), and paginate the full audit trail inside `/admin` -> **Discord Bridge** -> **AI Agent History** (`POST /hub/discord/manage/history`, strictly Owner-only + CSRF + same-origin).
 
 ## Server Configuration
 
