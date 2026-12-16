@@ -87,6 +87,53 @@ int main(int argc, char* argv[]) {
         ASSERT_FALSE(r3d.initialized());
     } TEST_END();
 
+    TEST_CASE("Issue #118: Spinning power-ups opt into dynamic shadow pass and advance shadow hash every frame") {
+        using ants::app::render3d::InstanceData3D;
+        using ants::app::render3d::ItemsRenderer3D;
+        using ants::app::render3d::Renderer3D;
+
+        ASSERT_TRUE(ItemsRenderer3D::item_uses_dynamic_shadow(true, false));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(true, true));
+        ASSERT_FALSE(ItemsRenderer3D::item_uses_dynamic_shadow(false, false));
+
+        constexpr uint64_t kUnitSeed = UINT64_C(14695981039346656037);
+        constexpr uint64_t kItemSeed = UINT64_C(14695981039346656037);
+        uint64_t prev_combined = 0u;
+        int frame_changes = 0;
+        for (int f = 0; f < 60; ++f) {
+            const float t = static_cast<float>(f) / 60.0f;
+            InstanceData3D pu{};
+            pu.x = 24.0f;
+            pu.y = 0.08f + 0.055f * std::sin(t * 2.8f + 0.5f);
+            pu.z = 28.0f;
+            pu.yaw = t * 1.15f + 0.5f;
+            pu.pose_row = std::fmod(t * 24.0f, 24.0f);
+            pu.scale = 1.0f;
+            const uint64_t item_hash = ItemsRenderer3D::mix_dynamic_shadow_instance(kItemSeed, 64, pu);
+            const uint64_t combined = Renderer3D::combine_shadow_pose_hashes(kUnitSeed, item_hash);
+            if (f > 0 && combined != prev_combined) {
+                ++frame_changes;
+            }
+            prev_combined = combined;
+        }
+        // Every 60 FPS step rotates spin_yaw by 1.15/60 rad (~1.1 deg), advancing the quantized
+        // shadow pose hash smoothly on every frame rather than stalling at ~1 Hz.
+        ASSERT_EQ(frame_changes, 59);
+
+        // Identical static pose produces an identical hash (no spurious shadow rebuilds when paused).
+        InstanceData3D paused{};
+        paused.x = 24.0f;
+        paused.y = 0.10f;
+        paused.z = 28.0f;
+        paused.yaw = 1.25f;
+        paused.scale = 1.0f;
+        const uint64_t h1 = ItemsRenderer3D::mix_dynamic_shadow_instance(kItemSeed, 64, paused);
+        const uint64_t h2 = ItemsRenderer3D::mix_dynamic_shadow_instance(kItemSeed, 64, paused);
+        ASSERT_EQ(h1, h2);
+        ASSERT_EQ(Renderer3D::combine_shadow_pose_hashes(kUnitSeed, h1),
+                  Renderer3D::combine_shadow_pose_hashes(kUnitSeed, h2));
+    } TEST_END();
+
     TEST_CASE("Mobile WebGL2 quality budgets, shadow map sizes, and cadences keep desktop/native unchanged") {
         using ants::app::render3d::GraphicsQuality;
         using ants::app::render3d::Renderer3D;
@@ -916,6 +963,15 @@ int main(int argc, char* argv[]) {
                 ASSERT_GT(storm_diff_px, 5000u);
 
                 // Advance into an active sheet-lightning flash peak: shadow map MUST remain cached (never busted by flash!)
+                // Clear any pre-placed spinning power-ups on a local grid copy so this isolates lightning-only cache stability.
+                ants::sim::Grid storm_static_grid = g_isl;
+                for (uint32_t gy = 0u; gy < storm_static_grid.height(); ++gy) {
+                    for (uint32_t gx = 0u; gx < storm_static_grid.width(); ++gx) {
+                        if (storm_static_grid.get_cell(gx, gy).is_powerup) {
+                            storm_static_grid.clear_powerup(static_cast<int32_t>(gx), static_cast<int32_t>(gy));
+                        }
+                    }
+                }
                 uint32_t flash_ms = 5000u;
                 for (uint32_t ms = 3000u; ms <= 9000u; ms += 25u) {
                     if (ants::app::render3d::evaluate_storm_lightning(static_cast<float>(ms) * 0.001f, 42u).flash > 0.65f) {
@@ -927,11 +983,11 @@ int main(int argc, char* argv[]) {
                 // Warm cache right before the flash, then step 100 ms into peak flash
                 renderer.pin_animation_clock(flash_ms - 120u);
                 renderer.begin_frame();
-                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                 renderer.end_frame();
                 renderer.pin_animation_clock(flash_ms);
                 renderer.begin_frame();
-                renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                 if (!dump_dir.empty()) {
                     renderer.request_screenshot(dump_dir + "/rain_storm_flash.png");
                 }
@@ -952,12 +1008,12 @@ int main(int argc, char* argv[]) {
                     // Warm shadow cache right before strike, then step into primary peak (22090 ms)
                     renderer.pin_animation_clock(21950u);
                     renderer.begin_frame();
-                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                     renderer.end_frame();
 
                     renderer.pin_animation_clock(22090u);
                     renderer.begin_frame();
-                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                     if (!dump_dir.empty()) {
                         renderer.request_screenshot(dump_dir + "/rain_storm_ground_strike_peak.png");
                     }
@@ -971,7 +1027,7 @@ int main(int argc, char* argv[]) {
                     // Return-stroke peak (22230 ms): forked bolt + expanding shockwave ring + upward sparks visible together
                     renderer.pin_animation_clock(22230u);
                     renderer.begin_frame();
-                    renderer.render_world(storm_world, g_isl, -1, {}, false, false, -1, -1, -1, 0.0f);
+                    renderer.render_world(storm_world, storm_static_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                     std::vector<uint8_t> strike_px(static_cast<size_t>(sw) * static_cast<size_t>(sh) * 4u, 0u);
                     ASSERT_TRUE(renderer.backend()->read_pixels_rgba(nullptr, strike_px.data(), sw * 4));
                     if (!dump_dir.empty()) {
@@ -2386,6 +2442,12 @@ int main(int argc, char* argv[]) {
                 set_pu(sim_med.grid_mut(), 31u, 27u, ants::sim::PU_THIEF, 3u);
                 capture_med(sim_med.grid(), med_qa, "medium_canopy_powerups.png");
 
+                // Clear F1's spinning power-ups before F2 so stationary-ant caching is tested in isolation.
+                set_pu(sim_med.grid_mut(), 24u, 28u, ants::sim::TILE_EMPTY, 0u);
+                set_pu(sim_med.grid_mut(), 28u, 28u, ants::sim::TILE_EMPTY, 0u);
+                set_pu(sim_med.grid_mut(), 29u, 29u, ants::sim::TILE_EMPTY, 0u);
+                set_pu(sim_med.grid_mut(), 31u, 27u, ants::sim::TILE_EMPTY, 0u);
+
                 // F2: Combat Ant sub-tick North walk step refreshes the 4K shadow map in lockstep
                 // even with unchanged match_time_remaining_ms, while stationary frames reuse it.
                 {
@@ -2422,6 +2484,29 @@ int main(int argc, char* argv[]) {
 
                     render_step(948u);  // stationary at new position -> cached shadow reused
                     ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    // F2b (#118): Spinning power-up with 0 ants and unchanged match_time_remaining_ms
+                    // refreshes its shadow smoothly on every 60 FPS frame (and still reuses when paused).
+                    med_w.ants.clear();
+                    set_pu(sim_med.grid_mut(), 24u, 28u, ants::sim::PU_FIRE, 2u);
+                    render_step(1000u);
+                    ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                    ASSERT_EQ(renderer.renderer_3d()->last_dynamic_shadow_item_count(), 1u);
+                    uint64_t prev_pu_hash = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+
+                    // Same pinned clock (paused) -> cached shadow reused cleanly
+                    render_step(1000u);
+                    ASSERT_FALSE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+
+                    // 4 consecutive 16 ms frames (60 FPS) -> smooth per-frame shadow updates
+                    for (uint32_t step = 1u; step <= 4u; ++step) {
+                        render_step(1000u + step * 16u);
+                        ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);
+                        const uint64_t cur_pu_hash = renderer.renderer_3d()->last_dynamic_shadow_item_hash();
+                        ASSERT_NE(cur_pu_hash, prev_pu_hash);
+                        prev_pu_hash = cur_pu_hash;
+                    }
+                    set_pu(sim_med.grid_mut(), 24u, 28u, ants::sim::TILE_EMPTY, 0u);
                 }
             }
 
@@ -2480,6 +2565,16 @@ int main(int argc, char* argv[]) {
             ants::sim::WorldState pan_world = snap;
             pan_world.fog_of_war_enabled = false;
             pan_world.match_time_remaining_ms = 600000u;
+            // Clear pre-placed spinning power-ups on a local grid copy so the 10 Hz no-motion pan throttle
+            // is tested cleanly without animated dynamic shadow casters in the viewport.
+            ants::sim::Grid pan_grid = sim.grid();
+            for (uint32_t gy = 0u; gy < pan_grid.height(); ++gy) {
+                for (uint32_t gx = 0u; gx < pan_grid.width(); ++gx) {
+                    if (pan_grid.get_cell(gx, gy).is_powerup) {
+                        pan_grid.clear_powerup(static_cast<int32_t>(gx), static_cast<int32_t>(gy));
+                    }
+                }
+            }
 
             renderer.camera().set_zoom(1.0f, full_pan.view().w / 2, full_pan.view().h / 2, level.width, level.height);
             renderer.camera().center_on(30 * 32, 30 * 32, level.width, level.height);
@@ -2487,7 +2582,7 @@ int main(int argc, char* argv[]) {
 
             // Initial frame pre-bakes all 4 terrain chunks and completes level grid item preload
             renderer.begin_frame();
-            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.render_world(pan_world, pan_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
 
@@ -2503,7 +2598,7 @@ int main(int argc, char* argv[]) {
                 renderer.camera().center_on(30 * 32 + f * 20, 30 * 32 + f * 26, level.width, level.height);
                 renderer.pin_animation_clock(static_cast<uint32_t>(1000 + f * 16));
                 renderer.begin_frame();
-                renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+                renderer.render_world(pan_world, pan_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
                 renderer.end_frame();
                 ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
                 ASSERT_EQ(renderer.renderer_3d()->loaded_item_model_count(), preloaded_models);
@@ -2516,7 +2611,7 @@ int main(int argc, char* argv[]) {
             renderer.camera().center_on(30 * 32 + 96, 30 * 32 + 128, level.width, level.height);
             renderer.pin_animation_clock(1110u);
             renderer.begin_frame();
-            renderer.render_world(pan_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
+            renderer.render_world(pan_world, pan_grid, -1, {}, false, false, -1, -1, -1, 0.0f);
             renderer.end_frame();
             ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
             ASSERT_TRUE(renderer.renderer_3d()->last_stats().shadow_updated_this_frame);

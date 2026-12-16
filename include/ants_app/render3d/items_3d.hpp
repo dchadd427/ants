@@ -75,6 +75,20 @@ public:
     const std::vector<DrawGroup>& draw_groups() const noexcept { return draw_groups_; }
     const std::vector<FireEmitter3D>& fire_emitters() const noexcept { return fire_emitters_; }
     const std::vector<SparkEmitter3D>& spark_emitters() const noexcept { return spark_emitters_; }
+    uint64_t dynamic_shadow_pose_hash() const noexcept { return dynamic_shadow_pose_hash_; }
+    size_t dynamic_shadow_instance_count() const noexcept { return dynamic_shadow_instances_; }
+
+    /// Returns true when a collected item group casts a continuously animated shadow (e.g. spinning
+    /// power-up) and therefore belongs in the per-frame dynamic shadow pass.
+    static constexpr bool item_uses_dynamic_shadow(bool is_powerup, bool skip_shadow) noexcept {
+        return is_powerup && !skip_shadow;
+    }
+
+    /// Mixes one dynamic-shadow item instance into an FNV-1a pose hash so shadow caches stay
+    /// synchronized with smooth per-frame rotation, hover, and motion.
+    static uint64_t mix_dynamic_shadow_instance(uint64_t hash,
+                                                int32_t item_idx,
+                                                const InstanceData3D& inst) noexcept;
     const GlModelAsset* load_anthill_asset(uint8_t team_id,
                                            const ModelPackBundle& bundle,
                                            TextureLibrary3D& tex_lib,
@@ -115,6 +129,9 @@ private:
     std::unordered_set<uint64_t> emitted_anchors_;
     std::unordered_set<uint64_t> active_fires_;
     std::unordered_set<uint64_t> active_bombs_;
+    static constexpr uint64_t kDynamicShadowHashSeed = UINT64_C(14695981039346656037);
+    uint64_t dynamic_shadow_pose_hash_{kDynamicShadowHashSeed};
+    size_t dynamic_shadow_instances_{0u};
     uint32_t last_map_w_{0};
     uint32_t last_map_h_{0};
     float last_time_sec_{-1.0f};
