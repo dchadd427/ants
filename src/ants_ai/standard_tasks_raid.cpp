@@ -30,6 +30,25 @@ bool held_by_standing_ant(const BotView& v, sim::TileCoord tile) noexcept {
     return false;
 }
 
+// Whether the defending team already has a Fire Ant keeping/walling its thief hole so a distant Thief would arrive into a closed hole and die (Issue #52).
+// Skipped once our Thief is already committed within 2 tiles of the raid tile.
+bool keeper_at_hole(const BotView& v, const HillInfo& h, uint8_t team, uint32_t thief_id) noexcept {
+    if (thief_id != 0u) {
+        const AntView* thief = find_ant(v.mine(), thief_id);
+        if (thief != nullptr && thief->tile.chebyshev_dist(h.raid) <= 2) return false;
+    }
+    const std::array<sim::TileCoord, 3> hole = east_tiles(h);
+    for (const AntView& e : v.others()) {
+        if (e.team != team || e.type != sim::AntType::Fire || e.holding || e.state == sim::UnitState::Walking) continue;
+        const bool working = e.state == sim::UnitState::PlacingFire || e.state == sim::UnitState::ExtinguishingFire;
+        const int32_t reach = working ? 2 : 1;
+        for (const sim::TileCoord& tile : hole) {
+            if (e.tile.chebyshev_dist(tile) <= reach) return true;
+        }
+    }
+    return false;
+}
+
 // The least life that a finished bridge tile on the walk from the source of `field` to `to` has left (Tactics::bridge_life), by walking down the cost field from `to` to the source; Tactics::kForever when
 // no bridge tile lies on it (or the tiles are not known)
 int32_t route_life(const sim::Grid& grid, const std::vector<int32_t>& field, sim::TileCoord to, const std::vector<int32_t>& life) {
@@ -105,6 +124,7 @@ RaidTask::Hole RaidTask::hole_state(TaskContext& c, uint8_t t, uint32_t thief_id
     }
     if (free_of_walls < plan.raid_min_free) return Hole::Walls;
     if (free_tiles < plan.raid_min_free || (plan.cantgo_aware && held_by_standing_ant(v, h.raid))) return Hole::Held;
+    if (plan.raid_recheck && keeper_at_hole(v, h, t, thief_id)) return Hole::Held;
     // an own thief on the raid tile (it is raiding, or has raided and is on its way out) has the hole: a second one sent now waits on a tile in front of it, and the first one cannot leave
     // when the walls have shut the other tiles (unjam)
     if (plan.raid_unjam && plan.cantgo_aware) {

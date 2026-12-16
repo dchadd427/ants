@@ -239,6 +239,7 @@ private:
     bool swappable(const AntView& ant, sim::AntType kind, uint64_t now) const;
     void watch(TaskContext& context);
     uint32_t swimmers_{0};                       // the own Swimmers at the last look (the Thief of the island play is made of one of them while the ferry keeps its own: LevelPlan::endraid_keep_swimmers)
+    bool emergency_fire_swap_{false};            // own gate ring is burning with 0 Fire Ants alive: allow immediate Bomber/Swimmer swap onto a Fire power-up
     sim::TileCoord free_spot(TaskContext& context, sim::TileCoord drop, const std::vector<int32_t>& field, sim::TileCoord from, uint32_t self) const;
     bool is_link_flower(sim::TileCoord drop) const noexcept;
     void step_off(TaskContext& context);

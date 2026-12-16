@@ -58,7 +58,7 @@ void SabotageTask::step(TaskContext& c) {
     for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
         const TeamRow& row = v.rows()[t];
         if (t == c.seat || !row.present || row.dropped || (v.ally() < sim::MAX_PLAYERS && t == v.ally()) || !c.map.hill(t).present) continue;
-        if ((plan.sabotage_safe && giveup_until_[t] > now) || (plan.chore_worth && !fire_in_worth_it(v, c.map, t))) continue;       // (chore_worth: a ring round a gate that has nothing to bank costs its owner nothing)
+        if (((plan.sabotage_safe || plan.score_discipline) && giveup_until_[t] > now) || (plan.chore_worth && !fire_in_worth_it(v, c.map, t))) continue;       // (chore_worth: a ring round a gate that has nothing to bank costs its owner nothing)
         if (row.score >= static_cast<int32_t>(plan.sabotage_min_score) && row.score > best) {
             best = row.score;
             victim = t;
@@ -248,6 +248,29 @@ void SabotageTask::step(TaskContext& c) {
         if (ant->holding || ant->carried_points > 0 || !ant->takes_orders() || !c.ledger.take(ant_, id())) return;
         working_ = true;
     }
+    // Self-preservation during sabotage (Issue #65): if a lone sabotage Fire Ant is wounded (<= 4 HP) near enemy defenders or taking damage while outnumbered at melee range
+    // inside the enemy base, break off and retreat home instead of feeding into a defensive counter-pack.
+    if (plan.score_discipline && !escorts_wanted && in_base(foe_hill, ant->tile)) {
+        size_t foe_fighters = 0;
+        for (const AntView& e : v.others()) {
+            if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
+            if (!e.holding && e.tile.chebyshev_dist(ant->tile) <= 3) ++foe_fighters;
+        }
+        size_t own_backup = 0;
+        for (const AntView& m : v.mine()) {
+            if (m.id != ant_ && !m.holding && m.hp >= 4 && m.tile.chebyshev_dist(ant->tile) <= 5) ++own_backup;
+        }
+        if ((ant->hp <= 4u && foe_fighters >= 1u) || (foe_fighters >= 2u && ant->hp <= 7u && own_backup == 0u)) {
+            const HillInfo& own_hill = c.map.hill(c.seat);
+            if (!ant->takes_orders() || ant->state == sim::UnitState::Stunned) return;
+            if (own_hill.present) {
+                c.orders.move({ant_}, own_hill.entrance, Priority::Urgent);
+            }
+            giveup_until_[static_cast<size_t>(victim)] = now + 360u;
+            give_back();
+            return;
+        }
+    }
     // what became of the last order
     if (job_tile_.x >= 0) {
         if (classify_tile(grid, job_tile_) != EastTile::Open) {
@@ -273,6 +296,21 @@ void SabotageTask::step(TaskContext& c) {
         if (occupied(v, t)) {                                                              // an ant stands there: nothing can be lit under it, and no click names it
             ordered_[key] = now + 20u;
             continue;
+        }
+        if (plan.score_discipline && !escorts_wanted) {
+            bool guarded_tile = false;
+            for (const AntView& e : v.others()) {
+                if (v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) continue;
+                if (!e.holding && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(t) <= 2 &&
+                    (e.type == sim::AntType::Combat || ant->hp <= 6u)) {
+                    guarded_tile = true;
+                    break;
+                }
+            }
+            if (guarded_tile) {
+                ordered_[key] = now + 40u;
+                continue;
+            }
         }
         sim::Command probe;
         probe.type = sim::CommandType::GroupSpecial;
@@ -530,6 +568,10 @@ void HarassTask::step(TaskContext& c) {
                 ++refused_odds_;
                 continue;
             }
+            if (plan.score_discipline && own <= 8u && t.enemy > 0u && t.e->team < sim::MAX_PLAYERS && in_base(c.map.hill(t.e->team), t.e->tile)) {
+                ++refused_odds_;
+                continue;
+            }
             int32_t score = t.value - static_cast<int32_t>(plan.harass_dist_cost) * a->tile.chebyshev_dist(t.e->tile);
             if (t.e->id == mem.target) score += static_cast<int32_t>(plan.harass_stick);       // stay with a target
             if (pick == nullptr || score > pick_score) {
@@ -570,6 +612,12 @@ void HarassTask::step(TaskContext& c) {
             ++n;
         }
         if (n > 0) {
+            // In 1v1 (n == 1), averaging only enemy hills lands directly on the enemy hill's doorstep; station midway between own and enemy hills instead.
+            if (n == 1 && plan.score_discipline && c.map.hill(c.seat).present) {
+                sx += c.map.hill(c.seat).queue.x;
+                sy += c.map.hill(c.seat).queue.y;
+                ++n;
+            }
             sim::TileCoord station{sx / n, sy / n};
             for (int32_t k = 1; k <= 6 && (!MapInfo::walkable(grid, c.seat, station, v.walk_context()) || v.powerup_at(station) != nullptr); ++k) {
                 station = sim::TileCoord{sx / n + (k % 2 == 0 ? k : -k) / 2, sy / n + (k % 3 == 0 ? 1 : -1)};

@@ -623,6 +623,35 @@ for (where, bot), (n, wins, gap) in sorted(total.items()):
 EOF
 ```
 
+## The bench bot `human`
+
+`human` is a test-only, deterministic-seeded defensive/unpredictable bench bot (`tools/bench_human.hpp`, never in the registry: `make_bot` does not know it). `bot_arena` and `bot_watch` seat it as `--seat N=human:LEVEL`. Its behaviour and timing ranges are derived from 12 real player matches (29 human seats vs 15 Hard bot seats across 1v1, 2v1, 2v2, and FFA4 on `TREASURE` and `SMALL`) fetched from the public match history and replay endpoints on `play.playants.org`:
+
+- **Empirical human vs Hard bot gaps:** raw food banking was nearly identical (1,719 vs 1,716 points/seat), while human players averaged 4.9 kills / 3.3 losses (6:0 to 17:1 vs Hard bots) vs Hard's 1.3 kills / 4.5 losses, issued 209.7 attack commands/match (35-60% grouped multi-ant strikes at 16-27 tick follow-up cadence) vs Hard's 70.6 (32-56 tick cadence), lit 19.1 fires and extinguished 4.6 vs Hard's 10.9 lit, and planted 16.8 bombs vs Hard's 3.7. On `TREASURE`, humans typically wall their own thief hole at ticks 271-379 (renewed every ~3,500 ticks), launch first Thief probes at ticks 178-407, and plant first approach mines at ticks 196-522.
+- **Deterministic unpredictability:** on `start()`, `HumanStyleBot` draws from `BotRng(seed)` one of three archetypes (`FireHarass`, `WallCounter`, `RaiderPress`) plus varied timing windows (harass start/on/off waves, raid cooldowns, attack cadence, wall renewal lead, heal threshold, home mine quota, opening priority). Identical seeds replay bit-identically (`AI62.1`).
+- **Core loops:** real economy (`HarvestTask`, `GateTask`, `PowerUpTask`), immediate home-hole fire walling and proactive renewal (`AI62.2`), grouped home counter-attacks against base intruders (`AI62.2`), wounded unit retreat to heal (`AI62.3`), disciplined Thief raids with en-route abort against walled/guarded holes (`AI62.3`), wave-based Fire-harass/bait pressure (`AI62.4`), and Bomber defusal/mining/breaching.
+
+**Hard bot hardening (Issue #65):** benchmarking `standard:hard` against `human:hard` exposed five tactical weaknesses in `src/ants_ai/`:
+
+1. `HarassTask` 1v1 doorstep stationing (`standard_tasks_harass.cpp`): averaging only enemy hill queues with `n == 1` stationed the Combat Ant directly on the enemy doorstep; now averages own and enemy hill queues when `score_discipline` is active and refuses lone Combat dives into guarded enemy bases (`AI62.5`).
+2. `SabotageTask` self-preservation (`standard_tasks_harass.cpp`): a lone sabotage Fire Ant now retreats home and backs off for 360 ticks when wounded (`<= 4` HP with an enemy nearby) or taking damage while outnumbered at melee range (`2+` enemies within 3 tiles, `<= 7` HP, no backup), and avoids lighting ring tiles directly under a standing enemy Combat Ant (`AI62.5`).
+3. `FightTask` deep-base assault discipline (`standard_tasks.cpp`): `start_offence` `assault` into an enemy base now requires `>= 2` attackers, includes the target in `enemy_strength`, and requires `>= 110%` odds unless wiping a last ant.
+4. `FightTask` futile fire-chase cutoff (`standard_tasks.cpp`): when a retreating enemy Fire Ant has been driven `>= 10` tiles from our hill and walks with no damage landed for 160 ticks, Hard ends the chase and shuns for 120 ticks instead of chasing a same-speed bait across the map while its own gate burns.
+5. `PowerUpTask` emergency Fire swap (`standard_tasks_powerup.cpp`): when `0` Fire Ants are alive and the own gate ring is burning, an idle `Bomber` or `Swimmer` swaps onto a reachable Fire power-up immediately without waiting `idle_swap_ticks` (`AI62.5`).
+
+**Before / after benchmark (`bot_arena`, `standard:hard` vs `human:hard`, `--rotate`, Release):**
+
+| Map & seeds | Runs | Hard wins | Avg score diff (Hard - Human) | Hard score / Human score | Hard K/L | Hard fires lit | Filtered / rejected |
+|---|---|---|---|---|---|---|---|
+| `TREASURE`, seeds 1..10 (before) | 20 | 20/20 (100%) | +1144.2 | 2630.8 / 1486.5 | 1.80 / 2.10 | 15.8 | 0 / 0 |
+| `TREASURE`, seeds 1..10 (after) | 20 | 19/20 (95%) | +1271.8 (+127.6) | 2699.0 / 1427.2 | 1.70 / 1.85 | 15.6 | 0 / 0 |
+| `TREASURE`, seeds 11..20 (after, held-out) | 20 | 19/20 (95%) | +1532.2 | 2911.0 / 1378.8 | 1.35 / 1.55 | 15.0 | 0 / 0 |
+| `SMALL`, seeds 1..10 (before) | 20 | 11/20 (55%) | +63.0 | 1755.5 / 1692.5 | 0.70 / 0.70 | 1.6 | 0 / 0 |
+| `SMALL`, seeds 1..10 (after) | 20 | 14/20 (70%) | +143.5 (+80.5) | 1784.8 / 1641.2 | 0.65 / 0.55 | 2.5 | 0 / 0 |
+| `SMALL`, seeds 11..20 (after, held-out) | 20 | 14/20 (70%) | +75.0 | 1701.2 / 1626.2 | 1.10 / 0.70 | 2.3 | 0 / 0 |
+
+Tests live in `tests/test_ai/test_ai_human_bench.cpp` (`AI62.1`-`AI62.7`, run under `test_ai --part 1`).
+
 ## Limits
 
 - **The numbers depend on the bench bot's details.** Before Step 1 the same Hard bot hit back in 26 percent of the fights against a gang that forms at tick 300 (seeds 1 to 24; 31 percent on seeds 25 to 48) and in 34 and 36 percent against one that forms at tick 600 (both arrangements of the seats). The table is a yardstick for comparing a bot with its next version against the same `gang`, not a measure of people.
