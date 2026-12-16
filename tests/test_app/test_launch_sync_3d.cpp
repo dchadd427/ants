@@ -349,14 +349,14 @@ int main(int argc, char* argv[]) {
         cfg.net_seat_key_hex = ants::app::rejoin_key_hex(key0);
         cfg.player_name = "AliceDesk";
         cfg.launch_sync = true;
-        cfg.net_link_maker = [g0_c]() -> std::unique_ptr<ants::net::Connection> {
-            return std::make_unique<BorrowedConn>(g0_c);
+        cfg.net_link_maker = [g0_ptr = g0_c]() -> std::unique_ptr<ants::net::Connection> {
+            return std::make_unique<BorrowedConn>(g0_ptr);
         };
 
         ants::app::Application app;
         ASSERT_TRUE(app.init(cfg));
         ASSERT_EQ(app.state(), ants::app::AppState::MapSelect);
-        // Immediately locked from Frame 1 (Connecting phase) — never flashes editable MapSelect3D!
+        // Immediately locked from Frame 1 (Connecting phase) -- never flashes editable MapSelect3D!
         ASSERT_TRUE(app.launch_sync_active());
         ASSERT_EQ(app.launch_sync_3d().view().stage, ants::app::ui_3d::LaunchSyncStage::Connecting);
 
@@ -378,7 +378,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(view_wait.seats[2].status, ants::app::ui_3d::LaunchSeatStatus::BotReady);
         ASSERT_EQ(view_wait.seats[3].status, ants::app::ui_3d::LaunchSeatStatus::Closed);
 
-        // Attempt to mutate lighting via apply_map_select_3d_action — must be blocked!
+        // Attempt to mutate lighting via apply_map_select_3d_action -- must be blocked!
         ants::app::ui_3d::MapSelect3DAction mutate_light{};
         mutate_light.kind = ants::app::ui_3d::MapSelect3DActionKind::LightingChanged;
         mutate_light.text = "night";
