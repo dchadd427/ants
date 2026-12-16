@@ -76,17 +76,38 @@ In Kubernetes, ECS, Nomad, or custom networks where Docker's `127.0.0.11` DNS re
 | `ANTS_DNS_RESOLVER` | `127.0.0.11` | DNS resolver IP/host (with optional `:port`, `1`–`65535`) used by Nginx for dynamic upstream resolution (for example, `kube-dns.kube-system.svc.cluster.local` or VPC DNS `169.254.169.253`). |
 | `ANTS_SERVER_HOST` | `ants-server` | Hostname or IP (no port) for `ants_server` ports (`4002`, `4020`, `4030`–`4032`). |
 | `ANTS_HUB_HOST` | `ants-hub` | Hostname or IP (no port) for the chat hub (`4040`). |
+| `ANTS_ASSET_ORIGIN` | *(empty — same-origin)* | Optional dedicated CDN/asset origin (strict `http(s)://host[:port]`, e.g., `https://assets.playants.org`) for content-hashed `/assets/<sha8>/index.{data,wasm,js}` game downloads. When unset, assets load from the same origin with zero behavior change. |
+| `ANTS_ASSET_ALLOW_ORIGIN` | *(empty)* | Optional extra site origin (`http(s)://host[:port]`) allowlisted for hashed-asset `Access-Control-Allow-Origin` when self-hosting on a custom domain behind a dedicated asset host. |
 
-Values are strictly validated in `docker/web-log.sh` against a safe hostname/IP allowlist before starting Nginx (invalid values fail closed with exit status `1`). When non-default overrides are set, `docker/web-log.sh` renders the runtime configuration under `/tmp/ants-nginx`, keeping `read_only: true` containers intact.
+Values are strictly validated in `docker/web-log.sh` against a safe hostname/IP/origin allowlist before starting Nginx (invalid values fail closed with exit status `1`). When non-default overrides are set, `docker/web-log.sh` renders the runtime configuration (and stamped game HTML when `ANTS_ASSET_ORIGIN` is set) under `/tmp/ants-nginx`, keeping `read_only: true` containers intact.
+
+### Content-Hashed Immutable Game Assets & Optional CDN Origin
+
+During Docker and `build_web.sh` builds, `tools/hash_game_assets.py` computes an independent 8-character SHA-256 prefix for each heavy WebAssembly payload file and exposes hardlinked copies alongside `/index.*`:
+
+- `/assets/<data_sha8>/index.data` (and pre-compressed `.gz`)
+- `/assets/<wasm_sha8>/index.wasm` (and pre-compressed `.gz`)
+- `/assets/<js_sha8>/index.js` (and pre-compressed `.gz`)
+
+Because `index.data`, `index.wasm`, and `index.js` are hashed independently, C++-only deploys do not bust browser or CDN caches for the 24+ MB `index.data` bundle, while `/play` (`index.html` / `play.html`) remains unhashed with `Cache-Control: no-cache, must-revalidate`.
+
+`docker/nginx.conf` serves `/assets/<sha8>/index.{data,wasm,js}` with:
+
+- `Cache-Control: public, max-age=31536000, immutable` (200 responses only — 404s are never cached immutably)
+- `Cross-Origin-Resource-Policy: cross-origin` (required when `/play` runs under `Cross-Origin-Embedder-Policy: require-corp`)
+- Exact allowlisted `Access-Control-Allow-Origin` + `Vary: Origin` (no credentials)
+- Pre-compressed `gzip_static on` copies and explicit MIME types (`application/octet-stream`, `application/wasm`, `application/javascript`)
+
+To offload game downloads to a CDN/asset host (such as `https://assets.playants.org` fronting the same Nginx origin or an object-storage mirror), set `ANTS_ASSET_ORIGIN=https://assets.playants.org` on the `ants` web container. `docker/web-log.sh` automatically pins that exact origin into the game page's CSP (`script-src`, `connect-src`, `img-src`) and stamps `data-asset-origin` into the runtime-served game HTML.
 
 ### WebSocket and Proxy Settings
 
-Configure external load balancers (Cloudflare, AWS ALB, HAProxy, Traefik, Kubernetes Ingress) with:
+Configure external load balancers (CDN, cloud L7 ALB, HAProxy, Traefik, Kubernetes Ingress) with:
 
 - **Idle timeout >= 3600 seconds** on `/ws`, `/ws/*`, and `/hub/ws` (matches `docker/nginx.conf` 3600 s WebSocket proxy timeouts so long matches and lobby sessions are not dropped).
 - **HTTP/1.1 WebSocket upgrade** (`Upgrade` and `Connection` headers preserved).
 - **TLS termination at the edge** with `X-Forwarded-For` appended by the LB and stripped from untrusted external hops; set `ANTS_WEB_BIND_PREFIX=""` only when `ants-beta` must listen on a non-loopback host interface behind a firewall/security group.
-- **No caching of dynamic APIs or mutable HTML/WASM without revalidation:** static JS/CSS/WASM/HTML send `Cache-Control: no-cache, must-revalidate` with ETags; `/maps/previews/*`, `/maps/previews_3d/*`, and `/front/*` are safe to cache at a CDN.
+- **No caching of dynamic APIs or mutable HTML without revalidation:** HTML pages and unhashed `/index.*` send `Cache-Control: no-cache, must-revalidate` with ETags; `/assets/<sha8>/index.{data,wasm,js}` are immutable (`max-age=31536000, immutable`), and `/maps/previews/*`, `/maps/previews_3d/*`, and `/front/*` are safe to cache at a CDN.
 
 ## Scaling Stateless Tiers with Docker Compose
 

@@ -81,6 +81,11 @@ sed -e "s/@@GAME_VERSION@@/${GAME_VERSION}/g" -e "s/@@BUILD_ID@@/${BUILD_ID}/g" 
 cp -f "${BUILD_DIR}/src/ants_app/index.js" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.wasm" "${DIST_DIR}/"
 cp -f "${BUILD_DIR}/src/ants_app/index.data" "${DIST_DIR}/"
+python3 "${SCRIPT_DIR}/tools/hash_game_assets.py" \
+    --dir "${DIST_DIR}" \
+    --html "${DIST_DIR}/index.html" \
+    --html "${DIST_DIR}/play.html" \
+    --asset-origin "${ANTS_ASSET_ORIGIN:-}"
 cp -f "${SCRIPT_DIR}/web"/favicon.* "${DIST_DIR}/"
 mkdir -p "${DIST_DIR}/front"
 cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' pictures, font and scripts (the Map Maker's and the game page's), served at /front/

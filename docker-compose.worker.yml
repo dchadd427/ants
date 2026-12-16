@@ -111,6 +111,8 @@ services:
       ANTS_DNS_RESOLVER: ${ANTS_DNS_RESOLVER:-}
       ANTS_SERVER_HOST: ${ANTS_SERVER_HOST:-ants-server}
       ANTS_HUB_HOST: ${ANTS_HUB_HOST:-}
+      ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}
+      ANTS_ASSET_ALLOW_ORIGIN: ${ANTS_ASSET_ALLOW_ORIGIN:-}
     volumes:
       - ${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro
       - ${ANTS_HUB_IMAGES_DIR:-ants-worker-hub-images}:/srv/hub-img:ro
