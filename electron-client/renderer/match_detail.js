@@ -2801,6 +2801,8 @@
       if (previewUrl) {
         const img = dom.el('img', 'md-dm-img');
         img.alt = '';
+        img.draggable = false;
+        img.setAttribute('draggable', 'false');
         img.src = previewUrl;
         img.addEventListener('error', function () {
           if (img.parentNode) img.parentNode.removeChild(img);
@@ -3335,6 +3337,8 @@
           const mini = dom.el('div', 'md-dm-mini');
           const mi = dom.el('img', '');
           mi.alt = '';
+          mi.draggable = false;
+          mi.setAttribute('draggable', 'false');
           mi.src = previewUrl;
           mini.appendChild(mi);
           const bx = dom.el('i', '');
@@ -3484,6 +3488,12 @@
       }
       stage.addEventListener('pointerup', onPointerEnd);
       stage.addEventListener('pointercancel', onPointerEnd);
+      stage.addEventListener('dragstart', function (ev) {
+        ev.preventDefault();
+      });
+      stage.addEventListener('selectstart', function (ev) {
+        ev.preventDefault();
+      });
       stage.addEventListener(
         'wheel',
         function (ev) {
