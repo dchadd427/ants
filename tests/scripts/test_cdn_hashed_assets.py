@@ -21,9 +21,11 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -481,28 +483,94 @@ class LiveNginxImmutableAssetsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.mkdtemp(prefix="ants_cdn_live.")
-        cls.docroot = os.path.join(cls.tmp, "html")
-        os.makedirs(cls.docroot)
-        cls.payloads = {
-            "index.data": b"ANTS-DATA-" * 400,
-            "index.wasm": b"\x00asm\x01\x00\x00\x00" + b"\x01" * 2000,
-            "index.js": b"var ANTS = 1;\n" * 200,
-        }
-        for name, data in cls.payloads.items():
-            p = os.path.join(cls.docroot, name)
-            with open(p, "wb") as f:
-                f.write(data)
-            with open(p + ".gz", "wb") as f:
-                f.write(gzip.compress(data))
-        cls.hashes = hga.compute_hashes(cls.docroot)
-        hga.emit_hashed_assets(cls.docroot, cls.hashes)
-        cls.live = H.Nginx(cls.tmp, "live", cls.docroot, H.free_port())
-        cls.live.start()
+        cls.proc = None
+        try:
+            cls.docroot = os.path.join(cls.tmp, "html")
+            os.makedirs(cls.docroot)
+            cls.maps = os.path.join(cls.tmp, "maps")
+            os.makedirs(cls.maps)
+            cls.payloads = {
+                "index.data": b"ANTS-DATA-" * 400,
+                "index.wasm": b"\x00asm\x01\x00\x00\x00" + b"\x01" * 2000,
+                "index.js": b"var ANTS = 1;\n" * 200,
+            }
+            for name, data in cls.payloads.items():
+                p = os.path.join(cls.docroot, name)
+                with open(p, "wb") as f:
+                    f.write(data)
+                with open(p + ".gz", "wb") as f:
+                    f.write(gzip.compress(data, 9, mtime=0))
+            cls.hashes = hga.compute_hashes(cls.docroot)
+            hga.emit_hashed_assets(cls.docroot, cls.hashes)
+            cls.port = H.free_port()
+            folder = os.path.join(cls.tmp, "live")
+            for sub in ("tmp", "cache_stats", "cache_history", "cache_hub_pics"):
+                os.makedirs(os.path.join(folder, sub), exist_ok=True)
+            log = os.path.join(folder, "access.log")
+            text = H.RAW
+            for old, new, count in (
+                ("    listen 80;", "    listen 127.0.0.1:%d;" % cls.port, 1),
+                ("    listen [::]:80;", "", 1),
+            ):
+                assert text.count(old) == count, old
+                text = text.replace(old, new)
+            text = text.replace("/usr/share/nginx/html", cls.docroot).replace("/srv/community-maps", cls.maps)
+            text = (
+                text.replace("/var/cache/nginx/ants_stats", folder + "/cache_stats")
+                .replace("/var/cache/nginx/ants_history", folder + "/cache_history")
+                .replace("/var/cache/nginx/ants_hub_pics", folder + "/cache_hub_pics")
+            )
+            upstream = H.free_port()
+            text, n = re.subn(r"set \$(\w+) [a-z-]+:\d+;", lambda m: "set $%s 127.0.0.1:%d;" % (m.group(1), upstream), text)
+            assert n >= 10, n
+            text = text.replace("access_log /var/log/ants/web.log ants_noquery;", "access_log %s ants_noquery;" % log).replace(
+                "error_log /var/log/ants/web.log", "error_log %s/loc.log" % folder
+            )
+            with open(os.path.join(folder, "site.conf"), "w", encoding="utf-8") as f:
+                f.write(text)
+            with open(os.path.join(folder, "nginx.conf"), "w", encoding="utf-8") as f:
+                f.write(
+                    "daemon off;\nmaster_process off;\npid %(t)s/nginx.pid;\nerror_log %(t)s/error.log;\n"
+                    "events { worker_connections 256; }\nhttp {\n  %(mime)s\n  default_type application/octet-stream;\n"
+                    "  sendfile on;\n  client_body_temp_path %(t)s/tmp/b;\n  proxy_temp_path %(t)s/tmp/p;\n"
+                    "  fastcgi_temp_path %(t)s/tmp/f;\n  uwsgi_temp_path %(t)s/tmp/u;\n  scgi_temp_path %(t)s/tmp/s;\n"
+                    "  include %(t)s/site.conf;\n}\n" % {"t": folder, "mime": H.mime_line()}
+                )
+            cls.proc = subprocess.Popen(
+                [H.nginx_binary(), "-c", os.path.join(folder, "nginx.conf"), "-p", folder],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+            for _ in range(100):
+                try:
+                    socket.create_connection(("127.0.0.1", cls.port), timeout=0.5).close()
+                    break
+                except OSError:
+                    if cls.proc.poll() is not None:
+                        message = cls.proc.stderr.read().decode(errors="replace")
+                        if "unknown directive" in message:
+                            raise unittest.SkipTest("this nginx lacks a module that the file needs: " + message.strip()[:200])
+                        raise AssertionError("nginx would not start: " + message[:600])
+                    time.sleep(0.05)
+            else:
+                raise AssertionError("nginx did not come up")
+        except BaseException:
+            cls.tearDownClass()
+            raise
 
     @classmethod
     def tearDownClass(cls):
-        if getattr(cls, "live", None):
-            cls.live.stop()
+        proc = getattr(cls, "proc", None)
+        if proc is not None:
+            try:
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(5)
+            except (ProcessLookupError, OSError):
+                pass
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            if proc.stderr:
+                proc.stderr.close()
         shutil.rmtree(getattr(cls, "tmp", ""), ignore_errors=True)
 
     def test_hashed_assets_immutable_headers_gzip_static_and_cors(self):
@@ -514,7 +582,7 @@ class LiveNginxImmutableAssetsTest(unittest.TestCase):
         for key, name in (("data", "index.data"), ("wasm", "index.wasm"), ("js", "index.js")):
             path = f"/assets/{self.hashes[key]}/{name}"
             ans = H.fetch(
-                self.live.port,
+                self.port,
                 path,
                 headers=(("Accept-Encoding", "gzip"), ("Origin", "https://play.playants.org")),
             )
@@ -522,24 +590,25 @@ class LiveNginxImmutableAssetsTest(unittest.TestCase):
             self.assertEqual(ans.get("cache-control"), "public, max-age=31536000, immutable", path)
             self.assertEqual(ans.get("cross-origin-resource-policy"), "cross-origin", path)
             self.assertEqual(ans.get("access-control-allow-origin"), "https://play.playants.org", path)
-            self.assertIn("origin", (ans.get("vary") or "").lower(), path)
+            vary_values = ", ".join(v for k, v in ans.headers if k == "vary").lower()
+            self.assertIn("origin", vary_values, path)
             self.assertEqual(ans.get("content-encoding"), "gzip", path)
             self.assertEqual(gzip.decompress(ans.body), self.payloads[name], path)
             self.assertTrue((ans.get("content-type") or "").startswith(expected_types[name]), (path, ans.get("content-type")))
             self.assertEqual(ans.get("strict-transport-security"), H.HSTS, path)
 
             # Untrusted origin receives no Access-Control-Allow-Origin
-            evil = H.fetch(self.live.port, path, headers=(("Origin", "https://evil.example"),))
+            evil = H.fetch(self.port, path, headers=(("Origin", "https://evil.example"),))
             self.assertEqual(evil.status, 200, path)
             self.assertIsNone(evil.get("access-control-allow-origin"), path)
 
             # Query string rejected (prevents CDN cache-busting DoS)
-            self.assertEqual(H.fetch(self.live.port, path + "?bust=1").status, 404, path)
+            self.assertEqual(H.fetch(self.port, path + "?bust=1").status, 404, path)
             # POST rejected
-            self.assertEqual(H.fetch(self.live.port, path, method="POST").status, 405, path)
+            self.assertEqual(H.fetch(self.port, path, method="POST").status, 405, path)
 
         # Missing hash returns 404 without immutable Cache-Control
-        missing = H.fetch(self.live.port, "/assets/00000000/index.data")
+        missing = H.fetch(self.port, "/assets/00000000/index.data")
         self.assertEqual(missing.status, 404)
         self.assertNotIn("immutable", (missing.get("cache-control") or ""))
 

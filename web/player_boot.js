@@ -487,13 +487,16 @@ var ANTS_PAGE = (function () {
     };
 })();
 
+var _antsAssetDs = (typeof _bodyDs !== 'undefined' && _bodyDs)
+    ? _bodyDs
+    : ((typeof document !== 'undefined' && document && document.body && document.body.dataset) || {});
 var ANTS_ASSET_ORIGIN = ANTS_PAGE.sanitizeAssetOrigin(
-    typeof window.ANTS_ASSET_ORIGIN === 'string' ? window.ANTS_ASSET_ORIGIN : _bodyDs.assetOrigin
+    typeof window.ANTS_ASSET_ORIGIN === 'string' ? window.ANTS_ASSET_ORIGIN : _antsAssetDs.assetOrigin
 );
 var ANTS_ASSET_HASHES = {
-    data: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.data) || _bodyDs.dataHash),
-    wasm: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.wasm) || _bodyDs.wasmHash),
-    js: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.js) || _bodyDs.jsHash)
+    data: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.data) || _antsAssetDs.dataHash),
+    wasm: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.wasm) || _antsAssetDs.wasmHash),
+    js: ANTS_PAGE.sanitizeAssetHash((window.ANTS_ASSET_HASHES && window.ANTS_ASSET_HASHES.js) || _antsAssetDs.jsHash)
 };
 
 var ANTS_ARGS = [], ANTS_LOCAL_FILE = '', ANTS_TEST = null, ANTS_TUTORIAL = false, ANTS_OWN_NAME = false;

@@ -25,7 +25,7 @@ import test_web_seam as seam  # noqa: E402  (which files the public repository h
 
 # What the build reads, and nothing more of the tree (the folders are copied whole, the files one by one)
 FOLDERS = ("web",)
-FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
+FILES = ("build_web.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/hash_game_assets.py", "tools/serve_web.py", "tests/scripts/web_dist_check.py", "tests/scripts/test_web_seam.py",
          "Original-Ants/Maps/TINY.LVL", "Original-Ants/Maps/SMALL.LVL", "Original-Ants/Maps/MEDIUM.LVL", "Original-Ants/Maps/GAUNTLET.LVL", "Original-Ants/Maps/TREASURE.LVL", "Original-Ants/Maps/ISLANDS.LVL")
 CHECK_SCRIPT = ("ci/web_check.sh",)
 FAKE_ATLAS = '''import os, sys

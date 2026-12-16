@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_web_build as public_build  # noqa: E402  (the stand-in for Emscripten)
 import test_web_image_files as image_files  # noqa: E402  (what the pages load)
 
-FILES = ("build_web.sh", "build_site.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js")
+FILES = ("build_web.sh", "build_site.sh", "VERSION", "docker/resolve_build_id.sh", "asset_catalog/index.html", "asset_catalog/catalog_data.js", "tools/hash_game_assets.py")
 FAKE_MAP_PAGES = '''import os, sys
 out = sys.argv[2]
 os.makedirs(os.path.join(out, "html", "map_pages"), exist_ok=True)
@@ -61,7 +61,7 @@ class TheSiteBuild(unittest.TestCase):
         for rel in FILES:
             os.makedirs(os.path.dirname(os.path.join(cls.tree, rel)) or cls.tree, exist_ok=True)
             shutil.copy2(os.path.join(REPO, rel), os.path.join(cls.tree, rel))
-        os.makedirs(os.path.join(cls.tree, "tools"))
+        os.makedirs(os.path.join(cls.tree, "tools"), exist_ok=True)
         for name, text in (("map_atlas.py", public_build.FAKE_ATLAS), ("map_pages.py", FAKE_MAP_PAGES), ("seo_files.py", FAKE_SEO), ("make_ai_skills.py", FAKE_SKILLS)):
             with open(os.path.join(cls.tree, "tools", name), "w") as f:
                 f.write(text)
