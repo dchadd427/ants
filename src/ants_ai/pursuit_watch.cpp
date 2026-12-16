@@ -116,7 +116,11 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
             continue;
         }
 
-        if (plan.r5_tactics) b.target_tile = e->tile;
+        if (plan.r5_tactics) {
+            b.target_tile = e->tile;
+            if (e->hp < b.target_hp0) b.tick = b.gap_tick = now;
+            b.target_hp0 = e->hp;
+        }
         const int32_t gap = a->tile.chebyshev_dist(e->tile);
         if (gap < b.best_gap) {
             b.best_gap = gap;
@@ -139,7 +143,10 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
         const bool is_orphan = owner == kNoTask && now >= b.tick + kOrphanGrace && chasing &&
                                ((target_moving && (a->tile.chebyshev_dist(b.anchor) > 4 || past_leash)) ||
                                 now >= b.gap_tick + kNoProgressTicks);
-        const bool kited = (past_leash && chasing && e->hp >= b.target_hp0 && now >= b.gap_tick + kNoProgressTicks) ||
+        const bool circling = plan.r5_tactics && chasing && gap >= 2 && now >= b.tick + 90u &&
+            e->hp > 3 && !e->idle() && e->state != sim::UnitState::PlacingFire &&
+            e->state != sim::UnitState::ExtinguishingFire && e->state != sim::UnitState::Infiltrating;
+        const bool kited = circling || (past_leash && chasing && e->hp >= b.target_hp0 && now >= b.gap_tick + kNoProgressTicks) ||
                            (tactics_.base_fire_in && chasing && a->tile.chebyshev_dist(own.origin) > 6 &&
                             e->tile.chebyshev_dist(own.origin) > 7);
 
@@ -148,6 +155,7 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
             continue;
         }
 
+        if (plan.r5_tactics && own.present) tactics_.return_home_until[aid] = now + 160u;
         if (owner != kNoTask) c.ledger.release(aid, owner);
         if (near_foe_hill(a->tile) && a->type != sim::AntType::Thief && !a->holding && a->carried_points == 0) {
             tactics_.retreat_requests.push_back(aid);
@@ -156,7 +164,7 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
             to_stop.push_back(aid);
         }
         if (kited) {
-            tactics_.chase_shun[b.target] = now + kChaseShunTicks;
+            tactics_.chase_shun[b.target] = now + (circling ? 160u : kChaseShunTicks);
             ++leash_aborts_;
         } else {
             ++orphan_stops_;

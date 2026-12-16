@@ -554,6 +554,9 @@ void run_ownground_tests() {
             spec.factory = [rule](const BotSpec& b) -> std::unique_ptr<Bot> {
                 if (b.kind == "turtle") return bench::make_bench_bot(b.kind, b.level);
                 return std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& p) {
+                    // Hold the opening and score tactics fixed on both sides of the counter comparison.
+                    // A third seat's new mine at (53,26) otherwise counts as a trip to the Turtle.
+                    without_score_batch(p);
                     without_thief_batch(p);                                                                  // (the subject is the counters' rule: the bots play the match as they did when the seeds were chosen)
                     p.rescue_thief = false;                                                                  // (isolate own_ground_counters from separate trapped-Thief wall rescue, AI57.8 / rules 20 seed 4)
                     p.own_ground_counters = rule;

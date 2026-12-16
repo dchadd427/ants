@@ -23,6 +23,14 @@ void HatchTask::step(TaskContext& c) {
     if (start_ants_ == 0) start_ants_ = v.mine().size();
     if (plan.r5_tactics) {
         if (hatches_ordered_ >= 3u || now < next_after_ || v.hatching() || !v.hill_enterable() || tactics_.sealed_in) return;
+        if (v.eggs() > 0 && v.ticks_left() >= 2400u && v.ticks_left() <= 8400u && v.mine().size() < 6u &&
+            tactics_.standing.deficit >= (v.mine().size() <= 4u ? 500 : 600) &&
+            v.score() >= (v.ally() < sim::MAX_PLAYERS ? 800 : 400)) {
+            c.orders.hatch();
+            ++hatches_ordered_;
+            next_after_ = now + 360u;
+            return;
+        }
         if (v.eggs() > 0 && v.ticks_left() >= 2400u && v.mine().size() <= 4u &&
             v.score() >= (v.ally() < sim::MAX_PLAYERS ? 800 : 400)) {
             bool fire = false;

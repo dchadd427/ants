@@ -93,6 +93,7 @@ private:
         uint64_t decided{0};
         uint64_t sent{kPending};             // the tick the last attack order LEFT (kPending: none, or it has not left yet); 0: never ordered
         bool ordered{false};
+        sim::TileCoord clicked{-1, -1};
         uint8_t target_hp{0};
     };
     struct Fight {
@@ -467,6 +468,7 @@ public:
     void finish(AntLedger& ledger) override;
 
     // ---- for the tests and the reports ----
+    static uint32_t defensive_count(const BotView& view, const HillInfo& hill);
     uint32_t planted() const noexcept { return planted_; }
     /// Of those, the mines laid round the own hill (home mines)
     uint32_t home_planted() const noexcept { return home_planted_; }
@@ -507,8 +509,8 @@ private:
     void collect_pile_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_island_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_gate_targets(TaskContext& context, std::vector<Target>& out) const;
-    void collect_home_targets(TaskContext& context, std::vector<Target>& out) const;
-    void collect_raid_targets(TaskContext& context, std::vector<Target>& out) const;
+    void collect_home_targets(TaskContext& context, std::vector<Target>& out, bool early = false) const;
+    void collect_raid_targets(TaskContext& context, std::vector<Target>& out, bool early = false) const;
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;                       // by the Bomber's id
     std::map<int64_t, uint64_t> cool_;                   // tile -> not before this tick (a mine just went, or a job failed there)
@@ -749,10 +751,13 @@ private:
         uint64_t decided{0};
         uint64_t sent{kPending};
         bool ordered{false};
+        uint32_t victim{0};
     };
     void disband(TaskContext& context, uint64_t now);
     Tactics& tactics_;
     std::map<uint32_t, Member> force_;
+    bool comeback_{false};
+    bool engaged_{false};
     bool active_{false};
     bool assault_{false};
     int target_{-1};

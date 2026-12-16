@@ -526,6 +526,12 @@ struct LevelPlan {
     bool wall_ring_finish{true};         // Fire Ant finishes all 3 defensive fire walls: safe step-aside, transient retry wait holding keeper claim, and fast stalled-order recovery (#130)
     bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
     bool r5_tactics{false};
+    // Preserve the pre-variant styled values for without_score_batch.
+    struct LegacyOpening {
+        std::array<sim::AntType, 5> order{};
+        uint32_t contest{0}, loot{0}, combat{0}, home_after{0};
+        bool active{false};
+    } legacy_opening;
     bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
@@ -923,6 +929,8 @@ struct Tactics {
     bool fire_def_active{false};
     /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
     std::map<uint32_t, uint64_t> chase_shun;
+    std::map<uint32_t, uint64_t> return_home_until;
+    uint32_t hole_anchor{0};
     bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
         const auto it = chase_shun.find(ant);
         return it != chase_shun.end() && it->second > now;

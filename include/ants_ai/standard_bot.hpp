@@ -251,6 +251,7 @@ public:
     static constexpr TaskId kRetreat = 37;
     static constexpr TaskId kSurvival = 38;
     static constexpr TaskId kRingBlock = 39;
+    static constexpr TaskId kHomePost = 40;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:

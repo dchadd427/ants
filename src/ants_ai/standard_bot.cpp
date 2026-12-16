@@ -80,8 +80,8 @@ void StandardBot::start(const BotContext& context) {
     map_ = context.map;
     if (styled_) {                                              // the style (the pinned one, or one drawn from the seat's own generator) and the bot's own variations
         BotRng rng(mix64(context.rng_seed ^ 0x57A1E57A1Eull));
-        style_ = requested_style_ != Style::Random ? requested_style_ : draw_style(level_, rng);
-        tactics_.plan = plan_for(level_, style_, rng);
+        tactics_.plan = plan_for(level_, requested_style_, rng);
+        style_ = tactics_.plan.style;
         if (tune_) tune_(tactics_.plan);
         harvest_.set_params(harvest_params(tactics_.plan));
         gate_.set_params(gate_params(tactics_.plan));
@@ -111,6 +111,7 @@ void StandardBot::start(const BotContext& context) {
     ledger_.set_rank(kOpportunity, kRankFight);                   // (the kill that one blow gives: an ant is taken from the chores and the economy, never from a pick-up, a raid or a fight)
     ledger_.set_rank(kMinerFlight, kRankPowerUps);                // (a free Bomber on its way to the island of the ring pile)
     ledger_.set_rank(kSurvival, kRankCritical);
+    ledger_.set_rank(kHomePost, kRankGuard);
     ledger_.set_rank(kRingBlock, kRankFight);
     ledger_.set_rank(kHeal, kRankFight);                          // (the same rank as a fight: it takes the ants of the ranks below, never one that a fight, a rush or a gate goal holds, and a fight never takes an ant that it holds)
     ledger_.set_rank(kSwarm, kRankPowerUps);                      // (the spare ants that wait at a flower strip for its Swimmer: taken from the economy)
@@ -293,6 +294,11 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         if (t != seat_ && row.present && !row.dropped && !(view.ally() < sim::MAX_PLAYERS && t == view.ally()) && tactics_.memory.plays(t)) enemy_plays = true;
     }
     if (enemy_plays && view.ticks_left() > 2400) {
+        if (plan.r5_tactics && home.present && (tactics_.raid_pressure || MineTask::defensive_count(view, home) < 3u) &&
+            std::none_of(view.mine().begin(), view.mine().end(), [](const AntView& a) { return a.type == sim::AntType::Bomber && a.hp; })) {
+            auto& want = tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)];
+            want = std::max<uint8_t>(want, 1);
+        }
         // the war batch: Bomber Ants for the mines, Fire Ants for the fire-in (the power-ups that the flowers let fall and those on the map; the pick-up trips are the ordinary ones)
         const Memory& mem_war = tactics_.memory;
         const bool has_ally = view.ally() < sim::MAX_PLAYERS && view.rows()[view.ally()].present && !view.rows()[view.ally()].dropped;
@@ -383,6 +389,28 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.r5_tactics && home.present) {
         for (const auto& e : view.others()) {
             if (e.type == sim::AntType::Fire && e.team != view.ally() && e.tile.chebyshev_dist(home.origin) <= 12) hold_fire = true;
+        }
+    }
+    if (plan.r5_tactics && home.present) {
+        const bool threatened = std::any_of(view.others().begin(), view.others().end(), [&](const AntView& e) {
+            return e.team != view.ally() && e.hp && e.tile.chebyshev_dist(home.origin) <= 12;
+        });
+        auto& returns = tactics_.return_home_until;
+        for (auto it = returns.begin(); it != returns.end();) {
+            if (!threatened || now >= it->second) it = returns.erase(it);
+            else ++it;
+        }
+        for (const auto& a : view.mine()) {
+            const bool hold = a.id == tactics_.hole_anchor || returns.count(a.id) != 0;
+            if (!hold || a.hp <= 3 || a.holding || a.carried_points) {
+                ledger_.release(a.id, kHomePost);
+                continue;
+            }
+            const bool posted = ledger_.owner(a.id) == kHomePost;
+            if (ledger_.take(a.id, kHomePost) && (!posted || a.idle()) && a.takes_orders() &&
+                a.tile.chebyshev_dist(home.origin) > 4 && a.tile.chebyshev_dist(home.raid) > 4 && walk_reaches(*map, seat_, a.tile, home.queue)) {
+                orders.move({a.id}, home.queue, Priority::Urgent);
+            }
         }
     }
     if (view.fog_of_war()) explore_.step(context);

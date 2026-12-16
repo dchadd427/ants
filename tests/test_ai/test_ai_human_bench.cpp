@@ -1298,4 +1298,149 @@ void run_human_bench_tests() {
         ASSERT_TRUE(result.seats[1].banked > 0u);
         ASSERT_TRUE(result.seats[1].fires_lit >= 3u);
     } TEST_END();
+
+    TEST_CASE("AI62.31 First mine covers home and a solo Bomber avoids a defended pile eight tiles from the enemy hill") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6231);
+        add_pile(sim, 50, 12, 80, 25);
+        sim.spawn_unit(0, sim::AntType::Bomber, {11, 8});
+        for (int i = 0; i < 3; ++i) sim.spawn_unit(0, sim::AntType::Worker, {9 + i, 12});
+        const auto worker = sim.spawn_unit(1, sim::AntType::Worker, {46, 11});
+        sim.spawn_unit(1, sim::AntType::Combat, {51, 9});
+        sim.issue_group_move_order({worker}, {46, 16});
+        auto plan = plan_for(Level::Hard);
+        plan.war_free_only = false;
+        plan.assault = false;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        rig.run(480);
+        const auto& bot = rig.as<StandardBot>();
+        ASSERT_TRUE(bot.mines().home_planted() > 0u);
+        for (const auto& item : rig.proposed) {
+            const auto& cmd = item.second;
+            if (cmd.type != CommandType::GroupSpecial) continue;
+            const TileCoord t{cmd.tile_x, cmd.tile_y};
+            ASSERT_TRUE(t.chebyshev_dist(rig.map().hill(1).origin) > 14);
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.32 A wounded Fire intruder leaving the base still has a healthy finisher") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6232);
+        const auto keeper = sim.spawn_unit(0, sim::AntType::Fire, {9, 5});
+        const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {10, 6});
+        sim.spawn_unit(0, sim::AntType::Worker, {12, 10});
+        const auto intruder = sim.spawn_unit(1, sim::AntType::Fire, {8, 5});
+        sim.get_unit(intruder).state = sim::UnitState::ExtinguishingFire;
+        const MapInfo map(sim);
+        StandardBot bot(plan_for(Level::Hard));
+        bot.start(BotContext{0, Profile{}, 1, &map});
+        Orders first;
+        bot.think(BotView::build(sim, 0, &map), first);
+        ASSERT_EQ(bot.ledger().owner(keeper), StandardBot::kFight);
+        for (const auto& in : first.intents()) bot.on_command(in.command, Bot::Fate::Sent, 0);
+        tick_all(sim, 10);
+        ASSERT_TRUE(sim.reset_unit_for_scenario(intruder, sim::AntType::Fire, {13, 5}));
+        sim.get_unit(intruder).hp = 5;
+        sim.get_unit(intruder).state = sim::UnitState::Walking;
+        sim.mark_world_state_dirty();
+        Orders finish;
+        bot.think(BotView::build(sim, 0, &map), finish);
+        ASSERT_EQ(bot.ledger().owner(keeper), StandardBot::kFight);
+        ASSERT_TRUE(ordered(finish, keeper, CommandType::GroupAttack, {13, 5}) ||
+                    ordered(finish, guard, CommandType::GroupAttack, {13, 5}));
+    } TEST_END();
+
+    TEST_CASE("AI62.33 An inside-leash zero-hit chase stops while a keeper covers the thief hole") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6233);
+        const auto keeper = sim.spawn_unit(0, sim::AntType::Fire, {9, 6});
+        const auto guard = sim.spawn_unit(0, sim::AntType::Combat, {11, 9});
+        const auto runner = sim.spawn_unit(1, sim::AntType::Worker, {14, 9});
+        sim.spawn_unit(1, sim::AntType::Thief, {17, 6});
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.wall_keeper = keeper;
+        PursuitWatch watch(tactics);
+        FightTask fight(StandardBot::kFight, tactics);
+        Profile profile{};
+        AntLedger ledger;
+        Orders orders;
+        // Enemy motion is visible only while the walking clip actually plays.
+        sim.issue_group_move_order({guard}, {11, 26});
+        sim.issue_group_move_order({runner}, {14, 26});
+        tick_all(sim, 4);
+        const auto attack = command_of(CommandType::GroupAttack, 0, {guard}, 14, 9);
+        for (int i = 0; i <= 6; ++i) {
+            if (i) tick_all(sim, 16);
+            const auto view = BotView::build(sim, 0, &map);
+            TaskContext c{view, orders, ledger, profile, map, 0};
+            if (!i) {
+                fight.step(c);
+                ledger.claim(guard, StandardBot::kFight);
+                watch.on_command(attack, Bot::Fate::Sent, view.tick());
+            }
+            watch.step(c, fight);
+            if (i < 6) ASSERT_EQ(watch.leash_aborts(), 0u);
+        }
+        ASSERT_EQ(tactics.hole_anchor, keeper);
+        ASSERT_FALSE(ordered(orders, keeper, CommandType::GroupAttack, {14, 9}));
+        ASSERT_EQ(watch.leash_aborts(), 1u);
+        ASSERT_TRUE(tactics.is_chase_shunned(runner, 96));
+        ASSERT_TRUE(tactics.return_home_until.count(guard) != 0u);
+    } TEST_END();
+
+    TEST_CASE("AI62.34 Four minutes left and 700 behind triggers a hatch and a committed wave that retargets") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6234, 9600);
+        for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Combat, {40, 7 + i});
+        tick_all(sim, 4800);
+        const auto victim = sim.spawn_unit(1, sim::AntType::Worker, {43, 8});
+        sim.spawn_unit(1, sim::AntType::Fire, {48, 9});
+        sim.set_player_eggs(0, 3);
+        sim.set_player_score(0, 600);
+        sim.set_player_score(1, 1300);
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.rush_ticks = 1;
+        HatchTask hatch(StandardBot::kHatch, tactics);
+        RushTask rush(StandardBot::kRush, tactics);
+        AntLedger ledger;
+        ledger.set_rank(StandardBot::kRush, 5);
+        Profile profile{};
+        for (int i = 0; i < 2; ++i) {
+            Orders orders;
+            const auto view = BotView::build(sim, 0, &map);
+            tactics.standing = standing_of(tactics.plan, view, map);
+            TaskContext c{view, orders, ledger, profile, map, 0};
+            hatch.step(c);
+            rush.step(c);
+            if (!i) ASSERT_EQ(view.ticks_left(), 4800u);
+            ASSERT_EQ(hatch.hatches_ordered(), 1u);
+            ASSERT_TRUE(rush.assaulting() && ledger.count(StandardBot::kRush) >= 3u);
+            ASSERT_TRUE(ordered(orders, view.mine().front().id, CommandType::GroupAttack, i ? TileCoord{48, 9} : TileCoord{43, 8}));
+            for (const auto& in : orders.intents()) rush.on_command(in.command, Bot::Fate::Sent, view.tick());
+            if (!i) {
+                sim.remove_unit_silent(victim);
+                tick_all(sim, 12);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("AI62.35 Styled Hard openings are reproducible and cover four orders") {
+        std::set<std::array<sim::AntType, 5>> variants;
+        for (uint64_t seed = 1; seed <= 64; ++seed) {
+            BotRng a(seed), b(seed);
+            auto p = plan_for(Level::Hard, Style::Random, a);
+            const auto q = plan_for(Level::Hard, Style::Random, b);
+            ASSERT_TRUE(p.opening_order == q.opening_order);
+            ASSERT_EQ(p.contest_opening_ants, q.contest_opening_ants);
+            variants.insert(p.opening_order);
+            without_score_batch(p);
+            ASSERT_EQ(p.opening_order.front(), sim::AntType::Fire);
+            ASSERT_EQ(p.opening_order[1], sim::AntType::Bomber);
+        }
+        ASSERT_EQ(variants.size(), 4u);
+    } TEST_END();
 }

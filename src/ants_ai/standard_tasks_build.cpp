@@ -148,6 +148,7 @@ void WallTask::step(TaskContext& c) {
     if (keeper_ == 0) return;
     const AntView* keeper = find_ant(v.mine(), keeper_);
     if (keeper == nullptr) return;
+    if (plan.r5_tactics && c.ledger.rank(c.ledger.owner(keeper_)) > c.ledger.rank(id())) return;
     if (plan.r5_tactics && c.ledger.owner(keeper_) == id()) {
         const auto unsafe = [&](const Job& j) {
             return grid.has_fire_at(j.tile) == j.extinguish && abort_walk_in(c, *keeper, j.tile);
@@ -1017,11 +1018,19 @@ void MineTask::on_command(const sim::Command& command, Bot::Fate fate, uint64_t 
 // hills' fields) less 25 for every tile of distance from the pile; the best come first.
 // Filter before ranking so a defended gate cannot displace a viable mid-map pile.
 // At dispatch, verify the escorts belong to the selected Bomber's local group.
+uint32_t MineTask::defensive_count(const BotView& v, const HillInfo& hill) {
+    uint32_t count = 0;
+    for (const auto& b : v.bombs()) {
+        if (b.owner == v.seat() && (b.tile.chebyshev_dist(hill.origin) <= kHomeFar || b.tile.chebyshev_dist(hill.raid) <= 8)) ++count;
+    }
+    return count;
+}
+
 static bool exposed_mine(const TaskContext& c, const Tactics& tactics, sim::TileCoord tile, const AntView* actor = nullptr) {
-    if (!tactics.plan.r5_tactics || tactics.gone) return false;
+    if (!tactics.plan.r5_tactics) return false;
     const BotView& v = c.view;
     for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
-        if (team == c.seat || team == v.ally() || !c.map.hill(team).present || !in_base(c.map.hill(team), tile)) continue;
+        if (team == c.seat || team == v.ally() || !c.map.hill(team).present || tile.chebyshev_dist(c.map.hill(team).origin) > 14) continue;
         int alive = 0;
         for (const auto& foe : v.others()) if (foe.team == team && foe.hp) ++alive;
         if (alive < 2) continue;
@@ -1297,7 +1306,7 @@ void MineTask::collect_gate_targets(TaskContext& c, std::vector<Target>& out) co
 // enemy's walk to the hill), plan.mine_home standing at a time, plan.mine_home_apart tiles apart from every other mine. An enemy walk does not go round a bomb of the bot (the engine's path finder skips only the
 // walker's own and the ally's), so a rush of many ants walks into them, and the bot's own carriers walk round them. Never within two tiles of a pile (a pile near home is worked), and only on open
 // ground (seven of the eight neighbours are walkable) so that no corridor of the own economy is closed by one.
-void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) const {
+void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out, bool early) const {
     const BotView& v = c.view;
     const LevelPlan& plan = tactics_.plan;
     const sim::Grid& grid = v.grid();
@@ -1308,7 +1317,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
     }
     const bool emergency_sealed = plan.r3_tactics && tactics_.sealed_in && !have_fire;
     const uint32_t eff_mine_home = emergency_sealed ? std::max<uint32_t>(plan.mine_home, 3u) : plan.mine_home;
-    if (eff_mine_home == 0 || (now < plan.mine_home_after && !emergency_sealed)) return;
+    if (eff_mine_home == 0 || (now < plan.mine_home_after && !emergency_sealed && !early)) return;
     const HillInfo& own_hill = c.map.hill(c.seat);
     const std::vector<int32_t>& own_field = c.map.cost_field_of(c.seat);
     if (!own_hill.present || own_field.empty()) return;
@@ -1404,17 +1413,17 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
 // (r4_tactics, Issue #132) Adaptive anti-raid mining: once enemy thefts hit our hill (`raid_pressure >= 1`),
 // plant 2..4 mines along enemy approaches to our east thief hole (`own_hill.raid`, rings 3..8), strictly keeping
 // `east_tiles`, `ThiefGuardTask` posts, piles, and our own carrier lanes clear.
-void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) const {
+void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out, bool early) const {
     const BotView& v = c.view;
     const LevelPlan& plan = tactics_.plan;
     const sim::Grid& grid = v.grid();
     const uint64_t now = v.tick();
-    if (!plan.r4_tactics || tactics_.raid_pressure == 0u) return;
+    if (!early && (!plan.r4_tactics || tactics_.raid_pressure == 0u)) return;
     const HillInfo& own_hill = c.map.hill(c.seat);
     const std::vector<int32_t>& own_field = c.map.cost_field_of(c.seat);
     if (!own_hill.present || own_field.empty()) return;
     const int32_t width = static_cast<int32_t>(grid.width());
-    const uint32_t cap = std::min<uint32_t>(4u, 1u + static_cast<uint32_t>(tactics_.raid_pressure));
+    const uint32_t cap = early ? 2u : std::min<uint32_t>(4u, 1u + static_cast<uint32_t>(tactics_.raid_pressure));
     uint32_t standing = 0u;
     for (const BombView& b : v.bombs()) {
         if (b.owner == c.seat && b.tile.chebyshev_dist(own_hill.raid) <= 8) ++standing;
@@ -1473,7 +1482,7 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out) co
                 const int32_t f = (*foes[i])[idx];
                 if (f < 0) continue;
                 const int32_t off = f + own_field[idx] - foe_to_raid[i];
-                if (off <= kHomeLaneSlack + 40 && (lane < 0 || off < lane)) lane = std::max(off, 0);
+                if (off <= kHomeLaneSlack + (early ? 120 : 40) && (lane < 0 || off < lane)) lane = std::max(off, 0);
             }
             if (lane < 0) continue;
             int32_t open = 0;
@@ -1549,8 +1558,14 @@ void MineTask::step(TaskContext& c) {
     }
     const bool emergency_sealed = plan.r3_tactics && tactics_.sealed_in && !have_fire;
     const uint32_t eff_mine_home = emergency_sealed ? std::max<uint32_t>(plan.mine_home, 3u) : plan.mine_home;
+    const auto& home = c.map.hill(c.seat);
+    // Leave custom home-only schedules alone. In mixed plans, protect home before going abroad.
+    const bool mixed = plan.mine_gate || (plan.behind_war && plan.behind_mine_gate) || (plan.mine_per_pile && plan.mine_home_after);
+    const bool early = plan.r5_tactics && home.present && plan.mine_home > 0u && mixed && v.ticks_left() > 1200u &&
+        std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == sim::AntType::Bomber && a.hp >= 5; }) &&
+        defensive_count(v, home) < 4u;
     const bool raid_mine_on = plan.r4_tactics && tactics_.raid_pressure >= 1u;
-    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0 || raid_mine_on) && v.has_grid() && !tactics_.guard_stance && v.ticks_left() > 300;
+    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0 || raid_mine_on) && v.has_grid() && (early || !tactics_.guard_stance) && v.ticks_left() > 300;
     for (auto it = jobs_.begin(); it != jobs_.end();) {                                  // the jobs under way
         const Job& j = it->second;
         const AntView* a = find_ant(v.mine(), it->first);
@@ -1588,11 +1603,17 @@ void MineTask::step(TaskContext& c) {
     const bool behind_free = plan.behind_war && tactics_.standing.war >= 1 && tactics_.standing.war >= plan.behind_free_tier;      // (a bot far behind lays mines with ants that have work: it will not out-eat the leader)
     const bool sealed_home = emergency_sealed && eff_mine_home > 0;
     const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining() || sealed_home || raid_mine_on;
-    if (now < cast_after_ || !on || (!free_to_mine && !(eff_mine_home > 0 && now >= plan.mine_home_after))) return;
+    if (now < cast_after_ || !on || (!early && !free_to_mine && !(eff_mine_home > 0 && now >= plan.mine_home_after))) return;
     const bool low_ant_guard = plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && tactics_.memory.last_loss() != 0 && !tactics_.gone && !tactics_.no_work;
-    if (low_ant_guard && !sealed_home) return;
+    if (low_ant_guard && !sealed_home && !early) return;
     std::vector<Target> targets;
     const bool home_turn = sealed_home || home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
+    if (early && !sealed_home) {
+        // The shortest approach can overlap every carrier route. Look farther
+        // to either side before giving up, keeping the same route exclusions.
+        collect_raid_targets(c, targets, true);
+        if (targets.empty()) collect_home_targets(c, targets, true);
+    }
     if (sealed_home) collect_home_targets(c, targets);
     if (targets.empty() && raid_mine_on) collect_raid_targets(c, targets);
     if (targets.empty() && home_turn && !sealed_home) collect_home_targets(c, targets);
@@ -1610,7 +1631,9 @@ void MineTask::step(TaskContext& c) {
         int32_t actor_d = 0;
         for (const AntView& a : v.mine()) {
             if (a.type != sim::AntType::Bomber || a.hp < 5 || a.holding || a.carried_points > 0 || !standard_detail::orderable_now(a, plan.r3_tactics || plan.r5_tactics) || jobs_.count(a.id) != 0) continue;
-            if (!targets[i].home && !targets[i].raid && exposed_mine(c, tactics_, tile, &a)) continue;
+            // Home-only plans never send a Bomber across the map. Adjacent hills on
+            // compact maps can put the entire defensive lane inside the attack radius.
+            if ((!targets[i].home || mixed) && exposed_mine(c, tactics_, tile, &a)) continue;
             if (targets[i].comp >= 0 && c.map.ant_component(c.seat, a.tile) != targets[i].comp) continue;      // (a mine on an island is laid by a Bomber that stands on it)
             if (plan.island_mine_reach && targets[i].comp < 0) {                         // (plan.island_mine_reach: nor is a mine on another island's ground laid by a Bomber that cannot walk there)
                 const int32_t here = c.map.ant_component(c.seat, a.tile);

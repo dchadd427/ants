@@ -2,6 +2,26 @@
 
 The Hard computer player ([BOTS.md](BOTS.md)) took too few chances to kill an ant, and stood around on many maps. This page says what was found, what the Hard player does now, and what was measured. Easy and Medium are not changed (except for the counters of the section on hazards on another hill's ground, which Medium shares).
 
+## Hard Round 6 (#180)
+
+The TREASURE replay showed a solo Bomber repeatedly walking past a defended hill, defenders abandoning a wounded target or chasing a runner, and a late push breaking up for food.
+
+With `r5_tactics`, Hard aims for four mines on the home and thief-hole approaches before mining enemy routes. Within 14 tiles of a hill with two live enemies, a Bomber needs two nearby Combat escorts. Hard seeks a replacement Bomber when home coverage is thin or raids threaten.
+
+A healthy defender can finish a reachable opponent at five HP or less within 14 tiles of home. A mobile target above three HP that takes no damage for 90 ticks can be ignored for 160 ticks. Hard keeps a defender near a threatened hole and recalls pursuers while enemies remain nearby.
+
+With two to seven minutes left, a deficit of 600 points (500 with four ants or fewer) can trigger a hatch. From tick 4,800, a 600-point deficit can launch a three-ant wave that retargets after contact. Styled Hard openings vary by seed and seat between home mining, Combat pressure, early raids and a Fire-led economy. AI62.31-35 cover these decisions. Both styles now strike the Thief before the fourth raid in AI34.5, so the former known failure is a required check.
+
+A pinned Raider keeps Fire before Thief. Random Hard seats can draw all four leads. A wave keeps its live target while closing, and the comeback trigger respects the war setting so it leaves the separate catch-up strike available. A survival sidestep avoids a bridge with fewer than 160 observed ticks left after an ISLANDS run exposed a collapse during escape.
+
+The first mining fixture found that carrier routes could exclude every short approach. Hard now searches wider before giving up. The pursuit fixture uses real walking clips because an enemy movement order alone is invisible. The wave fixture spawns its targets after the clock advances to avoid idle movement during setup.
+
+The home-only Turtle benchmark keeps its own mining schedule. In AI40.7 the new opening caused a counter at (53,27) against seat 2's mine to count as a trip to seat 0. Limiting the radius also lost historical trips. The fixture instead uses `without_score_batch()` for both sets of challengers and retains the original seeds, trip measurement and assertions.
+
+The parallel AI run reported four failures among 399 cases in Part 1 and two among 331 in Part 2. All six passed on focused reruns after corrections (AI11.7, AI13.2, AI20.9, AI54.18, AI34.5 and AI40.7). The full halves were run once. AI62 passed all 35 cases. The worker, history details, death history, replay application and match report suites passed 23, 31, 37, 48 and 25 cases respectively. All 191 arena self-checks passed.
+
+On full matches with seeds 1-4 and both seat assignments, Hard scored 7-0-1 on TREASURE and 5-1-2 on SMALL against Human, then 8-0-0 and 7-0-1 against Predator (wins-draws-losses by score). All 32 replays matched.
+
 ## What the engine does with a blow
 
 A blow throws the victim away from the attacker, in a straight line through the victim's tile: one tile for a worker's blow, four for a Combat Ant's punch (`src/ants_sim/combat_system.cpp`: `knock_dir`, `landing_ok`, `start_knock_flight`). Where the ant lands decides what the blow does:

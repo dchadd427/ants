@@ -26,13 +26,18 @@ bool at_risk(const BotView& v, const AntView& a, const AntView& e) {
     return knock_landing(v, e, a).dangerous();
 }
 
-Tile safe_escape_tile(const BotView& v, const AntView& a, const AntView& threat) {
+Tile safe_escape_tile(const BotView& v, const AntView& a, const AntView& threat, const Tactics& tactics) {
     const auto line = sim::movement::dir_from_delta(a.tile.y - threat.tile.y, a.tile.x - threat.tile.x);
     for (int offset : {2, -2, 3, -3, 1, -1}) {
         const auto delta = sim::movement::dir_delta(static_cast<uint8_t>((line + offset + 8) % 8));
         AntView moved = a;
         moved.tile = {a.tile.x + delta.dcol, a.tile.y + delta.drow};
         if (!v.grid().in_bounds(moved.tile)) continue;
+        // Leave time to get off a temporary bridge after the sidestep.
+        if (tactics.plan.r5_tactics && a.type != Type::Swimmer && v.grid().get_cell(moved.tile).has_completed_bridge()) {
+            const size_t index = static_cast<size_t>(moved.tile.y) * v.grid().width() + static_cast<size_t>(moved.tile.x);
+            if (index < tactics.bridge_life.size() && tactics.bridge_life[index] < 160) continue;
+        }
         const bool special_ground = (a.type == Type::Fire && v.grid().has_fire_at(moved.tile)) ||
                                     (a.type == Type::Swimmer && v.grid().terrain_class_at(moved.tile) == sim::movement::kTerrainWater);
         if ((!special_ground && !MapInfo::walkable(v.grid(), a.team, moved.tile, v.walk_context())) ||
@@ -148,7 +153,7 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
         if (counter && (v.mine().size() > tactics.reserve_of(v) || a.type == Type::Fire) && !hazard && attackable(v, *nearest, a.type == Type::Fire) && TradeEvaluator{v}.score(a, *nearest) >= 0) {
             if (c.ledger.take(a.id, survival)) c.orders.attack({a.id}, nearest->tile);
         } else {
-            const Tile escape = safe_escape_tile(v, a, hazard ? *hazard : *nearest);
+            const Tile escape = safe_escape_tile(v, a, hazard ? *hazard : *nearest, tactics);
             if (escape.x >= 0 && c.ledger.take(a.id, survival) && evade(escape) && !job.healing)
                 job.evade_until = now + 24u;
         }
