@@ -491,9 +491,10 @@ public:
     void dispatch_attack_order(uint32_t target_enemy_id, sim::SimulationEngine& sim);
     /// The ant under a click at a world position (Ants.exe FUN_01026904 with FUN_01026a39): the 3x3 tiles around the clicked
     /// tile are scanned (rows outer, columns inner) and an ant registered on one of them is hit when the click lies in the
-    /// half-open rectangle around its sprite position (combat ant [x-32, x+26) x [y-46, y+16), every other type
-    /// [x-20, x+20) x [y-32, y+16)); the last hit wins. There is no filter: dying, flying, drowning, scuffling and underground ants
-    /// are hit as well, and fog is only looked at for the tile under the pointer.
+    /// half-open rectangle around its sprite position (combat ant [x-24, x+24) x [y-38, y+16), every other type
+    /// [x-20, x+20) x [y-32, y+16)); overlaps tie-break by squared distance to the hitbox center (px, (top + bottom) / 2).
+    /// There is no filter: dying, flying, drowning, scuffling and underground ants are hit as well, and tactical fog hides
+    /// undrawn ants.
     const sim::AntSnapshot* pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
 
 
@@ -784,6 +785,17 @@ private:
                                                              const sim::WorldState& world,
                                                              sim::GroupSpecialKind kind,
                                                              const std::vector<sim::TileCoord>& tiles) const;
+    /// Closest attackable enemy ant (non-own, non-ally, not standing on a hill, visible under tactical fog) whose click box contains (world_x, world_y).
+    const sim::AntSnapshot* pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const;
+    /// Picks the ant for cursor/click resolution: when friendly ant(s) are selected and `allow_attack_priority` is true, an overlapping attackable enemy ant takes precedence over an already-selected friendly ant.
+    const sim::AntSnapshot* pick_ant_for_action(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                                PanelMode panel, bool allow_attack_priority) const;
+    /// Shared cursor evaluation used by evaluate_cursor() (`shift = false`) and pointer_click() (respecting `shift` for friendly toggle).
+    CursorType evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y,
+                                          const sim::WorldState& world,
+                                          const sim::Grid& grid,
+                                          const ViewportCamera& camera,
+                                          bool shift) const;
 
     // Last known pointer position (drives the hover art of the animation-based controls)
     int32_t mouse_x_{-1};

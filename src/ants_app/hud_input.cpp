@@ -136,8 +136,9 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
                 const int32_t top = ant.py - (combat ? 38 : 32);
                 const int32_t bottom = ant.py + 16;
                 if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
+                    const int32_t center_y = (top + bottom) / 2;
                     const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
-                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(ant.py);
+                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
                     const int64_t d2 = ox * ox + oy * oy;
                     if (hit == nullptr || d2 <= best_d2) {
                         best_d2 = d2;
@@ -148,6 +149,58 @@ const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t w
         }
     }
     return hit;
+}
+
+const sim::AntSnapshot* HUD::pick_attackable_enemy_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const {
+    const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
+    const sim::AntSnapshot* hit = nullptr;
+    int64_t best_d2 = 0;
+    for (int32_t dy = -1; dy <= 1; ++dy) {
+        for (int32_t dx = -1; dx <= 1; ++dx) {
+            for (const auto& ant : world.ants) {
+                if (ant.tile_x != world_x / 32 + dx || ant.tile_y != world_y / 32 + dy) continue;
+                if (ant.player_id == local_player_id_) continue;
+                if (ally < sim::MAX_PLAYERS && ant.player_id == ally) continue;
+                if (hill_at(world, ant.tile_x, ant.tile_y) != nullptr) continue;
+                if (world.fog_of_war_enabled && world.fog_tactical &&
+                    !health::ant_drawn(world, local_player_id_, ant)) {
+                    continue;
+                }
+                const bool combat = (ant.raw_type == sim::AntType::Combat);
+                const int32_t left = ant.px - (combat ? 24 : 20);
+                const int32_t right = ant.px + (combat ? 24 : 20);
+                const int32_t top = ant.py - (combat ? 38 : 32);
+                const int32_t bottom = ant.py + 16;
+                if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
+                    const int32_t center_y = (top + bottom) / 2;
+                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
+                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(center_y);
+                    const int64_t d2 = ox * ox + oy * oy;
+                    if (hit == nullptr || d2 <= best_d2) {
+                        best_d2 = d2;
+                        hit = &ant;
+                    }
+                }
+            }
+        }
+    }
+    return hit;
+}
+
+const sim::AntSnapshot* HUD::pick_ant_for_action(const sim::WorldState& world, int32_t world_x, int32_t world_y,
+                                                 PanelMode panel, bool allow_attack_priority) const {
+    const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y);
+    if (!allow_attack_priority || ant == nullptr) return ant;
+    if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) return ant;
+    if (ant->player_id != local_player_id_) return ant;
+    const bool already_selected = (ant->id == selected_ant_id_) ||
+        std::find(selected_ant_ids_.begin(), selected_ant_ids_.end(), ant->id) != selected_ant_ids_.end();
+    if (!already_selected) return ant;
+    if (hill_at(world, world_x / 32, world_y / 32) != nullptr) return ant;
+    if (const sim::AntSnapshot* enemy = pick_attackable_enemy_at(world, world_x, world_y)) {
+        return enemy;
+    }
+    return ant;
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -202,6 +255,11 @@ bool HUD::over_ground(int32_t x, int32_t y, const ViewportCamera& camera, const 
 
 CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::WorldState& world, const sim::Grid& grid,
                                 const ViewportCamera& camera) const {
+    return evaluate_cursor_with_shift(screen_x, screen_y, world, grid, camera, false);
+}
+
+CursorType HUD::evaluate_cursor_with_shift(int32_t screen_x, int32_t screen_y, const sim::WorldState& world, const sim::Grid& grid,
+                                           const ViewportCamera& camera, bool shift) const {
     // 1. A dialog is open: the cursor code does not run (FUN_0102653f hands the pointer to the dialog), and every dialog window set cursor mode 1, the normal arrow, when it
     // was attached (the thunk 0x101279a = FUN_01027e65(1, 0) in slot +0x20 of all 15 window vtables, called by AddChild 0x102f977), and nothing that runs while it is open
     // writes another mode: the pointer over a dialog is always the arrow, whatever it was before (a scroll arrow, the attack crosshair); the next input run after the
@@ -258,7 +316,7 @@ CursorType HUD::evaluate_cursor(int32_t screen_x, int32_t screen_y, const sim::W
     const int32_t ty = world_y / 32;
     const PanelMode panel = panel_mode(world);
     const bool fogged = world.fog_of_war_enabled && !world.is_tile_revealed(tx, ty);       // FUN_01009825: only the pointer's tile
-    const sim::AntSnapshot* ant = fogged ? nullptr : pick_ant_at(world, world_x, world_y);
+    const sim::AntSnapshot* ant = fogged ? nullptr : pick_ant_for_action(world, world_x, world_y, panel, !shift);
     const assets::AnthillSpawn* hill = hill_at(world, tx, ty);
 
     if (panel != PanelMode::OneAnt && panel != PanelMode::Ants) {                            // panels 1, 2, 5
@@ -679,7 +737,7 @@ void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int3
     const auto& world = world_of(sim);
     if (!over_ground(x, y, camera, sim.grid())) return;     // the black around a small map is no ground: a click there does nothing at all (no deselect, no order, no marker)
     sim_query_ = &sim;                                      // (the special-target question is asked of the engine whose world the click picks from: the one the screen shows)
-    const CursorType mode = evaluate_cursor(x, y, world, sim.grid(), camera);
+    const CursorType mode = evaluate_cursor_with_shift(x, y, world, sim.grid(), camera, shift);
     const int32_t world_x = camera.world_x_at(x - layout_.view().x);
     const int32_t world_y = camera.world_y_at(y - layout_.view().y);
     const sim::TileCoord tile{world_x / 32, world_y / 32};
@@ -689,10 +747,10 @@ void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int3
             unlatch_pedestals();
             return;
         case CursorType::Select: {                             // mode 2
-            const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y);
+            const PanelMode panel = panel_mode(world);
+            const sim::AntSnapshot* ant = pick_ant_for_action(world, world_x, world_y, panel, !shift);
             if (ant != nullptr) {
                 if (ant->player_id == local_player_id_) {
-                    const PanelMode panel = panel_mode(world);
                     if (shift && (panel == PanelMode::OneAnt || panel == PanelMode::Ants)) {
                         // shift toggles an own ant in a selection of own ants: it leaves it (FUN_01027aae) or joins it (0x1027940), and the panel is rebuilt with its
                         // text: several ants give string 12, one remaining ant the text of its type, none clears the line (the last argument of FUN_01027f07 is 0)
@@ -744,7 +802,8 @@ void HUD::pointer_click(sim::SimulationEngine& sim, ViewportCamera& camera, int3
         }
         case CursorType::Attack: {                             // mode 5: the order targets the tile of the ant under the pointer (FUN_01026904)
             spawn_click_marker(world_x, world_y);
-            if (const sim::AntSnapshot* ant = pick_ant_at(world, world_x, world_y)) {
+            const PanelMode panel = panel_mode(world);
+            if (const sim::AntSnapshot* ant = pick_ant_for_action(world, world_x, world_y, panel, !shift)) {
                 order_selected(sim, attack_tile(*ant), false, true);
             }
             return;
@@ -806,7 +865,7 @@ void HUD::pointer_right_click(sim::SimulationEngine& sim, ViewportCamera& camera
     if (mode == CursorType::Attack) {                           // mode 5: the ant under the pointer at the release (FUN_01026904)
         const LayoutRect view = layout_.view();
         spawn_click_marker(camera.world_x_at(press_x - view.x), camera.world_y_at(press_y - view.y));
-        if (const sim::AntSnapshot* ant = pick_ant_at(world, camera.world_x_at(x - view.x), camera.world_y_at(y - view.y))) {
+        if (const sim::AntSnapshot* ant = pick_ant_for_action(world, camera.world_x_at(x - view.x), camera.world_y_at(y - view.y), panel, true)) {
             order_selected(sim, attack_tile(*ant), false, true);
         }
         return;

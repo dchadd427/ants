@@ -80,15 +80,48 @@ void test_hit_boxes() {
         if (order == 0) { left = f.spawn(0, AntType::Worker, 5, 5); right = f.spawn(1, AntType::Combat, 6, 5); }
         else            { right = f.spawn(1, AntType::Combat, 6, 5); left = f.spawn(0, AntType::Worker, 5, 5); }
         f.settle();
-        // left at x=176 ([156, 196)), right combat at x=208 ([184, 232)): overlap [184, 196)
-        const sim::AntSnapshot* a = f.hud.pick_ant_at(f.world(), 190, 176);
+        // left worker at (176, 176) has box [156, 196) x [144, 192) -> hitbox center (176, 168);
+        // right combat at (208, 176) has box [184, 232) x [138, 192) -> hitbox center (208, 165). Overlap x in [184, 196).
+        const sim::AntSnapshot* a = f.hud.pick_ant_at(f.world(), 190, 168);
         check(a != nullptr && a->id == left, "overlapping boxes: closer left ant wins at x=190 (spawn order " + std::to_string(order) + ")");
-        const sim::AntSnapshot* mid = f.hud.pick_ant_at(f.world(), 192, 176);
-        check(mid != nullptr && mid->id == right, "overlapping boxes: exact midpoint breaks to right/front ant (spawn order " + std::to_string(order) + ")");
-        const sim::AntSnapshot* r = f.hud.pick_ant_at(f.world(), 194, 176);
+        const sim::AntSnapshot* r = f.hud.pick_ant_at(f.world(), 194, 168);
         check(r != nullptr && r->id == right, "overlapping boxes: closer right combat ant wins at x=194 (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* hi = f.hud.pick_ant_at(f.world(), 192, 165);
+        check(hi != nullptr && hi->id == right, "overlapping boxes: at combat hitbox-center y=165 right combat wins (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* lo = f.hud.pick_ant_at(f.world(), 192, 176);
+        check(lo != nullptr && lo->id == left, "overlapping boxes: at feet y=176 closer worker hitbox center wins over taller combat center (spawn order " + std::to_string(order) + ")");
         const sim::AntSnapshot* b = f.hud.pick_ant_at(f.world(), 170, 176);
         check(b != nullptr && b->id == left, "the left ant alone at x=170");
+    }
+    for (int order = 0; order < 2; ++order) {                             // equal-height horizontal and vertical overlaps break at hitbox-center midpoint
+        Fixture f;
+        uint32_t left = 0;
+        uint32_t right = 0;
+        uint32_t north = 0;
+        uint32_t south = 0;
+        if (order == 0) {
+            left = f.spawn(0, AntType::Worker, 5, 5);
+            right = f.spawn(1, AntType::Worker, 6, 5);
+            north = f.spawn(0, AntType::Worker, 10, 5);
+            south = f.spawn(1, AntType::Worker, 10, 6);
+        } else {
+            right = f.spawn(1, AntType::Worker, 6, 5);
+            left = f.spawn(0, AntType::Worker, 5, 5);
+            south = f.spawn(1, AntType::Worker, 10, 6);
+            north = f.spawn(0, AntType::Worker, 10, 5);
+        }
+        f.settle();
+        const sim::AntSnapshot* hleft = f.hud.pick_ant_at(f.world(), 190, 168);
+        check(hleft != nullptr && hleft->id == left, "equal-height horizontal overlap: x=190 closer to left hitbox center (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* hmid = f.hud.pick_ant_at(f.world(), 192, 168);
+        check(hmid != nullptr && hmid->id == right, "equal-height horizontal overlap: exact hitbox-center midpoint breaks to right/front ant (spawn order " + std::to_string(order) + ")");
+        // north worker center (336, 168) box y in [144, 192); south worker center (336, 200) box y in [176, 224). Overlap y in [176, 192).
+        const sim::AntSnapshot* vn = f.hud.pick_ant_at(f.world(), 336, 180);
+        check(vn != nullptr && vn->id == north, "vertical overlap: y=180 closer to north hitbox center 168 (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* vmid = f.hud.pick_ant_at(f.world(), 336, 184);
+        check(vmid != nullptr && vmid->id == south, "vertical overlap: exact hitbox-center midpoint y=184 breaks to south/front ant (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* vs = f.hud.pick_ant_at(f.world(), 336, 188);
+        check(vs != nullptr && vs->id == south, "vertical overlap: y=188 closer to south hitbox center 200 than north 168 (spawn order " + std::to_string(order) + ")");
     }
     {
         // no filter: an ant frozen under the burn overlay (a bomb dud) is hit like any other
@@ -2319,6 +2352,101 @@ void test_tactical_3state_fog_input() {
     }
 }
 
+void test_melee_clickbox_attack_priority() {
+    g_group = "melee overlap attack priority";
+    std::printf("[pointer] melee click-box overlaps: prefer Attack over already-selected friendly ant (preserving unselected select and Shift toggle)\n");
+    auto stop_ants = [](Fixture& f, std::vector<uint32_t> ids) {
+        sim::Command cmd;
+        cmd.type = sim::CommandType::Stop;
+        cmd.issuer = 0;
+        cmd.ants = std::move(ids);
+        f.sim.apply_command(cmd);
+        f.settle();
+    };
+    {   // 1. Adjacent horizontal melee overlap with 1 selected friendly ant
+        Fixture f;
+        const uint32_t mine = f.spawn(0, AntType::Worker, 10, 10);       // center=(336, 328), box [316,356) x [304,352)
+        const uint32_t foe = f.spawn(1, AntType::Combat, 11, 10);        // center=(368, 325), box [344,392) x [298,352)
+        f.settle();
+        f.look_at(10, 10);
+        check(f.hud.pick_ant_at(f.world(), 348, 328) != nullptr && f.hud.pick_ant_at(f.world(), 348, 328)->id == mine,
+              "horizontal overlap raw pick_ant_at prefers closer friendly");
+        f.hud.select_ant(mine);
+        expect_cursor("horizontal overlap with selected friendly shows Attack", f.cursor_px(f.sx(348), f.sy(328)), CursorType::Attack);
+        f.click(f.sx(348), f.sy(328));
+        check(f.selected(mine) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "horizontal overlap left-click keeps friendly selected");
+        check(f.unit(mine).orig_order == sim::AntUnit::kOrderAttack && f.unit(mine).orig_order_tile == (TileCoord{11, 10}),
+              "horizontal overlap left-click issues Attack order on enemy tile");
+        stop_ants(f, {mine});
+        f.click(f.sx(348), f.sy(328), SDL_BUTTON_RIGHT);
+        check(f.unit(mine).orig_order == sim::AntUnit::kOrderAttack && f.unit(mine).orig_order_tile == (TileCoord{11, 10}),
+              "horizontal overlap right-click issues Attack order on enemy tile");
+        (void)foe;
+    }
+    {   // 2. Adjacent vertical melee overlap (friendly 1 tile south of enemy): 1 selected, 2 selected, unselected, no selection, Shift-toggle
+        Fixture f;
+        const uint32_t foe = f.spawn(1, AntType::Worker, 15, 10);        // center=(496, 328), box [476,516) x [304,352)
+        const uint32_t south = f.spawn(0, AntType::Worker, 15, 11);      // center=(496, 360), box [476,516) x [336,384)
+        const uint32_t wing = f.spawn(0, AntType::Worker, 17, 11);
+        f.settle();
+        f.look_at(15, 10);
+        check(f.hud.pick_ant_at(f.world(), 496, 348) != nullptr && f.hud.pick_ant_at(f.world(), 496, 348)->id == south,
+              "vertical south-of-enemy overlap raw pick_ant_at prefers closer south friendly");
+        f.hud.clear_selection();                                         // 2a. No selection -> Select closer south friendly
+        expect_cursor("no selection: vertical overlap shows Select", f.cursor_px(f.sx(496), f.sy(348)), CursorType::Select);
+        f.click(f.sx(496), f.sy(348));
+        check(f.selected(south) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "no selection: clicking overlap selects closer friendly");
+        expect_cursor("1 selected friendly south of enemy: overlap shows Attack", f.cursor_px(f.sx(496), f.sy(348)), CursorType::Attack);
+        f.click(f.sx(496), f.sy(348));                                   // 2b. 1 selected -> Attack north enemy
+        check(f.selected(south) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt, "1 selected friendly: overlap click preserves selection");
+        check(f.unit(south).orig_order == sim::AntUnit::kOrderAttack && f.unit(south).orig_order_tile == (TileCoord{15, 10}),
+              "1 selected friendly: overlap click issues Attack order on north enemy");
+        stop_ants(f, {south, wing});                                     // 2c. 2 selected -> Attack without dropping multi-select
+        f.hud.set_selected_ant_ids({south, wing});
+        check(f.hud.panel_mode(f.world()) == HUD::PanelMode::Ants && f.hud.get_selected_ant_ids().size() == 2, "setup: 2 ants selected (PanelMode::Ants)");
+        expect_cursor("2 selected friendlies: south-of-enemy overlap shows Attack", f.cursor_px(f.sx(496), f.sy(348)), CursorType::Attack);
+        f.click(f.sx(496), f.sy(348));
+        check(f.selected(south) && f.selected(wing) && f.hud.get_selected_ant_ids().size() == 2, "2 selected friendlies: overlap click keeps full multi-select intact");
+        check(f.unit(south).orig_order == sim::AntUnit::kOrderAttack && f.unit(south).orig_order_tile == (TileCoord{15, 10}) &&
+                  f.unit(wing).orig_order == sim::AntUnit::kOrderAttack && f.unit(wing).orig_order_tile == (TileCoord{15, 10}),
+              "2 selected friendlies: overlap click issues Attack order to both ants");
+        RecordingSink sink(f.sim);                                       // 2d. Shift+click toggles south out without attacking
+        f.hud.set_command_sink(&sink);
+        const size_t markers_before = f.markers.size();
+        f.click(f.sx(496), f.sy(348), SDL_BUTTON_LEFT, KMOD_LSHIFT);
+        f.hud.set_command_sink(nullptr);
+        check(!f.selected(south) && f.selected(wing) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt,
+              "Shift+click on overlap toggles already-selected friendly out of selection");
+        check(sink.log.empty() && f.markers.size() == markers_before, "Shift+click toggle submits no Attack command and spawns no click marker");
+        expect_cursor("unselected friendly overlapping enemy shows Select", f.cursor_px(f.sx(496), f.sy(348)), CursorType::Select);
+        f.click(f.sx(496), f.sy(348));                                   // 2e. Clicking unselected friendly selects it
+        check(f.selected(south) && !f.selected(wing) && f.hud.panel_mode(f.world()) == HUD::PanelMode::OneAnt,
+              "clicking unselected friendly overlapping enemy selects the unselected friendly");
+        (void)foe;
+    }
+    {   // 3. Guardrails: allied ant overlap and enemy-on-hill overlap never trigger Attack priority
+        Fixture f;
+        f.sim.grid_mut().set_anthill(1, TileCoord{20, 10});
+        f.sim.form_alliance(0, 2);
+        const uint32_t ally = f.spawn(2, AntType::Worker, 15, 10);
+        const uint32_t near_ally = f.spawn(0, AntType::Worker, 15, 11);
+        const uint32_t hill_foe = f.spawn(1, AntType::Worker, 23, 12);   // on enemy hill east edge (px=752, box x in [732,772))
+        const uint32_t near_hill = f.spawn(0, AntType::Worker, 24, 12);  // open ground east of enemy hill (px=784, box x in [764,804))
+        f.settle();
+        f.look_at(15, 10);
+        f.hud.select_ant(near_ally);
+        expect_cursor("selected friendly overlapping allied ant stays Select (never Attack)", f.cursor_px(f.sx(496), f.sy(348)), CursorType::Select);
+        f.look_at(23, 12);
+        f.hud.select_ant(near_hill);
+        check(f.hud.pick_ant_at(f.world(), 770, 392) != nullptr && f.hud.pick_ant_at(f.world(), 770, 392)->id == near_hill,
+              "hill-edge overlap raw pick_ant_at prefers closer near_hill");
+        expect_cursor("selected friendly overlapping enemy standing on hill stays Select (never Attack)",
+                      f.cursor_px(f.sx(770), f.sy(392)), CursorType::Select);
+        (void)ally;
+        (void)hill_foe;
+    }
+}
+
 }  // namespace
 
 
@@ -2327,6 +2455,7 @@ int main(int argc, char* argv[]) {
     (void)argc;
     (void)argv;
     test_hit_boxes();
+    test_melee_clickbox_attack_priority();
     test_cursor_without_own_ants();
     test_cursor_with_own_ants();
     test_cursor_special_targets();
