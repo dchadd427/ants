@@ -199,7 +199,7 @@ The abilities, by the type of the single ant (the original's, [`GAME_REVERSE_ENG
 
 The cursor mode decides what a click does, exactly as in the original ([`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) section 5.44; 2D Classic uses the original cursor sprites and 3D mode uses the high-DPI cursor set in `assets/ui_3d/cursors/`, with the same click points):
 
-- Over an ant, the ant is picked with the original's sprite boxes (a 3 x 3 tile scan, the last box wins, no filters).
+- Over an ant, the ant is picked with the ant sprite boxes (`40x48` normal, `48x54` Combat; 3 x 3 tile scan), breaking overlaps by squared distance to the hitbox center `(px, (top + bottom) / 2)`. When friendly ant(s) are already selected and Shift is not held, clicking inside an overlap of an already-selected friendly ant and an attackable enemy ant (non-ally, not standing on a hill) prefers the attackable enemy (`Attack`) rather than re-selecting the friendly ant; clicking an unselected friendly ant or holding Shift to toggle selection remains unchanged.
 - Other players' ants, allies too, give the attack cursor (an ant that stands on a hill tile gives the move cursor instead); food gives the food cursor; your own hill and the fog give the move cursor.
 - A valid special target gives the target cursor: a bomb for a bomber, a hill of another color (an ally's too) for a thief, or, with the ability pedestal latched, plantable ground, a fire wall, water or a bridge.
 - A bomber, fire ant or swimmer that is busy (planting, lighting, building) counts as a worker for that test, as the original's type getter does with its flag 1. It gets the plain move cursor, and its right click is a plain move, until the clip ends.
