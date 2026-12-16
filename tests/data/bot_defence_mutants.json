@@ -11,8 +11,8 @@
   {
    "id": "wall_keeper_may_defend",
    "file": "src/ants_ai/defence.cpp",
-   "old": "    if (tactics.wall_demand && ant.id == tactics.wall_keeper) return false;\n",
-   "new": "    if (false && tactics.wall_demand && ant.id == tactics.wall_keeper) return false;\n",
+   "old": "    if (tactics.wall_demand && ant.id == tactics.wall_keeper) {\n        if (!(tactics.plan.r3_tactics && struck)) return false;\n",
+   "new": "    if (false && tactics.wall_demand && ant.id == tactics.wall_keeper) {\n        if (!(tactics.plan.r3_tactics && struck)) return false;\n",
    "test": "timeout 900 env ANTS_TEST_FILTER='AI35.2 ' ./build/tests/test_ai/test_ai",
    "expect": "AI35.2"
   },
@@ -67,7 +67,7 @@
   {
    "id": "stunned_ant_may_defend",
    "file": "src/ants_ai/defence.cpp",
-   "old": " && !in_hit_clip) || ant.state == sim::UnitState::Stunned) return false;",
+   "old": " && !in_hit_clip) || (ant.state == sim::UnitState::Stunned && !cancel_stun)) return false;",
    "new": " && !in_hit_clip)) return false;",
    "test": "timeout 900 env ANTS_TEST_FILTER='AI35.2 ' ./build/tests/test_ai/test_ai",
    "expect": "AI35.2"

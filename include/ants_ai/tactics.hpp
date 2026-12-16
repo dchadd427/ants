@@ -523,6 +523,7 @@ struct LevelPlan {
     bool thief_guard{false};             // an enemy Thief on its way to the own hole, standing at it or walking home with loot is met by the nearest free fighters (ThiefGuardTask)
     bool thief_guard_unwalled{false};    // ... conditional guard: active only when the hill's fire walls are down or no live wall-keeper Fire Ant exists (zero economy tax while walls are intact)
     bool score_discipline{true};         // Highest-Score discipline batch: conservative offence odds/refill/pause, odds-gated fire defence, low-ant economy protection, and pre-controller click guard
+    bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
     uint32_t thief_guard_block{3};       // ... the blockers: one ant on each tile in front of the hole that the walls and bombs leave open shuts the hole (a raid order ends in "Can't go there.") while the Thief is near
@@ -774,6 +775,9 @@ struct Standing {
     uint8_t tier{0};                     // 0 not behind enough, 1 .. 3 the escalation (plan.catchup_tier1 / 2 / 3, and the war tier below; the last minute puts a bot that is behind at 3: plan.endgame)
     uint8_t war{0};                      // (plan.behind_war) 0 .. 3: the pressure against plan.behind_tier1 / 2 / 3; the rules of the war batch (assault, mines, fire-in) grow with it
     bool guard{false};                   // the last minute and the bot leads: it guards (plan.endgame)
+    int32_t lead{0};                     // (r3_tactics) positive points ahead of the best non-allied rival
+    uint32_t lead_pct{0};                // (r3_tactics) lead as a percentage of remaining earnable points
+    uint8_t lead_tier{0};                // (r3_tactics) 0 normal, 1 comfortable lead (protect-the-lead), 2 commanding lead (lockdown)
 };
 
 Standing standing_of(const LevelPlan& plan, const BotView& view, const MapInfo& map);
@@ -851,8 +855,12 @@ struct Tactics {
     std::map<uint32_t, uint64_t> strikers;
     /// Own ant IDs handed off from FightTask to RetreatTask at this look to disengage cleanly from an enemy base
     std::vector<uint32_t> retreat_requests;
+    /// Optional threat tile for a retreating ant (ant id -> enemy tile) so RetreatTask can sidestep away from water / push axis
+    std::map<uint32_t, sim::TileCoord> retreat_threats;
     /// Tick at which the bot's score last increased (synced from StandardBot::progress_tick_ for emergency boxed-in recovery)
     uint64_t last_progress_tick{0};
+    /// (r3_tactics) true when the seat's own hill is currently sealed off by fire walls (computed once per look in StandardBot::think)
+    bool sealed_in{false};
 };
 
 /// Updates Tactics::shut_in at a look: the raid tiles of the hills (any team's) on which an own Thief with loot has stood in the can't-go clip for LevelPlan::rescue_after ticks (a streak ends when the Thief has not shown the

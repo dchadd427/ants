@@ -113,6 +113,8 @@ private:
         bool had_defenders{false};           // at least one own ant joined this fight
         bool dead_end{false};                // the reach guard took an attack of this fight out (no walk takes the ants to the target): the fight ends and the target is left alone, as for a refused attack
         bool recall{false};                  // the fight was called off mid-chase (e.g., into an enemy base): cancel the in-flight GroupAttack and disengage
+        bool self_defence{false};            // (r3_tactics) in-place self-defence for a struck ant even at the last-ant reserve (1 defender, tight leash)
+        int32_t prev_target_hill_d{999};     // (r3_tactics) target's Chebyshev distance to its own hill at the previous look (detects fleeing runners)
     };
 
     void start_fights(TaskContext& context);
@@ -174,19 +176,26 @@ public:
     void finish(AntLedger& ledger) override;
     size_t retreating() const noexcept { return jobs_.size(); }
     uint32_t started() const noexcept { return started_; }
+    uint32_t mud_humps() const noexcept { return mud_humps_; }
+    uint32_t stun_cancels() const noexcept { return stun_cancels_; }
 
 private:
     struct Job {
         uint8_t enemy_team{sim::MAX_PLAYERS};
         uint64_t claimed{0};
         uint64_t last_order{0};
+        uint64_t chain_until{0};
         uint32_t orders{0};
         uint32_t refused{0};
         bool cant_go{false};
+        bool has_threat{false};
+        sim::TileCoord threat{-1, -1};
     };
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;
     uint32_t started_{0};
+    uint32_t mud_humps_{0};
+    uint32_t stun_cancels_{0};
 };
 
 // ---- rank 3: power-ups --------------------------------------------------------------------------------------------------------------------------------------
@@ -763,6 +772,7 @@ public:
     /// How many fire-ins were given up because the escorts did not reach the entrance within plan.sabotage_escort_wait
     uint32_t escort_timeouts() const noexcept { return escort_timeouts_; }
     bool gave_up(uint8_t team, uint64_t tick) const noexcept { return team < sim::MAX_PLAYERS && giveup_until_[team] > tick; }
+    uint32_t heals_started() const noexcept { return heals_started_; }
     /// The tiles around the gate of `hill` that seal the queue row (see above)
     static std::array<sim::TileCoord, 8> ring_of(const HillInfo& hill) noexcept;
 
@@ -771,6 +781,12 @@ private:
     Tactics& tactics_;
     uint32_t ant_{0};
     bool working_{false};
+    bool healing_{false};
+    uint64_t heal_since_{0};
+    uint64_t heal_last_order_{0};
+    uint32_t heal_refused_{0};
+    bool heal_cant_go_{false};
+    uint32_t heals_started_{0};
     int target_{-1};
     sim::TileCoord job_tile_{-1, -1};
     uint64_t job_decided_{0};

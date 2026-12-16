@@ -203,6 +203,7 @@ void WallTask::step(TaskContext& c) {
     intruded = intruded || (doser_in_base && !raid_near);
     const auto free_hit = [&](sim::TileCoord tile) {
         if (!plan.intruder_defence) return false;
+        if (plan.r3_tactics) return standard_detail::cast_threatened(v, c.map, *keeper, tile);
         for (const AntView& e : v.others()) {
             if (!(v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) && !e.holding && e.state != sim::UnitState::Walking && e.tile.chebyshev_dist(tile) <= kFreeHitTiles) return true;
         }
@@ -215,7 +216,18 @@ void WallTask::step(TaskContext& c) {
     const bool sealed_by_fire = plan.score_discipline && plan.counters && standard_detail::own_hill_sealed_by_fire(v, c.map, c.seat);
     if (plan.score_discipline && plan.counters && !have_counter && (ring_lit || sealed_by_fire) && !intruded) {
         int32_t best_r = 0;
-        const bool skip_free_hit = sealed_by_fire && keeper->hp >= 6;
+        bool keeper_mobbed = false;
+        if (plan.r3_tactics) {
+            for (const AntView& e : v.others()) {
+                if ((v.ally() < sim::MAX_PLAYERS && e.team == v.ally())) continue;
+                const bool active = e.type == sim::AntType::Combat || e.state == sim::UnitState::Attacking || e.state == sim::UnitState::Walking;
+                if (active && e.tile.chebyshev_dist(keeper->tile) <= 2) {
+                    keeper_mobbed = true;
+                    break;
+                }
+            }
+        }
+        const bool skip_free_hit = sealed_by_fire && keeper->hp >= 6 && !keeper_mobbed;
         for (const sim::TileCoord& r : SabotageTask::ring_of(hill)) {
             if (!grid.in_bounds(r) || !grid.has_fire_at(r) || (!skip_free_hit && free_hit(r))) continue;
             const auto b = counter_black_.find(static_cast<int64_t>(r.y) * 4096 + r.x);
@@ -507,6 +519,8 @@ void BombTask::step(TaskContext& c) {
                 if (occupied(v, target_) || v.predict_ack(probe) == 0) {
                     black_[key_of(target_)] = now + 100u;
                     over = true;
+                } else if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *a, target_)) {
+                    over = true;
                 } else {
                     c.orders.special(actor_, target_, Priority::Normal);
                     walking_ = false;
@@ -671,6 +685,7 @@ void BombTask::step(TaskContext& c) {
             black_[key_of(routed_pick->tile)] = now + 100u;
             return;
         }
+        if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *routed_actor, routed_pick->tile)) return;
         if (!c.ledger.take(routed_actor->id, id())) return;
         const bool beside = routed_side == routed_actor->tile || !BombDetour::approach_crosses(v, *routed_actor, routed_pick->tile);       // (the engine's own walk to the bomb crosses no other: the order goes as it was)
         if (beside) {
@@ -730,6 +745,7 @@ void BombTask::step(TaskContext& c) {
             black_[key_of(pick->tile)] = now + 100u;
             return;
         }
+        if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *actor, pick->tile)) return;
     }
     if (!c.ledger.take(actor->id, id())) return;
     if (defuse) c.orders.special(actor->id, pick->tile, Priority::Normal);
@@ -1051,7 +1067,13 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
     const LevelPlan& plan = tactics_.plan;
     const sim::Grid& grid = v.grid();
     const uint64_t now = v.tick();
-    if (plan.mine_home == 0 || now < plan.mine_home_after) return;
+    bool have_fire = false;
+    for (const AntView& a : v.mine()) {
+        if (a.type == sim::AntType::Fire) { have_fire = true; break; }
+    }
+    const bool emergency_sealed = plan.r3_tactics && tactics_.sealed_in && !have_fire;
+    const uint32_t eff_mine_home = emergency_sealed ? std::max<uint32_t>(plan.mine_home, 3u) : plan.mine_home;
+    if (eff_mine_home == 0 || (now < plan.mine_home_after && !emergency_sealed)) return;
     const HillInfo& own_hill = c.map.hill(c.seat);
     const std::vector<int32_t>& own_field = c.map.cost_field_of(c.seat);
     if (!own_hill.present || own_field.empty()) return;
@@ -1078,7 +1100,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
     uint32_t standing = 0;                                                               // the mines that stand, or are being laid, round the hill
     for (const BombView& b : v.bombs()) standing += b.owner == c.seat && b.tile.chebyshev_dist(own_hill.origin) <= kHomeFar ? 1u : 0u;
     for (const auto& j : jobs_) standing += j.second.tile.chebyshev_dist(own_hill.origin) <= kHomeFar ? 1u : 0u;
-    if (standing >= plan.mine_home) return;
+    if (standing >= eff_mine_home) return;
     const auto walkable = [&](sim::TileCoord t) {
         return grid.in_bounds(t) && own_field[static_cast<size_t>(t.y) * static_cast<size_t>(width) + static_cast<size_t>(t.x)] >= 0;
     };
@@ -1122,6 +1144,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
                 }
                 if (by_pile || (on_route && !plan.home_on_route)) break;                          // (the tile is turned down whatever the other piles say)
             }
+            if (emergency_sealed) on_route = false;
             if (by_pile || (on_route && !(plan.home_on_route && lane <= plan.home_route_lane))) continue;      // (plan.home_on_route: the way of the carriers is open to a mine where the enemy's shortest way runs)
             bool crowded = false;
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < static_cast<int32_t>(plan.mine_home_apart);
@@ -1131,7 +1154,7 @@ void MineTask::collect_home_targets(TaskContext& c, std::vector<Target>& out) co
         }
     }
     std::stable_sort(here.begin(), here.end(), [](const Target& x, const Target& y) { return x.score > y.score; });
-    const uint32_t need = plan.mine_home - standing;
+    const uint32_t need = eff_mine_home - standing;
     std::vector<Target> chosen;
     for (const Target& t : here) {
         if (chosen.size() >= need) break;
@@ -1165,7 +1188,13 @@ void MineTask::step(TaskContext& c) {
     for (const uint32_t ant : c.ledger.ants_of(id())) {
         if (jobs_.count(ant) == 0) c.ledger.release(ant, id());
     }
-    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || plan.mine_home > 0) && v.has_grid() && !tactics_.guard_stance && v.ticks_left() > 300;
+    bool have_fire = false;
+    for (const AntView& a : v.mine()) {
+        if (a.type == sim::AntType::Fire) { have_fire = true; break; }
+    }
+    const bool emergency_sealed = plan.r3_tactics && tactics_.sealed_in && !have_fire;
+    const uint32_t eff_mine_home = emergency_sealed ? std::max<uint32_t>(plan.mine_home, 3u) : plan.mine_home;
+    const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0) && v.has_grid() && !tactics_.guard_stance && v.ticks_left() > 300;
     for (auto it = jobs_.begin(); it != jobs_.end();) {                                  // the jobs under way
         const Job& j = it->second;
         const AntView* a = find_ant(v.mine(), it->first);
@@ -1192,16 +1221,20 @@ void MineTask::step(TaskContext& c) {
         }
     }
     const bool behind_free = plan.behind_war && tactics_.standing.war >= 1 && tactics_.standing.war >= plan.behind_free_tier;      // (a bot far behind lays mines with ants that have work: it will not out-eat the leader)
-    const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining();
-    if (!on || (!free_to_mine && !(plan.mine_home > 0 && now >= plan.mine_home_after))) return;
-    if (plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && tactics_.memory.last_loss() != 0 && !tactics_.gone && !tactics_.no_work) return;
+    const bool sealed_home = emergency_sealed && eff_mine_home > 0;
+    const bool free_to_mine = !plan.war_free_only || tactics_.surplus > 0 || behind_free || behind_mining() || sealed_home;
+    if (!on || (!free_to_mine && !(eff_mine_home > 0 && now >= plan.mine_home_after))) return;
+    const bool low_ant_guard = plan.score_discipline && v.game_mode() == sim::GameMode::HighestScore && v.mine().size() <= 2 && tactics_.memory.last_loss() != 0 && !tactics_.gone && !tactics_.no_work;
+    if (low_ant_guard && !sealed_home) return;
     std::vector<Target> targets;
-    const bool home_turn = home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
+    const bool home_turn = sealed_home || home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
     if (home_turn) collect_home_targets(c, targets);
-    if (targets.empty() && free_to_mine) collect_pile_targets(c, targets);
-    if (targets.empty() && free_to_mine) collect_island_targets(c, targets);
-    if (targets.empty() && !home_turn) collect_home_targets(c, targets);                // (a few mines round the own hill: the Bomber has nothing else to do for them)
-    if (targets.empty() && free_to_mine) collect_gate_targets(c, targets);
+    if (!low_ant_guard) {
+        if (targets.empty() && free_to_mine) collect_pile_targets(c, targets);
+        if (targets.empty() && free_to_mine) collect_island_targets(c, targets);
+        if (targets.empty() && !home_turn) collect_home_targets(c, targets);                // (a few mines round the own hill: the Bomber has nothing else to do for them)
+        if (targets.empty() && free_to_mine) collect_gate_targets(c, targets);
+    }
     if (targets.empty()) return;
     std::stable_sort(targets.begin(), targets.end(), [](const Target& x, const Target& y) { return x.score > y.score; });
     for (size_t i = 0; i < targets.size() && i < 3; ++i) {                               // one new job at a look
@@ -1210,6 +1243,7 @@ void MineTask::step(TaskContext& c) {
         int32_t actor_d = 0;
         for (const AntView& a : v.mine()) {
             if (a.type != sim::AntType::Bomber || a.hp < 5 || a.holding || a.carried_points > 0 || !a.takes_orders() || a.state == sim::UnitState::Stunned || jobs_.count(a.id) != 0) continue;
+            if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, a, tile)) continue;
             if (targets[i].comp >= 0 && c.map.ant_component(c.seat, a.tile) != targets[i].comp) continue;      // (a mine on an island is laid by a Bomber that stands on it)
             if (plan.island_mine_reach && targets[i].comp < 0) {                         // (plan.island_mine_reach: nor is a mine on another island's ground laid by a Bomber that cannot walk there)
                 const int32_t here = c.map.ant_component(c.seat, a.tile);

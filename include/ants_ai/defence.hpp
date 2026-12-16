@@ -44,6 +44,10 @@ struct Strength {
 Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radius, uint32_t exclude, uint32_t cap,
                         const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0);
 
+/// Same as enemy_strength, but also counts food-carrying ants of `foe_team` (and its ally) standing inside their own base (in_base), since defenders at home can drop/attack on one click.
+Strength base_guard_strength(const BotView& view, const MapInfo& map, uint8_t foe_team, sim::TileCoord centre, int32_t radius, uint32_t cap,
+                             const std::map<uint32_t, uint64_t>* strikers = nullptr, uint64_t now = 0);
+
 /// Whether `tile` is within 6 tiles of the raid tile of a hill of a team that is neither the seat nor its ally: a Thief of the raid task there is about to raid (the fights and the healing task leave it to its raid)
 bool near_raid_tile(const BotView& view, const MapInfo& map, sim::TileCoord tile) noexcept;
 

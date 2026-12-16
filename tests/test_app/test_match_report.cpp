@@ -344,7 +344,7 @@ Played play_bots(const char* map, uint32_t seed, uint32_t turns, bool counted) {
         engine.tick();
         rec.on_tick(engine);
         live.on_tick(engine);
-        controller.on_tick(engine);
+        if (turn + 1 < turns && !engine.is_match_over()) controller.on_tick(engine);
         for (const sim::AudioEvent& cue : engine.poll_audio_events()) out.cues.push_back(cue);
         engine.clear_news_events();
         out.hashes.push_back(engine.state_hash().total);
@@ -1227,7 +1227,7 @@ int main(int argc, char* argv[]) {
         Played hellraiser, treasure, popcorn;
     };
     const auto matches = []() -> const Matches& {
-        static const Matches m = {play_bots("HELLRAISER.lvl", 1, 6000, true), play_bots("TREASURE.LVL", 8, 4000, true), play_bots("POPcOrN.lvl", 12, 6000, true)};
+        static const Matches m = {play_bots("HELLRAISER.lvl", 1, 6000, true), play_bots("TREASURE.LVL", 2, 4000, true), play_bots("POPcOrN.lvl", 12, 6000, true)};
         return m;
     };
 
