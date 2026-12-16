@@ -376,8 +376,7 @@ test('launch_args: tutorial mode emits --tutorial and strips all online, map, bo
   );
 
   assert.equal(args[0], '--tutorial');
-  assert.ok(args.includes('--view'));
-  assert.equal(args[args.indexOf('--view') + 1], '3d');
+  assert.ok(!args.includes('--view'), '3D is the unconditional default; --view flag is not emitted');
   assert.equal(args[args.indexOf('--name') + 1], 'Rook');
   assert.equal(args[args.indexOf('--quality') + 1], 'medium');
   assert.ok(args.includes('--no-shadows'));
@@ -449,7 +448,7 @@ test('main.js live IPC: hideTutorialBanner syncs with settings.ini and tutorial 
     assert.equal(h.spawnedChildren.length, 1);
     const child = h.spawnedChildren[0];
     assert.ok(child.args.includes('--tutorial'), 'native binary receives --tutorial');
-    assert.equal(child.args[child.args.indexOf('--view') + 1], '3d');
+    assert.ok(!child.args.includes('--view'), '3D is the unconditional default; --view flag is not emitted');
     assert.equal(child.args[child.args.indexOf('--name') + 1], 'Scout');
     for (const forbidden of ['--join-url', '--server', '--room', '--map', '--map-server', '--map-cache', '--bot', '--teams', '--lighting', '--team-colors', '--fog', '--fog-mode']) {
       assert.ok(!child.args.includes(forbidden), `spawned tutorial must omit ${forbidden}`);

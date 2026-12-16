@@ -447,7 +447,7 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
 
         ants::assets::AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
         ants::assets::LevelData level;
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TREASURE.LVL"));
 
@@ -2778,7 +2778,7 @@ int main(int argc, char* argv[]) {
         TEST_CASE("Retina HiDPI (1512x982 logical) 3D frame-time benchmark across High/Medium/Low & Day/Storm/Snow") {
             ASSERT_EQ(SDL_Init(SDL_INIT_VIDEO), 0);
             ants::assets::AssetArchive archive;
-            ASSERT_TRUE(archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+            ASSERT_TRUE(archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
             ants::assets::LevelData level;
             ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
             ants::sim::SimulationEngine sim;

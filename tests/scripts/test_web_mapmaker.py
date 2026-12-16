@@ -1292,18 +1292,14 @@ class TheGroundAndTheSprites(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.tmp = tempfile.TemporaryDirectory()
-        cls.atlas = cls.tmp.name
-        made = subprocess.run([sys.executable, os.path.join(REPO, "tools", "map_atlas.py"), cls.atlas], capture_output=True, text=True)
-        if made.returncode != 0:
-            raise AssertionError("the atlas could not be made: " + made.stdout + made.stderr)
+        cls.atlas = os.path.join(REPO, "assets", "ui_3d", "mapmaker_atlas_3d")
         cls.page = read("web", "mapmaker.html")
         cls.app = read("web", "front", "mapmaker_app.js")
         cls.tools = read("web", "front", "mapmaker_tools.js")
 
     @classmethod
     def tearDownClass(cls):
-        cls.tmp.cleanup()
+        pass
 
     def test_the_ground_passes_its_checks(self):
         done = run_check(script=GROUND_CHECK)

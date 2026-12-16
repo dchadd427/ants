@@ -612,7 +612,7 @@ void test_getpow_and_subtick_timing() {
     group("ant-clips-getpow", "getpow CHD 55 emission via real sim pickup, continuous sub-tick timing, and ant flags");
 
     assets::AssetArchive archive;
-    const bool has_archive = archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
+    const bool has_archive = archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin");
     check(has_archive, "load Original-Ants/ants.chd");
     if (has_archive) {
         check(archive.get_animation(kGetPowClipId).name == "getpow", "CHD 55 is getpow");

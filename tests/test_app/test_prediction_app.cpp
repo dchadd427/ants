@@ -1258,10 +1258,8 @@ int main(int argc, char* argv[]) {
 
         // 6. AudioMixer never silently drops BaseScoreDn when all 32 channels are busy with priority-1 SFX.
         {
-            ants::assets::AssetArchive arc;
-            ASSERT_TRUE(arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
             AudioMixer mixer;
-            ASSERT_TRUE(mixer.init(arc, 22050));
+            ASSERT_TRUE(mixer.init_from_directory(std::string(ANTS_SOURCE_DIR) + "/assets/audio/sfx", 22050));
             mixer.set_sound_volume(100);
             for (size_t i = 0; i < AUDIO_MIXER_MAX_CHANNELS; ++i) {
                 ASSERT_TRUE(mixer.play_sfx(sim::SoundID::FoodGrab, 1.0f, 1u, false, 0u) >= 0);

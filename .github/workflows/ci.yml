@@ -129,7 +129,7 @@ jobs:
         id: build
         run: |
           cmake --build build -- -k 0
-          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_food_footprints gen_tutorial_map -- -k 0
+          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_tutorial_map -- -k 0
           ccache -s
 
       - name: Build the E2E runner
@@ -213,7 +213,7 @@ jobs:
       - name: Build the game for packaging and thumbnail tests
         if: ${{ needs.changes.outputs.light != 'true' }}
         run: |
-          cmake --build build --target ants ants_thumb -- -k 0
+          cmake --build build --target ants -- -k 0
           ccache -s
 
       - name: Repository checks (version and changelog consistency, python tests of the tools and the tiers)
@@ -332,7 +332,7 @@ jobs:
         id: build
         run: |
           cmake --build build -- -k 0
-          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_food_footprints gen_tutorial_map -- -k 0
+          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_tutorial_map -- -k 0
           ccache -s
 
       - name: Build the E2E runner
@@ -481,7 +481,7 @@ jobs:
         id: build
         run: |
           cmake --build build
-          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_food_footprints gen_tutorial_map
+          cmake --build build --target map_sweep bot_arena replay_tool lvl_tool bot_watch gen_tutorial_map
 
       - name: Build the E2E runner (Release)
         id: build_e2e

@@ -662,6 +662,22 @@ void Renderer::draw_single_ant(const SceneAnt& ant) {
 
     if (ant.frozen) return;
 
+    if (!view_3d_active_ && backend_ && (!archive_ || !texture_cache_ || archive_->is_metadata_only())) {
+        // Headless metadata-only test stub: deterministic team-colored procedural ant marker (zero 2D CHD sprites).
+        static constexpr Color4u8 kTeamColors[4] = {
+            Color4u8{44, 172, 68, 255},
+            Color4u8{204, 48, 48, 255},
+            Color4u8{52, 112, 220, 255},
+            Color4u8{34, 34, 40, 255},
+        };
+        const Color4u8 fill = kTeamColors[ant.player_id & 3u];
+        const int32_t cx = sx + ant.pred_dx;
+        const int32_t cy = sy + ant.pred_dy;
+        const SDL_Rect marker = placed(cx - 8, cy - 8, 16, 16);
+        backend_->fill_rect(marker, fill, BlendMode::None);
+        return;
+    }
+
     ants::sim::AntSnapshot clip_query{};
     clip_query.loco_clip = ant.loco_clip;
     clip_query.loco_mirrored = ant.loco_mirrored;
@@ -965,7 +981,7 @@ void Renderer::draw_overlays(const SceneList& scene, bool skip_3d_vfx) {
                 break;
             }
             case SceneOverlayKind::ScoreBubble: {
-                if (!view_3d_active_ && (!archive_ || !texture_cache_)) break;
+                if (!view_3d_active_ && !font_numbers() && (!archive_ || !texture_cache_)) break;
                 const SceneScoreBubble& sb = scene.score_bubbles[entry.index];
                 draw_score_number(sb.amount, sb.x, sb.y);
                 break;

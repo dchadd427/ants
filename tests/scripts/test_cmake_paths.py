@@ -94,7 +94,7 @@ class CompileCommandsAreFolderIndependent(unittest.TestCase):
 
     def test_the_folders_it_names_exist(self):
         root = REPO
-        self.assertTrue(os.path.isfile(os.path.join(root, "Original-Ants", "ants.chd")))
+        self.assertTrue(os.path.isfile(os.path.join(root, "assets", "metadata", "anim_meta.bin")))
         self.assertTrue(os.path.isdir(os.path.join(root, "tests", "data")))
         self.assertTrue(os.path.isfile(os.path.join(root, "web", "shell.html")))       # (the game's own page: in every copy of the tree)
 

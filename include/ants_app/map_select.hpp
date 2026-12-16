@@ -122,7 +122,7 @@ public:
 
     /// Reads the map list: every `*.lvl` of `maps_dir`, sorted by the byte order of the file names (no map is named in the program, but for the highlight below; an unreadable folder gives an
     /// empty list). The highlighted entry is `DEFAULT_MAP_FILE` when the folder holds it, else the first entry (as the original always does).
-    void init(const std::string& maps_dir = "Original-Ants/Maps");
+    void init(const std::string& maps_dir = "assets/maps");
     /// The screen is created (again): the labels are empty until the refresh, nothing is locked, no button is pressed
     void enter();
     /// The screen's clock: 500 ms after `enter` the refresh shows the labels, the portraits and the thumbs

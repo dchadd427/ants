@@ -396,15 +396,15 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_3() {
         ASSERT_TRUE(sim.grid().has_fire_at(TileCoord{10, 10}));
 
         AssetArchive archive;
-        std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
-        archive.load_chd(chd_path);
+        std::string chd_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
+        archive.load_metadata_file(chd_path);
         HUD hud;
         hud.init(0);
 
         // Targeted audio event routing in AudioMixer
         AudioMixer mixer;
         mixer.set_headless_mode(true);
-        mixer.init(archive);
+        mixer.init_from_directory(std::string(ANTS_SOURCE_DIR) + "/assets/audio/sfx");
 
         std::vector<AudioEvent> events;
         // AlliancePro targeted to recipient player 1

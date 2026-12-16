@@ -1,8 +1,8 @@
 {
  "note": "Mutants of the fire wall of a map file (the renderer's static pass, Grid::clear_firewall and the loader's timer) for tools/mutate.py (docs/TESTING.md). Run from the checkout with a configured build folder: python3 tools/mutate.py tests/data/fire_wall_file_mutants.json --keep-going --jobs 1 --timeout 1500. Every mutant must be caught: each breaks one rule of docs/reverse_engineering/map_loader_fidelity.md, 8 (a fire wall of the file is drawn from its cell and is gone from the screen when put out; it burns until put out; the put-out clears the cell and its solid bit).",
  "defaults": {
-  "build": "test_loader_fidelity_render test_loader_fidelity",
-  "test": "./build/tests/test_app/test_loader_fidelity_render && ./build/tests/test_sim/test_loader_fidelity"
+  "build": "test_scene_list test_loader_fidelity",
+  "test": "./build/tests/test_app/test_scene_list && ./build/tests/test_sim/test_loader_fidelity"
  },
  "mutants": [
   {

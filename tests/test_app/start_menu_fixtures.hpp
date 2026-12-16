@@ -209,7 +209,7 @@ public:
 
 inline assets::AssetArchive& archive() {
     static assets::AssetArchive a;
-    static bool loaded = a.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
+    static bool loaded = a.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin");
     (void)loaded;
     return a;
 }

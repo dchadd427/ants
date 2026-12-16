@@ -22,6 +22,7 @@
 // `test_lvl_core --write-expected` writes the expectation again (after a change of the core that is meant), `--print-tile-names` prints src/ants_assets/lvl_tile_names.inc.
 #include "ants_assets/chd_parser.hpp"
 #include "ants_assets/lvl_checker.hpp"
+#include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_core.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_assets/lvl_writer.hpp"
@@ -346,9 +347,12 @@ std::string rewrite_line(const FileCase& c, const Answer& rw) {
 void c1_names() {
     const std::vector<std::string> names = lvl_core::tile_names();
     CHECK(names.size() == 1344);
-    Bytes chd;
-    CHECK(read_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd", chd));
-    CHECK_MSG(tile_names_from_chd(chd.data(), chd.size()) == names, "lvl_tile_names.inc is the list of Table 4's names (test_lvl_core --print-tile-names makes it again)");
+    AssetArchive meta;
+    CHECK(meta.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
+    std::vector<std::string> meta_names;
+    meta_names.reserve(meta.animation_count());
+    for (uint32_t i = 0; i < static_cast<uint32_t>(meta.animation_count()); ++i) meta_names.push_back(meta.get_animation(i).name);
+    CHECK_MSG(meta_names == names, "lvl_tile_names.inc matches anim_meta.bin animation names");
     CHECK(names[485] == "g01a");
 }
 
@@ -1610,9 +1614,9 @@ int main(int argc, char* argv[]) {
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--write-expected") == 0) g_write = true;
         else if (std::strcmp(argv[i], "--print-tile-names") == 0) {
-            Bytes chd;
-            if (!read_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd", chd)) return 2;
-            for (const std::string& n : tile_names_from_chd(chd.data(), chd.size())) std::cout << '"' << n << "\",\n";
+            AssetArchive meta;
+            if (!meta.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) return 2;
+            for (uint32_t k = 0; k < static_cast<uint32_t>(meta.animation_count()); ++k) std::cout << '"' << meta.get_animation(k).name << "\",\n";
             return 0;
         } else {
             std::cout << "usage: test_lvl_core [--write-expected | --print-tile-names]\n";

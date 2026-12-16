@@ -90,9 +90,6 @@ python3 "${SCRIPT_DIR}/tools/hash_game_assets.py" \
 cp -f "${SCRIPT_DIR}/web"/favicon.* "${DIST_DIR}/"
 mkdir -p "${DIST_DIR}/front"
 cp -f "${SCRIPT_DIR}/web/front"/* "${DIST_DIR}/front/"            # the pages' pictures, font and scripts (the Map Maker's and the game page's), served at /front/
-mkdir -p "${DIST_DIR}/asset_catalog"
-cp -R "${SCRIPT_DIR}/asset_catalog/." "${DIST_DIR}/asset_catalog/"        # the catalog page and animation metadata (/asset_catalog/)
-python3 "${SCRIPT_DIR}/tools/map_atlas.py" "${DIST_DIR}/mapmaker_atlas"        # the map maker's sprite atlas (docs/MAP_EDITOR.md, "Sprites")
 if [ -d "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d" ]; then
     mkdir -p "${DIST_DIR}/mapmaker_atlas_3d"
     cp -R "${SCRIPT_DIR}/assets/ui_3d/mapmaker_atlas_3d/." "${DIST_DIR}/mapmaker_atlas_3d/"
@@ -102,5 +99,5 @@ echo "========================================================"
 echo " Build Succeeded! Web distribution ready in: ${DIST_DIR}"
 echo " To test locally in your browser:"
 echo "   python3 tools/serve_web.py --dist dist"
-echo " Then navigate to: http://localhost:8080/ (the game page), /mapmaker (the map maker) and /asset_catalog/ (the sprites and sounds)"
+echo " Then navigate to: http://localhost:8080/ (the game page) and /mapmaker (the map maker)"
 echo "========================================================"

@@ -617,7 +617,6 @@ function antsWriteIniAspect(val) {
 (function () {
     var q = null;
     try { q = new URLSearchParams(window.location.search); } catch (e) {}
-    var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
     var rawLighting = q ? String(q.get('lighting') || q.get('ambience') || '').trim().toLowerCase() : '';
     var rawFog = q ? String(q.get('fog') || q.get('fog_mode') || '').trim().toLowerCase() : '';
     var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
@@ -625,8 +624,6 @@ function antsWriteIniAspect(val) {
     var rawFpsLimit = q ? String(q.get('fps_limit') || '').trim().toLowerCase() : '';
     var rawZoomEnabled = q ? String(q.get('zoom_enabled') || '').trim().toLowerCase() : '';
     var rawTeamColors = q ? String(q.get('team_colors') || '').trim() : '';
-    var view = (!ANTS_TUTORIAL && rawView === '2d') ? '2d' : '3d';
-    ANTS_ARGS.push('--view', view);
     if (!ANTS_TUTORIAL && /^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
         ANTS_ARGS.push('--lighting', rawLighting);
     }
@@ -653,9 +650,6 @@ function antsWriteIniAspect(val) {
     }
     if (!ANTS_TUTORIAL && rawTeamColors && /^([0-9a-fA-F]{6})?(,([0-9a-fA-F]{6})?){0,3}$/.test(rawTeamColors) && /[0-9a-fA-F]{6}/.test(rawTeamColors)) {
         ANTS_ARGS.push('--team-colors', rawTeamColors);
-    }
-    if (view === '2d' && document.body && document.body.classList) {
-        document.body.classList.add('view-2d');
     }
 })();
 

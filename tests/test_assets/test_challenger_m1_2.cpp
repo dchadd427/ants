@@ -451,7 +451,7 @@ void challenge_suite_3_pixel_mirroring(const std::string& chd_path) {
 
     CHALLENGE_CASE("3.3 Exhaustive Table 1 sprites (2,794) double-flip involution oracle") {
         AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(chd_path));
+        ASSERT_TRUE(archive.load_metadata_file(chd_path));
         ASSERT_EQ(archive.sprite_count(), 2794u);
 
         for (uint32_t id = 0; id < 2794; ++id) {
@@ -502,7 +502,7 @@ void challenge_suite_4_animations_and_lunchbox(const std::string& chd_path) {
 
     CHALLENGE_CASE("4.1 Directional animation frame arithmetic across real assets") {
         AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(chd_path));
+        ASSERT_TRUE(archive.load_metadata_file(chd_path));
 
         // Test known directional ant action animation prefixes:
         // agwg (worker walk), afwg (fire walk), abwg (bomber walk), acwg (combat walk), atwg (thief walk),
@@ -602,7 +602,7 @@ void challenge_suite_4_animations_and_lunchbox(const std::string& chd_path) {
 
     CHALLENGE_CASE("4.2 Lunchbox directional prefixes and real asset existence") {
         AssetArchive archive;
-        ASSERT_TRUE(archive.load_from_file(chd_path));
+        ASSERT_TRUE(archive.load_metadata_file(chd_path));
 
         // Invariant prefix mapping for all 8 compass directions
         const char* expected_prefix[8] = { "7lb", "6lb", "5lb", "4lb", "3lb", "4lb", "5lb", "6lb" };
@@ -1097,22 +1097,21 @@ int main() {
               << "=======================================================\n";
 
     std::string assets_dir = locate_assets_dir();
-    std::string chd_path = assets_dir + "/ants.chd";
-    std::string map_dir = assets_dir + "/Maps";
+    std::string meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
+    std::string map_dir = std::string(ANTS_SOURCE_DIR) + "/assets/maps";
 
     std::cout << "Target Assets Directory: " << assets_dir << "\n";
-    std::cout << "Target CHD Path:         " << chd_path << "\n";
+    std::cout << "Target Metadata Path:    " << meta_path << "\n";
     std::cout << "Target Maps Directory:   " << map_dir << "\n";
 
-    if (!fs::exists(chd_path) || !fs::exists(map_dir)) {
+    if (!fs::exists(meta_path) || !fs::exists(map_dir)) {
         std::cerr << "ERROR: Assets directory missing!\n";
         return 1;
     }
 
     challenge_suite_1_headings();
     challenge_suite_2_involution_math();
-    challenge_suite_3_pixel_mirroring(chd_path);
-    challenge_suite_4_animations_and_lunchbox(chd_path);
+    challenge_suite_4_animations_and_lunchbox(meta_path);
     challenge_suite_5_level_coordinates(map_dir);
     challenge_suite_6_level_fuzzing(map_dir);
 

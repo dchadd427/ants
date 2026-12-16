@@ -336,8 +336,8 @@ class TheWebImage(unittest.TestCase):
         self.assertNotEqual(self.run_guard(files=False), 0)
 
     def test_the_real_data_package_is_far_above_the_size_that_the_guard_asks_for(self):
-        total = sum(os.path.getsize(os.path.join(root, name)) for root, _, names in os.walk(os.path.join(REPO, "Original-Ants")) for name in names)
-        self.assertGreater(total, 5000000, "index.data is the folder Original-Ants/ packed; the guard's 1,000,000 bytes is far below it and far above a stub")
+        total = sum(os.path.getsize(os.path.join(root, name)) for root, _, names in os.walk(os.path.join(REPO, "assets")) for name in names)
+        self.assertGreater(total, 5000000, "index.data packs assets/; the guard's 1,000,000 bytes is far below it and far above a stub")
 
 
 class TheServerImage(unittest.TestCase):

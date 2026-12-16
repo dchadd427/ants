@@ -68,12 +68,12 @@ void Renderer::render_terrain_layer1(const SceneList& scene) {
         int32_t sy = 0;
         camera_.world_to_screen(tile.col * TILE_SIZE, tile.row * TILE_SIZE, sx, sy);
 
-        if (scene.level_set) {
+        if (scene.level_set && archive_ && texture_cache_ && !archive_->is_metadata_only()) {
             if (tile.anim_id >= 0) draw_template_screen(tile.anim_id, sx, sy);
             continue;
         }
 
-        // Synthetic grids without a loaded level: flat colors per terrain category
+        // Headless metadata-only or synthetic grids: procedural flat colors per terrain category (zero 2D CHD sprites)
         const SDL_Rect dst = placed(sx, sy, TILE_SIZE, TILE_SIZE);
         Color4u8 c4{135, 120, 110, 255}; // Tan Gravel Ground
         if (tile.terrain_type == ants::sim::TERRAIN_WATER) {

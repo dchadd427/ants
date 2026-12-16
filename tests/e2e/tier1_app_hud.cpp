@@ -1,9 +1,10 @@
 #include "e2e_framework.hpp"
 #include "e2e_model.hpp"
+#include <filesystem>
 
 using namespace e2e;
 
-static const std::string CHD_PATH = "Original-Ants/ants.chd";
+static const std::string META_PATH = "assets/metadata/anim_meta.bin";
 
 // =========================================================================
 // FEATURE 34: Native macOS C++17 Application (Milestone 3)
@@ -333,13 +334,13 @@ E2E_TIER1_TEST(Tier1_App, feat42_mixer_stop_all_on_freeze, 42) {
 // =========================================================================
 
 E2E_TIER1_TEST(Tier1_App, feat43_intro_mid_asset_path, 43) {
-    std::string midi_path = "Original-Ants/INTRO.MID";
+    std::string midi_path = "assets/audio/midi/INTRO.MID";
     std::ifstream f(midi_path, std::ios::binary);
     ASSERT_TRUE(f.is_open());
 }
 
 E2E_TIER1_TEST(Tier1_App, feat43_midi_header_magic_mthd, 43) {
-    std::ifstream f("Original-Ants/INTRO.MID", std::ios::binary);
+    std::ifstream f("assets/audio/midi/INTRO.MID", std::ios::binary);
     ASSERT_TRUE(f.is_open());
     char magic[5] = {0};
     f.read(magic, 4);
@@ -472,17 +473,25 @@ E2E_TIER1_TEST(Tier1_App, feat46_framework_tier_to_string, 46) {
 // =========================================================================
 
 E2E_TIER1_TEST(Tier1_App, feat47_acc_2794_sprites, 47) {
-    uint32_t c = 0;
-    std::vector<uint32_t> o;
-    ASSERT_TRUE(ChdReader::load_table1_summary(CHD_PATH, c, o));
-    ASSERT_EQ(c, 2794u);
+    std::ifstream f(META_PATH, std::ios::binary);
+    ASSERT_TRUE(static_cast<bool>(f));
+    char hdr[16] = {};
+    f.read(hdr, 16);
+    ASSERT_EQ(f.gcount(), 16);
+    ASSERT_EQ(std::memcmp(hdr, "ANTSMETA", 8), 0);
+    const uint32_t sp = static_cast<uint32_t>(static_cast<uint8_t>(hdr[12])) |
+                        (static_cast<uint32_t>(static_cast<uint8_t>(hdr[13])) << 8) |
+                        (static_cast<uint32_t>(static_cast<uint8_t>(hdr[14])) << 16) |
+                        (static_cast<uint32_t>(static_cast<uint8_t>(hdr[15])) << 24);
+    ASSERT_EQ(sp, 2794u);
 }
 
 E2E_TIER1_TEST(Tier1_App, feat47_acc_91_sounds, 47) {
-    uint32_t c = 0;
-    std::vector<uint32_t> o;
-    ASSERT_TRUE(ChdReader::load_table2_summary(CHD_PATH, c, o));
-    ASSERT_EQ(c, 91u);
+    uint32_t wav_count = 0;
+    for (const auto& entry : std::filesystem::directory_iterator("assets/audio/sfx")) {
+        if (entry.is_regular_file() && entry.path().extension() == ".wav") ++wav_count;
+    }
+    ASSERT_EQ(wav_count, 91u);
 }
 
 E2E_TIER1_TEST(Tier1_App, feat47_acc_6_maps, 47) {

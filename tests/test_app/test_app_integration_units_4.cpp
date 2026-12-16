@@ -1189,7 +1189,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_4() {
 
         // 3. Table 4 Stun Animation Duration & Pacing
         AssetArchive archive;
-        ASSERT_TRUE(archive.load_chd("Original-Ants/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file("assets/metadata/anim_meta.bin"));
         const auto* worker_sd = archive.find_animation("agsd301");
         ASSERT_TRUE(worker_sd != nullptr);
         ASSERT_EQ(worker_sd->subitems.size(), 25u);

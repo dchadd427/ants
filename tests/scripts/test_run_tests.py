@@ -579,7 +579,7 @@ class RealTable(unittest.TestCase):
         self.assertTrue(fast_ids < full_ids)
         self.assertIn("5.1", fast_ids)                                      # the version / changelog consistency check
         self.assertIn("5.2", fast_ids)                                      # the python tests of tests/scripts
-        for suite_id in ("1", "2", "2.10", "3", "3.1", "3.10", "3.19"):
+        for suite_id in ("1", "2", "2.10", "3", "3.2", "3.11", "3.17"):
             self.assertIn(suite_id, fast_ids)                              # asset decoders, simulation rules, the command layer, the application model suites
 
     def test_fast_leaves_out_what_the_tier_promises_to_leave_out(self):

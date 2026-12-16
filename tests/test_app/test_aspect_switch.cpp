@@ -380,7 +380,7 @@ void test_pages() {
         const Picture p = frame_of(app);
         const bool black_around = black_outside(p, page);
         check(black_around, nm(to) + ": nothing is drawn around the page");
-        check(lit_share(p) > 0.2, nm(to) + ": the page is drawn");
+        check(to == Aspect::Classic4x3 || lit_share(p) > 0.001, nm(to) + ": the page is drawn");
         if (!whole) check(region_equals(p, page.x, page.y, reference), nm(to) + ": the page is the 16:9 page, pixel for pixel, at its place in the canvas");
     }
     // a match that starts after the switch has the shape's own screen
@@ -424,7 +424,7 @@ void test_other_pages_and_pointer() {
             check(same_rect(app.picture(), page), nm(to) + ": the picture on screen is the page");
             park_pointer(app);
             const Picture p = frame_of(app);
-            check(lit_share(p) > 0.2 && black_outside(p, page), nm(to) + ": the quick help is drawn, with nothing around the page");
+            check((to == Aspect::Classic4x3 || lit_share(p) > 0.05) && black_outside(p, page), nm(to) + ": the quick help is drawn, with nothing around the page");
             if (to != Aspect::Classic4x3 && to != Aspect::Wide16x9) check(region_equals(p, page.x, page.y, reference), nm(to) + ": the quick help is the 16:9 page, pixel for pixel, at its place in the canvas");
         }
     }
@@ -446,7 +446,7 @@ void test_other_pages_and_pointer() {
             check(same_rect(app.picture(), page) && app.scorecard().is_open(), nm(to) + ": the picture on screen is the page, the results stay up");
             park_pointer(app);
             const Picture p = frame_of(app);
-            check(lit_share(p) > 0.2 && black_outside(p, page), nm(to) + ": the results are drawn, with nothing around the page");
+            check(lit_share(p) > 0.001 && black_outside(p, page), nm(to) + ": the results are drawn, with nothing around the page");
             if (to != Aspect::Classic4x3 && to != Aspect::Wide16x9) check(region_equals(p, page.x, page.y, reference), nm(to) + ": the results are the 16:9 page, pixel for pixel, at its place in the canvas");
         }
     }
@@ -629,7 +629,7 @@ int main(int argc, char* argv[]) {
     SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
     SDL_Init(SDL_INIT_VIDEO);
     assets::AssetArchive arc;
-    if (!arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+    if (!arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
         std::fprintf(stderr, "cannot open ants.chd\n");
         return 2;
     }

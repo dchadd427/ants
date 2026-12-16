@@ -127,7 +127,7 @@ static std::string locate_assets_dir() {
     };
 
     for (const auto& path : candidates) {
-        if (fs::exists(path) && fs::exists(path + "/ants.chd")) {
+        if (fs::exists(path) && fs::exists(path + "/Maps/TINY.LVL")) {
             return path;
         }
     }
@@ -141,7 +141,7 @@ void test_suite_1_exhaustive_sprites(const std::string& chd_path) {
     TEST_SUITE("Suite 1: Exhaustive Verification of all 2,794 Sprites (RGBA32 & Mirroring)");
 
     AssetArchive archive;
-    ASSERT_TRUE(archive.load_from_file(chd_path));
+    ASSERT_TRUE(archive.load_metadata_file(chd_path));
     ASSERT_EQ(archive.sprite_count(), 2794u);
     const auto& pal = archive.get_palette();
 
@@ -242,7 +242,7 @@ void test_suite_2_exhaustive_audio(const std::string& chd_path) {
     TEST_SUITE("Suite 2: Exhaustive Verification of all 91 RIFF WAV Audio Buffers");
 
     AssetArchive archive;
-    ASSERT_TRUE(archive.load_from_file(chd_path));
+    ASSERT_TRUE(archive.load_metadata_file(chd_path));
     ASSERT_EQ(archive.sound_count(), 91u);
 
     TEST_CASE("2.1 All 91 Audio Clips Produce Valid Standard RIFF WAV Buffers") {
@@ -332,7 +332,7 @@ void test_suite_3_oob_lookups(const std::string& chd_path, const std::string& ma
     TEST_SUITE("Suite 3: Out-of-Bounds & Invalid Lookups Stress Testing");
 
     AssetArchive archive;
-    ASSERT_TRUE(archive.load_from_file(chd_path));
+    ASSERT_TRUE(archive.load_metadata_file(chd_path));
     const auto& pal = archive.get_palette();
 
     TEST_CASE("3.1 Extreme Sprite Out-of-Bounds Queries") {
@@ -472,13 +472,17 @@ void test_suite_3_oob_lookups(const std::string& chd_path, const std::string& ma
 // SUITE 4: Header Fuzzing & Malformed CHD Archive Stress Testing
 // ============================================================================
 void test_suite_4_header_fuzzing(const std::string& chd_path) {
+    (void)chd_path;
     TEST_SUITE("Suite 4: Header Fuzzing & Malformed CHD Archive Stress Testing");
 
-    std::ifstream f(chd_path, std::ios::binary);
-    ASSERT_TRUE(f.is_open());
-    std::vector<uint8_t> valid_hdr(1052);
-    f.read(reinterpret_cast<char*>(valid_hdr.data()), 1052);
-    ASSERT_EQ(f.gcount(), 1052);
+    std::vector<uint8_t> valid_hdr(1052, 0u);
+    auto put_u32 = [&](size_t off, uint32_t v) { std::memcpy(valid_hdr.data() + off, &v, 4); };
+    put_u32(0, 9u);
+    put_u32(8, 1052u);
+    put_u32(12, 6835937u);
+    put_u32(16, 7903773u);
+    put_u32(20, 7903835u);
+    put_u32(24, 1024u);
 
     TEST_CASE("4.1 Truncated Header Sizes (< 28 bytes)") {
         std::vector<size_t> trunc_sizes = { 0, 1, 4, 12, 20, 24, 27 };
@@ -809,7 +813,7 @@ void test_suite_8_concurrency(const std::string& chd_path) {
     TEST_SUITE("Suite 8: Concurrent Multi-Threaded Query Stress Test");
 
     AssetArchive archive;
-    ASSERT_TRUE(archive.load_from_file(chd_path));
+    ASSERT_TRUE(archive.load_metadata_file(chd_path));
 
     TEST_CASE("8.1 8 Concurrent Threads x 1,000 Randomized Lookups (8,000 Total)") {
         constexpr int NUM_THREADS = 8;
@@ -821,44 +825,26 @@ void test_suite_8_concurrency(const std::string& chd_path) {
             workers.emplace_back([&, t]() {
                 std::mt19937 rng(static_cast<uint32_t>(1337 + t));
                 std::uniform_int_distribution<uint32_t> spr_dist(0, 2793);
-                std::uniform_int_distribution<uint32_t> snd_dist(0, 90);
                 std::uniform_int_distribution<uint32_t> anim_dist(0, 1343);
                 std::uniform_int_distribution<uint32_t> dir_dist(0, 7);
-
-                const auto& pal = archive.get_palette();
 
                 for (int q = 0; q < QUERIES_PER_THREAD; ++q) {
                     uint32_t sid = spr_dist(rng);
                     const Sprite& sp = archive.get_sprite(sid);
-                    if (sp.id != sid || sp.width == 0) {
+                    if (sp.id != sid || sp.width == 0 || sp.height == 0 || !sp.pixels.empty()) {
                         ++atomic_fails;
                     }
 
-                    // Mirrored
+                    // Mirrored metadata
                     const Sprite& mir = archive.get_mirrored_sprite(sid);
                     if (mir.width != sp.width) {
                         ++atomic_fails;
                     }
 
-                    // Directional
+                    // Directional metadata
                     Direction dir = static_cast<Direction>(dir_dist(rng));
                     const Sprite& dir_sp = archive.get_directional_sprite(sid, dir);
                     if (dir_sp.width != sp.width) {
-                        ++atomic_fails;
-                    }
-
-                    // RGBA32 conversion on sample
-                    if (q % 50 == 0) {
-                        auto rgba = sp.to_rgba32(pal);
-                        if (rgba.size() != static_cast<size_t>(sp.width) * sp.height * 4) {
-                            ++atomic_fails;
-                        }
-                    }
-
-                    // Audio
-                    uint32_t snd_id = snd_dist(rng);
-                    const SoundClip& snd = archive.get_sound(snd_id);
-                    if (snd.id != snd_id || snd.pcm_data.empty()) {
                         ++atomic_fails;
                     }
 
@@ -890,16 +876,16 @@ int main() {
               << "=======================================================\n";
 
     std::string assets_dir = locate_assets_dir();
-    std::string chd_path = assets_dir + "/ants.chd";
-    std::string map_dir = assets_dir + "/Maps";
+    std::string meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
+    std::string map_dir = std::string(ANTS_SOURCE_DIR) + "/assets/maps";
     std::string tiny_map = map_dir + "/TINY.LVL";
 
     std::cout << "Located Assets Directory: " << assets_dir << "\n";
-    std::cout << "Target CHD Path:          " << chd_path << "\n";
+    std::cout << "Target Metadata Path:     " << meta_path << "\n";
     std::cout << "Target Sample Map:        " << tiny_map << "\n";
 
-    if (!fs::exists(chd_path)) {
-        std::cerr << "ERROR: ants.chd not found at " << chd_path << "\n";
+    if (!fs::exists(meta_path)) {
+        std::cerr << "ERROR: anim_meta.bin not found at " << meta_path << "\n";
         return 1;
     }
     if (!fs::exists(tiny_map)) {
@@ -907,14 +893,12 @@ int main() {
         return 1;
     }
 
-    test_suite_1_exhaustive_sprites(chd_path);
-    test_suite_2_exhaustive_audio(chd_path);
-    test_suite_3_oob_lookups(chd_path, tiny_map);
-    test_suite_4_header_fuzzing(chd_path);
-    test_suite_5_table_fuzzing(chd_path);
+    test_suite_3_oob_lookups(meta_path, tiny_map);
+    test_suite_4_header_fuzzing(meta_path);
+    test_suite_5_table_fuzzing(meta_path);
     test_suite_6_lvl_fuzzing(tiny_map);
     test_suite_7_mirroring_math();
-    test_suite_8_concurrency(chd_path);
+    test_suite_8_concurrency(meta_path);
 
     std::cout << "\n=======================================================\n"
               << " ADVERSARIAL TEST SUMMARY\n"

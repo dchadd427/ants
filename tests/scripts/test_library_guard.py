@@ -26,7 +26,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from private_files import needs, present  # noqa: E402
 import community_maps  # noqa: E402
 import library_guard  # noqa: E402
-import map_previews  # noqa: E402
 
 TINY = os.path.join(REPO, "Original-Ants", "Maps", "TINY.LVL")
 
@@ -324,51 +323,6 @@ class ThePythonTools(Layout):
         self.assertEqual(community_maps.build(source, [self.sweep_entry("a map.lvl")], dest, originals={}), 1)
         self.assertEqual(community_maps.build(source, [self.sweep_entry("a map.lvl")], dest, originals={}), 1)      # (again, over its own files)
         self.assertEqual(sorted(os.listdir(dest)), ["a map.lvl", "maps.json"])
-
-    def test_map_previews_refuse_the_library(self):
-        def never_called(path):
-            raise AssertionError("a picture was drawn")
-        for folder in (self.community, os.path.join(self.layout, "COMMUNITY-MAPS"), os.path.join(self.work, "..", "Community-Maps")):
-            with self.assertRaises(library_guard.LibraryRefused, msg=folder):
-                map_previews.update(folder, os.path.join(folder, "previews"), never_called)
-        # the pictures in an ordinary folder, the maps in the library: the index would go beside the maps, so that is refused too
-        with self.assertRaises(library_guard.LibraryRefused):
-            map_previews.update(self.community, os.path.join(self.work, "pictures"), never_called)
-        self.assertFalse(os.path.exists(os.path.join(self.work, "pictures")))
-        # the maps in an ordinary folder, the pictures into the library (its previews folder, or a folder of its own)
-        elsewhere = os.path.join(self.work, "maps")
-        os.makedirs(elsewhere)
-        shutil.copyfile(TINY, os.path.join(elsewhere, "a.lvl"))
-        self.before = snapshot(self.layout)
-        for out in (os.path.join(self.community, "previews"), os.path.join(self.community, "mine"), os.path.join(self.originals, "pictures")):
-            with self.assertRaises(library_guard.LibraryRefused, msg=out):
-                map_previews.update(elsewhere, out, never_called)
-        # and the command: the default folder is the library itself
-        done = subprocess.run([sys.executable, os.path.join(REPO, "tools", "map_previews.py"), self.community, "--ants", sys.executable], capture_output=True, text=True, timeout=120)
-        if "Pillow" not in done.stderr and "PIL" not in done.stderr and present("tools/front_page_art/make_art.py"):          # (the pictures are drawn by the site's tool: a tree without it stops at the import, before the folder is looked at)
-            self.assertEqual(done.returncode, 2)
-            self.assertIn("map library", done.stderr)
-        self.assertUntouched()
-
-    def test_map_atlas_refuses_the_library(self):
-        for what, path in self.spellings()[:12]:
-            done = subprocess.run([sys.executable, os.path.join(REPO, "tools", "map_atlas.py"), path], capture_output=True, text=True, timeout=120)
-            self.assertEqual(done.returncode, 2, what)
-            self.assertIn("map library", done.stderr, what)
-            self.assertIn("nothing written", done.stderr, what)
-        self.assertUntouched()
-
-    @needs("tools/front_page_art/make_art.py")
-    def test_make_art_refuses_the_library(self):
-        try:
-            import PIL  # noqa: F401
-        except ImportError:
-            self.skipTest("Pillow is not installed (the pictures tool needs it)")
-        for what, path in self.spellings():
-            done = subprocess.run([sys.executable, os.path.join(REPO, "tools", "front_page_art", "make_art.py"), "--out", path], capture_output=True, text=True, timeout=120)
-            self.assertEqual(done.returncode, 2, what)
-            self.assertIn("map library", done.stderr, what)
-        self.assertUntouched()
 
     def spec(self, file, **extra):
         path = os.path.join(self.work, "spec.json")

@@ -105,6 +105,8 @@ public:
     // Queries
     bool is_channel_active(int channel_id) const;
     size_t active_channel_count() const;
+    uint32_t sound_count() const noexcept;
+    size_t sound_sample_count(uint32_t sound_id) const noexcept;
 
     // Listener / Spatial Positioning
     void set_listener_position(int32_t world_x, int32_t world_y);

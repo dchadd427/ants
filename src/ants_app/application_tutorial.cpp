@@ -71,17 +71,14 @@ std::string Application::resolve_tutorial_187_map_path() const {
     }
     if (!config_.data_root.empty()) {
         candidates.push_back(config_.data_root + "assets/maps/TINY.LVL");
-        candidates.push_back(config_.data_root + "Original-Ants/Maps/TINY.LVL");
     }
     candidates.push_back("assets/maps/TINY.LVL");
-    candidates.push_back("Original-Ants/Maps/TINY.LVL");
 #if defined(__EMSCRIPTEN__)
     candidates.push_back("/assets/maps/TINY.LVL");
 #else
     const std::string prog = program_folder();
     if (!prog.empty()) {
         candidates.push_back(prog + "assets/maps/TINY.LVL");
-        candidates.push_back(prog + "Original-Ants/Maps/TINY.LVL");
         candidates.push_back(prog + "../assets/maps/TINY.LVL");
         candidates.push_back(prog + "../../assets/maps/TINY.LVL");
         candidates.push_back(prog + "../../../assets/maps/TINY.LVL");

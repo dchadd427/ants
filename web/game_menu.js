@@ -90,7 +90,6 @@
         function available() { return ready() && styleReady && where() >= 0 && answered(); } // (the full menu: a match with nothing waiting)
 
         // ---- the page's own rows: its functions, by name ----
-        function is2dView() { return !!(doc && doc.body && doc.body.classList && doc.body.classList.contains('view-2d')); }
         function shapeNow() { return stage.getAttribute('data-aspect'); } // (a shape's name: the dropdown's entries are made from the page's one table of shapes, web/shapes.js, and the page's function takes a name)
         function pickWebResFn() {
             if (typeof page.pickWebResolution === 'function') return page.pickWebResolution;
@@ -134,7 +133,7 @@
             },
             web_resolution: {
                 dropdown: 'resolution',
-                has: function () { return !is2dView() && typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(shapeNow()); },
+                has: function () { return typeof getWebResFn() === 'function' && typeof pickWebResFn() === 'function' && !!webResTable(shapeNow()); },
                 read: function () { var fn = getWebResFn(); return normalizeWebRes(fn ? fn() : ''); },
                 write: function (val) { var fn = pickWebResFn(); if (fn) fn(val); }
             },
@@ -255,15 +254,14 @@
         // The picture's shape: the page's picker (a button and a list of the page's table, inside the panel), the quiet line under it that names the shape that fills the screen
         function dropdown(row, labelId, own) {
             var wrap = el('div', 'gm-ctl gm-pick'), host = wrap.appendChild(el('span', 'pick')), line = '';
-            var view2d = is2dView();
             function auto() { return !!(page.isAutomatic && page.isAutomatic()); }
-            function picLabel(r) { return page.shapes && typeof page.shapes.labelFor === 'function' ? page.shapes.labelFor(r, view2d) : (view2d ? r.text : (r.label || r.text)); }
+            function picLabel(r) { return page.shapes && typeof page.shapes.labelFor === 'function' ? page.shapes.labelFor(r, false) : (r.label || r.text); }
             function picAutoLabel() {
                 var now = ''; try { now = page.automatic ? page.automatic() : ''; } catch (e) { /* no shape */ }
-                if (page.shapes && typeof page.shapes.autoLabel === 'function') return page.shapes.autoLabel(now, view2d);
+                if (page.shapes && typeof page.shapes.autoLabel === 'function') return page.shapes.autoLabel(now, false);
                 var named = page.shapes && page.shapes.rowOf ? page.shapes.rowOf(now) : null;
                 var lbl = named ? named.label : now;
-                return view2d ? ('Automatic (now ' + lbl + ')') : (lbl ? ('Automatic (Match Screen \u00b7 ' + lbl + ')') : 'Automatic (Match Screen)');
+                return lbl ? ('Automatic (Match Screen \u00b7 ' + lbl + ')') : 'Automatic (Match Screen)';
             }
             var picker = page.picker({ doc: doc, win: win, host: host, id: 'gm-picture', labelledBy: labelId, className: 'gm-select', automatic: page.automatic, auto: auto(), labelFor: picLabel, autoLabel: page.automatic ? picAutoLabel : undefined, value: own.read(), onPick: function (name) { own.write(name); picker.set(own.read(), auto()); } });
             if (page.onShape) removers.push(page.onShape(function () { picker.set(own.read(), auto()); }));       // (the page says when the picture's shape or its source was settled: Automatic follows a turn of the phone while the panel is open, also when the shape stays the same)

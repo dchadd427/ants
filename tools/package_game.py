@@ -68,11 +68,17 @@ ICON_PNG = "assets/ui_3d/app_icon_3d.png"  # (the 3D app icon, 512 px: the macOS
 # What the game reads from its data folders, by name (relative to the repository, with the patterns of the files taken from each folder). A file that no pattern names is never packaged, so a folder
 # that also holds the original program (Original-Ants/Ants.exe, ignored by git) or anything else that is only on one machine cannot put it in a download.
 DATA = (
-    ("Original-Ants", ("ants.chd", "*.MID", "*.mp3", "LibreFranklin-*.ttf", "LibreFranklin-OFL.txt")),
-    ("Original-Ants/Maps", ("*.LVL",)),
-    ("assets/fonts", ("LibreBaskerville-*",)),
+    ("assets/metadata", ("anim_meta.bin", "ground_masks.png")),
+    ("assets/maps", ("*.LVL",)),
+    ("assets/audio/sfx", ("*.wav",)),
+    ("assets/audio/music", ("*.mp3",)),
+    ("assets/audio/midi", ("*.MID",)),
+    ("assets/fonts", ("LibreFranklin-*.ttf", "LibreFranklin-OFL.txt", "LibreBaskerville-*")),
     ("assets/tutorial", ("TUTORIAL.LVL",)),
     ("assets/ui_3d", ("*.png",)),
+    ("assets/ui_3d/cursors", ("*.png",)),
+    ("assets/ui_3d/lobby_art", ("*.png",)),
+    ("assets/ui_3d/map_previews_3d", ("*.png",)),
 )
 NOTICES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 DATA_ROOTS = ("Original-Ants", "assets")
@@ -194,10 +200,10 @@ def data_files(repo: Path = REPO) -> list[tuple[Path, str]]:
             check_content(entry, rel)
             files.append((entry, rel))
     names = {rel for _, rel in files}
-    if "Original-Ants/ants.chd" not in names:
-        raise PackageError("%s has no Original-Ants/ants.chd: the game cannot start without its archive" % repo)
-    if not any(rel.startswith("Original-Ants/Maps/") for rel in names):
-        raise PackageError("%s has no map (Original-Ants/Maps/*.LVL)" % repo)
+    if "assets/metadata/anim_meta.bin" not in names:
+        raise PackageError("%s has no assets/metadata/anim_meta.bin: the game cannot start without its animation metadata" % repo)
+    if not any(rel.startswith("assets/maps/") for rel in names):
+        raise PackageError("%s has no map (assets/maps/*.LVL)" % repo)
     return files
 
 
@@ -1115,7 +1121,7 @@ def check(args) -> int:
             check_data_names([n[len(resources):] for n in names if n.startswith(resources)], data_root)
         except PackageError as problem:
             problems.append(str(problem))
-        for needed in ("Original-Ants/ants.chd", "LICENSE", "THIRD_PARTY_NOTICES.md"):
+        for needed in ("assets/metadata/anim_meta.bin", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             if not is_plain_file(data_root / needed):
                 problems.append("%s is not in the package" % needed)
         problems += licenses_missing(os_name, packaged_libraries(os_name, names, resources), data_root)
@@ -1144,7 +1150,7 @@ def check(args) -> int:
         # Where the data came from: the game says where it took the face of its numbers from. That face is the package's own file whatever face draws the labels (Windows may have its own Franklin Gothic,
         # which comes first), so the line holds when the lookup of the data folder is right and fails when it is not.
         loaded = re.findall(r"\[Renderer\] Numbers font: (.+)", drew.stdout)
-        expected = os.path.realpath(data_root / "Original-Ants" / "LibreFranklin-Black.ttf")
+        expected = os.path.realpath(data_root / "assets" / "fonts" / "LibreFranklin-Black.ttf")
         if not loaded or os.path.realpath(loaded[0].strip()) != expected:
             problems.append("the program did not read its data from the package (the font of its numbers: %s, the package's own is %s)" % (loaded[0].strip() if loaded else "none", expected))
         if not getattr(args, "allow_dev_build", False):

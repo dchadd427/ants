@@ -38,7 +38,7 @@ static std::string locate_assets_dir() {
         "../../../Original-Ants"
     };
     for (const auto& path : candidates) {
-        if (fs::exists(path) && fs::exists(path + "/ants.chd")) {
+        if (fs::exists(path) && fs::exists(path + "/Maps/TINY.LVL")) {
             return path;
         }
     }
@@ -195,12 +195,16 @@ int main() {
     // -------------------------------------------------------------
     std::cout << "[STRESS 2] Corrupted CHD Headers and Tables to CHDParser...\n";
     {
-        std::string chd_path = assets_dir + "/ants.chd";
-        std::ifstream file(chd_path, std::ios::binary);
-        TEST_ASSERT(file.is_open());
-        std::vector<uint8_t> valid_hdr(1052);
-        file.read(reinterpret_cast<char*>(valid_hdr.data()), 1052);
-        TEST_ASSERT(file.gcount() == 1052);
+        // Synthetic valid 28-byte CHD header + 1024-byte palette (no retired ants.chd file needed)
+        std::vector<uint8_t> valid_hdr(1052, 0u);
+        auto put_u32 = [&](size_t off, uint32_t v) { std::memcpy(valid_hdr.data() + off, &v, 4); };
+        put_u32(0, 9u);       // version
+        put_u32(4, 1052u);    // table1_offset
+        put_u32(8, 1056u);    // table2_offset
+        put_u32(12, 1060u);   // table3_offset
+        put_u32(16, 1064u);   // table4_offset
+        put_u32(20, 0u);
+        put_u32(24, 1024u);   // palette_bytes
 
         // 2.1 size = 20 specifically
         {

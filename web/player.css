@@ -222,13 +222,6 @@ canvas.emscripten {
   -webkit-tap-highlight-color: transparent;
 }
 
-body.view-2d canvas.emscripten {
-  image-rendering: -moz-crisp-edges;
-  image-rendering: -webkit-crisp-edges;
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-}
-
 /* Fullscreen & iOS-only pseudo-fullscreen fallback */
 #game-stage:fullscreen,
 #game-stage:-webkit-full-screen,

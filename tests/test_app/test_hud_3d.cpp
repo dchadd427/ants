@@ -164,7 +164,7 @@ int main(int argc, char* argv[]) {
     std::cout << "=== test_hud_3d ===\n";
 
     ants::assets::AssetArchive archive;
-    if (!archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd")) {
+    if (!archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin")) {
         std::cerr << "FAIL: unable to load Original-Ants/ants.chd\n";
         return 1;
     }

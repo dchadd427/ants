@@ -13,6 +13,7 @@
 // The 540 maps of the library are the round-trip proof's (tests/test_sim/test_map_roundtrip.cpp).
 #include "ants_assets/lvl_checker.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_assets/lvl_core.hpp"
 #include "ants_assets/lvl_writer.hpp"
 #include "ants_test_paths.hpp"
 #include "lvl_bytes.hpp"
@@ -1209,10 +1210,9 @@ void w5_describe_rewrite() {
 // ------------------------------------------------------------------------------------------------------------------------------------------------------
 
 void w6_new_maps() {
-    const std::vector<uint8_t> chd = read_map(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
-    const std::vector<std::string> names = tile_names_from_chd(chd.data(), chd.size());
+    const std::vector<std::string> names = lvl_core::tile_names();
 
-    run_case("W6.1 The Tile Names Are Table 4 Of ants.chd: 1,344 Names Of At Most 10 Bytes (485 Is g01a, 245 BLACKHILL); Bytes That Are No Archive Give None", [&] {
+    run_case("W6.1 The Tile Names Are 1,344 Names Of At Most 10 Bytes (485 Is g01a, 245 BLACKHILL); Invalid Archive Bytes Give None", [&] {
         CHECK(names.size() == 1344u);
         if (names.size() != 1344u) return;
         size_t longest = 0;

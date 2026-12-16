@@ -19,6 +19,7 @@ tests/data/*.antsrep    -text
 # the stored answers of the map core (tests/data/lvl_core/): compared byte for byte with the core's output, which has LF only
 tests/data/lvl_core/**  -text
 # a byte copy of the licence text beside the game's own font, which the front page serves (tools/front_page_art/make_art.py)
+assets/fonts/LibreFranklin-OFL.txt  -text
 web/front/LibreFranklin-OFL.txt  -text
 
 # Binary files (no end-of-line conversion, no textual diff or merge)

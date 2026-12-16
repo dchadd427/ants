@@ -160,7 +160,7 @@ int test_menu_panel(int& checks) {
     g_failures = 0;
     group("panel", "the desktop's drawn settings menu: its place, its presses, its keys and its drawing");
     assets::AssetArchive arc;
-    const bool have_arc = arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
+    const bool have_arc = arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin");
     check(have_arc, "the archive is there");
     if (!have_arc) {
         checks += g_checks;

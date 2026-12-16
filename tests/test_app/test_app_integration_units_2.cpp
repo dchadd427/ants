@@ -415,8 +415,8 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
 
     TEST_CASE("12.40 Ant Lunchbox Sprite Render Order Layering (Lunchbox in Back)") {
         AssetArchive archive;
-        std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
-        ASSERT_TRUE(archive.load_chd(chd_path));
+        std::string chd_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
+        ASSERT_TRUE(archive.load_metadata_file(chd_path));
 
         // Test holding directional walk animations and base entry animations across all ant types
         std::vector<std::string> test_anims = {
@@ -519,8 +519,8 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
         sim.init_test_world(60, 60, 100, 60000);
 
         AssetArchive archive;
-        std::string chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
-        ASSERT_TRUE(archive.load_chd(chd_path));
+        std::string chd_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
+        ASSERT_TRUE(archive.load_metadata_file(chd_path));
 
         AntType types[6] = {AntType::Worker, AntType::Bomber, AntType::Fire,
                             AntType::Thief, AntType::Combat, AntType::Swimmer};
@@ -1241,7 +1241,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
     TEST_CASE("12.61 Authentic Cursors, Edge Panning, Click Markers & Selection Brackets") {
         // 1. Asset verification in ants.chd
         AssetArchive archive;
-        ASSERT_TRUE(archive.load_chd("Original-Ants/ants.chd"));
+        ASSERT_TRUE(archive.load_metadata_file("assets/metadata/anim_meta.bin"));
 
         // Cursors
         ASSERT_TRUE(archive.animation_count() > 54);
@@ -1554,7 +1554,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_2() {
 
     TEST_CASE("12.66 Selection Bracket (*ears) Table 4 Duration Millisecond Time Mapping") {
         AssetArchive archive;
-        bool loaded = archive.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
+        bool loaded = archive.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin");
         ASSERT_TRUE(loaded);
 
         // 1. dogears (Anim 58) & c_dogears (Anim 149): 4 frames @ 250ms each (1000ms loop)

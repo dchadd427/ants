@@ -216,35 +216,19 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(wy, 50);
     } TEST_END();
 
-    TEST_CASE("CLI defaults interactive desktop to 3D, keeps --headless 2D, and parses --gl-backend / --view 2d|3d") {
+    TEST_CASE("CLI defaults interactive launches to 3D unconditionally, keeps --headless non-GL, and rejects --view 2d") {
         const ApplicationConfig def = parse_cli({});
-#if defined(__EMSCRIPTEN__)
-        ASSERT_FALSE(def.gl_backend);
-        ASSERT_EQ(def.view_mode, ApplicationConfig::ViewMode::View2D);
-#else
         ASSERT_TRUE(def.gl_backend);
-        ASSERT_EQ(def.view_mode, ApplicationConfig::ViewMode::View3D);
-#endif
-        ASSERT_FALSE(def.view_mode_given);
+        ASSERT_TRUE(def.startup_error.empty());
 
         const ApplicationConfig hl = parse_cli({"--headless"});
         ASSERT_FALSE(hl.gl_backend);
-        ASSERT_EQ(hl.view_mode, ApplicationConfig::ViewMode::View2D);
-        ASSERT_FALSE(hl.view_mode_given);
-
-        const ApplicationConfig gl = parse_cli({"--headless", "--gl-backend"});
-        ASSERT_TRUE(gl.gl_backend);
-        ASSERT_TRUE(gl.startup_error.empty());
+        ASSERT_TRUE(hl.startup_error.empty());
 
         const ApplicationConfig v2 = parse_cli({"--view", "2d"});
-        ASSERT_EQ(v2.view_mode, ApplicationConfig::ViewMode::View2D);
-        ASSERT_TRUE(v2.view_mode_given);
-        ASSERT_FALSE(v2.gl_backend);
-        ASSERT_TRUE(v2.startup_error.empty());
+        ASSERT_FALSE(v2.startup_error.empty());
 
         const ApplicationConfig v3 = parse_cli({"--view", "3d"});
-        ASSERT_EQ(v3.view_mode, ApplicationConfig::ViewMode::View3D);
-        ASSERT_TRUE(v3.view_mode_given);
         ASSERT_TRUE(v3.gl_backend);
         ASSERT_TRUE(v3.startup_error.empty());
 
@@ -332,7 +316,7 @@ int main(int argc, char* argv[]) {
 
             TEST_CASE("Real OpenGL Core Renderer::render_world_image and full frame match Sdl2dBackend on TINY.LVL") {
                 ants::assets::AssetArchive arc;
-                ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+                ASSERT_TRUE(arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
                 ants::assets::LevelData lvl;
                 ASSERT_TRUE(lvl.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL"));
                 ants::sim::SimulationEngine sim;
@@ -393,7 +377,7 @@ int main(int argc, char* argv[]) {
 
             TEST_CASE("Real OpenGL Core Gl2dBackend floating text maintains consistent physical scaling across 1x and 2x output sizes") {
                 ants::assets::AssetArchive arc;
-                ASSERT_TRUE(arc.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+                ASSERT_TRUE(arc.load_metadata_file(std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin"));
                 constexpr int32_t kCw = 960;
                 constexpr int32_t kCh = 540;
                 auto render_and_measure = [&](int32_t out_w, int32_t out_h, double& w_norm, double& h_norm, double& cx_norm, double& cy_norm) {
@@ -464,7 +448,7 @@ int main(int argc, char* argv[]) {
         ApplicationConfig cfg;
         cfg.headless = true;
         cfg.gl_backend = true;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         cfg.default_map_path = std::string(ORIGINAL_ASSETS_DIR) + "/Maps/TINY.LVL";
         cfg.start_in_map_select = false;

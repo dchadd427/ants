@@ -338,10 +338,8 @@ int main(int argc, char* argv[]) {
         cfg.headless = true;
         cfg.screenshot_path = "launch_sync_test_unused.png";
         cfg.screenshot_frames = 1000000;
-        cfg.view_mode = ants::app::ApplicationConfig::ViewMode::View3D;
-        cfg.view_mode_given = true;
         cfg.skip_intro = true;
-        cfg.chd_path = std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd";
+        cfg.anim_meta_path = std::string(ANTS_SOURCE_DIR) + "/assets/metadata/anim_meta.bin";
         cfg.maps_dir = std::string(ORIGINAL_ASSETS_DIR) + "/Maps";
         cfg.net_role = ants::app::ApplicationConfig::NetRole::Join;
         cfg.net_room = "room-1";

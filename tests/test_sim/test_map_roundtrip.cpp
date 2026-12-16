@@ -16,6 +16,7 @@
 // The counts of the library (and of the dictionaries by the rule of the original maps) are those of docs/MAP_FORMAT.md. `test_map_roundtrip --ticks N` plays N ticks
 // instead (the time of a CI run is the reason for the default), `--only TEXT` only the maps whose names hold TEXT (and checks no count).
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_assets/lvl_core.hpp"
 #include "ants_assets/lvl_writer.hpp"
 #include "ants_sim/sim_engine.hpp"
 #include "ants_test_paths.hpp"
@@ -457,9 +458,8 @@ int main(int argc, char* argv[]) {
     size_t largest_file_rewrite = 0;
     std::vector<std::string> beyond_new_limits;     // the maps whose rewrite LevelLimits::for_new_maps() refuses, with the reason
     std::vector<std::string> files_beyond;          // the files that a reader with those limits refuses as they are (before a rewrite), with the reason
-    const std::vector<uint8_t> archive = ants_test::read_file_bytes(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd");
-    const std::vector<std::string> tile_names = ants::assets::tile_names_from_chd(archive.data(), archive.size());
-    check(tile_names.size() == 1344u, "the tile names of ants.chd");
+    const std::vector<std::string> tile_names = ants::assets::lvl_core::tile_names();
+    check(tile_names.size() == 1344u, "the 1,344 tile names of lvl_core");
     int originals_rule = 0;                         // maps whose dictionary is the one of the original maps' rule (dictionary_of_used_tiles)
     int players_rule = 0;
     for (const ants_test::LibraryMap& m : maps) {

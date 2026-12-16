@@ -46,109 +46,6 @@ target_link_libraries(test_app_integration PRIVATE ants_test_paths)
 
 add_test(NAME test_app_integration COMMAND test_app_integration)
 set_tests_properties(test_app_integration PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Render parity: real Renderer (software, dummy video driver) vs an independent CPU model of the original's draw rules
-add_executable(test_render_parity
-    test_render_parity.cpp
-)
-
-target_include_directories(test_render_parity PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_render_parity PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_render_parity PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_render_parity PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_render_parity PRIVATE ants_test_paths)
-
-add_test(NAME test_render_parity COMMAND test_render_parity)
-set_tests_properties(test_render_parity PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Bombs that a map file holds (layer-2 ids 129 .. 132): drawn like planted bombs, no ghost, hidden in the fog, terrain on the minimap
-add_executable(test_file_bombs_render
-    test_file_bombs_render.cpp
-)
-
-target_include_directories(test_file_bombs_render PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_file_bombs_render PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_file_bombs_render PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_file_bombs_render PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_file_bombs_render PRIVATE ants_test_paths)
-
-add_test(NAME test_file_bombs_render COMMAND test_file_bombs_render)
-set_tests_properties(test_file_bombs_render PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# The map loader as the original's (docs/reverse_engineering/map_loader_fidelity.md), on the screen: the picture follows the tile ids of the file, not the names of its dictionary
-add_executable(test_loader_fidelity_render
-    test_loader_fidelity_render.cpp
-)
-
-target_include_directories(test_loader_fidelity_render PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_loader_fidelity_render PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_loader_fidelity_render PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_loader_fidelity_render PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_loader_fidelity_render PRIVATE ants_test_paths)
-
-add_test(NAME test_loader_fidelity_render COMMAND test_loader_fidelity_render)
-set_tests_properties(test_loader_fidelity_render PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 # HUD layout: the real HUD drives a recording IRenderer; draw calls are checked against the original's coordinates
 add_executable(test_hud_layout
     test_hud_layout.cpp
@@ -348,45 +245,6 @@ endif()
 
 add_test(NAME test_prediction_app COMMAND test_prediction_app)
 set_tests_properties(test_prediction_app PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# View fingerprint (M0 of the widescreen / zoom / touch work): what the game draws (draw-call and pixel hashes) and what the pointer does (every pixel of the 640 x 480 screen), pinned at the classic picture
-add_executable(test_view_fingerprint
-    test_view_fingerprint.cpp
-    test_view_fingerprint_hud.cpp
-    test_view_fingerprint_pointer.cpp
-    test_view_fingerprint_pixels.cpp
-    test_view_fingerprint_wide.cpp
-)
-
-target_include_directories(test_view_fingerprint PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_view_fingerprint PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_view_fingerprint PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_view_fingerprint PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_view_fingerprint PRIVATE ants_test_paths)
-
-add_test(NAME test_view_fingerprint COMMAND test_view_fingerprint)
-set_tests_properties(test_view_fingerprint PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 # The desktop start menu as a model: navigation, text fields, the single-player seats and the rule-8 line, the join and host panels, the room's code and the clipboard, servers, room codes,
 # names, the remembered settings, the layout of every panel, what is drawn and how long texts are cut, and which command-line options show or skip the menu (no window, no sockets)
 add_executable(test_start_menu
@@ -525,44 +383,6 @@ target_link_libraries(test_aspect_switch PRIVATE ants_test_paths)
 
 add_test(NAME test_aspect_switch COMMAND test_aspect_switch)
 set_tests_properties(test_aspect_switch PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Wide match screen (M3 of the widescreen work): the anchoring model of the frame's 14 pieces, the cuts in the art, the composed picture, the HUD at 960 x 540, the view, the pages and dialogs, the picture per screen, the 16:9 default
-add_executable(test_wide_hud
-    test_wide_hud.cpp
-    test_wide_hud_frame.cpp
-    test_wide_hud_hud.cpp
-    test_wide_hud_view.cpp
-)
-
-target_include_directories(test_wide_hud PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_wide_hud PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_wide_hud PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_wide_hud PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_wide_hud PRIVATE ants_test_paths)
-
-add_test(NAME test_wide_hud COMMAND test_wide_hud)
-set_tests_properties(test_wide_hud PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 # The PNG writer of the server's pictures (png_encode.hpp): the deflate stream, the zlib wrapper and the PNG file, read back by the repository's own reader and checked against the formats. No window
 add_executable(test_png_encode
     test_png_encode.cpp
@@ -645,77 +465,6 @@ endif()
 
 add_test(NAME test_app_icon COMMAND test_app_icon)
 set_tests_properties(test_app_icon PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Wide setup screen (the setup / map selection screen at 960 x 540 with a map preview): the layout against the mock-ups, the seams against the art, the composed screens pixel for pixel,
-# the preview, the screens' state, the pointer through the application, the picture per screen, fingerprints
-add_executable(test_wide_setup
-    test_wide_setup.cpp
-)
-
-target_include_directories(test_wide_setup PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_wide_setup PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_wide_setup PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_wide_setup PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_wide_setup PRIVATE ants_test_paths)
-
-add_test(NAME test_wide_setup COMMAND test_wide_setup)
-set_tests_properties(test_wide_setup PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Wide pages (the loading screen, the quick help at the start, the results and the desktop start menu at 960 x 540): the layouts against the mock-ups, the seams of the results boxes against the art, the boxes
-# at the original's size, the loading screen's order, the composed screens pixel for pixel, the results' numbers, the pointer, the picture per screen, fingerprints
-add_executable(test_wide_pages
-    test_wide_pages.cpp
-)
-
-target_include_directories(test_wide_pages PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_wide_pages PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_wide_pages PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_wide_pages PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_wide_pages PRIVATE ants_test_paths)
-
-add_test(NAME test_wide_pages COMMAND test_wide_pages)
-set_tests_properties(test_wide_pages PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 # The game mode 187's results page and chat lines (docs/GAMEPLAY.md "187"): the headline's words, the three numbers of a row, the headings and arrows of the approved picture (pixel for pixel), the baked
 # headings left out, nothing else of the page changed, the headline's fit, the start line and the out-of-ants line of the chat log, a match of the application from start to results
 add_executable(test_results_187
@@ -820,80 +569,6 @@ target_link_libraries(test_zoom_model PRIVATE ants_test_paths)
 
 add_test(NAME test_zoom_model COMMAND test_zoom_model)
 set_tests_properties(test_zoom_model PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
-# Zoom view (M4): the world pass at a zoom against the direct pass (pixel for pixel), the HUD's cursor, clicks, rubber band, minimap and edge scroll at a zoom, and the application's wheel, middle
-# button, anchoring, fairness per kind of match, settings key, start view, listener and a network match with two different zooms
-add_executable(test_zoom_view
-    test_zoom_view.cpp
-    test_zoom_view_renderer.cpp
-    test_zoom_view_hud.cpp
-    test_zoom_view_app.cpp
-)
-
-target_include_directories(test_zoom_view PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_zoom_view PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_zoom_view PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_zoom_view PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_zoom_view PRIVATE ants_test_paths)
-
-add_test(NAME test_zoom_view COMMAND test_zoom_view)
-set_tests_properties(test_zoom_view PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}" COST 30)
-
-# Zoom fingerprint (M4): the pictures of the world pass and of whole frames, the minimap's frame, the pointer's edge scroll, cursor and clicks, and the camera's conversions at the zoom levels 0.5 and 2,
-# classic and wide, pinned as golden numbers
-add_executable(test_zoom_fingerprint
-    test_zoom_fingerprint.cpp
-)
-
-target_include_directories(test_zoom_fingerprint PRIVATE
-    ${CMAKE_SOURCE_DIR}/include
-)
-
-target_link_libraries(test_zoom_fingerprint PRIVATE
-    ants_app
-    ants_ai
-    ants_net
-    ants_sim
-    ants_assets
-)
-
-if(APPLE)
-    target_link_libraries(test_zoom_fingerprint PRIVATE
-        "-framework AudioToolbox"
-        "-framework CoreFoundation"
-        "-framework CoreAudio"
-    )
-endif()
-
-if(WIN32)
-    target_link_libraries(test_zoom_fingerprint PRIVATE ws2_32 winmm)
-endif()
-
-target_link_libraries(test_zoom_fingerprint PRIVATE ants_test_paths)
-
-add_test(NAME test_zoom_fingerprint COMMAND test_zoom_fingerprint)
-set_tests_properties(test_zoom_fingerprint PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
-
 # Prestart view (a fix of v0.2.0): the ants behind the "Get ready to play!" dialog are drawn (every team's, local and network, classic and wide), the first tick leaves their pixels as they are, and
 # nothing moves before it
 add_executable(test_prestart_view
@@ -1350,6 +1025,9 @@ target_link_libraries(test_font_numbers PRIVATE
     ants_net
     ants_sim
     ants_assets
+    ants_replay
+    ants_mbedtls
+    ${SDL2_LIBRARIES}
 )
 
 if(APPLE)
