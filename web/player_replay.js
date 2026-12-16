@@ -98,7 +98,46 @@
     function lengthSeconds() { return info && info.turns ? Math.floor(info.turns / TPS) : 0; }
     function headLength() { return info && info.turns ? lengthSeconds() : (!headPending && isReadyToPlay && get(VALUE.complete) === 1 ? Math.floor(get(VALUE.total) / TPS) : 0); }
 
+    function syncFollowUi(curFollow) {
+        var names = [];
+        function press(button, active) {
+            button.setAttribute('aria-pressed', String(active));
+            button.classList.toggle('is-focused', active);
+        }
+        [].forEach.call(document.querySelectorAll('#r-meta .chip[data-seat]'), function (chip) {
+            var seat = Number(chip.dataset.seat);
+            var nmEl = chip.querySelector('.nm');
+            names[seat] = nmEl ? nmEl.textContent : '';
+            press(chip, seat === curFollow);
+        });
+        var all = document.querySelector('#r-meta .focus-all');
+        if (all) press(all, curFollow === -1);
+        [].forEach.call(document.querySelectorAll('#follow-bar button'), function (button) {
+            var seat = Number(button.dataset.f);
+            button.setAttribute('aria-checked', String(seat === curFollow));
+            if (seat === -1) return;
+            button.hidden = !names[seat];
+            var label = button.querySelector('.follow-name');
+            if (label && label.textContent !== (names[seat] || '')) label.textContent = names[seat] || '';
+            button.title = names[seat] ? names[seat] + ' (key ' + (seat + 1) + ')' : '';
+        });
+    }
+
     function setHeader() {
+        populateHeader();
+        var meta = $('r-meta');
+        if (shown !== 'over' && meta && meta.querySelector('.chip[data-seat]')) {
+            var all = el('button', 'focus-all', 'All');
+            all.type = 'button';
+            all.dataset.f = '-1';
+            all.setAttribute('aria-pressed', 'true');
+            all.title = 'Follow all players (key 0)';
+            meta.appendChild(all);
+        }
+        syncFollowUi(isReadyToPlay ? get(VALUE.follow) : -1);
+    }
+
+    function populateHeader() {
         if (OWN) { OWN.header(info, headLength(), !!(info && info.turns && !info.over)); return; }
         var title = $('r-title'), meta = $('r-meta');
         if (!title || !meta) return;
@@ -320,13 +359,7 @@
         [].forEach.call($('speed').querySelectorAll('button'), function (b) {
             b.setAttribute('aria-checked', String(Math.round(parseFloat(b.dataset.s) * 100) === speed));
         });
-        var followBar = $('follow-bar');
-        if (followBar) {
-            var curFollow = ready ? get(VALUE.follow) : -1;
-            [].forEach.call(followBar.querySelectorAll('button'), function (b) {
-                b.setAttribute('aria-checked', String(parseInt(b.dataset.f, 10) === curFollow));
-            });
-        }
+        syncFollowUi(ready ? get(VALUE.follow) : -1);
         $('rbar').style.opacity = ready ? '' : '.55';
         $('rbar').style.pointerEvents = ready ? '' : 'none';
         if (jumping) {
@@ -584,6 +617,19 @@
             }
         }
     }, true);
+
+    var metaEl = $('r-meta');
+    if (metaEl) metaEl.addEventListener('click', function (ev) {
+        if (!isReadyToPlay || shown) return;
+        var button = ev.target.closest('.chip[data-seat], .focus-all');
+        if (!button) return;
+        var seat = button.classList.contains('focus-all') ? -1 : Number(button.dataset.seat);
+        var cur = get(VALUE.follow);
+        var target = seat === cur ? -1 : seat;
+        command(DO.follow, target);
+        lastKey = '';
+        tick();
+    });
 
     var followBarEl = $('follow-bar');
     if (followBarEl) {

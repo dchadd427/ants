@@ -203,6 +203,21 @@ class TheLiveGlue(unittest.TestCase):
         for words in ("Jump to live", ">Live<", ">REPLAY<"):
             self.assertIn(words, self.page, words)
 
+    def test_header_camera_controls_and_fullscreen_roster(self):
+        self.assertIn("var metaEl = $('r-meta')", self.glue)
+        self.assertEqual(self.glue.count("metaEl.addEventListener('click'"), 1)
+        self.assertIn("closest('.chip[data-seat], .focus-all')", self.glue)
+        self.assertIn("contains('focus-all') ? -1 : Number(button.dataset.seat)", self.glue)
+        self.assertIn("var target = seat === cur ? -1 : seat;", self.glue)
+        self.assertIn("command(DO.follow, target);", self.glue)
+        self.assertIn("el('button', 'focus-all', 'All')", self.glue)
+        self.assertIn("press(all, curFollow === -1)", self.glue)
+        self.assertIn("syncFollowUi(isReadyToPlay ? get(VALUE.follow) : -1)", self.glue)
+        self.assertIn("button.hidden = !names[seat]", self.glue)
+        self.assertIn("label.textContent = names[seat]", self.glue)
+        self.assertIn("display: none", block(self.css, ".rbar:not(.over) #follow-bar {"))
+        self.assertIn("grid-column: 1 / -1", block(self.css, ".rbar.over #follow-bar {"))
+
     def test_the_game_is_started_to_follow_the_file_and_told_each_time_there_is_more(self):
         self.assertIn("live: 7, limit: 8, complete: 9", self.glue)                                           # (the game's ReplayValue: src/ants_app/application.cpp)
         self.assertIn("extend: 5, liveOver: 6", self.glue)                                                   # (and its ReplayControl)

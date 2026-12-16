@@ -1,5 +1,13 @@
 # Replays
 
+## Live stats and camera controls
+
+In the desktop and web lobby, hover over a live match or tab to its card to see the roster and current stats (#86). Move the pointer onto the table to keep reading. Escape dismisses it without moving focus. A dash means the server has no value for that seat. A **Left** label means the seat has a null score. In Mode 187 (#98), live cards show each seat's kill score, living ants, and elimination (`OUT`) or `Left` status along with the remaining active colony count, and kills determine the lead in the popover.
+
+In a web replay or live broadcast, select a player’s name to follow that seat (#88). Select the same name again or choose **All** to reset. Keys **1–4** select seats by color and **0** resets. In fullscreen the playback bar shows the same roster, including any gaps in seat numbers.
+
+The renderer tests cover both lobby layouts and polling. The web replay checks cover named controls, local recordings and the fullscreen roster. On Windows, run the mutant spec checks on an LF-normalized copy because the runner compares literal source text.
+
 A match of this game is its starting data (the map, the seed, who plays, the teams) plus the orders that the players gave, turn by turn: the engine is deterministic, so the same data and the same orders give the same match on every machine. A replay file holds exactly that, and a few checks that say whether a machine plays it out the same way. `replay_tool` reads a file, plays the match again with no window, and lists every order with its time, its place and the types of the ants that got it.
 
 **Built:** recording in the desktop game; the file; `replay_tool`; the game server keeps the matches that its rooms play (the browser's matches too) for up to 90 days and lists and gives them out, and lists the ones that run now and gives out each as far as it has gone ("On the game server" below); the site's pages of the match history (every match, one match with its stats and its replay, the matches that run now: "The match pages") and the player in the game page ("Watching a replay"); the stats that the replay pass keeps with every record (over time, activity, combat, ants and economy: "The stats of a replay pass"), shown on the match page as a band of highlights, "Over time" and "Activity"; computer players' matches saved by `bot_arena --save-replays`, which show in the same list ("Matches of computer players"). **Not built yet:** a seat's point of view, the match page's sections for combat and for ants and economy (their numbers are kept), and what only an event sink in the engine can tell (what caused each hit, which ant struck); this page says what exists.

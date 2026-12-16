@@ -1882,4 +1882,61 @@ void run_replay_tests() {
         }
         ASSERT_TRUE(saw_pub5 && saw_priv9 && saw_raw && saw_bot3);
     } TEST_END();
+
+    TEST_CASE("S3.373 GET /live Emits Compact Per-Player Live Stats Arrays (kills, deaths, hatches, ants) Aligned With players/scores/sides Once First Turn Runs") {
+        ReplayClock clock;
+        World w;
+        std::string why;
+        ASSERT_TRUE(w.mgr.enable_replays(replay_config("live-stats", &clock), false, why));
+
+        RoomSpec bot = spec_of("STATS-1", 4);
+        bot.bots = {
+            ai::BotSpec{0, "standard", ai::Level::Medium},
+            ai::BotSpec{1, "standard", ai::Level::Medium},
+            ai::BotSpec{2, "standard", ai::Level::Medium},
+            ai::BotSpec{3, "standard", ai::Level::Medium},
+        };
+        bot.bots_only = true;
+        bot.early_start = false;
+        bot.reconnect = false;
+        bot.wait_ms = 1000;
+        ASSERT_TRUE(w.mgr.create_room(bot, w.now).ok);
+
+        const auto live = [&w]() { return replay_json_of(public_call(w.mgr, "GET", "/live")); };
+        bool saw_turn0 = false;
+        for (int guard = 0; guard < 2000; ++guard) {
+            const ctl::JsonValue j = live();
+            if (j.get("live").size() == 1) {
+                const ctl::JsonValue& e = j.get("live").at(0);
+                const int64_t turns = e.get("turns").as_int_or(-1);
+                if (turns == 0) {
+                    saw_turn0 = true;
+                    ASSERT_TRUE(e.find("kills") == nullptr && e.find("deaths") == nullptr && e.find("hatches") == nullptr && e.find("ants") == nullptr);
+                } else if (turns >= 40) {
+                    break;
+                }
+            }
+            w.run(10);
+        }
+        ASSERT_TRUE(saw_turn0);
+
+        const ctl::JsonValue j = live();
+        ASSERT_EQ(j.get("live").size(), size_t{1});
+        const ctl::JsonValue& e = j.get("live").at(0);
+        ASSERT_TRUE(e.get("scores").is_array() && e.get("scores").size() == 4);
+        ASSERT_TRUE(e.get("sides").is_array() && e.get("sides").size() == 4);
+        ASSERT_TRUE(e.get("kills").is_array() && e.get("kills").size() == 4);
+        ASSERT_TRUE(e.get("deaths").is_array() && e.get("deaths").size() == 4);
+        ASSERT_TRUE(e.get("hatches").is_array() && e.get("hatches").size() == 4);
+        ASSERT_TRUE(e.get("ants").is_array() && e.get("ants").size() == 4);
+        int64_t total_living = 0;
+        for (size_t i = 0; i < 4; ++i) {
+            ASSERT_TRUE(e.get("kills").at(i).is_int() && e.get("kills").at(i).as_int_or(-1) >= 0);
+            ASSERT_TRUE(e.get("deaths").at(i).is_int() && e.get("deaths").at(i).as_int_or(-1) >= 0);
+            ASSERT_TRUE(e.get("hatches").at(i).is_int() && e.get("hatches").at(i).as_int_or(-1) >= 0);
+            ASSERT_TRUE(e.get("ants").at(i).is_int() && e.get("ants").at(i).as_int_or(-1) >= 0);
+            total_living += e.get("ants").at(i).as_int_or(0);
+        }
+        ASSERT_TRUE(total_living > 0);
+    } TEST_END();
 }
