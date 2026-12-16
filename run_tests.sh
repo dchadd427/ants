@@ -385,6 +385,7 @@ define_suites() {
     suite "3.53"   app    1 "test_map_catalog_cache"     "Map Catalog Cache (test_map_catalog_cache)"               "MAP CATALOG CACHE SUITE (local map catalog caching and validation)" 'env -u ANTS_TEST_FILTER "./$BUILD_DIR/tests/test_app/test_map_catalog_cache"' 'cost=2'
     suite "3.54"   app    1 "test_tutorial"              "Interactive Tutorial (test_tutorial)"                     "INTERACTIVE TUTORIAL SUITE (lesson progression and UI integration)" 'env -u ANTS_TEST_FILTER "./$BUILD_DIR/tests/test_app/test_tutorial"' 'cost=3'
     suite "3.55"   app    1 "test_hotkeys"               "Custom Hotkeys (test_hotkeys)"                            "CUSTOM HOTKEYS SUITE (keybinding parsing, persistence, and dispatch)" 'env -u ANTS_TEST_FILTER "./$BUILD_DIR/tests/test_app/test_hotkeys"' 'cost=2'
+    suite "3.56"   app    1 "test_launch_sync_3d"        "Locked Launch Sync Screen (test_launch_sync_3d)"          "LOCKED LAUNCH SYNC SCREEN SUITE (Issue #111: locked Waiting for players to connect screen, seat Connected/Loading status, mutation blocking)" 'env -u ANTS_TEST_FILTER "./$BUILD_DIR/tests/test_app/test_launch_sync_3d"' 'cost=2'
 
     # The suites of the game server and its libraries (the database, the control interface, the history service, the picture maker, the application tests that run a real room), for the tree
     # that has them: tests/suites_server.sh calls `suite` the same way and is read here, so that the table, the tiers, --fast and --list know them. Without the file this table is all there is.
