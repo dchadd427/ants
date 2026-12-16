@@ -3039,11 +3039,13 @@
     const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
     const teams = [...new Set(sides.filter((side, i) =>
       Number.isInteger(side) && sides.indexOf(side) !== i))];
+    const hasTeams = teams.length > 0;
     const is187 = match.mode === '187';
+    const hasIndividual = Array.isArray(match.individual_scores);
     const head = el('div', 'lsp-head');
     head.appendChild(el('strong', '', match.title?.trim() || formatMapLabel(match.map)));
     head.appendChild(el('span', 'lsp-pill', is187 ? 'Mode 187' : 'Highest Score'));
-    if (teams.length) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
+    if (hasTeams) head.appendChild(el('span', 'lsp-pill lsp-team', 'Allies'));
     const clock = el('span', 'lsp-clock', formatMatchClock(match.seconds ?? match.turns / 20));
     head.appendChild(clock);
 
@@ -3055,14 +3057,83 @@
       headers.appendChild(el('th', '', label)).scope = 'col';
     }
     const body = table.appendChild(el('tbody'));
-    const leaders = is187 ? (Array.isArray(match.kills) ? match.kills : match.scores) : match.scores;
-    const best = Math.max(0, ...players.map((_, i) => leaders?.[i] || 0));
-    players.forEach((raw, i) => {
-      const player = parseLivePlayerEntry(raw, i);
+
+    const statOf = (key, i) => {
+      let stat = match[key]?.[i];
+      if (is187 && key === 'kills' && !Number.isFinite(stat) && Number.isFinite(match.scores?.[i])) {
+        stat = match.scores[i];
+      }
+      return Number.isFinite(stat) ? stat : null;
+    };
+
+    const scoreOf = (i, allied) => {
+      if (match.scores?.[i] === null) return null;
+      if (allied && hasIndividual) {
+        const indiv = match.individual_scores[i];
+        if (indiv === null) return null;
+        if (Number.isFinite(indiv)) return indiv;
+      }
+      const fallback = match.scores?.[i];
+      return Number.isFinite(fallback) ? fallback : null;
+    };
+
+    const teamCombinedScore = (indices) => {
+      for (const idx of indices) {
+        if (Number.isFinite(match.scores?.[idx])) return match.scores[idx];
+      }
+      return null;
+    };
+
+    const sumStat = (key, indices) => {
+      let total = 0;
+      let any = false;
+      for (const idx of indices) {
+        const val = statOf(key, idx);
+        if (val !== null) {
+          total += val;
+          any = true;
+        }
+      }
+      return any ? total : null;
+    };
+
+    const groups = [];
+    if (hasTeams) {
+      const seenSides = new Map();
+      players.forEach((_, i) => {
+        const sideKey = Number.isInteger(sides[i]) ? sides[i] : 'solo:' + i;
+        let grp = seenSides.get(sideKey);
+        if (!grp) {
+          grp = { side: sideKey, teamIdx: teams.indexOf(sideKey), indices: [] };
+          seenSides.set(sideKey, grp);
+          groups.push(grp);
+        }
+        grp.indices.push(i);
+      });
+    } else {
+      players.forEach((_, i) => {
+        groups.push({ side: i, teamIdx: -1, indices: [i] });
+      });
+    }
+
+    const groupLeaderVal = (grp) => {
+      if (is187) {
+        const val = sumStat('kills', grp.indices);
+        return val !== null ? val : 0;
+      }
+      const val = teamCombinedScore(grp.indices);
+      return val !== null ? val : 0;
+    };
+    const best = Math.max(0, ...groups.map(groupLeaderVal));
+
+    const appendPlayerRow = (i, teamIdx, isLeader) => {
+      const player = parseLivePlayerEntry(players[i], i);
       const isLeft = match.scores?.[i] === null;
       const isOut = is187 && !isLeft && match.ants?.[i] === 0 && Number(match.deaths?.[i]) > 0;
+      const allied = teamIdx !== -1;
       const rowCls = [
-        best > 0 && leaders?.[i] === best ? 'lsp-leader' : '',
+        allied ? 'lsp-team-member' : '',
+        isLeader ? 'lsp-leader' : '',
         isOut || isLeft ? 'lsp-out' : '',
       ].filter(Boolean).join(' ');
       const row = body.appendChild(el('tr', rowCls));
@@ -3075,19 +3146,37 @@
       identity.appendChild(nameEl);
       if (player.bot) identity.appendChild(el('span', 'lsp-pill',
         player.botDifficulty ? 'BOT · ' + player.botDifficulty : 'BOT'));
-      const team = teams.indexOf(sides[i]);
-      if (team !== -1) identity.appendChild(el('span', 'lsp-pill lsp-team', 'T' + (team + 1)));
+      if (allied) identity.appendChild(el('span', 'lsp-pill lsp-team', 'T' + (teamIdx + 1)));
       if (isLeft) identity.appendChild(el('span', 'lsp-pill', 'Left'));
       else if (isOut) identity.appendChild(el('span', 'lsp-pill lsp-eliminated', 'Out'));
       for (const label of columns) {
         const key = label === 'Score' ? 'scores' : label.toLowerCase();
-        let stat = match[key]?.[i];
-        if (is187 && key === 'kills' && !Number.isFinite(stat) && Number.isFinite(match.scores?.[i])) {
-          stat = match.scores[i];
-        }
-        row.appendChild(el('td', '', Number.isFinite(stat) ? stat.toLocaleString() : '—'));
+        const stat = key === 'scores' ? scoreOf(i, allied) : statOf(key, i);
+        row.appendChild(el('td', '', stat !== null ? stat.toLocaleString() : '—'));
       }
-    });
+    };
+
+    for (const grp of groups) {
+      const isLeader = best > 0 && groupLeaderVal(grp) === best;
+      if (grp.teamIdx !== -1 && grp.indices.length > 1) {
+        const teamRowCls = ['lsp-team-row', isLeader ? 'lsp-leader' : ''].filter(Boolean).join(' ');
+        const teamRow = body.appendChild(el('tr', teamRowCls));
+        const teamCell = teamRow.appendChild(el('th'));
+        teamCell.scope = 'rowgroup';
+        const teamHead = teamCell.appendChild(el('div', 'lsp-player lsp-team-head'));
+        teamHead.appendChild(el('span', 'lsp-pill lsp-team', 'Team ' + (grp.teamIdx + 1)));
+        teamHead.appendChild(el('span', 'lsp-team-total-label', 'Combined'));
+        for (const label of columns) {
+          const key = label === 'Score' ? 'scores' : label.toLowerCase();
+          const stat = key === 'scores' ? teamCombinedScore(grp.indices) : sumStat(key, grp.indices);
+          teamRow.appendChild(el('td', 'lsp-team-val', stat !== null ? stat.toLocaleString() : '—'));
+        }
+        for (const idx of grp.indices) appendPlayerRow(idx, grp.teamIdx, false);
+      } else {
+        for (const idx of grp.indices) appendPlayerRow(idx, grp.teamIdx, isLeader);
+      }
+    }
+
     portal.replaceChildren(head, table);
     if (!Array.isArray(match.scores)) {
       portal.appendChild(el('div', 'lsp-wait', 'Starting — waiting for first stats…'));
@@ -3234,6 +3323,8 @@
 
     const players = Array.isArray(match.players) ? match.players : [];
     const scores = Array.isArray(match.scores) ? match.scores : [];
+    const individualScores = Array.isArray(match.individual_scores) ? match.individual_scores : [];
+    const sides = Array.isArray(match.sides) ? match.sides.slice(0, players.length) : [];
     const kills = Array.isArray(match.kills) ? match.kills : [];
     const deaths = Array.isArray(match.deaths) ? match.deaths : [];
     const ants = Array.isArray(match.ants) ? match.ants : [];
@@ -3285,7 +3376,14 @@
         scoreTitle = 'Left match';
       } else if (idx < scores.length && typeof scores[idx] === 'number') {
         sc = scores[idx].toLocaleString();
-        scoreTitle = `Score: ${sc}`;
+        const sideVal = sides[idx];
+        const isAllied = Number.isInteger(sideVal) && sides.filter((s) => s === sideVal).length > 1;
+        const indivVal = idx < individualScores.length && typeof individualScores[idx] === 'number'
+          ? individualScores[idx]
+          : null;
+        scoreTitle = isAllied && indivVal !== null
+          ? `Score: ${indivVal.toLocaleString()} (Team: ${sc})`
+          : `Score: ${sc}`;
       }
       return {
         ...player,
@@ -3415,7 +3513,7 @@
     const slotNum = Number.isInteger(match.slot) && match.slot >= 1 ? match.slot : 1;
     const title = typeof match.title === 'string' ? match.title.trim() : '';
     const secs = typeof match.seconds === 'number' ? match.seconds : typeof match.turns === 'number' ? match.turns / 20 : 0;
-    const stats = JSON.stringify([match.players, match.scores, match.sides,
+    const stats = JSON.stringify([match.players, match.scores, match.individual_scores, match.sides,
       match.kills, match.deaths, match.hatches, match.ants]);
     return [
       'live',

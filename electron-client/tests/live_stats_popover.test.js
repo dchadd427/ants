@@ -81,7 +81,7 @@ test('seat prefixes, nested names, named and generic bots, and fallback seats', 
 
 test('each parallel array independently invalidates polling signatures', () => {
   const { buildLiveMatchCardSig: sig } = setup();
-  for (const key of ['scores', 'sides', 'kills', 'deaths', 'hatches', 'ants']) {
+  for (const key of ['scores', 'individual_scores', 'sides', 'kills', 'deaths', 'hatches', 'ants']) {
     assert.notEqual(sig(match), sig({ ...match, [key]: [99] }), key);
   }
 });
@@ -99,12 +99,104 @@ test('semantic table, leaders, alliances, drops, and 187 columns', () => {
     assert.equal(cols.map(c => c.textContent).join(' '),
       mode === '187' ? 'Player Kills Deaths Hatches Ants' : 'Player Score Kills Deaths Hatches Ants');
     const rows = table.children[1].children;
-    assert.equal(rows.findIndex(r => r.className === 'lsp-leader'), mode === '187' ? 0 : 1);
-    assert.match(rows[1].textContent, /PipBOT · HardT2/);
+    // Grouped by team: [Team 1 header, Alice, Bot], [Team 2 header, Pip, Black]
+    assert.equal(rows.length, 6);
+    assert.match(rows[0].className, /lsp-team-row/);
+    assert.match(rows[3].className, /lsp-team-row/);
+    assert.equal(rows.findIndex(r => r.className.includes('lsp-leader')), mode === '187' ? 0 : 3);
     assert.match(rows[2].textContent, /BotBOT · MediumT1Left/);
+    assert.match(rows[4].textContent, /PipBOT · HardT2/);
     assert.deepEqual(rows[2].children.slice(1).map(c => c.textContent),
       mode === '187' ? ['1', '2', '6', '10'] : ['—', '1', '2', '6', '10']);
   }
+});
+
+test('2v2 team match popover displays both individual player scores and combined team totals (#160)', () => {
+  const { renderLiveStatsPopoverContent: render, buildLiveMatchCard: build } = setup();
+  const match2v2 = {
+    id: 'team2v2', map: 'TREASURE.LVL', seconds: 300, mode: 'highest-score',
+    players: ['Green (Alice)', 'Red (Cara)', 'Blue (Bob)', 'Black (Dan)'],
+    scores: [1000, 1200, 1000, 1200],
+    individual_scores: [600, 750, 400, 450],
+    sides: [0, 1, 0, 1],
+    kills: [5, 8, 3, 4], deaths: [1, 2, 2, 1], hatches: [3, 4, 2, 2], ants: [12, 14, 9, 11],
+  };
+  const portal = new Element('div');
+  render(portal, match2v2);
+  const [head, table] = portal.children;
+  assert.match(head.textContent, /Allies/);
+  const rows = table.children[1].children;
+  assert.equal(rows.length, 6);
+  // Team 1 header + Alice (600) + Bob (400)
+  assert.equal(rows[0].children[0].scope, 'rowgroup');
+  assert.match(rows[0].textContent, /Team 1Combined/);
+  assert.deepEqual(rows[0].children.slice(1).map(c => c.textContent), ['1,000', '8', '3', '5', '21']);
+  assert.match(rows[1].textContent, /AliceT1/);
+  assert.equal(rows[1].children[1].textContent, '600');
+  assert.match(rows[2].textContent, /BobT1/);
+  assert.equal(rows[2].children[1].textContent, '400');
+  // Team 2 header (leader) + Cara (750) + Dan (450)
+  assert.match(rows[3].className, /lsp-leader/);
+  assert.match(rows[3].textContent, /Team 2Combined/);
+  assert.deepEqual(rows[3].children.slice(1).map(c => c.textContent), ['1,200', '12', '3', '6', '25']);
+  assert.match(rows[4].textContent, /CaraT2/);
+  assert.equal(rows[4].children[1].textContent, '750');
+  assert.match(rows[5].textContent, /DanT2/);
+  assert.equal(rows[5].children[1].textContent, '450');
+  // Card seat chip tooltip mentions both individual and combined team score
+  const card = build(match2v2);
+  assert.equal(card.children[2].children[0].title, 'Alice — Score: 600 (Team: 1,000)');
+});
+
+test('2v1 team match popover shows team total + individual scores for allies and plain score for solo (#160)', () => {
+  const { renderLiveStatsPopoverContent: render } = setup();
+  const match2v1 = {
+    id: 'team2v1', map: 'MEDIUM.LVL', seconds: 210, mode: 'highest-score',
+    players: ['Green (Alice)', 'Red (Bob)', 'Blue (Cara)'],
+    scores: [1000, 1000, 1150],
+    individual_scores: [600, 400, 1150],
+    sides: [0, 0, 2],
+    kills: [4, 2, 9], deaths: [2, 3, 1], hatches: [2, 1, 5], ants: [8, 6, 15],
+  };
+  const portal = new Element('div');
+  render(portal, match2v1);
+  const rows = portal.children[1].children[1].children;
+  // Team 1 header + Alice + Bob + solo Cara = 4 rows
+  assert.equal(rows.length, 4);
+  assert.match(rows[0].className, /lsp-team-row/);
+  assert.doesNotMatch(rows[0].className, /lsp-leader/);
+  assert.equal(rows[0].children[1].textContent, '1,000');
+  assert.equal(rows[1].children[1].textContent, '600');
+  assert.equal(rows[2].children[1].textContent, '400');
+  // Solo Cara leads with 1,150 and has no team header or T-pill
+  assert.match(rows[3].className, /lsp-leader/);
+  assert.doesNotMatch(rows[3].className, /lsp-team-member/);
+  assert.doesNotMatch(rows[3].textContent, /Team|T1|T2/);
+  assert.equal(rows[3].children[1].textContent, '1,150');
+});
+
+test('FFA match popover remains flat and uncluttered without team headers or labels (#160)', () => {
+  const { renderLiveStatsPopoverContent: render, buildLiveMatchCard: build } = setup();
+  const matchFfa = {
+    id: 'ffa4', map: 'GAUNTLET.LVL', seconds: 180, mode: 'highest-score',
+    players: ['Green (Alice)', 'Red (Bob)', 'Blue (Cara)', 'Black (Dan)'],
+    scores: [450, 900, 300, 600],
+    individual_scores: [450, 900, 300, 600],
+    sides: [0, 1, 2, 3],
+    kills: [2, 6, 1, 4], deaths: [3, 1, 4, 2], hatches: [2, 3, 1, 2], ants: [9, 13, 7, 10],
+  };
+  const portal = new Element('div');
+  render(portal, matchFfa);
+  const [head, table] = portal.children;
+  assert.doesNotMatch(head.textContent, /Allies/);
+  const rows = table.children[1].children;
+  assert.equal(rows.length, 4);
+  assert.ok(rows.every(r => !(r.className || '').includes('lsp-team-row') && !(r.className || '').includes('lsp-team-member')));
+  assert.doesNotMatch(table.textContent, /Team|Combined|T1|T2/);
+  assert.equal(rows.findIndex(r => (r.className || '').includes('lsp-leader')), 1);
+  assert.deepEqual(rows.map(r => r.children[1].textContent), ['450', '900', '300', '600']);
+  const card = build(matchFfa);
+  assert.equal(card.children[2].children[1].title, 'Bob — Score: 900');
 });
 
 test('starting matches retain long literal untrusted names and missing stats', () => {

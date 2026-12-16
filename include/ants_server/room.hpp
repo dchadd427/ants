@@ -294,6 +294,7 @@ struct RoomStatus {
     std::string teams;                      // the teams that the match started with, "ffa" or "A+B" (protocol 13; "" before the match), and the referee's own alliances by seat now (4: none): for the tests, not shown by
     std::array<uint8_t, 4> allies{4, 4, 4, 4};     // the control interface
     std::array<int32_t, 4> scores{};        // the referee's score boxes by seat as the game draws them (the display scores, 0 to 999999; 0 for a seat that does not play): for the tests, which compare the live list's numbers with them; not shown by the control interface
+    std::array<int32_t, 4> individual_scores{};  // the referee's raw per-seat individual scores clamped to 0 to 999999 (0 for a seat that does not play): for the tests; not shown by the control interface
     std::string room_teams;                 // the room's own teams, "A+B" ("" when it has none: the leader's START chooses): for the tests, not shown by the control interface
     bool bots_only{false};                  // a match of computer players alone, the server's own (RoomSpec::bots_only): not a game that the site's statistics count
     bool bot_takeover{false};               // the room lets a bot play on the seat of a person who went for good (RoomSpec::bot_takeover), at this level

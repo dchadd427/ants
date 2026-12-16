@@ -4923,6 +4923,11 @@ dialog.map-picker-dialog[open] {
 .lsp-table thead { color: var(--text-dim); font-size: 11px; background: var(--bg-elev, var(--glass-card)); }
 .lsp-name { min-width: 0; max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; }
 .lsp-leader { background: var(--accent-soft, #f0bc561a); box-shadow: inset 2px 0 var(--gold); }
+.lsp-team-row { background: var(--bg-elev, var(--glass-card)); font-weight: 700; }
+.lsp-team-row :is(th, td) { padding-top: 6px; padding-bottom: 6px; border-bottom-color: var(--border-strong, var(--border)); }
+.lsp-team-total-label { font-size: 11px; color: var(--text-dim); font-weight: 600; }
+.lsp-team-val { font-weight: 700; color: var(--gold); }
+.lsp-team-member th:first-child { padding-left: 16px; }
 .lsp-out { opacity: 0.62; }
 .lsp-eliminated { background: var(--live-bg, #ef444424); color: var(--live-text, #fca5a5); border-color: var(--live-border, #ef44446b); }
 .seat-chip.eliminated-seat { opacity: 0.58; }
@@ -4933,6 +4938,7 @@ dialog.map-picker-dialog[open] {
   .live-stats-popover { padding: 8px; font-size: 11px; }
   .lsp-table :is(th, td) { padding: 6px 3px; }
   .lsp-table thead { font-size: 10px; }
+  .lsp-team-member th:first-child { padding-left: 10px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   .live-stats-popover { animation: lsp-enter .14s ease-out; }

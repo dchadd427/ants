@@ -47,6 +47,7 @@ struct LiveScores {
     static constexpr int32_t kBoxMax = 999999;             // the box draws no more than this, and no less than 0 (a score can go below 0: the box shows 0)
     bool known{false};
     std::array<int32_t, kSeats> box{};                     // the number in the seat's box: its score and its ally's together, from 0 to kBoxMax
+    std::array<int32_t, kSeats> individual{};              // the seat's own individual score, clamped to 0 .. kBoxMax (0 for seats not in the match)
     std::array<uint8_t, kSeats> side{};                    // the side of the seat: the lowest seat of the seat and its ally, so allies share a number; the seat itself with no ally
     std::array<uint32_t, kSeats> kills{};                  // enemy ants killed by each seat so far
     std::array<uint32_t, kSeats> deaths{};                 // friendly ants lost by each seat so far

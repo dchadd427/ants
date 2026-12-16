@@ -1008,6 +1008,7 @@ void Room::publish_live_scores() {
         scores.side[seat] = seat;
         if ((roster & (1u << seat)) == 0) continue;
         scores.box[seat] = sim_->get_display_score(seat);
+        scores.individual[seat] = sim_->get_player_score(seat);
         const sim::PlayerMatchStats ps = sim_->get_player_stats(seat);
         scores.kills[seat] = ps.enemy_killed;
         scores.deaths[seat] = ps.friendly_lost;
@@ -1475,6 +1476,7 @@ RoomStatus Room::status(uint32_t now_ms) const {
         for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
             s.allies[seat] = sim_->alliance_of(seat);
             if ((sim_->roster_mask() & (1u << seat)) != 0) s.scores[seat] = std::max(0, std::min(sim_->get_display_score(seat), LiveScores::kBoxMax));
+            if ((sim_->roster_mask() & (1u << seat)) != 0) s.individual_scores[seat] = std::max(0, std::min(sim_->get_player_score(seat), LiveScores::kBoxMax));
         }
     }
     s.bots_only = spec_.bots_only;

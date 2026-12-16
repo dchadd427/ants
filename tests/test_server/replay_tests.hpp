@@ -1939,4 +1939,116 @@ void run_replay_tests() {
         }
         ASSERT_TRUE(total_living > 0);
     } TEST_END();
+
+    TEST_CASE("S3.374 GET /live Exposes Per-Seat individual_scores Alongside Combined Team scores For 2v2, 2v1, And FFA Matches, With Nulls For Dropped/Covered Seats") {
+        ReplayClock clock;
+        World w;
+        std::string why;
+        ASSERT_TRUE(w.mgr.enable_replays(replay_config("live-indiv-scores", &clock), false, why));
+
+        const auto make_bot_room = [&w](const char* code, uint8_t seat_count, const sim::StartTeams& teams) {
+            RoomSpec spec = spec_of(code, seat_count);
+            spec.teams = teams;
+            for (uint8_t s = 0; s < seat_count; ++s) {
+                spec.bots.push_back(ai::BotSpec{s, "standard", ai::Level::Hard});
+            }
+            spec.bots_only = true;
+            spec.early_start = false;
+            spec.reconnect = false;
+            spec.wait_ms = 1000;
+            spec.run_ms = 20u * 60u * 1000u;
+            return w.mgr.create_room(spec, w.now).ok;
+        };
+
+        ASSERT_TRUE(make_bot_room("INDIV-2V2", 4, sim::StartTeams{true, 0, 2}));
+        ASSERT_TRUE(make_bot_room("INDIV-2V1", 3, sim::StartTeams::from_seat_teams(sim::pack_single_pair(0, 1))));
+        ASSERT_TRUE(make_bot_room("INDIV-FFA", 4, sim::StartTeams{}));
+
+        const auto live = [&w]() { return replay_json_of(public_call(w.mgr, "GET", "/live")); };
+        bool saw_turn0 = false;
+        for (int guard = 0; guard < 3000; ++guard) {
+            const ctl::JsonValue j = live();
+            size_t past = 0;
+            for (size_t i = 0; i < j.get("live").size(); ++i) {
+                const ctl::JsonValue& entry = j.get("live").at(i);
+                const int64_t turns = entry.get("turns").as_int_or(-1);
+                ASSERT_TRUE((entry.find("individual_scores") != nullptr) == (turns > 0));
+                saw_turn0 = saw_turn0 || turns == 0;
+                if (turns >= 40) ++past;
+            }
+            if (j.get("live").size() == 3 && past == 3) break;
+            w.run(10);
+        }
+        ASSERT_TRUE(saw_turn0);
+
+        for (int guard = 0; guard < 6000 && (w.status("INDIV-2V2").ticks < 2400 || w.status("INDIV-2V1").ticks < 2400 || w.status("INDIV-FFA").ticks < 2400); ++guard) w.run(50);
+        for (int guard = 0; guard < 4000; ++guard) {
+            if (w.status("INDIV-2V2").ticks % 20 == 0 && w.status("INDIV-2V1").ticks % 20 == 0 && w.status("INDIV-FFA").ticks % 20 == 0) break;
+            w.run(10);
+        }
+
+        const ctl::JsonValue j = live();
+        ASSERT_EQ(j.get("live").size(), size_t{3});
+        const ctl::JsonValue* e2v2 = nullptr;
+        const ctl::JsonValue* e2v1 = nullptr;
+        const ctl::JsonValue* effa = nullptr;
+        for (size_t i = 0; i < j.get("live").size(); ++i) {
+            const ctl::JsonValue& entry = j.get("live").at(i);
+            const ctl::JsonValue& sd = entry.get("sides");
+            if (sd.size() == 3) e2v1 = &entry;
+            else if (sd.size() == 4 && sd.at(0).as_int_or(-1) == sd.at(2).as_int_or(-2)) e2v2 = &entry;
+            else if (sd.size() == 4) effa = &entry;
+        }
+        ASSERT_TRUE(e2v2 != nullptr && e2v1 != nullptr && effa != nullptr);
+
+        // 2v2: combined scores shared by allies, individual_scores track each seat's own contribution
+        const RoomStatus st2v2 = w.status("INDIV-2V2");
+        ASSERT_TRUE(e2v2->get("individual_scores").is_array() && e2v2->get("individual_scores").size() == 4);
+        ASSERT_EQ(e2v2->get("scores").at(0).as_int_or(-1), e2v2->get("scores").at(2).as_int_or(-2));
+        ASSERT_EQ(e2v2->get("scores").at(1).as_int_or(-1), e2v2->get("scores").at(3).as_int_or(-2));
+        bool any_2v2_diff = false;
+        for (size_t seat = 0; seat < 4; ++seat) {
+            ASSERT_EQ(e2v2->get("scores").at(seat).as_int_or(-1), static_cast<int64_t>(st2v2.scores[seat]));
+            ASSERT_EQ(e2v2->get("individual_scores").at(seat).as_int_or(-1), static_cast<int64_t>(st2v2.individual_scores[seat]));
+            if (st2v2.individual_scores[seat] != st2v2.scores[seat]) any_2v2_diff = true;
+        }
+        ASSERT_TRUE(any_2v2_diff);
+
+        // 2v1: seats 0+1 share combined team box score while keeping distinct individual scores; seat 2 solo matches both
+        const RoomStatus st2v1 = w.status("INDIV-2V1");
+        ASSERT_TRUE(e2v1->get("individual_scores").is_array() && e2v1->get("individual_scores").size() == 3);
+        ASSERT_TRUE(e2v1->get("sides").at(0).as_int_or(-1) == 0 && e2v1->get("sides").at(1).as_int_or(-1) == 0 && e2v1->get("sides").at(2).as_int_or(-1) == 2);
+        ASSERT_EQ(e2v1->get("scores").at(0).as_int_or(-1), e2v1->get("scores").at(1).as_int_or(-2));
+        ASSERT_EQ(e2v1->get("individual_scores").at(2).as_int_or(-1), e2v1->get("scores").at(2).as_int_or(-2));
+        for (size_t seat = 0; seat < 3; ++seat) {
+            ASSERT_EQ(e2v1->get("scores").at(seat).as_int_or(-1), static_cast<int64_t>(st2v1.scores[seat]));
+            ASSERT_EQ(e2v1->get("individual_scores").at(seat).as_int_or(-1), static_cast<int64_t>(st2v1.individual_scores[seat]));
+        }
+
+        // FFA: every seat's individual score matches its display score
+        const RoomStatus stffa = w.status("INDIV-FFA");
+        ASSERT_TRUE(effa->get("individual_scores").is_array() && effa->get("individual_scores").size() == 4);
+        for (size_t seat = 0; seat < 4; ++seat) {
+            ASSERT_EQ(effa->get("individual_scores").at(seat).as_int_or(-1), effa->get("scores").at(seat).as_int_or(-2));
+            ASSERT_EQ(effa->get("individual_scores").at(seat).as_int_or(-1), static_cast<int64_t>(stffa.individual_scores[seat]));
+        }
+
+        // Covered/left teammate emits null for both scores and individual_scores while active teammate keeps both
+        const std::string id2v1 = e2v1->get("id").str();
+        LiveScores sample;
+        sample.known = true;
+        sample.box = {{1000, 1000, 850, 0}};
+        sample.individual = {{600, 400, 850, 0}};
+        sample.side = {{0, 0, 2, 3}};
+        sample.covered = 0x02;
+        w.mgr.live_board().set_scores(id2v1, sample);
+        const ctl::JsonValue after = live();
+        const ctl::JsonValue* updated = nullptr;
+        for (size_t i = 0; i < after.get("live").size(); ++i) {
+            if (after.get("live").at(i).get("id").str() == id2v1) updated = &after.get("live").at(i);
+        }
+        ASSERT_TRUE(updated != nullptr);
+        ASSERT_TRUE(updated->get("scores").at(0).as_int_or(-1) == 1000 && updated->get("scores").at(1).is_null() && updated->get("scores").at(2).as_int_or(-1) == 850);
+        ASSERT_TRUE(updated->get("individual_scores").at(0).as_int_or(-1) == 600 && updated->get("individual_scores").at(1).is_null() && updated->get("individual_scores").at(2).as_int_or(-1) == 850);
+    } TEST_END();
 }
