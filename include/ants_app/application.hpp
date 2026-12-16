@@ -240,6 +240,13 @@ struct ApplicationConfig {
     int32_t display_index{-1};
     /// --audio-focus: a window that does not have the input focus is silent (four games on one machine: you hear the one you play)
     bool audio_follows_focus{false};
+    /// The original's rule: losing the input focus closes the music, getting it back starts a new random piece. Off in the web build, where a tab switch, a minimised
+    /// window or a click beside the page takes the focus away: there the piece plays on (and a hidden page's wake-ups start the next one when it ends)
+#if defined(__EMSCRIPTEN__)
+    bool focus_loss_closes_music{false};
+#else
+    bool focus_loss_closes_music{true};
+#endif
     std::string player_name;                    // this player's name (--name); empty: the system user, or "Player" in a network game
     std::string name_pass;                      // the hub's pass for that name (--name-pass; protocol 29, docs/NETWORK_PORT.md "Protocol 29"): told in the Hello of a game on a server, which takes the name as it is only with it (else the name is a guest's)
     std::array<std::string, 4> team_names{};    // names of the teams of a local game (-N<team><name> as in the original, --team-name)
@@ -649,8 +656,8 @@ public:
     /// arrive. So while the page is hidden a ROOM or a MATCH of the network is driven by those events instead of by the frame loop: every message of the game server wakes
     /// the game (NetGame::set_on_wake), and `background_pump` does what a frame does for the network (the network clock, the session and the lock-step runner with every
     /// tick that is due, the acknowledgements and hashes that go back, the room and start events) and nothing that is drawn or heard: no frame, no sound effect (the
-    /// events of the ticks are drained and dropped, not saved up), and no music: a match that begins, ends or is lost in a hidden page leaves its music for when the page is
-    /// shown (the piece that plays goes on meanwhile). Without it a hidden seat stopped executing and acknowledging turns, and the server dropped it.
+    /// events of the ticks are drained and dropped, not saved up), and no new music: a match that begins, ends or is lost in a hidden page leaves its music for when the page is
+    /// shown (the piece that plays goes on meanwhile; `background_pump` starts the next one when it ends). Without it a hidden seat stopped executing and acknowledging turns, and the server dropped it.
     /// A local game just stands still while the page is hidden, as the native game does when minimised.
     /// The match has ONE driver at a time. `page_hidden` (the browser's visibilitychange, which the web build registers itself; the tests call set_page_hidden) says
     /// whether the wake-ups MAY drive it: a shown page is driven by its frames only. A hidden page is driven by the wake-ups, unless the frame loop keeps up with the turns
@@ -664,7 +671,8 @@ public:
     bool background_driven() const noexcept { return page_hidden_ && network_active(); }
     /// One wake-up with the real time that has passed since the clocks were last advanced (by a frame or a wake-up). False, and nothing done, unless the wake-ups drive
     /// the match now and no step is running. The web build asks the browser first whether the page is hidden (so a visibilitychange that was missed cannot leave the
-    /// match without a driver). The page's timer for a quiet server calls it too (ants_background_pump).
+    /// match without a driver). The page's timer for a quiet server calls it too (ants_background_pump). A hidden page also gets the next music piece here when the one
+    /// that played has ended (no frame runs to do it), with a match or without one.
     bool background_pump();
     /// The player leaves a network match ON PURPOSE and the page is about to navigate away (the web build's Menu button and link: ants_leave_match): the
     /// server is told (Leave: the seat is dropped at once and the others do not wait for it) and the key is let go of. Does nothing without a network game. A closed tab or a reload never gets here:
@@ -799,7 +807,7 @@ public:
     /// (With --audio-focus, several games on one machine, the deactivation HOLDS the piece and the activation continues it: see `set_app_active`.)
     /// `update_music` runs once per frame in every state (the tests call it directly).
     void update_music(float dt);
-    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus
+    /// WM_ACTIVATEAPP (0x100e875): the program loses / gets the input focus. Nothing happens with `focus_loss_closes_music` off (the web build) and no --audio-focus
     void set_app_active(bool active);
     /// The results screen (docs 5.49): a match that has ended opens it, in its waiting phase; its clock builds the rows 250 ms later and the machine's one winner or loser
     /// cue plays then. Once per frame in every state (the tests call it directly).

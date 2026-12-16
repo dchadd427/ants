@@ -986,6 +986,7 @@ function hideLoadingScreen() {
 })();
 
 // Web Audio autoplay unlock
+// ANTS_UNLOCK_BEGIN
 (function () {
     var events = ['pointerdown', 'mousedown', 'touchend', 'click', 'keydown'];
     var armed = false, watched = null;
@@ -1005,8 +1006,20 @@ function hideLoadingScreen() {
         check();
     }
     arm();
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+    // Back from another tab, a minimised window or the back/forward cache: a browser may have stopped the context meanwhile. Ask for it at once (the piece goes on where
+    // it stopped); a browser that wants a gesture refuses, and the next press does it
+    function onReturn() {
+        if (document.hidden) return;
+        var ctx = audioContext();
+        if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+            try { var r = ctx.resume(); if (r && r.then) r.then(check, check); } catch (e) {}
+        }
+        check();
+    }
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('pageshow', onReturn);
 })();
+// ANTS_UNLOCK_END
 
 // ANTS_QUIET_BEGIN
 function antsQuietly(ask) {
