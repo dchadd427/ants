@@ -669,7 +669,11 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
       signal: controller.signal,
     });
     if (!response.ok) {
-      return { ok: false, status: response.status, data: null };
+      let errData = null;
+      if (response.status === 503 && typeof response.json === 'function') {
+        try { errData = await response.json(); } catch (_e) {}
+      }
+      return { ok: false, status: response.status, data: errData };
     }
     const data = await response.json();
     return { ok: true, status: response.status, data };
@@ -680,10 +684,78 @@ async function fetchJsonWithTimeout(url, timeoutMs = FETCH_TIMEOUT_MS) {
   }
 }
 
+const SHARD_WS_PATH_RE = /^\/ws(?:\/[a-z0-9_-]{1,32})?$/;
+const SHARD_LIVE_ID_RE = /^([a-z0-9_-]{1,32})\/([A-Za-z0-9_]{1,24}-[0-9]{8}-[0-9]{6}Z(?:-[0-9]{1,4})?)$/;
+
+function normalizeShardWsPath(raw) {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return SHARD_WS_PATH_RE.test(s) ? s : '/ws';
+}
+
+let shardsEndpointProbeState = { baseUrl: '', multi: null, checkedAt: 0 };
+
+async function assignShard() {
+  const baseUrl = getActiveServerUrl();
+  const res = await fetchJsonWithTimeout(`${baseUrl}/hub/shards/assign`, 3500);
+  if (res.ok && res.data && typeof res.data === 'object') {
+    return {
+      ok: true,
+      shard: typeof res.data.shard === 'string' && res.data.shard ? res.data.shard : 'default',
+      wsPath: normalizeShardWsPath(res.data.ws_path),
+      singleShard: Boolean(res.data.single_shard),
+      noReadyShard: false,
+    };
+  }
+  if (res.status === 503 && res.data && res.data.error === 'no_ready_shard') {
+    return {
+      ok: false,
+      shard: '',
+      wsPath: '/ws',
+      singleShard: false,
+      noReadyShard: true,
+      error: 'All game servers are currently draining. Please try again shortly.',
+    };
+  }
+  return { ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false };
+}
+
 async function fetchHubState() {
   const baseUrl = getActiveServerUrl();
+  const now = Date.now();
+  const probeFresh = shardsEndpointProbeState.baseUrl === baseUrl && (now - shardsEndpointProbeState.checkedAt) < 60000;
+  let useShards = probeFresh ? Boolean(shardsEndpointProbeState.multi) : true;
+  let lobbiesRes = null;
 
-  const lobbiesRes = await fetchJsonWithTimeout(`${baseUrl}/lobbies`);
+  if (useShards) {
+    lobbiesRes = await fetchJsonWithTimeout(`${baseUrl}/hub/shards/lobbies`);
+    if (lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies)) {
+      shardsEndpointProbeState = { baseUrl, multi: true, checkedAt: now };
+    } else if (lobbiesRes.status === 503 && lobbiesRes.data && lobbiesRes.data.error === 'shards_off') {
+      shardsEndpointProbeState = { baseUrl, multi: false, checkedAt: now };
+      useShards = false;
+      lobbiesRes = null;
+    } else if (lobbiesRes.status === 404 || lobbiesRes.status === 503) {
+      shardsEndpointProbeState = { baseUrl, multi: false, checkedAt: now };
+      useShards = false;
+      lobbiesRes = null;
+    } else if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+      return {
+        online: false,
+        serverUrl: baseUrl,
+        devMode: IS_DEV_SERVER,
+        lobbies: [],
+        live: [],
+        stats: null,
+        pool: computeLobbyPool(0, DEFAULT_BASE_SIZE || 25, DEFAULT_STEP_SIZE || 10),
+        fetchedAt: Date.now(),
+        error: lobbiesRes.error || 'Offline',
+      };
+    }
+  }
+
+  if (!lobbiesRes) {
+    lobbiesRes = await fetchJsonWithTimeout(`${baseUrl}/lobbies`);
+  }
   if (!lobbiesRes.ok && lobbiesRes.status === 0) {
     return {
       online: false,
@@ -699,8 +771,8 @@ async function fetchHubState() {
   }
 
   const [liveRes, statsRes] = await Promise.all([
-    fetchJsonWithTimeout(`${baseUrl}/live`),
-    fetchJsonWithTimeout(`${baseUrl}/stats`),
+    fetchJsonWithTimeout(`${baseUrl}${useShards ? '/hub/shards/live' : '/live'}`),
+    fetchJsonWithTimeout(`${baseUrl}${useShards ? '/hub/shards/stats' : '/stats'}`),
   ]);
 
   const online = lobbiesRes.ok || liveRes.ok || statsRes.ok;
@@ -1439,11 +1511,15 @@ async function launchGame(options) {
 
   if (typeof opts.liveId === 'string' && opts.liveId.trim()) {
     const cleanLiveId = opts.liveId.trim();
-    if (!/^[A-Za-z0-9._-]{1,80}$/.test(cleanLiveId) || cleanLiveId.includes('..')) {
+    const shardLiveMatch = SHARD_LIVE_ID_RE.exec(cleanLiveId);
+    const plainLiveValid = /^[A-Za-z0-9._-]{1,80}$/.test(cleanLiveId) && !cleanLiveId.includes('..');
+    if (!shardLiveMatch && !plainLiveValid) {
       return failPreSpawn({ ok: false, error: 'Invalid live match ID.' });
     }
     splashCtrl.update({ status: 'Connecting to live match...', progress: 30 });
-    liveStreamUrl = `${baseUrl}/live/${encodeURIComponent(cleanLiveId)}`;
+    liveStreamUrl = shardLiveMatch
+      ? `${baseUrl}/hub/shards/live/${encodeURIComponent(shardLiveMatch[1])}/${encodeURIComponent(shardLiveMatch[2])}`
+      : `${baseUrl}/live/${encodeURIComponent(cleanLiveId)}`;
     const initial = await fetchBinaryBytes(liveStreamUrl, 5000);
     if (!initial.ok || !initial.buffer || initial.buffer.length === 0) {
       return failPreSpawn({
@@ -1453,7 +1529,7 @@ async function launchGame(options) {
           : `Live match stream unavailable (${initial.error || 'network error'})`,
       });
     }
-    tempReplayPath = stageTempReplayPath('ants-live', cleanLiveId);
+    tempReplayPath = stageTempReplayPath('ants-live', cleanLiveId.replace('/', '_'));
     try {
       writeFileAtomic(tempReplayPath, initial.buffer);
       stagedReplayBuffer = initial.buffer;
@@ -3427,6 +3503,10 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);
     return fetchHubState();
+  });
+  ipcMain.handle('hub:assignShard', (event) => {
+    assertAuthorizedIpc(event);
+    return assignShard();
   });
   ipcMain.handle('hub:fetchPlayIdentity', (event) => {
     assertAuthorizedIpc(event);

@@ -42,7 +42,7 @@ class FakeClock:
 class FakeShardServer:
     """Minimal loopback HTTP/1.1 server mimicking one ants_server shard (ws_port + replay_port)."""
 
-    def __init__(self, *, ready=True, draining=False, restoring=0, matches=0, players=0, lobbies=None, live=None, sim_rules=12):
+    def __init__(self, *, ready=True, draining=False, restoring=0, matches=0, players=0, lobbies=None, live=None, sim_rules=12, stats=None, live_blobs=None):
         self.ready = ready
         self.draining = draining
         self.restoring = restoring
@@ -51,6 +51,8 @@ class FakeShardServer:
         self.lobbies = list(lobbies or [])
         self.live = list(live or [])
         self.sim_rules = sim_rules
+        self.stats = dict(stats or {})
+        self.live_blobs = dict(live_blobs or {})
         self.replay_enabled = True
         self._ws_server = None
         self._replay_server = None
@@ -94,6 +96,8 @@ class FakeShardServer:
                 writer.write(self._encode_json(status, {"ok": ok, "restoring": self.restoring, "draining": self.draining}))
             elif path == "/busy":
                 writer.write(self._encode_json(200, {"matches": self.matches, "players": self.players}))
+            elif path == "/stats":
+                writer.write(self._encode_json(200, self.stats))
             else:
                 writer.write(self._encode_json(404, {"error": "not_found"}))
             await writer.drain()
@@ -112,6 +116,18 @@ class FakeShardServer:
                 writer.write(self._encode_json(200, {"format": 1, "lobbies": self.lobbies, "count": pub_count}))
             elif path == "/live":
                 writer.write(self._encode_json(200, {"count": len(self.live), "live": self.live, "sim_rules": self.sim_rules}))
+            elif path.startswith("/live/"):
+                raw_id = path[len("/live/"):]
+                blob = self.live_blobs.get(raw_id)
+                if blob is not None:
+                    data, live_hdr = blob
+                    hdr = (
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: %d\r\n"
+                        "X-Ants-Live: %s\r\nConnection: close\r\n\r\n" % (len(data), live_hdr)
+                    ).encode("ascii")
+                    writer.write(hdr + data)
+                else:
+                    writer.write(self._encode_json(404, {"error": "no such live match", "ended": True, "turns": 800, "replay": "ants-M1-20261215-010000Z.antsrep"}))
             else:
                 writer.write(self._encode_json(404, {"error": "not_found"}))
             await writer.drain()
@@ -268,7 +284,7 @@ class ShardDirectoryLogic(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(live["sim_rules"], 12)
         self.assertEqual(live["live"][0]["id"], "s1/CLASSIC-20261215-010203Z")
         self.assertEqual(live["live"][0]["raw_id"], "CLASSIC-20261215-010203Z")
-        self.assertEqual(live["live"][0]["live_path"], "/live/s1/CLASSIC-20261215-010203Z")
+        self.assertEqual(live["live"][0]["live_path"], "/hub/shards/live/s1/CLASSIC-20261215-010203Z")
         self.assertEqual(live["live"][0]["ws_path"], "/ws/s1")
         self.assertEqual(live["live"][1]["id"], "s2/ISLAND-20261215-010204Z")
 
@@ -559,6 +575,154 @@ class RealHttpAndHubIntegration(unittest.IsolatedAsyncioTestCase):
             s, _ = await raw_http_request(hub.port, "GET", "/hub/shards/assign")
             statuses.append(s)
         self.assertIn(429, statuses)
+
+    async def test_stats_aggregation_live_snapshot_proxy_and_dynamic_registry(self):
+        s1 = FakeShardServer(
+            matches=2, players=6,
+            stats={"online": 100, "local": 50},
+            live=[{"id": "M1-20261215-010000Z", "map": "TREASURE.LVL", "turns": 400}],
+            live_blobs={"M1-20261215-010000Z": (b"ANTSREP\x00\x01\x02", "now=400; shown=400; delay=0")},
+        )
+        s2 = FakeShardServer(
+            matches=0, players=0,
+            stats={"online": 25, "local": 15},
+        )
+        await s1.start()
+        await s2.start()
+        self._shards.extend([s1, s2])
+        shards_env = "s1=127.0.0.1:%d:%d" % (s1.ws_port, s1.replay_port)
+        hub = await self._start_hub({"ANTS_SERVER_SHARDS": shards_env, "ANTS_SERVER_SHARDS_POLL_SECONDS": "60"})
+        await hub.shards.directory.poll_once()
+
+        # Dynamic registration of s2 without restarting hub
+        created, state2 = hub.shards.register_shard("s2=127.0.0.1:%d:%d" % (s2.ws_port, s2.replay_port))
+        self.assertTrue(created)
+        await hub.shards.directory.poll_shard(state2)
+
+        # /hub/shards/stats sums counters across s1 + s2
+        st, stats_body = await raw_http_request(hub.port, "GET", "/hub/shards/stats")
+        self.assertEqual(st, 200)
+        self.assertEqual(stats_body["online"], 125)
+        self.assertEqual(stats_body["local"], 65)
+        self.assertEqual(stats_body["ready_shards"], 2)
+
+        # /hub/shards/live/<shard>/<raw_id> proxies binary snapshot bytes + X-Ants-Live header
+        reader, writer = await asyncio.open_connection("127.0.0.1", hub.port)
+        try:
+            req = ("GET /hub/shards/live/s1/M1-20261215-010000Z HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nConnection: close\r\n\r\n" % hub.port).encode("ascii")
+            writer.write(req)
+            await writer.drain()
+            raw = await asyncio.wait_for(reader.read(65536), 3.0)
+        finally:
+            writer.close()
+        head, _, payload = raw.partition(b"\r\n\r\n")
+        head_text = head.decode("latin-1")
+        self.assertTrue(head_text.startswith("HTTP/1.1 200 OK"))
+        self.assertIn("X-Ants-Live: now=400; shown=400; delay=0", head_text)
+        self.assertEqual(payload, b"ANTSREP\x00\x01\x02")
+
+        # Unknown match on known shard forwards ended=true JSON 404; bad shard/path returns 404
+        st, ended = await raw_http_request(hub.port, "GET", "/hub/shards/live/s1/OTHER-20261215-010000Z")
+        self.assertEqual(st, 404)
+        self.assertTrue(ended.get("ended"))
+        st, bad = await raw_http_request(hub.port, "GET", "/hub/shards/live/nope/M1-20261215-010000Z")
+        self.assertEqual(st, 404)
+        self.assertFalse(bad.get("ended"))
+        st, _ = await raw_http_request(hub.port, "GET", "/hub/shards/live/s1/../etc")
+        self.assertEqual(st, 404)
+
+        # Dynamic removal refuses busy shard s1 unless forced, allows drained/idle shard s2
+        self.assertEqual(hub.shards.unregister_shard("s1"), "busy")
+        self.assertEqual(hub.shards.unregister_shard("s2"), "removed")
+        self.assertEqual(hub.shards.unregister_shard("s2"), "missing")
+        self.assertEqual(hub.shards.unregister_shard("s1", force=True), "removed")
+        self.assertIsNone(hub.shards.directory)
+
+    async def test_admin_door_dynamic_shard_add_list_remove_and_modlog(self):
+        s1 = FakeShardServer(matches=1, players=2)
+        s2 = FakeShardServer(matches=0, players=0)
+        await s1.start()
+        await s2.start()
+        self._shards.extend([s1, s2])
+        owner_id = "900000000000000001"
+        hub = await self._start_hub({
+            "ANTS_HUB_PUBLIC_URL": "https://play.playants.org",
+            "ANTS_HUB_OWNER": owner_id,
+            "ANTS_ADMIN_GATE_SECRET": "test-shard-admin-secret-0123456789abcdef",
+            "ANTS_HUB_TEST_LOGIN": "1",
+            "ANTS_SERVER_SHARDS_POLL_SECONDS": "60",
+        })
+        base_hdrs = {
+            "Origin": "https://play.playants.org",
+            "Sec-Fetch-Site": "same-origin",
+            "X-Hub-Test-Login": "%s:owner" % owner_id,
+            "X-Client-Address": "127.0.0.1",
+        }
+        st, me = await raw_http_request(hub.port, "GET", "/hub/admin/api/me", headers=base_hdrs)
+        self.assertEqual(st, 200)
+        csrf = me["csrf"]
+        post_hdrs = dict(base_hdrs, **{"Content-Type": "application/json", "X-Ants-Csrf": csrf})
+
+        # Initially single-shard fallback
+        st, snap0 = await raw_http_request(hub.port, "GET", "/hub/admin/api/shards", headers=base_hdrs)
+        self.assertEqual(st, 200)
+        self.assertTrue(snap0.get("single_shard"))
+
+        # Add s1 and s2 dynamically without restarting hub
+        st, add1 = await raw_http_request(
+            hub.port, "POST", "/hub/admin/api/shardadd", headers=post_hdrs,
+            body=json.dumps({"spec": "s1=127.0.0.1:%d:%d" % (s1.ws_port, s1.replay_port)}).encode("utf-8"),
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(add1["shard"], "s1")
+        self.assertTrue(add1["created"])
+
+        st, add2 = await raw_http_request(
+            hub.port, "POST", "/hub/admin/api/shardadd", headers=post_hdrs,
+            body=json.dumps({"spec": "s2=127.0.0.1:%d:%d" % (s2.ws_port, s2.replay_port)}).encode("utf-8"),
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(add2["shard"], "s2")
+
+        # Invalid spec rejected 400
+        st, _ = await raw_http_request(
+            hub.port, "POST", "/hub/admin/api/shardadd", headers=post_hdrs,
+            body=json.dumps({"spec": "BAD=evil;host"}).encode("utf-8"),
+        )
+        self.assertEqual(st, 400)
+
+        # Busy shard s1 refused 409 shard_busy unless force=true; idle s2 removed cleanly
+        st, busy_err = await raw_http_request(
+            hub.port, "POST", "/hub/admin/api/shardremove", headers=post_hdrs,
+            body=json.dumps({"id": "s1"}).encode("utf-8"),
+        )
+        self.assertEqual(st, 409)
+        self.assertEqual(busy_err["error"], "shard_busy")
+
+        st, rm2 = await raw_http_request(
+            hub.port, "POST", "/hub/admin/api/shardremove", headers=post_hdrs,
+            body=json.dumps({"id": "s2"}).encode("utf-8"),
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(rm2["shard"], "s2")
+
+        # Modlog recorded shard_add and shard_remove with shard id only (no host/port)
+        actions = [(a.action, a.detail) for a in hub.store.actions(0, 20)]
+        self.assertIn(("shard_add", "s1"), actions)
+        self.assertIn(("shard_add", "s2"), actions)
+        self.assertIn(("shard_remove", "s2"), actions)
+
+
+class NginxShardsConfig(unittest.TestCase):
+    def test_nginx_exposes_hub_shards_door_with_strict_guards(self):
+        with open(os.path.join(REPO, "docker", "nginx.conf"), encoding="utf-8") as f:
+            conf = f.read()
+        self.assertIn("zone=ants_hub_shards:1m rate=30r/s;", conf)
+        self.assertIn('map "$request_method $uri" $hub_shards_call {', conf)
+        self.assertIn("location = /hub/shards {", conf)
+        self.assertIn("location ^~ /hub/shards/ {", conf)
+        self.assertIn("shards", conf.split('$hub_admin_call {')[1].split("}")[0])
+        self.assertIn("shardadd|shardremove", conf.split('$hub_admin_call {')[1].split("}")[0])
 
 
 if __name__ == "__main__":

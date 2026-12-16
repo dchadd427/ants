@@ -774,7 +774,7 @@ class TheSiteConfiguration(Scratch):
         self.assertIn("log_format ants_noquery ", text, "but the log format stays, a location that is left would not know it")
         self.assertGreater(text.count("resolver 127.0.0.11"), 10)
         self.assertEqual(text.count("resolver_timeout 1s;"), text.count("resolver 127.0.0.11"), "a game server that is not there is not waited for for 30 seconds where Docker's resolver is not")
-        self.assertEqual(text.count("access_log off;"), 51)          # (the server block, /healthz, the doors rewritten from /var/log/ants/web.log, and all unlogged hub/AI/discord/analytics/picture/image/login/rejoin/settings doors)
+        self.assertEqual(text.count("access_log off;"), 53)          # (the server block, /healthz, the doors rewritten from /var/log/ants/web.log, and all unlogged hub/AI/discord/shards/analytics/picture/image/login/rejoin/settings doors)
 
     def test_the_list_of_maps_is_answered_from_a_file_and_the_rest_of_the_conf_is_as_it_was(self):
         plain = wd.site_config(read("docker", "nginx.conf"), "/w/fs", "/w/cache", 1234)

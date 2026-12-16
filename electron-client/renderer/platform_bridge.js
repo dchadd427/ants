@@ -13,6 +13,12 @@
   const ANTS_WEB_RES_KEY = 'ants.web_res.v1';
   const DEFAULT_WEB_RESOLUTION = '1920x1080';
   const VALID_WEB_ASPECTS = new Set(['4:3', '3:2', '16:10', '16:9', '20:9', '21:9', '32:9']);
+  const SHARD_WS_PATH_RE = /^\/ws(?:\/[a-z0-9_-]{1,32})?$/;
+
+  function normalizeShardWsPath(raw) {
+    const s = typeof raw === 'string' ? raw.trim() : '';
+    return SHARD_WS_PATH_RE.test(s) ? s : '/ws';
+  }
 
   function openUrlInNewTabOrSelf(url) {
     const win = typeof root.open === 'function' ? root.open(url, '_blank') : null;
@@ -734,7 +740,13 @@
           headers: { Accept: 'application/json' },
           signal: controller ? controller.signal : undefined,
         });
-        if (!res.ok) return { ok: false, status: res.status, data: null };
+        if (!res.ok) {
+          let errData = null;
+          if (res.status === 503 && typeof res.json === 'function') {
+            try { errData = await res.json(); } catch (_e) {}
+          }
+          return { ok: false, status: res.status, data: errData };
+        }
         return { ok: true, status: res.status, data: await res.json() };
       } catch (err) {
         return { ok: false, status: 0, data: null, error: err && err.message ? err.message : String(err) };
@@ -1058,7 +1070,40 @@
       },
       async fetchHubState() {
         const baseUrl = WEB_SERVER_URL;
-        const lobbiesRes = await fetchJson(`${baseUrl}/lobbies`, 4000);
+        const now = Date.now();
+        const probeFresh =
+          this._shardsProbe &&
+          this._shardsProbe.baseUrl === baseUrl &&
+          (now - this._shardsProbe.checkedAt) < 60000;
+        let useShards = probeFresh ? Boolean(this._shardsProbe.multi) : true;
+        let lobbiesRes = null;
+
+        if (useShards) {
+          lobbiesRes = await fetchJson(`${baseUrl}/hub/shards/lobbies`, 4000);
+          if (lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies)) {
+            this._shardsProbe = { baseUrl, multi: true, checkedAt: now };
+          } else if (lobbiesRes.status === 404 || lobbiesRes.status === 503) {
+            this._shardsProbe = { baseUrl, multi: false, checkedAt: now };
+            useShards = false;
+            lobbiesRes = null;
+          } else if (!lobbiesRes.ok && lobbiesRes.status === 0) {
+            return {
+              online: false,
+              serverUrl: baseUrl,
+              devMode: IS_LOCAL_WEB_DEV,
+              lobbies: [],
+              live: [],
+              stats: null,
+              pool: computeLobbyPool(0, 25, 10),
+              fetchedAt: Date.now(),
+              error: lobbiesRes.error || 'Offline',
+            };
+          }
+        }
+
+        if (!lobbiesRes) {
+          lobbiesRes = await fetchJson(`${baseUrl}/lobbies`, 4000);
+        }
         // Short-circuit /live and /stats when /lobbies fails with a network/timeout error
         // so hung requests never exhaust the browser's 6-connection-per-origin pool.
         if (!lobbiesRes.ok && lobbiesRes.status === 0) {
@@ -1075,8 +1120,8 @@
           };
         }
         const [liveRes, statsRes] = await Promise.all([
-          fetchJson(`${baseUrl}/live`, 4000),
-          fetchJson(`${baseUrl}/stats`, 4000),
+          fetchJson(`${baseUrl}${useShards ? '/hub/shards/live' : '/live'}`, 4000),
+          fetchJson(`${baseUrl}${useShards ? '/hub/shards/stats' : '/stats'}`, 4000),
         ]);
         const online = lobbiesRes.ok || liveRes.ok || statsRes.ok;
         const lobbies = lobbiesRes.ok && lobbiesRes.data && Array.isArray(lobbiesRes.data.lobbies) ? lobbiesRes.data.lobbies : [];
@@ -1093,6 +1138,29 @@
           fetchedAt: Date.now(),
           error: online ? '' : lobbiesRes.error || liveRes.error || statsRes.error || 'Offline',
         };
+      },
+      async assignShard() {
+        const res = await fetchJson(`${WEB_SERVER_URL}/hub/shards/assign`, 3500);
+        if (res.ok && res.data && typeof res.data === 'object') {
+          return {
+            ok: true,
+            shard: typeof res.data.shard === 'string' && res.data.shard ? res.data.shard : 'default',
+            wsPath: normalizeShardWsPath(res.data.ws_path),
+            singleShard: Boolean(res.data.single_shard),
+            noReadyShard: false,
+          };
+        }
+        if (res.status === 503 && res.data && res.data.error === 'no_ready_shard') {
+          return {
+            ok: false,
+            shard: '',
+            wsPath: '/ws',
+            singleShard: false,
+            noReadyShard: true,
+            error: 'All game servers are currently draining. Please try again shortly.',
+          };
+        }
+        return { ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false };
       },
       async fetchHubPlayIdentity() {
         const res = await fetchJson(`${WEB_SERVER_URL}/hub/me`, 3000);
@@ -1540,7 +1608,8 @@
           ) {
             try {
               if (root.localStorage) {
-                const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws';
+                const joinPath = normalizeShardWsPath(opts.wsPath);
+                const wsAddr = baseUrl.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + joinPath;
                 const keyName = `ants.rejoin.${opts.room.trim()}.${opts.seat}`;
                 const keyPayload = JSON.stringify({
                   k: opts.seatKey.trim().toLowerCase(),
@@ -1552,7 +1621,7 @@
             } catch (_err) {}
           }
           const params = new URLSearchParams();
-          params.set('join', '/ws');
+          params.set('join', normalizeShardWsPath(opts.wsPath));
           if (opts.room) params.set('room', String(opts.room));
           const mapKey = mapKeyForWeb(opts.roomMap || opts.map);
           if (mapKey) params.set('roommap', mapKey);
@@ -1945,6 +2014,35 @@
         return { settings: savedClient, gameSettings: savedGame };
       },
       fetchHubState: () => bridge.fetchHubState(),
+      assignShard() {
+        if (typeof bridge.assignShard !== 'function') {
+          return Promise.resolve({ ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false });
+        }
+        return Promise.resolve(bridge.assignShard())
+          .then((res) => {
+            if (!res || typeof res !== 'object') {
+              return { ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false };
+            }
+            if (res.noReadyShard) {
+              return {
+                ok: false,
+                shard: '',
+                wsPath: '/ws',
+                singleShard: false,
+                noReadyShard: true,
+                error: typeof res.error === 'string' && res.error ? res.error : 'All game servers are currently draining. Please try again shortly.',
+              };
+            }
+            return {
+              ok: Boolean(res.ok !== false),
+              shard: typeof res.shard === 'string' && res.shard ? res.shard : 'default',
+              wsPath: normalizeShardWsPath(res.wsPath),
+              singleShard: Boolean(res.singleShard),
+              noReadyShard: false,
+            };
+          })
+          .catch(() => ({ ok: true, shard: 'default', wsPath: '/ws', singleShard: true, noReadyShard: false }));
+      },
       fetchHubPlayIdentity() {
         if (typeof bridge.fetchHubPlayIdentity !== 'function') {
           return Promise.resolve({ ok: false, authed: false, name: '', pass: '', you: null });
@@ -2067,6 +2165,7 @@
   adapter.parseRoomSlot = parseRoomSlot;
   adapter.roomCodeForSlot = roomCodeForSlot;
   adapter.computeSlotLayout = computeSlotLayout;
+  adapter.normalizeShardWsPath = normalizeShardWsPath;
   adapter.lobbyPool = root.AntsLobbyPool || null;
   adapter.normalizeServerUrl = normalizeServerUrl;
   adapter.normalizeCloseAction = normalizeCloseAction;

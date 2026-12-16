@@ -37,7 +37,7 @@ import os
 import re
 import secrets
 
-from . import admin as adminmod, chat as chatmod, http, limits as limitmod, pseudo, roles as rolesmod
+from . import admin as adminmod, chat as chatmod, http, limits as limitmod, pseudo, roles as rolesmod, shards as shardsmod
 from .store import StoreError
 from .store.base import SHOW_BLOCKED, SHOW_OFF, TERMINAL
 
@@ -52,8 +52,8 @@ MAX_MUTE_MINUTES = 10080
 MODLOG_DAYS = 30
 MODLOG_SHOWN = 500
 STAFF_MAX = 1000                                 # (accounts that the door remembers as having held a role: a handful in practice)
-READS = frozenset(("me", "bans", "mutes", "hidden", "imagesoff", "modlog", "status"))
-WRITES = frozenset(("ban", "unban", "mute", "unmute", "nopic", "pic", "noimages", "images", "del"))
+READS = frozenset(("me", "bans", "mutes", "hidden", "imagesoff", "modlog", "status", "shards"))
+WRITES = frozenset(("ban", "unban", "mute", "unmute", "nopic", "pic", "noimages", "images", "del", "shardadd", "shardremove"))
 QUERIES = frozenset(("analytics",))              # POST with a JSON body and the page's token, like a change, but it changes nothing: the Analytics tab asks for the numbers of a range of days (docs/ANALYTICS.md)
 TABLE_WORD = {"nopic": "ban", "pic": "unban", "noimages": "ban", "images": "unban"}      # (the table of the chat's powers has the commands of the chat: a picture's block, taking posting of images away and their lifts need what a ban and its lift need)
 ACCOUNT_ARGUMENT = re.compile(r"[!-~]{1,40}\Z")
@@ -370,6 +370,8 @@ class Door:
             return http.response(200, {"name": who.username, "role": role, "csrf": self.token(who), "untrusted": True, "untrusted_fields": ["name"]})
         if name == "status":
             return http.response(200, await self.status_async())
+        if name == "shards":
+            return http.response(200, self.hub.shards.status_snapshot())
         if name == "bans":
             def _bans():
                 rows = list(reversed(store.bans()))
@@ -488,7 +490,60 @@ class Door:
             return True
         return chatmod.allowed(TABLE_WORD.get(command, command), rolesmod.ADMIN, target_role, same)
 
+    async def act_shard(self, who, role, name, body):
+        """Dynamic runtime shard registration/removal behind admin gate + CSRF + fresh role check + modlog."""
+        try:
+            hook = no_duplicates
+            data = json.loads(body.decode("utf-8"), parse_constant=chatmod.Chat.refuse_constant, object_pairs_hook=hook)
+        except (ValueError, UnicodeDecodeError, RecursionError):
+            return self.fail(400, "bad")
+        if not isinstance(data, dict):
+            return self.fail(400, "bad")
+        store, chat, roles = self.hub.store, self.hub.chat, self.hub.chat.roles
+        me = who.account_id
+        actor_ref = chat.ref(me)
+        if name == "shardadd":
+            if set(data) != {"spec"} or not isinstance(data["spec"], str) or len(data["spec"]) > 320:
+                return self.fail(400, "bad")
+            try:
+                specs = shardsmod.parse_shards(data["spec"])
+            except ValueError:
+                return self.fail(400, "bad")
+            if len(specs) != 1:
+                return self.fail(400, "bad")
+            spec = specs[0]
+            if not await roles.confirm([me]) or not roles.fresh([me]):
+                return self.fail(503, "role")
+            if not self.is_owner(me) and roles.role_of(me) != rolesmod.ADMIN:
+                return self.fail(403, "admin")
+            try:
+                created, state = self.hub.shards.register_shard(data["spec"])
+            except ValueError:
+                return self.fail(409, "bad")
+            await self.hub.shards.directory.poll_shard(state)
+            await self.hub.run_db(store.log_action, (actor_ref, "shard_add", "", spec.id))
+            return http.response(200, {"ok": True, "shard": spec.id, "ws_path": spec.ws_path, "created": created})
+        if set(data) not in ({"id"}, {"id", "force"}):
+            return self.fail(400, "bad")
+        shard_id = data.get("id")
+        force = data.get("force", False)
+        if not isinstance(shard_id, str) or not shardsmod.SHARD_ID.match(shard_id) or not isinstance(force, bool):
+            return self.fail(400, "bad")
+        if not await roles.confirm([me]) or not roles.fresh([me]):
+            return self.fail(503, "role")
+        if not self.is_owner(me) and roles.role_of(me) != rolesmod.ADMIN:
+            return self.fail(403, "admin")
+        outcome = self.hub.shards.unregister_shard(shard_id, force=force)
+        if outcome == "missing":
+            return self.fail(404, "bad")
+        if outcome == "busy":
+            return self.fail(409, "shard_busy")
+        await self.hub.run_db(store.log_action, (actor_ref, "shard_remove", "", shard_id))
+        return http.response(200, {"ok": True, "shard": shard_id})
+
     async def act(self, who, role, name, body):
+        if name in ("shardadd", "shardremove"):
+            return await self.act_shard(who, role, name, body)
         args = self.arguments(name, body)
         if args is None:
             return self.fail(400, "bad")

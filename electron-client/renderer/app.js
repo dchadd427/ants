@@ -150,10 +150,21 @@
     return img;
   }
 
-  function toGameWsUrl(rawUrl) {
+  const SHARD_WS_PATH_RE = /^\/ws(?:\/[a-z0-9_-]{1,32})?$/;
+
+  function normalizeShardWsPath(raw) {
+    if (platform && typeof platform.normalizeShardWsPath === 'function') {
+      return platform.normalizeShardWsPath(raw);
+    }
+    const s = typeof raw === 'string' ? raw.trim() : '';
+    return SHARD_WS_PATH_RE.test(s) ? s : '/ws';
+  }
+
+  function toGameWsUrl(rawUrl, wsPath) {
     const base = platform.normalizeServerUrl(rawUrl);
     if (!base) return '';
-    return base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + '/ws';
+    const path = normalizeShardWsPath(wsPath !== undefined ? wsPath : (state && state.lobby ? state.lobby.wsPath : '/ws'));
+    return base.replace(/^http:\/\//i, 'ws://').replace(/^https:\/\//i, 'wss://') + path;
   }
 
   function getLocalPlatformByte() {
@@ -405,6 +416,7 @@
       starting: false,
       wasEverPublic: false,
       fromExternal: false,
+      wsPath: '/ws',
       lastMatchReturn: null,
       returnRetryTimer: null,
       pendingPlan: null,
@@ -3019,7 +3031,7 @@
       const joinBtn = el('button', 'btn-sm btn-emerald', 'Join');
       joinBtn.type = 'button';
       joinBtn.style.cssText = 'height:24px;padding:0 10px;font-size:10px;';
-      joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum));
+      joinBtn.addEventListener('click', () => joinOnlineRoom(room.code, slotNum, { wsPath: room.ws_path || '' }));
       footer.appendChild(joinBtn);
     }
     card.appendChild(footer);
@@ -3722,6 +3734,7 @@
     return {
       mode,
       code: codeOverride || state.lobby.roomCode || '',
+      wsPath: normalizeShardWsPath(state.lobby.wsPath),
       seatKey: typeof seatKeyOverride === 'string' ? seatKeyOverride : '',
       slotNumber: state.lobby.slotNumber,
       visibility: state.lobby.visibility || 'public',
@@ -4035,16 +4048,51 @@
     returningFromMatch = false,
     allowRetry = false,
     returnRetryCount = 0,
+    wsPath = '',
   }) {
     const NET = window.AntsLobbyNet;
     if (!NET) return;
 
-    const wsUrl = toGameWsUrl(state.settings.serverUrl);
-    if (!wsUrl) return;
-
     clearLobbyReturnRetryTimer();
     const connectSeq = ++state.lobbyConnectSeq;
     state.lobby.connecting = true;
+
+    const normWs = (v) => {
+      const s = typeof v === 'string' ? v.trim() : '';
+      return /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(s) ? s : '/ws';
+    };
+
+    let resolvedWsPath = '';
+    if (typeof wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(wsPath.trim())) {
+      resolvedWsPath = wsPath.trim();
+    } else if (isJoining && code && state.hub && Array.isArray(state.hub.lobbies)) {
+      const listed = state.hub.lobbies.find((r) => r && typeof r.code === 'string' && r.code.toLowerCase() === String(code).toLowerCase());
+      if (listed && typeof listed.ws_path === 'string') {
+        resolvedWsPath = normWs(listed.ws_path);
+      }
+    } else if (!isJoining && !returningFromMatch && typeof platform.assignShard === 'function') {
+      try {
+        const assigned = await Promise.race([
+          platform.assignShard(),
+          new Promise((resolve) => setTimeout(() => resolve({ ok: true, wsPath: '/ws', singleShard: true }), 2000)),
+        ]);
+        if (connectSeq !== state.lobbyConnectSeq) return;
+        if (assigned && assigned.noReadyShard) {
+          state.lobby.connecting = false;
+          showToast(assigned.error || 'All game servers are currently draining. Please try again shortly.', true);
+          return;
+        }
+        resolvedWsPath = normWs(assigned && assigned.wsPath);
+      } catch (_err) {
+        resolvedWsPath = '/ws';
+      }
+    }
+    state.lobby.wsPath = normWs(resolvedWsPath || state.lobby.wsPath);
+    const wsUrl = toGameWsUrl(state.settings.serverUrl, state.lobby.wsPath);
+    if (!wsUrl) {
+      state.lobby.connecting = false;
+      return;
+    }
     if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
       const stale = !state.playIdentity || !state.playIdentity.pass || Date.now() - state.playIdentity.fetchedAt > 45000;
       if (stale) {
@@ -4367,7 +4415,7 @@
           room: roomCode,
           seat,
           seatKey,
-          server: toGameWsUrl(state.settings.serverUrl),
+          server: toGameWsUrl(state.settings.serverUrl, state.lobby.wsPath),
           map: safeLaunchMap,
         };
         const savePromise = platform.saveActiveMatch(activeMatchPayload).catch(() => {});
@@ -4377,10 +4425,14 @@
       }
 
       let res = null;
+      const launchWsPath = normWs(state.lobby.wsPath);
+      const launchBaseUrl = platform.normalizeServerUrl(state.settings.serverUrl);
+      const launchJoinUrl = launchWsPath !== '/ws' ? `${launchBaseUrl}${launchWsPath}` : launchBaseUrl;
       try {
         res = await platform.launchGame({
           ...buildCommonDisplayLaunchOpts(),
-          joinUrl: platform.normalizeServerUrl(state.settings.serverUrl),
+          joinUrl: launchJoinUrl,
+          wsPath: launchWsPath,
           room: roomCode,
           seat,
           seatKey,
@@ -4704,6 +4756,7 @@
     state.lobby.starting = false;
     state.lobby.pendingPlan = null;
     state.lobby.startAfterPlanSync = false;
+    state.lobby.wsPath = typeof options.wsPath === 'string' && /^\/ws(?:\/[a-z0-9_-]{1,32})?$/.test(options.wsPath.trim()) ? options.wsPath.trim() : '/ws';
 
     const canConnectOnline = Boolean(window.AntsLobbyNet) && (state.hub.online || state.wsConnected || isJoining);
     if (canConnectOnline) {
@@ -4714,6 +4767,7 @@
         seatKey: typeof options.seatKey === 'string' ? options.seatKey : '',
         returningFromMatch: Boolean(options.returningFromMatch),
         allowRetry: Boolean(options.returningFromMatch),
+        wsPath: typeof options.wsPath === 'string' ? options.wsPath : '',
       });
     } else {
       appendRoomChatLine('System', 'Offline lobby ready. Pick bots, rules, and map, then click START GAME.', 'sys');
@@ -4747,6 +4801,7 @@
     state.lobby.joinMode = false;
     state.lobby.wasEverPublic = false;
     state.lobby.fromExternal = false;
+    state.lobby.wsPath = '/ws';
     state.lobby.isLeader = true;
     state.lobby.ready = false;
     state.lobby.seatTeams = 0;
@@ -6689,12 +6744,14 @@
     const clean = String(code || '').trim().toLowerCase().replace(/\s+/g, '-');
     if (!clean) { showToast('Enter a room code to join.', true); return; }
     const fromExternal = Boolean(joinOpts && joinOpts.fromExternal);
+    const joinWsPath = joinOpts && typeof joinOpts.wsPath === 'string' ? joinOpts.wsPath : '';
     if (window.AntsLobbyNet) {
       openUnifiedLobby({
         visibility: 'invite',
         joinCode: clean,
         slotNumber: Number.isInteger(slotNumber) && slotNumber >= 1 ? slotNumber : (parseRoomSlotSafe(clean) || null),
         fromExternal,
+        wsPath: joinWsPath,
       });
       return;
     }
@@ -9359,7 +9416,7 @@
       else {
         const list = (state.hub.layout && state.hub.layout.lobbies) || state.hub.lobbies;
         const firstOpen = list.find((r) => isListedLobbyJoinableSafe(r));
-        if (firstOpen) joinOnlineRoom(firstOpen.code, firstOpen.slot || null);
+        if (firstOpen) joinOnlineRoom(firstOpen.code, firstOpen.slot || null, { wsPath: firstOpen.ws_path || '' });
         else showToast('No open rooms to quick-join. Enter a room code or host a game!', true);
       }
     });
@@ -10101,6 +10158,7 @@
               visibility: state.lobby.visibility,
               isJoining: false,
               seatKey: snap.seatKey || '',
+              wsPath: snap.wsPath || '/ws',
               returningFromMatch: true,
               allowRetry: exitAction === 'back_to_lobby',
               returnRetryCount: 0,
