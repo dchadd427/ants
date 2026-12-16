@@ -50,11 +50,12 @@ void NetGame::install_hooks() {
     }
 }
 
-// ---- the round trips of the other people (protocol 31) -------------------------------------------------------------------------------------------
+// ---- the round trips of the people (protocol 31) -------------------------------------------------------------------------------------------------
 
 int32_t NetGame::peer_rtt_ms(uint8_t seat) const noexcept {
-    if (seat >= sim::MAX_PLAYERS || seat == seat_) return -1;
+    if (seat >= sim::MAX_PLAYERS) return -1;
     if (client_session_) return client_session_->seat_ping_ms(seat, now_);
+    if (host_session_ && seat == seat_) return 0;
     if (host_session_) return host_session_->seat_ping_ms(seat);
     return -1;
 }

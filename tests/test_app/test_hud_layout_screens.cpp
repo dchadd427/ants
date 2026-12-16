@@ -1419,6 +1419,15 @@ void test_countdown_card_geometry() {
                   countdown_row_words(CountdownSeat{true, false, "[ANTS1] Wolfgang", 38, true}, true, "Green").name == "Wolfgang (you)",
               "row words: a clan tag is not shown, and (you) follows the name");
         check(ping_color(79).g == 240 && ping_color(80).r == 246 && ping_color(149).r == 246 && ping_color(150).r == 255 && ping_color(-1).r == 168, "the colors of a number: green under 80, gold under 150, red from there, gray for none");
+        // displayed_seat_ping_ms: prefer server-broadcast RTT for all seats including own seat; fall back to local ping_ms() only for own seat before first broadcast
+        check(displayed_seat_ping_ms(47, true, 92u) == 47, "displayed_seat_ping_ms: own seat prefers server broadcast over differing local ping");
+        check(displayed_seat_ping_ms(0, true, 35u) == 0, "displayed_seat_ping_ms: 0 ms broadcast is valid for own seat");
+        check(displayed_seat_ping_ms(-1, true, 63u) == 63, "displayed_seat_ping_ms: own seat falls back to local ping before first broadcast");
+        check(displayed_seat_ping_ms(-1, true, std::nullopt) == -1, "displayed_seat_ping_ms: own seat is -1 when neither broadcast nor local ping exists");
+        check(displayed_seat_ping_ms(-1, false, 63u) == -1, "displayed_seat_ping_ms: other seat never falls back to local player ping");
+        check(displayed_seat_ping_ms(47, false, 92u) == 47, "displayed_seat_ping_ms: other seat uses server broadcast");
+        check(displayed_seat_ping_ms(1420, true, 50u) == 999 && displayed_seat_ping_ms(-1, true, 1500u) == 999,
+              "displayed_seat_ping_ms: clamps broadcast and fallback values at 999 ms");
     }
 }
 
