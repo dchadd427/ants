@@ -782,6 +782,10 @@ bool Application::handle_replay_key_down(const SDL_KeyboardEvent& key) {
             replay_control(ReplayControl::SetFollowPlayer, static_cast<int>(FollowTarget::Free));
             return true;
         }
+        if (sym == SDLK_ESCAPE && hud_.get_selected_base_team_id() >= 0) {
+            hud_.clear_selection();
+            return true;
+        }
     }
     return false;
 }

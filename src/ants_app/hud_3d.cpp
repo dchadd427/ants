@@ -231,35 +231,7 @@ Layout Layout::compute(const ScreenLayout& screen,
     constexpr int32_t kChipH = 20;
     out.chat_chip = LayoutRect{kMargin, H - kBottomMargin - kChipH, chip_w, kChipH};
 
-    // 4. Bottom-Center Own-Anthill Card + Hatch Button (ONLY shown when own Anthill is selected;
-    //    NEVER shown for selected ants so bottom-center battlefield stays 100% open!)
-    if (selection_visible) {
-        const int32_t card_w = compact ? 192 : 228;
-        const int32_t card_h = 54;
-        const int32_t hatch_w = hatch_visible ? 64 : 0;
-        const int32_t hatch_gap = hatch_visible ? 6 : 0;
-        const int32_t group_w = card_w + hatch_gap + hatch_w;
-
-        const int32_t min_x = out.chat_panel.right() + 8;
-        const int32_t max_x = out.minimap_frame.x - 8 - group_w;
-        int32_t gx = (W - group_w) / 2;
-        int32_t gy = H - kBottomMargin - card_h;
-        if (max_x >= min_x) {
-            gx = std::clamp(gx, min_x, max_x);
-        } else {
-            // Narrow/mobile viewports where chat + anthill card + minimap cannot share one row:
-            // center horizontally and lift cleanly above the bottom HUD row so controls never overlap.
-            gx = std::clamp((W - group_w) / 2, kMargin, std::max(kMargin, W - kMargin - group_w));
-            const int32_t clear_top = std::min(out.chat_panel.y, out.minimap_frame.y) - 8 - card_h;
-            gy = std::max(out.top_bar.bottom() + 8, clear_top);
-        }
-        out.selection_card = LayoutRect{gx, gy, card_w, card_h};
-        if (hatch_visible) {
-            out.btn_hatch = LayoutRect{out.selection_card.right() + hatch_gap, gy, hatch_w, card_h};
-        }
-    }
-
-    // 5. Bottom-Center Unified 3D Replay & Live Spectate Control Dock (shown only in Replay / Live Spectate mode).
+    // 4. Bottom-Center Unified 3D Replay & Live Spectate Control Dock (shown only in Replay / Live Spectate mode).
     //    Fits seamlessly between Bottom-Left Chat and Bottom-Right Minimap with zero overlap at all aspect ratios.
     if (replay_dock_visible) {
         constexpr int32_t kDockH = 96;
@@ -288,6 +260,41 @@ Layout Layout::compute(const ScreenLayout& screen,
             out.chat_panel.y = out.replay_dock.y - 6 - out.chat_panel.h;
             out.chat_feed.y += (out.chat_panel.y - old_chat_y);
             out.chat_chip.y = out.replay_dock.y - 6 - out.chat_chip.h;
+        }
+    }
+
+    // 5. Bottom-Center Anthill Card (+ Hatch Button for active own-anthill; read-only colony egg card in Spectator/Replay).
+    //    NEVER shown for selected ants so bottom-center battlefield stays 100% open.
+    //    When the Replay/Spectate dock is visible, stacks cleanly 8 px above the dock with zero overlap.
+    if (selection_visible) {
+        const int32_t card_w = compact ? 192 : 228;
+        const int32_t card_h = 54;
+        const int32_t hatch_w = hatch_visible ? 64 : 0;
+        const int32_t hatch_gap = hatch_visible ? 6 : 0;
+        const int32_t group_w = card_w + hatch_gap + hatch_w;
+
+        const int32_t min_x = out.chat_panel.right() + 8;
+        const int32_t max_x = out.minimap_frame.x - 8 - group_w;
+        int32_t gx = replay_dock_visible
+            ? (out.replay_dock.x + (out.replay_dock.w - group_w) / 2)
+            : ((W - group_w) / 2);
+        int32_t gy = replay_dock_visible
+            ? (out.replay_dock.y - 8 - card_h)
+            : (H - kBottomMargin - card_h);
+        if (max_x >= min_x) {
+            gx = std::clamp(gx, min_x, max_x);
+        } else {
+            gx = std::clamp(gx, kMargin, std::max(kMargin, W - kMargin - group_w));
+            if (!replay_dock_visible) {
+                // Narrow/mobile viewports where chat + anthill card + minimap cannot share one row:
+                // center horizontally and lift cleanly above the bottom HUD row so controls never overlap.
+                const int32_t clear_top = std::min(out.chat_panel.y, out.minimap_frame.y) - 8 - card_h;
+                gy = std::max(out.top_bar.bottom() + 8, clear_top);
+            }
+        }
+        out.selection_card = LayoutRect{gx, gy, card_w, card_h};
+        if (hatch_visible) {
+            out.btn_hatch = LayoutRect{out.selection_card.right() + hatch_gap, gy, hatch_w, card_h};
         }
     }
 
@@ -320,6 +327,8 @@ bool Layout::shields_point(int32_t x,
 void Hud3D::reset_match_state() noexcept {
     selection_visible_ = false;
     hatch_visible_ = false;
+    view_only_ = false;
+    inspected_base_team_id_ = -1;
     chat_input_open_ = false;
     chat_target_team_ = false;
     chat_target_explicit_ = false;
@@ -454,14 +463,19 @@ void Hud3D::sync_layout_only(const ScreenLayout& screen,
                              bool has_chat_entries,
                              bool has_selected_ants,
                              int32_t selected_base_team_id,
-                             uint8_t roster_mask) noexcept {
+                             uint8_t roster_mask,
+                             bool view_only) noexcept {
     (void)has_selected_ants;
     local_team_ = local_team;
+    view_only_ = view_only;
     score_roster_mask_ = static_cast<uint8_t>(roster_mask & 0x0Fu);
-    const bool own_hill = !replay_dock_state_.visible &&
+    const bool own_hill = !view_only && !replay_dock_state_.visible &&
                           (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = own_hill;
+    const bool spectate_hill = view_only &&
+                               (selected_base_team_id >= 0 && selected_base_team_id < 4);
+    selection_visible_ = own_hill || spectate_hill;
     hatch_visible_ = own_hill;
+    inspected_base_team_id_ = selection_visible_ ? selected_base_team_id : -1;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
     layout_ = Layout::compute(screen, map_w, map_h, chat_writable, chat_input_open_,
@@ -485,19 +499,24 @@ void Hud3D::sync_world(const ScreenLayout& screen,
                        bool has_chat_entries,
                        int32_t map_w,
                        int32_t map_h,
-                       uint8_t roster_mask) noexcept {
+                       uint8_t roster_mask,
+                       bool view_only) noexcept {
     (void)selected_ant_id;
     (void)selected_ant_ids;
     local_team_ = local_team;
+    view_only_ = view_only;
     score_alliances_ = world.player_alliances;
     score_alliance_masks_ = world.player_alliance_masks;
     score_roster_mask_ = static_cast<uint8_t>(roster_mask & 0x0Fu);
     score_dropped_mask_ = world.dropped_mask;
 
-    const bool own_hill = !replay_dock_state_.visible &&
+    const bool own_hill = !view_only && !replay_dock_state_.visible &&
                           (selected_base_team_id >= 0 && selected_base_team_id == static_cast<int32_t>(local_team));
-    selection_visible_ = own_hill;
+    const bool spectate_hill = view_only &&
+                               (selected_base_team_id >= 0 && selected_base_team_id < 4);
+    selection_visible_ = own_hill || spectate_hill;
     hatch_visible_ = own_hill;
+    inspected_base_team_id_ = selection_visible_ ? selected_base_team_id : -1;
     if (!chat_writable) chat_input_open_ = false;
     chat_visible_ = chat_writable || has_chat_entries;
 

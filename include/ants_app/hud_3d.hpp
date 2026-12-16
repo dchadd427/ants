@@ -149,6 +149,7 @@ struct RenderParams {
     uint32_t selected_ant_id{0};
     const std::vector<uint32_t>* selected_ant_ids{nullptr};
     int32_t selected_base_team_id{-1};
+    bool view_only{false};
     bool chat_writable{true};
     bool is_on_team{false};
     std::string chat_input;
@@ -213,7 +214,8 @@ public:
                           bool has_chat_entries,
                           bool has_selected_ants,
                           int32_t selected_base_team_id,
-                          uint8_t roster_mask = 0x0Fu) noexcept;
+                          uint8_t roster_mask = 0x0Fu,
+                          bool view_only = false) noexcept;
 
     /// Recomputes exact layout & panel visibility against the live simulation world.
     void sync_world(const ScreenLayout& screen,
@@ -226,13 +228,16 @@ public:
                     bool has_chat_entries,
                     int32_t map_w,
                     int32_t map_h,
-                    uint8_t roster_mask = 0x0Fu) noexcept;
+                    uint8_t roster_mask = 0x0Fu,
+                    bool view_only = false) noexcept;
 
     const Layout& layout() const noexcept { return layout_; }
     LayoutRect minimap_rect_for_map(const ScreenLayout& screen, int32_t map_w, int32_t map_h) const noexcept;
 
     bool selection_visible() const noexcept { return selection_visible_; }
     bool hatch_visible() const noexcept { return hatch_visible_; }
+    bool spectator_base_card_visible() const noexcept { return selection_visible_ && !hatch_visible_ && view_only_ && inspected_base_team_id_ >= 0; }
+    int32_t inspected_base_team_id() const noexcept { return inspected_base_team_id_; }
     bool chat_visible() const noexcept { return chat_visible_; }
 
     /// Replay & Live Spectate unified 3D dock state & controls.
@@ -311,6 +316,8 @@ private:
     std::string map_name_{"ANTS"};
     bool selection_visible_{false};
     bool hatch_visible_{false};
+    bool view_only_{false};
+    int32_t inspected_base_team_id_{-1};
     bool chat_visible_{true};
     bool chat_input_open_{false};
     bool chat_target_team_{false};

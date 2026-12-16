@@ -400,7 +400,7 @@ public:
     /// A replay is for looking: the picture is not a place to click. With this on nothing can be picked (no click, no drag box, no corner marks, no Move and Stop buttons, no order markers, no
     /// ant voice, no Ctrl+A / H / N / P, no inspect panel) and the pointer over the map is the plain arrow; the minimap, the edge scroll, the zoom and the buttons work as ever. Only a replay
     /// sets it (Application::start_replay): a match that is played is the same.
-    void set_view_only(bool on) noexcept { view_only_ = on; }
+    void set_view_only(bool on) noexcept { view_only_ = on; view_only_pressed_ = false; }
     bool view_only() const noexcept { return view_only_; }
     /// The ring on the minimap that shows where the busiest place is now (the camera of a replay, docs/REPLAYS.md "The camera"; not always the place that the camera is locked on): solid when the camera is Auto, dashed when it is only a hint
     void set_camera_ring(bool shown, int32_t world_x, int32_t world_y, bool solid) noexcept {
@@ -896,7 +896,10 @@ private:
 
     // Minimap drag navigation state
     bool is_radar_dragging_{false};
-    bool view_only_{false};                     // a replay: nothing can be picked (set_view_only)
+    bool view_only_{false};                     // a replay or live spectate: read-only (only anthill egg inspection can be clicked)
+    bool view_only_pressed_{false};             // left mouse press began on the map in view-only mode (for click-to-inspect anthill)
+    int32_t view_only_press_x_{0};
+    int32_t view_only_press_y_{0};
     bool ring_shown_{false};                    // the ring of the camera's busiest place on the minimap (set_camera_ring)
     int32_t ring_x_{0};
     int32_t ring_y_{0};

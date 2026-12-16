@@ -1101,22 +1101,53 @@ void Hud3D::render(IRenderer& renderer,
         }
     }
 
-    // 3. Bottom-Center Own-Anthill Card + Hatch Button (ONLY visible when own anthill selected; ZERO ant-selection tray, ZERO bottom status toast)
-    if (selection_visible_ && hatch_visible_) {
+    // 3. Bottom-Center Anthill Card:
+    //    - Active player own anthill (`hatch_visible_ == true`): Own-Anthill card + Hatch button.
+    //    - Spectator / Replay (`view_only` && any colony anthill clicked, `hatch_visible_ == false`):
+    //      Read-only colony egg readout card (colony name/color + live remaining egg count + 9-pip bar; NO Hatch button).
+    if (selection_visible_ && (hatch_visible_ || (params.view_only && params.selected_base_team_id >= 0 && params.selected_base_team_id < 4))) {
         if (animating_in) renderer.set_origin(0, static_cast<int32_t>(std::lround(28.0f * off)));
         const LayoutRect& card = layout_.selection_card;
-        draw_glass_panel(renderer, card);
+        const bool spectator_inspect = !hatch_visible_;
+        const uint8_t card_team = spectator_inspect
+            ? static_cast<uint8_t>(params.selected_base_team_id)
+            : params.local_team;
+        const ColorRGBA team_acc = team_colors::accent(card_team, custom_team_colors_);
+        draw_glass_panel(renderer, card, kGlassFill,
+                         spectator_inspect ? with_alpha(team_acc, 180u) : kGlassBorder);
+        if (spectator_inspect) {
+            renderer.fill_rect(card.x + 1, card.y + 1, card.w - 2, 2, with_alpha(team_acc, 225u));
+        }
 
         const LayoutRect badge{card.x + 8, card.y + 8, 38, 38};
         const int32_t info_x = badge.right() + 9;
         const int32_t info_w = std::max(40, card.right() - 10 - info_x);
 
-        const uint32_t eggs = (params.local_team < world.player_eggs.size())
-            ? world.player_eggs[params.local_team] : 0u;
-        draw_anthill_emblem(renderer, badge, params.local_team, custom_team_colors_);
+        const uint32_t eggs = (card_team < world.player_eggs.size())
+            ? world.player_eggs[card_team] : 0u;
+        draw_anthill_emblem(renderer, badge, card_team, custom_team_colors_);
 
-        const std::string title = std::string(team_colors::color_name(params.local_team, custom_team_colors_)) + " Anthill";
-        const std::string sub = (eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available";
+        const std::string color_label(team_colors::color_name(card_team, custom_team_colors_));
+        std::string title;
+        if (spectator_inspect) {
+            std::string owner_name;
+            if (params.team_names != nullptr && card_team < params.team_names->size()) {
+                owner_name = trim_spaces((*params.team_names)[card_team]);
+            }
+            if (owner_name.empty() && card_team < replay_dock_state_.team_names.size()) {
+                owner_name = trim_spaces(replay_dock_state_.team_names[card_team]);
+            }
+            if (!owner_name.empty() && owner_name != color_label) {
+                title = owner_name + " (" + color_label + ")";
+            } else {
+                title = color_label + " Anthill";
+            }
+        } else {
+            title = color_label + " Anthill";
+        }
+        const std::string sub = spectator_inspect
+            ? ("Eggs Remaining: " + std::to_string(eggs))
+            : ((eggs > 0) ? ("Eggs Ready: " + std::to_string(eggs)) : "No Eggs Available");
         renderer.draw_text_squeezed(title, info_x, card.y + 7, kTextPrimary, FontSize::Px14, info_w);
         renderer.draw_text_squeezed(sub, info_x, card.y + 23, eggs > 0 ? kAmber : kTextMuted, FontSize::Px10, info_w);
 
@@ -1133,26 +1164,28 @@ void Hud3D::render(IRenderer& renderer,
             renderer.fill_rect(ex, bar.y + 2, pip_w, bar.h - 4, col);
         }
 
-        const bool can_hatch = (eggs > 0);
-        const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
-        const LayoutRect& hb = layout_.btn_hatch;
-        draw_glass_panel(renderer, hb,
-                         !can_hatch ? ColorRGBA{14, 19, 24, 165}
-                                    : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
-                         can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
-                                   : kGlassBorder);
-        const int32_t ex = hb.x + hb.w / 2;
-        const int32_t ey = hb.y + 17;
-        const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
-        renderer.fill_rect(ex - 4, ey - 5, 8, 10, egg_col);
-        renderer.fill_rect(ex - 5, ey - 2, 10, 6, egg_col);
-        renderer.fill_rect(ex - 2, ey - 7, 4, 2, egg_col);
-        if (can_hatch) {
-            renderer.fill_rect(ex - 2, ey - 4, 2, 3, ColorRGBA{255, 246, 206, 230});
+        if (hatch_visible_) {
+            const bool can_hatch = (eggs > 0);
+            const bool hatch_pressed = (pressed_ == Control::Hatch) || (params.now_ms < hatch_flash_until_ms_);
+            const LayoutRect& hb = layout_.btn_hatch;
+            draw_glass_panel(renderer, hb,
+                             !can_hatch ? ColorRGBA{14, 19, 24, 165}
+                                        : (hatch_pressed ? kBtnPress : (hovered_ == Control::Hatch ? kBtnHover : kGlassFill)),
+                             can_hatch ? (hovered_ == Control::Hatch || hatch_pressed ? kAmber : kEmeraldFill)
+                                       : kGlassBorder);
+            const int32_t ex = hb.x + hb.w / 2;
+            const int32_t ey = hb.y + 17;
+            const ColorRGBA egg_col = can_hatch ? kAmber : kTextMuted;
+            renderer.fill_rect(ex - 4, ey - 5, 8, 10, egg_col);
+            renderer.fill_rect(ex - 5, ey - 2, 10, 6, egg_col);
+            renderer.fill_rect(ex - 2, ey - 7, 4, 2, egg_col);
+            if (can_hatch) {
+                renderer.fill_rect(ex - 2, ey - 4, 2, 3, ColorRGBA{255, 246, 206, 230});
+            }
+            const int32_t hw = renderer.get_text_width("Hatch", FontSize::Px12);
+            renderer.draw_text("Hatch", hb.x + (hb.w - hw) / 2, hb.y + 33 + (hatch_pressed ? 1 : 0),
+                               can_hatch ? kTextPrimary : kTextMuted, FontSize::Px12);
         }
-        const int32_t hw = renderer.get_text_width("Hatch", FontSize::Px12);
-        renderer.draw_text("Hatch", hb.x + (hb.w - hw) / 2, hb.y + 33 + (hatch_pressed ? 1 : 0),
-                           can_hatch ? kTextPrimary : kTextMuted, FontSize::Px12);
     }
 
     // 5. Bottom-Right Framed Modern Tactical Minimap (chamfered gold bezel; NO +/- zoom buttons!)
