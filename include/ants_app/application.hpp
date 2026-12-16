@@ -51,6 +51,7 @@
 #include "ants_app/local_teams.hpp"
 #include "ants_app/midi_player.hpp"
 #include "ants_app/others_view.hpp"
+#include "ants_app/steal_score_cue_sync.hpp"
 #include "ants_app/map_catalog_client.hpp"
 #include "ants_app/map_fetch.hpp"
 #include "ants_app/map_select.hpp"
@@ -628,6 +629,8 @@ public:
     /// Who plays which cue of a network match that predicts (net::CueRouter): the own ants' own actions from the predicted engine, in step with the picture, everything else from the confirmed
     /// engine. Public for the tests (what was played from where, what was dropped)
     const net::CueRouter& cue_router() const noexcept { return cue_router_; }
+    /// Synchronizes predicted own-thief steal `BaseScoreDn` cues with latch close (Issue #53). Public for tests.
+    const StealScoreCueSync& steal_score_sync() const noexcept { return steal_score_sync_; }
     /// Advances the network by `dt` seconds of game time and handles what it reports (run once per frame; the tests call it directly). `gap_seconds` is real time that
     /// `dt` did not count (a hidden page that was not woken for a while, see background_run): once the connection has been read, a host that said nothing has been silent
     /// for that time as well (NetGame::note_gap).
@@ -957,6 +960,7 @@ private:
     std::unique_ptr<RejoinStore> rejoin_store_;           // the keys of the seats (before net_: its callbacks write here, and leave() writes last)
     std::unique_ptr<net::NetGame> net_;
     net::CueRouter cue_router_;                           // which of the two engines each cue is heard from (a match of the network that predicts); reset with every match
+    StealScoreCueSync steal_score_sync_;                  // synchronizes predicted own-thief steal BaseScoreDn cues with base latch close; reset with every match
     net::FeltDelayMeter felt_delay_;                      // what the player feels of an order while the prediction is on (order_delay_ms); reset with every match
     uint64_t prediction_cooldowns_reported_{0};           // the cool-downs of this match's prediction that the console has said so of
     uint64_t orders_seen_{0};                             // the orders that the prediction has taken and the felt delay has been told of

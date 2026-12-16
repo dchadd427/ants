@@ -54,8 +54,8 @@
     {
       "id": "score_width_not_matched",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "draw_number_box(f, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, want_w);",
-      "new": "draw_number_box(f, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, 0);",
+      "old": "draw_number_box(scale, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, want_w);",
+      "new": "draw_number_box(scale, *pic, at.x, at.y, true, true, health::Color{255, 255, 255}, 255, 0);",
       "build": [
         "test_font_numbers"
       ],
@@ -94,8 +94,8 @@
     {
       "id": "shrink_about_the_corner",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "draw_number_box(f, *pic, at.x, at.y, true, true, health::kDamageColor, alpha, squeezed);",
-      "new": "draw_number_box(f, *pic, at.x, at.y, false, false, health::kDamageColor, alpha, squeezed);",
+      "old": "draw_number_box(scale, *pic, at.x, at.y, true, true, health::kDamageColor, alpha, squeezed);",
+      "new": "draw_number_box(scale, *pic, at.x, at.y, false, false, health::kDamageColor, alpha, squeezed);",
       "build": [
         "test_font_numbers"
       ],
@@ -233,9 +233,9 @@
     },
     {
       "id": "score_number_not_squeezed",
-      "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "        const int32_t avail = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(box_w) * f.scale)));\n        const double k = pic->box_w > avail ? static_cast<double>(avail) / static_cast<double>(pic->box_w) : 1.0;",
-      "new": "        const int32_t avail = std::max(1, static_cast<int32_t>(std::lround(static_cast<double>(box_w) * f.scale)));\n        const double k = 1.0;",
+      "file": "include/ants_app/floating_text_scale.hpp",
+      "old": "    const int32_t avail_px = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(box_w_canvas) * s)));\n    const double k = (box_w > avail_px && box_w > 0)\n        ? (static_cast<double>(avail_px) / static_cast<double>(box_w))\n        : 1.0;",
+      "new": "    const int32_t avail_px = std::max<int32_t>(1, static_cast<int32_t>(std::lround(static_cast<double>(box_w_canvas) * s)));\n    const double k = (box_w > avail_px && box_w > 0) ? 1.0 : 1.0;",
       "build": [
         "test_font_numbers"
       ],
@@ -384,8 +384,8 @@
     {
       "id": "plain_number_keeps_the_outline",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "outlined ? health::number_outline_px(f.scale) : 0);",
-      "new": "outlined ? health::number_outline_px(f.scale) : health::number_outline_px(f.scale));",
+      "old": "outlined ? health::number_outline_px(scale) : 0);",
+      "new": "outlined ? health::number_outline_px(scale) : health::number_outline_px(scale));",
       "build": [
         "test_font_numbers"
       ],
@@ -413,9 +413,9 @@
     },
     {
       "id": "centred_number_starts_at_its_x",
-      "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "(align == NumberAlign::Centre ? shown_w / 2 : 0)",
-      "new": "(align == NumberAlign::Centre ? 0 : 0)",
+      "file": "include/ants_app/floating_text_scale.hpp",
+      "old": "(align_mode == 2) ? shown_w_px / 2 : 0",
+      "new": "(align_mode == 2) ? 0 : 0",
       "build": [
         "test_font_numbers"
       ],
@@ -454,7 +454,7 @@
     {
       "id": "font_hit_points_not_kept_in_place",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "health::Color{255, 255, 255}, 255, 0.0, fr.inset_px());",
+      "old": "health::Color{255, 255, 255}, 255, 0.0, fr.inset_px);",
       "new": "health::Color{255, 255, 255}, 255, 0.0, 0);",
       "build": [
         "test_font_numbers"
@@ -463,9 +463,9 @@
     },
     {
       "id": "font_digit_is_the_whole_frame",
-      "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "return DigitFrame{std::max(2, frame - 2 * margin), margin};",
-      "new": "return DigitFrame{std::max(2, frame), margin};",
+      "file": "include/ants_app/floating_text_scale.hpp",
+      "old": "const double digit_exact = std::max(2.0, (frame_canvas_px - 2.0 * margin_canvas_px) * s);",
+      "new": "const double digit_exact = std::max(2.0, frame_canvas_px * s);",
       "build": [
         "test_font_numbers"
       ],
@@ -474,7 +474,7 @@
     {
       "id": "font_damage_not_squeezed",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "old_ink * glyphs / (glyphs + 4.0 * static_cast<double>(fr.margin_px));",
+      "old": "old_ink * glyphs / (glyphs + 4.0 * fr.margin_px);",
       "new": "old_ink + 0.0 * glyphs;",
       "build": [
         "test_font_numbers"
@@ -484,8 +484,8 @@
     {
       "id": "font_heal_plus_not_green",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealSignColor, alpha, squeezed);",
-      "new": "draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealColor, alpha, squeezed);",
+      "old": "backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
+      "new": "backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
       "build": [
         "test_font_numbers"
       ],
@@ -494,8 +494,8 @@
     {
       "id": "font_heal_digits_green_too",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealColor, alpha, squeezed);",
-      "new": "draw_number_box(f, *pic, at.x, at.y, true, true, health::kHealSignColor, alpha, squeezed);",
+      "old": "backend_->set_texture_color_mod(pic->texture, health::kHealColor.r, health::kHealColor.g, health::kHealColor.b);",
+      "new": "backend_->set_texture_color_mod(pic->texture, health::kHealSignColor.r, health::kHealSignColor.g, health::kHealSignColor.b);",
       "build": [
         "test_font_numbers"
       ],
@@ -504,8 +504,8 @@
     {
       "id": "font_heal_green_runs_into_the_digits",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "const int32_t cut = static_cast<int32_t>(std::lround((plus_right + digits_left) / 2.0));",
-      "new": "const int32_t cut = static_cast<int32_t>(std::lround(digits_left + 100.0 + 0.0 * plus_right));",
+      "old": "const int32_t split_tex = std::clamp(\n            static_cast<int32_t>(std::lround((plus_right_tex + digits_left_tex) * 0.5)),\n            0, pic->w);",
+      "new": "const int32_t split_tex = std::clamp(\n            static_cast<int32_t>(std::lround(digits_left_tex + 100.0 + 0.0 * plus_right_tex)),\n            0, pic->w);",
       "build": [
         "test_font_numbers"
       ],
@@ -514,8 +514,8 @@
     {
       "id": "font_heal_digits_run_into_the_plus",
       "file": "src/ants_app/renderer_numbers.cpp",
-      "old": "const int32_t cut = static_cast<int32_t>(std::lround((plus_right + digits_left) / 2.0));",
-      "new": "const int32_t cut = static_cast<int32_t>(std::lround(plus_right - 100.0 + 0.0 * digits_left));",
+      "old": "const int32_t split_tex = std::clamp(\n            static_cast<int32_t>(std::lround((plus_right_tex + digits_left_tex) * 0.5)),\n            0, pic->w);",
+      "new": "const int32_t split_tex = std::clamp(\n            static_cast<int32_t>(std::lround(plus_right_tex - 100.0 + 0.0 * digits_left_tex)),\n            0, pic->w);",
       "build": [
         "test_font_numbers"
       ],

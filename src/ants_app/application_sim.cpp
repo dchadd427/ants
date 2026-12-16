@@ -181,10 +181,11 @@ void Application::post_tick() {
     }
     if (replayed) audio_events.clear();
     std::vector<sim::AudioEvent> predicted_cues;
-    if (prediction != nullptr || !cue_router_.idle()) {
+    if (prediction != nullptr || !cue_router_.idle() || !steal_score_sync_.idle()) {
         // The cues of the own ants' own actions come from the predicted engine, when it runs the tick that makes them (in step with the picture), and the confirmed engine's copies of them
-        // are dropped when they come; every other cue is the confirmed engine's (net::CueRouter). The predicted engine's news are never told: the confirmed engine's are. The router runs
-        // while there is a prediction, and after it is gone for as long as a cue that it played still waits for its copy; with neither, every cue is the confirmed engine's as it was.
+        // are dropped when they come; every other cue is the confirmed engine's (net::CueRouter). Own-thief steal score-down cues are also synchronized on the predicted raid-end tick so
+        // scoredn.wav fires tightly with the base latch closing (StealScoreCueSync). The predicted engine's news are never told: the confirmed engine's are. Both routers run while there is
+        // a prediction, and after it is gone for as long as a played cue still waits for its copy; with neither, every cue is the confirmed engine's as it was.
         const auto owns_in = [this](const sim::SimulationEngine& engine) {
             return [&engine, me = local_player_id_](uint32_t ant_id) {
                 for (const auto& a : engine.get_world_state().ants) {
@@ -194,10 +195,15 @@ void Application::post_tick() {
             };
         };
         if (prediction != nullptr) {
-            predicted_cues = cue_router_.from_predicted(prediction->take_audio(), owns_in(shown));
+            const std::vector<net::Prediction::PredictedAudio> raw_predicted = prediction->take_audio();
+            predicted_cues = cue_router_.from_predicted(raw_predicted, owns_in(shown));
+            std::vector<sim::AudioEvent> steal_cues = steal_score_sync_.from_predicted(raw_predicted, shown, local_player_id_);
+            predicted_cues.insert(predicted_cues.end(), steal_cues.begin(), steal_cues.end());
             prediction->take_news();
         }
-        audio_events = cue_router_.from_confirmed(std::move(audio_events), sim_.current_tick() - 1, owns_in(sim_));
+        const uint64_t confirmed_tick = sim_.current_tick() - 1;
+        audio_events = cue_router_.from_confirmed(std::move(audio_events), confirmed_tick, owns_in(sim_));
+        audio_events = steal_score_sync_.from_confirmed(std::move(audio_events), confirmed_tick);
     }
     if (tutorial_active()) {
         on_tutorial_sim_events(audio_events, tutorial_news);
