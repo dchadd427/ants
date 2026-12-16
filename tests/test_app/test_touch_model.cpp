@@ -159,7 +159,9 @@ struct Env : TouchEnvironment {
     float zoom() const override { return level; }
     std::vector<float> zoom_levels() const override { return list; }
     bool press_held() const override { return press_is_held; }
+    bool one_finger_pan_allowed() const override { return allow_one_pan; }
     bool press_is_held{true};                               // what the first finger's press holds (the model alone: it holds); false: the frame, a blank part of the panel
+    bool allow_one_pan{false};                              // Spectator & Replay mode: one-finger drag pans the map directly
 };
 
 constexpr uint32_t T0 = 1000;
@@ -1982,6 +1984,128 @@ void test_soak() {
     check(bad == 0, std::to_string(sessions) + " random sessions: " + std::to_string(bad) + " broken rules");
 }
 
+void test_one_finger_pan() {
+    group("one_finger_pan", "Spectator & Replay mode: single-finger drag pans map without selection/hold, two-finger pinch-zoom transitions cleanly");
+
+    // 1. Single-finger drag past slop pans in whole pixels with no sub-pixel drift and no mouse clicks
+    {
+        Rig r;
+        r.env.allow_one_pan = true;
+        expect_none(r.down(1, 300.0, 200.0, T0), "finger down on map waits");
+        check(r.touch.mode() == TouchControl::Mode::Waiting, "waiting before slop");
+        expect_none(r.move(1, 305.0, 204.0, T0 + 20), "move within slop does not pan");
+        expect(r.move(1, 315.4, 208.6, T0 + 40), {pan(15, 9, T0 + 40)}, "leaving slop enters single-finger Pan");
+        check(r.touch.mode() == TouchControl::Mode::Pan, "mode is Pan");
+        // Fractional steps accumulate cleanly without drift
+        expect(r.move(1, 315.8, 208.9, T0 + 56), {pan(1, 0, T0 + 56)}, "fractional +0.4 crosses next whole pixel");
+        expect(r.move(1, 330.0, 190.0, T0 + 72), {pan(14, -19, T0 + 72)}, "continued drag pans smoothly");
+        expect_none(r.up(1, 330.0, 190.0, T0 + 90), "lifting after pan emits no mouse LeftUp");
+        check(r.touch.mode() == TouchControl::Mode::Idle && r.touch.fingers() == 0, "back to Idle after lift");
+    }
+
+    // 2. Holding still on the map in Spectator/Replay does not fire right-click Hold or show hold ring
+    {
+        Rig r;
+        r.env.allow_one_pan = true;
+        expect_none(r.down(1, 250.0, 250.0, T0), "down on map");
+        check(!r.touch.ring(T0 + 300).has_value(), "no hold ring in spectator/replay mode");
+        expect_none(r.tick(T0 + touch::kHoldMs + 50), "holding past kHoldMs fires no right click or hold");
+        check(r.touch.mode() == TouchControl::Mode::Waiting && r.touch.stats().holds == 0, "still waiting, 0 holds");
+        // Dragging after a long pause still pans smoothly
+        expect(r.move(1, 280.0, 250.0, T0 + touch::kHoldMs + 80), {pan(30, 0, T0 + touch::kHoldMs + 80)}, "dragging after pause still pans");
+        expect_none(r.up(1, 280.0, 250.0, T0 + touch::kHoldMs + 100), "clean lift");
+    }
+
+    // 3. Landing a second finger mid single-finger pan transitions seamlessly to two-finger pan + pinch-zoom
+    {
+        Rig r;
+        r.env.allow_one_pan = true;
+        expect_none(r.down(1, 200.0, 200.0, T0), "first finger down");
+        expect(r.move(1, 220.0, 200.0, T0 + 20), {pan(20, 0, T0 + 20)}, "single-finger pan active");
+        check(r.touch.mode() == TouchControl::Mode::Pan, "in Mode::Pan");
+        expect_none(r.down(2, 320.0, 200.0, T0 + 40), "second finger lands with zero Cancel (no mouse button down)");
+        check(r.touch.mode() == TouchControl::Mode::Two && r.touch.fingers() == 2, "upgraded smoothly to Mode::Two");
+        // Spread fingers apart -> pinch zooms in while two-finger panning
+        expect_none(r.move(1, 140.0, 210.0, T0 + 60), "pair move 1 buffered for frame");
+        expect_none(r.move(2, 420.0, 210.0, T0 + 60), "pair move 2 buffered for frame");
+        const auto pair_acts = r.tick(T0 + 66);
+        bool saw_pan = false, saw_zoom = false;
+        for (const TouchAction& a : pair_acts) {
+            if (a.kind == Kind::Pan) saw_pan = true;
+            if (a.kind == Kind::Zoom) saw_zoom = true;
+        }
+        check(saw_pan && saw_zoom, "two-finger pan + pinch zoom both work after upgrading from single-finger pan: " + show(pair_acts));
+        expect_none(r.up(2, 420.0, 210.0, T0 + 80), "lifting second finger ends pair cleanly");
+        expect_none(r.up(1, 140.0, 210.0, T0 + 100), "lifting remaining ignored finger returns to Idle");
+        check(r.touch.mode() == TouchControl::Mode::Idle && r.touch.fingers() == 0, "clean Idle");
+    }
+
+    // 4. Cancel during single-finger pan resets cleanly without emitting mouse Cancel
+    {
+        Rig r;
+        r.env.allow_one_pan = true;
+        expect_none(r.down(1, 200.0, 200.0, T0), "down");
+        expect(r.move(1, 230.0, 200.0, T0 + 20), {pan(30, 0, T0 + 20)}, "panning");
+        expect_none(r.touch.cancel(), "cancel during Pan emits no mouse Cancel");
+        check(r.touch.mode() == TouchControl::Mode::Idle && r.touch.fingers() == 0, "idle after cancel");
+    }
+
+    // 5. Minimap & Direct controls are unaffected when allow_one_pan is true
+    {
+        Rig r;
+        r.env.allow_one_pan = true;
+        const auto mm = r.down(1, 820.0, 50.0, T0);
+        check(mm.size() == 2 && mm[1].kind == Kind::LeftDown && r.touch.mode() == TouchControl::Mode::MinimapWait, "minimap still presses immediately");
+        (void)r.up(1, 820.0, 50.0, T0 + 20);
+    }
+
+    // 6. Random soak with allow_one_pan=true: mouse button balance & invariants always hold
+    uint32_t seed = 0x117C0DEu;
+    auto rnd = [&seed](uint32_t bound) -> uint32_t {
+        seed = seed * 1664525u + 1013904223u;
+        return (seed >> 8) % bound;
+    };
+    int bad = 0;
+    for (int s = 0; s < 50; ++s) {
+        Rig r;
+        r.env.allow_one_pan = true;
+        bool left = false, right = false;
+        uint32_t t = T0;
+        auto account = [&](const TouchControl::Actions& acts) {
+            for (size_t i = 0; i < acts.size(); ++i) {
+                const TouchAction& a = acts[i];
+                const bool next_is_press = i + 1 < acts.size() && (acts[i + 1].kind == Kind::LeftDown || acts[i + 1].kind == Kind::RightDown);
+                switch (a.kind) {
+                    case Kind::LeftDown: if (left || right) ++bad; left = true; break;
+                    case Kind::LeftUp: if (!left) ++bad; left = false; break;
+                    case Kind::RightDown: if (left || right) ++bad; right = true; break;
+                    case Kind::RightUp: if (!right) ++bad; right = false; break;
+                    case Kind::Cancel: if (!left && !right) ++bad; left = false; right = false; break;
+                    case Kind::Motion: if (!left && !right && !next_is_press) ++bad; break;
+                    case Kind::HoldFired: if (i == 0 || acts[i - 1].kind != Kind::RightDown) ++bad; break;
+                    default: break;
+                }
+            }
+        };
+        for (int step = 0; step < 120; ++step) {
+            t += rnd(220);
+            const uint32_t what = rnd(10);
+            const int64_t id = static_cast<int64_t>(1 + rnd(4));
+            const double x = static_cast<double>(rnd(1000));
+            const double y = static_cast<double>(rnd(560));
+            if (what <= 2) account(r.down(id, x, y, t));
+            else if (what <= 5) account(r.move(id, x, y, t));
+            else if (what <= 8) account(r.up(id, x, y, t));
+            else if (rnd(6) == 0) account(r.touch.cancel());
+            else account(r.tick(t));
+        }
+        for (int64_t id = 1; id <= 4; ++id) account(r.up(id, 10, 10, t + 1));
+        account(r.tick(t + 2));
+        if (left || right || r.touch.fingers() != 0 || r.touch.mode() != TouchControl::Mode::Idle) ++bad;
+    }
+    check(bad == 0, "50 random spectator/replay sessions: " + std::to_string(bad) + " broken rules");
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
@@ -2007,6 +2131,7 @@ int main(int argc, char* argv[]) {
     test_slop_size();
     test_sequence();
     test_soak();
+    test_one_finger_pan();
     std::printf("\ntouch model: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

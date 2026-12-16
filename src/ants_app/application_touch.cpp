@@ -40,6 +40,11 @@ bool Application::touch_two_fingers_allowed(double x, double y) const {
     return hud_.over_map(static_cast<int32_t>(std::floor(std::clamp(x, -1.0e6, 1.0e6))), static_cast<int32_t>(std::floor(std::clamp(y, -1.0e6, 1.0e6))));
 }
 
+// Single-finger map dragging pans the camera directly when watching a replay or live match (view-only spectator mode: no unit selection or orders).
+bool Application::touch_one_finger_pan_allowed() const {
+    return touch_view_open() && (replay_mode_ || hud_.view_only()) && hud_.view_gesture_allowed();
+}
+
 // The match is on the screen with nothing over it (no results, no dialog): its HUD holds the presses that a cancel ends. A network match's catch-up screen is this too, though no match is drawn.
 bool Application::touch_match_screen() const {
     return renderer_ != nullptr && state_ == AppState::Playing && !scorecard_.is_open() && (!hud_.is_modal_open() || hud_.countdown_takes_camera());      // (the countdown card lets the player look around)

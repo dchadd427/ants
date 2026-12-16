@@ -143,7 +143,7 @@ void TouchControl::advance(uint32_t now_ms, bool frame, Actions& out) {
     clock_ = now_ms;
     clock_set_ = true;
     if (frame) known_ = clock_;
-    if (!fingers_.empty() && (mode_ == Mode::Waiting || mode_ == Mode::MinimapWait) && since(clock_, down_at_) >= touch::kHoldMs) fire_hold(out);
+    if (!fingers_.empty() && ((mode_ == Mode::Waiting && !one_finger_pan_) || mode_ == Mode::MinimapWait) && since(clock_, down_at_) >= touch::kHoldMs) fire_hold(out);
 }
 
 // The pair is judged: the pan and the zoom of everything that moved since the last time
@@ -176,6 +176,9 @@ void TouchControl::start(const Finger& finger, uint32_t now_ms, Actions& out) {
     gesture_slop_ = slop_;
     const TouchZone zone = env_->zone_at(finger.x, finger.y);
     on_map_ = zone == TouchZone::Map;
+    one_finger_pan_ = on_map_ && env_->one_finger_pan_allowed();
+    pan_x_ = 0;
+    pan_y_ = 0;
     if (on_map_) {
         mode_ = Mode::Waiting;
         return;
@@ -244,6 +247,22 @@ void TouchControl::move_two(uint32_t now_ms, Actions& out) {
     out.push_back(zoom);
 }
 
+void TouchControl::emit_single_pan(double x, double y, uint32_t at, Actions& out) {
+    const int32_t want_x = rounded(x - down_x_);
+    const int32_t want_y = rounded(y - down_y_);
+    if (want_x == pan_x_ && want_y == pan_y_) return;
+    TouchAction pan;
+    pan.kind = Kind::Pan;
+    pan.dx = want_x - pan_x_;
+    pan.dy = want_y - pan_y_;
+    pan.x = pixel(x);
+    pan.y = pixel(y);
+    pan.at = at;
+    out.push_back(pan);
+    pan_x_ = want_x;
+    pan_y_ = want_y;
+}
+
 TouchControl::Actions TouchControl::finger_down(int64_t touch, int64_t finger, double x, double y, uint32_t now_ms) {
     Actions out;
     if (!finite(x, y)) return out;
@@ -282,7 +301,7 @@ TouchControl::Actions TouchControl::finger_down(int64_t touch, int64_t finger, d
         start(fingers_.back(), clock_, out);
         return out;
     }
-    const bool can_pair = first != nullptr && on_map_ && (mode_ == Mode::Waiting || mode_ == Mode::Left || mode_ == Mode::Right);       // (in a pair the mode is Two: a third finger is none of these)
+    const bool can_pair = first != nullptr && on_map_ && (mode_ == Mode::Waiting || mode_ == Mode::Left || mode_ == Mode::Right || mode_ == Mode::Pan);       // (in a pair the mode is Two: a third finger is none of these)
     if (can_pair && env_->two_fingers_allowed((first->x + x) / 2.0, (first->y + y) / 2.0)) {
         fingers_.push_back(arrived);
         begin_two(fingers_.back(), clock_, out);
@@ -309,13 +328,22 @@ TouchControl::Actions TouchControl::finger_motion(int64_t touch, int64_t finger,
     const bool left_slop = distance(x, y, down_x_, down_y_) > gesture_slop_;
     switch (mode_) {
         case Mode::Waiting:
-            if (left_slop) {                                            // a drag: the press where the finger went down, then the finger
-                emit(out, Kind::Motion, down_x_, down_y_, clock_, true);
-                emit(out, Kind::LeftDown, down_x_, down_y_, clock_);
-                emit(out, Kind::Motion, x, y, clock_);
-                mode_ = Mode::Left;
-                ++stats_.drags;
+            if (left_slop) {                                            // a drag: single-finger pan in Spectator/Replay mode, else rubber-band left drag
+                if (one_finger_pan_) {
+                    mode_ = Mode::Pan;
+                    emit_single_pan(x, y, clock_, out);
+                    ++stats_.drags;
+                } else {
+                    emit(out, Kind::Motion, down_x_, down_y_, clock_, true);
+                    emit(out, Kind::LeftDown, down_x_, down_y_, clock_);
+                    emit(out, Kind::Motion, x, y, clock_);
+                    mode_ = Mode::Left;
+                    ++stats_.drags;
+                }
             }
+            break;
+        case Mode::Pan:
+            emit_single_pan(x, y, clock_, out);
             break;
         case Mode::MinimapWait:
             emit(out, Kind::Motion, x, y, clock_);
@@ -360,17 +388,25 @@ TouchControl::Actions TouchControl::finger_up(int64_t touch, int64_t finger, dou
     const uint32_t at = clock_;
     switch (mode_) {
         case Mode::Waiting:
-            if (distance(lx, ly, down_x_, down_y_) > gesture_slop_) {   // it left the slop in a move that was not heard of: a drag that ends at once
-                emit(out, Kind::Motion, down_x_, down_y_, at, true);
-                emit(out, Kind::LeftDown, down_x_, down_y_, at);
-                emit(out, Kind::LeftUp, lx, ly, at);
-                ++stats_.drags;
+            if (distance(lx, ly, down_x_, down_y_) > gesture_slop_) {   // it left the slop in a move that was not heard of: pan or drag that ends at once
+                if (one_finger_pan_) {
+                    emit_single_pan(lx, ly, at, out);
+                    ++stats_.drags;
+                } else {
+                    emit(out, Kind::Motion, down_x_, down_y_, at, true);
+                    emit(out, Kind::LeftDown, down_x_, down_y_, at);
+                    emit(out, Kind::LeftUp, lx, ly, at);
+                    ++stats_.drags;
+                }
             } else if (since(at, down_at_) < touch::kTapMs) {           // a tap: both halves of the click at the point where the finger went down
                 emit(out, Kind::Motion, down_x_, down_y_, at, true);
                 emit(out, Kind::LeftDown, down_x_, down_y_, at);
                 emit(out, Kind::LeftUp, down_x_, down_y_, at);
                 ++stats_.taps;
             }                                                           // else it lingered: nothing
+            break;
+        case Mode::Pan:
+            emit_single_pan(lx, ly, at, out);
             break;
         case Mode::Left:
         case Mode::MinimapWait:
@@ -408,6 +444,9 @@ TouchControl::Actions TouchControl::cancel() {
     }
     fingers_.clear();
     mode_ = Mode::Idle;
+    one_finger_pan_ = false;
+    pan_x_ = 0;
+    pan_y_ = 0;
     pair_moved_ = false;
     ++stats_.cancels;
     return out;
@@ -415,6 +454,7 @@ TouchControl::Actions TouchControl::cancel() {
 
 std::optional<TouchControl::Mark> TouchControl::ring(uint32_t now_ms) const noexcept {
     if (fingers_.empty() || (mode_ != Mode::Waiting && mode_ != Mode::MinimapWait)) return std::nullopt;
+    if (mode_ == Mode::Waiting && one_finger_pan_) return std::nullopt;
     const uint32_t held = since(now_ms, down_at_);
     if (held < touch::kRingStartMs || held >= touch::kHoldMs) return std::nullopt;
     return Mark{down_x_, down_y_, static_cast<double>(held - touch::kRingStartMs) / static_cast<double>(touch::kHoldMs - touch::kRingStartMs)};
