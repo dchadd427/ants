@@ -261,6 +261,51 @@ void test_config_store() {
     ConfigStore again;
     again.set_location(file);
     check(again.load() && again.get_string("Quick Chat F11", "", 100) == "Again" && again.get_int("Music Volume", 65, 0, 100) == 12, "the file holds the whole of the settings after the replacements");
+
+    // Issue #173: concurrent writes (e.g. Electron saving fps_limit/graphics_quality/zoom while ants.exe is open)
+    // must never be wiped when ants.exe saves an unrelated key like name or host_fill.
+    {
+        const std::string shared_file = (dir / "shared_settings.ini").string();
+        std::filesystem::remove(shared_file);
+        {
+            std::ofstream seed(shared_file, std::ios::binary | std::ios::trunc);
+            seed << "bots=1:hard,2:hard,3:hard\nhost_fill=none\nname=Player\n";
+        }
+        ConfigStore stale_game;
+        stale_game.set_location(shared_file);
+        check(stale_game.load(), "stale_game loads initial 3-key settings.ini");
+
+        // External writer (Electron or second game instance) persists fps_limit, graphics_quality, zoom
+        ConfigStore external_writer;
+        external_writer.set_location(shared_file);
+        check(external_writer.load(), "external_writer loads settings.ini");
+        external_writer.set_string("fps_limit", "60");
+        external_writer.set_string("graphics_quality", "ultra");
+        external_writer.set_string("zoom", "0.779");
+
+        // Now stale_game saves an unrelated key; live on-disk keys must be preserved
+        stale_game.set_string("name", "dAwGy_testing");
+        ConfigStore verify;
+        verify.set_location(shared_file);
+        check(verify.load(), "verify reloads merged settings.ini");
+        check(verify.get_string("name", "", 64) == "dAwGy_testing", "dirty key updated on disk");
+        check(verify.get_string("bots", "", 64) == "1:hard,2:hard,3:hard", "existing bots key preserved");
+        check(verify.get_string("host_fill", "", 64) == "none", "existing host_fill key preserved");
+        check(verify.get_string("fps_limit", "", 16) == "60", "externally written fps_limit preserved");
+        check(verify.get_string("graphics_quality", "", 16) == "ultra", "externally written graphics_quality preserved");
+        check(verify.get_string("zoom", "", 16) == "0.779", "externally written zoom preserved");
+
+        // Explicit erase from stale_game still removes a key written externally (e.g. Reset All Settings)
+        stale_game.erase("zoom", false);
+        check(stale_game.save(), "explicit erase save succeeds");
+        ConfigStore after_erase;
+        after_erase.set_location(shared_file);
+        check(after_erase.load() && !after_erase.has("zoom") &&
+                  after_erase.get_string("fps_limit", "", 16) == "60" &&
+                  after_erase.get_string("graphics_quality", "", 16) == "ultra",
+              "explicit erase removes only the erased key while keeping all other live keys");
+    }
+
     std::filesystem::remove_all(dir);
 }
 
@@ -327,6 +372,23 @@ void test_sound_law() {
           "1, 50, 65, 99, 100: -2475, -1250, -875, -25, 0");
     // the music: the device volume word is v * 0xffff / 100 (FUN_0100e714)
     check((65 * 0xffff) / 100 == 42597 && (100 * 0xffff) / 100 == 0xffff && (0 * 0xffff) / 100 == 0, "the music word of 65 is 42597, of 100 0xffff");
+
+    // Issue #172: verify all 4 standalone MP3 tracks decode non-zero PCM (clearing the 2.0 s MIDI lead-in silence)
+    for (const char* name : {"INTRO.mp3", "ANTS2A.mp3", "ANTS2B.mp3", "ANTSFUN3.mp3"}) {
+        AudioMixer m;
+        m.set_headless_mode(false);
+        m.set_music_volume(0.65f);
+        const std::string p = std::string("assets/audio/music/") + name;
+        const bool ok = m.play_music(p, false);
+        int nz = 0;
+        for (int b = 0; b < 64 && m.is_music_playing(); ++b) {
+            const auto pcm = m.render_frames(2048);
+            for (const int16_t s : pcm) {
+                if (s != 0) ++nz;
+            }
+        }
+        check(ok && nz > 1000, std::string("standalone MP3 decodes non-zero PCM: ") + name);
+    }
 }
 
 }  // namespace

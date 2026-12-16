@@ -135,10 +135,18 @@ function createFakeMainHarness(opts = {}) {
 
   const mainPath = path.join(CLIENT_DIR, 'main.js');
   const prevNoWatch = process.env.ANTS_NO_WATCH;
+  const prevSdlPref = process.env.ANTS_SDL_PREF_DIR;
+  const prevAppData = process.env.APPDATA;
+  const prevXdgData = process.env.XDG_DATA_HOME;
+  const origHomedir = os.homedir;
   const origLoad = Module._load;
   const origFetch = global.fetch;
   global.fetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
   process.env.ANTS_NO_WATCH = '1';
+  process.env.ANTS_SDL_PREF_DIR = path.join(userDataDir, 'Ants', 'Ants');
+  process.env.APPDATA = userDataDir;
+  process.env.XDG_DATA_HOME = userDataDir;
+  os.homedir = () => userDataDir;
   delete require.cache[mainPath];
 
   Module._load = function patchedLoad(request, parent, isMain) {
@@ -147,14 +155,33 @@ function createFakeMainHarness(opts = {}) {
     return origLoad.apply(this, arguments);
   };
 
+  const restoreEnv = () => {
+    os.homedir = origHomedir;
+    if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
+    else process.env.ANTS_NO_WATCH = prevNoWatch;
+    if (prevSdlPref === undefined) delete process.env.ANTS_SDL_PREF_DIR;
+    else process.env.ANTS_SDL_PREF_DIR = prevSdlPref;
+    if (prevAppData === undefined) delete process.env.APPDATA;
+    else process.env.APPDATA = prevAppData;
+    if (prevXdgData === undefined) delete process.env.XDG_DATA_HOME;
+    else process.env.XDG_DATA_HOME = prevXdgData;
+  };
+
   try {
     require(mainPath);
+  } catch (err) {
+    Module._load = origLoad;
+    global.fetch = origFetch;
+    restoreEnv();
+    fs.rmSync(userDataDir, { recursive: true, force: true });
+    throw err;
   } finally {
     Module._load = origLoad;
   }
 
   return {
     userDataDir,
+    isolatedIniPath: path.join(userDataDir, 'Ants', 'Ants', 'settings.ini'),
     ipcHandlers,
     setLoginItemCalls,
     getOpenAtLoginState: () => openAtLoginState,
@@ -175,8 +202,7 @@ function createFakeMainHarness(opts = {}) {
       appEvents.emit('will-quit');
       delete require.cache[mainPath];
       global.fetch = origFetch;
-      if (prevNoWatch === undefined) delete process.env.ANTS_NO_WATCH;
-      else process.env.ANTS_NO_WATCH = prevNoWatch;
+      restoreEnv();
       fs.rmSync(userDataDir, { recursive: true, force: true });
     },
   };
@@ -234,12 +260,17 @@ test('Issue #51: main.js login-item IPC reads OS state, applies setLoginItemSett
       assert.deepEqual(harness.setLoginItemCalls[harness.setLoginItemCalls.length - 1], { openAtLogin: false });
       assert.equal(loadHandler(harness.authorizedEvent()).launchAtLogin, false);
 
-      // Enable again then resetAll -> resets to false and updates OS
+      // Enable again then resetAll -> resets to false, updates OS, and writes only inside isolated test dir
+      fs.mkdirSync(path.dirname(harness.isolatedIniPath), { recursive: true });
+      fs.writeFileSync(harness.isolatedIniPath, 'fps_limit=60\ngraphics_quality=ultra\nzoom=0.779\nname=IsolatedPlayer\n', 'utf8');
       setLoginHandler(harness.authorizedEvent(), true);
       assert.equal(harness.getOpenAtLoginState(), true);
       const resetRes = resetHandler(harness.authorizedEvent());
       assert.equal(resetRes.settings.launchAtLogin, false);
       assert.equal(harness.getOpenAtLoginState(), false);
+      const isolatedAfter = fs.readFileSync(harness.isolatedIniPath, 'utf8');
+      assert.ok(isolatedAfter.includes('name=IsolatedPlayer'), 'isolated settings.ini preserves name on reset');
+      assert.ok(!isolatedAfter.includes('fps_limit='), 'isolated settings.ini receives the reset instead of host user APPDATA');
     }
   } finally {
     harness.cleanup();

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 
 namespace ants::app {
@@ -64,8 +65,11 @@ private:
     std::string location_;
     std::map<std::string, std::string> values_;
     bool graphics_quality_explicit_{false};
+    bool loaded_from_disk_{false};
     mutable bool web_resolution_dirty_{false};
     mutable bool aspect_dirty_{false};
+    mutable std::set<std::string> dirty_keys_;
+    mutable std::set<std::string> erased_keys_;
 };
 
 }  // namespace ants::app

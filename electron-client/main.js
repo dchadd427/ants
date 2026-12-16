@@ -242,6 +242,10 @@ function isExistingFile(filePath) {
 }
 
 function getSdlPrefDir() {
+  const override = typeof process.env.ANTS_SDL_PREF_DIR === 'string' ? process.env.ANTS_SDL_PREF_DIR.trim() : '';
+  if (override) {
+    return override;
+  }
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
     return path.join(appData, 'Ants', 'Ants');
