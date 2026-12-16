@@ -32,6 +32,11 @@ void PursuitWatch::on_command(const sim::Command& command, Bot::Fate fate, uint6
     if (command.type == sim::CommandType::GroupAttack) {
         const sim::TileCoord tile{command.tile_x, command.tile_y};
         for (const uint32_t a : command.ants) {
+            const auto prior = binds_.find(a);
+            if (tactics_.plan.r5_tactics && prior != binds_.end() && prior->second.target_tile.chebyshev_dist(tile) <= 2) {
+                prior->second.target_tile = tile;
+                continue;
+            }
             Bind b;
             b.target_tile = tile;
             b.tick = tick;
@@ -111,6 +116,7 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
             continue;
         }
 
+        if (plan.r5_tactics) b.target_tile = e->tile;
         const int32_t gap = a->tile.chebyshev_dist(e->tile);
         if (gap < b.best_gap) {
             b.best_gap = gap;
@@ -121,7 +127,7 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
         const bool one_blow = (gap <= 1 && e->hp <= blow_damage(a->type)) ||
                               (plan.water_hunt && water_push_blows(v, *e, {a}) == 1u);
         const TaskId owner = c.ledger.owner(aid);
-        if (one_blow || is_offence_owner(owner) || fight.is_assault(aid)) {
+        if (owner == StandardBot::kSurvival || one_blow || is_offence_owner(owner) || fight.is_assault(aid)) {
             ++it;
             continue;
         }
@@ -133,7 +139,9 @@ void PursuitWatch::step(TaskContext& c, const FightTask& fight) {
         const bool is_orphan = owner == kNoTask && now >= b.tick + kOrphanGrace && chasing &&
                                ((target_moving && (a->tile.chebyshev_dist(b.anchor) > 4 || past_leash)) ||
                                 now >= b.gap_tick + kNoProgressTicks);
-        const bool kited = past_leash && chasing && e->hp >= b.target_hp0 && now >= b.gap_tick + kNoProgressTicks;
+        const bool kited = (past_leash && chasing && e->hp >= b.target_hp0 && now >= b.gap_tick + kNoProgressTicks) ||
+                           (tactics_.base_fire_in && chasing && a->tile.chebyshev_dist(own.origin) > 6 &&
+                            e->tile.chebyshev_dist(own.origin) > 7);
 
         if (!is_orphan && !kited) {
             ++it;

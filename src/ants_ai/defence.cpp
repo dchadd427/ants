@@ -160,7 +160,7 @@ bool FightTask::take_defenders(TaskContext& c, Fight& f, const AntView& target, 
         AntView probe = a;
         if (struck && (a.state == sim::UnitState::Flinch || a.state == sim::UnitState::Knockback)) probe.state = sim::UnitState::Idle;
         const TaskId owner = c.ledger.owner(a.id);
-        return can_fight(v, probe) && (owner == kNoTask || c.ledger.rank(owner) < 3);
+        return can_fight(v, probe, plan.r3_tactics || plan.r5_tactics) && (owner == kNoTask || c.ledger.rank(owner) < 3);
     };
     const auto busy = [&](const AntView& a) {
         const TaskId owner = c.ledger.owner(a.id);
@@ -201,9 +201,11 @@ bool FightTask::take_defenders(TaskContext& c, Fight& f, const AntView& target, 
     }
     if (plan.defend_by_strength) {
         Strength own;
-        for (const AntView* a : force) own.add(a->hp, blow_damage(a->type));
-        for (const AntView* a : join) own.add(a->hp, blow_damage(a->type));
-        if (!keep_defence(plan, own, theirs, target.tile.chebyshev_dist(f.anchor), v.tick() - std::max(f.last_alarm, f.last_hurt))) return false;
+        for (const AntView* a : force) if (!plan.r5_tactics || in_base(c.map.hill(c.seat), target.tile) || a->tile.chebyshev_dist(target.tile) <= 6) own.add(a->hp, blow_damage(a->type));
+        for (const AntView* a : join) if (!plan.r5_tactics || in_base(c.map.hill(c.seat), target.tile) || a->tile.chebyshev_dist(target.tile) <= 6) own.add(a->hp, blow_damage(a->type));
+        // Allow an allied distress call to summon reinforcements before the first arrival.
+        const bool responding = plan.r5_tactics && f.ally && own.n == 0 && theirs.n == 1 && (!force.empty() || !join.empty());
+        if (!responding && !keep_defence(plan, own, theirs, target.tile.chebyshev_dist(f.anchor), v.tick() - std::max(f.last_alarm, f.last_hurt))) return false;
     }
     for (const AntView* a : join) {
         if (c.ledger.take(a->id, id())) f.defenders[a->id] = Defender{};

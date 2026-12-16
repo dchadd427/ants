@@ -1,3 +1,4 @@
+#include "ants_ai/contact_eta.hpp"
 #include "ants_ai/standard_tasks.hpp"
 #include "standard_tasks_shared.hpp"
 
@@ -49,6 +50,22 @@ void SabotageTask::step(TaskContext& c) {
         heal_cant_go_ = false;
         job_tile_ = sim::TileCoord{-1, -1};
     };
+    const bool safe_sab = plan.sabotage_safe || plan.r5_tactics;
+    if (plan.r5_tactics) {
+        const auto* caster = find_ant(v.mine(), ant_);
+        const auto fires = std::count_if(v.mine().begin(), v.mine().end(), [](const auto& a) { return a.type == sim::AntType::Fire; });
+        const bool pause = tactics_.base_fire_in || fires <= 1 || v.mine().size() <= 4u;
+        if (caster && c.ledger.owner(ant_) == id()) {
+            if (pause && caster->state == sim::UnitState::Walking) c.orders.stop({ant_}, Priority::Urgent);
+            else if (job_tile_.x >= 0 && v.has_grid() && !v.grid().has_fire_at(job_tile_) &&
+                     abort_walk_in(c, *caster, job_tile_)) cast_after_ = now + 24u;
+        }
+        if (pause || now < cast_after_) {
+            give_back();
+            release_escorts(c.ledger);
+            return;
+        }
+    }
     const uint64_t light_from = plan.behind_war && tactics_.standing.war >= 1 ? std::min<uint64_t>(plan.sabotage_after, plan.behind_sabotage_after) : plan.sabotage_after;       // (a bot that is behind lights sooner)
     if (!plan.sabotage || !v.has_grid() || now < light_from || v.ticks_left() < 900 || tactics_.guard_stance ||
         (plan.r3_tactics && tactics_.standing.lead_tier >= 2u)) {
@@ -57,13 +74,13 @@ void SabotageTask::step(TaskContext& c) {
         return;
     }
     const sim::Grid& grid = v.grid();
-    // the victim: the best opponent by the score boxes (not an ally) that has points to lose (and, with plan.sabotage_safe, whose walls were not put out too often lately)
+    // the victim: the best opponent by the score boxes (not an ally) that has points to lose (and, with safe_sab, whose walls were not put out too often lately)
     int victim = -1;
     int32_t best = -1;
     for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
         const TeamRow& row = v.rows()[t];
         if (t == c.seat || !row.present || row.dropped || (v.ally() < sim::MAX_PLAYERS && t == v.ally()) || !c.map.hill(t).present) continue;
-        if (((plan.sabotage_safe || plan.score_discipline) && giveup_until_[t] > now) || (plan.chore_worth && !fire_in_worth_it(v, c.map, t))) continue;       // (chore_worth: a ring round a gate that has nothing to bank costs its owner nothing)
+        if (((safe_sab || plan.score_discipline) && giveup_until_[t] > now) || (plan.chore_worth && !fire_in_worth_it(v, c.map, t))) continue;       // (chore_worth: a ring round a gate that has nothing to bank costs its owner nothing)
         if (row.score >= static_cast<int32_t>(plan.sabotage_min_score) && row.score > best) {
             best = row.score;
             victim = t;
@@ -84,7 +101,7 @@ void SabotageTask::step(TaskContext& c) {
         if (classify_tile(grid, t) != EastTile::Open) continue;                           // lit already, a rock, a pile, mud (no wall can stand on it)
         open.push_back(t);
     }
-    if (plan.sabotage_safe) {
+    if (safe_sab) {
         // A wall that was burning and is gone long before it could burn out was put out: twice, and the hill is left alone for a while (a Fire Ant is not wasted again and again)
         for (auto it = lit_order_.begin(); it != lit_order_.end();) {
             if (now > it->second + 3700u) {
@@ -121,7 +138,7 @@ void SabotageTask::step(TaskContext& c) {
     // A lone Fire Ant is no fire-in against an enemy that can simply put the fire out: an enemy Fire Ant of the hill's team or its ally that is in sight, or a Fire power-up that the enemy can still
     // take. Then the Fire Ant goes only with Combat Ants that stay at the entrance and kill what comes to put the fire out (plan.sabotage_escort of them).
     bool can_put_out = false;
-    if (plan.sabotage_safe) {
+    if (safe_sab) {
         const uint8_t foe_ally = v.rows()[static_cast<size_t>(victim)].ally;
         for (const AntView& e : v.others()) {
             if (e.type == sim::AntType::Fire && (e.team == victim || (foe_ally < sim::MAX_PLAYERS && e.team == foe_ally))) can_put_out = true;
@@ -132,7 +149,9 @@ void SabotageTask::step(TaskContext& c) {
             for (const PowerUpInfo& i : c.map.powerups()) {
                 if (i.tile == p.tile) info = &i;
             }
-            if (info == nullptr || info->approach[static_cast<size_t>(victim)].reachable() || (foe_ally < sim::MAX_PLAYERS && info->approach[foe_ally].reachable())) can_put_out = true;       // (a drop of a flower dropper is in no analysis: anybody may reach it)
+            if ((info == nullptr && (!plan.r5_tactics || reachable_by(c.map, static_cast<uint8_t>(victim), p.tile) ||
+                                     (foe_ally < sim::MAX_PLAYERS && reachable_by(c.map, foe_ally, p.tile)))) ||
+                (info != nullptr && (info->approach[static_cast<size_t>(victim)].reachable() || (foe_ally < sim::MAX_PLAYERS && info->approach[foe_ally].reachable())))) can_put_out = true;       // (a drop of a flower dropper is in no analysis: anybody may reach it)
         }
     }
     const sim::TileCoord station = foe_hill.origin.y >= 5 ? sim::TileCoord{foe_hill.origin.x + 1, foe_hill.origin.y - 4} : sim::TileCoord{foe_hill.origin.x + 1, foe_hill.origin.y + 6};
@@ -151,15 +170,35 @@ void SabotageTask::step(TaskContext& c) {
                                c.map.hill_component(c.seat) >= 0;
     const uint8_t min_sab_hp = plan.r3_tactics ? (can_heal_home ? uint8_t{2} : uint8_t{8}) : uint8_t{5};
     bool fire_ant_ready = false;
+    bool viable_cast = false;
     for (const AntView& a : v.mine()) {
         if (a.type != sim::AntType::Fire || a.hp < min_sab_hp || (a.id == tactics_.wall_keeper && plan.sabotage_spare_keeper)) continue;
         const TaskId owner = c.ledger.owner(a.id);
         if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
         fire_ant_ready = true;
+        if (!plan.r5_tactics || working_ || open.empty()) break;
+        if (a.holding || a.carried_points || !a.takes_orders()) continue;
+        viable_cast = std::any_of(open.begin(), open.end(), [&](sim::TileCoord t) {
+            return !occupied(v, t) && !cast_threatened(v, a, t);
+        });
+        if (viable_cast) break;
+    }
+    // A distant guarded ring can be unsafe for every walk-in. Don't send
+    // escorts across the map or tie up harvesters waiting for a cast.
+    if (plan.r5_tactics && !working_ && !open.empty() && !viable_cast) {
+        cast_after_ = now + 24u;
+        give_back();
+        release_escorts(c.ledger);
+        return;
     }
     const bool lighting = !open.empty() && fire_ant_ready;
     const bool holding = open.empty() && !escorts_.empty() && now < ring_done_ + plan.sabotage_escort_ticks;
-    const bool escorts_wanted = ((plan.sabotage_safe && can_put_out) || lead_escort) && (lighting || holding);
+    const auto defenders = std::count_if(v.others().begin(), v.others().end(), [&](const auto& e) {
+        return e.team == victim && e.hp && in_base(foe_hill, e.tile);
+    });
+    const bool packed = plan.r5_tactics && defenders >= 3;
+    const size_t escorts_needed = plan.r5_tactics ? std::max<size_t>(packed ? 2u : 1u, plan.sabotage_escort) : plan.sabotage_escort;
+    const bool escorts_wanted = ((safe_sab && can_put_out) || packed || lead_escort) && (lighting || holding);
     bool escorted = true;
     if (escorts_wanted) {
         for (auto it = escorts_.begin(); it != escorts_.end();) {                         // the escorts that are still ours and fit
@@ -171,24 +210,24 @@ void SabotageTask::step(TaskContext& c) {
                 ++it;
             }
         }
-        if (lighting && station_ok && escorts_.size() < plan.sabotage_escort) {           // more: the Combat Ants that no task of a higher rank holds, the nearest to the hill first
+        if (lighting && station_ok && escorts_.size() < escorts_needed) {           // more: the Combat Ants that no task of a higher rank holds, the nearest to the hill first
             std::vector<const AntView*> cands;
             for (const AntView& a : v.mine()) {
-                if (a.type != sim::AntType::Combat || escorts_.count(a.id) != 0 || !can_fight(v, a) || a.hp < 5) continue;
+                if (a.type != sim::AntType::Combat || escorts_.count(a.id) != 0 || !can_fight(v, a, plan.r3_tactics || plan.r5_tactics) || a.hp < 5) continue;
                 const TaskId owner = c.ledger.owner(a.id);
                 if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
                 cands.push_back(&a);
             }
             std::stable_sort(cands.begin(), cands.end(), [&](const AntView* x, const AntView* y) { return x->tile.chebyshev_dist(station) < y->tile.chebyshev_dist(station); });
             for (const AntView* a : cands) {
-                if (escorts_.size() >= plan.sabotage_escort) break;
+                if (escorts_.size() >= escorts_needed) break;
                 if (c.ledger.take(a->id, id())) {
                     escorts_.insert(a->id);
                     ++escorts_called_;
                 }
             }
         }
-        if (lighting && (!station_ok || escorts_.size() < plan.sabotage_escort)) {        // no entrance to hold, or no force to hold it: no fire-in
+        if (lighting && (!station_ok || escorts_.size() < escorts_needed)) {        // no entrance to hold, or no force to hold it: no fire-in
             ++refused_safe_;
             give_back();
             release_escorts(c.ledger);
@@ -307,7 +346,7 @@ void SabotageTask::step(TaskContext& c) {
                     return;
                 }
                 const bool due = heal_last_order_ == 0 || (ant->idle() && now >= heal_last_order_ + 40u);
-                if (ant->takes_orders() && ant->state != sim::UnitState::Stunned && ant->tile.chebyshev_dist(own_hill.entrance) > 1 && due) {
+                if (standard_detail::orderable_now(*ant, plan.r3_tactics || plan.r5_tactics) && ant->tile.chebyshev_dist(own_hill.entrance) > 1 && due) {
                     c.orders.move({ant_}, own_hill.entrance, Priority::Normal);
                     heal_last_order_ = now;
                 }
@@ -336,7 +375,7 @@ void SabotageTask::step(TaskContext& c) {
         }
         if ((ant->hp <= 4u && foe_fighters >= 1u) || (foe_fighters >= 2u && ant->hp <= 7u && own_backup == 0u)) {
             const HillInfo& own_hill = c.map.hill(c.seat);
-            if (!ant->takes_orders() || ant->state == sim::UnitState::Stunned) return;
+            if (!standard_detail::orderable_now(*ant, plan.r3_tactics || plan.r5_tactics)) return;
             if (own_hill.present) {
                 c.orders.move({ant_}, own_hill.entrance, Priority::Urgent);
             }
@@ -358,7 +397,7 @@ void SabotageTask::step(TaskContext& c) {
             return;
         }
     }
-    if (!ant->takes_orders() || ant->state == sim::UnitState::Stunned || !ant->idle()) return;
+    if (!standard_detail::orderable_now(*ant, plan.r3_tactics || plan.r5_tactics) || (!ant->idle() && ant->state != sim::UnitState::Stunned)) return;
     if (!escorted) return;                                                                 // the escorts are on their way: the first wall waits for them
     // the nearest tile of the ring that has not been ordered lately and that the cursor accepts
     std::stable_sort(open.begin(), open.end(), [&](const sim::TileCoord& x, const sim::TileCoord& y) { return ant->tile.chebyshev_dist(x) < ant->tile.chebyshev_dist(y); });
@@ -371,7 +410,7 @@ void SabotageTask::step(TaskContext& c) {
             ordered_[key] = now + 20u;
             continue;
         }
-        if (plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *ant, t, /*active_only=*/true)) {
+        if ((plan.r5_tactics ? cast_threatened(v, *ant, t) : plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *ant, t, /*active_only=*/true))) {
             ordered_[key] = now + 25u;
             continue;
         }
@@ -404,13 +443,18 @@ void SabotageTask::step(TaskContext& c) {
         job_decided_ = now;
         job_sent_ = kPending;
         ordered_[key] = now + 150u;
-        if (plan.sabotage_safe) {
+        if (safe_sab) {
             lit_order_[key] = now;                                                         // (the wall is seen burning after this tick; if it is gone long before 3,600 ticks are over it was put out)
             burning_.erase(key);
         }
         ++walls_ordered_;
         working_ = true;
         return;
+    }
+    if (plan.r5_tactics) {
+        cast_after_ = now + 24u;
+        give_back();
+        release_escorts(c.ledger);
     }
 }
 
@@ -549,7 +593,7 @@ void HarassTask::step(TaskContext& c) {
     };
     for (const AntView& a : v.mine()) {
         if (squad_.count(a.id) != 0 || a.type != sim::AntType::Combat) continue;
-        if (!can_fight(v, a) || a.hp < plan.harass_min_hp) continue;
+        if (!can_fight(v, a, plan.r3_tactics || plan.r5_tactics) || a.hp < plan.harass_min_hp) continue;
         if (plan.harass_range > 0 && !target_in_range(a)) continue;
         const TaskId owner = c.ledger.owner(a.id);
         if (owner != kNoTask && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
@@ -571,7 +615,7 @@ void HarassTask::step(TaskContext& c) {
         }
         std::vector<const AntView*> cands;
         for (const AntView& a : v.mine()) {
-            if (squad_.count(a.id) != 0 || a.type == sim::AntType::Combat || !can_fight(v, a) || a.hp < 7) continue;
+            if (squad_.count(a.id) != 0 || a.type == sim::AntType::Combat || !can_fight(v, a, plan.r3_tactics || plan.r5_tactics) || a.hp < 7) continue;
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
             cands.push_back(&a);

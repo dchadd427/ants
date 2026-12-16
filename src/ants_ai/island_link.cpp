@@ -1,3 +1,4 @@
+#include "ants_ai/contact_eta.hpp"
 #include "ants_ai/island_link.hpp"
 
 #include <algorithm>
@@ -323,7 +324,7 @@ void FlowerLinkTask::step(TaskContext& c) {
         return;
     }
     blocked_since_ = 0;
-    if (tactics_.plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *d, target)) return;
+    if ((tactics_.plan.r5_tactics ? cast_threatened(v, *d, target) : tactics_.plan.r3_tactics && standard_detail::cast_threatened(v, c.map, *d, target))) return;
     c.orders.special(digger_, target);
     ordered_ = true;
     ordered_tile_ = target;

@@ -44,6 +44,7 @@ constexpr uint64_t kGap = 40;                              // the gap between tw
 
 // The plan of a level with the task turned on (it is off in every shipped plan): the numbers are the level's own
 LevelPlan with_heal(LevelPlan plan) {
+    plan.r5_tactics = false;
     plan.heal = true;
     return plan;
 }

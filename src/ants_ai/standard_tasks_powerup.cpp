@@ -20,10 +20,10 @@ namespace {
 
 // A worker that may be sent for a power-up: empty hands, healthy, takes orders, is not on a power-up tile. With `typed_ok` (PowerUpTask::swappable) an idle typed ant is one as well: an ant that takes
 // another power-up leaves its old one on a free tile beside it (docs/GAMEPLAY.md)
-bool usable_for_powerup(const BotView& view, const AntView& a, bool typed_ok = false, bool laden_ok = false) {
+bool usable_for_powerup(const BotView& view, const AntView& a, bool accept_stun, bool typed_ok = false, bool laden_ok = false) {
     const uint8_t min_hp = laden_ok ? 3u : 5u;
     if ((a.type != view.default_ant_type() && !typed_ok) || ((a.holding || a.carried_points > 0) && !laden_ok) || a.hp < min_hp) return false;
-    if (!a.takes_orders() || a.state == sim::UnitState::Stunned) return false;
+    if (!standard_detail::orderable_now(a, accept_stun)) return false;
     return view.powerup_at(a.tile) == nullptr;
 }
 
@@ -155,7 +155,7 @@ bool PowerUpTask::try_start(TaskContext& c, sim::AntType kind) {
     const bool laden_ok = emergency_fire && trapped_fire_swap_;
     std::vector<const AntView*> ants;
     for (const AntView& a : v.mine()) {
-        if (!usable_for_powerup(v, a, swappable(a, kind, now), laden_ok) || takes_.count(a.id) != 0) continue;
+        if (!usable_for_powerup(v, a, tactics_.plan.r3_tactics || tactics_.plan.r5_tactics, swappable(a, kind, now), laden_ok) || takes_.count(a.id) != 0) continue;
         const TaskId owner = c.ledger.owner(a.id);
         const bool steal_raid = laden_ok && owner == StandardBot::kRaids && (a.holding || a.carried_points > 0) && a.idle();
         if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id()) && !steal_raid) continue;     // the ants of a fight, the walls and the raids are not taken
@@ -347,7 +347,7 @@ void PowerUpTask::watch(TaskContext& c) {
         const AntView* best = nullptr;
         int32_t best_cost = 0;
         for (const AntView& a : v.mine()) {
-            if (!usable_for_powerup(v, a) || takes_.count(a.id) != 0 || !grid.in_bounds(a.tile)) continue;
+            if (!usable_for_powerup(v, a, plan.r3_tactics || plan.r5_tactics) || takes_.count(a.id) != 0 || !grid.in_bounds(a.tile)) continue;
             const TaskId owner = c.ledger.owner(a.id);
             if (owner != kNoTask && owner != id() && c.ledger.rank(owner) >= c.ledger.rank(id())) continue;
             const int32_t cost = to_spot[tile_index(grid, a.tile)];

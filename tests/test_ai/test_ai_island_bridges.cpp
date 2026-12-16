@@ -94,7 +94,7 @@ void run_island_bridges_tests() {
     TEST_CASE("AI54.3 A Hurt Ant On A Satellite Gets A Bridge Home And Heals (A Worker With 2 Hit Points On The Satellite West Of The Hill, Three Swimmers): The Two Water Tiles Stand, The Ant Is Home With All Its Hit Points And The Planner Sent It; Without `island_return` Nothing Is Dug And It Stays")
     {
         for (const bool on : {true, false}) {
-            Lab lab([on](LevelPlan& p) { plans(p, false, on, false, false); });
+            Lab lab([on](LevelPlan& p) { p.r5_tactics = false; plans(p, false, on, false, false); });
             swimmers(lab, 3, TileCoord{14, 19});
             const uint32_t ant = lab.sim.spawn_unit(0, sim::AntType::Worker, kWestSatellite);
             lab.sim.get_unit(ant).hp = 2;

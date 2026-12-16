@@ -41,8 +41,9 @@ void run_merge_tests() {
             ASSERT_EQ(rank(B::kHarass), 4u);
             ASSERT_EQ(rank(B::kFight), 5u);
             ASSERT_EQ(rank(B::kHeal), 5u);                                       // the healing task: the rank of a fight, so that it takes the ants below it and neither takes from a fight nor is taken from by one (AI36)
-            ASSERT_EQ(rank(B::kGateGoals), 6u);                                  // the gate goal (off in every plan): above the fights, since it exists only while the bot banks nothing
-            ASSERT_EQ(rank(B::kField), 6u);                                      // the field breach: its one ant, as the gate goal's
+            ASSERT_EQ(rank(B::kSurvival), 6u);
+        ASSERT_EQ(rank(B::kGateGoals), 7u);                                  // the gate goal (off in every plan): above the fights, since it exists only while the bot banks nothing
+            ASSERT_EQ(rank(B::kField), 7u);                                      // the field breach: its one ant, as the gate goal's
         }
     } TEST_END();
 
@@ -51,7 +52,7 @@ void run_merge_tests() {
         Match m;
         m.expedition = true;
         m.ferry = true;
-        m.init("ISLANDS", 1, 0x03, Level::Hard, 0, [](LevelPlan& p) { p.island_timed_row = false; });                    // (the old row: its crew of six is the one whose ant stands beside the enemy for long enough; the timed row's crew of four hops on before the enemy's reflex reaches it)
+        m.init("ISLANDS", 1, 0x03, Level::Hard, 0, [](LevelPlan& p) { p.r5_tactics = false; p.island_timed_row = false; });                    // (the old row: its crew of six is the one whose ant stands beside the enemy for long enough; the timed row's crew of four hops on before the enemy's reflex reaches it)
         m.run(40);                                                                                              // (the crew is chosen at the first looks)
         std::set<uint32_t> crew;
         TileCoord beside{-1, -1};

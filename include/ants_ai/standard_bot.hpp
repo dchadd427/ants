@@ -47,6 +47,7 @@
 #include "ants_ai/free_thief_task.hpp"
 #include "ants_ai/gate_task.hpp"
 #include "ants_ai/heal_task.hpp"
+#include "ants_ai/survival_task.hpp"
 #include "ants_ai/idle_jobs_task.hpp"
 #include "ants_ai/island_expedition.hpp"
 #include "ants_ai/island_ferry.hpp"
@@ -248,6 +249,8 @@ public:
     static constexpr TaskId kStrip = 35;
     static constexpr TaskId kExplore = 36;
     static constexpr TaskId kRetreat = 37;
+    static constexpr TaskId kSurvival = 38;
+    static constexpr TaskId kRingBlock = 39;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -403,6 +406,7 @@ private:
     BrawlTask brawl_;
     OpportunityTask opportunity_;
     MinerFlightTask miner_flight_;
+    SurvivalTask survival_;
     HealTask heal_;
     FlowerLinkTask flower_link_;
     ThiefGuardTask thief_guard_;
