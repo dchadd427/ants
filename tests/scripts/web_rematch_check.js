@@ -130,6 +130,7 @@ function roomBytes(seats, o) {
     w.push(o.inGame || 0, 0, o.ready || 0);
     str8(w, o.title || '');
     w.push(o.lighting || 0, 0);
+    w.push(o.countdown || 0);                                                       // (protocol 36: lobby countdown seconds)
     return Uint8Array.from(w);
 }
 const room = (seats, o) => { const m = N.decode(roomBytes(seats, o)); if (m === null) throw new Error('the check built a Room message that the codec refuses'); return m; };
