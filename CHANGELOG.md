@@ -26,15 +26,23 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
-## Next
+## v0.30.0 - 2026-12-16 - Smarter Hard Bots, Gamepad & Touch Polish, Hub Social, and Guided Windows Setup
 
 **For players:**
-- A live match that is waiting for a player now says **Paused** on its card.
-- A match of one person against computer players that the person has left ends after a minute, so its room is free again.
+- **Smarter Hard Bots & Fair Teams:** Upgraded Hard Bots with Round 5 survival, fire-ant stun-cancel, active siege defense, fair Fog-of-War scouting, virtual camera attention, balanced auto-bot teams, and opt-in mid-match bot takeover for dropped players.
+- **Gamepad, Mobile Touch & Group Controls:** Added full Gamepad/Controller support, single-finger spectator/replay panning, visible disabled countdown touch keys, and group special commands for Thieves, Fire Ants, and Bombers.
+- **Hub Social, Rejoin & Live Info:** Added chat reactions, guest whispers/invites, `/pin`, live **Paused** badges, 60s solo pause cleanup, cross-device Rejoin Match prompts, spectator anthill egg counts, online host countdown setting (default 10s), and reskinned `/changelog`.
+- **3D Engine & Windows Setup Wizard:** Made 3D the unconditional default with tear-free desktop VSync and switched the Windows installer to an assisted wizard with folder picker, individual shortcut toggles, and finish launch choice.
+
+**Rules / network:** network protocol 36: a v0.29.0 game cannot join (replay rules 22-24: cleared absent-team anthill footprints and holding ants route home after CantGo).
+
+**Fixes:**
+- Fixed desktop music on direct launches, `settings.ini` persistence, melee click-box Attack priority, web countdown pointer lock, instant lobby dropdown commits, uniform lobby tile heights, Mode 187 labels, spinning power-up shadows, ping parity, and background-tab ping spikes.
 
 **For operators:**
-- The admin page has a **Rooms** section: what waits and plays, and a Force-close for a stuck room, written to the Log.
-- A server restart no longer brings back a match of one person that the person had already left.
+- Added Phase 2 dynamic shard aggregator and S3 replay sync (`#34`), Admin Active Rooms force-close (`#87`), persistent Discord bridge AI audit log (`#92`), 60s hub join/leave startup grace (`#179`), content-hashed web CDN assets (`#123`/`#198`), `--bot-trace` telemetry (`#166`), and CI cache-poisoning hardening (`#171`).
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/c4397316e...4cfea69e3)
 
 ## v0.29.0 - 2026-12-15 - Tactical Fog of War, Live Match Stats, Locked Launch Sync, and Polish
 
