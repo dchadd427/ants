@@ -391,7 +391,7 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
     code: 'room-1',
   });
 
-  // 3. Full public lobby (0 open seats) -> pub:true + map + n/of, NO code or slot
+  // 3. Full public lobby (0 open seats) -> pub:true + map + n/of + slot, NO join code
   state.lobby.serverRoom = {
     isPublic: true,
     starting: false,
@@ -403,10 +403,10 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   };
   sandbox.out.sendHubPresence(true);
   const fullPayload = sent.pop();
-  assert.deepEqual(fullPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 4, of: 4 });
+  assert.deepEqual(fullPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 4, of: 4, slot: 1 });
   assert.equal('code' in fullPayload, false);
 
-  // 4. Rematch public lobby with reserved seat (inGame bit set while !starting) -> NO code or slot
+  // 4. Rematch public lobby with reserved seat (inGame bit set while !starting) -> NO join code
   state.lobby.serverRoom = {
     isPublic: true,
     starting: false,
@@ -418,7 +418,7 @@ test('Presence matrix: sendHubPresence emits valid hub/presence.py payloads and 
   };
   sandbox.out.sendHubPresence(true);
   const reservedPayload = sent.pop();
-  assert.deepEqual(reservedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4 });
+  assert.deepEqual(reservedPayload, { t: 'here', at: 'wait', pub: true, map: 'TREASURE.LVL', n: 2, of: 4, slot: 1 });
   assert.equal('code' in reservedPayload, false);
 
   // 5. Private room -> bare pub:false (no map, no code, no n/of/slot)

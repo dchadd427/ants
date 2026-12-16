@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
+from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, settingsdoor, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -250,6 +250,7 @@ class Hub:
         self.log = log
         self.limits = limits or limitmod.Limits()
         self.clock = clock
+        self.started_at = clock()
         self.chat = chatmod.Chat(store, roles or rolesmod.Roles(cfg, self.limits, clock, log), self.limits, clock, sessions.login)
         self.chat.on_store_error = self.store_trouble
         if cfg.admin_gate_on:
@@ -286,6 +287,7 @@ class Hub:
         self._analytics_executor = None
         self.analytics = self._make_analytics()        # (the counter of the site's visits and its door, /hub/a: hub/analyticsdoor.py, docs/ANALYTICS.md; Off when it is switched off)
         self.admin = admindoor.Door(self)                # (the admin page's door: hub/admindoor.py)
+        self.settings_door = settingsdoor.Door(self)     # (authenticated cloud-synced user preferences: hub/settingsdoor.py)
         self.likes = likedoor.Door(self)                 # (the likes' gate, and Forget me's call to the counts door: hub/likedoor.py)
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
         self.discord_bridge = discorddoor.Door(self)     # (Owner-only Discord MCP + REST bridge: hub/discorddoor.py, docs/DISCORD_BRIDGE.md)
@@ -499,6 +501,8 @@ class Hub:
                 return await self.likes_page(request, writer)
             if path == imgdoor.UP_PATH:
                 return await self.image_page(request, reader, writer)
+            if path == settingsdoor.PATH:
+                return await self.settings_page(request, reader, writer)
             if path == CONFIRM_PATH:
                 return await self.confirm_page(request, reader, writer)
             if path in (activematchmod.WEB_PATH, activematchmod.DESKTOP_PATH):
@@ -605,6 +609,10 @@ class Hub:
         """The upload of an image (hub/imgdoor.py): the body is read there, after the cheap checks; the answer ends the connection, and the place of the connection is kept until it is answered."""
         writer.write(await self.image_door.serve(request, reader, self.address_of(request.headers, writer)))
 
+    async def settings_page(self, request, reader, writer):
+        """Cloud-synced user preferences (`GET`/`PUT /hub/settings`, hub/settingsdoor.py)."""
+        writer.write(await self.settings_door.serve(request, reader, self.address_of(request.headers, writer)))
+
     async def confirm_page(self, request, reader, writer):
         """POST /hub/login/confirm: explicit user confirmation for desktop login handoff (hub/login.py); 404 when Discord login is not on."""
         serve = getattr(self.sessions, "confirm_serve", None)
@@ -683,7 +691,7 @@ class Hub:
                 peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
                 self.chat.peers.add(peer)
                 writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
-                peer.send_text(chatmod.dumps(self.chat.welcome(peer, names=names, nick_row=nick_row, want_picture=False)))
+                peer.send_text(chatmod.dumps(self._welcome_payload(peer, names=names, nick_row=nick_row, want_picture=False)))
                 self.chat.commands.send_list(peer)
                 await self.chat.people.send_list_async(peer, self.run_db, force=False)
                 await self.chat.follows.send_list_async(peer, self.run_db)
@@ -694,7 +702,7 @@ class Hub:
                 peer = Peer(self, writer, address, self.log.tag(address), identity, self.clock())
                 self.chat.peers.add(peer)
                 writer.write(http.response(101, headers={"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Accept": ws.accept_key(key)}))
-                peer.send_text(chatmod.dumps(self.chat.welcome(peer)))
+                peer.send_text(chatmod.dumps(self._welcome_payload(peer)))
                 self.chat.commands.send_list(peer)                       # (the commands that the account has: none for a reader)
                 self.chat.people.send_list(peer, force=False)            # (the account's alerts, for the bell: none for a reader, and nothing when the list is empty)
                 self.chat.follows.send_list(peer)                        # (the people that the account follows, to its own sockets: nothing for a reader, and nothing when the list is empty)
@@ -708,6 +716,11 @@ class Hub:
             raise
         self.log.event("open", tag=peer.tag, sockets=len(self.chat.peers), account="yes" if peer.identity else "no")
         return peer
+
+    def _welcome_payload(self, peer, **kwargs):
+        frame = self.chat.welcome(peer, **kwargs)
+        frame["uptime"] = max(0, int(self.clock() - self.started_at))
+        return frame
 
     def store_trouble(self, error):
         """The database could not be used for a message: one line in the log every ten seconds at the most (the class of the error, which says locked or full or refused)."""
@@ -858,7 +871,7 @@ class Hub:
                 self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
                 self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
                 self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
-                self.admin, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards, self.active_match,
+                self.admin, self.settings_door, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards, self.active_match,
             ):
                 lim.forget_idle(now)
             if hasattr(self.sessions, "forget_idle_async"):
@@ -972,6 +985,7 @@ class Hub:
             self.chat.nicknames.forget_idle(now)
             self.chat.messages.forget_idle(now)
             self.admin.forget_idle(now)
+            self.settings_door.forget_idle(now)
             self.likes.forget_idle(now)
             self.analytics.forget_idle(now)
             self.ai.forget_idle(now)

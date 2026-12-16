@@ -528,6 +528,21 @@ CREATE TABLE IF NOT EXISTS `active_matches` (
     KEY `active_matches_expires` (`expires`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
+    TableSpec(
+        name="user_settings",
+        columns=("account", "data", "updated"),
+        primary_key=("account",),
+        lazy=True,
+        int_columns=("updated",),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `user_settings` (
+    `account` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `data` MEDIUMTEXT NOT NULL,
+    `updated` BIGINT NOT NULL,
+    PRIMARY KEY (`account`),
+    KEY `user_settings_updated` (`updated`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
 )
 
 # =============================================================================

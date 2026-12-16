@@ -687,6 +687,96 @@
     return formatPlayerTarget(String(player.name || '').trim());
   }
 
+  function buildMessageContextActions(line, viewerCtx) {
+    const l = line && typeof line === 'object' ? line : {};
+    const v = viewerCtx && typeof viewerCtx === 'object' ? viewerCtx : {};
+    const channel = v.channel || 'global';
+    const isSys = l.kind === 'sys' || l.sys === true;
+    const isWhisper = Boolean(l.whisper);
+    const authorName = String(l.author || '').trim();
+    const selfLower = String(v.selfName || '').trim().toLowerCase();
+    const targetName = isWhisper
+      ? (selfLower && String(l.from || '').toLowerCase() === selfLower ? String(l.to || '') : String(l.from || '')).trim() || authorName
+      : authorName;
+    const isSelf = Boolean(!isSys && selfLower && targetName.toLowerCase() === selfLower);
+    const selectedText = typeof v.selectedText === 'string' ? v.selectedText.trim() : '';
+    const msgText = typeof l.text === 'string' ? l.text.trim() : '';
+    const hasLineId = Number.isInteger(l.id) && l.id > 0;
+    const sections = [];
+
+    // 1. Message actions (all users)
+    const msgItems = [];
+    if (selectedText) {
+      msgItems.push({ id: 'copy-selection', label: 'Copy Selected Text', icon: '\u2702' });
+    }
+    if (msgText) {
+      msgItems.push({ id: 'copy-message', label: 'Copy Message', icon: '\ud83d\udccb' });
+    }
+    if (!isSys && channel === 'global' && !isWhisper) {
+      msgItems.push({ id: 'reply', label: 'Quote / Reply', icon: '\u21a9' });
+      if (hasLineId) {
+        msgItems.push({ id: 'react', label: 'Add Reaction', icon: '\u263a' });
+      }
+    }
+    if (msgItems.length > 0) {
+      sections.push({ id: 'message', items: msgItems });
+    }
+
+    // 2. Sender shortcuts (non-system messages)
+    if (!isSys && targetName) {
+      const senderItems = [];
+      if (!isSelf) {
+        senderItems.push({ id: 'mention', label: `@Mention ${stripNameDecorations(targetName) || targetName}`, icon: '@' });
+        senderItems.push({ id: 'whisper', label: 'Whisper / DM', icon: '\u2709' });
+      }
+      senderItems.push({ id: 'history', label: 'View Match History', icon: '\ud83d\udcca' });
+      senderItems.push({ id: 'player-menu', label: 'More Player Options\u2026', icon: '\u22ef' });
+      sections.push({ id: 'sender', label: 'Sender', items: senderItems });
+    }
+
+    // 3. Admin / Mod message & sender actions
+    const viewerRank = roleRank(v.selfRole);
+    const targetRank = roleRank(l.role);
+    const isMod = viewerRank >= 2;
+    const canDeleteMessage =
+      channel === 'global' &&
+      !isSys &&
+      !isWhisper &&
+      hasLineId &&
+      (isMod && (isSelf || viewerRank > targetRank || (v.devMode && viewerRank >= 3)));
+    const canPinMessage = isMod && channel === 'global' && !isWhisper && msgText.length > 0;
+    const canModerateSender =
+      !isSys &&
+      !isSelf &&
+      Boolean(targetName) &&
+      isMod &&
+      (viewerRank > targetRank || (v.devMode && viewerRank >= 3));
+
+    const modItems = [];
+    if (canDeleteMessage) {
+      modItems.push({ id: 'delete-message', label: 'Delete Message', icon: '\ud83d\uddd1', danger: true });
+    }
+    if (canPinMessage) {
+      modItems.push({ id: 'pin-message', label: 'Pin Message', icon: '\ud83d\udccc' });
+    }
+    if (canModerateSender) {
+      modItems.push(
+        { id: 'mute-5', label: 'Mute Sender (5m)', icon: '\ud83d\udd07' },
+        { id: 'mute-15', label: 'Mute Sender (15m)', icon: '\ud83d\udd07' },
+        { id: 'mute-60', label: 'Mute Sender (1h)', icon: '\ud83d\udd07' },
+        { id: 'kick', label: 'Kick Sender', icon: '\u23cf' }
+      );
+      if (isAdminRole(v.selfRole)) {
+        modItems.push({ id: 'ban', label: 'Ban Sender', icon: '\u26d4', danger: true });
+      }
+    }
+    if (modItems.length > 0) {
+      sections.push({ id: 'moderation', label: 'Moderation', items: modItems });
+    }
+
+    return sections;
+  }
+
   // ==================== DOM UI CONTROLLER ====================
 
   function createEl(tag, className, text) {
@@ -745,6 +835,8 @@
     join: 250,
     leave: 250,
     lobby_chat: 1200,
+    all_ready: 1500,
+    invite: 500,
     whisper: 0,
     mention: 0,
   });
@@ -766,7 +858,7 @@
         f2: 659.25,
         rampAt: 0.065,
         duration: 0.2,
-        peakGain: 0.065 * scale,
+        peakGain: 0.28 * scale,
       };
     }
     if (kind === 'leave') {
@@ -776,7 +868,7 @@
         f2: 392.0,
         rampAt: 0.075,
         duration: 0.22,
-        peakGain: 0.045 * scale,
+        peakGain: 0.22 * scale,
       };
     }
     if (kind === 'lobby_chat') {
@@ -785,8 +877,28 @@
         f1: 620.0,
         f2: 740.0,
         rampAt: 0.03,
-        duration: 0.085,
-        peakGain: 0.038 * scale,
+        duration: 0.095,
+        peakGain: 0.18 * scale,
+      };
+    }
+    if (kind === 'all_ready') {
+      return {
+        waveform: 'sine',
+        f1: 587.33,
+        f2: 880.0,
+        rampAt: 0.07,
+        duration: 0.24,
+        peakGain: 0.32 * scale,
+      };
+    }
+    if (kind === 'invite') {
+      return {
+        waveform: 'sine',
+        f1: 523.25,
+        f2: 783.99,
+        rampAt: 0.065,
+        duration: 0.22,
+        peakGain: 0.3 * scale,
       };
     }
     if (kind === 'whisper') {
@@ -796,7 +908,7 @@
         f2: 880.0,
         rampAt: 0.065,
         duration: 0.2,
-        peakGain: 0.065 * scale,
+        peakGain: 0.3 * scale,
       };
     }
     return {
@@ -805,7 +917,146 @@
       f2: 783.99,
       rampAt: 0.065,
       duration: 0.2,
-      peakGain: 0.065 * scale,
+      peakGain: 0.3 * scale,
+    };
+  }
+
+  const ATTENTION_LABELS = Object.freeze({
+    all_ready: 'All Ready!',
+    whisper: 'New Whisper',
+    mention: '@Mention',
+    invite: 'Lobby Invite',
+    join: 'Player Joined',
+    lobby_chat: 'New Lobby Chat',
+  });
+
+  function createAttentionNotifier(env) {
+    const e = env && typeof env === 'object' ? env : {};
+    const doc = e.doc !== undefined ? e.doc : (typeof document !== 'undefined' ? document : null);
+    const win = e.win !== undefined ? e.win : (typeof window !== 'undefined' ? window : null);
+    const isElectron = Boolean(e.isElectron);
+    const requestDesktopAttention = typeof e.requestDesktopAttention === 'function' ? e.requestDesktopAttention : null;
+    const setIntervalFn = typeof e.setInterval === 'function' ? e.setInterval : (typeof setInterval === 'function' ? setInterval : null);
+    const clearIntervalFn = typeof e.clearInterval === 'function' ? e.clearInterval : (typeof clearInterval === 'function' ? clearInterval : null);
+    const flashMs = Number.isFinite(e.flashMs) && e.flashMs >= 200 ? e.flashMs : 1200;
+
+    let baseTitle = (doc && typeof doc.title === 'string' && doc.title.trim()) || 'Ants & Uncles';
+    let originalFaviconHref = '';
+    let faviconBadgeActive = false;
+    let count = 0;
+    let currentLabel = '';
+    let showAlertTitle = false;
+    let flashTimer = null;
+    let wired = false;
+
+    function isUnfocused() {
+      if (typeof e.isUnfocused === 'function') return Boolean(e.isUnfocused());
+      if (!doc) return false;
+      if (doc.hidden === true || doc.visibilityState === 'hidden') return true;
+      if (typeof doc.hasFocus === 'function') {
+        try {
+          return !doc.hasFocus();
+        } catch (_err) {}
+      }
+      return false;
+    }
+
+    function applyFaviconBadge(active) {
+      if (isElectron || !doc || typeof doc.querySelector !== 'function') return;
+      if (active === faviconBadgeActive) return;
+      try {
+        const link = doc.querySelector('link[rel~="icon"]');
+        if (!link) return;
+        if (active) {
+          if (!originalFaviconHref) originalFaviconHref = link.getAttribute('href') || '';
+          const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d141d"/><circle cx="16" cy="17" r="9" fill="#f0bc56"/><circle cx="24" cy="8" r="6" fill="#ef4444" stroke="#0d141d" stroke-width="2"/></svg>';
+          link.setAttribute('href', `data:image/svg+xml,${encodeURIComponent(svg)}`);
+          faviconBadgeActive = true;
+        } else if (originalFaviconHref) {
+          link.setAttribute('href', originalFaviconHref);
+          faviconBadgeActive = false;
+        }
+      } catch (_err) {}
+    }
+
+    function renderTitle() {
+      if (isElectron || !doc) return;
+      if (count <= 0) {
+        doc.title = baseTitle;
+        return;
+      }
+      const prefix = `(${count}) ${currentLabel || 'Alert'}`;
+      doc.title = showAlertTitle ? `${prefix} \u2014 ${baseTitle}` : `(${count}) ${baseTitle}`;
+    }
+
+    function clear() {
+      count = 0;
+      currentLabel = '';
+      showAlertTitle = false;
+      if (flashTimer && clearIntervalFn) {
+        clearIntervalFn(flashTimer);
+        flashTimer = null;
+      }
+      if (!isElectron && doc && baseTitle) {
+        doc.title = baseTitle;
+      }
+      applyFaviconBadge(false);
+    }
+
+    function notify(kind, customLabel) {
+      if (!isUnfocused()) return false;
+      const label = (typeof customLabel === 'string' && customLabel.trim()) || ATTENTION_LABELS[kind] || 'Attention';
+      count += 1;
+      currentLabel = label;
+
+      if (isElectron && requestDesktopAttention) {
+        try {
+          requestDesktopAttention({ kind: String(kind || 'alert'), label, count });
+        } catch (_err) {}
+        return true;
+      }
+
+      if (!doc) return false;
+      if (count === 1 && typeof doc.title === 'string' && doc.title.trim()) {
+        baseTitle = doc.title.trim();
+      }
+      showAlertTitle = true;
+      renderTitle();
+      applyFaviconBadge(true);
+      if (!flashTimer && setIntervalFn) {
+        flashTimer = setIntervalFn(() => {
+          if (!isUnfocused()) {
+            clear();
+            return;
+          }
+          showAlertTitle = !showAlertTitle;
+          renderTitle();
+        }, flashMs);
+      }
+      return true;
+    }
+
+    function wireFocusReset() {
+      if (wired) return;
+      wired = true;
+      const onFocus = () => clear();
+      const onVisibility = () => {
+        if (doc && doc.hidden === false && !isUnfocused()) clear();
+      };
+      if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('focus', onFocus);
+      }
+      if (doc && typeof doc.addEventListener === 'function') {
+        doc.addEventListener('visibilitychange', onVisibility);
+      }
+    }
+    wireFocusReset();
+
+    return {
+      notify,
+      clear,
+      isUnfocused,
+      getState: () => ({ count, label: currentLabel, flashing: Boolean(flashTimer), baseTitle }),
     };
   }
 
@@ -1408,6 +1659,215 @@
       } else if (actionId === 'ban') {
         sendHubSlash(`/ban ${targetToken}`);
       }
+    }
+
+    function copyTextToClipboard(text, successMsg, fallbackMsg) {
+      const clean = String(text || '');
+      if (!clean) return;
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(clean).then(
+          () => ctx && ctx.showToast && ctx.showToast(successMsg || 'Copied to clipboard.'),
+          () => ctx && ctx.showToast && ctx.showToast(fallbackMsg || clean)
+        );
+      } else if (ctx && ctx.showToast) {
+        ctx.showToast(fallbackMsg || clean);
+      }
+    }
+
+    function openMessageMenu(line, opts, eventOrAnchor) {
+      if (!line || typeof line !== 'object') return;
+      closePlayerMenu();
+      closeReactPicker();
+
+      const channel = (opts && opts.channel) || 'global';
+      const self = getSelfInfo();
+      const isSys = line.kind === 'sys' || line.sys === true;
+      const isWhisper = Boolean(line.whisper);
+      const authorName = String(line.author || 'System').trim();
+      const targetName = isWhisper
+        ? (self.name && String(line.from || '').toLowerCase() === self.name.toLowerCase() ? line.to : line.from) || authorName
+        : authorName;
+
+      let selectedText = '';
+      try {
+        if (typeof window !== 'undefined' && typeof window.getSelection === 'function') {
+          selectedText = String(window.getSelection() || '').trim();
+        }
+      } catch (_err) {}
+
+      const sections = buildMessageContextActions(line, {
+        channel,
+        selfName: self.name,
+        selfRole: self.role,
+        devMode: self.devMode,
+        selectedText,
+      });
+      if (!sections.length) return;
+
+      const enriched = !isSys && targetName
+        ? enrichPlayer({
+            name: targetName,
+            tag: line.tag || '',
+            role: line.role,
+            ...(isWhisper ? {} : { lineId: line.id, username: line.u || '' }),
+            ...(line.platform ? { platform: line.platform } : {}),
+          })
+        : null;
+
+      const menu = createEl('div', 'player-ctx-menu chat-msg-ctx-menu');
+      menu.setAttribute('role', 'menu');
+      menu.setAttribute('aria-label', isSys ? 'Message actions' : `Message actions for ${targetName}`);
+
+      // Header
+      const header = createEl('div', 'player-ctx-head');
+      header.appendChild(createEl('div', 'player-ctx-av', isSys ? '\u2699' : getInitialForName(targetName)));
+      const meta = createEl('div', 'player-ctx-meta');
+      const nameRow = createEl('div', 'player-ctx-name');
+      if (isSys) {
+        nameRow.textContent = authorName || 'System';
+      } else {
+        appendFormattedAuthor(nameRow, targetName, line.tag || (enriched && enriched.tag) || '');
+        if (isModRole(line.role) && !isAdminRole(line.role)) {
+          nameRow.appendChild(createEl('span', 'role-badge mod', 'MOD'));
+        }
+      }
+      meta.appendChild(nameRow);
+      const platformInfo = (line.platform || (enriched && enriched.platform) || '').trim();
+      const subParts = [];
+      if (line.ts) subParts.push(line.ts);
+      if (Number.isInteger(line.id) && line.id > 0 && isModRole(self.role)) subParts.push(`#${line.id}`);
+      if (platformInfo && isModRole(self.role)) subParts.push(platformInfo);
+      if (!subParts.length) subParts.push(channel === 'room' ? 'Room message' : 'Lobby message');
+      meta.appendChild(createEl('div', 'player-ctx-sub', subParts.join(' \u00b7 ')));
+      header.appendChild(meta);
+      menu.appendChild(header);
+
+      const executeMsgAction = (actionId) => {
+        if (actionId === 'copy-selection') {
+          copyTextToClipboard(selectedText, 'Copied selected text.');
+        } else if (actionId === 'copy-message') {
+          copyTextToClipboard(line.text || '', 'Copied message text.');
+        } else if (actionId === 'reply') {
+          setActiveReply(line, channel);
+        } else if (actionId === 'react') {
+          if (Number.isInteger(line.id) && line.id > 0) {
+            const rowEl = messageElementsById.get(line.id) || (eventOrAnchor && eventOrAnchor.currentTarget) || null;
+            if (rowEl) openReactPicker(line.id, rowEl);
+          }
+        } else if (actionId === 'delete-message') {
+          if (Number.isInteger(line.id) && line.id > 0) {
+            sendHubSlash(`/del ${line.id}`);
+          }
+        } else if (actionId === 'pin-message') {
+          const pinText = String(line.text || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 220);
+          if (pinText) sendHubSlash(`/pin ${pinText}`);
+        } else if (actionId === 'player-menu') {
+          if (enriched) openPlayerMenu(enriched, eventOrAnchor);
+        } else if (actionId === 'mute-5' || actionId === 'mute-15' || actionId === 'mute-60' || actionId === 'kick' || actionId === 'ban') {
+          const modTarget = resolveModerationTargetToken(enriched || { name: targetName, lineId: line.id, username: line.u || '' });
+          if (!modTarget) return;
+          if (actionId === 'mute-5') sendHubSlash(`/mute ${modTarget} 5`);
+          else if (actionId === 'mute-15') sendHubSlash(`/mute ${modTarget} 15`);
+          else if (actionId === 'mute-60') sendHubSlash(`/mute ${modTarget} 60`);
+          else if (actionId === 'kick') sendHubSlash(`/kick ${modTarget}`);
+          else if (actionId === 'ban') sendHubSlash(`/ban ${modTarget}`);
+        } else if (enriched) {
+          executePlayerAction(actionId, enriched);
+        }
+      };
+
+      const actionButtons = [];
+      sections.forEach((sec, secIdx) => {
+        if (secIdx > 0) menu.appendChild(createEl('div', 'player-ctx-sep'));
+        if (sec.label) menu.appendChild(createEl('div', 'player-ctx-sec-label', sec.label));
+        for (const item of sec.items) {
+          const btn = createEl(
+            'button',
+            `player-ctx-item${item.danger ? ' is-danger' : ''}${item.accent ? ' is-accent' : ''}`
+          );
+          btn.type = 'button';
+          btn.setAttribute('role', 'menuitem');
+          btn.dataset.actionId = item.id;
+          const iconSpan = createEl('span', 'player-ctx-icon', item.icon || '');
+          iconSpan.setAttribute('aria-hidden', 'true');
+          btn.appendChild(iconSpan);
+          btn.appendChild(createEl('span', 'player-ctx-label', item.label));
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            closePlayerMenu();
+            executeMsgAction(item.id);
+          });
+          actionButtons.push(btn);
+          menu.appendChild(btn);
+        }
+      });
+
+      document.body.appendChild(menu);
+      activeMenuEl = menu;
+
+      let x = 16;
+      let y = 16;
+      if (eventOrAnchor && typeof eventOrAnchor.clientX === 'number' && typeof eventOrAnchor.clientY === 'number' && (eventOrAnchor.clientX > 0 || eventOrAnchor.clientY > 0)) {
+        x = eventOrAnchor.clientX;
+        y = eventOrAnchor.clientY;
+      } else if (eventOrAnchor && typeof eventOrAnchor.getBoundingClientRect === 'function') {
+        const r = eventOrAnchor.getBoundingClientRect();
+        x = r.left;
+        y = r.bottom + 4;
+      }
+
+      const rect = menu.getBoundingClientRect();
+      const pad = 10;
+      const clampedX = Math.max(pad, Math.min(window.innerWidth - rect.width - pad, x));
+      const clampedY = Math.max(pad, Math.min(window.innerHeight - rect.height - pad, y));
+      menu.style.left = `${Math.round(clampedX)}px`;
+      menu.style.top = `${Math.round(clampedY)}px`;
+
+      let focusIdx = 0;
+      if (actionButtons[0]) actionButtons[0].focus({ preventScroll: true });
+
+      const onDocMouseDown = (ev) => {
+        if (activeMenuEl && !activeMenuEl.contains(ev.target)) closePlayerMenu();
+      };
+      const onDocKeyDown = (ev) => {
+        if (!activeMenuEl) return;
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closePlayerMenu();
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          focusIdx = (focusIdx + 1) % actionButtons.length;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          focusIdx = (focusIdx - 1 + actionButtons.length) % actionButtons.length;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        } else if (ev.key === 'Home') {
+          ev.preventDefault();
+          focusIdx = 0;
+          if (actionButtons[0]) actionButtons[0].focus();
+        } else if (ev.key === 'End') {
+          ev.preventDefault();
+          focusIdx = actionButtons.length - 1;
+          if (actionButtons[focusIdx]) actionButtons[focusIdx].focus();
+        }
+      };
+      const onDismiss = () => closePlayerMenu();
+
+      document.addEventListener('mousedown', onDocMouseDown, true);
+      document.addEventListener('keydown', onDocKeyDown, true);
+      window.addEventListener('resize', onDismiss);
+      window.addEventListener('scroll', onDismiss, true);
+      window.addEventListener('blur', onDismiss);
+
+      activeMenuCleanup = () => {
+        document.removeEventListener('mousedown', onDocMouseDown, true);
+        document.removeEventListener('keydown', onDocKeyDown, true);
+        window.removeEventListener('resize', onDismiss);
+        window.removeEventListener('scroll', onDismiss, true);
+        window.removeEventListener('blur', onDismiss);
+      };
     }
 
     function openPlayerMenu(playerInfo, eventOrAnchor) {
@@ -2414,6 +2874,15 @@
         messageElementsById.set(line.id, row);
       }
 
+      row.addEventListener('contextmenu', (ev) => {
+        if (ev && ev.target && typeof ev.target.closest === 'function' && ev.target.closest('input, textarea')) {
+          return;
+        }
+        ev.preventDefault();
+        ev.stopPropagation();
+        openMessageMenu(line, { channel }, ev);
+      });
+
       const bodyWrap = createEl('div', 'chat-line-content');
 
       // Reply quote header
@@ -2732,11 +3201,22 @@
       }
     }
 
-    function noteIncomingWhisper(fromName) {
+    const attentionNotifier = createAttentionNotifier({
+      isElectron: Boolean(ctx && ctx.isElectron),
+      requestDesktopAttention: ctx && typeof ctx.requestDesktopAttention === 'function' ? ctx.requestDesktopAttention : null,
+    });
+
+    function notifyAttention(kind, customLabel) {
+      return attentionNotifier.notify(kind, customLabel);
+    }
+
+    function noteIncomingWhisper(fromName, opts) {
       const self = getSelfInfo();
       if (fromName && (!self.name || fromName.toLowerCase() !== self.name.toLowerCase())) {
         lastWhisperFrom = fromName;
-        playNotificationChime('whisper');
+        const isInvite = Boolean(opts && opts.inviteCode);
+        playNotificationChime(isInvite ? 'invite' : 'whisper');
+        notifyAttention(isInvite ? 'invite' : 'whisper', isInvite ? `Lobby Invite from ${fromName}` : `Whisper from ${fromName}`);
       }
     }
 
@@ -2747,6 +3227,9 @@
       if (isPlayerIgnored(line.author, ignored)) return;
       if (textMentionsUser(line.text, self.name)) {
         playNotificationChime('mention');
+        notifyAttention('mention', `@Mention from ${line.author || 'Player'}`);
+      } else {
+        notifyAttention('lobby_chat', `Lobby Chat · ${line.author || 'Player'}`);
       }
     }
 
@@ -2768,6 +3251,7 @@
 
     return {
       openPlayerMenu,
+      openMessageMenu,
       closePlayerMenu,
       attachComposer,
       handleComposerSubmit,
@@ -2779,6 +3263,10 @@
       playJoinChime: () => playNotificationChime('join'),
       playLeaveChime: () => playNotificationChime('leave'),
       playLobbyChatChime: (opts) => playNotificationChime('lobby_chat', opts),
+      playAllReadyChime: () => playNotificationChime('all_ready'),
+      playInviteChime: () => playNotificationChime('invite'),
+      notifyAttention,
+      clearAttention: () => attentionNotifier.clear(),
       previewUiAudio: (volumePercent) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent }),
       setActiveReply,
       clearActiveReply,
@@ -2815,12 +3303,15 @@
     saveIgnoredPlayers,
     isPlayerIgnored,
     buildPlayerContextActions,
+    buildMessageContextActions,
     resolveModerationTargetToken,
     DEFAULT_UI_AUDIO_VOLUME,
     SOUND_COOLDOWN_MS,
+    ATTENTION_LABELS,
     normalizeUiAudioVolume,
     resolveSoundProfile,
     shouldPlayLobbySound,
+    createAttentionNotifier,
     createChatPlusController,
   };
 });

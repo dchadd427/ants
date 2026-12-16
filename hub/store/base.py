@@ -612,6 +612,20 @@ class StoreBase:
         another account can be in two); None for none or for several: the caller never guesses which account is meant."""
         raise NotImplementedError
 
+    # ---- cloud-synced user preferences (hub/settingsdoor.py): one JSON row per account ----
+
+    def user_settings(self, account):
+        """Return (json_text, updated_epoch) for `account`, or None when none are stored."""
+        raise NotImplementedError
+
+    def save_user_settings(self, account, data):
+        """Upsert `data` (compact JSON string) for `account` and return the updated unix timestamp."""
+        raise NotImplementedError
+
+    def delete_user_settings(self, account):
+        """Delete stored preferences for `account`; returns True if a row was removed."""
+        raise NotImplementedError
+
 
     # ---- the hub's secret and the moderators' log ----
 

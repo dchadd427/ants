@@ -324,12 +324,45 @@ function isAuthorizedIpcEvent(event, mainWindow, expectedRendererFileUrl) {
   return isAllowedMainRendererUrl(frame.url, expectedRendererFileUrl);
 }
 
-function isPermissionAllowed(webContents, permission, mainWindow, expectedRendererFileUrl) {
-  if (!ALLOWED_PERMISSIONS.has(permission)) return false;
+function isPermissionAllowed(webContents, permission, mainWindow, expectedRendererFileUrl, details) {
+  let allowed = ALLOWED_PERMISSIONS.has(permission);
+  if (!allowed && permission === 'media') {
+    const mediaTypes = details && Array.isArray(details.mediaTypes) ? details.mediaTypes : null;
+    if (mediaTypes && mediaTypes.length > 0 && mediaTypes.every((t) => t === 'audio')) {
+      allowed = true;
+    }
+  }
+  if (!allowed) return false;
   if (!mainWindow || (typeof mainWindow.isDestroyed === 'function' && mainWindow.isDestroyed())) return false;
   if (!webContents || webContents !== mainWindow.webContents) return false;
   const currentUrl = typeof webContents.getURL === 'function' ? webContents.getURL() : '';
   return isAllowedMainRendererUrl(currentUrl, expectedRendererFileUrl);
+}
+
+function buildTextContextMenuTemplate(params) {
+  const p = params && typeof params === 'object' ? params : {};
+  const flags = p.editFlags && typeof p.editFlags === 'object' ? p.editFlags : {};
+  const isEditable = Boolean(p.isEditable);
+  const selectedText = typeof p.selectionText === 'string' ? p.selectionText : '';
+  const hasSelection = selectedText.trim().length > 0;
+  if (!isEditable && !hasSelection) return [];
+
+  const template = [];
+  if (isEditable) {
+    template.push(
+      { role: 'cut', enabled: flags.canCut !== undefined ? Boolean(flags.canCut) : hasSelection },
+      { role: 'copy', enabled: flags.canCopy !== undefined ? Boolean(flags.canCopy) : hasSelection },
+      { role: 'paste', enabled: flags.canPaste !== undefined ? Boolean(flags.canPaste) : true },
+      { type: 'separator' },
+      { role: 'selectAll', enabled: flags.canSelectAll !== undefined ? Boolean(flags.canSelectAll) : true }
+    );
+  } else {
+    template.push(
+      { role: 'copy', enabled: flags.canCopy !== undefined ? Boolean(flags.canCopy) : true },
+      { role: 'selectAll', enabled: flags.canSelectAll !== undefined ? Boolean(flags.canSelectAll) : true }
+    );
+  }
+  return template;
 }
 
 function validateCompanionHost(hostHeader, port) {
@@ -856,6 +889,7 @@ module.exports = {
   isAllowedMainRendererUrl,
   isAuthorizedIpcEvent,
   isPermissionAllowed,
+  buildTextContextMenuTemplate,
   validateCompanionHost,
   isSameOriginAsBase,
   sanitizeDeepLinkRoomStrict,
