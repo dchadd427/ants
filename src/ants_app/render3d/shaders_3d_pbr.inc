@@ -450,11 +450,11 @@ float fbm3(vec3 p) { return vnoise3(p) * 0.65 + vnoise3(p * 2.13 + vec3(13.7, 7.
 void main() {
     if (v_allowUnderwater < 0.5 && v_worldPos.y < -0.035) discard;
 
-    float fogVis = 1.0;
+    vec2 fogSt = vec2(1.0, 1.0);
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
         float rawFog = texture(u_fogTex, clamp(v_worldPos.xz / u_mapSize, vec2(0.001), vec2(0.999))).r;
-        fogVis = smoothstep(0.18, 0.72, rawFog);
-        if (fogVis < 0.005) {
+        fogSt = vec2(smoothstep(0.08, 0.38, rawFog), smoothstep(0.60, 0.90, rawFog));
+        if (fogSt.x < 0.005) {
             discard;
         }
     }
@@ -741,7 +741,12 @@ void main() {
         float haze = clamp(max(distHaze * 0.86, edgeHaze), 0.0, 1.0) * u_flyoverFog.a;
         outCol = mix(outCol, u_flyoverFog.rgb, haze);
     }
-    fragColor = vec4(outCol * fogVis, outAlpha);
+    if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
+        PBR_MP float fogLuma = dot(outCol, vec3(0.2126, 0.7152, 0.0722));
+        PBR_MP vec3 shroudCol = mix(vec3(fogLuma), outCol, 0.44) * vec3(0.38, 0.43, 0.54);
+        outCol = mix(shroudCol, outCol, fogSt.y) * fogSt.x;
+    }
+    fragColor = vec4(outCol, outAlpha);
 }
 )GLSL";
 
@@ -839,7 +844,7 @@ void main() {
         if (v_allowUnderwater < 0.5 && v_worldY < -0.035) discard;
         if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
             float rawFog = texture(u_fogTex, clamp(v_worldXZ / u_mapSize, vec2(0.001), vec2(0.999))).r;
-            if (smoothstep(0.18, 0.72, rawFog) < 0.005) discard;
+            if (smoothstep(0.08, 0.38, rawFog) < 0.005) discard;
         }
         return;
     }
@@ -892,7 +897,9 @@ void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_fogExempt < 0.5) {
         float rawFog = texture(u_fogTex, clamp(v_worldXZ / u_mapSize, vec2(0.001), vec2(0.999))).r;
-        fogVis = smoothstep(0.18, 0.72, rawFog);
+        float explored = smoothstep(0.08, 0.38, rawFog);
+        float activeVis = smoothstep(0.60, 0.90, rawFog);
+        fogVis = explored * mix(0.42, 1.0, activeVis);
         if (fogVis < 0.005) discard;
     }
     float falloff = exp(-r2 * 3.1) * (1.0 - smoothstep(0.62, 1.0, r2));

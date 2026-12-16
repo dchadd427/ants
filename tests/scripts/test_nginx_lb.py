@@ -23,6 +23,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_nginx_clean_urls as clean_urls
 import test_nginx_stats as stats
+import test_server_user as server_user
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 WEB_LOG_SH = os.path.join(REPO, "docker", "web-log.sh")
@@ -333,6 +334,111 @@ class ScaleComposeOverride(unittest.TestCase):
         self.assertEqual(base_services["ants"].get("container_name"), "ants")
         self.assertEqual(base_services["ants-img"].get("container_name"), "ants-img")
         self.assertTrue(base_services["ants"].get("ports"))
+
+
+class WorkerComposeStack(unittest.TestCase):
+    def test_worker_compose_services_hardening_and_no_hub(self):
+        raw = stats.read("docker-compose.worker.yml")
+        code = server_user.code("docker-compose.worker.yml")
+        services = server_user.service_blocks(code)
+
+        # Must run ants-server + optional ants (web) + optional ants-img, with NO ants-hub container
+        self.assertEqual(set(services.keys()), {"ants-server", "ants", "ants-img"})
+        self.assertNotIn("ants-hub", services)
+        self.assertNotRegex(code, r"(?m)^\s*user:\s*[\"']?(0|root)\b")
+        # Must not require pre-creating an external Docker network on a fresh worker host
+        self.assertNotIn("external: true", code)
+
+        # Every service must have full hardening and an explicit healthcheck
+        for name, block in services.items():
+            self.assertRegex(block, r"(?m)^\s*read_only:\s*true\s*$", name)
+            self.assertEqual(server_user.yaml_list_items(block, "cap_drop"), ["ALL"], name)
+            self.assertIn("no-new-privileges:true", server_user.yaml_list_items(block, "security_opt"), name)
+            self.assertRegex(block, r"(?m)^\s*healthcheck:\s*$", name)
+            self.assertRegex(block, r"(?m)^\s*pids_limit:\s*\d+\s*$", name)
+            self.assertRegex(block, r"(?m)^\s*mem_limit:\s*\S+\s*$", name)
+            self.assertRegex(block, r"(?m)^\s*cpus:\s*\S+\s*$", name)
+            self.assertRegex(block, r"(?m)^\s*logging:\s*$", name)
+
+        # Capabilities: ants-server and ants-img get zero cap_add; ants gets only minimal web caps
+        self.assertNotIn("cap_add", services["ants-server"])
+        self.assertNotIn("cap_add", services["ants-img"])
+        self.assertEqual(set(server_user.yaml_list_items(services["ants"], "cap_add")), server_user.WEB_ALLOWED_CAPS)
+
+        # Profiles: ants-server runs by default; ants (`web`) and ants-img (`img`) are optional profiles
+        self.assertNotIn("profiles:", services["ants-server"])
+        self.assertEqual(server_user.yaml_list_items(services["ants"], "profiles"), ["web"])
+        self.assertEqual(server_user.yaml_list_items(services["ants-img"], "profiles"), ["img"])
+
+        # ants-server shard config: isolated results volume, bot matches off by default, loopback-safe bind, graceful drain/stop
+        srv = services["ants-server"]
+        self.assertIn("stop_grace_period: 15s", srv)
+        self.assertIn("${ANTS_BOT_MATCH_EVERY_MIN:-0}", srv)
+        self.assertIn("${ANTS_RESULTS_DIR:-ants-worker-results}:/results", srv)
+        self.assertNotIn("ants-hub-data", srv)
+        self.assertIn("${ANTS_WORKER_BIND_PREFIX-127.0.0.1:}", srv)
+        for var in ("ANTS_SERVER_SECRET", "ANTS_ADMIN_GATE_SECRET", "ANTS_TRUSTED_PROXIES", "ANTS_DB_HOST"):
+            self.assertIn(var + ":", srv)
+        self.assertIn("/healthz", srv)
+
+        # ants web edge config: points at Server 1's hub (ANTS_HUB_HOST), trusts configured proxies, loopback-safe bind
+        web = services["ants"]
+        for var in ("ANTS_DNS_RESOLVER", "ANTS_SERVER_HOST", "ANTS_HUB_HOST"):
+            self.assertIn(var + ":", web)
+        self.assertIn("${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro", web)
+        self.assertIn("${ANTS_WEB_BIND_PREFIX-127.0.0.1:}", web)
+        self.assertIn("http://127.0.0.1/healthz", web)
+
+        # ants-img config: loopback-safe bind and healthcheck
+        img = services["ants-img"]
+        self.assertIn("${ANTS_IMG_BIND_PREFIX-127.0.0.1:}", img)
+        self.assertIn("/app/imgconv/health.py", img)
+
+        # Header documents the 1-command spin-up modes
+        self.assertIn("docker compose -f docker-compose.worker.yml up -d --build", raw)
+
+    def test_worker_compose_cli_render_default_and_all_profiles(self):
+        if not shutil.which("docker"):
+            self.skipTest("docker CLI is not installed")
+        worker_file = os.path.join(REPO, "docker-compose.worker.yml")
+        default_run = subprocess.run(
+            ["docker", "compose", "-f", worker_file, "config", "--format", "json"],
+            capture_output=True, text=True,
+        )
+        if default_run.returncode != 0:
+            self.skipTest("docker compose is not available: " + default_run.stderr[:200])
+        default_services = json.loads(default_run.stdout)["services"]
+        self.assertEqual(set(default_services.keys()), {"ants-server"})
+        self.assertTrue(default_services["ants-server"].get("read_only"))
+        self.assertEqual(default_services["ants-server"].get("cap_drop"), ["ALL"])
+        self.assertTrue(default_services["ants-server"].get("healthcheck"))
+
+        full_run = subprocess.run(
+            ["docker", "compose", "-f", worker_file, "--profile", "web", "--profile", "img", "config", "--format", "json"],
+            capture_output=True, text=True, check=True,
+        )
+        full_services = json.loads(full_run.stdout)["services"]
+        self.assertEqual(set(full_services.keys()), {"ants-server", "ants", "ants-img"})
+        self.assertNotIn("ants-hub", full_services)
+        for name, svc in full_services.items():
+            self.assertTrue(svc.get("read_only"), name)
+            self.assertEqual(svc.get("cap_drop"), ["ALL"], name)
+            self.assertTrue(svc.get("healthcheck"), name)
+        self.assertIn("ANTS_HUB_HOST", full_services["ants"].get("environment", {}))
+
+    def test_multi_server_playbook_documented(self):
+        doc = stats.read("docs", "LOAD_BALANCING.md")
+        for needle in (
+            "Multi-Server Scale-Up & Scale-Down Playbook",
+            "docker-compose.worker.yml",
+            "ANTS_HUB_HOST",
+            "ANTS_TRUSTED_PROXIES_FILE",
+            "POST /drain",
+            "/healthz",
+            "/readyz",
+            "hub/store/mariadb_ddl.py",
+        ):
+            self.assertIn(needle, doc)
 
 
 if __name__ == "__main__":

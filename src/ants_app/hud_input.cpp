@@ -8,6 +8,7 @@
 #include <string>
 
 #include "ants_app/group_order_sort.hpp"
+#include "ants_app/health_changes.hpp"
 #include "ants_net/sequencer.hpp"
 #include "ants_sim/game_strings.hpp"
 
@@ -99,16 +100,29 @@ bool HUD::homogeneous_type(const sim::WorldState& world, sim::AntType& type, boo
 
 const sim::AntSnapshot* HUD::pick_ant_at(const sim::WorldState& world, int32_t world_x, int32_t world_y) const {
     const sim::AntSnapshot* hit = nullptr;
+    int64_t best_d2 = 0;
     for (int32_t dy = -1; dy <= 1; ++dy) {
         for (int32_t dx = -1; dx <= 1; ++dx) {
             for (const auto& ant : world.ants) {
                 if (ant.tile_x != world_x / 32 + dx || ant.tile_y != world_y / 32 + dy) continue;     // the occupant registered on the scanned tile
+                if (world.fog_of_war_enabled && world.fog_tactical &&
+                    !health::ant_drawn(world, local_player_id_, ant)) {
+                    continue;
+                }
                 const bool combat = (ant.raw_type == sim::AntType::Combat);          // the ant's own type field (cmp word ptr [ecx + 0x54], 4 at 0x1026a3d), not the getter
-                const int32_t left = ant.px - (combat ? 32 : 20);
-                const int32_t right = ant.px + (combat ? 26 : 20);
-                const int32_t top = ant.py - (combat ? 46 : 32);
+                const int32_t left = ant.px - (combat ? 24 : 20);
+                const int32_t right = ant.px + (combat ? 24 : 20);
+                const int32_t top = ant.py - (combat ? 38 : 32);
                 const int32_t bottom = ant.py + 16;
-                if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) hit = &ant;
+                if (world_x >= left && world_x < right && world_y >= top && world_y < bottom) {
+                    const int64_t ox = static_cast<int64_t>(world_x) - static_cast<int64_t>(ant.px);
+                    const int64_t oy = static_cast<int64_t>(world_y) - static_cast<int64_t>(ant.py);
+                    const int64_t d2 = ox * ox + oy * oy;
+                    if (hit == nullptr || d2 <= best_d2) {
+                        best_d2 = d2;
+                        hit = &ant;
+                    }
+                }
             }
         }
     }
@@ -138,6 +152,16 @@ bool HUD::special_target(const sim::SimulationEngine* query, const sim::WorldSta
     const uint8_t ally = local_player_id_ < world.player_alliances.size() ? world.player_alliances[local_player_id_] : uint8_t{255};
     if (type == sim::AntType::Thief && ally < sim::MAX_PLAYERS) {
         if (const assets::AnthillSpawn* hill = hill_at(world, tile.x, tile.y); hill != nullptr && hill->team_id == ally) return false;
+    }
+    if (world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y) &&
+        query->grid().in_bounds(tile)) {
+        const auto& cell = query->grid().get_cell(tile);
+        const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
+                                  world.are_allies(local_player_id_, cell.interactive_owner);
+        // Never leak hidden enemy bombs under Shroud: match plain-ground cursor (Move when unlatched, Target when latched).
+        if (cell.has_bomb() && !allied_owner && (type == sim::AntType::Bomber || type == sim::AntType::Fire)) {
+            return slot_latched_[1];
+        }
     }
     if (slot_latched_[1] && query->is_special_target_valid(type, tile, false, local_player_id_)) return true;
     return panel == PanelMode::OneAnt && query->is_special_target_valid(type, tile, true, local_player_id_);

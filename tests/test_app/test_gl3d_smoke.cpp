@@ -122,12 +122,12 @@ int main(int argc, char* argv[]) {
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::High, true), 1600000);
         ASSERT_EQ(Renderer3D::web_pixel_budget_for(GraphicsQuality::Ultra, true), 0);
 
-        // Web shadow rebuild cadence: mobile Medium stays at 10 Hz (0.100s); desktop Medium stays at 15 Hz (0.066s).
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.100f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.066f, 1e-5f);
+        // Web shadow rebuild cadence: desktop Medium/High/Ultra run lockstep (0.0s); mobile Medium & desktop Low at 30 Hz (0.033s); mobile Low at 20 Hz (0.050s).
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, false), 0.033f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, false), 0.0f, 1e-5f);
         ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, false), 0.0f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.100f, 1e-5f);
-        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.100f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Low, true), 0.050f, 1e-5f);
+        ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::Medium, true), 0.033f, 1e-5f);
         ASSERT_NEAR(Renderer3D::web_shadow_cadence_for(GraphicsQuality::High, true), 0.0f, 1e-5f);
     } TEST_END();
 
@@ -624,6 +624,36 @@ int main(int argc, char* argv[]) {
         renderer.render_world(fog_world, sim.grid(), -1, {}, false, false, -1, -1, -1, 0.0f);
         renderer.end_frame();
         ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+        // Test 3-State Tactical Fog of War (Unexplored = 0, Explored Shroud = 128, Active Vision = 255)
+        {
+            ants::sim::WorldState tac_world = snap;
+            tac_world.fog_of_war_enabled = true;
+            tac_world.fog_tactical = true;
+            const size_t total_tiles = static_cast<size_t>(level.width) * level.height;
+            tac_world.fog_revealed.assign(total_tiles, 0u);
+            tac_world.fog_visibility.assign(total_tiles, 0u);
+            const uint32_t cx = std::min<uint32_t>(level.width - 1u, 10u);
+            const uint32_t cy = std::min<uint32_t>(level.height - 1u, 10u);
+            const size_t idx_unexplored = 0u;
+            const size_t idx_shroud = static_cast<size_t>(cy) * level.width + cx;
+            const size_t idx_visible = static_cast<size_t>(cy) * level.width + std::min<uint32_t>(level.width - 1u, cx + 1u);
+            tac_world.fog_revealed[idx_shroud] = 1u;
+            tac_world.fog_visibility[idx_shroud] = static_cast<uint8_t>(ants::sim::TileVisibility::Shroud);
+            tac_world.fog_revealed[idx_visible] = 1u;
+            tac_world.fog_visibility[idx_visible] = static_cast<uint8_t>(ants::sim::TileVisibility::Visible);
+
+            renderer.begin_frame();
+            renderer.render_world(tac_world, sim.grid(), -1, {}, false, false, -1, -1, 0, 0.0f);
+            renderer.end_frame();
+            ASSERT_EQ(ants::gl::get_error(), ants::gl::kNoError);
+
+            const auto& fog_bytes = renderer.renderer_3d()->terrain_fog_bytes();
+            ASSERT_EQ(fog_bytes.size(), total_tiles);
+            ASSERT_EQ(fog_bytes[idx_unexplored], uint8_t{0u});
+            ASSERT_EQ(fog_bytes[idx_shroud], uint8_t{128u});
+            ASSERT_EQ(fog_bytes[idx_visible], uint8_t{255u});
+        }
 
         // Polish verification captures & assertions:
         // 1. polish_bombs_fire_anthill.png: 4 bold team-colored bombs, Fire/Bomber mid-spawn handoff, ant ON TOP of anthill!

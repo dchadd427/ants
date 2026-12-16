@@ -51,6 +51,54 @@
     return '';
   }
 
+  function normalizeBaseUrl(raw) {
+    const s = typeof raw === 'string' ? raw.trim() : '';
+    if (!s) return '';
+    return s.replace(/\/+$/, '');
+  }
+
+  function buildCanonicalMatchUrl(serverUrl, matchId) {
+    const id = typeof matchId === 'string' ? matchId.trim() : '';
+    if (!id) return '';
+    const base = normalizeBaseUrl(serverUrl) || 'https://play.playants.org';
+    return `${base}/match?id=${encodeURIComponent(id)}`;
+  }
+
+  function copyTextSafe(doc, textToCopy, done) {
+    const targetDoc = doc || (typeof document !== 'undefined' ? document : null);
+    const win = (targetDoc && targetDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
+    const nav = (win && win.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+    const fallback = () => {
+      let ok = false;
+      try {
+        if (targetDoc && targetDoc.body && typeof targetDoc.createElement === 'function') {
+          const ta = targetDoc.createElement('textarea');
+          ta.value = textToCopy;
+          ta.setAttribute('readonly', '');
+          if (ta.style) {
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+          }
+          targetDoc.body.appendChild(ta);
+          if (typeof ta.select === 'function') ta.select();
+          ok = Boolean(typeof targetDoc.execCommand === 'function' && targetDoc.execCommand('copy'));
+          targetDoc.body.removeChild(ta);
+        }
+      } catch (_err) {
+        ok = false;
+      }
+      done(ok);
+    };
+    if (nav && nav.clipboard && typeof nav.clipboard.writeText === 'function') {
+      Promise.resolve(nav.clipboard.writeText(textToCopy)).then(
+        () => done(true),
+        () => fallback()
+      );
+    } else {
+      fallback();
+    }
+  }
+
   function stripClanTag(rawName) {
     return String(rawName || '').trim().replace(/^\[[^\]]{1,12}\]\s*/, '').trim();
   }
@@ -722,6 +770,41 @@
         actions.appendChild(el('span', 'badge locked', 'No Replay'));
       }
 
+      const resolvedBaseUrl =
+        serverUrl ||
+        (ctx && typeof ctx.getServerUrl === 'function' ? normalizeBaseUrl(ctx.getServerUrl()) : '') ||
+        (ctx && ctx.platform && ctx.platform.DEFAULT_SETTINGS && ctx.platform.DEFAULT_SETTINGS.serverUrl
+          ? normalizeBaseUrl(ctx.platform.DEFAULT_SETTINGS.serverUrl)
+          : '') ||
+        (root && root.location && /^https?:$/i.test(root.location.protocol)
+          ? normalizeBaseUrl(root.location.origin)
+          : '');
+      const shareUrl = buildCanonicalMatchUrl(resolvedBaseUrl, matchId);
+      if (shareUrl) {
+        const copyBtn = el('button', 'btn-sm btn-ghost history-copy-btn', 'Copy Link');
+        copyBtn.type = 'button';
+        copyBtn.title = 'Copy shareable match link';
+        copyBtn.setAttribute('aria-label', 'Copy match link');
+        let copyResetTimer = null;
+        copyBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          copyTextSafe(row.ownerDocument || document, shareUrl, (ok) => {
+            copyBtn.textContent = ok ? 'Copied!' : 'Copy Failed';
+            if (copyBtn.classList) copyBtn.classList.toggle('is-copied', Boolean(ok));
+            if (ctx && typeof ctx.showToast === 'function') {
+              ctx.showToast(ok ? 'Match link copied to clipboard.' : 'Could not copy match link.', !ok);
+            }
+            if (copyResetTimer) clearTimeout(copyResetTimer);
+            copyResetTimer = setTimeout(() => {
+              copyBtn.textContent = 'Copy Link';
+              if (copyBtn.classList) copyBtn.classList.remove('is-copied');
+              copyResetTimer = null;
+            }, 1800);
+          });
+        });
+        actions.appendChild(copyBtn);
+      }
+
       const statsBtn = el('button', 'history-stats-hint');
       statsBtn.type = 'button';
       statsBtn.appendChild(el('span', '', 'Stats'));
@@ -816,6 +899,7 @@
   return {
     createMatchHistoryController,
     extractMatchId,
+    buildCanonicalMatchUrl,
     matchesPlayerFilter,
     matchInvolvesPlayer: matchesPlayerFilter,
     matchHasRealPlayer,

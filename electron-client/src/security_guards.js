@@ -19,6 +19,7 @@ const ALLOWED_SETTINGS_KEYS = new Set([
   'showFps',
   'showPing',
   'autoMinimizeOnLaunch',
+  'launchAtLogin',
   'closeAction',
   'startCardSeconds',
   'hideTutorialBanner',
@@ -155,8 +156,8 @@ function sanitizeSettingsPatch(patch) {
       }
       continue;
     }
-    if (key === 'hideTutorialBanner') {
-      out.hideTutorialBanner = Boolean(patch[key]);
+    if (key === 'hideTutorialBanner' || key === 'launchAtLogin') {
+      out[key] = Boolean(patch[key]);
       continue;
     }
     if (key === 'uiAudioVolume') {

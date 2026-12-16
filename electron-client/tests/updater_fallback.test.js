@@ -400,3 +400,138 @@ test('Electron legal/privacy/terms links open in default browser via guarded she
   assert.match(appJs, /syncLegalLinks\(\);/);
   assert.match(appJs, /platform\.openExternal\(targetUrl\)/);
 });
+
+test('Issue #45: web client shows clean web version info without Electron dev fallback or Check for Updates button', async () => {
+  const vm = require('node:vm');
+  const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+  const bridgeSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'platform_bridge.js'), 'utf8');
+  const modalsSrc = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'ui_modals.js'), 'utf8');
+  const appJs = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app.js'), 'utf8');
+
+  // 1. Web platform_bridge.checkForUpdates returns status: 'web' (not 'dev')
+  const webRoot = {
+    location: { protocol: 'https:', origin: 'https://play.playants.org', hostname: 'play.playants.org', href: 'https://play.playants.org/' },
+    navigator: { userAgent: 'Mozilla/5.0' },
+    addEventListener() {},
+    document: { addEventListener() {} },
+    URL,
+    URLSearchParams,
+    setTimeout,
+    clearTimeout,
+  };
+  webRoot.window = webRoot;
+  webRoot.self = webRoot;
+  vm.runInNewContext(bridgeSrc, webRoot);
+  assert.equal(webRoot.AntsPlatform.isElectron, false);
+  const webCheck = await webRoot.AntsPlatform.checkForUpdates();
+  assert.deepEqual({ ...webCheck }, { ok: true, status: 'web', version: pkg.version });
+  assert.notEqual(webCheck.status, 'dev');
+
+  // 2. ui_modals hides desktop updater actions on web and displays Web Client version info
+  class StubNode {
+    constructor(id, tag = 'div') {
+      this.id = id || '';
+      this.tagName = tag.toUpperCase();
+      this.value = '';
+      this.textContent = '';
+      this.title = '';
+      this.placeholder = '';
+      this.readOnly = false;
+      this.disabled = false;
+      this.dataset = {};
+      this.attributes = {};
+      this.style = {};
+      this.listeners = {};
+      this.childNodes = [];
+      this._classes = new Set();
+      this.classList = {
+        add: (...ns) => ns.forEach((n) => n && this._classes.add(n)),
+        remove: (...ns) => ns.forEach((n) => n && this._classes.delete(n)),
+        toggle: (n, force) => {
+          const on = force !== undefined ? Boolean(force) : !this._classes.has(n);
+          if (on) this._classes.add(n);
+          else this._classes.delete(n);
+          return on;
+        },
+        contains: (n) => this._classes.has(n),
+      };
+    }
+    get firstChild() { return this.childNodes[0] || null; }
+    appendChild(c) { this.childNodes.push(c); return c; }
+    removeChild(c) { const i = this.childNodes.indexOf(c); if (i >= 0) this.childNodes.splice(i, 1); return c; }
+    setAttribute(k, v) { this.attributes[k] = String(v); }
+    getAttribute(k) { return this.attributes[k]; }
+    addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
+    querySelectorAll() { return []; }
+  }
+
+  async function mountAndOpenSettings(isElectron) {
+    const domById = new Map();
+    const ensure = (id, tag) => {
+      if (!domById.has(id)) domById.set(id, new StubNode(id, tag));
+      return domById.get(id);
+    };
+    for (const id of [
+      'settingsNav', 'stabAppearance', 'stabAudio', 'stabVideo', 'stabInterface', 'stabGameplay', 'stabAccount', 'stabCredits',
+      'themeGrid', 'activeThemeBadge', 'toggleAudioMute', 'sliderMasterVol', 'valMasterVol', 'sliderSoundVol', 'valSoundVol',
+      'sliderMusicVol', 'valMusicVol', 'sliderCantGoVol', 'valCantGoVol', 'setDisplayModeGroup', 'setResolution', 'lblResolution',
+      'setAspectRatio', 'setMonitor', 'setGraphicsQualityGroup', 'toggleShadows', 'toggleShowFps', 'toggleShowPing',
+      'gameplayWindowCard', 'gameplayCloseActionRow', 'gameplayLaunchAtLoginRow', 'launchAtLoginTitle', 'toggleLaunchAtLogin',
+      'setCloseActionGroup', 'toggleAutoMinimize', 'sliderScrollSpeed', 'valScrollSpeed', 'sliderCursorSize', 'valCursorSize',
+      'toggleMapZoom', 'setAntHealth', 'setHealthStyle', 'toggleHealthChanges', 'toggleInGameChat', 'setPlayerName',
+      'settingsAppVersion', 'settingsUpdatesCard', 'settingsUpdatesTitle', 'settingsUpdatesDesc', 'updaterStatusLabel',
+      'settingsUpdateActions', 'btnCheckUpdates', 'btnSettingsInstallUpdate', 'settingsOverlay', 'profilePill',
+      'btnCloseSettings', 'btnCancelSettings', 'btnSaveSettings', 'btnResetSettings',
+    ]) {
+      ensure(id);
+    }
+    const sandbox = {
+      document: {
+        documentElement: { dataset: {} },
+        activeElement: null,
+        getElementById: (id) => domById.get(id) || null,
+        createElement: (tag) => new StubNode('', tag),
+      },
+      addEventListener() {},
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(modalsSrc, sandbox);
+    const ctrl = sandbox.AntsModals.createModalsController({
+      platform: {
+        isElectron,
+        APP_VERSION: pkg.version,
+        DEFAULT_SETTINGS: { theme: 'colony-obsidian', playerName: '', closeAction: 'ask', launchAtLogin: false },
+        DEFAULT_GAME_SETTINGS: {
+          master: 100, mute: false, soundVolume: 100, musicVolume: 100, cantGoVolume: 50,
+          graphicsQuality: 'high', shadows: true, fpsLimit: 'unlimited', zoomEnabled: true,
+          showFps: false, showPing: false, scrollSpeed: 20, cursorSize: 1,
+          antHealth: 'hurt', antHealthStyle: 'bar', healthChanges: true, chatFilter: 'all', chat: true,
+        },
+        loadGameSettings: async () => ({}),
+        saveGameSettings: async (p) => p,
+        saveSettings: async (p) => p,
+        getLoginItemSettings: async () => ({ ok: true, supported: isElectron, openAtLogin: false }),
+      },
+      getSettings: () => ({ theme: 'colony-obsidian', playerName: '', closeAction: 'ask', launchAtLogin: false }),
+      getPlatformInfo: () => ({ appVersion: pkg.version, platform: isElectron ? 'win32' : 'web', displays: [] }),
+      onSettingsSaved() {},
+      showToast() {},
+    });
+    await ctrl.openSettingsModal('account');
+    return domById;
+  }
+
+  const webDom = await mountAndOpenSettings(false);
+  assert.equal(webDom.get('settingsUpdatesTitle').textContent, 'Web Client');
+  assert.equal(webDom.get('updaterStatusLabel').textContent, `Web client (v${pkg.version}) — always up to date.`);
+  assert.ok(!webDom.get('updaterStatusLabel').textContent.includes('Development build'));
+  assert.equal(webDom.get('settingsUpdateActions').classList.contains('hidden'), true);
+  assert.equal(webDom.get('btnCheckUpdates').classList.contains('hidden'), true);
+
+  const desktopDom = await mountAndOpenSettings(true);
+  assert.equal(desktopDom.get('settingsUpdatesTitle').textContent, 'Client Updates');
+  assert.equal(desktopDom.get('settingsUpdateActions').classList.contains('hidden'), false);
+
+  // 3. app.js guards triggerUpdateCheck & applyUpdaterStatus on web
+  assert.match(appJs, /if\s*\(!platform\.isElectron\)\s*\{\s*const webStatus = \{\s*ok:\s*true,\s*status:\s*'web'/);
+});

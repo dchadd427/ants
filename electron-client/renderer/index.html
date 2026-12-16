@@ -309,6 +309,13 @@
                     </select>
                   </div>
                   <div class="rule-box">
+                    <label class="rule-label" for="lobbyFogSelect">Fog of War</label>
+                    <select id="lobbyFogSelect" class="ui-select">
+                      <option value="off" selected>Off</option>
+                      <option value="tactical">Tactical (3-State)</option>
+                    </select>
+                  </div>
+                  <div class="rule-box">
                     <label class="rule-label" for="lobbyCountdownSelect">Countdown</label>
                     <select id="lobbyCountdownSelect" class="ui-select">
                       <option value="0">Instant (0s)</option>
@@ -548,7 +555,7 @@
           <span aria-hidden="true">&middot;</span>
           <a class="legal-link" href="/legal#terms" data-legal-path="/legal#terms" target="_blank" rel="noopener noreferrer">Terms</a>
           <span aria-hidden="true">&middot;</span>
-          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.27.4</button>
+          <button id="btnFooterVersion" class="legal-link footer-version-btn" type="button" title="Check for updates" aria-label="App version — click to check for updates">v0.28.0</button>
         </footer>
       </aside>
     </div>
@@ -1078,6 +1085,16 @@
                   </div>
                   <button id="toggleAutoMinimize" class="switch toggle-switch on" type="button" role="switch" aria-checked="true"></button>
                 </div>
+                <div id="gameplayLaunchAtLoginRow">
+                  <div class="s-divider"></div>
+                  <div class="toggle-row">
+                    <div>
+                      <div id="launchAtLoginTitle" class="toggle-title">Start with Windows</div>
+                      <div id="launchAtLoginDesc" class="toggle-sub">Launch Ants &amp; Uncles automatically when you sign in</div>
+                    </div>
+                    <button id="toggleLaunchAtLogin" class="switch toggle-switch" type="button" role="switch" aria-checked="false"></button>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -1092,11 +1109,11 @@
                   <button id="btnSettingsEditName" class="btn-sm btn-gold-outline" type="button">Edit Name &amp; Tag</button>
                 </div>
                 <div id="settingsSignedInIdentity" class="s-profile-identity hidden">
-                  <div id="settingsProfileAvatar" class="s-profile-avatar">P</div>
+                  <div id="settingsProfileAvatar" class="s-profile-avatar">G</div>
                   <div class="s-profile-meta">
                     <div class="s-profile-name-row">
                       <span id="settingsProfileTag" class="s-profile-tag hidden"></span>
-                      <span id="settingsProfileNick" class="s-profile-nick">Player</span>
+                      <span id="settingsProfileNick" class="s-profile-nick">Guest</span>
                       <span id="settingsProfileProviderBadge" class="ns-discord-pill">Discord</span>
                     </div>
                     <div id="settingsProfileSub" class="s-profile-sub">Signed in via Discord &middot; Use Edit Name &amp; Tag to update your nickname or clan tag.</div>
@@ -1108,19 +1125,19 @@
                 </div>
               </div>
 
-              <div class="s-card">
+              <div id="settingsUpdatesCard" class="s-card">
                 <div class="s-card-head">
                   <div>
-                    <div class="s-card-title">Client Updates</div>
-                    <div class="s-card-desc">Stay current with the latest hub and engine improvements.</div>
+                    <div id="settingsUpdatesTitle" class="s-card-title">Client Updates</div>
+                    <div id="settingsUpdatesDesc" class="s-card-desc">Stay current with the latest hub and engine improvements.</div>
                   </div>
                 </div>
                 <div class="s-update-row">
                   <div>
-                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.27.4</span></div>
+                    <div class="toggle-title">Ants &amp; Uncles <span id="settingsAppVersion" class="mono version-chip">v0.28.0</span></div>
                     <div id="updaterStatusLabel" class="toggle-sub">Automatic updates enabled for packaged releases.</div>
                   </div>
-                  <div class="s-update-actions" style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
+                  <div id="settingsUpdateActions" class="s-update-actions" style="display:flex;gap:8px;align-items:center;flex-shrink:0;">
                     <button id="btnSettingsInstallUpdate" class="btn-sm btn-emerald hidden" type="button" title="Restart to install update">&#8635; Restart &amp; Update</button>
                     <button id="btnCheckUpdates" class="btn-sm btn-gold-outline" type="button">Check for Updates</button>
                   </div>

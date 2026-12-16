@@ -111,6 +111,7 @@ public:
     bool fire_wall_as_original_{true};      // both modes: the loader of the rules numbers 9 and later (a recording of 5 to 8 plays with the remake's overlay on a named fire wall: set_fire_wall_as_original)
     bool ignore_orphan_water_block4_{true}; // both modes: the loader of the rules numbers 16 and later (a recording of 5 to 15 marks orphaned water Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_water_block4)
     bool file_bombs_neutral_{true};         // both modes: the loader of the rules numbers 18 and later (a recording of 5 to 17 keeps pre-placed map-file bomb owner from c2.properties: set_file_bombs_neutral)
+    bool ignore_orphan_block4_all_{true};   // both modes: the loader of the rules numbers 20 and later (a recording of 5 to 19 keeps non-water orphaned Block-4 cells solid as 1998 Ants.exe does: set_ignore_orphan_block4_all)
     bool hill_open_187_{false};             // 187 only: the rules of the recordings before the closed hill (set_hill_open_187); the original's game never reads it
     bool end_fix_187_{true};                // 187 only: the end rule of the rules number 11 (a recording of 6, 7 or 10 plays without it: set_end_fix_187); the original's game never reads it
     /// 187 with the end-rule fixes (mode_187.cpp): an egg that cannot hatch keeps no team alive, and the match counts the teams that began, not the seats of the roster
@@ -205,14 +206,128 @@ public:
 
     // Fog of War State
     bool fog_of_war_enabled_{false};
+    FogMode fog_mode_{FogMode::Tactical3State};
     std::vector<uint8_t> fog_revealed_{};
+    std::vector<uint8_t> fog_visibility_{};
+    std::array<std::vector<uint8_t>, MAX_PLAYERS> team_fog_state_{};
     uint8_t viewing_player_id_{0};
+
+    static constexpr size_t kMaxFogTiles = 16u * 1024u * 1024u;
+
+    size_t fog_tile_count() const noexcept {
+        const size_t total = static_cast<size_t>(grid_.width()) * static_cast<size_t>(grid_.height());
+        return (total <= kMaxFogTiles) ? total : kMaxFogTiles;
+    }
+
+    void reset_fog_grids(size_t total_tiles) {
+        const size_t clamped = (total_tiles <= kMaxFogTiles) ? total_tiles : kMaxFogTiles;
+        fog_revealed_.assign(clamped, 0u);
+        fog_visibility_.assign(clamped, 0u);
+        for (auto& g : team_fog_state_) {
+            g.assign(clamped, 0u);
+        }
+        for (auto& ant : ants_) {
+            if (ant) ant->fog_tile_x = ant->fog_tile_y = -1;
+        }
+        world_state_dirty_ = true;
+    }
+
+    int32_t ant_sight_radius(const AntUnit& ant, int32_t tx, int32_t ty) const noexcept {
+        int32_t r = SimulationEngine::kBaseAntSightRadius;
+        if (type_of(ant) == AntType::Swimmer) {
+            bool on_water = ant.in_water || ant.state == UnitState::Swimming;
+            if (!on_water && grid_.in_bounds(tx, ty)) {
+                const auto& cell = grid_.get_cell(static_cast<uint32_t>(tx), static_cast<uint32_t>(ty));
+                on_water = (cell.terrain_type == TERRAIN_WATER && !cell.has_any_bridge());
+            }
+            if (on_water) {
+                r += SimulationEngine::kSwimWaterSightBonus;
+            }
+        }
+        if (ant.is_holding() && ant.is_thief_steal) {
+            r -= SimulationEngine::kStolenFoodSightPenalty;
+        }
+        return std::max(r, SimulationEngine::kMinAntSightRadius);
+    }
+
+    void stamp_visible_circle(std::vector<uint8_t>& vis_grid, int32_t cx, int32_t cy, int32_t radius) const noexcept {
+        const int32_t w = static_cast<int32_t>(grid_.width());
+        const int32_t h = static_cast<int32_t>(grid_.height());
+        if (w <= 0 || h <= 0 || radius < 0) return;
+        const int32_t r2 = radius * radius;
+        const int32_t y0 = std::max<int32_t>(0, cy - radius);
+        const int32_t y1 = std::min<int32_t>(h - 1, cy + radius);
+        const int32_t x0 = std::max<int32_t>(0, cx - radius);
+        const int32_t x1 = std::min<int32_t>(w - 1, cx + radius);
+        for (int32_t y = y0; y <= y1; ++y) {
+            const int32_t dy = y - cy;
+            const int32_t dy2 = dy * dy;
+            const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
+            for (int32_t x = x0; x <= x1; ++x) {
+                const int32_t dx = x - cx;
+                if (dx * dx + dy2 <= r2) {
+                    vis_grid[row_off + static_cast<size_t>(x)] = static_cast<uint8_t>(TileVisibility::Visible);
+                }
+            }
+        }
+    }
+
+    void stamp_hill_visible_circle(std::vector<uint8_t>& vis_grid, int32_t hx, int32_t hy, int32_t radius) const noexcept {
+        const int32_t w = static_cast<int32_t>(grid_.width());
+        const int32_t h = static_cast<int32_t>(grid_.height());
+        if (w <= 0 || h <= 0 || radius < 0) return;
+        // 4x4 anthill occupies [hx..hx+3, hy..hy+3]; exact center is (hx + 1.5, hy + 1.5) in doubled integer coords.
+        const int32_t cx2 = hx * 2 + 3;
+        const int32_t cy2 = hy * 2 + 3;
+        const int32_t r2 = (radius * 2) * (radius * 2);
+        const int32_t y0 = std::max<int32_t>(0, hy + 1 - radius);
+        const int32_t y1 = std::min<int32_t>(h - 1, hy + 2 + radius);
+        const int32_t x0 = std::max<int32_t>(0, hx + 1 - radius);
+        const int32_t x1 = std::min<int32_t>(w - 1, hx + 2 + radius);
+        for (int32_t y = y0; y <= y1; ++y) {
+            const int32_t dy2 = y * 2 - cy2;
+            const int32_t dy2_sq = dy2 * dy2;
+            const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
+            for (int32_t x = x0; x <= x1; ++x) {
+                const int32_t dx2 = x * 2 - cx2;
+                if (dx2 * dx2 + dy2_sq <= r2) {
+                    vis_grid[row_off + static_cast<size_t>(x)] = static_cast<uint8_t>(TileVisibility::Visible);
+                }
+            }
+        }
+    }
+
+    void sync_viewer_fog_from_team() {
+        const size_t total_tiles = fog_tile_count();
+        const uint8_t viewer = (viewing_player_id_ < MAX_PLAYERS) ? viewing_player_id_ : uint8_t{0};
+        const auto& src = team_fog_state_[viewer];
+        if (src.size() != total_tiles) return;
+        bool changed = (fog_visibility_.size() != total_tiles || fog_revealed_.size() != total_tiles);
+        if (changed) {
+            fog_visibility_.assign(total_tiles, 0u);
+            fog_revealed_.assign(total_tiles, 0u);
+        }
+        for (size_t i = 0u; i < total_tiles; ++i) {
+            const uint8_t vis = src[i];
+            const uint8_t rev = (vis != 0u) ? uint8_t{1} : uint8_t{0};
+            if (fog_visibility_[i] != vis) {
+                fog_visibility_[i] = vis;
+                changed = true;
+            }
+            if (fog_revealed_[i] != rev) {
+                fog_revealed_[i] = rev;
+                changed = true;
+            }
+        }
+        if (changed) world_state_dirty_ = true;
+    }
 
     void reveal_fog_tile(int32_t x, int32_t y) {
         if (x < 0 || y < 0 || static_cast<uint32_t>(x) >= grid_.width() || static_cast<uint32_t>(y) >= grid_.height()) return;
-        size_t idx = static_cast<size_t>(y) * grid_.width() + static_cast<size_t>(x);
-        if (idx < fog_revealed_.size() && fog_revealed_[idx] == 0) {
-            fog_revealed_[idx] = 1;
+        const size_t idx = static_cast<size_t>(y) * grid_.width() + static_cast<size_t>(x);
+        if (idx < fog_revealed_.size() && fog_revealed_[idx] == 0u) {
+            fog_revealed_[idx] = 1u;
+            if (idx < fog_visibility_.size()) fog_visibility_[idx] = static_cast<uint8_t>(TileVisibility::Visible);
             world_state_dirty_ = true;
         }
     }
@@ -225,29 +340,115 @@ public:
         }
     }
 
-    void update_fog_of_war() {
-        if (!fog_of_war_enabled_) return;
-        size_t total_tiles = static_cast<size_t>(grid_.width() * grid_.height());
-        if (fog_revealed_.size() != total_tiles) {
-            fog_revealed_.assign(total_tiles, 0);
-            world_state_dirty_ = true;
-        }
-
-        // The original reveals only from an ant's position update (FUN_0101a93a calls FUN_01006af4 from SetPos, FUN_0101a9f8): a 13 x 13 square (+-6) around the ant's pixel
-        // tile, for the viewer's own ants and its teammate's (the ally at that moment), sticky; there is no reveal around a hill and nothing is revealed when an alliance forms
-        // (an allied ant reveals when it moves). Every ant remembers the tile of its last position update whoever it belongs to, so that an ant that has been standing
-        // reveals nothing new when its team becomes the viewer's ally.
-        for (const auto& ant : ants_) {
-            if (!ant || !ant->is_alive()) continue;
-            const int32_t tx = ant->pixel_x / 32;
-            const int32_t ty = ant->pixel_y / 32;
-            if (ant->fog_tile_x == tx && ant->fog_tile_y == ty) continue;
-            ant->fog_tile_x = tx;
-            ant->fog_tile_y = ty;
-            if (ant->player_id == viewing_player_id_ || stats_.are_allies(viewing_player_id_, ant->player_id)) {
-                reveal_fog_box(tx - 6, ty - 6, tx + 6, ty + 6);
+    void reveal_team_classic_box(std::vector<uint8_t>& team_vis, int32_t min_x, int32_t min_y, int32_t max_x, int32_t max_y) const noexcept {
+        const int32_t w = static_cast<int32_t>(grid_.width());
+        const int32_t h = static_cast<int32_t>(grid_.height());
+        if (w <= 0 || h <= 0) return;
+        const int32_t x0 = std::max<int32_t>(0, min_x);
+        const int32_t y0 = std::max<int32_t>(0, min_y);
+        const int32_t x1 = std::min<int32_t>(w - 1, max_x);
+        const int32_t y1 = std::min<int32_t>(h - 1, max_y);
+        for (int32_t y = y0; y <= y1; ++y) {
+            const size_t row_off = static_cast<size_t>(y) * static_cast<size_t>(w);
+            for (int32_t x = x0; x <= x1; ++x) {
+                team_vis[row_off + static_cast<size_t>(x)] = static_cast<uint8_t>(TileVisibility::Visible);
             }
         }
+    }
+
+    void update_fog_of_war() {
+        if (!fog_of_war_enabled_) return;
+        const size_t total_tiles = fog_tile_count();
+        if (total_tiles == 0u) return;
+
+        if (fog_mode_ == FogMode::Classic2State) {
+            if (fog_revealed_.size() != total_tiles) {
+                fog_revealed_.assign(total_tiles, 0u);
+                world_state_dirty_ = true;
+            }
+            if (fog_visibility_.size() != total_tiles) {
+                fog_visibility_.assign(total_tiles, 0u);
+                for (size_t i = 0u; i < total_tiles; ++i) {
+                    fog_visibility_[i] = fog_revealed_[i] != 0u ? static_cast<uint8_t>(TileVisibility::Visible) : uint8_t{0};
+                }
+            }
+            for (auto& g : team_fog_state_) {
+                if (g.size() != total_tiles) g.assign(total_tiles, 0u);
+            }
+
+            // The original reveals only from an ant's position update (FUN_0101a93a calls FUN_01006af4 from SetPos, FUN_0101a9f8): a 13 x 13 square (+-6) around the ant's pixel
+            // tile, for the viewer's own ants and its teammate's (the ally at that moment), sticky; there is no reveal around a hill and nothing is revealed when an alliance forms
+            // (an allied ant reveals when it moves). Every ant remembers the tile of its last position update whoever it belongs to, so that an ant that has been standing
+            // reveals nothing new when its team becomes the viewer's ally.
+            for (const auto& ant : ants_) {
+                if (!ant || !ant->is_alive()) continue;
+                const int32_t tx = ant->pixel_x / 32;
+                const int32_t ty = ant->pixel_y / 32;
+                if (ant->fog_tile_x == tx && ant->fog_tile_y == ty) continue;
+                ant->fog_tile_x = tx;
+                ant->fog_tile_y = ty;
+                for (uint8_t t = 0u; t < MAX_PLAYERS; ++t) {
+                    if (ant->player_id == t || stats_.are_allies(t, ant->player_id)) {
+                        reveal_team_classic_box(team_fog_state_[t], tx - 6, ty - 6, tx + 6, ty + 6);
+                    }
+                }
+                if (ant->player_id == viewing_player_id_ || stats_.are_allies(viewing_player_id_, ant->player_id)) {
+                    reveal_fog_box(tx - 6, ty - 6, tx + 6, ty + 6);
+                }
+            }
+            return;
+        }
+
+        // 3-State Tactical Fog of War (0 = Unexplored, 1 = Explored Shroud, 2 = Active Vision):
+        // Deterministic per-team visibility grids shared across allies, with home-hill sight,
+        // SwimAnt water sight bonus, and narrowed vision while carrying stolen enemy food.
+        for (uint8_t t = 0u; t < MAX_PLAYERS; ++t) {
+            auto& vis = team_fog_state_[t];
+            if (vis.size() != total_tiles) {
+                vis.assign(total_tiles, 0u);
+            } else {
+                // Decay Active Vision (2) -> Explored Shroud (1); Unexplored (0) stays 0.
+                for (uint8_t& cell_vis : vis) {
+                    if (cell_vis == static_cast<uint8_t>(TileVisibility::Visible)) {
+                        cell_vis = static_cast<uint8_t>(TileVisibility::Shroud);
+                    }
+                }
+            }
+        }
+
+        // Stamp Active Vision (2) around each active team's anthill (shared with allies).
+        for (const auto& hill : grid_.anthills()) {
+            if (hill.team_id >= MAX_PLAYERS) continue;
+            if (((roster_mask_ >> hill.team_id) & 1u) == 0u) continue;
+            if (((dropped_mask_ >> hill.team_id) & 1u) != 0u) continue;
+            for (uint8_t t = 0u; t < MAX_PLAYERS; ++t) {
+                if (t == hill.team_id || stats_.are_allies(t, hill.team_id)) {
+                    stamp_hill_visible_circle(team_fog_state_[t], static_cast<int32_t>(hill.x),
+                                              static_cast<int32_t>(hill.y), SimulationEngine::kHillSightRadius);
+                }
+            }
+        }
+
+        // Stamp Active Vision (2) around every living ant (shared with allies).
+        for (const auto& ant : ants_) {
+            if (!ant || !ant->is_alive() || ant->hp == 0u ||
+                ant->state == UnitState::Dead || ant->state == UnitState::Drowning) {
+                continue;
+            }
+            if (ant->player_id >= MAX_PLAYERS) continue;
+            const int32_t tx = (ant->pixel_x >= 0) ? (ant->pixel_x / 32) : ((ant->pixel_x - 31) / 32);
+            const int32_t ty = (ant->pixel_y >= 0) ? (ant->pixel_y / 32) : ((ant->pixel_y - 31) / 32);
+            ant->fog_tile_x = tx;
+            ant->fog_tile_y = ty;
+            const int32_t radius = ant_sight_radius(*ant, tx, ty);
+            for (uint8_t t = 0u; t < MAX_PLAYERS; ++t) {
+                if (t == ant->player_id || stats_.are_allies(t, ant->player_id)) {
+                    stamp_visible_circle(team_fog_state_[t], tx, ty, radius);
+                }
+            }
+        }
+
+        sync_viewer_fog_from_team();
     }
 
     // Flower droppers (FDTASK, Ants.exe 0x100fc0d): a task that polls all droppers every 3000 ms of the list scheduler. The first poll only stamps

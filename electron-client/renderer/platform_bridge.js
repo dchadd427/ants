@@ -1,7 +1,7 @@
 (function (root) {
   'use strict';
 
-  const APP_VERSION = '0.27.4';
+  const APP_VERSION = '0.28.0';
   const DEFAULT_SERVER_URL = 'https://play.playants.org';
   const IS_HTTP_ORIGIN = Boolean(root.location && /^https?:$/i.test(root.location.protocol) && root.location.origin);
   const WEB_SERVER_URL = IS_HTTP_ORIGIN ? root.location.origin.replace(/\/+$/, '') : DEFAULT_SERVER_URL;
@@ -225,6 +225,7 @@
     showFps: false,
     showPing: false,
     autoMinimizeOnLaunch: true,
+    launchAtLogin: false,
     closeAction: 'ask',
     startCardSeconds: 10,
     hideTutorialBanner: false,
@@ -1252,6 +1253,7 @@
           }
         }
         if (lighting) params.set('lighting', lighting);
+        if (opts.fog === true && !localBots) params.set('fog', 'tactical');
         appendGraphicsParams(params);
         params.set('view', '3d');
         const localUrl = `${baseUrl}/play?${params.toString()}${teamColorsSuffix}`;
@@ -1465,7 +1467,7 @@
           return { ok: false, error: 'Could not save image.' };
         }
       },
-      async checkForUpdates() { return { ok: true, status: 'dev', version: APP_VERSION }; },
+      async checkForUpdates() { return { ok: true, status: 'web', version: APP_VERSION }; },
       async installUpdate() { return { ok: false, error: 'Desktop updates require the installed client.' }; },
       async openExternal(url) {
         if (typeof url === 'string' && /^https?:\/\//i.test(url.trim())) {
@@ -1491,6 +1493,12 @@
       },
       async resolveWindowClose() {
         return { ok: false, action: 'cancel' };
+      },
+      async getLoginItemSettings() {
+        return { ok: true, supported: false, openAtLogin: false };
+      },
+      async setLoginItemSettings() {
+        return { ok: false, supported: false, openAtLogin: false };
       },
       async setDiscordPresence() {
         return { ok: false };
@@ -1607,6 +1615,14 @@
         typeof bridge.resolveWindowClose === 'function'
           ? bridge.resolveWindowClose(payload)
           : Promise.resolve({ ok: false, action: 'cancel' }),
+      getLoginItemSettings: () =>
+        typeof bridge.getLoginItemSettings === 'function'
+          ? bridge.getLoginItemSettings()
+          : Promise.resolve({ ok: true, supported: false, openAtLogin: false }),
+      setLoginItemSettings: (enabled) =>
+        typeof bridge.setLoginItemSettings === 'function'
+          ? bridge.setLoginItemSettings(Boolean(enabled))
+          : Promise.resolve({ ok: false, supported: false, openAtLogin: false }),
       setDiscordPresence: (presence) =>
         typeof bridge.setDiscordPresence === 'function'
           ? bridge.setDiscordPresence(presence)

@@ -26,6 +26,21 @@ Work that is not released yet is written in the same template under a heading th
 `tools/release.py X.Y.Z "title"` turns that heading into "## vX.Y.Z - date - title" and refuses when there is no "## Next" or it is empty.
 -->
 
+## v0.28.0 - 2026-12-15 - Desktop Polish, On My Way Ping, Lobby Audio, and Discord Join
+
+**For players:**
+- Added an **On My Way** 5th tactical ping to the radial ping wheel, a branded Electron launch splash screen, clickable footer version updates, and default-browser Legal links.
+- Added configurable lobby notification sounds, a UI volume slider, a unified Discord profile card, chat lobby tiles, an Advertise Lobby button, and Discord Rich Presence **Join Lobby** / **Watch Live** buttons.
+
+**Fixes:**
+- Fixed Electron Map Maker white screen (scoped CSP `frame-ancestors`), Check for Updates hanging on "Checking for updates...", and Print Screen / Snipping Tool zoom and stale countdown frame glitches.
+- Fixed stuck `PLAYING` presence, Firefox/Safari cursor lock, Selected Map clipping, launch flicker, and bot seat-swap issues.
+
+**For operators:**
+- Added Phase 2A multi-shard directory and drain-aware placement (`ANTS_SERVER_SHARDS`), renamed the stack web service to `ants`, and resolved production CodeQL and Dependabot alerts.
+
+**Details:** [commits](https://github.com/dchadd427/ants/compare/cfb6aea47...44f9369c8)
+
 ## v0.27.4 - 2026-12-12 - All Active Lobbies, Presence Cleanup, and Direct Desktop Updates
 
 **For players:**

@@ -404,9 +404,9 @@ void test_default_type_texts() {
         const sim::WorldState& world = sim.get_world_state();
         hud.clear_selection();
         run(hud, world, 1);
-        hud.select_ants_in_rect(306, 331, 312, 341, world, false);          // x 306 .. 312: inside the combat box (left edge 304), outside the worker's (316)
+        hud.select_ants_in_rect(312, 331, 315, 341, world, false);          // x 312 .. 315: inside the combat box (left edge 312), outside the worker's (316)
         check(hud.is_ant_selected(ant) == (own == 1), own == 1 ? "a combat ant's wider box takes the marquee" : "the worker of a default Combat level has a worker's box");
-        check((hud.pick_ant_at(world, 308, 336) != nullptr) == (own == 1), own == 1 ? "a click in a combat ant's extra margin hits it" : "a click in that margin misses the worker of a default Combat level");
+        check((hud.pick_ant_at(world, 314, 336) != nullptr) == (own == 1), own == 1 ? "a click in a combat ant's extra margin hits it" : "a click in that margin misses the worker of a default Combat level");
         check(hud.pick_ant_at(world, 336, 336) != nullptr, "a click on the ant hits it either way");
     }
 }

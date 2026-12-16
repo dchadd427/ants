@@ -238,6 +238,7 @@ private:
     std::unordered_map<uint32_t, Seen> seen_;
     std::unordered_map<uint32_t, Seen> next_;
     bool fog_{false};
+    bool fog_tactical_{false};
     uint32_t fog_w_{0};
     uint32_t fog_h_{0};
     std::vector<uint8_t> fog_revealed_;

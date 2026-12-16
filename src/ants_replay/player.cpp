@@ -164,6 +164,9 @@ std::string rules_refusal(const Header& head) {
 }
 
 void begin_match(sim::SimulationEngine& engine, const Replay& replay, const assets::LevelData& level, bool fog) {
+    engine.set_fog_mode(replay.head.fog_mode == static_cast<uint8_t>(sim::FogMode::Tactical3State)
+                            ? sim::FogMode::Tactical3State
+                            : sim::FogMode::Classic2State);
     engine.set_fog_of_war_enabled(fog);
     engine.set_game_mode(static_cast<sim::GameMode>(replay.head.mode));       // (before init, like every machine of the match did; plays_here and the head's checks have made sure that the mode is one this build knows)
     engine.set_hill_open_187(replay.head.mode == static_cast<uint8_t>(sim::GameMode::Kills187) && sim_rules_of(replay.head) == kSimRulesMode187Heal);       // (a 187 match recorded before the closed hill plays with the hill that works)
@@ -175,6 +178,7 @@ void begin_match(sim::SimulationEngine& engine, const Replay& replay, const asse
     engine.set_path_answers_after_commands(path_answers_after_commands_rules(sim_rules_of(replay.head)));       // (a match recorded before the rule of the can't-go gap gives the path manager's answer at once, at the end of the tick, in either mode)
     engine.set_ignore_orphan_water_block4(ignore_orphan_water_block4_rules(sim_rules_of(replay.head)));       // (a match recorded before the orphan-water loader rule marks every Block-4 cell solid as 1998 Ants.exe does, in either mode)
     engine.set_file_bombs_neutral(file_bombs_neutral_rules(sim_rules_of(replay.head)));       // (a match recorded before the file-bombs-neutral loader rule keeps c2.properties as the pre-placed bomb owner, in either mode)
+    engine.set_ignore_orphan_block4_all(ignore_orphan_block4_all_rules(sim_rules_of(replay.head)));       // (a match recorded before the orphan-block4-all loader rule keeps non-water orphaned Block-4 cells solid as 1998 Ants.exe does, in either mode)
     engine.init(level, replay.head.seed, replay.head.roster);
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         engine.set_player_name(seat, ((replay.head.roster >> seat) & 1u) != 0 ? replay.head.names[seat] : std::string());

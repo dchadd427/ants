@@ -1,12 +1,12 @@
 """Owner-only Discord MCP + REST bridge door (docs/DISCORD_BRIDGE.md).
 
 Management routes (strictly Owner-only -- anonymous gets 401, regular users / Mods / non-owner Admins ALWAYS get 403):
-  GET  /hub/discord/manage/status          bridge configuration status, runtime toggle, active keys (no secrets), allowlisted channels, recent audit log, CSRF token
+  GET  /hub/discord/manage/status          bridge configuration status, runtime toggle, active keys (no secrets), disallowed channels, recent audit log, CSRF token
   POST /hub/discord/manage/toggle          {"enabled": true|false} runtime kill switch
   POST /hub/discord/manage/keys            {"name", "scope": "read"|"write", "days": 7|30|90} create key (raw key shown ONCE)
   POST /hub/discord/manage/keys/revoke     {"id"} revoke key immediately
-  POST /hub/discord/manage/channels        {"channel_id", "label", "allow_write": true|false} add/update allowlisted channel
-  POST /hub/discord/manage/channels/remove {"channel_id"} remove channel from allowlist
+  POST /hub/discord/manage/channels        {"channel_id", "label", "mode": "block_all"|"block_write"} add/update disallowed channel
+  POST /hub/discord/manage/channels/remove {"channel_id"} remove channel from disallow list (restores default allow)
 
 AI agent routes (Bearer key authentication, no cookies, no CORS, fail-closed when DISCORD_BOT_TOKEN is unset or runtime kill switch is off):
   POST /hub/discord/mcp                    Streamable HTTP MCP (JSON-RPC 2.0)
@@ -16,8 +16,8 @@ AI agent routes (Bearer key authentication, no cookies, no CORS, fail-closed whe
 Security invariants:
   - DISCORD_BOT_TOKEN lives strictly in server memory (`cfg.discord_bridge_token`, `repr=False`) and is NEVER returned in any API response, error, or log.
   - Key format: `antsdc_<8-hex-id>_<43-base64url-secret>`. Only SHA-256 of secret is stored; verified with `hmac.compare_digest` even on missing IDs.
-  - Default-deny channel allowlist: AI agents can never read, search, list, or post to any channel not explicitly allowlisted by the Owner.
-  - Write protection: `post_message` requires BOTH a `write`-scoped key AND a channel with `allow_write=True`, and always sends `allowed_mentions: {"parse": []}`.
+  - Guild-scoped default-allow with Disallow List (blocklist): all non-category channels in the configured guild (`ANTS_DISCORD_BRIDGE_GUILD` / `ANTS_HUB_DISCORD_GUILD`) that the bot can see are allowed by default unless listed on the Owner's disallow list (`block_all` hides and blocks read/write; `block_write` restricts to read-only). Channels outside the configured guild (or when no guild is configured) are ALWAYS refused.
+  - Write protection: `post_message` requires a `write`-scoped key on a guild channel not blocked for reads or writes, and always sends `allowed_mentions: {"parse": []}`.
 """
 import asyncio
 import hashlib
@@ -37,6 +37,10 @@ DAYS = (7, 30, 90)
 CSRF_HEADER = "x-ants-csrf"
 DIGITS = re.compile(r"[0-9]{1,9}\Z")
 LABEL_MAX = 64
+BLOCK_ALL = "block_all"      # Disallowed for both read and write (hidden from list_channels); stored as flag 0
+BLOCK_WRITE = "block_write"  # Read-only (visible in list_channels with can_write=False, writes refused); stored as flag 1
+CHANNEL_MODES = (BLOCK_ALL, BLOCK_WRITE)
+DISCORD_CATEGORY_TYPE = 4
 
 MANAGE_ROUTES = {
     "/hub/discord/manage/status": ("GET",),
@@ -225,6 +229,12 @@ class Door:
             return bool(origin) and origin == self.hub.cfg.origin and site == "same-origin"
         return (origin is None or (bool(origin) and origin == self.hub.cfg.origin)) and site == "same-origin"
 
+    async def _ensure_csrf_key(self):
+        await self.hub.ensure_secret_async()
+        if self.csrf_key is None:
+            secret = self.hub.chat.secret if self.hub.chat.secret is not None else await self.hub.run_db(self.hub.store.secret)
+            self.csrf_key = hmac.new(secret, b"ants-discord-bridge-csrf-v1", hashlib.sha256).digest()
+
     def csrf_token(self, who):
         if self.csrf_key is None:
             self.csrf_key = hmac.new(self.hub.store.secret(), b"ants-discord-bridge-csrf-v1", hashlib.sha256).digest()
@@ -236,8 +246,23 @@ class Door:
         return {"id": row.id, "name": row.name, "scope": row.scope, "made": row.made, "ends": row.ends, "used": row.used, "calls": row.calls}
 
     @staticmethod
-    def shown_channel(row):
-        return {"channel_id": row.channel_id, "label": row.label, "allow_write": row.allow_write, "added": row.added}
+    def _channel_mode(row):
+        """Return None (allowed), BLOCK_WRITE (read-only), or BLOCK_ALL (fully blocked)."""
+        if row is None:
+            return None
+        return BLOCK_WRITE if row.allow_write else BLOCK_ALL
+
+    @classmethod
+    def shown_channel(cls, row):
+        mode = cls._channel_mode(row)
+        return {
+            "channel_id": row.channel_id,
+            "label": row.label,
+            "mode": mode,
+            "block_read": mode == BLOCK_ALL,
+            "block_write": True,
+            "added": row.added,
+        }
 
     async def manage(self, request, reader, address, path, length):
         hub, h = self.hub, request.headers
@@ -254,6 +279,7 @@ class Door:
         # STRICT OWNER-ONLY CHECK: non-owner Admins, Moderators, and regular users ALWAYS receive 403 owner_only.
         if not hub.admin.is_owner(who.account_id):
             return self.fail(403, "owner_only")
+        await self._ensure_csrf_key()
         if post:
             given = h.get(CSRF_HEADER)
             if not (given and hmac.compare_digest(given.encode("latin-1"), self.csrf_token(who).encode("ascii"))):
@@ -277,6 +303,7 @@ class Door:
                 "enabled": enabled,
                 "active": bool(hub.cfg.discord_bridge_on and enabled),
                 "guild_configured": bool(hub.cfg.discord_bridge_guild),
+                "channel_policy": "denylist",
                 "keys": keys,
                 "channels": channels,
                 "recent_log": recent_log,
@@ -334,13 +361,13 @@ class Door:
             return http.response(200, {"ok": True})
 
         if path == "/hub/discord/manage/channels":
-            if not (set(data) <= {"channel_id", "label", "allow_write"} and "channel_id" in data):
+            if not (set(data) <= {"channel_id", "label", "mode"} and "channel_id" in data):
                 return self.fail(400, "bad")
             channel_id = data.get("channel_id")
             if not isinstance(channel_id, str) or not config.SNOWFLAKE.match(channel_id):
                 return self.fail(400, "bad")
-            allow_write = data.get("allow_write", False)
-            if type(allow_write) is not bool:
+            mode = data.get("mode", BLOCK_ALL)
+            if not isinstance(mode, str) or mode not in CHANNEL_MODES:
                 return self.fail(400, "bad")
             raw_label = data.get("label", "")
             if raw_label == "":
@@ -350,10 +377,11 @@ class Door:
                 if cleaned is None or len(cleaned) > LABEL_MAX:
                     return self.fail(400, "bad")
                 label = cleaned
-            row = await hub.run_db(hub.store.discord_bridge_channel_set, channel_id, label, allow_write, hub.limits.discord_bridge_channels_max)
+            # Stored in discord_bridge_channels.allow_write flag: 0 = block_all, 1 = block_write (read-only).
+            row = await hub.run_db(hub.store.discord_bridge_channel_set, channel_id, label, mode == BLOCK_WRITE, hub.limits.discord_bridge_channels_max)
             if row == "limit":
                 return self.fail(409, "limit")
-            hub.log.event("discord_bridge_channel_set", allow_write=int(allow_write))
+            hub.log.event("discord_bridge_channel_set", mode=mode)
             return http.response(200, {"ok": True, "channel": self.shown_channel(row)})
 
         if path == "/hub/discord/manage/channels/remove":
@@ -382,7 +410,7 @@ class Door:
         if self.budgets.address_spent(address):
             self.noted("rate", address)
             return self.refusal("rate", headers={"Retry-After": "10"})
-        if h.get("origin") not in (None, hub.cfg.origin):
+        if h.get("origin") is not None and (not hub.cfg.origin or h.get("origin") != hub.cfg.origin):
             return self.fail(403, "origin")
         if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self.fail(415, "type")
@@ -444,15 +472,20 @@ class Door:
         err, norm = discordtools.validate_arguments(name, args)
         if err is not None:
             raise ToolError(err[0], err[1])
-        channels = await self.hub.run_db(self.hub.store.discord_bridge_channels)
-        by_id = {c.channel_id: c for c in channels}
+        disallowed_rows = await self.hub.run_db(self.hub.store.discord_bridge_channels)
+        disallowed = {c.channel_id: c for c in disallowed_rows}
         channel_id = norm.get("channel_id", "")
         if channel_id:
-            allowed = by_id.get(channel_id)
-            if allowed is None:
-                raise ToolError("channel_not_allowed")
-            if tool.scope == discordtools.WRITE and not allowed.allow_write:
-                raise ToolError("channel_not_allowed", "This channel is allowlisted for read-only access.")
+            mode = self._channel_mode(disallowed.get(channel_id))
+            if mode == BLOCK_ALL:
+                raise ToolError("channel_not_allowed", "This channel is blocked by the server-side disallow list.")
+            if tool.scope == discordtools.WRITE and mode == BLOCK_WRITE:
+                raise ToolError("channel_not_allowed", "This channel is marked read-only on the server-side disallow list.")
+        thread_id = norm.get("thread_id")
+        if thread_id and self._channel_mode(disallowed.get(thread_id)) == BLOCK_ALL:
+            raise ToolError("channel_not_allowed", "This thread is blocked by the server-side disallow list.")
+        if not self.hub.cfg.discord_bridge_guild:
+            raise ToolError("channel_not_allowed", "Discord guild ID (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD) is not configured.")
         if tool.scope == discordtools.WRITE and not self.budgets.take_write():
             raise ToolError("rate", "Write rate limit exceeded. Slow down and try again.")
         if self.in_flight >= self.hub.limits.discord_bridge_in_flight_total:
@@ -465,10 +498,13 @@ class Door:
             token = self.hub.cfg.discord_bridge_token
             if not token:
                 raise ToolError("bridge_off")
+            live_channels = await self._fetch_guild_channels(token)
+            if channel_id and channel_id not in live_channels:
+                raise ToolError("channel_not_allowed", "This channel is not in the configured Discord guild.")
             if name == "list_channels":
-                result = await self._exec_list_channels(channels, token)
+                result = self._exec_list_channels(live_channels, disallowed)
             elif name == "list_threads":
-                result = await self._exec_list_threads(norm, token)
+                result = await self._exec_list_threads(norm, token, disallowed)
             elif name == "read_messages":
                 result = await self._exec_read_messages(norm, token)
             elif name == "search_messages":
@@ -488,32 +524,57 @@ class Door:
             except StoreError as e:
                 self.hub.store_trouble(e)
 
-    async def _exec_list_channels(self, channels, token):
-        live = {}
+    async def _fetch_guild_channels(self, token):
+        """Fetch live non-category channels belonging to the configured Discord guild. Fails closed on missing guild or Discord errors."""
         guild = self.hub.cfg.discord_bridge_guild
-        if guild and channels:
-            try:
-                status, data, _ = await self.client.guild_channels(guild, token)
-                if status == 200 and isinstance(data, list):
-                    for ch in data:
-                        if isinstance(ch, dict) and isinstance(ch.get("id"), str):
-                            live[ch["id"]] = ch
-            except discordmod.DiscordError:
-                pass
+        if not guild:
+            raise ToolError("channel_not_allowed", "Discord guild ID (ANTS_DISCORD_BRIDGE_GUILD / ANTS_HUB_DISCORD_GUILD) is not configured.")
+        try:
+            status, data, _ = await self.client.guild_channels(guild, token)
+        except discordmod.DiscordError as e:
+            raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
+        if status == 429:
+            raise ToolError("discord_busy")
+        if status in (401, 403):
+            raise ToolError("channel_not_allowed", "Discord bot does not have permission to list channels in the configured guild.")
+        if status != 200 or not isinstance(data, list):
+            raise ToolError("discord_error")
+        out = {}
+        for ch in data:
+            if not isinstance(ch, dict):
+                continue
+            cid = ch.get("id")
+            if not isinstance(cid, str) or not config.SNOWFLAKE.match(cid):
+                continue
+            ch_guild = ch.get("guild_id")
+            if ch_guild is not None and ch_guild != guild:
+                continue
+            if ch.get("type") == DISCORD_CATEGORY_TYPE:
+                continue
+            out[cid] = ch
+        return out
+
+    def _exec_list_channels(self, live_channels, disallowed):
         out = []
-        for c in channels:
-            entry = {"channel_id": c.channel_id, "label": c.label, "can_write": c.allow_write}
-            info = live.get(c.channel_id)
-            if info:
-                if isinstance(info.get("name"), str):
-                    entry["name"] = info["name"]
-                if isinstance(info.get("topic"), str):
-                    entry["topic"] = info["topic"]
+        for cid, info in live_channels.items():
+            rule = disallowed.get(cid)
+            mode = self._channel_mode(rule)
+            if mode == BLOCK_ALL:
+                continue
+            entry = {"channel_id": cid, "can_write": mode != BLOCK_WRITE}
+            if isinstance(info.get("name"), str):
+                entry["name"] = info["name"]
+            if isinstance(info.get("topic"), str):
+                entry["topic"] = info["topic"]
+            if type(info.get("type")) is int:
+                entry["type"] = info["type"]
+            if rule and rule.label:
+                entry["label"] = rule.label
             out.append(entry)
         return {"channels": out}
 
     async def _resolve_target_channel(self, channel_id, thread_id, token):
-        """Return `channel_id` when no `thread_id` is given, or verify that `thread_id`'s Discord `parent_id` matches the allowlisted `channel_id`."""
+        """Return `channel_id` when no `thread_id` is given, or verify that `thread_id`'s Discord `parent_id` (and `guild_id` if present) matches `channel_id`."""
         if not thread_id:
             return channel_id
         try:
@@ -524,11 +585,14 @@ class Door:
             raise ToolError("discord_busy")
         if status != 200 or not isinstance(data, dict):
             raise ToolError("channel_not_allowed", "Thread not found or inaccessible.")
+        th_guild = data.get("guild_id")
+        if th_guild is not None and th_guild != self.hub.cfg.discord_bridge_guild:
+            raise ToolError("channel_not_allowed", "Thread does not belong to the configured guild.")
         if data.get("parent_id") != channel_id:
-            raise ToolError("channel_not_allowed", "Thread does not belong to this allowlisted channel.")
+            raise ToolError("channel_not_allowed", "Thread does not belong to this guild channel.")
         return thread_id
 
-    async def _exec_list_threads(self, args, token):
+    async def _exec_list_threads(self, args, token, disallowed):
         channel_id, limit = args["channel_id"], args["limit"]
         seen, out = set(), []
         guild = self.hub.cfg.discord_bridge_guild
@@ -539,7 +603,7 @@ class Door:
                     for raw in data["threads"]:
                         if isinstance(raw, dict) and raw.get("parent_id") == channel_id:
                             t = discordtools.format_thread(raw)
-                            if t and t["id"] not in seen:
+                            if t and t["id"] not in seen and self._channel_mode(disallowed.get(t["id"])) != BLOCK_ALL:
                                 seen.add(t["id"])
                                 out.append(t)
             except discordmod.DiscordError:
@@ -550,7 +614,7 @@ class Door:
                 if status == 200 and isinstance(data, dict) and isinstance(data.get("threads"), list):
                     for raw in data["threads"]:
                         t = discordtools.format_thread(raw)
-                        if t and t["id"] not in seen and (not t["parent_id"] or t["parent_id"] == channel_id):
+                        if t and t["id"] not in seen and (not t["parent_id"] or t["parent_id"] == channel_id) and self._channel_mode(disallowed.get(t["id"])) != BLOCK_ALL:
                             seen.add(t["id"])
                             out.append(t)
             except discordmod.DiscordError:
@@ -564,6 +628,8 @@ class Door:
             raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
         if status == 429:
             raise ToolError("discord_busy")
+        if status == 403:
+            raise ToolError("channel_not_allowed", "Discord bot does not have permission to read this channel.")
         if status != 200 or not isinstance(data, list):
             raise ToolError("discord_error")
         return [m for m in (discordtools.format_message(raw) for raw in data) if m is not None]
@@ -603,6 +669,8 @@ class Door:
             raise ToolError("discord_busy" if e.kind == "busy" else "discord_down")
         if status == 429:
             raise ToolError("discord_busy")
+        if status == 403:
+            raise ToolError("channel_not_allowed", "Discord bot does not have permission to post to this channel.")
         if status not in (200, 201) or not isinstance(data, dict) or not isinstance(data.get("id"), str):
             raise ToolError("discord_error")
         return {"id": data["id"], "channel_id": args["channel_id"], "timestamp": str(data.get("timestamp", ""))}

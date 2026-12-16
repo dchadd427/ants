@@ -1077,41 +1077,7 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
     if (view.shadows_enabled && shadow_fbo_ != 0u && shadow_tex_ != 0u) {
         const size_t unit_count = units_.instances().size();
         const size_t item_count = items_.instances().size();
-        uint64_t pose_hash = 14695981039346656037ull;
-        if (world.match_time_remaining_ms > 0u) {
-            // Hash all real, fog-gated ants directly from SceneList (never ambient mound bugs
-            // and never view-frustum-culled during pans) by quantized sub-tick world position
-            // (2 px = 1/16 tile), facing, and state. Sub-tick 60 FPS walk steps refresh the
-            // shadow map in lockstep (preventing North-walking ants from stepping into their
-            // own stale shadow volume), while idle scenes and static-unit camera pans keep
-            // zero redundant shadow rebuilds.
-            for (const SceneAnt& ant : scene.ants) {
-                const uint64_t qx = static_cast<uint64_t>(ant.draw_x / 2);
-                const uint64_t qz = static_cast<uint64_t>(ant.draw_y / 2);
-                const uint64_t qf = static_cast<uint64_t>(ant.facing) |
-                                    (static_cast<uint64_t>(static_cast<uint8_t>(ant.state)) << 8u);
-                // Mix quantized clip progress for non-idle ants so in-place animations
-                // (EnteringBase/hatching, diving, attacking, planting) keep shadows in lockstep.
-                const uint64_t qt = (ant.state != ants::sim::UnitState::Idle)
-                    ? static_cast<uint64_t>(ant.clip_elapsed_ms / 33u)
-                    : 0ull;
-                pose_hash ^= (static_cast<uint64_t>(ant.id) * 0x517CC1B727220A95ull) ^
-                             (qx * 0x9E3779B97F4A7C15ull) ^ (qz * 0xBF58476D1CE4E5B9ull) ^
-                             (qf * 0x94D049BB133111EBull) ^ (qt * 0x2545F4914F6CDD1Dull);
-                pose_hash *= 1099511628211ull;
-            }
-        } else {
-            for (const InstanceData3D& inst : units_.instances()) {
-                if (inst.flags > 1.5f) continue;  // skip tiny scurrying ambient mound bugs
-                const uint64_t qx = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.x * 8.0f)));
-                const uint64_t qz = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.z * 8.0f)));
-                const uint64_t qy = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.yaw * 8.0f)));
-                const uint64_t qp = static_cast<uint64_t>(static_cast<int32_t>(std::floor(inst.pose_row * 2.0f)));
-                pose_hash ^= (qx * 0x9E3779B97F4A7C15ull) ^ (qz * 0xBF58476D1CE4E5B9ull) ^
-                             (qy * 0x94D049BB133111EBull) ^ qp;
-                pose_hash *= 1099511628211ull;
-            }
-        }
+        const uint64_t pose_hash = units_.shadow_pose_hash();
         const bool units_moved = (pose_hash != last_shadow_pose_hash_);
         const float sun_delta =
             std::fabs(preset.terrain.key_dir[0] - last_shadow_key_dir_[0]) +
@@ -1188,12 +1154,12 @@ void Renderer3D::render_world(const ants::sim::WorldState& world,
             : (last_shadow_match_ms_ - world.match_time_remaining_ms);
         const bool pan_dt_ok = throttle_pan && time_since_shadow < 0.100f;
         // Throttle 4K shadow rebuilds to ~10 Hz (100 ms) during active panning inside shadow padding
-        // when visible units have not moved, while syncing immediately on unit translation steps.
-        const bool sim_unchanged = (world.match_time_remaining_ms > 0u)
-            ? (last_shadow_match_ms_ != UINT32_MAX && !units_moved &&
+        // ONLY when visible units have not moved/animated; always sync immediately on ant motion/pose steps.
+        const bool sim_unchanged = !units_moved && ((world.match_time_remaining_ms > 0u)
+            ? (last_shadow_match_ms_ != UINT32_MAX &&
                (throttle_pan ? (match_delta_ms < 100u && pan_dt_ok)
                              : (world.match_time_remaining_ms == last_shadow_match_ms_)))
-            : (last_shadow_match_ms_ == 0u && (pan_dt_ok || !units_moved));
+            : (last_shadow_match_ms_ == 0u));
         const bool counts_unchanged =
             is_panning || (unit_count == last_shadow_units_ && item_count == last_shadow_items_);
         const bool shadow_unchanged =

@@ -213,8 +213,8 @@ public:
     }
 
     static constexpr float web_shadow_cadence_for(GraphicsQuality quality, bool is_mobile = false) noexcept {
-        if (quality == GraphicsQuality::Low) return 0.100f;
-        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.100f : 0.066f;
+        if (quality == GraphicsQuality::Low) return is_mobile ? 0.050f : 0.033f;
+        if (quality == GraphicsQuality::Medium) return is_mobile ? 0.033f : 0.0f;
         return 0.0f;
     }
 
@@ -392,6 +392,7 @@ public:
 
     const Render3DStats& last_stats() const noexcept { return stats_; }
     const VfxFrameStats& last_vfx_stats() const noexcept { return vfx_data_.counts; }
+    const std::vector<uint8_t>& terrain_fog_bytes() const noexcept { return terrain_.fog_bytes(); }
     size_t loaded_item_model_count() const noexcept { return items_.loaded_model_count(); }
     uint32_t last_terrain_chunks_baked() const noexcept { return terrain_.last_chunks_baked(); }
     const std::string& assets_dir() const noexcept { return bundle_.directory(); }

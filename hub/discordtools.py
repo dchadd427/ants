@@ -19,7 +19,7 @@ ERRORS = {
     "bridge_off": (503, "The Discord bridge is disabled."),
     "bad_key": (401, "Missing, expired, revoked, or invalid API key."),
     "read_only": (403, "This API key has read-only scope and cannot post messages."),
-    "channel_not_allowed": (403, "This channel is not on the server-side allowlist for this action."),
+    "channel_not_allowed": (403, "This channel is blocked by the server-side disallow list or is outside the configured guild."),
     "unknown_tool": (400, "Unknown tool."),
     "bad_request": (400, "Invalid request body."),
     "bad_args": (400, "Invalid tool arguments."),
@@ -57,23 +57,23 @@ def _snowflake_schema(desc):
 TOOLS_LIST = (
     Tool(
         name="list_channels",
-        title="List allowlisted Discord channels",
+        title="List accessible Discord guild channels",
         scope=READ,
-        description="List the Discord channels explicitly allowlisted by the site Owner, including whether posting is permitted on each channel.",
+        description="List Discord channels in the configured guild that are not blocked by the site Owner's disallow list, including whether posting is permitted on each channel.",
         schema={"type": "object", "additionalProperties": False, "properties": {}},
         untrusted_fields=("channels[].label", "channels[].name", "channels[].topic"),
     ),
     Tool(
         name="list_threads",
-        title="List forum posts and threads in an allowlisted channel",
+        title="List forum posts and threads in a guild channel",
         scope=READ,
-        description="List active and public archived threads/forum posts inside an allowlisted Discord channel (such as #feature-requests or #bug-reports).",
+        description="List active and public archived threads/forum posts inside an accessible Discord guild channel (such as #feature-requests or #bug-reports).",
         schema={
             "type": "object",
             "required": ["channel_id"],
             "additionalProperties": False,
             "properties": {
-                "channel_id": _snowflake_schema("Allowlisted parent/forum channel ID."),
+                "channel_id": _snowflake_schema("Discord guild parent/forum channel ID (must not be on the disallow list)."),
                 "include_archived": {"type": "boolean", "default": True, "description": "Include public archived threads/posts (default true)."},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 25, "description": "Maximum threads to return (1 to 50)."},
             },
@@ -82,15 +82,15 @@ TOOLS_LIST = (
     ),
     Tool(
         name="read_messages",
-        title="Read messages from an allowlisted channel or its thread",
+        title="Read messages from a guild channel or its thread",
         scope=READ,
-        description="Read recent messages from an allowlisted Discord channel (or a specific forum post/thread belonging to that allowlisted channel), newest first.",
+        description="Read recent messages from an accessible Discord guild channel (or a specific forum post/thread belonging to that channel), newest first.",
         schema={
             "type": "object",
             "required": ["channel_id"],
             "additionalProperties": False,
             "properties": {
-                "channel_id": _snowflake_schema("Discord channel ID (must be on the allowlist)."),
+                "channel_id": _snowflake_schema("Discord guild channel ID (must not be on the disallow list)."),
                 "thread_id": _snowflake_schema("Optional thread/forum-post ID whose parent_id must match channel_id."),
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 20, "description": "Number of messages to fetch (1 to 50)."},
                 "before": _snowflake_schema("Optional message ID to fetch messages before."),
@@ -101,15 +101,15 @@ TOOLS_LIST = (
     ),
     Tool(
         name="search_messages",
-        title="Search recent messages in an allowlisted channel or its thread",
+        title="Search recent messages in a guild channel or its thread",
         scope=READ,
-        description="Search recent messages in an allowlisted Discord channel (or a thread/forum post under it) by case-insensitive text query and optional author filter.",
+        description="Search recent messages in an accessible Discord guild channel (or a thread/forum post under it) by case-insensitive text query and optional author filter.",
         schema={
             "type": "object",
             "required": ["channel_id", "query"],
             "additionalProperties": False,
             "properties": {
-                "channel_id": _snowflake_schema("Discord channel ID (must be on the allowlist)."),
+                "channel_id": _snowflake_schema("Discord guild channel ID (must not be on the disallow list)."),
                 "thread_id": _snowflake_schema("Optional thread/forum-post ID whose parent_id must match channel_id."),
                 "query": {"type": "string", "minLength": 1, "maxLength": 200, "description": "Case-insensitive text substring to match in message content."},
                 "author": {"type": "string", "minLength": 1, "maxLength": 64, "description": "Optional case-insensitive substring filter on author username or display name."},
@@ -122,15 +122,15 @@ TOOLS_LIST = (
     ),
     Tool(
         name="post_message",
-        title="Post a message or formatted announcement to a write-allowlisted channel",
+        title="Post a message or formatted announcement to a guild channel",
         scope=WRITE,
-        description="Post a text message and/or a formatted embed (e.g. What's New release announcement with fields & footer) to a Discord channel explicitly allowlisted for writes. Mentions (@everyone, @here, roles, users) are disabled server-side.",
+        description="Post a text message and/or a formatted embed (e.g. What's New release announcement with fields & footer) to an accessible Discord guild channel that is not write-blocked. Mentions (@everyone, @here, roles, users) are disabled server-side.",
         schema={
             "type": "object",
             "required": ["channel_id"],
             "additionalProperties": False,
             "properties": {
-                "channel_id": _snowflake_schema("Discord channel ID (must be on the write allowlist)."),
+                "channel_id": _snowflake_schema("Discord guild channel ID (must not be blocked or marked read-only on the disallow list)."),
                 "content": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Message text (1 to 2000 characters). Required unless embed is provided."},
                 "embed": {
                     "type": "object",
