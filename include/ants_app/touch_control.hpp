@@ -99,6 +99,9 @@ public:
     /// Does the press that the first finger made hold anything (a button, the minimap, the chat log, a control of a dialog or of another screen)? Asked when another finger lands while the first is
     /// a plain press away from the map view: a press that holds nothing (the frame, a blank part of the panel) must not block the new finger. A model alone knows no better: it holds.
     virtual bool press_held() const { return true; }
+    /// May a single finger dragging on the map view pan the map camera directly (Spectator & Replay modes)? When true, leaving the slop emits Pan actions instead of a box-selection drag,
+    /// holding still does not fire a right-click hold/ring, and landing a second finger still transitions smoothly into two-finger pan + pinch-zoom.
+    virtual bool one_finger_pan_allowed() const { return false; }
 };
 
 class TouchControl {
@@ -143,6 +146,7 @@ public:
         Right,          // the right button is down (a hold)
         MinimapWait,    // the left button is down on the minimap, the finger has not left the slop: a hold makes it a right click
         Two,            // two fingers: pan and zoom
+        Pan,            // one finger panning the map directly (Spectator & Replay modes)
     };
     Mode mode() const noexcept { return fingers_.empty() ? Mode::Idle : mode_; }
     size_t fingers() const noexcept { return fingers_.size(); }
@@ -180,6 +184,7 @@ private:
     void start(const Finger& finger, uint32_t now_ms, Actions& out);
     void begin_two(Finger& second, uint32_t now_ms, Actions& out);
     void move_two(uint32_t now_ms, Actions& out);
+    void emit_single_pan(double x, double y, uint32_t at, Actions& out);
     void emit(Actions& out, TouchAction::Kind kind, double x, double y, uint32_t at, bool late = false) const;
 
     const TouchEnvironment* env_;
@@ -196,6 +201,9 @@ private:
     uint32_t down_at_{0};
     double gesture_slop_{8.0};
     bool on_map_{false};                    // it began on the map view: a second finger may take it over
+    bool one_finger_pan_{false};            // single-finger map drag pans the camera directly (Spectator & Replay modes)
+    int32_t pan_x_{0};                      // whole picture pixels panned so far during a single-finger pan
+    int32_t pan_y_{0};
 
     // the two-finger gesture
     double mid_x0_{0.0};
