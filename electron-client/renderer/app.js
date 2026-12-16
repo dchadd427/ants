@@ -2497,7 +2497,7 @@
     const subParts = [];
     if (customTitle) subParts.push(formatMapLabel(room.map));
     subParts.push(modeLabel);
-    if (room.fog) subParts.push('Tactical Fog');
+    if (room.fog) subParts.push('Fog of War');
     headText.appendChild(el('div', 'card-meta', subParts.join(' \u00b7 ')));
     header.appendChild(headText);
 
@@ -4185,15 +4185,15 @@
       if (hasBotsInLobby && state.lobby.fog) {
         state.lobby.fog = false;
       }
-      const nextFog = state.lobby.fog ? 'tactical' : 'off';
-      if (document.activeElement !== fogSel && fogSel.value !== nextFog) fogSel.value = nextFog;
+      const nextFog = state.lobby.fog ? 'on' : 'off';
       const fogDisabled = !isLeader || hasBotsInLobby;
       if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
+      if ((fogDisabled || document.activeElement !== fogSel) && fogSel.value !== nextFog) fogSel.value = nextFog;
       fogSel.title = !isLeader
         ? 'Host controls Fog of War'
         : (hasBotsInLobby
-          ? 'Remove bots to enable 3-State Tactical Fog of War'
-          : '3-State Tactical Fog of War (Unexplored / Shroud / Active Vision)');
+          ? 'Remove bots to enable Fog of War'
+          : 'Enable Fog of War');
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -5543,7 +5543,7 @@
     const mapObj = findMapInCatalog(state.lobby.selectedMapName);
     const mapLabel = mapObj ? mapObj.displayName : formatMapLabel(state.lobby.selectedMapName);
     const lightLabel = LIGHTING_LABELS[state.lobby.lighting] || 'Daylight';
-    const fogPart = state.lobby.fog ? ' \u00b7 Tactical Fog' : '';
+    const fogPart = state.lobby.fog ? ' \u00b7 Fog of War' : '';
     const dispLabel = state.settings.displayMode === 'windowed' ? `Windowed ${state.settings.resolution}` : 'Fullscreen';
     $('launchSummaryText').textContent = `${mapLabel} \u00b7 ${lightLabel}${fogPart} \u00b7 ${dispLabel}`;
 
@@ -8049,12 +8049,14 @@
     if (fogSel) {
       fogSel.addEventListener('change', (ev) => {
         const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
-        if ((state.lobby.connected && !state.lobby.isLeader) || (ev.target.value !== 'off' && hasBotsInLobby)) {
-          fogSel.value = state.lobby.fog ? 'tactical' : 'off';
+        const nextEnabled = ev.target.value === 'on' || ev.target.value === 'tactical';
+        if ((state.lobby.connected && !state.lobby.isLeader) || (nextEnabled && hasBotsInLobby)) {
+          fogSel.value = state.lobby.fog ? 'on' : 'off';
           if (hasBotsInLobby) showToast('Remove bots to enable Fog of War.', true);
           return;
         }
-        state.lobby.fog = ev.target.value === 'tactical';
+        state.lobby.fog = nextEnabled;
+        fogSel.value = state.lobby.fog ? 'on' : 'off';
         updateLaunchSummary();
         if (state.lobby.connected && state.lobby.isLeader) {
           pushLobbyPlan({ fog: state.lobby.fog });
