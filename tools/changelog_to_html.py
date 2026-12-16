@@ -278,7 +278,6 @@ PAGE = """<!DOCTYPE html>
 </script>
 </div>
 </div>
-<script src="/local_time.js"></script>
 <script src="/site_topnav.js"></script>
 <script src="/update_notice.js"></script>
 <script src="/analytics.js"></script>

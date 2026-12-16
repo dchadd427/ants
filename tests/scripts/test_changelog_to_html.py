@@ -79,7 +79,7 @@ class Structure(html.parser.HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.stack, self.errors = [], []
-        self.links, self.imgs, self.scripts, self.anchors, self.ids, self.text = [], [], [], [], [], []
+        self.links, self.imgs, self.scripts, self.script_attrs, self.anchors, self.ids, self.text = [], [], [], [], [], [], []
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -91,6 +91,8 @@ class Structure(html.parser.HTMLParser):
             self.imgs.append(a)
         elif tag in ("script", "iframe", "object", "embed"):
             self.scripts.append(tag)
+            if tag == "script":
+                self.script_attrs.append(a)
         elif tag == "a":
             self.anchors.append(a)
         if tag not in VOID:
@@ -257,12 +259,12 @@ class MadeUpFiles(unittest.TestCase):
                          [("canonical", "@@SITE_ORIGIN@@/changelog"), ("icon", "/favicon.png?v=0f8ec6d3"), ("preload", "/front/LibreFranklin-Medium.ttf"), ("stylesheet", "/front/classic.css"),
                           ("stylesheet", "/update_notice.css"), ("stylesheet", "/site_theme.css"), ("stylesheet", "/front/topnav.css")])
         self.assertEqual([i.get("src") for i in page.imgs], [])
-        self.assertEqual(page.scripts, ["script"] * 6)
+        self.assertEqual(page.scripts, ["script"] * 5)
         head = part(self.text, "head")
         self.assertIn('<meta name="color-scheme" content="dark light">', head)
         self.assertIn('<meta name="theme-color" content="#070b10">', head)
         self.assertLess(head.index('<script src="/site_theme_sync.js"></script>'), head.index('rel="stylesheet"'))
-        self.assertIn('</div>\n<script src="/local_time.js"></script>\n<script src="/site_topnav.js"></script>\n<script src="/update_notice.js"></script>\n<script src="/analytics.js"></script>\n</body>', self.text)
+        self.assertIn('</div>\n<script src="/site_topnav.js"></script>\n<script src="/update_notice.js"></script>\n<script src="/analytics.js"></script>\n</body>', self.text)
         style = re.search(r"<style>(.*?)</style>", self.text, re.S).group(1)
         self.assertNotIn("@import", style)
         self.assertNotIn("url(", style)
@@ -471,10 +473,11 @@ class ThePagesOfThePage(unittest.TestCase):
 
     def test_one_inline_script_after_the_releases(self):
         for page in (self.real, self.long, self.short):
-            self.assertEqual(re.findall(r"<script([^>]*)>", page),
-                             [' src="/site_theme_sync.js"', '', ' src="/local_time.js"', ' src="/site_topnav.js"',
-                              ' src="/update_notice.js"', ' src="/analytics.js"'])
-            self.assertEqual(page.count("</script>"), 6)
+            parsed = walk(page)
+            self.assertEqual(parsed.errors, [])
+            self.assertEqual(parsed.script_attrs,
+                             [{"src": "/site_theme_sync.js"}, {}, {"src": "/site_topnav.js"},
+                              {"src": "/update_notice.js"}, {"src": "/analytics.js"}])
             self.assertIn("</main>\n<script>\n(function () {", page)
             self.assertNotIn("@", script_of(page))                                           # (every placeholder of the template was filled)
 

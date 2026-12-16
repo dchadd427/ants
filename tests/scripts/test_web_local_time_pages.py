@@ -42,16 +42,10 @@ def uses_the_formatter(src):
 
 def pages():
     """{name: the page's text as a browser has it}"""
-    sys.path.insert(0, os.path.join(REPO, "tools"))
-    try:
-        import changelog_to_html
-    finally:
-        sys.path.pop(0)
     out = {name: read("web", name + ".html") for name in ("matches", "match", "legal", "admin")}
     out["map page"] = read("web", "map_pages", "page.html")
     out["game page"] = site_pages.expanded("web", "shell.html")
     out["Map Maker"] = site_pages.expanded("web", "mapmaker.html")
-    out["changelog"] = changelog_to_html.convert(read("CHANGELOG.md"), changelog_to_html.DEFAULT_REPO_BLOB, version="v1.2.3", build_id="abc1234", build_date="2026-01-02 09:30 PT")
     return out
 
 
