@@ -57,6 +57,7 @@
 #include "ants_ai/opportunity_task.hpp"
 #include "ants_ai/plug_task.hpp"
 #include "ants_ai/power_stand.hpp"
+#include "ants_ai/pursuit_watch.hpp"
 #include "ants_ai/refusal_memory.hpp"
 #include "ants_ai/thief_guard.hpp"
 #include "ants_ai/standard_tasks.hpp"
@@ -117,7 +118,8 @@ private:
           fight_plan_(kFightPlan, tactics_),
           strip_(kStrip, tactics_),
           explore_(kExplore),
-          retreat_(kRetreat, tactics_) {
+          retreat_(kRetreat, tactics_),
+          pursuit_(tactics_) {
         thief_guard_.attach(&walls_);
         island_.attach(&harvest_);
         expedition_.attach(&island_);
@@ -137,6 +139,7 @@ public:
     const HarvestTask& harvest() const noexcept { return harvest_; }
     const FightTask& fight() const noexcept { return fight_; }
     const RetreatTask& retreat() const noexcept { return retreat_; }
+    const PursuitWatch& pursuit() const noexcept { return pursuit_; }
     const CarrierAidTask& aid() const noexcept { return aid_; }
     const WallTask& walls() const noexcept { return walls_; }
     const PowerUpTask& powerups() const noexcept { return powerups_; }
@@ -414,6 +417,7 @@ private:
     StripTask strip_;
     ExploreTask explore_;
     RetreatTask retreat_;
+    PursuitWatch pursuit_;
     RefusalMemory refusals_;
     void note_repeat(const sim::Command& command, uint64_t tick);
     void note_refused_carriers(const BotView& view);

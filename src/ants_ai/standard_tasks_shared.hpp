@@ -157,6 +157,7 @@ inline sim::TileCoord safe_escape_tile(const BotView& v, uint8_t seat, sim::Tile
     const sim::Grid& grid = v.grid();
     const int32_t pdx = sign_i32(from.x - threat.x);
     const int32_t pdy = sign_i32(from.y - threat.y);
+    const bool from_mud = grid.in_bounds(from) && grid.terrain_class_at(from) == sim::movement::kTerrainMud;
     sim::TileCoord best{-1, -1};
     int32_t best_score = -100000;
     for (int32_t dy = -4; dy <= 4; ++dy) {
@@ -182,6 +183,7 @@ inline sim::TileCoord safe_escape_tile(const BotView& v, uint8_t seat, sim::Tile
             score += t.chebyshev_dist(threat) * 18;
             score -= t.chebyshev_dist(preferred) * 4;
             if (dot_push > 0 && water_near > 0) score -= 40;   // sidestep perpendicular instead of continuing into water
+            if (from_mud && (dx == 0 || dy == 0) && dot_push <= 0) score += 20;  // cardinal step crosses mud tile ~30% faster than diagonal
             if (score > best_score) {
                 best_score = score;
                 best = t;
@@ -256,6 +258,68 @@ inline bool try_mud_hump_chain(TaskContext& c, const AntView& ant, sim::TileCoor
     }
     c.orders.chain(ant.id, steps, Priority::Urgent);
     return true;
+}
+
+// (r4_tactics) Dynamic home-leash radius: half the nearest enemy hill distance (+2), clamped to [12, 20].
+// Keeps SMALL skirmishes intact (floor 12) while preventing cross-map kiting on TREASURE/MEDIUM/LARGE.
+inline int32_t home_leash_of(const BotView& v, const MapInfo& map, uint8_t seat) noexcept {
+    const HillInfo& own = map.hill(seat);
+    if (!own.present) return 16;
+    const uint8_t ally = v.ally();
+    int32_t nearest = 999;
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const TeamRow& row = v.rows()[t];
+        if (t == seat || !row.present || row.dropped || (ally < sim::MAX_PLAYERS && t == ally) || !map.hill(t).present) continue;
+        nearest = std::min(nearest, own.entrance.chebyshev_dist(map.hill(t).entrance));
+    }
+    if (nearest >= 999) return 16;
+    return std::clamp(nearest / 2 + 2, 12, 20);
+}
+
+// (r4_tactics) Whether standing on `t` as a non-Swimmer puts unbridged water behind us along the push axis from `attacker`.
+inline bool water_backed(const BotView& v, sim::TileCoord t, const AntView& attacker) noexcept {
+    AntView probe;
+    probe.tile = t;
+    probe.type = sim::AntType::Worker;
+    return water_push_danger(v, probe, attacker);
+}
+
+// (r4_tactics) The tile next to `target` that `from` would naturally step onto to strike.
+inline sim::TileCoord approach_tile_to(sim::TileCoord from, sim::TileCoord target) noexcept {
+    if (from.chebyshev_dist(target) <= 1) return from;
+    return sim::TileCoord{target.x + sign_i32(from.x - target.x), target.y + sign_i32(from.y - target.y)};
+}
+
+// (r4_tactics) Best walkable neighbor of `target.tile` that is NOT water-backed against `target` (prefers dry land and low nearby water).
+inline sim::TileCoord landward_attack_tile(const BotView& v, uint8_t seat, sim::TileCoord from, const AntView& target) noexcept {
+    if (!v.has_grid()) return sim::TileCoord{-1, -1};
+    const sim::Grid& grid = v.grid();
+    sim::TileCoord best{-1, -1};
+    int32_t best_score = -100000;
+    for (int32_t dy = -1; dy <= 1; ++dy) {
+        for (int32_t dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            const sim::TileCoord t{target.tile.x + dx, target.tile.y + dy};
+            if (!grid.in_bounds(t) || v.powerup_at(t) != nullptr || grid.has_fire_at(t) || grid.has_bomb_at(t)) continue;
+            if (t != from && occupied(v, t)) continue;
+            if (!MapInfo::walkable(grid, seat, t, v.walk_context())) continue;
+            if (water_backed(v, t, target)) continue;
+            int32_t water_near = 0;
+            for (int32_t wy = -2; wy <= 2; ++wy) {
+                for (int32_t wx = -2; wx <= 2; ++wx) {
+                    const sim::TileCoord w{t.x + wx, t.y + wy};
+                    if (grid.in_bounds(w) && grid.terrain_class_at(w) == sim::movement::kTerrainWater && !grid.get_cell(w).has_completed_bridge()) ++water_near;
+                }
+            }
+            const bool is_mud = grid.terrain_class_at(t) == sim::movement::kTerrainMud;
+            int32_t score = -water_near * 30 - (is_mud ? 35 : 0) - t.chebyshev_dist(from) * 10;
+            if (score > best_score) {
+                best_score = score;
+                best = t;
+            }
+        }
+    }
+    return best;
 }
 
 }  // namespace ants::ai::standard_detail

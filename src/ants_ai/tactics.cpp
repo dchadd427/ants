@@ -280,6 +280,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.hit_in_clip = true;                    // the hits without pauses (docs/BOT_FIGHT.md): the next blow is ordered during the target's hit clip, and a follow-up click leaves after 150 ms
             p.hit_follow_up = true;
             p.r3_tactics = true;
+            p.r4_tactics = true;
             break;
     }
     // The food-gone batch (docs/BOT_TACTICS.md, "When the food is gone"): when no food is left to get, a bot gets points some other way, by stealing and by fighting, instead of standing. Every level has it, the weaker
@@ -378,6 +379,7 @@ void without_idle_batch(LevelPlan& p) noexcept {
 void without_score_batch(LevelPlan& p) noexcept {
     p.score_discipline = false;
     p.r3_tactics = false;
+    p.r4_tactics = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
     if (p.level == Level::Hard) p.ally_help_radius = 10;
@@ -722,6 +724,76 @@ void Memory::update(const BotView& v, const MapInfo& map) {
         }
         return true;  // re-observed in Active Vision and now depleted: expire entry
     }), observed_piles_.end());
+
+    // (r4_tactics) Track enemy Fire Ant previous positions, enemy thefts against our hill (HUD-visible only),
+    // and incoming Thief+Fire raid squads approaching our raid tile.
+    enemy_fire_prev_ = enemy_fire_tile_;
+    std::map<uint32_t, sim::TileCoord> fire_now;
+    const uint8_t ally = v.ally();
+    for (const AntView& a : v.others()) {
+        if ((ally < sim::MAX_PLAYERS && a.team == ally) || a.hp == 0) continue;
+        if (a.type == sim::AntType::Fire) fire_now[a.id] = a.tile;
+    }
+    enemy_fire_tile_ = std::move(fire_now);
+
+    if (hill.present) {
+        const uint64_t now = v.tick();
+        const int32_t own_score = v.rows()[v.seat()].score;
+        const size_t own_ants = v.mine().size();
+        bool infilt_this_look = false;
+        uint32_t thieves_near = 0u;
+        bool thief_near_raid = false;
+        for (const AntView& a : v.others()) {
+            if ((ally < sim::MAX_PLAYERS && a.team == ally) || a.hp == 0 || a.type != sim::AntType::Thief) continue;
+            const int32_t d_raid = a.tile.chebyshev_dist(hill.raid);
+            if (d_raid <= 15) ++thieves_near;
+            if (d_raid <= 4 || a.tile == hill.raid) thief_near_raid = true;
+            if (a.state == sim::UnitState::Infiltrating && a.tile == hill.raid) {
+                const auto it = infilt_counted_.find(a.id);
+                if (it == infilt_counted_.end() || now >= it->second + 100u) {
+                    infilt_counted_[a.id] = now;
+                    steals_.push_back(now);
+                    infilt_this_look = true;
+                }
+            }
+            if (d_raid <= 15) {
+                for (const auto& f : enemy_fire_tile_) {
+                    if (f.second.chebyshev_dist(a.tile) <= 5 && f.second.chebyshev_dist(hill.raid) <= 16) {
+                        raid_squad_seen_ = now;
+                        break;
+                    }
+                }
+            }
+        }
+        if (thieves_near >= 2u) raid_squad_seen_ = now;
+        if (has_last_score_ && !infilt_this_look) {
+            const int32_t drop = last_own_score_ - own_score;
+            const int32_t hatch_spend = own_ants > last_own_ants_ ? 200 * static_cast<int32_t>(own_ants - last_own_ants_) : 0;
+            const int32_t net_loss = drop - hatch_spend;
+            if (net_loss >= 30 && thief_near_raid) {
+                const int32_t count = std::max<int32_t>(1, (net_loss + 25) / 50);
+                // Avoid double-counting a steal that was already registered when the Thief infiltrated 75 ticks earlier.
+                bool recent_infilt = false;
+                for (const auto& ic : infilt_counted_) {
+                    if (now <= ic.second + 90u) {
+                        recent_infilt = true;
+                        break;
+                    }
+                }
+                if (!recent_infilt) {
+                    for (int32_t k = 0; k < count && k < 4; ++k) steals_.push_back(now);
+                }
+            }
+        }
+        last_own_score_ = own_score;
+        last_own_ants_ = own_ants;
+        has_last_score_ = true;
+        while (!steals_.empty() && now > steals_.front() + 3600u) steals_.erase(steals_.begin());
+        for (auto it = infilt_counted_.begin(); it != infilt_counted_.end();) {
+            if (now > it->second + 300u) it = infilt_counted_.erase(it);
+            else ++it;
+        }
+    }
 }
 
 const FlowerLog* Memory::flower(sim::TileCoord drop) const noexcept {

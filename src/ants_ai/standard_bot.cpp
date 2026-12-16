@@ -160,6 +160,14 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.rescue_thief) note_shut_in_thieves(tactics_, view, *map);                       // (the Thieves that are walled in, for the Fire Ant's wish and its walls)
     tactics_.wall_demand = !gate_breaching && wall_demand(tactics_, view, *map);
     tactics_.sealed_in = plan.r3_tactics && !gate_breaching && standard_detail::own_hill_sealed_by_fire(view, *map, seat_);
+    if (plan.r4_tactics && !gate_breaching) {
+        const uint32_t steals = tactics_.memory.steals_within(3600u);
+        const bool squad_recent = tactics_.memory.raid_squad_last_seen() != 0 && now <= tactics_.memory.raid_squad_last_seen() + 1800u;
+        const uint32_t raw_pressure = steals + (squad_recent && steals > 0u ? 1u : 0u);
+        tactics_.raid_pressure = static_cast<uint8_t>(std::min<uint32_t>(raw_pressure, 3u));
+    } else {
+        tactics_.raid_pressure = 0u;
+    }
     if (tactics_.wall_demand || (plan.rescue_thief && !gate_breaching && !tactics_.shut_in.empty())) tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = 1;       // (a Fire Ant puts out the walls that shut in an own Thief)
     if (plan.score_discipline && !gate_breaching && view.has_grid() && map->hill(seat_).present) {
         const HillInfo& own_hill = map->hill(seat_);
@@ -221,8 +229,11 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         const bool ally_struck = plan.score_discipline && has_ally && !mem_war.ally_hits().empty();
         const bool war_now = !plan.war_free_only || tactics_.surplus > 0 || (plan.behind_war && st.war >= 1 && st.war >= plan.behind_free_tier) || ally_struck;
         const bool mine_now = war_now || (plan.behind_war && st.war >= 1 && st.war >= plan.behind_mine_tier)        // (the stand batch: a loser wants its Bomber from an earlier tier ...
-                              || (plan.mine_home > 0 && now >= plan.mine_home_after);                              // ... and every bot for the mines round its hill)
-        if (mine_now && (plan.mine_per_pile > 0 || plan.mine_gate > 0)) tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)] = static_cast<uint8_t>(std::max<uint32_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)], plan.war_bombers));
+                              || (plan.mine_home > 0 && now >= plan.mine_home_after)                               // ... and every bot for the mines round its hill)
+                              || (plan.r4_tactics && tactics_.raid_pressure >= 1u);
+        if (mine_now && (plan.mine_per_pile > 0 || plan.mine_gate > 0 || (plan.r4_tactics && tactics_.raid_pressure >= 1u))) {
+            tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)] = static_cast<uint8_t>(std::max<uint32_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)], std::max<uint32_t>(plan.war_bombers, 1u)));
+        }
         if (plan.war_fires > 0) tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = static_cast<uint8_t>(std::max<uint32_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Fire)], plan.war_fires + (tactics_.wall_demand ? 1u : 0u)));
         if (plan.sabotage && plan.fire_extra > 0) tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = static_cast<uint8_t>(std::max<size_t>(tactics_.wants[static_cast<size_t>(sim::AntType::Fire)], 1u + plan.fire_extra));
         if (plan.takes_thief) tactics_.wants[static_cast<size_t>(sim::AntType::Thief)] = static_cast<uint8_t>(plan.max_thief);
@@ -270,7 +281,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.plugs && !fallback) plugs_.step(context);                                      // (before the trips: its tile is not theirs, and the ants of the far part are free for it)
     powerups_.step(context);
     bombs_.step(context);
-    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || (plan.r3_tactics && tactics_.sealed_in) || mines_.jobs() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
+    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || (plan.r3_tactics && tactics_.sealed_in) || (plan.r4_tactics && tactics_.raid_pressure >= 1u) || mines_.jobs() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
     const bool raiding = plan.raids || (plan.catchup && st.tier >= plan.catchup_lift_tier) || tactics_.gone || tactics_.endraid;
     raids_.set_launching(raiding);
     if (raiding || ledger_.count(kRaids) != 0) raids_.step(context);                       // (when the pressure falls the raid under way is seen out: the thief is not kept for ever)
@@ -293,6 +304,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     }
     if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context);
+    pursuit_.step(context, fight_);
     // (cg=0 is the bot as it was: no guard either. On a walled map (the gate play, the field breach) the tasks order ants to places behind the walls that they are about to open with fire and bombs:
     // there the orders are theirs to judge, as before)
     if (plan.reach_guard && plan.cantgo_aware && !tactics_.gate_map && !tactics_.field_map) {
@@ -533,6 +545,7 @@ void StandardBot::on_proposed(const sim::Command& command, Fate fate, uint64_t t
     aid_.on_command(command, fate, tick);
     explore_.on_command(command, fate, tick);
     harvest_.on_command(command, fate, tick);
+    pursuit_.on_command(command, fate, tick);
 }
 
 }  // namespace ants::ai

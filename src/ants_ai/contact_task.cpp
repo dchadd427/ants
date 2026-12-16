@@ -82,6 +82,7 @@ void ContactTask::step(TaskContext& c) {
         const AntView* best = nullptr;
         for (const AntView& e : v.others()) {
             if (taken.count(e.id) != 0 || is_ally(v, e.team) || e.tile.chebyshev_dist(a.tile) > 1 || !attackable(v, e)) continue;
+            if (plan.r4_tactics && (tactics_.is_chase_shunned(e.id, now) || (e.hp > blow_damage(a.type) && standard_detail::water_push_danger(v, a, e)))) continue;
             if (e.type == sim::AntType::Combat || e.hp > a.hp) continue;                               // (a Combat Ant fights back with its reflex; the blow is for the one that is not the weaker)
             const auto s = still_.find(e.id);
             const bool thief = e.type == sim::AntType::Thief;
