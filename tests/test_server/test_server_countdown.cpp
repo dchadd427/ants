@@ -113,10 +113,10 @@ size_t agree_on_ticks(const RClient& a, const RClient& b) {
     return same;
 }
 
-// A room for `players` persons with the countdown of a server's room (30 s), the resume countdown of one (10 s) and `hold_ms` for the countdown hold; the persons give no orders (nothing is done in the wait)
+// A room for `players` persons with a 30 s countdown (so S3.305/S3.307 can test cuts up to 26 s in), the resume countdown of one (10 s) and `hold_ms` for the countdown hold; the persons give no orders (nothing is done in the wait)
 RoomSpec countdown_hold_spec(const char* code, uint8_t players, uint32_t hold_ms) {
     RoomSpec spec = held_spec(code, players);
-    spec.countdown_s = net::kMatchCountdownSeconds;
+    spec.countdown_s = 30;
     spec.solo_countdown_s = net::kSoloCountdownSeconds;
     spec.resume_countdown_ms = net::kResumeCountdownMs;
     spec.countdown_hold_ms = hold_ms;
@@ -126,7 +126,7 @@ RoomSpec countdown_hold_spec(const char* code, uint8_t players, uint32_t hold_ms
 }  // namespace
 
 void run_countdown_tests() {
-    TEST_CASE("S3.191 Protocol 21, A Room Of Two People Tells The Begin 30 s And Seals The First Turn Exactly 30 s After The Match Began; Chat In The Wait Reaches The Other; The Match Then Runs In Step") {
+    TEST_CASE("S3.191 Protocol 21/36, A Room Of Two People Tells The Begin 10 s And Seals The First Turn Exactly 10 s After The Match Began; Chat In The Wait Reaches The Other; The Match Then Runs In Step") {
         World w;
         RoomSpec spec = spec_of("CD-1", 2);
         spec.countdown_s = net::kMatchCountdownSeconds;
@@ -144,24 +144,24 @@ void run_countdown_tests() {
         ASSERT_TRUE(begin != 0);
         w.run(300);
         ASSERT_TRUE(ann.lobby->phase() == net::ClientLobby::Phase::Begun && bob.lobby->phase() == net::ClientLobby::Phase::Begun);
-        ASSERT_EQ(ann.lobby->countdown_seconds(), net::kMatchCountdownSeconds);       // the Begin of this match said 30, to every machine
+        ASSERT_EQ(ann.lobby->countdown_seconds(), net::kMatchCountdownSeconds);       // the Begin of this match said 10, to every machine
         ASSERT_EQ(bob.lobby->countdown_seconds(), net::kMatchCountdownSeconds);
         ASSERT_EQ(w.status("CD-1").countdown_s, net::kMatchCountdownSeconds);          // the status says what the room holds
         ASSERT_TRUE(ann.session != nullptr && bob.session != nullptr);
-        while (w.now - begin < 12000) w.run(10);
-        ASSERT_TRUE(ann.session->chat("hi Bob", false));                              // twelve seconds in: the others hear it, now and not at the start
+        while (w.now - begin < 4000) w.run(10);
+        ASSERT_TRUE(ann.session->chat("hi Bob", false));                              // four seconds in: the others hear it, now and not at the start
         w.run(300);
         ASSERT_TRUE(bob.chats.size() == 1 && bob.chats[0].text == "hi Bob" && bob.chats[0].sender == ann.lobby->my_seat());
-        while (w.now - begin < 29900) w.run(10);
+        while (w.now - begin < net::kMatchCountdownSeconds * 1000u - 100u) w.run(10);
         RoomStatus s = w.status("CD-1");
-        ASSERT_TRUE(s.state == RoomState::Running && s.turns == 0 && s.ticks == 0 && !s.paused);      // 29.9 s in: nothing sealed, nothing run
+        ASSERT_TRUE(s.state == RoomState::Running && s.turns == 0 && s.ticks == 0 && !s.paused);      // 9.9 s in: nothing sealed, nothing run
         ASSERT_TRUE(ann.sim.current_tick() == 0 && bob.sim.current_tick() == 0);
         uint32_t sealed_at = 0;
         for (int i = 0; i < 100 && sealed_at == 0; ++i) {
             w.run(10);
             if (w.status("CD-1").turns > 0) sealed_at = w.now - begin;
         }
-        ASSERT_TRUE(sealed_at >= net::kMatchCountdownSeconds * 1000u - 10 && sealed_at <= net::kMatchCountdownSeconds * 1000u + 60);      // the first turn: 30 s after the match began
+        ASSERT_TRUE(sealed_at >= net::kMatchCountdownSeconds * 1000u - 10 && sealed_at <= net::kMatchCountdownSeconds * 1000u + 60);      // the first turn: 10 s after the match began
         w.run(6000);
         ASSERT_TRUE(w.status("CD-1").ticks > 60 && ann.sim.current_tick() > 60 && bob.sim.current_tick() > 60);
         ASSERT_FALSE(ann.session->desynced() || bob.session->desynced());
@@ -307,7 +307,7 @@ void run_countdown_tests() {
         };
         ctl::HttpResponse r = call(R"({"map":"TINY.LVL","code":"CS-1"})");
         ASSERT_EQ(r.status, 201);
-        ASSERT_EQ(parse(r).get("countdown_seconds").as_int_or(-1), 30);                 // the room's own status says what it holds
+        ASSERT_EQ(parse(r).get("countdown_seconds").as_int_or(-1), 10);                 // the room's own status says what it holds (default 10 s since protocol 36)
         ASSERT_EQ(parse(r).get("solo_countdown_seconds").as_int_or(-1), 10);
         r = call(R"({"map":"TINY.LVL","code":"CS-2","countdown_seconds":0})");           // the edges are good
         ASSERT_EQ(r.status, 201);
@@ -479,7 +479,7 @@ void run_countdown_tests() {
             RClient& cat = w.connect("Cat", "CH-5");
             ann.orders = bob.orders = cat.orders = false;
             ASSERT_TRUE(wait_for_begin(w, "CH-5").begin != 0);
-            w.run(net::kMatchCountdownSeconds * 1000u);
+            w.run(30u * 1000u);
             ASSERT_TRUE(w.until([&]() { return w.status("CH-5").turns > 20; }, 5000));
             cat.reconnects = false;
             w.cut(cat);
@@ -655,5 +655,81 @@ void run_countdown_tests() {
             ASSERT_TRUE(w.mgr.close_room(code, w.now));
         }
         for (const size_t n : by_kind) ASSERT_EQ(n, size_t{4});
+    } TEST_END();
+
+    TEST_CASE("S3.375 Protocol 36, Online Lobby Host Countdown: A Lobby Room Defaults To 10 s, Broadcasts The Host's PlanMsg Countdown To Guests, Applies It To Begin And Turn 0 For Both 2+ Humans And 1 Human + Bots (Overriding Solo Cap), And 0 Keeps The 5 s Dialog") {
+        const auto make_limits = []() {
+            ServerLimits l;
+            l.demo_rooms = 4;
+            l.demo_lobbies = 3;
+            l.demo_map = "TINY.LVL";
+            l.demo_maps = {"TINY.LVL", "SMALL.LVL"};
+            l.countdown_s = net::kMatchCountdownSeconds;
+            l.solo_countdown_s = net::kSoloCountdownSeconds;
+            return l;
+        };
+        const auto run_lobby_case = [&](const char* code, bool two_humans, uint8_t host_countdown, uint8_t expect_begin, uint32_t expect_wait_ms) {
+            World w(make_limits());
+            Client& pia = w.connect_page("Pia", code, lobby_block_of());
+            Client* bob_ptr = two_humans ? &w.connect_page("Bob", code, lobby_block_of()) : nullptr;
+            w.run(300);
+            ASSERT_EQ(pia.lobby->room().countdown_seconds, static_cast<uint8_t>(net::kMatchCountdownSeconds));
+            if (bob_ptr != nullptr) ASSERT_EQ(bob_ptr->lobby->room().countdown_seconds, static_cast<uint8_t>(net::kMatchCountdownSeconds));
+            ASSERT_EQ(w.status(code).countdown_s, net::kMatchCountdownSeconds);
+
+            if (host_countdown != net::kCountdownUnset || !two_humans) {
+                net::PlanMsg plan;
+                plan.map_name = "TINY.LVL";
+                plan.plan = two_humans
+                    ? std::array<net::PlanKind, 4>{net::PlanKind::Open, net::PlanKind::Open, net::PlanKind::Nobody, net::PlanKind::Nobody}
+                    : std::array<net::PlanKind, 4>{net::PlanKind::Open, net::PlanKind::Medium, net::PlanKind::Nobody, net::PlanKind::Nobody};
+                plan.countdown_seconds = host_countdown;
+                ASSERT_TRUE(pia.lobby->request_plan(plan));
+                w.run(300);
+                const uint8_t shown = host_countdown == net::kCountdownUnset ? static_cast<uint8_t>(net::kMatchCountdownSeconds) : host_countdown;
+                ASSERT_EQ(pia.lobby->room().countdown_seconds, shown);
+                if (bob_ptr != nullptr) ASSERT_EQ(bob_ptr->lobby->room().countdown_seconds, shown);
+                ASSERT_EQ(w.status(code).countdown_s, static_cast<uint32_t>(shown));
+            }
+
+            const net::SeatKey pia_key = pia.lobby->key();
+            const net::SeatKey bob_key = bob_ptr != nullptr ? bob_ptr->lobby->key() : net::SeatKey{};
+            w.pages_ready();
+            ASSERT_TRUE(pia.lobby->request_start());
+            w.run(300);
+            ASSERT_TRUE(w.status(code).starting);
+            Client& pia_game = w.connect_game("Pia", code, pia_key);
+            pia_game.next_order_ms = 0xFFFFFFFFu;
+            Client* bob_game = nullptr;
+            if (bob_ptr != nullptr) {
+                bob_game = &w.connect_game("Bob", code, bob_key);
+                bob_game->next_order_ms = 0xFFFFFFFFu;
+            }
+            uint32_t begin = 0;
+            for (int i = 0; i < 400 && begin == 0; ++i) {
+                w.run(10);
+                if (w.status(code).state == RoomState::Running) begin = w.now;
+            }
+            ASSERT_MSG(begin != 0, code);
+            w.run(300);
+            ASSERT_EQ(pia_game.lobby->countdown_seconds(), expect_begin);
+            if (bob_game != nullptr) ASSERT_EQ(bob_game->lobby->countdown_seconds(), expect_begin);
+            uint32_t sealed_at = 0;
+            for (int i = 0; i < 2500 && sealed_at == 0; ++i) {
+                w.run(10);
+                if (w.status(code).turns > 0) sealed_at = w.now - begin;
+            }
+            ASSERT_MSG(sealed_at >= expect_wait_ms - 20u && sealed_at <= expect_wait_ms + 80u,
+                       std::string(code) + " sealed_at=" + std::to_string(sealed_at) + " expected=" + std::to_string(expect_wait_ms));
+        };
+
+        // 2 humans, default 10 s (no override)
+        run_lobby_case("lcd00001", true, net::kCountdownUnset, 10, 10000);
+        // 2 humans, host selects 5 s
+        run_lobby_case("lcd00002", true, 5, 5, 5000);
+        // 2 humans, host selects Instant (0 s) -> Begin(0) + 5 s Get Ready dialog
+        run_lobby_case("lcd00003", true, 0, 0, kPre);
+        // 1 human + Medium bot, host explicitly selects 15 s -> overrides solo_countdown_s (10 s)
+        run_lobby_case("lcd00004", false, 15, 15, 15000);
     } TEST_END();
 }

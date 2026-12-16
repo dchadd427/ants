@@ -3753,6 +3753,7 @@
         ? state.lobby.customColors.slice(0, 4)
         : ['', '', '', ''],
       lighting: state.lobby.lighting || 'day',
+      countdown: normalizeLobbyCountdown(state.lobby.countdown),
     };
   }
 
@@ -3830,6 +3831,15 @@
     return masked;
   }
 
+  function normalizeLobbyCountdown(raw) {
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return 10;
+    const whole = Math.round(n);
+    if (whole < 0) return 0;
+    if (whole > 60) return 60;
+    return whole;
+  }
+
   function pushLobbyPlan(overrides) {
     const NET = window.AntsLobbyNet;
     const client = state.lobbyClient;
@@ -3868,6 +3878,9 @@
     const customColors = Array.isArray(patch.customColors)
       ? patch.customColors.slice(0, 4).map((c) => sanitizeCustomColorHex(c))
       : state.lobby.customColors.slice(0, 4).map((c) => sanitizeCustomColorHex(c));
+    const rawCountdown = Number(patch.countdown !== undefined ? patch.countdown : state.lobby.countdown);
+    const countdown = Number.isFinite(rawCountdown) ? Math.max(0, Math.min(60, Math.round(rawCountdown))) : 10;
+    state.lobby.countdown = countdown;
 
     const desired = {
       map: mapFile,
@@ -3878,12 +3891,13 @@
       title,
       lighting,
       customColors: customColors.slice(0, 4),
+      countdown,
       sentAt: Date.now(),
       needsSend: false,
     };
     state.lobby.pendingPlan = desired;
 
-    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title, lighting, customColors });
+    const ok = client.setPlan({ map: mapFile, kinds, seatTeams, mode: gameMode, fog, title, lighting, customColors, countdown });
     if (ok) {
       if (state.planSyncTimer) {
         clearTimeout(state.planSyncTimer);
@@ -3954,6 +3968,7 @@
       if (planMatches && Boolean(room.fog) !== Boolean(pending.fog)) planMatches = false;
       if (planMatches && (typeof room.title === 'string' ? room.title : '') !== pending.title) planMatches = false;
       if (planMatches && typeof room.lighting === 'number' && room.lighting !== pending.lighting) planMatches = false;
+      if (planMatches && typeof room.countdown === 'number' && typeof pending.countdown === 'number' && room.countdown !== pending.countdown) planMatches = false;
       if (planMatches && Array.isArray(room.customColors) && room.customColors.length === 4 && Array.isArray(pending.customColors)) {
         for (let s = 0; s < 4; s++) {
           if (sanitizeCustomColorHex(room.customColors[s]) !== sanitizeCustomColorHex(pending.customColors[s])) {
@@ -3986,6 +4001,9 @@
       if (Array.isArray(pending.customColors) && pending.customColors.length === 4) {
         state.lobby.customColors = pending.customColors.map((c) => sanitizeCustomColorHex(c));
       }
+      if (typeof pending.countdown === 'number' && Number.isFinite(pending.countdown)) {
+        state.lobby.countdown = Math.max(0, Math.min(60, Math.round(pending.countdown)));
+      }
     } else {
       if (room.map) {
         state.lobby.selectedMapName = room.map;
@@ -3998,6 +4016,9 @@
       }
       if (Array.isArray(room.customColors) && room.customColors.length === 4) {
         state.lobby.customColors = room.customColors.map((c) => sanitizeCustomColorHex(c));
+      }
+      if (typeof room.countdown === 'number' && Number.isFinite(room.countdown)) {
+        state.lobby.countdown = Math.max(0, Math.min(60, Math.round(room.countdown)));
       }
     }
     const rawSeatTeams = keepPendingPlan
@@ -4747,6 +4768,7 @@
     state.lobby.gameMode = 'highest-score';
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
+    state.lobby.countdown = normalizeLobbyCountdown(Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10);
     state.lobby.chatLines = [];
     state.lobby.connected = false;
     state.lobby.connecting = false;
@@ -4810,6 +4832,7 @@
     state.lobby.teamsExpanded = false;
     state.lobby.seats = createDefaultSeats();
     state.lobby.customColors = ['', '', '', ''];
+    state.lobby.countdown = normalizeLobbyCountdown(Number.isInteger(state.settings.startCardSeconds) ? state.settings.startCardSeconds : 10);
     state.lobby.chatLines = [];
     if (stayOnCurrentView) {
       syncActiveRoomBar();
@@ -4922,11 +4945,27 @@
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
-      const nextCd = String(state.lobby.countdown);
-      if (cdSel.disabled !== isConnected) cdSel.disabled = isConnected;
-      if ((document.activeElement !== cdSel || isConnected) && cdSel.value !== nextCd) {
+      const nextCd = String(normalizeLobbyCountdown(state.lobby.countdown));
+      const cdDisabled = !isLeader;
+      if (cdSel.disabled !== cdDisabled) cdSel.disabled = cdDisabled;
+      if ((document.activeElement !== cdSel || cdDisabled) && cdSel.value !== nextCd) {
+        let hasOpt = false;
+        if (cdSel.options && typeof cdSel.options.length === 'number') {
+          for (let i = 0; i < cdSel.options.length; i++) {
+            if (cdSel.options[i].value === nextCd) { hasOpt = true; break; }
+          }
+        }
+        if (!hasOpt && typeof document.createElement === 'function') {
+          const extraOpt = document.createElement('option');
+          extraOpt.value = nextCd;
+          extraOpt.textContent = nextCd === '0' ? 'Instant (0s)' : `${nextCd} seconds`;
+          cdSel.appendChild(extraOpt);
+        }
         cdSel.value = nextCd;
       }
+      cdSel.title = isLeader
+        ? 'Choose pre-match countdown before the first turn for all players'
+        : 'Host controls countdown';
     }
   }
 
@@ -9634,8 +9673,16 @@
         const nextVal = ev.target.value;
         const keepKeyboardFocus = Boolean(countdownSel._antsLastNavWasKeyboard);
         if (!keepKeyboardFocus && typeof countdownSel.blur === 'function') countdownSel.blur();
-        state.lobby.countdown = Number(nextVal);
+        if (state.lobby.connected && !state.lobby.isLeader) {
+          countdownSel.value = String(normalizeLobbyCountdown(state.lobby.countdown));
+          return;
+        }
+        state.lobby.countdown = normalizeLobbyCountdown(nextVal);
+        countdownSel.value = String(state.lobby.countdown);
         updateLaunchSummary();
+        if (state.lobby.connected && state.lobby.isLeader) {
+          pushLobbyPlan({ countdown: state.lobby.countdown });
+        }
       });
     }
 
@@ -10154,6 +10201,7 @@
               ? snap.customColors.slice(0, 4)
               : ['', '', '', ''];
             state.lobby.lighting = snap.lighting || 'day';
+            if (snap.countdown !== undefined) state.lobby.countdown = normalizeLobbyCountdown(snap.countdown);
             state.lobby.starting = false;
             state.lobby.connected = false;
             state.lobby.ready = false;

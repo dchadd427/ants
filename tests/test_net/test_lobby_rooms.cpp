@@ -2021,8 +2021,8 @@ void run_lobby_rooms_tests() {
             wish.mode = static_cast<uint8_t>(sim::kLastGameMode + 1);
             ASSERT_FALSE(room.guests[ann].lobby->request_plan(wish));                                    // (the client does not send it)
             std::vector<uint8_t> bytes = encode(plan_of({K::Open, K::Open, K::Open, K::Open}));
-            ASSERT_EQ(bytes.back(), 0);
-            bytes.back() = static_cast<uint8_t>(sim::kLastGameMode + 1);
+            ASSERT_EQ(bytes[bytes.size() - 6], 0);                                                    // (mode byte before fog, empty title, lighting, color mask, countdown)
+            bytes[bytes.size() - 6] = static_cast<uint8_t>(sim::kLastGameMode + 1);
             PlanMsg decoded;
             ASSERT_FALSE(decode(bytes.data(), bytes.size(), decoded));
             for (int i = 0; i < 7; ++i) room.guests[ann].client_end->send(bytes);
@@ -2487,5 +2487,103 @@ void run_lobby_rooms_tests() {
             if (ev.type == HostLobby::Event::Type::LeaderStart && ev.fill[1] == FillLevel::Easy) saw_start_req = true;
         }
         ASSERT_TRUE(saw_start_req);
+    } TEST_END();
+
+    TEST_CASE("N4.77 Protocol 36, Host-Controlled Lobby Countdown: Default From Config, Leader PlanMsg Updates And Broadcasts RoomMsg::countdown_seconds, kCountdownUnset Preserves Current Value Without Extra Plan Change, Non-Leader Ignored, Rematch Preserves Choice") {
+        HostLobby::Config hc = lobby_room_config(97);
+        hc.default_countdown_seconds = static_cast<uint8_t>(kMatchCountdownSeconds);
+        Room room(hc);
+        room.host.set_map("TINY.LVL");
+        ASSERT_EQ(room.host.room().countdown_seconds, uint8_t{10});
+        ASSERT_FALSE(room.host.has_plan_countdown());
+        const size_t ann = join_with(room, page_config("Ann"));
+        const size_t bob = join_with(room, page_config("Bob"));
+        room.run(200);
+        ASSERT_EQ(room.guests[ann].lobby->room().countdown_seconds, uint8_t{10});
+        ASSERT_EQ(room.guests[bob].lobby->room().countdown_seconds, uint8_t{10});
+
+        // Omitting countdown (default kCountdownUnset=255) preserves room countdown without marking override
+        PlanMsg keep_cd = plan_of({PlanKind::Open, PlanKind::Open, PlanKind::Nobody, PlanKind::Nobody});
+        ASSERT_EQ(keep_cd.countdown_seconds, kCountdownUnset);
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(keep_cd));
+        room.run(200);
+        ASSERT_EQ(room.host.room().countdown_seconds, uint8_t{10});
+        ASSERT_FALSE(room.host.has_plan_countdown());
+        ASSERT_EQ(room.guests[bob].lobby->room().countdown_seconds, uint8_t{10});
+
+        // Non-leader's PlanMsg cannot change countdown
+        PlanMsg guest_cd = keep_cd;
+        guest_cd.countdown_seconds = 30;
+        room.guests[bob].client_end->send(encode(guest_cd));
+        room.run(200);
+        ASSERT_EQ(room.host.room().countdown_seconds, uint8_t{10});
+        ASSERT_FALSE(room.host.has_plan_countdown());
+        ASSERT_EQ(room.host.ignored_plans(), 1u);
+
+        // Invalid countdown (61..254) is refused client-side before hitting the wire
+        PlanMsg bad_cd = keep_cd;
+        bad_cd.countdown_seconds = 61;
+        ASSERT_FALSE(room.guests[ann].lobby->request_plan(bad_cd));
+        bad_cd.countdown_seconds = 254;
+        ASSERT_FALSE(room.guests[ann].lobby->request_plan(bad_cd));
+
+        // Leader updates countdown to 15 s -> broadcast to everyone; repeating 15 s does not bump plan_changes
+        const uint32_t changes_before = room.host.plan_changes();
+        PlanMsg set15 = keep_cd;
+        set15.countdown_seconds = 15;
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(set15));
+        room.run(200);
+        ASSERT_TRUE(room.host.has_plan_countdown());
+        ASSERT_EQ(room.host.plan_countdown_seconds(), uint8_t{15});
+        ASSERT_EQ(room.guests[ann].lobby->room().countdown_seconds, uint8_t{15});
+        ASSERT_EQ(room.guests[bob].lobby->room().countdown_seconds, uint8_t{15});
+        ASSERT_EQ(room.host.plan_changes(), changes_before + 1u);
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(set15));
+        room.run(200);
+        ASSERT_EQ(room.host.plan_changes(), changes_before + 1u);
+
+        // Leader updates countdown to 0 s ("Instant (0s)") -> still marked overridden
+        PlanMsg set0 = keep_cd;
+        set0.countdown_seconds = 0;
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(set0));
+        room.run(200);
+        ASSERT_TRUE(room.host.has_plan_countdown());
+        ASSERT_EQ(room.host.plan_countdown_seconds(), uint8_t{0});
+        ASSERT_EQ(room.guests[bob].lobby->room().countdown_seconds, uint8_t{0});
+
+        // Set back to 30 s, hand off pages to games, start match, verify Rematch + reopen preserves both countdown_seconds and countdown_overridden
+        PlanMsg set30 = keep_cd;
+        set30.countdown_seconds = 30;
+        ASSERT_TRUE(room.guests[ann].lobby->request_plan(set30));
+        room.run(200);
+        const SeatKey ann_key = room.guests[ann].lobby->key();
+        const SeatKey bob_key = room.guests[bob].lobby->key();
+        room.guests[ann].client_end->close();
+        room.guests[bob].client_end->close();
+        room.run(100);
+        const size_t ga = join_keyed(room, "Ann", ann_key);
+        const size_t gb = join_keyed(room, "Bob", bob_key);
+        room.run(200);
+        ASSERT_TRUE(room.host.start(42u, 12345u, room.now));
+        room.run(100);
+        room.host.host_loaded(true);
+        room.guests[ga].lobby->report_loaded(true);
+        room.guests[gb].lobby->report_loaded(true);
+        room.run(200);
+        ASSERT_EQ(room.host.phase(), HostLobby::Phase::Begun);
+        const Rematch rem = room.host.rematch();
+        ASSERT_EQ(rem.countdown_seconds, uint8_t{30});
+        ASSERT_TRUE(rem.countdown_overridden);
+
+        Room reopened(hc);
+        ASSERT_TRUE(reopened.host.reopen(rem, reopened.now));
+        ASSERT_EQ(reopened.host.room().countdown_seconds, uint8_t{30});
+        ASSERT_TRUE(reopened.host.has_plan_countdown());
+        ASSERT_EQ(reopened.host.plan_countdown_seconds(), uint8_t{30});
+        // Reopen rejects out-of-range countdown_seconds
+        Rematch bad_rem = rem;
+        bad_rem.countdown_seconds = 61;
+        Room rejected(hc);
+        ASSERT_FALSE(rejected.host.reopen(bad_rem, rejected.now));
     } TEST_END();
 }

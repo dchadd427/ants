@@ -502,6 +502,7 @@ std::vector<uint8_t> encode(const RoomMsg& m) {
     w.str8(m.room_title);                                                               // (protocol 32: custom lobby title)
     w.u8(m.lighting);                                                                   // (protocol 35: shared ambience)
     write_packed_colors(w, m.custom_colors);                                            // (protocol 35: custom colony colors)
+    w.u8(m.countdown_seconds);                                                          // (protocol 36: lobby room countdown seconds, 0..60)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
@@ -533,8 +534,9 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
     m.room_title = r->str8();
     m.lighting = r->u8();
     if (!read_packed_colors(*r, m.custom_colors)) return false;
+    m.countdown_seconds = r->u8();
     // an empty map name = the host has not chosen a map yet
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_room_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name)) || (m.you != 255 && m.you >= sim::MAX_PLAYERS)) return false;
     // the leader: nobody (255), or a seat that a person holds as a guest (a server's room has no host in a seat; a bot, an empty seat or the host of a LAN room never leads)
     if (m.leader != kNoLeader && (m.leader >= sim::MAX_PLAYERS || m.slots[m.leader].state != SlotState::Client)) return false;
     // protocol 32: per-seat 2-bit teams and optional lobby room title
@@ -546,6 +548,7 @@ bool decode(const uint8_t* data, size_t size, RoomMsg& out) {
     if (m.is_public() && !m.lobby()) return false;                        // (protocol 22: only a lobby room is public)
     if (m.lobby() && !m.leader_starts()) return false;                    // (a lobby room is made with kCreateLeaderStarts: its leader starts it)
     if (!m.room_title.empty() && !m.lobby()) return false;                // (protocol 32: only a lobby room carries a custom room title)
+    if (m.countdown_seconds != 0 && !m.lobby()) return false;             // (protocol 36: only a lobby room carries a configurable countdown)
     for (size_t seat = 0; seat < plan.size(); ++seat) {
         if (plan[seat] > kPlanKindLast || (plan[seat] != 0 && !m.lobby())) return false;
         m.plan[seat] = static_cast<PlanKind>(plan[seat]);
@@ -847,6 +850,7 @@ std::vector<uint8_t> encode(const PlanMsg& m) {
     w.str8(m.room_title);                                                               // (protocol 32)
     w.u8(m.lighting);                                                                   // (protocol 35)
     write_packed_colors(w, m.custom_colors);                                            // (protocol 35)
+    w.u8(m.countdown_seconds);                                                          // (protocol 36)
     return out;
 }
 bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
@@ -863,7 +867,8 @@ bool decode(const uint8_t* data, size_t size, PlanMsg& out) {
     m.room_title = r->str8();
     m.lighting = r->u8();
     if (!read_packed_colors(*r, m.custom_colors)) return false;
-    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
+    m.countdown_seconds = r->u8();
+    if (!r->done() || fog > 1 || !sim::valid_game_mode(m.mode) || !valid_lighting(m.lighting) || !valid_plan_countdown(m.countdown_seconds) || (!m.map_name.empty() && !valid_map_name(m.map_name))) return false;
     if (!sim::valid_seat_teams(m.seat_teams) || !valid_room_title(m.room_title)) return false;
     m.fog = fog == 1;
     for (size_t seat = 0; seat < plan.size(); ++seat) {

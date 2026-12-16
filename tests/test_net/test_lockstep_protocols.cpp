@@ -1300,8 +1300,8 @@ void run_protocol15_tests() {
         // the layout (protocol 32): ... map, fog, you, leader, seat_teams, flags, plan[4], in_game, mode, ready, title_len(0)
         ASSERT_TRUE(bytes.size() > 20 && bytes[0] == 12);
         ASSERT_TRUE(bytes[1] == 2 && bytes[2] == 3 && bytes[3] == 'A' && bytes[4] == 'n' && bytes[5] == 'n' && bytes[6] == 30 && bytes[7] == 0 && bytes[8] == kOsWindows);
-        const size_t end = bytes.size() - 10;                                                            // (plan[4], in_game, mode, ready, empty title len, lighting, empty custom_colors mask)
-        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0 && bytes[end + 7] == 0 && bytes[end + 8] == 0 && bytes[end + 9] == 0);
+        const size_t end = bytes.size() - 11;                                                            // (plan[4], in_game, mode, ready, empty title len, lighting, empty custom_colors mask, countdown_seconds)
+        ASSERT_TRUE(bytes[end] == 0 && bytes[end + 1] == 0 && bytes[end + 2] == 0 && bytes[end + 3] == 0 && bytes[end + 4] == 0 && bytes[end + 5] == 0 && bytes[end + 6] == 0 && bytes[end + 7] == 0 && bytes[end + 8] == 0 && bytes[end + 9] == 0 && bytes[end + 10] == 0);
         ASSERT_TRUE(bytes[end - 5] == 1 && bytes[end - 4] == 1 && bytes[end - 3] == 0 && bytes[end - 2] == sim::pack_pair_2v2(0, 1) && bytes[end - 1] == 1);        // fog, you, leader, seat_teams, flags
         RoomMsg back;
         ASSERT_TRUE(decode(bytes, back));
@@ -1649,14 +1649,14 @@ void run_protocol16_tests() {
             ASSERT_TRUE(m.seat_teams == sim::pack_pair_2v2(1, 3) && m.teams() == sim::StartTeams({true, 1, 3}));
             std::vector<uint8_t> want = {32, 12};
             for (const char c : std::string("TREASURE.LVL")) want.push_back(static_cast<uint8_t>(c));
-            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, m.seat_teams, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) want.push_back(b);
+            for (const uint8_t b : {uint8_t{0}, uint8_t{1}, uint8_t{3}, uint8_t{4}, m.seat_teams, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, kCountdownUnset}) want.push_back(b);
             ASSERT_TRUE(encode(m) == want);
             ASSERT_EQ(peek_type(want), MsgType::Plan);
             PlanMsg back;
-            ASSERT_TRUE(decode(want, back) && back.map_name == "TREASURE.LVL" && back.plan == m.plan && back.seat_teams == m.seat_teams);
+            ASSERT_TRUE(decode(want, back) && back.map_name == "TREASURE.LVL" && back.plan == m.plan && back.seat_teams == m.seat_teams && back.countdown_seconds == kCountdownUnset);
             ASSERT_TRUE(encode(back) == want);
             PlanMsg none;
-            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}));
+            ASSERT_TRUE(encode(none) == (std::vector<uint8_t>{32, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, kCountdownUnset}));
             ASSERT_TRUE(decode(encode(none), back) && back.map_name.empty() && !back.teams().set);
             m.set_teams(sim::StartTeams{});
             ASSERT_TRUE(m.seat_teams == 0 && !m.teams().set);
@@ -1727,7 +1727,7 @@ void run_protocol16_tests() {
             const auto with_map = [](const std::string& map) {
                 std::vector<uint8_t> bytes = {32, static_cast<uint8_t>(map.size())};
                 bytes.insert(bytes.end(), map.begin(), map.end());
-                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}}) bytes.push_back(b);
+                for (const uint8_t b : {uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, uint8_t{0}, kCountdownUnset}) bytes.push_back(b);
                 return bytes;
             };
             PlanMsg got;
@@ -1752,7 +1752,7 @@ void run_protocol16_tests() {
         room.plan = {PlanKind::Open, PlanKind::Hard, PlanKind::Easy, PlanKind::Nobody};
         room.in_game = 0x03;                                                                            // the persons of seats 0 and 1 run a game, the one of seat 3 a page
         const std::vector<uint8_t> bytes = encode(room);
-        const size_t end = bytes.size() - 5;                                                            // (protocol 35: mode, ready mask, empty title len, lighting, empty custom_colors mask)
+        const size_t end = bytes.size() - 6;                                                            // (protocol 36: mode, ready mask, empty title len, lighting, empty custom_colors mask, countdown_seconds)
         ASSERT_TRUE(kRoomLobby == 2 && kRoomStarting == 4 && kRoomLeaderStarts == 1 && bytes.back() == 0);
         ASSERT_TRUE(bytes[end - 6] == 3 && bytes[end - 5] == 0 && bytes[end - 4] == 3 && bytes[end - 3] == 1 && bytes[end - 2] == 4 && bytes[end - 1] == 3);       // the flags, the four kinds, the games
         RoomMsg back;
@@ -2066,6 +2066,9 @@ void run_protocol16_tests() {
             PlanMsg e;
             e.map_name = "SMALL.LVL"; e.plan = {PlanKind::Open, PlanKind::Nobody, PlanKind::Open, PlanKind::Open}; e.seat_teams = sim::pack_pair_2v2(0, 2); e.fog = true;
             add("plan", "plan-fog", encode(e));
+            PlanMsg cd;
+            cd.map_name = "TINY.LVL"; cd.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; cd.countdown_seconds = 15;
+            add("plan", "plan-countdown", encode(cd));
         }
         add("name", "name-plain", encode(NameMsg{"Priya"}));
         add("name", "name-32-chars-with-spaces", encode(NameMsg{"Sam the Great, 3rd of his name!!"}));
@@ -2143,6 +2146,10 @@ void run_protocol16_tests() {
             w.slots[2] = seat(SlotState::Client, "Wren (Guest)", 9, 0); w.slots[3] = seat(SlotState::Client, "Nguy\xE1\xBB\x85n \xC4\x90\xE1\xBA\xB7ng", kRttUnknown, 0);
             w.map_name = "TINY.LVL"; w.you = 2; w.leader = 0; w.flags = kRoomLeaderStarts | kRoomLobby; w.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open};
             rooms.emplace_back("room-lobby-utf8-names", w);
+            RoomMsg rcd;
+            rcd.slots[0] = seat(SlotState::Client, "Priya", 12, 0); rcd.slots[1] = seat(SlotState::Client, "Sam", 40, 0); rcd.slots[2] = seat(SlotState::Empty, "", kRttUnknown, 0); rcd.slots[3] = seat(SlotState::Empty, "", kRttUnknown, 0);
+            rcd.map_name = "TINY.LVL"; rcd.you = 0; rcd.leader = 0; rcd.flags = kRoomLeaderStarts | kRoomLobby; rcd.plan = {PlanKind::Open, PlanKind::Open, PlanKind::Open, PlanKind::Open}; rcd.countdown_seconds = 15;
+            rooms.emplace_back("room-lobby-countdown", rcd);
         }
         for (const auto& r : rooms) add("room", r.first.c_str(), encode(r.second));
         add("chat", "chat-notice-from-room", encode(ChatMsg{kRoomSender, false, "Priya's game did not come in time."}));
@@ -2358,14 +2365,14 @@ void run_protocol16_tests() {
             room.flags = kRoomLeaderStarts | kRoomLobby;
             room.ready = 0x08;
             const std::vector<uint8_t> bytes = encode(room);
-            ASSERT_TRUE(bytes[bytes.size() - 4] == uint8_t{0x08} && bytes[bytes.size() - 3] == uint8_t{0} && bytes[bytes.size() - 2] == uint8_t{0} && bytes.back() == uint8_t{0});
+            ASSERT_TRUE(bytes[bytes.size() - 5] == uint8_t{0x08} && bytes[bytes.size() - 4] == uint8_t{0} && bytes[bytes.size() - 3] == uint8_t{0} && bytes[bytes.size() - 2] == uint8_t{0} && bytes.back() == uint8_t{0});
             RoomMsg got;
             ASSERT_TRUE(decode(bytes, got) && got.ready == 0x08 && got.seat_ready(3) && !got.seat_ready(1) && !got.seat_ready(0) && encode(got) == bytes);
             ASSERT_FALSE(decode(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), got));
             RoomMsg none = room;
             none.ready = 0;
             const std::vector<uint8_t> nbytes = encode(none);
-            ASSERT_TRUE(nbytes[nbytes.size() - 4] == uint8_t{0} && nbytes[nbytes.size() - 3] == uint8_t{0} && nbytes[nbytes.size() - 2] == uint8_t{0} && nbytes.back() == uint8_t{0});
+            ASSERT_TRUE(nbytes[nbytes.size() - 5] == uint8_t{0} && nbytes[nbytes.size() - 4] == uint8_t{0} && nbytes[nbytes.size() - 3] == uint8_t{0} && nbytes[nbytes.size() - 2] == uint8_t{0} && nbytes.back() == uint8_t{0});
             ASSERT_EQ(seating_hash(room), seating_hash(none));
         }
         {   // every byte, for each of the four seats, in a lobby room whose leader is seat 0 (Ann), with a person in seats 1 and 3, an empty seat 2, and, in a second room, a bot, a game and the leader's own seat
@@ -2417,23 +2424,23 @@ void run_protocol16_tests() {
         m.set_teams(sim::StartTeams{true, 0, 2});
         m.fog = true;
         const std::vector<uint8_t> on = encode(m);
-        ASSERT_TRUE(on[on.size() - 4] == 1 && on[on.size() - 5] == 0 && on[on.size() - 3] == 0 && on[on.size() - 2] == 0 && on.back() == 0);   // (mode, fog, empty room_title, lighting, empty custom_colors)
+        ASSERT_TRUE(on[on.size() - 5] == 1 && on[on.size() - 6] == 0 && on[on.size() - 4] == 0 && on[on.size() - 3] == 0 && on[on.size() - 2] == 0 && on.back() == kCountdownUnset);   // (mode, fog, empty room_title, lighting, empty custom_colors, countdown)
         PlanMsg back;
         ASSERT_TRUE(decode(on, back) && back.fog && back.map_name == "SMALL.LVL" && back.plan == m.plan && back.teams() == sim::StartTeams({true, 0, 2}) && encode(back) == on);
         m.fog = false;
         const std::vector<uint8_t> off = encode(m);
-        ASSERT_TRUE(off.size() == on.size() && off[off.size() - 4] == 0 && off[off.size() - 3] == 0 && off[off.size() - 2] == 0 && off.back() == 0 && std::equal(on.begin(), on.end() - 4, off.begin()));
+        ASSERT_TRUE(off.size() == on.size() && off[off.size() - 5] == 0 && off[off.size() - 4] == 0 && off[off.size() - 3] == 0 && off[off.size() - 2] == 0 && off.back() == kCountdownUnset && std::equal(on.begin(), on.end() - 5, off.begin()));
         ASSERT_TRUE(decode(off, back) && !back.fog && encode(back) == off);
         ASSERT_FALSE(PlanMsg{}.fog);
         for (unsigned value = 2; value < 256; ++value) {
             std::vector<uint8_t> loud = on;
-            loud[loud.size() - 4] = static_cast<uint8_t>(value);
+            loud[loud.size() - 5] = static_cast<uint8_t>(value);
             PlanMsg keep;
             keep.fog = true;
             ASSERT_FALSE(decode(loud, keep));
             ASSERT_TRUE(keep.fog);
         }
-        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 4), back));
+        ASSERT_FALSE(decode(std::vector<uint8_t>(on.begin(), on.end() - 5), back));
         // has_bot: a color whose kind is Easy, Medium or Hard, in any of the 625 plans
         for (unsigned code = 0; code < 625; ++code) {
             PlanMsg p;
@@ -2588,5 +2595,76 @@ void run_protocol16_tests() {
         ASSERT_FALSE(valid_room_title("Trailing "));
         ASSERT_FALSE(valid_room_title("No <tags>"));
         ASSERT_EQ(sanitize_room_title("  <b>2v1v1   Fun!</b>  "), std::string("b2v1v1 Fun!/b"));
+    } TEST_END();
+
+    TEST_CASE("N2.119 Protocol 36, Host-Controlled Lobby Countdown: PlanMsg And RoomMsg End With countdown_seconds (Plan Accepts 0..60 And 255=Unset, Room Accepts 0..60 On Lobby Rooms Only And 0 On Non-Lobby Rooms); Default Multiplayer Countdown Is 10 s") {
+        ASSERT_EQ(kProtocolVersion, ants_test::kPinnedProtocol);
+        ASSERT_EQ(kMatchCountdownSeconds, 10u);
+        ASSERT_EQ(kCountdownUnset, uint8_t{255});
+        // PlanMsg: exhaustive 0..255 check on trailing countdown_seconds byte
+        {
+            PlanMsg base;
+            base.map_name = "TINY.LVL";
+            const std::vector<uint8_t> bytes = encode(base);
+            ASSERT_EQ(bytes.back(), kCountdownUnset);
+            for (unsigned v = 0; v < 256; ++v) {
+                std::vector<uint8_t> one = bytes;
+                one.back() = static_cast<uint8_t>(v);
+                PlanMsg got;
+                got.countdown_seconds = 15;
+                const bool ok = decode(one, got);
+                const bool want = v <= kMaxCountdownSeconds || v == kCountdownUnset;
+                ASSERT_EQ(ok, want);
+                if (ok) {
+                    ASSERT_EQ(static_cast<unsigned>(got.countdown_seconds), v);
+                    ASSERT_EQ(encode(got), one);
+                } else {
+                    ASSERT_EQ(got.countdown_seconds, uint8_t{15});
+                }
+            }
+            // truncation (protocol 35 PlanMsg without countdown byte) is rejected
+            PlanMsg got;
+            ASSERT_FALSE(decode(std::vector<uint8_t>(bytes.begin(), bytes.end() - 1), got));
+        }
+        // RoomMsg: exhaustive 0..255 check on lobby vs non-lobby room
+        {
+            RoomMsg lobby = server_room_of(0);
+            lobby.flags = static_cast<uint8_t>(kRoomLeaderStarts | kRoomLobby);
+            const std::vector<uint8_t> lbytes = encode(lobby);
+            ASSERT_EQ(lbytes.back(), uint8_t{0});
+            for (unsigned v = 0; v < 256; ++v) {
+                std::vector<uint8_t> one = lbytes;
+                one.back() = static_cast<uint8_t>(v);
+                RoomMsg got;
+                got.countdown_seconds = 10;
+                const bool ok = decode(one, got);
+                ASSERT_EQ(ok, v <= kMaxCountdownSeconds);
+                if (ok) {
+                    ASSERT_EQ(static_cast<unsigned>(got.countdown_seconds), v);
+                    ASSERT_EQ(encode(got), one);
+                } else {
+                    ASSERT_EQ(got.countdown_seconds, uint8_t{10});
+                }
+            }
+            // non-lobby room must carry countdown_seconds == 0
+            RoomMsg plain = server_room_of(0);
+            plain.flags = kRoomLeaderStarts;
+            const std::vector<uint8_t> pbytes = encode(plain);
+            for (unsigned v = 0; v < 256; ++v) {
+                std::vector<uint8_t> one = pbytes;
+                one.back() = static_cast<uint8_t>(v);
+                RoomMsg got;
+                ASSERT_EQ(decode(one, got), v == 0);
+            }
+            // seating_hash ignores countdown_seconds
+            RoomMsg r1 = lobby;
+            r1.countdown_seconds = 5;
+            RoomMsg r2 = lobby;
+            r2.countdown_seconds = 30;
+            ASSERT_EQ(seating_hash(r1), seating_hash(r2));
+            // truncation (protocol 35 RoomMsg without countdown byte) is rejected
+            RoomMsg got;
+            ASSERT_FALSE(decode(std::vector<uint8_t>(lbytes.begin(), lbytes.end() - 1), got));
+        }
     } TEST_END();
 }

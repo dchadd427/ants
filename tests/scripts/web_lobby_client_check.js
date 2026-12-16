@@ -52,6 +52,7 @@ function room(seats, o) {
     w.push(o.inGame || 0, o.mode || 0, o.ready || 0);                                 // (protocol 17: mode; protocol 27: ready mask)
     str8(w, o.title || '');                                                           // (protocol 32: optional custom room title)
     w.push(o.lighting || 0, 0);                                                       // (protocol 35: shared ambience + empty custom color mask)
+    w.push(o.countdown || 0);                                                         // (protocol 36: lobby countdown seconds)
     return Uint8Array.from(w);
 }
 // the independent builder agrees with the C++ bytes of one golden Room message (tests/data/lobby_messages.txt, room-lobby-alone-no-map)
@@ -209,19 +210,20 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0 }));
     const lastSent = () => w.last().sent[w.last().sent.length - 1];
     const none = { map: '', kinds: [0, 0, 0, 0], seatTeams: 0 };
-    const modeOf = () => lastSent()[lastSent().length - 5];                       // (protocol 35: the plan ends with mode, fog, empty title len, lighting, color mask)
+    const modeOf = () => lastSent()[lastSent().length - 6];                       // (protocol 36: the plan ends with mode, fog, empty title len, lighting, color mask, countdown)
     check('a plan with no mode is the original\'s game: its mode byte is 0', c.setPlan(none) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
     check('... and so is mode 0', c.setPlan(Object.assign({}, none, { mode: 0 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 0, false, '')) && modeOf() === 0);
     check('mode 1 ("187") is the byte before fog and title, nothing else moves', c.setPlan(Object.assign({}, none, { mode: 1 })) && hex(lastSent()) === hex(N.encodePlan('', [0, 0, 0, 0], 0, 1, false, '')) && modeOf() === 1 &&
-          hex(lastSent().slice(0, lastSent().length - 5)) === hex(N.encodePlan('', [0, 0, 0, 0], 0).slice(0, -5)));
+          hex(lastSent().slice(0, lastSent().length - 6)) === hex(N.encodePlan('', [0, 0, 0, 0], 0).slice(0, -6)));
     const count = w.last().sent.length;
     check('a mode that the codec does not know (2, 255, -1, 1.5, "1", null, NaN) is refused and sends nothing', [2, 255, -1, 1.5, '1', null, NaN].every((m) => c.setPlan(Object.assign({}, none, { mode: m })) === false) && w.last().sent.length === count);
     check('the room\'s mode is what the Room message says, and a plan of the page does not change what it shows', c.room.mode === 0);
     w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, mode: 1 }));
     check('a Room message of mode 1 is read with its mode', c.room.mode === 1);
-    // protocol 28/32: Fog of War is before title; a plan that does not say it keeps the room's own
+    // protocol 28/32/36: Fog of War is before title, lighting, colors, countdown; a plan that does not say it keeps the room's own
     {
-        const fogOf = () => lastSent()[lastSent().length - 4];
+        const fogOf = () => lastSent()[lastSent().length - 5];
+        const countdownOf = () => lastSent()[lastSent().length - 1];
         const send = (plan) => { w.advance(400); w.last().receive(ping(1, 1)); return c.setPlan(plan); };
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, mode: 0, fog: false }));
         check('fog: the room is clear, a plan that says nothing of fog sends 0', c.room.fog === false && send(none) && fogOf() === 0);
@@ -242,6 +244,14 @@ const events = (c, name) => c.log.filter((e) => e[0] === name).map((e) => e[1]);
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 1, leader: 0, fog: false }));
         check('fog: one event for each change, with who leads and whether this page is the leader', JSON.stringify(seen) === JSON.stringify([{ type: 'fog', on: true, name: 'Priya', you: true }, { type: 'fog', on: false, name: 'Priya', you: false }]));
         w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, fog: false }));
+        // protocol 36: countdown in PlanMsg / RoomMsg
+        w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, countdown: 10 }));
+        check('countdown: room.countdown reflects server RoomMsg and omitted plan.countdown sends COUNTDOWN_UNSET (255)', c.room.countdown === 10 && send(none) && countdownOf() === N.COUNTDOWN_UNSET);
+        check('countdown: explicit plan.countdown 0..60 sends that byte and invalid countdown is refused', send(Object.assign({}, none, { countdown: 15 })) && countdownOf() === 15 && send(Object.assign({}, none, { countdown: 0 })) && countdownOf() === 0 && [61, -1, 10.5, '10', null].every((cd) => send(Object.assign({}, none, { countdown: cd })) === false));
+        const planEvents = [];
+        c.on('plan', () => planEvents.push(c.room.countdown));
+        w.last().receive(room([[C, 'Priya'], [C, 'Sam'], [E, ''], [E, '']], { you: 0, leader: 0, countdown: 30 }));
+        check('countdown: RoomMsg countdown change emits plan event and updates c.room.countdown', c.room.countdown === 30 && planEvents.length === 1 && planEvents[0] === 30);
     }
     check('a plan after it that names no mode asks for the original\'s game again (the page decides the mode with every plan)', (w.advance(400), c.setPlan(none)) && modeOf() === 0);
 }

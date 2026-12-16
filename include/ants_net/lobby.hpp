@@ -117,6 +117,8 @@ struct Rematch {
     std::string room_title;             // protocol 32: custom lobby title preserved across rematch
     uint8_t lighting{0};                // protocol 35: shared match ambience preserved across rematch
     PackedTeamColors custom_colors{};   // protocol 35: custom colony RGB colors preserved across rematch
+    uint8_t countdown_seconds{0};       // protocol 36: lobby room countdown seconds preserved across rematch
+    bool countdown_overridden{false};   // protocol 36: whether the leader explicitly chose countdown_seconds via PlanMsg
     uint32_t public_by{0};              // the place in the order of the leader who made the match's room public (0: it was private): the lobby that follows is public for as long as that person leads
     std::vector<Person> people;
 };
@@ -172,6 +174,8 @@ public:
         bool leader_starts{false};
         /// Protocol 32 (a lobby room only): initial custom room title (sanitized via sanitize_room_title; empty for default).
         std::string room_title;
+        /// Protocol 36 (a lobby room only): initial pre-match countdown seconds shown in RoomMsg (0..kMaxCountdownSeconds; 0 for library default).
+        uint8_t default_countdown_seconds{0};
         /// A dedicated server's own match of computer players alone (RoomSpec::bots_only): can_start() does not ask for a person. Nothing on the wire changes: the room has no guests, so there is nobody to tell.
         bool no_persons{false};
         /// Protocol 16: the room is a LOBBY ROOM (see the paragraph above). It needs a server's host that has a leader and waits for it to start (host_seat = kNoSeat, early_start and leader_starts), all four colors
@@ -322,6 +326,9 @@ public:
     /// "Get ready" dialog. The owner sets it before start() and the same number as the first turn's delay (HostSession::Config::start_delay_ms) in its session: the lobby only tells.
     void set_countdown_seconds(uint32_t seconds) noexcept { countdown_seconds_ = static_cast<uint8_t>(std::min<uint32_t>(seconds, kMaxCountdownSeconds)); }
     uint8_t countdown_seconds() const noexcept { return countdown_seconds_; }
+    /// Protocol 36 (a lobby room only): whether the leader explicitly chose a pre-match countdown via PlanMsg, and the lobby room's current countdown setting (0..kMaxCountdownSeconds).
+    bool has_plan_countdown() const noexcept { return cfg_.lobby_room && countdown_overridden_; }
+    uint8_t plan_countdown_seconds() const noexcept { return room_.countdown_seconds; }
     /// The host abandons the start (Cancel to everybody, back to the room)
     void cancel();
     const StartMsg& start_info() const noexcept { return start_; }
@@ -527,6 +534,7 @@ private:
     bool host_loaded_{false};
     uint32_t load_started_ms_{0};
     uint8_t countdown_seconds_{0};          // protocol 21: what the Begin tells (set_countdown_seconds)
+    bool countdown_overridden_{false};      // protocol 36: true once a lobby leader explicitly chose countdown_seconds via PlanMsg
     std::vector<Pending> pending_;
     std::vector<Event> events_;
     uint32_t joins_{0};                      // the Welcomes sent so far (Guest::join_order)

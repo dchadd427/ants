@@ -274,7 +274,7 @@ check "--start-countdown-seconds below 0 is refused" "$([ "$(exit_of --start-cou
 check "--start-countdown-seconds that is no number is refused" "$([ "$(exit_of --start-countdown-seconds half)" = "2" ]; echo $?)"
 check "--start-countdown-seconds without a value is refused" "$([ "$(exit_of --start-countdown-seconds)" = "2" ]; echo $?)"
 check "--start-countdown-seconds 0 and 60 start the server" "$([ "$(exit_of --start-countdown-seconds 0)" = "142" ] && [ "$(exit_of --start-countdown-seconds 60)" = "142" ]; echo $?)"
-check "the log says the countdown: 30 s by default (network protocol 21)" "$(log_of | grep -q 'holds the first turn of its match 30 s, with the chat open'; echo $?)"
+check "the log says the countdown: 10 s by default (network protocol 36)" "$(log_of | grep -q 'holds the first turn of its match 10 s, with the chat open'; echo $?)"
 check "... the number that --start-countdown-seconds says" "$(log_of --start-countdown-seconds 12 | grep -q 'holds the first turn of its match 12 s, with the chat open'; echo $?)"
 check "... and that 0 means none, in a server that holds no seats too" "$(log_of --no-reconnect --start-countdown-seconds 0 | grep -q 'no countdown before the first turn'; echo $?)"
 check "--solo-countdown-seconds above 60 is refused" "$([ "$(exit_of --solo-countdown-seconds 61)" = "2" ]; echo $?)"
