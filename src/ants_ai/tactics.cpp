@@ -383,6 +383,15 @@ void without_score_batch(LevelPlan& p) noexcept {
     p.wall_ring_finish = false;
     p.r3_tactics = false;
     p.r4_tactics = false;
+    if (p.legacy_opening.active) {
+        const auto& old = p.legacy_opening;
+        p.opening_order = old.order;
+        p.contest_opening_ants = old.contest;
+        p.raid_min_loot = old.loot;
+        p.max_combat = old.combat;
+        p.mine_home_after = old.home_after;
+        p.legacy_opening.active = false;
+    }
     p.r5_tactics = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
@@ -451,6 +460,7 @@ Style draw_style(Level level, BotRng& rng) noexcept {
 
 LevelPlan plan_for(Level level, Style style, BotRng& rng) noexcept {
     LevelPlan p = plan_for(level);
+    const bool pinned_raider = style == Style::Raider;
     if (style == Style::Random) style = draw_style(level, rng);
     p.style = style;
     // a level that is not Easy plays its style (Easy keeps its plan: a style changes little there, only the numbers move); Hard plays Aggressive or Raider (draw_style, style_allowed). A style
@@ -516,9 +526,38 @@ LevelPlan plan_for(Level level, Style style, BotRng& rng) noexcept {
     p.contest_high = jitter(p.contest_high, 10u, rng);
     p.strike_margin = jitter(p.strike_margin, big, rng);
     p.hatch_window = jitter(p.hatch_window, big, rng);
-    if (rng.below(2) == 1) {                                               // Thief, Combat and Swimmer are worth the same to a person: which comes first is a matter of taste
+    const uint32_t draw = rng.below(p.r5_tactics ? 4u : 2u);
+    if (draw % 2u == 1u) {                                                // Thief, Combat and Swimmer are worth the same to a person: which comes first is a matter of taste
         for (size_t i = 0; i + 2 < p.opening_order.size(); ++i) {
             if (p.opening_order[i] == sim::AntType::Thief && p.opening_order[i + 1] == sim::AntType::Combat) std::swap(p.opening_order[i], p.opening_order[i + 1]);
+        }
+    }
+    if (p.r5_tactics) {
+        using Ant = sim::AntType;
+        p.legacy_opening = {p.opening_order, p.contest_opening_ants, p.raid_min_loot, p.max_combat, p.mine_home_after, true};
+        // Only Aggressive fields a harassment squad. Pair the Combat and
+        // Thief leads with their respective styles, keeping both Fire starts.
+        // A manually selected Raider promises Fire before Thief.
+        const uint32_t variant = pinned_raider ? 3u : (draw & 1u) ? (style == Style::Aggressive ? 1u : 2u) : (draw == 0u ? 0u : 3u);
+        p.contest_opening_ants = variant == 1u || variant == 3u ? 3u : 2u;
+        switch (variant) {
+            case 0:
+                p.opening_order = {Ant::Fire, Ant::Bomber, Ant::Combat, Ant::Thief, Ant::Swimmer};
+                p.mine_home_after = 0;
+                break;
+            case 1:
+                p.opening_order = {Ant::Combat, Ant::Fire, Ant::Thief, Ant::Bomber, Ant::Swimmer};
+                p.harass = true;
+                break;
+            case 2:
+                p.opening_order = {Ant::Thief, Ant::Fire, Ant::Combat, Ant::Bomber, Ant::Swimmer};
+                p.raid_min_loot -= p.raid_min_loot / 5u;
+                p.max_thief = 2;
+                break;
+            default:
+                p.opening_order = {Ant::Fire, Ant::Thief, Ant::Combat, Ant::Bomber, Ant::Swimmer};
+                p.max_combat = 2;
+                break;
         }
     }
     return p;
@@ -760,7 +799,7 @@ void Memory::update(const BotView& v, const MapInfo& map, bool round5) {
                     infilt_this_look = true;
                 }
             }
-            if (d_raid <= 15) {
+            if (!round5 && d_raid <= 15) {
                 for (const auto& f : enemy_fire_tile_) {
                     if (f.second.chebyshev_dist(a.tile) <= 5 && f.second.chebyshev_dist(hill.raid) <= 16) {
                         raid_squad_seen_ = now;
@@ -769,7 +808,37 @@ void Memory::update(const BotView& v, const MapInfo& map, bool round5) {
                 }
             }
         }
-        if (thieves_near >= 2u) raid_squad_seen_ = now;
+        if (round5) {
+            incoming_ = false;
+            std::map<uint32_t, int32_t> distances;
+            std::vector<const AntView*> thieves;
+            std::vector<const AntView*> fires;
+            for (const auto& e : v.others()) {
+                if (!e.hp || e.team == ally || e.holding || e.carried_points ||
+                    (e.type != sim::AntType::Thief && e.type != sim::AntType::Fire)) continue;
+                const auto d = e.tile.chebyshev_dist(hill.raid);
+                const auto prev = raid_distance_.find(e.id);
+                if (prev == raid_distance_.end() || prev->second < d) closing_until_.erase(e.id);
+                else if (prev->second > d) closing_until_[e.id] = now + 40u;
+                distances[e.id] = d;
+                if (d > 20 || (d > 14 && closing_until_[e.id] <= now)) continue;
+                if (e.type == sim::AntType::Thief) thieves.push_back(&e);
+                else if (d <= 5 || std::none_of(v.piles().begin(), v.piles().end(), [&](const auto& p) {
+                    return p.remaining && p.anchor.chebyshev_dist(e.tile) <= 1;
+                })) fires.push_back(&e);
+            }
+            raid_distance_.swap(distances);
+            incoming_ = thieves.size() >= 2u;
+            for (const auto* fire : fires) {
+                if (raid_distance_.at(fire->id) <= 16 && closing_until_[fire->id] > now && v.has_grid() && !east_state(v.grid(), hill).shut())
+                    incoming_ = true;
+                for (const auto* thief : thieves) {
+                    if (fire->tile.chebyshev_dist(thief->tile) <= 8 || closing_until_[fire->id] > now)
+                        incoming_ = true;
+                }
+            }
+            if (incoming_) raid_squad_seen_ = now;
+        } else if (thieves_near >= 2u) raid_squad_seen_ = now;
         if (has_last_score_ && !infilt_this_look) {
             const int32_t drop = last_own_score_ - own_score;
             const int32_t hatch_spend = round5 ? (prev_eggs_ > v.eggs() ? 200 * static_cast<int32_t>(prev_eggs_ - v.eggs()) : 0) :
@@ -968,6 +1037,7 @@ bool wall_demand(const Tactics& tactics, const BotView& view, const MapInfo& map
     const uint64_t now = view.tick();
     const LevelPlan& plan = tactics.plan;
     if (plan.wall_trigger == WallTrigger::Never) return false;
+    if (tactics.incoming_raid_squad) return true;
     const bool seen = m.thief_last_seen() != 0 && now <= m.thief_last_seen() + plan.wall_latch_ticks;
     if (seen) return true;
     if (plan.wall_trigger == WallTrigger::ThiefSeen) return false;

@@ -80,8 +80,8 @@ void StandardBot::start(const BotContext& context) {
     map_ = context.map;
     if (styled_) {                                              // the style (the pinned one, or one drawn from the seat's own generator) and the bot's own variations
         BotRng rng(mix64(context.rng_seed ^ 0x57A1E57A1Eull));
-        style_ = requested_style_ != Style::Random ? requested_style_ : draw_style(level_, rng);
-        tactics_.plan = plan_for(level_, style_, rng);
+        tactics_.plan = plan_for(level_, requested_style_, rng);
+        style_ = tactics_.plan.style;
         if (tune_) tune_(tactics_.plan);
         harvest_.set_params(harvest_params(tactics_.plan));
         gate_.set_params(gate_params(tactics_.plan));
@@ -111,6 +111,7 @@ void StandardBot::start(const BotContext& context) {
     ledger_.set_rank(kOpportunity, kRankFight);                   // (the kill that one blow gives: an ant is taken from the chores and the economy, never from a pick-up, a raid or a fight)
     ledger_.set_rank(kMinerFlight, kRankPowerUps);                // (a free Bomber on its way to the island of the ring pile)
     ledger_.set_rank(kSurvival, kRankCritical);
+    ledger_.set_rank(kHomePost, kRankGuard);
     ledger_.set_rank(kRingBlock, kRankFight);
     ledger_.set_rank(kHeal, kRankFight);                          // (the same rank as a fight: it takes the ants of the ranks below, never one that a fight, a rush or a gate goal holds, and a fight never takes an ant that it holds)
     ledger_.set_rank(kSwarm, kRankPowerUps);                      // (the spare ants that wait at a flower strip for its Swimmer: taken from the economy)
@@ -153,7 +154,12 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     // 0. the game type 187 has no food: the whole fight is the brawl's (docs/BOT_PLAY.md, "187: the brawl")
     const HillInfo& home = map->hill(seat_);
     if (tactics_.plan.r5_tactics) {
+        ledger_.set_rank(kSabotage, tactics_.siege_caster ? kRankFight : kRankPowerUps);
         tactics_.memory.update(view, *map, true);
+        tactics_.incoming_raid_squad = tactics_.plan.defenders > 0 && tactics_.memory.incoming_raid_squad();
+        for (const auto& a : view.mine()) {
+            if (a.state != sim::UnitState::Walking) tactics_.mud_hump_until.erase(a.id);
+        }
         tactics_.fire_def_active = false;
         tactics_.sealed_in = standard_detail::own_hill_sealed_by_fire(view, *map, seat_);
         tactics_.base_fire_in = home.present && (tactics_.sealed_in || standard_detail::ring_walls_lit_count(view, home) > 0);
@@ -293,6 +299,11 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         if (t != seat_ && row.present && !row.dropped && !(view.ally() < sim::MAX_PLAYERS && t == view.ally()) && tactics_.memory.plays(t)) enemy_plays = true;
     }
     if (enemy_plays && view.ticks_left() > 2400) {
+        if (plan.r5_tactics && home.present && (tactics_.raid_pressure || MineTask::defensive_count(view, home) < 3u) &&
+            std::none_of(view.mine().begin(), view.mine().end(), [](const AntView& a) { return a.type == sim::AntType::Bomber && a.hp; })) {
+            auto& want = tactics_.wants[static_cast<size_t>(sim::AntType::Bomber)];
+            want = std::max<uint8_t>(want, 1);
+        }
         // the war batch: Bomber Ants for the mines, Fire Ants for the fire-in (the power-ups that the flowers let fall and those on the map; the pick-up trips are the ordinary ones)
         const Memory& mem_war = tactics_.memory;
         const bool has_ally = view.ally() < sim::MAX_PLAYERS && view.rows()[view.ally()].present && !view.rows()[view.ally()].dropped;
@@ -385,9 +396,46 @@ void StandardBot::think(const BotView& view, Orders& orders) {
             if (e.type == sim::AntType::Fire && e.team != view.ally() && e.tile.chebyshev_dist(home.origin) <= 12) hold_fire = true;
         }
     }
+    if (plan.r5_tactics && home.present) {
+        const bool threatened = std::any_of(view.others().begin(), view.others().end(), [&](const AntView& e) {
+            return e.team != view.ally() && e.hp && !e.holding &&
+                std::min(e.tile.chebyshev_dist(home.origin), e.tile.chebyshev_dist(home.raid)) <= 8 &&
+                std::none_of(view.piles().begin(), view.piles().end(), [&](const auto& pile) {
+                    return e.tile.chebyshev_dist(pile.anchor) <= 1 && e.tile.chebyshev_dist(home.raid) > 4;
+                });
+        });
+        auto& returns = tactics_.return_home_until;
+        for (auto it = returns.begin(); it != returns.end();) {
+            const auto* ant = standard_detail::find_ant(view.mine(), it->first);
+            if (!ant || ant->tile.chebyshev_dist(home.origin) <= 5 || now >= it->second) it = returns.erase(it);
+            else ++it;
+        }
+        for (const auto& a : view.mine()) {
+            const bool hold = (tactics_.incoming_raid_squad && a.id == tactics_.wall_keeper) || a.id == tactics_.hole_anchor || (threatened && returns.count(a.id) != 0);
+            if (!hold || a.hp <= 3 || a.holding || a.carried_points) {
+                ledger_.release(a.id, kHomePost);
+                continue;
+            }
+            const bool posted = ledger_.owner(a.id) == kHomePost;
+            if (ledger_.take(a.id, kHomePost) && (!posted || a.idle()) && a.takes_orders() &&
+                a.tile.chebyshev_dist(home.origin) > 4 && a.tile.chebyshev_dist(home.raid) > 4 && walk_reaches(*map, seat_, a.tile, home.queue)) {
+                for (auto& in : orders.edit()) {
+                    if (in.command.type != sim::CommandType::Stop) continue;
+                    auto& ids = in.command.ants;
+                    ids.erase(std::remove(ids.begin(), ids.end(), a.id), ids.end());
+                }
+                auto& pending = orders.edit();
+                pending.erase(std::remove_if(pending.begin(), pending.end(), [](const Intent& in) {
+                    return in.command.type == sim::CommandType::Stop && in.command.ants.empty();
+                }), pending.end());
+                orders.move({a.id}, home.queue, Priority::Urgent);
+            }
+        }
+    }
     if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context, hold_fire);
     pursuit_.step(context, fight_);
+    if (plan.r5_tactics) standard_detail::preserve_mud_walks(context, tactics_);
     // (cg=0 is the bot as it was: no guard either. On a walled map (the gate play, the field breach) the tasks order ants to places behind the walls that they are about to open with fire and bombs:
     // there the orders are theirs to judge, as before)
     if (plan.reach_guard && plan.cantgo_aware && !tactics_.gate_map && !tactics_.field_map) {
@@ -432,7 +480,59 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         }
         intents.swap(kept);
     }
-    if (plan.r5_tactics) survival_.veto(context);
+    if (plan.r5_tactics) {
+        survival_.veto(context);
+        accelerate_trips(context);
+    }
+}
+
+// Keep the actual HUD click (including detours and pickup intent) while
+// the same task owns the walk. Most trips start on dry land.
+void StandardBot::accelerate_trips(TaskContext& c) {
+    const auto& v = c.view;
+    if (!v.has_grid()) return;
+    auto& orders = c.orders.edit();
+    for (const auto& a : v.mine()) {
+        const auto owner = c.ledger.owner(a.id);
+        if (owner != kHarvest && owner != kPowerUps && owner != kGate && owner != kAid &&
+            owner != kSurvival && owner != kRetreat && owner != kSabotage) {
+            trips_.erase(a.id);
+            continue;
+        }
+        auto& trip = trips_[a.id];
+        if (trip.owner != owner) trip = {owner, {-1, -1}, false};
+        size_t index = orders.size();
+        bool blocked = false;
+        for (size_t i = 0; i < orders.size(); ++i) {
+            const auto& in = orders[i];
+            const auto& ids = in.command.ants;
+            if (std::find(ids.begin(), ids.end(), a.id) == ids.end()) continue;
+            if (in.chain || in.volley || in.command.type != sim::CommandType::GroupMove || index != orders.size()) {
+                blocked = true;
+                break;
+            }
+            index = i;
+            trip = {owner, {in.command.tile_x, in.command.tile_y}, in.pickup};
+        }
+        if (blocked) { trips_.erase(a.id); continue; }
+        const bool dispatch = index < orders.size();
+        if (!dispatch && a.state != sim::UnitState::Walking) continue;
+        const bool rescue = owner == kSurvival || owner == kRetreat;
+        if (!rescue && (ledger_.count(kFight) || ledger_.count(kSurvival))) continue;
+        if (a.hp <= 1 || (!rescue && std::any_of(v.others().begin(), v.others().end(), [&](const auto& e) {
+                return e.team != v.ally() && a.tile.chebyshev_dist(e.tile) <= 4;
+            }))) continue;
+        const auto goal = a.holding && !dispatch && owner == kHarvest ? c.map.hill(c.seat).entrance : trip.tile;
+        if (rescue && dispatch) tactics_.mud_hump_until.erase(a.id);
+        if (a.holding && a.tile.chebyshev_dist(c.map.hill(c.seat).entrance) <= 3) continue;
+        if (goal.x < 0 || (trip.pickup && !v.powerup_at(goal)) ||
+            !standard_detail::try_mud_hump_chain(c, a, goal, tactics_, rescue, trip.pickup)) continue;
+        if (dispatch) {
+            auto& ids = orders[index].command.ants;
+            ids.erase(std::remove(ids.begin(), ids.end(), a.id), ids.end());
+            if (ids.empty()) orders.erase(orders.begin() + static_cast<std::ptrdiff_t>(index));
+        }
+    }
 }
 
 // The gate play is on where the start analysis (GateInfo) finds every pile walled off from the seat's hill, also with the power-ups taken, and the island play (water, bridges, flights over channels)

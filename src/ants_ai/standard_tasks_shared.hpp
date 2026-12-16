@@ -10,6 +10,7 @@
 #include "ants_ai/bot_view.hpp"
 #include "ants_ai/defence.hpp"
 #include "ants_ai/map_info.hpp"
+#include "ants_ai/knock.hpp"
 #include "ants_ai/standard_tasks.hpp"
 #include "ants_sim/grid.hpp"
 #include "ants_sim/movement_tables.hpp"
@@ -138,17 +139,39 @@ inline int32_t sign_i32(int32_t v) noexcept { return v > 0 ? 1 : (v < 0 ? -1 : 0
 inline bool water_push_danger(const BotView& v, const AntView& victim, const AntView& attacker) noexcept {
     if (victim.type == sim::AntType::Swimmer || !v.has_grid()) return false;
     const sim::Grid& grid = v.grid();
-    const int32_t pdx = sign_i32(victim.tile.x - attacker.tile.x);
-    const int32_t pdy = sign_i32(victim.tile.y - attacker.tile.y);
-    if (pdx == 0 && pdy == 0) return false;
-    const int32_t reach = attacker.type == sim::AntType::Combat ? 4 : 2;
-    for (int32_t step = 1; step <= reach; ++step) {
-        const sim::TileCoord land{victim.tile.x + pdx * step, victim.tile.y + pdy * step};
-        if (grid.in_bounds(land) && grid.terrain_class_at(land) == sim::movement::kTerrainWater && !grid.get_cell(land).has_completed_bridge()) {
-            return true;
-        }
+    if (victim.tile == attacker.tile) return false;
+    auto from = attacker.tile;
+    auto pos = victim.tile;
+    const int range = knock_range(attacker.type);
+    for (int hit = 0; hit < (range == 1 ? 2 : 1); ++hit) {
+        const auto flight = knock_flight(grid, pos, from, range);
+        if (!flight.flies) break;
+        from = pos;
+        pos = flight.land;
+        if (grid.terrain_class_at(pos) == sim::movement::kTerrainWater && !grid.get_cell(pos).has_completed_bridge()) return true;
     }
     return false;
+}
+
+inline bool push_risk(const BotView& v, const AntView& a, uint32_t except = 0) {
+    for (const auto& e : v.others()) {
+        if (e.id == except || !e.hp || e.team == v.ally()) continue;
+        if (a.tile.chebyshev_dist(e.tile) <= (e.type == sim::AntType::Combat ? 3 : 2) && water_push_danger(v, a, e)) return true;
+    }
+    return false;
+}
+
+inline bool bomber_near(const BotView& v, sim::TileCoord tile) {
+    return std::any_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+        return e.team != v.ally() && e.hp && e.type == sim::AntType::Bomber && e.tile.chebyshev_dist(tile) <= 4;
+    });
+}
+
+inline bool protected_caster(const BotView& v, const Tactics& tactics, const AntView& a) {
+    return a.id == tactics.siege_caster && a.type == sim::AntType::Fire && v.has_grid() && v.grid().has_fire_at(a.tile) &&
+        !bomber_near(v, a.tile) && std::none_of(v.others().begin(), v.others().end(), [&](const AntView& e) {
+            return e.team != v.ally() && e.hp && e.type == sim::AntType::Fire;
+        });
 }
 
 // Pick a safe escape tile up to 4 tiles from `from` that moves away from `threat` and away from unbridged water/mud, preferring `preferred` (e.g. own hill).
@@ -165,7 +188,7 @@ inline sim::TileCoord safe_escape_tile(const BotView& v, uint8_t seat, sim::Tile
             const int32_t dist = std::max(std::abs(dx), std::abs(dy));
             if (dist < 2 || dist > 4) continue;
             const sim::TileCoord t{from.x + dx, from.y + dy};
-            if (!grid.in_bounds(t) || v.powerup_at(t) != nullptr || grid.has_fire_at(t) || occupied(v, t)) continue;
+            if (!grid.in_bounds(t) || v.powerup_at(t) != nullptr || grid.has_fire_at(t) || grid.has_bomb_at(t) || occupied(v, t)) continue;
             if (!MapInfo::walkable(grid, seat, t, v.walk_context())) continue;
             // Count water tiles within 2 steps of candidate (strongly penalize water edges)
             int32_t water_near = 0;
@@ -207,56 +230,73 @@ inline uint32_t mud_hump_gap(sim::AntType type, int32_t dx, int32_t dy) noexcept
     return neg ? 17u : 16u;
 }
 
-// If `ant` stands on mud and has 2+ consecutive walkable mud tiles along the straight/diagonal heading toward `goal`,
-// emit a 2..4-step timed Orders::chain alternating two distinct valid destination tiles (`dest_a` / `dest_b`) so go_to() snaps
-// the ant forward to tile centre after each mud border crossing (100% HUD-parity GroupMove clicks, zero filtered orders).
-inline bool try_mud_hump_chain(TaskContext& c, const AntView& ant, sim::TileCoord goal) {
-    const BotView& v = c.view;
-    if (!v.has_grid()) return false;
-    const sim::Grid& grid = v.grid();
-    if (!grid.in_bounds(ant.tile) || grid.terrain_class_at(ant.tile) != sim::movement::kTerrainMud) return false;
-    const int32_t dx = sign_i32(goal.x - ant.tile.x);
-    const int32_t dy = sign_i32(goal.y - ant.tile.y);
-    if (dx == 0 && dy == 0) return false;
-    const auto tile_clear = [&](sim::TileCoord t) -> bool {
-        if (!grid.in_bounds(t) || v.powerup_at(t) != nullptr || grid.has_fire_at(t) || occupied(v, t)) return false;
-        if (grid.has_bomb_at(t)) return false;
-        return MapInfo::walkable(grid, c.seat, t, v.walk_context());
+void preserve_mud_walks(TaskContext& c, Tactics& tactics);
+
+inline bool active_mud_walk(const BotView& v, const AntView& a, const Tactics& tactics) {
+    const auto it = tactics.mud_hump_until.find(a.id);
+    if (!tactics.plan.r5_tactics || a.state != sim::UnitState::Walking || it == tactics.mud_hump_until.end() ||
+        v.tick() >= it->second || tactics.base_fire_in || push_risk(v, a)) return false;
+    for (const auto& b : v.bombs()) if (b.tile.chebyshev_dist(a.tile) <= 5) return false;
+    for (const auto& e : v.others()) if (e.team != v.ally() && e.tile.chebyshev_dist(a.tile) <= 4) return false;
+    return true;
+}
+
+// Use successive distinct clicks. Each new order snaps to the centre of
+// the tile just entered. Preserve the final interaction (food, pickup, bank).
+inline bool try_mud_hump_chain(TaskContext& c, const AntView& ant, sim::TileCoord goal, Tactics& tactics,
+                               bool urgent = true, bool pickup = false) {
+    const auto& v = c.view;
+    if (!tactics.plan.r5_tactics || !v.has_grid() || !ant.takes_orders() || v.has_pending_path(ant.id) ||
+        v.tick() < tactics.next_mud_chain || v.tick() < tactics.mud_hump_until[ant.id]) return false;
+    const auto& g = v.grid();
+    const auto safe = [&](sim::TileCoord t) {
+        return g.in_bounds(t) && !g.has_bomb_at(t) && !g.has_fire_at(t) &&
+               g.terrain_class_at(t) != sim::movement::kTerrainWater && !g.get_cell(t).has_completed_bridge();
     };
-    int32_t mud_steps = 0;
-    sim::TileCoord last_ok = ant.tile;
-    for (int32_t s = 1; s <= 4; ++s) {
-        const sim::TileCoord step_tile{ant.tile.x + dx * s, ant.tile.y + dy * s};
-        if (!tile_clear(step_tile)) break;
-        last_ok = step_tile;
-        if (grid.terrain_class_at(step_tile) == sim::movement::kTerrainMud) ++mud_steps;
-        else break;
-    }
-    if (mud_steps < 2 || last_ok == ant.tile) return false;
-    // Choose two distinct valid destination tiles along the same heading so group_click_skips never skips an alternating click.
-    const sim::TileCoord dest_a = last_ok;
-    sim::TileCoord dest_b{-1, -1};
-    const sim::TileCoord beyond{last_ok.x + dx, last_ok.y + dy};
-    if (tile_clear(beyond)) {
-        dest_b = beyond;
-    } else if (mud_steps >= 2) {
-        const sim::TileCoord prev{last_ok.x - dx, last_ok.y - dy};
-        if (prev != ant.tile && tile_clear(prev)) dest_b = prev;
-    }
-    if (dest_b.x < 0 || dest_b == dest_a) return false;
-    const uint32_t gap = mud_hump_gap(ant.type, dx, dy);
-    const size_t clicks = static_cast<size_t>(std::min<int32_t>(mud_steps, 4));
+    if (!safe(ant.tile) || g.terrain_class_at(ant.tile) != sim::movement::kTerrainMud || !safe(goal) ||
+        (v.powerup_at(goal) && !pickup) || goal.chebyshev_dist(ant.tile) < 2) return false;
+    if (!urgent && (tactics.base_fire_in || c.orders.intents().size() > 2u ||
+        std::any_of(v.others().begin(), v.others().end(), [&](const auto& e) {
+            return e.team != v.ally() && ant.tile.chebyshev_dist(e.tile) <= 5;
+        }) ||
+        std::any_of(c.orders.intents().begin(), c.orders.intents().end(), [](const Intent& in) {
+            return in.priority == Priority::Urgent || in.chain != 0;
+        }))) return false;
+    auto pos = ant.tile;
     std::vector<ChainStep> steps;
-    steps.reserve(clicks);
-    for (size_t i = 0; i < clicks; ++i) {
-        ChainStep cs;
-        cs.tile = (i % 2 == 0) ? dest_a : dest_b;
-        cs.pickup = false;
-        cs.gap_lo = i == 0 ? 0u : gap;
-        cs.gap_hi = i == 0 ? 0u : gap + 2u;
-        steps.push_back(cs);
+    uint32_t gap = 0;
+    for (int i = 0; i < 3 && pos != goal; ++i) {
+        const int heading = sim::movement::dir_from_delta(goal.y - pos.y, goal.x - pos.x);
+        bool found = false;
+        for (int delta : {0, 1, -1}) {
+            const auto d = sim::movement::dir_delta(static_cast<uint8_t>((heading + delta + 8) % 8));
+            const sim::TileCoord t{pos.x + d.dcol, pos.y + d.drow};
+            if (!safe(t) || g.terrain_class_at(t) != sim::movement::kTerrainMud || occupied(v, t) ||
+                v.powerup_at(t) || !MapInfo::walkable(g, c.seat, t, v.walk_context()) ||
+                t.chebyshev_dist(goal) > pos.chebyshev_dist(goal) ||
+                std::any_of(steps.begin(), steps.end(), [&](const ChainStep& step) { return step.tile == t; })) continue;
+            AntView probe = ant;
+            probe.tile = t;
+            if (push_risk(v, probe)) continue;
+            steps.push_back({t, false, gap, gap ? gap + 2u : 0u});
+            gap = mud_hump_gap(ant.type, d.dcol, d.drow);
+            pos = t;
+            found = true;
+            break;
+        }
+        if (!found) break;
     }
-    c.orders.chain(ant.id, steps, Priority::Urgent);
+    if (steps.size() < 2 || pos.chebyshev_dist(goal) >= ant.tile.chebyshev_dist(goal)) return false;
+    if (pos != goal) steps.push_back({goal, pickup, gap, gap + 2u});
+    // Only the head competes for urgency. Timed follow-ups may expire
+    // instead of borrowing a click needed by an intervening fight.
+    const size_t head = c.orders.intents().size();
+    c.orders.chain(ant.id, steps, Priority::Background);
+    c.orders.edit()[head].priority = urgent ? Priority::Urgent : Priority::Normal;
+    uint64_t until = v.tick() + 12u;
+    for (const auto& step : steps) until += step.gap_hi;
+    tactics.mud_hump_until[ant.id] = until;
+    tactics.next_mud_chain = until + (urgent ? 0u : 40u);
     return true;
 }
 

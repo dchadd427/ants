@@ -93,6 +93,8 @@ private:
         uint64_t decided{0};
         uint64_t sent{kPending};             // the tick the last attack order LEFT (kPending: none, or it has not left yet); 0: never ordered
         bool ordered{false};
+        bool staging{false};
+        sim::TileCoord clicked{-1, -1};
         uint8_t target_hp{0};
     };
     struct Fight {
@@ -459,6 +461,7 @@ private:
 /// six tiles of the own hill. Every job is
 /// checked with the engine's own prediction (a cursor that shows the target cursor), as the counters' are.
 class MineTask final : public Task {
+    std::map<uint32_t, uint64_t> mine_after_;
 public:
     MineTask(TaskId id, Tactics& tactics) : Task(id), tactics_(tactics) {}
     const char* name() const noexcept override { return "mines"; }
@@ -467,6 +470,7 @@ public:
     void finish(AntLedger& ledger) override;
 
     // ---- for the tests and the reports ----
+    static uint32_t defensive_count(const BotView& view, const HillInfo& hill);
     uint32_t planted() const noexcept { return planted_; }
     /// Of those, the mines laid round the own hill (home mines)
     uint32_t home_planted() const noexcept { return home_planted_; }
@@ -507,8 +511,8 @@ private:
     void collect_pile_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_island_targets(TaskContext& context, std::vector<Target>& out) const;
     void collect_gate_targets(TaskContext& context, std::vector<Target>& out) const;
-    void collect_home_targets(TaskContext& context, std::vector<Target>& out) const;
-    void collect_raid_targets(TaskContext& context, std::vector<Target>& out) const;
+    void collect_home_targets(TaskContext& context, std::vector<Target>& out, bool early = false) const;
+    void collect_raid_targets(TaskContext& context, std::vector<Target>& out, bool early = false) const;
     Tactics& tactics_;
     std::map<uint32_t, Job> jobs_;                       // by the Bomber's id
     std::map<int64_t, uint64_t> cool_;                   // tile -> not before this tick (a mine just went, or a job failed there)
@@ -585,6 +589,7 @@ public:
 private:
     static constexpr uint64_t kPending = ~uint64_t{0};
     struct Raid {
+        sim::TileCoord resume{-1, -1};
         uint8_t team{0};
         uint64_t decided{0};
         uint64_t sent{kPending};
@@ -749,10 +754,13 @@ private:
         uint64_t decided{0};
         uint64_t sent{kPending};
         bool ordered{false};
+        uint32_t victim{0};
     };
     void disband(TaskContext& context, uint64_t now);
     Tactics& tactics_;
     std::map<uint32_t, Member> force_;
+    bool comeback_{false};
+    bool engaged_{false};
     bool active_{false};
     bool assault_{false};
     int target_{-1};
@@ -773,6 +781,10 @@ private:
 /// them out (its own Fire Ant, if it has one) or they burn out (3,600 ticks). The ant is claimed only while it has a tile to light that its cursor would accept, one order at a time (every tile
 /// is ordered again after 150 ticks at the earliest), and is given back to the economy when the ring stands. It claims no ant of a higher rank and no ant that holds food.
 class SabotageTask final : public Task {
+    bool siege(TaskContext& c, const HillInfo& hill);
+    sim::TileCoord anchor_{-1, -1};
+    sim::TileCoord stand_{-1, -1};
+    uint64_t retry_{0};
 public:
     SabotageTask(TaskId id, Tactics& tactics) : Task(id), tactics_(tactics) {}
     const char* name() const noexcept override { return "sabotage"; }

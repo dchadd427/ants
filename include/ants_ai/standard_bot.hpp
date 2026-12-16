@@ -251,6 +251,7 @@ public:
     static constexpr TaskId kRetreat = 37;
     static constexpr TaskId kSurvival = 38;
     static constexpr TaskId kRingBlock = 39;
+    static constexpr TaskId kHomePost = 40;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -382,6 +383,13 @@ private:
     const MapInfo* map_{nullptr};
     AntLedger ledger_;
     Tactics tactics_;
+    struct Trip {
+        TaskId owner;
+        sim::TileCoord tile;
+        bool pickup;
+    };
+    std::map<uint32_t, Trip> trips_;
+    void accelerate_trips(TaskContext& c);
     HarvestTask harvest_;
     FightTask fight_;
     CarrierAidTask aid_;

@@ -1,4 +1,5 @@
 #include "ants_ai/standard_tasks.hpp"
+#include "ants_ai/opportunity_task.hpp"
 #include "standard_tasks_shared.hpp"
 
 #include <algorithm>
@@ -88,9 +89,11 @@ bool RaidTask::black(uint8_t team, uint64_t tick) const noexcept {
 }
 
 void RaidTask::on_command(const sim::Command& command, Bot::Fate fate, uint64_t tick) {
-    if (command.type != sim::CommandType::GroupSpecial || command.ants.size() != 1) return;
+    const bool move = tactics_.plan.r5_tactics && command.type == sim::CommandType::GroupMove;
+    if ((!move && command.type != sim::CommandType::GroupSpecial) || command.ants.size() != 1) return;
     const auto it = raids_.find(command.ants[0]);
     if (it == raids_.end() || it->second.sent != kPending) return;
+    if (move && it->second.resume != sim::TileCoord{command.tile_x, command.tile_y}) return;
     if (fate == Bot::Fate::Sent) {
         it->second.sent = tick;
         return;
@@ -281,8 +284,11 @@ bool RaidTask::launch(TaskContext& c, const AntView& thief) {
             }
             if (click.x < 0) continue;                                                      // (the whole mound is covered by ants: the next look)
         }
-        c.orders.special(thief.id, click, Priority::Normal);
+        // A move click on an enemy mound also starts a Thief raid.
+        if (!standard_detail::try_mud_hump_chain(c, thief, click, tactics_, false))
+            c.orders.special(thief.id, click, Priority::Normal);
         Raid r;
+        r.resume = click;
         r.team = t;
         r.decided = now;
         r.origin = thief.tile;
@@ -495,6 +501,8 @@ void RaidTask::step(TaskContext& c) {
                 continue;
             }
             if (tactics_.plan.raid_recheck && r.sent != kPending && a.state == sim::UnitState::Walking && recheck(c, a, it)) continue;     // the hole is shut: another hill, or home
+            if (r.sent != kPending && a.state == sim::UnitState::Walking && r.resume.x >= 0 &&
+                standard_detail::try_mud_hump_chain(c, a, r.resume, tactics_, false)) continue;
             if (r.sent != kPending && a.idle() && now >= r.sent + 40u) {
                 if (a.tile.chebyshev_dist(r.origin) <= 1) {                             // it never got going: the way is shut (a wall that came up, nobody can reach)
                     black_[r.team] = now + tactics_.plan.raid_black_ticks;
@@ -886,6 +894,7 @@ void RushTask::disband(TaskContext& c, uint64_t now) {
     if (active_) paused_until_ = now + kRushPauseTicks;
     active_ = false;
     assault_ = false;
+    comeback_ = engaged_ = false;
     target_ = -1;
     rally_ = sim::TileCoord{-1, -1};
 }
@@ -904,14 +913,15 @@ void RushTask::step(TaskContext& c) {
     }
     const HillInfo* foe_hill = st.leader >= 0 ? &c.map.hill(static_cast<uint8_t>(st.leader)) : nullptr;
     const bool leader_ok = foe_hill != nullptr && foe_hill->present && !v.rows()[static_cast<size_t>(st.leader)].dropped;
+    const bool comeback = plan.r5_tactics && plan.behind_war && st.deficit >= 600 && now >= 4800u && v.ticks_left() >= 1800u;
     const bool deficit_ok = st.war >= plan.rush_tier && st.deficit >= static_cast<int32_t>(plan.rush_deficit);
     if (active_) {                                                                    // is it over?
         const bool caught_up = st.war < plan.rush_tier && st.deficit < static_cast<int32_t>(plan.rush_deficit / 2);
-        if (!leader_ok || st.leader != target_ || caught_up || now > started_ + plan.rush_ticks || v.ticks_left() <= kRushLastTicks) {
+        if (!leader_ok || st.leader != target_ || caught_up || (!engaged_ && now > started_ + plan.rush_ticks) || v.ticks_left() <= kRushLastTicks) {
             disband(c, now);
             return;
         }
-    } else if (!leader_ok || !deficit_ok || now < plan.rush_after || now < paused_until_ || v.ticks_left() < plan.rush_min_left) {
+    } else if (!leader_ok || now < paused_until_ || (!comeback && (!deficit_ok || now < plan.rush_after || v.ticks_left() < plan.rush_min_left))) {
         if (!force_.empty()) disband(c, now);
         return;
     }
@@ -919,7 +929,7 @@ void RushTask::step(TaskContext& c) {
     // 1. the members that are still ours and fit (an ant that picked up food or got hurt leaves; it is called again when it is well and empty-handed)
     for (auto it = force_.begin(); it != force_.end();) {
         const AntView* a = find_ant(v.mine(), it->first);
-        const bool gone = a == nullptr || c.ledger.owner(it->first) != id() || a->hp < kMinFightHp || a->holding || a->carried_points > 0 || (tactics_.wall_demand && it->first == tactics_.wall_keeper);
+        const bool gone = a == nullptr || c.ledger.owner(it->first) != id() || a->hp < kMinFightHp || a->holding || a->carried_points > 0 || (!engaged_ && tactics_.wall_demand && it->first == tactics_.wall_keeper);
         if (gone) {
             if (a != nullptr && c.ledger.owner(it->first) == id()) c.ledger.release(it->first, id());
             it = force_.erase(it);
@@ -931,8 +941,8 @@ void RushTask::step(TaskContext& c) {
     // 2. the ants to call: every one that holds no food and that no task of the pick-ups' rank holds
     std::vector<const AntView*> cands;
     for (const AntView& a : v.mine()) {
-        if (force_.count(a.id) != 0) continue;
-        if (!can_strike(v, a, plan.r3_tactics || plan.r5_tactics) || (a.type == sim::AntType::Worker && !tactics_.plan.rush_workers)) continue;
+        if (force_.count(a.id) != 0 || (plan.r5_tactics && a.id == tactics_.hole_anchor)) continue;
+        if (!can_strike(v, a, plan.r3_tactics || plan.r5_tactics) || (a.type == sim::AntType::Worker && !comeback && !comeback_ && !tactics_.plan.rush_workers)) continue;
         if (tactics_.wall_demand && a.id == tactics_.wall_keeper) continue;           // (the Fire Ant that keeps the walls of the thief hole stays while a thief threatens, as it does for the duel)
         const TaskId owner = c.ledger.owner(a.id);
         if (owner != kNoTask && (c.ledger.rank(owner) == 3 || c.ledger.rank(owner) >= c.ledger.rank(id()))) continue;       // a pick-up, a raid, the sabotage, the islands; a fight (the ledger gives nothing to a task of the same rank)
@@ -949,7 +959,7 @@ void RushTask::step(TaskContext& c) {
         return theirs;
     };
     if (!active_) {
-        if (force_.size() + cands.size() < kRushMinForce) return;
+        if (force_.size() + cands.size() < (comeback ? 3u : kRushMinForce)) return;
         Strength own;
         for (const auto& m : force_) {
             const AntView* a = find_ant(v.mine(), m.first);
@@ -967,6 +977,7 @@ void RushTask::step(TaskContext& c) {
             return;
         }
         active_ = true;
+        comeback_ = comeback;
         assault_ = false;
         target_ = st.leader;
         started_ = now;
@@ -977,13 +988,26 @@ void RushTask::step(TaskContext& c) {
         if (!c.ledger.take(a->id, id())) continue;
         force_[a->id] = Member{};
     }
-    if (force_.size() < 2) {
+    if (force_.empty() || (!engaged_ && force_.size() < 2)) {
         disband(c, now);
         return;
     }
     const HillInfo& hill = c.map.hill(static_cast<uint8_t>(target_));
     const uint8_t friend_team = v.rows()[static_cast<size_t>(target_)].ally;
 
+    if (comeback_ && !engaged_) {
+        for (const auto& a : v.mine()) {
+            if (!force_.count(a.id)) continue;
+            if (a.tile.chebyshev_dist(hill.origin) <= 12) engaged_ = true;
+            for (const auto& e : v.others()) {
+                if (e.team == target_ && e.hp && a.tile.chebyshev_dist(e.tile) <= 12) engaged_ = true;
+            }
+        }
+        if (engaged_) {
+            assault_ = true;
+            for (auto& member : force_) member.second.ordered = false;
+        }
+    }
     // 3. gathered?
     if (!assault_) {
         if (rally_.x >= 0 && (v.powerup_at(rally_) != nullptr || v.grid().has_fire_at(rally_))) rally_ = rally_tile(c, static_cast<uint8_t>(target_));     // (a power-up landed on it, or it burns: no move onto it is accepted)
@@ -994,7 +1018,7 @@ void RushTask::step(TaskContext& c) {
         }
         if (rally_.x < 0 || there * 10u >= force_.size() * 7u || now > started_ + kGatherTicks) assault_ = true;
     }
-    if (assault_) {
+    if (assault_ && !engaged_) {
         Strength own;
         for (const auto& m : force_) {
             const AntView* a = find_ant(v.mine(), m.first);
@@ -1012,7 +1036,7 @@ void RushTask::step(TaskContext& c) {
     if (assault_) {
         for (const AntView& e : v.others()) {
             if (e.team != target_ && e.team != friend_team) continue;
-            if (!attackable(v, e) || e.tile.chebyshev_dist(hill.queue) > kRushRadius) continue;
+            if (!attackable(v, e) || (!engaged_ && e.tile.chebyshev_dist(hill.queue) > kRushRadius)) continue;
             targets.push_back(&e);
         }
     }
@@ -1027,7 +1051,7 @@ void RushTask::step(TaskContext& c) {
         if (!mem.ordered) need = a->takes_orders();
         else if (mem.sent != kPending) need = a->idle() && now >= mem.sent + 6u && !v.has_pending_path(a->id);
         else need = now > mem.decided + 200u;
-        if (!need) continue;
+        if (!need && (!engaged_ || !a->takes_orders() || mem.sent == kPending || now < mem.sent + 6u)) continue;
         if (!assault_) {
             if (rally_.x >= 0 && a->tile.chebyshev_dist(rally_) > 2) {
                 mem.ordered = true;
@@ -1040,12 +1064,22 @@ void RushTask::step(TaskContext& c) {
         const AntView* best = nullptr;
         int32_t best_key = 0;
         for (const AntView* e : targets) {
-            const int32_t key = a->tile.chebyshev_dist(e->tile) * 4 - (e->holding ? 24 : 0) - (e->type == sim::AntType::Combat ? 8 : 0);
+            const int32_t gap = a->tile.chebyshev_dist(e->tile);
+            if (engaged_ && ((gap > 12 && e->tile.chebyshev_dist(hill.queue) > kRushRadius) ||
+                             !walk_reaches(c.map, c.seat, a->tile, e->tile))) continue;
+            // Keep closing on a live opponent instead of switching on every step.
+            if (engaged_ && e->id == mem.victim && gap <= 12) {
+                best = e;
+                break;
+            }
+            const int32_t key = engaged_ ? gap * 4 + e->hp : gap * 4 - (e->holding ? 24 : 0) - (e->type == sim::AntType::Combat ? 8 : 0);
             if (best == nullptr || key < best_key) {
                 best = e;
                 best_key = key;
             }
         }
+        if (!need && (!best || best->id == mem.victim)) continue;
+        mem.victim = best ? best->id : 0u;
         mem.ordered = true;
         mem.decided = now;
         mem.sent = kPending;

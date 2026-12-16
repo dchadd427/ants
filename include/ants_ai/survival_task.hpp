@@ -7,7 +7,7 @@ namespace ants::ai {
 
 class SurvivalTask {
 public:
-    void step(TaskContext& context, const Tactics& tactics);
+    void step(TaskContext& context, Tactics& tactics);
     void veto(TaskContext& context) const;
 
 private:

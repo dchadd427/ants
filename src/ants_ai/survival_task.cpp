@@ -23,27 +23,47 @@ bool at_risk(const BotView& v, const AntView& a, const AntView& e) {
     if (e.team == v.ally() || !e.hp || busy_ticks(e.state) == kNoContact ||
         a.tile.chebyshev_dist(e.tile) > (e.type == Type::Combat ? 4 : 3)) return false;
     if (a.type == Type::Fire && e.type != Type::Fire && v.grid().has_fire_at(a.tile)) return false;
-    return knock_landing(v, e, a).dangerous();
+    return knock_landing(v, e, a).dangerous() || standard_detail::water_push_danger(v, a, e);
 }
 
-Tile safe_escape_tile(const BotView& v, const AntView& a, const AntView& threat) {
+Tile safe_escape_tile(const BotView& v, const AntView& a, const AntView& threat, const Tactics& tactics, Tile home, bool arc = false) {
+    Tile best{-1, -1};
+    int high = -100000;
     const auto line = sim::movement::dir_from_delta(a.tile.y - threat.tile.y, a.tile.x - threat.tile.x);
-    for (int offset : {2, -2, 3, -3, 1, -1}) {
+    for (int offset : {2, -2, 3, -3, 1, -1, 4, 0}) {
+        int margin = 0;
         const auto delta = sim::movement::dir_delta(static_cast<uint8_t>((line + offset + 8) % 8));
         AntView moved = a;
-        moved.tile = {a.tile.x + delta.dcol, a.tile.y + delta.drow};
-        if (!v.grid().in_bounds(moved.tile)) continue;
-        const bool special_ground = (a.type == Type::Fire && v.grid().has_fire_at(moved.tile)) ||
-                                    (a.type == Type::Swimmer && v.grid().terrain_class_at(moved.tile) == sim::movement::kTerrainWater);
-        if ((!special_ground && !MapInfo::walkable(v.grid(), a.team, moved.tile, v.walk_context())) ||
-            standard_detail::occupied(v, moved.tile) || v.grid().has_bomb_at(moved.tile)) continue;
-        if (std::none_of(v.others().begin(), v.others().end(), [&](const auto& e) { return at_risk(v, moved, e); })) return moved.tile;
+        for (int step = 1; step <= (arc ? 4 : 1); ++step) {
+            moved.tile = {a.tile.x + step * delta.dcol, a.tile.y + step * delta.drow};
+            const auto& g = v.grid();
+            const auto t = moved.tile;
+            if (!g.in_bounds(t) || g.has_bomb_at(t) || v.powerup_at(t) || standard_detail::occupied(v, t)) break;
+            const auto idx = standard_detail::tile_index(g, t);
+            if (a.type != Type::Swimmer && g.get_cell(t).has_completed_bridge() &&
+                idx < tactics.bridge_life.size() && tactics.bridge_life[idx] < 160) break;
+            const bool refuge = a.type == Type::Fire && g.has_fire_at(t);
+            if (!refuge && !(a.type == Type::Swimmer && g.terrain_class_at(t) == sim::movement::kTerrainWater) &&
+                !MapInfo::walkable(g, a.team, t, v.walk_context())) break;
+            if (std::any_of(v.others().begin(), v.others().end(), [&](const auto& e) { return at_risk(v, moved, e); })) break;
+            for (int y = -2; y <= 2; ++y) for (int x = -2; x <= 2; ++x) {
+                const Tile w{t.x + x, t.y + y};
+                if (g.in_bounds(w) && g.terrain_class_at(w) == sim::movement::kTerrainWater && !g.get_cell(w).has_completed_bridge())
+                    margin += t.chebyshev_dist(w) <= 1 ? 50 : 8;
+            }
+            if (g.terrain_class_at(t) == sim::movement::kTerrainMud) margin += 18;
+            const int progress = std::abs(a.tile.x - home.x) + std::abs(a.tile.y - home.y)
+                               - std::abs(t.x - home.x) - std::abs(t.y - home.y);
+            const int score = (refuge ? 120 : 0) + step * 16 - margin + (arc ? 14 * progress : 0) - 11 * t.chebyshev_dist(home) +
+                5 * t.chebyshev_dist(threat.tile) - (arc && !a.holding ? 32 : 64) * std::abs(std::abs(offset) - 2);
+            if (score > high) { high = score; best = t; }
+        }
     }
-    return {-1, -1};
+    return best;
 }
 }  // namespace
 
-void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
+void SurvivalTask::step(TaskContext& c, Tactics& tactics) {
     const auto& v = c.view;
     const auto& hill = c.map.hill(c.seat);
     const uint64_t now = v.tick();
@@ -56,12 +76,30 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
     std::vector<uint32_t> home;
     for (const auto& a : v.mine()) {
         Job& job = jobs_[a.id];
+        // Yield a healing walk before it reaches a failing bridge. Once
+        // on the span, the island guard may have too little time to turn.
+        if (tactics.plan.r5_tactics && tactics.island_play && job.healing && a.type != Type::Swimmer && v.has_grid()) {
+            bool expiring = false;
+            for (int y = -3; y <= 3 && !expiring; ++y) for (int x = -3; x <= 3; ++x) {
+                const Tile tile{a.tile.x + x, a.tile.y + y};
+                if (!v.grid().in_bounds(tile) || !v.grid().get_cell(tile).has_completed_bridge()) continue;
+                const auto idx = standard_detail::tile_index(v.grid(), tile);
+                if (idx < tactics.bridge_life.size() && tactics.bridge_life[idx] < 160) expiring = true;
+            }
+            if (expiring) continue;
+        }
         const bool airborne = a.state == State::Knockback || a.state == State::Flinch;
         job.landing = job.airborne && !airborne;
         job.airborne = airborne;
         if (a.hp >= sim::AntUnit::MAX_HP) job.healing = false;
         const bool stunned = a.state == State::Stunned;
         const bool ready = standard_detail::orderable_now(a, true);
+        if (standard_detail::protected_caster(v, tactics, a)) continue;
+        const auto strike_once = [&](const AntView& foe) {
+            if (now < job.retry || v.has_pending_path(a.id) || !ready) return;
+            c.orders.attack({a.id}, foe.tile, Priority::Urgent);
+            job.retry = now + (stunned ? 6u : 10u);
+        };
         const AntView* lethal = nullptr;
         const AntView* hazard = nullptr;
         const AntView* nearest = nullptr;
@@ -84,11 +122,49 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
             if (finish(v, hill, a, e)) lethal = &e;
             if (v.has_grid() && at_risk(v, a, e)) hazard = &e;
         }
-        if (a.hp <= 3 && lethal && ready && c.ledger.take(a.id, survival)) {
-            c.orders.attack({a.id}, lethal->tile);
+        const bool loaded = a.type == Type::Thief && (a.holding || a.carried_points > 0);
+        const bool specialist = a.type == Type::Fire || a.type == Type::Bomber;
+        const bool wounded = a.hp <= 4 && (specialist || a.type == Type::Combat);
+        if (a.hp <= 3 && lethal && !loaded && !job.healing && ready && !standard_detail::push_risk(v, a, lethal->id) &&
+            c.ledger.owner(a.id) != StandardBot::kRetreat && c.ledger.take(a.id, survival)) {
+            strike_once(*lethal);
             continue;
         }
         const int32_t distance = nearest ? a.tile.chebyshev_dist(nearest->tile) : kNoContact;
+        // Check the exit again on the first loaded look. A bomb can have
+        // appeared after infiltration started, before the automatic walk home.
+        const bool mined = loaded && std::any_of(v.bombs().begin(), v.bombs().end(), [&](const auto& b) {
+            return b.owner != a.team && b.owner != v.ally() && a.tile.chebyshev_dist(b.tile) <= 2;
+        });
+        // Across a channel a visible ant may be unable to pursue. Keep a
+        // safe crossing unless it can actually reach the returning Thief.
+        const bool pursued = loaded && distance <= 4 && (!tactics.island_play || hazard ||
+            earliest_enemy_contact_ticks(v, a.tile, 24) <= 24);
+        if (loaded && a.hp > 1 && a.tile.chebyshev_dist(hill.entrance) > 3 &&
+            (mined || pursued || (a.hp <= 6 && now < job.hurt_until) || now < job.evade_until)) {
+            if (c.ledger.take(a.id, survival) && ready && now >= job.retry &&
+                (now >= job.evade_until || job.landing || stunned || a.idle() || hazard)) {
+                AntView source;
+                source.tile = a.tile;
+                if (mined) for (const auto& b : v.bombs()) if (a.tile.chebyshev_dist(b.tile) <= 2) source.tile = b.tile;
+                const auto dest = safe_escape_tile(v, a, nearest && distance <= 4 ? *nearest : source, tactics, hill.entrance, true);
+                if (dest.x >= 0 && (!tactics.island_play || hazard || mined ||
+                    dest.chebyshev_dist(hill.entrance) < a.tile.chebyshev_dist(hill.entrance))) {
+                    c.orders.move({a.id}, dest, Priority::Urgent);
+                    job.evade_until = now + 40u;
+                    job.retry = now + 16u;
+                    continue;
+                }
+            } else continue;
+        }
+        const bool preventive = wounded && (a.hp <= 3 || distance <= 5 || now < job.hurt_until ||
+            a.tile.chebyshev_dist(hill.queue) > 8 || c.ledger.owner(a.id) == StandardBot::kRetreat);
+        if (hazard && !loaded && !wounded && a.type != Type::Thief && !knock_landing(v, *hazard, a).dangerous() &&
+            v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainMud) {
+            tactics.retreat_requests.push_back(a.id);
+            tactics.retreat_threats[a.id] = hazard->tile;
+            continue;
+        }
         const bool top_up = ((a.type == Type::Combat || a.type == Type::Fire) && a.hp <= 6) ||
                             ((a.type == Type::Bomber || a.type == Type::Thief) && a.hp <= 4);
         if (job.healing && a.state == State::EnteringBase) {
@@ -96,17 +172,28 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
             continue;
         }
         const bool defending = thief_at_own_hole && a.hp >= 5 && a.tile.chebyshev_dist(hill.raid) <= 5;
-        if (v.hill_enterable() && (job.healing || a.hp <= 3 || (top_up && !defending && a.tile.chebyshev_dist(hill.queue) <= 9))) {
+        if (v.hill_enterable() && (preventive || job.healing || a.hp <= 3 || (top_up && !defending && a.tile.chebyshev_dist(hill.queue) <= 9))) {
             const int32_t walk = home_distance(v, a, hill);
-            if (walk < kNoContact && (job.healing || a.hp <= 2 || (top_up && walk <= 8) ||
+            if (walk < kNoContact && (preventive || job.healing || a.hp <= 2 || (top_up && walk <= 8) ||
                 (a.hp <= 3 && (walk <= 18 || distance <= 5 || now < job.hurt_until))) && c.ledger.take(a.id, survival)) {
-                if (ready && (!job.healing || stunned || job.landing || now >= job.retry)) {
-                    home.push_back(a.id);
+                if (ready && (!job.healing || job.landing || now >= job.retry)) {
+                    const Tile side = hazard && a.hp > 1 ? safe_escape_tile(v, a, *hazard, tactics, hill.entrance, true) : Tile{-1, -1};
+                    if (side.x >= 0) c.orders.move({a.id}, side, Priority::Urgent);
+                    else home.push_back(a.id);
                     job.retry = now + (a.idle() ? 16u : 80u);
                 }
                 job.healing = true;
                 continue;
             }
+        }
+        if (preventive && (nearest || job.healing)) {
+            c.ledger.take(a.id, survival);
+            if (ready && nearest && distance <= 5 && now >= job.retry) {
+                const auto side = safe_escape_tile(v, a, *nearest, tactics, hill.entrance, true);
+                if (side.x >= 0) c.orders.move({a.id}, side, Priority::Urgent);
+                job.retry = now + 16u;
+            }
+            continue;
         }
         if (!ready || !nearest || !v.has_grid()) continue;
         // Reserve the escape while its click is in transit. Repeating it every
@@ -120,7 +207,7 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
         if (a.type == Type::Fire && !fire_near && distance <= 2 && !thief_at_own_hole &&
             (combat_near || nearby >= 2 || a.hp <= 5)) {
             if (!combat_near && strike && !hazard && c.ledger.take(a.id, survival)) {
-                c.orders.attack({a.id}, strike->tile);
+                strike_once(*strike);
                 continue;
             }
             Tile refuge{-1, -1};
@@ -142,13 +229,13 @@ void SurvivalTask::step(TaskContext& c, const Tactics& tactics) {
                 continue;
             }
             job.evade_until = 0;
-            if (!job.healing) job.retry = 0;
+
             continue;
         }
         if (counter && (v.mine().size() > tactics.reserve_of(v) || a.type == Type::Fire) && !hazard && attackable(v, *nearest, a.type == Type::Fire) && TradeEvaluator{v}.score(a, *nearest) >= 0) {
-            if (c.ledger.take(a.id, survival)) c.orders.attack({a.id}, nearest->tile);
+            if (c.ledger.take(a.id, survival)) strike_once(*nearest);
         } else {
-            const Tile escape = safe_escape_tile(v, a, hazard ? *hazard : *nearest);
+            const Tile escape = safe_escape_tile(v, a, hazard ? *hazard : *nearest, tactics, hill.entrance);
             if (escape.x >= 0 && c.ledger.take(a.id, survival) && evade(escape) && !job.healing)
                 job.evade_until = now + 24u;
         }

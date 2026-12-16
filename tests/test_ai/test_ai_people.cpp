@@ -5,7 +5,7 @@
 //   AI34.2  an enemy Fire Ant camps four tiles from the hill of a bot with two ants: it is not left to kill them alone                                          (known failure: Step 3)
 //   AI34.3  a lone ant on its way to a Fire power-up does not walk up to an enemy Combat Ant alone                                                              (known failure: Step 3)
 //   AI34.4  a hurt Bomber that an enemy worker hits strikes the worker itself within 200 ticks (it has three workers nearby: the last ants of a bot never fight)                (required since Step 1)
-//   AI34.5  an enemy Thief raids a hill that has no Fire Ant three times: before the fourth raid the hole is shut or the Thief is struck                       (known failure: Step 5)
+//   AI34.5  an enemy Thief raids a hill that has no Fire Ant three times: before the fourth raid the hole is shut or the Thief is struck                       (required since Hard Round 6)
 //   AI34.6  the blows, the fights, hitting back and helping, the crowd at a fight and the focus on a victim, from a stream of snapshots
 //   AI34.7  heals and Fire Ants (the walls lit at an enemy gate)
 //   AI34.8  deaths that could have walked home (the speed of the match's walkers, the window, the closed hill of 187)
@@ -610,7 +610,7 @@ void run_people_tests() {
     } TEST_END();
 
     TEST_CASE("AI34.5 An Enemy Thief Raids The Hill Of A Hard Bot With No Fire Ant Three Times In About 2,400 Ticks: Before The Fourth Raid The Three Tiles East Of The Raid Tile Are Shut, Or The Thief Has Been Struck") {
-        settle("AI34.5", 5, false, both_styles([](Style st) { return scene_thief_hole(st); }));
+        settle("AI34.5", 5, true, both_styles([](Style st) { return scene_thief_hole(st); }));
     } TEST_END();
 
     TEST_CASE("AI34.10 The Observer Of The People Numbers Reads The Engine And Changes Nothing: A Match Of 6,000 Ticks With It Ends On The Same State Hash, And At Every 20th Tick The Same One, As Without It, And It Saw The Fights") {

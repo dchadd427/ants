@@ -526,6 +526,12 @@ struct LevelPlan {
     bool wall_ring_finish{true};         // Fire Ant finishes all 3 defensive fire walls: safe step-aside, transient retry wait holding keeper claim, and fast stalled-order recovery (#130)
     bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
     bool r5_tactics{false};
+    // Preserve the pre-variant styled values for without_score_batch.
+    struct LegacyOpening {
+        std::array<sim::AntType, 5> order{};
+        uint32_t contest{0}, loot{0}, combat{0}, home_after{0};
+        bool active{false};
+    } legacy_opening;
     bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
@@ -772,6 +778,7 @@ public:
         return n;
     }
     /// (r4_tactics) Last tick an enemy Thief+Fire raid squad (or multi-Thief pack) was seen approaching our raid tile (0: never)
+    bool incoming_raid_squad() const noexcept { return incoming_; }
     uint64_t raid_squad_last_seen() const noexcept { return raid_squad_seen_; }
     /// (r4_tactics) Previous-look tile of an enemy Fire Ant (`{-1,-1}` if not seen at previous look)
     sim::TileCoord enemy_fire_before(uint32_t ant) const noexcept {
@@ -812,6 +819,9 @@ private:
     uint32_t prev_eggs_{0};
     size_t last_own_ants_{0};
     std::map<uint32_t, uint64_t> infilt_counted_;                  // enemy Thief id -> tick last counted infiltrating our raid tile
+    bool incoming_{false};
+    std::map<uint32_t, int32_t> raid_distance_;
+    std::map<uint32_t, uint64_t> closing_until_;
     uint64_t raid_squad_seen_{0};
     std::map<uint32_t, sim::TileCoord> enemy_fire_tile_;
     std::map<uint32_t, sim::TileCoord> enemy_fire_prev_;
@@ -845,6 +855,7 @@ struct Tactics {
     /// with the ants that already are of the kind and the pick-ups that are on their way.
     std::array<uint8_t, 6> wants{};
     /// A thief threatens the own hill by the level's rule (WallTrigger): the fire walls are wanted, and a Fire Ant for them
+    bool incoming_raid_squad{false};
     bool wall_demand{false};
     /// Workers that stood idle with empty hands at the last look and that the economy could send nowhere (HarvestTask::unplaced: no pile left that they can reach in time): they
     /// cost nothing to use otherwise
@@ -923,6 +934,11 @@ struct Tactics {
     bool fire_def_active{false};
     /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
     std::map<uint32_t, uint64_t> chase_shun;
+    std::map<uint32_t, uint64_t> return_home_until;
+    std::map<uint32_t, uint64_t> mud_hump_until;
+    uint64_t next_mud_chain{0};
+    uint32_t siege_caster{0};
+    uint32_t hole_anchor{0};
     bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
         const auto it = chase_shun.find(ant);
         return it != chase_shun.end() && it->second > now;

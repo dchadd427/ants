@@ -617,7 +617,8 @@ void run_kill_tests() {
             }
             size_t from_across = 0;
             for (const auto& e : rig.proposed) {
-                if (e.second.type != CommandType::GroupAttack) continue;
+                // The opener attacks and its partners move to the flanks.
+                if (e.second.type != CommandType::GroupAttack && e.second.type != CommandType::GroupMove) continue;
                 for (const uint32_t a : e.second.ants) from_across += (a == across[0] || a == across[1] || a == across[2]) ? 1u : 0u;
             }
             ASSERT_TRUE(rig.proposed_count(CommandType::GroupAttack) >= 1u);                 // (the ants of this shore answer)

@@ -221,7 +221,9 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
             }
         } else {
             for (size_t n = 0; n < 5 && post.x < 0; ++n) {
-                const sim::TileCoord t = post_of(hill, n);
+                // Cover the incoming lane first when no Fire Ant can shut the hole.
+                const bool low = plan.r5_tactics && unwalled_guard && thief.tile.y > hill.raid.y;
+                const sim::TileCoord t = post_of(hill, low ? (n + 4) % 5 : n);
                 const auto east = east_tiles(hill);
                 if (plan.r5_tactics && std::find(east.begin(), east.end(), t) != east.end()) continue;
                 if (!grid.in_bounds(t) || grid.has_fire_at(t) || grid.has_bomb_at(t) || v.powerup_at(t) != nullptr) continue;
@@ -298,18 +300,21 @@ void ThiefGuardTask::run(TaskContext& c, Meet& meet, const AntView& e, const Hil
                                  (de <= 3 && standard_detail::water_backed(v, standard_detail::approach_tile_to(a->tile, e.tile), e)));
         if (water_risk && a->takes_orders() && now >= f.moved + 25u) {
             const sim::TileCoord esc = standard_detail::safe_escape_tile(v, c.seat, a->tile, e.tile, f.post);
-            if (!standard_detail::try_mud_hump_chain(c, *a, esc)) c.orders.move({a->id}, esc, Priority::Urgent);
+            if (!standard_detail::try_mud_hump_chain(c, *a, esc, tactics_)) c.orders.move({a->id}, esc, Priority::Urgent);
             f.moved = now;
             f.sent = kPending;
         } else if (tethered_back && now >= f.moved + 30u && v.powerup_at(f.post) == nullptr && !grid.has_fire_at(f.post) && !grid.has_bomb_at(f.post)) {
             c.orders.move({a->id}, f.post, Priority::Urgent);
             f.moved = now;
             f.sent = kPending;
-        } else if ((!f.blocker || kill_mode) && e_hit && (de <= kStrikeRange || (standing && de <= static_cast<int32_t>(plan.thief_guard_reach)))) {
+        } else if ((!f.blocker || kill_mode) && e_hit &&
+                   (de <= (plan.r5_tactics && !standing && !e.holding ? 2 : kStrikeRange) || (standing && de <= static_cast<int32_t>(plan.thief_guard_reach)))) {
             // the blow: an idle fighter at once (the order that left a few ticks ago has struck by now), a fighter that walks at the target when its order is old
             const bool idle_again = a->idle() && !v.has_pending_path(a->id) && (f.struck == 0 || now >= f.struck + kBlowGap);
             const bool stale = a->state == sim::UnitState::Walking && f.struck != 0 && now >= f.struck + kChaseGap && de > 1;
-            if (idle_again || stale || (a->state == sim::UnitState::Stunned && standard_detail::orderable_now(*a, plan.r3_tactics || plan.r5_tactics))) {
+            const bool intercept = plan.r5_tactics && !gate_closed && de == 1 && a->state == sim::UnitState::Walking &&
+                                   !v.has_pending_path(a->id) && (!f.struck || now >= f.struck + kBlowGap);
+            if (idle_again || stale || intercept || (a->state == sim::UnitState::Stunned && standard_detail::orderable_now(*a, plan.r3_tactics || plan.r5_tactics))) {
                 c.orders.attack({a->id}, e.tile, Priority::Urgent);
                 f.struck = now;
                 f.sent = kPending;

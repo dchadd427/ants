@@ -58,8 +58,13 @@ sim::TileCoord TradeEvaluator::regroup_tile(const AntView& lead, const AntView& 
 int32_t TradeEvaluator::score(const AntView& ours, const AntView& enemy) const {
     const auto hit = knock_landing(view, ours, enemy);
     const auto back = knock_landing(view, enemy, ours);
-    if (hit.hazard == Hazard::Water || enemy.hp <= blow_damage(ours.type)) return 1000;
     if (back.dangerous()) return -1000;
+    for (const auto& e : view.others()) {
+        if (!e.hp || e.team == view.ally() || e.id == enemy.id) continue;
+        if (ours.tile.chebyshev_dist(e.tile) <= (e.type == sim::AntType::Combat ? 3 : 2) &&
+            knock_landing(view, e, ours).dangerous()) return -1000;
+    }
+    if (hit.hazard == Hazard::Water || enemy.hp <= blow_damage(ours.type)) return 1000;
     if (hit.hazard == Hazard::FireRecovery && ours.type == sim::AntType::Fire && ours.hp < enemy.hp) return -500;
     return (hit.hazard == Hazard::EnemyFire ? 120 : 0) + hit.recovery_ticks - back.recovery_ticks +
            (back.hazard == Hazard::FireRecovery ? 42 : 0) - (hit.hazard == Hazard::FireRecovery ? 42 : 0) +
