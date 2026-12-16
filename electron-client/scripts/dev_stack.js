@@ -5490,6 +5490,7 @@ async function main() {
       p === '/chat_images.js' ||
       p === '/chat_talk.js' ||
       p === '/hotkeys_ui.js' ||
+      p === '/gamepad_ui.js' ||
       p === '/ui_modals.js'
     ) {
       if (serveStaticFile(res, path.join(ELECTRON_DIR, 'renderer', p.slice(1)))) return;
