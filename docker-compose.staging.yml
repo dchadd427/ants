@@ -57,6 +57,8 @@ services:
     environment:
       ANTS_SERVER_HOST: ants-staging-server
       ANTS_HUB_HOST: ants-staging-hub
+      ANTS_ASSET_ORIGIN: ${ANTS_ASSET_ORIGIN:-}
+      ANTS_ASSET_ALLOW_ORIGIN: ${ANTS_ASSET_ALLOW_ORIGIN:-}
     volumes:
       - ${ANTS_TRUSTED_PROXIES_FILE:-/dev/null}:/etc/nginx/ants-trusted-proxies.d/own.conf:ro
       - ants-staging-hub-images:/srv/hub-img:ro

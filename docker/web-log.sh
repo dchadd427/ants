@@ -253,11 +253,22 @@ if [ "$DNS_RESOLVER" != "127.0.0.11" ] || [ "$SERVER_HOST" != "ants-server" ] ||
                 : > "$override_blocks"
                 for game_page in index.html play.html; do
                     if [ -f "$HTML_DIR/$game_page" ]; then
-                        sed "s|data-asset-origin=\"[^\"]*\"|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
+                        # Match double-quoted, single-quoted, minified unquoted (including empty `data-asset-origin= `), and bare `data-asset-origin` forms.
+                        sed \
+                            -e "s|data-asset-origin=\"[^\"]*\"|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
+                            -e "s|data-asset-origin='[^']*'|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
+                            -e "s|data-asset-origin=[^\"'[:space:]>]*\([[:space:]>]\)|data-asset-origin=\"${ASSET_ORIGIN}\"\1|g" \
+                            -e "s|data-asset-origin=[^\"'[:space:]>]*\$|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
+                            -e "s|data-asset-origin\([[:space:]>]\)|data-asset-origin=\"${ASSET_ORIGIN}\"\1|g" \
+                            -e "s|data-asset-origin\$|data-asset-origin=\"${ASSET_ORIGIN}\"|g" \
                             "$HTML_DIR/$game_page" > "$runtime_html/$game_page" || {
                             echo "web-log.sh: failed to stamp $runtime_html/$game_page" >&2
                             exit 1
                         }
+                        if grep -q 'data-asset-origin' "$HTML_DIR/$game_page" && ! grep -q -F "data-asset-origin=\"${ASSET_ORIGIN}\"" "$runtime_html/$game_page"; then
+                            echo "web-log.sh: failed to stamp data-asset-origin into $runtime_html/$game_page" >&2
+                            exit 1
+                        fi
                         chmod 644 "$runtime_html/$game_page" || :
                         cat >> "$override_blocks" <<EOF
 
