@@ -279,6 +279,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.chore_worth = true;
             p.hit_in_clip = true;                    // the hits without pauses (docs/BOT_FIGHT.md): the next blow is ordered during the target's hit clip, and a follow-up click leaves after 150 ms
             p.hit_follow_up = true;
+            p.r3_tactics = true;
             break;
     }
     // The food-gone batch (docs/BOT_TACTICS.md, "When the food is gone"): when no food is left to get, a bot gets points some other way, by stealing and by fighting, instead of standing. Every level has it, the weaker
@@ -377,6 +378,7 @@ void without_idle_batch(LevelPlan& p) noexcept {
 
 void without_score_batch(LevelPlan& p) noexcept {
     p.score_discipline = false;
+    p.r3_tactics = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
     if (p.level == Level::Hard) p.ally_help_radius = 10;
@@ -781,6 +783,27 @@ Standing standing_of(const LevelPlan& plan, const BotView& view, const MapInfo& 
         if (plan.behind_war && best >= static_cast<int32_t>(plan.behind_min_leader)) {
             st.war = st.pressure >= plan.behind_tier3 ? 3 : st.pressure >= plan.behind_tier2 ? 2 : st.pressure >= plan.behind_tier1 ? 1 : 0;
         }
+    } else if (plan.r3_tactics && st.mine > best) {
+        st.lead = st.mine - best;
+        uint64_t food = 0;
+        for (const PileView& p : view.piles()) food += static_cast<uint64_t>(p.remaining) * p.value;
+        const uint64_t time_points = static_cast<uint64_t>(view.ticks_left()) * plan.catchup_earn_milli / 1000u;
+        const uint64_t earnable = std::max<uint64_t>(std::min(food, time_points), 100u);
+        st.lead_pct = static_cast<uint32_t>(std::min<uint64_t>(static_cast<uint64_t>(st.lead) * 100u / earnable, 100000u));
+        uint32_t active_enemies = 0u;
+        for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+            const TeamRow& row = view.rows()[t];
+            if (t != view.seat() && row.present && !row.dropped && !(ally < sim::MAX_PLAYERS && t == ally)) ++active_enemies;
+        }
+        const int32_t lead_margin = active_enemies >= 2u ? 300 : 200;
+        const bool past_opening = view.tick() >= 2400u || view.ticks_left() <= 4800u;
+        const bool comfortable = past_opening && st.lead >= lead_margin &&
+                                 (st.lead_pct >= 15u || (best > 0 && st.lead * 100 >= best * 30) || (best == 0 && st.lead >= lead_margin));
+        if (comfortable) {
+            st.lead_tier = 1u;
+            const bool commanding = view.mine().size() >= 3u && (st.lead_pct >= 50u || (view.ticks_left() <= 3600u && st.lead >= lead_margin + 100));
+            if (commanding) st.lead_tier = 2u;
+        }
     }
     if (plan.endgame && view.ticks_left() <= plan.endgame_ticks) {
         if (st.ahead) st.guard = true;                                                        // with the lead and little time left: protect it
@@ -807,6 +830,7 @@ Standing standing_of(const LevelPlan& plan, const BotView& view, const MapInfo& 
         const bool ants_hurt = own_ants <= 3 || ally_ants <= 3;
         if (best_per_head >= static_cast<int32_t>(plan.behind_min_leader) && my_per_head < best_per_head &&
             (ants_hurt || my_per_head + margin <= best_per_head)) {
+            st.lead_tier = 0;
             if (plan.behind_war && st.war < 1) st.war = 1;
             if (ants_hurt && my_per_head + margin <= best_per_head && plan.behind_war && st.war < 2) st.war = 2;
         }
