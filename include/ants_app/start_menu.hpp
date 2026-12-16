@@ -135,7 +135,7 @@ std::string room_teams_sentence(const LocalTeams& teams, int players);
 inline constexpr const char* kRoomCodeAlphabet = "abcdefghjkmnpqrstuvwxyz23456789";
 inline constexpr size_t kRoomCodeChars = 6;
 std::string make_room_code(const std::function<uint32_t()>& random);
-/// A code as the screens show it, in two groups of three so that it can be read out and typed ("k7m2xq" is "k7m 2xq"); a code of another length (a room that the control interface made) as it is.
+/// Group six ASCII letters or digits for reading aloud ("k7m2xq" becomes "k7m 2xq"). Keep structured names such as "room-1" intact.
 /// check_room_code reads the grouped form back (it drops the blanks inside a code), and "Copy" copies the plain code.
 std::string room_code_display(const std::string& code);
 /// The create block of a hosted match (protocol 15): what the Host panel chose, which the server makes the room from when it has none of the code: the map's file ("TREASURE.LVL": the key in capitals),

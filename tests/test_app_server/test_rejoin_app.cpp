@@ -13,9 +13,11 @@
 #include "ants_app/page_layout.hpp"
 #include "ants_app/rejoin_store.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_ctl/http.hpp"
 #include "ants_net/netgame.hpp"
 #include "ants_net/protocol.hpp"
 #include "ants_net/tcp.hpp"
+#include "ants_server/control.hpp"
 #include "ants_server/map_store.hpp"
 #include "ants_server/room.hpp"
 #include "ants_server/room_manager.hpp"
@@ -1127,6 +1129,157 @@ void run_menu_tests() {
             ASSERT_TRUE(menu.net() == nullptr);
         }
         ASSERT_FALSE(output.text().find(rejoin_key_hex(key_of(5))) != std::string::npos);
+    } TEST_END();
+
+    TEST_CASE("RA7.3 Start Menu Asynchronous POST /rejoin-check Liveness Verification: Ended Matches Automatically Clear Stale rejoin.txt Without Flashing The Button, Live Matches Show Rejoin (room-1), Stale-Then-Live Falls Back Cleanly, And Transient Errors Preserve rejoin.txt") {
+        const Captured output;
+        World w;
+        ASSERT_TRUE(w.server.start(w.now));
+        const std::string server_addr = "127.0.0.1:" + std::to_string(w.server.port());
+
+        // Real public HTTP door matching ants_server --replay-port (256-byte POST /rejoin-check limit -> handle_public_replays)
+        ctl::DoorOptions door;
+        door.max_body_bytes = 256;
+        door.max_response_bytes = ctl::HttpServer::kMaxResponseBytes;
+        door.body_limit = [](const ctl::HttpRequest& head) -> size_t {
+            return (head.method == "POST" && head.path == "/rejoin-check") ? size_t{256} : size_t{0};
+        };
+        auto http = ctl::HttpServer::listen_door(0, door, true);
+        ASSERT_TRUE(http != nullptr);
+        const std::string http_origin = "http://127.0.0.1:" + std::to_string(http->port());
+        uint32_t http_checks = 0;
+
+        auto pump_with_http = [&](Application& menu, uint32_t max_real_ms, const std::function<bool()>& cond) {
+            uint32_t http_now = 1000u;
+            for (uint32_t i = 0; i < max_real_ms; ++i) {
+                http->update(http_now, [&](const ctl::HttpRequest& req) {
+                    if (req.method == "POST" && req.path == "/rejoin-check") ++http_checks;
+                    return server::handle_public_replays(*w.server.mgr, req, w.server_now());
+                });
+                w.server.pump(w.now);
+                menu.pump_network(0.010f);
+                if (cond()) return true;
+                http_now += 5u;
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            return cond();
+        };
+
+        const int64_t now = wall_clock_ms();
+        const auto write_file = [](const fs::path& path, const std::string& text) {
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            out << text;
+        };
+
+        // Case A: rejoin.txt points to an already-ended room -> real POST /rejoin-check returns {"rejoinable":false};
+        // Start Menu never flashes the stale Rejoin button and deletes rejoin.txt automatically.
+        {
+            const fs::path dir = scratch_dir("ra73-stale");
+            const net::SeatKey stale_k = key_of(41);
+            write_file(dir / "rejoin.txt", key_line(server_addr, "room-1", 0, stale_k, now - 30 * 1000));
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = true;
+            cfg.start_menu = true;
+            cfg.lan_port = 0;
+            cfg.settings_path = (dir / "settings.ini").string();
+            cfg.map_server_url = http_origin;
+            cfg.enable_rejoin_liveness_check_for_test = true;
+            Application menu;
+            ASSERT_TRUE(menu.init(cfg));
+            ASSERT_EQ(menu.state(), AppState::StartMenu);
+            // While async check is in flight, no stale Rejoin button is flashed
+            ASSERT_FALSE(menu.start_menu().rejoin().has_value() || menu_has(menu, MenuId::Rejoin));
+            ASSERT_TRUE(pump_with_http(menu, 4000, [&]() { return !menu.rejoin_check_pending() && !fs::exists(dir / "rejoin.txt"); }));
+            ASSERT_TRUE(http_checks >= 1u);
+            ASSERT_FALSE(menu.start_menu().rejoin().has_value() || menu_has(menu, MenuId::Rejoin));
+            ASSERT_TRUE(menu.rejoin_store()->entries().empty());
+            ASSERT_FALSE(fs::exists(dir / "rejoin.txt"));
+            ASSERT_FALSE(output.text().find(rejoin_key_hex(stale_k)) != std::string::npos);
+        }
+
+        // Case B: live held match in room-1 -> real POST /rejoin-check confirms {"rejoinable":true}
+        // and Start Menu displays the verified Rejoin offer (with room-1 formatted intact on 3D StartMenu).
+        {
+            ASSERT_TRUE(w.server.mgr->create_room(held_spec("room-1"), w.server_now()).ok);
+            const fs::path dir = scratch_dir("ra73-live");
+            Application& first = w.start_app(w.config(dir, "room-1", "Ann"));
+            Machine& bob = w.join("Bob", "room-1");
+            ASSERT_TRUE(w.run_until([&]() { return w.running({&bob}); }, 12000 + kPre));
+            w.run(2000);
+            const uint8_t seat = first.net()->my_seat();
+            const net::SeatKey live_k = first.rejoin_store()->entries()[0].key;
+            w.crash_app(dir);
+            ASSERT_TRUE(w.run_until([&]() { return w.status("room-1").paused; }, 3000));
+
+            const uint32_t checks_before = http_checks;
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = true;
+            cfg.start_menu = true;
+            cfg.lan_port = 0;
+            cfg.settings_path = (dir / "settings.ini").string();
+            cfg.map_server_url = http_origin;
+            cfg.enable_rejoin_liveness_check_for_test = true;
+            Application menu;
+            ASSERT_TRUE(menu.init(cfg));
+            ASSERT_TRUE(pump_with_http(menu, 4000, [&]() { return !menu.rejoin_check_pending() && menu.start_menu().rejoin().has_value(); }));
+            ASSERT_TRUE(http_checks > checks_before);
+            ASSERT_TRUE(menu.start_menu().rejoin().has_value());
+            ASSERT_EQ(menu.start_menu().rejoin()->room, std::string("room-1"));
+            ASSERT_EQ(menu.start_menu().rejoin()->seat, seat);
+            ASSERT_TRUE(menu_has(menu, MenuId::Rejoin));
+            ASSERT_TRUE(fs::exists(dir / "rejoin.txt"));
+            ASSERT_FALSE(output.text().find(rejoin_key_hex(live_k)) != std::string::npos);
+        }
+
+        // Case C: newest entry dead + older entry live -> prunes only the dead entry and promotes the live one;
+        // indeterminate/offline error -> preserves rejoin.txt untouched and keeps fallback offer.
+        {
+            const fs::path dir = scratch_dir("ra73-mixed");
+            const net::SeatKey k_dead = key_of(51);
+            const net::SeatKey k_live = key_of(52);
+            write_file(dir / "rejoin.txt",
+                       key_line("wss://play.example.org/ws", "room-9", 0, k_dead, now - 10 * 1000) +
+                       key_line("wss://play.example.org/ws", "room-2", 1, k_live, now - 60 * 1000));
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = true;
+            cfg.start_menu = true;
+            cfg.lan_port = 0;
+            cfg.settings_path = (dir / "settings.ini").string();
+            cfg.rejoin_liveness_probe = [](const RejoinProbeCandidate& cand, const std::atomic<bool>&) {
+                if (cand.entry.room == "room-9") return RejoinProbeReply{RejoinProbeOutcome::NotRejoinable, false};
+                return RejoinProbeReply{RejoinProbeOutcome::Live, false};
+            };
+            Application menu;
+            ASSERT_TRUE(menu.init(cfg));
+            ASSERT_TRUE(pump_with_http(menu, 2000, [&]() { return !menu.rejoin_check_pending() && menu.start_menu().rejoin().has_value(); }));
+            ASSERT_EQ(menu.start_menu().rejoin()->room, std::string("room-2"));
+            ASSERT_EQ(menu.start_menu().rejoin()->seat, uint8_t{1});
+            ASSERT_EQ(menu.rejoin_store()->entries().size(), size_t{1});
+            ASSERT_EQ(menu.rejoin_store()->entries()[0].room, std::string("room-2"));
+        }
+        {
+            const fs::path dir = scratch_dir("ra73-offline");
+            const net::SeatKey k_off = key_of(53);
+            write_file(dir / "rejoin.txt", key_line("wss://play.example.org/ws", "room-7", 2, k_off, now - 15 * 1000));
+            ApplicationConfig cfg;
+            cfg.headless = true;
+            cfg.start_in_map_select = true;
+            cfg.start_menu = true;
+            cfg.lan_port = 0;
+            cfg.settings_path = (dir / "settings.ini").string();
+            cfg.rejoin_liveness_probe = [](const RejoinProbeCandidate&, const std::atomic<bool>&) {
+                return RejoinProbeReply{RejoinProbeOutcome::Indeterminate, true};
+            };
+            Application menu;
+            ASSERT_TRUE(menu.init(cfg));
+            ASSERT_TRUE(pump_with_http(menu, 2000, [&]() { return !menu.rejoin_check_pending() && menu.start_menu().rejoin().has_value(); }));
+            ASSERT_EQ(menu.start_menu().rejoin()->room, std::string("room-7"));
+            ASSERT_EQ(menu.rejoin_store()->entries().size(), size_t{1});
+            ASSERT_TRUE(fs::exists(dir / "rejoin.txt"));
+        }
     } TEST_END();
 }
 

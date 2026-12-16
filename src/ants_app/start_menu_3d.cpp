@@ -93,6 +93,7 @@ void StartMenu3D::update(float dt_seconds, const StartMenu& menu) noexcept {
     }
     if (menu.panel() == MenuPanel::Main) {
         logo_particles_.update(dt);
+        ensure_valid_main_selection(menu);
     }
 
     if (menu.panel() != last_panel_) {
@@ -140,11 +141,15 @@ std::vector<MainButtonId> StartMenu3D::visible_main_ids(const StartMenu& menu) c
 }
 
 void StartMenu3D::ensure_valid_main_selection(const StartMenu& menu) noexcept {
-    if (selected_main_ == MainButtonId::Rejoin && !menu.rejoin().has_value()) {
-        selected_main_ = MainButtonId::SinglePlayer;
+    if (!menu.rejoin().has_value()) {
+        if (selected_main_ == MainButtonId::Rejoin) selected_main_ = MainButtonId::SinglePlayer;
+        if (hovered_main_ == MainButtonId::Rejoin) hovered_main_ = MainButtonId::Count;
+        if (pressed_main_ == MainButtonId::Rejoin) pressed_main_ = MainButtonId::Count;
     }
-    if (selected_main_ == MainButtonId::OnlineLobbies && !online_hub_enabled_) {
-        selected_main_ = MainButtonId::SinglePlayer;
+    if (!online_hub_enabled_) {
+        if (selected_main_ == MainButtonId::OnlineLobbies) selected_main_ = MainButtonId::SinglePlayer;
+        if (hovered_main_ == MainButtonId::OnlineLobbies) hovered_main_ = MainButtonId::Count;
+        if (pressed_main_ == MainButtonId::OnlineLobbies) pressed_main_ = MainButtonId::Count;
     }
 }
 

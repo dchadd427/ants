@@ -447,7 +447,9 @@ std::string make_room_code(const std::function<uint32_t()>& random) {
 }
 
 std::string room_code_display(const std::string& code) {
-    if (code.size() != kRoomCodeChars) return code;
+    if (code.size() != kRoomCodeChars || !std::all_of(code.begin(), code.end(), [](char c) {
+            return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+        })) return code;
     return code.substr(0, kRoomCodeChars / 2) + " " + code.substr(kRoomCodeChars / 2);
 }
 

@@ -120,6 +120,82 @@ std::optional<RejoinOffer> Application::rejoin_offer() {
     return std::nullopt;
 }
 
+// Validates saved rejoin.txt entries asynchronously via POST /rejoin-check so finished matches never render a stale Rejoin button.
+void Application::begin_start_menu_rejoin_check() {
+    if (!rejoin_store_) {
+        rejoin_checker_.cancel();
+        start_menu_.set_rejoin(std::nullopt);
+        return;
+    }
+
+    std::vector<RejoinProbeCandidate> candidates;
+    for (const RejoinEntry& e : rejoin_store_->entries()) {                 // (newest first)
+        ServerAddress server;
+        std::string why;
+        if (!parse_server(e.server, server, why) || server_label(server) != e.server || !is_server_allowed_in_build(server)) {
+            continue;
+        }
+        RejoinProbeCandidate cand;
+        cand.entry = e;
+        cand.server = server;
+        cand.has_http_url = derive_rejoin_check_base_url(server, config_.map_server_url, cand.base_url);
+        candidates.push_back(std::move(cand));
+        if (candidates.size() >= kMaxRejoinProbeCandidates) break;
+    }
+
+    if (candidates.empty()) {
+        rejoin_checker_.cancel();
+        start_menu_.set_rejoin(std::nullopt);
+        return;
+    }
+
+    const bool has_custom_probe = static_cast<bool>(config_.rejoin_liveness_probe);
+    const bool allow_http_probe =
+#if defined(__EMSCRIPTEN__)
+        false;
+#else
+        !config_.headless || config_.enable_rejoin_liveness_check_for_test;
+#endif
+
+    // Probe asynchronously when a test probe is injected or when running interactively against a server with an HTTP(S) /rejoin-check origin.
+    // Raw LAN TCP servers without an HTTP origin (and default headless tests without a probe hook) show the local offer immediately.
+    if (has_custom_probe || (allow_http_probe && candidates.front().has_http_url)) {
+        start_menu_.set_rejoin(std::nullopt);
+        rejoin_checker_.start_check(std::move(candidates), config_.rejoin_liveness_probe);
+        return;
+    }
+
+    rejoin_checker_.cancel();
+    start_menu_.set_rejoin(RejoinOffer{candidates.front().entry.room, candidates.front().entry.seat, candidates.front().server});
+}
+
+void Application::pump_rejoin_check() {
+    RejoinCheckBatchResult done;
+    if (!rejoin_checker_.take_completed(done)) return;
+
+    if (rejoin_store_) {
+        for (const net::RejoinKey& stale : done.stale_keys) {
+            rejoin_store_->forget(stale);
+        }
+    }
+
+    if (state_ != AppState::StartMenu || start_menu_.panel() != MenuPanel::Main) return;
+
+    auto still_stored = [this](const std::optional<RejoinOffer>& offer) -> std::optional<RejoinOffer> {
+        if (!offer || !rejoin_store_) return std::nullopt;
+        if (!rejoin_store_->find(server_label(offer->server), offer->room, offer->seat)) return std::nullopt;
+        return offer;
+    };
+
+    if (std::optional<RejoinOffer> live = still_stored(done.live_offer)) {
+        start_menu_.set_rejoin(std::move(live));
+    } else if (std::optional<RejoinOffer> fallback = still_stored(done.indeterminate_fallback)) {
+        start_menu_.set_rejoin(std::move(fallback));
+    } else {
+        start_menu_.set_rejoin(std::nullopt);
+    }
+}
+
 // The first panel of the menu: the state, the pointer replayed into it (the pointer is one global, as for every screen)
 void Application::enter_start_menu(const std::string& notice) {
     state_ = AppState::StartMenu;
@@ -127,7 +203,7 @@ void Application::enter_start_menu(const std::string& notice) {
     scorecard_vignette_.reset();
     apply_match_fullscreen(false);
     update_mouse_grab();
-    start_menu_.set_rejoin(rejoin_offer());
+    begin_start_menu_rejoin_check();
     start_menu_.show_main(notice);
     if (use_ui_3d()) {
         sync_start_menu_3d_identity(hub_client_, online_hub_started_, config_, start_menu_3d_);
@@ -321,6 +397,7 @@ void Application::handle_menu_event(const SDL_Event& event) {
 
 // Once per frame (pump_network): the menu's clock, what it asked for, and the connection that its Join or Host started
 void Application::update_start_menu(float dt) {
+    pump_rejoin_check();
     if (state_ == AppState::StartMenu) {
         start_menu_.update(dt);
         if (use_ui_3d()) {
