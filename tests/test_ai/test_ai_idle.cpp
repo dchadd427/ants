@@ -755,9 +755,9 @@ void run_idle_tests() {
         assets::LevelData level;
         ASSERT_TRUE(level.load_from_file(std::string(ORIGINAL_ASSETS_DIR) + "/Maps/ISLANDS.LVL"));
         // Exercise the guard with the ferry running and with the bridge planner alone.
-        // On seed 10 the ferry otherwise prevents the long stranded-load scenario.
-        for (const uint32_t seed : {1u, 10u}) {
-            const bool ferry = seed == 1u;
+        // Under rules 24+, seeds 24 (with ferry) and 10 (without ferry) trigger the long stranded-load scenario.
+        for (const uint32_t seed : {24u, 10u}) {
+            const bool ferry = seed == 24u;
             uint32_t released[2] = {0, 0};
             for (const int rule : {1, 0}) {
                 ArenaSpec spec;

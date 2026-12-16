@@ -106,15 +106,15 @@ int main() {
     if (!tiny.ok) std::cout << "  (cannot load TINY)\n";
 
     TEST_CASE("RP12.1 This build plays 5, 8, 9, 13, 14, 16 and 18 for the original's game and 6, 7, 10, 11, 12, 15, 17 and 19 for 187, nothing else; a 187 match is recorded under 19; a head may name 6, 7, 10, 11, 12, 15, 17 or 19 only with the mode, and a refusal names all fifteen numbers") {
-        ASSERT_TRUE(kSimRulesBeforeLastSide == 5 && kSimRulesMode187Heal == 6 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesBeforeFireWall == 8 && kSimRules == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187 == 23);
-        ASSERT_TRUE(sim_rules_for_mode(0) == 22 && sim_rules_for_mode(1) == 23 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
+        ASSERT_TRUE(kSimRulesBeforeLastSide == 5 && kSimRulesMode187Heal == 6 && kSimRulesMode187BeforeFireWall == 7 && kSimRulesBeforeFireWall == 8 && kSimRules == 24 && kSimRulesBeforeCantGoHolding == 22 && kSimRulesBeforeClearAbsentHillSolid == 20 && kSimRulesBeforeOrphanBlock4All == 18 && kSimRulesBeforeFileBombsNeutral == 16 && kSimRulesBeforeOrphanWater == 14 && kSimRulesBeforeCantGo == 13 && kSimRulesBeforeEmptyRecord == 9 && kSimRulesMode187BeforeEndFix == 10 && kSimRulesMode187BeforeNoDrops == 11 && kSimRulesMode187BeforeCantGo == 12 && kSimRulesMode187BeforeOrphanWater == 15 && kSimRulesMode187BeforeFileBombsNeutral == 17 && kSimRulesMode187BeforeOrphanBlock4All == 19 && kSimRulesMode187BeforeClearAbsentHillSolid == 21 && kSimRulesMode187 == 23);
+        ASSERT_TRUE(sim_rules_for_mode(0) == 24 && sim_rules_for_mode(1) == 23 && sim_rules_for_mode(2) == 0 && sim_rules_for_mode(255) == 0);
         for (uint16_t rules = 0; rules < 26; ++rules) {
-            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22);
+            ASSERT_EQ(plays_mode_rules(0, rules), rules == 5 || rules == 8 || rules == 9 || rules == 13 || rules == 14 || rules == 16 || rules == 18 || rules == 20 || rules == 22 || rules == 24);
             ASSERT_EQ(plays_mode_rules(k187, rules), rules == 6 || rules == 7 || rules == 10 || rules == 11 || rules == 12 || rules == 15 || rules == 17 || rules == 19 || rules == 21 || rules == 23);
             ASSERT_FALSE(plays_mode_rules(2, rules));
             ASSERT_FALSE(plays_mode_rules(255, rules));
         }
-        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 and 23"));
+        ASSERT_EQ(played_rules_text(), std::string("5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24"));
         // heads: the mode and the number go together
         Header head;
         head.map_name = "TINY.LVL";
@@ -167,6 +167,9 @@ int main() {
             ASSERT_TRUE(encode(r, error).empty() && !plays_here(h));
             h.sim_rules = 24;
             r.head = h;
+            ASSERT_TRUE(encode(r, error).empty() && !plays_here(h));
+            h.sim_rules = 25;
+            r.head = h;
             ASSERT_FALSE(encode(r, error).empty());                                          // (a number from a newer build is a file; it is just not played here)
             ASSERT_FALSE(plays_here(h));
             h.sim_rules = 4;
@@ -182,8 +185,8 @@ int main() {
         }
         Header refused = head;
         refused.set_mode(k187);
-        refused.sim_rules = 24;
-        ASSERT_TRUE(rules_refusal(refused).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 and 23") != std::string::npos);
+        refused.sim_rules = 25;
+        ASSERT_TRUE(rules_refusal(refused).find("simulation rules 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23 and 24") != std::string::npos);
     } TEST_END();
 
     TEST_CASE("RP12.2 An old 187 recording (rules number 6, made by the build before the closed hill) plays to every hash it holds and to its final hash, byte for byte, and its play uses the hill; the same file under the number 7 is another match") {
@@ -283,7 +286,7 @@ int main() {
         head.map_name = "TINY.LVL";
         head.roster = 0x0F;
         Recorder rec(head);
-        ASSERT_EQ(rec.replay().head.sim_rules, 22);
+        ASSERT_EQ(rec.replay().head.sim_rules, 24);
         ASSERT_EQ(rec.replay().head.mode, 0);
         ASSERT_TRUE(plays_here(rec.replay().head));
         for (const uint16_t rules : {uint16_t{6}, uint16_t{7}, uint16_t{10}, uint16_t{11}, uint16_t{12}, uint16_t{15}, uint16_t{17}, uint16_t{19}, uint16_t{21}, uint16_t{23}}) {

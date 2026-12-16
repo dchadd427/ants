@@ -354,8 +354,11 @@ void SimulationEngineImpl::loco_on_step(AntUnit& a, StepEvt& e) {
                 if (is_special_base_tile(pixel_tile(a))) {
                     const auto* ah = grid_.find_anthill(a.player_id);
                     if (ah) {
-                        // Player +0x42 = entrance + (3, 3)
-                        go_to(a, TileCoord{static_cast<int32_t>(ah->x) + 4, static_cast<int32_t>(ah->y) + 4}, false, false);
+                        // Player +0x42 = entrance + (3, 3), or own hill entrance when carrying food/loot (rules >= 24, Issue #133)
+                        const TileCoord dest = (cantgo_holding_returns_home_ && a.is_holding() && !hill_closed())
+                            ? TileCoord{static_cast<int32_t>(ah->x) + 1, static_cast<int32_t>(ah->y) + 1}
+                            : TileCoord{static_cast<int32_t>(ah->x) + 4, static_cast<int32_t>(ah->y) + 4};
+                        go_to(a, dest, false, false);
                     }
                 } else {
                     stop_sync(a);

@@ -391,13 +391,14 @@ BotMatch make_bot_match(uint32_t turns, const char* map = "TREASURE.LVL", uint32
     replay::Recorder rec(head);
     RecordingSink sink(engine, rec);
     ai::BotController controller(engine, seed);
+    controller.set_camera_enabled(false);
     for (uint8_t seat = 0; seat < 4; ++seat) {
         ai::BotSpec spec;
         spec.seat = seat;
         spec.level = ai::Level::Hard;
         std::string why;
-        // (the match is a fixture of the viewer's cases, which need its deaths, blows and thieves: the bots play it as they did when its seed was chosen, without the thief or score batches)
-        if (!controller.add(spec, std::make_unique<ai::StandardBot>(spec.level, spec.style, [](ai::LevelPlan& p) { ai::without_thief_batch(p); ai::without_score_batch(p); }), sink, why)) return out;
+        // (the match is a fixture of the viewer's cases, which need its deaths, blows and thieves: the bots play it as they did when its seed was chosen, without the thief, score, camera or hazard-reposition batches)
+        if (!controller.add(spec, std::make_unique<ai::StandardBot>(spec.level, spec.style, [](ai::LevelPlan& p) { ai::without_thief_batch(p); ai::without_score_batch(p); p.hazard_reposition = false; }), sink, why)) return out;
     }
     for (uint32_t turn = 0; turn < turns && !engine.is_match_over(); ++turn) {
         engine.tick();

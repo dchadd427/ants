@@ -16,4 +16,13 @@ bool SimulationEngine::bite_skips_empty_record() const noexcept {
     return impl_->bite_skips_empty_record_;
 }
 
+void SimulationEngine::set_cantgo_holding_returns_home(bool on) {
+    impl_->cantgo_holding_returns_home_ = on;
+    impl_->world_state_dirty_ = true;
+}
+
+bool SimulationEngine::cantgo_holding_returns_home() const noexcept {
+    return impl_->cantgo_holding_returns_home_;
+}
+
 }  // namespace ants::sim

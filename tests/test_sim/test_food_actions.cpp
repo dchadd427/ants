@@ -792,6 +792,142 @@ void run_suite_4_duplicates() {
         ASSERT_EQ(sim.grid().food_object_first_with_units_at(anchor), a);       // none has a unit: the first, as the original gives it
         ASSERT_EQ(sim.grid().food_object_first_with_units_at(TileCoord{31, 30}), -1);
     } TEST_END();
+
+    TEST_CASE("4.6 Issue #133: Thief blocked on enemy raid tile after stealing routes home to deposit under rules 24+ (legacy rules <= 22 route to +0x42 idle)") {
+        const TileCoord fire_ring[] = {
+            TileCoord{54, 51}, TileCoord{54, 52}, TileCoord{54, 53},
+            TileCoord{53, 53}, TileCoord{52, 53},
+        };
+        for (const bool rule : {true, false}) {
+            SimulationEngine sim;
+            make_world(sim);
+            sim.set_cantgo_holding_returns_home(rule);
+            sim.set_player_score(1, 100);
+            const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{54, 52});
+            sim.issue_move_order(thief, TileCoord{50, 50});                     // Team 1 hill -> raid tile (53, 52)
+            ASSERT_TRUE(wait_ms(sim, 4000, [&]() { return sim.get_unit(thief).loco_action == AntUnit::kActionRaid; }) >= 0);
+            for (const TileCoord& f : fire_ring) sim.grid_mut().set_fire_at(f, 10000u);
+            // Thief finishes raid (steals 50 pts), tries to leave, hits fire wall -> kActionCantGo on enemy raid tile (53, 52)
+            ASSERT_TRUE(wait_ms(sim, 5000, [&]() {
+                const AntUnit& u = sim.get_unit(thief);
+                return u.is_holding() && u.loco_action == AntUnit::kActionCantGo && tile_of(u) == TileCoord{53, 52};
+            }) >= 0);
+            // Unblock the raid tile while still in kActionCantGo
+            for (const TileCoord& f : fire_ring) {
+                sim.grid_mut().set_layer2(static_cast<uint32_t>(f.x), static_cast<uint32_t>(f.y), TILE_EMPTY, 255u);
+            }
+            if (rule) {
+                // Rules 24+: Thief walks straight to Team 0 entrance (3, 3) and deposits its 50 stolen points
+                ASSERT_TRUE(wait_ms(sim, 30000, [&]() {
+                    return sim.get_display_score(0) == 50 && !sim.get_unit(thief).is_holding();
+                }) >= 0);
+            } else {
+                // Legacy rules <= 22: Thief walks to +0x42 idle tile (6, 6) and goes idle while still carrying 50 pts
+                ASSERT_TRUE(wait_ms(sim, 30000, [&]() {
+                    const AntUnit& u = sim.get_unit(thief);
+                    return tile_of(u) == TileCoord{6, 6} && u.loco_action == AntUnit::kActionIdle && u.waypoints.empty();
+                }) >= 0);
+                ASSERT_TRUE(sim.get_unit(thief).is_holding());
+                ASSERT_EQ(sim.get_display_score(0), 0);
+            }
+        }
+    } TEST_END();
+
+    TEST_CASE("4.7 Issue #133: Blocked Thief enters busy home deposit queue; empty-handed Thief still routes to +0x42; set_game_mode resets rule") {
+        // A. Default is true and set_game_mode resets it back to true
+        {
+            SimulationEngine sim;
+            make_world(sim);
+            ASSERT_TRUE(sim.cantgo_holding_returns_home());
+            sim.set_cantgo_holding_returns_home(false);
+            ASSERT_FALSE(sim.cantgo_holding_returns_home());
+            sim.set_game_mode(GameMode::HighestScore);
+            ASSERT_TRUE(sim.cantgo_holding_returns_home());
+        }
+        // B. Empty-handed Thief (victim score 0) hitting kActionCantGo on enemy raid tile still routes to +0x42 (6, 6)
+        {
+            const TileCoord fire_ring[] = {
+                TileCoord{54, 51}, TileCoord{54, 52}, TileCoord{54, 53},
+                TileCoord{53, 53}, TileCoord{52, 53},
+            };
+            SimulationEngine sim;
+            make_world(sim);
+            sim.set_player_score(1, 0);
+            const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{54, 52});
+            sim.issue_move_order(thief, TileCoord{50, 50});
+            ASSERT_TRUE(wait_ms(sim, 4000, [&]() { return sim.get_unit(thief).loco_action == AntUnit::kActionRaid; }) >= 0);
+            for (const TileCoord& f : fire_ring) sim.grid_mut().set_fire_at(f, 10000u);
+            ASSERT_TRUE(wait_ms(sim, 5000, [&]() {
+                const AntUnit& u = sim.get_unit(thief);
+                return !u.is_holding() && u.loco_action == AntUnit::kActionIdle && tile_of(u) == TileCoord{53, 52};
+            }) >= 0);
+            // Force a blocked move from the enemy raid tile to trigger kActionCantGo while empty-handed
+            sim.issue_move_order(thief, TileCoord{10, 10});
+            ASSERT_TRUE(wait_ms(sim, 3000, [&]() { return sim.get_unit(thief).loco_action == AntUnit::kActionCantGo; }) >= 0);
+            for (const TileCoord& f : fire_ring) {
+                sim.grid_mut().set_layer2(static_cast<uint32_t>(f.x), static_cast<uint32_t>(f.y), TILE_EMPTY, 255u);
+            }
+            ASSERT_TRUE(wait_ms(sim, 30000, [&]() {
+                const AntUnit& u = sim.get_unit(thief);
+                return tile_of(u) == TileCoord{6, 6} && u.loco_action == AntUnit::kActionIdle && u.waypoints.empty();
+            }) >= 0);
+        }
+        // C. Busy home hill queue: Thief blocked on raid tile enters deposit queue behind another entering ant and deposits
+        {
+            const TileCoord fire_ring[] = {
+                TileCoord{18, 15}, TileCoord{18, 16}, TileCoord{18, 17},
+                TileCoord{17, 17}, TileCoord{16, 17},
+            };
+            SimulationEngine sim;
+            sim.init_test_world(30, 30, 7, 720000);
+            sim.set_anthill(0, TileCoord{2, 2});                                // entrance (3, 3)
+            sim.set_anthill(1, TileCoord{14, 14});                              // raid tile (17, 16)
+            sim.set_player_score(0, 0);
+            sim.set_player_score(1, 100);
+            const uint32_t thief = sim.spawn_unit(0, AntType::Thief, TileCoord{18, 16});
+            sim.issue_move_order(thief, TileCoord{14, 14});
+            ASSERT_TRUE(wait_ms(sim, 4000, [&]() { return sim.get_unit(thief).loco_action == AntUnit::kActionRaid; }) >= 0);
+            for (const TileCoord& f : fire_ring) sim.grid_mut().set_fire_at(f, 10000u);
+            ASSERT_TRUE(wait_ms(sim, 5000, [&]() {
+                const AntUnit& u = sim.get_unit(thief);
+                return u.is_holding() && u.loco_action == AntUnit::kActionCantGo;
+            }) >= 0);
+            // Occupy Team 0's entrance with another ant entering the hill so Thief must use the deposit queue
+            const uint32_t blocker = sim.spawn_unit(0, AntType::Worker, TileCoord{3, 4});
+            sim.issue_move_order(blocker, TileCoord{3, 3});
+            ASSERT_TRUE(wait_ms(sim, 3000, [&]() { return sim.get_unit(blocker).loco_action == AntUnit::kActionEnter; }) >= 0);
+            for (const TileCoord& f : fire_ring) {
+                sim.grid_mut().set_layer2(static_cast<uint32_t>(f.x), static_cast<uint32_t>(f.y), TILE_EMPTY, 255u);
+            }
+            ASSERT_TRUE(wait_ms(sim, 20000, [&]() {
+                return sim.get_display_score(0) == 50 && !sim.get_unit(thief).is_holding();
+            }) >= 0);
+        }
+        // D. Non-Thief ant (Fire Ant) carrying food on a special base tile (own queue row) also routes to entrance to deposit
+        {
+            SimulationEngine sim;
+            sim.init_test_world(30, 30, 9, 720000);
+            sim.set_anthill(0, TileCoord{5, 5});                                // entrance (6, 6), queue row y=4 x=5..7
+            sim.set_anthill(1, TileCoord{22, 22});
+            sim.set_player_score(0, 0);
+            sim.grid_mut().drop_lunchbox(8, 4, 30);
+            const uint32_t fire = sim.spawn_unit(0, AntType::Fire, TileCoord{7, 4});   // standing on own queue row (special base tile)
+            sim.issue_move_order(fire, TileCoord{8, 4});
+            ASSERT_TRUE(wait_ms(sim, 4000, [&]() { return sim.get_unit(fire).is_holding(); }) >= 0);
+            // Force a CantGo while the carrying Fire Ant is on the queue row (7, 4) by ordering to an unreachable water-surrounded tile
+            for (int32_t x = 18; x <= 20; ++x) {
+                for (int32_t y = 10; y <= 12; ++y) {
+                    if (x == 19 && y == 11) continue;
+                    sim.grid_mut().set_terrain(x, y, TERRAIN_WATER);
+                }
+            }
+            sim.issue_move_order(fire, TileCoord{19, 11});
+            ASSERT_TRUE(wait_ms(sim, 3000, [&]() { return sim.get_unit(fire).loco_action == AntUnit::kActionCantGo; }) >= 0);
+            ASSERT_TRUE(wait_ms(sim, 15000, [&]() {
+                return sim.get_display_score(0) == 30 && !sim.get_unit(fire).is_holding();
+            }) >= 0);
+        }
+    } TEST_END();
 }
 
 }  // namespace
