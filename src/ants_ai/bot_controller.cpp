@@ -42,6 +42,14 @@ bool command_focus(const sim::Command& c, const AntPosList& positions, sim::Tile
     return true;
 }
 
+const char* rejection_reason(sim::CommandResult::Status status) noexcept {
+    using S = sim::CommandResult::Status;
+    if (status == S::RejectedIssuer) return "rejected_issuer";
+    if (status == S::RejectedMalformed) return "rejected_malformed";
+    if (status == S::RejectedNotAllowed) return "rejected_not_allowed";
+    return "ok";
+}
+
 }  // namespace
 
 BotController::BotController(const sim::SimulationEngine& sim, uint64_t match_seed) : sim_(&sim), match_seed_(match_seed), map_(sim) {}
@@ -145,7 +153,7 @@ bool BotController::add(const BotSpec& spec, std::unique_ptr<Bot> bot, sim::Comm
         s->cam_y = hill.origin.y + 2;
     }
     s->bot = std::move(bot);
-    s->bot->start(BotContext{spec.seat, s->profile, s->rng.next(), seat_map});
+    s->bot->start(BotContext{spec.seat, s->profile, s->rng.next(), seat_map, trace_});
     const auto where = std::find_if(seats_.begin(), seats_.end(), [&](const std::unique_ptr<Seat>& o) { return o->seat > spec.seat; });
     seats_.insert(where, std::move(s));
     return true;
@@ -269,6 +277,12 @@ void BotController::decide(const sim::SimulationEngine& sim, Seat& s, uint64_t t
         const bool later = in.chain != 0 && in.step != 0;
         if ((in.chain != 0 && refused.count(in.chain) != 0) || (later && s.chains.count(chain) == 0) || (in.chain == 0 && !allowed(sim, s, in))) {
             ++s.stats.filtered;
+            if (trace_ != nullptr) {
+                const char* why = (in.chain != 0 && refused.count(in.chain) != 0) ? "chain_filtered"
+                                  : (later && s.chains.count(chain) == 0) ? "chain_missing"
+                                  : bot_trace_filter_reason(sim, s.seat, in);
+                emit_bot_trace_command(*trace_, tick, s.seat, "filtered", why, in.command);
+            }
             s.bot->on_command(in.command, Bot::Fate::Filtered, tick);                       // the bot is told, or a task would propose the same refused click at every look
             continue;
         }
@@ -389,6 +403,7 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
         if (s.queue[i].chain != 0 && s.queue[i].step == 0) s.chains[s.queue[i].chain].state = Chain::State::Broken;           // (the first step never left: the others do not)
         s.queue.erase(s.queue.begin() + static_cast<std::ptrdiff_t>(i));
         ++s.stats.expired;
+        if (trace_ != nullptr) emit_bot_trace_command(*trace_, tick, s.seat, "expired", "ttl_expired", gone);
         s.bot->on_command(gone, Bot::Fate::Expired, tick);
     }
 
@@ -420,6 +435,7 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
             sim::Command gone = std::move(p.command);
             if (p.chain != 0 && p.step == 0) s.chains[p.chain].state = Chain::State::Broken;
             s.queue.erase(s.queue.begin() + static_cast<std::ptrdiff_t>(i));
+            if (trace_ != nullptr) emit_bot_trace_command(*trace_, tick, s.seat, "pruned", "ants_dead", gone);
             s.bot->on_command(gone, Bot::Fate::Pruned, tick);
             continue;
         }
@@ -456,7 +472,10 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
                 s.queue.erase(s.queue.begin() + static_cast<std::ptrdiff_t>(i));
                 ++s.stats.superseded;
             }
-            for (sim::Command& c : gone) s.bot->on_command(c, Bot::Fate::Superseded, tick);
+            for (sim::Command& c : gone) {
+                if (trace_ != nullptr) emit_bot_trace_command(*trace_, tick, s.seat, "superseded", "newer_order", c);
+                s.bot->on_command(c, Bot::Fate::Superseded, tick);
+            }
         }
     }
 
@@ -596,6 +615,10 @@ void BotController::release(const sim::SimulationEngine& sim, Seat& s, uint64_t 
         if (sim::has_ant_list(c.type) && applies > s.last_spatial_applied) s.last_spatial_applied = applies;
         ++s.stats.released;
         if (is_rejection(result.status)) ++s.stats.rejected;
+        if (trace_ != nullptr) {
+            const bool rej = is_rejection(result.status);
+            emit_bot_trace_command(*trace_, tick, s.seat, rej ? "rejected" : "sent", rejection_reason(result.status), c);
+        }
         if (chain != 0) {                                                               // the first step of a chain: the others are counted from the moment it is applied
             Chain& ch = s.chains[chain];
             ch.state = result.accepted() ? Chain::State::Live : Chain::State::Broken;           // (a sink that refuses, a room that is paused, an order with no ant to take it: nothing to time)
@@ -667,6 +690,10 @@ void BotController::release_timed(const sim::SimulationEngine& sim, Seat& s, uin
             if (sim::has_ant_list(c.type) && applies > s.last_spatial_applied) s.last_spatial_applied = applies;
             ++s.stats.released;
             if (is_rejection(result.status)) ++s.stats.rejected;
+            if (trace_ != nullptr) {
+                const bool rej = is_rejection(result.status);
+                emit_bot_trace_command(*trace_, tick, s.seat, rej ? "rejected" : "sent", rej ? rejection_reason(result.status) : "chain_step", c);
+            }
             if (!result.accepted()) ch.state = Chain::State::Broken;
             ch.applied = applies;
             ++ch.next_step;
@@ -687,6 +714,9 @@ void BotController::drop_chain(Seat& s, uint32_t chain, Bot::Fate fate, uint64_t
         s.queue.erase(s.queue.begin() + static_cast<std::ptrdiff_t>(i));
         if (fate == Bot::Fate::Pruned) ++s.stats.pruned;
         else ++s.stats.expired;
+        if (trace_ != nullptr) {
+            emit_bot_trace_command(*trace_, tick, s.seat, fate == Bot::Fate::Pruned ? "pruned" : "expired", fate == Bot::Fate::Pruned ? "chain_ant_dead" : "chain_expired", gone);
+        }
         s.bot->on_command(gone, fate, tick);
     }
 }

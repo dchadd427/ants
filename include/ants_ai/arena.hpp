@@ -29,6 +29,7 @@
 
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
+#include "ants_ai/bot_trace.hpp"
 #include "ants_ai/defence.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/command.hpp"
@@ -180,6 +181,8 @@ struct ArenaSpec {
     std::function<void(const sim::SimulationEngine&)> inspect;
     /// Called after every tick, once the bots have looked and the news and audio queues are empty (a test hook, like `inspect`; read-only)
     std::function<void(const sim::SimulationEngine&)> on_tick;
+    /// Optional read-only decision telemetry sink (null = off, zero overhead; never affects simulation hashes or bot choices).
+    BotTraceSink* trace{nullptr};
 };
 
 /// What the arena counts of the ants that stand still, and of the endgame (docs/BOT_TACTICS.md, "When the food is gone"): per seat, from the engine's own state, looked at every 4th tick (each look

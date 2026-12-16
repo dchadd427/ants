@@ -53,6 +53,7 @@ int main(int argc, char** argv) {
         run_cantgo_tests();
         run_reach_tests();
         run_human_bench_tests();
+        run_trace_tests();
     }
     if (part != 1) {
         run_bombs_tests();

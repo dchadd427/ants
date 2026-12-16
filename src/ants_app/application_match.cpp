@@ -348,6 +348,15 @@ bool Application::start_local_bots(uint32_t match_seed) {
     stop_bots();
     if (config_.bots.empty() || network_active()) return false;
     bots_ = std::make_unique<ai::BotController>(sim_, match_seed);
+    if (!config_.bot_trace_path.empty()) {
+        auto sink = std::make_unique<ai::FileBotTraceSink>(config_.bot_trace_path);
+        if (sink->ok()) {
+            bot_trace_sink_ = std::move(sink);
+            bots_->set_trace_sink(bot_trace_sink_.get());
+        } else {
+            std::cerr << "[Application] --bot-trace: " << sink->error() << std::endl;
+        }
+    }
     bool all = true;
     for (const ai::BotSpec& spec : config_.bots) {
         bot_sinks_.push_back(std::make_unique<LocalSink>(sim_, recorder_));
@@ -415,6 +424,15 @@ void Application::start_net_bots() {
     if ((config_.bots.empty() && fill_specs_.empty()) || !net_ || !net_->is_host()) return;
     const net::RoomMsg& room = net_->room();
     bots_ = std::make_unique<ai::BotController>(sim_, net_->start_info().seed);
+    if (!config_.bot_trace_path.empty()) {
+        auto sink = std::make_unique<ai::FileBotTraceSink>(config_.bot_trace_path);
+        if (sink->ok()) {
+            bot_trace_sink_ = std::move(sink);
+            bots_->set_trace_sink(bot_trace_sink_.get());
+        } else {
+            std::cerr << "[Application] --bot-trace: " << sink->error() << std::endl;
+        }
+    }
     std::vector<ai::BotSpec> specs = config_.bots;                   // --bot's seats, and the seats that this machine's START filled
     specs.insert(specs.end(), fill_specs_.begin(), fill_specs_.end());
     for (const ai::BotSpec& spec : specs) {
@@ -432,6 +450,7 @@ bool Application::add_bot(const ai::BotSpec& spec, sim::CommandSink& sink, std::
 
 void Application::stop_bots() {
     bots_.reset();                                                    // (the controller first: it holds the sinks)
+    bot_trace_sink_.reset();
     bot_sinks_.clear();
 }
 

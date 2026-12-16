@@ -256,6 +256,8 @@ struct ApplicationConfig {
     /// --bot SEAT[:SPEC] (repeatable): computer players at these seats (docs/BOTS.md). A local game then plays the seats that are taken (the local player and the bots); with
     /// --host the room shows the bots as players and the host's machine runs them. Empty by default: a game without --bot runs no bot code at all.
     std::vector<ai::BotSpec> bots;
+    /// --bot-trace FILE: optional deterministic JSONL decision telemetry file for bots (empty = disabled, zero overhead).
+    std::string bot_trace_path;
     /// --alone: a game for one on this computer in which only the local player's seat plays: the other three have no hill, no ants and no eggs, as a seat that nobody takes has none in a game
     /// with --bot (the web page's START with every other seat on Nobody). Without it a game of this machine that has no --bot plays all four colonies, the original's single-player game,
     /// whose other colors stand still. Not together with --bot (parse_arguments says so); it does nothing in a room, as --play does not.
@@ -988,6 +990,7 @@ private:
     std::vector<uint8_t> last_replay_;                    // the file of the match that ended last, and its name (finish_recording)
     std::string last_replay_name_;
     std::vector<std::unique_ptr<sim::CommandSink>> bot_sinks_;   // where the bots' commands go (declared before bots_: the controller is destroyed first)
+    std::unique_ptr<ai::FileBotTraceSink> bot_trace_sink_;       // optional --bot-trace JSONL sink (declared before bots_: outlives controller)
     std::unique_ptr<ai::BotController> bots_;
     std::unique_ptr<RejoinStore> rejoin_store_;           // the keys of the seats (before net_: its callbacks write here, and leave() writes last)
     std::unique_ptr<net::NetGame> net_;

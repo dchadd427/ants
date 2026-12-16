@@ -52,6 +52,7 @@
 #include <vector>
 
 #include "ants_ai/bot.hpp"
+#include "ants_ai/bot_trace.hpp"
 #include "ants_ai/fog_memory.hpp"
 #include "ants_ai/map_info.hpp"
 #include "ants_ai/rng.hpp"
@@ -112,6 +113,9 @@ public:
     /// Toggle simulated virtual camera / viewport attention (true in every product path; false only for legacy seed-pinned tests or A/B benchmarks).
     void set_camera_enabled(bool enabled) noexcept { camera_enabled_ = enabled; }
     bool camera_enabled() const noexcept { return camera_enabled_; }
+    /// Optional read-only decision telemetry sink (null = off, zero overhead; set before add() so bots receive it in BotContext).
+    void set_trace_sink(BotTraceSink* sink) noexcept { trace_ = sink; }
+    BotTraceSink* trace_sink() const noexcept { return trace_; }
 
     bool has_seat(uint8_t seat) const noexcept;
     /// The seats that have a bot, bit s = seat s
@@ -194,6 +198,7 @@ private:
     uint64_t match_seed_;
     uint32_t hold_end_{kStartHoldTicks};                // the start hold: the first tick on which a seat acts (an absolute tick of the match), see set_start_hold
     bool camera_enabled_{true};                         // virtual camera attention enabled in every product path; false only for legacy seed-pinned tests or A/B benchmarks
+    BotTraceSink* trace_{nullptr};
     MapInfo map_;
     std::vector<std::unique_ptr<Seat>> seats_;          // by seat number, so the order of the --bot options never matters
 };

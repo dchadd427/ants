@@ -40,6 +40,7 @@
 #include "ants_ai/bridge_headon.hpp"
 #include "ants_ai/contact_task.hpp"
 #include "ants_ai/bot.hpp"
+#include "ants_ai/bot_trace.hpp"
 #include "ants_ai/brawl_task.hpp"
 #include "ants_ai/explore_task.hpp"
 #include "ants_ai/field_task.hpp"
@@ -438,8 +439,11 @@ private:
     void begin_fallback(uint64_t now);
     void end_fallback();
     void decide_gate_map(TaskContext& context);      // once, at the first look with a grid: sets Tactics::gate_map
+    void emit_trace_look(const BotView& view, const Orders& orders, bool brawl_mode, bool fallback, bool gate_breaching, bool raiding);
 
     bool gate_decided_{false};
+    BotTraceSink* trace_{nullptr};
+    std::map<uint32_t, TaskId> trace_prev_owner_;    // read-only telemetry shadow map (populated ONLY when trace_ != nullptr)
 
     uint32_t denials_{0};
     uint32_t accepts_{0};

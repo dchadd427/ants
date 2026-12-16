@@ -9,12 +9,14 @@
 #include <cstdio>
 #include <functional>
 #include <memory>
+#include <mutex>
 #include <ostream>
 #include <string>
 #include <vector>
 
 #include "ants_ai/arena.hpp"
 #include "ants_ai/bot.hpp"
+#include "ants_ai/bot_trace.hpp"
 #include "ants_assets/lvl_parser.hpp"
 #include "ants_sim/sim_engine.hpp"
 
@@ -38,6 +40,8 @@ struct Options {
     sim::GameMode game_mode{sim::GameMode::HighestScore};   // --game-mode: the rules of every match of the run
     sim::StartTeams teams{};                       // --teams A+B: the pair of seats that starts as a team, the other two too when both play (the rooms' and the game's own way); free for all by default
     std::string save_replays;                      // a folder: every match is kept there as a replay (named like the game server's own, so that a server's list shows them)
+    std::string bot_trace;                         // --bot-trace FILE: write deterministic JSONL decision telemetry (StandardBot + BotController)
+    std::string trace_replay;                      // --trace-replay FILE: replay a .antsrep with read-only shadow bot decision tracing
     unsigned threads{1};
     std::string out;
     bool quiet{false};
@@ -77,6 +81,26 @@ struct MatchReport {
     double wall_ms{0.0};
     bool ok() const { return result.error.empty() && (!replay_checked || replay.ok) && repeat_ok; }
 };
+
+// Thread-safe JSONL file sink for bot_arena --bot-trace
+class ArenaTraceSink final : public ai::BotTraceSink {
+public:
+    bool open(const std::string& path) { return file_.open(path); }
+    void close() { file_.close(); }
+    bool ok() const noexcept { return file_.ok(); }
+    uint64_t lines_written() const noexcept { return file_.lines_written(); }
+    void write_line(std::string_view json_line) override {
+        std::lock_guard<std::mutex> guard(lock_);
+        file_.write_line(json_line);
+    }
+
+private:
+    std::mutex lock_;
+    ai::FileBotTraceSink file_;
+};
+
+// Run the --trace-replay post-match replay diagnostic mode (tools/bot_arena_trace_replay.cpp)
+int run_trace_replay(const Options& o, const std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>& factory, FILE* out, FILE* err);
 
 // The note of the report about the kinds of bots
 extern const char* const kKindsNote;

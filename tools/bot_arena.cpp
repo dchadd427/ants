@@ -236,6 +236,7 @@ void print_usage(std::FILE* to) {
         "  --replay-check     replay the applied commands into a fresh engine without any bot: same hash at every 20th tick and at the end\n"
         "  --stuck-detail     after every match one STUCK line for each of the first stuck spans (when, seat, ant, place, state, order, what it holds): see docs/BOT_UNSTUCK.md\n"
         "  --swimmer-trace    one SWT line per seat after every match (Swimmers, score, idle ants, power-ups taken) and one SWL line (power-ups left on the ground): see the top of tools/bot_arena.cpp\n"
+        "  --bot-trace FILE   write deterministic JSONL bot decision telemetry (look phases, ant tasks/transitions, candidates, command fates) to FILE\n"
         "  --save-replays DIR keep every match that was played as a replay file (.antsrep) in DIR, named as the game server names its own (ants-MAP-DATE-TIMEZ.antsrep; docs/REPLAYS.md): the\n"
         "                     players are \"Bot (Level)\". Pointed at the replay folder of a game server, the matches show in the site's list of matches (Matches) like any other\n"
         "  --threads N        matches at the same time (default 1)\n"
@@ -449,6 +450,10 @@ bool parse_args(const std::vector<std::string>& a, Options& o, std::string& err)
         } else if (s == "--out") {
             if (!value("--out", o.out)) return false;
             if (o.out.empty()) { err = "--out needs a file name (an empty one, from an unset shell variable perhaps, is not 'no report': leave --out out for that)"; return false; }
+        } else if (s == "--bot-trace") {
+            if (!value("--bot-trace", o.bot_trace) || o.bot_trace.empty()) { err = "--bot-trace needs a file name"; return false; }
+        } else if (s == "--trace-replay") {
+            if (!value("--trace-replay", o.trace_replay) || o.trace_replay.empty()) { err = "--trace-replay needs a replay file"; return false; }
         } else if (s == "--tune") {
             if (!value("--tune", v)) return false;
             g_tune.clear();
@@ -681,6 +686,7 @@ struct ReplaySink {
 };
 constexpr uint64_t kMinReplayTurns = 600;          // 30 seconds
 ReplaySink* g_replay_sink = nullptr;
+ArenaTraceSink* g_trace_sink = nullptr;
 
 void save_replay(const LoadedMap& m, const Job& job, const ai::ArenaSpec& spec, const ai::ArenaResult& played) {
     if (g_replay_sink == nullptr || !played.error.empty() || m.file_name.empty() || !net::valid_map_name(m.file_name)) return;
@@ -854,6 +860,7 @@ MatchReport run_job(const Options& o, const std::vector<LoadedMap>& maps, const 
     }
     const Clock::time_point started = Clock::now();
     ai::ArenaSpec spec = spec_of(o, m, job, o.replay_check || g_replay_sink != nullptr);
+    spec.trace = g_trace_sink;
     spec.factory = factory ? factory : o.ally_pairs ? ally_pairs_factory(job) : o.ally_standard ? ally_factory(job) : std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>(arena_factory);
     SwimmerTrace trace;
     if (o.swimmer_trace) spec.on_tick = [&trace](const sim::SimulationEngine& sim) { trace.look(sim); };
@@ -1241,10 +1248,12 @@ void print_match(const std::vector<LoadedMap>& maps, const MatchReport& r) {
 
 // `factory` (null: the registry's bots) lets the self-test seat bots that the registry does not have
 int run_tool(const Options& o, const std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>& factory = nullptr) {
+    if (!o.trace_replay.empty()) return run_trace_replay(o, factory ? factory : std::function<std::unique_ptr<ai::Bot>(const ai::BotSpec&)>(arena_factory), g_out, g_err);
     // The report file is opened BEFORE the first match: a path that cannot be written is found in a moment, not after a run of hours
     std::vector<std::string> played = o.maps;       // (the owner's rule: nothing into the map library, nor over a map that is played, whether it was given as a path or as a name that is looked up; both options are asked before one file is opened)
     for (const std::string& what : o.maps) { fs::path p; if (resolve_map(what, o.maps_dir, p)) played.push_back(p.string()); }
     if (library_guard::refused("bot_arena", "--out", o.out, played, g_err) || library_guard::refused("bot_arena", "--save-replays", o.save_replays, played, g_err)) return 2;
+    if (library_guard::refused("bot_arena", "--bot-trace", o.bot_trace, played, g_err)) return 2;
     std::ofstream report;
     if (!o.out.empty()) {
         report.open(o.out, std::ios::binary | std::ios::trunc);
@@ -1271,7 +1280,9 @@ int run_tool(const Options& o, const std::function<std::unique_ptr<ai::Bot>(cons
         sink.dir = o.save_replays;
         g_replay_sink = &sink;
     }
-    struct SinkOff { ~SinkOff() { g_replay_sink = nullptr; } } sink_off;
+    ArenaTraceSink trace_sink;
+    if (!o.bot_trace.empty()) { if (!trace_sink.open(o.bot_trace)) { std::fprintf(g_err, "bot_arena: cannot write %s\n", o.bot_trace.c_str()); return 2; } g_trace_sink = &trace_sink; }
+    struct SinkOff { ~SinkOff() { g_replay_sink = nullptr; g_trace_sink = nullptr; } } sink_off;
     std::string kinds;
     for (const ai::BotSpec& s : o.seats) kinds += (kinds.empty() ? "" : ", ") + std::to_string(static_cast<unsigned>(s.seat)) + "=" + spec_text(s);
     std::fprintf(g_out, "bot_arena: %zu match(es): maps %zu, seeds %s, %zu arrangement(s) of [%s], ticks %s, latency %u%s%s\n", jobs.size(), maps.size(), seeds_text(o.seeds).c_str(),
