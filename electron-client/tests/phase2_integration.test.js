@@ -2307,6 +2307,144 @@ test('Sidebar ping pipeline: online+ts RTT, presence throttling, who row ping, w
   assert.ok(roomHandlerMatch && roomHandlerMatch[0].includes('renderSidebarPlayers()'), "client.on('room') must refresh sidebar on seat RTT updates");
 });
 
+test('Issue #134: Lobby ping resists background/minimized throttling, in-game launch spikes, and Electron disables mainWindow backgroundThrottling', () => {
+  const vm = require('node:vm');
+  const mainJs = readText('main.js');
+  const appJs = readText('renderer/app.js');
+
+  // 1. Electron mainWindow explicitly disables Chromium backgroundThrottling so minimized/occluded lobby stays responsive
+  const createWinMatch = /mainWindow = new BrowserWindow\(\{[\s\S]*?webPreferences: \{[\s\S]*?\}\s*,\s*\}\);/.exec(mainJs);
+  assert.ok(createWinMatch, 'createWindow mainWindow BrowserWindow config must exist');
+  assert.match(
+    createWinMatch[0],
+    /backgroundThrottling:\s*false/,
+    'mainWindow webPreferences must set backgroundThrottling: false'
+  );
+
+  // 2. Behavioral VM execution of sendHubPingOn + recordHubPingSample under hidden/throttled & in-game spike conditions
+  function extractFn(name) {
+    const start = appJs.indexOf(`  function ${name}(`);
+    assert.ok(start !== -1, `missing function ${name} in renderer/app.js`);
+    let depth = 0;
+    let opened = false;
+    for (let i = start; i < appJs.length; i++) {
+      if (appJs[i] === '{') {
+        depth++;
+        opened = true;
+      } else if (appJs[i] === '}') {
+        depth--;
+        if (opened && depth === 0) return appJs.slice(start, i + 1);
+      }
+    }
+    throw new Error(`unterminated function ${name}`);
+  }
+
+  let fakeNow = 100000;
+  let presenceCalls = 0;
+  const sentFrames = [];
+  const timers = [];
+  const doc = { hidden: false };
+  const state = {
+    ws: { readyState: 1, send(s) { sentFrames.push(JSON.parse(s)); } },
+    wsConnected: true,
+    wsPingSentAt: 0,
+    wsPingSentHidden: false,
+    wsPingHiddenSinceSend: false,
+    wsPingWarmupTimer: null,
+    wsPingSamplesCount: 0,
+    wsPingWarmupFirstMs: null,
+    wsPingSpikePendingMs: null,
+    myPingMs: null,
+    lastHubReportedPingMs: null,
+    gameRunning: false,
+    activeView: 'hub',
+    colorPopover: { el: null },
+  };
+  const sandbox = {
+    Date: { now: () => fakeNow },
+    Math,
+    Number,
+    JSON,
+    RTT_UNKNOWN_SENTINEL: 0xffff,
+    WebSocket: { OPEN: 1 },
+    document: doc,
+    state,
+    setTimeout(fn, ms) {
+      const id = timers.length + 1;
+      timers.push({ id, fn, ms, cleared: false });
+      return id;
+    },
+    clearTimeout(id) {
+      const t = timers.find((x) => x.id === id);
+      if (t) t.cleared = true;
+    },
+    sendHubPresence() { presenceCalls += 1; state.lastHubReportedPingMs = state.myPingMs; },
+    renderSidebarPlayers() {},
+    renderSeatCards() {},
+  };
+  const script = [
+    extractFn('normalizePingMs'),
+    extractFn('pingBarTier'),
+    extractFn('sendHubPingOn'),
+    extractFn('recordHubPingSample'),
+    'this.out = { sendHubPingOn, recordHubPingSample };',
+  ].join('\n');
+  vm.runInNewContext(script, sandbox);
+
+  // Clean foreground baseline: 28 ms
+  sandbox.out.sendHubPingOn(state.ws);
+  fakeNow += 28;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), true);
+  assert.equal(state.myPingMs, 28);
+  assert.equal(presenceCalls, 1);
+
+  // Case A: Window minimized/hidden during ping (e.g. minimized behind fullscreen game or backgrounded browser tab)
+  doc.hidden = true;
+  sandbox.out.sendHubPingOn(state.ws);
+  fakeNow += 540;
+  presenceCalls = 0;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), false, 'hidden-window 540ms throttled reading must be ignored');
+  assert.equal(state.myPingMs, 28, 'clean foreground baseline must be preserved while hidden');
+  assert.equal(presenceCalls, 0, 'inflated hidden-window ping must never be pushed to hub');
+
+  // Case B: Ping sent while visible, then window became hidden mid-flight and visible again before reply
+  doc.hidden = false;
+  sandbox.out.sendHubPingOn(state.ws);
+  state.wsPingHiddenSinceSend = true;
+  fakeNow += 470;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), false, 'mid-flight hidden transition must discard throttled sample');
+  assert.equal(state.myPingMs, 28);
+  assert.equal(presenceCalls, 0);
+
+  // Case C: Active match on a visible window (dual monitor) — single 3D launch/CPU stall spike triggers fast re-probe instead of publishing 480ms
+  state.gameRunning = true;
+  doc.hidden = false;
+  sandbox.out.sendHubPingOn(state.ws);
+  fakeNow += 480;
+  const beforeTimers = timers.length;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), false, 'one-off in-game spike must wait for confirmation re-probe');
+  assert.equal(state.myPingMs, 28, 'myPingMs must not spike on unconfirmed single in-game stall');
+  assert.equal(presenceCalls, 0);
+  assert.equal(timers.length, beforeTimers + 1, 'confirmation re-probe timer must be scheduled');
+
+  // Re-probe fires and returns clean 34 ms -> keeps normal green ping
+  timers[timers.length - 1].fn();
+  fakeNow += 34;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), true);
+  assert.equal(state.myPingMs, 34);
+  assert.equal(state.wsPingSpikePendingMs, null);
+
+  // Sustained real latency spike in-game (260 ms followed by 240 ms) IS published accurately (240 ms)
+  sandbox.out.sendHubPingOn(state.ws);
+  fakeNow += 260;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), false);
+  timers[timers.length - 1].fn();
+  fakeNow += 240;
+  assert.equal(sandbox.out.recordHubPingSample(state.wsPingSentAt), true);
+  assert.equal(state.myPingMs, 240);
+  assert.equal(presenceCalls, 1);
+});
+
 test('Unified topnav deep links: /?action=settings and /?action=profile open Settings and Name Editor cleanly', () => {
   const vm = require('node:vm');
   const appJs = readText('renderer/app.js');

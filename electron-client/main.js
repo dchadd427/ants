@@ -1951,6 +1951,7 @@ function createWindow() {
       webSecurity: true,
       allowRunningInsecureContent: false,
       webviewTag: false,
+      backgroundThrottling: false,
     },
   });
 

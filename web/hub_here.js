@@ -93,13 +93,13 @@
         } else details = mode.map ? { solo: true, map: mode.map } : { solo: true };
         var sock = null, stopped = false, done = false, welcomed = false, attempt = 0, sentSig = null, lastSent = -1e15;
         var over = false, overCalled = false, rematchEnded = false, idleTimedOut = false, sawRunning = false, seatKnown = false, readyAt = -1;
-        var pingMs = null, connectPerfAt = 0;
+        var pingMs = null;
         var timers = { retry: 0, connect: 0, stable: 0, tell: 0, lobbies: 0, watch: 0, idle: 0 };
 
         function stopTimer(name) { if (timers[name]) { drop(timers[name]); timers[name] = 0; } }
         function guard(fn) { return function () { try { return fn.apply(this, arguments); } catch (e) { return undefined; } }; }
         function copy(from, to, keys) { keys.forEach(function (k) { if (from[k] !== undefined) to[k] = from[k]; }); }
-        function close() { var s = sock; sock = null; welcomed = false; connectPerfAt = 0; if (s) { s.onmessage = s.onclose = s.onerror = null; try { s.close(); } catch (e) {} } }
+        function close() { var s = sock; sock = null; welcomed = false; if (s) { s.onmessage = s.onclose = s.onerror = null; try { s.close(); } catch (e) {} } }
         function stop() { stopped = true; ['retry', 'connect', 'stable', 'tell', 'lobbies', 'watch', 'idle'].forEach(stopTimer); close(); }
         function flush() {
             stopTimer('tell');
@@ -123,10 +123,6 @@
             if (m.t === 'bye') { stop(); return; }
             if (m.t !== 'welcome' || welcomed) return;
             if (m.v !== VERSION || !m.you || typeof m.you !== 'object') { stop(); return; }       // (no login or another kind of hub: nothing to say, for good)
-            if (connectPerfAt > 0 && win.performance && typeof win.performance.now === 'function') {
-                var rtt = Math.round(win.performance.now() - connectPerfAt);
-                if (whole(rtt, 1, 9999)) pingMs = rtt;
-            }
             welcomed = true; sentSig = null; stopTimer('connect');
             timers.stable = later(guard(function () { timers.stable = 0; attempt = 0; }), MS.stable);
             flush();
@@ -135,7 +131,6 @@
             timers.retry = 0;
             if (stopped || sock) return;
             var s, scheme = win.location.protocol === 'https:' ? 'wss://' : 'ws://';
-            connectPerfAt = (win.performance && typeof win.performance.now === 'function') ? win.performance.now() : 0;
             try { s = new Socket(scheme + win.location.host + PATH); } catch (e) { lost(); return; }
             sock = s;
             s.onmessage = guard(function (ev) { if (s === sock) take(ev && ev.data); });

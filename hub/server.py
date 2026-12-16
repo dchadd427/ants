@@ -24,6 +24,7 @@ CONFIRM_PATH = "/hub/login/confirm"                   # the desktop login confir
 HEALTH_PATH = "/hub/healthz"
 HEALTH_DEEP_PATH = "/hub/healthz?deep=1"
 MAX_ASYNC_DB_WORKERS = 16                             # cap hub MariaDB worker threads well below the container pids_limit (96)
+_EMPTY_PING_FRAME = ws.encode_frame(ws.PING)          # untagged RFC 6455 PING sentinel; Peer.write replaces it with a 4-byte sequence token to measure IO-thread RTT
 
 
 class Peer:
@@ -40,6 +41,9 @@ class Peer:
         self.strikes = limitmod.Strikes(hub.limits.violations, hub.limits.violation_window)
         self.last_rx = now
         self.last_ping = now
+        self.ping_seq = 0
+        self.ping_pending = {}
+        self.server_rtt_ms = None
         self.closed = False
         self.closed_at = None                       # when it was closed (the hub cuts a closed socket whose output is still unsent after a while)
 
@@ -75,7 +79,29 @@ class Peer:
             self.closed = True
             self.writer.transport.abort()                # (cut at once: there is no grace to wait for)
             return
-        self.writer.write(frame)
+        self.writer.write(self._tag_ping_frame(frame))
+
+    def _tag_ping_frame(self, frame):
+        """Attach a 4-byte sequence token to outgoing server RFC 6455 PING frames so matching PONG replies measure true network RTT unaffected by client background throttling."""
+        if frame != _EMPTY_PING_FRAME:
+            return frame
+        self.ping_seq = (self.ping_seq + 1) & 0xFFFFFFFF
+        token = self.ping_seq.to_bytes(4, "big")
+        if len(self.ping_pending) >= 4:
+            self.ping_pending.pop(next(iter(self.ping_pending)))
+        self.ping_pending[token] = self.hub.clock()
+        return ws.encode_frame(ws.PING, token)
+
+    def _on_pong(self, payload, now):
+        sent = self.ping_pending.pop(payload, None)
+        if sent is None:
+            return
+        rtt = int(round((now - sent) * 1000))
+        if rtt < 0:
+            rtt = 0
+        elif rtt > 9999:
+            rtt = 9999
+        self.server_rtt_ms = rtt
 
     def close(self, code, reason=""):
         """Send a close frame and let the socket go (what is already written is still sent)."""
@@ -106,6 +132,8 @@ class Peer:
                         self.hub.chat.on_text(self, payload)
                 elif opcode == ws.PING:
                     self.write(ws.encode_frame(ws.PONG, payload))
+                elif opcode == ws.PONG:
+                    self._on_pong(payload, now)
                 elif opcode == ws.CLOSE:
                     self.close(payload[0])
             if self.parser.error and not self.closed:

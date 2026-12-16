@@ -427,9 +427,12 @@
     wsController: null,
     wsPingTimer: null,
     wsPingSentAt: 0,
+    wsPingSentHidden: false,
+    wsPingHiddenSinceSend: false,
     wsPingWarmupTimer: null,
     wsPingSamplesCount: 0,
     wsPingWarmupFirstMs: null,
+    wsPingSpikePendingMs: null,
     myPingMs: null,
     lastHubReportedPingMs: null,
     myWhoRowId: null,
@@ -5888,9 +5891,12 @@
     state.myPingMs = null;
     state.lastHubReportedPingMs = null;
     state.wsPingSentAt = 0;
+    state.wsPingSentHidden = false;
+    state.wsPingHiddenSinceSend = false;
     if (state.wsPingWarmupTimer) { clearTimeout(state.wsPingWarmupTimer); state.wsPingWarmupTimer = null; }
     state.wsPingSamplesCount = 0;
     state.wsPingWarmupFirstMs = null;
+    state.wsPingSpikePendingMs = null;
     state.whoRowsById = new Map();
     state.onlineCount = 0;
     state.onlineGuests = 0;
@@ -5919,6 +5925,8 @@
     const target = ws || state.ws;
     if (target && target.readyState === WebSocket.OPEN) {
       state.wsPingSentAt = Date.now();
+      state.wsPingSentHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+      state.wsPingHiddenSinceSend = state.wsPingSentHidden;
       try {
         target.send(JSON.stringify({ t: 'ping', ts: state.wsPingSentAt }));
       } catch (_err) {}
@@ -6221,6 +6229,16 @@
   function recordHubPingSample(sentTs) {
     if (typeof sentTs !== 'number' || !Number.isFinite(sentTs) || sentTs <= 0) return false;
     const rawRtt = Math.max(0, Math.min(9999, Math.round(Date.now() - sentTs)));
+    const isHiddenNow = typeof document !== 'undefined' && Boolean(document.hidden);
+    const wasHiddenDuringPing = isHiddenNow || Boolean(state.wsPingSentHidden) || Boolean(state.wsPingHiddenSinceSend);
+    state.wsPingSentHidden = false;
+    state.wsPingHiddenSinceSend = false;
+    // Background/occluded windows and browser tabs throttle JS timers and WS callbacks by 200-1000+ ms.
+    // Ignore hidden-window client RTT readings when we already have a clean foreground ping (or on an
+    // inflated initial hidden sample); Hub RFC 6455 PING/PONG measures live IO-thread RTT server-side.
+    if (wasHiddenDuringPing && (state.myPingMs !== null || rawRtt > 140)) {
+      return false;
+    }
     state.wsPingSamplesCount = (state.wsPingSamplesCount || 0) + 1;
     // If the very first ping after connecting is inflated by initial welcome/render congestion,
     // keep the measuring animation up and re-probe quickly instead of flashing a fake high ping for 10s.
@@ -6234,10 +6252,32 @@
       }, 450);
       return true;
     }
-    const rtt =
+    // While an active match is running on a visible window, confirm sudden one-off high-RTT spikes
+    // with a fast re-probe so a single 3D launch/CPU stall never publishes a fake 300-570ms ping.
+    if (
+      state.gameRunning &&
+      state.myPingMs !== null &&
+      rawRtt > 140 &&
+      rawRtt >= state.myPingMs + 80 &&
+      typeof state.wsPingSpikePendingMs !== 'number'
+    ) {
+      state.wsPingSpikePendingMs = rawRtt;
+      const wsRef = state.ws;
+      if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
+      state.wsPingWarmupTimer = setTimeout(() => {
+        state.wsPingWarmupTimer = null;
+        if (wsRef && wsRef === state.ws && state.wsConnected) sendHubPingOn(wsRef);
+      }, 450);
+      return false;
+    }
+    let rtt =
       state.wsPingSamplesCount === 2 && typeof state.wsPingWarmupFirstMs === 'number'
         ? Math.min(rawRtt, state.wsPingWarmupFirstMs)
         : rawRtt;
+    if (typeof state.wsPingSpikePendingMs === 'number') {
+      rtt = Math.min(rtt, state.wsPingSpikePendingMs);
+      state.wsPingSpikePendingMs = null;
+    }
     state.wsPingWarmupFirstMs = null;
     const prev = state.myPingMs;
     const baseline = state.lastHubReportedPingMs === undefined ? prev : state.lastHubReportedPingMs;
@@ -6510,6 +6550,9 @@
     if (state.wsPingWarmupTimer) clearTimeout(state.wsPingWarmupTimer);
     state.wsPingSamplesCount = 0;
     state.wsPingWarmupFirstMs = null;
+    state.wsPingSpikePendingMs = null;
+    state.wsPingSentHidden = false;
+    state.wsPingHiddenSinceSend = false;
     // Wait briefly for the initial welcome payload & render to settle before measuring RTT
     state.wsPingWarmupTimer = setTimeout(() => {
       state.wsPingWarmupTimer = null;
@@ -8324,7 +8367,11 @@
           }
         }
 
+        state.wsPingSpikePendingMs = null;
         sendHubPresence(true);
+        if (state.ws && state.wsConnected && (typeof document === 'undefined' || !document.hidden)) {
+          sendHubPingOn(state.ws);
+        }
         pollHubState();
         if (state.activeView === 'history') historyCtrl.refresh();
         refreshMapCatalog();
@@ -8372,7 +8419,9 @@
       else if (!state.wsConnected) renderGlobalChatStatus('offline', state.wsNextRetryAt);
     });
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) {
+      if (document.hidden) {
+        state.wsPingHiddenSinceSend = true;
+      } else {
         wakeOnlineConnections('visibility');
       }
     });

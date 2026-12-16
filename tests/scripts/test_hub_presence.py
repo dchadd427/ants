@@ -856,6 +856,31 @@ class WhatAPageSays(WorldTest):
         self.assertEqual(self.a.codes()[-1:], ["here"])
         self.assertEqual(self.row().get("ping"), 51)
 
+    def test_server_rtt_ms_overrides_throttled_client_ping_and_respects_restrictions(self):
+        # Issue #134: Hub server-measured RFC 6455 PING/PONG RTT overrides throttled client here.ping
+        self.w.here(self.a, "play", pub=True, map="TREASURE.LVL", n=2, ping=540)
+        self.assertEqual(self.row().get("ping"), 540)
+        self.a.server_rtt_ms = 28
+        self.assertEqual(self.row().get("ping"), 28, "server_rtt_ms must override inflated client here.ping")
+        # Across two sockets, a play socket without server_rtt_ms inherits clean server_rtt_ms from lobby socket
+        game = self.w.join(person(1, "alice"))
+        self.w.here(game, "play", pub=True, map="ISLANDS.LVL", n=2, ping=571)
+        self.assertEqual(self.row().get("ping"), 28, "open lobby socket server_rtt_ms overrides throttled play socket client ping")
+        game.server_rtt_ms = 34
+        self.assertEqual(self.row().get("ping"), 34, "winning active socket server_rtt_ms takes precedence")
+        # Muted and young accounts still omit ping even when server_rtt_ms is present
+        self.w.store.mute("1001", 10, "9001", "alice")
+        self.assertNotIn("ping", self.row(), "muted account must omit ping even with server_rtt_ms")
+        self.w.store.mute("1001", 0, "9001")
+        self.assertEqual(self.row().get("ping"), 34)
+        # Guest socket also uses server_rtt_ms over throttled client ping
+        g = self.w.join(None)
+        gid = self.w.chat.welcome(g)["me"]
+        self.w.here(g, "play", pub=False, name="Scout", ping=490)
+        g.server_rtt_ms = 22
+        view = self.w.presence.view()
+        self.assertEqual(view["rows"][gid].get("ping"), 22)
+
 
 # ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 # who may chat (a banned, a muted and a too new account may not: what they say about a room is not shown)
@@ -2093,6 +2118,61 @@ class IndividualGuests(WorldTest):
         view2 = w.presence.view()
         self.assertEqual(list(r["name"] for r in view2["rows"].values()), ["bob", "Wren (Guest)", "Guest 654321"])
         self.assertEqual(view2["more"], 1)
+
+
+class ServerMeasuredRttOnTheWire(ths.RigTest):
+    """Issue #134: Hub tags RFC 6455 PING frames and measures true IO-thread RTT from matching PONG replies."""
+    rig_args = dict(tick_seconds=0.05, ping_seconds=0.35, silence_seconds=3.0, online_seconds=0.2, who_seconds=0.15, who_resend_seconds=1.0, frame_burst=1000, frame_refill_seconds=0.001, away_seconds=0.0)
+
+    def login(self, login):
+        c = hc.Client(self.rig.port, login=login)
+        self.assertTrue(c.ok, c.status)
+        self.clients.append(c)
+        msg = c.recv_json()
+        self.assertEqual(msg["t"], "welcome")
+        return c, msg
+
+    def test_hub_rfc6455_ping_pong_overrides_throttled_client_ping_on_wire(self):
+        watcher, _ = self.login("1002:bob")
+        send_json(watcher, t="who")
+        sees = Model()
+        sees.take(who_frames(watcher, 0.25))
+
+        alice, welcome = self.login("1001:alice")
+        # Simulate a background-throttled client reporting an inflated 540 ms ping while in-game
+        send_json(alice, t="here", at="play", pub=False, ping=540)
+        sees.take(who_frames(watcher, 0.25))
+        self.assertEqual(sees.rows[welcome["me"]].get("ping"), 540)
+
+        # Unsolicited / mismatched PONG must be ignored
+        alice.send(hc.frame(10, b"nope"))
+
+        # Answer tagged 4-byte RFC 6455 PING frames promptly (including a fresh one after any already-buffered frame)
+        pings_seen = []
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and len(pings_seen) < 2:
+            try:
+                op, payload = alice.recv_frame(0.5)
+            except Exception:
+                continue
+            if op == 9:
+                pings_seen.append(payload)
+                alice.send(hc.frame(10, payload))
+        self.assertGreaterEqual(len(pings_seen), 2, "hub must send tagged RFC 6455 PING control frames")
+        self.assertTrue(all(len(p) == 4 for p in pings_seen), "hub PING payload must be a 4-byte sequence token")
+        self.assertNotEqual(pings_seen[0], pings_seen[1], "hub PING tokens must advance per probe")
+
+        # Presence refresh must now report the real loopback server-measured RTT (far below 540 ms)
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            sees.take(who_frames(watcher, 0.3))
+            p = sees.rows.get(welcome["me"], {}).get("ping")
+            if isinstance(p, int) and p < 200:
+                break
+        measured = sees.rows[welcome["me"]].get("ping")
+        self.assertIsInstance(measured, int)
+        self.assertGreaterEqual(measured, 0)
+        self.assertLess(measured, 200, "RFC 6455 PONG RTT must override throttled 540 ms client ping")
 
 
 if __name__ == "__main__":

@@ -425,6 +425,15 @@ function rig(o) {
         missedSolo.clock.advance(Here.MS.watch + Here.MS.tell);
         same('solo page observing __antsMatchOver transitions out of play to look', missedSolo.here().slice(-1), [{ t: 'here', at: 'look' }]);
         missedSolo.ctl.stop();
+
+        // Issue #134: /play must NOT emit TCP/TLS+WASM handshake duration as a fake 500ms ping
+        let fakePerf = 1000;
+        const slowBoot = rig({ note: NOTE(), matchRunning: () => 1 });
+        slowBoot.win.performance = { now: () => fakePerf };
+        fakePerf += 520;
+        slowBoot.welcome();
+        same('slow WASM/TLS connect does not pollute here frame with inflated handshake ping', slowBoot.here(), [{ t: 'here', at: 'play', pub: true, map: 'ISLANDS.LVL', n: 3, of: 4 }]);
+        slowBoot.ctl.stop();
     }
 
     // ---- 6. the source ------------------------------------------------------------------------------------------------------------------------------------------------------------------------
