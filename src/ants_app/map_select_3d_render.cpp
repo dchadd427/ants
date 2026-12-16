@@ -1043,27 +1043,32 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
     renderer.draw_text("Ambience", lay.rule_lighting_row.x, l_ty, kTextSecondary, FontSize::Px12);
     {
         const LayoutRect& lb = lay.btn_lighting;
-        const bool lhov = hovered_.kind == HitKind::LightingBtn;
-        const bool lprs = pressed_.kind == HitKind::LightingBtn;
-        const ColorRGBA lbg = lprs ? kBtnPress : (lighting_menu_open_ ? ColorRGBA{28, 38, 48, 240} : (lhov ? kBtnHover : kBtnIdle));
-        const ColorRGBA lbd = (lighting_menu_open_ || lprs || lhov) ? kGold : with_alpha(kGold, 130);
+        const bool l_enabled = can_change_lighting();
+        const bool lhov = l_enabled && hovered_.kind == HitKind::LightingBtn;
+        const bool lprs = l_enabled && pressed_.kind == HitKind::LightingBtn;
+        const ColorRGBA lbg = !l_enabled ? ColorRGBA{14, 19, 24, 148}
+                            : (lprs ? kBtnPress : (lighting_menu_open_ ? ColorRGBA{28, 38, 48, 240} : (lhov ? kBtnHover : kBtnIdle)));
+        const ColorRGBA lbd = !l_enabled ? ColorRGBA{110, 124, 140, 42}
+                            : ((lighting_menu_open_ || lprs || lhov) ? kGold : with_alpha(kGold, 130));
         renderer.fill_rect(lb.x, lb.y, lb.w, lb.h, lbg);
         renderer.draw_rect(lb.x, lb.y, lb.w, lb.h, lbd);
         const std::string lbl = Renderer::lighting_preset_label(lighting_preset_);
         const int32_t text_max = std::max(16, lb.w - 22);
         const int32_t lty = lb.y + (lb.h - font_cell_height(FontSize::Px12)) / 2;
-        renderer.draw_text_squeezed(lbl, lb.x + 8, lty, lighting_menu_open_ ? kGold : kTextPrimary, FontSize::Px12, text_max);
+        const ColorRGBA ltc = !l_enabled ? kTextMuted : (lighting_menu_open_ ? kGold : kTextPrimary);
+        renderer.draw_text_squeezed(lbl, lb.x + 8, lty, ltc, FontSize::Px12, text_max);
         // Compact downward/upward dropdown chevron
         const int32_t cx = lb.right() - 10;
         const int32_t cy = lb.y + lb.h / 2;
-        if (lighting_menu_open_) {
-            renderer.fill_rect(cx - 1, cy - 2, 2, 1, kGold);
-            renderer.fill_rect(cx - 2, cy - 1, 4, 1, kGold);
-            renderer.fill_rect(cx - 3, cy, 6, 1, kGold);
+        const ColorRGBA chev_col = l_enabled ? kGold : kTextMuted;
+        if (l_enabled && lighting_menu_open_) {
+            renderer.fill_rect(cx - 1, cy - 2, 2, 1, chev_col);
+            renderer.fill_rect(cx - 2, cy - 1, 4, 1, chev_col);
+            renderer.fill_rect(cx - 3, cy, 6, 1, chev_col);
         } else {
-            renderer.fill_rect(cx - 3, cy - 1, 6, 1, kGold);
-            renderer.fill_rect(cx - 2, cy, 4, 1, kGold);
-            renderer.fill_rect(cx - 1, cy + 1, 2, 1, kGold);
+            renderer.fill_rect(cx - 3, cy - 1, 6, 1, chev_col);
+            renderer.fill_rect(cx - 2, cy, 4, 1, chev_col);
+            renderer.fill_rect(cx - 1, cy + 1, 2, 1, chev_col);
         }
     }
 
@@ -1106,7 +1111,7 @@ void MapSelect3D::render(IRenderer& renderer, const assets::AssetArchive& archiv
                            pressed_.kind == HitKind::StartMatch, can_start_match(), pulse);
 
     // 7. Ambience dropdown popover and Custom Colony Color Popover overlay when active
-    if (lighting_menu_open_) {
+    if (lighting_menu_open_ && can_change_lighting()) {
         draw_glass_card(renderer, lay.lighting_menu_card, ColorRGBA{12, 17, 24, 246}, kGold);
         for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
             const LayoutRect& mr = lay.lighting_menu_rows[i];

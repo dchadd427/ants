@@ -376,6 +376,9 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             const int seat = std::atoi(argv[++i]);                             // the color to sit in: 0 green, 1 red, 2 blue, 3 black
             if (seat >= 0 && seat < 4) cfg.net_seat = static_cast<uint8_t>(seat);
             mode_given = true;
+        } else if (std::strcmp(argv[i], "--launch-sync") == 0) {
+            cfg.launch_sync = true;
+            mode_given = true;
         } else if (std::strcmp(argv[i], "--start-when") == 0 && i + 1 < argc) {
             const int players = std::atoi(argv[++i]);                          // a test hook: the leader of a server's room presses START once this many players are in
             if (players >= 1 && players <= 4) cfg.net_start_when = static_cast<uint8_t>(players);       // (1: a leader with --fill-bots starts alone)

@@ -85,7 +85,10 @@ void Application::render_frame() {
         const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
         online_lobbies_3d_.render(*renderer_, picture_.w, picture_.h, live_bg);
     } else if (state_ == AppState::MapSelect) {
-        if (use_ui_3d()) {
+        if (launch_sync_active()) {
+            const bool live_bg = use_ui_3d() ? menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h) : false;
+            launch_sync_3d_.render(*renderer_, assets_, picture_.w, picture_.h, live_bg);
+        } else if (use_ui_3d()) {
             const bool live_bg = menu_backdrop_3d_.render(*renderer_, picture_.w, picture_.h);
             map_select_3d_.render(*renderer_, assets_, picture_.w, picture_.h, live_bg);
         } else {

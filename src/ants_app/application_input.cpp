@@ -222,6 +222,10 @@ void Application::handle_events() {
         }
 
         if (state_ == AppState::MapSelect) {
+            if (launch_sync_active()) {
+                handle_launch_sync_3d_event(event);
+                continue;
+            }
             if (use_ui_3d()) {
                 handle_map_select_3d_event(event);
                 continue;
@@ -1508,6 +1512,44 @@ void Application::handle_map_select_3d_event(const SDL_Event& event) {
     }
     if (act.kind != ui_3d::MapSelect3DActionKind::None) {
         apply_map_select_3d_action(act);
+    }
+}
+
+void Application::handle_launch_sync_3d_event(const SDL_Event& event) {
+    ui_3d::LaunchSyncAction act = ui_3d::LaunchSyncAction::None;
+    switch (event.type) {
+        case SDL_MOUSEMOTION:
+            note_pointer(event.motion.x, event.motion.y);
+            launch_sync_3d_.on_mouse_move(event.motion.x, event.motion.y, picture_.w, picture_.h);
+            break;
+        case SDL_MOUSEBUTTONDOWN:
+            note_pointer(event.button.x, event.button.y);
+            if (event.button.button == SDL_BUTTON_LEFT && swallow_the_rest_of_a_click(event.button.clicks, event.button.timestamp)) {
+                launch_sync_3d_.on_mouse_move(event.button.x, event.button.y, picture_.w, picture_.h);
+                break;
+            }
+            if (launch_sync_3d_.on_mouse_down(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h)) {
+                play_ui_sound(sim::SoundID::ButtonClick);
+            }
+            break;
+        case SDL_MOUSEBUTTONUP:
+            note_pointer(event.button.x, event.button.y);
+            act = launch_sync_3d_.on_mouse_up(event.button.x, event.button.y, event.button.button, picture_.w, picture_.h);
+            break;
+        case SDL_KEYDOWN:
+            act = launch_sync_3d_.on_key(event.key.keysym.sym, static_cast<uint16_t>(event.key.keysym.mod), event.key.repeat != 0);
+            break;
+        default:
+            break;
+    }
+    if (act == ui_3d::LaunchSyncAction::BackToLobby) {
+        if (application_detail::launched_from_external_lobby()) {
+            back_to_room();
+        } else if (menu_enabled_) {
+            return_to_start_menu(std::string());
+        } else {
+            back_to_room();
+        }
     }
 }
 

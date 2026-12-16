@@ -299,6 +299,7 @@ void MapSelect3D::set_lobby_room_meta(const LobbyRoomMeta& meta) {
         teams_mode_expanded_ = false;
     }
     if (!can_edit_custom_colors()) close_color_popover();
+    if (!can_change_lighting()) lighting_menu_open_ = false;
     if (focus_ != Focus::RoomTitle && !room_title_dirty_) {
         room_title_input_ = meta.room_title;
     }
@@ -565,6 +566,17 @@ const MapCatalogEntry* MapSelect3D::selected_entry() const noexcept {
     return nullptr;
 }
 
+const MapCatalogEntry* MapSelect3D::find_entry_by_filename(const std::string& filename) const noexcept {
+    if (filename.empty()) return nullptr;
+    const std::string want = to_lower_ascii(filename);
+    for (const auto& cat : catalogs_) {
+        for (const auto& e : cat) {
+            if (to_lower_ascii(e.filename) == want) return &e;
+        }
+    }
+    return nullptr;
+}
+
 std::string MapSelect3D::selected_map_path() const {
     if (const MapCatalogEntry* e = selected_entry()) return e->full_path;
     return selected_full_path_;
@@ -633,7 +645,7 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
         const HitTarget pop = hit_test_color_popover(x, y, lay);
         if (pop.kind != HitKind::None) return pop;
     }
-    if (lighting_menu_open_) {
+    if (lighting_menu_open_ && can_change_lighting()) {
         for (size_t i = 0; i < lay.lighting_menu_rows.size(); ++i) {
             if (lay.lighting_menu_rows[i].contains(x, y)) {
                 return HitTarget{HitKind::LightingOption, static_cast<int32_t>(i), -1};
@@ -707,7 +719,7 @@ MapSelect3D::HitTarget MapSelect3D::hit_test(int32_t x, int32_t y, const MapSele
     }
     if (lay.btn_fog_on.contains(x, y)) return HitTarget{HitKind::FogOn, -1};
     if (lay.btn_fog_off.contains(x, y)) return HitTarget{HitKind::FogOff, -1};
-    if (lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1};
+    if (can_change_lighting() && lay.btn_lighting.contains(x, y)) return HitTarget{HitKind::LightingBtn, -1};
     if (lay.btn_start.contains(x, y)) return HitTarget{HitKind::StartMatch, -1};
     return HitTarget{};
 }
@@ -1060,10 +1072,15 @@ MapSelect3DAction MapSelect3D::on_mouse_up(int32_t x, int32_t y, uint8_t button,
             }
             return act;
         case HitKind::LightingBtn:
-            lighting_menu_open_ = !lighting_menu_open_;
+            if (can_change_lighting()) {
+                lighting_menu_open_ = !lighting_menu_open_;
+            } else {
+                lighting_menu_open_ = false;
+            }
             return act;
         case HitKind::LightingOption:
             lighting_menu_open_ = false;
+            if (!can_change_lighting()) return act;
             if (now.row_index >= 0 && now.row_index < static_cast<int32_t>(render3d::kLightingPresetCount)) {
                 const auto chosen = static_cast<render3d::LightingPreset>(now.row_index);
                 if (chosen != lighting_preset_) {

@@ -3411,6 +3411,7 @@
           lighting: launchLighting,
           teamColors: launchTeamColors,
           name: getActivePlayDisplayName(),
+          launchSync: true,
           fromDeepLink: fromExternal,
           userInitiated: !fromExternal,
         });
@@ -3581,6 +3582,7 @@
           lighting: state.lobby.lighting,
           teamColors: state.lobby.customColors.slice(),
           name: getActivePlayDisplayName(),
+          launchSync: true,
           fromDeepLink: fromExternal,
           userInitiated: !fromExternal,
         })).then((res) => {

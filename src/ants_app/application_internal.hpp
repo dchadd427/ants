@@ -7,6 +7,7 @@
 #include "ants_app/start_menu.hpp"
 
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #if defined(_WIN32)
   #include <winsock2.h>
@@ -25,6 +26,15 @@
 #endif
 
 namespace ants::app::application_detail {
+
+inline bool launched_from_external_lobby() noexcept {
+#if defined(__EMSCRIPTEN__)
+    return false;
+#else
+    const char* raw = std::getenv("ANTS_EXTERNAL_LOBBY");
+    return raw != nullptr && raw[0] != '\0' && std::strcmp(raw, "0") != 0;
+#endif
+}
 
 inline std::string get_system_username() {
 #if defined(__EMSCRIPTEN__)
