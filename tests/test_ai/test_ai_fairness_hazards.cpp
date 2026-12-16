@@ -50,7 +50,7 @@ LevelPlan hazard_plan(Level level, bool hazard_on) {
 }  // namespace
 
 void run_fairness_hazard_tests() {
-    TEST_CASE("AI62.1 Virtual Camera Profiles And Initial Focus: Difficulty-Scaled Pan Cooldowns (Hard < Medium < Easy) And Camera Starts Centered On The Seat's Anthill") {
+    TEST_CASE("AI63.1 Virtual Camera Profiles And Initial Focus: Difficulty-Scaled Pan Cooldowns (Hard < Medium < Easy) And Camera Starts Centered On The Seat's Anthill") {
         const Profile hard = profile_for(Level::Hard);
         const Profile med = profile_for(Level::Medium);
         const Profile easy = profile_for(Level::Easy);
@@ -78,7 +78,7 @@ void run_fairness_hazard_tests() {
         ASSERT_EQ(ctl.camera(1).y, -1);
     } TEST_END();
 
-    TEST_CASE("AI62.2 Same-Viewport Micro Has Zero Pan Delay: Multiple Nearby Ants Release At Normal Difficulty Reaction Speed With Zero Camera Jumps") {
+    TEST_CASE("AI63.2 Same-Viewport Micro Has Zero Pan Delay: Multiple Nearby Ants Release At Normal Difficulty Reaction Speed With Zero Camera Jumps") {
         sim::SimulationEngine sim;
         empty_field(sim, 62);
         const uint32_t a1 = sim.spawn_unit(0, sim::AntType::Worker, tc(8, 8));
@@ -113,7 +113,7 @@ void run_fairness_hazard_tests() {
         ASSERT_TRUE(delay >= hard.reaction_delay - spread && delay <= hard.reaction_delay + spread);
     } TEST_END();
 
-    TEST_CASE("AI62.3 Cross-Map 3-Front Micro Incurs Difficulty-Scaled Camera Pan Cooldown Between Distant Fronts And Moves (cam_x, cam_y)") {
+    TEST_CASE("AI63.3 Cross-Map 3-Front Micro Incurs Difficulty-Scaled Camera Pan Cooldown Between Distant Fronts And Moves (cam_x, cam_y)") {
         std::vector<uint64_t> gaps_by_level;
         for (const Level level : {Level::Hard, Level::Medium, Level::Easy}) {
             const Profile p = profile_for(level);
@@ -154,7 +154,7 @@ void run_fairness_hazard_tests() {
         ASSERT_TRUE(gaps_by_level[1] < gaps_by_level[2]);
     } TEST_END();
 
-    TEST_CASE("AI62.4 No Inchworming: In-View Orders Do Not Shift (cam_x, cam_y), So Stepping Ants Every 16 Tiles Still Triggers A Camera Pan Beyond camera_radius") {
+    TEST_CASE("AI63.4 No Inchworming: In-View Orders Do Not Shift (cam_x, cam_y), So Stepping Ants Every 16 Tiles Still Triggers A Camera Pan Beyond camera_radius") {
         sim::SimulationEngine sim;
         empty_field(sim, 64);
         const uint32_t a1 = sim.spawn_unit(0, sim::AntType::Worker, tc(10, 8));   // dist 4 from cam (6,6) -> in view
@@ -182,7 +182,7 @@ void run_fairness_hazard_tests() {
         ASSERT_EQ(ctl.camera(0).y, 8);
     } TEST_END();
 
-    TEST_CASE("AI62.5 Non-Spatial HUD Commands (Hatch, AllianceInvite) Never Trigger Camera Jumps Or Wait For A Pan") {
+    TEST_CASE("AI63.5 Non-Spatial HUD Commands (Hatch, AllianceInvite) Never Trigger Camera Jumps Or Wait For A Pan") {
         sim::SimulationEngine sim;
         empty_field(sim, 65);
         const uint32_t far_ant = sim.spawn_unit(0, sim::AntType::Worker, tc(50, 50));
@@ -208,7 +208,7 @@ void run_fairness_hazard_tests() {
         ASSERT_TRUE(sink.log[2].first >= sink.log[0].first + profile_for(Level::Hard).camera_pan_cooldown - 1u);
     } TEST_END();
 
-    TEST_CASE("AI62.6 Deterministic Lockstep Replay Parity With Virtual Camera And Hazard Awareness Enabled (Highest Score & 187)") {
+    TEST_CASE("AI63.6 Deterministic Lockstep Replay Parity With Virtual Camera And Hazard Awareness Enabled (Highest Score & 187)") {
         for (const sim::GameMode mode : {sim::GameMode::HighestScore, sim::GameMode::Kills187}) {
             ArenaSpec spec;
             spec.level = &level_of(mode == sim::GameMode::Kills187 ? "TINY" : "MEDIUM");
@@ -233,7 +233,7 @@ void run_fairness_hazard_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("AI62.7 187 Mode Post-Kill Hazard-Edge Step-Back: After Knocking An Enemy Into Water, The Non-Swimmer Steps Back Inland Instead Of Camping On The Water's Edge") {
+    TEST_CASE("AI63.7 187 Mode Post-Kill Hazard-Edge Step-Back: After Knocking An Enemy Into Water, The Non-Swimmer Steps Back Inland Instead Of Camping On The Water's Edge") {
         struct Out {
             int32_t final_x{0};
             int32_t hazard_dist{0};
@@ -277,7 +277,7 @@ void run_fairness_hazard_tests() {
         ASSERT_TRUE(on.final_x >= 18);
     } TEST_END();
 
-    TEST_CASE("AI62.8 187 Mode Idle Hazard-Edge Repositioning: Water, Bombs, And Fire Trigger Step-Back For Non-Swimmers; Swimmers Are Exempt And Fire Ants Ignore Fire") {
+    TEST_CASE("AI63.8 187 Mode Idle Hazard-Edge Repositioning: Water, Bombs, And Fire Trigger Step-Back For Non-Swimmers; Swimmers Are Exempt And Fire Ants Ignore Fire") {
         // (a) Water edge: Worker steps back, Swimmer stays
         for (const sim::AntType type : {sim::AntType::Worker, sim::AntType::Swimmer}) {
             sim::SimulationEngine sim;
@@ -345,7 +345,7 @@ void run_fairness_hazard_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("AI62.9 Highest Score Mode Idle & Post-Kill Hazard-Edge Repositioning: Water, Bombs, And Fire Step Back; Carriers And Swimmers Untouched") {
+    TEST_CASE("AI63.9 Highest Score Mode Idle & Post-Kill Hazard-Edge Repositioning: Water, Bombs, And Fire Step Back; Carriers And Swimmers Untouched") {
         // (a) Idle worker on water edge steps back; with rule off it stays
         for (const bool rule : {false, true}) {
             sim::SimulationEngine sim;
@@ -419,7 +419,7 @@ void run_fairness_hazard_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("AI62.10 Trapped Behind Bomb Self-Sacrifice (POPcOrN): Low-HP Ant Boxed In With Zero Reachable Paths Detonates Blocking Bomb Instead Of Freezing; Non-Trapped Low-HP Ant Does Not") {
+    TEST_CASE("AI63.10 Trapped Behind Bomb Self-Sacrifice (POPcOrN): Low-HP Ant Boxed In With Zero Reachable Paths Detonates Blocking Bomb Instead Of Freezing; Non-Trapped Low-HP Ant Does Not") {
         // (a) 2-HP ant trapped in a 3x3 rock pocket whose only exit is a blocking enemy bomb: after waiting idle it detonates the bomb to clear the corridor
         {
             sim::SimulationEngine sim;

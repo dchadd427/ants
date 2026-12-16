@@ -129,16 +129,18 @@ struct MatchSpec {
     arena.seed = spec.seed;
     arena.max_ticks = spec.turns;
     arena.record = true;
+    arena.camera_enabled = false;
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if (((spec.roster >> seat) & 1u) != 0) arena.bots.push_back(ai::BotSpec{seat, "standard", ai::Level::Hard, ai::Style::Random});
     }
     // (the recordings are fixtures of the history code, whose numbers are pinned: the bots play them as they did when the numbers were taken, without the walk round bombs, the Bomber's
-    // route, the rule for Hopeless piles, the thief batch, the unstick batch and the idle batch)
+    // route, the rule for Hopeless piles, the thief batch, the unstick batch, the idle batch, the score batch, virtual camera attention, and hazard-edge repositioning)
     arena.factory = [](const ai::BotSpec& b) {
         return std::make_unique<ai::StandardBot>(b.level, b.style, [](ai::LevelPlan& p) {
             p.bomb_detour = 0;
             p.bomb_route = false;
             p.skip_hopeless = false;
+            p.hazard_reposition = false;
             ai::without_thief_batch(p);
             ai::without_unstick_batch(p);
             ai::without_idle_batch(p);
