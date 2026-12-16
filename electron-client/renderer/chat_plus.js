@@ -287,6 +287,18 @@
       };
     }
 
+    // 4. Inline #channel completion for official allowlisted Discord channels
+    const channelMatch = /(^|\s)#([a-zA-Z0-9_-]{0,40})$/.exec(before);
+    if (channelMatch) {
+      const q = channelMatch[2].toLowerCase();
+      return {
+        kind: 'channel',
+        query: q,
+        replaceStart: pos - channelMatch[2].length - 1,
+        replaceEnd: pos,
+      };
+    }
+
     return null;
   }
 
@@ -378,10 +390,66 @@
     return { code, slot, isPrivate: Boolean(mPriv) };
   }
 
-  function tokenizeMessageText(text, knownNames, selfName) {
+  const DISCORD_SNOWFLAKE_RE = /^[1-9][0-9]{4,19}$/;
+  const DISCORD_CHANNEL_SLUG_RE = /^[a-z0-9][a-z0-9_-]{0,99}$/i;
+  const CLIENT_VERSION_RE = /^[0-9A-Za-z._-]{1,24}$/;
+
+  function formatClientPlatform(platform, version) {
+    const plat = typeof platform === 'string' ? platform.trim().toLowerCase() : '';
+    const ver = typeof version === 'string' && CLIENT_VERSION_RE.test(version.trim()) ? version.trim() : '';
+    const verSuffix = ver ? ` v${ver}` : '';
+    if (plat === 'electron-windows') return `Desktop (Windows${verSuffix})`;
+    if (plat === 'electron-macos') return `Desktop (macOS${verSuffix})`;
+    if (plat === 'electron-linux') return `Desktop (Linux${verSuffix})`;
+    if (plat === 'web-mobile') return 'Web (Mobile)';
+    if (plat === 'web') return 'Web';
+    return '';
+  }
+
+  function normalizeDiscordChannels(raw) {
+    const empty = { guild: '', list: [], byName: new Map(), byId: new Map() };
+    if (!raw || typeof raw !== 'object') return empty;
+    const guild = typeof raw.guild === 'string' ? raw.guild.trim() : '';
+    if (!DISCORD_SNOWFLAKE_RE.test(guild)) return empty;
+    const arr = Array.isArray(raw.list) ? raw.list : [];
+    const list = [];
+    const byName = new Map();
+    const byId = new Map();
+    for (const item of arr) {
+      if (!item || typeof item !== 'object') continue;
+      const slug = typeof item.name === 'string' ? item.name.trim().toLowerCase() : '';
+      const id = typeof item.id === 'string' ? item.id.trim() : '';
+      if (!DISCORD_CHANNEL_SLUG_RE.test(slug) || !DISCORD_SNOWFLAKE_RE.test(id)) continue;
+      if (byName.has(slug)) continue;
+      const entry = { name: slug, id, href: `https://discord.com/channels/${guild}/${id}` };
+      list.push(entry);
+      byName.set(slug, entry);
+      byId.set(id, entry);
+      if (list.length >= 100) break;
+    }
+    return { guild, list, byName, byId };
+  }
+
+  function matchChannelCandidates(query, discordChannels) {
+    const norm = normalizeDiscordChannels(discordChannels);
+    if (!norm.list.length) return [];
+    const q = String(query || '').trim().toLowerCase().replace(/^#+/, '');
+    const starts = [];
+    const includes = [];
+    for (const ch of norm.list) {
+      if (!q || ch.name.startsWith(q)) starts.push(ch);
+      else if (ch.name.includes(q)) includes.push(ch);
+    }
+    starts.sort((a, b) => a.name.localeCompare(b.name));
+    includes.sort((a, b) => a.name.localeCompare(b.name));
+    return starts.concat(includes).slice(0, 8);
+  }
+
+  function tokenizeMessageText(text, knownNames, selfName, discordChannels) {
     const str = String(text || '');
     if (!str) return [];
 
+    const dc = normalizeDiscordChannels(discordChannels);
     const selfLower = String(selfName || '').trim().toLowerCase();
     const knownList = Array.from(
       new Set(
@@ -392,7 +460,7 @@
       )
     ).sort((a, b) => b.length - a.length);
 
-    const tokenRe = /(https?:\/\/[^\s<>]+)|(\/match\?id=([A-Za-z0-9_-]{3,80}))|(\/(?:lobby\.html)?\?room=([A-Za-z0-9_-]{1,32}))|\b((?:room|bot)-[1-9][0-9]{0,4})\b|(^|[\s([{<])@([A-Za-z0-9_.-]{1,32})/gi;
+    const tokenRe = /(https?:\/\/[^\s<>]+)|(\/match\?id=([A-Za-z0-9_-]{3,80}))|(\/(?:lobby\.html)?\?room=([A-Za-z0-9_-]{1,32}))|\b((?:room|bot)-[1-9][0-9]{0,4})\b|(^|[\s([{<])@([A-Za-z0-9_.-]{1,32})|(^|[\s([{<])#([a-zA-Z0-9][a-zA-Z0-9_-]{0,99})(?=$|[\s.,!?;:)\]}])/gi;
     const segments = [];
     let cursor = 0;
 
@@ -413,22 +481,38 @@
       }
 
       if (m[1]) {
-        // HTTP/HTTPS URL (may also be a /match?id=... or /?room=... lobby link)
+        // HTTP/HTTPS URL (may also be a /match?id=..., /?room=..., or allowlisted Discord channel link)
         const cleaned = cleanSafeHttpUrl(m[1]);
         if (cleaned) {
           let matchId = '';
           let lobbyInfo = null;
+          let discordCh = null;
           try {
             const u = new URL(cleaned.href);
-            if (u.pathname === '/match') {
+            const hostLower = u.hostname.toLowerCase();
+            if (dc.guild && (hostLower === 'discord.com' || hostLower === 'discordapp.com')) {
+              const cm = /^\/channels\/([1-9][0-9]{4,19})\/([1-9][0-9]{4,19})\/?$/.exec(u.pathname);
+              if (cm && cm[1] === dc.guild && dc.byId.has(cm[2])) {
+                discordCh = dc.byId.get(cm[2]);
+              }
+            }
+            if (!discordCh && u.pathname === '/match') {
               const idParam = u.searchParams.get('id') || '';
               if (/^[A-Za-z0-9_-]{3,80}$/.test(idParam)) matchId = idParam;
-            } else if (u.pathname === '/' || u.pathname === '/lobby.html') {
+            } else if (!discordCh && (u.pathname === '/' || u.pathname === '/lobby.html')) {
               const roomParam = u.searchParams.get('room') || '';
               lobbyInfo = parseLobbyRoomCode(roomParam);
             }
           } catch (_err) {}
-          if (matchId) {
+          if (discordCh) {
+            segments.push({
+              type: 'discord-channel',
+              name: discordCh.name,
+              id: discordCh.id,
+              href: discordCh.href,
+              text: `#${discordCh.name}`,
+            });
+          } else if (matchId) {
             segments.push({ type: 'match', matchId, text: `/match?id=${matchId}`, href: cleaned.href });
           } else if (lobbyInfo) {
             segments.push({
@@ -494,6 +578,23 @@
         });
         cursor = atPos + 1 + matchedName.length;
         tokenRe.lastIndex = cursor;
+      } else if (m[10]) {
+        const lead = m[9] || '';
+        if (lead) pushText(lead);
+        const slug = m[10].toLowerCase();
+        const ch = dc.byName.get(slug);
+        if (ch) {
+          segments.push({
+            type: 'discord-channel',
+            name: ch.name,
+            id: ch.id,
+            href: ch.href,
+            text: `#${ch.name}`,
+          });
+        } else {
+          pushText(`#${m[10]}`);
+        }
+        cursor = tokenRe.lastIndex;
       }
     }
 
@@ -551,12 +652,24 @@
     if (!targetName || p.isBot) return [];
 
     const selfLower = String(v.selfName || '').trim().toLowerCase();
-    const isSelf = Boolean(selfLower && targetName.toLowerCase() === selfLower);
-    const isGuest = Boolean(p.guest === true);
+    const isGuest = Boolean(p.guest === true || p.isGuest === true);
+    const isSelf = Boolean(
+      (p.isSelf === true) ||
+      (isGuest && v.selfGuestHandle && p.guestHandle && p.guestHandle === v.selfGuestHandle) ||
+      (selfLower && targetName.toLowerCase() === selfLower)
+    );
     const sections = [];
 
     if (isGuest) {
       const primary = [];
+      if (!isSelf && v.inLobby && v.lobbyRoomCode) {
+        primary.push({
+          id: 'invite',
+          label: 'Invite to Lobby',
+          icon: '\ud83d\udce8',
+          accent: true,
+        });
+      }
       if (!isSelf && p.liveMatch) {
         primary.push({
           id: 'spectate',
@@ -1469,6 +1582,26 @@
         if (!Number.isInteger(base.rowId) && Number.isInteger(foundOnline.rowId) && foundOnline.rowId > 0) {
           base.rowId = foundOnline.rowId;
         }
+        if (!base.clientPlatform && typeof foundOnline.client === 'string' && foundOnline.client) {
+          base.clientPlatform = foundOnline.client;
+        }
+        if (!base.clientVersion && typeof foundOnline.client_ver === 'string' && foundOnline.client_ver) {
+          base.clientVersion = foundOnline.client_ver;
+        }
+      } else if (base.isGuest && ctx && typeof ctx.getOnlineGuests === 'function') {
+        const guests = ctx.getOnlineGuests();
+        const foundGuest = (Array.isArray(guests) ? guests : []).find(
+          (g) => g && ((base.guestHandle && g.h === base.guestHandle) || (typeof g.name === 'string' && g.name.toLowerCase() === lower))
+        );
+        if (foundGuest) {
+          if (!base.guestHandle && foundGuest.h) base.guestHandle = foundGuest.h;
+          if (!base.clientPlatform && typeof foundGuest.client === 'string' && foundGuest.client) {
+            base.clientPlatform = foundGuest.client;
+          }
+          if (!base.clientVersion && typeof foundGuest.client_ver === 'string' && foundGuest.client_ver) {
+            base.clientVersion = foundGuest.client_ver;
+          }
+        }
       }
 
       if (!base.liveMatch) {
@@ -1536,24 +1669,28 @@
       return false;
     }
 
-    function invitePlayerToLobby(targetName) {
+    function invitePlayerToLobby(targetOrPlayer) {
       const lobby = getLobbyInfo();
-      const target = String(targetName || '').trim();
-      if (!target) return;
+      const targetObj = targetOrPlayer && typeof targetOrPlayer === 'object' ? targetOrPlayer : null;
+      const target = String(targetObj ? targetObj.name : targetOrPlayer || '').trim();
+      const guestHandle = targetObj && typeof targetObj.guestHandle === 'string' ? targetObj.guestHandle.trim() : '';
+      if (!target && !guestHandle) return;
       if (!lobby.inLobby || !lobby.roomCode) {
         if (ctx && ctx.showToast) ctx.showToast('Open or join a lobby first to invite players.', true);
         return;
       }
       const self = getSelfInfo();
       if (self.authenticated && ctx && typeof ctx.sendWsFrame === 'function') {
-        const ok = ctx.sendWsFrame({
+        const frame = {
           t: 'whisper',
-          to: target,
+          to: target || guestHandle,
           text: `Invited you to join their lobby (${lobby.visibility === 'public' ? 'Public' : 'Private'}).`,
           inviteCode: lobby.roomCode,
-        });
+        };
+        if (guestHandle) frame.toGuest = guestHandle;
+        const ok = ctx.sendWsFrame(frame);
         if (ok) {
-          if (ctx.showToast) ctx.showToast(`Sent private lobby invite to ${target}.`);
+          if (ctx.showToast) ctx.showToast(`Sent private lobby invite to ${target || guestHandle}.`);
           return;
         }
       }
@@ -1602,7 +1739,7 @@
       } else if (actionId === 'whisper') {
         focusComposerWithText(`/w ${targetToken} `, true);
       } else if (actionId === 'invite') {
-        invitePlayerToLobby(name);
+        invitePlayerToLobby(player && player.guestHandle ? player : name);
       } else if (actionId === 'join') {
         if (player.joinCode && ctx && typeof ctx.joinRoom === 'function') {
           ctx.joinRoom(player.joinCode, player.slot || null);
@@ -1882,6 +2019,7 @@
         selfRole: self.role,
         selfK: self.k || '',
         authenticated: Boolean(self.authenticated),
+        selfGuestHandle: self.guestHandle || '',
         devMode: self.devMode,
         inLobby: lobby.inLobby,
         lobbyRoomCode: lobby.roomCode,
@@ -1908,7 +2046,13 @@
         nameRow.appendChild(createEl('span', 'role-badge mod', 'MOD'));
       }
       meta.appendChild(nameRow);
-      meta.appendChild(createEl('div', 'player-ctx-sub', enriched.detail || (enriched.state === 'play' ? 'In Match' : enriched.state === 'wait' ? 'In Lobby' : 'Player')));
+      meta.appendChild(createEl('div', 'player-ctx-sub', enriched.detail || (enriched.isGuest ? 'Guest · Not signed in' : enriched.state === 'play' ? 'In Match' : enriched.state === 'wait' ? 'In Lobby' : 'Player')));
+      if (isModRole(self.role) && enriched.clientPlatform) {
+        const clientLabel = formatClientPlatform(enriched.clientPlatform, enriched.clientVersion || '');
+        if (clientLabel) {
+          meta.appendChild(createEl('div', 'player-ctx-client', `Client: ${clientLabel}`));
+        }
+      }
       header.appendChild(meta);
       menu.appendChild(header);
 
@@ -2122,6 +2266,8 @@
           insertion = `${item.id}`;
         } else if (acContext.kind === 'mention') {
           insertion = `@${item.name} `;
+        } else if (acContext.kind === 'channel') {
+          insertion = `#${item.name} `;
         }
         const nextVal = `${before}${insertion}${after}`;
         const nextPos = before.length + insertion.length;
@@ -2151,6 +2297,8 @@
             ? 'Themes'
             : acContext.kind === 'cmd-player'
             ? `Select Player for /${acContext.cmd}`
+            : acContext.kind === 'channel'
+            ? 'Discord Channels'
             : 'Mention Player';
 
         const head = createEl('div', 'chat-ac-head');
@@ -2190,6 +2338,14 @@
               swWrap.appendChild(dot);
             }
             row.appendChild(swWrap);
+          } else if (acContext.kind === 'channel') {
+            row.appendChild(createEl('span', 'chat-ac-ch-hash', '#'));
+            const left = createEl('div', 'chat-ac-main');
+            const chLine = createEl('div', 'chat-ac-cmd-line');
+            chLine.appendChild(createEl('span', 'chat-ac-cmd', `#${item.name}`));
+            left.appendChild(chLine);
+            left.appendChild(createEl('div', 'chat-ac-desc', 'Official Discord channel'));
+            row.appendChild(left);
           } else {
             const dotCls = item.state === 'play' ? 'play' : item.state === 'wait' ? 'wait' : item.isOnline ? 'look' : 'recent';
             row.appendChild(createEl('span', `chat-ac-dot ${dotCls}`));
@@ -2250,6 +2406,9 @@
           items = allThemes
             .filter((t) => !q || t.id.toLowerCase().includes(q) || t.name.toLowerCase().includes(q))
             .slice(0, 10);
+        } else if (detected.kind === 'channel') {
+          const dc = ctx && typeof ctx.getDiscordChannels === 'function' ? ctx.getDiscordChannels() : null;
+          items = matchChannelCandidates(detected.query, dc);
         }
 
         if (!items.length) {
@@ -2665,6 +2824,171 @@
     }
 
     // ==================== RICH MESSAGE RENDERING ====================
+    function openFullReactEmojiPicker(msgId, anchorBtn) {
+      closeReactPicker();
+      if (!Number.isInteger(msgId) || msgId <= 0) return;
+      const talkApi = root.AntsChatTalk;
+      if (!talkApi || typeof talkApi.table !== 'function') return;
+      const tabData = talkApi.table();
+      const RECENT_KEY = 'ants.emoji.recent';
+      const loadRecent = () => {
+        const out = [];
+        try {
+          const raw = typeof localStorage !== 'undefined' ? String(localStorage.getItem(RECENT_KEY) || '') : '';
+          for (const h of raw.slice(0, 120).split(' ')) {
+            if (!/^[0-9A-F]{4,5}$/.test(h)) continue;
+            const ch = String.fromCodePoint(parseInt(h, 16));
+            if (tabData.by[ch] && !out.includes(ch) && out.length < 16) out.push(ch);
+          }
+        } catch (_err) {}
+        return out;
+      };
+      const saveRecent = (ch) => {
+        try {
+          const cur = [ch].concat(loadRecent().filter((x) => x !== ch)).slice(0, 16);
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem(RECENT_KEY, cur.map((c) => c.codePointAt(0).toString(16).toUpperCase()).join(' '));
+          }
+        } catch (_err) {}
+      };
+
+      const pop = createEl('div', 'chat-react-full-picker');
+      pop.setAttribute('role', 'dialog');
+      pop.setAttribute('aria-label', 'Choose reaction emoji');
+
+      const searchWrap = createEl('div', 'chat-react-full-search');
+      const searchInput = createEl('input', 'chat-react-full-q');
+      searchInput.type = 'text';
+      searchInput.placeholder = 'Search emoji (fire, ant, heart...)';
+      searchInput.setAttribute('aria-label', 'Search reaction emoji');
+      searchInput.maxLength = 40;
+      searchWrap.appendChild(searchInput);
+      pop.appendChild(searchWrap);
+
+      const tabsRow = createEl('div', 'chat-react-full-tabs');
+      tabsRow.setAttribute('role', 'tablist');
+      const tabDefs = [{ id: 'recent', label: 'Recent', icon: '\ud83d\udd52' }].concat(
+        tabData.groups.map((g, idx) => ({
+          id: g.id,
+          label: g.name,
+          icon: (g.list && g.list[0]) || '\u263a',
+          groupIdx: idx,
+        }))
+      );
+      let activeTabIdx = 1;
+      const tabButtons = [];
+
+      const gridWrap = createEl('div', 'chat-react-full-body');
+      const capEl = createEl('div', 'chat-react-full-cap');
+      const gridEl = createEl('div', 'chat-react-full-grid');
+      gridWrap.appendChild(capEl);
+      gridWrap.appendChild(gridEl);
+
+      const pickEmoji = (ch) => {
+        saveRecent(ch);
+        closeReactPicker();
+        if (ctx && typeof ctx.toggleReaction === 'function') {
+          ctx.toggleReaction(msgId, ch);
+        }
+      };
+
+      const renderGrid = () => {
+        clearEl(gridEl);
+        const q = searchInput.value.trim();
+        let items = [];
+        if (q && typeof talkApi.search === 'function') {
+          items = talkApi.search(tabData, q).slice(0, 120);
+          capEl.textContent = items.length ? `${items.length} result${items.length === 1 ? '' : 's'}` : 'No emoji found.';
+        } else if (activeTabIdx === 0) {
+          items = loadRecent().map((ch) => tabData.by[ch]).filter(Boolean);
+          capEl.textContent = items.length ? 'Recently used' : 'Emoji you pick show up here.';
+        } else {
+          const g = tabData.groups[activeTabIdx - 1];
+          items = g ? g.items : [];
+          capEl.textContent = g ? g.name : '';
+        }
+        tabButtons.forEach((b, i) => {
+          b.classList.toggle('is-active', !q && i === activeTabIdx);
+          b.setAttribute('aria-selected', !q && i === activeTabIdx ? 'true' : 'false');
+        });
+        for (const it of items) {
+          const btn = createEl('button', 'chat-react-full-btn', it.ch);
+          btn.type = 'button';
+          btn.title = it.name;
+          btn.setAttribute('aria-label', it.name);
+          btn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            pickEmoji(it.ch);
+          });
+          gridEl.appendChild(btn);
+        }
+        gridWrap.scrollTop = 0;
+      };
+
+      tabDefs.forEach((td, idx) => {
+        const b = createEl('button', 'chat-react-full-tab', td.icon);
+        b.type = 'button';
+        b.title = td.label;
+        b.setAttribute('aria-label', td.label);
+        b.setAttribute('role', 'tab');
+        b.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          activeTabIdx = idx;
+          searchInput.value = '';
+          renderGrid();
+        });
+        tabButtons.push(b);
+        tabsRow.appendChild(b);
+      });
+
+      pop.appendChild(tabsRow);
+      pop.appendChild(gridWrap);
+      document.body.appendChild(pop);
+      activeReactPickerEl = pop;
+      renderGrid();
+
+      const aRect = anchorBtn && typeof anchorBtn.getBoundingClientRect === 'function'
+        ? anchorBtn.getBoundingClientRect()
+        : { left: 16, right: 320, top: 320, bottom: 340 };
+      const pRect = pop.getBoundingClientRect();
+      const left = Math.max(8, Math.min(window.innerWidth - pRect.width - 8, aRect.right - pRect.width));
+      const top = Math.max(8, Math.min(window.innerHeight - pRect.height - 8, aRect.top - pRect.height - 6));
+      pop.style.left = `${Math.round(left)}px`;
+      pop.style.top = `${Math.round(top)}px`;
+
+      searchInput.addEventListener('input', renderGrid);
+      searchInput.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          closeReactPicker();
+        } else if (ev.key === 'Enter') {
+          const first = gridEl.querySelector('button');
+          if (first) {
+            ev.preventDefault();
+            first.click();
+          }
+        }
+      });
+      if (typeof searchInput.focus === 'function') searchInput.focus();
+
+      const onDocDown = (ev) => {
+        if (activeReactPickerEl && !activeReactPickerEl.contains(ev.target)) {
+          closeReactPicker();
+          document.removeEventListener('mousedown', onDocDown, true);
+          document.removeEventListener('keydown', onDocKey, true);
+        }
+      };
+      const onDocKey = (ev) => {
+        if (ev.key === 'Escape' && activeReactPickerEl) {
+          closeReactPicker();
+          document.removeEventListener('mousedown', onDocDown, true);
+          document.removeEventListener('keydown', onDocKey, true);
+        }
+      };
+      document.addEventListener('mousedown', onDocDown, true);
+      document.addEventListener('keydown', onDocKey, true);
+    }
+
     function openReactPicker(msgId, anchorBtn) {
       closeReactPicker();
       if (!Number.isInteger(msgId) || msgId <= 0) return;
@@ -2684,6 +3008,17 @@
           }
         });
         picker.appendChild(btn);
+      }
+      if (root.AntsChatTalk && typeof root.AntsChatTalk.table === 'function') {
+        const moreBtn = createEl('button', 'chat-react-opt chat-react-more-btn', '+');
+        moreBtn.type = 'button';
+        moreBtn.title = 'More emoji';
+        moreBtn.setAttribute('aria-label', 'More emoji');
+        moreBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          openFullReactEmojiPicker(msgId, anchorBtn);
+        });
+        picker.appendChild(moreBtn);
       }
       document.body.appendChild(picker);
       activeReactPickerEl = picker;
@@ -2754,10 +3089,25 @@
     }
 
     function appendTokenizedText(container, text, knownNames, selfName) {
-      const segs = tokenizeMessageText(text, knownNames, selfName);
+      const dc = ctx && typeof ctx.getDiscordChannels === 'function' ? ctx.getDiscordChannels() : null;
+      const segs = tokenizeMessageText(text, knownNames, selfName, dc);
       for (const seg of segs) {
         if (seg.type === 'text') {
           container.appendChild(document.createTextNode(seg.text));
+        } else if (seg.type === 'discord-channel') {
+          const pill = createEl('a', 'chat-channel-pill', seg.text);
+          pill.href = seg.href;
+          pill.target = '_blank';
+          pill.rel = 'noopener noreferrer';
+          pill.title = `Open #${seg.name} on Discord`;
+          pill.addEventListener('click', (ev) => {
+            if (ctx && typeof ctx.openExternalUrl === 'function') {
+              ev.preventDefault();
+              ev.stopPropagation();
+              ctx.openExternalUrl(seg.href);
+            }
+          });
+          container.appendChild(pill);
         } else if (seg.type === 'mention') {
           const pill = createEl('button', `chat-mention-pill${seg.isSelf ? ' is-self' : ''}`, seg.text);
           pill.type = 'button';
@@ -3297,6 +3647,9 @@
     flipCoin,
     detectAutocompleteContext,
     matchMentionCandidates,
+    formatClientPlatform,
+    normalizeDiscordChannels,
+    matchChannelCandidates,
     tokenizeMessageText,
     textMentionsUser,
     loadIgnoredPlayers,

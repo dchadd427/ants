@@ -558,8 +558,8 @@ class MariaDbErrorsAndPoolTests(unittest.TestCase):
 class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
     """1:1 DDL & TABLE_SPECS verification against live SQLite schemas and InnoDB invariants."""
 
-    def test_hub_table_specs_match_live_sqlite_store_all_26_tables(self):
-        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 26)
+    def test_hub_table_specs_match_live_sqlite_store_all_28_tables(self):
+        self.assertEqual(len(mariadb_ddl.HUB_TABLE_SPECS), 28)
         self.assertEqual(mariadb_ddl.SCHEMA_VERSIONS["hub"], sqlite_store.SCHEMA)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -569,6 +569,7 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
                 # Materialize every lazy additive table through the real public Store API.
                 ref_a = st.ref("1001")
                 ref_b = st.ref("1002")
+                line = st.add_line("1001", "alice", "hello", False)
                 st.add_alert(ref_a, "mention", '{"by":"bob"}', from_ref=ref_b, line=None)
                 st.ignore_add(ref_a, ref_b, "bob")
                 st.nick_put("1001", "Alice", "alice", "alice", 1_700_000_000, "", 1_700_000_100)
@@ -584,6 +585,8 @@ class MariaDbDdlSchemaFidelityTests(unittest.TestCase):
                 st.discord_bridge_log_add("00000002", "list_channels", "", True, 1)
                 st.active_match_set("1001", "room-1", 0, "ab" * 16, "wss://play.playants.org/ws", "TREASURE.LVL", 2100)
                 st.save_user_settings("1001", '{"theme":"colony-obsidian"}')
+                st.reaction_toggle(line.id, ref_a, "alice", "\U0001f44d")
+                st.pinned_set("Welcome to Ants!", "alice", ref_a)
                 live = _sqlite_schema_info(st.db)
             finally:
                 st.close()

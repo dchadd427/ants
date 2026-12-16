@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, settingsdoor, shards as shardsmod, store as storemod, text as textrules, ws
+from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, channels as channelsmod, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, settingsdoor, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -292,6 +292,9 @@ class Hub:
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
         self.discord_bridge = discorddoor.Door(self)     # (Owner-only Discord MCP + REST bridge: hub/discorddoor.py, docs/DISCORD_BRIDGE.md)
         self.active_match = activematchmod.Door(self)    # (account-tied active match rejoin sync: hub/activematch.py, Issue #90)
+        self.channels = channelsmod.DiscordChannels(cfg, store, self.limits, clock, log)
+        self.channels.on_change = lambda payload: self.chat.broadcast(dict({"t": "channels"}, **payload))
+        self.chat.channels = self.channels
         shard_dir = shardsmod.ShardDirectory(cfg.server_shards, limits=self.limits, clock=clock, poll_seconds=cfg.server_shards_poll_seconds, log=log) if cfg.shards_configured else None
         self.shards = shardsmod.ShardDoor(self, shard_dir)       # (multi-shard aggregator & drain-aware placement door: hub/shards.py, docs/LOAD_BALANCING.md)
         self.chat.commands.is_owner = self.admin.is_owner
@@ -389,6 +392,7 @@ class Hub:
         self.ticker = asyncio.ensure_future(self.tick())
         self.chat.roles.start()
         self.shards.start()
+        self.channels.maybe_refresh(self.clock(), self.run_db if self.db_adapter is not None else None)
         if self.images.files:
             try:
                 if self.images.on:
@@ -414,6 +418,7 @@ class Hub:
         self.likes.stop()
         self.ai.relay.stop()
         self.shards.stop()
+        self.channels.stop()
         for peer in list(self.chat.peers):
             peer.close(1001, "the hub restarts")
         await asyncio.sleep(0.05)
@@ -871,9 +876,11 @@ class Hub:
                 self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
                 self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
                 self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
+                self.chat.reactions, self.chat.whispers,
                 self.admin, self.settings_door, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards, self.active_match,
             ):
                 lim.forget_idle(now)
+            self.channels.maybe_refresh(now, self.run_db)
             if hasattr(self.sessions, "forget_idle_async"):
                 await self.sessions.forget_idle_async(now, wall)
             elif hasattr(self.sessions, "forget_idle"):
@@ -984,6 +991,9 @@ class Hub:
             self.chat.follows.forget_idle(now)
             self.chat.nicknames.forget_idle(now)
             self.chat.messages.forget_idle(now)
+            self.chat.reactions.forget_idle(now)
+            self.chat.whispers.forget_idle(now)
+            self.channels.maybe_refresh(now)
             self.admin.forget_idle(now)
             self.settings_door.forget_idle(now)
             self.likes.forget_idle(now)

@@ -186,6 +186,8 @@ REGISTRY = (
     Command("kick", 1, "NAME", "remove a person from the chat", GROUPS[1], None, parse_staff, run_staff),
     Command("rename", 1, "NAME", "reset a person's nickname and tag", GROUPS[1], None, parse_staff, run_staff),
     Command("mutes", 1, "", "list the people who are muted", GROUPS[1], None, parse_staff, run_staff),
+    Command("pin", 1, "TEXT", "pin an announcement to chat", GROUPS[1], None, parse_staff, run_staff),
+    Command("unpin", 1, "", "clear the pinned announcement", GROUPS[1], None, parse_staff, run_staff),
     Command("ban", 2, "NAME [purge]", "ban a person from writing", GROUPS[2], None, parse_staff, run_staff),
     Command("unban", 2, "NAME", "lift a ban", GROUPS[2], None, parse_staff, run_staff),
     Command("bans", 2, "", "list the people who are banned", GROUPS[2], None, parse_staff, run_staff),

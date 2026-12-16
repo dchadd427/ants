@@ -38,6 +38,7 @@ class Config:
     origin: str = ""                                                # the site's address (scheme and host): the only Origin a socket may come from; empty: no socket is let in
     discord_bot_token: str = dataclasses.field(default="", repr=False)      # the bot's token (hub/roles.py asks Discord which roles a person holds); a secret, never printed
     discord_guild: str = dataclasses.field(default="", repr=False)          # the Discord server whose roles count
+    discord_channels: tuple = ()                                            # optional static allowlist of public Discord channels (ANTS_HUB_DISCORD_CHANNELS: slug:id,...)
     role_admin: str = dataclasses.field(default="", repr=False)             # the role that makes an administrator
     role_mod: str = dataclasses.field(default="", repr=False)               # the role that makes a moderator
     role_images: str = dataclasses.field(default="", repr=False)            # the role that lets a person post images (docs/HUB_IMAGES.md): its id is only in the stack's environment, never printed
@@ -233,6 +234,10 @@ def load(env):
     for name, value in (("ANTS_HUB_DISCORD_GUILD", cfg.discord_guild), ("ANTS_HUB_ROLE_ADMIN", cfg.role_admin), ("ANTS_HUB_ROLE_MOD", cfg.role_mod), ("ANTS_HUB_ROLE_IMAGES", cfg.role_images)):
         if value and not SNOWFLAKE.match(value):
             raise ConfigError("%s must be a Discord id (digits only)" % name)
+    raw_channels = env.get("ANTS_HUB_DISCORD_CHANNELS", "").strip()
+    if raw_channels:
+        from . import channels as channelsmod
+        cfg.discord_channels = channelsmod.parse_channels_env(raw_channels)
     if (cfg.role_admin and cfg.role_admin == cfg.role_mod) or (cfg.role_images and cfg.role_images in (cfg.role_admin, cfg.role_mod)):
         raise ConfigError("ANTS_HUB_ROLE_ADMIN, ANTS_HUB_ROLE_MOD and ANTS_HUB_ROLE_IMAGES must be different roles")
     if cfg.owner and not ACCOUNT_ID.match(cfg.owner):

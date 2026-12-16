@@ -160,6 +160,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
     def _mark_deleted(self, cur, line_id, by):
         seq = self._bump_counter(cur, "del_seq")
         cur.execute("UPDATE `lines` SET `deleted` = 1, `del_seq` = %s, `del_by` = %s WHERE `id` = %s", (seq, by, line_id))
+        cur.execute("DELETE FROM `reactions` WHERE `line_id` = %s", (line_id,))
 
     def _count_picture_change(self, cur):
         self._bump_counter(cur, "pic_seq")
@@ -257,6 +258,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                     return False
                 seq = self._bump_counter(cur, "del_seq")
                 cur.execute("UPDATE `lines` SET `del_seq` = %s WHERE `id` = %s", (seq, line_id))
+                cur.execute("DELETE FROM `reactions` WHERE `line_id` = %s", (line_id,))
                 self._write_note(cur, note)
                 return True
             finally:
@@ -353,6 +355,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("DELETE FROM `nick_hold` WHERE `until` <= %s", (now,))
                 cur.execute("DELETE FROM `login_claim` WHERE `until` <= %s", (now,))
                 cur.execute("DELETE FROM `active_matches` WHERE `expires` <= %s", (now,))
+                self._drop_orphan_reactions(cur)
             finally:
                 cur.close()
         self.alerts_dropped += dropped_alerts
@@ -432,6 +435,7 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                         break
                 if gone:
                     dropped_alerts = self._drop_orphan_alerts(cur)
+                    self._drop_orphan_reactions(cur)
             finally:
                 cur.close()
         self.alerts_dropped += dropped_alerts
@@ -570,6 +574,8 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 cur.execute("DELETE FROM `user_settings` WHERE `account` = %s", (account,))
                 self._drop_ai(cur, ref)
                 cur.execute("DELETE FROM `active_matches` WHERE `account` = %s", (account,))
+                cur.execute("DELETE FROM `reactions` WHERE `ref` = %s", (ref,))
+                self._drop_orphan_reactions(cur)
             finally:
                 cur.close()
         return ids
@@ -980,6 +986,8 @@ class MariaDbStore(MariaDbSocialMixin, StoreBase):
                 )
                 self._drop_picture(cur, ref)
                 self._drop_ai(cur, ref)
+                cur.execute("DELETE FROM `reactions` WHERE `ref` = %s", (ref,))
+                self._drop_orphan_reactions(cur)
                 self._write_note(cur, note)
             finally:
                 cur.close()

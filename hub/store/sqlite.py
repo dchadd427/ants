@@ -155,6 +155,8 @@ class Store(StoreBase):
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
         self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
+        self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
+        self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -217,6 +219,8 @@ class Store(StoreBase):
         self.db.execute("UPDATE meta SET v = v + 1 WHERE k = 'del_seq'")
         seq = self.last_deletion()
         self.db.execute("UPDATE lines SET deleted = 1, del_seq = ?, del_by = ? WHERE id = ?", (seq, by, line_id))
+        if self.has_reactions():
+            self.db.execute("DELETE FROM reactions WHERE line_id = ?", (line_id,))
 
     def delete_lines_since(self, account, since, by, note=None):
         """Mark deleted every line of the account that is not deleted and was written at or after `since`, each with its own number of the deletion counter (so the hub's look at the deletions finds them all); returns how many."""
@@ -284,6 +288,8 @@ class Store(StoreBase):
                 self.db.execute("DELETE FROM login_claim WHERE until <= ?", (now,))
             if self.has_active_matches():
                 self.db.execute("DELETE FROM active_matches WHERE expires <= ?", (now,))
+            if self.has_reactions():
+                self.db.execute("DELETE FROM reactions WHERE line_id NOT IN (SELECT id FROM lines WHERE deleted = 0)")
         self.checkpoint()
         return gone
 
@@ -339,6 +345,8 @@ class Store(StoreBase):
                     break
             if gone and self.has_alerts():
                 self.drop_orphan_alerts()
+            if gone and self.has_reactions():
+                self.db.execute("DELETE FROM reactions WHERE line_id NOT IN (SELECT id FROM lines WHERE deleted = 0)")
         if gone:
             try:
                 self.checkpoint()
@@ -440,6 +448,8 @@ class Store(StoreBase):
             self.drop_ai(self.ref(account))                          # (the keys of its AI go with it, and the log of their calls)
             if self.has_active_matches():
                 self.db.execute("DELETE FROM active_matches WHERE account = ?", (account,))
+            if self.has_reactions():
+                self.db.execute("DELETE FROM reactions WHERE ref = ? OR line_id NOT IN (SELECT id FROM lines WHERE deleted = 0)", (self.ref(account),))
         try:
             self.checkpoint()
         except StoreError:            # (the forgetting is done and is told: the cut is tried again by the hub's clock)
@@ -1135,6 +1145,8 @@ class Store(StoreBase):
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
         self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
         self.settings_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'").fetchone() is not None
+        self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
+        self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
         return self.ai_tables
 
     def ensure_ai(self):
@@ -1246,6 +1258,8 @@ class Store(StoreBase):
     def has_discord_bridge(self):
         if not self.discord_bridge_tables:
             self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
+        self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
+        self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
         return self.discord_bridge_tables
 
     def ensure_discord_bridge(self):
@@ -1359,6 +1373,89 @@ class Store(StoreBase):
         if not self.has_discord_bridge():
             return []
         return self.db.execute("SELECT at, key_id, tool, channel_id, ok, ms FROM discord_bridge_log ORDER BY id DESC LIMIT ?", (int(limit),)).fetchall()
+
+    # ---- reactions ------------------------------------------------------------------------------------------------------------------------
+
+    def has_reactions(self):
+        if not self.reaction_tables:
+            self.reaction_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'reactions'").fetchone() is not None
+        self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
+        return self.reaction_tables
+
+    def ensure_reactions(self):
+        if not self.has_reactions():
+            self.db.executescript("BEGIN; CREATE TABLE IF NOT EXISTS reactions (line_id INTEGER NOT NULL, emoji TEXT NOT NULL, ref TEXT NOT NULL, name TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (line_id, emoji, ref)); CREATE INDEX IF NOT EXISTS reactions_ref ON reactions (ref); COMMIT;")
+            self.reaction_tables = True
+
+    def _grouped_reactions(self, line_id):
+        out = {}
+        for emoji, name in self.db.execute("SELECT emoji, name FROM reactions WHERE line_id = ? ORDER BY at, ref", (line_id,)):
+            out.setdefault(emoji, []).append(name)
+        return out
+
+    def reaction_toggle(self, line_id, ref, name, emoji, max_emojis=20):
+        if type(line_id) is not int or line_id <= 0 or not (isinstance(ref, str) and REFERENCE.match(ref)) or not (isinstance(name, str) and 1 <= len(name) <= 128) or not (isinstance(emoji, str) and 1 <= len(emoji) <= 32):
+            raise ValueError("not a reaction")
+        self.ensure_reactions()
+        with self.transaction():
+            if self.db.execute("SELECT 1 FROM lines WHERE deleted = 0 AND id = ?", (line_id,)).fetchone() is None:
+                return "gone", {}
+            if self.db.execute("DELETE FROM reactions WHERE line_id = ? AND emoji = ? AND ref = ?", (line_id, emoji, ref)).rowcount:
+                return "removed", self._grouped_reactions(line_id)
+            if self.db.execute("SELECT 1 FROM reactions WHERE line_id = ? AND emoji = ? LIMIT 1", (line_id, emoji)).fetchone() is None:
+                if self.db.execute("SELECT COUNT(DISTINCT emoji) FROM reactions WHERE line_id = ?", (line_id,)).fetchone()[0] >= int(max_emojis):
+                    return "full", self._grouped_reactions(line_id)
+            self.db.execute("INSERT INTO reactions (line_id, emoji, ref, name, at) VALUES (?, ?, ?, ?, ?)", (line_id, emoji, ref, name, int(self.clock())))
+            return "added", self._grouped_reactions(line_id)
+
+    def reactions_for_lines(self, line_ids):
+        ids = [int(i) for i in line_ids if type(i) is int and i > 0]
+        if not ids or not self.has_reactions():
+            return {}
+        out = {}
+        for start in range(0, len(ids), 200):
+            batch = ids[start:start + 200]
+            sql = "SELECT line_id, emoji, name FROM reactions WHERE line_id IN (%s) ORDER BY line_id, at, ref" % ",".join("?" * len(batch))
+            for lid, emoji, name in self.db.execute(sql, batch):
+                out.setdefault(lid, {}).setdefault(emoji, []).append(name)
+        return out
+
+    # ---- pinned announcement --------------------------------------------------------------------------------------------------------------
+
+    def has_pins(self):
+        if not self.pin_tables:
+            self.pin_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'pins'").fetchone() is not None
+        return self.pin_tables
+
+    def ensure_pins(self):
+        if not self.has_pins():
+            self.db.executescript("BEGIN; CREATE TABLE IF NOT EXISTS pins (k TEXT PRIMARY KEY, text TEXT NOT NULL, by_name TEXT NOT NULL, by_ref TEXT NOT NULL, at INTEGER NOT NULL); COMMIT;")
+            self.pin_tables = True
+
+    def pinned_get(self):
+        if not self.has_pins():
+            return None
+        row = self.db.execute("SELECT text, by_name, at FROM pins WHERE k = 'lobby'").fetchone()
+        return {"text": row[0], "by": row[1], "at": int(row[2])} if row else None
+
+    def pinned_set(self, text, by_name, by_ref, note=None):
+        if not (isinstance(text, str) and 1 <= len(text) <= 280 and isinstance(by_name, str) and 1 <= len(by_name) <= 128 and isinstance(by_ref, str) and REFERENCE.match(by_ref)):
+            raise ValueError("not a pin")
+        self.ensure_pins()
+        now = int(self.clock())
+        with self.transaction():
+            self.db.execute("INSERT OR REPLACE INTO pins (k, text, by_name, by_ref, at) VALUES ('lobby', ?, ?, ?, ?)", (text, by_name, by_ref, now))
+            self.write_note(note)
+        return {"text": text, "by": by_name, "at": now}
+
+    def pinned_clear(self, note=None):
+        if not self.has_pins():
+            return False
+        with self.transaction():
+            removed = self.db.execute("DELETE FROM pins WHERE k = 'lobby'").rowcount == 1
+            if removed:
+                self.write_note(note)
+            return removed
 
     # ---- mutes and bans -------------------------------------------------------------------------------------------------------------------
 

@@ -1206,6 +1206,26 @@ function proxyRawWebSocket(req, clientSocket, head, targetPort) {
 // ---- Local Dev Hub (JSON v1 Protocol + Dev Login) ---------------------------
 
 const ALLOWED_REACTIONS = new Set(['\ud83d\udc4d', '\ud83d\udd25', '\ud83d\ude02', '\ud83d\udc1c', '\ud83c\udfc6', '\ud83d\udc80']);
+const DEV_CLIENT_PLATFORMS = new Set(['web', 'web-mobile', 'electron-windows', 'electron-macos', 'electron-linux']);
+const DEV_CLIENT_VER_RE = /^[0-9A-Za-z._-]{1,32}$/;
+const DEV_REACTION_MAX_EMOJIS = 20;
+const DEV_REACTION_KEYCAP_RE = /^[0-9#*]\ufe0f?\u20e3$/;
+const DEV_REACTION_FLAG_RE = /^[\u{1F1E6}-\u{1F1FF}]{2}$/u;
+
+function validDevReactionEmoji(raw) {
+  if (typeof raw !== 'string' || !raw || raw.length > 32) return false;
+  if (ALLOWED_REACTIONS.has(raw)) return true;
+  if (/[\x00-\x20\x7f<>`"'\\]/.test(raw)) return false;
+  if (DEV_REACTION_KEYCAP_RE.test(raw) || DEV_REACTION_FLAG_RE.test(raw)) return true;
+  if (/[A-Za-z0-9]/.test(raw)) return false;
+  if (!/\p{Extended_Pictographic}/u.test(raw)) return false;
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const segs = Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(raw));
+    if (segs.length !== 1) return false;
+  }
+  return true;
+}
+
 const MAX_REACTION_TRACKED_MESSAGES = 200;
 const DEV_WS_MAX_PAYLOAD = 16384;
 const DEV_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -2146,7 +2166,7 @@ function createDevHub(hubOpts) {
     return entry;
   }
 
-  function deliverWhisper(senderWs, senderInfo, targetRaw, textRaw, inviteCodeRaw) {
+  function deliverWhisper(senderWs, senderInfo, targetRaw, textRaw, inviteCodeRaw, toGuestRaw) {
     if (!senderInfo.user) {
       sendWs(senderWs, { t: 'err', code: 'login' });
       recordStrike(senderWs, senderInfo);
@@ -2163,26 +2183,69 @@ function createDevHub(hubOpts) {
       return;
     }
     const target = typeof targetRaw === 'string' ? targetRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 32) : '';
+    const toGuest = typeof toGuestRaw === 'string' ? toGuestRaw.trim() : '';
     const text = typeof textRaw === 'string' ? textRaw.replace(/[\x00-\x1f]/g, ' ').trim().slice(0, 280) : '';
-    if (!target || !text) {
+    if ((!target && !toGuest) || !text) {
       sendWs(senderWs, { t: 'reply', c: 'w', r: 'usage', text: 'Usage: /w PLAYER MESSAGE' });
       return;
     }
-    const rl = chatLimiter.check(senderInfo.user, `w:${target.toLowerCase()}:${text}`);
+    const rl = chatLimiter.check(senderInfo.user, `w:${(toGuest || target).toLowerCase()}:${text}`);
     if (rl !== 'ok') {
       sendWs(senderWs, { t: 'err', code: 'rate' });
       return;
     }
-    if (target.toLowerCase() === lowerSender) {
-      sendWs(senderWs, { t: 'reply', c: 'w', r: 'self', text: 'You cannot whisper yourself.' });
-      return;
+    const findGuest = (handleOrName) => {
+      const m = /^(?:g|row:)(\d+)$/.exec(handleOrName);
+      if (m) {
+        const wantId = Number(m[1]);
+        for (const [peerWs, peerInfo] of clients.entries()) {
+          if (!peerInfo.user && (peerInfo.rowId === wantId || peerInfo.id === wantId)) return [peerWs, peerInfo];
+        }
+        return null;
+      }
+      const lower = handleOrName.toLowerCase();
+      const matches = [];
+      for (const [peerWs, peerInfo] of clients.entries()) {
+        if (!peerInfo.user) {
+          const gname = peerInfo.guestName || peerInfo.defaultGuestName || `Guest #${peerInfo.rowId || peerInfo.id}`;
+          if (gname.toLowerCase() === lower) matches.push([peerWs, peerInfo]);
+        }
+      }
+      return matches.length === 1 ? matches[0] : null;
+    };
+
+    let recipientSockets = [];
+    let recipientName = '';
+    let recipientGuestHandle = '';
+    if (toGuest) {
+      const g = findGuest(toGuest);
+      if (!g) {
+        sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: 'That guest is not online right now.' });
+        return;
+      }
+      recipientSockets = [g];
+      recipientName = g[1].guestName || g[1].defaultGuestName || `Guest #${g[1].rowId || g[1].id}`;
+      recipientGuestHandle = `g${g[1].rowId || g[1].id}`;
+    } else {
+      if (target.toLowerCase() === lowerSender) {
+        sendWs(senderWs, { t: 'reply', c: 'w', r: 'self', text: 'You cannot whisper yourself.' });
+        return;
+      }
+      recipientSockets = findSocketsForUser(target);
+      if (!recipientSockets.length) {
+        const g = findGuest(target);
+        if (g) {
+          recipientSockets = [g];
+          recipientName = g[1].guestName || g[1].defaultGuestName || `Guest #${g[1].rowId || g[1].id}`;
+          recipientGuestHandle = `g${g[1].rowId || g[1].id}`;
+        }
+      }
+      if (!recipientSockets.length) {
+        sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
+        return;
+      }
+      if (!recipientName) recipientName = effectiveDisplayNameOf(recipientSockets[0][1].user);
     }
-    const recipientSockets = findSocketsForUser(target);
-    if (!recipientSockets.length) {
-      sendWs(senderWs, { t: 'reply', c: 'w', r: 'nobody', text: `${target} is not online right now.` });
-      return;
-    }
-    const recipientName = effectiveDisplayNameOf(recipientSockets[0][1].user);
     const senderName = effectiveDisplayNameOf(senderInfo.user);
     const cleanInvite = sanitizeRoomCode(inviteCodeRaw);
     const payload = {
@@ -2193,6 +2256,7 @@ function createDevHub(hubOpts) {
       text,
       at: Math.floor(Date.now() / 1000),
     };
+    if (recipientGuestHandle) payload.toGuest = recipientGuestHandle;
     if (cleanInvite) payload.inviteCode = cleanInvite;
 
     // Deliver strictly to sender sockets and recipient sockets — NEVER broadcast.
@@ -2501,43 +2565,70 @@ function createDevHub(hubOpts) {
     }
   }
 
-  function buildWhoPayload(players) {
+  function buildWhoPayload(players, includeStaffMeta = false) {
     let guests = 0;
+    const clientByRowId = new Map();
+    const clientByUser = new Map();
     for (const info of clients.values()) {
-      if (!info.user) guests++;
+      if (!info.user) {
+        guests++;
+        if (includeStaffMeta && info.clientPlatform && Number.isInteger(info.rowId)) {
+          clientByRowId.set(info.rowId, { client: info.clientPlatform, ver: info.clientVer || '' });
+        }
+      } else if (info.clientPlatform && !clientByUser.has(info.user.toLowerCase())) {
+        clientByUser.set(info.user.toLowerCase(), { client: info.clientPlatform, ver: info.clientVer || '' });
+      }
     }
-    const rows = players.map((p, idx) => ({
-      i: Number.isInteger(p.rowId) && p.rowId > 0 ? p.rowId : idx + 1,
-      name: p.name,
-      ...(p.guest ? { guest: true } : {}),
-      ...(!p.guest && p.tag ? { tag: p.tag } : {}),
-      at: p.state || 'look',
-      ...(!p.guest ? { role: p.role || 'none' } : {}),
-      ...(!p.guest && isMod(p.role) ? { mod: true } : {}),
-      ...(!p.guest && p.avatar ? { avatar: p.avatar } : {}),
-      ...(!p.guest && p.pub === true
-        ? {
-            pub: true,
-            ...(p.map ? { map: p.map } : {}),
-            ...(Number.isInteger(p.n) ? { n: p.n } : {}),
-            ...(Number.isInteger(p.of) ? { of: p.of } : {}),
-            ...(p.slot ? { slot: p.slot } : {}),
-            ...(p.code ? { code: p.code } : {}),
-          }
-        : p.priv === true
-        ? { priv: true }
-        : !p.guest && p.solo === true
-        ? { solo: true, ...(p.map ? { map: p.map } : {}) }
-        : {}),
-      ...(typeof p.ping === 'number' ? { ping: p.ping } : {}),
-    }));
+    const rows = players.map((p, idx) => {
+      const rowId = Number.isInteger(p.rowId) && p.rowId > 0 ? p.rowId : idx + 1;
+      const staffClient = includeStaffMeta
+        ? (p.guest ? clientByRowId.get(rowId) : clientByUser.get((p.user || p.username || p.name || '').toLowerCase()))
+        : null;
+      return {
+        i: rowId,
+        name: p.name,
+        ...(p.guest ? { guest: true } : {}),
+        ...(!p.guest && p.tag ? { tag: p.tag } : {}),
+        at: p.state || 'look',
+        ...(!p.guest ? { role: p.role || 'none' } : {}),
+        ...(!p.guest && isMod(p.role) ? { mod: true } : {}),
+        ...(!p.guest && p.avatar ? { avatar: p.avatar } : {}),
+        ...(!p.guest && p.pub === true
+          ? {
+              pub: true,
+              ...(p.map ? { map: p.map } : {}),
+              ...(Number.isInteger(p.n) ? { n: p.n } : {}),
+              ...(Number.isInteger(p.of) ? { of: p.of } : {}),
+              ...(p.slot ? { slot: p.slot } : {}),
+              ...(p.code ? { code: p.code } : {}),
+            }
+          : p.priv === true
+          ? { priv: true }
+          : !p.guest && p.solo === true
+          ? { solo: true, ...(p.map ? { map: p.map } : {}) }
+          : {}),
+        ...(typeof p.ping === 'number' ? { ping: p.ping } : {}),
+        ...(staffClient ? { client: staffClient.client, ...(staffClient.ver ? { client_ver: staffClient.ver } : {}) } : {}),
+      };
+    });
     return { t: 'who', full: true, n: rows.length, g: guests, more: 0, rows };
   }
 
   function broadcastPresence() {
     const players = buildPlayersList();
     broadcast({ t: 'online', n: clients.size, count: clients.size, online: clients.size, players });
-    broadcast(buildWhoPayload(players));
+    const pubWho = JSON.stringify(buildWhoPayload(players, false));
+    let staffWho = null;
+    for (const [peerWs, peerInfo] of clients.entries()) {
+      if (peerWs.readyState !== 1) continue;
+      const isStaffPeer = Boolean(peerInfo.user && isMod(roleOfUser(peerInfo.user)));
+      if (isStaffPeer) {
+        if (staffWho === null) staffWho = JSON.stringify(buildWhoPayload(players, true));
+        try { peerWs.send(staffWho); } catch (_err) {}
+      } else {
+        try { peerWs.send(pubWho); } catch (_err) {}
+      }
+    }
   }
 
   wss.on('connection', (ws, req) => {
@@ -2751,8 +2842,27 @@ function createDevHub(hubOpts) {
       }
       if (msg.t === 'who') {
         const players = buildPlayersList();
-        sendWs(ws, buildWhoPayload(players));
+        const isStaffPeer = Boolean(info.user && isMod(roleOfUser(info.user)));
+        sendWs(ws, buildWhoPayload(players, isStaffPeer));
         sendWs(ws, { t: 'players', players, count: clients.size, online: clients.size });
+        return;
+      }
+      if (msg.t === 'client') {
+        const plat = typeof msg.platform === 'string' ? msg.platform.trim() : '';
+        const ver = typeof msg.version === 'string' ? msg.version.trim() : '';
+        if (DEV_CLIENT_PLATFORMS.has(plat)) {
+          info.clientPlatform = plat;
+          info.clientVer = DEV_CLIENT_VER_RE.test(ver) ? ver : '';
+        }
+        if (!info.user && typeof msg.guestName === 'string') {
+          const cleanGuest = msg.guestName.replace(/[\x00-\x1f]/g, '').trim().slice(0, 24);
+          if (cleanGuest) info.guestName = cleanGuest;
+        }
+        if (!info.user) {
+          const gid = info.rowId || info.id;
+          sendWs(ws, { t: 'guest', h: `g${gid}`, i: gid, name: info.guestName || info.defaultGuestName || `Guest #${gid}` });
+        }
+        broadcastPresence();
         return;
       }
       if (msg.t === 'here') {
@@ -2864,7 +2974,7 @@ function createDevHub(hubOpts) {
         return;
       }
       if (msg.t === 'whisper') {
-        deliverWhisper(ws, info, msg.to, msg.text, msg.inviteCode);
+        deliverWhisper(ws, info, msg.to, msg.text, msg.inviteCode, msg.toGuest);
         return;
       }
       if (msg.t === 'react') {
@@ -2878,9 +2988,17 @@ function createDevHub(hubOpts) {
           sendWs(ws, { t: 'err', code: 'banned' });
           return;
         }
+        const muteExp = mutedUsers.get(lowerUser) || 0;
+        if (muteExp > nowFn()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
         const msgId = Number(msg.id);
         const emoji = typeof msg.emoji === 'string' ? msg.emoji : '';
-        if (!Number.isInteger(msgId) || msgId <= 0 || !ALLOWED_REACTIONS.has(emoji)) return;
+        if (!Number.isInteger(msgId) || msgId <= 0 || !validDevReactionEmoji(emoji)) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          return;
+        }
         const rl = chatLimiter.check(info.user, '');
         if (rl !== 'ok') {
           sendWs(ws, { t: 'err', code: 'rate' });
@@ -2898,6 +3016,10 @@ function createDevHub(hubOpts) {
         }
         let users = byEmoji.get(emoji);
         if (!users) {
+          if (byEmoji.size >= DEV_REACTION_MAX_EMOJIS) {
+            sendWs(ws, { t: 'err', code: 'bad' });
+            return;
+          }
           users = new Set();
           byEmoji.set(emoji, users);
         }

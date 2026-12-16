@@ -23,6 +23,9 @@ import secrets
 from . import nickrules, text
 from .store import StoreError
 
+CLIENT_PLATFORMS = frozenset(("web", "web-mobile", "electron-windows", "electron-macos", "electron-linux"))
+CLIENT_VERSION = re.compile(r"[0-9A-Za-z._-]{1,24}\Z")
+
 AT = ("look", "wait", "play", "watch")                # (what a page may say; the hub itself adds "away" to a row: an account whose last socket closed a short while ago)
 AWAY = "away"
 WEIGHT = {"look": 0, "watch": 1, "wait": 2, "play": 2}  # of the sockets of one account, the active one wins ("wait" and "play" share the top tier so a newer lobby "wait" supersedes a stale "play")
@@ -211,6 +214,9 @@ class Presence:
         self.known = {}                 # account id -> the (name, tag) of the accounts that had a socket open at the last look of the clock (to see which one closed since)
         self.counted = 0                # the number of people, and the version of the sockets that it was counted for
         self.counted_version = None
+        self.clients = {}               # peer -> (platform, version): Admin/Mod-only client info (Issue #95)
+        self.sent_staff_bytes = None
+        self._staff_dirty = False
 
     def alive(self, peer):
         return peer in self.chat.peers and not getattr(peer, "closed", False)
@@ -445,11 +451,11 @@ class Presence:
             return
         self.sent_at = now
         previous, self.sent, self.sent_bytes = self.sent, view, None
+        self.sent_staff_bytes = None
+        self._staff_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
-            data = self.dumps(self.frame(view, previous))
-            for peer in list(self.watchers):
-                peer.send_text(data)
+            self._send_watch_update(view, previous)
         self.chat.follows.after_refresh()           # (the people who follow somebody are sent their list again: the numbers of the rows of those who came or went)
 
     async def refresh_async(self, now, run_db, force=False):
@@ -461,17 +467,150 @@ class Presence:
             return
         self.sent_at = now
         previous, self.sent, self.sent_bytes = self.sent, view, None
+        self.sent_staff_bytes = None
+        self._staff_dirty = False
         self.watchers = {p for p in self.watchers if self.alive(p)}
         if self.watchers:
-            data = self.dumps(self.frame(view, previous))
-            for peer in list(self.watchers):
-                peer.send_text(data)
+            self._send_watch_update(view, previous)
         await self.chat.follows.after_refresh_async(run_db)
 
     def snapshot(self):
         if self.sent_bytes is None:
-            self.sent_bytes = self.dumps(self.frame(self.sent, None))
+            self.sent_bytes = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=False))
         return self.sent_bytes
+
+    def snapshot_for(self, peer):
+        if self._is_staff(peer):
+            if self.sent_staff_bytes is None:
+                self.sent_staff_bytes = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=True))
+            return self.sent_staff_bytes
+        return self.snapshot()
+
+    def _is_staff(self, peer):
+        return peer.identity is not None and self.chat.is_mod(peer.identity.account_id)
+
+    def _send_watch_update(self, view, previous):
+        pub_data = None
+        staff_data = None
+        for peer in list(self.watchers):
+            if self._is_staff(peer):
+                if staff_data is None:
+                    staff_data = self.dumps(self._decorate_frame(self.frame(view, previous), staff=True))
+                peer.send_text(staff_data)
+            else:
+                if pub_data is None:
+                    pub_data = self.dumps(self._decorate_frame(self.frame(view, previous), staff=False))
+                peer.send_text(pub_data)
+
+    def _row_clients(self):
+        """Return `{row_id: (platform, version)}` for active signed-in and guest sockets (Admin/Mod-only)."""
+        best = {}
+        out = {}
+        for peer in self.chat.peers:
+            if getattr(peer, "closed", False):
+                continue
+            info = self.clients.get(peer)
+            if not info:
+                continue
+            if peer.identity is None:
+                ident = self.guest_ids.get(peer)
+                if ident is not None:
+                    out[ident] = info
+                continue
+            acc = peer.identity.account_id
+            where = self.where.get(peer)
+            key = (WEIGHT[where.at], where.seq) if where else (0, 0)
+            if acc not in best or key > best[acc][0]:
+                best[acc] = (key, info)
+        for acc, (_, info) in best.items():
+            ident = self.ids.get(acc)
+            if ident is not None:
+                out[ident] = info
+        return out
+
+    def guest_handle_of(self, peer):
+        """Return the ephemeral guest handle (`g<row_id>`) for an unauthenticated guest peer."""
+        return "g%d" % self.guest_row_id(peer)
+
+    def guest_by_handle(self, handle):
+        """Look up a live unauthenticated guest peer by `g<N>` or `row:<N>` handle."""
+        if not isinstance(handle, str):
+            return None
+        raw = handle.strip()
+        if raw.startswith("g") and raw[1:].isdigit():
+            want = int(raw[1:])
+        elif raw.startswith("row:") and raw[4:].isdigit():
+            want = int(raw[4:])
+        else:
+            return None
+        for peer, ident in list(self.guest_ids.items()):
+            if ident == want and self.alive(peer) and peer.identity is None:
+                return peer
+        return None
+
+    def _decorate_frame(self, frame, staff=False):
+        """Attach Admin/Mod-only `client` metadata to `who` rows (never exposed to non-staff)."""
+        if not staff:
+            return frame
+        by_row = self._row_clients()
+        if not by_row or not frame.get("rows"):
+            return frame
+        out = dict(frame)
+        enriched = []
+        for row in out["rows"]:
+            info = by_row.get(row.get("i"))
+            if info:
+                r = dict(row, client=info[0])
+                if info[1]:
+                    r["client_ver"] = info[1]
+                enriched.append(r)
+            else:
+                enriched.append(row)
+        out["rows"] = enriched
+        return out
+
+    def on_client(self, peer, msg):
+        """Record client platform/version (Admin/Mod-only in presence) and optional guest display name."""
+        if not set(msg) <= {"t", "platform", "version", "guestName"}:
+            return self.chat.mistake(peer, "bad")
+        platform = msg.get("platform")
+        version = msg.get("version", "")
+        guest_name = msg.get("guestName", "")
+        if not isinstance(platform, str) or platform not in CLIENT_PLATFORMS:
+            return self.chat.mistake(peer, "bad")
+        if version is None:
+            version = ""
+        if not isinstance(version, str) or (version != "" and not CLIENT_VERSION.match(version)):
+            return self.chat.mistake(peer, "bad")
+        if guest_name is None:
+            guest_name = ""
+        if not isinstance(guest_name, str) or len(guest_name) > 64:
+            return self.chat.mistake(peer, "bad")
+        info = (platform, version)
+        if self.clients.get(peer) != info:
+            self.clients[peer] = info
+            self.sent_staff_bytes = None
+            self._staff_dirty = True
+        if peer.identity is None:
+            handle = self.guest_handle_of(peer)
+            if guest_name.strip():
+                self.apply_guest_name(peer, guest_name)
+                self.sent_bytes = None
+                self.sent_staff_bytes = None
+            peer.send_text(self.dumps({"t": "guest", "h": handle, "i": self.guest_row_id(peer), "name": self.guest_name_of(peer)}))
+
+    def _flush_extras(self, alive, now):
+        self.clients = {p: c for p, c in self.clients.items() if p in alive}
+        if not self.watchers or self.sent is None or now - self.sent_at < self.limits.who_seconds:
+            return
+        if self._staff_dirty:
+            self._staff_dirty = False
+            self.sent_staff_bytes = None
+            staff_watchers = [p for p in list(self.watchers) if self._is_staff(p)]
+            if staff_watchers:
+                data = self.dumps(self._decorate_frame(self.frame(self.sent, None), staff=True))
+                for peer in staff_watchers:
+                    peer.send_text(data)
 
     # ---- messages from a peer --------------------------------------------------------------------------------------------------------------------------------------------------------------
 
@@ -484,7 +623,7 @@ class Presence:
         if self.sent is None or not any(self.alive(p) for p in self.watchers):
             self.refresh(now, force=True)           # (nobody has kept the list current: look now; nobody else is sent anything)
         self.watchers.add(peer)                     # (every watcher has the list as last sent, and every change after that is sent to it too)
-        peer.send_text(self.snapshot())
+        peer.send_text(self.snapshot_for(peer))
 
     async def on_who_async(self, peer, run_db):
         now = self.clock()
@@ -497,7 +636,7 @@ class Presence:
         if not self.alive(peer):
             return
         self.watchers.add(peer)
-        peer.send_text(self.snapshot())
+        peer.send_text(self.snapshot_for(peer))
 
     def on_here(self, peer, msg):
         self.seq += 1
@@ -577,6 +716,7 @@ class Presence:
         self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}
         if self.watchers:
             self.refresh(now)
+        self._flush_extras(alive, now)
 
     async def flush_async(self, now, run_db):
         present = {p.identity.account_id for p in self.chat.peers if p.identity is not None and not getattr(p, "closed", False)}
@@ -607,3 +747,4 @@ class Presence:
         self.guest_names = {p: n for p, n in self.guest_names.items() if p in alive}
         if self.watchers:
             await self.refresh_async(now, run_db)
+        self._flush_extras(alive, now)
