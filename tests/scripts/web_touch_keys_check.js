@@ -4,8 +4,9 @@
 //     that closes after a choice, on a tap elsewhere and when the buttons hide;
 //   * a press is exactly the key events of a keyboard on the game's canvas, in a keyboard's order (a chord: Control down, the letter down and up, Control up; a single key: down, up), never a repeat,
 //     and nothing else; one click is one key (nothing listens to a finger that rests);
-//   * the buttons show only in a match that this player plays on a touch screen, and are hidden, with nothing sent by a press, in every other case (the setting off, a mouse, the game not ready, a
-//     recording or a live match, no match, the room or the results, a dialog or a vote, the countdown card, the settings panel, the chat's phone keyboard); a press asks again first;
+//   * the buttons show only in a match that this player plays on a touch screen, stay visible but disabled (aria-disabled="true", tk-dim, inert) while the pre-match countdown card is up, and are hidden,
+//     with nothing sent by a press, in every other case (the setting off, a mouse, the game not ready, a recording or a live match, no match, the room or the results, a dialog or a vote, the settings
+//     panel, the chat's phone keyboard); a press asks again first;
 //   * None is dimmed (aria-disabled, no key) while the game says that nothing is picked, and live when the game does not say;
 //   * the remembered setting (ants.touchkeys: only "off" is off; a browser that cannot store still works) and the row's functions;
 //   * where they stand: classes on the stage (upright or sideways, in the page or fullscreen, in the page's free margin or one column of five inside the stage, a narrow stage), the room kept for the
@@ -188,7 +189,6 @@ try {
             ['a recording\'s screen', () => { p.g.where = 1; }, () => { p.g.where = 0; }],
             ['a dialog, a vote or a lost link waits for its answer', () => { p.g.needs = 1; }, () => { p.g.needs = 0; }],
             ['a dialog of the match is open', () => { p.g.modal = 1; }, () => { p.g.modal = 0; }],
-            ['the countdown card is up', () => { p.g.countdown = 20; }, () => { p.g.countdown = -1; }],
             ['the settings panel is open', () => { p.byId['game-menu'] = element('div', 'game-menu'); }, () => { delete p.byId['game-menu']; }],
             ['the chat\'s phone keyboard has the focus', () => { p.doc.activeElement = element('input', 'chat-keys'); }, () => { p.doc.activeElement = p.body; }],
             ['the game does not answer (an old game)', () => { p.g.probes = false; }, () => { p.g.probes = true; }],
@@ -202,6 +202,45 @@ try {
             c[2]();
             expect('...and shown again when it is over: ' + c[0], shown(p), true);
         });
+        // pre-match countdown card: buttons stay visible, dimmed/disabled (aria-disabled="true", tk-dim, tk-disabled), and inert until countdown ends
+        {
+            const allBtns = () => ['all', 'stop', 'home', 'next', 'none', 'shift', 'prev', 'health'].map((id) => p.btn(id)).concat([p.moreBtn]);
+            p.g.picked = 2;
+            p.poll();
+            p.moreBtn.click();
+            p.shiftBtn().click();
+            p.g.countdown = 20;
+            p.g.modal = 1;
+            expect('countdown card: bar stays visible (not hidden, not tk-gone)', shown(p), true);
+            expect('countdown card: bar has tk-disabled, More closed, Shift reset, and visible() is false', [p.bar.classList.contains('tk-disabled'), p.keys.isOpen(), p.keys.shift(), p.keys.visible()], [true, false, 'off', false]);
+            expect('countdown card: every button is dimmed with aria-disabled="true" and tk-dim', allBtns().every((b) => b.getAttribute('aria-disabled') === 'true' && b.classList.contains('tk-dim')), true);
+            p.clear();
+            pressAll(p);
+            p.shiftBtn().click();
+            p.pointer('pointerdown'); p.advance(500); p.pointer('pointerup');
+            expect('countdown card: pressing any button, More, or Shift sends no key, opens nothing, and does not latch/lock Shift', [p.sent(), p.keys.isOpen(), p.keys.shift()], [[], false, 'off']);
+            // opening settings or focusing chat during countdown still hides the bar via tk-gone
+            p.byId['game-menu'] = element('div', 'game-menu');
+            expect('countdown + settings open: bar hides via tk-gone', shown(p), false);
+            delete p.byId['game-menu'];
+            expect('countdown after settings close: bar returns visible and disabled', [shown(p), p.bar.classList.contains('tk-disabled')], [true, true]);
+            p.doc.activeElement = element('input', 'chat-keys');
+            expect('countdown + chat keyboard focused: bar hides via tk-gone', shown(p), false);
+            p.doc.activeElement = p.body;
+            expect('countdown after chat blur: bar returns visible and disabled', [shown(p), p.bar.classList.contains('tk-disabled')], [true, true]);
+            // countdown ends: bar returns active and enabled (None follows picked state)
+            p.g.countdown = -1;
+            p.g.modal = 0;
+            p.g.picked = 0;
+            expect('after countdown ends: bar is active (not tk-disabled, visible() true)', [shown(p), p.bar.classList.contains('tk-disabled'), p.keys.visible()], [true, false, true]);
+            expect('after countdown ends: non-None buttons enabled while None stays dimmed with nothing picked', [allBtns().filter((b) => b !== p.btn('none')).every((b) => b.getAttribute('aria-disabled') === 'false' && !b.classList.contains('tk-dim')), p.btn('none').getAttribute('aria-disabled'), p.btn('none').classList.contains('tk-dim')], [true, 'true', true]);
+            // starting directly in countdown (frame 0 on mobile load) shows the bar disabled immediately
+            const freshCd = page();
+            freshCd.g.countdown = 10;
+            freshCd.g.modal = 1;
+            freshCd.start();
+            expect('starting directly in countdown: bar is visible and disabled on initial refresh', [!freshCd.bar.hidden, !freshCd.bar.classList.contains('tk-gone'), freshCd.bar.classList.contains('tk-disabled'), freshCd.btn('all').getAttribute('aria-disabled'), freshCd.moreBtn.getAttribute('aria-disabled')], [true, true, true, 'true', 'true']);
+        }
         // the game answers 'no screen' (-1) from the menu probe too, and a page without probes at all hides the buttons
         const q = page().start();
         q.g.where = -1;
@@ -494,11 +533,11 @@ try {
             'sideways in fullscreen': (p) => { p.win.innerWidth = 844; p.win.innerHeight = 390; p.state.fullscreen = true; p.stage.clientHeight = 390; p.poll(); },
         };
         const passing = [
-            ['a dialog or a lost link waits for its answer', (p) => { p.g.needs = 1; }, (p) => { p.g.needs = 0; }],
-            ['a dialog of the match is open', (p) => { p.g.modal = 1; }, (p) => { p.g.modal = 0; }],
-            ['the countdown card is up', (p) => { p.g.countdown = 20; }, (p) => { p.g.countdown = -1; }],
-            ['the settings panel is open', (p) => { p.byId['game-menu'] = element('div', 'game-menu'); }, (p) => { delete p.byId['game-menu']; }],
-            ['the chat field has the focus', (p) => { p.doc.activeElement = element('input', 'chat-keys'); }, (p) => { p.doc.activeElement = p.body; }],
+            ['a dialog or a lost link waits for its answer', (p) => { p.g.needs = 1; }, (p) => { p.g.needs = 0; }, true],
+            ['a dialog of the match is open', (p) => { p.g.modal = 1; }, (p) => { p.g.modal = 0; }, true],
+            ['the countdown card is up', (p) => { p.g.countdown = 20; }, (p) => { p.g.countdown = -1; }, false],
+            ['the settings panel is open', (p) => { p.byId['game-menu'] = element('div', 'game-menu'); }, (p) => { delete p.byId['game-menu']; }, true],
+            ['the chat field has the focus', (p) => { p.doc.activeElement = element('input', 'chat-keys'); }, (p) => { p.doc.activeElement = p.body; }, true],
         ];
         const leaving = [
             ['the setting is off', (p) => p.keys.set(false), (p) => p.keys.set(true)],
@@ -517,7 +556,7 @@ try {
             passing.forEach((c) => {
                 c[1](p);
                 p.poll();
-                expect(name + ' / ' + c[0] + ': only the buttons hide (gone), the stage\'s classes and sizes do not change', [p.bar.hidden, p.bar.classList.contains('tk-gone'), snap() === base, p.calls.relayout], [false, true, true, calls]);
+                expect(name + ' / ' + c[0] + ': the stage\'s classes and sizes do not change (tk-gone=' + c[3] + ')', [p.bar.hidden, p.bar.classList.contains('tk-gone'), snap() === base, p.calls.relayout], [false, c[3], true, calls]);
                 expect(name + ' / ' + c[0] + ': ...the room is the stage\'s (the bar is still in the layout: it is not display: none)', p.bar.style.display, '');
                 c[2](p);
                 expect(name + ' / ' + c[0] + ': ...and they are back, nothing moved', [shown(p), snap() === base, p.calls.relayout], [true, true, calls]);

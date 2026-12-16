@@ -11,6 +11,7 @@
 #game-stage.tk-on #touch-keys { display: flex; }
 #touch-keys .tk-btn { min-width: 44px; min-height: 44px; margin: 0; padding: 4px 1px; font-size: 14px; line-height: 1.1; text-align: center; white-space: nowrap; }
 #touch-keys .tk-btn[aria-disabled="true"] { opacity: 0.45; }
+#touch-keys.tk-disabled .tk-btn { cursor: default; }
 #touch-keys .tk-more { display: none; position: absolute; z-index: 6; box-sizing: border-box; grid-template-columns: repeat(2, minmax(120px, 1fr)); gap: 6px; padding: 6px; background: rgba(0, 0, 0, 0.82); border: 2px solid var(--edge, #000); border-radius: 10px; }
 #touch-keys.tk-open .tk-more { display: grid; }
 

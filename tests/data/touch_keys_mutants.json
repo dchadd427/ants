@@ -765,6 +765,20 @@
    "test": "node tests/scripts/web_touch_keys_check.js web/touch_keys.js"
   },
   {
+   "id": "countdown_hides_buttons",
+   "file": "web/touch_keys.js",
+   "old": "if (countdown) bar.classList.toggle('tk-gone', false);",
+   "new": "if (false) bar.classList.toggle('tk-gone', false);",
+   "test": "node tests/scripts/web_touch_keys_check.js web/touch_keys.js"
+  },
+  {
+   "id": "countdown_leaves_buttons_enabled",
+   "file": "web/touch_keys.js",
+   "old": "if (visible || countdown) setDisabled(countdown);",
+   "new": "if (visible || countdown) setDisabled(false);",
+   "test": "node tests/scripts/web_touch_keys_check.js web/touch_keys.js"
+  },
+  {
    "id": "shield_covers_only_the_stage",
    "file": "web/touch_keys.css",
    "old": ".tk-shield { position: fixed;",
