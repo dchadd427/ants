@@ -39,8 +39,16 @@ inline void tick_all(sim::SimulationEngine& sim, uint64_t n) {
 
 // The plan of a level without the war batch (docs/BOT_TACTICS.md, "The war batch") and without the food-gone batch (docs/BOT_GONE.md): the tests of the older rules play it, so that the assault, the mines, the
 // extra Fire Ants and the steals of a world with no food on it take no part
+// Historical batch comparisons control one pre-Round-5 mechanism at a time.
+// Full Hard (including the survival veto) is exercised directly in AI62.
+inline LevelPlan pre_round5(Level level) {
+    LevelPlan plan = plan_for(level);
+    plan.r5_tactics = false;
+    return plan;
+}
+
 inline LevelPlan peace_plan(Level level) {
-    LevelPlan p = plan_for(level);
+    LevelPlan p = pre_round5(level);
     without_war_batch(p);
     without_gone_batch(p);
     without_idle_batch(p);                                  // (the idle batch, docs/BOT_IDLE.md: the tests of the older rules play the plan as it was; AI58 plays it on)
@@ -50,14 +58,14 @@ inline LevelPlan peace_plan(Level level) {
 // The plan of a level as it was before the idle batch (docs/BOT_IDLE.md): the tests of the older rules play it, so that a blow of the contact rule, a post in front of the hole or a Thief at a strip takes no part
 // (AI58 plays the batch on)
 inline LevelPlan plan_as_was(Level level) {
-    LevelPlan p = plan_for(level);
+    LevelPlan p = pre_round5(level);
     without_idle_batch(p);
     return p;
 }
 
 // The plan of a level without the food-gone batch (a hand-made world that has no food on it is a match whose food is gone: the tests of the older rules play the plan as it was)
 inline LevelPlan plan_without_gone(Level level) {
-    LevelPlan p = plan_for(level);
+    LevelPlan p = pre_round5(level);
     without_gone_batch(p);
     without_idle_batch(p);
     return p;

@@ -526,6 +526,7 @@ struct LevelPlan {
     bool score_discipline{true};         // Highest-Score discipline batch: conservative offence odds/refill/pause, odds-gated fire defence, low-ant economy protection, and pre-controller click guard
     bool wall_ring_finish{true};         // Fire Ant finishes all 3 defensive fire walls: safe step-aside, transient retry wait holding keeper claim, and fast stalled-order recovery (#130)
     bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
+    bool r5_tactics{false};
     bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
@@ -714,7 +715,7 @@ struct ObservedHill {
 class Memory {
 public:
     /// Called once at every look, before the tasks: compares the view with the previous one
-    void update(const BotView& view, const MapInfo& map);
+    void update(const BotView& view, const MapInfo& map, bool round5 = false);
 
     uint64_t now() const noexcept { return now_; }
     /// The own ants that lost hit points since the previous look, or died (a hit is only seen when the ant was in the previous view)
@@ -809,6 +810,7 @@ private:
     std::vector<uint64_t> steals_;                                 // (r4_tactics) ticks of enemy thefts against our own hill
     int32_t last_own_score_{0};
     bool has_last_score_{false};
+    uint32_t prev_eggs_{0};
     size_t last_own_ants_{0};
     std::map<uint32_t, uint64_t> infilt_counted_;                  // enemy Thief id -> tick last counted infiltrating our raid tile
     uint64_t raid_squad_seen_{0};
@@ -918,7 +920,8 @@ struct Tactics {
     /// (r4_tactics) adaptive anti-raid pressure tier (0 = none, 1 = raided once, 2 = repeated raids / squad, 3 = heavy sustained raids)
     uint8_t raid_pressure{0};
     /// (r4_tactics) own ant ID currently stationed as home raid sentinel by ThiefGuardTask (0 = none)
-    uint32_t raid_sentinel{0};
+    bool base_fire_in{false};
+    bool fire_def_active{false};
     /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
     std::map<uint32_t, uint64_t> chase_shun;
     bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
@@ -942,8 +945,8 @@ bool wall_demand(const Tactics& tactics, const BotView& view, const MapInfo& map
 bool reachable_by(const MapInfo& map, uint8_t team, sim::TileCoord tile) noexcept;
 
 bool attackable(const BotView& view, const AntView& enemy, bool from_fire = false);
-bool can_fight(const BotView& view, const AntView& ant);
-bool can_strike(const BotView& view, const AntView& ant);
+bool can_fight(const BotView& view, const AntView& ant, bool accept_stun = false);
+bool can_strike(const BotView& view, const AntView& ant, bool accept_stun = false);
 
 struct KillPlan {
     bool possible{false};

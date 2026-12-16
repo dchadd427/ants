@@ -116,6 +116,7 @@ void run_contest_tests() {
     TEST_CASE("AI20.3 Health-Aware Fighting (Reported After Play: A Bot That Attacks An Ant And Is Low On Health Should Continue And Try To Kill The Ant): The Target That Dies Soonest First, A Wounded Target Is Finished (An Attacker One Blow From The Kill Stays Though It Is Hurt), An Own Ant That Would Die Before Its Target Is Relieved By Another; Without The Flag The Same Fights Are Fought By Distance")
     {
         LevelPlan plan = plan_for(Level::Hard);
+        plan.r5_tactics = false;  // Exercise the original batch independently.
         plan.skirmish = true;
         plan.health_aware = true;
         {   // (a) two carriers at about the same distance, the fresh one a little nearer: the wounded one (2 hit points) is attacked first with the flag, the fresh one without it
@@ -353,7 +354,7 @@ void run_contest_tests() {
             sim.spawn_unit(0, sim::AntType::Worker, TileCoord{33, 31});
             enemy_at(sim, 31, 30, 6);
             enemy_at(sim, 32, 30, 5, 2);
-            LevelPlan plan = plan_for(Level::Hard);
+            LevelPlan plan = pre_round5(Level::Hard);
             plan.hunt_blows = 3;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(40);
@@ -549,6 +550,7 @@ void run_contest_tests() {
     {
         LevelPlan plan = plan_for(Level::Hard);
         without_war_batch(plan);                                                                                                      // (the assault would send the Combat Ants away from the entrance that the escorts hold)
+        plan.r5_tactics = false;  // Exercise the original batch independently.
         plan.sabotage = true;
         plan.chore_worth = false;                          // (this test is about the ring itself: the rule that spares it has its own test, AI31.7)
         plan.sabotage_safe = true;                                                                                                    // (the subject; the shipped plans of Medium and Hard fire in whether or not the enemy can put it out: the war batch)
@@ -910,6 +912,7 @@ void run_contest_tests() {
             // the rule off (the plan of v0.5.0): no hunt, and the keeper puts the walls out at once
             LevelPlan off = plan_for(Level::Hard);
             off.fire_defence = false;
+            off.r5_tactics = false;  // Exercise the original batch independently.
             sim::SimulationEngine sim2;
             build(sim2, TileCoord{14, 6});
             Rig rig2(sim2, 0, Level::Hard, std::make_unique<StandardBot>(off), 4, 4);
@@ -957,7 +960,7 @@ void run_contest_tests() {
             for (int i = 0; i < 5; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{9 + i, 12});
             sim.grid_mut().place_firewall(static_cast<uint32_t>(ring[0].x), static_cast<uint32_t>(ring[0].y), 1);
             sim.spawn_unit(1, sim::AntType::Fire, ring[0]);
-            LevelPlan p = plan_for(Level::Hard);
+            LevelPlan p = pre_round5(Level::Hard);
             p.fire_defence = false;                                                                                                   // (the walls would be put out at once: the occupant is what holds the order back)
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(p), 4, 4);
             rig.run(300);
@@ -972,7 +975,7 @@ void run_contest_tests() {
                 for (int i = 0; i < 5; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{9 + i, 12});
                 for (int i = 0; i < 3; ++i) sim.grid_mut().place_firewall(static_cast<uint32_t>(ring[static_cast<size_t>(i)].x), static_cast<uint32_t>(ring[static_cast<size_t>(i)].y), 1);
                 sim.spawn_unit(1, sim::AntType::Fire, ring[0]);
-                LevelPlan p = plan_for(Level::Hard);
+                LevelPlan p = pre_round5(Level::Hard);
                 p.fire_duel = false;                                                                                                      // (with the duel the own Fire Ant strikes it off its tile: AI25.2)
                 p.intruder_defence = false;                                                                                               // (and so does the fight of an intruder: AI35.10)
                 p.fire_defence_hold = hold;
@@ -995,7 +998,7 @@ void run_contest_tests() {
             };
             light();
             sim.spawn_unit(1, sim::AntType::Fire, ring[0]);
-            LevelPlan p = plan_for(Level::Hard);
+            LevelPlan p = pre_round5(Level::Hard);
             p.fire_duel = false;                                                                                                      // (with the duel the own Fire Ant strikes it off its tile: AI25.2)
             p.intruder_defence = false;                                                                                               // (and so does the fight of an intruder: AI35.10)
             p.fire_defence_hold = 200;
@@ -1066,6 +1069,7 @@ void run_contest_tests() {
             const std::array<TileCoord, 8> ring = SabotageTask::ring_of(map.hill(1));
             sim.spawn_unit(1, sim::AntType::Worker, ring[0]);
             LevelPlan plan = plan_for(Level::Hard);
+            plan.r5_tactics = false;  // Exercise the original batch independently.
             plan.sabotage = true;
             plan.chore_worth = false;                          // (this test is about the ring itself: the rule that spares it has its own test, AI31.7)
             plan.sabotage_after = 20;

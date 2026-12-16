@@ -43,8 +43,8 @@ size_t wall_east_tiles(const sim::Grid& grid, const HillInfo& hill) noexcept {
 }
 
 // An ant that may be sent: it can strike at all, is of the level's own kind, a Combat Ant, or a Swimmer that stands on land, and is free or holds a chore of rank 2 or less (the economy, the guard, the ferry)
-bool fighter_ok(const BotView& v, const AntLedger& ledger, TaskId mine, const AntView& a, bool idle_only) noexcept {
-    if (!can_strike(v, a) || (idle_only && !a.idle() && ledger.owner(a.id) != mine)) return false;               // (the answer mode: an ant that stands idle, not a worker on its way to a pile)
+bool fighter_ok(const BotView& v, const AntLedger& ledger, TaskId mine, const AntView& a, bool idle_only, bool accept_stun) noexcept {
+    if (!can_strike(v, a, accept_stun) || (idle_only && !a.idle() && ledger.owner(a.id) != mine)) return false;               // (the answer mode: an ant that stands idle, not a worker on its way to a pile)
     if (a.type == sim::AntType::Swimmer) {
         if (!v.has_grid() || v.grid().terrain_class_at(a.tile) == sim::movement::kTerrainWater) return false;
     } else if (a.type != v.default_ant_type() && a.type != sim::AntType::Combat) {
@@ -89,13 +89,6 @@ void ThiefGuardTask::on_command(const sim::Command& command, Bot::Fate fate, uin
     }
 }
 
-bool ThiefGuardTask::in_any_meet(uint32_t ant) const noexcept {
-    for (const auto& m : meets_) {
-        if (m.second.fighters.count(ant) != 0) return true;
-    }
-    return false;
-}
-
 void ThiefGuardTask::release_all(TaskContext& c) {
     const BotView& v = c.view;
     std::vector<uint32_t> stops;
@@ -107,15 +100,8 @@ void ThiefGuardTask::release_all(TaskContext& c) {
                     stops.push_back(f.first);
                 }
             }
-            if (f.first != sentinel_) c.ledger.release(f.first, id());
+            c.ledger.release(f.first, id());
         }
-    }
-    if (sentinel_ != 0) {
-        if (c.ledger.owner(sentinel_) == id()) c.ledger.release(sentinel_, id());
-        sentinel_ = 0;
-        sentinel_post_ = sim::TileCoord{-1, -1};
-        sentinel_moved_ = 0;
-        tactics_.raid_sentinel = 0;
     }
     if (!stops.empty()) {
         std::sort(stops.begin(), stops.end());
@@ -135,15 +121,10 @@ void ThiefGuardTask::end_meet(TaskContext& c, std::map<uint32_t, Meet>::iterator
             (a->state == sim::UnitState::Walking || a->state == sim::UnitState::Attacking || v.has_pending_path(f.first))) {
             const bool one_blow = e != nullptr && a->tile.chebyshev_dist(e->tile) <= 1 && e->hp <= blow_damage(a->type);
             if (!one_blow) {
-                if (f.first == sentinel_ && sentinel_post_.x >= 0) {
-                    c.orders.move({f.first}, sentinel_post_, Priority::Urgent);
-                    sentinel_moved_ = v.tick();
-                } else {
-                    stops.push_back(f.first);
-                }
+                stops.push_back(f.first);
             }
         }
-        if (f.first != sentinel_) c.ledger.release(f.first, id());
+        c.ledger.release(f.first, id());
     }
     if (!stops.empty()) {
         std::sort(stops.begin(), stops.end());
@@ -154,86 +135,19 @@ void ThiefGuardTask::end_meet(TaskContext& c, std::map<uint32_t, Meet>::iterator
     meets_.erase(it);
 }
 
-void ThiefGuardTask::keep_sentinel(TaskContext& c, const HillInfo& hill) {
-    const BotView& v = c.view;
-    const LevelPlan& plan = tactics_.plan;
-    const uint64_t now = v.tick();
-    const sim::Grid& grid = v.grid();
-    const size_t reserve = tactics_.reserve_of(v);
-    const bool want = plan.r4_tactics && plan.thief_guard_unwalled && !tactics_.guard_stance && !tactics_.island_play && v.ticks_left() >= 600u &&
-                      v.mine().size() >= reserve + 3u && tactics_.raid_pressure >= 2u;
-    const auto drop_sentinel = [&]() {
-        if (sentinel_ != 0) {
-            if (!in_any_meet(sentinel_) && c.ledger.owner(sentinel_) == id()) c.ledger.release(sentinel_, id());
-            sentinel_ = 0;
-            sentinel_post_ = sim::TileCoord{-1, -1};
-            sentinel_moved_ = 0;
-        }
-        tactics_.raid_sentinel = 0;
-    };
-    if (!want) {
-        drop_sentinel();
-        return;
-    }
-    if (sentinel_ != 0) {
-        const AntView* s = find_ant(v.mine(), sentinel_);
-        if (s == nullptr || c.ledger.owner(sentinel_) != id() || s->hp < 5u || s->holding || s->carried_points > 0) {
-            drop_sentinel();
-        }
-    }
-    if (sentinel_ == 0) {
-        sim::TileCoord post{-1, -1};
-        for (size_t n = 0; n < 5 && post.x < 0; ++n) {
-            const sim::TileCoord t = post_of(hill, n);
-            if (!grid.in_bounds(t) || grid.has_fire_at(t) || grid.has_bomb_at(t) || v.powerup_at(t) != nullptr) continue;
-            if (MapInfo::walkable(grid, c.seat, t, v.walk_context())) post = t;
-        }
-        if (post.x < 0) {
-            tactics_.raid_sentinel = 0;
-            return;
-        }
-        const AntView* pick = nullptr;
-        int pick_rank = 99;
-        int32_t pick_d = 999;
-        for (const AntView& a : v.mine()) {
-            if (!fighter_ok(v, c.ledger, id(), a, /*idle_only=*/false)) continue;
-            if (a.type == sim::AntType::Swimmer) continue;
-            if (a.type == sim::AntType::Combat && a.hp < 6u) continue;
-            if (a.type != sim::AntType::Combat && a.hp < 8u) continue;
-            if (!walk_reaches(c.map, c.seat, a.tile, post)) continue;
-            const int r = a.type == sim::AntType::Combat ? 0 : 1;
-            const int32_t d = a.tile.chebyshev_dist(post);
-            if (pick == nullptr || r < pick_rank || (r == pick_rank && d < pick_d)) {
-                pick = &a;
-                pick_rank = r;
-                pick_d = d;
-            }
-        }
-        if (pick != nullptr && (c.ledger.owner(pick->id) == id() || c.ledger.take(pick->id, id()))) {
-            sentinel_ = pick->id;
-            sentinel_post_ = post;
-            sentinel_moved_ = 0;
-        }
-    }
-    tactics_.raid_sentinel = sentinel_;
-    if (sentinel_ != 0 && !in_any_meet(sentinel_)) {
-        const AntView* s = find_ant(v.mine(), sentinel_);
-        if (s != nullptr && s->takes_orders() && s->state != sim::UnitState::Stunned &&
-            s->tile.chebyshev_dist(sentinel_post_) > 2 &&
-            (sentinel_moved_ == 0 || (now >= sentinel_moved_ + kMoveGap && (s->idle() || s->tile.chebyshev_dist(sentinel_post_) > 5))) &&
-            v.powerup_at(sentinel_post_) == nullptr && !grid.has_fire_at(sentinel_post_) && !grid.has_bomb_at(sentinel_post_)) {
-            c.orders.move({sentinel_}, sentinel_post_, Priority::Normal);
-            sentinel_moved_ = now;
-        }
-    }
-}
-
-// Whether an enemy Thief is a target now: the loot thief near the hill, the Thief at the raid tile (waited for), the one that comes nearer or stands within the radius (a Thief whose way
-// is shut by the walls is a target only while it stands in front of them)
 bool ThiefGuardTask::wanted(const BotView& v, const HillInfo& hill, const AntView& e, bool gate_closed, uint64_t /*now*/) const {
     const LevelPlan& plan = tactics_.plan;
     const int32_t d = e.tile.chebyshev_dist(hill.raid);
     if (e.state == sim::UnitState::Infiltrating || e.tile == hill.raid) return true;
+    if (plan.r5_tactics) {
+        if (gate_closed || e.holding) return false;
+        const int32_t thief_eta = d * 8;
+        if (thief_eta > 96) return false;
+        for (const auto& s : tactics_.memory.thieves()) {
+            if (s.ant == e.id && s.before.x >= 0 && s.before.chebyshev_dist(hill.raid) < d) return false;
+        }
+        return d <= 3 || e.state == sim::UnitState::Walking;
+    }
     if (e.holding) return d <= kLootRadius && attackable(v, e);
     const int32_t eff_radius = plan.thief_guard_radius + (plan.r4_tactics && tactics_.raid_pressure >= 1u ? 4 : 0);
     if (d > eff_radius) return false;
@@ -273,6 +187,7 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
     size_t blockers = 0;
     size_t strikers = 0;
     for (const auto& f : meet.fighters) (f.second.blocker ? blockers : strikers) += 1;
+    if (plan.r5_tactics) open.clear();
     const size_t want_blockers = std::min<size_t>(open.size() + blockers, plan.thief_guard_block);
     const size_t want_strikers = plan.thief_guard_force;
     if (blockers >= want_blockers && strikers >= want_strikers) return;
@@ -283,12 +198,11 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
         int32_t d;
     };
     std::vector<Cand> cands;
-    const bool raid_guard = plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
+    const bool raid_guard = !plan.r5_tactics && plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
     const bool unwalled_guard = raid_guard || (plan.thief_guard_unwalled && open_east_tiles(grid, hill) > 0 && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50);
     const bool idle_only = !(plan.thief_guard || unwalled_guard);
     for (const AntView& a : v.mine()) {
-        const bool is_sentinel = a.id == sentinel_ && !in_any_meet(a.id);
-        if (!fighter_ok(v, c.ledger, id(), a, idle_only) || (c.ledger.owner(a.id) == id() && !is_sentinel)) continue;
+        if (!fighter_ok(v, c.ledger, id(), a, idle_only, plan.r3_tactics || plan.r5_tactics) || (c.ledger.owner(a.id) == id())) continue;
         const int32_t d = a.tile.chebyshev_dist(centre);
         if (d > static_cast<int32_t>(plan.thief_guard_reach)) continue;
         if (!walk_reaches(c.map, c.seat, a.tile, centre)) continue;
@@ -308,6 +222,8 @@ void ThiefGuardTask::top_up(TaskContext& c, Meet& meet, const AntView& thief, co
         } else {
             for (size_t n = 0; n < 5 && post.x < 0; ++n) {
                 const sim::TileCoord t = post_of(hill, n);
+                const auto east = east_tiles(hill);
+                if (plan.r5_tactics && std::find(east.begin(), east.end(), t) != east.end()) continue;
                 if (!grid.in_bounds(t) || grid.has_fire_at(t) || grid.has_bomb_at(t) || v.powerup_at(t) != nullptr) continue;
                 if (std::find(used.begin(), used.end(), t) != used.end() || (occupied(v, t) && k.a->tile != t)) continue;
                 if (MapInfo::walkable(grid, c.seat, t, v.walk_context())) post = t;
@@ -355,8 +271,16 @@ void ThiefGuardTask::run(TaskContext& c, Meet& meet, const AntView& e, const Hil
     size_t ready = 0;
     for (auto it = meet.fighters.begin(); it != meet.fighters.end();) {
         const AntView* a = find_ant(v.mine(), it->first);
-        if (a == nullptr || c.ledger.owner(it->first) != id() || a->hp < 3 || a->holding || a->carried_points > 0) {
-            if (a != nullptr && c.ledger.owner(it->first) == id() && it->first != sentinel_) c.ledger.release(it->first, id());
+        bool interrupted = false;
+        if (plan.r5_tactics && a != nullptr) {
+            for (const auto& foe : v.others()) {
+                if (foe.type == sim::AntType::Thief || is_ally(v, foe.team) || foe.tile.chebyshev_dist(a->tile) > 4) continue;
+                if (foe.state == sim::UnitState::Attacking && foe.tile.chebyshev_dist(a->tile) <= 1) interrupted = true;
+                for (const Hit& hit : tactics_.memory.hits()) if (hit.ant == a->id) interrupted = true;
+            }
+        }
+        if (interrupted || (plan.r5_tactics && a && a->hp <= 3) || a == nullptr || c.ledger.owner(it->first) != id() || a->hp < 3 || a->holding || a->carried_points > 0) {
+            if (a != nullptr && c.ledger.owner(it->first) == id()) c.ledger.release(it->first, id());
             it = meet.fighters.erase(it);
             continue;
         }
@@ -385,7 +309,7 @@ void ThiefGuardTask::run(TaskContext& c, Meet& meet, const AntView& e, const Hil
             // the blow: an idle fighter at once (the order that left a few ticks ago has struck by now), a fighter that walks at the target when its order is old
             const bool idle_again = a->idle() && !v.has_pending_path(a->id) && (f.struck == 0 || now >= f.struck + kBlowGap);
             const bool stale = a->state == sim::UnitState::Walking && f.struck != 0 && now >= f.struck + kChaseGap && de > 1;
-            if (idle_again || stale) {
+            if (idle_again || stale || (a->state == sim::UnitState::Stunned && standard_detail::orderable_now(*a, plan.r3_tactics || plan.r5_tactics))) {
                 c.orders.attack({a->id}, e.tile, Priority::Urgent);
                 f.struck = now;
                 f.sent = kPending;
@@ -422,13 +346,18 @@ void ThiefGuardTask::step(TaskContext& c) {
     }
     const sim::Grid& grid = v.grid();
     const bool gate_closed = open_east_tiles(grid, hill) == 0;
-    const bool raid_guard = plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
+    const bool raid_guard = !plan.r5_tactics && plan.r4_tactics && plan.thief_guard_unwalled && tactics_.raid_pressure >= 2u && !tactics_.island_play;
     const bool unwalled_guard = raid_guard || (plan.thief_guard_unwalled && !gate_closed && !has_live_keeper(v, tactics_) && !tactics_.island_play && v.score() >= 50);
-    if (!(plan.thief_guard || plan.thief_answer || unwalled_guard)) {
-        if (!meets_.empty() || sentinel_ != 0) release_all(c);
+    if (plan.r5_tactics && gate_closed) {
+        release_all(c);
         return;
     }
-    keep_sentinel(c, hill);
+    if (!plan.r5_tactics || !plan.thief_guard_unwalled) {
+        if (!(plan.thief_guard || plan.thief_answer || unwalled_guard)) {
+            if (!meets_.empty()) release_all(c);
+            return;
+        }
+    }
     for (auto it = rest_.begin(); it != rest_.end();) it = it->second <= now ? rest_.erase(it) : std::next(it);
     // the meetings in hand: the Thief is still a target, or was a moment ago
     for (auto it = meets_.begin(); it != meets_.end();) {
@@ -441,6 +370,10 @@ void ThiefGuardTask::step(TaskContext& c) {
         if (e->state == sim::UnitState::Walking) m.stood_since = 0;
         else if (m.stood_since == 0) m.stood_since = now;
         if (wanted(v, hill, *e, gate_closed, now)) m.last_threat = now;
+        else if (plan.r5_tactics) {
+            end_meet(c, it++, false);
+            continue;
+        }
         const bool raiding = e->state == sim::UnitState::Infiltrating || e->tile == hill.raid;
         const uint64_t limit = raiding ? kRaidWait + 120u : plan.thief_guard_ticks;
         if (now > m.last_threat + kLingerTicks || now > m.started + std::max<uint64_t>(limit, plan.thief_guard_ticks)) {

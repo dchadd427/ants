@@ -1,3 +1,4 @@
+#include "standard_tasks_shared.hpp"
 #include "ants_ai/tactics.hpp"
 
 #include <algorithm>
@@ -281,6 +282,7 @@ LevelPlan plan_for(Level level) noexcept {
             p.hit_follow_up = true;
             p.r3_tactics = true;
             p.r4_tactics = true;
+            p.r5_tactics = true;
             break;
     }
     // The food-gone batch (docs/BOT_TACTICS.md, "When the food is gone"): when no food is left to get, a bot gets points some other way, by stealing and by fighting, instead of standing. Every level has it, the weaker
@@ -382,6 +384,7 @@ void without_score_batch(LevelPlan& p) noexcept {
     p.wall_ring_finish = false;
     p.r3_tactics = false;
     p.r4_tactics = false;
+    p.r5_tactics = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
     if (p.level == Level::Hard) p.ally_help_radius = 10;
@@ -596,7 +599,7 @@ uint64_t Memory::wall_seen(sim::TileCoord tile) const noexcept {
     return it != wall_seen_.end() ? it->second : 0u;
 }
 
-void Memory::update(const BotView& v, const MapInfo& map) {
+void Memory::update(const BotView& v, const MapInfo& map, bool round5) {
     now_ = v.tick();
     hits_.clear();
     thieves_.clear();
@@ -770,7 +773,8 @@ void Memory::update(const BotView& v, const MapInfo& map) {
         if (thieves_near >= 2u) raid_squad_seen_ = now;
         if (has_last_score_ && !infilt_this_look) {
             const int32_t drop = last_own_score_ - own_score;
-            const int32_t hatch_spend = own_ants > last_own_ants_ ? 200 * static_cast<int32_t>(own_ants - last_own_ants_) : 0;
+            const int32_t hatch_spend = round5 ? (prev_eggs_ > v.eggs() ? 200 * static_cast<int32_t>(prev_eggs_ - v.eggs()) : 0) :
+                                    own_ants > last_own_ants_ ? 200 * static_cast<int32_t>(own_ants - last_own_ants_) : 0;
             const int32_t net_loss = drop - hatch_spend;
             if (net_loss >= 30 && thief_near_raid) {
                 const int32_t count = std::max<int32_t>(1, (net_loss + 25) / 50);
@@ -787,7 +791,8 @@ void Memory::update(const BotView& v, const MapInfo& map) {
                 }
             }
         }
-        last_own_score_ = own_score;
+        prev_eggs_ = v.eggs();
+    last_own_score_ = own_score;
         last_own_ants_ = own_ants;
         has_last_score_ = true;
         while (!steals_.empty() && now > steals_.front() + 3600u) steals_.erase(steals_.begin());
@@ -1078,15 +1083,15 @@ bool attackable(const BotView& view, const AntView& enemy, bool from_fire) {
     return true;
 }
 
-bool can_fight(const BotView& view, const AntView& ant) {
-    if (!ant.takes_orders() || ant.state == sim::UnitState::Stunned) return false;
+bool can_fight(const BotView& view, const AntView& ant, bool accept_stun) {
+    if (!standard_detail::orderable_now(ant, accept_stun)) return false;
     if (ant.holding || ant.carried_points > 0 || ant.hp < 4) return false;
     if (ant.type != view.default_ant_type() && ant.type != sim::AntType::Combat) return false;
     return view.powerup_at(ant.tile) == nullptr;
 }
 
-bool can_strike(const BotView& view, const AntView& ant) {
-    if (!ant.takes_orders() || ant.state == sim::UnitState::Stunned) return false;
+bool can_strike(const BotView& view, const AntView& ant, bool accept_stun) {
+    if (!standard_detail::orderable_now(ant, accept_stun)) return false;
     if (ant.holding || ant.carried_points > 0 || ant.hp < 4) return false;
     return view.powerup_at(ant.tile) == nullptr;
 }

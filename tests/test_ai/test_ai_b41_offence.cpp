@@ -117,6 +117,7 @@ void run_b41_offence_tests() {
     TEST_CASE("AI12.2 The Sabotage (Flag): The Fire Ant Lights Walls On The Ring Round The Gate Of The Best Opponent (Eight Tiles, The Queue Row Sealed); It Is Taken Back At Once For The Walls Of The Own Thief Hole; No Team With Points Or No Fire Ant, No Walls; The Shipped Plans Light None")
     {
         LevelPlan plan = plan_for(Level::Hard);
+        plan.r5_tactics = false;  // This fixture explicitly launches with just two ants.
         plan.sabotage = true;
         plan.chore_worth = false;                          // (this test is about the ring itself: the rule that spares it has its own test, AI31.7)
         plan.sabotage_after = 20;

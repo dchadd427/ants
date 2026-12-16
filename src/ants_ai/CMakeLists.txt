@@ -34,6 +34,9 @@ add_library(ants_ai STATIC
     defence.cpp
     group_fight.cpp
     heal_task.cpp
+    survival_task.cpp
+    trade_evaluator.cpp
+    contact_eta.cpp
     knock.cpp
     chore_worth.cpp
     opportunity_task.cpp

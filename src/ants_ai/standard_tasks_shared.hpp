@@ -128,8 +128,8 @@ inline bool cast_threatened(const BotView& v, const MapInfo& map, const AntView&
 }
 
 // Whether an ant can take a user order now; under r3_tactics, UnitState::Stunned (action 3) is orderable so Hard can cancel hit-stun immediately.
-inline bool orderable_r3(const AntView& a, bool r3) noexcept {
-    return a.takes_orders() && (a.state != sim::UnitState::Stunned || r3);
+inline bool orderable_now(const AntView& a, bool accept_stun) noexcept {
+    return a.takes_orders() && (a.state != sim::UnitState::Stunned || accept_stun);
 }
 
 inline int32_t sign_i32(int32_t v) noexcept { return v > 0 ? 1 : (v < 0 ? -1 : 0); }

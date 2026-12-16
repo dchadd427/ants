@@ -352,6 +352,7 @@ public:
     uint32_t unreachable() const noexcept { return unreachable_; }
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     struct Job {
         sim::TileCoord tile{};
@@ -414,6 +415,7 @@ public:
     uint32_t side_walks() const noexcept { return side_walks_; }       // defuses that began with a walk to a side tile that holds no bomb
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     // (plan.bomb_route) the bombs of other teams that shut a route that the seat works: a pile's way from the hill with no walk round them, or one more than a quarter longer
     void find_route_bombs(const BotView& view, const MapInfo& map, const std::vector<uint8_t>& open_mask);
@@ -479,6 +481,7 @@ public:
     static constexpr int32_t kHomeLaneSlack = 60;
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     static int64_t key_of(sim::TileCoord t) noexcept { return static_cast<int64_t>(t.y) * 4096 + t.x; }
     static constexpr int32_t kHomeNear = 5;              // the home mines lie this far from the hill at least (never on the doorstep) ...
@@ -795,6 +798,7 @@ public:
     static std::array<sim::TileCoord, 8> ring_of(const HillInfo& hill) noexcept;
 
 private:
+    uint64_t cast_after_{0};
     static constexpr uint64_t kPending = ~uint64_t{0};
     Tactics& tactics_;
     uint32_t ant_{0};

@@ -649,7 +649,7 @@ void run_hit_tests() {
                 RecordingSink sink(sim, true);
                 BotController c(sim, seed);
                 std::string why;
-                ASSERT_TRUE(c.add(spec_of(0, Level::Hard), std::make_unique<StandardBot>(Level::Hard, style), sink, why));
+                ASSERT_TRUE(c.add(spec_of(0, Level::Hard), std::make_unique<StandardBot>(Level::Hard, style, [](LevelPlan& p) { p.r5_tactics = false; }), sink, why));
                 watch::PeopleObserver seen;
                 for (int t = 0; t < 440; ++t) {
                     sim.tick();

@@ -113,7 +113,7 @@ public:
         std::string why;
         // `hit_cadence` false: the plan without the hits without pauses (docs/BOT_FIGHT.md), drawn like the registry's bot (the style and the variations of the seat's own generator)
         const bool seated = hit_cadence ? controller_->add(spec, *sink_, why)
-                                        : controller_->add(spec, std::make_unique<StandardBot>(level, style, [](LevelPlan& p) { without_hit_cadence(p); }), *sink_, why);
+                                        : controller_->add(spec, std::make_unique<StandardBot>(level, style, [](LevelPlan& p) { without_hit_cadence(p); p.r5_tactics = false; }), *sink_, why);
         if (!seated) throw std::runtime_error("the bot was not seated: " + why);
     }
     // One tick: the engine, the bot's looks and the orders that leave, the observer, then the script's orders (they take effect in the next tick)
