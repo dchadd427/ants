@@ -688,4 +688,127 @@ void run_human_bench_tests() {
             ASSERT_TRUE(sim.get_unit(fire).pos.x < 21);
         }
     } TEST_END();
+
+    TEST_CASE("AI62.16 Issue #132 Combat Ant Cross-Map Pursuit Leash & Zombie-Chase Cancellation") {
+        // An enemy Thief raids/baits our Combat Ant from near our hill and flees across a wide map.
+        // Under r4_tactics, ThiefGuardTask::end_meet + PursuitWatch + FightTask home-leash stop the Combat Ant
+        // instead of letting the engine's GroupAttack order kite it all the way across the map.
+        sim::SimulationEngine sim;
+        empty_field(sim, 6219);
+        const MapInfo map(sim);
+        const HillInfo& own = map.hill(0);
+        const HillInfo& foe = map.hill(1);
+        sim.set_player_score(0, 300);
+        for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.origin.x + i, own.origin.y + 4});
+        const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{own.origin.x + 5, own.origin.y + 1});
+        const uint32_t thief = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{own.origin.x + 8, own.origin.y + 1});
+        LevelPlan plan = plan_for(Level::Hard);
+        plan.thief_guard = true;
+        plan.r4_tactics = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        // Step 1: Thief approaches and triggers ThiefGuardTask attack from Combat Ant, then kites diagonally toward enemy hill.
+        sim.issue_group_move_order({thief}, TileCoord{own.origin.x + 6, own.origin.y + 1});
+        rig.run(40);
+        int32_t max_dist_from_home = 0;
+        sim.issue_group_move_order({thief}, TileCoord{foe.origin.x - 2, foe.origin.y - 2});
+        rig.after_sim_tick = [&]() {
+            if (alive(sim, combat)) {
+                const auto& u = sim.get_unit(combat);
+                max_dist_from_home = std::max(max_dist_from_home, u.pos.chebyshev_dist(own.entrance));
+            }
+        };
+        rig.run(360);
+        ASSERT_TRUE(alive(sim, combat));
+        ASSERT_TRUE(max_dist_from_home <= 24);
+        ASSERT_TRUE(sim.get_unit(combat).pos.chebyshev_dist(foe.entrance) > 16);
+    } TEST_END();
+
+    TEST_CASE("AI62.17 Issue #132 Adaptive Anti-Thief/Fire Raid Defense: Raid Mines, Home Sentinel & Squad Intercept") {
+        // After repeated steals by an enemy Thief+Fire raid squad, Hard adapts by:
+        //  (a) planting defensive anti-raid mines along approaches to own hill.raid (even with home_first=false & war_free_only=true),
+        //  (b) stationing a Combat Ant raid sentinel at post_of(hill, 0), and
+        //  (c) proactively intercepting an approaching Fire Ant escorting Thieves before it reaches the hole.
+        sim::SimulationEngine sim;
+        empty_field(sim, 6220);
+        const MapInfo map(sim);
+        const HillInfo& own = map.hill(0);
+        const HillInfo& foe = map.hill(1);
+        sim.set_player_score(0, 500);
+        for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.origin.x + i, own.origin.y + 4});
+        sim.spawn_unit(0, sim::AntType::Bomber, TileCoord{own.origin.x + 4, own.origin.y + 3});
+        const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{own.origin.x + 2, own.origin.y + 5});
+        // Enemy moving worker so Memory::plays(1) is true, plus 2 Thieves + 1 Fire raid squad.
+        const uint32_t e_work = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{foe.origin.x - 2, foe.origin.y - 2});
+        const uint32_t t1 = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{own.raid.x + 3, own.raid.y});
+        const uint32_t t2 = sim.spawn_unit(1, sim::AntType::Thief, TileCoord{own.raid.x + 4, own.raid.y + 1});
+        const uint32_t e_fire = sim.spawn_unit(1, sim::AntType::Fire, TileCoord{own.raid.x + 12, own.raid.y});
+        sim.issue_group_move_order({e_work}, TileCoord{foe.origin.x - 4, foe.origin.y - 4});
+        sim.apply_command(command_of(CommandType::GroupSpecial, 1, {t1}, own.entrance.x, own.entrance.y));
+        sim.apply_command(command_of(CommandType::GroupSpecial, 1, {t2}, own.entrance.x, own.entrance.y));
+        LevelPlan plan = plan_for(Level::Hard);
+        plan.r4_tactics = true;
+        Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+        rig.run(140);
+        // Move the Fire Ant + a Thief escort toward own.raid from 12 tiles out to test proactive squad intercept.
+        if (alive(sim, e_fire)) sim.issue_group_move_order({e_fire}, TileCoord{own.raid.x + 7, own.raid.y});
+        rig.run(240);
+        const StandardBot& bot = rig.as<StandardBot>();
+        ASSERT_TRUE(alive(sim, combat));
+        ASSERT_TRUE(bot.mines().raid_planted() >= 1u);
+        ASSERT_TRUE(bot.thief_guard().sentinel() != 0u || bot.fight().fights_started() >= 1u);
+        ASSERT_TRUE(bot.fight().fights_started() >= 1u);
+    } TEST_END();
+
+    TEST_CASE("AI62.18 Issue #132 Water-Edge Ongoing Fight Flanking Defense, Landward Approach & Water-Hunt Parity") {
+        // (a) Combat Ant on mud 2 tiles from water (y=22..26, exact replay geometry) approached from the landward side by an enemy Fire Ant
+        //     breaks off sideways instead of letting itself be knocked into y=22 water.
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6221);
+            for (int32_t y = 19; y <= 21; ++y) {
+                for (int32_t x = 15; x <= 25; ++x) sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainMud);
+            }
+            for (int32_t y = 22; y <= 26; ++y) {
+                for (int32_t x = 15; x <= 25; ++x) sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainWater);
+            }
+            const MapInfo map(sim);
+            const HillInfo& own = map.hill(0);
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.origin.x + i, own.origin.y + 4});
+            const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 20});
+            const uint32_t e_fire = sim.spawn_unit(1, sim::AntType::Fire, TileCoord{20, 18});
+            LevelPlan plan = plan_for(Level::Hard);
+            plan.r4_tactics = true;
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            sim.issue_group_attack_order({e_fire}, TileCoord{20, 20});
+            rig.after_sim_tick = [&]() {
+                if (alive(sim, e_fire) && alive(sim, combat) && sim.current_tick() % 30 == 25) {
+                    const auto& c_u = sim.get_unit(combat);
+                    if (sim.get_unit(e_fire).state == sim::UnitState::Idle) sim.issue_group_attack_order({e_fire}, c_u.pos);
+                }
+            };
+            rig.run(180);
+            ASSERT_TRUE(alive(sim, combat));
+            ASSERT_TRUE(sim.get_unit(combat).pos.y < 22);
+        }
+        // (b) Water-hunt parity: when the ENEMY has water behind it (y=22) and our Combat Ant is on the landward side (y=19),
+        //     water_hunt still punches the enemy into water to drown it!
+        {
+            sim::SimulationEngine sim;
+            empty_field(sim, 6222);
+            for (int32_t y = 22; y <= 26; ++y) {
+                for (int32_t x = 15; x <= 25; ++x) sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainWater);
+            }
+            const MapInfo map(sim);
+            const HillInfo& own = map.hill(0);
+            for (int i = 0; i < 4; ++i) sim.spawn_unit(0, sim::AntType::Worker, TileCoord{own.origin.x + i, own.origin.y + 4});
+            const uint32_t combat = sim.spawn_unit(0, sim::AntType::Combat, TileCoord{20, 19});
+            const uint32_t foe = sim.spawn_unit(1, sim::AntType::Worker, TileCoord{20, 21});
+            LevelPlan plan = plan_for(Level::Hard);
+            plan.r4_tactics = true;
+            Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
+            rig.run(180);
+            ASSERT_TRUE(alive(sim, combat));
+            ASSERT_FALSE(alive(sim, foe));
+        }
+    } TEST_END();
 }

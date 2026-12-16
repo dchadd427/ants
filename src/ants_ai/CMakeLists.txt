@@ -9,6 +9,7 @@ add_library(ants_ai STATIC
     island_info.cpp
     reach_guard.cpp
     refusal_memory.cpp
+    pursuit_watch.cpp
     bomb_detour.cpp
     gate_info.cpp
     gate_goal.cpp

@@ -525,6 +525,7 @@ struct LevelPlan {
     bool thief_guard_unwalled{false};    // ... conditional guard: active only when the hill's fire walls are down or no live wall-keeper Fire Ant exists (zero economy tax while walls are intact)
     bool score_discipline{true};         // Highest-Score discipline batch: conservative offence odds/refill/pause, odds-gated fire defence, low-ant economy protection, and pre-controller click guard
     bool r3_tactics{false};              // Hard Round 3 tactical upgrades (Issue #81): multi-ant chase leash, full-HP sabotage healing, protect-the-lead, cast-threat guard, sealed-in activity, self-defence & mud humping
+    bool r4_tactics{false};              // Hard Round 4 tactical upgrades (Issue #132): pursuit watch & Combat leash, adaptive anti-Thief/Fire raid defense (mines, sentinel, squad intercept), water-edge flanking defense
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
     uint32_t thief_guard_block{3};       // ... the blockers: one ant on each tile in front of the hole that the walls and bombs leave open shuts the hole (a raid order ends in "Can't go there.") while the Thief is near
@@ -761,6 +762,21 @@ public:
         }
         return false;
     }
+    /// (r4_tactics) Number of detected enemy thefts against our hill within the last `window` ticks (HUD-visible score drops / raid-tile infiltrations)
+    uint32_t steals_within(uint64_t window) const noexcept {
+        uint32_t n = 0;
+        for (const uint64_t t : steals_) {
+            if (now_ <= t + window) ++n;
+        }
+        return n;
+    }
+    /// (r4_tactics) Last tick an enemy Thief+Fire raid squad (or multi-Thief pack) was seen approaching our raid tile (0: never)
+    uint64_t raid_squad_last_seen() const noexcept { return raid_squad_seen_; }
+    /// (r4_tactics) Previous-look tile of an enemy Fire Ant (`{-1,-1}` if not seen at previous look)
+    sim::TileCoord enemy_fire_before(uint32_t ant) const noexcept {
+        const auto it = enemy_fire_prev_.find(ant);
+        return it != enemy_fire_prev_.end() ? it->second : sim::TileCoord{-1, -1};
+    }
 
 private:
     struct Last {
@@ -789,6 +805,14 @@ private:
     std::vector<FlowerLog> flowers_;                               // the flower droppers whose droplets have been seen
     std::vector<ObservedPile> observed_piles_;                     // genuinely observed piles (refreshed/expired on re-observation)
     std::vector<ObservedHill> discovered_hills_;                   // genuinely discovered hills
+    std::vector<uint64_t> steals_;                                 // (r4_tactics) ticks of enemy thefts against our own hill
+    int32_t last_own_score_{0};
+    bool has_last_score_{false};
+    size_t last_own_ants_{0};
+    std::map<uint32_t, uint64_t> infilt_counted_;                  // enemy Thief id -> tick last counted infiltrating our raid tile
+    uint64_t raid_squad_seen_{0};
+    std::map<uint32_t, sim::TileCoord> enemy_fire_tile_;
+    std::map<uint32_t, sim::TileCoord> enemy_fire_prev_;
 };
 
 /// Where the bot stands in the match by the score boxes (what a person reads on the screen): its own box (its score plus its ally's), the leader (the highest box of the teams that are
@@ -890,6 +914,16 @@ struct Tactics {
     uint64_t last_progress_tick{0};
     /// (r3_tactics) true when the seat's own hill is currently sealed off by fire walls (computed once per look in StandardBot::think)
     bool sealed_in{false};
+    /// (r4_tactics) adaptive anti-raid pressure tier (0 = none, 1 = raided once, 2 = repeated raids / squad, 3 = heavy sustained raids)
+    uint8_t raid_pressure{0};
+    /// (r4_tactics) own ant ID currently stationed as home raid sentinel by ThiefGuardTask (0 = none)
+    uint32_t raid_sentinel{0};
+    /// (r4_tactics) enemy ant ID -> tick until which non-emergency tasks skip re-engaging a kiter after PursuitWatch aborted a chase
+    std::map<uint32_t, uint64_t> chase_shun;
+    bool is_chase_shunned(uint32_t ant, uint64_t now) const noexcept {
+        const auto it = chase_shun.find(ant);
+        return it != chase_shun.end() && it->second > now;
+    }
 };
 
 /// Updates Tactics::shut_in at a look: the raid tiles of the hills (any team's) on which an own Thief with loot has stood in the can't-go clip for LevelPlan::rescue_after ticks (a streak ends when the Thief has not shown the

@@ -231,3 +231,20 @@ The tuning keys of `bot_arena --tune` (the plan fields of `LevelPlan`, "the war 
 - **Smart threat counters and gate-ring fire defence** (`plan.smart_counters`, every level; `WallTask`, `BombTask`, `FightTask::start_fire_defence`, `AI25.9`). A lone enemy fire wall or stray bomb more than 6 tiles from the hill origin in open ground (7 of 8 neighbours walkable, off the gate ring, queue, entrance, raid tile and carrier routes) with no enemy ants in sight and no adjacent wall/bomb is ignored; multi-tile barriers and route hazards are cleared as before. An active `raider_hunt` no longer blocks starting a concurrent `fire_defence` hunt when a second enemy Fire Ant lights the gate ring and spare fighters are available.
 
 The tuning keys: `stand=0` (all of it off; the tests use `without_stand_batch(plan)`, and a `LevelPlan` made by hand has none of it), `duel`, `duelwalls`, `draft`, `draftfar`, `rampunjam`, `rampticks`, `bmine`, `bmgate`, `mines`, `mineapart`, `minehome`, `minehomeapart`, `homeroute`, `minehomeafter`, `rush`, `rushworkers`, `rushtier`, `rushdef`, `rushafter`, `rushleft`, `rushticks`. In `--seat N=standard+K=V,K=V:LEVEL` add `styled=1` to compare with the bots that ship.
+
+---
+
+## Round 4 (`LevelPlan::r4_tactics`, Issue #132)
+
+Gated on `LevelPlan::r4_tactics` (Hard-only, cleared by `without_score_batch()`, tunable via `--tune r4=0/1`; `AI62.16`–`AI62.18`):
+
+1. **Central `PursuitWatch` & Combat Cross-Map Leash (`pursuit_watch.hpp/.cpp`, `ThiefGuardTask`, `FightTask`):**
+   - Tracks every `Fate::Sent` `GroupAttack` issued by the bot and cancels orphaned "zombie" chases (after a 16-tick grace window if no task owns the ant) as well as no-progress kited chases past `home_leash = clamp(nearest_enemy_hill_dist / 2 + 2, 12, 20)` or `max(plan.leash_tiles, 10)` (zero damage dealt and no gap closed for 60 ticks), setting `Tactics::chase_shun` for 300 ticks.
+   - `ThiefGuardTask::end_meet()` cancels live chases when a Thief escapes, `ThiefGuardTask::run()` tethers fighters past `kLootRadius`, and `FightTask` recalls ended non-offence fights and applies `home_leash` in defence chases.
+2. **Adaptive Anti-Thief/Fire Raid Defense (`Memory`, `MineTask`, `ThiefGuardTask`, `FightTask`):**
+   - `Memory::update()` tracks HUD-visible thefts against our hill (`steals_within(3600)` via raid-tile infiltrations and net score drops) and incoming `Thief + Fire` raid squads (`raid_squad_last_seen`), producing `Tactics::raid_pressure` (`0..3`).
+   - `MineTask::collect_raid_targets()` lays 2–4 defensive mines along enemy approaches to `own_hill.raid` (rings 3–8, excluding `east_tiles`, `ThiefGuardTask` posts, piles, and own carrier routes) with a 60-tick replant cooldown when tripped.
+   - `ThiefGuardTask::keep_sentinel()` stations a Combat Ant (or healthy default ant) east of the thief hole under sustained raids (`raid_pressure >= 2` with `thief_guard_unwalled`), and `FightTask::start_fire_defence()` proactively intercepts enemy Fire Ants escorting Thieves toward `hill.raid` (borrowing the sentinel when needed).
+3. **Water-Edge Ongoing Fight Flanking Defense & Landward Approach (`standard_tasks_shared.hpp`, `FightTask`, `ThiefGuardTask`, `RetreatTask`, `ContactTask`):**
+   - Checks `water_push_danger()` on every tick of ongoing fights (not just new fights or stunned ants) and pulls endangered non-Swimmer defenders sideways via `RetreatTask` (`safe_escape_tile` + mud-humping).
+   - Checks `water_backed()` on attack approaches and flanks to `landward_attack_tile()` before striking so Combat Ants do not step onto water-backed tiles while preserving `water_hunt` when pushing enemies into water.
