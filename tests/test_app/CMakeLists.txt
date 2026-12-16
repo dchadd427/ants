@@ -1980,3 +1980,46 @@ endif()
 
 add_test(NAME test_launch_sync_3d COMMAND test_launch_sync_3d)
 set_tests_properties(test_launch_sync_3d PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
+# Issue #79: Group special commands HUD & cooperative tile-painting queue tests
+add_executable(test_group_specials_hud
+    test_group_specials_hud.cpp
+)
+
+target_include_directories(test_group_specials_hud PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_group_specials_hud PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+    ants_test_paths
+)
+
+if(APPLE)
+    target_link_libraries(test_group_specials_hud PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_group_specials_hud PRIVATE ws2_32 winmm crypt32)
+    if(DEFINED SDL2_DLL)
+        add_custom_command(TARGET test_group_specials_hud POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_DLL}" "$<TARGET_FILE_DIR:test_group_specials_hud>"
+        )
+    endif()
+    if(DEFINED SDL2_TTF_DLL)
+        add_custom_command(TARGET test_group_specials_hud POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${SDL2_TTF_DLL}" "$<TARGET_FILE_DIR:test_group_specials_hud>"
+        )
+    endif()
+endif()
+
+add_test(NAME test_group_specials_hud COMMAND test_group_specials_hud)
+set_tests_properties(test_group_specials_hud PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")

@@ -124,7 +124,7 @@ Ground truth: [`GAME_REVERSE_ENGINEERING.md`](GAME_REVERSE_ENGINEERING.md) secti
 
 ## Special Abilities
 
-A special order plays the original's action clip, with its frame sounds. A melee hit or a stun cancels an ability. A refused order plays the can't clip with "Can't do that...". There is no cooldown. Bombs and fire walls go on empty grass, sand or dirt: never on mud, water, a bridge or the hill.
+A special order plays the original's action clip, with its frame sounds. A melee hit or a stun cancels an ability. A refused order plays the can't clip with "Can't do that...". There is no cooldown. Bombs and fire walls go on empty grass, sand or dirt: never on mud, water, a bridge or the hill. Homogeneous groups of Thieves can click an enemy anthill to raid together, and homogeneous groups of Fire Ants or Bombers can paint paths (`Right-Drag`), fill rectangular areas (`Shift + Right-Drag`), or queue multi-click patterns (`Shift + Right-Click`) cooperatively using standard lockstep special commands ([`CONTROLS.md`](CONTROLS.md#mouse-controls)).
 
 ### Bomber
 

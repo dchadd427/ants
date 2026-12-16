@@ -136,10 +136,18 @@ void HUD::select_ants_in_rect(int32_t x1, int32_t y1, int32_t x2, int32_t y2, co
 // =========================================================================
 
 bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
-                            sim::SimulationEngine& sim, ViewportCamera& camera, [[maybe_unused]] uint16_t mod) {
+                            sim::SimulationEngine& sim, ViewportCamera& camera, uint16_t mod) {
     if (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_RIGHT) return false;
     mouse_x_ = x;                                       // the event carries the pointer: the polled position of the original
     mouse_y_ = y;
+
+    if (button == SDL_BUTTON_LEFT && special_paint_.active()) {
+        special_paint_.reset();
+        right_capture_ = 0;
+        right_press_shift_ = false;
+        swallow_release_ = true;
+        return true;
+    }
 
     // 0. Overlays and Modals intercept clicks first
     // (the windows and the dialogs have the original's own numbers, drawn moved by the layout's window / modal offset: the pointer is taken back to them)
@@ -243,6 +251,20 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
             right_press_x_ = x;
             right_press_y_ = y;
             right_capture_ = over_map(x, y) ? 1 : 0;
+            right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
+            special_paint_.reset();
+            if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
+                sim::AntType common = sim::AntType::Worker;
+                if (homogeneous_type(world, common, false) && sim::supports_group_special_paint(common)) {
+                    const LayoutRect view = layout_.view();
+                    const sim::TileCoord anchor{
+                        camera.world_x_at(x - view.x) / TILE_SIZE,
+                        camera.world_y_at(y - view.y) / TILE_SIZE
+                    };
+                    special_paint_.begin_candidate(common, anchor, x, y, right_press_shift_);
+                    sim_query_ = &sim;
+                }
+            }
             return right_capture_ != 0;
         }
         if (over_map(x, y)) {
@@ -273,6 +295,20 @@ bool HUD::handle_mouse_down(int32_t x, int32_t y, uint8_t button,
         right_press_x_ = x;
         right_press_y_ = y;
         right_capture_ = over_minimap(x, y) ? 2 : (over_map(x, y) ? 1 : 0);
+        right_press_shift_ = is_shift_held() || (mod & KMOD_SHIFT) != 0;
+        special_paint_.reset();
+        if (right_capture_ == 1 && !view_only_ && over_ground(x, y, camera, sim.grid())) {
+            sim::AntType common = sim::AntType::Worker;
+            if (homogeneous_type(world_of(sim), common, false) && sim::supports_group_special_paint(common)) {
+                const LayoutRect view = layout_.view();
+                const sim::TileCoord anchor{
+                    camera.world_x_at(x - view.x) / TILE_SIZE,
+                    camera.world_y_at(y - view.y) / TILE_SIZE
+                };
+                special_paint_.begin_candidate(common, anchor, x, y, right_press_shift_);
+                sim_query_ = &sim;
+            }
+        }
         return right_capture_ != 0;
     }
 
@@ -413,6 +449,8 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
     if (input_lock_ticks_ > 0) {
         is_dragging_ = false;
         right_capture_ = 0;
+        right_press_shift_ = false;
+        special_paint_.reset();
         hud_3d_pointer_captured_ = false;
         hud_3d_.cancel_press();
         return true;
@@ -501,7 +539,39 @@ bool HUD::handle_mouse_up(int32_t x, int32_t y, uint8_t button,
     }
     if (right) {
         const int capture = right_capture_;
-        if (!in_strip) pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y);
+        const bool paint_shift = right_press_shift_ || is_shift_held() || (mod & KMOD_SHIFT) != 0;
+        if (capture == 1 && special_paint_.armed() && !view_only_ && over_ground(x, y, camera, sim.grid())) {
+            const LayoutRect view = layout_.view();
+            const sim::TileCoord release_tile{
+                camera.world_x_at(x - view.x) / TILE_SIZE,
+                camera.world_y_at(y - view.y) / TILE_SIZE
+            };
+            special_paint_.update_motion(x, y, release_tile, paint_shift);
+        }
+        const bool was_painting = special_paint_.active();
+        const std::vector<sim::TileCoord> painted_tiles = was_painting ? special_paint_.preview_tiles() : std::vector<sim::TileCoord>{};
+        special_paint_.reset();
+        right_press_shift_ = false;
+        if (!in_strip) {
+            if (capture == 1 && was_painting && !view_only_) {
+                commit_group_special_tiles(sim, painted_tiles, paint_shift);
+            } else if (capture == 1 && paint_shift && !view_only_ &&
+                       over_ground(right_press_x_, right_press_y_, camera, sim.grid())) {
+                sim::AntType common = sim::AntType::Worker;
+                if (homogeneous_type(world_of(sim), common, false) && sim::supports_group_special_paint(common)) {
+                    const LayoutRect view = layout_.view();
+                    const sim::TileCoord press_tile{
+                        camera.world_x_at(right_press_x_ - view.x) / TILE_SIZE,
+                        camera.world_y_at(right_press_y_ - view.y) / TILE_SIZE
+                    };
+                    commit_group_special_tiles(sim, {press_tile}, true);
+                } else {
+                    pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y);
+                }
+            } else {
+                pointer_right_click(sim, camera, capture, right_press_x_, right_press_y_, x, y);
+            }
+        }
         right_capture_ = 0;
         return capture != 0;
     }
@@ -565,6 +635,20 @@ bool HUD::handle_mouse_motion(int32_t x, int32_t y, sim::SimulationEngine& sim, 
         drag_curr_x_ = x;
         drag_curr_y_ = y;
         return true;
+    }
+
+    if (right_capture_ == 1 && special_paint_.armed() && !view_only_) {
+        if (over_ground(x, y, camera, sim.grid())) {
+            const LayoutRect view = layout_.view();
+            const sim::TileCoord tile{
+                camera.world_x_at(x - view.x) / TILE_SIZE,
+                camera.world_y_at(y - view.y) / TILE_SIZE
+            };
+            if (special_paint_.update_motion(x, y, tile, right_press_shift_ || is_shift_held())) {
+                if (modern_3d_hud_) hud_3d_.clear_hover();
+                return true;
+            }
+        }
     }
 
     if (look_dragging_) {                          // the countdown: the ground follows the pointer (a finger's drag on a phone is this too)

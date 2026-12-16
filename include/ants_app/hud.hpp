@@ -19,6 +19,7 @@
 #include "ants_app/hotkeys.hpp"
 #include "ants_app/hud_3d.hpp"
 #include "ants_app/edge_scroll.hpp"
+#include "ants_app/group_special_queue.hpp"
 #include "ants_app/options_state.hpp"
 #include "ants_app/screen_button.hpp"
 #include "ants_app/screen_controls.hpp"
@@ -474,6 +475,16 @@ public:
     void pointer_release(sim::SimulationEngine& sim, ViewportCamera& camera, int32_t x, int32_t y, bool shift);
     /// The stop order of the selected own ants (FUN_01028a60) with its status text.
     void stop_selected(sim::SimulationEngine& sim);
+    /// Group special commands (Issue #79): multi-Thief simultaneous raid and cooperative Fire Ant / Bomber tile painting & queueing.
+    bool is_special_painting() const noexcept { return special_paint_.active(); }
+    const GroupSpecialPaintState& special_paint() const noexcept { return special_paint_; }
+    bool has_active_special_queue() const noexcept { return !special_queue_.empty(); }
+    const GroupSpecialQueue& special_queue() const noexcept { return special_queue_; }
+    size_t tick_special_queue(sim::SimulationEngine& sim);
+    uint32_t issue_multi_thief_raid(sim::SimulationEngine& sim, sim::TileCoord tile);
+    GroupSpecialDispatchResult commit_group_special_tiles(sim::SimulationEngine& sim,
+                                                          const std::vector<sim::TileCoord>& tiles,
+                                                          bool append);
     /// Convenience used by the tests and the pointer code: a plain group move order to a tile (special 0, attack 0).
     void dispatch_move_order(int32_t target_tile_x, int32_t target_tile_y, sim::SimulationEngine& sim);
     /// A group attack order at the tile of the given ant.
@@ -675,6 +686,7 @@ private:
     void draw_fullscreen_button(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_match_start_modal(IRenderer& renderer, const assets::AssetArchive& assets);
     void render_marquee_box(IRenderer& renderer);
+    void render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const;
     void render_pedestal_glow(IRenderer& renderer, const assets::AssetArchive& assets, int pedestal_idx);
     /// A piece of the panel or the top bar that the original draws as frame 0 of the animation `name` at (dx, dy)
     void draw_ui(IRenderer& renderer, const assets::AssetArchive& assets, const char* name, int32_t dx, int32_t dy);
@@ -747,6 +759,9 @@ private:
     int32_t right_press_x_{0};
     int32_t right_press_y_{0};
     int right_capture_{0};                      // what the right press captured: 0 nothing, 1 the map view, 2 the minimap
+    bool right_press_shift_{false};
+    GroupSpecialPaintState special_paint_{};
+    GroupSpecialQueue special_queue_{};
     bool slot2_attack_kind_{false};             // the selection's ability pedestal is the attack pedestal (a combat ant), set by order_selected
     void flash_pedestal(int slot) noexcept;
     bool pedestal_press(sim::SimulationEngine& sim, int32_t x, int32_t y);
@@ -757,9 +772,18 @@ private:
     struct BandRect { int32_t left, top, right, bottom; };
     BandRect band_rect() const noexcept;
     /// Opening a dialog removes a displayed rubber band and releases the captures
-    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; countdown_button_pressed_ = false; right_capture_ = 0; hud_3d_pointer_captured_ = false; hud_3d_.cancel_press(); cancel_ping_wheel(); end_chat_drag(); }
+    void release_capture() noexcept { is_dragging_ = false; is_radar_dragging_ = false; look_dragging_ = false; swallow_release_ = false; countdown_button_pressed_ = false; right_capture_ = 0; right_press_shift_ = false; special_paint_.reset(); hud_3d_pointer_captured_ = false; hud_3d_.cancel_press(); cancel_ping_wheel(); end_chat_drag(); }
     /// The cursor's special-target question (FUN_01026f91) for the selected ants' common type
     bool special_target(const sim::SimulationEngine* query, const sim::WorldState& world, sim::TileCoord tile, PanelMode panel) const;
+    size_t selected_own_count(const sim::WorldState& world) const;
+    sim::GroupSpecialKind infer_visible_special_kind(const sim::SimulationEngine& sim,
+                                                     const sim::WorldState& world,
+                                                     sim::AntType type,
+                                                     const std::vector<sim::TileCoord>& tiles) const;
+    std::vector<sim::TileCoord> filter_visible_special_tiles(const sim::SimulationEngine& sim,
+                                                             const sim::WorldState& world,
+                                                             sim::GroupSpecialKind kind,
+                                                             const std::vector<sim::TileCoord>& tiles) const;
 
     // Last known pointer position (drives the hover art of the animation-based controls)
     int32_t mouse_x_{-1};

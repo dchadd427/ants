@@ -138,6 +138,12 @@ bool HUD::handle_key_down(int32_t key, sim::SimulationEngine& sim, ViewportCamer
             if (!repeat || !modern_3d_hud_) send_chat_message(shift);
             return true;
         case SDLK_ESCAPE: {                                    // FUN_01028c44(0): deselect everything, no quit dialog; with nothing to deselect, a first press asks for the settings menu
+            if (special_paint_.active()) {
+                special_paint_.reset();
+                right_capture_ = 0;
+                right_press_shift_ = false;
+                return true;
+            }
             if (modern_3d_hud_ && hud_3d_.chat_input_open()) {
                 chat_input_.clear();
                 hud_3d_.close_chat_input(clock_ms());

@@ -71,6 +71,9 @@ void HUD::init(uint8_t local_player_id, bool announce) {
     input_lock_ticks_ = 0;
     pending_deselect_ = false;
     right_capture_ = 0;
+    right_press_shift_ = false;
+    special_paint_.reset();
+    special_queue_.clear();
     is_dragging_ = false;
     is_radar_dragging_ = false;
     look_dragging_ = false;
@@ -621,7 +624,8 @@ void HUD::render(IRenderer& renderer, const assets::AssetArchive& assets,
     render_top_bar(renderer, assets, world);
     render_news_banner(renderer, assets, world);
 
-    // 4. Marquee Selection Box
+    // 4. Group Special Paint / Queue Overlay & Marquee Selection Box
+    render_special_paint_overlay(renderer, world, camera);
     if (is_dragging_) {
         render_marquee_box(renderer);
     }
@@ -813,6 +817,125 @@ void HUD::render_marquee_box(IRenderer& renderer) {
     renderer.draw_rect(b.left, b.top, b.right - b.left, b.bottom - b.top, {255, 0, 0, 255});
 }
 
+void HUD::render_special_paint_overlay(IRenderer& renderer, const sim::WorldState& world, const ViewportCamera& camera) const {
+    if (!special_paint_.active() && special_queue_.empty()) return;
+    const LayoutRect view = layout_.view();
+    if (view.w <= 0 || view.h <= 0) return;
+
+    auto colors_for = [](sim::GroupSpecialKind kind, uint8_t fill_a, uint8_t border_a,
+                         assets::ColorRGBA& fill, assets::ColorRGBA& border) {
+        switch (kind) {
+            case sim::GroupSpecialKind::FireIgnite:
+                fill = {255, 132, 24, fill_a};
+                border = {255, 206, 86, border_a};
+                return;
+            case sim::GroupSpecialKind::FireExtinguish:
+                fill = {58, 206, 255, fill_a};
+                border = {166, 240, 255, border_a};
+                return;
+            case sim::GroupSpecialKind::BomberPlant:
+                fill = {235, 58, 58, fill_a};
+                border = {255, 152, 126, border_a};
+                return;
+            case sim::GroupSpecialKind::BomberDefuse:
+                fill = {58, 220, 132, fill_a};
+                border = {168, 255, 204, border_a};
+                return;
+            case sim::GroupSpecialKind::ThiefRaid:
+            case sim::GroupSpecialKind::None:
+            default:
+                fill = {140, 140, 140, fill_a};
+                border = {196, 196, 196, border_a};
+                return;
+        }
+    };
+
+    auto draw_tile = [&](sim::TileCoord t, assets::ColorRGBA fill, assets::ColorRGBA border, int32_t inset) {
+        int32_t sx0 = 0;
+        int32_t sy0 = 0;
+        int32_t sx1 = 0;
+        int32_t sy1 = 0;
+        camera.world_to_screen(t.x * TILE_SIZE, t.y * TILE_SIZE, sx0, sy0);
+        camera.world_to_screen((t.x + 1) * TILE_SIZE, (t.y + 1) * TILE_SIZE, sx1, sy1);
+        if (sx1 <= view.x || sx0 >= view.right() || sy1 <= view.y || sy0 >= view.bottom()) return;
+        const int32_t w = sx1 - sx0;
+        const int32_t h = sy1 - sy0;
+        if (w <= 0 || h <= 0) return;
+        const int32_t pad = (w > inset * 2 + 2 && h > inset * 2 + 2) ? inset : 0;
+        renderer.fill_rect(sx0 + pad, sy0 + pad, w - pad * 2, h - pad * 2, fill);
+        renderer.draw_rect(sx0 + pad, sy0 + pad, w - pad * 2, h - pad * 2, border);
+    };
+
+    renderer.set_clip_rect(view.x, view.y, view.w, view.h);
+
+    for (const GroupSpecialQueue::SpecialJob& job : special_queue_.jobs()) {
+        if (job.issuer != local_player_id_) continue;
+        assets::ColorRGBA pending_fill{};
+        assets::ColorRGBA pending_border{};
+        colors_for(job.kind, 48u, 168u, pending_fill, pending_border);
+        for (const sim::TileCoord& tile : job.pending_tiles) {
+            draw_tile(tile, pending_fill, pending_border, 3);
+        }
+        assets::ColorRGBA active_fill{};
+        assets::ColorRGBA active_border{};
+        colors_for(job.kind, 68u, 218u, active_fill, active_border);
+        for (const GroupSpecialQueue::ActiveAntTask& task : job.squad) {
+            if (task.dispatched) {
+                draw_tile(task.tile, active_fill, active_border, 2);
+            }
+        }
+    }
+
+    if (special_paint_.active()) {
+        const auto& tiles = special_paint_.preview_tiles();
+        sim::GroupSpecialKind preview_kind = (special_paint_.ant_type() == sim::AntType::Fire)
+            ? sim::GroupSpecialKind::FireIgnite
+            : sim::GroupSpecialKind::BomberPlant;
+        if (sim_query_ != nullptr) {
+            const sim::GroupSpecialKind inferred = infer_visible_special_kind(*sim_query_, world, special_paint_.ant_type(), tiles);
+            if (inferred != sim::GroupSpecialKind::None) preview_kind = inferred;
+        }
+        assets::ColorRGBA valid_fill{};
+        assets::ColorRGBA valid_border{};
+        colors_for(preview_kind, 92u, 240u, valid_fill, valid_border);
+        const assets::ColorRGBA invalid_fill{128, 128, 128, 44};
+        const assets::ColorRGBA invalid_border{184, 184, 184, 120};
+
+        for (const sim::TileCoord& tile : tiles) {
+            bool valid = true;
+            if (sim_query_ != nullptr) {
+                if (!sim_query_->grid().in_bounds(tile)) {
+                    valid = false;
+                } else if (world.fog_of_war_enabled && !world.is_tile_revealed(tile.x, tile.y)) {
+                    valid = false;
+                } else {
+                    const bool shrouded = world.fog_of_war_enabled && world.fog_tactical && !world.is_tile_visible(tile.x, tile.y);
+                    const auto& cell = sim_query_->grid().get_cell(tile);
+                    const bool allied_owner = cell.interactive_owner < sim::MAX_PLAYERS &&
+                                              world.are_allies(local_player_id_, cell.interactive_owner);
+                    if (shrouded && preview_kind == sim::GroupSpecialKind::BomberDefuse && (!cell.has_bomb() || !allied_owner)) {
+                        valid = false;
+                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireExtinguish && (!cell.has_fire() || !allied_owner)) {
+                        valid = false;
+                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::BomberPlant && cell.has_bomb() && !allied_owner) {
+                        // Never leak hidden enemy bombs under tactical shroud via preview dimming.
+                        valid = true;
+                    } else if (shrouded && preview_kind == sim::GroupSpecialKind::FireIgnite && cell.has_fire() && !allied_owner) {
+                        valid = true;
+                    } else {
+                        valid = sim::is_group_special_tile_valid(*sim_query_, local_player_id_, preview_kind, tile) ||
+                                sim::is_group_special_tile_transiently_blocked(*sim_query_, preview_kind, tile);
+                    }
+                }
+            }
+            if (valid) draw_tile(tile, valid_fill, valid_border, 1);
+            else draw_tile(tile, invalid_fill, invalid_border, 3);
+        }
+    }
+
+    renderer.clear_clip_rect();
+}
+
 void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& assets,
                            const sim::WorldState& world, const ViewportCamera& camera) {
     if (is_modal_open() && !countdown_takes_chat()) hud_3d_.close_chat_input(clock_ms());
@@ -844,6 +967,7 @@ void HUD::render_modern_3d(IRenderer& renderer, const assets::AssetArchive& asse
     params.modal_open = is_modal_open();
     params.now_ms = clock_ms();
 
+    render_special_paint_overlay(renderer, world, camera);
     hud_3d_.render(renderer, world, params, [&](const LayoutRect& radar_rect) {
         render_radar_modern_3d(renderer, world, camera, radar_rect);
     });

@@ -223,6 +223,11 @@ void Application::post_tick() {
 #endif
 
     check_match_over();
+    if (!replayed && !replay_mode_ && !hud_.view_only() && !catch_up_screen_active() &&
+        !sim_.is_match_over() && hud_.has_active_special_queue()) {
+        const OrdersNoted noted{*this};
+        hud_.tick_special_queue(input_sim());
+    }
     if (bots_ && !sim_.is_match_over()) bots_->on_tick(sim_);        // the computer players, last: they act on the world that this tick made
 }
 
