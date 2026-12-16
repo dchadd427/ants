@@ -1,4 +1,5 @@
 #include "ants_ai/standard_bot.hpp"
+#include "ants_ai/bot_trace.hpp"
 
 #include "ants_ai/reach_guard.hpp"
 #include "ants_ai/team_up.hpp"

@@ -40,7 +40,6 @@
 #include "ants_ai/bridge_headon.hpp"
 #include "ants_ai/contact_task.hpp"
 #include "ants_ai/bot.hpp"
-#include "ants_ai/bot_trace.hpp"
 #include "ants_ai/brawl_task.hpp"
 #include "ants_ai/explore_task.hpp"
 #include "ants_ai/field_task.hpp"

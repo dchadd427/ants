@@ -1,6 +1,7 @@
 #include "ants_ai/bot_trace.hpp"
 
 #include <cstdio>
+#include <fstream>
 
 #include "ants_ai/bot.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -42,9 +43,17 @@ void append_ants_array(std::string& out, const std::vector<uint32_t>& ants) {
 
 }  // namespace
 
-FileBotTraceSink::FileBotTraceSink(const std::string& path) { open(path); }
+struct FileBotTraceSink::Impl {
+    std::ofstream out;
+};
+
+FileBotTraceSink::FileBotTraceSink() : impl_(std::make_unique<Impl>()) {}
+
+FileBotTraceSink::FileBotTraceSink(const std::string& path) : impl_(std::make_unique<Impl>()) { open(path); }
 
 FileBotTraceSink::~FileBotTraceSink() { close(); }
+
+bool FileBotTraceSink::ok() const noexcept { return impl_ && impl_->out.is_open() && !impl_->out.fail(); }
 
 bool FileBotTraceSink::open(const std::string& path) {
     close();
@@ -54,8 +63,9 @@ bool FileBotTraceSink::open(const std::string& path) {
         error_ = "empty trace path";
         return false;
     }
-    out_.open(path, std::ios::binary | std::ios::trunc);
-    if (!out_.is_open()) {
+    if (!impl_) impl_ = std::make_unique<Impl>();
+    impl_->out.open(path, std::ios::binary | std::ios::trunc);
+    if (!impl_->out.is_open()) {
         error_ = "cannot open trace file '" + path + "'";
         return false;
     }
@@ -63,17 +73,17 @@ bool FileBotTraceSink::open(const std::string& path) {
 }
 
 void FileBotTraceSink::close() {
-    if (out_.is_open()) {
-        out_.flush();
-        out_.close();
+    if (impl_ && impl_->out.is_open()) {
+        impl_->out.flush();
+        impl_->out.close();
     }
 }
 
 void FileBotTraceSink::write_line(std::string_view json_line) {
-    if (!out_.is_open() || out_.fail()) return;
-    out_.write(json_line.data(), static_cast<std::streamsize>(json_line.size()));
-    out_.put('\n');
-    if (!out_.fail()) ++lines_written_;
+    if (!impl_ || !impl_->out.is_open() || impl_->out.fail()) return;
+    impl_->out.write(json_line.data(), static_cast<std::streamsize>(json_line.size()));
+    impl_->out.put('\n');
+    if (!impl_->out.fail()) ++lines_written_;
 }
 
 const char* bot_trace_task_name(uint32_t task_id) noexcept {

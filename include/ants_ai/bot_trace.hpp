@@ -15,7 +15,7 @@
 
 #include <array>
 #include <cstdint>
-#include <fstream>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -54,7 +54,7 @@ private:
 /// File-backed JSONL sink writing one JSON record per line (LF line endings, deterministic ASCII).
 class FileBotTraceSink final : public BotTraceSink {
 public:
-    FileBotTraceSink() = default;
+    FileBotTraceSink();
     explicit FileBotTraceSink(const std::string& path);
     ~FileBotTraceSink() override;
     FileBotTraceSink(const FileBotTraceSink&) = delete;
@@ -62,14 +62,15 @@ public:
 
     bool open(const std::string& path);
     void close();
-    bool ok() const noexcept { return out_.is_open() && !out_.fail(); }
+    bool ok() const noexcept;
     const std::string& error() const noexcept { return error_; }
     uint64_t lines_written() const noexcept { return lines_written_; }
 
     void write_line(std::string_view json_line) override;
 
 private:
-    std::ofstream out_;
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
     std::string error_;
     uint64_t lines_written_{0};
 };
