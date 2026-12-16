@@ -79,8 +79,8 @@ test('Issue #165: app.js wires lobbyCountdownSelect to host-only online PlanMsg/
   // Countdown selector must be disabled only when !isLeader (not whenever isConnected!)
   assert.ok(!appJs.includes('if (cdSel.disabled !== isConnected) cdSel.disabled = isConnected;'),
     'app.js must not unconditionally disable lobbyCountdownSelect when connected online');
-  assert.ok(appJs.includes('if (cdSel.disabled !== !isLeader) cdSel.disabled = !isLeader;'),
-    'renderLobbyView must disable lobbyCountdownSelect only for non-leaders');
+  assert.ok(appJs.includes('const cdDisabled = !isLeader;') && appJs.includes('if (cdSel.disabled !== cdDisabled) cdSel.disabled = cdDisabled;'),
+    'syncLobbyRuleSelects must disable lobbyCountdownSelect only for non-leaders');
   assert.ok(appJs.includes("'Host controls countdown'"),
     'renderLobbyView must explain host ownership to non-leader guests');
   // pushLobbyPlan must send countdown to client.setPlan

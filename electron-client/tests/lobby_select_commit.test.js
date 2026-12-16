@@ -312,6 +312,7 @@ function createHarness(overrides = {}) {
 
   const fnTrack = extractFunctionSource(APP_SRC, 'trackSelectInputModality');
   const fnSync = extractFunctionSource(APP_SRC, 'syncLobbyRuleSelects');
+  const fnNormCd = extractFunctionSource(APP_SRC, 'normalizeLobbyCountdown');
   const fnFlush = extractFunctionSource(APP_SRC, 'flushDeferredSeatCards');
   const fnRender = extractFunctionSource(APP_SRC, 'renderSeatCards');
   const wiringSrc = extractRuleSelectWiringSource(APP_SRC);
@@ -358,6 +359,7 @@ function createHarness(overrides = {}) {
   const script = `
     let seatCardsDeferred = false;
     let seatCardsDeferredEl = null;
+    ${fnNormCd}
     ${fnTrack}
     ${fnSync}
     ${fnFlush}
