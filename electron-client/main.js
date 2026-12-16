@@ -18,6 +18,16 @@ const {
   parseIniText,
 } = require('./src/settings_ini');
 const { buildGameArgs, redactSensitiveArgs } = require('./src/launch_args');
+const {
+  isValidRoomCode,
+  normalizeSeatKeyHex,
+  normalizeRejoinServerUrl,
+  serversMatch,
+  rejoinFilePathForSettings,
+  readRejoinFile,
+  putRejoinFileEntry,
+  removeRejoinFileEntry,
+} = require('./src/rejoin_store');
 const { DEFAULT_SERVER_URL, isLoopbackUrl, isPinnedOriginUrl, resolveServerPolicy } = require('./src/server_policy');
 const { DEFAULT_THEME_ID, normalizeThemeId } = require('./src/themes');
 const {
@@ -1783,6 +1793,15 @@ async function launchGame(options) {
       // Non-fatal if settings sync fails on exit.
     }
     restoreMainWindow('game-exit');
+    if (isOnlineLaunch && launchRoom) {
+      try {
+        const rejoinPath = rejoinFilePathForSettings(iniPathForSync);
+        const stillLocal = readRejoinFile(rejoinPath).some((e) => e.room === launchRoom);
+        if (!stillLocal) {
+          clearHubActiveMatch({ room: launchRoom }).catch(() => {});
+        }
+      } catch (_err) {}
+    }
     const exitCode = code === null ? 0 : code;
     let errorDetail = '';
     if (exitCode !== 0 && stderrChunks.trim()) {
@@ -2279,6 +2298,313 @@ async function fetchHubPlayIdentity(baseUrl) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+let verifiedRejoinOffer = null;
+
+async function fetchHubActiveMatch(baseUrl) {
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return null;
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/active-match`, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookieHeader,
+      },
+      signal: controller.signal,
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const m = data && typeof data === 'object' && data.match && typeof data.match === 'object' ? data.match : null;
+    if (!m) return null;
+    const room = isValidRoomCode(m.room) ? m.room : '';
+    const seat = Number.isInteger(m.seat) && m.seat >= 0 && m.seat <= 3 ? m.seat : -1;
+    const key = normalizeSeatKeyHex(m.seat_key);
+    if (!room || seat < 0 || !key) return null;
+    return {
+      room,
+      seat,
+      key,
+      server: typeof m.server === 'string' ? m.server : '',
+      map: typeof m.map === 'string' ? m.map : '',
+      writtenMs: typeof m.updated === 'number' && Number.isFinite(m.updated) ? m.updated * 1000 : Date.now(),
+      source: 'account',
+    };
+  } catch (_err) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function saveHubActiveMatch(payload) {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const room = isValidRoomCode(data.room) ? data.room : '';
+  const seat = Number.isInteger(data.seat) && data.seat >= 0 && data.seat <= 3 ? data.seat : -1;
+  const seatKey = normalizeSeatKeyHex(data.seatKey || data.seat_key);
+  if (!room || seat < 0 || !seatKey) return { ok: false };
+
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) return { ok: false };
+
+  const server = typeof data.server === 'string' && data.server.trim()
+    ? data.server.trim().slice(0, 255)
+    : normalizeRejoinServerUrl(baseUrl, '');
+  const mapName = typeof data.map === 'string' ? data.map.trim().slice(0, 64) : '';
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${baseUrl}/hub/active-match`, {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        'X-Ants-Active-Match': '1',
+        Origin: targetOrigin,
+        'Sec-Fetch-Site': 'same-origin',
+        Cookie: cookieHeader,
+      },
+      body: JSON.stringify({
+        room,
+        seat,
+        seat_key: seatKey,
+        server,
+        map: mapName,
+      }),
+      signal: controller.signal,
+    });
+    return { ok: response.ok };
+  } catch (_err) {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function clearHubActiveMatch(payload) {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const baseUrl = getActiveServerUrl();
+  let targetOrigin = '';
+  try {
+    targetOrigin = new URL(baseUrl).origin;
+  } catch (_err) {
+    return { ok: false };
+  }
+  const cookieHeader = await fetchHubSessionCookieHeader(baseUrl);
+  if (!cookieHeader) return { ok: false };
+
+  const bodyObj = {};
+  if (isValidRoomCode(data.room)) bodyObj.room = data.room;
+  const cleanKey = normalizeSeatKeyHex(data.seatKey || data.seat_key);
+  if (cleanKey) bodyObj.seat_key = cleanKey;
+  const hasBody = Object.keys(bodyObj).length > 0;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const headers = {
+      Accept: 'application/json',
+      'X-Ants-Active-Match': '1',
+      Origin: targetOrigin,
+      'Sec-Fetch-Site': 'same-origin',
+      Cookie: cookieHeader,
+    };
+    if (hasBody) headers['Content-Type'] = 'application/json';
+    const response = await fetch(`${baseUrl}/hub/active-match`, {
+      method: 'DELETE',
+      cache: 'no-store',
+      redirect: 'error',
+      headers,
+      body: hasBody ? JSON.stringify(bodyObj) : undefined,
+      signal: controller.signal,
+    });
+    return { ok: response.ok };
+  } catch (_err) {
+    return { ok: false };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeServerRejoinCheck(baseUrl, room, keyHex) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const response = await fetch(`${baseUrl}/rejoin-check`, {
+      method: 'POST',
+      cache: 'no-store',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ room, key: keyHex }),
+      signal: controller.signal,
+    });
+    if (!response.ok) return { authoritative: false, status: response.status, data: null };
+    const data = await response.json();
+    if (!data || typeof data !== 'object' || typeof data.rejoinable !== 'boolean') {
+      return { authoritative: false, status: response.status, data: null };
+    }
+    return { authoritative: true, status: response.status, data };
+  } catch (_err) {
+    return { authoritative: false, status: 0, data: null };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function checkActiveMatchForLobby() {
+  const baseUrl = getActiveServerUrl();
+  const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+  const localEntries = readRejoinFile(rejoinPath)
+    .filter((e) => serversMatch(e.server, baseUrl))
+    .map((e) => ({ ...e, map: '', source: 'local' }));
+  const remoteEntry = await fetchHubActiveMatch(baseUrl);
+
+  const combined = [];
+  const seenKeys = new Map();
+  const addCandidate = (cand) => {
+    if (!cand || !cand.room || !cand.key) return;
+    if (cand.server && !serversMatch(cand.server, baseUrl)) return;
+    const sig = `${cand.room}:${cand.key}`;
+    const existing = seenKeys.get(sig);
+    if (existing) {
+      if (cand.source === 'local') existing.hasLocal = true;
+      if (cand.source === 'account') {
+        existing.hasAccount = true;
+        if (!existing.map && cand.map) existing.map = cand.map;
+      }
+      if (cand.writtenMs > existing.writtenMs) existing.writtenMs = cand.writtenMs;
+      return;
+    }
+    const item = {
+      ...cand,
+      hasLocal: cand.source === 'local',
+      hasAccount: cand.source === 'account',
+    };
+    seenKeys.set(sig, item);
+    combined.push(item);
+  };
+  for (const e of localEntries) addCandidate(e);
+  if (remoteEntry) addCandidate(remoteEntry);
+
+  if (combined.length === 0) {
+    verifiedRejoinOffer = null;
+    return { ok: true, match: null };
+  }
+
+  combined.sort((a, b) => b.writtenMs - a.writtenMs);
+  for (const cand of combined.slice(0, 4)) {
+    const probe = await probeServerRejoinCheck(baseUrl, cand.room, cand.key);
+    if (!probe.authoritative) {
+      // Do NOT prune on transient network/5xx/404 errors.
+      continue;
+    }
+    if (probe.data.rejoinable === true) {
+      const resolvedSeat = Number.isInteger(probe.data.seat) && probe.data.seat >= 0 && probe.data.seat <= 3
+        ? probe.data.seat
+        : cand.seat;
+      const resolvedMap = typeof probe.data.map === 'string' && probe.data.map.trim()
+        ? probe.data.map.trim()
+        : cand.map || '';
+      const resolvedMode = typeof probe.data.mode === 'string' ? probe.data.mode : '';
+      const source = cand.hasLocal ? 'local' : 'account';
+      verifiedRejoinOffer = {
+        room: cand.room,
+        seat: resolvedSeat,
+        key: cand.key,
+        server: normalizeRejoinServerUrl(baseUrl, ''),
+        map: resolvedMap,
+        mode: resolvedMode,
+        inGame: Boolean(probe.data.in_game),
+        starting: Boolean(probe.data.starting),
+        restoring: Boolean(probe.data.restoring),
+        source,
+        updatedAt: cand.writtenMs,
+      };
+      return {
+        ok: true,
+        match: {
+          room: verifiedRejoinOffer.room,
+          seat: verifiedRejoinOffer.seat,
+          map: verifiedRejoinOffer.map,
+          mode: verifiedRejoinOffer.mode,
+          inGame: verifiedRejoinOffer.inGame,
+          starting: verifiedRejoinOffer.starting,
+          restoring: verifiedRejoinOffer.restoring,
+          source: verifiedRejoinOffer.source,
+          updatedAt: verifiedRejoinOffer.updatedAt,
+        },
+      };
+    }
+    // Authoritative rejoinable: false -> silently prune stale local & account entries.
+    if (cand.hasLocal) {
+      removeRejoinFileEntry(rejoinPath, { room: cand.room, seat: cand.seat, key: cand.key });
+    }
+    if (cand.hasAccount) {
+      clearHubActiveMatch({ room: cand.room, seat_key: cand.key }).catch(() => {});
+    }
+  }
+
+  verifiedRejoinOffer = null;
+  return { ok: true, match: null };
+}
+
+async function launchVerifiedActiveMatch(options) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const offer = verifiedRejoinOffer;
+  if (!offer || !offer.room || !offer.key) {
+    return { ok: false, error: 'No active match available to rejoin.' };
+  }
+  if (typeof opts.room === 'string' && opts.room && opts.room !== offer.room) {
+    return { ok: false, error: 'Match offer changed; please refresh.' };
+  }
+  const baseUrl = getActiveServerUrl();
+  // Stage into local rejoin.txt too so cross-device rejoin from Device 2 also survives local reconnects.
+  try {
+    const rejoinPath = rejoinFilePathForSettings(getGameSettingsIniPath());
+    putRejoinFileEntry(rejoinPath, {
+      server: offer.server || normalizeRejoinServerUrl(baseUrl, ''),
+      room: offer.room,
+      seat: offer.seat,
+      key: offer.key,
+      writtenMs: Date.now(),
+    });
+  } catch (_err) {}
+  return launchGame({
+    ...opts,
+    joinUrl: baseUrl,
+    room: offer.room,
+    seat: offer.seat,
+    seatKey: offer.key,
+    prefetchMap: offer.map || opts.prefetchMap || '',
+    userInitiated: true,
+  });
 }
 
 async function verifyAuthenticatedHubSession(baseUrl) {
@@ -2886,6 +3212,22 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:fetchPlayIdentity', (event) => {
     assertAuthorizedIpc(event);
     return fetchHubPlayIdentity(getActiveServerUrl());
+  });
+  ipcMain.handle('rejoin:checkActiveMatch', (event) => {
+    assertAuthorizedIpc(event);
+    return checkActiveMatchForLobby();
+  });
+  ipcMain.handle('rejoin:saveActiveMatch', (event, payload) => {
+    assertAuthorizedIpc(event);
+    return saveHubActiveMatch(payload);
+  });
+  ipcMain.handle('rejoin:clearActiveMatch', (event, payload) => {
+    assertAuthorizedIpc(event);
+    return clearHubActiveMatch(payload);
+  });
+  ipcMain.handle('rejoin:launchActiveMatch', (event, options) => {
+    assertAuthorizedIpc(event);
+    return launchVerifiedActiveMatch(options);
   });
   ipcMain.handle('hub:uploadImage', (event, rawBytes) => {
     assertAuthorizedIpc(event);

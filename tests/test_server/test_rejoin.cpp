@@ -2153,6 +2153,89 @@ void run_way_back_tests() {
         ASSERT_TRUE(dialed_by_lan_game);
         ASSERT_TRUE(port_of_lan_game != 0);
     } TEST_END();
+
+    TEST_CASE("RJ1.32 Public POST /rejoin-check Verifies Active Room & Seat Key Read-Only Without Disturbing Live Players, Returns Identical rejoinable:false For Unknown/Wrong/Finished Matches, And Enforces Method & Body Validation") {
+        World w;
+        ASSERT_TRUE(w.server.start(w.now));
+        ASSERT_TRUE(w.server.mgr->create_room(held_spec("RJ-32"), w.server_now()).ok);
+        Machine& a = w.join("Ann", "RJ-32");
+        Machine& b = w.join("Bob", "RJ-32");
+        ASSERT_TRUE(w.run_until([&]() { return w.running({&a, &b}); }, 12000 + kPre));
+        w.run(1500);
+        ASSERT_TRUE(a.keys_given.size() == 1 && b.keys_given.size() == 1);
+
+        const auto hex_key = [](const net::SeatKey& key) {
+            static const char kHex[] = "0123456789abcdef";
+            std::string s;
+            s.reserve(32);
+            for (const uint8_t byte : key) {
+                s.push_back(kHex[(byte >> 4u) & 0x0Fu]);
+                s.push_back(kHex[byte & 0x0Fu]);
+            }
+            return s;
+        };
+        const auto post_check = [&](const std::string& body) {
+            ctl::HttpRequest rq;
+            rq.method = "POST";
+            rq.path = "/rejoin-check";
+            rq.body = body;
+            return handle_public_replays(*w.server.mgr, rq, w.server_now());
+        };
+
+        const std::string ann_hex = hex_key(a.keys_given[0].key);
+        const std::string bob_hex = hex_key(b.keys_given[0].key);
+        net::SeatKey wrong = a.keys_given[0].key;
+        wrong[0] ^= 0xFFu;
+        const std::string wrong_hex = hex_key(wrong);
+
+        // 1. Live active player key -> rejoinable:true, in_game:true, zero side effects on active connection
+        const uint32_t ticks_before = w.status("RJ-32").ticks;
+        const ctl::HttpResponse r_ann = post_check(R"({"room":"RJ-32","key":")" + ann_hex + R"("})");
+        ASSERT_EQ(r_ann.status, 200);
+        ctl::JsonValue j_ann;
+        std::string why;
+        ASSERT_TRUE(ctl::parse_json(r_ann.body, j_ann, &why));
+        ASSERT_TRUE(j_ann.get("rejoinable").as_bool_or(false));
+        ASSERT_EQ(j_ann.get("seat").as_int_or(-1), static_cast<int64_t>(a.net.my_seat()));
+        ASSERT_TRUE(j_ann.get("in_game").as_bool_or(false));
+        w.run(500);
+        ASSERT_TRUE(w.status("RJ-32").state == RoomState::Running && !w.status("RJ-32").paused);
+        ASSERT_TRUE(w.status("RJ-32").ticks > ticks_before);
+
+        // 2. Wrong key and unknown room return identical {"rejoinable":false}
+        const ctl::HttpResponse r_wrong = post_check(R"({"room":"RJ-32","key":")" + wrong_hex + R"("})");
+        const ctl::HttpResponse r_unknown = post_check(R"({"room":"NOPE","key":")" + ann_hex + R"("})");
+        ASSERT_EQ(r_wrong.status, 200);
+        ASSERT_EQ(r_unknown.status, 200);
+        ASSERT_TRUE(r_wrong.body == R"({"rejoinable":false})");
+        ASSERT_TRUE(r_unknown.body == r_wrong.body);
+
+        // 3. Invalid payloads return 400; wrong HTTP methods return 405
+        ASSERT_EQ(post_check("not-json").status, 400);
+        ASSERT_EQ(post_check(R"({"room":"RJ-32","key":"00000000000000000000000000000000"})").status, 400);
+        ASSERT_EQ(post_check(R"({"room":"../bad","key":")" + ann_hex + R"("})").status, 400);
+        {
+            ctl::HttpRequest get_rc;
+            get_rc.method = "GET";
+            get_rc.path = "/rejoin-check";
+            const ctl::HttpResponse r_get_rc = handle_public_replays(*w.server.mgr, get_rc, w.server_now());
+            ASSERT_EQ(r_get_rc.status, 405);
+        }
+        {
+            ctl::HttpRequest post_lob;
+            post_lob.method = "POST";
+            post_lob.path = "/lobbies";
+            const ctl::HttpResponse r_post_lob = handle_public_replays(*w.server.mgr, post_lob, w.server_now());
+            ASSERT_EQ(r_post_lob.status, 404);
+        }
+
+        // 4. Finished match returns {"rejoinable":false} for both keys
+        a.quit();
+        ASSERT_TRUE(w.run_until([&]() { return w.finished("RJ-32"); }, 20000));
+        const ctl::HttpResponse r_done = post_check(R"({"room":"RJ-32","key":")" + bob_hex + R"("})");
+        ASSERT_EQ(r_done.status, 200);
+        ASSERT_TRUE(r_done.body == R"({"rejoinable":false})");
+    } TEST_END();
 }
 
 int main() {

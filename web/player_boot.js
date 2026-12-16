@@ -1368,3 +1368,61 @@ window.antsStartDataDownload = function () {
         showDownloadError(error, 'data');
     });
 };
+
+// Account-tied cross-device active match rejoin sync (Issue #90).
+// Triggered by WASM Application::hook_rejoin_store when a seat key is saved or forgotten.
+// Guests receive 401 from /hub/active-match, which is silently ignored; seat keys are never logged.
+(function () {
+    var ROOM_RE = /^[A-Za-z0-9_-]{1,32}$/;
+    var KEY_RE = /^[0-9a-fA-F]{32}$/;
+
+    window.antsRejoinKeySaved = function (room, seat, server, mapName) {
+        try {
+            if (typeof window.fetch !== 'function' || !window.localStorage) return;
+            var r = typeof room === 'string' ? room.trim() : '';
+            var s = Number(seat);
+            if (!ROOM_RE.test(r) || !isFinite(s) || Math.floor(s) !== s || s < 0 || s > 3) return;
+            var raw = window.localStorage.getItem('ants.rejoin.' + r + '.' + s);
+            if (!raw) return;
+            var parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed.k !== 'string' || !KEY_RE.test(parsed.k) || /^0+$/.test(parsed.k)) return;
+            var payload = {
+                room: r,
+                seat: s,
+                seat_key: parsed.k.toLowerCase(),
+                server: typeof server === 'string' && server ? server : (typeof parsed.s === 'string' ? parsed.s : '/ws'),
+                map: typeof mapName === 'string' ? mapName.trim().slice(0, 64) : ''
+            };
+            window.fetch('/hub/active-match', {
+                method: 'POST',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                keepalive: true,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Ants-Active-Match': '1'
+                },
+                body: JSON.stringify(payload)
+            }).catch(function () {});
+        } catch (e) {}
+    };
+
+    window.antsRejoinKeyForgotten = function (room, seat) {
+        try {
+            if (typeof window.fetch !== 'function') return;
+            var r = typeof room === 'string' ? room.trim() : '';
+            if (!ROOM_RE.test(r)) return;
+            window.fetch('/hub/active-match', {
+                method: 'DELETE',
+                credentials: 'same-origin',
+                cache: 'no-store',
+                keepalive: true,
+                headers: {
+                    'Content-Type': 'application/json',
+                    'X-Ants-Active-Match': '1'
+                },
+                body: JSON.stringify({ room: r })
+            }).catch(function () {});
+        } catch (e) {}
+    };
+})();

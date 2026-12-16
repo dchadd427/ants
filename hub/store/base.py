@@ -35,6 +35,10 @@ DiscordBridgeKey.__repr__ = lambda self: "<DiscordBridgeKey %s>" % self.id
 DiscordBridgeChannel = collections.namedtuple("DiscordBridgeChannel", "channel_id label allow_write added")
 DISCORD_BRIDGE_SCOPES = ("read", "write")
 DISCORD_SNOWFLAKE = re.compile(r"[1-9][0-9]{4,19}\Z")
+ActiveMatch = collections.namedtuple("ActiveMatch", "room seat seat_key server map updated expires")
+ActiveMatch.__repr__ = lambda self: "<ActiveMatch %s:%d>" % (self.room, self.seat)       # (never expose seat_key in repr or logs)
+ACTIVE_MATCH_ROOM = re.compile(r"[A-Za-z0-9_-]{1,32}\Z")
+ACTIVE_MATCH_KEY = re.compile(r"[0-9a-f]{32}\Z")
 PICKS = ("display", "username")
 SESSION_KINDS = ("web", "desktop")             # the scope of a login: browser cookie (`web`) or native desktop Bearer token (`desktop`)
 MAX_LINES = 200                                # the store keeps the newest this many chat lines (every line counts, a moderator's and a deleted one too), and no line older than `retention`: whichever limit is smaller deletes first
@@ -621,6 +625,20 @@ class StoreBase:
 
     def actions(self, since=0, limit=1000):
         """The rows of the moderators' log, newest first, from time `since` (seconds since 1970) on: Action(id, at, actor, action, target, detail). Actor and target are references, never an id."""
+        raise NotImplementedError
+
+    # ---- account-tied active match rejoin records (hub/activematch.py): one short-lived row per signed-in account ----
+
+    def active_match_get(self, account):
+        """The account's unexpired ActiveMatch, or None."""
+        raise NotImplementedError
+
+    def active_match_set(self, account, room, seat, seat_key, server, map_name, ttl_seconds):
+        """Store or replace the account's active match rejoin record for `ttl_seconds` from now and return the ActiveMatch."""
+        raise NotImplementedError
+
+    def active_match_delete(self, account, room=None, seat_key=None):
+        """Delete the account's active match rejoin record (optionally matching `room` and/or `seat_key`). Returns True if a row was removed."""
         raise NotImplementedError
 
 

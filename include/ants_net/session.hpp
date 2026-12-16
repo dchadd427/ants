@@ -298,6 +298,13 @@ public:
     /// attempt of the same seat that is still catching up is closed too. A Hello with no turns (have_turns 0) is answered Welcome, Start and, when Loaded comes, Begin and
     /// CatchUp{0, total}; one with turns is answered Welcome and CatchUp{have_turns, total} at once.
     bool accept_rejoin(Connection* conn, const HelloMsg& hello, uint32_t now_ms);
+    /// Read-only check for POST /rejoin-check: whether `key` currently matches a rejoinable seat in this running session (constant-time scan, zero side effects, never supersedes an active connection).
+    struct RejoinCheck {
+        bool rejoinable{false};
+        uint8_t seat{255};
+        bool present{false};
+    };
+    RejoinCheck check_rejoin(const SeatKey& key) const noexcept;
     /// True while the match is held (hold_seats only): a seat is absent or is catching up, or the resume countdown that follows such a pause is running. Nothing is sealed, commands are
     /// discarded and chat goes on. attendance().paused() is only the first of these.
     bool paused() const noexcept { return cfg_.hold_seats && (attendance_.paused() || attendance_.counting_down(last_ms_)); }

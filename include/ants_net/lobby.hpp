@@ -406,6 +406,8 @@ public:
     /// The seat is reserved for a person of the match who is not back
     bool reserved(uint8_t seat) const noexcept { return seat < sim::MAX_PLAYERS && guests_[seat].reserved; }
     bool any_reserved() const noexcept;
+    /// Read-only constant-time lookup for starting/loading rooms: returns the matching seat (0 .. 3) or 255 if none holds `key`, and sets `in_game` when that seat already has a game client connected.
+    uint8_t check_rejoin_key(const SeatKey& key, bool& in_game) const noexcept;
     /// The persons who are in the room now: the host, a guest with a connection and a seat that is held; a reserved seat only while its results screen holds it (what the server's room counts to live and for /busy)
     size_t present() const noexcept;
     /// Reserved seats whose person came back (a page with the key), and reservations that ran out (reserve_ms)

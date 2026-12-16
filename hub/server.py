@@ -14,7 +14,7 @@ import sys
 import threading
 import time
 
-from . import admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
+from . import activematch as activematchmod, admindoor, aidoor, analytics as analyticsmod, analytics_store, analyticsdoor, chat as chatmod, config as configmod, discorddoor, gamedoor, geodata, http, images as imagesmod, imgdoor, likedoor, limits as limitmod, namepass, roles as rolesmod, session as sessionmod, shards as shardsmod, store as storemod, text as textrules, ws
 from .log import Log
 
 WS_PATH = "/hub/ws"
@@ -261,6 +261,7 @@ class Hub:
         self.likes = likedoor.Door(self)                 # (the likes' gate, and Forget me's call to the counts door: hub/likedoor.py)
         self.ai = aidoor.Door(self)                      # (the doors of the AI keys, and the relay to the armed tab: hub/aidoor.py, hub/airelay.py, docs/MAP_AI.md)
         self.discord_bridge = discorddoor.Door(self)     # (Owner-only Discord MCP + REST bridge: hub/discorddoor.py, docs/DISCORD_BRIDGE.md)
+        self.active_match = activematchmod.Door(self)    # (account-tied active match rejoin sync: hub/activematch.py, Issue #90)
         shard_dir = shardsmod.ShardDirectory(cfg.server_shards, limits=self.limits, clock=clock, poll_seconds=cfg.server_shards_poll_seconds, log=log) if cfg.shards_configured else None
         self.shards = shardsmod.ShardDoor(self, shard_dir)       # (multi-shard aggregator & drain-aware placement door: hub/shards.py, docs/LOAD_BALANCING.md)
         self.chat.commands.is_owner = self.admin.is_owner
@@ -472,6 +473,8 @@ class Hub:
                 return await self.image_page(request, reader, writer)
             if path == CONFIRM_PATH:
                 return await self.confirm_page(request, reader, writer)
+            if path in (activematchmod.WEB_PATH, activematchmod.DESKTOP_PATH):
+                return await self.active_match_page(request, reader, writer)
             if path.startswith(DESKTOP_PREFIX):
                 return await self.desktop_page(request, reader, writer)
             if path == shardsmod.ROUTE_PREFIX or path.startswith(shardsmod.ROUTE_PREFIX + "/"):
@@ -587,6 +590,10 @@ class Hub:
         if serve is None:
             raise http.HttpError(404, "not_found")
         writer.write(await serve(request, reader, self.address_of(request.headers, writer)))
+
+    async def active_match_page(self, request, reader, writer):
+        """Account-tied active match rejoin routes (/hub/active-match and /hub/desktop/active-match, hub/activematch.py)."""
+        writer.write(await self.active_match.serve(request, reader, self.address_of(request.headers, writer)))
 
     async def shards_page(self, request, writer):
         """Shard directory, merged lobbies/live/busy views, and drain-aware placement (`/hub/shards*`, hub/shards.py)."""
@@ -823,7 +830,7 @@ class Hub:
                 self.chat.account_limits, self.chat.pick_limits, self.chat.pics_limits, self.chat.wait_limits,
                 self.images.uploads, self.image_door, self.chat.delimg_limits, self.chat.named_limits,
                 self.chat.commands, self.chat.people, self.chat.follows, self.chat.nicknames, self.chat.messages,
-                self.admin, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards,
+                self.admin, self.likes, self.analytics, self.ai, self.discord_bridge, self.shards, self.active_match,
             ):
                 lim.forget_idle(now)
             if hasattr(self.sessions, "forget_idle_async"):
@@ -942,6 +949,7 @@ class Hub:
             self.ai.forget_idle(now)
             self.discord_bridge.forget_idle(now)
             self.shards.forget_idle(now)
+            self.active_match.forget_idle(now)
             if hasattr(self.sessions, "forget_idle"):
                 self.sessions.forget_idle(now, wall)
         if now >= self.next_purge:

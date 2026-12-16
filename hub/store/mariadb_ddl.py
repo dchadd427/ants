@@ -508,6 +508,26 @@ CREATE TABLE IF NOT EXISTS `discord_bridge_log` (
     KEY `discord_bridge_log_at` (`at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
+    TableSpec(
+        name="active_matches",
+        columns=("account", "room", "seat", "seat_key", "server", "map", "updated", "expires"),
+        primary_key=("account",),
+        lazy=True,
+        int_columns=("seat", "updated", "expires"),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `active_matches` (
+    `account` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `room` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `seat` TINYINT NOT NULL,
+    `seat_key` VARCHAR(64) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `server` VARCHAR(255) NOT NULL DEFAULT '',
+    `map` VARCHAR(128) NOT NULL DEFAULT '',
+    `updated` BIGINT NOT NULL,
+    `expires` BIGINT NOT NULL,
+    PRIMARY KEY (`account`),
+    KEY `active_matches_expires` (`expires`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
 )
 
 # =============================================================================

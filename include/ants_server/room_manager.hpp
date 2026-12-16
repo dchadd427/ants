@@ -332,6 +332,8 @@ public:
     std::vector<RoomStatus> list(uint32_t now_ms) const;
     /// The operator closes a room (its clients are dropped); false when there is no such room
     bool close_room(const std::string& code, uint32_t now_ms);
+    /// Read-only check for POST /rejoin-check: verifies whether `code` + `key` correspond to an active rejoinable seat (or a room currently restoring from a restart record). Never leaks room existence on key mismatch.
+    Room::RejoinCheckResult check_rejoin(const std::string& code, const net::SeatKey& key) const;
 
     /// The rooms that ended (finished or failed) since the last call, once each: what the server logs and writes to its result files
     std::vector<RoomStatus> take_ended(uint32_t now_ms);

@@ -7,13 +7,14 @@ room: `make_room` deletes the oldest lines, and the pages they free are reused b
 """
 import contextlib
 import functools
+import hmac
 import json
 import os
 import re
 import sqlite3
 import time
 
-from .base import AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, DISCORD_BRIDGE_SCOPES, DISCORD_SNOWFLAKE, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, AiKey, Alert, DiscordBridgeChannel, DiscordBridgeKey, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
+from .base import ACTIVE_MATCH_KEY, ACTIVE_MATCH_ROOM, AI_DIGEST, AI_KEY_ID, AI_SCOPES, ALERT_BODY_MAX, ALERT_KINDS, DISCORD_BRIDGE_SCOPES, DISCORD_SNOWFLAKE, IMAGE_NAME, IMAGE_TYPES, MAX_LINES, NOIMAGES_MAX, PICKS, PICTURE_DAYS, PICTURE_NAME, PROFILE_DAYS, PUBLIC, REFERENCE, REPORT_REASONS, SESSION_KINDS, SHOW_BLOCKED, SHOW_OFF, SHOW_ON, Action, ActiveMatch, AiKey, Alert, DiscordBridgeChannel, DiscordBridgeKey, Image, ImageGone, Line, Message, Nick, Profile, Report, StoreBase, StoreError, Usage, check_note
 from ..limits import Limits
 from ..pseudo import reference
 
@@ -152,6 +153,7 @@ class Store(StoreBase):
         # them, and rolling the hub back needs no step; docs/MAP_AI.md)
         self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
+        self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
 
     def close(self):
         self.db.close()
@@ -279,6 +281,8 @@ class Store(StoreBase):
             if self.has_nicknames():
                 self.db.execute("DELETE FROM nick_hold WHERE until <= ?", (now,))
                 self.db.execute("DELETE FROM login_claim WHERE until <= ?", (now,))
+            if self.has_active_matches():
+                self.db.execute("DELETE FROM active_matches WHERE expires <= ?", (now,))
         self.checkpoint()
         return gone
 
@@ -431,6 +435,8 @@ class Store(StoreBase):
                 self.db.execute("UPDATE reports SET reporter = '', reporter_name = '' WHERE reporter = ?", (self.ref(account),))      # (a report stays, as a ban does: it is what keeps the others safe; the reporter is not in it any more, and the person that it is of keeps no name)
                 self.db.execute("UPDATE reports SET reported_name = '' WHERE reported = ?", (self.ref(account),))
             self.drop_ai(self.ref(account))                          # (the keys of its AI go with it, and the log of their calls)
+            if self.has_active_matches():
+                self.db.execute("DELETE FROM active_matches WHERE account = ?", (account,))
         try:
             self.checkpoint()
         except StoreError:            # (the forgetting is done and is told: the cut is tried again by the hub's clock)
@@ -1124,6 +1130,7 @@ class Store(StoreBase):
         if not self.ai_tables:
             self.ai_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'ai_keys'").fetchone() is not None
         self.discord_bridge_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'discord_bridge_keys'").fetchone() is not None
+        self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
         return self.ai_tables
 
     def ensure_ai(self):
@@ -1426,6 +1433,77 @@ class Store(StoreBase):
     def last_restriction(self):
         row = self.db.execute("SELECT v FROM meta WHERE k = 'restrict_seq'").fetchone()
         return row[0] if row else 0
+
+    # ---- account-tied active match rejoin records (hub/activematch.py) -------------------------------------------------------------------
+
+    def has_active_matches(self):
+        if not self.active_match_tables:
+            self.active_match_tables = self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'active_matches'").fetchone() is not None
+        return self.active_match_tables
+
+    def ensure_active_matches(self):
+        if self.has_active_matches():
+            return
+        self.db.executescript("""
+            BEGIN;
+            CREATE TABLE IF NOT EXISTS active_matches (account TEXT PRIMARY KEY, room TEXT NOT NULL, seat INTEGER NOT NULL, seat_key TEXT NOT NULL,
+                                                       server TEXT NOT NULL DEFAULT '', map TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL, expires INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS active_matches_expires ON active_matches (expires);
+            COMMIT;""")
+        self.active_match_tables = True
+
+    def active_match_get(self, account):
+        if not isinstance(account, str) or not account or not self.has_active_matches():
+            return None
+        now = int(self.clock())
+        row = self.db.execute(
+            "SELECT room, seat, seat_key, server, map, updated, expires FROM active_matches WHERE account = ? AND expires > ?",
+            (account, now),
+        ).fetchone()
+        return ActiveMatch(row[0], int(row[1]), row[2], row[3], row[4], int(row[5]), int(row[6])) if row else None
+
+    def active_match_set(self, account, room, seat, seat_key, server, map_name, ttl_seconds):
+        if not isinstance(account, str) or not account:
+            raise ValueError("account")
+        if not isinstance(room, str) or not ACTIVE_MATCH_ROOM.match(room):
+            raise ValueError("room")
+        if type(seat) is not int or not (0 <= seat <= 3):
+            raise ValueError("seat")
+        if not isinstance(seat_key, str) or not ACTIVE_MATCH_KEY.match(seat_key) or seat_key == "0" * 32:
+            raise ValueError("seat_key")
+        srv = str(server or "")[:255]
+        mp = str(map_name or "")[:64]
+        ttl = max(1, int(ttl_seconds))
+        now = int(self.clock())
+        expires = now + ttl
+        self.ensure_active_matches()
+        with self.transaction():
+            self.db.execute(
+                "INSERT INTO active_matches (account, room, seat, seat_key, server, map, updated, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(account) DO UPDATE SET room = excluded.room, seat = excluded.seat, seat_key = excluded.seat_key, "
+                "server = excluded.server, map = excluded.map, updated = excluded.updated, expires = excluded.expires",
+                (account, room, seat, seat_key, srv, mp, now, expires),
+            )
+        return ActiveMatch(room, seat, seat_key, srv, mp, now, expires)
+
+    def active_match_delete(self, account, room=None, seat_key=None):
+        if not isinstance(account, str) or not account or not self.has_active_matches():
+            return False
+        with self.transaction():
+            if room is None and seat_key is None:
+                gone = self.db.execute("DELETE FROM active_matches WHERE account = ?", (account,)).rowcount > 0
+            else:
+                row = self.db.execute("SELECT room, seat_key FROM active_matches WHERE account = ?", (account,)).fetchone()
+                if row is None:
+                    return False
+                if room is not None and row[0] != room:
+                    return False
+                if seat_key is not None and not hmac.compare_digest(row[1], seat_key):
+                    return False
+                gone = self.db.execute("DELETE FROM active_matches WHERE account = ?", (account,)).rowcount > 0
+        if gone:
+            self.unsettled = True
+        return gone
 
 
 for _name in PUBLIC + ("checkpoint",):          # (every operation of the contract, and the one that only this file has, speaks StoreError, whatever the file does)

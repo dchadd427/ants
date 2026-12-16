@@ -249,6 +249,12 @@ class Limits:
     shard_body_max: int = 262144        # shard aggregator: max HTTP head+body bytes read from /readyz, /busy, /lobbies, /live
     shards_burst: int = 120             # GET /hub/shards*: per-client-address token bucket burst
     shards_refill_seconds: float = 0.05 # GET /hub/shards*: steady rate (20 req/s per address)
+    active_match_ttl_seconds: int = 2100         # account-tied active match rejoin record TTL (35 minutes, matching max match pause)
+    active_match_burst: int = 30                 # /hub/active-match & /hub/desktop/active-match: per-client-address burst
+    active_match_refill_seconds: float = 2.0     # ... then 30/min per client address
+    active_match_account_burst: int = 20         # ... and per-account burst
+    active_match_account_refill_seconds: float = 2.0
+    active_match_body_max: int = 512             # max JSON request body size for active-match POST/DELETE
 
     @property
     def prune_from_bytes(self):

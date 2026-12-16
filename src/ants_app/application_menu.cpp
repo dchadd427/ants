@@ -12,6 +12,10 @@
 #include "ants_app/version.hpp"
 #include "ants_sim/sim_engine.hpp"
 
+#if defined(__EMSCRIPTEN__)
+  #include <emscripten.h>
+#endif
+
 namespace ants::app {
 
 namespace {
@@ -1083,10 +1087,36 @@ void Application::make_rejoin_store() {
 void Application::hook_rejoin_store() {
     if (!net_ || !rejoin_store_) return;
     net_->set_on_key([this](const net::RejoinKey& key) {
-        if (rejoin_store_ && !rejoin_store_->put(key)) std::cerr << "[Application] The key of your seat could not be kept: if this game is closed, it cannot take the seat back." << std::endl;
+        if (rejoin_store_ && !rejoin_store_->put(key)) {
+            std::cerr << "[Application] The key of your seat could not be kept: if this game is closed, it cannot take the seat back." << std::endl;
+            return;
+        }
+#if defined(__EMSCRIPTEN__)
+        const std::string map_name = net_ ? net_->room().map_name : std::string();
+        EM_ASM(
+            {
+                try {
+                    if (typeof window.antsRejoinKeySaved === "function") {
+                        window.antsRejoinKeySaved(UTF8ToString($0), $1, UTF8ToString($2), UTF8ToString($3));
+                    }
+                } catch (e) {}
+            },
+            key.room.c_str(), static_cast<int>(key.seat), key.server.c_str(), map_name.c_str());
+#endif
     });
     net_->set_on_forget_key([this](const net::RejoinKey& key) {
         if (rejoin_store_) rejoin_store_->forget(key);
+#if defined(__EMSCRIPTEN__)
+        EM_ASM(
+            {
+                try {
+                    if (typeof window.antsRejoinKeyForgotten === "function") {
+                        window.antsRejoinKeyForgotten(UTF8ToString($0), $1);
+                    }
+                } catch (e) {}
+            },
+            key.room.c_str(), static_cast<int>(key.seat));
+#endif
     });
 }
 
