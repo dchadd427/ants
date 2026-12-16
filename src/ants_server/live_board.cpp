@@ -119,6 +119,7 @@ void LiveBoard::set_scores(const std::string& id, const LiveScores& scores) {
         kept.side[seat] = seat;                                              // (a seat that is not in the match, or says nothing sensible of its side, is a side of its own)
         if ((it->roster & (1u << seat)) == 0) continue;                      // (only the seats of the match have a number)
         kept.box[seat] = std::max(0, std::min(scores.box[seat], LiveScores::kBoxMax));
+        kept.individual[seat] = std::max(0, std::min(scores.individual[seat], LiveScores::kBoxMax));
         kept.kills[seat] = scores.kills[seat];
         kept.deaths[seat] = scores.deaths[seat];
         kept.hatches[seat] = scores.hatches[seat];

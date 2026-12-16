@@ -782,6 +782,29 @@ int main() {
         ASSERT_TRUE(m.scores.ants[0] == 11u && m.scores.ants[2] == 9u && m.scores.ants[1] == 0u && m.scores.ants[3] == 0u);
     } TEST_END();
 
+    TEST_CASE("LB1.16 LiveScores Preserves Per-Seat Individual Scores Clamped To 0..kBoxMax Independently From Combined Team Boxes For Active Roster Seats Only") {
+        Clock clock;
+        LiveBoard board([&clock]() { return clock.now; });
+        Rec match2v1(f, 20, head_of("TINY.LVL", 0x07, {{"Ann", "Bob", "Cara", ""}}));
+        const std::string id = board.begin(*match2v1.rec, 3);
+        LiveScores s;
+        s.known = true;
+        s.box = {{1000, 1000, 850, 777}};
+        s.individual = {{600, 400, 850, 999}};
+        s.side = {{0, 0, 2, 3}};
+        board.set_scores(id, s);
+        LiveMatch m = board.list()[0];
+        ASSERT_TRUE(m.scores.known);
+        ASSERT_TRUE(m.scores.box[0] == 1000 && m.scores.box[1] == 1000 && m.scores.box[2] == 850 && m.scores.box[3] == 0);
+        ASSERT_TRUE(m.scores.individual[0] == 600 && m.scores.individual[1] == 400 && m.scores.individual[2] == 850 && m.scores.individual[3] == 0);
+        ASSERT_TRUE(m.scores.side[0] == 0 && m.scores.side[1] == 0 && m.scores.side[2] == 2 && m.scores.side[3] == 3);
+        // negative individual score clamps to 0 and huge value clamps to kBoxMax
+        s.individual = {{-50, 2500000, 125, 42}};
+        board.set_scores(id, s);
+        m = board.list()[0];
+        ASSERT_TRUE(m.scores.individual[0] == 0 && m.scores.individual[1] == LiveScores::kBoxMax && m.scores.individual[2] == 125 && m.scores.individual[3] == 0);
+    } TEST_END();
+
     std::cout << "\n=======================================================\n Total Test Cases: " << g_test_count << "\n Total Assertions: " << g_assert_count << "\n Failed:           " << g_test_failures
               << "\n=======================================================\n";
     return g_test_failures == 0 ? 0 : 1;
