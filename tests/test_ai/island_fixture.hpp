@@ -88,6 +88,7 @@ struct Match {
     bool ferry{false};                                   // the Swimmers that dig no bridge carry food (the level's plan has it on)
     uint32_t builders{1};                                // Swimmers that dig bridges in a plan made by hand (the labs of the island task need one; the level plans have none: they ferry)
     bool styled{false};                                  // the bots of the registry, as the arena and a room play them (a style drawn per seat, the plan of the level with `tweak` on top); else the plan alone
+    bool camera_enabled{true};                           // virtual camera attention (true by default; false only for legacy seed-pinned premise tests)
     uint32_t latency{0};                                 // the ticks that a released command takes to reach the engine (the arena's default is 3; 0: at once)
     std::unique_ptr<LatencySink> delayed;                // the sink, when there is a latency (then `sink` is not used)
 
@@ -108,6 +109,7 @@ struct Match {
         else sink = std::make_unique<RecordingSink>(sim, true);
         ants::sim::CommandSink& out = delayed != nullptr ? static_cast<ants::sim::CommandSink&>(*delayed) : static_cast<ants::sim::CommandSink&>(*sink);
         ctl = std::make_unique<BotController>(sim, seed);
+        ctl->set_camera_enabled(camera_enabled);
         std::string why;
         for (uint8_t t = 0; t < 4; ++t) {
             if (((seats >> t) & 1u) == 0) continue;

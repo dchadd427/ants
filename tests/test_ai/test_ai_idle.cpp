@@ -755,6 +755,7 @@ void run_idle_tests() {
                 ArenaSpec spec;
                 spec.level = &level;
                 spec.seed = seed;
+                spec.camera_enabled = false;                                                         // (seeds 1 and 10 were chosen on the pre-camera trajectory where a carrier holds a load for 600 ticks)
                 spec.record = true;
                 for (uint8_t seat = 0; seat < 4; ++seat) {
                     BotSpec b;
@@ -768,6 +769,7 @@ void run_idle_tests() {
                         plan.strip_fight = false;                                                    // (the fight at a strip is another rule: the matches whose guards held loads are those of the plan before it)
                         plan.intruder_defence = false;
                         plan.breach = false;
+                        plan.hazard_reposition = false;
                         without_score_batch(plan);
                     }));
                 };

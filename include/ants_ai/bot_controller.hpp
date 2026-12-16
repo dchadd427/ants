@@ -37,6 +37,10 @@
 //                   outside it (a click that would be late is dropped with the rest of the chain: Fate::Expired). They skip the reaction delay, the queue and the cool-down, as the
 //                   second click of a person does, but each costs a token: the bucket goes into debt, so the rate over time is the level's. A newer order that names the ant ends its chain
 //
+//   camera focus    each seat maintains a deterministic virtual camera focus point (cam_x, cam_y), initialized to its own hill. Orders whose ants lie within Profile::camera_radius
+//                   tiles (Chebyshev, ~1 screen radius) release at normal difficulty speed; switching attention to ants outside the current viewport incurs Profile::camera_pan_cooldown ticks
+//                   before releasing orders in that new region and moving (cam_x, cam_y) there (non-spatial HUD clicks such as Hatch and Alliance* never require a pan).
+//
 // The controller changes nothing in the simulation by itself: a bot that only reads leaves every state hash as it was. It has no thread, no clock and no
 // random source but the seat's BotRng, so a match with bots is reproducible from the match seed.
 
@@ -75,6 +79,7 @@ public:
         uint32_t superseded{0};          // commands that were due and lost every ant to a newer due order for the same ants: never released
         uint32_t filtered{0};            // refused when proposed (the bot is told, Fate::Filtered): Quit, Drop, None, an empty or oversized ant list, a special order of other than one ant, ...
         uint32_t rejected{0};            // released, and the sink answered RejectedIssuer / RejectedMalformed / RejectedNotAllowed
+        uint32_t camera_jumps{0};        // cross-map virtual camera pans triggered by orders outside the seat's current viewport
     };
 
     BotController(const sim::SimulationEngine& sim, uint64_t match_seed);
@@ -104,6 +109,9 @@ public:
     /// S3.76 (a server's room).
     void set_start_hold(uint32_t ticks) noexcept { hold_end_ = ticks; }
     uint32_t start_hold() const noexcept { return hold_end_; }
+    /// Toggle simulated virtual camera / viewport attention (true in every product path; false only for legacy seed-pinned tests or A/B benchmarks).
+    void set_camera_enabled(bool enabled) noexcept { camera_enabled_ = enabled; }
+    bool camera_enabled() const noexcept { return camera_enabled_; }
 
     bool has_seat(uint8_t seat) const noexcept;
     /// The seats that have a bot, bit s = seat s
@@ -117,6 +125,8 @@ public:
     /// The bot of a seat (null when none): for the tests
     Bot* bot(uint8_t seat) noexcept;
     const Profile* profile(uint8_t seat) const noexcept;
+    /// Current virtual camera focus point of a bot seat (its own hill at start; {-1, -1} if no bot sits at `seat` or camera is not yet anchored)
+    sim::TileCoord camera(uint8_t seat) const noexcept;
 
 private:
     struct Pending {
@@ -157,6 +167,14 @@ private:
         std::map<uint32_t, Chain> chains;               // the timed chains that have steps in the queue or are Live (by seat-wide number)
         uint32_t chain_base{0};
         std::unique_ptr<FogMemory> fog;                 // non-null when Fog of War is enabled: strictly per-seat sanitized grid + MapInfo
+        bool has_camera{false};                         // virtual viewport focus point (cam_x, cam_y): initialized to own hill
+        int32_t cam_x{0};
+        int32_t cam_y{0};
+        bool cam_panning{false};                        // true while panning to a distant region outside camera_radius
+        int32_t cam_target_x{0};
+        int32_t cam_target_y{0};
+        uint64_t cam_arrive_tick{0};                    // tick at which the active pan completes and (cam_x, cam_y) snaps to target
+        uint64_t last_spatial_applied{0};               // latest sink application tick of a spatial command from this seat (keeps timed chain heads first on their turn boundary)
         SeatStats stats;
     };
 
@@ -175,6 +193,7 @@ private:
     const sim::SimulationEngine* sim_;
     uint64_t match_seed_;
     uint32_t hold_end_{kStartHoldTicks};                // the start hold: the first tick on which a seat acts (an absolute tick of the match), see set_start_hold
+    bool camera_enabled_{true};                         // virtual camera attention enabled in every product path; false only for legacy seed-pinned tests or A/B benchmarks
     MapInfo map_;
     std::vector<std::unique_ptr<Seat>> seats_;          // by seat number, so the order of the --bot options never matters
 };

@@ -169,6 +169,7 @@ struct ArenaSpec {
     /// The start hold of the bots (BotController::set_start_hold): the opening of a real match, a first look on tick 1 + the seat and a bucket of one token. The default is the product's
     /// (kStartHoldTicks), because an arena match must be the real one; 0 is the opening of v0.1.0 (a full bucket), for the tests that measure something else from tick 0 (each says so).
     uint32_t start_hold{kStartHoldTicks};
+    bool camera_enabled{true};                 // simulated virtual camera attention (BotController::set_camera_enabled): true in every product path; false only for legacy seed-pinned tests
     bool record{false};                        // keep the applied commands (for replay_commands)
     /// A bot that is not in the registry (tests, later the tournaments): called instead of make_bot when set; a null result refuses the match. The `kind` of the BotSpec must
     /// still be a name that make_bot knows (check_setup), and the Profile comes from the spec's level.

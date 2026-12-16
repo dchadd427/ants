@@ -36,7 +36,11 @@ Bots are implemented strictly as virtual clients, in the `ants_ai` library only:
 
 **What a bot may command.** Nothing a human could not click: at most 24 ants per command (a chosen conservative cap: a command holds 32, the HUD sends a bigger move, attack or Stop as several, and the original's limit has not been established), special orders (bomb, defuse, fire, extinguish, bridge) and thief raids name exactly one ant and never a tile that a living ant stands on (the HUD shows the target cursor of a special order only where no ant is under the pointer: the controller refuses it, `Fate::Filtered`), no `Quit`, no `Drop`, never an attack on an ally (a break of the alliance comes first and a bot never does that to attack), no command for another seat's ants.
 
-**The human's zoom is no part of any of this.** The mouse-wheel zoom changes what a person's screen shows, never what the simulation holds: a bot reads the world through `BotView`, which has no camera and no view (a bot has no zoom), and no state hash reads the zoom. Every kind of match has the same zoom levels: a local game against `--bot` seats, a server's room, a LAN game, and a match that the leader's START filled with bots (up to v0.2.0 a match of the network offered no zoom-out). What the zoom-out adds to a person's view, and that with Fog of War on every level draws what the zoom 1 draws: `docs/NETWORK_PORT.md`, "The view's zoom and the network".
+**Simulated virtual camera / viewport attention (`BotController`).** Each bot seat maintains a deterministic virtual viewport focus point `(cam_x, cam_y)`, initialized to its own anthill at match start (`BotController::camera(seat)`). Orders whose ants lie within `Profile::camera_radius` tiles (Chebyshev, default 22 tiles, ~1 screen radius) of `(cam_x, cam_y)` release at the seat's normal difficulty APM and reaction speed without shifting the camera (preventing free inchworming across the map). Switching focus to ants outside the current viewport incurs a difficulty-scaled camera-pan cooldown (`Profile::camera_pan_cooldown`: Hard 10 ticks / 0.5 s, Medium 18 ticks / 0.9 s, Easy 28 ticks / 1.4 s) before orders in that region release and `(cam_x, cam_y)` moves there (`SeatStats::camera_jumps`). Non-spatial HUD clicks (`Hatch`, alliance commands) never require a camera pan. Because the camera state lives purely inside `BotController` using deterministic integer math, lockstep replays from recorded commands stay bit-identical.
+
+**Post-kill & idle hazard-edge repositioning and trapped-bomb escape (`hazard_safety.hpp`).** Across both 187 (`BrawlTask`) and Highest Score (`HazardSafetyTask`), non-Swimmer ants that finish a kill or stand idle within 1–2 tiles of unbridged water, bombs/mines, or fire walls (Fire Ants are exempt from fire) automatically step back 2–3 tiles onto reachable safe inland ground (via a bomb/fire-free direct corridor so A* never clips a mine) instead of camping on the hazard edge where a single knockback blow can drown or blast them. Swimmers, carriers holding food, ants staged on bridge tiles, and ants actively claimed by combat/utility tasks are left untouched; on island-archipelago maps (`island_play`), water-edge repositioning triggers post-kill or when a local enemy threatens the same island (bombs/fire still always trigger). In addition, if an unclaimed low-HP non-Swimmer ant is completely trapped inside a tight pocket behind a blocking neutral/enemy bomb for 8+ seconds with zero reachable paths to its enterable hill, food, power-ups, or combat targets (e.g., on bomb-walled maps like POPcOrN), it executes a strategic self-sacrifice onto the blocking bomb to clear the corridor and/or free a fresh egg respawn at home instead of freezing indefinitely.
+
+**The human's zoom is no part of any of this.** The mouse-wheel zoom changes what a person's screen shows, never what the simulation holds: a bot reads the world through `BotView` and uses its own fixed-radius simulated attention point in `BotController` (a bot has no zoom), and no state hash reads the zoom. Every kind of match has the same zoom levels: a local game against `--bot` seats, a server's room, a LAN game, and a match that the leader's START filled with bots (up to v0.2.0 a match of the network offered no zoom-out). What the zoom-out adds to a person's view, and that with Fog of War on every level draws what the zoom 1 draws: `docs/NETWORK_PORT.md`, "The view's zoom and the network".
 
 **Honesty.** Bots are deterministic given the match seed and the seat (integer arithmetic, a private random generator, no clock), so a match can be reproduced and a recorded match replays from its commands alone, without any bot.
 
@@ -105,7 +109,8 @@ Bot kinds: `idle` (stands still, for tests), `worker` (harvest only, a fixed yar
 namespace ants::ai {
 enum class Level : uint8_t { Easy, Medium, Hard };
 struct Profile { /* decision_interval, reaction_delay, jitter_percent, rate_milli_cps, burst, max_ants_per_command,
-                    intent_ttl, reissue_cooldown, value_aware_piles, max_ants_per_pile, follow_up_reaction */ };
+                    intent_ttl, reissue_cooldown, value_aware_piles, max_ants_per_pile, follow_up_reaction,
+                    camera_radius, camera_pan_cooldown */ };
 Profile profile_for(Level);
 enum class Style : uint8_t { Random, Aggressive, Economic, Raider, Defensive };            // the standard bot's style ("Styles"); Random: it draws its own at the start of the match
 struct BotSpec { uint8_t seat; std::string kind{"standard"}; Level level{Level::Medium}; Style style{Style::Random}; };
@@ -129,13 +134,14 @@ std::unique_ptr<Bot> make_bot(const BotSpec&);                                  
 
 class BotController {
  public:
-  struct SeatStats { uint32_t decisions, intents, released, expired, pruned, superseded, filtered, rejected; };
+  struct SeatStats { uint32_t decisions, intents, released, expired, pruned, superseded, filtered, rejected, camera_jumps; };
   BotController(const sim::SimulationEngine&, uint64_t match_seed);
   bool add(const BotSpec&, sim::CommandSink& sink, std::string& error);          // refused: seat not in the match, twice, unknown kind, Fog of War
   bool add(const BotSpec&, std::unique_ptr<Bot>, sim::CommandSink&, std::string& error);   // a bot that is not in the registry (tests, later the arena)
   void set_start_hold(uint32_t ticks);                                           // the opening: the first tick on which a seat looks, releases and refills, and a bucket of one token; default ai::kStartHoldTicks = 1, 0 = off (the opening of v0.1.0: a full bucket, tests only)
   void on_tick(const sim::SimulationEngine&);                                     // after EVERY simulation tick; nothing once the match is over
   const SeatStats& stats(uint8_t seat) const noexcept;
+  sim::TileCoord camera(uint8_t seat) const noexcept;
   const MapInfo& map() const noexcept;                                           // the analysis of the match, made when the controller was created
 };
 // B2: what the bot reads (bot_view.hpp, map_info.hpp)

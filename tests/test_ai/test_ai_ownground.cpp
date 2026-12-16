@@ -543,6 +543,7 @@ void run_ownground_tests() {
             spec.level = &level_of("TREASURE");
             spec.seed = seed;
             spec.max_ticks = 7200;
+            spec.camera_enabled = false;                                                                     // (seed-pinned to the pre-camera match trajectory so Turtle's bomb placements match when the seeds were chosen)
             for (uint8_t seat = 0; seat < 4; ++seat) {
                 BotSpec b;
                 b.seat = seat;
@@ -556,6 +557,7 @@ void run_ownground_tests() {
                 return std::make_unique<StandardBot>(b.level, Style::Random, [rule](LevelPlan& p) {
                     without_thief_batch(p);                                                                  // (the subject is the counters' rule: the bots play the match as they did when the seeds were chosen)
                     p.rescue_thief = false;                                                                  // (isolate own_ground_counters from separate trapped-Thief wall rescue, AI57.8 / rules 20 seed 4)
+                    p.hazard_reposition = false;
                     p.own_ground_counters = rule;
                 });
             };

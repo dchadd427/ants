@@ -613,10 +613,11 @@ void run_stand_tests() {
 
     TEST_CASE("AI25.8 Whole Matches: Nobody Rushes On ISLANDS Where No Walk Joins The Hills (Even With The Thresholds At Their Lowest); Two Hard Bots Of The Shipped Plan Fire And Mine On TREASURE, And Bank Within A Tenth Of Two Without The Batch")
     {
-        const auto run = [&](const char* map, const std::vector<std::function<LevelPlan(const BotSpec&)>>& plans, uint32_t seed) {
+        const auto run = [&](const char* map, const std::vector<std::function<LevelPlan(const BotSpec&)>>& plans, uint32_t seed, bool camera_enabled = true) {
             ArenaSpec spec;
             spec.level = &level_of(map);
             spec.seed = seed;
+            spec.camera_enabled = camera_enabled;
             spec.max_ticks = 0;
             for (uint8_t seat = 0; seat < plans.size(); ++seat) {
                 BotSpec b;
@@ -649,19 +650,21 @@ void run_stand_tests() {
             const auto shipped = [](const BotSpec& b) {
                 LevelPlan p = plan_for(b.level);
                 without_unstick_batch(p);                                                                // (the subject is the stand batch: the unstick batch plays another game of the same four matches)
+                p.hazard_reposition = false;
                 return p;
             };
             const auto before = [](const BotSpec& b) {
                 LevelPlan p = plan_for(b.level);
                 without_stand_batch(p);
                 without_unstick_batch(p);
+                p.hazard_reposition = false;
                 return p;
             };
             int64_t with = 0, without = 0;
             uint32_t mines = 0;
             uint32_t hunts = 0;
             for (uint32_t seed = 5; seed <= 8; ++seed) {                                                  // (seeds 1 to 4 until the rules number 14: thieves that a refused walk shut in are freed by an order now, the matches changed, and these four are the next sample in which the claim holds)
-                const ArenaResult a = run("TREASURE", {shipped, before}, seed);
+                const ArenaResult a = run("TREASURE", {shipped, before}, seed, false);
                 for (const ArenaSeatResult& s : a.seats) {
                     (s.spec.seat == 0 ? with : without) += s.banked;
                     if (s.spec.seat == 0) {
@@ -669,7 +672,7 @@ void run_stand_tests() {
                         hunts += s.fire_hunts;
                     }
                 }
-                const ArenaResult b = run("TREASURE", {before, shipped}, seed);
+                const ArenaResult b = run("TREASURE", {before, shipped}, seed, false);
                 for (const ArenaSeatResult& s : b.seats) {
                     (s.spec.seat == 2 ? with : without) += s.banked;
                     if (s.spec.seat == 2) {

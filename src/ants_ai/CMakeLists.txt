@@ -46,6 +46,7 @@ add_library(ants_ai STATIC
     bridge_headon.cpp
     contact_task.cpp
     idle_jobs_task.cpp
+    hazard_safety.cpp
     standard_bot.cpp
     brawl_task.cpp
     team_up.cpp

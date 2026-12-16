@@ -161,6 +161,7 @@ void run_kill_tests() {
                 const uint32_t enemy = sim.spawn_unit(1, sim::AntType::Worker, enemy_at);
                 LevelPlan plan = plan_for(Level::Hard);
                 plan.assault = false;
+                plan.hazard_reposition = false;                                // (isolates OpportunityTask vs water_hunt without idle water-edge step-back moving the striker)
                 plan.opportunity = opportunity;
                 if (opportunity) plan.water_hunt = false;                      // (so that the kill is the task's: the old hunts are on in the other half and do not get it)
                 Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
@@ -219,6 +220,7 @@ void run_kill_tests() {
             LevelPlan plan = plan_for(Level::Hard);
             plan.assault = false;
             plan.water_hunt = false;
+            plan.hazard_reposition = false;                                  // (isolates OpportunityTask ambush: post-kill water-edge step-back would add a GroupMove after the kill)
             plan.opportunity_ticks = ticks;
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(120);
@@ -292,6 +294,7 @@ void run_kill_tests() {
             LevelPlan plan = plan_for(Level::Hard);
             plan.assault = false;
             plan.water_hunt = false;
+            plan.hazard_reposition = false;                                  // (isolates OpportunityTask ambush: post-kill water-edge step-back would add a GroupMove after the kill)
             plan.opportunity_still = 0;                                      // (the rule of the clock off: it is the walking that keeps the striker away)
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(30);                                                     // (it walks along the shore: no ant is sent to a tile it will have left)
@@ -308,6 +311,7 @@ void run_kill_tests() {
             LevelPlan plan = plan_for(Level::Hard);
             plan.assault = false;
             plan.water_hunt = false;
+            plan.hazard_reposition = false;                                  // (isolates OpportunityTask ambush: post-kill water-edge step-back would add a GroupMove after the kill)
             Rig rig(sim, 0, Level::Hard, std::make_unique<StandardBot>(plan), 4, 4);
             rig.run(60);
             ASSERT_FALSE(alive(sim, enemy));

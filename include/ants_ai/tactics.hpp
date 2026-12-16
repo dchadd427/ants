@@ -353,6 +353,7 @@ struct LevelPlan {
     uint32_t idle_after{400};            // ... idle this long before the job
     uint32_t idle_heal_hp{8};            // ... a hurt ant with at most this many hit points walks home
     uint32_t idle_posts{3};              // ... the posts in front of the own thief hole that the idle ants hold (one for each tile of the three)
+    bool hazard_reposition{true};        // post-kill and idle non-Swimmer ants standing 1..2 tiles from water, bombs/mines, or fire step back onto safe inland ground (HazardSafetyTask / BrawlTask)
     // the stall detector (StandardBot, docs/BOTS.md; 0 switches a trigger off): stall_ticks without a point, or repeat_limit equal orders within repeat_window with nothing banked, send the seat to the
     // plain economy for fallback_ticks (doubled at every stall, at most 9,600)
     uint32_t stall_ticks{3600};
