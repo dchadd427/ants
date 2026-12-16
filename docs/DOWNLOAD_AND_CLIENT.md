@@ -38,7 +38,7 @@ The Windows program is called `AntsRemake.exe` and not `ants.exe`: unpacked over
 
 ## How a release makes them
 
-`.github/workflows/release-packages.yml` of the public repository runs when a release is published, and by hand (Actions, "Release packages", with the tag; **Attach** is off unless checked, so a first run can be looked at before a release gets files). The first job resolves the tag (as `refs/tags/TAG`) to one commit, and every job after it builds that commit, so a tag that moves during a run changes nothing. One job per system builds that source and runs the tool; the last job lists and attaches.
+`.github/workflows/release-packages.yml` of the public repository runs when a release is published, and by hand (Actions, "Release packages", dispatched on that tag's ref — or on `main` when `main` HEAD is at that tag — with the tag input; **Attach** is off unless checked, so a first run can be looked at before a release gets files). Every job checks out the workflow run's immutable commit (`github.sha`), and the first job verifies that `refs/tags/TAG` resolves to that exact commit and matches `VERSION`, so a tag that moves during a run changes nothing and arbitrary refs are never checked out into the default branch's cache scope (no GitHub Actions cache is read or written during release packaging). One job per system builds that source and runs the tool; the last job lists and attaches.
 
 | Step | What it does |
 |---|---|

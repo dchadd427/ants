@@ -1,4 +1,4 @@
-# CodeQL static security analysis: runs on GitHub-hosted ubuntu-latest for C/C++, JavaScript/TypeScript, and Python on pushes to main, pull requests into main, weekly schedules, and manual runs.
+# CodeQL static security analysis: runs on GitHub-hosted ubuntu-latest for Actions, C/C++, JavaScript/TypeScript, and Python on pushes to main, pull requests into main, weekly schedules, and manual runs.
 # Every action is pinned to a 40-character commit SHA with its release tag in a trailing comment (Dependabot updates the pair via .github/dependabot.yml).
 # Vendored third-party libraries and generated metadata catalogs are excluded via paths-ignore so alerts stay focused on first-party code.
 name: CodeQL
@@ -37,6 +37,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - language: actions
+            build-mode: none
           - language: c-cpp
             build-mode: none
           - language: javascript-typescript

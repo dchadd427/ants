@@ -3,8 +3,10 @@
 # attached to the release. What the packages are and how to test one: docs/DOWNLOAD_AND_CLIENT.md.
 #
 # It runs when a release is published, and by hand: a manual run builds the files of the tag that it is given and keeps them as the run's artifacts; it attaches them to that release only when
-# `attach` is checked (so a first run can be looked at before a release gets files). The tag is resolved to one commit once (job `plan`), and every job builds that commit, so a tag that is moved
-# during the run changes nothing. No secret and no signing identity are used: the downloads are not signed (docs/DOWNLOAD_AND_CLIENT.md says what
+# `attach` is checked (so a first run can be looked at before a release gets files). Every job checks out the workflow run's immutable commit (`github.sha`), and job `plan` verifies that
+# `refs/tags/<tag>` resolves to that exact commit (on `release` events GitHub runs on the tag; for manual `workflow_dispatch` runs, dispatch on that tag's ref or when `main` HEAD is at the tag),
+# so a tag that is moved during the run changes nothing and no untrusted ref is ever checked out into the default branch's cache scope. No GitHub Actions cache is read or written during release
+# packaging. No secret and no signing identity are used: the downloads are not signed (docs/DOWNLOAD_AND_CLIENT.md says what
 # that means for a player). The token can write to the repository's releases in one job only (`release`, which runs none of the build); the jobs that build run with a read-only token, and
 # every checkout keeps no credentials.
 name: Release packages
@@ -62,26 +64,32 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "the release: $tag"
 
-      # `refs/tags/...`: the tag, never a branch that has the same name
+      # Check out the immutable commit of this workflow run (`github.sha`) with tags fetched so `refs/tags/<tag>` (never a branch of the same name) can be verified against it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ steps.tag.outputs.tag }}
+          ref: ${{ github.sha }}
+          fetch-tags: true
           persist-credentials: false
 
-      # The one commit that every job below builds: the later checkouts name it, not the tag again
+      # Verify that the workflow run's immutable commit (`GITHUB_SHA`) is the exact commit of `refs/tags/<tag>`; every job below checks out `github.sha`, never a dynamic cross-job ref.
       - name: The commit of the tag
         id: source
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           sha="$(git rev-parse HEAD)"
-          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the checkout of the tag has no commit"; exit 1; }
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the checkout has no commit"; exit 1; }
+          [ "$sha" = "$GITHUB_SHA" ] || { echo "::error::checked-out HEAD ($sha) does not match GITHUB_SHA ($GITHUB_SHA)"; exit 1; }
+          tag_sha="$(git rev-parse --verify "refs/tags/${TAG}^{commit}")" || { echo "::error::tag refs/tags/$TAG does not exist"; exit 1; }
+          [ "$tag_sha" = "$sha" ] || { echo "::error::refs/tags/$TAG points to $tag_sha, not this run's commit $sha (dispatch on ref refs/tags/$TAG to build that tag)"; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "the source: commit $sha"
+          echo "the source: commit $sha (verified against refs/tags/$TAG)"
 
       - name: Does the source of the tag say the version of the tag?
         env:
           TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          version="$(head -n 1 VERSION)"
+          version="$(head -n 1 VERSION | tr -d '\r\n')"
           echo "the file VERSION says $version, the tag says ${TAG#v}"
           [ "$version" = "${TAG#v}" ] || { echo "::error::the tag $TAG and the file VERSION ($version) disagree: the downloads would be named by the wrong version"; exit 1; }
 
@@ -93,7 +101,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       # The Visual C++ environment, the action pinned to the commit of its tag v1.13.0 (as the CI does).
@@ -189,23 +197,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install Ninja
         run: brew install ninja
 
-      # As the CI does (the same releases, checked by the same hashes) and not Homebrew's SDL2, which is SDL3's compatibility layer. Built here for both architectures, so that the one
-      # program and the libraries beside it have both.
-      - name: Restore SDL2 and SDL2_ttf
-        id: sdl
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/sdl2
-          key: sdl2-universal-${{ runner.os }}-2.32.10-ttf-2.24.0-vendored-licenses-v2
-
+      # As the CI does (the same releases, checked by the same hashes) and not Homebrew's SDL2, which is SDL3's compatibility layer. Built cleanly from source for both architectures
+      # without reading or writing GitHub Actions caches, so that the one program and the libraries beside it have both architectures from hash-verified upstream sources.
       - name: Build SDL2 2.32.10 and SDL2_ttf 2.24.0 from source (arm64 and x86_64)
-        if: steps.sdl.outputs.cache-hit != 'true'
         run: |
           mkdir -p "$RUNNER_TEMP/sdl-src" && cd "$RUNNER_TEMP/sdl-src"
           curl -fsSL -o SDL2.tar.gz https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-2.32.10.tar.gz
@@ -220,7 +220,7 @@ jobs:
           cmake -S SDL2_ttf-2.24.0 -B ttf-build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl2" -DCMAKE_PREFIX_PATH="$HOME/sdl2" -DCMAKE_OSX_ARCHITECTURES="$ANTS_MACOS_ARCHITECTURES" -DSDL2TTF_VENDORED=ON -DSDL2TTF_HARFBUZZ=ON -DSDL2TTF_SAMPLES=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5
           cmake --build ttf-build
           cmake --install ttf-build
-          # The license texts of what the app carries, kept in the cached prefix (the sources are gone when the cache is used): SDL2 and SDL2_ttf, and the FreeType and HarfBuzz that SDL2_ttf has inside it
+          # The license texts of what the app carries, copied into the SDL2 install prefix: SDL2 and SDL2_ttf, and the FreeType and HarfBuzz that SDL2_ttf has inside it
           lic="$HOME/sdl2/licenses"
           mkdir -p "$lic/SDL2" "$lic/SDL2_ttf" "$lic/freetype" "$lic/harfbuzz"
           cp SDL2-2.32.10/LICENSE.txt "$lic/SDL2/"
@@ -258,7 +258,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install SDL2, SDL2_ttf and Ninja
@@ -303,7 +303,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Collect the packages of the three systems
