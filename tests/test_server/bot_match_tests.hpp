@@ -133,14 +133,14 @@ void run_bot_match_tests() {
         RoomSpec open = bots_only_spec("BM-OPEN", 2);
         open.public_room = true;
         ASSERT_TRUE(!w.mgr.create_room(open, w.now).ok);
-        RoomSpec fog = bots_only_spec("BM-FOG", 2);
-        fog.fog = true;
-        ASSERT_TRUE(!w.mgr.create_room(fog, w.now).ok);
         RoomSpec twice = bots_only_spec("BM-TWICE", 2);
         twice.bots[1].seat = 0;
         ASSERT_TRUE(!w.mgr.create_room(twice, w.now).ok);
         ASSERT_TRUE(w.mgr.list(w.now).empty());
         ASSERT_TRUE(w.mgr.create_room(bots_only_spec("BM-OK", 2), w.now).ok);
+        RoomSpec fog = bots_only_spec("BM-FOG", 2);
+        fog.fog = true;
+        ASSERT_TRUE(w.mgr.create_room(fog, w.now).ok);                               // bots play fairly under Fog of War (Issue #74)
         // a room with a person still needs one: the rule of the other rooms is unchanged
         RoomSpec all = spec_of("BM-ALL", 2);
         all.bots = {ai::BotSpec{0, "standard", ai::Level::Medium}, ai::BotSpec{1, "standard", ai::Level::Medium}};

@@ -348,7 +348,7 @@ private:
 }  // namespace
 
 void run_net_tests() {
-    TEST_CASE("AI5.1 Room: A Bot Takes A Seat And Counts As A Player, Its Thumb Is Good And Nobody Waits For It; A Person Cannot Take A Bot's Seat Or Name; Fog And A Bot Exclude Each Other") {
+    TEST_CASE("AI5.1 Room: A Bot Takes A Seat And Counts As A Player, Its Thumb Is Good And Nobody Waits For It; A Person Cannot Take A Bot's Seat Or Name; Fog And A Bot Can Be Combined") {
         {   // a host alone with a bot can start: one person and one bot
             HostLobby lobby;
             lobby.set_map("TINY.LVL");
@@ -498,19 +498,20 @@ void run_net_tests() {
             room2.run(300);
             ASSERT_EQ(room2.host.room().slots[1].name, "Bots R Us");
         }
-        {   // fog and a bot exclude each other, whichever comes first
+        {   // fog and a bot can be combined in either order (Issue #74: fair Fog-of-War bots)
             HostLobby lobby;
             lobby.set_map("TINY.LVL");
             ASSERT_TRUE(lobby.add_bot(1, "Bot (Medium)"));
             lobby.set_fog(true);
-            ASSERT_FALSE(lobby.fog());                                                                      // refused: it stays off
+            ASSERT_TRUE(lobby.fog());
             lobby.remove_bot(1);
             lobby.set_fog(true);
             ASSERT_TRUE(lobby.fog());
-            ASSERT_FALSE(lobby.add_bot(1, "Bot (Medium)"));                                                 // refused: the room has fog
-            ASSERT_FALSE(lobby.has_bot());
-            lobby.set_fog(false);
             ASSERT_TRUE(lobby.add_bot(1, "Bot (Medium)"));
+            ASSERT_TRUE(lobby.has_bot());
+            lobby.set_fog(false);
+            ASSERT_FALSE(lobby.fog());
+            ASSERT_TRUE(lobby.has_bot());
         }
         {   // the wire: a room with a bot slot round-trips (protocol 6 has the slot state), an unknown state is refused
             RoomMsg r;
@@ -713,10 +714,11 @@ void run_net_tests() {
         ASSERT_FALSE(host.net.add_bot(0, "Bot (Medium)"));                                                  // the host's own seat
         ASSERT_TRUE(host.net.add_bot(2, "Bot (Medium)"));
         ASSERT_FALSE(host.net.add_bot(2, "Bot (Hard)"));
-        host.net.set_fog(true);                                                                             // refused while a bot sits in the room: the option stays off, the line says why
+        host.net.set_fog(true);                                                                             // fog is allowed with bots (Issue #74); toggle back off for the clear-map match below
+        ASSERT_TRUE(host.net.room().fog);
+        host.net.set_fog(false);
         ASSERT_FALSE(host.net.room().fog);
         t.pump();
-        ASSERT_TRUE(host.net.status_text().find("Fog of War") != std::string::npos);
         Machine& bob = t.add("Bob");
         ASSERT_TRUE(bob.net.join("127.0.0.1", host.net.listen_port(), "Bob", 2));                           // it asks for the bot's seat and gets the first free one
         ASSERT_TRUE(t.run_until([&]() {
