@@ -227,7 +227,7 @@ void run_room_bot_tests() {
             hall.step(1000);
             ASSERT_TRUE(server.status("ALONE-NOFILL").state == server::RoomState::Waiting && server.status("ALONE-NOFILL").bots.empty());
         }
-        {   // Fog of War: the server refuses the bots and says so; the room is not started
+        {   // Fog of War: fair Fog-of-War bots (Issue #74) seat bots and start the match with Fog enabled
             Server server;
             server::RoomSpec spec;
             spec.code = "ALONE-FOG";
@@ -242,12 +242,10 @@ void run_room_bot_tests() {
             Hall hall{server, &app, {}};
             ASSERT_TRUE(hall.until([&]() { return app.net()->phase() == net::NetGame::Phase::Room && app.net()->is_leader(); }, 8000));
             click_start(app);
-            ASSERT_TRUE(hall.until([&]() { return app.net()->status_text() == net::kNoticeFillFog; }, 8000));      // the notice of the room is on the status line
-            ASSERT_EQ(app.map_select().room().status, std::string(net::kNoticeFillFog));
-            ASSERT_TRUE(app.net()->pregame_chat().size() == 1 && app.net()->pregame_chat()[0].notice());
-            hall.step(1500);
-            ASSERT_TRUE(server.status("ALONE-FOG").state == server::RoomState::Waiting && server.status("ALONE-FOG").bots.empty());
-            ASSERT_EQ(app.state(), AppState::MapSelect);
+            ASSERT_TRUE(hall.until([&]() { return app.state() == AppState::Playing; }, 12000));
+            ASSERT_TRUE(server.status("ALONE-FOG").state == server::RoomState::Running && server.status("ALONE-FOG").bots.size() == 3);
+            ASSERT_TRUE(app.sim().is_fog_of_war_enabled());
+            app.quit();
         }
     } TEST_END();
 
@@ -940,7 +938,7 @@ void run_room_chat_ui_tests() {
         ASSERT_TRUE(bob.net.chat("in the match"));
         ASSERT_TRUE(hall.until([&]() { return app.hud().chat_transcript("t").find("Bob: in the match\n") != std::string::npos; }, 8000));
         app.quit();
-        // the room's notices are not part of the log: a fill in a room with Fog of War is refused with a notice, the match then starts with the people who are there
+        // a fill in a room with Fog of War seats bots cleanly (Issue #74 fair Fog-of-War bots) with no refusal notice
         Server fog_server;
         server::RoomSpec fog_spec;
         fog_spec.code = "CHATUI-4";
@@ -960,9 +958,10 @@ void run_room_chat_ui_tests() {
         fog_hall.step(700);
         fog_app.room_key_down(SDLK_s, 0, false);
         ASSERT_TRUE(fog_hall.until([&]() { return fog_app.state() == AppState::Playing && cat.net.phase() == net::NetGame::Phase::Playing; }, 15000));
-        ASSERT_TRUE(!fog_app.net()->pregame_chat().empty() && fog_app.net()->pregame_chat()[0].notice());        // the room did say it
-        ASSERT_EQ(fog_app.hud().chat_transcript("t").find(net::kNoticeFillFog), std::string::npos);              // the match's log does not repeat it
-        ASSERT_EQ(fog_app.sim().roster_mask(), 0x03);
+        ASSERT_TRUE(fog_app.net()->pregame_chat().empty());
+        ASSERT_EQ(fog_app.hud().chat_transcript("t").find(net::kNoticeFillFog), std::string::npos);
+        ASSERT_TRUE(fog_app.sim().is_fog_of_war_enabled());
+        ASSERT_EQ(fog_app.sim().roster_mask(), 0x0F);
         fog_app.quit();
     } TEST_END();
 
@@ -971,7 +970,7 @@ void run_room_chat_ui_tests() {
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Medium, false), std::string("Press START: the empty seats get Medium bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Easy, false), std::string("Press START: the empty seats get Easy bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Hard, false), std::string("Press START: the empty seats get Hard bots."));
-        ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Hard, true), std::string("Fog of War is on, so START seats no bots."));
+        ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::Hard, true), std::string("Press START: the empty seats get Hard bots."));
         ASSERT_EQ(net::NetGame::start_prompt(net::FillLevel::None, false), std::string("Press START when all players' thumbs have appeared."));
         {   // the leader of a server's room, and a guest of it
             Server server;
@@ -1016,7 +1015,7 @@ void run_room_chat_ui_tests() {
             Hall hall{server, &app, {}};
             ASSERT_TRUE(hall.until([&]() { return app.net()->phase() == net::NetGame::Phase::Room && app.net()->is_leader(); }, 8000));
             hall.step(100);
-            ASSERT_EQ(app.map_select().room().status, std::string("Fog of War is on, so START seats no bots."));
+            ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Hard bots."));
             app.quit();
         }
         {   // the host of a room on the local network
@@ -1402,7 +1401,7 @@ void run_room_chat_ui_tests() {
         app.quit();
     } TEST_END();
 
-    TEST_CASE("N5.58 The Host Of A Room On The Local Network With A Fill Level And Fog Of War: START Seats No Bots And The Status Line Says Why (\"Bots cannot play with Fog of War.\"); With A Guest In The Room The Match Starts Without Bots, Alone It Is The Can't-Go Cue") {
+    TEST_CASE("N5.58 The Host Of A Room On The Local Network With A Fill Level And Fog Of War (Issue #74): START Seats Fair Fog-Filtered Bots And Starts With Fog Enabled") {
         ApplicationConfig cfg = headless_config();
         cfg.net_role = ApplicationConfig::NetRole::Host;
         cfg.net_port = 0;
@@ -1415,21 +1414,17 @@ void run_room_chat_ui_tests() {
         app.map_select().set_selected_index(0);
         app.net()->set_fog(true);                                                              // (what the Fog of War: On button does for a host)
         for (int i = 0; i < 30; ++i) app.pump_network(0.010f);
-        ASSERT_EQ(app.map_select().room().status, std::string("Fog of War is on, so START seats no bots."));       // the prompt says it before anybody presses anything
-        app.map_select().handle_key_down(SDLK_RETURN);                                        // alone: no bots with fog, one person: the can't-go cue
-        for (int i = 0; i < 3; ++i) app.pump_network(0.010f);
-        ASSERT_EQ(app.map_select().room().status, std::string(net::kNoticeFillFog));          // the notice replaced the prompt at once: START said no, and why
-        for (uint8_t seat = 1; seat < 4; ++seat) ASSERT_TRUE(app.net()->room().slots[seat].state == net::SlotState::Empty);
-        ASSERT_FALSE(app.map_select().is_locked());
-        ASSERT_EQ(app.net()->phase(), net::NetGame::Phase::Room);
+        ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Medium bots."));
         Peer bob;
         ASSERT_TRUE(bob.net.join("127.0.0.1", app.net()->listen_port(), "Bob"));
         Duo duo{app, bob};
         ASSERT_TRUE(duo.until([&]() { return app.net()->room().slots[1].state == net::SlotState::Client && app.net()->room().slots[1].rtt_ms != net::kRttUnknown; }, 8000));
         app.map_select().handle_key_down(SDLK_RETURN);
         ASSERT_TRUE(duo.until([&]() { return app.state() == AppState::Playing && bob.net.phase() == net::NetGame::Phase::Playing; }, 8000));
-        ASSERT_EQ(app.sim().roster_mask(), 0x03);                                              // two people, no bots
-        ASSERT_TRUE(app.bots() == nullptr);
+        ASSERT_EQ(app.sim().roster_mask(), 0x0F);                                              // two people + two fog-filtered bots
+        ASSERT_TRUE(app.sim().is_fog_of_war_enabled());
+        ASSERT_TRUE(app.bots() != nullptr);
+        ASSERT_EQ(app.bots()->seat_mask(), 0x0C);
         app.quit();
     } TEST_END();
 

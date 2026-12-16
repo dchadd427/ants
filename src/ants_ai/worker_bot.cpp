@@ -6,6 +6,8 @@ void WorkerBot::start(const BotContext& context) {
     seat_ = context.seat;
     profile_ = context.profile;
     map_ = context.map;
+    ledger_.set_rank(kHarvest, 1);
+    ledger_.set_rank(kExplore, 2);
 }
 
 void WorkerBot::think(const BotView& view, Orders& orders) {
@@ -25,6 +27,7 @@ void WorkerBot::think(const BotView& view, Orders& orders) {
     if (map == nullptr) return;                                  // without the analysis of the map there is nothing to plan with (the controller always hands it over)
     ledger_.forget_missing(view.mine());
     TaskContext context{view, orders, ledger_, profile_, *map, seat_};
+    if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context);
 }
 
@@ -33,6 +36,7 @@ void WorkerBot::on_command(const sim::Command& command, Fate fate, uint64_t tick
         deny_after_ = fate == Fate::Sent ? tick + 12u : 0u;      // sent: it takes a few ticks to be applied (a room: 100 - 190 ms); never sent: ask again at the next look
         return;
     }
+    explore_.on_command(command, fate, tick);
     harvest_.on_command(command, fate, tick);
 }
 

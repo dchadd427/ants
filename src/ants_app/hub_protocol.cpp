@@ -266,7 +266,7 @@ HubPresence hub_presence_for_room(const net::RoomMsg& room, std::string_view roo
         } else if (room.plan[s] == net::PlanKind::Easy ||
                    room.plan[s] == net::PlanKind::Medium ||
                    room.plan[s] == net::PlanKind::Hard) {
-            if (!room.fog) ++bots;
+            ++bots;
         } else if (room.plan[s] == net::PlanKind::Open) {
             ++open_colors;
         }

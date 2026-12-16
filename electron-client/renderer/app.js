@@ -3533,9 +3533,7 @@
     const gameMode = patch.mode !== undefined
       ? (patch.mode === 1 ? 1 : 0)
       : ((patch.gameMode !== undefined ? patch.gameMode : state.lobby.gameMode) === '187' ? 1 : 0);
-    const hasBots = kinds.some((k) => k >= NET.PLAN.Easy && k <= NET.PLAN.Hard);
-    const wantFog = patch.fog !== undefined ? Boolean(patch.fog) : Boolean(state.lobby.fog);
-    const fog = hasBots ? false : wantFog;
+    const fog = patch.fog !== undefined ? Boolean(patch.fog) : Boolean(state.lobby.fog);
     state.lobby.fog = fog;
     const title = sanitizeRoomTitleSafe(patch.title !== undefined ? patch.title : state.lobby.roomTitle);
     state.lobby.roomTitle = title;
@@ -4592,19 +4590,13 @@
     }
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
-      const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
-      if (hasBotsInLobby && state.lobby.fog) {
-        state.lobby.fog = false;
-      }
       const nextFog = state.lobby.fog ? 'on' : 'off';
-      const fogDisabled = !isLeader || hasBotsInLobby;
+      const fogDisabled = !isLeader;
       if (fogSel.disabled !== fogDisabled) fogSel.disabled = fogDisabled;
       if ((fogDisabled || document.activeElement !== fogSel) && fogSel.value !== nextFog) fogSel.value = nextFog;
       fogSel.title = !isLeader
         ? 'Host controls Fog of War'
-        : (hasBotsInLobby
-          ? 'Remove bots to enable Fog of War'
-          : 'Enable Fog of War');
+        : 'Enable Fog of War';
     }
     const cdSel = $('lobbyCountdownSelect');
     if (cdSel) {
@@ -6235,7 +6227,7 @@
       startCardSeconds: Number(state.lobby.countdown),
       teams: localTeamsArg,
       gameMode: state.lobby.gameMode,
-      fog: bots.length === 0 && Boolean(state.lobby.fog),
+      fog: Boolean(state.lobby.fog),
       lighting: state.lobby.lighting,
       teamColors: state.lobby.customColors.slice(),
       userInitiated: true,
@@ -8585,11 +8577,9 @@
     const fogSel = $('lobbyFogSelect');
     if (fogSel) {
       fogSel.addEventListener('change', (ev) => {
-        const hasBotsInLobby = state.lobby.seats.some((s) => s && typeof s.role === 'string' && s.role.startsWith('bot-'));
         const nextEnabled = ev.target.value === 'on' || ev.target.value === 'tactical';
-        if ((state.lobby.connected && !state.lobby.isLeader) || (nextEnabled && hasBotsInLobby)) {
+        if (state.lobby.connected && !state.lobby.isLeader) {
           fogSel.value = state.lobby.fog ? 'on' : 'off';
-          if (hasBotsInLobby) showToast('Remove bots to enable Fog of War.', true);
           return;
         }
         state.lobby.fog = nextEnabled;

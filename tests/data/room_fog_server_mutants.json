@@ -1,5 +1,5 @@
 {
-  "note": "The private half of tests/data/room_fog_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, a plan with fog and a computer player is refused as a whole and the leader is told, bots and fog never mix in a Room message, the rematch keeps fog, the list says it, the restart record's head and the live board say what the match's Start says) and the page's (a plan that says nothing of fog keeps the room's, the switch is the leader's, the question that turning fog on asks, the bot choices of the menus, the tag of a card, the exchange of two colors keeps the room's game type and fog). Page mutants run their node checks; the others build test_lobby, test_lockstep and test_server first.",
+  "note": "The private half of tests/data/room_fog_mutants.json (tools/mutate.py runs it together with the public half): the mutants of files that are not in the public repository, and the ones that only a test that is not there catches. Mutants of Fog of War in a lobby room's plan (network protocol 28, docs/PLAY_MATCH_SETUP.md 'Fog of War') for tools/mutate.py (docs/TESTING.md, 'Mutation checks'): the room's rules (only the leader's plan sets fog, the rematch keeps fog, the list says it, the restart record's head and the live board say what the match's Start says; Fog+Bot mutual exclusion lifted by Issue #74) and the page's (a plan that says nothing of fog keeps the room's, the switch is the leader's, the tag of a card, the exchange of two colors keeps the room's game type and fog). Page mutants run their node checks; the others build test_lobby, test_lockstep and test_server first.",
   "mutants": [
     {
       "id": "page_plan_without_fog_is_clear",
@@ -7,27 +7,6 @@
       "old": "var fog = plan.fog === undefined ? !!r.fog : plan.fog;",
       "new": "var fog = plan.fog === undefined ? false : plan.fog;",
       "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-    },
-    {
-      "id": "page_sends_bots_with_fog",
-      "file": "web/front/lobby_net.js",
-      "old": "if (typeof fog !== 'boolean' || (fog && hasBotKind(kinds))) return false;",
-      "new": "if (typeof fog !== 'boolean') return false;",
-      "test": "node tests/scripts/web_lobby_client_check.js web/front/lobby_net.js"
-    },
-    {
-      "id": "page_room_with_fog_and_bot_is_read",
-      "file": "web/front/lobby_net.js",
-      "old": "if (m.fog === 1 && ((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)) return null;",
-      "new": "",
-      "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
-    },
-    {
-      "id": "page_room_with_fog_and_a_seated_bot_is_read",
-      "file": "web/front/lobby_net.js",
-      "old": "((m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard) || slots[p].state === SLOT.Bot)",
-      "new": "(m.plan[p] >= PLAN.Easy && m.plan[p] <= PLAN.Hard)",
-      "test": "node tests/scripts/web_lobby_net_check.js web/front/lobby_net.js tests/data/lobby_messages.txt"
     },
     {
       "id": "page_fog_byte_is_not_the_plans_last",

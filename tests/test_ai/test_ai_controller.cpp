@@ -756,15 +756,14 @@ void run_controller_tests() {
             ASSERT_EQ(std::string(c.bot(1)->kind()), "idle");
             const BotController::SeatStats& none = c.stats(0);                           // a seat without a bot: all zero
             ASSERT_TRUE(none.decisions == 0 && none.released == 0 && none.filtered == 0 && c.pending(0) == 0);
-            // Fog of War: a bot would see through it
+            // Fog of War: fair Fog-of-War bots (Issue #74) are accepted with a strictly fog-filtered view
             sim::SimulationEngine fog;
             fog.set_fog_of_war_enabled(true);
             start_match(fog, "TINY", 1, 0x03);
             RecordingSink fog_sink(fog);
             BotController fc(fog, 1);
-            ASSERT_FALSE(fc.add(spec_of(1, Level::Medium), fog_sink, why));
-            ASSERT_TRUE(why.find("Fog of War") != std::string::npos);
-            ASSERT_EQ(fc.seat_mask(), 0u);
+            ASSERT_TRUE(fc.add(spec_of(1, Level::Medium), fog_sink, why) && why.empty());
+            ASSERT_EQ(fc.seat_mask(), 0x02u);
         }
         {   // reproducible from the match seed (nothing else is read): two runs leave the same commands at the same ticks, another seed does not
             auto trace = [](uint32_t match_seed) {

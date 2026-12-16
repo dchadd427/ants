@@ -3,6 +3,8 @@
 add_library(ants_ai STATIC
     bot.cpp
     bot_view.cpp
+    fog_memory.cpp
+    explore_task.cpp
     map_info.cpp
     island_info.cpp
     reach_guard.cpp

@@ -283,6 +283,7 @@ public:
 
     /// True once the solid bits come from an LVL file (init_from_level); part of the state hash
     bool exact_solid_bits() const noexcept { return exact_solid_bits_; }
+    void set_exact_solid_bits(bool on) noexcept { exact_solid_bits_ = on; }
 
     /// Is the graphic (the animation template) of this tile id loaded? SetTile (FUN_01007352) refuses to place a layer-2 tile whose template is missing, after it has cleared the
     /// cell's old object. A level loads the template of every id whose dictionary entry is not "." and of the 62 ids of the forced table (0x1001ba8); a world made by hand has all.
@@ -387,6 +388,7 @@ public:
 
     // ---- Food objects (Ants.exe FUN_01008c63 / FUN_010076b6 / FUN_01009f06 / FUN_01008ca0 / FUN_0100fdf8) ----
     const std::vector<FoodObject>& food_objects() const noexcept { return food_objects_; }
+    std::vector<FoodObject>& food_objects_mut() noexcept { return food_objects_; }
     /// FUN_01008c63: the FIRST object (table order) whose anchor is `anchor`; -1 when there is none.
     int32_t food_object_first_at(TileCoord anchor) const noexcept;
     /// The rules number 13 (docs/GAME_REVERSE_ENGINEERING.md 5.40, "A lunchbox on the anchor of an emptied record"): the first object of the table with that anchor that still has a unit left, and when none has one the first object

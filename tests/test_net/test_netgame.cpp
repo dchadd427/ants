@@ -916,17 +916,16 @@ void run_room_chat_tests() {
             ASSERT_TRUE(host.net.room().slots[3].state == SlotState::Empty);
             ASSERT_TRUE(t.run_until([&]() { return t.machines[1]->net.room().slots[3].state == SlotState::Empty; }, 3000));
         }
-        {   // Fog of War: bots would see through it
+        {   // Fog of War: fair Fog-of-War bots (Issue #74) fill empty seats cleanly
             Table t;
             Machine& host = t.add("Alice");
             ASSERT_TRUE(host.net.host(0, "Alice", true));
             host.net.set_map("TINY.LVL");
             host.net.set_fog(true);
             t.run(200);
-            ASSERT_EQ(host.net.fill_bots(FillLevel::Medium), size_t{0});
-            ASSERT_EQ(host.net.status_text(), std::string(kNoticeFillFog));
-            ASSERT_FALSE(host.net.can_start());
-            for (uint8_t seat = 1; seat < 4; ++seat) ASSERT_TRUE(host.net.room().slots[seat].state == SlotState::Empty);
+            ASSERT_EQ(host.net.fill_bots(FillLevel::Medium), size_t{3});
+            ASSERT_TRUE(host.net.can_start());
+            for (uint8_t seat = 1; seat < 4; ++seat) ASSERT_TRUE(host.net.room().slots[seat].state == SlotState::Bot);
         }
         {   // a guest that has not been welcomed, a machine that is off: nothing to fill
             sim::SimulationEngine sim;
@@ -975,18 +974,15 @@ void run_room_chat_tests() {
             t.run(20);
             ASSERT_EQ(bob.net.status_text(), std::string("short"));
         }
-        {   // the fog refusal of the host's own fill: the status line has the notice the moment fill_bots said no, and the next update keeps it
+        {   // the host's own fill with Fog of War enabled seats bots cleanly (Issue #74)
             Table t;
             Machine& host = t.add("Alice");
             ASSERT_TRUE(host.net.host(0, "Alice", true));
             host.net.set_map("TINY.LVL");
             host.net.set_fog(true);
             t.run(200);
-            ASSERT_TRUE(host.net.status_text() != std::string(kNoticeFillFog));
-            ASSERT_EQ(host.net.fill_bots(FillLevel::Hard), size_t{0});
-            ASSERT_EQ(host.net.status_text(), std::string(kNoticeFillFog));                  // (no update between: the line is there at once)
-            t.run(100);
-            ASSERT_EQ(host.net.status_text(), std::string(kNoticeFillFog));
+            ASSERT_EQ(host.net.fill_bots(FillLevel::Hard), size_t{3});
+            ASSERT_TRUE(host.net.can_start());
         }
     } TEST_END();
     TEST_CASE("N3.21 The Status-Line Mirror Of The Waiting Room's Chat Can Be Turned Off (The 16:9 Setup Screen's Chat Box Shows The Lines): On By Default, A Guest's Status Shows The Latest Line Of Somebody Else's; Off, The Lines Still Arrive (Events, The Log, The Queue) And The Status Line Keeps The Standing Prompt; Switching It On Again Brings The Mirror Back For The Next Line") {

@@ -120,7 +120,6 @@ void HostLobby::set_map(const std::string& map_name) {
 
 void HostLobby::set_fog(bool fog) {
     if (phase_ != Phase::Room || fog == room_.fog) return;
-    if (fog && has_bot()) return;                                // a bot would see through the fog: with a bot in the room it stays off
     room_.fog = fog;
     broadcast_room();
 }
@@ -148,7 +147,7 @@ bool HostLobby::has_bot() const noexcept {
 
 bool HostLobby::add_bot(uint8_t seat, const std::string& name) {
     if (phase_ != Phase::Room || seat >= sim::MAX_PLAYERS || room_.slots[seat].state != SlotState::Empty) return false;
-    if (room_.fog || players() >= cfg_.max_players) return false;
+    if (players() >= cfg_.max_players) return false;
     guests_[seat] = Guest{};
     room_.slots[seat].state = SlotState::Bot;
     room_.slots[seat].name = bot_name(name);
@@ -449,7 +448,6 @@ void HostLobby::cancel() {
 bool HostLobby::start(uint32_t seed, uint64_t map_hash, uint32_t now_ms, const sim::StartTeams& teams) {
     if (!can_start()) return false;
     if (cfg_.lobby_room && !everyone_in_game()) return false;    // (a page cannot load a map, and a seat that is held has no machine: the owner starts when every person is a game)
-    if (room_.fog && has_bot()) return false;                    // (set_fog and add_bot keep this from happening: the last line of defence)
     uint8_t roster = 0;
     for (uint8_t s = 0; s < sim::MAX_PLAYERS; ++s) roster = static_cast<uint8_t>(roster | (room_.slots[s].state != SlotState::Empty ? 1u << s : 0u));
     const sim::StartTeamsPlan plan = sim::plan_start_teams(teams, roster);
@@ -1065,7 +1063,7 @@ bool HostLobby::reopen(const Rematch& r, uint32_t now_ms) {
     if (!cfg_.lobby_room || phase_ != Phase::Room || players() != 0 || !pending_.empty() || r.people.empty()) return false;
     if (!sim::valid_seat_teams(r.seat_teams) || !sim::valid_game_mode(r.mode) || !valid_room_title(r.room_title) || !valid_lighting(r.lighting) || !valid_packed_colors(r.custom_colors)) return false;
     for (const PlanKind k : r.plan) {
-        if (static_cast<uint8_t>(k) > kPlanKindLast || (r.fog && plan_fill_level(k) != FillLevel::None)) return false;      // (and no bot with fog)
+        if (static_cast<uint8_t>(k) > kPlanKindLast) return false;
     }
     uint8_t seats = 0;
     for (size_t i = 0; i < r.people.size(); ++i) {
@@ -1241,13 +1239,8 @@ void HostLobby::rename(uint8_t seat, const std::string& raw, const std::string& 
 }
 
 // A plan of the leader (already heard: the leader, an open room, within the budget): the map when the server offers it, what each color is, the teams, the game mode and (protocol 28) Fog of War. The room is shown to
-// everybody when something changed. False when the room refuses the plan as a whole, and nothing of it is taken: Fog of War and a computer player never go together (a bot would see through the fog), so a plan
-// that has fog and a color that is a bot (Easy, Medium, Hard), or a room that seats a bot, is refused and the leader is told why, with the words of every other refusal of that rule.
+// everybody when something changed. Fair Fog-of-War bots (Issue #74) allow Fog of War together with bots.
 bool HostLobby::apply_plan(const PlanMsg& plan) {
-    if (plan.fog && (plan.has_bot() || has_bot())) {
-        notify(room_.leader, kNoticeFillFog);
-        return false;
-    }
     bool changed = false;
     if (!plan.map_name.empty()) {                                // ("" keeps the map; a map that the server does not offer keeps it too)
         const std::string file = map_choice_ ? map_choice_(plan.map_name) : plan.map_name;

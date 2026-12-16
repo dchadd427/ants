@@ -362,19 +362,24 @@ void run_lobby_room_tests() {
         w.run(300);
         ASSERT_TRUE(w.status("fog00001").fog && pia.lobby->room().fog && bob.lobby->room().fog);
         ASSERT_TRUE(status_to_json(w.status("fog00001")).get("fog").as_bool_or(false));
-        // a plan with fog and a computer player: the whole plan is refused (the map stays, fog stays), and the leader alone is told in the room's words
+        // a plan with fog and a computer player is accepted cleanly (Issue #74 fair Fog-of-War bots)
         pia.room_chat.clear();                                                       // (the fixture's client keeps what the room said in room_chat)
         bob.room_chat.clear();
         w.run(1000);
-        net::PlanMsg bad = plan_msg({K::Open, K::Medium, K::Nobody, K::Nobody}, net::kNoTeam, net::kNoTeam, "SMALL.LVL");
-        bad.fog = true;
-        ASSERT_TRUE(pia.lobby->request_plan(bad));
+        net::PlanMsg with_bot = plan_msg({K::Open, K::Open, K::Medium, K::Nobody}, net::kNoTeam, net::kNoTeam, "SMALL.LVL");
+        with_bot.fog = true;
+        ASSERT_TRUE(pia.lobby->request_plan(with_bot));
         w.run(300);
-        ASSERT_TRUE(w.status("fog00001").fog && pia.lobby->room().map_name == "TINY.LVL" && pia.lobby->room().plan[1] == K::Open);
-        std::vector<std::string> told;
-        for (const net::ChatLine& l : pia.room_chat) told.push_back(l.notice() ? l.text : "(a line of " + l.name + ")");
-        ASSERT_TRUE(told.size() == 1 && told[0] == net::kNoticeFillFog);
+        ASSERT_TRUE(w.status("fog00001").fog && pia.lobby->room().map_name == "SMALL.LVL" && pia.lobby->room().plan[2] == K::Medium);
+        ASSERT_TRUE(pia.room_chat.empty());
         ASSERT_TRUE(bob.room_chat.empty());
+        // switch back to TINY.LVL without the bot for the 2-player human fog match below
+        w.run(1000);
+        net::PlanMsg two_human = plan_msg({K::Open, K::Open, K::Nobody, K::Nobody}, net::kNoTeam, net::kNoTeam, "TINY.LVL");
+        two_human.fog = true;
+        ASSERT_TRUE(pia.lobby->request_plan(two_human));
+        w.run(300);
+        ASSERT_TRUE(w.status("fog00001").fog && pia.lobby->room().map_name == "TINY.LVL" && pia.lobby->room().plan[2] == K::Nobody);
         w.run(1000);
         w.pages_ready();                                                             // (protocol 27: the START waits for the other pages' Ready)
         ASSERT_TRUE(pia.lobby->request_start());

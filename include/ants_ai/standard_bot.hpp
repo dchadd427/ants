@@ -41,6 +41,7 @@
 #include "ants_ai/contact_task.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_ai/brawl_task.hpp"
+#include "ants_ai/explore_task.hpp"
 #include "ants_ai/field_task.hpp"
 #include "ants_ai/fight_plan.hpp"
 #include "ants_ai/free_thief_task.hpp"
@@ -114,7 +115,8 @@ private:
           idle_jobs_(kIdleJobs, tactics_),
           power_stand_(kPowerStand, tactics_),
           fight_plan_(kFightPlan, tactics_),
-          strip_(kStrip, tactics_) {
+          strip_(kStrip, tactics_),
+          explore_(kExplore) {
         thief_guard_.attach(&walls_);
         island_.attach(&harvest_);
         expedition_.attach(&island_);
@@ -174,6 +176,7 @@ public:
     const PowerStandTask& power_stand() const noexcept { return power_stand_; }
     const FightPlanTask& fight_plan() const noexcept { return fight_plan_; }
     const StripTask& strip() const noexcept { return strip_; }
+    const ExploreTask& explore() const noexcept { return explore_; }
     FreeThiefTask& free_thief_for_labs() noexcept { return free_thief_; }
     /// Whether the bot plays the gate goals on this map (Medium and Hard, a walled map that the island play does not own; known after the first look)
     bool gate_map() const noexcept { return tactics_.gate_map; }
@@ -238,6 +241,7 @@ public:
     static constexpr TaskId kPowerStand = 33;
     static constexpr TaskId kFightPlan = 34;
     static constexpr TaskId kStrip = 35;
+    static constexpr TaskId kExplore = 36;
     static constexpr TaskId kHeal = kHealTaskId;                  // (23: tasks.hpp names it for the tasks that leave a carrier to it)
 
 private:
@@ -405,6 +409,7 @@ private:
     PowerStandTask power_stand_;
     FightPlanTask fight_plan_;
     StripTask strip_;
+    ExploreTask explore_;
     RefusalMemory refusals_;
     void note_repeat(const sim::Command& command, uint64_t tick);
     void note_refused_carriers(const BotView& view);

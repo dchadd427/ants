@@ -131,7 +131,6 @@ CreateResult RoomManager::create_room(RoomSpec spec, uint32_t now_ms) {
     // A bots-only room (RoomSpec::bots_only; the server's own match of computer players) seats a bot at every seat of the room and nobody else, and holds no seat
     if (spec.bots_only && (spec.bots.size() != spec.players || spec.lobby || spec.public_room || spec.reconnect)) return fail(400, "bots_only: every seat is a bot, and the room is no lobby, no public room and holds no seats");
     if (!spec.bots.empty()) {
-        if (spec.fog) return fail(400, "bots cannot play with Fog of War: a bot would see through it");
         if (!spec.bots_only && spec.bots.size() >= spec.players) return fail(400, "bots: at least one of the room's players must be a person (players " + std::to_string(spec.players) + ", bots " + std::to_string(spec.bots.size()) + ")");
         uint8_t seats = 0;
         for (const ai::BotSpec& b : spec.bots) {

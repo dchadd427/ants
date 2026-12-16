@@ -22,7 +22,7 @@ Vision is stamped using integer-exact circular distance checks (`dx^2 + dy^2 <= 
 - **Stolen food narrowed vision:** An ant carrying stolen enemy food (`ant.is_holding() && ant.is_thief_steal`) suffers `-kStolenFoodSightPenalty` (`-3` tiles -> radius `3`, clamped to `>= kMinAntSightRadius = 2`), creating raid tension and counterplay.
 - **Ally sharing:** Allied teams immediately share live Active Vision (`2`) and keep explored tiles as Shroud (`1`) when vision moves away or an alliance breaks.
 
-## Simulation API (Shared by Viewer & Future Fog-Aware Bots)
+## Simulation API (Shared by Viewer & Fog-Aware Bots)
 
 Defined in [`include/ants_sim/sim_engine.hpp`](../include/ants_sim/sim_engine.hpp):
 
@@ -53,4 +53,14 @@ Lockstep determinism is preserved: `state_hash()` does not hash fog state, and `
 ## CLI & Lobby Integration
 
 - **CLI:** `--fog` enables Fog of War (`Tactical3State`); `--fog-mode <off|tactical|classic>` selects the explicit mode (refused with `--tutorial`).
-- **Desktop (Electron) & Web Lobby:** The lobby **Rules** bar includes a **Fog of War** selector (`Off` / `Tactical (3-State)`) synchronized via `PlanMsg.fog`, with automatic mutual-exclusion guards when bots are present and `--fog` / `?fog=tactical` forwarding for solo local matches.
+- **Desktop (Electron) & Web Lobby:** The lobby **Rules** bar includes a **Fog of War** selector (`Off` / `Tactical (3-State)`) synchronized via `PlanMsg.fog`, supported alongside bots across solo, host/LAN, dedicated server, Electron, and web matches (`--fog` / `?fog=tactical`).
+
+## Fair Fog-of-War Bots (`ants_ai`)
+
+- **Strict Per-Seat `FogMemory` & Fog-Filtered `BotView` (`include/ants_ai/fog_memory.hpp`, `src/ants_ai/fog_memory.cpp`, `src/ants_ai/bot_view.cpp`):** Each bot seat maintains a fog-sanitized `sim::Grid` and `MapInfo` synced exclusively through `SimulationEngine::tile_visibility(seat, x, y)`:
+  - `0 = Unexplored`: modeled as neutral walkable grass; live `sim.grid()` is never read.
+  - `1 = Shroud`: retains remembered terrain, bridges, anthills, and observed food snapshots; clears ephemeral power-ups and enemy/neutral bombs & fire walls (retaining only own/allied ones) and hides all enemy ants.
+  - `2 = Active Vision`: syncs live terrain, food, flower droppers, ants, items, and enemy units.
+- **`BotController::allowed()` & `BotView::predict_ack()`:** Use the sanitized fog grid and visibility-filtered ant lists when Fog of War is active so command pre-validation cannot leak hidden enemies, hills, or power-ups.
+- **Scouting (`ExploreTask`, `src/ants_ai/explore_task.cpp`) & Fog-Aware `Memory` (`src/ants_ai/tactics.cpp`):** Bots dispatch scouts into 8x8 sectors prioritizing Unexplored frontier tiles and stale Shroud, while `Memory` tracks observed piles and hills and expires depleted piles when re-observed empty in Active Vision.
+- **Anti-Cheat Guarantee (`tests/test_ai/test_fog_bots.cpp`):** CI verifies bit-identical command streams across bot difficulties when enemies, bombs, fires, power-ups, and food are mutated in Unexplored or Shroud tiles.

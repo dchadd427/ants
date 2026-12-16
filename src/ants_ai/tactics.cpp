@@ -691,6 +691,35 @@ void Memory::update(const BotView& v, const MapInfo& map) {
             else wall_seen_.erase(key);
         }
     }
+
+    // Fog-aware intel memory: record genuinely observed piles & hills, refreshing/expiring piles when re-observed in Active Vision.
+    for (uint8_t t = 0; t < sim::MAX_PLAYERS; ++t) {
+        const HillInfo& h = map.hill(t);
+        if (!h.present) continue;
+        if (!hill_discovered(t)) {
+            discovered_hills_.push_back(ObservedHill{t, h.origin, v.tick()});
+        }
+    }
+    for (const PileView& p : v.piles()) {
+        if (!v.is_tile_visible(p.anchor)) continue;
+        auto it = std::find_if(observed_piles_.begin(), observed_piles_.end(), [&](const ObservedPile& o) {
+            return o.anchor == p.anchor && o.lunchbox == p.lunchbox;
+        });
+        if (it == observed_piles_.end()) {
+            observed_piles_.push_back(ObservedPile{p.anchor, p.remaining, p.value, p.lunchbox, v.tick()});
+        } else {
+            it->remaining = p.remaining;
+            it->value = p.value;
+            it->last_seen = v.tick();
+        }
+    }
+    observed_piles_.erase(std::remove_if(observed_piles_.begin(), observed_piles_.end(), [&](const ObservedPile& o) {
+        if (!v.is_tile_visible(o.anchor)) return false;
+        for (const PileView& p : v.piles()) {
+            if (p.anchor == o.anchor && p.lunchbox == o.lunchbox && p.remaining > 0) return false;
+        }
+        return true;  // re-observed in Active Vision and now depleted: expire entry
+    }), observed_piles_.end());
 }
 
 const FlowerLog* Memory::flower(sim::TileCoord drop) const noexcept {

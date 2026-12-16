@@ -19,6 +19,7 @@
 #include <cstdint>
 
 #include "ants_ai/bot.hpp"
+#include "ants_ai/explore_task.hpp"
 #include "ants_ai/tasks.hpp"
 
 namespace ants::ai {
@@ -32,17 +33,20 @@ public:
 
     /// For the tests and the reports
     const HarvestTask& harvest() const noexcept { return harvest_; }
+    const ExploreTask& explore() const noexcept { return explore_; }
     /// Invitations answered with a Deny (proposed; the controller decides what is released)
     uint32_t denials() const noexcept { return denials_; }
 
 private:
     static constexpr TaskId kHarvest = 1;
+    static constexpr TaskId kExplore = 2;
 
     uint8_t seat_{0};
     Profile profile_{};
     const MapInfo* map_{nullptr};
     AntLedger ledger_;
     HarvestTask harvest_{kHarvest};
+    ExploreTask explore_{kExplore};
     uint32_t denials_{0};
     uint64_t deny_after_{0};                 // no second Deny before this tick: the first is on its way (or was just applied)
 };

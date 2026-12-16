@@ -410,9 +410,8 @@ void NetGame::refresh_status() {
     }
 }
 
-std::string NetGame::start_prompt(FillLevel level, bool fog) {
+std::string NetGame::start_prompt(FillLevel level, bool /*fog*/) {
     if (level == FillLevel::None) return str::text(str::kPressStart);
-    if (fog) return "Fog of War is on, so START seats no bots.";
     return "Press START: the empty seats get " + fill_level_title(level) + " bots.";
 }
 
@@ -431,11 +430,11 @@ struct StartFacts {
     std::string vs;                                       // "Green + Red vs Blue + Black"
 };
 
-StartFacts start_facts(const FillPlan& plan, const sim::StartTeams& teams, const RoomMsg& room, bool fog) {
+StartFacts start_facts(const FillPlan& plan, const sim::StartTeams& teams, const RoomMsg& room, bool /*fog*/) {
     StartFacts f;
     f.bots = plan.any();
-    f.fog = fog && f.bots;
-    if (!f.fog) f.seats = plan_fill_seats(plan, room, sim::MAX_PLAYERS);       // (the client does not know how many players the room expects: the cap is the server's)
+    f.fog = false;
+    f.seats = plan_fill_seats(plan, room, sim::MAX_PLAYERS);       // (the client does not know how many players the room expects: the cap is the server's)
     size_t empty_seats = 0;
     for (uint8_t seat = 0; seat < sim::MAX_PLAYERS; ++seat) {
         if (room.slots[seat].state == SlotState::Empty) ++empty_seats;

@@ -137,7 +137,7 @@ void run_bot_tests() {
         }
     } TEST_END();
 
-    TEST_CASE("S3.62 Bots And Fog Of War Never Mix: A Fill Request In A Room With Fog Is Refused And The Leader Is Told Why (A Notice From The Room, To The Leader Only); One Person Alone Stays In The Waiting Room, Two Start Without Bots; A Room Specification With Bots And Fog Is A 400") {
+    TEST_CASE("S3.62 Bots And Fog Of War Work Together (Issue #74): A Fill Request In A Room With Fog Seats Bots And Starts With Fog Enabled; A Room Specification With Bots And Fog Succeeds") {
         {
             World w;
             RoomSpec spec = spec_of("FOG-1", 4);
@@ -146,19 +146,10 @@ void run_bot_tests() {
             Client& ann = w.connect("Ann", "FOG-1");
             w.run(500);
             ASSERT_TRUE(ann.lobby->request_start(net::FillLevel::Hard));
-            w.run(1500);
+            w.run(2500);
             RoomStatus s = w.status("FOG-1");
-            ASSERT_TRUE(s.state == RoomState::Waiting && s.bots.empty() && s.joined == 1);
-            ASSERT_EQ(said(ann.room_chat), (std::vector<std::string>{std::string("255||") + net::kNoticeFillFog}));
-            ASSERT_TRUE(ann.room_chat[0].notice());
-            Client& bob = w.connect("Bob", "FOG-1");
-            w.run(500);
-            ASSERT_TRUE(ann.lobby->request_start(net::FillLevel::Medium));                  // two people: the match goes on without bots, and the leader is told again
-            w.run(2000);
-            s = w.status("FOG-1");
-            ASSERT_TRUE(s.state == RoomState::Running && s.bots.empty() && s.joined == 2 && ann.sim.is_fog_of_war_enabled());
-            ASSERT_EQ(ann.room_chat.size(), size_t{2});
-            ASSERT_TRUE(bob.room_chat.empty());                                              // the notice is the leader's alone
+            ASSERT_TRUE(s.state == RoomState::Running && s.bots.size() == 3 && s.joined == 4 && ann.sim.is_fog_of_war_enabled());
+            ASSERT_TRUE(ann.room_chat.empty());
         }
         {
             World w;
@@ -166,7 +157,7 @@ void run_bot_tests() {
             spec.fog = true;
             spec.bots = {ai::BotSpec{1, "standard", ai::Level::Medium}};
             const CreateResult made = w.mgr.create_room(spec, w.now);
-            ASSERT_TRUE(!made.ok && made.http_status == 400 && made.error.find("Fog") != std::string::npos);
+            ASSERT_TRUE(made.ok && made.http_status == 201);
         }
     } TEST_END();
 
@@ -357,7 +348,7 @@ void run_bot_tests() {
             ASSERT_TRUE(s.state == RoomState::Running && s.joined == 2 && s.bots.empty() && s.names[1] == "Bob");
             ASSERT_EQ(bob.sim.roster_mask(), 0x03);
         }
-        {   // Fog of War: no bot is seated (the leader is told, as in protocol 11), and the teams of the same request still count for the people who play
+        {   // Fog of War: bots are seated cleanly alongside teams (Issue #74)
             World w;
             RoomSpec spec = spec_of("PS-8", 4);
             spec.fog = true;
@@ -369,12 +360,11 @@ void run_bot_tests() {
             ASSERT_TRUE(ann.lobby->request_start(fill_of(FillLevel::None, FillLevel::None, FillLevel::None, FillLevel::Hard), sim::StartTeams{true, 0, 1}));
             w.run(2500);
             const RoomStatus s = w.status("PS-8");
-            ASSERT_TRUE(s.state == RoomState::Running && s.bots.empty() && s.joined == 3);
-            ASSERT_EQ(said(ann.room_chat), (std::vector<std::string>{std::string("255||") + net::kNoticeFillFog}));      // the leader alone is told about the bots, and nothing about the teams: they were made
-            ASSERT_TRUE(said(bob.room_chat).empty() && said(cat.room_chat).empty());
+            ASSERT_TRUE(s.state == RoomState::Running && s.bots.size() == 1 && s.joined == 4 && ann.sim.is_fog_of_war_enabled());
+            ASSERT_TRUE(said(ann.room_chat).empty() && said(bob.room_chat).empty() && said(cat.room_chat).empty());
             ASSERT_EQ(s.teams, std::string("0+1"));
-            ASSERT_EQ(std::string(1, static_cast<char>('0' + s.allies[0])) + static_cast<char>('0' + s.allies[1]) + static_cast<char>('0' + s.allies[2]), std::string("104"));       // seat 0 and 1 are a team, seat 2 plays alone
-            ASSERT_TRUE(ann.sim.alliance_of(0) == 1 && ann.sim.alliance_of(1) == 0 && ann.sim.alliance_of(2) == sim::ALLIANCE_NONE);
+            ASSERT_EQ(std::string(1, static_cast<char>('0' + s.allies[0])) + static_cast<char>('0' + s.allies[1]) + static_cast<char>('0' + s.allies[2]) + static_cast<char>('0' + s.allies[3]), std::string("1032"));
+            ASSERT_TRUE(ann.sim.alliance_of(0) == 1 && ann.sim.alliance_of(1) == 0 && ann.sim.alliance_of(2) == 3 && ann.sim.alliance_of(3) == 2);
         }
     } TEST_END();
 
@@ -799,8 +789,7 @@ void run_bot_tests() {
                              R"({"map":"TINY.LVL","bots":[{"seat":"1","bot":"easy"}]})", R"({"map":"TINY.LVL","bots":[{"seat":1,"bot":7}]})",
                              R"({"map":"TINY.LVL","bots":[{"seat":1,"bot":"expert"}]})", R"({"map":"TINY.LVL","players":4,"bots":[{"seat":1,"bot":"easy"},{"seat":1,"bot":"hard"}]})",           // a seat twice (with room for a person, so that only this is wrong)
                              R"({"map":"TINY.LVL","players":2,"bots":[{"seat":1,"bot":"easy"},{"seat":2,"bot":"easy"}]})",      // no seat left for a person
-                             R"({"map":"TINY.LVL","players":3,"bots":[{"seat":0,"bot":"easy"},{"seat":1,"bot":"easy"},{"seat":2,"bot":"easy"}]})",
-                             R"({"map":"TINY.LVL","fog":true,"bots":[{"seat":1,"bot":"easy"}]})"};
+                             R"({"map":"TINY.LVL","players":3,"bots":[{"seat":0,"bot":"easy"},{"seat":1,"bot":"easy"},{"seat":2,"bot":"easy"}]})"};
         for (const char* body : bad) {
             r = call("POST", "/rooms", body);
             ASSERT_EQ(r.status, 400);

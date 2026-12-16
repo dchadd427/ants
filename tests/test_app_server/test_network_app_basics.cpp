@@ -525,23 +525,16 @@ void run_bot_tests() {
         ASSERT_EQ(normal.sim().roster_mask(), 0x0F);
     } TEST_END();
 
-    TEST_CASE("AI6.5 Fog Of War And Bots: START Is Refused With The Reason On The Setup Screen And On stderr; Without Fog It Starts; A Game Without --bot Plays With Fog As Ever And Has No Controller") {
+    TEST_CASE("AI6.5 Fog Of War And Bots (Issue #74): START Succeeds With Fog Enabled And Fair Fog-Filtered BotController; A Game Without --bot Plays With Fog As Ever And Has No Controller") {
         ApplicationConfig cfg = headless_config();
         cfg.bots = {bot_spec("1")};
         Application app;
         ASSERT_TRUE(app.init(cfg));
         click_fog(app, true);
         ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
-        ASSERT_FALSE(app.start_game("Original-Ants/Maps/SMALL.LVL"));
-        ASSERT_EQ(app.state(), AppState::MapSelect);
-        ASSERT_TRUE(app.bots() == nullptr);
-        ASSERT_TRUE(app.map_select().room().status.find("Fog of War") != std::string::npos);                              // the prompt line of the setup screen says why
-        click_fog(app, false);
-        ASSERT_FALSE(app.map_select().is_fog_of_war_enabled());
         ASSERT_TRUE(app.start_game("Original-Ants/Maps/SMALL.LVL"));
         ASSERT_EQ(app.state(), AppState::Playing);
-        ASSERT_TRUE(app.map_select().room().status.empty());                                                               // the refusal is gone
-        ASSERT_TRUE(app.bots() != nullptr && !app.sim().is_fog_of_war_enabled());
+        ASSERT_TRUE(app.bots() != nullptr && app.sim().is_fog_of_war_enabled());
         // no --bot: fog works, nothing of the bots exists
         ApplicationConfig none = headless_config();
         Application normal;
@@ -719,7 +712,7 @@ void run_bot_tests() {
         app.quit();
     } TEST_END();
 
-    TEST_CASE("AI6.6 Room With A Bot: The Host's Setup Screen Shows The Bot, Fog Is Refused, START Runs The Bot On The Host's Machine, The Guest Stays Bit-Identical Without Any Bot Code") {
+    TEST_CASE("AI6.6 Room With A Bot: The Host's Setup Screen Shows The Bot, Fog Toggles Cleanly With Bots (Issue #74), START Runs The Bot On The Host's Machine, The Guest Stays Bit-Identical Without Any Bot Code") {
         ApplicationConfig cfg = headless_config();
         cfg.net_role = ApplicationConfig::NetRole::Host;
         cfg.net_port = 0;
@@ -734,7 +727,10 @@ void run_bot_tests() {
         ASSERT_TRUE(app.map_select().room().seats[2].thumb == MapSelectScreen::Thumb::Good);
         ASSERT_TRUE(app.net()->room().slots[2].state == net::SlotState::Bot);
         ASSERT_TRUE(app.bots() == nullptr);                                                                                // no match yet
-        click_fog(app, true);                                                                                              // refused: a bot would see through it, the screen shows Off again
+        click_fog(app, true);                                                                                              // fair Fog-of-War bots (Issue #74): fog toggles on with a bot seated
+        ASSERT_TRUE(app.net()->room().fog);
+        ASSERT_TRUE(app.map_select().is_fog_of_war_enabled());
+        click_fog(app, false);
         ASSERT_FALSE(app.net()->room().fog);
         ASSERT_FALSE(app.map_select().is_fog_of_war_enabled());
         Peer bob;

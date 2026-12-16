@@ -151,24 +151,18 @@ void run_room_chat_box_tests() {
         app.quit();
     } TEST_END();
 
-    TEST_CASE("N5.61 The Chat Box Styles A Room's Own Notice As A Notice (A Line Of The Server, Not Of A Player: No Name In Front, The Status Text's Smaller Size) And A Player's Line As A Message; The Status Line Has The Prompt Of The Fog Room, Not A Copy Of The Notice") {
+    TEST_CASE("N5.61 The Chat Box Styles A Room's Own Notice As A Notice (A Line Of The Server, Not Of A Player: No Name In Front, The Status Text's Smaller Size) And A Player's Line As A Message; A Fog Room Shows The Fill Prompt Cleanly") {
         BoxRoom d;
         ASSERT_TRUE(open_leader(d, "BOX-NOTE", Aspect::Wide16x9, net::FillLevel::Easy, true, false));
         Application& app = d.app;
         ASSERT_TRUE(app.map_select().chat_panel().visible && app.map_select().chat_panel().lines.empty());
-        ASSERT_EQ(app.map_select().room().status, std::string("Fog of War is on, so START seats no bots."));
-        app.room_key_down(SDLK_s, 0, false);                                                    // START of a leader alone with a fill in a fog room: the server says that bots cannot play with fog
-        ASSERT_TRUE(d.hall.until([&]() { return app.map_select().chat_panel().lines.size() == 1; }, 8000));
-        ASSERT_EQ(panel_lines(app), (std::vector<std::string>{std::string("! ") + net::kNoticeFillFog}));
-        ASSERT_TRUE(app.map_select().chat_panel().lines[0].notice);
-        d.hall.step(30);
-        ASSERT_EQ(app.map_select().room().status, std::string("Fog of War is on, so START seats no bots."));      // (no copy of the notice on the status line)
+        ASSERT_EQ(app.map_select().room().status, std::string("Press START: the empty seats get Easy bots."));
         ASSERT_TRUE(d.peer.net.join("127.0.0.1", d.server.port(), "Bob", 255, "BOX-NOTE"));
         ASSERT_TRUE(d.hall.until([&]() { return d.peer.net.phase() == net::NetGame::Phase::Room; }, 8000));
         ASSERT_TRUE(d.peer.net.chat("hi"));
-        ASSERT_TRUE(d.hall.until([&]() { return app.map_select().chat_panel().lines.size() == 2; }, 8000));
-        ASSERT_EQ(panel_lines(app), (std::vector<std::string>{std::string("! ") + net::kNoticeFillFog, "Bob: hi"}));
-        ASSERT_TRUE(app.map_select().chat_panel().lines[0].notice && !app.map_select().chat_panel().lines[1].notice);
+        ASSERT_TRUE(d.hall.until([&]() { return app.map_select().chat_panel().lines.size() == 1; }, 8000));
+        ASSERT_EQ(panel_lines(app), (std::vector<std::string>{"Bob: hi"}));
+        ASSERT_FALSE(app.map_select().chat_panel().lines[0].notice);
         app.quit();
     } TEST_END();
 
@@ -311,10 +305,10 @@ void run_room_chat_box_tests() {
             ASSERT_EQ(footer(app), none);
             app.quit();
         }
-        {   // a fog room seats no bots: the footer would promise what START does not do
+        {   // a fog room seats bots cleanly (Issue #74): the footer shows the fill level
             BoxRoom d;
             ASSERT_TRUE(open_leader(d, "BOX-FILL-FOG", Aspect::Wide16x9, net::FillLevel::Medium, true, true));
-            ASSERT_EQ(footer(d.app), none);
+            ASSERT_EQ(footer(d.app), (std::vector<std::string>{"Empty seats at START:", "Medium bots"}));
             d.app.quit();
         }
         {   // a guest cannot START: nothing, whatever its own --fill-bots says

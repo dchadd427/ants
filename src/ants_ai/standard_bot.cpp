@@ -70,6 +70,7 @@ void StandardBot::start(const BotContext& context) {
     ledger_.set_rank(kFightPlan, kRankFight);                     // (the ants that strike with an edge or are pulled back: taken from the economy, the guard, the walls and the like, never from a fight)
     ledger_.set_rank(kPowerStand, kRankGates);                    // (the ant that stands on a power-up: taken from the economy, the pick-up trips and the fights; nothing takes it back, a stander is immune and not for work)
     ledger_.set_rank(kFerry, kRankGuard);                         // (the Swimmers that carry food: the island task takes one when a bridge is wanted)
+    ledger_.set_rank(kExplore, kRankGuard);                       // (Fog of War scouting: takes idle/spare ants from economy; fights/walls/power-ups preempt it)
 }
 
 void StandardBot::think(const BotView& view, Orders& orders) {
@@ -98,6 +99,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     // 0. the game type 187 has no food: the whole fight is the brawl's (docs/BOT_PLAY.md, "187: the brawl")
     if (tactics_.plan.brawl187 && view.game_mode() == sim::GameMode::Kills187) {
         brawl_.step(context);
+        if (view.fog_of_war()) explore_.step(context);
         return;
     }
     tactics_.memory.update(view, *map);
@@ -287,6 +289,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         harvest_.set_pile_limits(island_.pile_limits());                                    // and one ant at a time on a bridge
         if (island_.take_reask()) harvest_.reask_soon();                                    // a bridge was finished: the economy asks the map again now
     }
+    if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context);
     // (cg=0 is the bot as it was: no guard either. On a walled map (the gate play, the field breach) the tasks order ants to places behind the walls that they are about to open with fire and bombs:
     // there the orders are theirs to judge, as before)
@@ -526,6 +529,7 @@ void StandardBot::on_proposed(const sim::Command& command, Fate fate, uint64_t t
     power_stand_.on_command(command, fate, tick);
     gate_.on_command(command, fate, tick);
     aid_.on_command(command, fate, tick);
+    explore_.on_command(command, fate, tick);
     harvest_.on_command(command, fate, tick);
 }
 

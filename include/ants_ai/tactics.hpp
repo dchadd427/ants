@@ -691,6 +691,22 @@ struct FlowerLog {
     uint32_t chance(uint32_t kinds) const noexcept;
 };
 
+/// A food pile observed by this bot (tracked across Fog of War shroud and refreshed/expired when re-observed in Active Vision).
+struct ObservedPile {
+    sim::TileCoord anchor{};
+    uint16_t remaining{0};
+    uint16_t value{0};
+    bool lunchbox{false};
+    uint64_t last_seen{0};
+};
+
+/// An anthill discovered by this bot in Active Vision (or own/allied hill at match start).
+struct ObservedHill {
+    uint8_t team{0};
+    sim::TileCoord origin{};
+    uint64_t discovered_tick{0};
+};
+
 class Memory {
 public:
     /// Called once at every look, before the tasks: compares the view with the previous one
@@ -733,6 +749,16 @@ public:
         const auto it = attacking_.find(ant);
         return it != attacking_.end() && now_ <= it->second + window;
     }
+    /// Genuinely observed food piles (refreshed when re-observed in Active Vision; expired when seen depleted).
+    const std::vector<ObservedPile>& observed_piles() const noexcept { return observed_piles_; }
+    /// Genuinely discovered anthills (own/allied and any enemy hills seen in Active Vision).
+    const std::vector<ObservedHill>& discovered_hills() const noexcept { return discovered_hills_; }
+    bool hill_discovered(uint8_t team) const noexcept {
+        for (const ObservedHill& h : discovered_hills_) {
+            if (h.team == team) return true;
+        }
+        return false;
+    }
 
 private:
     struct Last {
@@ -759,6 +785,8 @@ private:
     uint64_t last_loss_{0};
     std::map<std::pair<int32_t, int32_t>, uint64_t> wall_seen_;   // (x, y) of a wall tile of the thief hole -> the tick it was first seen
     std::vector<FlowerLog> flowers_;                               // the flower droppers whose droplets have been seen
+    std::vector<ObservedPile> observed_piles_;                     // genuinely observed piles (refreshed/expired on re-observation)
+    std::vector<ObservedHill> discovered_hills_;                   // genuinely discovered hills
 };
 
 /// Where the bot stands in the match by the score boxes (what a person reads on the screen): its own box (its score plus its ally's), the leader (the highest box of the teams that are
