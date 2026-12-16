@@ -1,4 +1,5 @@
 #include "ants_ai/standard_bot.hpp"
+#include "ants_ai/bot_trace.hpp"
 
 #include "ants_ai/reach_guard.hpp"
 #include "ants_ai/team_up.hpp"
@@ -78,6 +79,8 @@ void StandardBot::start(const BotContext& context) {
     seat_ = context.seat;
     profile_ = context.profile;
     map_ = context.map;
+    trace_ = context.trace;
+    trace_prev_owner_.clear();
     if (styled_) {                                              // the style (the pinned one, or one drawn from the seat's own generator) and the bot's own variations
         BotRng rng(mix64(context.rng_seed ^ 0x57A1E57A1Eull));
         style_ = requested_style_ != Style::Random ? requested_style_ : draw_style(level_, rng);
@@ -173,6 +176,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         brawl_.step(context);
         if (view.fog_of_war()) explore_.step(context);
         if (tactics_.plan.r5_tactics) survival_.veto(context);
+        if (trace_ != nullptr) emit_trace_look(view, orders, true, false, false, false);
         return;
     }
     if (!tactics_.plan.r5_tactics) tactics_.memory.update(view, *map);
@@ -394,12 +398,16 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     // there the orders are theirs to judge, as before)
     if (plan.reach_guard && plan.cantgo_aware && !tactics_.gate_map && !tactics_.field_map) {
         for (const sim::Command& refused : ReachGuard::filter(view, seat_, orders)) {
+            if (trace_ != nullptr) emit_bot_trace_suppress(*trace_, now, seat_, "reach_guard", refused);
             on_command(refused, Fate::Filtered, now);                                       // the tasks are told, as for a click that the controller refuses
             fight_.unreachable(refused);                                                    // and a fight that sent ants where no walk goes is over
         }
     }
     if (plan.refusal_memory) {
-        for (const sim::Command& refused : refusals_.filter(view, orders)) on_command(refused, Fate::Filtered, now);        // (the click that was refused before: the tasks are told, as for one that the controller refuses)
+        for (const sim::Command& refused : refusals_.filter(view, orders)) {
+            if (trace_ != nullptr) emit_bot_trace_suppress(*trace_, now, seat_, "refusal_memory", refused);
+            on_command(refused, Fate::Filtered, now);                                       // (the click that was refused before: the tasks are told, as for one that the controller refuses)
+        }
     }
     if (!tactics_.gate_map && !tactics_.field_map) detour_.apply(view, plan, profile_, orders);        // the last look: the walk round a bomb of another team (BombDetour)
     if (plan.score_discipline) {
@@ -408,25 +416,29 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         kept.reserve(intents.size());
         for (Intent& in : intents) {
             const sim::TileCoord tile{in.command.tile_x, in.command.tile_y};
-            bool drop = !in.pickup && in.chain == 0 && (in.command.type == sim::CommandType::GroupMove || in.command.type == sim::CommandType::GroupAttack) && view.powerup_at(tile) != nullptr;
-            if (!drop && in.chain == 0 && in.command.type == sim::CommandType::GroupSpecial) {
+            const char* drop_reason = nullptr;
+            if (!in.pickup && in.chain == 0 && (in.command.type == sim::CommandType::GroupMove || in.command.type == sim::CommandType::GroupAttack) && view.powerup_at(tile) != nullptr) {
+                drop_reason = "score_discipline_powerup";
+            }
+            if (drop_reason == nullptr && in.chain == 0 && in.command.type == sim::CommandType::GroupSpecial) {
                 for (const AntView& a : view.mine()) {
                     if (a.tile == tile) {
-                        drop = true;
+                        drop_reason = "score_discipline_occupied_special";
                         break;
                     }
                 }
-                if (!drop) {
+                if (drop_reason == nullptr) {
                     for (const AntView& e : view.others()) {
                         if (e.tile == tile) {
-                            drop = true;
+                            drop_reason = "score_discipline_occupied_special";
                             break;
                         }
                     }
                 }
-                if (!drop && view.dying_at(tile)) drop = true;
+                if (drop_reason == nullptr && view.dying_at(tile)) drop_reason = "score_discipline_occupied_special";
             }
-            if (drop) {
+            if (drop_reason != nullptr) {
+                if (trace_ != nullptr) emit_bot_trace_suppress(*trace_, now, seat_, drop_reason, in.command);
                 on_command(in.command, Fate::Filtered, now);
                 continue;
             }
@@ -435,6 +447,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
         intents.swap(kept);
     }
     if (plan.r5_tactics) survival_.veto(context);
+    if (trace_ != nullptr) emit_trace_look(view, orders, false, fallback, gate_breaching, raiding);
 }
 
 // The gate play is on where the start analysis (GateInfo) finds every pile walled off from the seat's hill, also with the power-ups taken, and the island play (water, bridges, flights over channels)
@@ -633,6 +646,120 @@ void StandardBot::on_proposed(const sim::Command& command, Fate fate, uint64_t t
     harvest_.on_command(command, fate, tick);
     hazard_safety_.on_command(command, fate, tick);
     pursuit_.on_command(command, fate, tick);
+}
+
+void StandardBot::emit_trace_look(const BotView& view, const Orders& orders, bool brawl_mode, bool fallback, bool gate_breaching, bool raiding) {
+    BotTraceLook look;
+    look.tick = view.tick();
+    look.seat = seat_;
+    look.kind = kind();
+    look.level = level_name(level_);
+    look.style = style_name(style_);
+    look.game_mode = view.game_mode();
+    look.score = view.score();
+    look.eggs = view.eggs();
+    look.ticks_left = view.ticks_left();
+    look.surplus = static_cast<uint32_t>(tactics_.surplus);
+
+    if (brawl_mode) {
+        look.phases.push_back("brawl187");
+    } else {
+        if (fallback) look.phases.push_back("fallback");
+        if (tactics_.guard_stance) look.phases.push_back("protect_lead");
+        if (raiding || tactics_.endraid || tactics_.gone_thief) look.phases.push_back("raid_pressure");
+        if (ledger_.count(kThiefGuard) != 0) look.phases.push_back("thief_guard");
+        if (tactics_.wall_demand) look.phases.push_back("wall_demand");
+        if (tactics_.plan.catchup && tactics_.standing.tier >= 1) look.phases.push_back("catchup");
+        if (tactics_.standing.war == 1) look.phases.push_back("war_t1");
+        else if (tactics_.standing.war == 2) look.phases.push_back("war_t2");
+        else if (tactics_.standing.war >= 3) look.phases.push_back("war_t3");
+        if (tactics_.strike_active) look.phases.push_back("strike");
+        if (tactics_.harass_active) look.phases.push_back("harass");
+        if (rush_.active()) look.phases.push_back("rush");
+        if (tactics_.gone) look.phases.push_back("food_gone");
+        if (tactics_.gate_map) look.phases.push_back("gate_map");
+        if (gate_breaching) look.phases.push_back("gate_breaching");
+        if (tactics_.field_map) look.phases.push_back("field_map");
+        if (tactics_.island_play) look.phases.push_back("island_play");
+    }
+
+    const Standing& st = tactics_.standing;
+    look.standing.leader = st.leader;
+    look.standing.leader_score = st.leader_score;
+    look.standing.behind = st.behind;
+    look.standing.ahead = st.ahead;
+    look.standing.deficit = st.deficit;
+    look.standing.pressure = st.pressure;
+    look.standing.tier = st.tier;
+    look.standing.war = st.war;
+    look.standing.guard = st.guard;
+    look.wants = tactics_.wants;
+
+    look.candidates.wall_keeper = tactics_.wall_keeper;
+    look.candidates.raids_launching = raiding;
+    look.candidates.active_raids = static_cast<uint32_t>(ledger_.count(kRaids));
+    look.candidates.active_fights = static_cast<uint32_t>(ledger_.count(kFight));
+    look.candidates.active_heals = static_cast<uint32_t>(ledger_.count(kHeal));
+    look.candidates.active_thief_guards = static_cast<uint32_t>(ledger_.count(kThiefGuard));
+    look.candidates.active_opportunities = static_cast<uint32_t>(ledger_.count(kOpportunity));
+    look.candidates.fight_plan_engagements = fight_plan_.engagements();
+    look.candidates.fight_plan_skipped = fight_plan_.skipped();
+    look.candidates.fight_plan_pulls = fight_plan_.pulls();
+
+    std::map<uint32_t, TaskId> next_owners;
+    look.ants.reserve(view.mine().size());
+    for (const AntView& a : view.mine()) {
+        const TaskId owner = ledger_.owner(a.id);
+        next_owners[a.id] = owner;
+        const auto prev_it = trace_prev_owner_.find(a.id);
+        const TaskId prev = prev_it != trace_prev_owner_.end() ? prev_it->second : kNoTask;
+        const bool retreating = owner == kHeal || owner == kPowerStand || owner == kRetreat || owner == kSurvival || (owner == kIdleJobs && a.hp <= tactics_.plan.idle_heal_hp);
+        if (a.hp <= 4u) ++look.candidates.low_hp_ants;
+        if (retreating) ++look.candidates.retreating_ants;
+
+        BotTraceAnt ta;
+        ta.id = a.id;
+        ta.type = a.type;
+        ta.x = a.tile.x;
+        ta.y = a.tile.y;
+        ta.hp = static_cast<uint8_t>(std::min<uint32_t>(a.hp, 255u));
+        ta.holding = a.holding;
+        ta.task_id = owner;
+        ta.task_name = bot_trace_task_name(owner);
+        ta.prev_task_name = bot_trace_task_name(prev);
+        ta.retreat = retreating;
+        look.ants.push_back(ta);
+
+        if (prev != owner) {
+            BotTraceTransition tr;
+            tr.ant_id = a.id;
+            tr.from_task = bot_trace_task_name(prev);
+            tr.to_task = bot_trace_task_name(owner);
+            tr.hp = ta.hp;
+            tr.x = a.tile.x;
+            tr.y = a.tile.y;
+            look.transitions.push_back(tr);
+        }
+    }
+    trace_prev_owner_.swap(next_owners);
+
+    look.proposed.reserve(orders.intents().size());
+    for (const Intent& in : orders.intents()) {
+        BotTraceIntent ti;
+        ti.type = in.command.type;
+        ti.priority = static_cast<uint8_t>(in.priority);
+        ti.ants = in.command.ants;
+        ti.x = in.command.tile_x;
+        ti.y = in.command.tile_y;
+        ti.pickup = in.pickup;
+        ti.follow_up = in.follow_up;
+        ti.volley = in.volley;
+        ti.chain = in.chain;
+        ti.owner_task = !in.command.ants.empty() ? bot_trace_task_name(ledger_.owner(in.command.ants.front())) : "none";
+        look.proposed.push_back(std::move(ti));
+    }
+
+    emit_bot_trace_look(*trace_, look);
 }
 
 }  // namespace ants::ai

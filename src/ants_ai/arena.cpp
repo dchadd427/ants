@@ -591,6 +591,7 @@ ArenaResult play_match(const ArenaSpec& spec) {
     BotController controller(sim, spec.seed);
     controller.set_start_hold(spec.start_hold);                // (before the seats: it shapes their first look and their bucket)
     controller.set_camera_enabled(spec.camera_enabled);
+    if (spec.trace != nullptr) controller.set_trace_sink(spec.trace);
     for (const BotSpec& b : spec.bots) {
         std::string why;
         const bool ok = spec.factory ? controller.add(b, spec.factory(b), sink, why) : controller.add(b, sink, why);

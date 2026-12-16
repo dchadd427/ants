@@ -248,3 +248,54 @@ Gated on `LevelPlan::r4_tactics` (Hard-only, cleared by `without_score_batch()`,
 3. **Water-Edge Ongoing Fight Flanking Defense & Landward Approach (`standard_tasks_shared.hpp`, `FightTask`, `ThiefGuardTask`, `RetreatTask`, `ContactTask`):**
    - Checks `water_push_danger()` on every tick of ongoing fights (not just new fights or stunned ants) and pulls endangered non-Swimmer defenders sideways via `RetreatTask` (`safe_escape_tile` + mud-humping).
    - Checks `water_backed()` on attack approaches and flanks to `landward_attack_tile()` before striking so Combat Ants do not step onto water-backed tiles while preserving `water_hunt` when pushing enemies into water.
+
+## Decision telemetry (`--bot-trace`)
+
+When diagnosing why a `StandardBot` chose or skipped an action in a match or replay re-simulation (for example why a Fire Ant did not retreat, why a defender chased, or why a command was dropped), pass `--bot-trace <path>` to `bot_arena` or `ants`:
+
+```bash
+# Headless match inspection via bot_arena
+./build/bot_arena --map TREASURE --seeds 23 --ticks 2000 --seat 0=standard:hard --seat 1=standard:hard --bot-trace trace.jsonl
+
+# Post-match replay diagnostic mode (.antsrep -> read-only shadow StandardBot trace + hash verification)
+./build/bot_arena --trace-replay match.antsrep --seat 1=standard:hard --bot-trace trace.jsonl
+# Or pipe directly into the human-readable summary/timeline filter:
+./build/bot_arena --trace-replay match.antsrep | python3 tools/bot_trace_filter.py --summary
+
+# Local desktop/headless match via ants
+./build/ants --map TREASURE.LVL --bot 1:hard --bot-trace trace.jsonl
+```
+
+### Zero-overhead & determinism guarantee
+
+- `BotContext::trace`, `BotController::set_trace_sink()`, and `ArenaSpec::trace` all default to `nullptr`.
+- When `nullptr`, zero telemetry formatting or shadow-map allocations execute.
+- When enabled (`BotTraceSink` / `FileBotTraceSink` / `MemoryBotTraceSink` in `include/ants_ai/bot_trace.hpp`), tracing is strictly read-only: it consumes zero RNG, mutates zero simulation or task state, and guarantees **bit-identical simulation hashes, checkpoints, and commands** compared to tracing off (verified by `AI64.1` in `tests/test_ai/test_ai_trace.cpp`).
+
+### JSONL record schema
+
+Each line is a self-contained JSON object (`LF`-terminated) with `"type"`:
+
+1. **`"look"`** — emitted once per `StandardBot::think()` look:
+   - `tick`, `seat`, `kind`, `level`, `style`, `mode` (`"highest-score"` or `"187"`), `score`, `eggs`, `ticks_left`, `surplus`
+   - `phases`: active tactical phases (`"brawl187"`, `"fallback"`, `"protect_lead"`, `"raid_pressure"`, `"thief_guard"`, `"wall_demand"`, `"catchup"`, `"war_t1"`..`"war_t3"`, `"strike"`, `"harass"`, `"rush"`, `"food_gone"`, `"gate_map"`, `"gate_breaching"`, `"field_map"`, `"island_play"`)
+   - `standing`: `{leader, leader_score, behind, ahead, deficit, pressure, tier, war, guard}`
+   - `wants`: desired typed ant counts `{bomber, fire, thief, combat, swimmer}`
+   - `candidates`: active tactical counts & signals (`wall_keeper`, `raids_launching`, `active_raids`, `active_fights`, `active_heals`, `active_thief_guards`, `active_opportunities`, `fight_plan_engagements`, `fight_plan_skipped`, `fight_plan_pulls`, `low_hp_ants`, `retreating_ants`)
+   - `ants`: per-ant snapshot `{id, t, x, y, hp, hold, task, prev, retreat}`
+   - `transitions`: ants whose `AntLedger` task ownership changed since the previous look `{ant, from, to, hp, x, y}`
+   - `proposed`: intents emitted from this look `{cmd, prio, ants, x, y, owner, ...}`
+2. **`"suppress"`** — intent dropped internally inside `StandardBot` before reaching `BotController`, with exact `reason`: `reach_guard`, `refusal_memory`, `score_discipline_powerup`, or `score_discipline_occupied_special`.
+3. **`"command"`** — command fate in `BotController` (`sent`, `filtered`, `expired`, `pruned`, `superseded`, `rejected`) with exact `reason` (e.g. `ok`, `out_of_bounds`, `powerup_without_pickup`, `special_occupied`, `attack_no_enemy`, `attack_ally`, `attack_on_hill`, `ttl_expired`, `ants_dead`, `newer_order`, `rejected_not_allowed`).
+4. **`"replay_cmd"`** — emitted in `--trace-replay` mode for every recorded command actually issued by a traced seat in the `.antsrep`, with engine `status` (`applied`, `ignored`, `rejected_*`), so actual replay orders can be compared side-by-side against `StandardBot` decisions.
+
+### Filtering & summarizing traces
+
+Use `tools/bot_trace_filter.py` (Python stdlib only) to inspect any JSONL trace:
+
+```bash
+python3 tools/bot_trace_filter.py trace.jsonl --summary
+python3 tools/bot_trace_filter.py trace.jsonl --seat 1 --ants --tick-min 200 --tick-max 800
+python3 tools/bot_trace_filter.py trace.jsonl --phase protect_lead --transitions-only
+python3 tools/bot_trace_filter.py trace.jsonl --type command --reason filtered
+```

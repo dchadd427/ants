@@ -518,6 +518,13 @@ ApplicationConfig Application::parse_arguments(int argc, char* argv[]) {
             } else if (cfg.startup_error.empty()) {
                 cfg.startup_error = "--bot " + std::string(argv[i]) + ": " + why;
             }
+        } else if (std::strcmp(argv[i], "--bot-trace") == 0) {                 // deterministic JSONL bot decision telemetry (docs/BOT_TACTICS.md)
+            if (i + 1 >= argc || argv[i + 1][0] == '\0') {
+                if (cfg.startup_error.empty()) cfg.startup_error = "--bot-trace needs a file path";
+                if (i + 1 < argc) ++i;
+            } else {
+                cfg.bot_trace_path = argv[++i];
+            }
         } else if (std::strcmp(argv[i], "--teams") == 0) {                     // the teams of a game on this computer: ffa | A+B (docs/BOT_PLAY.md, "Alliances")
             std::string why;
             if (i + 1 >= argc) {

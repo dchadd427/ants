@@ -18,6 +18,7 @@
 
 namespace ants::ai {
 
+class BotTraceSink;
 class BotView;
 class MapInfo;
 
@@ -216,6 +217,7 @@ struct BotContext {
     Profile profile;
     uint64_t rng_seed;                   // a seed for the bot's own generator (BotRng): derived from the match seed, the seat and the kind
     const MapInfo* map{nullptr};         // the analysis of the match (owned by the controller, valid as long as the bot is seated); null in a context made by hand
+    BotTraceSink* trace{nullptr};        // optional read-only decision telemetry sink (null = zero overhead; never mutates bot or sim state)
 };
 
 class Bot {
