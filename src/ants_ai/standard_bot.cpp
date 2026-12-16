@@ -159,6 +159,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     const bool gate_breaching = tactics_.gate_map && !tactics_.gate_beside && !fallback && !gate_goals_.exhausted() && !any_reachable_pile && now < kBreachTicks && (view.score() == 0 || gate_goals_.phase() != GateGoalTask::Phase::Idle);
     if (plan.rescue_thief) note_shut_in_thieves(tactics_, view, *map);                       // (the Thieves that are walled in, for the Fire Ant's wish and its walls)
     tactics_.wall_demand = !gate_breaching && wall_demand(tactics_, view, *map);
+    tactics_.sealed_in = plan.r3_tactics && !gate_breaching && standard_detail::own_hill_sealed_by_fire(view, *map, seat_);
     if (tactics_.wall_demand || (plan.rescue_thief && !gate_breaching && !tactics_.shut_in.empty())) tactics_.wants[static_cast<size_t>(sim::AntType::Fire)] = 1;       // (a Fire Ant puts out the walls that shut in an own Thief)
     if (plan.score_discipline && !gate_breaching && view.has_grid() && map->hill(seat_).present) {
         const HillInfo& own_hill = map->hill(seat_);
@@ -269,7 +270,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (plan.plugs && !fallback) plugs_.step(context);                                      // (before the trips: its tile is not theirs, and the ants of the far part are free for it)
     powerups_.step(context);
     bombs_.step(context);
-    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || mines_.jobs() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
+    if (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.mine_home > 0 || (plan.r3_tactics && tactics_.sealed_in) || mines_.jobs() != 0) mines_.step(context);       // (when the plan has no mines the task only gives back what it held)
     const bool raiding = plan.raids || (plan.catchup && st.tier >= plan.catchup_lift_tier) || tactics_.gone || tactics_.endraid;
     raids_.set_launching(raiding);
     if (raiding || ledger_.count(kRaids) != 0) raids_.step(context);                       // (when the pressure falls the raid under way is seen out: the thief is not kept for ever)

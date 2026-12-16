@@ -86,11 +86,43 @@ Strength enemy_strength(const BotView& view, sim::TileCoord centre, int32_t radi
     return out;
 }
 
+Strength base_guard_strength(const BotView& view, const MapInfo& map, uint8_t foe_team, sim::TileCoord centre, int32_t radius, uint32_t cap,
+                             const std::map<uint32_t, uint64_t>* strikers, uint64_t now) {
+    std::vector<std::pair<uint32_t, uint32_t>> near;
+    const uint8_t foe_ally = foe_team < sim::MAX_PLAYERS ? view.rows()[foe_team].ally : sim::ALLIANCE_NONE;
+    for (const AntView& e : view.others()) {
+        if (e.tile.chebyshev_dist(centre) > radius) continue;
+        if (view.ally() < sim::MAX_PLAYERS && e.team == view.ally()) continue;
+        if (e.holding) {
+            bool count = false;
+            const bool home_defender = (e.team == foe_team || (foe_ally < sim::MAX_PLAYERS && e.team == foe_ally)) &&
+                                       e.team < sim::MAX_PLAYERS && map.hill(e.team).present && in_base(map.hill(e.team), e.tile);
+            if (home_defender) {
+                count = true;
+            } else if (strikers != nullptr) {
+                const auto it = strikers->find(e.id);
+                if (e.state == sim::UnitState::Attacking || (it != strikers->end() && now <= it->second + 120u)) count = true;
+            }
+            if (!count) continue;
+        }
+        near.emplace_back(std::max<uint32_t>(e.hp, 1u), blow_damage(e.type));
+    }
+    std::stable_sort(near.begin(), near.end(), [](const auto& x, const auto& y) { return x.first * x.second > y.first * y.second; });
+    Strength out;
+    for (size_t i = 0; i < near.size() && i < cap; ++i) out.add(near[i].first, near[i].second);
+    return out;
+}
+
 bool can_defend(const BotView& view, const AntView& ant, const Tactics& tactics, const AntLedger& ledger, const MapInfo& map, bool struck) {
     const bool in_hit_clip = struck && (ant.state == sim::UnitState::Flinch || ant.state == sim::UnitState::Knockback);
-    if ((!ant.takes_orders() && !in_hit_clip) || ant.state == sim::UnitState::Stunned) return false;
+    const bool cancel_stun = tactics.plan.r3_tactics && struck && ant.state == sim::UnitState::Stunned;
+    if ((!ant.takes_orders() && !in_hit_clip) || (ant.state == sim::UnitState::Stunned && !cancel_stun)) return false;
     if (ant.holding || ant.carried_points > 0 || ant.hp < kMinDefendHp || view.powerup_at(ant.tile) != nullptr) return false;
-    if (tactics.wall_demand && ant.id == tactics.wall_keeper) return false;
+    if (tactics.wall_demand && ant.id == tactics.wall_keeper) {
+        if (!(tactics.plan.r3_tactics && struck)) return false;
+        const Strength nearby = enemy_strength(view, ant.tile, 3, 0u, 3u, &tactics.strikers, view.tick());
+        if (nearby.n > 1u || nearby.value() > static_cast<uint32_t>(ant.hp) * blow_damage(ant.type)) return false;
+    }
     const TaskId owner = ledger.owner(ant.id);
     if (ant.type == sim::AntType::Thief && (ant.state == sim::UnitState::Infiltrating || (owner == StandardBot::kRaids && near_raid_tile(view, map, ant.tile)))) return false;
     if (owner == StandardBot::kIslands || owner == StandardBot::kExpedition) return false;
