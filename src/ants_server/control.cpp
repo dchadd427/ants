@@ -782,11 +782,6 @@ ctl::HttpResponse public_history_service_response(const HistoryStore* history, c
 // players' names are public here (the names that were typed, "Green (Ann)"); no address or room code is in the list or in a file.
 ctl::HttpResponse handle_public_replays(const RoomManager& rooms, const ctl::HttpRequest& request, uint32_t now_ms) {
     if (request.path == "/rejoin-check") return handle_public_rejoin_check(rooms, request);
-    if (request.method != "GET") {
-        ctl::HttpResponse r = error_response(405, "method not allowed");
-        r.headers.emplace_back("Allow", "GET");
-        return r;
-    }
     if (request.path == "/lobbies") return handle_public_lobbies(rooms, request, now_ms);
     if (request.path == "/history" || request.path.compare(0, 9, "/history/") == 0) return public_history_response(rooms.history_store(), rooms.replay_store(), request);
     if (request.path == "/live" || request.path.compare(0, 6, "/live/") == 0) return handle_public_live(rooms, request);

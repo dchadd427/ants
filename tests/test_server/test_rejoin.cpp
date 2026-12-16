@@ -2226,7 +2226,7 @@ void run_way_back_tests() {
             post_lob.method = "POST";
             post_lob.path = "/lobbies";
             const ctl::HttpResponse r_post_lob = handle_public_replays(*w.server.mgr, post_lob, w.server_now());
-            ASSERT_EQ(r_post_lob.status, 405);
+            ASSERT_EQ(r_post_lob.status, 404);
         }
 
         // 4. Finished match returns {"rejoinable":false} for both keys
