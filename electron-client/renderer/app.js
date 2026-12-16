@@ -437,6 +437,7 @@
     desktopAppDetected: false,
     lastBeaconProbeAt: 0,
     globalChatLines: [],
+    pendingUiDeleteCount: 0,
     onlinePlayers: [],
     lastSidebarPlayersSig: '',
     onlineCount: 0,
@@ -1395,6 +1396,20 @@
         getImageDeleteMode: (line) => (chatImagesCtrl ? chatImagesCtrl.getImageDeleteMode(line) : ''),
         requestDeleteImage: (line, triggerEl) => {
           if (chatImagesCtrl) chatImagesCtrl.requestDeleteImage(line, triggerEl);
+        },
+        requestDeleteMessage: (line) => {
+          if (!line || !Number.isInteger(line.id) || line.id <= 0) return false;
+          if (!state.wsAuthenticated) {
+            showToast('Sign in with Discord to moderate chat.', true);
+            return false;
+          }
+          const ok = sendHubWsFrame({ t: 'say', text: `/del ${line.id}` });
+          if (!ok) {
+            showToast('Global chat is offline right now.', true);
+            return false;
+          }
+          state.pendingUiDeleteCount = Math.min(50, (state.pendingUiDeleteCount || 0) + 1);
+          return true;
         },
         showToast,
       })
@@ -6263,6 +6278,7 @@
     }
 
     if (msg.t === 'welcome') {
+      state.pendingUiDeleteCount = 0;
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
       state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
@@ -6324,6 +6340,9 @@
       if (state.activeView === 'lobby') renderLobbyView();
     } else if (msg.t === 'you') {
       const prev = state.discordUser;
+      const prevAuth = Boolean(state.wsAuthenticated);
+      const prevRole = prev ? prev.role || 'none' : 'none';
+      const prevK = prev ? prev.k || '' : '';
       const prevSig = prev ? `${prev.name}|${prev.nick || ''}|${prev.tag || ''}` : '';
       if (msg.you && msg.you.name) {
         state.wsAuthenticated = true;
@@ -6337,8 +6356,12 @@
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
       }
       const next = state.discordUser;
+      const nextAuth = Boolean(state.wsAuthenticated);
+      const nextRole = next ? next.role || 'none' : 'none';
+      const nextK = next ? next.k || '' : '';
       const nextSig = next ? `${next.name}|${next.nick || ''}|${next.tag || ''}` : '';
       const identityChanged = prevSig !== nextSig;
+      const modPrivChanged = prevAuth !== nextAuth || prevRole !== nextRole || prevK !== nextK;
       if (identityChanged) {
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
         if (state.wsAuthenticated) {
@@ -6350,6 +6373,7 @@
       renderPinnedBanner();
       updateProfileHeader();
       renderSidebarPlayers();
+      if (modPrivChanged) renderGlobalChat(false);
       if (state.activeView === 'lobby') renderLobbyView();
       if (chatImagesCtrl) chatImagesCtrl.syncControls();
       if (nameSheetCtrl) nameSheetCtrl.onYouUpdated();
@@ -6364,7 +6388,8 @@
     } else if (msg.t === 'del' && typeof msg.id === 'number') {
       state.globalChatLines = state.globalChatLines.filter((l) => l.id !== msg.id);
       if (chatImagesCtrl) chatImagesCtrl.onLineDeleted(msg.id);
-      renderGlobalChat();
+      if (chatPlusCtrl) chatPlusCtrl.onLineDeleted(msg.id);
+      renderGlobalChat(false);
     } else if (msg.t === 'reply') {
       let text = msg.text || '';
       if (!text && msg.c === 'bots') {
@@ -6405,7 +6430,12 @@
       appendGlobalChatLine('System', text, 'sys');
     } else if (msg.t === 'ok') {
       const okCode = msg.c || msg.action || 'ok';
-      appendGlobalChatLine('System', msg.text || describeHubOk(okCode), 'sys');
+      if (okCode === 'del' && state.pendingUiDeleteCount > 0) {
+        state.pendingUiDeleteCount = Math.max(0, state.pendingUiDeleteCount - 1);
+        showToast('Message deleted.');
+      } else {
+        appendGlobalChatLine('System', msg.text || describeHubOk(okCode), 'sys');
+      }
     } else if (msg.t === 'line' && (typeof msg.text === 'string' || (msg.img && typeof msg.img === 'object'))) {
       appendGlobalChatLine(
         msg.who || msg.name || 'Player',
@@ -6494,6 +6524,10 @@
       }
     } else if (msg.t === 'err') {
       if (chatImagesCtrl) chatImagesCtrl.onWsError(msg.code);
+      if (state.pendingUiDeleteCount > 0) {
+        state.pendingUiDeleteCount = Math.max(0, state.pendingUiDeleteCount - 1);
+        renderGlobalChat(false);
+      }
       appendGlobalChatLine('System', describeHubError(msg.code), 'sys');
     }
   }

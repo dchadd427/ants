@@ -40,6 +40,29 @@
     return 0;
   }
 
+  function canDeleteChatMessage(line, selfInfo) {
+    if (!line || typeof line !== 'object' || !selfInfo || typeof selfInfo !== 'object') return false;
+    if (!selfInfo.authenticated) return false;
+    if (!Number.isInteger(line.id) || line.id <= 0) return false;
+    if (line.sys === true || line.kind === 'sys' || line.whisper || line.kind === 'whisper') return false;
+    if (!isModRole(selfInfo.role)) return false;
+
+    const selfK = typeof selfInfo.k === 'string' ? selfInfo.k : '';
+    const lineK = typeof line.k === 'string' ? line.k : '';
+    const selfName = String(selfInfo.name || '').trim().toLowerCase();
+    const lineAuthor = String(line.author || line.who || line.name || '').trim().toLowerCase();
+    const isOwn = Boolean(
+      (selfK && lineK && selfK === lineK) ||
+      (!lineK && selfName && lineAuthor && selfName === lineAuthor)
+    );
+    if (isOwn) return true;
+
+    const viewerRank = roleRank(selfInfo.role);
+    const targetRole = line.role || (line.mod ? 'mod' : 'none');
+    const targetRank = roleRank(targetRole);
+    return viewerRank > targetRank;
+  }
+
   const COMMANDS = Object.freeze([
     Object.freeze({ name: 'help', usage: '/help [cmd]', desc: 'Show available slash commands', category: 'chat', minRole: 'none', argType: '' }),
     Object.freeze({ name: 'me', usage: '/me <action>', desc: 'Send an emote action line', category: 'chat', minRole: 'none', argType: '' }),
@@ -611,23 +634,40 @@
       !isSelf &&
       viewerRank >= 2 &&
       (viewerRank > targetRank || (v.devMode && viewerRank >= 3));
+    const canDeleteLine =
+      Number.isInteger(p.lineId) &&
+      p.lineId > 0 &&
+      canDeleteChatMessage(
+        { id: p.lineId, role: p.role, mod: p.mod, k: p.k, author: targetName, sys: false },
+        { authenticated: v.authenticated !== false, role: v.selfRole, k: v.selfK, name: v.selfName }
+      );
 
     if (canModerateTarget) {
-      const modItems = [
+      const modItems = [];
+      if (canDeleteLine) {
+        modItems.push({ id: 'delete-message', label: 'Delete Message', icon: '\u2715', danger: true });
+      }
+      modItems.push(
         { id: 'mute-5', label: 'Mute 5m', icon: '\ud83d\udd07' },
         { id: 'mute-15', label: 'Mute 15m', icon: '\ud83d\udd07' },
         { id: 'mute-60', label: 'Mute 1h', icon: '\ud83d\udd07' },
         { id: 'unmute', label: 'Unmute', icon: '\ud83d\udd0a' },
         { id: 'kick', label: 'Kick from Chat', icon: '\u23cf' },
         { id: 'rename', label: 'Reset Name', icon: '\u270e' },
-        { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' },
-      ];
+        { id: 'inspect', label: 'Inspect', icon: '\ud83d\udd0d' }
+      );
       if (isAdminRole(v.selfRole)) {
         modItems.push({ id: 'noimages', label: 'Revoke Image Posting', icon: '\ud83d\uddbc', danger: true });
         modItems.push({ id: 'images', label: 'Restore Image Posting', icon: '\ud83d\uddbc' });
         modItems.push({ id: 'ban', label: 'Ban Player', icon: '\u26d4', danger: true });
       }
       sections.push({ id: 'moderation', label: 'Moderation', items: modItems });
+    } else if (canDeleteLine) {
+      sections.push({
+        id: 'moderation',
+        label: 'Moderation',
+        items: [{ id: 'delete-message', label: 'Delete Message', icon: '\u2715', danger: true }],
+      });
     }
 
     return sections;
@@ -806,6 +846,7 @@
     let activeMenuCleanup = null;
     let activeReactPickerEl = null;
     let activeLongPressRow = null;
+    let armedDelete = null; // { msgId, btn, row, timer }
     let suppressClickUntil = 0;
     let longPressGlobalWired = false;
     let audioCtx = null;
@@ -835,7 +876,43 @@
     }
     wireAudioAutoplayUnlock();
 
+    function disarmDeleteConfirm() {
+      if (!armedDelete) return;
+      const cur = armedDelete;
+      armedDelete = null;
+      if (cur.timer) clearTimeout(cur.timer);
+      if (cur.row && cur.row.classList) {
+        cur.row.classList.remove('is-delete-confirming');
+      }
+      if (cur.btn) {
+        cur.btn.disabled = false;
+        cur.btn.dataset.deleteState = 'idle';
+        cur.btn.textContent = '\u2715';
+        cur.btn.title = 'Delete message';
+        cur.btn.setAttribute('aria-label', 'Delete message');
+        if (cur.btn.classList) cur.btn.classList.remove('is-confirming');
+      }
+    }
+
+    function armDeleteConfirm(msgId, btn, row) {
+      disarmDeleteConfirm();
+      wireLongPressGlobalDismiss();
+      btn.dataset.deleteState = 'confirm';
+      btn.textContent = 'Delete?';
+      btn.title = 'Click again to confirm deletion';
+      btn.setAttribute('aria-label', 'Confirm delete message');
+      if (btn.classList) btn.classList.add('is-confirming');
+      if (row && row.classList) row.classList.add('is-delete-confirming');
+      const timer = setTimeout(() => {
+        if (armedDelete && armedDelete.btn === btn) {
+          disarmDeleteConfirm();
+        }
+      }, 4000);
+      armedDelete = { msgId, btn, row, timer };
+    }
+
     function closeOpenActionsRow() {
+      disarmDeleteConfirm();
       if (!activeLongPressRow) return;
       activeLongPressRow.classList.remove('is-actions-open');
       activeLongPressRow.classList.remove('is-long-pressing');
@@ -846,6 +923,9 @@
       if (longPressGlobalWired || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
       longPressGlobalWired = true;
       document.addEventListener('pointerdown', (ev) => {
+        if (armedDelete && ev && ev.target && armedDelete.btn && ev.target !== armedDelete.btn && !(typeof armedDelete.btn.contains === 'function' && armedDelete.btn.contains(ev.target))) {
+          disarmDeleteConfirm();
+        }
         if (!activeLongPressRow) return;
         if (ev && ev.target && typeof activeLongPressRow.contains === 'function' && activeLongPressRow.contains(ev.target)) {
           return;
@@ -853,8 +933,9 @@
         closeOpenActionsRow();
       }, true);
       document.addEventListener('keydown', (ev) => {
-        if (ev && ev.key === 'Escape' && activeLongPressRow) {
-          closeOpenActionsRow();
+        if (ev && ev.key === 'Escape') {
+          if (armedDelete) disarmDeleteConfirm();
+          if (activeLongPressRow) closeOpenActionsRow();
         }
       });
     }
@@ -1296,6 +1377,14 @@
         if (ctx && typeof ctx.kickLobbySeat === 'function' && Number.isInteger(player.seatIndex)) {
           ctx.kickLobbySeat(player.seatIndex, name);
         }
+      } else if (actionId === 'delete-message') {
+        if (Number.isInteger(player.lineId) && player.lineId > 0) {
+          if (ctx && typeof ctx.requestDeleteMessage === 'function') {
+            ctx.requestDeleteMessage({ id: player.lineId, author: name });
+          } else {
+            sendHubSlash(`/del ${player.lineId}`);
+          }
+        }
       } else if (actionId === 'mute-5') {
         sendHubSlash(`/mute ${targetToken} 5`);
       } else if (actionId === 'mute-15') {
@@ -1331,6 +1420,8 @@
       const sections = buildPlayerContextActions(enriched, {
         selfName: self.name,
         selfRole: self.role,
+        selfK: self.k || '',
+        authenticated: Boolean(self.authenticated),
         devMode: self.devMode,
         inLobby: lobby.inLobby,
         lobbyRoomCode: lobby.roomCode,
@@ -2385,7 +2476,7 @@
         actorBtn.addEventListener('contextmenu', (ev) => {
           ev.preventDefault();
           ev.stopPropagation();
-          openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
+          openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, mod: Boolean(line.mod), k: line.k || '', lineId: line.id, username: line.u || '' }, ev);
         });
         actorBtn.addEventListener('click', (ev) => {
           ev.stopPropagation();
@@ -2411,12 +2502,12 @@
           authorBtn.addEventListener('contextmenu', (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-            openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, ev);
+            openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, mod: Boolean(line.mod), k: line.k || '', lineId: line.id, username: line.u || '' }, ev);
           });
           authorBtn.addEventListener('keydown', (ev) => {
             if ((ev.shiftKey && ev.key === 'F10') || ev.key === 'ContextMenu') {
               ev.preventDefault();
-              openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, lineId: line.id, username: line.u || '' }, authorBtn);
+              openPlayerMenu({ name: authorName, tag: line.tag || '', role: line.role, mod: Boolean(line.mod), k: line.k || '', lineId: line.id, username: line.u || '' }, authorBtn);
             }
           });
           mainLine.appendChild(authorBtn);
@@ -2505,6 +2596,36 @@
                 }
               });
               actions.appendChild(delImgBtn);
+            } else if (canDeleteChatMessage(line, self)) {
+              const delMsgBtn = createEl('button', 'chat-msg-act-btn chat-msg-del-btn is-danger', '\u2715');
+              delMsgBtn.type = 'button';
+              delMsgBtn.title = 'Delete message';
+              delMsgBtn.setAttribute('aria-label', 'Delete message');
+              delMsgBtn.dataset.action = 'delete-message';
+              delMsgBtn.dataset.msgId = String(line.id);
+              delMsgBtn.dataset.deleteState = 'idle';
+              delMsgBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                if (delMsgBtn.disabled) return;
+                if (delMsgBtn.dataset.deleteState !== 'confirm') {
+                  armDeleteConfirm(line.id, delMsgBtn, row);
+                  return;
+                }
+                disarmDeleteConfirm();
+                delMsgBtn.disabled = true;
+                delMsgBtn.dataset.deleteState = 'pending';
+                delMsgBtn.textContent = '\u2026';
+                closeOpenActionsRow();
+                const sent = ctx && typeof ctx.requestDeleteMessage === 'function'
+                  ? ctx.requestDeleteMessage(line, delMsgBtn)
+                  : sendHubSlash(`/del ${line.id}`);
+                if (sent === false) {
+                  delMsgBtn.disabled = false;
+                  delMsgBtn.dataset.deleteState = 'idle';
+                  delMsgBtn.textContent = '\u2715';
+                }
+              });
+              actions.appendChild(delMsgBtn);
             }
           }
         }
@@ -2523,7 +2644,7 @@
             {
               name: targetForMenu,
               role: line.role,
-              ...(isWhisper ? {} : { lineId: line.id, username: line.u || '' }),
+              ...(isWhisper ? {} : { mod: Boolean(line.mod), k: line.k || '', lineId: line.id, username: line.u || '' }),
             },
             moreBtn
           );
@@ -2629,6 +2750,18 @@
       }
     }
 
+    function onLineDeleted(msgId) {
+      if (Number.isInteger(msgId) && msgId > 0) {
+        messageElementsById.delete(msgId);
+        if (activeReply && activeReply.id === msgId) {
+          clearActiveReply();
+        }
+        if (armedDelete && armedDelete.msgId === msgId) {
+          disarmDeleteConfirm();
+        }
+      }
+    }
+
     function getKnownNamesSnapshot() {
       return gatherPlayerCandidates().map((c) => c.name);
     }
@@ -2649,6 +2782,7 @@
       previewUiAudio: (volumePercent) => playNotificationChime('join', { preview: true, volumeOverride: volumePercent }),
       setActiveReply,
       clearActiveReply,
+      onLineDeleted,
       noteIncomingWhisper,
       noteIncomingLine,
       getKnownNamesSnapshot,
@@ -2665,6 +2799,7 @@
     isAdminRole,
     isModRole,
     roleRank,
+    canDeleteChatMessage,
     getVisibleCommands,
     filterCommands,
     parseSlashCommand,

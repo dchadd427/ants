@@ -391,6 +391,8 @@ class Chat:
             self._reply_ping(peer, msg)
         elif kind == "say":
             self.on_say(peer, msg.get("text"), msg.get("img"))
+        elif kind == "del":
+            self.on_del(peer, msg)
         elif kind == "delimg":
             self.on_delimg(peer, msg)
         elif kind == "who":
@@ -431,6 +433,8 @@ class Chat:
             self._reply_ping(peer, msg)
         elif kind == "say":
             await self.on_say_async(peer, msg.get("text"), msg.get("img"), run_db)
+        elif kind == "del":
+            await self.on_del_async(peer, msg, run_db)
         elif kind == "delimg":
             await self.on_delimg_async(peer, msg, run_db)
         elif kind == "who":
@@ -561,6 +565,30 @@ class Chat:
         self.send_line(entry, who.username)
         if named:
             await self.people.mentions_async(entry, who, named, run_db)
+
+    async def on_del_async(self, peer, msg, run_db):
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        try:
+            banned, muted = await run_db(lambda: (self.store.is_banned(who.account_id), bool(self.store.muted_until(who.account_id))))
+        except StoreError as e:
+            return self.trouble(peer, e, "bad")
+        if banned:
+            return self.mistake(peer, "banned")
+        if muted:
+            return self.mistake(peer, "muted")
+        if who.young:
+            return self.mistake(peer, "young")
+        line_id = msg.get("id")
+        if set(msg) != {"t", "id"} or type(line_id) is not int or not 0 < line_id < 2 ** 62:
+            return self.mistake(peer, "bad")
+        if not self.is_mod(who.account_id):
+            return self.mistake(peer, "power")
+        try:
+            return await self.command_async(peer, ("del", line_id, 0), run_db)
+        except StoreError as e:
+            return self.trouble(peer, e, "bad")
 
     async def on_delimg_async(self, peer, msg, run_db):
         who = peer.identity
@@ -845,6 +873,30 @@ class Chat:
             if self.commands.hides(entry, who):
                 continue                                           # (the line of a person that this account ignores: nothing is sent, and the author is told nothing)
             peer.send_text(moderators if who is not None and self.is_mod(who.account_id) else everybody)
+
+    def on_del(self, peer, msg):
+        """`{"t":"del","id":n}`: a moderator or administrator deletes a chat line by id through the same fresh-role, hierarchy, audit-log, and broadcast path as `/del n`."""
+        who = peer.identity
+        if who is None:
+            return self.mistake(peer, "login")
+        try:
+            if self.store.is_banned(who.account_id):
+                return self.mistake(peer, "banned")
+            if self.store.muted_until(who.account_id):
+                return self.mistake(peer, "muted")
+        except StoreError as e:
+            return self.trouble(peer, e, "bad")
+        if who.young:
+            return self.mistake(peer, "young")
+        line_id = msg.get("id")
+        if set(msg) != {"t", "id"} or type(line_id) is not int or not 0 < line_id < 2 ** 62:
+            return self.mistake(peer, "bad")
+        if not self.is_mod(who.account_id):
+            return self.mistake(peer, "power")
+        try:
+            return self.command(peer, ("del", line_id, 0))
+        except StoreError as e:
+            return self.trouble(peer, e, "bad")
 
     def on_delimg(self, peer, msg):
         """`{"t":"delimg","id":n}`: the account deletes its own image line (a poster has no moderator's `/del`): only a line of its own that carries an image and is not deleted; the file goes with the line (the

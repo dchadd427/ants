@@ -2160,6 +2160,13 @@ function createDevHub(hubOpts) {
 
   function isAdmin(role) { return role === 'admin' || role === 'owner'; }
   function isMod(role) { return role === 'mod' || isAdmin(role); }
+  function roleRankOf(role) {
+    const r = String(role || '').toLowerCase();
+    if (r === 'owner') return 3;
+    if (r === 'admin') return 2;
+    if (r === 'mod' || r === 'moderator') return 1;
+    return 0;
+  }
 
   function resolveModTarget(rawWord) {
     const word = String(rawWord || '').trim();
@@ -2834,6 +2841,65 @@ function createDevHub(hubOpts) {
         broadcast({ t: 'react', id: msgId, reactions: serialized });
         return;
       }
+      function deleteChatLineByStaff(targetId) {
+        const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
+        if (idx === -1) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          return;
+        }
+        const found = chatHistory[idx];
+        if (found.sys) {
+          sendWs(ws, { t: 'err', code: 'power' });
+          return;
+        }
+        const actorRole = roleOfUser(info.user);
+        const isOwn = Boolean(found.k && found.k === authorKeyOf(info.user));
+        const targetAcct = found.u || found.who || found.name || '';
+        const targetRole = targetAcct ? roleOfUser(targetAcct) : (found.role || 'none');
+        if (!isOwn && !(roleRankOf(actorRole) > roleRankOf(targetRole))) {
+          sendWs(ws, { t: 'err', code: 'power' });
+          return;
+        }
+        const removed = chatHistory.splice(idx, 1)[0];
+        messageReactions.delete(targetId);
+        deleteStoredImagesForLine(targetId, removed && removed.img);
+        broadcast({ t: 'del', id: targetId });
+        if (!isOwn) {
+          appendModlog(info.user, removed && removed.img ? 'del_img' : 'del', removed && !removed.sys ? (removed.who || removed.name || '') : '', String(targetId));
+        }
+        sendWs(ws, { t: 'ok', c: 'del', action: 'del', text: `Deleted message #${targetId}.` });
+      }
+      if (msg.t === 'del') {
+        if (!info.user) {
+          sendWs(ws, { t: 'err', code: 'login' });
+          recordStrike(ws, info);
+          return;
+        }
+        const lowerUser = info.user.toLowerCase();
+        if (bannedUsers.has(lowerUser)) {
+          sendWs(ws, { t: 'err', code: 'banned' });
+          return;
+        }
+        const muteExp = mutedUsers.get(lowerUser) || 0;
+        if (muteExp > nowFn()) {
+          sendWs(ws, { t: 'err', code: 'muted' });
+          return;
+        }
+        const keys = Object.keys(msg);
+        const lineId = msg.id;
+        if (keys.length !== 2 || typeof lineId !== 'number' || !Number.isInteger(lineId) || lineId <= 0 || lineId >= Number.MAX_SAFE_INTEGER) {
+          sendWs(ws, { t: 'err', code: 'bad' });
+          recordStrike(ws, info);
+          return;
+        }
+        if (!isMod(roleOfUser(info.user))) {
+          sendWs(ws, { t: 'err', code: 'power' });
+          recordStrike(ws, info);
+          return;
+        }
+        deleteChatLineByStaff(lineId);
+        return;
+      }
       if (msg.t === 'delimg') {
         if (!info.user) {
           sendWs(ws, { t: 'err', code: 'login' });
@@ -2984,17 +3050,11 @@ function createDevHub(hubOpts) {
           }
           if (cmd === 'del' && isMod(role)) {
             const targetId = Number(parts[1]);
-            if (!Number.isInteger(targetId) || targetId <= 0) {
+            if (parts.length !== 2 || !Number.isInteger(targetId) || targetId <= 0) {
               sendWs(ws, { t: 'reply', c: 'del', r: 'usage', text: 'Usage: /del MESSAGE_ID' });
               return;
             }
-            const idx = chatHistory.findIndex((entry) => entry && entry.id === targetId);
-            const removed = idx !== -1 ? chatHistory.splice(idx, 1)[0] : null;
-            messageReactions.delete(targetId);
-            deleteStoredImagesForLine(targetId, removed && removed.img);
-            broadcast({ t: 'del', id: targetId });
-            appendModlog(info.user, removed && removed.img ? 'del_img' : 'del', removed && !removed.sys ? (removed.who || removed.name || '') : '', String(targetId));
-            sendWs(ws, { t: 'ok', c: 'del', action: 'del', text: `Deleted message #${targetId}.` });
+            deleteChatLineByStaff(targetId);
             return;
           }
           if (cmd === 'mute' && isMod(role)) {
