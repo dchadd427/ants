@@ -189,8 +189,9 @@ void test_table() {
         const gm::Row* fps = gm::find_row(gm::kFpsLimit);
         check(fps != nullptr && std::string(fps->key) == "fps_limit" && fps->section == gm::Section::Video && fps->kind == gm::Kind::Choice &&
                   fps->min == 0 && fps->max == 4 && fps->def == 0 && std::string(fps->words) == "Unlimited|30|60|120|144" &&
+                  std::string(fps->hint) == "Cap frame rate (Unlimited uses VSync)" &&
                   (fps->show & gm::kShowDesktop) && (fps->show & gm::kShowWeb) && (fps->show & gm::kShowWatch) && (fps->show & gm::kShowNew),
-              "Frame rate limit row: 5-way choice in Video (Unlimited, 30, 60, 120, 144), both skins");
+              "Frame rate limit row: 5-way choice in Video (Unlimited, 30, 60, 120, 144), tear-free VSync hint, both skins");
         size_t n_vrows = 0;
         const gm::Row* vall = gm::rows(n_vrows);
         size_t dm_at = n_vrows, mon_at = n_vrows, res_at = n_vrows, sh_at = n_vrows, fps_at = n_vrows, eff_at = n_vrows, wv_at = n_vrows, cg_at = n_vrows;

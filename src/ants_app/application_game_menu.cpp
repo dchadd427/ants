@@ -82,6 +82,7 @@ void Application::load_game_menu_settings() {
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
     gamepad_.set_settings(menu_settings_.gamepad);
     apply_graphics_settings();
+    apply_frame_pacing();
     apply_zoom_preference();
 }
 
@@ -497,6 +498,7 @@ bool Application::game_menu_set(int id, int value, bool save) {
             web_fps_accum_ms_ = 0.0;
             web_fps_last_limit_ = menu_settings_.fps_limit;
             if (save) menu_settings_.write(config_store_, id);
+            apply_frame_pacing();
             return true;
         case gm::kZoomEnabled:
             if (value != 0 && value != 1) return false;                                  // (neither On nor Off)

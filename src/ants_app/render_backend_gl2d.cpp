@@ -252,10 +252,9 @@ bool Gl2dBackend::init(SDL_Window* window) {
         shutdown();
         return false;
     }
-    // Prefer adaptive VSync (avoids halving FPS to 30 when a frame barely misses vblank); fall back to standard VSync.
-    if (SDL_GL_SetSwapInterval(-1) != 0) {
-        SDL_GL_SetSwapInterval(1);
-    }
+    // Standard tear-free VSync (1): avoid adaptive late-swap tearing (-1 / WGL_EXT_swap_control_tear),
+    // which swaps mid-scanout whenever a 3D frame misses vblank during vertical panning.
+    set_swap_interval(FramePacingPolicy::desired_swap_interval(0));
 
     std::string missing;
     if (!gl::load(&missing)) {
@@ -968,6 +967,28 @@ bool Gl2dBackend::read_pixels_rgba(const SDL_Rect* area, uint8_t* out_rgba, int3
     }
 
     return gl::get_error() == gl::kNoError;
+}
+
+bool Gl2dBackend::set_swap_interval(int32_t interval) {
+    if (gl_ctx_ == nullptr || window_ == nullptr) return false;
+#if defined(__EMSCRIPTEN__)
+    (void)interval;
+    return false;
+#else
+    if (SDL_GL_GetCurrentContext() != gl_ctx_ || SDL_GL_GetCurrentWindow() != window_) {
+        if (SDL_GL_MakeCurrent(window_, gl_ctx_) != 0) return false;
+    }
+    return SDL_GL_SetSwapInterval(static_cast<int>(interval)) == 0;
+#endif
+}
+
+int32_t Gl2dBackend::swap_interval() const noexcept {
+    if (gl_ctx_ == nullptr || window_ == nullptr) return 0;
+#if defined(__EMSCRIPTEN__)
+    return 1;
+#else
+    return static_cast<int32_t>(SDL_GL_GetSwapInterval());
+#endif
 }
 
 void Gl2dBackend::present() {

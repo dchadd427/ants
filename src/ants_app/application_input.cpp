@@ -974,6 +974,7 @@ bool Application::apply_display_mode(game_menu::DisplayMode mode, int32_t w, int
         }
     }
     request_swapchain_refresh(2);
+    apply_frame_pacing();
     if (aspect_auto_) sync_auto_aspect_for_current_display();
     if (renderer_) renderer_->refit_canvas();
     update_mouse_grab();

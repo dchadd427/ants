@@ -66,10 +66,12 @@ bool Sdl2dBackend::init(SDL_Window* window) {
     SDL_RendererInfo info{};
     if (SDL_GetRendererInfo(renderer_, &info) == 0) {
         software_ = (info.flags & SDL_RENDERER_SOFTWARE) != 0;
+        vsync_active_ = (info.flags & SDL_RENDERER_PRESENTVSYNC) != 0;
         max_tex_w_ = info.max_texture_width;
         max_tex_h_ = info.max_texture_height;
     } else {
         software_ = false;
+        vsync_active_ = false;
         max_tex_w_ = 0;
         max_tex_h_ = 0;
     }
@@ -86,6 +88,7 @@ void Sdl2dBackend::shutdown() {
     }
     window_ = nullptr;
     software_ = false;
+    vsync_active_ = false;
     max_tex_w_ = 0;
     max_tex_h_ = 0;
 }

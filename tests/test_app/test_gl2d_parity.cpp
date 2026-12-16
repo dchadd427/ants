@@ -42,6 +42,7 @@ using ants::app::ApplicationConfig;
 using ants::app::BackendKind;
 using ants::app::BlendMode;
 using ants::app::Color4u8;
+using ants::app::FramePacingPolicy;
 using ants::app::Gl2dBackend;
 using ants::app::IRenderBackend2D;
 using ants::app::Renderer;
@@ -234,6 +235,51 @@ int main(int argc, char* argv[]) {
 
         const ApplicationConfig bad = parse_cli({"--view", "iso"});
         ASSERT_FALSE(bad.startup_error.empty());
+    } TEST_END();
+
+    TEST_CASE("FramePacingPolicy requests tear-free VSync (1), rejects late-swap tearing (-1), and falls back cleanly when VSync is unavailable") {
+        // Desktop presentation always requests standard tear-free VSync (1), never adaptive late-swap tearing (-1) or immediate (0).
+        for (const int32_t limit : {0, 30, 60, 120, 144, -1}) {
+            ASSERT_EQ(FramePacingPolicy::desired_swap_interval(limit), 1);
+            ASSERT_TRUE(FramePacingPolicy::swap_interval_is_tear_free(FramePacingPolicy::desired_swap_interval(limit)));
+        }
+
+        // Only positive swap intervals guarantee tear-free vblank sync; 0 (immediate) and -1 (adaptive late-swap tearing) can tear.
+        ASSERT_TRUE(FramePacingPolicy::swap_interval_is_tear_free(1));
+        ASSERT_TRUE(FramePacingPolicy::swap_interval_is_tear_free(2));
+        ASSERT_FALSE(FramePacingPolicy::swap_interval_is_tear_free(0));
+        ASSERT_FALSE(FramePacingPolicy::swap_interval_is_tear_free(-1));
+        ASSERT_FALSE(FramePacingPolicy::swap_interval_is_tear_free(-2));
+
+        // Explicit FPS caps are always enforced regardless of VSync state or monitor refresh rate.
+        for (const int32_t cap : {30, 60, 120, 144}) {
+            ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(cap, true, 60), cap);
+            ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(cap, false, 144), cap);
+        }
+
+        // Unlimited (0) with active tear-free VSync avoids double-throttling (returns 0).
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, true, 60), 0);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, true, 120), 0);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, true, 144), 0);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, true, 240), 0);
+
+        // Unlimited (0) when VSync is unavailable/rejected falls back to active display refresh rate (clamped [30, 240], default 60).
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 60), 60);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 120), 120);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 144), 144);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 165), 165);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 0), FramePacingPolicy::kDefaultRefreshHz);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, -60), FramePacingPolicy::kDefaultRefreshHz);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 15), FramePacingPolicy::kMinFallbackRefreshHz);
+        ASSERT_EQ(FramePacingPolicy::effective_software_fps_cap(0, false, 360), FramePacingPolicy::kMaxFallbackRefreshHz);
+
+        // Uninitialized backends report swap_interval 0 and safely refuse set_swap_interval without crashing.
+        Gl2dBackend uninit_gl;
+        ASSERT_EQ(uninit_gl.swap_interval(), 0);
+        ASSERT_FALSE(uninit_gl.set_swap_interval(1));
+        Sdl2dBackend uninit_sdl;
+        ASSERT_EQ(uninit_sdl.swap_interval(), 0);
+        ASSERT_FALSE(uninit_sdl.set_swap_interval(1));
     } TEST_END();
 
     // ------------------------------------------------------------------
@@ -438,6 +484,34 @@ int main(int argc, char* argv[]) {
                 ASSERT_NEAR(h1, h2, 0.008);
                 ASSERT_NEAR(cx1, cx2, 0.004);
                 ASSERT_NEAR(cy1, cy2, 0.004);
+            } TEST_END();
+
+            TEST_CASE("Real OpenGL Core Gl2dBackend initializes tear-free VSync (never adaptive -1) and supports swap interval re-apply") {
+                Gl2dBackend::configure_gl_attributes();
+                SDL_Window* win = SDL_CreateWindow("gl_vsync", 0, 0, 320, 240, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+                ASSERT_TRUE(win != nullptr);
+                Gl2dBackend gl_b;
+                ASSERT_TRUE(gl_b.init(win));
+                // Must never leave adaptive late-swap tearing (-1) enabled on init.
+                ASSERT_TRUE(gl_b.swap_interval() != -1);
+                if (gl_b.set_swap_interval(1)) {
+                    const int32_t active = gl_b.swap_interval();
+                    // Some headless/virtual GL drivers accept SetSwapInterval(1) while still reporting 0,
+                    // but no compliant driver may report adaptive tearing (-1).
+                    ASSERT_TRUE(active == 1 || active == 0);
+                    if (active == 1) {
+                        ASSERT_TRUE(FramePacingPolicy::swap_interval_is_tear_free(active));
+                    }
+                }
+                if (gl_b.set_swap_interval(0)) {
+                    ASSERT_EQ(gl_b.swap_interval(), 0);
+                    ASSERT_FALSE(FramePacingPolicy::swap_interval_is_tear_free(gl_b.swap_interval()));
+                    if (gl_b.set_swap_interval(FramePacingPolicy::desired_swap_interval(0))) {
+                        ASSERT_TRUE(gl_b.swap_interval() != -1);
+                    }
+                }
+                gl_b.shutdown();
+                SDL_DestroyWindow(win);
             } TEST_END();
 
             SDL_Quit();

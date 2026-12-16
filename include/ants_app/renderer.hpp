@@ -564,6 +564,8 @@ public:
     void end_frame();
     /// Requests a synchronous GPU flush on the next backend present() (e.g. after focus/expose/countdown transitions).
     void set_present_sync(bool sync) noexcept { if (backend_) backend_->set_present_sync(sync); }
+    bool set_swap_interval(int32_t interval) { return backend_ ? backend_->set_swap_interval(interval) : false; }
+    int32_t swap_interval() const noexcept { return backend_ ? backend_->swap_interval() : 0; }
 
     // Hooks used by the render-parity tests and offscreen harnesses
     // Draws only the static map layers (terrain + layer-2 objects) into the playfield clip; no ants, effects or fog.

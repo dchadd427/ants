@@ -48,13 +48,13 @@ enum RowId : int {
     kMonitor = 34,          // Desktop display selector for fullscreen and window placement (enumerated via SDL_GetNumVideoDisplays, dimmed on single monitor), desktop-only, remembered
     kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
     kWebResolution = 38,    // Web internal render resolution ("auto" by default, or height tier "720p".."2160p"), web-only, page-owned dropdown, remembered under `web_resolution`
-    kFpsLimit = 39,         // Frame rate limit (Unlimited = 0 with adaptive VSync, or 30 / 60 / 120 / 144 FPS), both desktop and web, remembered under `fps_limit`
+    kFpsLimit = 39,         // Frame rate limit (Unlimited = 0 with tear-free VSync, or 30 / 60 / 120 / 144 FPS), both desktop and web, remembered under `fps_limit`
     kGamepadDeadzone = 40,  // Controller analog stick deadzone percent (5..45, default 15), both desktop and web, remembered under `gamepad_deadzone`
     kGamepadSensitivity = 41, // Controller camera & virtual cursor sensitivity (10..100, default 50), both desktop and web, remembered under `gamepad_sensitivity`
     kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
-inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (adaptive VSync on desktop, native rAF on web)
+inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (tear-free VSync on desktop, native rAF on web)
 /// Normalizes a stored web_resolution value ("auto", "720p".."2160p", "4k", or legacy "WxH") into a canonical tier token.
 std::string normalize_web_resolution(const std::string& raw);
 /// Maps a Frame rate limit choice index (0..4) to a cap in FPS (0 = Unlimited, 30, 60, 120, 144).
@@ -201,7 +201,7 @@ struct MenuSettings {
     int32_t graphics_quality{kDefaultGraphicsQuality};  // 3D graphics quality preset: 0 = Low, 1 = Medium, 2 = High, 3 = Ultra (default Medium on web unless GPU-detected, High on desktop)
     bool graphics_quality_explicit{false};              // true when `graphics_quality` was explicitly present in settings or chosen by the user
     bool shadows{kDefaultShadows};  // 3D dynamic sun shadows: off by default on Web, on by default on desktop
-    int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (adaptive VSync), else 30, 60, 120, or 144
+    int32_t fps_limit{kDefaultFpsLimit};                // frame rate limit in FPS: 0 = Unlimited (tear-free VSync), else 30, 60, 120, or 144
     bool zoom_enabled{true};        // map wheel and pinch zoom: on until a player switches it off (Off locks to original 1:1 FOV)
     DisplayMode display_mode{DisplayMode::Borderless};  // desktop display mode: Windowed, Borderless, or exclusive Fullscreen
     bool display_mode_explicit{false};                  // true when `display_mode` was explicitly set in settings.ini (applies to both menus and matches)
