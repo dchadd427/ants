@@ -1008,8 +1008,8 @@ private:
     uint64_t number_tick_{0};                      // a counter of the cache's uses (the age of a picture or a face)
     size_t number_font_opens_{0};                  // how many times a face was opened for a size (two a size: the fill and the outline)
     /// `x`, `y` are the canvas position of the box of what shows (its left and top edge; a centred one passes the middle); `width_px` > 0 stretches the box to that many output pixels; `shift_px` moves it that many
-    /// output pixels right and down
-    void draw_number_box(const NativeFrame& f, const NumberPicture& pic, double x, double y, bool centre_x, bool centre_y, health::Color color, int32_t alpha, double width_px = 0.0, int32_t shift_px = 0);
+    /// output pixels right and down; `output_scale` is physical output pixels per logical canvas pixel.
+    void draw_number_box(double output_scale, const NumberPicture& pic, double x, double y, bool centre_x, bool centre_y, health::Color color, int32_t alpha, double width_px = 0.0, int32_t shift_px = 0);
     /// The part of an animation's sprites that shows (the pixels that are not the color key), in the animation's own coordinates: the digit sprites' ink, not their cell
     AnimBounds anim_ink(int32_t anim_id);
     std::unordered_map<int32_t, AnimBounds> anim_ink_;

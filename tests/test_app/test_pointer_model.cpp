@@ -50,7 +50,7 @@ void expect_cursor(const char* what, CursorType got, CursorType want) {
 
 void test_hit_boxes() {
     g_group = "hit boxes";
-    std::printf("[pointer] ant boxes: worker [x-20, x+20) x [y-32, y+16), combat ant [x-32, x+26) x [y-46, y+16), the last hit of the 3x3 scan wins\n");
+    std::printf("[pointer] ant boxes: worker [x-20, x+20) x [y-32, y+16), combat ant [x-24, x+24) x [y-38, y+16), closest ant wins overlaps\n");
     {
         Fixture f;
         const uint32_t w = f.spawn(0, AntType::Worker, 15, 15);        // (496, 496)
@@ -66,23 +66,27 @@ void test_hit_boxes() {
         check(id_at(516, 496) == 0, "worker: x+20 is outside (half open)");
         check(id_at(496, 463) == 0, "worker: y-33 is outside");
         check(id_at(496, 512) == 0, "worker: y+16 is outside (half open)");
-        check(id_at(784, 450) == c, "combat ant: the top left corner (x-32, y-46) is inside");
-        check(id_at(841, 511) == c, "combat ant: the last pixel (x+25, y+15) is inside");
-        check(id_at(783, 496) == 0, "combat ant: x-33 is outside");
-        check(id_at(842, 496) == 0, "combat ant: x+26 is outside");
-        check(id_at(816, 449) == 0, "combat ant: y-47 is outside");
+        check(id_at(792, 458) == c, "combat ant: the top left corner (x-24, y-38) is inside");
+        check(id_at(839, 511) == c, "combat ant: the last pixel (x+23, y+15) is inside");
+        check(id_at(791, 496) == 0, "combat ant: x-25 is outside");
+        check(id_at(840, 496) == 0, "combat ant: x+24 is outside");
+        check(id_at(816, 457) == 0, "combat ant: y-39 is outside");
         check(id_at(816, 512) == 0, "combat ant: y+16 is outside");
     }
     for (int order = 0; order < 2; ++order) {                             // the winner does not depend on the spawn order
         Fixture f;
         uint32_t left = 0;
         uint32_t right = 0;
-        if (order == 0) { left = f.spawn(0, AntType::Worker, 5, 5); right = f.spawn(1, AntType::Worker, 6, 5); }
-        else            { right = f.spawn(1, AntType::Worker, 6, 5); left = f.spawn(0, AntType::Worker, 5, 5); }
+        if (order == 0) { left = f.spawn(0, AntType::Worker, 5, 5); right = f.spawn(1, AntType::Combat, 6, 5); }
+        else            { right = f.spawn(1, AntType::Combat, 6, 5); left = f.spawn(0, AntType::Worker, 5, 5); }
         f.settle();
-        // boxes [156, 196) and [188, 228): the pixel 190 is in both; the scan reads the columns of the tiles left to right, the last hit wins
+        // left at x=176 ([156, 196)), right combat at x=208 ([184, 232)): overlap [184, 196)
         const sim::AntSnapshot* a = f.hud.pick_ant_at(f.world(), 190, 176);
-        check(a != nullptr && a->id == right, "overlapping boxes: the ant of the right tile wins (spawn order " + std::to_string(order) + ")");
+        check(a != nullptr && a->id == left, "overlapping boxes: closer left ant wins at x=190 (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* mid = f.hud.pick_ant_at(f.world(), 192, 176);
+        check(mid != nullptr && mid->id == right, "overlapping boxes: exact midpoint breaks to right/front ant (spawn order " + std::to_string(order) + ")");
+        const sim::AntSnapshot* r = f.hud.pick_ant_at(f.world(), 194, 176);
+        check(r != nullptr && r->id == right, "overlapping boxes: closer right combat ant wins at x=194 (spawn order " + std::to_string(order) + ")");
         const sim::AntSnapshot* b = f.hud.pick_ant_at(f.world(), 170, 176);
         check(b != nullptr && b->id == left, "the left ant alone at x=170");
     }
@@ -204,12 +208,13 @@ void test_cursor_with_own_ants() {
     expect_cursor("food in the fog", g.cursor_tile(30, 30), CursorType::Move);
     expect_cursor("empty fog", g.cursor_tile(20, 30), CursorType::Move);
     expect_cursor("the fog of the pointer's tile decides, not the ant's: an enemy in the fog seen from a lit tile", g.cursor_tile(10, 10), CursorType::Select);
-    // the fog is tested at the pointer's tile only; the ant scan is fog blind
+    // the fog is tested at the pointer's tile only in classic 2-state fog; the ant scan is fog blind there
     {
         // enemy at (17, 10), own ant at (10, 10) sees 6 tiles: (16, 10) is lit, (17, 10) is dark
         Fixture h;
         const uint32_t own = h.spawn(0, AntType::Worker, 10, 10);
         const uint32_t enemy = h.spawn(1, AntType::Worker, 17, 10);
+        h.sim.set_fog_mode(sim::FogMode::Classic2State);
         h.sim.set_fog_of_war_enabled(true);
         h.settle();
         h.hud.select_ant(own);
@@ -2233,6 +2238,87 @@ void test_pillarbox() {
     std::printf("[pillarbox] a pointer beyond the picture is on its edge pixel; a release outside the window and a lifted finger end it; fullscreen grabs; the Dock and the menu bar\n");
 }
 
+void test_tactical_3state_fog_input() {
+    g_group = "tactical 3-state fog";
+    std::printf("[pointer] 3-state tactical fog: shrouded enemies and enemy bombs/fires cannot be picked, hovered, or leaked via cursor\n");
+    Fixture f;
+    f.sim.set_fog_mode(sim::FogMode::Tactical3State);
+    f.sim.set_fog_of_war_enabled(true);
+
+    const uint32_t scout = f.spawn(0, AntType::Worker, 16, 15);
+    const uint32_t bomber = f.spawn(0, AntType::Bomber, 5, 5);
+    const uint32_t fire_ant = f.spawn(0, AntType::Fire, 6, 5);
+    const uint32_t enemy = f.spawn(1, AntType::Worker, 18, 15);
+    f.sim.grid_mut().place_bomb(19, 15, 1u);
+    f.sim.grid_mut().place_firewall(20, 15, 1u);
+    f.settle();
+
+    // Active Vision (2): enemy ant, enemy bomb, and enemy fire wall are visible and interactive.
+    check(f.world().tile_visibility(18, 15) == static_cast<uint8_t>(sim::TileVisibility::Visible),
+          "enemy tile starts in Active Vision");
+    f.hud.clear_selection();
+    expect_cursor("visible enemy ant with nothing selected", f.cursor_tile(18, 15), CursorType::Select);
+    f.click_tile(18, 15);
+    check(f.selected(enemy), "clicking visible enemy ant inspects it");
+
+    f.hud.select_ant(bomber);
+    expect_cursor("visible enemy bomb gives Target cursor to bomber", f.cursor_tile(19, 15), CursorType::Target);
+    f.hud.select_ant(fire_ant);
+    f.latch_ability();
+    expect_cursor("visible enemy bomb gives Move (blocked) to latched fire ant", f.cursor_tile(19, 15), CursorType::Move);
+    f.hud.unlatch_pedestals();
+
+    // Remove scout so tiles (18..20, 15) decay to Explored Shroud (1).
+    f.hud.select_ant(enemy);
+    f.sim.kill_unit(scout);
+    f.settle();
+
+    check(f.world().tile_visibility(18, 15) == static_cast<uint8_t>(sim::TileVisibility::Shroud),
+          "enemy tile decayed to Shroud");
+    check(f.world().tile_visibility(19, 15) == static_cast<uint8_t>(sim::TileVisibility::Shroud),
+          "enemy bomb tile decayed to Shroud");
+    check(f.world().tile_visibility(20, 15) == static_cast<uint8_t>(sim::TileVisibility::Shroud),
+          "enemy fire tile decayed to Shroud");
+
+    // HUD::update drops inspection of an enemy ant that entered Shroud.
+    f.hud.update(f.world(), 1u);
+    check(!f.selected(enemy) && f.hud.get_selected_ant_ids().empty(),
+          "inspected enemy ant is deselected when it enters Shroud");
+
+    // pick_ant_at and cursor evaluation ignore shrouded enemy ants (even when clicking directly on them).
+    check(f.hud.pick_ant_at(f.world(), 18 * 32 + 16, 15 * 32 + 16) == nullptr,
+          "pick_ant_at returns nullptr for shrouded enemy ant");
+    expect_cursor("shrouded enemy ant with nothing selected shows Normal", f.cursor_tile(18, 15), CursorType::Normal);
+    f.click_tile(18, 15);
+    check(f.hud.get_selected_ant_ids().empty(), "clicking shrouded enemy ant does not inspect it");
+
+    // With own ant selected: shrouded enemy ant shows Move (not Attack), shrouded enemy bomb matches plain ground (no leak).
+    f.hud.select_ant(bomber);
+    expect_cursor("shrouded enemy ant with bomber selected shows Move", f.cursor_tile(18, 15), CursorType::Move);
+    expect_cursor("shrouded enemy bomb does not leak Target cursor to unlatched bomber", f.cursor_tile(19, 15), CursorType::Move);
+    f.hud.select_ant(fire_ant);
+    f.latch_ability();
+    expect_cursor("shrouded enemy bomb matches plain ground (Target) for latched fire ant", f.cursor_tile(19, 15), CursorType::Target);
+    f.hud.unlatch_pedestals();
+
+    // Adjacent-tile hitbox scan must also respect Tactical3State (cannot probe dark enemy from lit edge tile).
+    {
+        Fixture h;
+        const uint32_t own = h.spawn(0, AntType::Worker, 10, 10);
+        (void)h.spawn(1, AntType::Worker, 17, 10);
+        h.sim.set_fog_mode(sim::FogMode::Tactical3State);
+        h.sim.set_fog_of_war_enabled(true);
+        h.settle();
+        h.hud.select_ant(own);
+        check(h.world().tile_visibility(16, 10) == static_cast<uint8_t>(sim::TileVisibility::Visible) &&
+                  h.world().tile_visibility(17, 10) == static_cast<uint8_t>(sim::TileVisibility::Unexplored),
+              "tactical edge geometry: (16, 10) visible and (17, 10) unexplored");
+        h.look_at(16, 10);
+        expect_cursor("tactical fog does not leak hidden enemy hitbox across lit border",
+                      h.cursor_px(h.sx(542), h.sy(10 * 32 + 16)), CursorType::Move);
+    }
+}
+
 }  // namespace
 
 
@@ -2259,6 +2345,7 @@ int main(int argc, char* argv[]) {
     test_keyboard();
     test_buttons();
     test_pillarbox();
+    test_tactical_3state_fog_input();
     test_big_selection();
     test_nearest_first();
     std::printf("pointer model: %d checks, %d failures\n", g_checks, g_failures);

@@ -157,8 +157,8 @@ bool query_value(const std::string& query, const std::string& name, std::string&
     return false;
 }
 
-std::string client_identity(const HttpRequest& request, bool trust_header) {
-    if (trust_header) {
+std::string client_identity(const HttpRequest& request, bool trust_header, const TrustedProxies* trusted_proxies) {
+    if (trust_header && (trusted_proxies == nullptr || (!request.peer.empty() && trusted_proxies->contains(request.peer)))) {
         const std::string* h = request.header("x-client-address");
         if (h != nullptr) {
             const std::string id = address_identity(*h);

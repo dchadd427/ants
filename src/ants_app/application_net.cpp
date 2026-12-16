@@ -363,11 +363,12 @@ void Application::pump_network(float dt, double gap_seconds) {
         menu_conn_.elapsed_ms += static_cast<double>(dt) * 1000.0;
         pump_menu_connection();
     }
-    if (state_ == AppState::MapSelect && use_ui_3d()) {
+    if (state_ == AppState::MapSelect && use_ui_3d() && !launch_sync_active()) {
         const ui_3d::MapSelect3DAction pending = map_select_3d_.take_pending_action();
         if (pending.kind != ui_3d::MapSelect3DActionKind::None) apply_map_select_3d_action(pending);
     }
     if (!net_ || !net_->active()) {
+        if (launch_sync_active()) sync_launch_sync_3d();
         seat_told_ = 255;                                        // (the session is over: the next one tells its seat again)
         return;
     }
@@ -389,6 +390,7 @@ void Application::pump_network(float dt, double gap_seconds) {
     }
     if (state_ == AppState::MapSelect && net_->active()) {
         sync_room_view();
+        if (launch_sync_active()) sync_launch_sync_3d();
         // Public lobby rooms expire from GET /lobbies after 30 min of idle: refresh every 15 min while the leader holds the room open.
         if (net_->phase() == net::NetGame::Phase::Room && net_->is_leader() &&
             net_->room().lobby() && net_->room().is_public() && !net_->room().starting()) {

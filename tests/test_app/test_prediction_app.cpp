@@ -13,11 +13,17 @@
 #include <SDL.h>
 
 #include "ants_app/application.hpp"
+#include "ants_app/audio_mixer.hpp"
 #include "ants_app/health_changes.hpp"
 #include "ants_app/hud.hpp"
 #include "ants_app/others_view.hpp"
+#include "ants_app/steal_score_cue_sync.hpp"
+#include "ants_assets/asset_archive.hpp"
 #include "ants_assets/lvl_parser.hpp"
+#include "ants_net/cue_router.hpp"
+#include "ants_net/lockstep.hpp"
 #include "ants_net/netgame.hpp"
+#include "ants_net/prediction.hpp"
 #include "ants_net/protocol.hpp"
 #include "ants_sim/command.hpp"
 #include "ants_sim/sim_engine.hpp"
@@ -1147,6 +1153,210 @@ int main(int argc, char* argv[]) {
         duo.step(1500);
         ASSERT_TRUE(app.sim().state_hash() == bob.sim.state_hash());
         ASSERT_FALSE(app.net()->desynced() || bob.net.desynced());
+    } TEST_END();
+
+    TEST_CASE("PA19 StealScoreCueSync Synchronizes Own-Thief Steal BaseScoreDn Without Duplicates, Replays, Or False Enemy-Hatch Matches (Issue #53)") {
+        constexpr uint32_t kOwnThief = 42u;
+        constexpr int32_t kEnemyHillX = 41 * 32;
+        constexpr int32_t kEnemyHillY = 41 * 32;
+        constexpr int32_t kOwnHillX = 21 * 32;
+        constexpr int32_t kOwnHillY = 21 * 32;
+
+        const auto is_own_thief = [](uint32_t id) { return id == kOwnThief; };
+        const auto is_enemy_hill = [](int32_t wx, int32_t wy) { return wx == kEnemyHillX && wy == kEnemyHillY; };
+
+        StealScoreCueSync sync;
+        ASSERT_TRUE(sync.idle());
+
+        const auto make_pa = [](uint64_t tick, const sim::AudioEvent& ev, bool replay, uint32_t gen) {
+            return net::Prediction::PredictedAudio{ev, tick, gen, replay};
+        };
+        const auto make_stop = [](uint32_t owner) {
+            return sim::AudioEvent{0u, 0, 0, 0u, 255u, owner, true};
+        };
+
+        // 1. Predicted own-thief raid completion emits BaseScoreDn on the raid-end tick and suppresses confirmed duplicate.
+        {
+            std::vector<net::Prediction::PredictedAudio> pred;
+            pred.push_back(make_pa(100u, sim::AudioEvent{sim::SoundID::ThiefEmerge, kEnemyHillX, kEnemyHillY, 2, 255, kOwnThief}, false, 1u));
+            pred.push_back(make_pa(103u, make_stop(kOwnThief), false, 1u));
+            pred.push_back(make_pa(103u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, false, 1u));
+            const auto play_now = sync.from_predicted(pred, is_own_thief, is_enemy_hill);
+            ASSERT_EQ(play_now.size(), size_t{1});
+            ASSERT_EQ(play_now[0].sound_id, sim::SoundID::BaseScoreDn);
+            ASSERT_EQ(sync.stats().played_predicted, uint64_t{1});
+            ASSERT_FALSE(sync.idle());
+
+            // Confirmed copy arrives on tick 103: suppressed (no double sound).
+            std::vector<sim::AudioEvent> conf = {
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}
+            };
+            const auto out = sync.from_confirmed(std::move(conf), 103u);
+            ASSERT_TRUE(out.empty());
+            ASSERT_EQ(sync.stats().duplicates_dropped, uint64_t{1});
+            ASSERT_TRUE(sync.idle());
+        }
+
+        // 2. Replay ticks are never played from predicted stream.
+        {
+            std::vector<net::Prediction::PredictedAudio> replay_ev;
+            replay_ev.push_back(make_pa(120u, make_stop(kOwnThief), true, 2u));
+            replay_ev.push_back(make_pa(120u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, true, 2u));
+            const auto play_now = sync.from_predicted(replay_ev, is_own_thief, is_enemy_hill);
+            ASSERT_TRUE(play_now.empty());
+            ASSERT_EQ(sync.stats().replays_dropped, uint64_t{1});
+            ASSERT_TRUE(sync.idle());
+        }
+
+        // 3. Enemy hatch (no own-thief stop) and enemy raid on local hill are NOT predicted and pass through confirmed stream.
+        {
+            std::vector<net::Prediction::PredictedAudio> non_steal;
+            non_steal.push_back(make_pa(140u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, false, 3u));
+            non_steal.push_back(make_pa(141u, make_stop(kOwnThief), false, 3u));
+            non_steal.push_back(make_pa(141u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kOwnHillX, kOwnHillY, 1, 255, 0u}, false, 3u));
+            ASSERT_TRUE(sync.from_predicted(non_steal, is_own_thief, is_enemy_hill).empty());
+            ASSERT_TRUE(sync.idle());
+
+            std::vector<sim::AudioEvent> conf = {
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u},
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kOwnHillX, kOwnHillY, 1, 255, 0u}
+            };
+            const auto out = sync.from_confirmed(std::move(conf), 141u);
+            ASSERT_EQ(out.size(), size_t{2});
+        }
+
+        // 4. Simultaneous own-thief steal + enemy hatch at same enemy hill on same tick:
+        //    predicts exactly 1, confirms the 2nd (both play once).
+        {
+            std::vector<net::Prediction::PredictedAudio> both;
+            both.push_back(make_pa(160u, make_stop(kOwnThief), false, 4u));
+            both.push_back(make_pa(160u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, false, 4u));
+            both.push_back(make_pa(160u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, false, 4u));
+            const auto play_now = sync.from_predicted(both, is_own_thief, is_enemy_hill);
+            ASSERT_EQ(play_now.size(), size_t{1});
+
+            std::vector<sim::AudioEvent> conf = {
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u},
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}
+            };
+            const auto out = sync.from_confirmed(std::move(conf), 160u);
+            ASSERT_EQ(out.size(), size_t{1});
+            ASSERT_TRUE(sync.idle());
+        }
+
+        // 5. Phantom booking expires cleanly past kMatchWindowTicks.
+        {
+            std::vector<net::Prediction::PredictedAudio> phantom;
+            phantom.push_back(make_pa(200u, make_stop(kOwnThief), false, 5u));
+            phantom.push_back(make_pa(200u, sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1, 255, 0u}, false, 5u));
+            ASSERT_EQ(sync.from_predicted(phantom, is_own_thief, is_enemy_hill).size(), size_t{1});
+            ASSERT_FALSE(sync.idle());
+            sync.from_confirmed({}, 200u + StealScoreCueSync::kMatchWindowTicks + 1u);
+            ASSERT_TRUE(sync.idle());
+            ASSERT_EQ(sync.stats().phantoms, uint64_t{1});
+        }
+
+        // 6. AudioMixer never silently drops BaseScoreDn when all 32 channels are busy with priority-1 SFX.
+        {
+            ants::assets::AssetArchive arc;
+            ASSERT_TRUE(arc.load_chd(std::string(ORIGINAL_ASSETS_DIR) + "/ants.chd"));
+            AudioMixer mixer;
+            ASSERT_TRUE(mixer.init(arc, 22050));
+            mixer.set_sound_volume(100);
+            for (size_t i = 0; i < AUDIO_MIXER_MAX_CHANNELS; ++i) {
+                ASSERT_TRUE(mixer.play_sfx(sim::SoundID::FoodGrab, 1.0f, 1u, false, 0u) >= 0);
+            }
+            ASSERT_EQ(mixer.active_channel_count(), AUDIO_MIXER_MAX_CHANNELS);
+            std::vector<AudioMixer::SoundStart> starts;
+            mixer.set_start_log(&starts);
+            std::vector<sim::AudioEvent> evs = {
+                sim::AudioEvent{sim::SoundID::BaseScoreDn, kEnemyHillX, kEnemyHillY, 1u, 255u, 0u}
+            };
+            mixer.ingest_simulation_events(evs, 0u);
+            mixer.set_start_log(nullptr);
+            ASSERT_EQ(starts.size(), size_t{1});
+            ASSERT_EQ(starts[0].sound_id, sim::SoundID::BaseScoreDn);
+        }
+    } TEST_END();
+
+    TEST_CASE("PA20 Predicted Thief Steal Fires BaseScoreDn On Exact Predicted Raid-End Tick With Zero Prediction-Lead Delay And No Duplicate (Issue #53)") {
+        sim::SimulationEngine confirmed;
+        confirmed.init_test_world(60, 60, 100, 600000);
+        confirmed.grid_mut().set_anthill(0, sim::TileCoord{20, 20});
+        confirmed.grid_mut().set_anthill(1, sim::TileCoord{40, 40});
+        confirmed.set_player_score(0, 500);
+        confirmed.set_player_score(1, 500);
+        const uint32_t thief = confirmed.spawn_unit(0, sim::AntType::Thief, sim::TileCoord{43, 42});
+        confirmed.start_thief_infiltration(thief, 1);
+
+        net::LockstepRunner runner(confirmed);
+        net::Prediction::Config pcfg{};
+        pcfg.seat = 0u;
+        pcfg.min_lead_ticks = 6u;
+        pcfg.max_lead_ticks = 12u;
+        pcfg.learn_lead = false;
+        net::Prediction pred(confirmed, runner, pcfg);
+        pred.set_expected_delay_ms(300u);  // 6 ticks = 300 ms prediction lead
+
+        net::CueRouter cue_router;
+        StealScoreCueSync steal_sync;
+        const auto owns_in = [](const sim::SimulationEngine& eng) {
+            return [&eng](uint32_t ant_id) {
+                for (const auto& a : eng.get_world_state().ants) {
+                    if (a.id == ant_id) return a.player_id == 0u;
+                }
+                return false;
+            };
+        };
+
+        int64_t emerge_step = -1;
+        int64_t raid_stop_step = -1;
+        int64_t score_dn_step = -1;
+        int score_dn_count = 0;
+
+        for (int step = 0; step < 110; ++step) {
+            confirmed.tick();
+            pred.on_tick();
+            ASSERT_TRUE(pred.active());
+            ASSERT_EQ(pred.lead_ticks(), 6u);
+
+            const auto raw_pred = pred.take_audio();
+            auto pred_cues = cue_router.from_predicted(raw_pred, owns_in(pred.engine()));
+            auto steal_cues = steal_sync.from_predicted(raw_pred, pred.engine(), 0u);
+            pred_cues.insert(pred_cues.end(), steal_cues.begin(), steal_cues.end());
+            pred.take_news();
+
+            const uint64_t conf_tick = confirmed.current_tick() - 1u;
+            auto conf_cues = cue_router.from_confirmed(confirmed.poll_audio_events(), conf_tick, owns_in(confirmed));
+            conf_cues = steal_sync.from_confirmed(std::move(conf_cues), conf_tick);
+
+            for (const sim::AudioEvent& ev : pred_cues) {
+                if (!ev.stop && ev.sound_id == sim::SoundID::ThiefEmerge && emerge_step < 0) emerge_step = step;
+                if (ev.stop && ev.owner == thief && raid_stop_step < 0) raid_stop_step = step;
+                if (!ev.stop && ev.sound_id == sim::SoundID::BaseScoreDn) {
+                    if (score_dn_step < 0) score_dn_step = step;
+                    ++score_dn_count;
+                }
+            }
+            for (const sim::AudioEvent& ev : conf_cues) {
+                if (!ev.stop && ev.sound_id == sim::SoundID::BaseScoreDn) {
+                    if (score_dn_step < 0) score_dn_step = step;
+                    ++score_dn_count;
+                }
+            }
+        }
+
+        ASSERT_TRUE(emerge_step >= 0);
+        ASSERT_TRUE(raid_stop_step >= emerge_step);
+        // BaseScoreDn must fire on the exact same step as the predicted raid-end stop (latch shut),
+        // NOT 6 ticks (300 ms) later when confirmed sim catches up!
+        ASSERT_EQ(score_dn_step, raid_stop_step);
+        ASSERT_TRUE((score_dn_step - emerge_step) <= 4);
+        ASSERT_EQ(score_dn_count, 1);
+        ASSERT_EQ(steal_sync.stats().played_predicted, uint64_t{1});
+        ASSERT_EQ(steal_sync.stats().duplicates_dropped, uint64_t{1});
+        ASSERT_EQ(steal_sync.stats().phantoms, uint64_t{0});
+        ASSERT_TRUE(steal_sync.idle());
     } TEST_END();
 
     std::cout << "\n=======================================================\n"

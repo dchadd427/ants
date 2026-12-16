@@ -150,7 +150,8 @@ class Door:
     def token(self, who):
         """The token of the page's POSTs for this login: it changes with every login, and with the account."""
         if self.csrf_key is None:
-            self.csrf_key = hmac.new(self.hub.store.secret(), b"ants-ai-csrf-v1", hashlib.sha256).digest()
+            secret = self.hub.chat.secret if self.hub.chat.secret is not None else self.hub.store.secret()
+            self.csrf_key = hmac.new(secret, b"ants-ai-csrf-v1", hashlib.sha256).digest()
         message = b"csrf1\0" + (who.session or "").encode("ascii") + b"\0" + self.hub.chat.ref(who.account_id).encode("ascii")
         return hmac.new(self.csrf_key, message, hashlib.sha256).hexdigest()
 
@@ -171,6 +172,7 @@ class Door:
             return self.fail(401, "login")
         if await hub.run_db(hub.store.is_banned, who.account_id):
             return self.fail(403, "banned")
+        await hub.ensure_secret_async()
         if not self.pages_account.take(hub.chat.ref(who.account_id), hub.clock()):
             return self.fail(429, "rate", {"Retry-After": "5"})
         if post and not (h.get(CSRF_HEADER) and hmac.compare_digest(h[CSRF_HEADER].encode("latin-1"), self.token(who).encode("ascii"))):
@@ -248,7 +250,8 @@ class Door:
         if self.budgets.address_spent(address):
             self.noted("rate", address)
             return self.refusal("rate", headers={"Retry-After": "10"})
-        if h.get("origin") not in (None, hub.cfg.origin):
+        origin = h.get("origin")
+        if origin is not None and (not hub.cfg.origin or origin != hub.cfg.origin):
             return self.fail(403, "origin")
         if h.get("content-type", "").split(";")[0].strip().lower() != "application/json":
             return self.fail(415, "type")

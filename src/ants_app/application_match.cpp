@@ -10,6 +10,7 @@
 #include "ants_app/version.hpp"
 #include "ants_ai/bot.hpp"
 #include "ants_ai/bot_controller.hpp"
+#include "ants_ai/bot_names.hpp"
 #include "ants_ai/team_up.hpp"
 #include "application_internal.hpp"
 
@@ -82,11 +83,6 @@ private:
 constexpr uint8_t seat_bit(uint8_t seat) noexcept { return static_cast<uint8_t>(1u << seat); }
 
 #if !defined(__EMSCRIPTEN__)
-bool launched_from_external_lobby() noexcept {
-    const char* raw = std::getenv("ANTS_EXTERNAL_LOBBY");
-    return raw != nullptr && raw[0] != '\0' && std::strcmp(raw, "0") != 0;
-}
-
 ServerAddress server_address_from_target(const net::JoinTarget& target, const ServerAddress& fallback) {
     ServerAddress srv = fallback;
     std::string why;
@@ -160,6 +156,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     config_.default_map_path = map_path;
     if ((roster & 0x0Fu) != 0x0Fu) current_level_ = current_level_.for_roster(roster);      // no hill art for a team without a player
 
+    sim_.set_fog_mode(config_.fog_mode);
     sim_.set_fog_of_war_enabled(fog);
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
@@ -211,6 +208,7 @@ void Application::enter_match(bool rejoin) {
     back_name_.clear();
     vote_press_ = 0;
     cue_router_.reset();                                                    // (no cue of an earlier match is waited for)
+    steal_score_sync_.reset();
     others_view_.forget();                                                  // (nor the world of both engines that an earlier match last showed: a new match never starts from it, whatever its stamp)
     felt_delay_ = net::FeltDelayMeter();
     orders_seen_ = 0;                                                       // (the match's own prediction counts its orders from none)
@@ -396,6 +394,7 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
     head.seed = seed;
     head.roster = sim_.roster_mask();
     head.fog = sim_.is_fog_of_war_enabled();
+    head.fog_mode = head.fog ? static_cast<uint8_t>(sim_.fog_mode()) : uint8_t{0};
     head.set_mode(static_cast<uint8_t>(sim_.game_mode()));        // (the rules the engine plays by: field 17 and the rules number of the file when it is not the original's game)
     std::array<std::string, 4> names = config_.bots.empty() ? config_.team_names : local_team_names();
     if (local_player_id_ < 4 && player_name_ != get_system_username()) names[local_player_id_] = player_name_;
@@ -719,7 +718,20 @@ void Application::enter_map_select() {
     map_select_.enter();
     pending_setup_map_name_.clear();
     if (map_catalog_.running()) map_catalog_.refresh_now();
-    if (use_ui_3d()) {
+    if (launch_sync_active()) {
+        launch_sync_backdrop_map_.clear();
+        sync_launch_sync_3d();
+        launch_sync_3d_.enter(!config_.headless);
+        if (use_ui_3d()) {
+            const std::string& locked_path = launch_sync_3d_.view().map_full_path;
+            const std::string bg_path = !locked_path.empty() ? locked_path : menu_showcase_map_path();
+            launch_sync_backdrop_map_ = bg_path;
+            menu_backdrop_3d_.activate(bg_path, ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        }
+        if (mouse_has_moved_ && !pointer_outside_) {
+            launch_sync_3d_.on_mouse_move(mouse_screen_x_, mouse_screen_y_, picture_.w, picture_.h);
+        }
+    } else if (use_ui_3d()) {
         sync_map_select_3d_settings();
         map_select_3d_.enter(!config_.headless);
         if (!play_pending_) {
@@ -785,6 +797,207 @@ void Application::return_to_map_select() {
     update_picture();
     if (background_stepping_) pending_music_ = PendingMusic::Intro;      // (a hidden page starts no music: it does when the page is shown)
     else start_intro_music();                                  // (the pointer is one global in the original: it is neither reset nor moved here)
+}
+
+bool Application::launch_sync_active() const noexcept {
+    if (state_ != AppState::MapSelect || !net_) return false;
+    if (config_.launch_sync) return true;
+    if (launched_from_external_lobby() && !current_room_code_.empty()) return true;
+    if (!use_ui_3d() || !net_->active()) return false;
+    const net::NetGame::Phase phase = net_->phase();
+    if (phase == net::NetGame::Phase::Loading) return true;
+    if (phase == net::NetGame::Phase::Room && net_->room().lobby() && net_->room().starting()) return true;
+    return false;
+}
+
+void Application::sync_launch_sync_3d() {
+    if (!net_) return;
+    ui_3d::LaunchSyncView view{};
+    view.from_external_lobby = config_.launch_sync || launched_from_external_lobby();
+    view.room_code = !current_room_code_.empty() ? current_room_code_ : net_->join_target().room;
+    view.lobby_number = static_cast<uint32_t>(std::max(0, parse_room_slot(view.room_code)));
+    view.lighting_preset = renderer_ ? renderer_->lighting_preset_3d() : render3d::LightingPreset::Day;
+    view.custom_colors = config_.custom_team_colors;
+
+    auto apply_packed_colors = [&](const net::PackedTeamColors& packed) {
+        const bool any_set = std::any_of(packed.begin(), packed.end(), [](uint32_t c) { return c != 0u; });
+        if (any_set) {
+            view.custom_colors = team_colors::unpack_wire_colors(packed);
+        }
+    };
+
+    const net::NetGame::Phase phase = net_->phase();
+    if (phase == net::NetGame::Phase::Connecting) {
+        view.stage = ui_3d::LaunchSyncStage::Connecting;
+        if (config_.net_create && !config_.net_create->map_name.empty()) {
+            view.map_filename = config_.net_create->map_name;
+        }
+        view.game_mode = config_.game_mode;
+        const uint8_t own = net_->my_seat() < 4 ? net_->my_seat()
+                          : (config_.net_seat < 4 ? config_.net_seat
+                          : (local_player_id_ < 4 ? local_player_id_ : uint8_t{0}));
+        for (uint8_t s = 0; s < 4; ++s) {
+            view.seats[s].seat = s;
+            if (s == own) {
+                view.seats[s].name = !player_name_.empty() ? player_name_ : std::string("Player");
+                view.seats[s].status = ui_3d::LaunchSeatStatus::Loading;
+                view.seats[s].is_local = true;
+#if defined(__EMSCRIPTEN__)
+                view.seats[s].is_web = true;
+#else
+                view.seats[s].is_desktop = true;
+#endif
+            }
+        }
+        view.status_detail = !view.room_code.empty()
+            ? ("Connecting to room " + view.room_code + "...")
+            : std::string("Connecting to game server...");
+    } else if (phase == net::NetGame::Phase::Loading) {
+        view.stage = ui_3d::LaunchSyncStage::LoadingMatch;
+        const net::StartMsg& start = net_->start_info();
+        const net::RoomMsg& room = net_->room();
+        view.room_title = room.room_title;
+        view.is_public = room.is_public();
+        view.map_filename = !start.map_name.empty() ? start.map_name : room.map_name;
+        view.game_mode = start.mode;
+        view.fog_of_war = start.fog;
+        view.seat_teams = start.seat_teams;
+        if (start.lighting <= net::kLastLighting) {
+            view.lighting_preset = static_cast<render3d::LightingPreset>(start.lighting);
+        }
+        apply_packed_colors(start.custom_colors);
+        const uint8_t my_seat = net_->my_seat();
+        const std::optional<uint32_t> own_ping = net_->ping_ms();
+        for (uint8_t s = 0; s < uint8_t{4}; ++s) {
+            ui_3d::LaunchSyncSeatView& sv = view.seats[s];
+            sv.seat = s;
+            sv.is_local = (s == my_seat);
+            sv.team = sim::seat_team_at(start.seat_teams, s);
+            if (((static_cast<unsigned>(start.roster) >> s) & 1u) != 0u) {
+                sv.name = !start.names[s].empty() ? start.names[s] : room.slots[s].name;
+                const bool is_bot = ai::is_reserved_bot_name(sv.name) || room.slots[s].state == net::SlotState::Bot;
+                if (is_bot) {
+                    sv.status = ui_3d::LaunchSeatStatus::BotReady;
+                } else {
+                    const uint8_t plat = start.platforms[s] != uint8_t{0} ? start.platforms[s] : room.slots[s].platform;
+                    sv.is_web = (static_cast<unsigned>(plat) & static_cast<unsigned>(net::kPlatformBrowser)) != 0u;
+                    sv.is_desktop = !sv.is_web && (plat != uint8_t{0} || sv.is_local);
+                    sv.is_leader = (s == room.leader);
+                    sv.status = (sv.is_local && !map_wait_.empty())
+                        ? ui_3d::LaunchSeatStatus::Loading
+                        : ui_3d::LaunchSeatStatus::Connected;
+                    if (sv.is_local) {
+                        if (own_ping) sv.ping_ms = static_cast<int32_t>(std::min<uint32_t>(*own_ping, 999u));
+                    } else if (room.slots[s].rtt_ms != net::kRttUnknown) {
+                        sv.ping_ms = static_cast<int32_t>(std::min<uint16_t>(room.slots[s].rtt_ms, uint16_t{999}));
+                    }
+                }
+            } else {
+                sv.status = (room.lobby() && room.plan[s] == net::PlanKind::Nobody)
+                    ? ui_3d::LaunchSeatStatus::Closed
+                    : ui_3d::LaunchSeatStatus::Empty;
+            }
+        }
+        view.status_detail = !map_wait_.empty()
+            ? ("Downloading map " + map_wait_ + "...")
+            : std::string("All players connected - synchronizing match start...");
+    } else if (phase == net::NetGame::Phase::Room) {
+        const net::RoomMsg& room = net_->room();
+        const bool is_starting = room.starting();
+        view.stage = (!is_starting && room.lobby() && view.from_external_lobby)
+            ? ui_3d::LaunchSyncStage::Cancelled
+            : ui_3d::LaunchSyncStage::WaitingForPlayers;
+        view.room_title = room.room_title;
+        view.is_public = room.is_public();
+        view.map_filename = room.map_name;
+        view.game_mode = room.mode;
+        view.fog_of_war = room.fog;
+        view.seat_teams = room.seat_teams;
+        if (room.lighting != uint8_t{0} && room.lighting <= net::kLastLighting) {
+            view.lighting_preset = static_cast<render3d::LightingPreset>(room.lighting);
+        }
+        apply_packed_colors(room.custom_colors);
+        const uint8_t my_seat = net_->my_seat();
+        const std::optional<uint32_t> own_ping = net_->ping_ms();
+        std::vector<std::string> waiting_names;
+        for (uint8_t s = 0; s < uint8_t{4}; ++s) {
+            ui_3d::LaunchSyncSeatView& sv = view.seats[s];
+            const net::SlotState st = room.slots[s].state;
+            sv.seat = s;
+            sv.is_local = (s == my_seat);
+            sv.team = sim::seat_team_at(room.seat_teams, s);
+            if (st == net::SlotState::Host || st == net::SlotState::Client) {
+                sv.name = !room.slots[s].name.empty()
+                    ? room.slots[s].name
+                    : ("Player " + std::to_string(static_cast<unsigned>(s) + 1u));
+                const uint8_t plat = room.slots[s].platform;
+                sv.is_web = (static_cast<unsigned>(plat) & static_cast<unsigned>(net::kPlatformBrowser)) != 0u;
+                sv.is_desktop = !sv.is_web && (plat != uint8_t{0} || sv.is_local);
+                sv.is_leader = (s == room.leader);
+                const bool in_game = !room.lobby() || room.seat_in_game(s) || sv.is_local;
+                sv.status = in_game ? ui_3d::LaunchSeatStatus::Connected : ui_3d::LaunchSeatStatus::Loading;
+                if (!in_game) {
+                    waiting_names.push_back(sv.name);
+                } else if (sv.is_local) {
+                    if (own_ping) sv.ping_ms = static_cast<int32_t>(std::min<uint32_t>(*own_ping, 999u));
+                } else if (room.slots[s].rtt_ms != net::kRttUnknown) {
+                    sv.ping_ms = static_cast<int32_t>(std::min<uint16_t>(room.slots[s].rtt_ms, uint16_t{999}));
+                }
+            } else if (st == net::SlotState::Bot) {
+                sv.name = !room.slots[s].name.empty() ? room.slots[s].name : std::string("Bot");
+                sv.status = ui_3d::LaunchSeatStatus::BotReady;
+            } else if (room.lobby() && !room.fog && net::plan_fill_level(room.plan[s]) != net::FillLevel::None) {
+                sv.name = net::fill_bot_name(net::plan_fill_level(room.plan[s]));
+                sv.status = ui_3d::LaunchSeatStatus::BotReady;
+            } else if (room.lobby() && room.plan[s] == net::PlanKind::Nobody) {
+                sv.status = ui_3d::LaunchSeatStatus::Closed;
+            } else {
+                sv.status = ui_3d::LaunchSeatStatus::Empty;
+            }
+        }
+        if (view.stage == ui_3d::LaunchSyncStage::Cancelled) {
+            const std::vector<net::ChatLine>& lines = net_->pregame_chat();
+            for (auto it = lines.rbegin(); it != lines.rend(); ++it) {
+                if (it->notice() && !it->text.empty()) {
+                    view.status_detail = it->text;
+                    break;
+                }
+            }
+            if (view.status_detail.empty()) {
+                view.status_detail = "The match start was cancelled. Return to the lobby to try again.";
+            }
+        } else if (waiting_names.size() == 1u) {
+            view.status_detail = "Waiting for " + waiting_names[0] + " to finish loading...";
+        } else if (waiting_names.size() > 1u) {
+            view.status_detail = "Waiting for " + waiting_names[0] + " and " +
+                                 std::to_string(waiting_names.size() - 1u) + " others to finish loading...";
+        } else {
+            view.status_detail = "All players connected - starting match...";
+        }
+    } else {
+        view.stage = ui_3d::LaunchSyncStage::Failed;
+        view.status_detail = !net_->status_text().empty()
+            ? net_->status_text()
+            : std::string("The connection to the match was lost.");
+    }
+
+    if (!view.map_filename.empty()) {
+        view.map_title = ui_3d::LaunchSync3D::format_map_title(view.map_filename);
+        view.map_full_path = resolve_local_map_path(view.map_filename, 0u);
+        if (const ui_3d::MapCatalogEntry* entry = map_select_3d_.find_entry_by_filename(view.map_filename)) {
+            if (entry->width > 0u) view.map_width = entry->width;
+            if (entry->height > 0u) view.map_height = entry->height;
+            if (entry->minutes > 0u) view.map_minutes = entry->minutes;
+            if (view.map_full_path.empty() && !entry->full_path.empty()) view.map_full_path = entry->full_path;
+            view.map_preview_png = map_select_3d_.resolve_preview_png_path(*entry, true);
+        }
+        if (use_ui_3d() && !view.map_full_path.empty() && view.map_full_path != launch_sync_backdrop_map_) {
+            launch_sync_backdrop_map_ = view.map_full_path;
+            menu_backdrop_3d_.select_map(view.map_full_path, ui_3d::MenuBackdrop3D::Mode::MapSelect);
+        }
+    }
+
+    launch_sync_3d_.set_view(view);
 }
 
 } // namespace ants::app

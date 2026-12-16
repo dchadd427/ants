@@ -22,7 +22,10 @@
   "overrides": {
     "tar": "^8.0.2",
     "minimatch@^9.0.3": "^11.0.8",
-    "minimatch@^10.2.5": "^11.0.8"
+    "minimatch@^10.2.5": "^11.0.8",
+    "@electron/asar": "^4.3.4",
+    "glob": "^14.0.6",
+    "semver": "^7.8.6"
   },
   "build": {
     "appId": "org.playants.ants-and-uncles",

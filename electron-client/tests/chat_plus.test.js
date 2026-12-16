@@ -273,6 +273,23 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
+  // Guests expose only safe actions (no DM/invite/ignore/history/moderation)
+  const guestIds = flatten(
+    chatPlus.buildPlayerContextActions(
+      { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
+      { selfName: 'Boss', selfRole: 'admin', inLobby: true, lobbyRoomCode: 'room-1' }
+    )
+  );
+  assert.deepEqual(guestIds, ['copy']);
+
+  const liveGuestIds = flatten(
+    chatPlus.buildPlayerContextActions(
+      { name: 'Wren', guest: true, role: 'none', state: 'play', liveMatch: { id: 'live2' } },
+      { selfName: 'Boss', selfRole: 'admin' }
+    )
+  );
+  assert.deepEqual(liveGuestIds, ['spectate', 'copy']);
+
   // Bots produce empty menu
   assert.deepEqual(chatPlus.buildPlayerContextActions({ name: 'Bot', isBot: true }, { selfName: 'Alice' }), []);
 });
@@ -781,6 +798,15 @@ test('Section 26: Mobile long-press reveals out-of-flow actions, cancels on move
         if (c.nodeType === 1) node.children.push(c);
         return c;
       },
+      get firstChild() { return node.childNodes[0] || null; },
+      removeChild: (c) => {
+        const i = node.childNodes.indexOf(c);
+        if (i >= 0) node.childNodes.splice(i, 1);
+        const j = node.children.indexOf(c);
+        if (j >= 0) node.children.splice(j, 1);
+        if (c) c.parentNode = null;
+        return c;
+      },
       contains: (target) => {
         let cur = target;
         while (cur) {
@@ -987,4 +1013,325 @@ test('Section 26: chat_talk.js 879-emoji kit + voice-to-text mount, ASCII room l
   const rMount = talk.mount({ doc: fakeDoc, win: fakeWin, dock: { root: rForm, field: rInput }, send: rSend, limit: 100, emoji: false, asciiOnly: true });
   assert.equal(rMount.emoji, null, 'room chat must NOT mount emoji picker');
   assert.ok(rMount.mic, 'room chat mounts mic when SpeechRecognition is available');
+});
+
+test('Issue #71: canDeleteChatMessage role hierarchy, subtle two-step delete button, and app.js wiring', () => {
+  const vm = require('vm');
+  const chatPlusSrc = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'chat_plus.js'), 'utf8');
+  const chatPlusCss = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'chat_plus.css'), 'utf8');
+  const appJs = fs.readFileSync(path.join(CLIENT_DIR, 'renderer', 'app.js'), 'utf8');
+
+  // Permission matrix
+  const userLine = { id: 10, author: 'Alice', k: 'k_alice', role: 'none', text: 'hello' };
+  const modLine = { id: 11, author: 'Molly', k: 'k_molly', role: 'mod', text: 'mod note' };
+  const adminLine = { id: 12, author: 'Adam', k: 'k_adam', role: 'admin', text: 'admin note' };
+  const sysLine = { id: 13, author: 'System', kind: 'sys', text: 'server msg' };
+  const whisperLine = { id: 14, author: 'Alice', kind: 'whisper', role: 'none', text: 'psst' };
+
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: false, role: 'admin', k: 'k_adam' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: true, role: 'none', k: 'k_alice' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: true, role: 'none', k: 'k_bob' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage(sysLine, { authenticated: true, role: 'admin', k: 'k_adam' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage(whisperLine, { authenticated: true, role: 'admin', k: 'k_adam' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage({ id: 0, author: 'Alice', role: 'none' }, { authenticated: true, role: 'admin', k: 'k_adam' }), false);
+
+  // Mod: can delete regular user and own messages, not peer mod or admin
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: true, role: 'mod', k: 'k_molly' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(modLine, { authenticated: true, role: 'mod', k: 'k_molly' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(modLine, { authenticated: true, role: 'mod', k: 'k_other_mod' }), false);
+  assert.equal(chatPlus.canDeleteChatMessage(adminLine, { authenticated: true, role: 'mod', k: 'k_molly' }), false);
+
+  // Admin: can delete regular user, mod, and own messages, not peer admin
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: true, role: 'admin', k: 'k_adam' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(modLine, { authenticated: true, role: 'admin', k: 'k_adam' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(adminLine, { authenticated: true, role: 'admin', k: 'k_adam' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(adminLine, { authenticated: true, role: 'admin', k: 'k_ada' }), false);
+
+  // Owner: can delete regular user, mod, and admin messages
+  assert.equal(chatPlus.canDeleteChatMessage(userLine, { authenticated: true, role: 'owner', k: 'k_owner' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(modLine, { authenticated: true, role: 'owner', k: 'k_owner' }), true);
+  assert.equal(chatPlus.canDeleteChatMessage(adminLine, { authenticated: true, role: 'owner', k: 'k_owner' }), true);
+
+  // Context menu includes delete-message only with valid lineId and eligible staff
+  const flatItems = (sections) => sections.flatMap((s) => s.items || []);
+  const adminActions = flatItems(chatPlus.buildPlayerContextActions(
+    { name: 'Alice', role: 'none', lineId: 10, k: 'k_alice' },
+    { selfName: 'Adam', selfRole: 'admin', selfK: 'k_adam', authenticated: true, inLobby: false }
+  ));
+  assert.ok(adminActions.some((a) => a.id === 'delete-message' && a.danger === true), 'admin context menu gets delete-message');
+
+  const selfAdminActions = flatItems(chatPlus.buildPlayerContextActions(
+    { name: 'Adam', role: 'admin', lineId: 12, k: 'k_adam' },
+    { selfName: 'Adam', selfRole: 'admin', selfK: 'k_adam', authenticated: true, inLobby: false }
+  ));
+  assert.ok(selfAdminActions.some((a) => a.id === 'delete-message'), 'admin can delete own line from context menu');
+
+  const userActions = flatItems(chatPlus.buildPlayerContextActions(
+    { name: 'Alice', role: 'none', lineId: 10, k: 'k_alice' },
+    { selfName: 'Bob', selfRole: 'none', selfK: 'k_bob', authenticated: true, inLobby: false }
+  ));
+  assert.ok(!userActions.some((a) => a.id === 'delete-message'), 'regular user never gets delete-message');
+
+  // Lightweight DOM harness for button visibility, two-step confirmation, auto-revert, and onLineDeleted
+  let nowMs = 50000;
+  let nextTimerId = 1;
+  const timers = new Map();
+  const fakeSetTimeout = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, at: nowMs + ms });
+    return id;
+  };
+  const fakeClearTimeout = (id) => { timers.delete(id); };
+  const advanceTime = (ms) => {
+    nowMs += ms;
+    for (const [id, entry] of [...timers.entries()]) {
+      if (entry.at <= nowMs) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  };
+  function makeEl(tag) {
+    const listeners = {};
+    const cls = new Set();
+    const attrs = {};
+    const node = {
+      tagName: String(tag || 'div').toUpperCase(),
+      nodeType: 1,
+      children: [],
+      childNodes: [],
+      parentNode: null,
+      dataset: {},
+      style: {},
+      textContent: '',
+      type: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      get className() { return [...cls].join(' '); },
+      set className(v) { cls.clear(); String(v || '').split(/\s+/).filter(Boolean).forEach((c) => cls.add(c)); },
+      classList: {
+        add: (...names) => names.forEach((n) => cls.add(n)),
+        remove: (...names) => names.forEach((n) => cls.delete(n)),
+        contains: (n) => cls.has(n),
+        toggle: (n, force) => (force === undefined ? (cls.has(n) ? cls.delete(n) : cls.add(n)) : (force ? cls.add(n) : cls.delete(n))),
+      },
+      setAttribute: (k, v) => { attrs[k] = String(v); },
+      getAttribute: (k) => attrs[k] ?? null,
+      appendChild: (c) => {
+        if (!c) return c;
+        c.parentNode = node;
+        node.childNodes.push(c);
+        if (c.nodeType === 1) node.children.push(c);
+        return c;
+      },
+      get firstChild() { return node.childNodes[0] || null; },
+      removeChild: (c) => {
+        const i = node.childNodes.indexOf(c);
+        if (i >= 0) node.childNodes.splice(i, 1);
+        const j = node.children.indexOf(c);
+        if (j >= 0) node.children.splice(j, 1);
+        if (c) c.parentNode = null;
+        return c;
+      },
+      contains: (target) => {
+        let cur = target;
+        while (cur) { if (cur === node) return true; cur = cur.parentNode; }
+        return false;
+      },
+      closest: (sel) => {
+        const parts = String(sel || '').split(',').map((s) => s.trim().toLowerCase());
+        let cur = node;
+        while (cur) {
+          for (const p of parts) {
+            if (p.startsWith('.') && cur.classList && cur.classList.contains(p.slice(1))) return cur;
+            if (!p.startsWith('.') && cur.tagName && cur.tagName.toLowerCase() === p) return cur;
+          }
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      addEventListener: (ev, fn) => { (listeners[ev] ||= []).push(fn); },
+      dispatch: (evName, evObj = {}) => {
+        const e = { target: node, stopPropagation() { e._stopped = true; }, preventDefault() { e._prevented = true; }, ...evObj };
+        for (const fn of listeners[evName] || []) fn(e);
+        return e;
+      },
+    };
+    return node;
+  }
+  const replyBar = makeEl('div');
+  replyBar.classList.add('hidden');
+  const replyAuthor = makeEl('span');
+  const replyText = makeEl('span');
+  const docListeners = {};
+  const fakeDoc = {
+    createElement: (t) => makeEl(t),
+    createTextNode: (t) => ({ nodeType: 3, textContent: String(t), parentNode: null }),
+    getElementById: (id) => ({ chatReplyBar: replyBar, chatReplyAuthor: replyAuthor, chatReplyText: replyText }[id] || null),
+    addEventListener: (ev, fn) => { (docListeners[ev] ||= []).push(fn); },
+    dispatchDoc: (evName, evObj = {}) => { for (const fn of docListeners[evName] || []) fn(evObj); },
+  };
+  const findClass = (rootNode, name, out = []) => {
+    if (rootNode.classList && rootNode.classList.contains(name)) out.push(rootNode);
+    for (const c of rootNode.children || []) findClass(c, name, out);
+    return out;
+  };
+
+  const sandbox = {
+    window: {},
+    document: fakeDoc,
+    navigator: {},
+    Date: { now: () => nowMs },
+    setTimeout: fakeSetTimeout,
+    clearTimeout: fakeClearTimeout,
+    localStorage: { getItem: () => null, setItem: () => {} },
+    console,
+  };
+  sandbox.self = sandbox.window;
+  vm.runInNewContext(chatPlusSrc, sandbox);
+
+  let currentSelf = { name: 'Bob', role: 'none', k: 'k_bob', authenticated: true };
+  const requestedDeletes = [];
+  const ctrl = sandbox.window.AntsChatPlus.createChatPlusController({
+    replyBarEl: replyBar,
+    replyAuthorEl: replyAuthor,
+    replyTextEl: replyText,
+    getSelfInfo: () => currentSelf,
+    getLobbyInfo: () => ({ inLobby: false }),
+    getImageDeleteMode: (l) => (l && l.img && currentSelf.authenticated && currentSelf.role !== 'none' ? 'mod' : null),
+    requestDeleteMessage: (line) => { requestedDeletes.push(line.id); },
+  });
+
+  // Regular user & guest see zero delete buttons
+  const userRow = ctrl.renderMessageRow(userLine, null, { channel: 'global', knownNames: [] });
+  assert.equal(findClass(userRow, 'chat-msg-del-btn').length, 0, 'regular user must not see delete button');
+  currentSelf = { name: '', role: 'none', k: '', authenticated: false };
+  const guestRow = ctrl.renderMessageRow(userLine, null, { channel: 'global', knownNames: [] });
+  assert.equal(findClass(guestRow, 'chat-msg-del-btn').length, 0, 'guest must not see delete button');
+
+  // Admin sees subtle delete button on regular user & mod lines, not on peer admin or system lines
+  currentSelf = { name: 'Adam', role: 'admin', k: 'k_adam', authenticated: true };
+  const adminRowOnUser = ctrl.renderMessageRow(userLine, null, { channel: 'global', knownNames: [] });
+  const delBtns = findClass(adminRowOnUser, 'chat-msg-del-btn');
+  assert.equal(delBtns.length, 1, 'admin sees single delete button on regular user message');
+  const delBtn = delBtns[0];
+  assert.equal(delBtn.dataset.action, 'delete-message');
+  assert.equal(delBtn.getAttribute('onclick'), null, 'must never attach inline onclick');
+
+  const peerAdminLine = { id: 15, author: 'Ada', k: 'k_ada', role: 'admin', text: 'peer admin' };
+  const adminRowOnPeer = ctrl.renderMessageRow(peerAdminLine, null, { channel: 'global', knownNames: [] });
+  assert.equal(findClass(adminRowOnPeer, 'chat-msg-del-btn').length, 0, 'admin must not see delete button on peer admin line');
+
+  // Image line keeps its single dedicated image delete button (no duplicate .chat-msg-del-btn)
+  const imgLine = { id: 16, author: 'Alice', k: 'k_alice', role: 'none', img: 'deadbeef.webp', text: '' };
+  const imgRow = ctrl.renderMessageRow(imgLine, null, { channel: 'global', knownNames: [] });
+  assert.equal(findClass(imgRow, 'chat-msg-del-btn').length, 0, 'image message must not render duplicate text delete button');
+  assert.equal(findClass(imgRow, 'is-danger').length, 1, 'image message retains single danger delete button');
+
+  // Two-step confirmation: 1st click arms; 4s auto-reverts; 2nd click dispatches delete
+  delBtn.dispatch('click', { target: delBtn });
+  assert.equal(requestedDeletes.length, 0, 'first click must arm confirmation without deleting');
+  assert.equal(delBtn.classList.contains('is-confirming'), true);
+  assert.equal(delBtn.textContent, 'Delete?');
+  assert.equal(adminRowOnUser.classList.contains('is-delete-confirming'), true);
+
+  advanceTime(4000);
+  assert.equal(delBtn.classList.contains('is-confirming'), false, 'confirmation auto-reverts after 4s');
+  assert.equal(adminRowOnUser.classList.contains('is-delete-confirming'), false);
+
+  delBtn.dispatch('click', { target: delBtn });
+  assert.equal(delBtn.classList.contains('is-confirming'), true);
+  delBtn.dispatch('click', { target: delBtn });
+  assert.deepEqual(requestedDeletes, [10], 'second click dispatches requestDeleteMessage');
+  assert.equal(delBtn.disabled, true, 'button disables while delete is in flight');
+
+  // onLineDeleted clears active reply targeting deleted line
+  ctrl.setActiveReply(userLine, 'global');
+  assert.equal(replyBar.classList.contains('hidden'), false);
+  ctrl.onLineDeleted(10);
+  assert.equal(replyBar.classList.contains('hidden'), true, 'onLineDeleted clears active reply to deleted message');
+
+  // CSS & app.js wiring invariants
+  assert.ok(chatPlusCss.includes('.chat-msg-del-btn.is-confirming'), 'chat_plus.css must style confirming delete button');
+  assert.ok(appJs.includes('requestDeleteMessage'), 'app.js must wire requestDeleteMessage into chatPlusCtrl');
+  assert.ok(appJs.includes('chatPlusCtrl.onLineDeleted'), 'app.js must notify chatPlusCtrl on live del frames');
+  assert.ok(appJs.includes('modPrivChanged'), 'app.js must re-render chat when Discord role arrives via you frame');
+});
+
+test('Issue #71: dev_stack /hub/ws live delete permissions, broadcast, and persistence across reconnect', async () => {
+  const hub = devStack.createDevHub({
+    roles: { AdminOne: 'admin', ModOne: 'mod' },
+  });
+
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const port = srv.address().port;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  const openSockets = [];
+  const openWs = (user = null) => new Promise((resolve, reject) => {
+    const headers = user ? { Authorization: `Bearer ${hub.issueSessionToken(user)}` } : {};
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, { headers });
+    openSockets.push(ws);
+    const msgs = [];
+    ws.on('message', (d) => {
+      try { msgs.push(JSON.parse(d.toString('utf8'))); } catch (_) {}
+    });
+    ws.once('open', () => resolve({ ws, msgs }));
+    ws.once('error', reject);
+  });
+
+  try {
+    const guest = await openWs(null);
+    const user = await openWs('PlayerOne');
+    const mod = await openWs('ModOne');
+    const admin = await openWs('AdminOne');
+    await sleep(40);
+
+    user.ws.send(JSON.stringify({ t: 'say', text: 'user lobby msg' }));
+    admin.ws.send(JSON.stringify({ t: 'say', text: 'admin lobby msg' }));
+    await sleep(40);
+
+    const userMsg = user.msgs.find((m) => m.t === 'line' && m.text === 'user lobby msg');
+    const adminMsg = admin.msgs.find((m) => m.t === 'line' && m.text === 'admin lobby msg');
+    assert.ok(userMsg && adminMsg, 'messages must be broadcast with ids');
+
+    // Guest -> err login; regular user -> err power; mod deleting admin line -> err power
+    guest.ws.send(JSON.stringify({ t: 'del', id: userMsg.id }));
+    user.ws.send(JSON.stringify({ t: 'del', id: userMsg.id }));
+    mod.ws.send(JSON.stringify({ t: 'del', id: adminMsg.id }));
+    await sleep(40);
+
+    assert.ok(guest.msgs.some((m) => m.t === 'err' && m.code === 'login'), 'guest delete rejected with login');
+    assert.ok(user.msgs.some((m) => m.t === 'err' && m.code === 'power'), 'regular user delete rejected with power');
+    assert.ok(mod.msgs.some((m) => m.t === 'err' && m.code === 'power'), 'mod cannot delete admin line');
+
+    // Admin deletes user message via structured {t:'del', id} -> live del broadcast to all peers
+    admin.ws.send(JSON.stringify({ t: 'del', id: userMsg.id }));
+    await sleep(40);
+    for (const peer of [guest, user, mod, admin]) {
+      assert.ok(peer.msgs.some((m) => m.t === 'del' && m.id === userMsg.id), 'all connected peers must receive live del event');
+    }
+
+    // Repeat delete -> err bad
+    admin.ws.send(JSON.stringify({ t: 'del', id: userMsg.id }));
+    await sleep(30);
+    assert.ok(admin.msgs.some((m) => m.t === 'err' && m.code === 'bad'), 'repeat delete must fail with bad');
+
+    // Reconnecting client never sees deleted line in welcome.history
+    const late = await openWs(null);
+    await sleep(40);
+    const lateWelcome = late.msgs.find((m) => m.t === 'welcome');
+    assert.ok(!lateWelcome.history.some((h) => h.id === userMsg.id), 'deleted message must not reappear in history');
+    assert.ok(lateWelcome.history.some((h) => h.id === adminMsg.id), 'non-deleted message must remain in history');
+  } finally {
+    for (const ws of openSockets) {
+      try { ws.terminate(); } catch (_) {}
+    }
+    hub.close();
+    if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+    await new Promise((resolve) => srv.close(resolve));
+  }
 });

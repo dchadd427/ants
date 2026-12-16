@@ -198,6 +198,14 @@ public:
 
     void update(uint32_t now_ms);
 
+    /// Three-phase equivalent of update(now_ms) for a dedicated server running per-room simulation on worker threads:
+    ///   1. update_prepare(now_ms)  [main thread]   polls sockets, updates attendance/rejoiners, seals/broadcasts turns, polices laggards; returns dt_ms for simulation.
+    ///   2. update_simulate(dt_ms)  [worker thread] executes LockstepRunner::update(dt_ms) (pure CPU: sim_.tick, bot AI, recorder; touches no sockets, shared stores, or LiveBoard).
+    ///   3. update_finish(executed) [main thread]   acknowledges executed turns, writes referee hash checkpoints (on_referee_hash_), and judges client hashes (judge_hashes).
+    uint32_t update_prepare(uint32_t now_ms);
+    std::vector<LockstepRunner::Executed> update_simulate(uint32_t dt_ms);
+    void update_finish(const std::vector<LockstepRunner::Executed>& executed);
+
     /// Stops sealing turns: the match is over, or two peers disagree (a desync of a host with a seat, or of every seat at a dedicated server's table, freezes the match so that its state
     /// can be examined). Peers still execute the turns they have. There is no un-freeze: a frozen match is finished.
     void freeze() noexcept { frozen_ = true; }

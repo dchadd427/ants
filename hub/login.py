@@ -338,10 +338,12 @@ class DiscordLogin(session.Sessions):
 
     def same_origin(self, request, post):
         """A request that the front page itself made: the Origin of the site (always sent with a POST; a same-origin GET may have none) and Sec-Fetch-Site same-origin, both of them."""
+        if not self.cfg.origin:
+            return False
         origin, site = request.headers.get("origin"), request.headers.get("sec-fetch-site")
         if post:
-            return origin == self.cfg.origin and site == "same-origin"
-        return (origin is None or origin == self.cfg.origin) and site == "same-origin"
+            return bool(origin) and origin == self.cfg.origin and site == "same-origin"
+        return (origin is None or (bool(origin) and origin == self.cfg.origin)) and site == "same-origin"
 
     def confirm_page_headers(self):
         """CSP + security headers for GET /hub/login?desktop=<code>: permits the POST redirect to https://discord.com (and the local test authorize origin in tests)."""

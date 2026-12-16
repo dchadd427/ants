@@ -127,15 +127,15 @@ class Discord:
         raise DiscordError("down")
 
     async def bot_json(self, method, path, token, payload=None, cap=None):
-        """One bot-authenticated JSON API call (`GET` or `POST`) returning `(status, data, rate_limits)` where `data` may be a dict or a list.
+        """One bot-authenticated JSON API call (`GET`, `POST`, or `PATCH`) returning `(status, data, rate_limits)` where `data` may be a dict or a list.
         Never includes the token in any error or exception chain."""
-        if method not in ("GET", "POST") or not isinstance(token, str) or not config.BOT_TOKEN.match(token):
+        if method not in ("GET", "POST", "PATCH") or not isinstance(token, str) or not config.BOT_TOKEN.match(token):
             raise DiscordError("down")
         headers = {}
         headers["Authorization"] = "Bot %s" % token
         headers["User-Agent"] = BOT_USER_AGENT
         body = b""
-        if method == "POST":
+        if method in ("POST", "PATCH"):
             headers["Content-Type"] = "application/json"
             body = json.dumps(payload if payload is not None else {}, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
         limit = cap if cap is not None else self.limits.discord_bridge_response_max
@@ -214,6 +214,14 @@ class Discord:
             payload["embeds"] = embeds
         return await self.bot_json("POST", "/channels/%s/messages" % channel_id, token, payload=payload)
 
+    async def update_thread(self, thread_id, token, patch):
+        """`PATCH /channels/<thread_id>` with validated thread update fields (`archived`, `locked`, `applied_tags`, `name`)."""
+        if not (isinstance(thread_id, str) and config.SNOWFLAKE.match(thread_id)) or not isinstance(patch, dict) or not patch:
+            raise DiscordError("down")
+        if not set(patch) <= {"archived", "locked", "applied_tags", "name"}:
+            raise DiscordError("down")
+        return await self.bot_json("PATCH", "/channels/%s" % thread_id, token, payload=patch)
+
     @staticmethod
     def check_status(status):
         if status == 200:
@@ -258,7 +266,7 @@ class Discord:
             lines = ["%s %s HTTP/1.1" % (method, parts.path + ("?" + parts.query if parts.query else "")), "Host: " + parts.netloc, "User-Agent: " + headers.get("User-Agent", USER_AGENT),
                      "Accept: " + headers.get("Accept", "application/json"), "Accept-Encoding: identity", "Connection: close"]
             lines += ["%s: %s" % kv for kv in headers.items() if kv[0] not in ("User-Agent", "Accept")]
-            if method == "POST":
+            if method in ("POST", "PATCH"):
                 lines.append("Content-Length: %d" % len(body))
             writer.write(("\r\n".join(lines) + "\r\n\r\n").encode("ascii") + body)
             await writer.drain()

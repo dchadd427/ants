@@ -13,6 +13,7 @@ add_executable(test_server
     test_server_countdown.cpp
     test_server_online_limit.cpp
     test_server_drain.cpp
+    test_server_sim_threads.cpp
 )
 
 target_link_libraries(test_server PRIVATE

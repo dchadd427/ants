@@ -399,8 +399,8 @@
     {
       "id": "muted_accounts_write",
       "file": "hub/chat.py",
-      "old": "if self.store.muted_until(who.account_id):\n                return self.mistake(peer, \"muted\")",
-      "new": "if False:\n                return self.mistake(peer, \"muted\")",
+      "old": "if self.store.muted_until(who.account_id):\n                return self.mistake(peer, \"muted\")\n        except StoreError as e:\n            return self.trouble(peer, e, \"rate\")",
+      "new": "if False:\n                return self.mistake(peer, \"muted\")\n        except StoreError as e:\n            return self.trouble(peer, e, \"rate\")",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheBansAndMutesStandWhateverTheAccountDoes"
     },
     {
@@ -413,35 +413,35 @@
     {
       "id": "logout_without_the_origin",
       "file": "hub/login.py",
-      "old": "return origin == self.cfg.origin and site == \"same-origin\"",
+      "old": "return bool(origin) and origin == self.cfg.origin and site == \"same-origin\"",
       "new": "return site == \"same-origin\"",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout tests.scripts.test_hub_login.TheForget"
     },
     {
       "id": "logout_without_the_fetch_site",
       "file": "hub/login.py",
-      "old": "return origin == self.cfg.origin and site == \"same-origin\"",
-      "new": "return origin == self.cfg.origin",
+      "old": "return bool(origin) and origin == self.cfg.origin and site == \"same-origin\"",
+      "new": "return bool(origin) and origin == self.cfg.origin",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout tests.scripts.test_hub_login.TheForget"
     },
     {
       "id": "logout_with_any_origin",
       "file": "hub/login.py",
-      "old": "return origin == self.cfg.origin and site == \"same-origin\"",
+      "old": "return bool(origin) and origin == self.cfg.origin and site == \"same-origin\"",
       "new": "return origin is not None and site == \"same-origin\"",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheLogout"
     },
     {
       "id": "me_from_any_site",
       "file": "hub/login.py",
-      "old": "return (origin is None or origin == self.cfg.origin) and site == \"same-origin\"",
-      "new": "return origin is None or origin == self.cfg.origin",
+      "old": "return (origin is None or (bool(origin) and origin == self.cfg.origin)) and site == \"same-origin\"",
+      "new": "return origin is None or (bool(origin) and origin == self.cfg.origin)",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheMe"
     },
     {
       "id": "me_from_any_origin",
       "file": "hub/login.py",
-      "old": "return (origin is None or origin == self.cfg.origin) and site == \"same-origin\"",
+      "old": "return (origin is None or (bool(origin) and origin == self.cfg.origin)) and site == \"same-origin\"",
       "new": "return site == \"same-origin\"",
       "test": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -f tests.scripts.test_hub_login.TheMe"
     },

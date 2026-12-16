@@ -2158,6 +2158,52 @@ void run_suite_9_gameplay_mechanics_and_options() {
         ASSERT_TRUE(mixer.music_filepath().find("INTRO") != std::string::npos);
     } TEST_END();
 
+    TEST_CASE("9.9c Music In The Web Build: Losing And Getting The Focus (A Tab Switch, A Minimised Window) Neither Stops Nor Restarts The Piece") {
+        Application app;
+        ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.focus_loss_closes_music = false;                                      // (what the web build's config says)
+        ASSERT_TRUE(app.init(cfg));
+        auto& mixer = app.audio_mixer();
+        ASSERT_TRUE(app.start_game("Original-Ants/Maps/TREASURE.LVL"));
+        const std::string piece = mixer.music_filepath();
+        for (int i = 0; i < 10; ++i) {
+            app.set_app_active(false);
+            ASSERT_TRUE(mixer.is_music_playing());
+            app.set_app_active(true);
+            ASSERT_TRUE(mixer.is_music_playing());
+            ASSERT_TRUE(mixer.music_filepath() == piece);
+        }
+    } TEST_END();
+
+    TEST_CASE("9.9d Music: A Hidden Page's Wake-up Starts The Next Piece When One Ends; A Shown Page Leaves That To Its Frames") {
+        Application app;
+        ApplicationConfig cfg;
+        cfg.headless = true;
+        cfg.start_in_map_select = true;
+        cfg.focus_loss_closes_music = false;
+        ASSERT_TRUE(app.init(cfg));
+        auto& mixer = app.audio_mixer();
+        ASSERT_TRUE(app.start_game("Original-Ants/Maps/TREASURE.LVL"));
+        const std::string first = mixer.music_filepath();
+        app.set_page_hidden(true);
+        app.background_pump();
+        ASSERT_TRUE(mixer.music_filepath() == first);                             // a piece that plays is left alone
+        mixer.stop_music();                                                       // the piece has ended
+        app.midi_player().stop();
+        app.background_pump();
+        ASSERT_TRUE(mixer.is_music_playing());
+        ASSERT_TRUE(mixer.music_filepath() != first);
+        const std::string second = mixer.music_filepath();
+        app.set_page_hidden(false);
+        ASSERT_TRUE(mixer.music_filepath() == second);                            // showing the page restarts nothing
+        mixer.stop_music();
+        app.midi_player().stop();
+        app.background_pump();
+        ASSERT_FALSE(mixer.is_music_playing());
+    } TEST_END();
+
     TEST_CASE("9.10 Music: The Release Of The Music Slider Starts A New Random Piece (0x100e714, 0x100e795); The Sound Slider Does Not") {
         Application app;
         ApplicationConfig cfg;

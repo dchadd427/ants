@@ -214,6 +214,7 @@ var ANTS_PAGE = (function () {
         var fill = antsFillPlanArg(q.get('fill'));
         var teams = antsTeamsArg(q.get('teams'));
         var start = antsStartArg(q.get('start'));
+        var launchSync = q.get('launchsync') === '1';
         if (join && /^\/ws(\/[A-Za-z0-9._~\/-]*)?$/.test(join) && join.indexOf('//') === -1 && join.indexOf('..') === -1) {
             out.args.push('--join-url', (secure ? 'wss://' : 'ws://') + host + join);
             if (room && /^[A-Za-z0-9_-]{1,32}$/.test(room)) {
@@ -228,6 +229,7 @@ var ANTS_PAGE = (function () {
             if (fill) out.args.push('--fill-bots', fill);
             if (teams) out.args.push('--teams', teams);
             if (start) out.args.push('--start-when', start);
+            if (launchSync) out.args.push('--launch-sync');
             if (name) {
                 name = AntsNameLetters.wireOnly(name, 32).trim();
                 if (name) out.args.push('--name', name);
@@ -551,6 +553,7 @@ function antsWriteIniAspect(val) {
     try { q = new URLSearchParams(window.location.search); } catch (e) {}
     var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
     var rawLighting = q ? String(q.get('lighting') || q.get('ambience') || '').trim().toLowerCase() : '';
+    var rawFog = q ? String(q.get('fog') || q.get('fog_mode') || '').trim().toLowerCase() : '';
     var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
     var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
     var rawFpsLimit = q ? String(q.get('fps_limit') || '').trim().toLowerCase() : '';
@@ -560,6 +563,11 @@ function antsWriteIniAspect(val) {
     ANTS_ARGS.push('--view', view);
     if (!ANTS_TUTORIAL && /^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
         ANTS_ARGS.push('--lighting', rawLighting);
+    }
+    if (!ANTS_TUTORIAL && /^(1|true|on|tactical|3state)$/.test(rawFog)) {
+        ANTS_ARGS.push('--fog');
+    } else if (!ANTS_TUTORIAL && /^(classic|2state)$/.test(rawFog)) {
+        ANTS_ARGS.push('--fog-mode', 'classic');
     }
     if (/^(low|medium|high|ultra)$/.test(rawQuality)) {
         ANTS_ARGS.push('--quality', rawQuality);
@@ -980,6 +988,7 @@ function hideLoadingScreen() {
 })();
 
 // Web Audio autoplay unlock
+// ANTS_UNLOCK_BEGIN
 (function () {
     var events = ['pointerdown', 'mousedown', 'touchend', 'click', 'keydown'];
     var armed = false, watched = null;
@@ -999,8 +1008,20 @@ function hideLoadingScreen() {
         check();
     }
     arm();
-    document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+    // Back from another tab, a minimised window or the back/forward cache: a browser may have stopped the context meanwhile. Ask for it at once (the piece goes on where
+    // it stopped); a browser that wants a gesture refuses, and the next press does it
+    function onReturn() {
+        if (document.hidden) return;
+        var ctx = audioContext();
+        if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') {
+            try { var r = ctx.resume(); if (r && r.then) r.then(check, check); } catch (e) {}
+        }
+        check();
+    }
+    document.addEventListener('visibilitychange', onReturn);
+    window.addEventListener('pageshow', onReturn);
 })();
+// ANTS_UNLOCK_END
 
 // ANTS_QUIET_BEGIN
 function antsQuietly(ask) {

@@ -1,4 +1,5 @@
 # The dedicated game server (native builds only: it needs sockets): a library with everything but main (so that the tests link it) and the program.
+find_package(Threads REQUIRED)
 add_library(ants_server_core STATIC
     map_store.cpp
     bot_match_spec.cpp
@@ -8,6 +9,7 @@ add_library(ants_server_core STATIC
     pacific_time.cpp
     online_limits.cpp
     address_limits.cpp
+    sim_thread_pool.cpp
     room.cpp
     room_takeover.cpp
     room_manager.cpp
@@ -55,6 +57,7 @@ target_link_libraries(ants_server_core PUBLIC
     ants_ctl
     ants_db          # the server's database (docs/SERVER.md "The database"): SQLite behind a thin wrapper, the schema migrations
     ants_replay      # the recorder of a room's match and the files that the server keeps (docs/private/REPLAYS_SERVER.md "On the game server")
+    Threads::Threads # std::thread worker pool for parallel per-room simulation (--sim-threads)
 )
 if(WIN32)
     target_link_libraries(ants_server_core PRIVATE bcrypt)      # the random number generator that makes the control secret

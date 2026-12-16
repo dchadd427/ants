@@ -96,6 +96,13 @@ const list = R.chipsOf(doc, ['Green (Mika)', 'Red (Bot (Medium))', 'Blue', 'Blac
 same('a list of five chips', list.children.length, 5);
 same('the list is labelled', list.attrs['aria-label'], 'Who played');
 const chip = (i) => list.children[i];
+same('group of controls', [list.tag, list.attrs.role], ['div', 'group']);
+for (let i = 0; i < 4; i++) {
+    same('follow button ' + i, [chip(i).tag, chip(i).type, chip(i).attrs.type, chip(i).className,
+        chip(i).attrs['data-seat'], chip(i).attrs['aria-pressed']], ['button', 'button', 'button', 'chip', String(i), 'false']);
+}
+same('unknown seat disabled', chip(4).disabled, true);
+same('sparse roster', R.chipsOf(doc, ['Black']).children[0].attrs['data-seat'], '3');
 same('color of the first', chip(0).attrs['data-c'], 'Green');
 same('name of the first', chip(0).children[1]._text, 'Mika');
 same('tip of the first', chip(0).title, 'Green: Mika');
@@ -448,6 +455,36 @@ same('... away from the present or paused: the speed and how far behind, by the 
         same('bar: nor the bar of a page that is not fullscreen', t.api.under(1, 1), null);
         t.classes.over = true;
         t.api.hideMark();
+    }
+    {   // Firefox (Gecko) pointer lock: PointerEvent/MouseEvent prototype getters return frozen anchor coords while locked
+        const log = [], classes = { over: true, idle: false };
+        const node = (name, parent, extra) => Object.assign({ name, parent: parent || null, tag: 'div', disabled: false,
+            contains(other) { for (let n = other; n; n = n.parent) if (n === this) return true; return false; },
+            closest() { return null; },
+            dispatchEvent(ev) { log.push(ev.type + ' ' + this.name + ' @' + ev.clientX + ',' + ev.clientY); } }, extra);
+        const bar = node('bar', null, { classList: { contains: (c) => !!classes[c] } });
+        const ground = node('ground', bar, { tag: 'div' });
+        const picture = node('picture', null, { tag: 'canvas' });
+        const place = { x: 310, y: 700, edge: false, el: ground };
+        function FrozenPointerEvent(type, init) { this.type = type; this.pointerType = init.pointerType; this.pointerId = init.pointerId; this.buttons = init.buttons; }
+        Object.defineProperty(FrozenPointerEvent.prototype, 'clientX', { get() { return 100; }, enumerable: true, configurable: true });
+        Object.defineProperty(FrozenPointerEvent.prototype, 'clientY', { get() { return 100; }, enumerable: true, configurable: true });
+        function FrozenMouseEvent(type) { this.type = type; }
+        Object.defineProperty(FrozenMouseEvent.prototype, 'clientX', { get() { return 100; }, enumerable: true, configurable: true });
+        Object.defineProperty(FrozenMouseEvent.prototype, 'clientY', { get() { return 100; }, enumerable: true, configurable: true });
+        const doc = { getElementById: (id) => (id === 'rbar' ? bar : null), elementFromPoint: () => place.el,
+            createElement: () => ({ style: {}, setAttribute() {}, appendChild() {} }),
+            createElementNS: () => ({ style: {}, setAttribute() {}, appendChild() {} }) };
+        const stage = { appendChild() {} };
+        const win = { addEventListener() {} };
+        const api = R.barPointer({ doc, win, stage, canvas: picture, PointerEvent: FrozenPointerEvent, MouseEvent: FrozenMouseEvent,
+            replayMode: () => true, handing: () => false, cursorAt: () => ({ x: place.x, y: place.y, edge: place.edge }), leave: () => {} });
+        api.move(0);
+        api.button('mousedown', 0);
+        place.x = 420; place.y = 705;
+        api.button('mouseup', 0);
+        same('bar (Firefox frozen prototype getters): synthetic pointer/click events deliver pinned clientX/clientY', log,
+            ['pointermove ground @310,700', 'pointerdown ground @310,700', 'pointerup ground @420,705', 'click ground @420,705']);
     }
     {   // the window's listeners: trusted, not the page's own, on the canvas, locked; the wheel over the bar does not zoom
         const t = make(true);

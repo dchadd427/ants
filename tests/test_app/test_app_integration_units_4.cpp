@@ -1882,7 +1882,7 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_4() {
         ASSERT_EQ(sim2.get_unit(att2).orig_order, AntUnit::kOrderMove);
     } TEST_END();
 
-    TEST_CASE("12.145 Ant Pick Rectangles Of The Original (FUN_01026a39): Worker [x-20, x+20) x [y-32, y+16), Combat [x-32, x+26) x [y-46, y+16), Last Hit Wins") {
+    TEST_CASE("12.145 Ant Pick Rectangles: Worker [x-20, x+20) x [y-32, y+16), Combat [x-24, x+24) x [y-38, y+16), Closest Ant Wins Overlaps") {
         SimulationEngine sim;
         sim.init_test_world(60, 60, 100, 60000);
         uint32_t w = sim.spawn_unit(0, AntType::Worker, TileCoord{10, 10});
@@ -1903,20 +1903,38 @@ void run_suite_12_unit_selection_and_occupied_tile_movement_4() {
         ASSERT_EQ(pick(wx, wy - 33), 0u);
         ASSERT_EQ(pick(wx, wy + 16), 0u);               // bottom edge is exclusive
         const int32_t cx = 20 * 32 + 16, cy = 10 * 32 + 16;
-        ASSERT_EQ(pick(cx - 32, cy - 46), c);
-        ASSERT_EQ(pick(cx + 25, cy + 15), c);
-        ASSERT_EQ(pick(cx - 33, cy), 0u);
-        ASSERT_EQ(pick(cx + 26, cy), 0u);
-        ASSERT_EQ(pick(cx, cy - 47), 0u);
-        // a click on the head of a combat ant (37 px above the anchor) still hits it: 21.6 % of its pixels lay outside the old box
-        ASSERT_EQ(pick(cx, cy - 40), c);
-        // two ants one tile apart: the click inside both boxes goes to the last one scanned (the lower ant, drawn in front)
+        ASSERT_EQ(pick(cx - 24, cy - 38), c);
+        ASSERT_EQ(pick(cx + 23, cy + 15), c);
+        ASSERT_EQ(pick(cx - 25, cy), 0u);
+        ASSERT_EQ(pick(cx + 24, cy), 0u);
+        ASSERT_EQ(pick(cx, cy - 39), 0u);
+        ASSERT_EQ(pick(cx, cy + 16), 0u);
+        // a click on the head of a combat ant still hits it
+        ASSERT_EQ(pick(cx, cy - 36), c);
+        // two ants one tile apart: closest ant to the click wins; exact midpoint breaks to front (lower) ant
         uint32_t w2 = sim.spawn_unit(0, AntType::Worker, TileCoord{10, 11});
+        // adjacent combat ant right and below a worker must not steal clicks on the worker's tile
+        uint32_t w_adj = sim.spawn_unit(0, AntType::Worker, TileCoord{30, 10});
+        uint32_t c_east = sim.spawn_unit(0, AntType::Combat, TileCoord{31, 10});
+        uint32_t c_south = sim.spawn_unit(0, AntType::Combat, TileCoord{30, 11});
         sim.tick();
         const auto& world2 = sim.get_world_state();
-        const AntSnapshot* both = hud.pick_ant_at(world2, wx, wy + 8 - 32 + 26);   // y = 346: inside both boxes ([304,352) and [336,384))
-        ASSERT_TRUE(both != nullptr);
-        ASSERT_EQ(both->id, w2);
+        const AntSnapshot* near_top = hud.pick_ant_at(world2, wx, wy + 2);    // y = 338: inside both boxes, closer to w (336) than w2 (368)
+        ASSERT_TRUE(near_top != nullptr);
+        ASSERT_EQ(near_top->id, w);
+        const AntSnapshot* near_bot = hud.pick_ant_at(world2, wx, wy + 20);   // y = 356: inside w2, closer to w2 (368)
+        ASSERT_TRUE(near_bot != nullptr);
+        ASSERT_EQ(near_bot->id, w2);
+        const int32_t ax = 30 * 32 + 16, ay = 10 * 32 + 16;
+        const AntSnapshot* hit_w = hud.pick_ant_at(world2, ax, ay);
+        ASSERT_TRUE(hit_w != nullptr);
+        ASSERT_EQ(hit_w->id, w_adj);
+        const AntSnapshot* hit_ce = hud.pick_ant_at(world2, ax + 32, ay);
+        ASSERT_TRUE(hit_ce != nullptr);
+        ASSERT_EQ(hit_ce->id, c_east);
+        const AntSnapshot* hit_cs = hud.pick_ant_at(world2, ax, ay + 32);
+        ASSERT_TRUE(hit_cs != nullptr);
+        ASSERT_EQ(hit_cs->id, c_south);
     } TEST_END();
 
     TEST_CASE("12.146 The ants that a level starts with never face North: SpawnAnt draws the direction as rand() % 7 + 1 (0x100ef18)") {

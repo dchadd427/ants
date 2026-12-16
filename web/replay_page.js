@@ -166,26 +166,33 @@
         }
         return out;
     }
-    // The chips of a match as a list element: a square in the color and the name (the color word where nothing was typed); the color word is a tip and for a screen reader. Text only.
+    // Use the seat color, since a sparse roster can skip seats.
     function chipsOf(doc, players) {
-        var ul = doc.createElement('ul');
-        ul.className = 'chips';
-        ul.setAttribute('aria-label', 'Who played');
+        var group = doc.createElement('div');
+        group.className = 'chips';
+        group.setAttribute('role', 'group');
+        group.setAttribute('aria-label', 'Who played');
         (players || []).forEach(function (p) {
             var q = parsePlayer(p);
-            var li = doc.createElement('li');
-            li.className = 'chip';
-            li.setAttribute('data-c', SEATS.indexOf(q.color) !== -1 ? q.color : '');
-            li.title = q.name ? q.color + ': ' + q.name : q.color;
-            var square = doc.createElement('i');
+            var seat = SEATS.indexOf(q.color);
+            var btn = doc.createElement('button');
+            btn.className = 'chip';
+            btn.type = 'button';
+            btn.setAttribute('type', 'button');
+            btn.setAttribute('data-c', seat !== -1 ? q.color : '');
+            if (seat !== -1) {
+                btn.setAttribute('data-seat', String(seat));
+                btn.setAttribute('aria-pressed', 'false');
+            } else btn.disabled = true;
+            btn.title = q.name ? q.color + ': ' + q.name : q.color;
             var nm = doc.createElement('span');
             nm.className = 'nm';
             nm.textContent = q.name || q.color;
-            li.appendChild(square);
-            li.appendChild(nm);
-            ul.appendChild(li);
+            btn.appendChild(doc.createElement('i'));
+            btn.appendChild(nm);
+            group.appendChild(btn);
         });
-        return ul;
+        return group;
     }
 
     // ---- the camera of a replay (docs/REPLAYS.md "Camera"): Auto follows the action, Manual leaves the picture where it is put ----
@@ -356,8 +363,18 @@
         }
         function reach(cx, cy) { return under(cx, cy) || handleUnder(cx, cy); }
         function interactive(el) { return el && el.closest ? el.closest('button, a[href], summary, input, select') : null; }
+        function pinClient(ev, x, y) {
+            if (!ev) return ev;
+            if (ev.clientX !== x || ev.clientY !== y) {
+                try {
+                    Object.defineProperty(ev, 'clientX', { value: x, enumerable: true, configurable: true });
+                    Object.defineProperty(ev, 'clientY', { value: y, enumerable: true, configurable: true });
+                } catch (err) {}
+            }
+            return ev;
+        }
         function fire(target, type, at, buttons) {
-            target.dispatchEvent(new env.PointerEvent(type, { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y, pointerId: 1000, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: buttons }));
+            target.dispatchEvent(pinClient(new env.PointerEvent(type, { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y, pointerId: 1000, pointerType: 'mouse', isPrimary: true, button: type === 'pointermove' ? -1 : 0, buttons: buttons }), at.x, at.y));
         }
         function hit(at) { return at.edge ? null : reach(at.x, at.y); }
         var api = {
@@ -398,7 +415,7 @@
                 down = null; control = null; swallow = true; taken = false;
                 fire(from, 'pointerup', at, 0);
                 if (pressed) { if (!pressed.disabled && over && interactive(over) === pressed) pressed.click(); }
-                else if (over) over.dispatchEvent(new env.MouseEvent('click', { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y }));       // (a click on the bar's own ground: the Picture window closes, as it does for a free pointer)
+                else if (over) over.dispatchEvent(pinClient(new env.MouseEvent('click', { bubbles: true, cancelable: true, view: env.win, clientX: at.x, clientY: at.y }), at.x, at.y));       // (a click on the bar's own ground: the Picture window closes, as it does for a free pointer)
                 return true;
             }
         };

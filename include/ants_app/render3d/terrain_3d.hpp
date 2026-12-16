@@ -119,6 +119,7 @@ public:
                        bool use_shadow_dyn = false);
 
     gl::GLuint fog_tex() const noexcept { return fog_tex_; }
+    const std::vector<uint8_t>& fog_bytes() const noexcept { return fog_bytes_; }
     uint32_t map_cols() const noexcept { return cols_; }
     uint32_t map_rows() const noexcept { return rows_; }
     uint32_t visible_chunk_count() const noexcept { return static_cast<uint32_t>(visible_chunks_.size()); }
@@ -237,6 +238,7 @@ private:
     uint32_t last_chunks_baked_{0u};
     uint32_t last_sync_match_ms_{UINT32_MAX};
     bool last_sync_fog_{false};
+    bool last_sync_fog_tactical_{false};
     bool last_sync_level_set_{false};
     uint8_t last_sync_hud_team_{255u};
     uintptr_t last_sync_grid_data_{0u};

@@ -1485,3 +1485,4 @@ void run_lobby_room_tests();
 void run_rematch_tests();
 void run_public_room_tests();
 void run_drain_tests();
+void run_sim_threads_tests();

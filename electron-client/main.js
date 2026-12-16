@@ -112,6 +112,7 @@ const DEFAULT_SETTINGS = {
   showFps: false,
   showPing: false,
   autoMinimizeOnLaunch: true,
+  launchAtLogin: false,
   closeAction: 'ask',
   startCardSeconds: 10,
   hideTutorialBanner: false,
@@ -312,6 +313,7 @@ function loadSettings() {
   merged.fpsLimit = normalizeFpsLimit(merged.fpsLimit, DEFAULT_SETTINGS.fpsLimit);
   merged.zoomEnabled = merged.zoomEnabled !== false;
   merged.closeAction = normalizeCloseAction(merged.closeAction);
+  merged.launchAtLogin = Boolean(merged.launchAtLogin);
   merged.hideTutorialBanner = Boolean(merged.hideTutorialBanner);
   const rawUiVol = Number(merged.uiAudioVolume);
   merged.uiAudioVolume = Number.isFinite(rawUiVol)
@@ -388,7 +390,51 @@ function loadSettings() {
   return merged;
 }
 
-function saveSettings(patch) {
+function isLoginItemSupported() {
+  return (
+    (process.platform === 'win32' || process.platform === 'darwin') &&
+    typeof app.getLoginItemSettings === 'function' &&
+    typeof app.setLoginItemSettings === 'function'
+  );
+}
+
+function getLoginItemState() {
+  if (!isLoginItemSupported()) {
+    return { ok: true, supported: false, openAtLogin: false };
+  }
+  try {
+    const info = app.getLoginItemSettings() || {};
+    return { ok: true, supported: true, openAtLogin: Boolean(info.openAtLogin) };
+  } catch (err) {
+    return {
+      ok: false,
+      supported: true,
+      openAtLogin: false,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}
+
+function applyLoginItemSetting(enabled) {
+  const want = Boolean(enabled);
+  if (!isLoginItemSupported()) {
+    return { ok: true, supported: false, openAtLogin: false };
+  }
+  try {
+    app.setLoginItemSettings({ openAtLogin: want });
+    const info = app.getLoginItemSettings() || {};
+    return { ok: true, supported: true, openAtLogin: Boolean(info.openAtLogin) };
+  } catch (err) {
+    return {
+      ok: false,
+      supported: true,
+      openAtLogin: false,
+      error: err && err.message ? err.message : String(err),
+    };
+  }
+}
+
+function saveSettings(patch, opts = {}) {
   const current = loadSettings();
   const safePatch = sanitizeSettingsPatch(patch);
   const next = { ...current, ...safePatch };
@@ -403,6 +449,7 @@ function saveSettings(patch) {
   toPersist.fpsLimit = normalizeFpsLimit(toPersist.fpsLimit, DEFAULT_SETTINGS.fpsLimit);
   toPersist.zoomEnabled = toPersist.zoomEnabled !== false;
   toPersist.closeAction = normalizeCloseAction(toPersist.closeAction);
+  toPersist.launchAtLogin = Boolean(toPersist.launchAtLogin);
   toPersist.hideTutorialBanner = Boolean(toPersist.hideTutorialBanner);
   const nextUiVol = Number(toPersist.uiAudioVolume);
   toPersist.uiAudioVolume = Number.isFinite(nextUiVol)
@@ -416,6 +463,14 @@ function saveSettings(patch) {
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(toPersist, null, 2), 'utf8');
+
+  if (
+    !opts.skipLoginItemApply &&
+    Object.prototype.hasOwnProperty.call(safePatch, 'launchAtLogin') &&
+    toPersist.launchAtLogin !== Boolean(current.launchAtLogin)
+  ) {
+    applyLoginItemSetting(toPersist.launchAtLogin);
+  }
 
   // Keep overlapping settings.ini keys in sync with Electron config.
   try {
@@ -474,6 +529,7 @@ function resetAllSettings() {
   toPersist.fpsLimit = DEFAULT_SETTINGS.fpsLimit;
   toPersist.zoomEnabled = true;
   toPersist.closeAction = 'ask';
+  toPersist.launchAtLogin = false;
   toPersist.hideTutorialBanner = false;
   if (preservedBinary) {
     toPersist.gameBinaryPath = preservedBinary;
@@ -482,6 +538,9 @@ function resetAllSettings() {
   const filePath = getSettingsPath();
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, JSON.stringify(toPersist, null, 2), 'utf8');
+  if (isLoginItemSupported()) {
+    applyLoginItemSetting(false);
+  }
 
   let gameSettings = null;
   try {
@@ -2806,6 +2865,19 @@ function registerIpcHandlers() {
   ipcMain.handle('settings:resetAll', (event) => {
     assertAuthorizedIpc(event);
     return resetAllSettings();
+  });
+  ipcMain.handle('system:getLoginItemSettings', (event) => {
+    assertAuthorizedIpc(event);
+    return getLoginItemState();
+  });
+  ipcMain.handle('system:setLoginItemSettings', (event, enabled) => {
+    assertAuthorizedIpc(event);
+    const want = Boolean(enabled && typeof enabled === 'object' ? enabled.openAtLogin : enabled);
+    const res = applyLoginItemSetting(want);
+    if (res.ok && res.supported) {
+      saveSettings({ launchAtLogin: res.openAtLogin }, { skipLoginItemApply: true });
+    }
+    return res;
   });
   ipcMain.handle('hub:fetchState', (event) => {
     assertAuthorizedIpc(event);
