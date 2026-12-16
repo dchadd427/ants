@@ -109,9 +109,11 @@ void run_order_cases() {
         ASSERT_EQ(m.host->net.peer_rtt_ms(0), 0);                                        // (the playing host's own seat: 0 ms, matching what it broadcasts to guests)
         ASSERT_EQ(m.host->net.peer_rtt_ms(2), -1);                                       // (nobody there)
         ASSERT_EQ(m.host->net.peer_rtt_ms(200), -1);                                     // (no such seat)
-        m.t.run(2500);                                                                    // (the Pings message of the host has been to the guest by now)
-        ASSERT_TRUE(m.guest->net.peer_rtt_ms(1) >= 0 && m.guest->net.peer_rtt_ms(1) < 999);              // (the guest reads the host's broadcast for its own seat too, keeping side-by-side parity)
-        ASSERT_EQ(m.guest->net.peer_rtt_ms(1), m.host->net.peer_rtt_ms(1));
+        // Wait for a host Pings broadcast to reach the guest before host's next Pong changes its window mean
+        ASSERT_TRUE(m.t.run_until([&]() {
+            const int32_t g = m.guest->net.peer_rtt_ms(1);
+            return g >= 0 && g < 999 && g == m.host->net.peer_rtt_ms(1);
+        }, 5000));
         ASSERT_EQ(m.guest->net.peer_rtt_ms(0), 0);                                       // (the host holds a seat: it tells 0 for it, its round trip to itself, so the guest's row of the host is "0 ms" and not "-- ms")
         ASSERT_EQ(m.host->net.ping_ms().value_or(999u), 0u);                             // (and that is what the host's own corner says of itself)
         ASSERT_EQ(m.guest->net.peer_rtt_ms(3), -1);
