@@ -118,6 +118,8 @@ void WallTask::step(TaskContext& c) {
         if (k == nullptr || k->type != sim::AntType::Fire) {
             keeper_ = 0;
             jobs_.clear();
+            retry_until_.clear();
+            retries_.clear();
         } else if (c.ledger.owner(keeper_) != id() && c.ledger.owner(keeper_) != kNoTask && c.ledger.rank(c.ledger.owner(keeper_)) >= c.ledger.rank(id())) {
             jobs_.clear();                                                                // a task of a higher rank has it
         }
@@ -137,21 +139,53 @@ void WallTask::step(TaskContext& c) {
     const EastState st = east_state(grid, hill);
     const std::array<sim::TileCoord, 3> tiles = east_tiles(hill);
 
+    const bool ring_finish = plan.wall_ring_finish;
+
     // 2. what became of the orders
     for (auto it = jobs_.begin(); it != jobs_.end();) {
         const int i = it->first;
         Job& j = it->second;
         const bool done = j.extinguish ? st.tile[static_cast<size_t>(i)] != EastTile::Wall : st.tile[static_cast<size_t>(i)] != EastTile::Open;
         if (done) {
+            retries_.erase(i);
+            retry_until_.erase(i);
             it = jobs_.erase(it);
-        } else if (j.sent != kPending && now >= j.sent + 140u && keeper->idle()) {
-            failed_until_[i] = now + 300u;                                                // the ant is idle again and the tile is as it was: something stands there, or the order failed
-            ++failures_;
+        } else if (ring_finish && (keeper->holding || keeper->carried_points > 0)) {
+            // picked up food during reaction delay before the special order could apply: drop the stale job without blacklisting the tile so it can deposit and finish the ring
             it = jobs_.erase(it);
-        } else if (j.sent == kPending && now > j.decided + 200u) {
-            it = jobs_.erase(it);
+        } else if (!ring_finish) {
+            if (j.sent != kPending && now >= j.sent + 140u && keeper->idle()) {
+                failed_until_[i] = now + 300u;                                            // the ant is idle again and the tile is as it was: something stands there, or the order failed
+                ++failures_;
+                it = jobs_.erase(it);
+            } else if (j.sent == kPending && now > j.decided + 200u) {
+                it = jobs_.erase(it);
+            } else {
+                ++it;
+            }
         } else {
-            ++it;
+            const bool stalled = j.sent != kPending && now >= j.sent + 16u && keeper->idle() && !v.has_pending_path(keeper_);
+            if (stalled) {
+                if (j.idle_since == 0) j.idle_since = now;
+            } else {
+                j.idle_since = 0;
+            }
+            const bool timed_out = j.sent != kPending && now >= j.sent + 140u && keeper->idle();
+            const bool aborted = (j.idle_since != 0 && now >= j.idle_since + 12u) || (j.sent != kPending && now >= j.sent + 8u && keeper->state == sim::UnitState::CantGo);
+            if (timed_out || aborted) {
+                if (!j.extinguish && ++retries_[i] <= 4u) {
+                    retry_until_[i] = now + 12u;
+                } else {
+                    failed_until_[i] = now + 300u;                                        // the ant is idle again and the tile is as it was: something stands there, or the order failed
+                    retries_.erase(i);
+                    ++failures_;
+                }
+                it = jobs_.erase(it);
+            } else if (j.sent == kPending && now > j.decided + 200u) {
+                it = jobs_.erase(it);
+            } else {
+                ++it;
+            }
         }
     }
 
@@ -229,12 +263,18 @@ void WallTask::step(TaskContext& c) {
     }
     int pick = -1;
     int32_t best_d = 0;
+    bool waiting_retry = false;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
     if (tactics_.wall_demand && !opening && !have_counter && !intruded) {
         for (int i = 0; i < 3; ++i) {
             if (st.tile[static_cast<size_t>(i)] != EastTile::Open || free_hit(tiles[static_cast<size_t>(i)])) continue;
             const auto f = failed_until_.find(i);
             if (f != failed_until_.end() && f->second > now) continue;
+            const auto r = retry_until_.find(i);
+            if (r != retry_until_.end() && r->second > now) {
+                waiting_retry = true;
+                continue;
+            }
             const int32_t d = keeper->tile.chebyshev_dist(tiles[static_cast<size_t>(i)]);
             if (pick < 0 || d < best_d) {
                 pick = i;
@@ -243,7 +283,7 @@ void WallTask::step(TaskContext& c) {
         }
     }
     int renew = -1;
-    if (tactics_.wall_demand && pick < 0 && !have_counter && !intruded && plan.renew_lead_ticks > 0) {
+    if (tactics_.wall_demand && pick < 0 && !waiting_retry && !have_counter && !intruded && plan.renew_lead_ticks > 0) {
         // calm: no thief within twelve tiles of the raid tile (it would be there before a new wall: the tile is open for about 60 ticks, a thief needs 8 per tile)
         bool calm = true;
         for (const ThiefSighting& t : tactics_.memory.thieves()) calm = calm && t.tile.chebyshev_dist(hill.raid) > 12;
@@ -268,7 +308,7 @@ void WallTask::step(TaskContext& c) {
         }
     }
     // an enemy wall in the way of the economy that this ant could put out (the walls in front of the own thief hole and of the ally's are not enemy walls)
-    if (plan.counters && !have_counter && pick < 0 && renew < 0) {
+    if (plan.counters && !have_counter && pick < 0 && !waiting_retry && renew < 0) {
         const HillInfo* ally_hill = v.ally() < sim::MAX_PLAYERS && c.map.hill(v.ally()).present ? &c.map.hill(v.ally()) : nullptr;
         int32_t best = 0;
         int best_harm = 0;
@@ -296,9 +336,13 @@ void WallTask::step(TaskContext& c) {
             }
         }
     }
-    const bool work = !jobs_.empty() || pick >= 0 || renew >= 0 || have_counter;
+    const bool work = !jobs_.empty() || pick >= 0 || renew >= 0 || have_counter || waiting_retry;
     if (!work) {
         if (c.ledger.owner(keeper_) == id()) c.ledger.release(keeper_, id());          // nothing to do: back to the economy
+        return;
+    }
+    if (ring_finish && (keeper->holding || keeper->carried_points > 0)) {
+        if (c.ledger.owner(keeper_) == id()) c.ledger.release(keeper_, id());          // carrying food: let the economy deposit it before building walls
         return;
     }
     const TaskId owner = c.ledger.owner(keeper_);
@@ -311,11 +355,24 @@ void WallTask::step(TaskContext& c) {
 
     // 4. build
     if (pick >= 0) {
+        const uint64_t max_delay = c.profile.reaction_delay + c.profile.reaction_delay * c.profile.jitter_percent / 100u;
+        const uint64_t step_wait = max_delay + 16u;
         const sim::TileCoord target = tiles[static_cast<size_t>(pick)];
         if (keeper->tile == target) {                                                     // the ant stands on the tile: nothing can be lit under it; it steps out of the way first
-            const sim::TileCoord away{target.x + 2, target.y};
-            if (v.powerup_at(away) == nullptr && grid.in_bounds(away)) c.orders.move({keeper_}, away, Priority::Normal);
-            failed_until_[pick] = now + 30u;
+            if (!ring_finish) {
+                const sim::TileCoord away{target.x + 2, target.y};
+                if (v.powerup_at(away) == nullptr && grid.in_bounds(away)) c.orders.move({keeper_}, away, Priority::Normal);
+                failed_until_[pick] = now + 30u;
+                return;
+            }
+            const sim::TileCoord aside = step_aside(v, c.seat, target);
+            if (aside.x >= 0) c.orders.move({keeper_}, aside, Priority::Normal);
+            if (++retries_[pick] <= 4u) {
+                retry_until_[pick] = now + step_wait;
+            } else {
+                failed_until_[pick] = now + 300u;
+                retries_.erase(pick);
+            }
             return;
         }
         sim::Command probe;
@@ -323,7 +380,8 @@ void WallTask::step(TaskContext& c) {
         probe.tile_x = static_cast<int16_t>(target.x);
         probe.tile_y = static_cast<int16_t>(target.y);
         probe.ants = {keeper_};
-        if (occupied(v, target) || v.predict_ack(probe) == 0) {                           // the cursor would not show the target cursor there (an ant stands on it): later
+        const bool blocked = occupied(v, target) || v.predict_ack(probe) == 0;
+        if (!ring_finish && blocked) {                                                    // the cursor would not show the target cursor there (an ant stands on it): later
             failed_until_[pick] = now + 40u;
             return;
         }
@@ -331,6 +389,23 @@ void WallTask::step(TaskContext& c) {
             failed_until_[pick] = now + 600u;
             ++unreachable_;
             c.ledger.release(keeper_, id());
+            return;
+        }
+        if (blocked) {                                                                    // the cursor would not show the target cursor there (an ant stands on it): later
+            bool moved = false;
+            if (keeper->tile.chebyshev_dist(target) > 2 || (keeper->state == sim::UnitState::Walking && keeper->tile.chebyshev_dist(target) > 1)) {
+                const sim::TileCoord aside = step_aside(v, c.seat, target);
+                if (aside.x >= 0 && aside != keeper->tile) {
+                    c.orders.move({keeper_}, aside, Priority::Normal);
+                    moved = true;
+                }
+            }
+            if (++retries_[pick] <= 4u) {
+                retry_until_[pick] = now + (moved ? step_wait : std::max<uint64_t>(16u, c.profile.decision_interval));
+            } else {
+                failed_until_[pick] = now + 300u;
+                retries_.erase(pick);
+            }
             return;
         }
         c.orders.special(keeper_, target, Priority::Normal);

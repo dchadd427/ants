@@ -523,6 +523,7 @@ struct LevelPlan {
     bool thief_guard{false};             // an enemy Thief on its way to the own hole, standing at it or walking home with loot is met by the nearest free fighters (ThiefGuardTask)
     bool thief_guard_unwalled{false};    // ... conditional guard: active only when the hill's fire walls are down or no live wall-keeper Fire Ant exists (zero economy tax while walls are intact)
     bool score_discipline{true};         // Highest-Score discipline batch: conservative offence odds/refill/pause, odds-gated fire defence, low-ant economy protection, and pre-controller click guard
+    bool wall_ring_finish{true};         // Fire Ant finishes all 3 defensive fire walls: safe step-aside, transient retry wait holding keeper claim, and fast stalled-order recovery (#130)
     int32_t thief_guard_radius{14};      // ... a Thief this close to the own raid tile (Chebyshev) counts, when it comes nearer or stands
     uint32_t thief_guard_force{2};       // ... the strikers sent to it, at most (Combat Ants first): they wait on the column east of the hole and go at a Thief that stands
     uint32_t thief_guard_block{3};       // ... the blockers: one ant on each tile in front of the hole that the walls and bombs leave open shuts the hole (a raid order ends in "Can't go there.") while the Thief is near

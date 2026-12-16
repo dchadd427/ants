@@ -376,6 +376,7 @@ void without_idle_batch(LevelPlan& p) noexcept {
 
 void without_score_batch(LevelPlan& p) noexcept {
     p.score_discipline = false;
+    p.wall_ring_finish = false;
     p.thief_guard_unwalled = false;
     if (p.style != Style::Defensive) p.ally_help = false;
     if (p.level == Level::Hard) p.ally_help_radius = 10;
