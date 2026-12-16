@@ -357,6 +357,7 @@ private:
         sim::TileCoord tile{};
         uint64_t decided{0};
         uint64_t sent{kPending};
+        uint64_t idle_since{0};
         bool extinguish{false};
     };
     Tactics& tactics_;
@@ -370,6 +371,8 @@ private:
     uint32_t keeper_{0};
     std::map<int, Job> jobs_;                      // by east tile index
     std::map<int, uint64_t> failed_until_;
+    std::map<int, uint64_t> retry_until_;          // short transient retry waits (stepping aside, passing ant, arrival bounce) that keep the keeper claimed
+    std::map<int, uint32_t> retries_;              // consecutive transient retries per east tile before escalating to failed_until_
     Job counter_job_;                              // the enemy wall that is being put out (tile; decided 0: none)
     std::map<int64_t, uint64_t> counter_black_;    // enemy walls that could not be put out, until when they are left alone
     uint64_t ring_lit_since_{0};                   // since when walls have been lit on the ring round the own gate (0: none are)

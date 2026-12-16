@@ -379,6 +379,7 @@ void without_idle_batch(LevelPlan& p) noexcept {
 
 void without_score_batch(LevelPlan& p) noexcept {
     p.score_discipline = false;
+    p.wall_ring_finish = false;
     p.r3_tactics = false;
     p.r4_tactics = false;
     p.thief_guard_unwalled = false;
