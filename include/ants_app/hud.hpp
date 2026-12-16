@@ -817,6 +817,7 @@ private:
     std::array<uint8_t, sim::MAX_PLAYERS> radar_3d_frame_alliances_{};
     uint8_t radar_3d_frame_local_player_{0};
     bool radar_3d_frame_fog_{false};
+    bool radar_3d_frame_fog_tactical_{false};
     bool radar_3d_frame_valid_{false};
 
     PedestalSlot left_pedestal_;

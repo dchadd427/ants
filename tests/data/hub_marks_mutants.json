@@ -98,8 +98,8 @@
   {
    "id": "a_row_says_no_role",
    "file": "hub/presence.py",
-   "old": "        if mod in (\"mod\", \"admin\"):\n            row[\"role\"] = mod",
-   "new": "        if False:\n            row[\"role\"] = mod",
+   "old": "            if mod in (\"mod\", \"admin\"):\n                row[\"role\"] = mod",
+   "new": "            if False:\n                row[\"role\"] = mod",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 900 python3 -m unittest -f tests.scripts.test_hub_marks tests.scripts.test_hub_store_contract"
   },
   {
@@ -112,15 +112,15 @@
   {
    "id": "a_row_of_an_admin_loses_the_flag",
    "file": "hub/presence.py",
-   "old": "        row[\"mod\"] = True\n        if mod in",
-   "new": "        row[\"mod\"] = mod != \"admin\"\n        if mod in",
+   "old": "            row[\"mod\"] = True\n            if mod in",
+   "new": "            row[\"mod\"] = mod != \"admin\"\n            if mod in",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 900 python3 -m unittest -f tests.scripts.test_hub_marks tests.scripts.test_hub_store_contract"
   },
   {
    "id": "the_list_forgets_the_role",
    "file": "hub/presence.py",
-   "old": "row_of(ident, name[0], mods.get(account, False), bare(",
-   "new": "row_of(ident, name[0], account in mods, bare(",
+   "old": "row_of(ident, name[0], mods.get(target, False), bare(",
+   "new": "row_of(ident, name[0], target in mods, bare(",
    "test": "PYTHONDONTWRITEBYTECODE=1 timeout 900 python3 -m unittest -f tests.scripts.test_hub_marks tests.scripts.test_hub_store_contract"
   },
   {

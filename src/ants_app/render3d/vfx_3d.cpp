@@ -73,7 +73,7 @@ out vec4 fragColor;
 void main() {
     float fogVis = 1.0;
     if (u_fogEnabled != 0 && v_meta.w < 0.5) {
-        fogVis = smoothstep(0.18, 0.72, texture(u_fogTex, clamp(v_meta.yz / u_mapSize, vec2(0.001), vec2(0.999))).r);
+        fogVis = smoothstep(0.58, 0.88, texture(u_fogTex, clamp(v_meta.yz / u_mapSize, vec2(0.001), vec2(0.999))).r);
         if (fogVis < 0.01) discard;
     }
 

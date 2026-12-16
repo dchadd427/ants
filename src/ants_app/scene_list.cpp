@@ -250,6 +250,10 @@ void build_structure_layer(const ants::sim::WorldState& world,
 
     const bool fog = world.fog_of_war_enabled;
     auto explored = [&](int32_t c, int32_t r) { return !fog || world.is_tile_revealed(c, r); };
+    auto visible = [&](int32_t c, int32_t r) { return !fog || world.is_tile_visible(c, r); };
+    auto allied_owner = [&](uint8_t owner) {
+        return owner < ants::sim::MAX_PLAYERS && world.are_allies(inputs.viewer_team_id, owner);
+    };
 
     const int32_t anim_fire = cache.valid ? cache.anim_id_fire : resolve_named_anim(inputs.archive, "wallup04", 134);
     const int32_t anim_lunchbox =
@@ -299,17 +303,17 @@ void build_structure_layer(const ants::sim::WorldState& world,
             if (is_bridge_tile_or_4b(cell.interactive_id)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Bridge, static_cast<int32_t>(cell.interactive_id), cell.interactive_id, c, r, 0u, false});
-            } else if (cell.has_fire() && explored(c, r)) {
+            } else if (cell.has_fire() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::FireWall, anim_fire, ants::sim::TILE_FIREWALL, c, r, 0u, false});
-            } else if (cell.has_bomb() && explored(c, r)) {
+            } else if (cell.has_bomb() && (visible(c, r) || (allied_owner(cell.interactive_owner) && explored(c, r)))) {
                 const uint8_t team = static_cast<uint8_t>((cell.interactive_id - ants::sim::BOMB_BLACK) % 4u);
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Bomb, anim_bomb[team], cell.interactive_id, c, r, team, false});
             } else if (cell.has_lunchbox() && explored(c, r)) {
                 out.structures.push_back(
                     SceneStructure{SceneStructureKind::Lunchbox, anim_lunchbox, ants::sim::TILE_LUNCHBOX, c, r, 0u, false});
-            } else if (cell.has_powerup() && explored(c, r) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
+            } else if (cell.has_powerup() && visible(c, r) && cell.powerup_type >= 1 && cell.powerup_type <= 5) {
                 out.structures.push_back(SceneStructure{SceneStructureKind::PowerUp, anim_powerup[cell.powerup_type],
                                                         powerup_tile_id_for_type(cell.powerup_type), c, r, cell.powerup_type, false});
             }
@@ -372,10 +376,10 @@ void build_entities(const ants::sim::WorldState& world,
         }
     }
 
-    // 3. Visual effects (fog-gated when eff.fog_gated is true)
+    // 3. Visual effects (fog-gated when eff.fog_gated is true; hidden in shroud & unexplored)
     for (const auto& eff : world.effects) {
         if (eff.fog_gated && world.fog_of_war_enabled &&
-            !world.is_tile_revealed(eff.px / kSceneTileSize, eff.py / kSceneTileSize)) {
+            !world.is_tile_visible(eff.px / kSceneTileSize, eff.py / kSceneTileSize)) {
             continue;
         }
         int32_t anim_id = -1;
@@ -413,9 +417,9 @@ void build_entities(const ants::sim::WorldState& world,
         out.sorted_entities.push_back(SceneSortEntry{sort_y, SceneSortKind::Effect, idx});
     }
 
-    // 4. Falling flower dropper droplets (fog-gated at drop tile)
+    // 4. Falling flower dropper droplets (fog-gated at drop tile; Active Vision only)
     for (const auto& fd : world.flower_droppers) {
-        if (!fd.is_dropping || (world.fog_of_war_enabled && !world.is_tile_revealed(fd.drop_x, fd.drop_y))) continue;
+        if (!fd.is_dropping || (world.fog_of_war_enabled && !world.is_tile_visible(fd.drop_x, fd.drop_y))) continue;
         const size_t kind_idx = (fd.powerup_type <= 4u) ? static_cast<size_t>(fd.powerup_type) : 1u;
         const int32_t anim_id = cache.valid
             ? cache.anim_id_dropper[kind_idx]
@@ -458,9 +462,9 @@ void build_overlays(const ants::sim::WorldState& world,
                     const SceneLevelCache& cache,
                     const SceneInputs& inputs,
                     SceneList& out) {
-    // 1. Dud-bomb burn overlays (a?bu301, fog-gated at ant tile)
+    // 1. Dud-bomb burn overlays (a?bu301, fog-gated to Active Vision for enemy ants)
     for (const auto& a : world.ants) {
-        if (a.burn_elapsed_ms < 0 || (world.fog_of_war_enabled && !world.is_tile_revealed(a.tile_x, a.tile_y))) continue;
+        if (a.burn_elapsed_ms < 0 || (world.fog_of_war_enabled && !health::ant_drawn(world, inputs.viewer_team_id, a))) continue;
         const size_t type_idx = static_cast<size_t>(a.type) % 6u;
         const int32_t anim_id = cache.valid
             ? cache.anim_id_burn[type_idx]

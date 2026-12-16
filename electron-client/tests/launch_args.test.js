@@ -628,3 +628,27 @@ test('buildGameArgs emits --fps-limit for valid caps and ignores invalid values'
   const invalid = buildGameArgs({ map: 'TREASURE.LVL', fpsLimit: '999' }, BASE_SETTINGS);
   assert.ok(!invalid.includes('--fps-limit'));
 });
+
+test('buildGameArgs emits --fog only for offline non-bot non-tutorial launches', () => {
+  const soloFog = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: true }, BASE_SETTINGS);
+  assert.ok(soloFog.includes('--fog'));
+
+  const soloFogOff = buildGameArgs({ map: 'TREASURE.LVL', player: 0, fog: false }, BASE_SETTINGS);
+  assert.ok(!soloFogOff.includes('--fog'));
+
+  const soloWithBots = buildGameArgs(
+    { map: 'TREASURE.LVL', player: 0, fog: true, bots: [{ seat: 1, level: 'hard' }] },
+    BASE_SETTINGS
+  );
+  assert.ok(!soloWithBots.includes('--fog'));
+
+  const onlineFog = buildGameArgs(
+    { joinUrl: 'https://play.playants.org', room: 'abc-123', fog: true },
+    BASE_SETTINGS
+  );
+  assert.ok(!onlineFog.includes('--fog'));
+
+  const tutorialFog = buildGameArgs({ tutorial: true, fog: true }, BASE_SETTINGS);
+  assert.ok(!tutorialFog.includes('--fog'));
+  assert.ok(!tutorialFog.includes('--fog-mode'));
+});

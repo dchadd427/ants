@@ -273,6 +273,23 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
+  // Guests expose only safe actions (no DM/invite/ignore/history/moderation)
+  const guestIds = flatten(
+    chatPlus.buildPlayerContextActions(
+      { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
+      { selfName: 'Boss', selfRole: 'admin', inLobby: true, lobbyRoomCode: 'room-1' }
+    )
+  );
+  assert.deepEqual(guestIds, ['copy']);
+
+  const liveGuestIds = flatten(
+    chatPlus.buildPlayerContextActions(
+      { name: 'Wren', guest: true, role: 'none', state: 'play', liveMatch: { id: 'live2' } },
+      { selfName: 'Boss', selfRole: 'admin' }
+    )
+  );
+  assert.deepEqual(liveGuestIds, ['spectate', 'copy']);
+
   // Bots produce empty menu
   assert.deepEqual(chatPlus.buildPlayerContextActions({ name: 'Bot', isBot: true }, { selfName: 'Alice' }), []);
 });

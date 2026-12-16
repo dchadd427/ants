@@ -341,6 +341,182 @@ try {
         const r = runLock({}, false);
         expect('control: a browser without a pointer lock does not offer the row', r.lock.available(), false);
     }
+
+    // ---- Firefox (Gecko) pointer lock regression: Event::GetClientCoords() overrides MouseEvent/WheelEvent
+    // .clientX/.clientY with the frozen pointer-lock anchor even on synthetic events while locked.
+    {
+        const vpPath = viewportPath || require('path').join(require('path').dirname(shellPath), 'player_viewport.js');
+        const vpSource = fs.existsSync(vpPath) ? fs.readFileSync(vpPath, 'utf8') : '';
+        if (vpSource) {
+            const makeTarget = (name) => {
+                const cap = {}, bub = {};
+                const add = (type, fn, opts) => {
+                    const useCap = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+                    const map = useCap ? cap : bub;
+                    (map[type] = map[type] || []).push(fn);
+                };
+                return { name, cap, bub, addEventListener: add, removeEventListener() {}, style: {}, classList: { toggle() {}, add() {}, remove() {}, contains() { return false; } }, setAttribute() {}, getAttribute() { return null; } };
+            };
+            const win = makeTarget('window');
+            const doc = makeTarget('document');
+            const stage = makeTarget('stage');
+            const box = makeTarget('box');
+            const canvas = makeTarget('canvas');
+            const docEl = makeTarget('html');
+            const body = makeTarget('body');
+
+            const canvasRect = { left: 100, top: 50, width: 960, height: 540 };
+            canvas.getBoundingClientRect = () => canvasRect;
+            box.getBoundingClientRect = () => canvasRect;
+            stage.clientWidth = 1280; stage.clientHeight = 720;
+            stage.contains = (el) => el === stage || el === box || el === canvas;
+            box.contains = (el) => el === box || el === canvas;
+
+            let lockRequests = 0;
+            let frozenX = 200, frozenY = 150;
+            canvas.requestPointerLock = () => { lockRequests++; };
+
+            doc.pointerLockElement = null;
+            doc.exitPointerLock = () => { doc.pointerLockElement = null; };
+            doc.body = body;
+            doc.documentElement = docEl;
+            doc.getElementById = (id) => ({ 'game-stage': stage, 'game-container': box, canvas }[id] || null);
+            doc.querySelector = () => null;
+            doc.querySelectorAll = () => [];
+
+            const dispatchChain = (path, ev) => {
+                ev.target = path[path.length - 1];
+                let stopped = false, immediate = false;
+                ev.stopPropagation = () => { stopped = true; };
+                ev.stopImmediatePropagation = () => { stopped = true; immediate = true; };
+                ev.preventDefault = () => { ev.defaultPrevented = true; };
+                for (let i = 0; i < path.length; i++) {
+                    if (stopped) break;
+                    const node = path[i];
+                    ev.currentTarget = node;
+                    immediate = false;
+                    for (const fn of (node.cap[ev.type] || [])) {
+                        fn(ev);
+                        if (immediate) break;
+                    }
+                }
+                for (let i = path.length - 1; i >= 0; i--) {
+                    if (stopped) break;
+                    const node = path[i];
+                    if (i < path.length - 1 && !ev.bubbles) break;
+                    ev.currentTarget = node;
+                    immediate = false;
+                    for (const fn of (node.bub[ev.type] || [])) {
+                        fn(ev);
+                        if (immediate) break;
+                    }
+                }
+            };
+
+            canvas.dispatchEvent = (ev) => { dispatchChain([win, doc, stage, box, canvas], ev); return true; };
+
+            // Faithful Gecko MouseEvent & WheelEvent: prototype getters return frozen anchor whenever pointerLockElement is set!
+            function GeckoMouseEvent(type, init) {
+                init = init || {};
+                this.type = type;
+                this.bubbles = !!init.bubbles;
+                this.cancelable = !!init.cancelable;
+                this.isTrusted = !!init.isTrusted;
+                this.button = init.button || 0;
+                this.buttons = init.buttons || 0;
+                this.detail = init.detail || 0;
+                this.movementX = init.movementX || 0;
+                this.movementY = init.movementY || 0;
+                this.ctrlKey = !!init.ctrlKey;
+                this.shiftKey = !!init.shiftKey;
+                this.altKey = !!init.altKey;
+                this.metaKey = !!init.metaKey;
+                this._clientX = typeof init.clientX === 'number' ? init.clientX : 0;
+                this._clientY = typeof init.clientY === 'number' ? init.clientY : 0;
+            }
+            Object.defineProperty(GeckoMouseEvent.prototype, 'clientX', {
+                get() { return doc.pointerLockElement ? frozenX : this._clientX; },
+                enumerable: true, configurable: true,
+            });
+            Object.defineProperty(GeckoMouseEvent.prototype, 'clientY', {
+                get() { return doc.pointerLockElement ? frozenY : this._clientY; },
+                enumerable: true, configurable: true,
+            });
+            function GeckoWheelEvent(type, init) {
+                GeckoMouseEvent.call(this, type, init);
+                this.deltaX = (init && init.deltaX) || 0;
+                this.deltaY = (init && init.deltaY) || 0;
+                this.deltaZ = (init && init.deltaZ) || 0;
+                this.deltaMode = (init && init.deltaMode) || 0;
+            }
+            GeckoWheelEvent.prototype = Object.create(GeckoMouseEvent.prototype);
+            GeckoWheelEvent.prototype.constructor = GeckoWheelEvent;
+
+            win.document = doc;
+            win.localStorage = makeStorage({});
+            win.getComputedStyle = () => ({ paddingLeft: '0', paddingRight: '0', paddingTop: '0', paddingBottom: '0' });
+            win.devicePixelRatio = 1;
+            win.dispatchEvent = () => true;
+            win.MouseEvent = GeckoMouseEvent;
+            win.WheelEvent = GeckoWheelEvent;
+            win.Event = function (t) { this.type = t; };
+            win.screen = { width: 1280, height: 720 };
+
+            const fakeModule = { _ants_match_running: () => 1, _ants_probe: () => -1 };
+            new Function(
+                'window', 'document', 'navigator', 'screen', 'canvas', 'isReadyToPlay',
+                'ANTS_PAGE', 'ANTS_ASPECT', 'ANTS_ASPECT_SOURCE', 'ANTS_ARGS', 'ANTS_REPLAY_MODE',
+                'Module', 'MouseEvent', 'WheelEvent', 'Event',
+                'setInterval', 'setTimeout', 'clearTimeout', 'clearInterval',
+                vpSource
+            )(
+                win, doc, { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:136.0) Gecko/20100101 Firefox/136.0' },
+                win.screen, canvas, true, P, '16:9', 'default', [], false,
+                fakeModule, GeckoMouseEvent, GeckoWheelEvent, win.Event,
+                () => 0, () => 0, () => {}, () => {}
+            );
+
+            // Simulate Emscripten SDL2 listeners registered AFTER player_viewport.js loads
+            const sdlLog = [];
+            let sdlSawPointerLock = 0;
+            let menuKeepPointerFreeSawLock = 0;
+            canvas.addEventListener('mousemove', (e) => sdlLog.push(['move', e.clientX, e.clientY, e.buttons]), false);
+            canvas.addEventListener('mousedown', (e) => sdlLog.push(['down', e.clientX, e.clientY, e.button]), false);
+            doc.addEventListener('mouseup', (e) => sdlLog.push(['up', e.clientX, e.clientY, e.button]), false);
+            canvas.addEventListener('wheel', (e) => sdlLog.push(['wheel', e.clientX, e.clientY, e.deltaY]), false);
+            doc.addEventListener('pointerlockchange', () => { sdlSawPointerLock++; }, false);
+            win.addEventListener('pointerlockchange', () => { menuKeepPointerFreeSawLock++; }, true);
+
+            // 1. User clicks canvas in a match at (200, 150) -> requests pointer lock
+            dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+            expect('firefox lock: clicking canvas in a match requests pointer lock', lockRequests, 1);
+
+            // 2. Firefox activates pointer lock at (200, 150) and dispatches pointerlockchange
+            doc.pointerLockElement = canvas;
+            frozenX = 200; frozenY = 150;
+            dispatchChain([win, doc], { type: 'pointerlockchange', bubbles: false });
+            expect('firefox lock: Emscripten never sees pointerlockchange, game_menu peer window-capture still fires', [sdlSawPointerLock, menuKeepPointerFreeSawLock], [0, 1]);
+            // Also verify direct document-only dispatch (when non-bubbling document event bypasses window)
+            dispatchChain([doc], { type: 'pointerlockchange', bubbles: false });
+            expect('firefox lock: direct document pointerlockchange is still blocked from Emscripten', sdlSawPointerLock, 0);
+
+            // 3. Mouse moves (+80, +45) while Firefox freezes MouseEvent.prototype.clientX/clientY to (200, 150)
+            sdlLog.length = 0;
+            dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousemove', { bubbles: true, isTrusted: true, clientX: 200, clientY: 150, movementX: 80, movementY: 45, buttons: 0 }));
+            expect('firefox lock: synthetic mousemove delivers moved clientX/clientY instead of frozen lock anchor', sdlLog[sdlLog.length - 1], ['move', 280, 195, 0]);
+
+            // 4. Mouse moves (-30, +20) -> cursor tracks smoothly to (250, 215)
+            dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousemove', { bubbles: true, isTrusted: true, clientX: 200, clientY: 150, movementX: -30, movementY: 20, buttons: 1 }));
+            expect('firefox lock: second mousemove tracks cumulative delta cleanly', sdlLog[sdlLog.length - 1], ['move', 250, 215, 1]);
+
+            // 5. Click (mousedown + mouseup) & wheel while locked deliver moved coordinates, not frozen (200, 150)
+            sdlLog.length = 0;
+            dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 200, clientY: 150 }));
+            dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
+            dispatchChain([win, doc, stage, box, canvas], new GeckoWheelEvent('wheel', { bubbles: true, cancelable: true, isTrusted: true, clientX: 200, clientY: 150, deltaY: -120 }));
+            expect('firefox lock: mousedown, mouseup, and wheel deliver locked cursor coords instead of frozen anchor', sdlLog, [['down', 250, 215, 0], ['up', 250, 215, 0], ['wheel', 250, 215, -120]]);
+        }
+    }
 } catch (e) {
     console.log('FAIL ' + e.message);
     failed++;

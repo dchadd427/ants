@@ -13,6 +13,8 @@
 
 namespace ants::server {
 
+class TrustedProxies;
+
 /// A refusal: the HTTP status, a stable code (docs/MAP_SUBMISSIONS.md lists them) and one sentence in plain words for the person
 struct Failure {
     int status{0};
@@ -45,9 +47,9 @@ bool cross_site(const ctl::HttpRequest& r);
 /// Whether the request's content type is `type` (lower case; parameters such as the charset are allowed)
 bool content_type_is(const ctl::HttpRequest& r, const char* type);
 
-/// The address that a request counts under: the proxy's header when trusted and well formed, else the connection's. An IPv4-mapped IPv6 address is its IPv4 address; any other IPv6 address
-/// is its /64 (one person's machines share a /64, so a /64 is one address). "" when nothing usable is known.
-std::string client_identity(const ctl::HttpRequest& request, bool trust_header);
+/// The address that a request counts under: the proxy's header when trusted and well formed, else the connection's. When `trusted_proxies` is given, X-Client-Address is only trusted if `request.peer` belongs to
+/// it (mirroring door_address on the WebSocket door). An IPv4-mapped IPv6 address is its IPv4 address; any other IPv6 address is its /64 (one person's machines share a /64, so a /64 is one address). "" when nothing usable is known.
+std::string client_identity(const ctl::HttpRequest& request, bool trust_header, const TrustedProxies* trusted_proxies = nullptr);
 
 /// The text with its %XX escapes decoded; false for a bad escape. (A '+' stays a plus sign.)
 bool percent_decode_text(const std::string& in, std::string& out);

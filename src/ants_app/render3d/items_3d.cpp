@@ -362,8 +362,8 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
     std::array<float, 4> hill_raid_sec = {0.0f, 0.0f, 0.0f, 0.0f};
     for (const auto& a : world.ants) {
         if (a.state == ants::sim::UnitState::Infiltrating && a.target_team_id < 4u) {
-            if (!world.fog_of_war_enabled || a.player_id == hud_team_id || a.target_team_id == hud_team_id ||
-                world.is_tile_revealed(a.tile_x, a.tile_y)) {
+            if (!world.fog_of_war_enabled || a.player_id == hud_team_id || world.are_allies(hud_team_id, a.player_id) ||
+                a.target_team_id == hud_team_id || world.is_tile_visible(a.tile_x, a.tile_y)) {
                 hill_raided[a.target_team_id] = true;
                 for (const SceneAnt& sa : scene.ants) {
                     if (sa.id == a.id) {
@@ -565,7 +565,7 @@ void ItemsRenderer3D::collect(const ModelPackBundle& bundle,
             continue;
         }
         if (active_bombs_.find(pack_cell_key(tc, tr)) != active_bombs_.end()) continue;
-        if (world.fog_of_war_enabled && !world.is_tile_revealed(tc, tr)) continue;
+        if (world.fog_of_war_enabled && !world.is_tile_visible(tc, tr)) continue;
         const float ftc = static_cast<float>(tc);
         const float ftr = static_cast<float>(tr);
         if (ftc < min_tx - 5.0f || ftc > max_tx + 5.0f || ftr < min_tz - 5.0f || ftr > max_tz + 5.0f) continue;

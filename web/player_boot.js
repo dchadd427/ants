@@ -551,6 +551,7 @@ function antsWriteIniAspect(val) {
     try { q = new URLSearchParams(window.location.search); } catch (e) {}
     var rawView = q ? String(q.get('view') || '').trim().toLowerCase() : '';
     var rawLighting = q ? String(q.get('lighting') || q.get('ambience') || '').trim().toLowerCase() : '';
+    var rawFog = q ? String(q.get('fog') || q.get('fog_mode') || '').trim().toLowerCase() : '';
     var rawQuality = q ? String(q.get('quality') || '').trim().toLowerCase() : '';
     var rawShadows = q ? String(q.get('shadows') || '').trim().toLowerCase() : '';
     var rawFpsLimit = q ? String(q.get('fps_limit') || '').trim().toLowerCase() : '';
@@ -560,6 +561,11 @@ function antsWriteIniAspect(val) {
     ANTS_ARGS.push('--view', view);
     if (!ANTS_TUTORIAL && /^(day|sunset|night|twilight|overcast|storm|snow)$/.test(rawLighting)) {
         ANTS_ARGS.push('--lighting', rawLighting);
+    }
+    if (!ANTS_TUTORIAL && /^(1|true|on|tactical|3state)$/.test(rawFog)) {
+        ANTS_ARGS.push('--fog');
+    } else if (!ANTS_TUTORIAL && /^(classic|2state)$/.test(rawFog)) {
+        ANTS_ARGS.push('--fog-mode', 'classic');
     }
     if (/^(low|medium|high|ultra)$/.test(rawQuality)) {
         ANTS_ARGS.push('--quality', rawQuality);

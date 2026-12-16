@@ -160,6 +160,7 @@ bool Application::load_match(const std::string& map_path, uint32_t seed, uint8_t
     config_.default_map_path = map_path;
     if ((roster & 0x0Fu) != 0x0Fu) current_level_ = current_level_.for_roster(roster);      // no hill art for a team without a player
 
+    sim_.set_fog_mode(config_.fog_mode);
     sim_.set_fog_of_war_enabled(fog);
     sim_.set_game_mode(static_cast<sim::GameMode>(game_mode));               // (before init, like the fog: the rules of the match, the same on every machine; the Start decoder and parse_arguments let no other byte through)
     sim_.set_viewing_player_id(local_player_id_);
@@ -396,6 +397,7 @@ void Application::begin_local_recording(uint32_t seed, bool teams_made) {
     head.seed = seed;
     head.roster = sim_.roster_mask();
     head.fog = sim_.is_fog_of_war_enabled();
+    head.fog_mode = head.fog ? static_cast<uint8_t>(sim_.fog_mode()) : uint8_t{0};
     head.set_mode(static_cast<uint8_t>(sim_.game_mode()));        // (the rules the engine plays by: field 17 and the rules number of the file when it is not the original's game)
     std::array<std::string, 4> names = config_.bots.empty() ? config_.team_names : local_team_names();
     if (local_player_id_ < 4 && player_name_ != get_system_username()) names[local_player_id_] = player_name_;
