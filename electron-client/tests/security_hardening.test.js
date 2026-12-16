@@ -830,9 +830,18 @@ test('packaging, version sync, main.js, preload.js, and renderer hardening check
     Array.isArray(assetsExtra.filter) && assetsExtra.filter.includes('!models_3d/*.gz'),
     'build.extraResources assets filter must exclude !models_3d/*.gz'
   );
+  assert.equal(pkg.build.nsis && pkg.build.nsis.oneClick, false, 'build.nsis.oneClick must be false for assisted setup wizard');
+  assert.equal(pkg.build.nsis && pkg.build.nsis.allowToChangeInstallationDirectory, true, 'build.nsis.allowToChangeInstallationDirectory must be true');
+  assert.equal(pkg.build.nsis && pkg.build.nsis.perMachine, false, 'build.nsis.perMachine must be false (default per-user)');
+  assert.equal(pkg.build.nsis && pkg.build.nsis.createDesktopShortcut, false, 'build.nsis.createDesktopShortcut must be false so installer.nsh controls both desktop shortcuts');
+  assert.equal(pkg.build.nsis && pkg.build.nsis.createStartMenuShortcut, true, 'build.nsis.createStartMenuShortcut must remain true');
+  assert.equal(pkg.build.nsis && pkg.build.nsis.runAfterFinish, true, 'build.nsis.runAfterFinish must remain true for silent updater compatibility');
   assert.equal(pkg.build.nsis && pkg.build.nsis.include, 'build/installer.nsh', 'build.nsis.include must reference build/installer.nsh');
   const installerNsh = readClient('build/installer.nsh');
+  assert.ok(installerNsh.includes('!macro customInit'), 'installer.nsh must define customInit macro');
+  assert.ok(installerNsh.includes('!macro customPageAfterChangeDir'), 'installer.nsh must define customPageAfterChangeDir macro');
   assert.ok(installerNsh.includes('!macro customInstall'), 'installer.nsh must define customInstall macro');
+  assert.ok(installerNsh.includes('!macro customFinishPage'), 'installer.nsh must define customFinishPage macro');
   assert.ok(installerNsh.includes('!macro customUnInstall'), 'installer.nsh must define customUnInstall macro');
   assert.ok(
     installerNsh.includes('CreateShortcut "$DESKTOP\\Ants.lnk" "$INSTDIR\\resources\\bin\\ants.exe" \'--data-root "$INSTDIR\\resources"\' "$INSTDIR\\resources\\assets\\ui_3d\\ants_3d.ico"'),
