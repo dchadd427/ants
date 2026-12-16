@@ -80,6 +80,7 @@ void Application::load_game_menu_settings() {
     audio_mixer_.set_weather_volume(menu_settings_.weather_volume);
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    gamepad_.set_settings(menu_settings_.gamepad);
     apply_graphics_settings();
     apply_zoom_preference();
 }
@@ -390,9 +391,12 @@ int Application::game_menu_get(int what) {
         case gm::kFpsLimit:        return gm::fps_limit_to_index(menu_settings_.fps_limit);
         case gm::kZoomEnabled:     return menu_settings_.zoom_enabled ? 1 : 0;
         case gm::kCursorSize:      return menu_settings_.cursor_size;
-        case gm::kChatFilter:      return static_cast<int>(menu_settings_.chat_filter);
-        case gm::kTutorialBanner:  return menu_settings_.hide_tutorial_banner ? 0 : 1;
-        case gm::kScroll:          return hud_.get_scroll_speed();
+        case gm::kChatFilter:         return static_cast<int>(menu_settings_.chat_filter);
+        case gm::kTutorialBanner:     return menu_settings_.hide_tutorial_banner ? 0 : 1;
+        case gm::kGamepadDeadzone:    return menu_settings_.gamepad.deadzone;
+        case gm::kGamepadSensitivity: return menu_settings_.gamepad.sensitivity;
+        case gm::kGamepadGlyphs:      return static_cast<int>(menu_settings_.gamepad.glyphs);
+        case gm::kScroll:             return hud_.get_scroll_speed();
         case gm::kChat:            return hud_.is_chat_enabled() ? 1 : 0;
         default:                   return -1;
     }
@@ -515,6 +519,22 @@ bool Application::game_menu_set(int id, int value, bool save) {
             if (value != 0 && value != 1) return false;
             menu_settings_.hide_tutorial_banner = (value == 0);
             if (save) menu_settings_.write(config_store_, id);
+            return true;
+        case gm::kGamepadDeadzone:
+            menu_settings_.gamepad.deadzone = std::clamp(value, GamepadSettings::kMinDeadzone, GamepadSettings::kMaxDeadzone);
+            if (save) menu_settings_.write(config_store_, id);
+            gamepad_.set_settings(menu_settings_.gamepad);
+            return true;
+        case gm::kGamepadSensitivity:
+            menu_settings_.gamepad.sensitivity = std::clamp(value, GamepadSettings::kMinSensitivity, GamepadSettings::kMaxSensitivity);
+            if (save) menu_settings_.write(config_store_, id);
+            gamepad_.set_settings(menu_settings_.gamepad);
+            return true;
+        case gm::kGamepadGlyphs:
+            if (value < 0 || value > 3) return false;
+            menu_settings_.gamepad.glyphs = static_cast<GamepadGlyphStyle>(value);
+            if (save) menu_settings_.write(config_store_, id);
+            gamepad_.set_settings(menu_settings_.gamepad);
             return true;
         case gm::kAntHealth:
         case gm::kHealthStyle: {
@@ -666,6 +686,7 @@ void Application::reset_all_settings() {
     audio_mixer_.set_cant_go_volume(menu_settings_.cant_go_volume);
 
     if (renderer_) renderer_->set_cursor_size_3d(menu_settings_.cursor_size);
+    gamepad_.set_settings(menu_settings_.gamepad);
     config_.graphics_quality_explicit = false;
 #if defined(__EMSCRIPTEN__)
     const int32_t tier = std::clamp<int32_t>(static_cast<int32_t>(ants_web_gpu_tier()), 0, 3);

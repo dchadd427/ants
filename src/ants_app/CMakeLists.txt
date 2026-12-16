@@ -121,6 +121,7 @@ add_library(ants_app STATIC
     menu_backdrop_3d.cpp
     touch_control.cpp
     touch_feedback.cpp
+    gamepad.cpp
     room_chat.cpp
     host_lookup.cpp
     http_client.cpp
@@ -145,6 +146,7 @@ add_library(ants_app STATIC
     map_catalog_client.cpp
     map_fetch.cpp
     application_touch.cpp
+    application_gamepad.cpp
     application_view.cpp
     application_net.cpp
     tutorial_mode.cpp

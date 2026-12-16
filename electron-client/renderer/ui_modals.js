@@ -44,6 +44,14 @@
     return val === 'team' || val === '1' ? 'team' : 'all';
   }
 
+  function normalizeGamepadGlyphs(raw) {
+    const val = String(raw == null ? '' : raw).trim().toLowerCase();
+    if (val === 'xbox' || val === '1') return 'xbox';
+    if (val === 'playstation' || val === 'ps' || val === 'ps4' || val === 'ps5' || val === '2') return 'playstation';
+    if (val === 'nintendo' || val === 'switch' || val === '3') return 'nintendo';
+    return 'auto';
+  }
+
   function normalizeCloseAction(raw) {
     const val = String(raw == null ? '' : raw).trim().toLowerCase();
     return val === 'tray' || val === 'quit' ? val : 'ask';
@@ -451,6 +459,40 @@
       });
     }
 
+    function syncGamepadGlyphsVisual(rawVal) {
+      const glyphs = normalizeGamepadGlyphs(rawVal);
+      const group = $('setGamepadGlyphsGroup');
+      if (group) {
+        group.querySelectorAll('.seg-btn').forEach((b) => {
+          const active = b.dataset.value === glyphs;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+      }
+      if (root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
+        root.AntsGamepadUI.setSettings({
+          deadzone: gameSettingsDraft.gamepadDeadzone !== undefined ? gameSettingsDraft.gamepadDeadzone : 15,
+          sensitivity: gameSettingsDraft.gamepadSensitivity !== undefined ? gameSettingsDraft.gamepadSensitivity : 50,
+          glyphs,
+        });
+      }
+    }
+
+    function syncGamepadStatusBadge(detail) {
+      const badge = $('gamepadStatusBadge');
+      if (!badge) return;
+      const st = detail || (root.AntsGamepadUI && typeof root.AntsGamepadUI.getStatus === 'function' ? root.AntsGamepadUI.getStatus() : null);
+      if (st && st.connected) {
+        const fam = st.prompts && st.prompts.family ? st.prompts.family : 'Xbox';
+        const name = st.controllerName ? String(st.controllerName).slice(0, 36) : 'Controller';
+        badge.textContent = `${name} (${fam})`;
+        badge.classList.add('is-connected');
+      } else {
+        badge.textContent = 'No controller detected';
+        badge.classList.remove('is-connected');
+      }
+    }
+
     function syncCloseActionVisual(rawVal) {
       const action = normalizeCloseAction(rawVal);
       const isDesktop = Boolean(ctx.platform && ctx.platform.isElectron);
@@ -755,6 +797,15 @@
       if (hotkeysCtrl) {
         hotkeysCtrl.render();
       }
+      const gpDz = Number.isFinite(Number(g.gamepadDeadzone)) ? Math.max(5, Math.min(45, Math.round(Number(g.gamepadDeadzone)))) : 15;
+      const gpSens = Number.isFinite(Number(g.gamepadSensitivity)) ? Math.max(10, Math.min(100, Math.round(Number(g.gamepadSensitivity)))) : 50;
+      const gpGlyphs = normalizeGamepadGlyphs(g.gamepadGlyphs);
+      if ($('sliderGamepadDeadzone')) $('sliderGamepadDeadzone').value = String(gpDz);
+      if ($('valGamepadDeadzone')) $('valGamepadDeadzone').textContent = `${gpDz}%`;
+      if ($('sliderGamepadSensitivity')) $('sliderGamepadSensitivity').value = String(gpSens);
+      if ($('valGamepadSensitivity')) $('valGamepadSensitivity').textContent = String(gpSens);
+      syncGamepadGlyphsVisual(gpGlyphs);
+      syncGamepadStatusBadge();
 
       // Profile & Updates
       renderSettingsProfileCard(s);
@@ -919,6 +970,20 @@
         gameSettingsDraft = { ...ctx.platform.DEFAULT_GAME_SETTINGS };
       }
       gameSettingsDraft.chatFilter = normalizeChatFilter(gameSettingsDraft.chatFilter);
+      gameSettingsDraft.gamepadDeadzone = Number.isFinite(Number(gameSettingsDraft.gamepadDeadzone))
+        ? Math.max(5, Math.min(45, Math.round(Number(gameSettingsDraft.gamepadDeadzone))))
+        : 15;
+      gameSettingsDraft.gamepadSensitivity = Number.isFinite(Number(gameSettingsDraft.gamepadSensitivity))
+        ? Math.max(10, Math.min(100, Math.round(Number(gameSettingsDraft.gamepadSensitivity))))
+        : 50;
+      gameSettingsDraft.gamepadGlyphs = normalizeGamepadGlyphs(gameSettingsDraft.gamepadGlyphs);
+      if (root.AntsGamepadUI && typeof root.AntsGamepadUI.setSettings === 'function') {
+        root.AntsGamepadUI.setSettings({
+          deadzone: gameSettingsDraft.gamepadDeadzone,
+          sensitivity: gameSettingsDraft.gamepadSensitivity,
+          glyphs: gameSettingsDraft.gamepadGlyphs,
+        });
+      }
       // Keep display mode & resolution aligned with settings.ini.
       const loadedMode = String(gameSettingsDraft.displayMode || (gameSettingsDraft.fullscreen === false ? 'windowed' : 'borderless')).toLowerCase();
       settingsDraft.displayMode = ['windowed', 'borderless', 'fullscreen'].includes(loadedMode) ? loadedMode : 'borderless';
@@ -1118,6 +1183,13 @@
         antHealthStyle: $('setHealthStyle').value,
         healthChanges: Boolean(gameSettingsDraft.healthChanges),
         chatFilter: normalizeChatFilter(gameSettingsDraft.chatFilter),
+        gamepadDeadzone: $('sliderGamepadDeadzone')
+          ? Math.max(5, Math.min(45, Math.round(Number($('sliderGamepadDeadzone').value) || 15)))
+          : (gameSettingsDraft.gamepadDeadzone !== undefined ? gameSettingsDraft.gamepadDeadzone : 15),
+        gamepadSensitivity: $('sliderGamepadSensitivity')
+          ? Math.max(10, Math.min(100, Math.round(Number($('sliderGamepadSensitivity').value) || 50)))
+          : (gameSettingsDraft.gamepadSensitivity !== undefined ? gameSettingsDraft.gamepadSensitivity : 50),
+        gamepadGlyphs: normalizeGamepadGlyphs(gameSettingsDraft.gamepadGlyphs),
         hideTutorialBanner: Boolean(settingsDraft.hideTutorialBanner),
         chat: Boolean(gameSettingsDraft.chat),
         hotkeys: gameSettingsDraft.hotkeys ? { ...gameSettingsDraft.hotkeys } : undefined,
@@ -1643,6 +1715,36 @@
             gameSettingsDraft.chatFilter = normalizeChatFilter(btn.dataset.value);
             syncChatFilterVisual(gameSettingsDraft.chatFilter);
           });
+        });
+      }
+      const gpDzEl = $('sliderGamepadDeadzone');
+      if (gpDzEl) {
+        gpDzEl.addEventListener('input', (ev) => {
+          gameSettingsDraft.gamepadDeadzone = Math.max(5, Math.min(45, Math.round(Number(ev.target.value) || 15)));
+          if ($('valGamepadDeadzone')) $('valGamepadDeadzone').textContent = `${gameSettingsDraft.gamepadDeadzone}%`;
+          syncGamepadGlyphsVisual(gameSettingsDraft.gamepadGlyphs);
+        });
+      }
+      const gpSensEl = $('sliderGamepadSensitivity');
+      if (gpSensEl) {
+        gpSensEl.addEventListener('input', (ev) => {
+          gameSettingsDraft.gamepadSensitivity = Math.max(10, Math.min(100, Math.round(Number(ev.target.value) || 50)));
+          if ($('valGamepadSensitivity')) $('valGamepadSensitivity').textContent = String(gameSettingsDraft.gamepadSensitivity);
+          syncGamepadGlyphsVisual(gameSettingsDraft.gamepadGlyphs);
+        });
+      }
+      const gpGlyphsGroup = $('setGamepadGlyphsGroup');
+      if (gpGlyphsGroup) {
+        gpGlyphsGroup.querySelectorAll('.seg-btn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            gameSettingsDraft.gamepadGlyphs = normalizeGamepadGlyphs(btn.dataset.value);
+            syncGamepadGlyphsVisual(gameSettingsDraft.gamepadGlyphs);
+          });
+        });
+      }
+      if (typeof root.addEventListener === 'function') {
+        root.addEventListener('ants-gamepad-status', (ev) => {
+          syncGamepadStatusBadge(ev && ev.detail ? ev.detail : null);
         });
       }
       const toggleTutorialBanner = $('toggleShowTutorialBanner');

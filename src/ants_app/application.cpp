@@ -158,6 +158,7 @@ bool Application::init(const ApplicationConfig& config) {
         std::cerr << "[Application] SDL_Init Error: " << SDL_GetError() << std::endl;
         return false;
     }
+    init_gamepad();
 
     // 2. Load Asset Metadata / Archive:
     //    3D mode is 100% decoupled from Original-Ants/ants.chd and loads only pixel-free animation/bounds
@@ -795,6 +796,7 @@ void Application::shutdown() {
         renderer_->shutdown();
         renderer_.reset();
     }
+    shutdown_gamepad();
     if (window_) {
         SDL_DestroyWindow(window_);
         window_ = nullptr;
@@ -840,6 +842,7 @@ void Application::run_frame_with_delta(float delta_time) {
     }
 
     handle_events();
+    update_gamepad(delta_time);
     if (zoom_save_pending_) {
         zoom_save_idle_sec_ += delta_time;
         if (zoom_save_idle_sec_ >= 0.5f) {

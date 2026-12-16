@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "ants_app/gamepad.hpp"
 #include "ants_app/health_marks.hpp"
 
 namespace ants::app {
@@ -48,6 +49,9 @@ enum RowId : int {
     kTutorialBanner = 35,   // Lobby top-bar Interactive Tutorial shortcut visibility (On = shown, Off = hide_tutorial_banner=on in settings.ini), desktop-only, remembered
     kWebResolution = 38,    // Web internal render resolution ("auto" by default, or height tier "720p".."2160p"), web-only, page-owned dropdown, remembered under `web_resolution`
     kFpsLimit = 39,         // Frame rate limit (Unlimited = 0 with adaptive VSync, or 30 / 60 / 120 / 144 FPS), both desktop and web, remembered under `fps_limit`
+    kGamepadDeadzone = 40,  // Controller analog stick deadzone percent (5..45, default 15), both desktop and web, remembered under `gamepad_deadzone`
+    kGamepadSensitivity = 41, // Controller camera & virtual cursor sensitivity (10..100, default 50), both desktop and web, remembered under `gamepad_sensitivity`
+    kGamepadGlyphs = 42,    // Controller button prompt glyph family (Auto, Xbox, PlayStation, Nintendo), both desktop and web, remembered under `gamepad_glyphs`
 };
 inline constexpr const char* kDefaultWebResolution = "auto";
 inline constexpr int32_t kDefaultFpsLimit = 0;  // 0 = Unlimited (adaptive VSync on desktop, native rAF on web)
@@ -145,7 +149,7 @@ std::vector<const Row*> rows_for(Section section, bool watching, bool web);
 
 /// The Controls list (the keys and the mouse, docs/CONTROLS.md): the lines of each group. `keys` of a line: for the mouse and touch groups the words of the input ("Left click"); for the Keys group the keys
 /// separated by '|', where a part that starts with '~' is the word between two keys ("Ctrl|N|~/|P" is Ctrl, N, "/", P). `play_only` leaves the line out of a recording.
-enum class ControlGroup : uint8_t { Mouse, MouseWatch, Touch, TouchWatch, Keys };
+enum class ControlGroup : uint8_t { Mouse, MouseWatch, Touch, TouchWatch, Keys, Gamepad, GamepadWatch };
 struct ControlLine {
     const char* keys;
     const char* what;
@@ -206,6 +210,7 @@ struct MenuSettings {
     std::string web_resolution{kDefaultWebResolution};    // web internal render resolution ("auto" by default, or height tier "720p".."2160p", stored under `web_resolution`)
     ChatFilter chat_filter{ChatFilter::All};            // match chat display filter: All chat or Team only (News Flashes stay visible)
     bool hide_tutorial_banner{false};                   // lobby top-bar Interactive Tutorial button dismissed (settings.ini key `hide_tutorial_banner=on|off`)
+    GamepadSettings gamepad{};                          // controller deadzone (5..45%), sensitivity (10..100), and button prompt glyphs (Auto/Xbox/PS/Nintendo)
 
     static const char* key(int row_id) noexcept;                        // settings.ini key for MenuSettings rows ("" for any other row)
     /// An old `hp_numbers=off` (the numbers that this setting replaces) is read as Off when `ant_health` was never written; every other old value, and none, is the default (hurt ants, a bar)

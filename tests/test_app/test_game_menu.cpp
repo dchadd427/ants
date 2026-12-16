@@ -124,7 +124,7 @@ void test_table() {
     std::printf("[table] the one list of rows\n");
     size_t count = 0;
     const gm::Row* rows = gm::rows(count);
-    check(count == 28, "twenty-eight rows");
+    check(count == 31, "thirty-one rows");
     for (size_t i = 0; i < count; ++i) {
         const gm::Row& row = rows[i];
         check(gm::find_row(row.id) == &row, std::string("row ") + row.key + " is found by its id");
@@ -136,9 +136,14 @@ void test_table() {
         check(text.find('<') == std::string::npos && text.find('>') == std::string::npos && !entity, std::string("the words of ") + row.key + " carry no markup");
         for (const char c : text) check(static_cast<unsigned char>(c) >= 0x20 && static_cast<unsigned char>(c) < 0x7f, std::string("the words of ") + row.key + " are plain ASCII");
         if (row.kind == gm::Kind::Slider) {
-            const int want_max = row.section == gm::Section::Sound ? 100 : 99;
-            check(row.min == 0 && row.max == want_max && row.def >= row.min && row.def <= row.max,
-                  std::string("the slider ") + row.key + " runs 0 to " + std::to_string(want_max));
+            const int want_min = row.id == gm::kGamepadDeadzone ? GamepadSettings::kMinDeadzone
+                               : row.id == gm::kGamepadSensitivity ? GamepadSettings::kMinSensitivity
+                               : 0;
+            const int want_max = row.id == gm::kGamepadDeadzone ? GamepadSettings::kMaxDeadzone
+                               : row.id == gm::kGamepadSensitivity ? GamepadSettings::kMaxSensitivity
+                               : (row.section == gm::Section::Sound ? 100 : 99);
+            check(row.min == want_min && row.max == want_max && row.def >= row.min && row.def <= row.max,
+                  std::string("the slider ") + row.key + " runs " + std::to_string(want_min) + " to " + std::to_string(want_max));
         }
         if (row.kind == gm::Kind::Switch) check(std::string(row.words) == "Off|On", std::string("the switch ") + row.key + " says Off and On");
     }
@@ -162,7 +167,7 @@ void test_table() {
         }
         check(pic_at < count && wres_at == pic_at + 1, "Render resolution sits right after Picture shape in Video");
     }
-    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(40) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
+    check(gm::find_row(0) == nullptr && gm::find_row(11) == nullptr && gm::find_row(12) == nullptr && gm::find_row(13) == nullptr && gm::find_row(17) == nullptr && gm::find_row(20) == nullptr && gm::find_row(24) == nullptr && gm::find_row(36) == nullptr && gm::find_row(37) == nullptr && gm::find_row(43) == nullptr && gm::find_row(-1) == nullptr, "no other id is a row (Quick Help, Quick Chat, HUD art, Start tutorial, desktop Aspect ratio, and the original's options window are gone)");
     check(gm::find_row(gm::kMaster)->def == 100 && gm::find_row(gm::kMusic)->def == 65 && gm::find_row(gm::kEffects)->def == 100 && gm::find_row(gm::kWeatherVolume)->def == 50 && gm::find_row(gm::kCantGoVolume)->def == 50 && gm::find_row(gm::kMonitor)->def == 0 && gm::find_row(gm::kScroll)->def == 50, "the defaults are the original's (Master 100, Ambient sound 50, Can't-Go 50, Monitor 0)");
     check((gm::find_row(gm::kMaster)->show & gm::kShowNew) && (gm::find_row(gm::kWeatherVolume)->show & gm::kShowNew) && (gm::find_row(gm::kCantGoVolume)->show & gm::kShowNew) && (gm::find_row(gm::kMute)->show & gm::kShowNew) && (gm::find_row(gm::kDisplayMode)->show & gm::kShowNew) && (gm::find_row(gm::kMonitor)->show & gm::kShowNew) && (gm::find_row(gm::kResolution)->show & gm::kShowNew) && (gm::find_row(gm::kFpsLimit)->show & gm::kShowNew) && (gm::find_row(gm::kAntHealth)->show & gm::kShowNew) && (gm::find_row(gm::kHealthStyle)->show & gm::kShowNew) && (gm::find_row(gm::kHealthChanges)->show & gm::kShowNew) && (gm::find_row(gm::kShowPing)->show & gm::kShowNew) && (gm::find_row(gm::kGraphicsQuality)->show & gm::kShowNew) && (gm::find_row(gm::kShadows)->show & gm::kShowNew) && (gm::find_row(gm::kZoomEnabled)->show & gm::kShowNew) && (gm::find_row(gm::kChatFilter)->show & gm::kShowNew) && !(gm::find_row(gm::kMusic)->show & gm::kShowNew), "the new rows carry the new tag");
     {   // Display mode, Monitor & Resolution: desktop-only rows at the top of Video; Frame rate limit in both skins

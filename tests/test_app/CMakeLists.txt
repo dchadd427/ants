@@ -1092,6 +1092,40 @@ target_link_libraries(test_touch_app PRIVATE ants_test_paths)
 add_test(NAME test_touch_app COMMAND test_touch_app)
 set_tests_properties(test_touch_app PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
 
+# Gamepad / controller input model, settings persistence, compact HUD non-overlap, and headless Application integration
+add_executable(test_gamepad
+    test_gamepad.cpp
+)
+
+target_include_directories(test_gamepad PRIVATE
+    ${CMAKE_SOURCE_DIR}/include
+)
+
+target_link_libraries(test_gamepad PRIVATE
+    ants_app
+    ants_ai
+    ants_net
+    ants_sim
+    ants_assets
+)
+
+if(APPLE)
+    target_link_libraries(test_gamepad PRIVATE
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+        "-framework CoreAudio"
+    )
+endif()
+
+if(WIN32)
+    target_link_libraries(test_gamepad PRIVATE ws2_32 winmm)
+endif()
+
+target_link_libraries(test_gamepad PRIVATE ants_test_paths)
+
+add_test(NAME test_gamepad COMMAND test_gamepad)
+set_tests_properties(test_gamepad PROPERTIES WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}")
+
 # A phone's keyboard for the match's chat box: where the box is, what the page types into the game's chat line, Enter, and when the box takes nothing
 add_executable(test_web_chat
     test_web_chat.cpp

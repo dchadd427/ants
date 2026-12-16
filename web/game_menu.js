@@ -430,6 +430,7 @@
             }
             if (touch) group('TOUCH', watching ? c.touchWatch : c.touch, false);
             else group('MOUSE', watching ? c.mouseWatch : c.mouse, false);
+            if (c.gamepad && c.gamepad.length) group('GAMEPAD', watching ? (c.gamepadWatch || c.gamepad) : c.gamepad, false);
             if (hasHk()) {
                 var hr = el('div', 'gm-hkh'), ra = el('button', 'btn gm-hk-reset-all', 'Reset Hotkeys');
                 ra.type = 'button';

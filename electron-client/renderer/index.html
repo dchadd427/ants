@@ -1049,6 +1049,49 @@
               <div class="s-card">
                 <div class="s-card-head">
                   <div>
+                    <div class="s-card-title">Gamepad &amp; Controller</div>
+                    <div class="s-card-desc">Configure stick deadzone, camera/cursor speed, and button prompt icons for desktop and browser controllers.</div>
+                  </div>
+                  <span id="gamepadStatusBadge" class="gp-status-badge">No controller detected</span>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderGamepadDeadzone">Stick Deadzone</label>
+                    <span id="valGamepadDeadzone" class="slider-val">15%</span>
+                  </div>
+                  <input id="sliderGamepadDeadzone" class="ui-range" type="range" min="5" max="45" value="15" />
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <label class="rule-label" for="sliderGamepadSensitivity">Stick Sensitivity</label>
+                    <span id="valGamepadSensitivity" class="slider-val">50</span>
+                  </div>
+                  <input id="sliderGamepadSensitivity" class="ui-range" type="range" min="10" max="100" value="50" />
+                </div>
+                <div class="s-divider"></div>
+                <div class="s-field">
+                  <label class="rule-label">Button Prompt Icons</label>
+                  <div class="seg-2 seg-4" id="setGamepadGlyphsGroup" role="group" aria-label="Button Prompt Icons">
+                    <button class="seg-btn active" type="button" data-value="auto" aria-pressed="true">Auto</button>
+                    <button class="seg-btn" type="button" data-value="xbox" aria-pressed="false">Xbox</button>
+                    <button class="seg-btn" type="button" data-value="playstation" aria-pressed="false">PlayStation</button>
+                    <button class="seg-btn" type="button" data-value="nintendo" aria-pressed="false">Nintendo</button>
+                  </div>
+                </div>
+                <div class="s-divider"></div>
+                <div class="hk-ref-grid gp-ref-grid">
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Left Stick</span><span class="hk-ref-desc">Pan camera / navigate menus</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">Right Stick</span><span class="hk-ref-desc">Virtual cursor / aim ping wheel</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">A / RT (Hold)</span><span class="hk-ref-desc">Select or drag box-select</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">LT / Y</span><span class="hk-ref-desc">Move order / class ability</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">RS / View (Hold)</span><span class="hk-ref-desc">Radial tactical ping wheel</span></div>
+                  <div class="hk-ref-item"><span class="hk-ref-keys">LB / RB &middot; Start</span><span class="hk-ref-desc">Cycle ants / tabs &middot; Settings</span></div>
+                </div>
+              </div>
+
+              <div class="s-card">
+                <div class="s-card-head">
+                  <div>
                     <div class="s-card-title">Mouse &amp; Fixed Modifiers</div>
                     <div class="s-card-desc">Core mouse actions and reserved system keys stay consistent across every match.</div>
                   </div>
@@ -1524,6 +1567,7 @@
   <script src="match_detail.js"></script>
   <script src="match_history.js"></script>
   <script src="hotkeys_ui.js"></script>
+  <script src="gamepad_ui.js"></script>
   <script src="ui_modals.js"></script>
   <script src="chat_images.js"></script>
   <script src="chat_plus.js"></script>

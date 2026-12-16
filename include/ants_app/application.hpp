@@ -41,6 +41,7 @@
 #include "ants_app/canvas_layout.hpp"
 #include "ants_app/config_store.hpp"
 #include "ants_app/fps_overlay.hpp"
+#include "ants_app/gamepad.hpp"
 #include "ants_app/game_menu.hpp"
 #include "ants_app/game_menu_panel.hpp"
 #include "ants_app/hotkeys.hpp"
@@ -567,6 +568,9 @@ public:
     static bool counts_as_finger(SDL_TouchID device, SDL_TouchDeviceType kind) noexcept;
     /// How many holds have fired their feedback (the buzz of the web build): for the tests
     uint32_t touch_feedbacks() const noexcept { return touch_feedbacks_; }
+    GamepadModel& gamepad_model() noexcept { return gamepad_; }
+    const GamepadModel& gamepad_model() const noexcept { return gamepad_; }
+    void feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float dt);
 
     /// Alt+Enter (native builds): the window leaves fullscreen or enters it (SDL's desktop fullscreen, the same as --fullscreen); true when it is fullscreen afterwards. The web
     /// build has the page's own button and never does; a macOS fullscreen Space (the green button) is left with the operating system's own controls.
@@ -867,6 +871,14 @@ private:
     bool touch_late_press_still_fits(const TouchAction& action) const;
     void touch_feedback();                                   // the hold's feedback (a buzz where the browser has one)
     void render_touch_feedback();                            // the ring around a finger that may become a hold and the pulse after one (touch_feedback.hpp), over the match and under the pointer
+    void init_gamepad();                                     // initializes SDL_INIT_GAMECONTROLLER (non-fatal) and opens first controller
+    void shutdown_gamepad();                                 // closes open SDL_GameController cleanly
+    void open_first_gamepad();                               // opens the first available SDL_GameController
+    void handle_gamepad_device_event(const SDL_Event& event);
+    void cancel_gamepad_holds();
+    void update_gamepad(float dt);
+    void dispatch_gamepad_action(const GamepadAction& action);
+    void render_gamepad_overlay();                           // virtual cursor reticle & subtle contextual glyph hints when controller is active
     void apply_pending_music();                           // what a hidden page's steps left for the ears: the music of a match that began, ended or was lost meanwhile
     void flush_pending_zoom_save();                       // writes debounced zoom level to settings.ini after idle or on shutdown
     void note_hidden_period();                            // the page is shown again: the console's line about the period
@@ -1087,6 +1099,9 @@ private:
     std::deque<TouchAction> touch_queue_;                  // what the model said and the event loop has not done yet (always the actions of one finger event, and what a cancel adds)
     std::function<uint32_t()> touch_clock_;                // set_touch_clock: a test's clock (empty: SDL's ticks)
     uint32_t touch_feedbacks_{0};
+    GamepadModel gamepad_{};                               // SDL2 controller state machine (camera pan, virtual cursor, box-select, ping wheel, menu nav)
+    SDL_GameController* game_controller_{nullptr};
+    SDL_JoystickID gamepad_instance_id_{-1};
     bool catch_up_forced_{false};                          // force_catch_up_screen_for_test
     int32_t mouse_screen_x_{320};
     int32_t mouse_screen_y_{240};

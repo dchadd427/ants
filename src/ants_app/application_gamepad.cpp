@@ -1,0 +1,490 @@
+// SDL2 GameController adapter and virtual-cursor / prompt-hint overlay for Application.
+#include "ants_app/application.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "ants_app/gamepad.hpp"
+#include "ants_app/renderer.hpp"
+
+namespace ants::app {
+
+namespace {
+
+float norm_stick_axis(int16_t raw) noexcept {
+    if (raw < 0) return static_cast<float>(raw) / 32768.0f;
+    return static_cast<float>(raw) / 32767.0f;
+}
+
+float norm_trigger_axis(int16_t raw) noexcept {
+    if (raw <= 0) return 0.0f;
+    return std::clamp(static_cast<float>(raw) / 32767.0f, 0.0f, 1.0f);
+}
+
+GamepadInputSnapshot sample_sdl_controller(SDL_GameController* ctrl) noexcept {
+    GamepadInputSnapshot snap;
+    if (ctrl == nullptr) return snap;
+    snap.left_x = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTX));
+    snap.left_y = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_LEFTY));
+    snap.right_x = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_RIGHTX));
+    snap.right_y = norm_stick_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_RIGHTY));
+    snap.left_trigger = norm_trigger_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_TRIGGERLEFT));
+    snap.right_trigger = norm_trigger_axis(SDL_GameControllerGetAxis(ctrl, SDL_CONTROLLER_AXIS_TRIGGERRIGHT));
+
+    const auto read_btn = [ctrl, &snap](SDL_GameControllerButton sdl_btn, GamepadButton btn) noexcept {
+        if (SDL_GameControllerGetButton(ctrl, sdl_btn) != 0) {
+            snap.set(btn, true);
+        }
+    };
+    read_btn(SDL_CONTROLLER_BUTTON_A, GamepadButton::South);
+    read_btn(SDL_CONTROLLER_BUTTON_B, GamepadButton::East);
+    read_btn(SDL_CONTROLLER_BUTTON_X, GamepadButton::West);
+    read_btn(SDL_CONTROLLER_BUTTON_Y, GamepadButton::North);
+    read_btn(SDL_CONTROLLER_BUTTON_BACK, GamepadButton::Back);
+    read_btn(SDL_CONTROLLER_BUTTON_START, GamepadButton::Start);
+    read_btn(SDL_CONTROLLER_BUTTON_LEFTSTICK, GamepadButton::LeftStick);
+    read_btn(SDL_CONTROLLER_BUTTON_RIGHTSTICK, GamepadButton::RightStick);
+    read_btn(SDL_CONTROLLER_BUTTON_LEFTSHOULDER, GamepadButton::LeftShoulder);
+    read_btn(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, GamepadButton::RightShoulder);
+    read_btn(SDL_CONTROLLER_BUTTON_DPAD_UP, GamepadButton::DpadUp);
+    read_btn(SDL_CONTROLLER_BUTTON_DPAD_DOWN, GamepadButton::DpadDown);
+    read_btn(SDL_CONTROLLER_BUTTON_DPAD_LEFT, GamepadButton::DpadLeft);
+    read_btn(SDL_CONTROLLER_BUTTON_DPAD_RIGHT, GamepadButton::DpadRight);
+    return snap;
+}
+
+}  // namespace
+
+void Application::init_gamepad() {
+    gamepad_.set_settings(menu_settings_.gamepad);
+    if ((SDL_WasInit(SDL_INIT_GAMECONTROLLER) & SDL_INIT_GAMECONTROLLER) == 0u) {
+        if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+            return;  // non-fatal under headless/dummy environments
+        }
+    }
+    open_first_gamepad();
+}
+
+void Application::shutdown_gamepad() {
+    if (game_controller_ != nullptr) {
+        SDL_GameControllerClose(game_controller_);
+        game_controller_ = nullptr;
+    }
+    gamepad_instance_id_ = -1;
+    gamepad_.set_connected(false);
+}
+
+void Application::open_first_gamepad() {
+    if (game_controller_ != nullptr) return;
+    const int count = SDL_NumJoysticks();
+    for (int i = 0; i < count; ++i) {
+        if (!SDL_IsGameController(i)) continue;
+        SDL_GameController* opened = SDL_GameControllerOpen(i);
+        if (opened == nullptr) continue;
+        game_controller_ = opened;
+        SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
+        gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
+        const char* raw_name = SDL_GameControllerName(opened);
+        gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
+        gamepad_.set_picture_size(picture_.w, picture_.h);
+        gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
+        break;
+    }
+}
+
+void Application::handle_gamepad_device_event(const SDL_Event& event) {
+    if (event.type == SDL_CONTROLLERDEVICEADDED) {
+        if (game_controller_ == nullptr && SDL_IsGameController(event.cdevice.which)) {
+            SDL_GameController* opened = SDL_GameControllerOpen(event.cdevice.which);
+            if (opened != nullptr) {
+                game_controller_ = opened;
+                SDL_Joystick* joy = SDL_GameControllerGetJoystick(opened);
+                gamepad_instance_id_ = (joy != nullptr) ? SDL_JoystickInstanceID(joy) : -1;
+                const char* raw_name = SDL_GameControllerName(opened);
+                gamepad_.set_connected(true, raw_name != nullptr ? std::string(raw_name) : std::string("Gamepad"));
+                gamepad_.set_picture_size(picture_.w, picture_.h);
+                gamepad_.sync_cursor(mouse_screen_x_, mouse_screen_y_);
+            }
+        }
+        return;
+    }
+    if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
+        if (game_controller_ != nullptr && event.cdevice.which == gamepad_instance_id_) {
+            cancel_gamepad_holds();
+            SDL_GameControllerClose(game_controller_);
+            game_controller_ = nullptr;
+            gamepad_instance_id_ = -1;
+            gamepad_.set_connected(false);
+            open_first_gamepad();
+        }
+    }
+}
+
+void Application::cancel_gamepad_holds() {
+    const std::vector<GamepadAction> releases = gamepad_.reset_holds();
+    for (const GamepadAction& act : releases) {
+        dispatch_gamepad_action(act);
+    }
+}
+
+void Application::update_gamepad(float dt) {
+    if (game_controller_ == nullptr || !window_focused_) return;
+    update_picture();
+    gamepad_.set_picture_size(picture_.w, picture_.h);
+    const GamepadInputSnapshot snap = sample_sdl_controller(game_controller_);
+    feed_gamepad_snapshot(snap, dt);
+}
+
+void Application::feed_gamepad_snapshot(const GamepadInputSnapshot& snap, float dt) {
+    if (!gamepad_.connected()) return;
+    if (picture_.w > 0 && picture_.h > 0) {
+        gamepad_.set_picture_size(picture_.w, picture_.h);
+    }
+    const bool in_match = (state_ == AppState::Playing && !scorecard_.is_open() && !catch_up_screen_active());
+    const bool modal_or_menu = (game_menu_open_ || (menu_panel_ && menu_panel_->is_open()) ||
+                                (in_match && hud_.is_modal_open() && !hud_.countdown_takes_camera()));
+    const bool ping_open = in_match && hud_.is_ping_wheel_active();
+    const std::vector<GamepadAction> actions = gamepad_.update(snap, dt, in_match, modal_or_menu, ping_open);
+    for (const GamepadAction& act : actions) {
+        dispatch_gamepad_action(act);
+    }
+}
+
+void Application::dispatch_gamepad_action(const GamepadAction& action) {
+    const Uint32 now = SDL_GetTicks();
+    const Uint32 win_id = (window_ != nullptr) ? SDL_GetWindowID(window_) : 0u;
+
+    const auto send_mouse_motion = [&](int32_t x, int32_t y) {
+        SDL_Event ev{};
+        ev.type = SDL_MOUSEMOTION;
+        ev.motion.timestamp = now;
+        ev.motion.windowID = win_id;
+        ev.motion.x = x;
+        ev.motion.y = y;
+        ev.motion.state = (gamepad_.left_held() ? SDL_BUTTON_LMASK : 0u) |
+                          (gamepad_.right_held() ? SDL_BUTTON_RMASK : 0u);
+        mouse_screen_x_ = x;
+        mouse_screen_y_ = y;
+        mouse_has_moved_ = true;
+        pointer_outside_ = false;
+        if (feed_game_menu_panel(ev)) return;
+        if (state_ == AppState::StartMenu) {
+            handle_menu_event(ev);
+        } else if (state_ == AppState::OnlineLobbies) {
+            handle_online_lobbies_event(ev);
+        } else if (state_ == AppState::MapSelect) {
+            if (launch_sync_active()) handle_launch_sync_3d_event(ev);
+            else if (use_ui_3d()) handle_map_select_3d_event(ev);
+            else map_select_.handle_mouse_motion(x, y);
+        } else if (state_ == AppState::QuickHelp) {
+            quick_help_move(x, y);
+        } else if (state_ == AppState::Playing) {
+            handle_mouse_motion(ev.motion);
+        }
+    };
+
+    const auto send_mouse_button = [&](Uint32 type, Uint8 button, int32_t x, int32_t y) {
+        SDL_Event ev{};
+        ev.type = type;
+        ev.button.timestamp = now;
+        ev.button.windowID = win_id;
+        ev.button.button = button;
+        ev.button.state = (type == SDL_MOUSEBUTTONDOWN) ? SDL_PRESSED : SDL_RELEASED;
+        ev.button.clicks = 1;
+        ev.button.x = x;
+        ev.button.y = y;
+        mouse_screen_x_ = x;
+        mouse_screen_y_ = y;
+        mouse_has_moved_ = true;
+        pointer_outside_ = false;
+        if (feed_game_menu_panel(ev)) return;
+        if (state_ == AppState::Loading) {
+            if (type == SDL_MOUSEBUTTONDOWN) finish_loading();
+            return;
+        }
+        if (state_ == AppState::QuickHelp) {
+            if (button == SDL_BUTTON_LEFT) {
+                if (type == SDL_MOUSEBUTTONDOWN) quick_help_press(x, y);
+                else quick_help_release(x, y);
+            }
+            return;
+        }
+        if (state_ == AppState::StartMenu) {
+            handle_menu_event(ev);
+            return;
+        }
+        if (state_ == AppState::OnlineLobbies) {
+            handle_online_lobbies_event(ev);
+            return;
+        }
+        if (state_ == AppState::MapSelect) {
+            if (launch_sync_active()) handle_launch_sync_3d_event(ev);
+            else if (use_ui_3d()) handle_map_select_3d_event(ev);
+            else if (type == SDL_MOUSEBUTTONDOWN) map_select_.handle_mouse_down(x, y, button);
+            else map_select_.handle_mouse_up(x, y, button);
+            return;
+        }
+        if (state_ == AppState::Playing) {
+            handle_mouse_button(ev.button);
+        }
+    };
+
+    const auto send_key = [&](SDL_Keycode sym, uint16_t mod = 0u) {
+        SDL_Event ev{};
+        ev.type = SDL_KEYDOWN;
+        ev.key.timestamp = now;
+        ev.key.windowID = win_id;
+        ev.key.state = SDL_PRESSED;
+        ev.key.repeat = 0;
+        ev.key.keysym.sym = sym;
+        ev.key.keysym.mod = mod;
+        if (feed_game_menu_panel(ev)) return;
+        if (state_ == AppState::Loading) {
+            finish_loading();
+            return;
+        }
+        if (state_ == AppState::QuickHelp) {
+            quick_help_key(sym);
+            return;
+        }
+        if (state_ == AppState::StartMenu) {
+            handle_menu_event(ev);
+            return;
+        }
+        if (state_ == AppState::OnlineLobbies) {
+            handle_online_lobbies_event(ev);
+            return;
+        }
+        if (state_ == AppState::MapSelect) {
+            if (launch_sync_active()) handle_launch_sync_3d_event(ev);
+            else if (use_ui_3d()) handle_map_select_3d_event(ev);
+            else room_key_down(sym, mod, false);
+            return;
+        }
+        if (state_ == AppState::Playing) {
+            handle_key_down(ev.key);
+        }
+    };
+
+    const auto send_hotkey = [&](HotkeyAction action_id) {
+        const HotkeyChord chord = hotkeys_.get(action_id);
+        if (!chord.valid()) return;
+        const uint16_t mod = static_cast<uint16_t>((chord.ctrl ? KMOD_CTRL : 0) |
+                                                   (chord.alt ? KMOD_ALT : 0) |
+                                                   (chord.shift ? KMOD_SHIFT : 0));
+        send_key(chord.key, mod);
+    };
+
+    switch (action.kind) {
+        case GamepadActionKind::CameraPan:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                if (opening_fly_in_.active()) interrupt_opening_fly_in();
+                if (!hud_.is_modal_open() || hud_.countdown_takes_camera()) {
+                    renderer_->camera().scroll_screen_f(action.dx, action.dy, current_level_.width(), current_level_.height());
+                    if (replay_mode_) take_camera();
+                }
+            }
+            break;
+
+        case GamepadActionKind::CursorMove:
+            send_mouse_motion(action.x, action.y);
+            break;
+
+        case GamepadActionKind::LeftDown:
+            if (state_ == AppState::Playing && opening_fly_in_.active()) interrupt_opening_fly_in();
+            send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
+            break;
+
+        case GamepadActionKind::LeftUp:
+            send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, action.x, action.y);
+            break;
+
+        case GamepadActionKind::RightDown:
+            if (state_ == AppState::Playing && opening_fly_in_.active()) interrupt_opening_fly_in();
+            send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, action.x, action.y);
+            break;
+
+        case GamepadActionKind::RightUp:
+            send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, action.x, action.y);
+            break;
+
+        case GamepadActionKind::SpecialAbility:
+            if (state_ == AppState::Playing && !scorecard_.is_open()) {
+                if (opening_fly_in_.active()) interrupt_opening_fly_in();
+                send_mouse_motion(action.x, action.y);
+                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, action.x, action.y);
+                send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, action.x, action.y);
+            }
+            break;
+
+        case GamepadActionKind::StopSelected:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                send_hotkey(HotkeyAction::Stop);
+            }
+            break;
+
+        case GamepadActionKind::SelectAll:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                send_hotkey(HotkeyAction::SelectAll);
+            }
+            break;
+
+        case GamepadActionKind::HomeHill:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                send_hotkey(HotkeyAction::HomeHill);
+            }
+            break;
+
+        case GamepadActionKind::PrevAnt:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                send_hotkey(HotkeyAction::PrevAnt);
+            }
+            break;
+
+        case GamepadActionKind::NextAnt:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && renderer_ != nullptr) {
+                send_hotkey(HotkeyAction::NextAnt);
+            }
+            break;
+
+        case GamepadActionKind::ZoomIn:
+            if (state_ == AppState::Playing && view_zoom_allowed(action.x, action.y)) {
+                step_zoom(+1, action.x, action.y);
+            }
+            break;
+
+        case GamepadActionKind::ZoomOut:
+            if (state_ == AppState::Playing && view_zoom_allowed(action.x, action.y)) {
+                step_zoom(-1, action.x, action.y);
+            }
+            break;
+
+        case GamepadActionKind::PingWheelBegin:
+            if (state_ == AppState::Playing && !scorecard_.is_open() && !hud_.view_only() &&
+                (!hud_.is_modal_open() || hud_.countdown_takes_camera())) {
+                if (!hud_.is_quick_ping_armed()) hud_.toggle_quick_ping();
+                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
+            }
+            break;
+
+        case GamepadActionKind::PingWheelUpdate:
+            if (state_ == AppState::Playing && hud_.is_ping_wheel_active()) {
+                hud_.update_ping_wheel(action.x, action.y);
+            }
+            break;
+
+        case GamepadActionKind::PingWheelFinish:
+            if (state_ == AppState::Playing && hud_.is_ping_wheel_active()) {
+                hud_.finish_ping_wheel();
+            }
+            break;
+
+        case GamepadActionKind::PingWheelCancel:
+            if (state_ == AppState::Playing && (hud_.is_ping_wheel_active() || hud_.is_quick_ping_armed())) {
+                hud_.cancel_ping_wheel();
+            }
+            break;
+
+        case GamepadActionKind::CancelOrBack:
+            send_key(SDLK_ESCAPE);
+            break;
+
+        case GamepadActionKind::Confirm:
+            if (state_ == AppState::StartMenu && !(menu_panel_ && menu_panel_->is_open())) {
+                send_mouse_button(SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, action.x, action.y);
+                send_mouse_button(SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, action.x, action.y);
+            } else {
+                send_key(SDLK_RETURN);
+            }
+            break;
+
+        case GamepadActionKind::TogglePauseMenu:
+            if (menu_panel_ && menu_panel_->is_open()) {
+                menu_panel_->close();
+            } else if (state_ == AppState::Playing && !scorecard_.is_open()) {
+                request_game_menu();
+            } else if (state_ == AppState::StartMenu && use_ui_3d()) {
+                open_start_menu_options();
+            }
+            break;
+
+        case GamepadActionKind::MenuUp:
+            send_key(SDLK_UP);
+            break;
+
+        case GamepadActionKind::MenuDown:
+            send_key(SDLK_DOWN);
+            break;
+
+        case GamepadActionKind::MenuLeft:
+            send_key(SDLK_LEFT);
+            break;
+
+        case GamepadActionKind::MenuRight:
+            send_key(SDLK_RIGHT);
+            break;
+
+        case GamepadActionKind::MenuTabPrev:
+            if (menu_panel_ && menu_panel_->is_open()) send_key(SDLK_UP);
+            else if (scorecard_.is_open()) send_key(SDLK_LEFT);
+            else send_key(SDLK_TAB, KMOD_SHIFT);
+            break;
+
+        case GamepadActionKind::MenuTabNext:
+            if (menu_panel_ && menu_panel_->is_open()) send_key(SDLK_DOWN);
+            else if (scorecard_.is_open()) send_key(SDLK_RIGHT);
+            else send_key(SDLK_TAB);
+            break;
+    }
+}
+
+void Application::render_gamepad_overlay() {
+    if (!renderer_ || !gamepad_.active()) return;
+
+    const int32_t cx = gamepad_.cursor_x();
+    const int32_t cy = gamepad_.cursor_y();
+
+    // 1. High-contrast virtual cursor reticle (hidden while Ping Wheel owns the stick).
+    const bool hide_reticle = (state_ == AppState::Playing && hud_.is_ping_wheel_active());
+    if (!hide_reticle) {
+        const assets::ColorRGBA dark{10, 14, 20, 220};
+        const assets::ColorRGBA gold{246, 208, 88, 240};
+        const int32_t r = 10;
+        renderer_->draw_rect(cx - r - 1, cy - r - 1, (r + 1) * 2 + 1, (r + 1) * 2 + 1, dark);
+        renderer_->draw_rect(cx - r, cy - r, r * 2 + 1, r * 2 + 1, gold);
+        renderer_->fill_rect(cx - 5, cy - 1, 11, 3, dark);
+        renderer_->fill_rect(cx - 1, cy - 5, 3, 11, dark);
+        renderer_->fill_rect(cx - 4, cy, 9, 1, gold);
+        renderer_->fill_rect(cx, cy - 4, 1, 9, gold);
+    }
+
+    // 2. Subtle contextual button prompt bar using the active Xbox/PlayStation/Nintendo glyphs.
+    const GamepadPrompts& p = gamepad_.prompts();
+    std::string hint;
+    if (menu_panel_ && menu_panel_->is_open()) {
+        hint = std::string("[") + p.tab_prev + "/" + p.tab_next + "] Tabs   [" + p.confirm +
+               "] Select   [" + p.cancel + "] Close";
+    } else if (state_ == AppState::Playing && hud_.is_ping_wheel_active()) {
+        hint = std::string("[R-Stick] Aim Ping   [") + p.confirm + "] Send   [" + p.cancel + "] Cancel";
+    } else if (state_ == AppState::Playing && !scorecard_.is_open()) {
+        hint = std::string("[L-Stick] Pan   [") + p.confirm + "/" + p.select_drag + "] Select/Box   [" +
+               p.order + "/" + p.special + "] Order/Ability   [" + p.ping_wheel + "] Ping   [" +
+               p.prev_ant + "/" + p.next_ant + "] Ants   [" + p.pause + "] Menu";
+    } else {
+        hint = std::string("[D-Pad/L-Stick] Navigate   [R-Stick+") + p.select_drag + "] Point   [" +
+               p.confirm + "] Confirm   [" + p.cancel + "] Back";
+    }
+
+    const int32_t tw = renderer_->get_text_width(hint, FontSize::Px10);
+    const int32_t pad_x = 10;
+    const int32_t bar_w = tw + pad_x * 2;
+    const int32_t bar_h = 18;
+    const int32_t bx = std::max<int32_t>(8, (picture_.w - bar_w) / 2);
+    const int32_t by = 8;
+    renderer_->fill_rect(bx, by, bar_w, bar_h, {10, 14, 22, 188});
+    renderer_->draw_rect(bx, by, bar_w, bar_h, {240, 188, 86, 130});
+    renderer_->draw_text(hint, bx + pad_x, by + 4, {242, 236, 220, 235}, FontSize::Px10);
+}
+
+}  // namespace ants::app
