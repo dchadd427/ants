@@ -799,7 +799,7 @@ void Memory::update(const BotView& v, const MapInfo& map, bool round5) {
                     infilt_this_look = true;
                 }
             }
-            if (d_raid <= 15) {
+            if (!round5 && d_raid <= 15) {
                 for (const auto& f : enemy_fire_tile_) {
                     if (f.second.chebyshev_dist(a.tile) <= 5 && f.second.chebyshev_dist(hill.raid) <= 16) {
                         raid_squad_seen_ = now;
@@ -808,7 +808,37 @@ void Memory::update(const BotView& v, const MapInfo& map, bool round5) {
                 }
             }
         }
-        if (thieves_near >= 2u) raid_squad_seen_ = now;
+        if (round5) {
+            incoming_ = false;
+            std::map<uint32_t, int32_t> distances;
+            std::vector<const AntView*> thieves;
+            std::vector<const AntView*> fires;
+            for (const auto& e : v.others()) {
+                if (!e.hp || e.team == ally || e.holding || e.carried_points ||
+                    (e.type != sim::AntType::Thief && e.type != sim::AntType::Fire)) continue;
+                const auto d = e.tile.chebyshev_dist(hill.raid);
+                const auto prev = raid_distance_.find(e.id);
+                if (prev == raid_distance_.end() || prev->second < d) closing_until_.erase(e.id);
+                else if (prev->second > d) closing_until_[e.id] = now + 40u;
+                distances[e.id] = d;
+                if (d > 20 || (d > 14 && closing_until_[e.id] <= now)) continue;
+                if (e.type == sim::AntType::Thief) thieves.push_back(&e);
+                else if (d <= 5 || std::none_of(v.piles().begin(), v.piles().end(), [&](const auto& p) {
+                    return p.remaining && p.anchor.chebyshev_dist(e.tile) <= 1;
+                })) fires.push_back(&e);
+            }
+            raid_distance_.swap(distances);
+            incoming_ = thieves.size() >= 2u;
+            for (const auto* fire : fires) {
+                if (raid_distance_.at(fire->id) <= 16 && closing_until_[fire->id] > now && v.has_grid() && !east_state(v.grid(), hill).shut())
+                    incoming_ = true;
+                for (const auto* thief : thieves) {
+                    if (fire->tile.chebyshev_dist(thief->tile) <= 8 || closing_until_[fire->id] > now)
+                        incoming_ = true;
+                }
+            }
+            if (incoming_) raid_squad_seen_ = now;
+        } else if (thieves_near >= 2u) raid_squad_seen_ = now;
         if (has_last_score_ && !infilt_this_look) {
             const int32_t drop = last_own_score_ - own_score;
             const int32_t hatch_spend = round5 ? (prev_eggs_ > v.eggs() ? 200 * static_cast<int32_t>(prev_eggs_ - v.eggs()) : 0) :
@@ -1007,6 +1037,7 @@ bool wall_demand(const Tactics& tactics, const BotView& view, const MapInfo& map
     const uint64_t now = view.tick();
     const LevelPlan& plan = tactics.plan;
     if (plan.wall_trigger == WallTrigger::Never) return false;
+    if (tactics.incoming_raid_squad) return true;
     const bool seen = m.thief_last_seen() != 0 && now <= m.thief_last_seen() + plan.wall_latch_ticks;
     if (seen) return true;
     if (plan.wall_trigger == WallTrigger::ThiefSeen) return false;

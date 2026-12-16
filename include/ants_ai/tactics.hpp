@@ -778,6 +778,7 @@ public:
         return n;
     }
     /// (r4_tactics) Last tick an enemy Thief+Fire raid squad (or multi-Thief pack) was seen approaching our raid tile (0: never)
+    bool incoming_raid_squad() const noexcept { return incoming_; }
     uint64_t raid_squad_last_seen() const noexcept { return raid_squad_seen_; }
     /// (r4_tactics) Previous-look tile of an enemy Fire Ant (`{-1,-1}` if not seen at previous look)
     sim::TileCoord enemy_fire_before(uint32_t ant) const noexcept {
@@ -818,6 +819,9 @@ private:
     uint32_t prev_eggs_{0};
     size_t last_own_ants_{0};
     std::map<uint32_t, uint64_t> infilt_counted_;                  // enemy Thief id -> tick last counted infiltrating our raid tile
+    bool incoming_{false};
+    std::map<uint32_t, int32_t> raid_distance_;
+    std::map<uint32_t, uint64_t> closing_until_;
     uint64_t raid_squad_seen_{0};
     std::map<uint32_t, sim::TileCoord> enemy_fire_tile_;
     std::map<uint32_t, sim::TileCoord> enemy_fire_prev_;
@@ -851,6 +855,7 @@ struct Tactics {
     /// with the ants that already are of the kind and the pick-ups that are on their way.
     std::array<uint8_t, 6> wants{};
     /// A thief threatens the own hill by the level's rule (WallTrigger): the fire walls are wanted, and a Fire Ant for them
+    bool incoming_raid_squad{false};
     bool wall_demand{false};
     /// Workers that stood idle with empty hands at the last look and that the economy could send nowhere (HarvestTask::unplaced: no pile left that they can reach in time): they
     /// cost nothing to use otherwise

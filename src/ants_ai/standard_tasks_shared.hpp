@@ -230,6 +230,17 @@ inline uint32_t mud_hump_gap(sim::AntType type, int32_t dx, int32_t dy) noexcept
     return neg ? 17u : 16u;
 }
 
+void preserve_mud_walks(TaskContext& c, Tactics& tactics);
+
+inline bool active_mud_walk(const BotView& v, const AntView& a, const Tactics& tactics) {
+    const auto it = tactics.mud_hump_until.find(a.id);
+    if (!tactics.plan.r5_tactics || a.state != sim::UnitState::Walking || it == tactics.mud_hump_until.end() ||
+        v.tick() >= it->second || tactics.base_fire_in || push_risk(v, a)) return false;
+    for (const auto& b : v.bombs()) if (b.tile.chebyshev_dist(a.tile) <= 5) return false;
+    for (const auto& e : v.others()) if (e.team != v.ally() && e.tile.chebyshev_dist(a.tile) <= 4) return false;
+    return true;
+}
+
 // Use successive distinct clicks. Each new order snaps to the centre of
 // the tile just entered. Preserve the final interaction (food, pickup, bank).
 inline bool try_mud_hump_chain(TaskContext& c, const AntView& ant, sim::TileCoord goal, Tactics& tactics,

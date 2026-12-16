@@ -2,6 +2,36 @@
 
 The Hard computer player ([BOTS.md](BOTS.md)) took too few chances to kill an ant, and stood around on many maps. This page says what was found, what the Hard player does now, and what was measured. Easy and Medium are not changed (except for the counters of the section on hazards on another hill's ground, which Medium shares).
 
+## Hard Round 6.2
+
+Issues #180 and #184. The shipped Hard plan uses visible positions, hit points, wall ages and orders. All distances below are Chebyshev distances. The simulation and the bench opponents are unchanged.
+
+- Fighters resolve nearby targets at 1-2 HP first, then those at 3-4 HP. A healthy partner already beside a vulnerable enemy can strike as soon as the hit clip ends. At range the partner closes directly, choosing a flank when the opener is within two tiles. A failed stage stays marked until a direct attack replaces it, including failures after the normal 24-tick refusal window. Defenders keep chasing a reachable wounded target within 14 tiles of the hill unless a water push or their own health makes it unsafe.
+- Hard compares successive sightings near the thief hole. A closing pair of empty Thieves or a Thief and Fire escort can trigger the alarm at 20 tiles. Inside 14 tiles the pair need not still be moving. A lone Fire Ant must close within 16 tiles of an open hole, away from a food pickup. The keeper tends missing or expiring walls and a healthy Combat or Fire Ant returns to cover. The squad can be intercepted at 14 tiles. A lone Thief at a pile does not pin a keeper behind a closed wall.
+- On TREASURE the route estimate for every available pile excluded nearly all open ground on both approaches. The early anti-raid search now keeps a second set of candidates with at least five open neighbors, away from the entrance, queue, east wall, guard posts, piles and visible carrier routes. It uses that set only if the stricter search is empty. In a duel with food to bank the Bomber aims for two defensive plants and returns to other work. Open ground is favored early and direct east coverage with eight minutes or less remaining. An exposed away job cools the surrounding six tiles for 1,800 ticks and the Bomber for 400 ticks. In the optional alternating schedule, choosing the safer side of a pile avoids losing the next trip to that cooldown.
+- The combined gate, carrier aid and harvest orders preserve timed mud walks. A stop, hit, stun or rescue allows a fresh route. New carrier chains stop within three tiles of the entrance. Replacement eggs require 2,400 ticks left and 500 ticks between orders. The solo and allied thresholds are 400 and 800 points, falling to 200 with at most two ants. A fourth order requires 700 ticks since the third, at least 600 points and at most two ants, or three ants with 3,600 ticks left. Four is the limit.
+
+AI62.43-46 cover an adjacent kill with a decoy, an 18-tile recall, replayed mine sites on both TREASURE seats with a separate exposed-pile retry, and gate orders during a delivery plus hatch timing and reserves. AI62.38 now advances through the longer cooldowns. The older optional fight-only hatch plan retains its own trigger.
+
+Full matches, seeds 1 through 4, both seat orders, four threads and replay checking. Scores are means per game. W-D-L is from Standard Hard's side.
+
+| Opponent | Map | W-D-L | Standard | Opponent | Prolonged CantGo loops |
+| --- | --- | --- | ---: | ---: | ---: |
+| Human Hard | TREASURE | 5-0-3 | 2263.75 | 2262.50 | 0 |
+| Human Hard | SMALL | 7-0-1 | 1813.75 | 1656.25 | 0 |
+| Human Hard | Both | 12-0-4 | 2038.75 | 1959.38 | 0 |
+| Predator Hard | TREASURE | 8-0-0 | 1684.38 | 431.88 | 0 |
+| Predator Hard | SMALL | 7-0-1 | 1535.00 | 1209.38 | 0 |
+| Predator Hard | Both | 15-0-1 | 1609.69 | 820.63 | 0 |
+
+All 32 replays matched with zero filtered or rejected orders. Short refusals still occur. The arena separately counted two carriers without an order against Predator and seven blocked spans across both sides against Human. The only Predator loss was SMALL seed 4, Standard in seat 0, 635 to 1100. Earlier placement trials produced prolonged loops on Predator's side on TREASURE seed 3 and on Standard's side on SMALL seed 2. A later staging failure in TREASURE seed 2 needed the longer refusal check. These seeds were used for tuning, so the results are a regression comparison.
+
+The Human result has the requested 12 wins but one more loss than the 12-1-3 target. Skipping a fifth ant after food ran out made no difference. Delaying that replacement while ahead or within 200 points of the leader cost wins. Preferring closer mines or narrowing the strict lane also lost wins. Giving open ground extra weight on the late east approach brought back a loop on SMALL seed 4. None of these trials is in the final build.
+
+The full suite exposed two interactions. A plan with no defenders now leaves squad recalls disabled, preserving the Turtle wall and mine schedule. On ISLANDS, a healing ant approaching an expiring bridge yields to the island guard before stepping onto the span.
+
+Release verification passed with warnings treated as errors. AI62 passed 46 cases (1,826 assertions), included in the full AI run of 410 and 331 cases (903,459 assertions total). Worker (23), fog (6), history details (31), history deaths (37), replay (48) and match report (25) all passed. The arena self-test passed 191 checks. Strict Clang checks passed on all changed translation units, and 553 mutations across 19 affected specifications still matched after LF normalization.
+
 ## Hard Round 6.1 (#184)
 
 The TREASURE replay behind #180 and #184 showed a defender receiving an escape and a later stop on the same look. Hard now drops stale recalls, tracks the actual send time of a flank, and gives returning defenders up to 60 ticks to disengage. A new intrusion inside the base can still call them back. Defenders within five tiles of home return to work. A closed east hole or a Thief carrying food no longer ties up a keeper.

@@ -315,8 +315,11 @@ void FightTask::start_intruder_fights(TaskContext& c) {
     const uint32_t duel_spare = duel_spare_of(tactics_, v);
     for (const AntView& e : v.others()) {
         const bool raid = tactics_.plan.r5_tactics && e.team != v.ally() && hole_intruder(hill, e);
+        const bool intercept = tactics_.incoming_raid_squad && e.type == sim::AntType::Thief && !e.holding &&
+            e.team != v.ally() && e.tile.chebyshev_dist(hill.raid) <= 14 && attackable(v, e);
         if (last && !raid) continue;
         sim::TileCoord post = intruder_post(v, hill, e);
+        if (intercept && post.x < 0) post = e.tile;
         if (raid && post.x < 0) post = hill.raid;
         if (post.x < 0 && tactics_.plan.r3_tactics && tactics_.sealed_in &&
             !(v.ally() < sim::MAX_PLAYERS && e.team == v.ally()) &&
@@ -415,6 +418,7 @@ void FightTask::start_fire_defence(TaskContext& c) {
     const auto is_raid_escort = [&](const AntView& e) -> bool {
         if (!raid_intercept_on || e.type != sim::AntType::Fire) return false;
         const int32_t dr = e.tile.chebyshev_dist(hill.raid);
+        if (tactics_.incoming_raid_squad && !e.holding && dr <= 14) return true;
         if (dr > plan.fire_defence_radius + 6) return false;
         const sim::TileCoord prev = tactics_.memory.enemy_fire_before(e.id);
         const bool closing = prev.x < 0 || prev.chebyshev_dist(hill.raid) >= dr;
@@ -623,7 +627,7 @@ void FightTask::start_offence(TaskContext& c) {
             ? (e.state != sim::UnitState::Walking || e.hp < sim::AntUnit::MAX_HP || (!near_hunt.empty() && near_hunt.front()->idle() && near_hunt.front()->tile.chebyshev_dist(e.tile) <= 2))
             : (raw_w_blows > 1 && e.hp < sim::AntUnit::MAX_HP);
         const uint32_t w_blows = water_ready ? raw_w_blows : 0u;
-        if (plan.hunt && !last_ants && e.hp >= 1 && (e.hp < sim::AntUnit::MAX_HP || w_blows > 0) && !(e.hp == 1 && e.state == sim::UnitState::Walking && w_blows == 0) && in_scope(e, w_blows)) {
+        if (plan.hunt && !last_ants && e.hp >= 1 && (e.hp < sim::AntUnit::MAX_HP || w_blows > 0) && !(e.hp == 1 && e.state == sim::UnitState::Walking && w_blows == 0 && !plan.r5_tactics) && in_scope(e, w_blows)) {
             Strength own;
             size_t combats = 0;
             for (const AntView* a : near_hunt) {
@@ -652,7 +656,8 @@ void FightTask::start_offence(TaskContext& c) {
                 if (own.value() * 100u >= theirs.value() * req_odds * odds_scale / 100u) {
                     available_.insert(e.id);
                     const int32_t water_bonus = w_blows == 1 ? 120 : (w_blows > 0 ? 60 : 0);
-                    const int32_t score = 300 + water_bonus - 12 * static_cast<int32_t>(kill.blows) - 4 * near_hunt.front()->tile.chebyshev_dist(e.tile) + (10 - static_cast<int32_t>(std::min<uint32_t>(e.hp, 10u))) * 6;
+                    const int32_t finish_bonus = plan.r5_tactics && e.hp <= 4 ? (e.hp <= 2 ? 240 : 120) : 0;
+                    const int32_t score = 300 + finish_bonus + water_bonus - 12 * static_cast<int32_t>(kill.blows) - 4 * near_hunt.front()->tile.chebyshev_dist(e.tile) + (10 - static_cast<int32_t>(std::min<uint32_t>(e.hp, 10u))) * 6;
                     if (!running && (best == nullptr || score > best_score)) {
                         best = &e;
                         best_score = score;
@@ -767,7 +772,11 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
     const HillInfo* defended = plan.r5_tactics ? &c.map.hill(c.seat) : nullptr;
     const bool raid = defended && f.intruder && target && hole_intruder(*defended, *target);
     const bool last_defender = v.mine().size() <= tactics_.reserve_of(v);
-    if (!raid && last_defender && !f.self_defence && !(f.assault && tactics_.gone && plan.gone)) {
+    const bool finish_home = defended && defended->present && target && target->hp <= 4 &&
+        target->tile.chebyshev_dist(defended->origin) <= 14;
+    const bool intercept = tactics_.incoming_raid_squad && target && target->type == sim::AntType::Thief &&
+        !target->holding && target->tile.chebyshev_dist(c.map.hill(c.seat).raid) <= 14;
+    if (!finish_home && !raid && last_defender && !f.self_defence && !(f.assault && tactics_.gone && plan.gone)) {
         end = true;                                                              // down to the last ants: they leave the fight
         return;
     }
@@ -822,8 +831,8 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             enemy_strength(v, target->tile, 6, 0u, 2u, strikers_ptr, now).n >= 2u) return false;
         for (const auto* a : def_ptrs) {
             const int32_t gap = a->tile.chebyshev_dist(target->tile);
-            if (gap > 6 || (gap > 5 && (!f.last_hurt || now > f.last_hurt + 100u)) ||
-                a->hp < 5 || a->holding || a->carried_points || c.ledger.owner(a->id) != id()) continue;
+            if ((!finish_home && (gap > 6 || (gap > 5 && (!f.last_hurt || now > f.last_hurt + 100u)) || a->hp < 5)) ||
+                (finish_home && a->hp <= 2 && target->hp > blow_damage(a->type)) || a->holding || a->carried_points || c.ledger.owner(a->id) != id()) continue;
             if (walk_reaches(c.map, c.seat, a->tile, target->tile) && !knock_landing(v, *target, *a).dangerous()) return true;
         }
         return false;
@@ -857,7 +866,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
     }
     // A survivor with one hit point walks home (the engine sends it) at the speed of its hunters: with a lead of two tiles it is not caught any more (measured: docs/BOT_TACTICS.md, "Hunting the kill"), so the
     // fight is over and the ant is left alone for a while
-    const bool mobile = plan.r5_tactics && !target->idle() && target->hp > 3 &&
+    const bool mobile = !commit && !intercept && plan.r5_tactics && !target->idle() && target->hp > 3 &&
         target->state != sim::UnitState::PlacingFire && target->state != sim::UnitState::ExtinguishingFire &&
         target->state != sim::UnitState::Infiltrating;
     if (mobile && tactics_.is_chase_shunned(target->id, now) &&
@@ -924,7 +933,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
             f.anchor = post;
             f.last_alarm = now;
         }
-        if (!in_base(c.map.hill(c.seat), target->tile) || now > f.started + kIntruderBound) {
+        if ((!intercept && !in_base(c.map.hill(c.seat), target->tile)) || now > f.started + kIntruderBound) {
             end = true;
             return;
         }
@@ -1040,11 +1049,12 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         uint8_t keep = kKeepFightHp;
         if (plan.health_aware && a != nullptr) {
             if ((target->hp > 0 && target->hp <= blow_damage(a->type)) || w_blows == 1) keep = 1;       // one blow from death or water: finish it
+            else if (commit && finish_home) keep = 3;
             else if (combat_near) keep = 4;                                                             // a punch takes 2: an ant with 3 would be dead in two
         }
         const bool carrying = a != nullptr && (a->holding || a->carried_points > 0) && !(shut && fire_like);              // (a carrier that cannot bank keeps striking)
         bool pull_from_enemy_base = false;
-        if (plan.score_discipline && plan.idle_swap && defence && a != nullptr && a->type != sim::AntType::Thief && !carrying && target->team < sim::MAX_PLAYERS &&
+        if (!commit && plan.score_discipline && plan.idle_swap && defence && a != nullptr && a->type != sim::AntType::Thief && !carrying && target->team < sim::MAX_PLAYERS &&
             c.map.hill(target->team).present && in_base(c.map.hill(target->team), a->tile)) {
             if (a->hp <= 5u) {
                 pull_from_enemy_base = true;
@@ -1114,11 +1124,13 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
     }
     // an acknowledged attack that shows "can't go" soon after it left: no order reaches the target (it stands on something): leave it alone
     for (auto& d : f.defenders) {
-        if (d.second.sent == kPending || now < d.second.sent + 2 || now > d.second.sent + kCantGoWindow) continue;
+        if (d.second.sent == kPending || now < d.second.sent + 2 ||
+            (now > d.second.sent + kCantGoWindow && !(plan.r5_tactics && d.second.staging))) continue;
         const AntView* a = find_ant(v.mine(), d.first);
         if (a != nullptr && a->state == sim::UnitState::CantGo) {
             if (plan.r5_tactics && d.second.staging) {
-                if (now >= d.second.sent + 6u) d.second.ordered = false;
+                // Keep the failed stage until a direct attack replaces it.
+                d.second.ordered = false;
                 continue;
             }
             if (f.hunt && (w_blows > 0 || f.vicinity) && target->hp < d.second.target_hp) {
@@ -1300,13 +1312,15 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         else need = now > d.second.decided + 200;                                // an order that no fate was ever reported for
         if (commit && a->state == sim::UnitState::Walking && d.second.sent != kPending &&
             now >= d.second.sent + kBlowTicks && d.second.clicked != target->tile && !v.has_pending_path(d.first)) need = true;
-        const bool walking_only = !need;
         const auto dist = a->tile.chebyshev_dist(target->tile);
+        const bool adjacent = plan.r5_tactics && dist <= 1 && a->takes_orders() && !in_hit_clip;
+        if (adjacent && d.second.staging) need = true;
+        const bool walking_only = !need;
         const auto approach = standard_detail::approach_tile_to(a->tile, target->tile);
         if (plan.r5_tactics) {
             if (v.has_pending_path(a->id)) continue;
             if (d.second.ordered && d.second.sent != kPending) {
-                if (now < d.second.sent + 6u) continue;
+                if (now < d.second.sent + 6u && !(adjacent && d.second.staging)) continue;
                 if (d.second.staging && a->takes_orders() && (!lead || lead == a) && (dist <= 2 || in_hit_clip)) need = true;
             }
             if (a->state == sim::UnitState::Walking && dist >= 3 && (!lead || lead == a) &&
@@ -1319,15 +1333,22 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
         // (r4_tactics) Water-edge approach guard: never walk onto a water-backed tile to trade blows; flank to a landward neighbor first.
         if (plan.r5_tactics) {
             const TradeEvaluator evaluator{v};
-            sim::TileCoord stage = (raid || commit) ? sim::TileCoord{-1, -1} :
+            const bool failed_stage = d.second.staging && !d.second.ordered;
+            sim::TileCoord stage = (adjacent || failed_stage || raid || commit) ? sim::TileCoord{-1, -1} :
                 evaluator.regroup_tile(*a, *target, def_ptrs, plan.skirmish_enemy_cap);
             if (stage.x >= 0 && (!v.has_grid() || !MapInfo::walkable(v.grid(), c.seat, stage, v.walk_context()) ||
                                 v.grid().has_bomb_at(stage) || standard_detail::occupied(v, stage))) continue;
             // At the hole both adjacent defenders already have distinct
             // contact tiles. Neither needs to walk through the other.
-            const bool partner = lead && lead != a && !(raid && dist == 1 && lead->tile.chebyshev_dist(target->tile) == 1);
+            const bool partner = lead && lead != a && dist >= 2 && !failed_stage && v.has_grid() &&
+                lead->tile.chebyshev_dist(target->tile) <= 2 && lead->state != sim::UnitState::Stunned;
+            // Far from contact, close directly behind the opener. Reserve
+            // a distinct landing square only when the first blow is near.
+            if (lead && lead != a && !failed_stage && dist >= 3 && lead->tile.chebyshev_dist(target->tile) > 2 &&
+                stage.x < 0 && v.has_grid() && v.grid().in_bounds(approach) && !standard_detail::occupied(v, approach) &&
+                !v.grid().has_bomb_at(approach) && !v.powerup_at(approach) &&
+                MapInfo::walkable(v.grid(), c.seat, approach, v.walk_context())) stage = approach;
             if (partner && stage.x < 0) {
-                if (!v.has_grid() || (dist <= 1 && !standard_detail::push_risk(v, *a))) continue;
                 const auto landing = knock_landing(v, *lead, *target).tile;
                 const auto first = standard_detail::approach_tile_to(lead->tile, target->tile);
                 int best = 10000;
@@ -1343,12 +1364,11 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
                     const int cost = t.chebyshev_dist(a->tile) + 2 * t.chebyshev_dist(landing);
                     if (cost < best) { best = cost; stage = t; }
                 }
-                if (stage.x < 0) continue;
             }
             const bool local_fire = std::any_of(v.fire_walls().begin(), v.fire_walls().end(), [&](const auto& wall) {
                 return wall.tile.chebyshev_dist(a->tile) <= 3 || wall.tile.chebyshev_dist(target->tile) <= 3;
             });
-            if (stage.x < 0 && dist <= 3 && v.has_grid() && local_fire) {
+            if (!adjacent && !failed_stage && stage.x < 0 && dist <= 3 && v.has_grid() && local_fire) {
                 const auto side = evaluator.fire_safe_approach_tile(*a, *target);
                 if (side.x < 0) continue;
                 AntView from = *a;
@@ -1374,7 +1394,7 @@ void FightTask::run_fight(TaskContext& c, Fight& f, bool& end, std::vector<Attac
                 continue;
             }
             const size_t head = c.orders.intents().size();
-            if (dist >= 3 && !standard_detail::push_risk(v, *a) &&
+            if (!failed_stage && dist >= 3 && !standard_detail::push_risk(v, *a) &&
                 standard_detail::try_mud_hump_chain(c, *a, approach, tactics_)) {
                 const auto& first = c.orders.intents()[head].command;
                 d.second = Defender{now, kPending, true, true, {first.tile_x, first.tile_y}, target->hp};
@@ -1450,6 +1470,15 @@ void FightTask::step(TaskContext& c) {
                 if (a.id == tactics_.wall_keeper) break;
             }
         }
+        if (tactics_.incoming_raid_squad && tactics_.plan.defenders) {
+            anchor = nullptr;
+            for (const auto& a : c.view.mine()) {
+                if (a.id == tactics_.wall_keeper || a.hp < 5 || a.holding || a.carried_points ||
+                    (a.type != sim::AntType::Combat && a.type != sim::AntType::Fire)) continue;
+                if (!anchor || (a.type == sim::AntType::Combat && anchor->type != a.type) ||
+                    (a.type == anchor->type && a.tile.chebyshev_dist(home.raid) < anchor->tile.chebyshev_dist(home.raid))) anchor = &a;
+            }
+        }
         tactics_.hole_anchor = anchor ? anchor->id : 0u;
     }
     start_fights(c);
@@ -1458,7 +1487,24 @@ void FightTask::step(TaskContext& c) {
     start_offence(c);
     std::vector<Attack> attacks;
     std::vector<uint32_t> recall_stop;
-    for (auto it = fights_.begin(); it != fights_.end();) {
+    // Resolve reachable finishes first so a healthy decoy with a lower
+    // unit id cannot draft the only adjacent Combat Ant.
+    std::vector<uint32_t> sequence;
+    for (const auto& entry : fights_) sequence.push_back(entry.first);
+    if (tactics_.plan.r5_tactics && sequence.size() > 1) {
+        const auto rank = [&](uint32_t enemy) {
+            const auto* foe = find_ant(c.view.others(), enemy);
+            if (!foe || foe->hp > 4) return 2;
+            for (const auto& ant : c.view.mine()) {
+                if (ant.hp >= 3 && !ant.holding && ant.tile.chebyshev_dist(foe->tile) <= 3)
+                    return foe->hp <= 2 ? 0 : 1;
+            }
+            return 2;
+        };
+        std::stable_sort(sequence.begin(), sequence.end(), [&](uint32_t x, uint32_t y) { return rank(x) < rank(y); });
+    }
+    for (const auto enemy : sequence) {
+        auto it = fights_.find(enemy);
         bool end = false;
         run_fight(c, it->second, end, attacks);
         if (!end && tactics_.base_fire_in && !it->second.defenders.empty()) {
@@ -1492,9 +1538,7 @@ void FightTask::step(TaskContext& c) {
                 }
                 c.ledger.release(d.first, id());
             }
-            it = fights_.erase(it);
-        } else {
-            ++it;
+            fights_.erase(it);
         }
     }
     if (tactics_.plan.r5_tactics) {

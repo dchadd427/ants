@@ -76,6 +76,18 @@ void SurvivalTask::step(TaskContext& c, Tactics& tactics) {
     std::vector<uint32_t> home;
     for (const auto& a : v.mine()) {
         Job& job = jobs_[a.id];
+        // Yield a healing walk before it reaches a failing bridge. Once
+        // on the span, the island guard may have too little time to turn.
+        if (tactics.plan.r5_tactics && tactics.island_play && job.healing && a.type != Type::Swimmer && v.has_grid()) {
+            bool expiring = false;
+            for (int y = -3; y <= 3 && !expiring; ++y) for (int x = -3; x <= 3; ++x) {
+                const Tile tile{a.tile.x + x, a.tile.y + y};
+                if (!v.grid().in_bounds(tile) || !v.grid().get_cell(tile).has_completed_bridge()) continue;
+                const auto idx = standard_detail::tile_index(v.grid(), tile);
+                if (idx < tactics.bridge_life.size() && tactics.bridge_life[idx] < 160) expiring = true;
+            }
+            if (expiring) continue;
+        }
         const bool airborne = a.state == State::Knockback || a.state == State::Flinch;
         job.landing = job.airborne && !airborne;
         job.airborne = airborne;

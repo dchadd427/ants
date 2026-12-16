@@ -156,6 +156,10 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (tactics_.plan.r5_tactics) {
         ledger_.set_rank(kSabotage, tactics_.siege_caster ? kRankFight : kRankPowerUps);
         tactics_.memory.update(view, *map, true);
+        tactics_.incoming_raid_squad = tactics_.plan.defenders > 0 && tactics_.memory.incoming_raid_squad();
+        for (const auto& a : view.mine()) {
+            if (a.state != sim::UnitState::Walking) tactics_.mud_hump_until.erase(a.id);
+        }
         tactics_.fire_def_active = false;
         tactics_.sealed_in = standard_detail::own_hill_sealed_by_fire(view, *map, seat_);
         tactics_.base_fire_in = home.present && (tactics_.sealed_in || standard_detail::ring_walls_lit_count(view, home) > 0);
@@ -407,7 +411,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
             else ++it;
         }
         for (const auto& a : view.mine()) {
-            const bool hold = a.id == tactics_.hole_anchor || (threatened && returns.count(a.id) != 0);
+            const bool hold = (tactics_.incoming_raid_squad && a.id == tactics_.wall_keeper) || a.id == tactics_.hole_anchor || (threatened && returns.count(a.id) != 0);
             if (!hold || a.hp <= 3 || a.holding || a.carried_points) {
                 ledger_.release(a.id, kHomePost);
                 continue;
@@ -431,6 +435,7 @@ void StandardBot::think(const BotView& view, Orders& orders) {
     if (view.fog_of_war()) explore_.step(context);
     harvest_.step(context, hold_fire);
     pursuit_.step(context, fight_);
+    if (plan.r5_tactics) standard_detail::preserve_mud_walks(context, tactics_);
     // (cg=0 is the bot as it was: no guard either. On a walled map (the gate play, the field breach) the tasks order ants to places behind the walls that they are about to open with fire and bombs:
     // there the orders are theirs to judge, as before)
     if (plan.reach_guard && plan.cantgo_aware && !tactics_.gate_map && !tactics_.field_map) {
@@ -518,6 +523,8 @@ void StandardBot::accelerate_trips(TaskContext& c) {
                 return e.team != v.ally() && a.tile.chebyshev_dist(e.tile) <= 4;
             }))) continue;
         const auto goal = a.holding && !dispatch && owner == kHarvest ? c.map.hill(c.seat).entrance : trip.tile;
+        if (rescue && dispatch) tactics_.mud_hump_until.erase(a.id);
+        if (a.holding && a.tile.chebyshev_dist(c.map.hill(c.seat).entrance) <= 3) continue;
         if (goal.x < 0 || (trip.pickup && !v.powerup_at(goal)) ||
             !standard_detail::try_mud_hump_chain(c, a, goal, tactics_, rescue, trip.pickup)) continue;
         if (dispatch) {

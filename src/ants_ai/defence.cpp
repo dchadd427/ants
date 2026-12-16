@@ -193,6 +193,12 @@ bool FightTask::take_defenders(TaskContext& c, Fight& f, const AntView& target, 
             cands.push_back(&a);
         }
         std::stable_sort(cands.begin(), cands.end(), [&](const AntView* x, const AntView* y) {
+            if (plan.r5_tactics && target.hp <= 4) {
+                const auto ready = [&](const AntView& a) {
+                    return a.tile.chebyshev_dist(target.tile) <= 1 && target.hp <= blow_damage(a.type);
+                };
+                if (ready(*x) != ready(*y)) return ready(*x);
+            }
             if (busy(*x) != busy(*y)) return busy(*y);
             const bool cx = x->type == sim::AntType::Combat;
             const bool cy = y->type == sim::AntType::Combat;

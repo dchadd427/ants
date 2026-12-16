@@ -331,6 +331,7 @@ void WallTask::step(TaskContext& c) {
     int pick = -1;
     int32_t best_d = 0;
     bool waiting_retry = false;
+    if (tactics_.incoming_raid_squad) open_until_ = 0;
     const bool opening = now < open_until_;                                              // (the thief trap: one wall is put out and no wall is lit until the window closes)
     if (tactics_.wall_demand && !opening && !have_counter && !intruded) {
         for (int i = 0; i < 3; ++i) {
@@ -1168,7 +1169,15 @@ void MineTask::collect_pile_targets(TaskContext& c, std::vector<Target>& out) co
                     }
                     if (mine_cost < 0 || foe_cost < 0 || foe_cost > mine_cost) continue;               // only where the enemy is no further than the bot (a mine in front of the own workers blocks their way: R7)
                     if (exposed_mine(c, tactics_, t)) continue;
-                here.push_back(Target{t, (mine_cost - foe_cost) - 25 * ring + (leader_works ? 40 : 0)});
+                    // An alternating Bomber is coming from home. Prefer
+                    // a stand away from defenders before committing the trip.
+                    int32_t risk = 0;
+                    if (plan.r5_tactics && plan.home_first) {
+                        for (const auto& e : v.others()) {
+                            if (e.team != v.ally() && e.hp) risk = std::max(risk, 11 - e.tile.chebyshev_dist(t));
+                        }
+                    }
+                    here.push_back(Target{t, (mine_cost - foe_cost) - 100 * risk - 25 * ring + (leader_works ? 40 : 0)});
                 }
             }
         }
@@ -1475,6 +1484,7 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out, bo
     };
     const int32_t apart_min = static_cast<int32_t>(std::max<uint32_t>(plan.mine_home_apart, 2u));
     std::vector<Target> here;
+    std::vector<Target> fallback;
     for (int32_t dy = -8; dy <= 8; ++dy) {
         for (int32_t dx = -8; dx <= 8; ++dx) {
             const sim::TileCoord t{own_hill.raid.x + dx, own_hill.raid.y + dy};
@@ -1498,14 +1508,14 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out, bo
                 const int32_t f = (*foes[i])[idx];
                 if (f < 0) continue;
                 const int32_t off = f + own_field[idx] - foe_to_raid[i];
-                if (off <= kHomeLaneSlack + (early ? 120 : 40) && (lane < 0 || off < lane)) lane = std::max(off, 0);
+                if (off <= kHomeLaneSlack + (early ? 240 : 40) && (lane < 0 || off < lane)) lane = std::max(off, 0);
             }
             if (lane < 0) continue;
             int32_t open = 0;
             for (int32_t ny = -1; ny <= 1; ++ny) {
                 for (int32_t nx = -1; nx <= 1; ++nx) open += (nx != 0 || ny != 0) && walkable(sim::TileCoord{t.x + nx, t.y + ny}) ? 1 : 0;
             }
-            if (open < 7) continue;
+            if (open < (early ? 5 : 7)) continue;
             bool by_pile = false;
             bool on_route = false;
             for (const PileView& p : v.piles()) {
@@ -1517,9 +1527,21 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out, bo
                     for (const sim::TileCoord& q : info->cells) near = std::min(near, q.chebyshev_dist(t));
                     on_route = own_field[idx] + 20 * near <= info->approach[c.seat].cost + kRouteSlack;
                 }
-                if (by_pile || on_route) break;
+                if (by_pile || (!early && on_route)) break;
             }
-            if (by_pile || on_route) continue;
+            if (by_pile || (!early && on_route)) continue;
+            if (early) {
+                // The cost bound above includes broad detours to distant piles.
+                // Keep actual traffic and both ends of the delivery lane clear.
+                const auto gate = own_hill.entrance;
+                if (t.chebyshev_dist(gate) <= 2 || t.chebyshev_dist(own_hill.queue) <= 2) continue;
+                bool traffic = false;
+                for (const auto& a : v.mine()) {
+                    if (!a.holding && !a.carried_points) continue;
+                    if (a.tile.chebyshev_dist(t) + t.chebyshev_dist(gate) <= a.tile.chebyshev_dist(gate) + 1) traffic = true;
+                }
+                if (traffic) continue;
+            }
             bool crowded = false;
             for (const BombView& b : v.bombs()) crowded = crowded || b.tile.chebyshev_dist(t) < apart_min;
             for (const auto& j : jobs_) crowded = crowded || j.second.tile.chebyshev_dist(t) < apart_min;
@@ -1527,11 +1549,17 @@ void MineTask::collect_raid_targets(TaskContext& c, std::vector<Target>& out, bo
             Target tgt;
             tgt.tile = t;
             tgt.score = 100 - lane - 6 * std::abs(ring - 5);
+            // Early, prefer open ground with room for traffic on both sides.
+            // With eight minutes or less, cover the direct east approach.
+            if (early) tgt.score += v.ticks_left() > 9600u ? 20 * open :
+                30 * (t.x - own_hill.raid.x) - 20 * std::abs(t.y - own_hill.raid.y);
             tgt.home = true;
             tgt.raid = true;
-            here.push_back(tgt);
+            if (on_route || open < 7) fallback.push_back(tgt);
+            else here.push_back(tgt);
         }
     }
+    if (here.empty()) here.swap(fallback);
     std::stable_sort(here.begin(), here.end(), [](const Target& x, const Target& y) { return x.score > y.score; });
     const uint32_t need = cap - standing;
     std::vector<Target> chosen;
@@ -1577,9 +1605,20 @@ void MineTask::step(TaskContext& c) {
     const auto& home = c.map.hill(c.seat);
     // Leave custom home-only schedules alone. In mixed plans, protect home before going abroad.
     const bool mixed = plan.mine_gate || (plan.behind_war && plan.behind_mine_gate) || (plan.mine_per_pile && plan.mine_home_after);
+    size_t active_enemies = 0;
+    if (plan.r5_tactics && mixed && !tactics_.gone) {
+        for (uint8_t team = 0; team < sim::MAX_PLAYERS; ++team) {
+            const auto& row = v.rows()[team];
+            if (team != c.seat && team != v.ally() && row.present && !row.dropped) ++active_enemies;
+        }
+    }
+    const bool defend_first = active_enemies == 1 && std::any_of(v.piles().begin(), v.piles().end(), [&](const auto& p) {
+        const auto* info = c.map.pile(p.index);
+        return p.remaining && info && info->approach[c.seat].reachable();
+    });
     const bool early = plan.r5_tactics && home.present && plan.mine_home > 0u && mixed && v.ticks_left() > 1200u &&
         std::any_of(v.mine().begin(), v.mine().end(), [](const AntView& a) { return a.type == sim::AntType::Bomber && a.hp >= 5; }) &&
-        defensive_count(v, home) < 4u;
+        defensive_count(v, home) < (defend_first ? 2u : 4u);
     const bool raid_mine_on = plan.r4_tactics && tactics_.raid_pressure >= 1u;
     const bool on = (plan.mine_per_pile > 0 || plan.mine_gate > 0 || plan.behind_mine_gate > 0 || eff_mine_home > 0 || raid_mine_on) && v.has_grid() && (early || !tactics_.guard_stance) && v.ticks_left() > 300;
     for (auto it = jobs_.begin(); it != jobs_.end();) {                                  // the jobs under way
@@ -1594,12 +1633,12 @@ void MineTask::step(TaskContext& c) {
                      ((a->tile.chebyshev_dist(j.tile) <= 6 && cast_threatened(v, *a, j.tile)) ||
                       (!j.home && !j.raid && exposed_mine(c, tactics_, j.tile, a)))))) {
             tactics_.retreat_requests.push_back(a->id);
-            mine_after_[a->id] = now + 160u;
+            mine_after_[a->id] = now + (j.home || j.raid ? 160u : 400u);
             // In the alternating schedule a failed pile trip also blocks
             // the next home mine. Skip this approach on the next rotation.
-            if (plan.home_first && !j.home && !j.raid) for (int dy = -2; dy <= 2; ++dy) for (int dx = -2; dx <= 2; ++dx) {
+            if (!j.home && !j.raid) for (int dy = -6; dy <= 6; ++dy) for (int dx = -6; dx <= 6; ++dx) {
                 const sim::TileCoord nearby{j.tile.x + dx, j.tile.y + dy};
-                if (v.grid().in_bounds(nearby)) cool_[key_of(nearby)] = now + 600u;
+                if (v.grid().in_bounds(nearby)) cool_[key_of(nearby)] = now + 1800u;
             }
             if (home.present) c.orders.move({a->id}, home.queue, Priority::Urgent);
             over = true;
@@ -1632,19 +1671,22 @@ void MineTask::step(TaskContext& c) {
     if (low_ant_guard && !sealed_home && !early) return;
     std::vector<Target> targets;
     const bool home_turn = sealed_home || home_mine_turn(plan, home_planted_, planted_ - home_planted_);   // (plan.home_first: a home mine before a pile mine while fewer have been laid than the pile mines earn)
-    if (early && !sealed_home) {
+    if (early && !sealed_home && (!defend_first || home_planted_ < 2u)) {
         // The shortest approach can overlap every carrier route. Look farther
         // to either side before giving up, keeping the same route exclusions.
         collect_raid_targets(c, targets, true);
         if (targets.empty()) collect_home_targets(c, targets, true);
     }
+    // In a duel with food to bank, free the Bomber for deliveries after
+    // covering the hole. Extra minefields cost a whole harvester.
+    if (defend_first && !sealed_home && targets.empty()) return;
     if (sealed_home) collect_home_targets(c, targets);
     if (targets.empty() && raid_mine_on) collect_raid_targets(c, targets);
     if (targets.empty() && home_turn && !sealed_home) collect_home_targets(c, targets);
     if (!low_ant_guard && !tactics_.base_fire_in) {
         if (targets.empty() && free_to_mine) collect_pile_targets(c, targets);
         if (targets.empty() && free_to_mine) collect_island_targets(c, targets);
-        if (targets.empty() && !home_turn) collect_home_targets(c, targets);                // (a few mines round the own hill: the Bomber has nothing else to do for them)
+        if (targets.empty() && !home_turn) collect_home_targets(c, targets);
         if (targets.empty() && free_to_mine) collect_gate_targets(c, targets);
     }
     if (targets.empty()) return;

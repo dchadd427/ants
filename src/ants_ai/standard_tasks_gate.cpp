@@ -21,17 +21,19 @@ void HatchTask::step(TaskContext& c) {
     const LevelPlan& plan = tactics_.plan;
     const Memory& m = tactics_.memory;
     if (start_ants_ == 0) start_ants_ = v.mine().size();
-    if (plan.r5_tactics) {
-        if (hatches_ordered_ >= 6u || now < next_after_ || v.hatching() || !v.hill_enterable() || tactics_.sealed_in) return;
+    if (plan.r5_tactics && !plan.hatches) {
+        if (hatches_ordered_ >= 4u || now < next_after_ || v.hatching() || !v.hill_enterable() || tactics_.sealed_in) return;
         const size_t floor = tactics_.standing.deficit >= 500 && v.score() >= 400 ? 6u : 5u;
-        const int32_t budget = v.mine().size() <= 3u ? 200 : (v.ally() < sim::MAX_PLAYERS ? 800 : 400);
-        if (v.eggs() && v.ticks_left() >= 1800u && v.mine().size() < floor && v.score() >= budget) {
+        const bool fourth = hatches_ordered_ == 3u;
+        if (fourth && v.mine().size() > 2u && (v.mine().size() > 3u || v.ticks_left() < 3600u)) return;
+        const int32_t reserve = v.mine().size() <= 2u ? 200 : (v.ally() < sim::MAX_PLAYERS ? 800 : 400);
+        const int32_t budget = fourth ? std::max(600, reserve) : reserve;
+        if (v.eggs() && v.ticks_left() >= 2400u && v.mine().size() < floor && v.score() >= budget) {
             c.orders.hatch();
             ++hatches_ordered_;
-            next_after_ = now + 400u;
-            return;
+            next_after_ = now + (hatches_ordered_ >= 3u ? 700u : 500u);
         }
-        if (hatches_ordered_ >= 3u) return;
+        return;
     }
     if (v.eggs() == 0 || now < next_after_ || v.ticks_left() < plan.hatch_min_left) return;
     // a click that left the egg count where it was and started nothing was refused (the own score was below 200: an ally's points show in the box): leave it for a while
@@ -221,6 +223,26 @@ void GateTask::refresh_now(TaskContext& c) {
     now_at_ = now;
     now_signature_ = signature;
     now_made_ = true;
+}
+
+// Apply once to the combined gate, aid and harvest orders, before BombDetour.
+// A new hazard can still replace a timed walk, even in a mixed group.
+void standard_detail::preserve_mud_walks(TaskContext& c, Tactics& tactics) {
+    auto& batch = c.orders.edit();
+    for (auto it = batch.begin(); it != batch.end();) {
+        auto& ids = it->command.ants;
+        if (!it->chain && it->command.type == sim::CommandType::GroupMove) {
+            ids.erase(std::remove_if(ids.begin(), ids.end(), [&](uint32_t id) {
+                const auto owner = c.ledger.owner(id);
+                const auto* a = find_ant(c.view.mine(), id);
+                if (!a || (owner != StandardBot::kGate && owner != StandardBot::kHarvest &&
+                           owner != StandardBot::kAid && owner != kNoTask)) return false;
+                return active_mud_walk(c.view, *a, tactics);
+            }), ids.end());
+            if (ids.empty()) { it = batch.erase(it); continue; }
+        }
+        ++it;
+    }
 }
 
 void GateTask::step(TaskContext& c) {

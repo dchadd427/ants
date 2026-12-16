@@ -1563,7 +1563,7 @@ void run_human_bench_tests() {
             TaskContext c{v, orders, ledger, profile, terrain, 0};
             hatch.step(c);
             ASSERT_EQ(hatch.hatches_ordered(), i);
-            tick_all(roster, 400);
+            tick_all(roster, i >= 3u ? 700 : 500);
         }
     } TEST_END();
 
@@ -1774,5 +1774,200 @@ void run_human_bench_tests() {
         ASSERT_EQ(orders.chains(), 1u);
         ASSERT_TRUE(ordered(orders, combat, CommandType::GroupMove, {9, 6}));
         ASSERT_FALSE(standard_detail::try_mud_hump_chain(c, a, {9, 6}, tactics));
+    } TEST_END();
+
+    TEST_CASE("AI62.43 Adjacent partner finishes a wounded intruder before a healthy decoy") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6243);
+        const auto lead = sim.spawn_unit(0, sim::AntType::Combat, {10, 6});
+        const auto partner = sim.spawn_unit(0, sim::AntType::Combat, {12, 7});
+        const auto foe = sim.spawn_unit(1, sim::AntType::Fire, {8, 6});
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.defenders = 2;
+        FightTask fight(StandardBot::kFight, tactics);
+        AntLedger ledger;
+        Profile profile{};
+        const auto look = [&]() {
+            Orders orders;
+            const auto v = BotView::build(sim, 0, &map);
+            TaskContext c{v, orders, ledger, profile, map, 0};
+            fight.step(c);
+            return orders;
+        };
+        const auto first = look();
+        ASSERT_TRUE(ordered(first, lead, CommandType::GroupAttack, {8, 6}));
+        for (const auto& in : first.intents()) fight.on_command(in.command, Bot::Fate::Sent, 0);
+        tick_all(sim, 8);
+        ASSERT_TRUE(sim.reset_unit_for_scenario(partner, sim::AntType::Combat, {9, 7}));
+        sim.get_unit(lead).state = sim::UnitState::Walking;
+        sim.get_unit(foe).hp = 2;
+        sim.spawn_unit(1, sim::AntType::Fire, {8, 5});
+        sim.mark_world_state_dirty();
+        const auto finish = look();
+        ASSERT_TRUE(ordered(finish, partner, CommandType::GroupAttack, {8, 6}));
+        sim.issue_group_attack_order({partner}, {8, 6});
+        tick_all(sim, 60);
+        ASSERT_FALSE(alive(sim, foe));
+    } TEST_END();
+
+    TEST_CASE("AI62.44 TREASURE recalls the keeper and guard on a closing raid at eighteen tiles") {
+        sim::SimulationEngine sim;
+        sim.init(level_of("TREASURE"), 6244, 3);
+        for (uint8_t team = 0; team < 2; ++team)
+            for (auto id : ants_of(sim, team)) sim.remove_unit_silent(id);
+        const MapInfo map(sim);
+        const auto raid = map.hill(1).raid;
+        const auto fire = sim.spawn_unit(1, sim::AntType::Fire, {raid.x + 8, raid.y - 2});
+        const auto guard = sim.spawn_unit(1, sim::AntType::Combat, {raid.x + 9, raid.y - 2});
+        std::vector<uint32_t> squad;
+        for (int i = 0; i < 3; ++i)
+            squad.push_back(sim.spawn_unit(0, i ? sim::AntType::Thief : sim::AntType::Fire, {raid.x + i, raid.y - 19}));
+        StandardBot bot(plan_for(Level::Hard));
+        bot.start(BotContext{1, Profile{}, 1, &map});
+        Orders first;
+        bot.think(BotView::build(sim, 1, &map), first);
+        ASSERT_FALSE(bot.tactics().incoming_raid_squad);
+        tick_all(sim, 8);
+        for (int i = 0; i < 3; ++i)
+            ASSERT_TRUE(sim.reset_unit_for_scenario(squad[static_cast<size_t>(i)], i ? sim::AntType::Thief : sim::AntType::Fire,
+                                                    {raid.x + i, raid.y - 18}));
+        Orders recall;
+        bot.think(BotView::build(sim, 1, &map), recall);
+        ASSERT_TRUE(bot.tactics().incoming_raid_squad && bot.tactics().wall_demand);
+        ASSERT_EQ(bot.tactics().hole_anchor, guard);
+        ASSERT_EQ(bot.ledger().owner(guard), StandardBot::kHomePost);
+        ASSERT_TRUE(ordered(recall, guard, CommandType::GroupMove, map.hill(1).queue));
+        ASSERT_TRUE(bot.ledger().owner(fire) == StandardBot::kWalls || bot.ledger().owner(fire) == StandardBot::kHomePost);
+    } TEST_END();
+
+    TEST_CASE("AI62.45 TREASURE duel Bombers plant home mines before neutral soda and avoid exposed retries") {
+        for (uint8_t seat = 0; seat < 2; ++seat) {
+            const auto match = play_human_match("TREASURE", 1, seat == 1, 0, true);
+            ASSERT_TRUE(match.error.empty());
+            ASSERT_TRUE(match.seats[seat].bombs_planted >= 2u);
+            sim::SimulationEngine sim;
+            sim.init(level_of("TREASURE"), 1, 3);
+            const MapInfo map(sim);
+            const auto& home = map.hill(seat);
+            uint64_t step = 0;
+            std::set<std::pair<int32_t, int32_t>> sites;
+            for (const auto& item : match.log) {
+                while (step < item.step) {
+                    sim.tick();
+                    ++step;
+                    sim.clear_news_events();
+                    sim.clear_audio_events();
+                }
+                const auto& cmd = item.command;
+                if (cmd.issuer == seat && cmd.type == CommandType::GroupSpecial && !cmd.ants.empty() &&
+                    alive(sim, cmd.ants.front()) && sim.get_unit(cmd.ants.front()).type == sim::AntType::Bomber) {
+                    const TileCoord tile{cmd.tile_x, cmd.tile_y};
+                    if (!sim.grid().has_bomb_at(tile)) {
+                        ASSERT_TRUE(tile.chebyshev_dist(tc(15, 13)) > 3);
+                        if (sites.size() < 2u) {
+                            ASSERT_TRUE(tile.chebyshev_dist(home.raid) <= 8 || tile.chebyshev_dist(home.origin) <= 9);
+                            sites.emplace(tile.x, tile.y);
+                        }
+                    }
+                }
+                sim.apply_command(cmd);
+            }
+            ASSERT_EQ(sites.size(), 2u);
+        }
+
+        // Start with a legal pile job, then expose it. Even after the
+        // attackers leave and the Bomber can work, the whole pile stays cool.
+        sim::SimulationEngine field;
+        empty_field(field, 6245);
+        const auto bomber = field.spawn_unit(0, sim::AntType::Bomber, {10, 10});
+        add_pile(field, 31, 10, 100, 25);
+        field.spawn_unit(1, sim::AntType::Worker, {40, 10});
+        const MapInfo terrain(field);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        tactics.plan.mine_percent = 300;
+        tactics.plan.mine_home = tactics.plan.mine_gate = tactics.plan.behind_mine_gate = 0;
+        tactics.plan.mine_per_pile = 40;
+        tactics.plan.mine_apart = tactics.plan.mine_min_units = 1;
+        tactics.plan.war_free_only = false;
+        MineTask mine(StandardBot::kMines, tactics);
+        AntLedger ledger;
+        Profile profile{};
+        const auto look = [&]() {
+            Orders orders;
+            const auto view = BotView::build(field, 0, &terrain);
+            TaskContext c{view, orders, ledger, profile, terrain, 0};
+            mine.step(c);
+            return orders;
+        };
+        ASSERT_FALSE(look().intents().empty());
+        const auto enemy = field.spawn_unit(1, sim::AntType::Worker, {31, 13});
+        const auto mate = field.spawn_unit(1, sim::AntType::Worker, {32, 13});
+        ASSERT_TRUE(ordered(look(), bomber, CommandType::GroupMove, terrain.hill(0).queue));
+        field.remove_unit_silent(enemy);
+        field.remove_unit_silent(mate);
+        tick_all(field, 700);
+        ASSERT_TRUE(look().intents().empty());
+        tick_all(field, 1100);
+        ASSERT_FALSE(look().intents().empty());
+    } TEST_END();
+
+    TEST_CASE("AI62.46 Walking delivery preserves timed mud clicks and recovery respects the fourth egg reserve") {
+        sim::SimulationEngine sim;
+        empty_field(sim, 6246);
+        for (int y = 8; y <= 20; ++y) for (int x = 8; x <= 20; ++x)
+            sim.grid_mut().set_terrain_class(x, y, sim::movement::kTerrainMud);
+        const auto worker = sim.spawn_unit(0, sim::AntType::Worker, {16, 16});
+        sim.get_unit(worker).pick_up_food(1, 25);
+        sim.spawn_unit(0, sim::AntType::Worker, {10, 13});
+        sim.spawn_unit(0, sim::AntType::Worker, {11, 13});
+        sim.spawn_unit(1, sim::AntType::Worker, {41, 41});
+        sim.set_player_eggs(0, 6);
+        const MapInfo map(sim);
+        Tactics tactics;
+        tactics.plan = plan_for(Level::Hard);
+        HatchTask hatch(StandardBot::kHatch, tactics);
+        AntLedger ledger;
+        Profile profile{};
+        const auto try_hatch = [&](int score, uint32_t wait) {
+            tick_all(sim, wait);
+            sim.set_player_score(0, score);
+            sim.mark_world_state_dirty();
+            Orders orders;
+            const auto v = BotView::build(sim, 0, &map);
+            TaskContext c{v, orders, ledger, profile, map, 0};
+            hatch.step(c);
+            return hatch.hatches_ordered();
+        };
+        sim.get_unit(worker).state = sim::UnitState::Walking;
+        sim.mark_world_state_dirty();
+        tactics.mud_hump_until[worker] = 40;
+        const auto view = BotView::build(sim, 0, &map);
+        ASSERT_TRUE(standard_detail::active_mud_walk(view, *standard_detail::find_ant(view.mine(), worker), tactics));
+        Orders orders;
+        TaskContext c{view, orders, ledger, profile, map, 0};
+        CarrierAidTask aid(StandardBot::kAid, tactics);
+        aid.step(c);
+        GateTask gate(StandardBot::kGate);
+        gate.step(c);
+        ASSERT_TRUE(ordered(orders, worker, CommandType::GroupMove, map.hill(0).entrance));
+        standard_detail::preserve_mud_walks(c, tactics);
+        ASSERT_FALSE(ordered(orders, worker, CommandType::GroupMove, map.hill(0).entrance));
+        tactics.base_fire_in = true;
+        orders.move({worker}, map.hill(0).entrance, Priority::Urgent);
+        standard_detail::preserve_mud_walks(c, tactics);
+        ASSERT_TRUE(ordered(orders, worker, CommandType::GroupMove, map.hill(0).entrance));
+        tactics.base_fire_in = false;
+        ASSERT_EQ(try_hatch(399, 0), 0u);
+        ASSERT_EQ(try_hatch(1000, 0), 1u);
+        ASSERT_EQ(try_hatch(800, 499), 1u);
+        ASSERT_EQ(try_hatch(800, 1), 2u);
+        ASSERT_EQ(try_hatch(600, 500), 3u);
+        ASSERT_EQ(try_hatch(800, 699), 3u);
+        ASSERT_EQ(try_hatch(599, 1), 3u);
+        ASSERT_EQ(try_hatch(600, 1), 4u);
+        ASSERT_EQ(try_hatch(1000, 1000), 4u);
     } TEST_END();
 }
