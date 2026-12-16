@@ -409,6 +409,14 @@ var ANTS_PAGE = (function () {
         return null;
     }
 
+    function declaredStreamLength(contentLength, contentEncoding, isCrossOrigin, expectedSize) {
+        if (contentEncoding || isCrossOrigin) return 0;
+        var parsed = parseInt(contentLength, 10) || 0;
+        if (!(parsed > 0)) return 0;
+        if (expectedSize > 0 && parsed !== expectedSize) return 0;
+        return parsed;
+    }
+
     function downloadWithRetries(fetchOnce, delays, wait, report) {
         var attempt = 0;
         function go() {
@@ -484,8 +492,8 @@ var ANTS_PAGE = (function () {
         releasesMouseLock: releasesMouseLock, makeFrameLimiter: makeFrameLimiter, joinArguments: joinArguments,
         localArguments: localArguments, startCardArguments: startCardArguments, asksForName: asksForName,
         codeText: codeText, withoutName: withoutName, vouched: vouched, withSeat: withSeat,
-        cancelsBrowserKey: cancelsBrowserKey, badDownload: badDownload, downloadWithRetries: downloadWithRetries,
-        sanitizeAssetOrigin: sanitizeAssetOrigin, sanitizeAssetHash: sanitizeAssetHash, assetUrl: assetUrl
+        cancelsBrowserKey: cancelsBrowserKey, badDownload: badDownload, declaredStreamLength: declaredStreamLength,
+        downloadWithRetries: downloadWithRetries, sanitizeAssetOrigin: sanitizeAssetOrigin, sanitizeAssetHash: sanitizeAssetHash, assetUrl: assetUrl
     };
 })();
 
@@ -1303,18 +1311,32 @@ window.antsStartDataDownload = function () {
     var DEFAULT_SIZE = 55600000;
     var START_TIMEOUT_MS = (typeof window.ANTS_START_TIMEOUT_MS === 'number' && window.ANTS_START_TIMEOUT_MS > 0) ? window.ANTS_START_TIMEOUT_MS : 60000;
     var SCRIPT_URL = Module.locateFile('index.js', '');
+    var SAME_ORIGIN_DATA_URL = ANTS_PAGE.assetUrl('index.data', '', ANTS_ASSET_HASHES, '', ANTS_BUILD_VER);
+    var SAME_ORIGIN_SCRIPT_URL = ANTS_PAGE.assetUrl('index.js', '', ANTS_ASSET_HASHES, '', ANTS_BUILD_VER);
     var IS_CROSS_ORIGIN_ASSET = !!(ANTS_ASSET_ORIGIN && ANTS_ASSET_ORIGIN !== window.location.origin);
     function isCrossOriginUrl(url) {
         return IS_CROSS_ORIGIN_ASSET && String(url || '').indexOf(ANTS_ASSET_ORIGIN + '/') === 0;
     }
 
-    function startGame() {
+    var scriptFallbackTried = false;
+    function loadGameScript(url) {
         var s = document.createElement('script');
         s.async = true;
-        if (isCrossOriginUrl(SCRIPT_URL)) s.crossOrigin = 'anonymous';
-        s.onerror = function () { showDownloadError(new Error('index.js could not be loaded'), 'program'); };
-        s.setAttribute('src', SCRIPT_URL);
+        if (isCrossOriginUrl(url)) s.crossOrigin = 'anonymous';
+        s.onerror = function () {
+            if (!scriptFallbackTried && isCrossOriginUrl(url) && SAME_ORIGIN_SCRIPT_URL && SAME_ORIGIN_SCRIPT_URL !== url) {
+                scriptFallbackTried = true;
+                loadGameScript(SAME_ORIGIN_SCRIPT_URL);
+                return;
+            }
+            showDownloadError(new Error('index.js could not be loaded'), 'program');
+        };
+        s.setAttribute('src', url);
         document.body.appendChild(s);
+    }
+
+    function startGame() {
+        loadGameScript(SCRIPT_URL);
         if (statusElement && !isReadyToPlay) statusElement.textContent = 'Starting the game...';
         window.antsStartWatchdog = setTimeout(function () {
             if (!isReadyToPlay) showDownloadError(new Error('the game did not start within ' + Math.round(START_TIMEOUT_MS / 1000) + ' s'), 'program');
@@ -1360,12 +1382,19 @@ window.antsStartDataDownload = function () {
         return out.buffer;
     }
     function fetchOnce(attempt) {
-        return fetch(DATA_URL, { cache: attempt === 0 ? 'default' : 'no-store', credentials: isCrossOriginUrl(DATA_URL) ? 'omit' : 'same-origin' }).then(function (response) {
+        var url = (isCrossOriginUrl(DATA_URL) && attempt >= 2 && SAME_ORIGIN_DATA_URL) ? SAME_ORIGIN_DATA_URL : DATA_URL;
+        var crossOrigin = isCrossOriginUrl(url);
+        return fetch(url, { cache: attempt === 0 ? 'default' : 'no-store', credentials: crossOrigin ? 'omit' : 'same-origin' }).then(function (response) {
             if (!response.ok) throw new Error('HTTP ' + response.status);
             var contentType = response.headers.get('content-type') || '';
             var early = ANTS_PAGE.badDownload(contentType, null, ANTS_DATA_SIZE);
             if (early) throw new Error(early);
-            var declared = response.headers.get('content-encoding') ? 0 : (parseInt(response.headers.get('content-length'), 10) || 0);
+            var declared = ANTS_PAGE.declaredStreamLength(
+                response.headers.get('content-length'),
+                response.headers.get('content-encoding'),
+                crossOrigin,
+                ANTS_DATA_SIZE
+            );
             var total = declared || rememberedSize();
             function checked(bytes) {
                 var bad = ANTS_PAGE.badDownload(contentType, bytes.byteLength, ANTS_DATA_SIZE);
