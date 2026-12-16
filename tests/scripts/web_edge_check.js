@@ -515,6 +515,67 @@ try {
             dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mouseup', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 0, clientX: 200, clientY: 150 }));
             dispatchChain([win, doc, stage, box, canvas], new GeckoWheelEvent('wheel', { bubbles: true, cancelable: true, isTrusted: true, clientX: 200, clientY: 150, deltaY: -120 }));
             expect('firefox lock: mousedown, mouseup, and wheel deliver locked cursor coords instead of frozen anchor', sdlLog, [['down', 250, 215, 0], ['up', 250, 215, 0], ['wheel', 250, 215, -120]]);
+
+            // 6. Countdown click-to-capture regression (#161): clicking the canvas during the pre-match countdown
+            //    immediately captures pointer lock; clicking #countdown-fs enters fullscreen (both unlocked and locked);
+            //    Ctrl+Alt releases lock and overlay modals still block capture.
+            {
+                let countdownLeft = 25;
+                let fsRequests = 0;
+                let unlockRequests = 0;
+                let modalOpen = false;
+                const countdownBtn = makeTarget('button');
+                countdownBtn.id = 'countdown-fs';
+                countdownBtn.hidden = false;
+                countdownBtn.getBoundingClientRect = () => ({ left: 480, top: 380, right: 620, bottom: 420, width: 140, height: 40 });
+                stage.requestFullscreen = () => { fsRequests++; return { catch() {} }; };
+                doc.fullscreenEnabled = true;
+                doc.fullscreenElement = null;
+                doc.exitPointerLock = () => { unlockRequests++; doc.pointerLockElement = null; dispatchChain([win, doc], { type: 'pointerlockchange', bubbles: false }); };
+                doc.getElementById = (id) => ({
+                    'game-stage': stage, 'game-container': box, canvas,
+                    'countdown-fs': countdownBtn,
+                    'game-menu': modalOpen ? { hidden: false } : null,
+                }[id] || null);
+                fakeModule._ants_probe = (what) => (what === 60 ? countdownLeft : -1);
+
+                // Release previous lock cleanly first
+                doc.exitPointerLock();
+                const beforeClick = lockRequests;
+                const beforeFs = fsRequests;
+
+                // Clicking #countdown-fs (DOM sibling above canvas, not canvas) does NOT trigger canvas mousedown lock
+                dispatchChain([win, doc, stage, countdownBtn], new GeckoMouseEvent('mousedown', { bubbles: true, isTrusted: true, button: 0, buttons: 1, clientX: 520, clientY: 395 }));
+                expect('countdown #161: mousedown on DOM #countdown-fs does not trigger canvas pointer lock', lockRequests, beforeClick);
+
+                // Clicking the canvas during countdown IMMEDIATELY requests pointer lock
+                dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, isTrusted: true, button: 0, buttons: 1, clientX: 300, clientY: 220 }));
+                expect('countdown #161: clicking canvas during countdown immediately requests pointer lock', lockRequests, beforeClick + 1);
+
+                // Activate lock during countdown and verify mouse movement forwards for edge scrolling
+                doc.pointerLockElement = canvas;
+                dispatchChain([win, doc], { type: 'pointerlockchange', bubbles: false });
+                sdlLog.length = 0;
+                // Move locked cursor from (300, 220) by (+220, +175) -> (520, 395), directly over #countdown-fs
+                dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousemove', { bubbles: true, isTrusted: true, clientX: 300, clientY: 220, movementX: 220, movementY: 175, buttons: 0 }));
+                expect('countdown #161: locked mousemove during countdown tracks cursor cleanly', sdlLog[sdlLog.length - 1], ['move', 520, 395, 0]);
+
+                // Clicking while locked over visible #countdown-fs invokes enterFullscreen() instead of swallowing it
+                sdlLog.length = 0;
+                dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, cancelable: true, isTrusted: true, button: 0, buttons: 1, clientX: 300, clientY: 220 }));
+                expect('countdown #161: clicking over #countdown-fs while locked enters fullscreen and stops canvas dispatch', [fsRequests, sdlLog.length], [beforeFs + 1, 0]);
+
+                // Ctrl+Alt releases pointer lock cleanly during countdown
+                const beforeUnlock = unlockRequests;
+                dispatchChain([win], { type: 'keydown', key: 'Alt', ctrlKey: true, altKey: true, shiftKey: false, metaKey: false });
+                expect('countdown #161: Ctrl+Alt releases pointer lock during countdown', [unlockRequests, doc.pointerLockElement], [beforeUnlock + 1, null]);
+
+                // Overlay modal open (#game-menu) prevents pointer lock during countdown
+                modalOpen = true;
+                const beforeModalClick = lockRequests;
+                dispatchChain([win, doc, stage, box, canvas], new GeckoMouseEvent('mousedown', { bubbles: true, isTrusted: true, button: 0, buttons: 1, clientX: 260, clientY: 200 }));
+                expect('countdown #161: overlay modal still blocks pointer lock during countdown', lockRequests, beforeModalClick);
+            }
         }
     }
 } catch (e) {

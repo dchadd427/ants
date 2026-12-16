@@ -60,14 +60,23 @@ class ThePage(unittest.TestCase):
         call = self.viewport[start:self.viewport.index("});", start) + 3]
         self.assertEqual(set(re.findall(r"Module\.(_\w+)", call)), {"_ants_probe"})
 
-    def test_a_click_on_the_game_takes_no_pointer_lock_while_the_card_is_up(self):
-        # a locked pointer cannot click the DOM button: with the card up, the page's pointer lock waits for the match itself (the real-browser proof is test_web_countdown.sh: "does not take the pointer lock")
+    def test_a_click_on_the_game_captures_pointer_lock_immediately_during_countdown(self):
+        # Clicking the canvas during the pre-match countdown captures pointer lock immediately so players can edge-scroll/look around right away;
+        # clicking the DOM #countdown-fs button still works cleanly both before lock (separate DOM element) and while locked (forwarded via forwardLockedMouseEvent).
         self.assertIn("Module._ants_probe(60) >= 0", self.viewport)
         start = self.viewport.index("canvas.addEventListener('mousedown', function (e) {")
         handler = self.viewport[start:self.viewport.index("}, true);", start)]
         self.assertIn("Module._ants_match_running() === 1", handler)
-        self.assertIn("!isInCountdown()", handler, "a running match whose countdown card is up is not a match to lock the pointer for")
+        self.assertNotIn("!isInCountdown()", handler, "clicking the canvas during countdown must capture pointer lock immediately")
         self.assertIn("if (!isStageFullscreen() && !inMatch && !ANTS_REPLAY_MODE) return;", handler, "the browser's fullscreen takes the lock as ever")
+        req_start = self.viewport.index("function requestLock(startAt) {")
+        req_body = self.viewport[req_start:self.viewport.index("\n}", req_start)]
+        self.assertNotIn("isInCountdown()", req_body, "requestLock must not reject during countdown")
+        self.assertIn("isOverlayModalOpen()", req_body, "overlay modals still prevent pointer lock")
+        fwd_start = self.viewport.index("function forwardLockedMouseEvent(e) {")
+        fwd_body = self.viewport[fwd_start:self.viewport.index("\n}", fwd_start)]
+        self.assertIn("document.getElementById('countdown-fs')", fwd_body, "a locked click over #countdown-fs still triggers fullscreen")
+        self.assertIn("enterFullscreen();", fwd_body)
 
     def test_the_web_build_carries_the_script(self):
         self.assertIn('web/countdown_button.js" "${DIST_DIR}/"', read(os.path.join(REPO, "build_web.sh")))
