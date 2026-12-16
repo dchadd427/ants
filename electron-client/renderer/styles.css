@@ -601,16 +601,20 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .view-list .plus-circle { width: 22px; height: 22px; border-radius: 6px; font-size: 14px; }
 
 /* Default: Big Square Lobby Tile View (matching original Ants & Uncles lobby) */
-.view-tiles .lobby-list-container {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px;
-}
+.view-tiles .lobby-list-container,
 .view-tiles .empty-list-container {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px;
+  /* Let the tallest card size every row, including rows of empty slots. */
+  grid-auto-rows: 1fr;
+}
+.view-tiles .lobby-card,
+.view-tiles .empty-slot {
+  min-height: 178px;
 }
 .view-tiles .lobby-card {
   position: relative; overflow: hidden;
   background: var(--glass-card); border: 1px solid var(--border); border-radius: 10px;
-  padding: 10px 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; min-height: 152px;
+  padding: 10px 11px; display: flex; flex-direction: column; justify-content: space-between; gap: 8px;
 }
 .view-tiles .lobby-card > *:not(.tile-art-bg) { position: relative; z-index: 1; }
 .view-tiles .lobby-card:hover { background: var(--glass-hover); }
@@ -629,14 +633,24 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 .view-tiles .card-roster {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; min-width: 0;
 }
-.view-tiles .live-card .card-roster {
-  grid-template-columns: minmax(0, 1fr); gap: 4px;
-}
 .view-tiles .card-footer {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding-top: 6px; border-top: 1px solid rgba(148, 166, 186, 0.14);
 }
 .card-foot-note { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Keep four full-width seats within the tile minimum at normal text sizes. */
+.view-tiles .live-card { padding: 8px 10px; gap: 5px; }
+.view-tiles .live-card .card-header { gap: 6px; }
+.view-tiles .live-card .map-thumb,
+.view-tiles .live-card .map-thumb-fallback { width: 30px; height: 30px; }
+.view-tiles .live-card .card-roster {
+  grid-template-columns: minmax(0, 1fr); gap: 2px;
+}
+.view-tiles .live-card .seat-chip { padding: 1px 5px; line-height: 1.3; gap: 4px; }
+.view-tiles .live-card .seat-name { white-space: normal; overflow-wrap: anywhere; overflow: visible; }
+.view-tiles .live-card .card-footer { padding-top: 3px; gap: 5px; }
+.view-tiles .live-card .score-status-187 { white-space: normal; }
 
 /* Color-coded seated player roster chips */
 .seat-chip {
@@ -675,7 +689,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
 .view-tiles .empty-slot {
   position: relative; overflow: hidden;
-  min-height: 152px; border-radius: 10px; border: 1px solid rgba(240, 188, 86, 0.16);
+  border-radius: 10px; border: 1px solid rgba(240, 188, 86, 0.16);
   background: linear-gradient(180deg, rgba(20, 27, 38, 0.86) 0%, rgba(12, 17, 25, 0.92) 100%);
   padding: 11px 12px; display: flex; flex-direction: column; justify-content: space-between; gap: 10px;
   cursor: pointer; transition: border-color 0.16s ease, background 0.16s ease, transform 0.14s ease, box-shadow 0.16s ease;
@@ -3114,19 +3128,10 @@ dialog.map-picker-dialog[open] {
     height: 36px;
     font-size: 14px;
   }
-  .view-tiles .lobby-list-container {
-    grid-template-columns: 1fr;
-    gap: 8px;
-  }
+  .view-tiles .lobby-list-container,
   .view-tiles .empty-list-container {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: 8px;
-  }
-  .view-tiles .lobby-card {
-    min-height: 86px;
-    padding: 10px;
-    gap: 10px;
-    align-items: flex-start;
   }
   .view-tiles .lobby-card .card-top,
   .view-tiles .lobby-card .card-right {
@@ -3134,7 +3139,6 @@ dialog.map-picker-dialog[open] {
     gap: 6px;
   }
   .view-tiles .empty-slot {
-    min-height: 114px;
     padding: 9px 10px;
     gap: 7px;
   }
@@ -3482,9 +3486,6 @@ dialog.map-picker-dialog[open] {
 
 /* Narrow phones (<= 380px portrait): keep 3-tab labels & rules clean with zero clipping */
 @media (max-width: 380px) {
-  .view-tiles .empty-list-container {
-    grid-template-columns: 1fr;
-  }
   .rules-bar {
     grid-template-columns: 1fr !important;
   }
