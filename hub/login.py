@@ -651,6 +651,7 @@ class DiscordLogin(session.Sessions):
         await self.hub.chat.messages.forget_async(who.account_id, self.hub.run_db)               # (its private messages, for the others of them as well)
         await self.sync_pictures_async()
         await self.hub.chat.drop_lines_async(lines, self.hub.run_db)
+        await self.hub.chat.reactions.reload_ring_async(self.hub.run_db)
         self.log.event("forget", tag=self.log.tag(address), lines=len(lines), likes=likes)
         return http.response(200, {"ok": True, "likes": "later"} if later else {"ok": True}, [("Set-Cookie", cookie_line(COOKIE, "", 0, "Strict"))])
 

@@ -44,7 +44,7 @@ SESSION_KINDS = ("web", "desktop")             # the scope of a login: browser c
 MAX_LINES = 200                                # the store keeps the newest this many chat lines (every line counts, a moderator's and a deleted one too), and no line older than `retention`: whichever limit is smaller deletes first
 MODLOG_DAYS = 30                        # the moderators' log keeps an action this long ...
 MODLOG_ROWS = 10000                     # ... and at most this many rows (the newest)
-ACTIONS = ("mute", "unmute", "del", "kick", "ban", "unban", "nopic", "pic", "noimages", "images", "rename", "del_img", "bots_start", "bots_stop", "report", "report_read", "report_close")     # what the log can say was done
+ACTIONS = ("mute", "unmute", "del", "kick", "ban", "unban", "nopic", "pic", "noimages", "images", "rename", "del_img", "bots_start", "bots_stop", "report", "report_read", "report_close", "pin", "unpin")     # what the log can say was done
 BOTS_DETAILS = {"bots_start": re.compile(r"[0-9]{1,6} every [0-9]{1,5}s\Z"), "bots_stop": re.compile(r"stopped [0-9]{1,6} dropped [0-9]{1,6}\Z")}      # the detail of a `/bots` row: numbers and fixed words, each number short of an id's length
 TERMINAL = "terminal"                   # the actor of an action that the command line did
 REFERENCE = re.compile(r"[0-9a-f]{16}\Z")      # the pseudonymous reference of an account (hub/pseudo.py)
@@ -150,6 +150,32 @@ class StoreBase:
 
     def forget(self, account, since=0):
         """Remove the account's logins, profile and lines and wipe its name from its mute and ban (which stay). Returns the ids of the lines that a screen may still show."""
+        raise NotImplementedError
+
+    # ---- reactions: Lobby Chat emoji reactions keyed by line id, emoji, and pseudonymous account reference ----
+
+    def reaction_toggle(self, line_id, ref, name, emoji, max_emojis=20):
+        """Toggle `ref`'s `emoji` reaction on non-deleted chat line `line_id` (storing `name` for tooltip display).
+        Returns `(status, grouped)` where `status` is 'added', 'removed', 'full' (distinct emoji cap reached), or 'gone' (line missing/deleted),
+        and `grouped` is `{emoji: [name, ...]}` ordered by reaction time. Table is created lazily on first toggle."""
+        raise NotImplementedError
+
+    def reactions_for_lines(self, line_ids):
+        """Return `{line_id: {emoji: [name, ...]}}` for all kept reactions on `line_ids` (lines with none are omitted)."""
+        raise NotImplementedError
+
+    # ---- pinned chat announcement ----
+
+    def pinned_get(self):
+        """Return the active pinned chat announcement as `{"text": str, "by": str, "at": int}`, or None."""
+        raise NotImplementedError
+
+    def pinned_set(self, text, by_name, by_ref, note=None):
+        """Persist the active pinned chat announcement and return `{"text": str, "by": str, "at": int}`."""
+        raise NotImplementedError
+
+    def pinned_clear(self, note=None):
+        """Remove the active pinned chat announcement; True when one existed, else False."""
         raise NotImplementedError
 
     # ---- images: what people post (hub/images.py), keyed by the account's pseudonymous reference, never by its id ----

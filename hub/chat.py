@@ -37,7 +37,7 @@ import json
 import os
 import re
 
-from . import PROTOCOL, admin as adminmod, commands as commandsmod, follows as followsmod, images as imagesmod, messages as messagesmod, nicknames as nicknamesmod, people as peoplemod, presence as presencemod, pseudo, session as sessionmod, text as textrules
+from . import PROTOCOL, admin as adminmod, commands as commandsmod, follows as followsmod, images as imagesmod, messages as messagesmod, nicknames as nicknamesmod, people as peoplemod, presence as presencemod, pseudo, reactions as reactionsmod, session as sessionmod, text as textrules, whispers as whispersmod
 from .commands import NEEDS, RANK
 from .limits import AccountLimits, RateByAccount, TokenBucket
 from .store import PICKS, StoreError
@@ -102,6 +102,9 @@ class Chat:
         self.follows = followsmod.Follows(self, limits, clock, dumps)           # (the people that an account follows, and the alert when one of them opens a room: hub/follows.py)
         self.nicknames = nicknamesmod.Nicknames(self, limits, clock, dumps)     # (nicknames, tags, guests' names and the pass for the game server: hub/nicknames.py)
         self.messages = messagesmod.Messages(self, limits, clock, dumps)        # (private messages and the reports of them: hub/messages.py)
+        self.reactions = reactionsmod.Reactions(self, limits, clock, dumps)     # (Lobby Chat message reactions: hub/reactions.py)
+        self.whispers = whispersmod.Whispers(self, limits, clock, dumps)        # (live whispers & clickable Lobby Invites to players and guests: hub/whispers.py)
+        self.channels = None                        # optional hub/channels.py DiscordChannels (attached by Hub)
         self.ref_cache = {}                         # account -> its reference (a keyed hash that never changes while the hub's secret does not: made once)
         self.on_store_error = None                  # called with the error when the database cannot be used for a message (the hub logs it, not more than once in a while)
         self.end_ai = None                          # end_ai(account): the hub's call that disarms the account's Map Maker tab (hub/airelay.py); a kick and a ban call it, whether or not a chat socket is open
@@ -118,6 +121,11 @@ class Chat:
         for line in store.recent_lines(limits.history_lines):
             self.ring.append(line)
         self.deleted_seq = store.last_deletion()
+        self.reactions.load_initial()
+        try:
+            self.pinned = store.pinned_get()
+        except StoreError:
+            self.pinned = None
 
     # ---- peers ----------------------------------------------------------------------------------------------------------------------------
 
@@ -319,6 +327,11 @@ class Chat:
             welcome["me"] = self.presence.row_id(you.account_id)       # (the number of the account's own row in the list: the page leaves that row out of its groups)
         else:
             welcome["me"] = self.presence.guest_row_id(peer)           # (the number of this guest socket's own row in the list)
+        ch_payload = self.channels.payload() if self.channels is not None else None
+        if ch_payload is not None:
+            welcome["channels"] = ch_payload
+        if self.pinned is not None:
+            welcome["pin"] = {"text": self.pinned["text"], "by": self.pinned["by"]}
         return welcome
 
     def usernames(self, accounts):
@@ -359,6 +372,9 @@ class Chat:
         marks = self.people.marks.get(line.id)
         if marks:
             out["m"] = marks                           # (the names that the line marks: [start, length, key] in UTF-16 units of `text`; hub/people.py)
+        rx = self.reactions.for_line(line.id)
+        if rx:
+            out["reactions"] = rx
         return out
 
     def broadcast(self, obj):
@@ -413,6 +429,12 @@ class Chat:
             self.people.on_clear(peer, msg)
         elif kind == "note":
             self.people.on_note(peer, msg)
+        elif kind == "react":
+            self.reactions.on_frame(peer, msg)
+        elif kind == "whisper":
+            self.whispers.on_frame(peer, msg)
+        elif kind == "client":
+            self.presence.on_client(peer, msg)
         elif kind in messagesmod.FRAMES:
             self.messages.on_frame(peer, kind, msg)
         elif kind == "pics" and self.pictures is not None:
@@ -455,6 +477,12 @@ class Chat:
             await self.people.on_clear_async(peer, msg, run_db)
         elif kind == "note":
             await self.people.on_note_async(peer, msg, run_db)
+        elif kind == "react":
+            await self.reactions.on_frame_async(peer, msg, run_db)
+        elif kind == "whisper":
+            await self.whispers.on_frame_async(peer, msg, run_db)
+        elif kind == "client":
+            self.presence.on_client(peer, msg)
         elif kind in messagesmod.FRAMES:
             await self.messages.on_frame_async(peer, kind, msg, run_db)
         elif kind == "pics" and self.pictures is not None:
@@ -977,8 +1005,12 @@ class Chat:
             return name, words[1], 0
         if name == "del" and len(words) == 2 and NUMBER.match(words[1]):
             return name, int(words[1]), 0
-        if name in ("bans", "mutes") and len(words) == 1:
+        if name in ("bans", "mutes", "unpin") and len(words) == 1:
             return name, None, 0
+        if name == "pin" and len(words) >= 2:
+            rest = line.split(" ", 1)[1].strip()
+            if 1 <= len(rest) <= 280:
+                return name, rest, 0
         return None
 
     def command(self, peer, job):
@@ -1027,7 +1059,7 @@ class Chat:
 
     async def aim_async(self, me, job, run_db):
         name, arg, _ = job
-        if name in ("bans", "mutes"):
+        if name in ("bans", "mutes", "pin", "unpin"):
             return [me.account_id], None, None
         if name == "del":
             target = await run_db(self.store.account_of_line, arg)
@@ -1151,6 +1183,14 @@ class Chat:
                     row["i"] = self.presence.ids[account]
                 rows.append(row)
             return peer.send_text(dumps({"t": "mutes", "rows": rows}))
+        elif name == "pin":
+            self.pinned = await run_db(self.store.pinned_set, arg, me.name, by, (by, "pin", "", ""))
+            self.broadcast({"t": "pin", "text": self.pinned["text"], "by": self.pinned["by"]})
+        elif name == "unpin":
+            if not await run_db(self.store.pinned_clear, (by, "unpin", "", "")):
+                return self.mistake(peer, "bad")
+            self.pinned = None
+            self.broadcast({"t": "pin", "text": None})
         elif name == "unban":
             if not await run_db(self.store.unban, target, (by, "unban", whom, "")):
                 return self.mistake(peer, "bad")
@@ -1236,7 +1276,7 @@ class Chat:
         looked up. `who` for a username that is nobody's here (or two people's), and for a /kick of a person who is not here; `bad` for a line that is not there; /del of one's own line needs nobody's role
         but the one who acts."""
         name, arg, _ = job
-        if name in ("bans", "mutes"):
+        if name in ("bans", "mutes", "pin", "unpin"):
             return [me.account_id], None, None
         if name == "del":
             target = self.store.account_of_line(arg)
@@ -1314,6 +1354,14 @@ class Chat:
                     row["i"] = self.presence.ids[account]          # (the row number is public already: the page can say where the person is)
                 rows.append(row)
             return peer.send_text(dumps({"t": "mutes", "rows": rows}))
+        elif name == "pin":
+            self.pinned = self.store.pinned_set(arg, me.name, by, note=(by, "pin", "", ""))
+            self.broadcast({"t": "pin", "text": self.pinned["text"], "by": self.pinned["by"]})
+        elif name == "unpin":
+            if not self.store.pinned_clear(note=(by, "unpin", "", "")):
+                return self.mistake(peer, "bad")
+            self.pinned = None
+            self.broadcast({"t": "pin", "text": None})
         elif name == "unban":
             if not self.store.unban(target, note=(by, "unban", whom, "")):
                 return self.mistake(peer, "bad")
@@ -1430,6 +1478,7 @@ class Chat:
         for line in [l for l in self.ring if l.id in gone]:
             self.ring.remove(line)
         self.people.lines_gone(gone)                               # (their marks, and the mention alerts that were of them)
+        self.reactions.lines_gone(gone)
         self.sweep_images()                                        # (the files of their images go first: a page that is told that a line is gone never finds its file)
         for line_id in sorted(gone)[-self.limits.deleted_announce_max:]:
             self.broadcast({"t": "del", "id": line_id})
@@ -1448,6 +1497,7 @@ class Chat:
         for line in [l for l in self.ring if l.id in gone]:
             self.ring.remove(line)
         await self.people.lines_gone_async(gone, run_db)
+        self.reactions.lines_gone(gone)
         if self.images is not None and self.images.files:
             try:
                 await run_db(self.images.sweep)

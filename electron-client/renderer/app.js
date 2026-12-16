@@ -434,6 +434,7 @@
     wsSawWelcome: false,
     cloudSettingsSyncedFor: '',
     unmatchedPlaySince: new Map(),
+    wsReconnecting: false,
     splashDone: false,
     initialAuthResolved: false,
     initialAuthSignedIn: false,
@@ -458,6 +459,9 @@
     globalChatLines: [],
     pendingUiDeleteCount: 0,
     onlinePlayers: [],
+    onlineGuestRows: [],
+    myGuestHandle: '',
+    discordChannels: { guild: '', list: [] },
     lastSidebarPlayersSig: '',
     onlineCount: 0,
     onlineGuests: 0,
@@ -769,6 +773,40 @@
     }, 3400);
   }
 
+  function showLobbyInviteToast({ from, text, inviteCode }) {
+    const code = typeof inviteCode === 'string' ? inviteCode.trim().toLowerCase() : '';
+    if (!code) return;
+    const container = $('toastContainer');
+    if (!container) return;
+    const toast = el('div', 'toast toast-invite');
+    toast.setAttribute('role', 'status');
+    const body = el('div', 'toast-invite-body');
+    body.appendChild(el('div', 'toast-invite-title', `Lobby Invite from ${from || 'Player'}`));
+    body.appendChild(el('div', 'toast-invite-sub', text || 'Invited you to join their lobby.'));
+    toast.appendChild(body);
+    const joinBtn = el('button', 'toast-invite-join', 'Join Lobby');
+    joinBtn.type = 'button';
+    const dismiss = () => { if (toast.parentNode) toast.parentNode.removeChild(toast); };
+    joinBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      dismiss();
+      setMobilePlayersDrawer(false);
+      joinOnlineRoom(code, null);
+    });
+    toast.appendChild(joinBtn);
+    const closeBtn = el('button', 'toast-invite-dismiss', '\u00d7');
+    closeBtn.type = 'button';
+    closeBtn.title = 'Dismiss';
+    closeBtn.setAttribute('aria-label', 'Dismiss invite');
+    closeBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      dismiss();
+    });
+    toast.appendChild(closeBtn);
+    container.appendChild(toast);
+    setTimeout(dismiss, 20000);
+  }
+
   function createEyeIconSvg() {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
@@ -950,7 +988,7 @@
   }
 
   function getActivePlayerName() {
-    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
       return state.discordUser.nick || state.discordUser.name;
     }
     if (state.platformInfo && state.platformInfo.devMode && state.devUser) {
@@ -960,7 +998,7 @@
   }
 
   function getActivePlayDisplayName() {
-    if (state.wsAuthenticated && state.discordUser && state.discordUser.name) {
+    if ((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name) {
       if (state.playIdentity && state.playIdentity.name) {
         return state.playIdentity.name;
       }
@@ -1329,9 +1367,10 @@
     ? window.AntsChatPlus.createChatPlusController({
         getSelfInfo: () => ({
           name: getActivePlayerName(),
-          role: state.wsAuthenticated && state.discordUser ? state.discordUser.role || 'none' : 'none',
-          k: state.wsAuthenticated && state.discordUser ? state.discordUser.k || '' : '',
-          img: state.wsAuthenticated && state.discordUser ? state.discordUser.img || '' : '',
+          role: (state.wsAuthenticated || state.wsReconnecting) && state.discordUser ? state.discordUser.role || 'none' : 'none',
+          k: (state.wsAuthenticated || state.wsReconnecting) && state.discordUser ? state.discordUser.k || '' : '',
+          img: (state.wsAuthenticated || state.wsReconnecting) && state.discordUser ? state.discordUser.img || '' : '',
+          guestHandle: state.myGuestHandle || '',
           authenticated: Boolean(state.wsAuthenticated),
           devMode: Boolean(state.platformInfo && state.platformInfo.devMode),
         }),
@@ -1342,6 +1381,15 @@
           isLeader: Boolean(!state.lobby.connected || state.lobby.isLeader),
         }),
         getOnlinePlayers: () => state.onlinePlayers,
+        getOnlineGuests: () => state.onlineGuestRows,
+        getDiscordChannels: () => state.discordChannels,
+        openExternalUrl: (url) => {
+          if (typeof platform.openExternal === 'function') {
+            Promise.resolve(platform.openExternal(url)).catch(() => {});
+          } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
+            window.open(url, '_blank', 'noopener,noreferrer');
+          }
+        },
         getLobbyPlayers: () => {
           const out = [];
           const selfName = getActivePlayerName();
@@ -1568,6 +1616,7 @@
           if (state.lobbyClient && state.lobbyClient.canAct()) {
             state.lobbyClient.rename(guestShown || getActivePlayDisplayName(), '');
           }
+          sendClientHello();
           updateProfileHeader();
           updateLaunchSummary();
           sendHubPresence(true);
@@ -2320,6 +2369,8 @@
 
   function syncGlobalChatAuthLock() {
     const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const reconnectingAuth = Boolean(!signedIn && state.wsReconnecting && state.discordUser && state.discordUser.name);
+    const showComposer = signedIn || reconnectingAuth;
     const inLobby = state.activeView === 'lobby';
     const isRoom = state.activeChatTab === 'room' && inLobby;
     const form = $('globalChatForm');
@@ -2333,7 +2384,9 @@
 
     if (input) {
       input.disabled = !signedIn;
-      if (w <= 560) {
+      if (reconnectingAuth) {
+        input.placeholder = 'Reconnecting to chat...';
+      } else if (w <= 560) {
         input.placeholder = signedIn ? 'Message...' : 'Sign in to chat';
       } else if (w <= 860) {
         input.placeholder = signedIn
@@ -2341,7 +2394,7 @@
           : 'Sign in with Discord to chat';
       } else {
         input.placeholder = signedIn
-          ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention)`
+          ? `Message Ants & Uncles as ${getActivePlayerName()}... (/ commands, @ mention, # channel)`
           : 'Sign in with Discord to chat in the main lobby';
       }
     }
@@ -2352,13 +2405,13 @@
     }
     if (sendBtn) {
       sendBtn.disabled = !signedIn;
-      sendBtn.classList.toggle('hidden', !signedIn);
+      sendBtn.classList.toggle('hidden', !showComposer);
     }
     if (form) {
-      form.classList.toggle('hidden', isRoom || !signedIn);
+      form.classList.toggle('hidden', isRoom || !showComposer);
     }
     if (lockBar) {
-      lockBar.classList.toggle('hidden', isRoom || signedIn);
+      lockBar.classList.toggle('hidden', isRoom || showComposer);
     }
     if (chatImagesCtrl) chatImagesCtrl.syncControls();
     if (typeof globalTalkCtrl !== 'undefined' && globalTalkCtrl) globalTalkCtrl.sync();
@@ -2368,7 +2421,8 @@
     if (typeof modalsCtrl !== 'undefined' && modalsCtrl && typeof modalsCtrl.refreshProfileCard === 'function') {
       modalsCtrl.refreshProfileCard();
     }
-    const signedIn = Boolean(state.wsAuthenticated && state.discordUser && state.discordUser.name);
+    const signedIn = Boolean((state.wsAuthenticated || state.wsReconnecting) && state.discordUser && state.discordUser.name);
+    const reconnectingAuth = Boolean(state.wsReconnecting && !state.wsConnected && state.discordUser && state.discordUser.name);
     const name = getActivePlayerName();
     const role = signedIn ? (state.discordUser.role || 'none') : 'none';
     const nameEl = $('profileName');
@@ -2437,12 +2491,12 @@
         else if (ch && ch.nodeType === 3 && ch.textContent !== avatarInitial) ch.textContent = avatarInitial;
       }
     }
-    let statusText = signedIn ? 'Discord' : 'Guest';
+    let statusText = signedIn ? (reconnectingAuth ? (navigator.onLine === false ? 'Offline' : 'Reconnecting...') : 'Discord') : 'Guest';
     if (state.gameRunning) {
       statusText = (state.gameLaunchKind === 'spectate' || state.gameLaunchKind === 'replay') ? 'Spectating' : 'In Match';
     }
     else if (state.activeView === 'lobby') statusText = 'In Lobby';
-    else if (!state.hub.online && !state.wsConnected) statusText = 'Offline';
+    else if (!state.hub.online && !state.wsConnected && !reconnectingAuth) statusText = 'Offline';
     $('profileStatus').textContent = statusText;
 
     const pill = $('profilePill');
@@ -2608,6 +2662,9 @@
     }
     updateNavStats();
     updateProfileHeader();
+    if (!state.wsConnected && state.wsController && typeof state.wsController.nudgeIfOverdue === 'function') {
+      state.wsController.nudgeIfOverdue();
+    }
     if (state.gameRunning) {
       syncDiscordPresence();
     }
@@ -6867,6 +6924,8 @@
           ...(!isGuest && Number.isInteger(row.of) && row.of >= 1 && row.of <= 4 ? { of: row.of } : {}),
           ...(!isGuest && Number.isInteger(row.slot) && row.slot > 0 ? { slot: row.slot } : {}),
           ...(!isGuest && typeof row.code === 'string' && row.code ? { code: row.code } : {}),
+          ...(typeof row.client === 'string' && row.client ? { client: row.client } : {}),
+          ...(typeof row.client_ver === 'string' && row.client_ver ? { client_ver: row.client_ver } : {}),
           ...(rowPing !== null ? { ping: rowPing } : {}),
         });
       }
@@ -6889,6 +6948,18 @@
     }
     state.whoInitialized = true;
     state.onlinePlayers = Array.from(state.whoRowsById.values());
+    if (Array.isArray(msg.guests)) {
+      state.onlineGuestRows = msg.guests
+        .filter((g) => g && typeof g === 'object' && typeof g.h === 'string' && typeof g.name === 'string')
+        .map((g) => ({
+          h: g.h,
+          name: g.name,
+          ...(typeof g.client === 'string' && g.client ? { client: g.client } : {}),
+          ...(typeof g.client_ver === 'string' && g.client_ver ? { client_ver: g.client_ver } : {}),
+        }));
+    } else if (isFull) {
+      state.onlineGuestRows = [];
+    }
     if (typeof msg.g === 'number') {
       state.onlineGuests = Math.max(0, Math.floor(msg.g));
     }
@@ -7062,6 +7133,9 @@
           clearGlobalChatStatusCountdown();
           return;
         }
+        if (Date.now() >= state.wsNextRetryAt && state.wsController && typeof state.wsController.nudgeIfOverdue === 'function') {
+          state.wsController.nudgeIfOverdue();
+        }
         updateCountdown();
       }, 1000);
     }
@@ -7091,12 +7165,19 @@
     state.wsNextRetryAt = 0;
   }
 
-  function clearOnlinePresenceOnDisconnect() {
+  function clearOnlinePresenceOnDisconnect(opts) {
+    const preserveAuth = !(opts && opts.preserveAuth === false);
     state.wsConnected = false;
     state.wsAuthenticated = false;
     state.wsSawWelcome = false;
-    state.discordUser = null;
+    if (preserveAuth && state.discordUser && state.discordUser.name) {
+      state.wsReconnecting = true;
+    } else {
+      state.wsReconnecting = false;
+      state.discordUser = null;
+    }
     state.myWhoRowId = null;
+    state.myGuestHandle = '';
     state.myPingMs = null;
     state.lastHubReportedPingMs = null;
     state.wsPingSentAt = 0;
@@ -7118,11 +7199,47 @@
     state.hubJoinSuppressUntilMs = 0;
     state.onlineCount = 0;
     state.onlineGuests = 0;
+    state.onlineGuestRows = [];
     state.onlinePlayers = [];
     renderSidebarPlayers();
     if (state.activeView === 'lobby' && !state.colorPopover.el) renderSeatCards();
     updateProfileHeader();
     updateNavStats();
+  }
+
+  function buildClientHelloPayload() {
+    const version = (state.platformInfo && typeof state.platformInfo.appVersion === 'string' && state.platformInfo.appVersion)
+      || (platform && typeof platform.APP_VERSION === 'string' ? platform.APP_VERSION : '');
+    let clientPlatform = 'web';
+    if (platform && platform.isElectron) {
+      const osName = state.platformInfo && state.platformInfo.os ? String(state.platformInfo.os).toLowerCase() : '';
+      if (osName === 'win32') clientPlatform = 'electron-windows';
+      else if (osName === 'darwin') clientPlatform = 'electron-macos';
+      else clientPlatform = 'electron-linux';
+    } else {
+      try {
+        const ua = typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' ? navigator.userAgent : '';
+        if (/android|iphone|ipad|ipod|mobile/i.test(ua)) clientPlatform = 'web-mobile';
+      } catch (_err) {}
+    }
+    const payload = { t: 'client', platform: clientPlatform };
+    if (version && /^[0-9A-Za-z._-]{1,24}$/.test(version)) payload.version = version;
+    if (!state.wsAuthenticated && !state.discordUser) {
+      const gname = resolveGuestDisplayNameSafe(loadStoredGuestName());
+      if (gname) payload.guestName = gname;
+    }
+    return payload;
+  }
+
+  function sendClientHello(ws) {
+    const target = ws || state.ws;
+    if (!target || target.readyState !== WebSocket.OPEN) return false;
+    try {
+      target.send(JSON.stringify(buildClientHelloPayload()));
+      return true;
+    } catch (_err) {
+      return false;
+    }
   }
 
   function scheduleChatReconnect() {
@@ -7542,9 +7659,11 @@
       }
       if (msg.login === false) state.hubLoginDisabled = true;
       else if (msg.login === true) state.hubLoginDisabled = false;
+      state.wsReconnecting = false;
       state.myWhoRowId = Number.isInteger(msg.me) && msg.me > 0 ? msg.me : null;
       state.wsAuthenticated = Boolean(msg.you && msg.you.name);
       if (state.wsAuthenticated) {
+        state.myGuestHandle = '';
         state.discordUser = parseHubYouPayload(msg.you, state.discordUser);
         markInitialAuthResolved(true);
         notifyBrowserAuthPopupComplete();
@@ -7553,6 +7672,12 @@
         state.initialAuthSignedIn = false;
         state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
         markInitialAuthResolved(false);
+      }
+      if (msg.channels && typeof msg.channels === 'object') {
+        state.discordChannels = {
+          guild: typeof msg.channels.guild === 'string' ? msg.channels.guild : '',
+          list: Array.isArray(msg.channels.list) ? msg.channels.list : [],
+        };
       }
       if (typeof msg.online === 'number') state.onlineCount = msg.online;
       if (Array.isArray(msg.history)) {
@@ -7724,9 +7849,18 @@
         }
       );
       if (chatImagesCtrl) chatImagesCtrl.onLineReceived(msg);
+    } else if (msg.t === 'guest' && typeof msg.h === 'string') {
+      state.myGuestHandle = msg.h;
+      renderSidebarPlayers();
+    } else if (msg.t === 'channels' && typeof msg.guild === 'string' && Array.isArray(msg.list)) {
+      state.discordChannels = { guild: msg.guild, list: msg.list };
+      renderGlobalChat(false);
     } else if (msg.t === 'whisper' && typeof msg.text === 'string') {
+      const fromName = msg.from || 'Player';
+      const myNameLower = getActivePlayerName().toLowerCase();
+      const isOutgoing = Boolean(state.wsAuthenticated && myNameLower && fromName.toLowerCase() === myNameLower);
       appendGlobalChatLine(
-        msg.from || 'Player',
+        fromName,
         msg.text,
         'whisper',
         typeof msg.at === 'number' ? msg.at * 1000 : Date.now(),
@@ -7734,11 +7868,14 @@
         {
           id: msg.id,
           whisper: true,
-          from: msg.from || 'Player',
+          from: fromName,
           to: msg.to || getActivePlayerName(),
           inviteCode: msg.inviteCode || '',
         }
       );
+      if (msg.inviteCode && !isOutgoing) {
+        showLobbyInviteToast({ from: fromName, text: msg.text, inviteCode: msg.inviteCode });
+      }
     } else if (msg.t === 'react' && Number.isInteger(msg.id) && msg.reactions && typeof msg.reactions === 'object') {
       const targetLine = state.globalChatLines.find((l) => l && l.id === msg.id);
       if (targetLine) {
@@ -7819,6 +7956,7 @@
       if (ws === state.ws && state.wsConnected) sendHubPingOn(ws);
     }, 450);
     try { ws.send(JSON.stringify({ t: 'who' })); } catch (_err) {}
+    sendClientHello(ws);
     sendHubPresence(true);
     if (state.activeView === 'lobby' && state.lobby.roomCode) {
       if ((!state.lobby.connected || state.lobby.isLeader) && state.lobby.customColors.some(Boolean)) {
@@ -8061,6 +8199,7 @@
     state.devUser = '';
     state.wsAuthenticated = false;
     state.cloudSettingsSyncedFor = '';
+    state.wsReconnecting = false;
     state.initialAuthSignedIn = false;
     state.discordUser = null;
     state.playIdentity = { name: '', pass: '', fetchedAt: 0 };
@@ -8680,8 +8819,10 @@
         const joinCodeLower = joinCode ? joinCode.toLowerCase() : '';
         const isListedPublicRoom = !reconcileWithHubLobbies || (Boolean(joinCodeLower) && listedPublicCodes.has(joinCodeLower));
         const canJoinRoom = Boolean(joinCode) && isListedPublicRoom && !(activeRoomLower && activeRoomLower === joinCodeLower);
+        const clientPlatform = typeof item.client === 'string' ? item.client : '';
+        const clientVersion = typeof item.client_ver === 'string' ? item.client_ver : '';
         sigParts.push(
-          `${rowId}\x1f${isGuest ? 1 : 0}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}`
+          `${rowId}\x1f${isGuest ? 1 : 0}\x1f${displayName}\x1f${tag}\x1f${role}\x1f${isSelfRow ? 1 : 0}\x1f${initial}\x1f${avatarUrl}\x1f${pres.dotCls}\x1f${pres.statusCls}\x1f${pres.detail}\x1f${joinCode}\x1f${slot}\x1f${canJoinRoom ? 1 : 0}\x1f${pingVal === null ? '' : pingVal}\x1f${clientPlatform}\x1f${clientVersion}`
         );
         rows.push({
           item,
@@ -8698,6 +8839,8 @@
           joinCode,
           slot,
           canJoinRoom,
+          clientPlatform,
+          clientVersion,
         });
       }
       preparedGroups.push({ title, total: items.length, rows });
@@ -8738,12 +8881,15 @@
           name: r.displayName,
           tag: r.tag,
           role: r.role,
-          ...(r.isGuest ? { guest: true } : {}),
+          ...(r.isSelfRow ? { isSelf: true } : {}),
+          ...(r.isGuest ? { guest: true, isGuest: true, ...(r.rowId > 0 ? { guestHandle: `g${r.rowId}` } : {}) } : {}),
           state: r.pres.dotCls,
           detail: r.pres.detail,
           joinCode: r.canJoinRoom ? r.joinCode : '',
           slot: r.canJoinRoom ? r.slot : 0,
           ...(r.rowId > 0 ? { rowId: r.rowId } : {}),
+          ...(r.clientPlatform ? { clientPlatform: r.clientPlatform } : {}),
+          ...(r.clientVersion ? { clientVersion: r.clientVersion } : {}),
         };
         if (chatPlusCtrl) {
           row.addEventListener('contextmenu', (ev) => {

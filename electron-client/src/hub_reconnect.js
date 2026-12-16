@@ -364,6 +364,15 @@
       }
     }
 
+    function nudgeIfOverdue() {
+      if (stopped || connected || connecting) return false;
+      if (nextRetryAt > 0 && now() >= nextRetryAt) {
+        connect();
+        return true;
+      }
+      return false;
+    }
+
     function getSocket() {
       return activeWs;
     }
@@ -389,6 +398,7 @@
       connect,
       disconnect,
       wake,
+      nudgeIfOverdue,
       noteOffline,
       getSocket,
       getState,

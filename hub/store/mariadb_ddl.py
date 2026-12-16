@@ -543,6 +543,39 @@ CREATE TABLE IF NOT EXISTS `user_settings` (
     KEY `user_settings_updated` (`updated`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
     ),
+    TableSpec(
+        name="reactions",
+        columns=("line_id", "emoji", "ref", "name", "at"),
+        primary_key=("line_id", "emoji", "ref"),
+        lazy=True,
+        int_columns=("line_id", "at"),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `reactions` (
+    `line_id` BIGINT NOT NULL,
+    `emoji` VARCHAR(32) NOT NULL,
+    `ref` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `name` VARCHAR(128) NOT NULL,
+    `at` BIGINT NOT NULL,
+    PRIMARY KEY (`line_id`, `emoji`, `ref`),
+    KEY `reactions_ref` (`ref`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
+    TableSpec(
+        name="pins",
+        columns=("k", "text", "by_name", "by_ref", "at"),
+        primary_key=("k",),
+        lazy=True,
+        int_columns=("at",),
+        ddl="""\
+CREATE TABLE IF NOT EXISTS `pins` (
+    `k` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `text` VARCHAR(320) NOT NULL,
+    `by_name` VARCHAR(128) NOT NULL,
+    `by_ref` VARCHAR(32) CHARACTER SET ascii COLLATE ascii_nopad_bin NOT NULL,
+    `at` BIGINT NOT NULL,
+    PRIMARY KEY (`k`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_nopad_bin""",
+    ),
 )
 
 # =============================================================================

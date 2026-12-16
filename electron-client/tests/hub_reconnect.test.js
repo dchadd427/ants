@@ -402,3 +402,51 @@ test('createPollScheduler is strictly single-flight, backs off offline, and wake
 
   scheduler.stop();
 });
+
+test('createHubWsController.nudgeIfOverdue recovers throttled background-tab timers once nextRetryAt has passed', () => {
+  let wallNow = 50000;
+  let scheduledTimerId = 1;
+  const timers = new Map();
+  const sockets = [];
+
+  const ctrl = createHubWsController({
+    createSocket: () => {
+      const ws = new FakeWebSocket();
+      sockets.push(ws);
+      return ws;
+    },
+    now: () => wallNow,
+    setTimeout: (fn, ms) => {
+      const id = scheduledTimerId++;
+      timers.set(id, { fn, at: wallNow + ms });
+      return id;
+    },
+    clearTimeout: (id) => timers.delete(id),
+    setInterval: (fn, ms) => {
+      const id = scheduledTimerId++;
+      timers.set(id, { fn, at: wallNow + ms });
+      return id;
+    },
+    clearInterval: (id) => timers.delete(id),
+    randomFn: () => 0.5, // zero jitter -> exact 2000ms first backoff
+  });
+
+  ctrl.connect();
+  assert.equal(sockets.length, 1);
+  // First socket drops immediately -> enters reconnect wait with nextRetryAt = wallNow + 2000
+  sockets[0].triggerClose();
+  assert.equal(ctrl.getState().connected, false);
+  assert.equal(ctrl.getState().connecting, false);
+  assert.ok(ctrl.getState().nextRetryAt > wallNow);
+  assert.equal(ctrl.nudgeIfOverdue(), false, 'must not nudge before nextRetryAt');
+
+  // Simulate background tab throttling: wall clock jumps 5000ms forward, but setTimeout never fired!
+  wallNow += 5000;
+  assert.equal(ctrl.nudgeIfOverdue(), true, 'must reconnect immediately when nextRetryAt is overdue');
+  assert.equal(sockets.length, 2, 'second socket must be opened by nudgeIfOverdue');
+  assert.equal(ctrl.getState().connecting, true);
+
+  // Calling nudgeIfOverdue while already connecting/open is a no-op
+  assert.equal(ctrl.nudgeIfOverdue(), false);
+  ctrl.disconnect();
+});

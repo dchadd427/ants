@@ -273,14 +273,21 @@ test('buildPlayerContextActions enforces self, lobby, presence, ignore, and mod/
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name', username: 'actualuser' }), 'actualuser');
   assert.equal(chatPlus.resolveModerationTargetToken({ name: 'Display Name' }), '"Display Name"');
 
-  // Guests expose only safe actions (no DM/invite/ignore/history/moderation)
-  const guestIds = flatten(
+  // Guests expose only safe actions (#107 allows Lobby Invite when viewer is in a lobby; no DM/ignore/history/moderation)
+  const guestIdsInLobby = flatten(
     chatPlus.buildPlayerContextActions(
       { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
       { selfName: 'Boss', selfRole: 'admin', inLobby: true, lobbyRoomCode: 'room-1' }
     )
   );
-  assert.deepEqual(guestIds, ['copy']);
+  assert.deepEqual(guestIdsInLobby, ['invite', 'copy']);
+  const guestIdsOutsideLobby = flatten(
+    chatPlus.buildPlayerContextActions(
+      { name: 'Guest 482913', guest: true, role: 'none', state: 'look' },
+      { selfName: 'Boss', selfRole: 'admin' }
+    )
+  );
+  assert.deepEqual(guestIdsOutsideLobby, ['copy']);
 
   const liveGuestIds = flatten(
     chatPlus.buildPlayerContextActions(
@@ -1332,6 +1339,178 @@ test('Issue #71: dev_stack /hub/ws live delete permissions, broadcast, and persi
     }
     hub.close();
     if (typeof srv.closeAllConnections === 'function') srv.closeAllConnections();
+    await new Promise((resolve) => srv.close(resolve));
+  }
+});
+
+test('#102 Discord public #channel pills, allowlisted URL matching, and # autocomplete', () => {
+  const guild = '111111111111111111';
+  const cfg = chatPlus.normalizeDiscordChannels({
+    guild,
+    list: [
+      { name: 'bug-report', id: '200000000000000002' },
+      { name: 'whats-new', id: '200000000000000001' },
+      { name: 'feature-request', id: '200000000000000003' },
+      { name: 'bad slug!', id: 'not-a-snowflake' },
+    ],
+  });
+  assert.equal(cfg.guild, guild);
+  assert.equal(cfg.list.length, 3, 'invalid channel entries must be dropped');
+
+  // # autocomplete detection
+  assert.deepEqual(chatPlus.detectAutocompleteContext('check #bug', 10, 'none'), {
+    kind: 'channel',
+    query: 'bug',
+    replaceStart: 6,
+    replaceEnd: 10,
+  });
+  assert.equal(chatPlus.detectAutocompleteContext('foo#bar', 7, 'none'), null, 'mid-word # must not trigger channel autocomplete');
+
+  const cand = chatPlus.matchChannelCandidates('fe', cfg);
+  assert.deepEqual(cand.map((c) => c.name), ['feature-request']);
+
+  // Tokenize allowlisted #channel + allowlisted Discord URL; reject unknown #channel & non-allowlisted guild URL
+  const segs = chatPlus.tokenizeMessageText(
+    'Post in #bug-report or #staff-secret and check https://discord.com/channels/111111111111111111/200000000000000001 and https://discord.com/channels/999999999999999999/200000000000000001',
+    [],
+    '',
+    cfg
+  );
+  const pills = segs.filter((s) => s.type === 'discord-channel');
+  assert.deepEqual(
+    pills.map((p) => ({ name: p.name, href: p.href })),
+    [
+      { name: 'bug-report', href: 'https://discord.com/channels/111111111111111111/200000000000000002' },
+      { name: 'whats-new', href: 'https://discord.com/channels/111111111111111111/200000000000000001' },
+    ]
+  );
+  assert.ok(!pills.some((p) => p.name === 'staff-secret'), 'non-allowlisted #channel must stay plain text');
+});
+
+test('#95 & #107 client platform formatter, guest menu actions, and wiring checks', () => {
+  assert.equal(chatPlus.formatClientPlatform('web'), 'Web');
+  assert.equal(chatPlus.formatClientPlatform('web-mobile'), 'Web (Mobile)');
+  assert.equal(chatPlus.formatClientPlatform('electron-windows', '1.2.3'), 'Desktop (Windows v1.2.3)');
+  assert.equal(chatPlus.formatClientPlatform('electron-macos', '1.2.3'), 'Desktop (macOS v1.2.3)');
+  assert.equal(chatPlus.formatClientPlatform('electron-linux'), 'Desktop (Linux)');
+  assert.equal(chatPlus.formatClientPlatform('evil-os'), '');
+
+  // Guest context menu: Invite to Lobby (when in lobby) + Copy Name only; no whisper/ban/mute
+  const guestMenuInLobby = chatPlus
+    .buildPlayerContextActions(
+      { name: 'GuestFox (Guest)', isGuest: true, guestHandle: 'g4' },
+      { selfName: 'Alice', selfRole: 'admin', inLobby: true, lobbyRoomCode: 'room-7' }
+    )
+    .flatMap((s) => s.items.map((i) => i.id));
+  assert.deepEqual(guestMenuInLobby, ['invite', 'copy']);
+
+  const chatPlusSrc = readClientFile('renderer/chat_plus.js');
+  assert.ok(chatPlusSrc.includes('chat-react-more-btn') && chatPlusSrc.includes('openFullReactEmojiPicker'), '#105 expanded reaction picker wired');
+  assert.ok(chatPlusSrc.includes('player-ctx-client'), '#95 Admin/Mod-only client platform header wired');
+
+  const appSrc = readClientFile('renderer/app.js');
+  assert.ok(appSrc.includes('wsReconnecting') && appSrc.includes('nudgeIfOverdue'), '#107 transient reconnect state + background-tab nudge wired');
+  assert.ok(appSrc.includes('showLobbyInviteToast') && appSrc.includes('buildClientHelloPayload'), '#107 invite toast + #95 client hello wired');
+});
+
+test('#105, #107, #95 live dev_stack.js /hub/ws: expanded emojis, guest invite whispers, and Admin/Mod-only client platform', async () => {
+  const hub = devStack.createDevHub({ roles: { AdminOne: 'admin' } });
+  const srv = http.createServer();
+  srv.on('upgrade', (req, socket, head) => hub.handleUpgrade(req, socket, head));
+  await new Promise((resolve) => srv.listen(0, '127.0.0.1', resolve));
+  const { port } = srv.address();
+
+  const openSockets = [];
+  const openWs = async (user) => {
+    const msgs = [];
+    const headers = user ? { Authorization: `Bearer ${hub.issueSessionToken(user)}` } : {};
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/hub/ws`, { headers });
+    openSockets.push(ws);
+    ws.on('message', (d) => {
+      try { msgs.push(JSON.parse(String(d))); } catch (_e) {}
+    });
+    await new Promise((resolve, reject) => {
+      ws.once('open', resolve);
+      ws.once('error', reject);
+    });
+    const waitFor = (pred, timeoutMs = 2000) =>
+      new Promise((resolve, reject) => {
+        const hit = msgs.find(pred);
+        if (hit) return resolve(hit);
+        const timer = setTimeout(() => reject(new Error('timeout waiting for WS frame')), timeoutMs);
+        const onMsg = () => {
+          const found = msgs.find(pred);
+          if (found) {
+            clearTimeout(timer);
+            ws.off('message', onMsg);
+            resolve(found);
+          }
+        };
+        ws.on('message', onMsg);
+      });
+    return { ws, msgs, waitFor };
+  };
+
+  try {
+    const admin = await openWs('AdminOne');
+    const alice = await openWs('AliceTwo');
+    const guest = await openWs('');
+
+    await Promise.all([
+      admin.waitFor((m) => m.t === 'welcome'),
+      alice.waitFor((m) => m.t === 'welcome'),
+      guest.waitFor((m) => m.t === 'welcome'),
+    ]);
+
+    // #95 report platforms for alice & guest
+    alice.ws.send(JSON.stringify({ t: 'client', platform: 'electron-windows', version: '1.2.3' }));
+    guest.ws.send(JSON.stringify({ t: 'client', platform: 'web-mobile', guestName: 'GuestFox' }));
+    const guestFrame = await guest.waitFor((m) => m.t === 'guest');
+    assert.ok(guestFrame.h && guestFrame.h.startsWith('g'));
+
+    // Request fresh `who`: admin sees client metadata; alice & guest NEVER do
+    admin.msgs.length = 0;
+    alice.msgs.length = 0;
+    guest.msgs.length = 0;
+    admin.ws.send(JSON.stringify({ t: 'who' }));
+    alice.ws.send(JSON.stringify({ t: 'who' }));
+    guest.ws.send(JSON.stringify({ t: 'who' }));
+    const [adminWho, aliceWho, guestWho] = await Promise.all([
+      admin.waitFor((m) => m.t === 'who'),
+      alice.waitFor((m) => m.t === 'who'),
+      guest.waitFor((m) => m.t === 'who'),
+    ]);
+    const adminAliceRow = adminWho.rows.find((r) => r.name === 'AliceTwo');
+    assert.equal(adminAliceRow.client, 'electron-windows');
+    assert.equal(adminAliceRow.client_ver, '1.2.3');
+    const adminGuestRow = adminWho.rows.find((r) => r.guest === true);
+    assert.ok(adminGuestRow, 'admin who must include individual guest row');
+    assert.equal(adminGuestRow.client, 'web-mobile');
+    for (const pubWho of [aliceWho, guestWho]) {
+      for (const r of pubWho.rows) {
+        assert.equal(r.client, undefined);
+        assert.equal(r.client_ver, undefined);
+      }
+    }
+
+    // #105 expanded emoji reaction beyond old 6-emoji cap
+    alice.ws.send(JSON.stringify({ t: 'say', text: 'rocket reaction test' }));
+    const lineMsg = await guest.waitFor((m) => m.t === 'line' && m.text === 'rocket reaction test');
+    alice.ws.send(JSON.stringify({ t: 'react', id: lineMsg.id, emoji: '\u{1F680}' }));
+    const reactMsg = await guest.waitFor((m) => m.t === 'react' && m.id === lineMsg.id);
+    assert.deepEqual(reactMsg.reactions['\u{1F680}'], ['AliceTwo']);
+
+    // #107 guest Lobby Invite whisper
+    alice.ws.send(JSON.stringify({ t: 'whisper', toGuest: guestFrame.h, text: 'Join room-8!', inviteCode: 'room-8' }));
+    const gWhisper = await guest.waitFor((m) => m.t === 'whisper' && m.inviteCode === 'room-8');
+    assert.equal(gWhisper.from, 'AliceTwo');
+    assert.equal(gWhisper.toGuest, guestFrame.h);
+  } finally {
+    for (const s of openSockets) {
+      try { s.terminate(); } catch (_e) {}
+    }
+    try { hub.close(); } catch (_e) {}
+    try { srv.closeAllConnections?.(); } catch (_e) {}
     await new Promise((resolve) => srv.close(resolve));
   }
 });

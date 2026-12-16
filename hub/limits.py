@@ -248,6 +248,13 @@ class Limits:
     shard_poll_timeout_seconds: float = 3.0     # shard aggregator: total HTTP request timeout per shard endpoint poll
     shard_body_max: int = 262144        # shard aggregator: max HTTP head+body bytes read from /readyz, /busy, /lobbies, /live
     shards_burst: int = 120             # GET /hub/shards*: per-client-address token bucket burst
+    react_burst: int = 15               # Lobby Chat message reaction toggles: burst of 15, then 1/s across all tabs
+    react_refill_seconds: float = 1.0
+    react_max_emojis: int = 20          # maximum distinct reaction emojis allowed on a single chat line
+    whisper_burst: int = 5              # private whisper / lobby-invite frames: burst of 5, then 1 every 2s across all tabs
+    whisper_refill_seconds: float = 2.0
+    discord_channels_refresh_seconds: float = 600.0     # how often the hub refreshes public guild channels from Discord API
+    discord_channels_max: int = 50      # maximum allowlisted public Discord channels sent to Lobby Chat clients
     shards_refill_seconds: float = 0.05 # GET /hub/shards*: steady rate (20 req/s per address)
     active_match_ttl_seconds: int = 2100         # account-tied active match rejoin record TTL (35 minutes, matching max match pause)
     active_match_burst: int = 30                 # /hub/active-match & /hub/desktop/active-match: per-client-address burst

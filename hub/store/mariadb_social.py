@@ -815,3 +815,101 @@ class MariaDbSocialMixin:
             "SELECT `at`, `key_id`, `tool`, `channel_id`, `ok`, `ms` FROM `discord_bridge_log` ORDER BY `id` DESC LIMIT %s",
             (int(limit),),
         )
+
+    # ---- reactions -----------------------------------------------------------------------------------
+
+    def _drop_orphan_reactions(self, cur):
+        cur.execute(
+            "SELECT DISTINCT r.`line_id` FROM `reactions` r LEFT JOIN `lines` l ON l.`id` = r.`line_id` AND l.`deleted` = 0 "
+            "WHERE l.`id` IS NULL"
+        )
+        drop_ids = [r[0] for r in cur.fetchall()]
+        if drop_ids:
+            return self._delete_by_ids(cur, "reactions", "line_id", drop_ids)
+        return 0
+
+    @staticmethod
+    def _grouped_reactions_cur(cur, line_id):
+        cur.execute("SELECT `emoji`, `name` FROM `reactions` WHERE `line_id` = %s ORDER BY `at`, `ref`", (line_id,))
+        out = {}
+        for emoji, name in cur.fetchall():
+            out.setdefault(emoji, []).append(name)
+        return out
+
+    def reaction_toggle(self, line_id, ref, name, emoji, max_emojis=20):
+        if type(line_id) is not int or line_id <= 0 or not (isinstance(ref, str) and REFERENCE.match(ref)) or not (isinstance(name, str) and 1 <= len(name) <= 128) or not (isinstance(emoji, str) and 1 <= len(emoji) <= 32):
+            raise ValueError("not a reaction")
+        now = int(self.clock())
+        with self._social_lock:
+            with self._pool.transaction() as conn:
+                cur = conn.cursor()
+                try:
+                    cur.execute("SELECT 1 FROM `lines` WHERE `id` = %s AND `deleted` = 0", (line_id,))
+                    if cur.fetchone() is None:
+                        return "gone", {}
+                    cur.execute("DELETE FROM `reactions` WHERE `line_id` = %s AND `emoji` = %s AND `ref` = %s", (line_id, emoji, ref))
+                    if cur.rowcount:
+                        return "removed", self._grouped_reactions_cur(cur, line_id)
+                    cur.execute("SELECT 1 FROM `reactions` WHERE `line_id` = %s AND `emoji` = %s LIMIT 1", (line_id, emoji))
+                    if cur.fetchone() is None:
+                        cur.execute("SELECT COUNT(DISTINCT `emoji`) FROM `reactions` WHERE `line_id` = %s", (line_id,))
+                        if int(cur.fetchone()[0]) >= int(max_emojis):
+                            return "full", self._grouped_reactions_cur(cur, line_id)
+                    cur.execute(
+                        "INSERT INTO `reactions` (`line_id`, `emoji`, `ref`, `name`, `at`) VALUES (%s, %s, %s, %s, %s)",
+                        (line_id, emoji, ref, name, now),
+                    )
+                    return "added", self._grouped_reactions_cur(cur, line_id)
+                finally:
+                    cur.close()
+
+    def reactions_for_lines(self, line_ids):
+        ids = [int(i) for i in line_ids if type(i) is int and i > 0]
+        if not ids:
+            return {}
+        out = {}
+        for start in range(0, len(ids), 200):
+            batch = ids[start:start + 200]
+            placeholders = ", ".join(["%s"] * len(batch))
+            rows = self._fetchall(
+                "SELECT `line_id`, `emoji`, `name` FROM `reactions` WHERE `line_id` IN (%s) ORDER BY `line_id`, `at`, `ref`" % placeholders,
+                tuple(batch),
+            )
+            for lid, emoji, name in rows:
+                out.setdefault(int(lid), {}).setdefault(emoji, []).append(name)
+        return out
+
+    # ---- pinned announcement -------------------------------------------------------------------------
+
+    def pinned_get(self):
+        row = self._fetchone("SELECT `text`, `by_name`, `at` FROM `pins` WHERE `k` = %s", ("lobby",))
+        return {"text": row[0], "by": row[1], "at": int(row[2])} if row else None
+
+    def pinned_set(self, text, by_name, by_ref, note=None):
+        if not (isinstance(text, str) and 1 <= len(text) <= 280 and isinstance(by_name, str) and 1 <= len(by_name) <= 128 and isinstance(by_ref, str) and REFERENCE.match(by_ref)):
+            raise ValueError("not a pin")
+        now = int(self.clock())
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute(
+                    "INSERT INTO `pins` (`k`, `text`, `by_name`, `by_ref`, `at`) VALUES (%s, %s, %s, %s, %s) "
+                    "ON DUPLICATE KEY UPDATE `text` = VALUES(`text`), `by_name` = VALUES(`by_name`), `by_ref` = VALUES(`by_ref`), `at` = VALUES(`at`)",
+                    ("lobby", text, by_name, by_ref, now),
+                )
+                self._write_note(cur, note)
+            finally:
+                cur.close()
+        return {"text": text, "by": by_name, "at": now}
+
+    def pinned_clear(self, note=None):
+        with self._pool.transaction() as conn:
+            cur = conn.cursor()
+            try:
+                cur.execute("DELETE FROM `pins` WHERE `k` = %s", ("lobby",))
+                done = cur.rowcount == 1
+                if done:
+                    self._write_note(cur, note)
+                return done
+            finally:
+                cur.close()
